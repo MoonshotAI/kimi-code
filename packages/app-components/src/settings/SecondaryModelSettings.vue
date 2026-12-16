@@ -6,10 +6,10 @@ import {
   Button,
   Icon,
   IconButton,
+  isImeKeyEvent,
   Select,
   Textarea,
   Tooltip,
-  useImeComposition,
 } from '@moonshot-ai/app-ui';
 import type { AppConfig, SecondaryModelConfigPatch } from '@moonshot-ai/app-core/api';
 import {
@@ -40,7 +40,6 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
-const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
 const providerCatalog = modelsStore();
 const hosts = hostsStore();
 
@@ -366,7 +365,7 @@ function cancelEditDesc(restoreFocus = false): void {
 }
 
 function onEditorSaveShortcut(event: KeyboardEvent, save: () => void): void {
-  if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !isComposingKeyEvent(event)) {
+  if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !isImeKeyEvent(event)) {
     event.preventDefault();
     save();
   }
@@ -645,8 +644,6 @@ onBeforeUnmount(() => {
                   @keydown="onEditorSaveShortcut($event, () => saveDesc(true))"
                   @keydown.esc.stop="cancelEditDesc(true)"
                   @blur="onDescBlur"
-                  @compositionstart="handleCompositionStart"
-                  @compositionend="handleCompositionEnd"
                 />
                 <div class="sm-editor-actions">
                   <Button
@@ -697,8 +694,6 @@ onBeforeUnmount(() => {
             @keydown="onEditorSaveShortcut($event, () => saveRule(true))"
             @keydown.esc.stop="cancelRuleEdit(true)"
             @blur="onRuleBlur"
-            @compositionstart="handleCompositionStart"
-            @compositionend="handleCompositionEnd"
           />
           <div class="sm-editor-actions">
             <Button

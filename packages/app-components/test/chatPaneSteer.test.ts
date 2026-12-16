@@ -3,6 +3,8 @@ import { createApp, h, nextTick, ref, type App, type Ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const clipboard = vi.hoisted(() => ({ copy: vi.fn<(text: string) => Promise<boolean>>() }));
+const unqueue = vi.hoisted(() => vi.fn<(id: string) => Promise<boolean>>(async () => true));
+const cancelScheduledCompaction = vi.hoisted(() => vi.fn<() => Promise<boolean>>(() => Promise.resolve(true)));
 
 vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -45,7 +47,8 @@ vi.mock('@moonshot-ai/app-client/client', async () => {
       skills: vue.ref([{ name: 'review', path: '/work/A/review/SKILL.md' }]),
       notify: vi.fn(),
       detachTask: vi.fn(),
-      unqueue: vi.fn(),
+      unqueue,
+      cancelScheduledCompaction,
     }),
     getClientApi: () => ({}),
   };
@@ -64,7 +67,7 @@ import { useConfirmDialog, useTranscriptScroll, useTurnFolding, type TranscriptS
 import ChatPane from '../src/chat/ChatPane.vue';
 import { resetInMemorySettledSteerTurnIds } from '../src/chat/steerContinuationState';
 import { forgetCreateRuns } from '../src/worktree/createBlockMemory';
-import { getByRole, getByText, iconStub, msg, queryByRole } from './helpers/dom';
+import { getAllByRole, getByRole, getByText, iconStub, msg, queryByRole } from './helpers/dom';
 
 function turn(over: Partial<ChatTurn>): ChatTurn {
   return { id: 't1', role: 'user', no: 1, text: '', ...over } as ChatTurn;
@@ -784,21 +787,47 @@ describe('ChatPane continuous turn chrome', () => {
   });
 });
 
+async function mountPane(props: Record<string, unknown> | (() => Record<string, unknown>)): Promise<void> {
+  const read = typeof props === 'function' ? props : () => props;
+  app = createApp({ render: () => h(ChatPane, { sessionId: 's1', ...read() }) });
+  app.use(createKimiI18n({ locale: 'en' }));
+  app.provide(IconResolverKey, iconStub);
+  app.mount(host);
+  await nextTick();
+}
+
+describe('ChatPane queue actions', () => {
+  it('edits and removes the selected entries after the queue changes order', async () => {
+    const first = { id: 'first', text: 'repeat', attachmentCount: 0 };
+    const second = { ...first, id: 'second' };
+    const locked = { id: 'locked', text: 'read only', attachmentCount: 0, editable: false };
+    const queued = ref([first, locked, second]);
+    const onEditQueued = vi.fn();
+    await mountPane(() => ({ turns: [], queued: queued.value, onEditQueued }));
+    queued.value = [locked, second, first];
+    await nextTick();
+
+    getByRole(host, 'button', { name: 'read only' }).click();
+    expect(onEditQueued).not.toHaveBeenCalled();
+    const edit = getAllByRole(host, 'button', { name: msg('composer.editQueued') });
+    expect(edit).toHaveLength(2);
+    edit[1]!.click();
+    expect(onEditQueued).toHaveBeenCalledExactlyOnceWith('first');
+    expect(unqueue).not.toHaveBeenCalled();
+
+    const remove = getAllByRole(host, 'button', { name: msg('composer.remove') });
+    remove[1]!.click();
+    expect(unqueue).toHaveBeenCalledExactlyOnceWith('second');
+    expect(onEditQueued).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('ChatPane worktree creation block', () => {
   const firstPrompt = turn({ id: 'u1', text: 'Hello' });
   const reply = turn({ id: 'a1', role: 'assistant', no: 2, text: 'Hi', daemonTurnId: 1, daemonTurnState: 'completed' });
   const secondPrompt = turn({ id: 'u2', no: 3, text: 'Again' });
   const blocks = () => [...host.querySelectorAll<HTMLElement>('[data-worktree-create-block]')];
   const steerButton = () => queryByRole(host, 'button', { name: msg('composer.queueSteer') });
-
-  async function mountPane(props: Record<string, unknown> | (() => Record<string, unknown>)): Promise<void> {
-    const read = typeof props === 'function' ? props : () => props;
-    app = createApp({ render: () => h(ChatPane, { sessionId: 's1', ...read() }) });
-    app.use(createKimiI18n({ locale: 'en' }));
-    app.provide(IconResolverKey, iconStub);
-    app.mount(host);
-    await nextTick();
-  }
 
   beforeEach(() => {
     forgetCreateRuns();
@@ -833,6 +862,75 @@ describe('ChatPane worktree creation block', () => {
     held.value = sessionWorktree('ready', { path: '/w' });
     await nextTick();
     steerButton()!.click();
-    expect(onSteerQueued).toHaveBeenCalledExactlyOnceWith(0);
+    expect(onSteerQueued).toHaveBeenCalledExactlyOnceWith('q1');
+  });
+});
+
+describe('ChatPane turn-boundary compaction', () => {
+  const runningAssistant = turn({ id: 'a1', role: 'assistant', no: 2, text: 'Running', daemonTurnId: 1, daemonTurnState: 'running' });
+  const injectedSteerTurn = turn({ id: 'u-injected', role: 'user', no: 3, text: 'Already injected', steered: true, steerPhase: 'injected' });
+  const unreadSteer = turn({ id: 'u-steer', role: 'user', no: 4, text: 'Steer note', steered: true, steerPhase: 'accepted' });
+  const queued: QueuedPromptView[] = [{ id: 'q1', text: 'Queued next', attachmentCount: 0 }];
+
+  it('transitions scheduled, compacting, and settled compaction ahead of unread steers and the queue', async () => {
+    const state = ref<{
+      turns: ChatTurn[];
+      working: boolean;
+      pendingCompaction: { promptId: string; instruction?: string } | null;
+      compaction: { status: 'running'; startedAt?: number } | null;
+    }>({
+      turns: [runningAssistant, injectedSteerTurn, unreadSteer],
+      working: true,
+      pendingCompaction: { promptId: 'c1', instruction: 'keep key decisions' },
+      compaction: null,
+    });
+    app = createApp({
+      render: () => h(ChatPane, {
+        sessionId: 's1',
+        queued,
+        working: state.value.working,
+        turnActive: state.value.working,
+        turns: state.value.turns,
+        pendingCompaction: state.value.pendingCompaction,
+        compaction: state.value.compaction,
+      }),
+    });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.provide(IconResolverKey, iconStub);
+    app.mount(host);
+    await nextTick();
+
+    const following = (a: HTMLElement, b: HTMLElement) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const scheduled = host.querySelector<HTMLElement>('[data-testid="scheduled-compaction-bar"]')!;
+    expect(scheduled.textContent).toContain(msg('composer.compactScheduled'));
+    expect(scheduled.textContent).toContain('keep key decisions');
+    const injectedEl = host.querySelector<HTMLElement>('[data-turn-id="u-injected"]')!;
+    const unreadEl = host.querySelector<HTMLElement>('[data-turn-id="u-steer"]')!;
+    const workingEl = host.querySelector<HTMLElement>('.sending-placeholder')!;
+    const queueEl = host.querySelector<HTMLElement>('.q-stack')!;
+    expect(following(injectedEl, scheduled)).toBe(true);
+    expect(following(scheduled, unreadEl)).toBe(true);
+    expect(following(scheduled, workingEl)).toBe(true);
+    expect(following(scheduled, queueEl)).toBe(true);
+
+    getByRole(scheduled, 'button', { name: msg('composer.cancelScheduledCompact') }).click();
+    expect(cancelScheduledCompaction).toHaveBeenCalledTimes(1);
+
+    state.value = { turns: [runningAssistant, injectedSteerTurn, unreadSteer], working: false, pendingCompaction: null, compaction: { status: 'running', startedAt: Date.now() } };
+    await nextTick();
+    expect(host.querySelector('[data-testid="scheduled-compaction-bar"]')).toBeNull();
+    expect(host.querySelector('.sending-placeholder')).toBeNull();
+    const compacting = host.querySelector<HTMLElement>('[data-testid="live-compaction-bar"]')!;
+    expect(compacting.textContent).toContain(msg('conversation.compacting'));
+    expect(following(compacting, host.querySelector<HTMLElement>('[data-turn-id="u-steer"]')!)).toBe(true);
+    expect(following(compacting, host.querySelector<HTMLElement>('.q-stack')!)).toBe(true);
+
+    const settled = turn({ id: 'c1', role: 'compaction', no: 5, text: '', compaction: { trigger: 'manual', tokensBefore: 55600, tokensAfter: 36100 } });
+    state.value = { turns: [runningAssistant, injectedSteerTurn, settled, { ...unreadSteer, steerPhase: 'injected' }], working: true, pendingCompaction: null, compaction: null };
+    await nextTick();
+    expect(host.querySelector('[data-testid="live-compaction-bar"]')).toBeNull();
+    const divider = host.querySelector<HTMLElement>('.compact-divider--compacted')!;
+    expect(divider.textContent).toContain(msg('conversation.compactedPlain'));
+    expect(following(divider, host.querySelector<HTMLElement>('[data-turn-id="u-steer"]')!)).toBe(true);
   });
 });

@@ -22,6 +22,8 @@ import { createDecorator, type ProvideHandle } from '#/_base/di/instantiation';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { Service } from '#/_base/di/service';
 import { TestInstantiationService } from '#/_base/di/test';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import { stubManagedPolicyService } from '../managedPolicy/stubs';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import {
   type ConfigSchema,
@@ -80,8 +82,8 @@ import {
   resolveAgentTaskConfig,
   resolvePrintBackgroundMode,
   type AgentTaskConfig,
-} from '#/agent/task/configSection';
-import { applyPrintModeConfigDefaults } from '#/agent/task/printDefaults';
+} from '#/features/task/agent/configSection';
+import { applyPrintModeConfigDefaults } from '#/features/task/agent/printDefaults';
 import {
   DEFAULT_SUBAGENT_TIMEOUT_MS,
   resolveSubagentBinding,
@@ -97,7 +99,7 @@ import {
   type SecondaryModelConfig,
   type SubagentConfig,
   wrapSubagentModelError,
-} from '#/session/subagent/configSection';
+} from '#/features/subagent/session/configSection';
 import {
   DEFAULT_SWARM_TIMEOUT_MS,
   resolveSwarmTimeoutMs,
@@ -122,7 +124,7 @@ import {
   McpSectionSchema,
   mcpTunablesFromSection,
   type McpSection,
-} from '#/app/mcpConfig/configSection';
+} from '#/features/mcp/app/mcpConfig/configSection';
 import { MAX_STDIO_MESSAGE_BYTES } from '#/mcpCore/stdio-read-buffer';
 import { ILogService } from '#/_base/log/log';
 import { IHostClock } from '#/os/interface/hostClock';
@@ -147,6 +149,12 @@ const pinnedHostClock: IHostClock = {
   now: () => new Date(),
   timeZone: () => 'Asia/Shanghai',
 };
+
+function configContainer(): TestInstantiationService {
+  const ix = new TestInstantiationService();
+  ix.set(IManagedPolicyService, stubManagedPolicyService());
+  return ix;
+}
 
 describe('Agent config', () => {
   let ctx: TestAgentContext;
@@ -398,7 +406,7 @@ describe('Agent config', () => {
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 0, "step": 1, "source": "tool", "message": { "role": "tool", "content": [ { "type": "text", "text": "original-result" } ], "toolCallId": "call_lookup", "attributes": { "source": "tool" } } } }
       [emit] context.spliced             { "time": "<time>", "agentId": "main", "start": 2, "deleteCount": 0, "messages": [ { "role": "tool", "content": [ { "type": "text", "text": "original-result" } ], "toolCallId": "call_lookup" } ] }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "step.ended", "turnId": 0, "step": 1, "outcome": { "type": "continue" }, "timing": {}, "llmTiming": {} } }
-      [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-1>", "turnId": "0", "step": 1, "finishReason": "tool_use", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "testkit-0", "providerFinishReason": "tool_calls", "rawFinishReason": "tool_calls" }, "time": "<time>" }
+      [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-1>", "turnId": "0", "step": 1, "finishReason": "tool_use", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "testkit-0", "providerFinishReason": "tool_calls", "rawFinishReason": "tool_calls", "provider": "openai", "model": "mock-model" }, "time": "<time>" }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "step.started", "turnId": 0, "step": 2, "stepId": "<uuid-4>" } }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "prompt.reminded", "message": { "role": "user", "content": [ { "type": "text", "text": "<date-reminder>" } ], "attributes": { "origin": { "kind": "injection", "variant": "date_change", "disclosure": { "kind": "date", "renderGeneration": 2, "localDate": "<date>", "timeZone": "<time-zone>" } } } } } }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 0, "step": 2, "source": "remind", "message": { "role": "user", "content": [ { "type": "text", "text": "<date-reminder>" } ], "attributes": { "origin": { "kind": "injection", "variant": "date_change", "disclosure": { "kind": "date", "renderGeneration": 2, "localDate": "<date>", "timeZone": "<time-zone>" } } } } } }
@@ -420,7 +428,7 @@ describe('Agent config', () => {
       [wire] usage.record                { "agentId": "main", "model": "mock-model", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "usageScope": "turn", "time": "<time>" }
       [emit] agent.status.updated        { "time": "<time>", "agentId": "main", "usage": { "byModel": { "mock-model": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } }, "total": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "currentTurn": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } } }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "step.ended", "turnId": 0, "step": 2, "outcome": { "type": "done" }, "timing": {}, "llmTiming": {} } }
-      [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-4>", "turnId": "0", "step": 2, "finishReason": "end_turn", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "testkit-1", "providerFinishReason": "completed", "rawFinishReason": "stop" }, "time": "<time>" }
+      [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-4>", "turnId": "0", "step": 2, "finishReason": "end_turn", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "testkit-1", "providerFinishReason": "completed", "rawFinishReason": "stop", "provider": "openai", "model": "mock-model" }, "time": "<time>" }
       [wire] turn.ended                  { "agentId": "main", "turnId": 0, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" }, { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 2, "role": "step" } ], "continuation": "none", "time": "<time>" }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "turn.ended", "turnId": 0, "outcome": { "type": "done" }, "continuation": "none", "stopReason": "completed" }, "committed": { "type": "turn.ended", "time": "<time>", "agentId": "main", "turnId": 0, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" }, { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 2, "role": "step" } ], "continuation": "none" } }
     `);
@@ -464,7 +472,7 @@ describe('Agent config', () => {
       [wire] usage.record                { "agentId": "main", "model": "changed-model", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "usageScope": "turn", "time": "<time>" }
       [emit] agent.status.updated        { "time": "<time>", "agentId": "main", "usage": { "byModel": { "mock-model": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "changed-model": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } }, "total": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "currentTurn": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } } }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "step.ended", "turnId": 1, "step": 1, "outcome": { "type": "done" }, "timing": {}, "llmTiming": {} } }
-      [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-6>", "turnId": "1", "step": 1, "finishReason": "end_turn", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "testkit-2", "providerFinishReason": "completed", "rawFinishReason": "stop" }, "time": "<time>" }
+      [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-6>", "turnId": "1", "step": 1, "finishReason": "end_turn", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "testkit-2", "providerFinishReason": "completed", "rawFinishReason": "stop", "provider": "openai", "model": "changed-model" }, "time": "<time>" }
       [wire] turn.ended                  { "agentId": "main", "turnId": 1, "reason": "completed", "replyModel": { "provider": "openai", "model": "changed-model" }, "modelSteps": [ { "model": "changed-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none", "time": "<time>" }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "turn.ended", "turnId": 1, "outcome": { "type": "done" }, "continuation": "none", "stopReason": "completed" }, "committed": { "type": "turn.ended", "time": "<time>", "agentId": "main", "turnId": 1, "reason": "completed", "replyModel": { "provider": "openai", "model": "changed-model" }, "modelSteps": [ { "model": "changed-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none" } }
     `);
@@ -482,7 +490,7 @@ describe('ConfigService env overlay (live)', () => {
   it('re-applies env bindings on every get()', async () => {
     const env: Record<string, string> = { KIMI_DISABLE_CRON: '0' };
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -504,7 +512,7 @@ describe('ConfigService env overlay (live)', () => {
   it('re-validates an env-bound section only when its env values change', async () => {
     const env: Record<string, string> = {};
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -539,7 +547,7 @@ describe('ConfigService env overlay (live)', () => {
   it('drops a memoized env-bound value when its domain is re-registered by another section', async () => {
     const env: Record<string, string> = { REBOUND_DEMO_ENV: 'x' };
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -571,7 +579,7 @@ describe('ConfigService env overlay (live)', () => {
   it('applies a scalar section env binding and keeps it out of the file', async () => {
     const env: Record<string, string> = {};
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -596,7 +604,7 @@ describe('ConfigService env overlay (live)', () => {
   it('keeps the file value when a scalar section env value fails to parse', async () => {
     const env: Record<string, string> = {};
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -621,7 +629,7 @@ describe('ConfigService env overlay (live)', () => {
   it('keeps the Kimi effort force separate from the configured effort', async () => {
     const env: Record<string, string> = { KIMI_MODEL_THINKING_EFFORT: 'max' };
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -642,7 +650,7 @@ describe('ConfigService env overlay (live)', () => {
 
   it('strips the Kimi effort force before persisting thinking config', async () => {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg'));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -663,7 +671,7 @@ describe('ConfigService env overlay (live)', () => {
 
   it('deletes a scalar section on replace(undefined) — set(undefined) cannot', async () => {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg'));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -688,7 +696,7 @@ describe('ConfigService env overlay (live)', () => {
   it('marks the env-injected flat model ready in the auth legacy summary', async () => {
     const env: Record<string, string> = { KIMI_MODEL_NAME: 'kimi-for-coding' };
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -716,7 +724,7 @@ describe('services config section env bindings', () => {
     disposables: DisposableStore;
   } {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -919,7 +927,7 @@ describe('image config section', () => {
   it('re-applies image env bindings on every get() and ignores invalid env', async () => {
     const env: Record<string, string> = {};
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -951,7 +959,7 @@ describe('image config section', () => {
   it('restores env-owned fields to the raw value on set() while the env var is set', async () => {
     const env: Record<string, string> = { 'KIMI_IMAGE_MAX_EDGE_PX': '1500' };
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     await storage.write(
       '',
@@ -1002,7 +1010,7 @@ describe('tokenCounting config section', () => {
   it('re-applies the env override on every get() and ignores invalid values', async () => {
     const env: Record<string, string> = {};
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -1057,7 +1065,7 @@ describe('loopControl config section', () => {
   it('re-applies loopControl env bindings on every get() and ignores invalid env', async () => {
     const env: Record<string, string> = {};
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -1092,7 +1100,7 @@ describe('loopControl config section', () => {
       [LOOP_MAX_ATTEMPTS_PER_STEP_ENV]: '2',
     };
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     await storage.write(
       '',
@@ -1134,7 +1142,7 @@ describe('loopControl config section', () => {
   it('persists env-bound fields normally when no env var is set', async () => {
     const env: Record<string, string> = {};
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -1156,7 +1164,7 @@ describe('loopControl config section', () => {
   it('does not strip a field whose env value fails to parse', async () => {
     const env: Record<string, string> = { [LOOP_MAX_STEPS_PER_TURN_ENV]: 'abc' };
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -1179,7 +1187,7 @@ describe('loopControl config section', () => {
   it('recomputes env bindings from the env-free base when the env value degrades or is unset', async () => {
     const env: Record<string, string> = {};
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     await storage.write(
       '',
@@ -1218,7 +1226,7 @@ describe('loopControl config section', () => {
   it('warns and ignores the deprecated max_steps_per_run key without rewriting the file', async () => {
     const env: Record<string, string> = { [LOOP_MAX_STEPS_PER_TURN_ENV]: '7' };
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     await storage.write(
       '',
@@ -1255,7 +1263,7 @@ describe('loopControl config section', () => {
   it('preserves unknown on-disk fields across repeated stripped writes', async () => {
     const env: Record<string, string> = { [LOOP_MAX_STEPS_PER_TURN_ENV]: '7' };
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     await storage.write(
       '',
@@ -1287,7 +1295,7 @@ describe('loopControl config section', () => {
   it('rejects the write when the env-masked on-disk value is invalid', async () => {
     const env: Record<string, string> = { [LOOP_MAX_STEPS_PER_TURN_ENV]: '7' };
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     await storage.write(
       '',
@@ -1318,7 +1326,7 @@ describe('loopControl config section', () => {
 describe('config deprecations', () => {
   async function createConfig(env: Record<string, string>, toml?: string) {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     if (toml !== undefined) {
       await storage.write('', 'config.toml', new TextEncoder().encode(toml));
@@ -1475,7 +1483,7 @@ describe('config deprecations', () => {
 
   it('emits onDidChangeDiagnostics on load and again when the warning clears', async () => {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     await storage.write(
       '',
@@ -1522,7 +1530,7 @@ describe('config deprecations', () => {
 describe('malformed models config entries', () => {
   async function createConfig(toml: string) {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     await storage.write('', 'config.toml', new TextEncoder().encode(toml));
     ix.stub(ILogService, stubLog());
@@ -1614,7 +1622,7 @@ describe('malformed models config entries', () => {
 describe('invalid config section warnings', () => {
   async function createConfig(toml: string) {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     await storage.write('', 'config.toml', new TextEncoder().encode(toml));
     ix.stub(ILogService, stubLog());
@@ -1724,7 +1732,7 @@ describe('invalid config section warnings', () => {
 describe('permission config section', () => {
   async function createConfig(storage: InMemoryStorageService, env: Record<string, string>) {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, storage);
@@ -1804,7 +1812,7 @@ describe('task config section', () => {
   it('re-applies the keepAliveOnExit env binding on every get()', async () => {
     const env: Record<string, string> = {};
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -1830,7 +1838,7 @@ describe('task config section', () => {
   it('preserves legacy task limits when the env binding creates a task overlay', async () => {
     const env: Record<string, string> = { [KEEP_ALIVE_ON_EXIT_ENV]: 'true' };
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     await storage.write(
       '',
@@ -1935,7 +1943,7 @@ describe('task config section', () => {
 
   async function createTaskConfig(env: Record<string, string>, toml?: string) {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     if (toml !== undefined) {
       await storage.write('', 'config.toml', new TextEncoder().encode(toml));
@@ -2082,7 +2090,7 @@ describe('task config section', () => {
 describe('applyPrintModeConfigDefaults', () => {
   async function createConfig(env: Record<string, string>, toml?: string) {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     if (toml !== undefined) {
       await storage.write('', 'config.toml', new TextEncoder().encode(toml));
@@ -2253,7 +2261,7 @@ describe('applyPrintModeConfigDefaults', () => {
 describe('swarm config section', () => {
   async function createConfig(env: Record<string, string>, toml?: string) {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     if (toml !== undefined) {
       await storage.write('', 'config.toml', new TextEncoder().encode(toml));
@@ -2338,7 +2346,7 @@ describe('swarm config section', () => {
 describe('subagent config section', () => {
   async function createConfig(env: Record<string, string>, toml?: string) {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     if (toml !== undefined) {
       await storage.write('', 'config.toml', new TextEncoder().encode(toml));
@@ -2928,7 +2936,7 @@ describe('subagent config section', () => {
 
   it('keeps secondaryModelSchema side-effect-free', async () => {
     vi.resetModules();
-    const schema = await import('#/session/subagent/secondaryModelSchema');
+    const schema = await import('#/features/subagent/session/secondaryModelSchema');
     const { getConfigSectionContributions } = await import('#/app/config/configSectionContributions');
 
     expect(getConfigSectionContributions()).toEqual([]);
@@ -3004,7 +3012,7 @@ describe('subagent config section', () => {
 describe('mcp config section', () => {
   async function createConfig(env: Record<string, string>, toml?: string) {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     if (toml !== undefined) {
       await storage.write('', 'config.toml', new TextEncoder().encode(toml));
@@ -3181,7 +3189,7 @@ describe('get() freshness for overlay-written domains', () => {
   it('recomputes overlay values on every get()', async () => {
     const env: Record<string, string> = {};
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
@@ -3213,7 +3221,7 @@ describe('nested env bindings', () => {
   it('does not mutate the env-free base when applying nested bindings', async () => {
     const env: Record<string, string> = {};
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     await storage.write(
       '',
@@ -3308,7 +3316,7 @@ describe('config section collection fold (D12)', () => {
 
   function setupFold(env: Record<string, string>) {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
@@ -3452,7 +3460,7 @@ describe('ConfigService replaceSections', () => {
 
   async function createSectionsConfig(toml = SEED_TOML) {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     await storage.write('', 'config.toml', new TextEncoder().encode(toml));
     ix.stub(ILogService, stubLog());
@@ -3756,7 +3764,7 @@ describe('ConfigService replaceSections', () => {
 describe('ConfigService persistence guards', () => {
   async function createGuardedConfig(toml: string, env: NodeJS.ProcessEnv = {}) {
     const disposables = new DisposableStore();
-    const ix = disposables.add(new TestInstantiationService());
+    const ix = disposables.add(configContainer());
     const storage = new InMemoryStorageService();
     await storage.write('', 'config.toml', new TextEncoder().encode(toml));
     ix.stub(ILogService, stubLog());

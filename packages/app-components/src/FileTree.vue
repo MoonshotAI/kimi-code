@@ -4,7 +4,8 @@ import { useI18n } from 'vue-i18n';
 import type { FsEntry } from '@moonshot-ai/app-core/api';
 import { copyTextToClipboard, fileTypeIcon, isWindowsPath } from '@moonshot-ai/app-core/lib';
 import { RevealInFolderKey, InsertPathMentionKey } from '@moonshot-ai/app-client/contracts';
-import { useWarningsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { useWarningsStore } from '@moonshot-ai/app-client/stores';
 import { Button, Icon, IconButton, Menu, MenuItem, Spinner } from '@moonshot-ai/app-ui';
 import { useAnchoredMenu } from './composables/useAnchoredMenu';
 import { openFileContextMenu } from './chat/fileContextMenu';
@@ -98,6 +99,7 @@ function onRetry(row: FlatRow): void {
 
 const menuRef = ref<InstanceType<typeof Menu> | null>(null);
 const { open: menuOpen, menuStyle, showAnchored, close: closeMenu } = useAnchoredMenu(menuRef);
+const { isLocalWorkspace } = useWorkspaceViews();
 const menuEntry = ref<FsEntry | null>(null);
 const copied = ref(false);
 let copiedTimer: ReturnType<typeof setTimeout> | null = null;
@@ -231,7 +233,7 @@ onBeforeUnmount(() => {
           <Icon :name="copied ? 'check' : 'copy'" size="sm" />
           {{ copied ? t('fileTree.copied') : t('fileTree.copyPath') }}
         </MenuItem>
-        <MenuItem v-if="revealInFolder !== undefined && workspacesStore().isLocalWorkspace" @click="revealRow">
+        <MenuItem v-if="revealInFolder !== undefined && isLocalWorkspace" @click="revealRow">
           <Icon name="folder" size="sm" />
           {{ t('fileTree.reveal') }}
         </MenuItem>

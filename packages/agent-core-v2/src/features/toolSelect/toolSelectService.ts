@@ -15,18 +15,18 @@ import { systemReminderContent, wrapSystemReminder } from '#/features/reminder/s
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { isMcpToolName, type ToolInfo } from '#/tool/toolContract';
-import { toLegacyToolReturn } from '#/tool/executor';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { legacyRejectedResult, runLegacyStarting } from '#/agent/toolExecutor/legacyHooks';
+import { failedToolReturn } from '#/agent/toolExecutor/toolPrepared';
+import { rejectToolCall } from '#/agent/toolExecutor/toolResult';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { IEventBus } from '#/app/event/eventBus';
 import { IConfigService } from '#/app/config/config';
-import { DEFAULT_MCP_STARTUP_WAIT_MS, MCP_SECTION, type McpSection } from '#/app/mcpConfig/configSection';
-import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
-import { mcpToolRemovedMessage } from '#/agent/mcp/tools/mcp';
+import { DEFAULT_MCP_STARTUP_WAIT_MS, MCP_SECTION, type McpSection } from '#/features/mcp/app/mcpConfig/configSection';
+import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
+import { mcpToolRemovedMessage } from '#/features/mcp/agent/tools/mcp';
 import { sanitizeMcpNamePart } from '#/mcpCore/tool-naming';
 import { timeoutOutcome } from '#/_base/utils/promise';
 
@@ -114,21 +114,14 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
         const text = schemaUpdateReloadToolOutput(context.call.name);
         return {
           reject: text,
-          result: toLegacyToolReturn({ output: text, isError: true }, context.call.name),
+          result: failedToolReturn(text),
         };
       },
       starting: (context) => {
         const text = this.describeUnavailableTool(context.call.name);
         return text === undefined
           ? undefined
-          : runLegacyStarting(context, (event) => event.veto({ output: text, isError: true }));
-      },
-      afterExecute: (context) => {
-        if (context.result.outcome.type !== 'failed' || context.result.outcome.error.phase !== 'resolve') {
-          return undefined;
-        }
-        const text = this.describeMissingTool(context.call.name);
-        return text === undefined ? undefined : legacyRejectedResult(context, text);
+          : rejectToolCall(context, { output: text, isError: true });
       },
     }));
   }
@@ -405,6 +398,7 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
 
   private activeTools(origin: ToolSelectTool['origin']): readonly ToolSelectTool[] {
     return this.toolRegistry.list()
+      .filter((info) => this.toolPolicy.isToolSupported(info.name, info.source))
       .map((info) => normalizeTool(info, origin))
       .toSorted((left, right) => left.name.localeCompare(right.name));
   }
@@ -789,7 +783,7 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     return inactiveLoadedToolOutput(name);
   }
 
-  private describeMissingTool(name: string): string | undefined {
+  describeMissingTool(name: string): string | undefined {
     if (this.toolRegistry.resolve(name) !== undefined) return undefined;
     if (
       isMcpToolName(name) &&

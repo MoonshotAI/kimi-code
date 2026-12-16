@@ -888,6 +888,31 @@ describe('filesStore searchFiles', () => {
       expect(apiMock.suggestFilesAtRoots.mock.calls.at(-1)).toEqual([['/repo-fix', '/shared'], ...request]);
     });
 
+    it('does not publish previews from single-root reachability probes', async () => {
+      apiMock.suggestFilesAtRoots.mockImplementation(async (
+        roots: readonly string[],
+        _input: { query: string; limit?: number },
+        opts?: { onPreview?: (result: unknown) => void },
+      ) => {
+        if (roots.includes('/gone')) throw new DaemonApiError({ code: 40409, msg: 'root not found: /gone', requestId: 'r1' });
+        if (roots.length === 1 && roots[0] === '/shared') {
+          opts?.onPreview?.({ items: [{ path: 'probe-relative.txt', name: 'probe-relative.txt', kind: 'file' }], truncated: true });
+        }
+        return atRoots;
+      });
+      workspacesStore().workspaces = [
+        { id: 'wd_repo', root: '/repo', name: 'repo', kind: 'implicit', additionalDirs: ['/gone', '/shared'], sessionCount: 2 },
+      ];
+      selectSession('/repo-fix');
+      const onPreview = vi.fn();
+
+      expect(await searchFiles('notes', { onPreview })).toEqual([
+        { path: 'in-session.txt', name: 'in-session.txt', kind: 'file', matchPositions: undefined },
+        { path: '/shared/extra.txt', name: 'extra.txt', kind: 'file', matchPositions: undefined },
+      ]);
+      expect(onPreview).not.toHaveBeenCalled();
+    });
+
     it('suggests nothing when the working directory is gone', async () => {
       apiMock.suggestFilesAtRoots.mockRejectedValue(
         new DaemonApiError({ code: 40409, msg: 'root not found: /repo-fix', requestId: 'r1' }),

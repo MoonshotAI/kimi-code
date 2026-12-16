@@ -90,6 +90,7 @@ import {
   resolveQuitConfirmResponse,
   setQuitConfirmLocale,
   shouldBlockQuit,
+  shouldBlockRelaunch,
 } from '../../../src/main/app/quit-confirm';
 import { IPC } from '../../../src/main/ipc/ipc-channels';
 
@@ -865,5 +866,45 @@ describe('confirmUpdateRestart', () => {
       expect(await pending).toEqual({ proceed: true, continueSessionIds: ['s1'] });
       expect(mocks.showMessageBox).toHaveBeenCalledOnce();
     });
+  });
+});
+
+describe('shouldBlockRelaunch', () => {
+  const running = (id: string, title: string): unknown => ({ id, title, activity: 'turn' });
+
+  it('sends restart purpose with running session titles in-app and blocks only on cancel', async () => {
+    mocks.isRendererReady.mockReturnValue(true);
+    stubQuitFetch([running('s1', 'Fix login bug')]);
+    const pending = shouldBlockRelaunch(fakeWindow(true));
+    await vi.waitFor(() =>
+      expect(mocks.sendToRenderer).toHaveBeenCalledWith(IPC.quitConfirm, expect.any(Number), ['busy'], {
+        purpose: 'restart',
+        sessionTitles: ['Fix login bug'],
+      }),
+    );
+    const requestId = mocks.sendToRenderer.mock.calls[0]![1] as number;
+    resolveQuitConfirmResponse('cancel', requestId);
+    expect(await pending).toBe(true);
+    expect(mocks.showMessageBox).not.toHaveBeenCalled();
+
+    const confirmed = shouldBlockRelaunch(fakeWindow(true));
+    await vi.waitFor(() => expect(mocks.sendToRenderer).toHaveBeenCalledTimes(2));
+    const secondId = mocks.sendToRenderer.mock.calls[1]![1] as number;
+    resolveQuitConfirmResponse('quit', secondId, true);
+    expect(await confirmed).toBe(false);
+  });
+
+  it('uses restart title and buttons without a continue checkbox in the native fallback', async () => {
+    setQuitConfirmLocale('zh');
+    stubQuitFetch([running('s1', '获取并初始化 fullscreen PR')]);
+    mocks.showMessageBox.mockResolvedValue({ response: 0, checkboxChecked: false });
+    expect(await shouldBlockRelaunch(fakeWindow(true))).toBe(true);
+    const options = mocks.showMessageBox.mock.calls[0]![1] as Record<string, unknown>;
+    expect(options).toMatchObject({
+      message: '重启 Kimi Code？',
+      detail: '以下会话正在进行，重启会中断它们：\n• 获取并初始化 fullscreen PR',
+      buttons: ['取消', '重启'],
+    });
+    expect(options['checkboxLabel']).toBeUndefined();
   });
 });

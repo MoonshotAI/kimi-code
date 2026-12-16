@@ -14,7 +14,7 @@ import {
   type KimiRegionProfile,
   type KimiRegionResolution,
   type KimiRegionResolver,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 
 const MANAGED_KIMI_CODE_PROVIDER_KEY = 'managed:kimi-code';
 

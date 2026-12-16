@@ -1,7 +1,7 @@
 import {
   BusinessMembershipRevokedError,
   OAuthWorkspaceSwitchError,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import {
   BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
   type ManagedWorkspace,

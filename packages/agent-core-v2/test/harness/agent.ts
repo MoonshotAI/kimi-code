@@ -31,7 +31,7 @@ import type {
 import { TurnPrompt } from '#/agent/loop/turnOps';
 import type { PermissionData, PermissionMode } from '#/agent/permissionPolicy/types';
 import type { PermissionRule } from '#/agent/permissionRules/permissionRules';
-import { type ActivatePluginCommandPayload, IAgentPluginCommandService } from '#/agent/pluginCommand/pluginCommand';
+import { type ActivatePluginCommandPayload, IAgentPluginCommandService } from '#/features/plugin/agent/pluginCommand/pluginCommand';
 import { loadAgentsMdForRoots, type LoadedAgentsMd } from '#/agent/profile/context';
 import {
     IAgentProfileService,
@@ -41,7 +41,7 @@ import {
 import type { RunShellCommandInput, RunShellCommandResult } from '#/agent/shellCommand/shellCommand';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
-import type { AgentTaskInfo } from '#/agent/task/task';
+import type { AgentTaskInfo } from '#/features/task/agent/task';
 import { IAgentToolDedupeService } from '#/agent/toolDedupe/toolDedupe';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import type { ToolRegistrationOptions } from '#/agent/toolRegistry/toolRegistry';
@@ -113,6 +113,7 @@ import {
     AgentTaskHistoryService,
     AgentTaskOutputService,
     AgentTaskRequestService,
+    AgentToolResultPipelineService,
     AgentUserToolService,
     BlobStoreService,
     bootstrapSeed,
@@ -132,6 +133,7 @@ import {
     IAgentTaskService,
     IAgentToolActivationService,
     IAgentToolRegistryService,
+    IAgentToolResultPipelineService,
     IAgentUserToolService,
     IAppendLogStore,
     IAppStateService,
@@ -181,7 +183,7 @@ import {
 } from '#/project/sessionLifecycle/sessionLifecycle';
 import { ProjectStateService } from '#/project/state/projectStateService';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
-import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
+import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
 import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
 import { ISessionAgentProfileCatalogSeed } from '#/session/sessionAgentProfileCatalog/agentProfileCatalogSeed';
 import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
@@ -194,11 +196,13 @@ import { IEventDispatcher } from '#/state/eventDispatcher';
 import { EventDispatcherService } from '#/state/eventDispatcherService';
 import type { StateKey } from '#/state/state';
 import type {
-    ExecutableTool,
-    ExecutableToolResult,
+    AnyNativeExecutableTool,
     ToolInfo,
-    ExecutableToolOutput as ToolOutput,
 } from '#/tool/toolContract';
+import type {
+    AgentToolResultData,
+    ToolOutputContent as ToolOutput,
+} from '#/agent/toolExecutor/toolResult';
 import { sliceMainRecordsForFork, type PendingMainWork } from '#/wire/forkTurnSlice';
 import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
 import { flattenChain } from '#/wire/tree/fork';
@@ -238,6 +242,7 @@ interface UndoHistoryPayload { readonly count: number }
 interface UnregisterToolPayload { readonly name: string }
 import { stubAgentIdentity } from '../app/agentIdentity/stubs';
 import { stubClientIdentity } from '../app/bootstrap/stubs';
+import { hostPathClass } from '../mcpCore/stubs';
 import { recordAgentEvents, type RecordedEventEntry } from '../snapshot/events';
 import { createFakeHostFs, createFakeProcessRunner } from '../tools/fixtures/fake-exec';
 
@@ -423,7 +428,7 @@ interface AgentRpcPassthroughAPI {
 
 type PromiseAgentAPI = PromisifyMethods<AgentRpcPassthroughAPI>;
 
-type TestToolResult = ExecutableToolResult & {
+type TestToolResult = AgentToolResultData & {
   readonly content?: unknown;
 };
 
@@ -666,7 +671,7 @@ export function homeDirServices(homeDir: string | undefined): TestAgentServiceOv
   });
 }
 
-export function hostEnvironmentServices(homeDir: string, pathClass: PathClass = 'posix'): TestAgentServiceOverride {
+export function hostEnvironmentServices(homeDir: string, pathClass: PathClass = hostPathClass): TestAgentServiceOverride {
   return appServices((reg) => {
     reg.defineInstance(
       IHostEnvironment,
@@ -1179,7 +1184,7 @@ export class AgentTestContext {
   private runtimeStarted = false;
   private readonly requestLog: SentRequestLog;
   private readonly forkStarts: number[] = [];
-  private readonly testTools = new Map<string, { readonly tool: ExecutableTool; readonly options?: ToolRegistrationOptions }>();
+  private readonly testTools = new Map<string, { readonly tool: AnyNativeExecutableTool; readonly options?: ToolRegistrationOptions }>();
   private testToolRegistry: IAgentToolRegistryService | undefined;
   private resumeCheckSkipReason: string | undefined;
   private expectedResumeBreak: string | undefined;
@@ -1327,6 +1332,7 @@ export class AgentTestContext {
       );
 
     const bootstrap = this.root.accessor.get(IBootstrapService);
+    const root = this.root;
     const workspaceId = 'test-workspace';
     const agentTelemetry = this.root.accessor
       .get(ITelemetryService)
@@ -1353,7 +1359,9 @@ export class AgentTestContext {
             reg.defineInstance(ISessionNotify, {
               _serviceBrand: undefined,
               ready: Promise.resolve(),
-              enabled: notifyUserAvailable(this.root.accessor.get(IFlagService), bootstrap),
+              get enabled() {
+                return notifyUserAvailable(root.accessor.get(IFlagService), bootstrap);
+              },
             });
             reg.defineInstance(ISessionSkillCatalogData, {
               _serviceBrand: undefined,
@@ -1488,6 +1496,10 @@ export class AgentTestContext {
               new SyncDescriptor(AgentExternalHooksService),
             );
             reg.defineDescriptor(
+              IAgentToolResultPipelineService,
+              new SyncDescriptor(AgentToolResultPipelineService),
+            );
+            reg.defineDescriptor(
               IAgentFullCompactionService,
               new SyncDescriptor(AgentFullCompactionService),
             );
@@ -1618,7 +1630,7 @@ export class AgentTestContext {
     return new Proxy(registry, {
       get: (target, property) => {
         if (property === 'register') {
-          return (tool: ExecutableTool, options?: ToolRegistrationOptions) => {
+          return (tool: AnyNativeExecutableTool, options?: ToolRegistrationOptions) => {
             const registration = target.register(tool, options);
             this.testTools.set(tool.name, { tool, options });
             return registration;
@@ -1828,7 +1840,7 @@ export class AgentTestContext {
       }
       case 'user_tool': {
         const payload = interaction.payload as UserToolInteractionPayload;
-        const response = this.createRpcPromise<ExecutableToolResult>();
+        const response = this.createRpcPromise<AgentToolResultData>();
         void response.then(
           (result) => {
             interactions.respond(interaction.id, result);
@@ -1862,6 +1874,7 @@ export class AgentTestContext {
     void this.get(IAgentToolActivationService).activate();
     this.get(IAgentToolDedupeService);
     this.get(IAgentExternalHooksService);
+    this.get(IAgentToolResultPipelineService);
     const tasks = this.get(IAgentTaskService);
     const permission = this.get(IAgentPermissionGate);
     const swarm = this.get(IAgentSwarmService);

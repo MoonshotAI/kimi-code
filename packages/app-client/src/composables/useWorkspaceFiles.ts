@@ -1,10 +1,20 @@
 import { watch } from 'vue';
-import { isDaemonApiError, isFileTooLargeError, type AppSession, type FsEntry, type KimiWebApi, type ReadRequestOptions } from '@moonshot-ai/app-core/api';
+import {
+  isDaemonApiError,
+  isFileTooLargeError,
+  type AppSession,
+  type FsEntry,
+  type KimiWebApi,
+  type ReadRequestOptions,
+  type SuggestFilesOptions,
+} from '@moonshot-ai/app-core/api';
+import type { FileItem } from '@moonshot-ai/app-core/client';
 import { expandWorkspacePathTilde, fileUrlPath, isAbsoluteLocalPath, logWarn, pathRelativeTo, workspaceRootKey } from '@moonshot-ai/app-core/lib';
 import { getClientApi, getDeviceApi } from '../client/api';
 import { filesStore, type FileTreeWorkspaceScope } from '../stores/files';
 import { sessionsStore } from '../stores/sessions';
 import { workspacesStore } from '../stores/workspaces';
+import { useWorkspaceViews } from './useWorkspaceViews';
 import { useWarningActions } from './useWarningActions';
 import type { FileSearch } from './useMentionMenu';
 
@@ -17,13 +27,6 @@ const IMAGE_BLOB_CACHE_MAX_BYTES = 64 * 1024 * 1024;
 
 const imageBlobCache = new Map<string, { url: string; bytes: number }>();
 let imageBlobCacheBytes = 0;
-
-function sessionHostId(session: AppSession | undefined): string | undefined {
-  const wsStore = workspacesStore();
-  if (session?.hostId !== undefined) return session.hostId;
-  const wsId = session === undefined ? wsStore.activeWorkspaceId : wsStore.workspaceIdForSession(session);
-  return wsId ? wsStore.mergedWorkspaces.find((w) => w.id === wsId)?.hostId : undefined;
-}
 
 function isImageTooLargeError(err: unknown): boolean {
   return isFileTooLargeError(err) || (isDaemonApiError(err) && err.code === FS_TOO_LARGE_CODE);
@@ -56,7 +59,7 @@ async function streamImageBlob(key: string, load: () => Promise<Blob>): Promise<
   }
 }
 
-type SuggestRequest = [input: { query: string; limit: number }, options: { signal?: AbortSignal }];
+type SuggestRequest = [input: { query: string; limit: number }, options: SuggestFilesOptions];
 type SuggestResult = Awaited<ReturnType<KimiWebApi['suggestFiles']>>;
 
 function toSessionPullRequest(
@@ -101,19 +104,23 @@ async function suggestAtRoots(
     const [workDir, ...additional] = roots as [string, ...string[]];
     const [input, options] = request;
     const reachable = await Promise.all(
-      additional.map((root) => api.suggestFilesAtRoots([root], { ...input, limit: 1 }, options).then(() => [root], () => [])),
+      additional.map((root) =>
+        api.suggestFilesAtRoots([root], { ...input, limit: 1 }, { signal: options.signal }).then(() => [root], () => []),
+      ),
     );
     return api.suggestFilesAtRoots([workDir, ...reachable.flat()], ...request);
   }
 }
 
 function workspaceMachineApi(workspaceId: string | null | undefined) {
-  return getDeviceApi(workspaceId ? workspacesStore().workspaceById.get(workspaceId)?.hostId : undefined);
+  const { workspaceById } = useWorkspaceViews();
+  return getDeviceApi(workspaceId ? workspaceById.value.get(workspaceId)?.hostId : undefined);
 }
 
 export function useWorkspaceFiles() {
   const store = filesStore();
   const { pushOperationFailure } = useWarningActions();
+  const { activeWorkspaceId, visibleWorkspace, mergedWorkspaces } = useWorkspaceViews();
 
   async function loadGitStatus(sessionId: string, options?: ReadRequestOptions & { root?: string }): Promise<void> {
     if (options?.signal?.aborted) return;
@@ -223,14 +230,14 @@ export function useWorkspaceFiles() {
         allowExternalSymlinks: true,
       });
     }
-    const workspace = workspacesStore().visibleWorkspace;
+    const workspace = visibleWorkspace.value;
     if (!workspace?.root) return null;
     const absolutePath = isAbsoluteLocalPath(path) ? path : `${workspace.root.replace(/[\\/]+$/, '')}/${path}`;
     return getDeviceApi(workspace.hostId).downloadHostFile(absolutePath, opts);
   }
 
   async function readHostFileContent(path: string) {
-    return workspaceMachineApi(workspacesStore().activeWorkspaceId).readHostFileContent(path);
+    return workspaceMachineApi(activeWorkspaceId.value).readHostFileContent(path);
   }
 
   async function probeWorkspacePath(path: string, kind: 'file' | 'folder'): Promise<boolean> {
@@ -238,8 +245,8 @@ export function useWorkspaceFiles() {
     if (!sid) {
       let abs = path;
       if (!isAbsoluteLocalPath(path)) {
-        const wid = workspacesStore().activeWorkspaceId;
-        const root = wid ? workspacesStore().mergedWorkspaces.find((w) => w.id === wid)?.root : undefined;
+        const wid = activeWorkspaceId.value;
+        const root = wid ? mergedWorkspaces.value.find((w) => w.id === wid)?.root : undefined;
         if (!root) return true;
         abs = `${root.replace(/[\\/]+$/, '')}/${path}`;
       }
@@ -295,6 +302,12 @@ export function useWorkspaceFiles() {
       pushOperationFailure('revealFile', err, { sessionId: sid });
       return false;
     }
+  }
+
+  function sessionHostId(session: AppSession | undefined): string | undefined {
+    if (session?.hostId !== undefined) return session.hostId;
+    const wsId = session === undefined ? activeWorkspaceId.value : workspacesStore().workspaceIdForSession(session);
+    return wsId ? mergedWorkspaces.value.find((w) => w.id === wsId)?.hostId : undefined;
   }
 
   async function resolveLocalImage(candidate: string): Promise<string | null> {
@@ -362,17 +375,26 @@ export function useWorkspaceFiles() {
     const root = options?.root;
     const workspaceId =
       session === undefined
-        ? workspacesStore().activeWorkspaceId
+        ? activeWorkspaceId.value
         : workspacesStore().workspaceIdForSession(session);
     if (!(root ?? workspaceId)) return [];
     const roots = root === undefined ? (session === undefined ? [] : rootsUnlessInPrimary(session)) : [root];
-    const request: SuggestRequest = [{ query, limit: 20 }, { signal: options?.signal }];
+    const toFileItems = (result: SuggestResult): FileItem[] =>
+      result.items.map((item) => ({ path: item.path, name: item.name, kind: item.kind, matchPositions: item.matchPositions }));
+    const onPreview = options?.onPreview;
+    const request: SuggestRequest = [
+      { query, limit: 20 },
+      {
+        signal: options?.signal,
+        onPreview: onPreview === undefined ? undefined : (result) => onPreview(toFileItems(result)),
+      },
+    ];
     try {
-      const { items } =
+      const result =
         roots.length > 0
           ? await suggestAtRoots(workspaceMachineApi(workspaceId), roots, ...request)
           : await suggestInWorkspace(workspaceId!, ...request);
-      return items.map((item) => ({ path: item.path, name: item.name, kind: item.kind, matchPositions: item.matchPositions }));
+      return toFileItems(result);
     } catch {
       return [];
     }

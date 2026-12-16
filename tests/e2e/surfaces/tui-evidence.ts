@@ -153,3 +153,8 @@ export function worktreeLayer(viewport: readonly string[]): WorktreeLayer | unde
 function withoutDialogBorder(line: string): string {
   return line.replace(/^│/, '').replace(/│\s*$/, '').trimEnd();
 }
+
+export function hasTaskAbove(rows: readonly string[]): boolean {
+  const selected = rows.findIndex(line => line.trimStart().startsWith('│❯ '));
+  return selected > 0 && rows.slice(0, selected).some(line => /^\s*│ {2}[^\s│]/.test(line));
+}

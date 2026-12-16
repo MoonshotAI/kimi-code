@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { createDecorator } from '#/_base/di/instantiation';
-import { type AgentTool } from '#/tool/toolContract';
+import { type NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
 
 export const PROMPT_TEMPLATE_PLACEHOLDER = '{{item}}';
 export const MAX_AGENT_SWARM_SUBAGENTS = 128;
@@ -56,5 +56,5 @@ export type AgentSwarmToolInput = z.infer<typeof AgentSwarmToolInputSchema>;
 export const SWARM_RESUME_ONLY_WITH_MODEL_UNAVAILABLE =
   'Cannot set model when resuming existing agents without items. Resumed subagents keep their existing model.';
 
-export interface IAgentSwarmTool extends AgentTool<AgentSwarmToolInput> { readonly _serviceBrand: undefined }
+export interface IAgentSwarmTool extends NativeAgentTool<AgentSwarmToolInput> { readonly _serviceBrand: undefined }
 export const IAgentSwarmTool = createDecorator<IAgentSwarmTool>('agentSwarmTool');

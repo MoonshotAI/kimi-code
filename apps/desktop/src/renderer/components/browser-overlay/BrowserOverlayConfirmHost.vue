@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onUnmounted, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
+import { confirmMessageText, useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import { registerBrowserOverlayDialog } from '../../lib/browserOverlayDialog';
 
 const props = defineProps<{ active: boolean }>();
@@ -26,7 +26,7 @@ watch(
     }
     dialog.show({
       title: request.title,
-      message: request.message,
+      message: confirmMessageText(request),
       confirmLabel: request.confirmLabel ?? t('common.confirm'),
       cancelLabel: request.cancelLabel ?? t('common.cancel'),
       closeLabel: t('common.close'),

@@ -1,6 +1,8 @@
 import { ref } from 'vue';
-import { useKimiWebClient as realClient } from '../../../../../packages/app-client/src/client/useKimiWebClient';
+import { startKimiClient, useKimiWebClient as realClient } from '../../../../../packages/app-client/src/client/useKimiWebClient';
 export * from '../../../../../packages/app-client/src/client/index';
+
+startKimiClient();
 
 export const turns = ref([]);
 export const tasks = ref([]);

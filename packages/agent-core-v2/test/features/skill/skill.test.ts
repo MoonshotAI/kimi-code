@@ -15,7 +15,7 @@ import {
   ISkillTool,
   SkillToolInputSchema,
 } from '#/features/skill/tools/skill';
-import { executeTool } from '../../tools/fixtures/execute-tool';
+import { executeTool, toolResultText } from '../../tools/fixtures/execute-tool';
 import { stubSkill } from './catalog/stubs';
 import {
   InMemoryWireRecordPersistence,
@@ -195,10 +195,11 @@ describe('SkillTool', () => {
       toolContext({ skill: 'missing' }),
     );
 
-    expect(result).toMatchObject({
-      isError: true,
-      output: 'Skill "missing" not found in the current skill listing.',
+    expect(result.outcome).toMatchObject({
+      type: 'failed',
+      error: { reason: 'Skill "missing" not found in the current skill listing.' },
     });
+    expect(toolResultText(result)).toBe('Skill "missing" not found in the current skill listing.');
   });
 
   it('returns a tool error when the skill is disabled by config', async () => {
@@ -214,10 +215,11 @@ describe('SkillTool', () => {
       toolContext({ skill: 'commit' }),
     );
 
-    expect(result).toMatchObject({
-      isError: true,
-      output: 'Skill "commit" is disabled.',
+    expect(result.outcome).toMatchObject({
+      type: 'failed',
+      error: { reason: 'Skill "commit" is disabled.' },
     });
+    expect(toolResultText(result)).toBe('Skill "commit" is disabled.');
     expect(ctx.context.history()).toHaveLength(0);
   });
 
@@ -229,10 +231,13 @@ describe('SkillTool', () => {
       toolContext({ skill: 'private' }),
     );
 
-    expect(result).toMatchObject({
-      isError: true,
-      output: 'Skill "private" can only be triggered by the user (model invocation is disabled).',
+    expect(result.outcome).toMatchObject({
+      type: 'failed',
+      error: { reason: 'Skill "private" can only be triggered by the user (model invocation is disabled).' },
     });
+    expect(toolResultText(result)).toBe(
+      'Skill "private" can only be triggered by the user (model invocation is disabled).',
+    );
   });
 
   it('rejects non-inline skill types in the current v1 runtime', async () => {
@@ -243,10 +248,13 @@ describe('SkillTool', () => {
       toolContext({ skill: 'flow-only' }),
     );
 
-    expect(result).toMatchObject({
-      isError: true,
-      output: 'Skill "flow-only" is not an inline skill and cannot be invoked by the model in v1.',
+    expect(result.outcome).toMatchObject({
+      type: 'failed',
+      error: { reason: 'Skill "flow-only" is not an inline skill and cannot be invoked by the model in v1.' },
     });
+    expect(toolResultText(result)).toBe(
+      'Skill "flow-only" is not an inline skill and cannot be invoked by the model in v1.',
+    );
   });
 
   it('loads inline skills through the model-tool wrapper and truncates oversized content', async () => {
@@ -260,10 +268,9 @@ describe('SkillTool', () => {
       toolContext({ skill: 'oversized', args: 'src/app.ts' }),
     );
 
-    expect(result).toMatchObject({
-      output: 'Skill "oversized" loaded inline. Follow its instructions.',
-    });
-    expect(result.output).not.toContain('HEAD_MARKER');
+    expect(result.outcome).toEqual({ type: 'success' });
+    expect(toolResultText(result)).toBe('Skill "oversized" loaded inline. Follow its instructions.');
+    expect(toolResultText(result)).not.toContain('HEAD_MARKER');
     expect(ctx.context.history()).toHaveLength(0);
 
     await ctx.restorePersisted();

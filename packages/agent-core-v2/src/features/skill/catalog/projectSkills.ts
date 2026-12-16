@@ -2,7 +2,7 @@ import type { ServicesAccessor } from '#/_base/di/instantiation';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { IFlagService } from '#/app/flag/flag';
-import { IPluginService } from '#/app/plugin/plugin';
+import { IPluginService } from '#/features/plugin/app/plugin';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 
 import { visibleBuiltinSkills } from './builtin/builtin';

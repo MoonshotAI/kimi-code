@@ -435,3 +435,135 @@ describe('loop holds and quiesceAndClose', () => {
     expect(delays).toContain(0);
   });
 });
+
+describe('loop prompt queue', () => {
+  it('moves only queued normal prompts and notifies queue changes across the lifecycle', async () => {
+    const snapshots: string[][] = [];
+    const loop = createLoop({
+      requester: fullRequester(() => done('reply')),
+      executor,
+    });
+    const ids = (): string[] => loop.state.inbox.normal.map((message) => message.attributes!.promptId!);
+    loop.onDidChangeQueue(() => snapshots.push(ids()));
+    try {
+      const gate = loop.acquireGate()!;
+      loop.submit(createUserMessage('A', { promptId: 'p_a' }));
+      loop.submit(createUserMessage('B', { promptId: 'p_b' }));
+      loop.submit(createUserMessage('C', { promptId: 'p_c' }));
+      expect(loop.moveQueued('p_c', 'p_a')).toBe(true);
+      expect(ids()).toEqual(['p_c', 'p_a', 'p_b']);
+      expect(loop.moveQueued('p_c')).toBe(true);
+      expect(ids()).toEqual(['p_a', 'p_b', 'p_c']);
+      expect(loop.moveQueued('p_b', 'p_b')).toBe(true);
+      expect(loop.moveQueued('missing', 'p_a')).toBe(false);
+      expect(loop.moveQueued('p_a', 'missing')).toBe(false);
+      expect(() => loop.moveQueued(1 as unknown as string)).toThrow(TypeError);
+      expect(() => loop.moveQueued('p_a', 1 as unknown as string)).toThrow(TypeError);
+
+      loop.cancel('p_b');
+      expect(ids()).toEqual(['p_a', 'p_c']);
+      expect(snapshots).toEqual([
+        ['p_a'],
+        ['p_a', 'p_b'],
+        ['p_a', 'p_b', 'p_c'],
+        ['p_c', 'p_a', 'p_b'],
+        ['p_a', 'p_b', 'p_c'],
+        ['p_a', 'p_c'],
+      ]);
+
+      gate.dispose();
+      await loop.waitForIdle();
+      expect(ids()).toEqual([]);
+      expect(snapshots.at(-2)).toEqual(['p_c']);
+      expect(snapshots.at(-1)).toEqual([]);
+      expect(loop.moveQueued('p_a')).toBe(false);
+    } finally {
+      await loop.close();
+    }
+  });
+
+  it('pauses queued prompts at the turn boundary while gated and resumes in the moved order on release', async () => {
+    const entered = deferred();
+    const release = deferred();
+    const seen: string[] = [];
+    const continuations: (string | undefined)[] = [];
+    const loop = createLoop({
+      requester: fullRequester(async (request) => {
+        const text = extractText(request.content.messages.at(-1)!);
+        seen.push(text);
+        if (text === 'A') {
+          entered.resolve();
+          await release.promise;
+        }
+        return done(`reply:${text}`);
+      }),
+      executor,
+    });
+    try {
+      loop.subscribe((event) => {
+        if (event.type === 'turn.ended') continuations.push(event.continuation);
+      });
+      loop.submit(createUserMessage('A', { promptId: 'p_a' }));
+      await entered.promise;
+      const gate = loop.acquireGate()!;
+      loop.submit(createUserMessage('B', { promptId: 'p_b' }));
+      loop.submit(createUserMessage('C', { promptId: 'p_c' }));
+      expect(loop.moveQueued('p_c', 'p_b')).toBe(true);
+      release.resolve();
+      await loop.waitForIdle();
+      expect(seen).toEqual(['A']);
+      expect(continuations).toEqual(['turn']);
+      expect(loop.state.inbox.normal.map((message) => message.attributes?.promptId)).toEqual(['p_c', 'p_b']);
+      expect(loop.state.hasPendingWork).toBe(true);
+
+      gate.dispose();
+      await loop.waitForIdle();
+      expect(seen).toEqual(['A', 'C', 'B']);
+      expect(continuations).toEqual(['turn', 'turn', 'none']);
+      expect(loop.state.hasPendingWork).toBe(false);
+    } finally {
+      await loop.close();
+    }
+  });
+
+  it('runs steered queued prompts and sendNow messages ahead of remaining normal prompts', async () => {
+    const entered = deferred();
+    const release = deferred();
+    const seen: string[] = [];
+    const continuations: (string | undefined)[] = [];
+    const loop = createLoop({
+      requester: fullRequester(async (request) => {
+        const userTexts = request.content.messages
+          .filter((message) => message.role === 'user')
+          .map((message) => extractText(message));
+        const text = userTexts.at(-1)!;
+        seen.push(text);
+        if (text === 'A') {
+          entered.resolve();
+          await release.promise;
+        }
+        return done(`reply:${text}`);
+      }),
+      executor,
+    });
+    try {
+      loop.subscribe((event) => {
+        if (event.type === 'turn.ended') continuations.push(event.continuation);
+      });
+      loop.submit(createUserMessage('A', { promptId: 'p_a' }));
+      await entered.promise;
+      loop.submit(createUserMessage('B', { promptId: 'p_b' }));
+      loop.submit(createUserMessage('C', { promptId: 'p_c' }));
+      loop.steer(['p_c']);
+      loop.sendNow(createUserMessage('D', { promptId: 'p_d' }));
+      release.resolve();
+      await loop.waitForIdle();
+      expect(seen).toEqual(['A', 'D', 'B']);
+      expect(loop.state.messages.filter((message) => message.role === 'user').map((message) => extractText(message)))
+        .toEqual(['A', 'C', 'D', 'B']);
+      expect(continuations).toEqual(['turn', 'turn', 'turn', 'none']);
+    } finally {
+      await loop.close();
+    }
+  });
+});

@@ -46,8 +46,7 @@ export {
   trackMenuSurface,
 } from './composables/menuStack';
 export { ensurePointerTracking, isSyntheticPointerMove } from './composables/pointerMovement';
-export { installImeCompositionLatch, isImeKeyEvent } from './composables/imeComposition';
-export { useImeComposition } from './composables/useImeComposition';
+export { isImeKeyEvent, resetImeComposition } from './composables/imeComposition';
 export {
   dragOverlayScrollbarThumb,
   overlayScrollbarThumb,
