@@ -1090,7 +1090,8 @@ class ScenarioSession {
           this.stepRequests.push({ step: number, before, after: this.requestCount() });
         }
         if (REBUILDS.has(verb)) this.rebuilds.push({ step: `${number} ${title}`, before, after: this.requestCount() });
-        if (verbSpec(verb).checksInterface) this.interfaceChecks += 1;
+        const checksAbsence = verb === 'expectTranscript' && args[1] === 0;
+        if (verbSpec(verb).checksInterface && !checksAbsence) this.interfaceChecks += 1;
         if (this.frames === 'every-step') await this.show(`${number} ${title}之后`, client);
       },
       stepOptions({ action: client === undefined ? verb : `${OTHER_CLIENTS[client.kind].action}.${verb}`, step: number, args: plainValue(args) }, location),

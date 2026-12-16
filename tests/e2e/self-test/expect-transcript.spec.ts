@@ -43,6 +43,7 @@ selfTest('expectTranscript', {
         await product.waitIdle();
         await product.expectTranscript('Ask early.');
         await product.expectTranscript('An early answer.');
+        await expect(product.expectTranscript('Ask early.', 0)).rejects.toMatchObject({ text: 'Ask early.', count: 1 });
         await product.expectReply('A later answer.');
       },
     },
@@ -107,6 +108,7 @@ selfTest('expectTranscript', {
         await product.send('Answer once.');
         await product.waitIdle();
         await expect(product.expectTranscript('An answer nobody gave.')).rejects.toThrow('did not find');
+        await product.expectTranscript('An answer nobody gave.', 0);
         await product.expectTranscript('Only this answer.');
       },
     },
@@ -118,6 +120,7 @@ selfTest('expectTranscript', {
         await product.send('Answer the second time.');
         await product.waitIdle();
         await expect(product.expectTranscript('A repeated answer.')).rejects.toThrow('2 times');
+        await expect(product.expectTranscript('A repeated answer.', 0)).rejects.toMatchObject({ text: 'A repeated answer.', count: 2 });
         await product.expectReply('A repeated answer.');
       },
     },
