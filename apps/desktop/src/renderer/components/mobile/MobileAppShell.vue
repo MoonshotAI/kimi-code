@@ -1304,18 +1304,7 @@ body.m-duo-wide .app.mobile > .con {
   justify-self: start;
   margin: 4px 0 0 6px;
 }
-.app.mobile .con.mobile .composer-card .ctx-card {
-  position: fixed;
-  left: 12px;
-  right: 12px;
-  bottom: 140px;
-  top: auto;
-  width: auto;
-  max-width: none;
-  max-height: 50vh;
-  overflow-y: auto;
-  z-index: var(--z-dropdown);
-}
+
 
 /* Draft worktree / project pills above input */
 .app.mobile .con.mobile .ws-pill-row {

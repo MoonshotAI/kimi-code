@@ -65,7 +65,7 @@ import { composerSnapshotDocument, docToText } from '@moonshot-ai/app-composer/m
 import type { NativeMenuItem } from '@moonshot-ai/app-core/native-menu';
 import { measureNaturalWidth, prepareWithSegments } from '@chenglou/pretext';
 import { v4 as randomUUID } from 'uuid';
-import { computed, inject, nextTick, onMounted, onUnmounted, ref, shallowRef, useId, watch, watchEffect } from 'vue';
+import { computed, h, inject, nextTick, onMounted, onUnmounted, ref, shallowRef, useId, watch, watchEffect } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { MANAGED_KIMI_CODE_PROVIDER_ID, type AppModel, type ReadRequestOptions, type SessionContextSummary, type ThinkingLevel } from '@moonshot-ai/app-core/api';
 import type { ModelSelectMenuAction, ModelSelectMenuPayload } from '@moonshot-ai/app-core/model-select-menu';
@@ -2502,6 +2502,23 @@ function toggleCtxCard(): void {
   }
 }
 
+function ContextSummaryContent() {
+  return h(ContextSummaryBody, {
+    snapshot: ctxSnapshot.value,
+    ctxUsed: status.value?.ctxUsed,
+    ctxMax: status.value?.ctxMax,
+    loading: ctxLoading.value,
+    error: ctxError.value,
+    canCompact: canCompactContext.value,
+    compactPhase: compactPhase.value,
+    canOpenDetail: canOpenContextDetail.value,
+    showDivider: true,
+    onCompact: handleCompactFromCard,
+    onCancelCompact: handleCancelScheduledCompact,
+    onOpenDetail: handleOpenContextDetail,
+  });
+}
+
 function closeCtxCard(): void {
   ctxCardOpen.value = false;
   if (!hasAnyToolbarMenuOpen()) {
@@ -2659,7 +2676,8 @@ function onDocClick(e: MouseEvent): void {
   const target = e.target as Node;
   const insideToolbar = toolbarRef.value?.contains(target) ?? false;
   const insideAddMenu = addMenuRef.value?.contains(target) ?? false;
-  if (!insideToolbar && !insideAddMenu) {
+  const insideCtxSheet = target instanceof Element && target.closest('.m-ctx-sheet-body') !== null;
+  if (!insideToolbar && !insideAddMenu && !insideCtxSheet) {
     closeDropdown();
     closePermDropdown();
     closeCtxCard();
@@ -3361,6 +3379,7 @@ function clampPermissionMenuToViewport(): void {
 }
 
 function clampCtxCardToViewport(): void {
+  if (isMobile.value) return;
   clampToolbarPopupToViewport({
     menu: menuElement(ctxCardRef.value),
     anchor: ctxBtnRef.value,
@@ -3871,7 +3890,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
 
         <Transition name="ui-menu-pop">
           <Menu
-            v-if="ctxCardOpen && status && !isSideChat"
+            v-if="!isMobile && ctxCardOpen && status && !isSideChat"
             ref="ctxCardRef"
             role="dialog"
             class="ctx-card"
@@ -3885,20 +3904,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
               <span class="ctx-card-title">{{ t('inspector.title') }}</span>
             </div>
 
-            <ContextSummaryBody
-              :snapshot="ctxSnapshot"
-              :ctx-used="status.ctxUsed"
-              :ctx-max="status.ctxMax"
-              :loading="ctxLoading"
-              :error="ctxError"
-              :can-compact="canCompactContext"
-              :compact-phase="compactPhase"
-              :can-open-detail="canOpenContextDetail"
-              show-divider
-              @compact="handleCompactFromCard"
-              @cancel-compact="handleCancelScheduledCompact"
-              @open-detail="handleOpenContextDetail"
-            />
+            <ContextSummaryContent />
           </Menu>
         </Transition>
       </div>
@@ -4049,6 +4055,15 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
           />
           <Kbd v-else-if="item.shortcutKeys?.length" class="am-shortcut" :keys="item.shortcutKeys" />
         </div>
+      </div>
+    </BottomSheet>
+    <BottomSheet
+      :model-value="isMobile && ctxCardOpen && Boolean(status) && !isSideChat"
+      :title="t('inspector.title')"
+      @update:model-value="(open) => { if (!open) closeCtxCard(); }"
+    >
+      <div v-if="status" class="m-ctx-sheet-body">
+        <ContextSummaryContent />
       </div>
     </BottomSheet>
   </Teleport>
@@ -5293,6 +5308,14 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
     width: var(--touch-target-min);
     height: var(--touch-target-min);
   }
+}
+</style>
+
+<style scoped>
+.m-ctx-sheet-body {
+  padding: var(--space-1) var(--space-4) calc(var(--space-4) + var(--safe-bottom, 0px));
+  font-family: var(--font-ui);
+  color: var(--color-text);
 }
 </style>
 

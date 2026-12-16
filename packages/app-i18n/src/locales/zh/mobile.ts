@@ -52,4 +52,5 @@ export default {
   usageLabel: '用量',
   newChatTitle: '新会话',
   openDevicesPage: '管理所有设备',
+  buildCommitLabel: '更新',
 } as const;

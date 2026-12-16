@@ -52,4 +52,5 @@ export default {
   usageLabel: 'Usage',
   newChatTitle: 'New chat',
   openDevicesPage: 'Manage all devices',
+  buildCommitLabel: 'Build',
 } as const;

@@ -7,23 +7,32 @@ import { showWorkspaceSwitchFailureToast } from '../../lib/workspaceSwitchToast'
 import type { ColorScheme, FontScale } from '@moonshot-ai/app-client/client';
 import { toast, useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { effortSwitchStore } from '@moonshot-ai/app-client/stores';
-import { runningSendModeOptions, useConfirmDialog, useRunningSendMode } from '@moonshot-ai/app-client/composables';
-import type { RunningSendMode, SettingsHighlightKey } from '@moonshot-ai/app-client/composables';
+import { runningSendModeOptions, useActivityRunFolding, useBrowserTabTitle, useConfirmDialog, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client/composables';
 import {
   isRcLocation,
   managedWorkspaceDisplayName,
   quotaUsageRows,
   usagePercent,
 } from '@moonshot-ai/app-core/lib';
-import { BottomSheet, ProvidersPanel } from '@moonshot-ai/app-components';
+import { BottomSheet, BrowserTabTitleSetting, KimiCodeWordmark, ProvidersPanel } from '@moonshot-ai/app-components';
 import LanguageSwitcher from '../settings/LanguageSwitcher.vue';
 import PlanUsageCard from '../settings/PlanUsageCard.vue';
-import { Avatar, Button, Icon, SegmentedControl, Spinner } from '@moonshot-ai/app-ui';
+import { Avatar, Button, Icon, SegmentedControl, Spinner, Switch } from '@moonshot-ai/app-ui';
 
 const { t } = useI18n();
 const { isConfirmOpen } = useConfirmDialog();
 
 const { runningSendMode, setRunningSendMode } = useRunningSendMode();
+const { turnFolding, setTurnFolding } = useTurnFolding();
+const { activityRunFolding, setActivityRunFolding } = useActivityRunFolding();
+const { segments: tabTitleSegments } = useBrowserTabTitle();
+
+const tabTitleSummary = computed(() =>
+  tabTitleSegments.value
+    .filter((s) => s.enabled)
+    .map((s) => (s.id === 'workspace' ? t('settings.browserTabTokenProject') : t('settings.browserTabTokenSession')))
+    .join(' · ') || '—',
+);
 
 function onRunningSendModeChange(mode: RunningSendMode): void {
   setRunningSendMode(mode);
@@ -74,6 +83,7 @@ type SubpageView =
   | 'usage'
   | 'appearance'
   | 'runningSend'
+  | 'tabTitle'
   | 'providers';
 
 const view = ref<SubpageView>('main');
@@ -112,6 +122,7 @@ const sheetTitle = computed(() => {
   if (view.value === 'usage') return t('settings.planUsage.title');
   if (view.value === 'appearance') return t('theme.colorSchemeLabel');
   if (view.value === 'runningSend') return t('settings.runningSendMode');
+  if (view.value === 'tabTitle') return t('settings.browserTabTitle');
   if (view.value === 'providers') return t('settings.tabs.providers');
   return '';
 });
@@ -139,6 +150,14 @@ const themeLabel = computed(() => {
 const runningSendLabel = computed(() => {
   return runningSendMode.value === 'queue' ? t('settings.runningSendQueue') : t('settings.runningSendSteer');
 });
+
+const appVersionText =
+  typeof __KIMI_CLIENT_VERSION__ === 'string' && __KIMI_CLIENT_VERSION__.trim()
+    ? __KIMI_CLIENT_VERSION__
+    : (props.serverVersion || '-');
+
+const commitShaText =
+  typeof __KIMI_COMMIT_SHA__ === 'string' ? __KIMI_COMMIT_SHA__.trim().slice(0, 8) : '';
 
 const homeUsagePct = ref<string | null>(null);
 let usageSeq = 0;
@@ -311,9 +330,34 @@ function onLogout(): void {
           </button>
           <div class="pref-inset-sep" />
 
+          <div class="pref-row pref-line-btn">
+            <span class="pref-row-main">
+              <span class="pref-line-label">{{ t('settings.turnFolding') }}</span>
+              <span class="pref-row-sub">{{ t('settings.turnFoldingHint') }}</span>
+            </span>
+            <Switch :model-value="turnFolding" :label="t('settings.turnFolding')" @update:model-value="setTurnFolding" />
+          </div>
+          <div class="pref-inset-sep" />
+
+          <div class="pref-row pref-line-btn">
+            <span class="pref-row-main">
+              <span class="pref-line-label">{{ t('settings.activityRunFolding') }}</span>
+              <span class="pref-row-sub">{{ t('settings.activityRunFoldingHint') }}</span>
+            </span>
+            <Switch :model-value="activityRunFolding" :label="t('settings.activityRunFolding')" @update:model-value="setActivityRunFolding" />
+          </div>
+          <div class="pref-inset-sep" />
+
           <button type="button" class="pref-row pref-line-btn" @click="view = 'runningSend'">
             <span class="pref-row-main row-inline">{{ t('settings.runningSendMode') }}</span>
             <span class="pref-line-val">{{ runningSendLabel }}</span>
+            <Icon class="pref-chev" name="chevron-right" size="sm" aria-hidden="true" />
+          </button>
+          <div class="pref-inset-sep" />
+
+          <button type="button" class="pref-row pref-line-btn" @click="view = 'tabTitle'">
+            <span class="pref-row-main row-inline">{{ t('settings.browserTabTitle') }}</span>
+            <span class="pref-line-val">{{ tabTitleSummary }}</span>
             <Icon class="pref-chev" name="chevron-right" size="sm" aria-hidden="true" />
           </button>
           <div class="pref-inset-sep" />
@@ -322,6 +366,12 @@ function onLogout(): void {
             <span class="pref-line-label">{{ t('sidebar.language') }}</span>
             <LanguageSwitcher size="sm" panel="mobile_settings" />
           </div>
+        </div>
+
+        <div class="m-pref-version">
+          <KimiCodeWordmark class="m-pref-wordmark" />
+          <div class="m-pref-ver-num">{{ appVersionText }}</div>
+          <div v-if="commitShaText" class="m-pref-ver-sha">{{ t('mobile.buildCommitLabel') }} {{ commitShaText }}</div>
         </div>
       </div>
 
@@ -455,6 +505,12 @@ function onLogout(): void {
         </div>
       </div>
 
+      <div v-if="view === 'tabTitle'" class="pref-sub">
+        <div class="card pref-bt-sub-card">
+          <BrowserTabTitleSetting source-panel="mobile_settings" />
+        </div>
+      </div>
+
       <div v-if="view === 'providers'" class="pref-sub">
         <ProvidersPanel @login="emit('login')" />
       </div>
@@ -487,6 +543,26 @@ function onLogout(): void {
   background: var(--color-surface-raised);
   border-radius: var(--radius-xl);
   overflow: hidden;
+}
+.m-pref-version {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin-top: var(--space-6);
+  padding: var(--space-4) 0 var(--space-6);
+}
+.m-pref-version .m-pref-wordmark {
+  width: 108px;
+  margin-bottom: 2px;
+}
+.m-pref-ver-num {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+.m-pref-ver-sha {
+  font-size: var(--text-xs);
+  color: var(--color-text-faint);
 }
 .pref-row {
   display: flex;
