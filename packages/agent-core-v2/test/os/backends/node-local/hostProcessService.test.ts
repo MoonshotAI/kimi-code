@@ -495,4 +495,46 @@ describe('HostProcessService on Windows', () => {
     expect(crossSpawnChild!.stderr.listenerCount('error')).toBe(1);
     await proc.dispose();
   });
+
+  it.each([
+    { kind: 'a .exe path', command: nativeJoin(tmpdir(), 'kimi-direct-tool.exe') },
+    { kind: 'an uppercase .EXE path', command: nativeJoin(tmpdir(), 'kimi-direct-tool.EXE') },
+    { kind: 'a .com path', command: nativeJoin(tmpdir(), 'kimi-direct-tool.com') },
+  ])('spawns $kind directly with native spawn instead of cross-spawn', async ({ command }) => {
+    const { HostProcessService: WindowsHostProcessService } = await import(
+      '#/os/backends/node-local/hostProcessService'
+    );
+    await new WindowsHostProcessService().spawn(command, ['--version']);
+
+    expect(crossSpawnCalls).toEqual([]);
+    expect(spawnedCommands).toEqual([[command, '--version'].join(' ')]);
+  });
+
+  it.each([
+    { kind: 'an absolute .cmd path', command: nativeJoin(tmpdir(), 'tool.cmd') },
+    { kind: 'an absolute .bat path', command: nativeJoin(tmpdir(), 'tool.bat') },
+    { kind: 'a bare command name', command: 'git' },
+    { kind: 'a bare command name ending in .exe', command: 'git.exe' },
+    { kind: 'a relative .exe path', command: nativeJoin('subdir', 'tool.exe') },
+  ])('still routes $kind through cross-spawn', async ({ command }) => {
+    const { HostProcessService: WindowsHostProcessService } = await import(
+      '#/os/backends/node-local/hostProcessService'
+    );
+    await new WindowsHostProcessService().spawn(command, ['-y']);
+
+    expect(crossSpawnCalls.map((call) => call.command)).toEqual([command]);
+    expect(spawnedCommands).toEqual([]);
+  });
+
+  it('keeps explicit shell handling for an absolute .exe path on Windows', async () => {
+    const { HostProcessService: WindowsHostProcessService } = await import(
+      '#/os/backends/node-local/hostProcessService'
+    );
+    await new WindowsHostProcessService().spawn(nativeJoin(tmpdir(), 'shell-tool.exe'), ['hi'], {
+      shell: true,
+    });
+
+    expect(crossSpawnCalls).toEqual([]);
+    expect(nativeSpawnOptions).toEqual([expect.objectContaining({ shell: true })]);
+  });
 });
