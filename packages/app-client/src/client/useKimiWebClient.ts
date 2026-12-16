@@ -108,12 +108,10 @@ import { sessionReadScope, workspaceReadScope } from './observationScope';
 import { createSessionActions } from './sessionActions';
 import { usePromptPipeline } from './usePromptPipeline';
 import { createChatMcpAutoOpen } from '../composables/chatMcpAuthorization';
-import { useApprovalActions } from '../composables/useApprovalActions';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
 import { useGoalActions } from '../composables/useGoalActions';
 import { usePinnedOrdering } from '../composables/usePinnedOrdering';
 import { useSessionInfo } from '../composables/useSessionInfo';
-import { useTaskActions } from '../composables/useTaskActions';
 import { useWarningActions } from '../composables/useWarningActions';
 import { useWorkspaceFiles } from '../composables/useWorkspaceFiles';
 import { useWorkspaceTrustActions } from '../composables/useWorkspaceTrustActions';
@@ -189,7 +187,6 @@ import type {
   AppTask,
   AppTurnError,
   AppTurnRetry,
-  AppWarning,
   ApprovalDecision,
   KimiEventHandlers,
   KimiEventMeta,
@@ -324,8 +321,6 @@ function setActiveSessionId(id: string | undefined): void {
   sessionsStore().setActiveSessionId(id);
 }
 
-const { respondApproval, respondQuestion, dismissQuestion } = useApprovalActions();
-const { cancelTask, detachTask } = useTaskActions();
 const { refresh: refreshSessionInfo } = useSessionInfo();
 const { pushOperationFailure, refreshSessionWarnings } = useWarningActions();
 const { loadGitStatus, refreshFileTree, observeSessionMoves, resolveImageUrl } = useWorkspaceFiles();
@@ -2139,7 +2134,6 @@ const queued = computed<QueuedPromptView[]>(() => {
   return [...local, ...mirrored];
 });
 
-const warnings = computed<AppWarning[]>(() => warningsStore().warnings);
 
 const questions = computed<UIQuestion[]>(() => {
   const sid = sessionsStore().activeSessionId;
@@ -3626,7 +3620,6 @@ export function useKimiWebClient() {
     acceptPromptPrediction: (key: 'tab' | 'right') => promptPredictionController.accept(key),
     handlePromptPredictionInput: () => promptPredictionController.handleInput(),
     handlePromptPredictionSubmit: (text: string) => promptPredictionController.handleSubmit(text),
-    warnings,
     questions,
     activity,
     turnActive,
@@ -3763,14 +3756,6 @@ export function useKimiWebClient() {
     recreateSessionWorktree: (sessionId: string) => promptPipeline.runSessionWorktreeAction(sessionId, 'recreate'),
     deleteSession: sessionListStore().deleteSessionWithOptions,
     continueSession: promptPipeline.continueSession,
-    respondApproval,
-    respondQuestion,
-    dismissQuestion,
-    pendingQuestionActions: approvalsStore().pendingQuestionActions,
-    pendingApprovalActions: approvalsStore().pendingApprovalActions,
-    cancelTask,
-    pendingTaskCancellations: tasksStore().pendingTaskCancellations,
-    detachTask,
     agentRunningOf: (sessionId: string, agentId: string) => agentStatesStore().running(sessionId, agentId),
     watchTaskOutput: taskOutputStream.watch,
     unwatchTaskOutput: taskOutputStream.unwatch,

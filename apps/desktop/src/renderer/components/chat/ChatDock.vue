@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
 import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import type { ApprovalBlock, TaskItem, TodoView, TurnAttachment, UIQuestion } from '../../types';
 import type { GlobalShortcutFailureReason } from '../../../shared/global-shortcut';
@@ -20,7 +21,8 @@ import { TodoCard } from '@moonshot-ai/app-components';
 import { WorkPill } from '@moonshot-ai/app-components';
 import { WorkPanelHead } from '@moonshot-ai/app-components';
 import { Icon, IconButton, isImeKeyEvent, StatusDot } from '@moonshot-ai/app-ui';
-import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
+import { useApprovalActions, useConfirmDialog, useTaskActions } from '@moonshot-ai/app-client/composables';
+import { tasksStore } from '@moonshot-ai/app-client/stores';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import { createDockMetricsPublisher, dockTasksPillPriority, LIVE_PILL_PRIORITY, planDockPillCollapse, publishDockHeightPx } from '@moonshot-ai/app-client/lib';
 import type { DockPillKey } from '@moonshot-ai/app-client/lib';
@@ -70,6 +72,9 @@ const { fontScale } = useAppearance();
 
 const client = useKimiWebClient();
 const { anyOverlayOpen } = useAppDialogs();
+const { dismissQuestion } = useApprovalActions();
+const { cancelTask } = useTaskActions();
+const { pendingTaskCancellations } = storeToRefs(tasksStore());
 const goal = client.goal;
 const goalEditing = ref(false);
 watch(() => props.dockPanel, (panel) => {
@@ -561,14 +566,14 @@ defineExpose({ loadForEdit, rememberInHistory, insertQuote, insertScreenshotAnno
           <TasksPane
             v-if="dockPanel === 'bash'"
             :tasks="bashTasks"
-            :cancelling-task-ids="client.pendingTaskCancellations"
-            @cancel="client.cancelTask($event)"
+            :cancelling-task-ids="pendingTaskCancellations"
+            @cancel="cancelTask($event)"
           />
           <SubagentGrid
             v-else-if="dockPanel === 'subagent'"
             :tasks="subagentTasks"
-            :cancelling-task-ids="client.pendingTaskCancellations"
-            @cancel="client.cancelTask($event)"
+            :cancelling-task-ids="pendingTaskCancellations"
+            @cancel="cancelTask($event)"
           />
           <TodoCard
             v-else-if="dockPanel === 'todos'"
@@ -671,7 +676,7 @@ defineExpose({ loadForEdit, rememberInHistory, insertQuote, insertScreenshotAnno
           :question="pendingQuestion"
           :busy-kind="questionBusyKind"
           @answer="(qid, resp) => emit('answer', qid, resp)"
-          @dismiss="client.dismissQuestion($event)"
+          @dismiss="dismissQuestion($event)"
         />
       </KeepAlive>
       <KeepAlive :max="1">
