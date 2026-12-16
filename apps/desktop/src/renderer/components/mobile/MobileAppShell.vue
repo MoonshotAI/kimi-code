@@ -88,8 +88,33 @@ const wideProjectFilterId = ref<string | null>(null);
 const wideOverlay = ref<WideOverlay | null>(null);
 
 const rc = useRemoteControl();
+
+let savedViewportContent: string | null | undefined;
+
+function onZoomGestureStart(event: Event): void {
+  event.preventDefault();
+}
+
+function onMultiTouchMove(event: TouchEvent): void {
+  if (event.touches.length > 1) event.preventDefault();
+}
+
 onMounted(() => {
   void rc.open();
+  if (typeof document === 'undefined') return;
+  const viewportMeta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
+  if (viewportMeta) {
+    savedViewportContent = viewportMeta.getAttribute('content');
+    const base = (savedViewportContent ?? 'width=device-width, initial-scale=1')
+      .replace(/,?\s*user-scalable=(no|yes)/gi, '')
+      .replace(/,?\s*maximum-scale=[^,]+/gi, '')
+      .replace(/,\s*,/g, ',')
+      .replace(/^,\s*|\s*,$/g, '');
+    viewportMeta.setAttribute('content', `${base}, maximum-scale=1, user-scalable=no`);
+  }
+  document.body.classList.add('m-disable-zoom');
+  document.addEventListener('gesturestart', onZoomGestureStart, { passive: false });
+  document.addEventListener('touchmove', onMultiTouchMove, { passive: false });
 });
 
 watch(
@@ -105,6 +130,14 @@ watch(
 onUnmounted(() => {
   if (typeof document !== 'undefined') {
     document.body.classList.remove('m-duo-wide');
+    document.body.classList.remove('m-disable-zoom');
+    document.removeEventListener('gesturestart', onZoomGestureStart);
+    document.removeEventListener('touchmove', onMultiTouchMove);
+    const viewportMeta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
+    if (viewportMeta && savedViewportContent !== undefined) {
+      if (savedViewportContent === null) viewportMeta.removeAttribute('content');
+      else viewportMeta.setAttribute('content', savedViewportContent);
+    }
   }
 });
 
@@ -871,6 +904,10 @@ defineExpose({ openAddProject });
 </style>
 
 <style>
+body.m-disable-zoom {
+  touch-action: pan-x pan-y;
+}
+
 .app.mobile > .con {
   position: absolute;
   top: calc(52px + max(var(--safe-top, 0px), 12px));
