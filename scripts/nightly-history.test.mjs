@@ -288,3 +288,14 @@ await test('a unit run without modules breaks the streak only when the process f
   const otherShard = { ...unit, files: [{ project: 'desktop', file: 'first.test.ts', passed: 1, failed: 0, skipped: 0 }] };
   assert.equal(statusOn(indexOf(failed, otherShard), unit, failure), 'passed');
 });
+
+await test('a new failure with a precise identity cannot use a legacy file count as proof it passed', () => {
+  const failure = { project: 'desktop', file: 'a.test.ts', title: 'a.test.ts > added today', status: 'failed' };
+  const counts = { project: 'desktop', file: 'a.test.ts', passed: 1, failed: 0, skipped: 0 };
+  const legacy = { suite: 'perf', platform: 'linux', failures: [], files: [counts], errors: [], status: 'passed' };
+  const current = { ...legacy, status: 'failed', failures: [failure], files: [{ ...counts, failed: 1, passed: 0, passedIds: [] }] };
+  const earlier = nightIndex({ results: [legacy] });
+  assert.equal(statusOn(earlier, current, failure), 'unknown');
+  assert.equal(statusOn(nightIndex({ results: [current] }), current, failure), 'failed');
+  assert.equal(crossNight([earlier], current, failure).kind, 'unknown');
+});

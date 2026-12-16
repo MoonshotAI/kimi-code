@@ -1,5 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { outcomes } from './vitest-ci-evidence.mjs';
 import { onVitestExit, writeSnapshot } from './vitest-exit.mjs';
 
 export const RESULTS_FILE = 'NIGHTLY_RESULTS_FILE';
@@ -29,6 +30,7 @@ export function nightlyResults({ modules, unhandledErrors, reason, shard, warnin
   for (const module of modules.toSorted((a, b) => (a.moduleId < b.moduleId ? -1 : 1))) {
     const project = module.project.name;
     const file = module.relativeModuleId;
+    const errorsBefore = errors.length;
     for (const error of module.errors()) errors.push(`${project} ${file}：${headline(error)}`);
     for (const suite of module.children.allSuites()) {
       for (const error of suite.errors()) errors.push(`${project} ${file} > ${suite.fullName}：${headline(error)}`);
@@ -38,6 +40,11 @@ export function nightlyResults({ modules, unhandledErrors, reason, shard, warnin
     }
     const tests = [...module.children.allTests()];
     const entry = fileCounts(project, file, tests);
+    if (errors.length === errorsBefore) {
+      const ambiguous = [];
+      entry.passedIds = outcomes([module], (_, id) => ambiguous.push(id)).passed;
+      if (ambiguous.length) entry.ambiguousIds = ambiguous;
+    }
     if (warningsByTask?.size) {
       const owners = [module, ...module.children.allSuites(), ...tests];
       const pairs = new Set(owners.flatMap(owner => [...(warningsByTask.get(owner.id) ?? [])]));

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
 import { failureCard, readResults } from './e2e-nightly-notify.mjs';
-import { resultPart } from './nightly-history.mjs';
+import { crossNight, nightIndex, resultPart, statusOn } from './nightly-history.mjs';
 import { nightlyResults, RESULTS_FILE, RESULTS_SUITE, runEnvironment } from './vitest-nightly-results.mjs';
 
 const REPORTER = fileURLToPath(new URL('./vitest-nightly-results.mjs', import.meta.url));
@@ -253,4 +253,41 @@ await test('a process that dies during setup cannot leave an old successful nigh
   assert.equal(report.status, 'failed');
   assert.match(report.errors.join(' '), /退出状态/);
   assert.deepEqual(report.files, []);
+});
+
+await test('nightly history identifies only the exact completed case, including in a mixed file', t => {
+  const { exit, report, results } = runWithBothReporters(t, {
+    cases: [
+      "describe('group', () => { test('private-title', () => {}); test.skip('sibling', () => {}); });",
+      "test('private-title', () => {})",
+    ],
+  });
+  assert.equal(exit, 0);
+  assert.doesNotMatch(JSON.stringify(report), /private-title|sibling/);
+  const index = nightIndex({ results: [report] });
+  const status = (i, name) => {
+    const { project, file } = report.files[i];
+    return statusOn(index, report, { project, file, title: file + ' > ' + name });
+  };
+  assert.equal(status(0, 'group > private-title'), 'passed');
+  assert.equal(status(0, 'group > sibling'), 'absent');
+  assert.equal(status(1, 'renamed'), 'absent');
+  assert.equal(status(1, 'private-title'), 'passed');
+  assert.deepEqual(report.files.flatMap(file => file.passedIds).toSorted(), results.passed.toSorted());
+});
+
+await test('an ambiguous title cannot establish a streak even if one of its cases failed', t => {
+  const { exit, report, results } = runWithBothReporters(t, {
+    cases: ["test.each([1, 2])('same', n => { expect(n).toBe(1); }); test('unique', () => {});"],
+  });
+  assert.equal(exit, 1);
+  assert.equal(report.status, 'failed');
+  assert.equal(report.failures.length, 1);
+  assert.equal(results.ambiguous, 1);
+  const index = nightIndex({ results: [report] });
+  const [failure] = report.failures;
+  assert.equal(statusOn(index, report, failure), 'unknown');
+  assert.equal(crossNight([index], report, failure), undefined);
+  assert.deepEqual(report.files[0].passedIds, results.passed);
+  assert.equal(statusOn(index, report, { ...failure, title: failure.file + ' > unique' }), 'passed');
 });

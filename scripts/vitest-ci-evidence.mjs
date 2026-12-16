@@ -9,6 +9,10 @@ export function caseId(title) {
   return createHash('sha256').update(title).digest('hex').slice(0, 32);
 }
 
+export function vitestCaseId(project, title) {
+  return caseId(project ? `[${project}] ${title}` : title);
+}
+
 function readNumber(read, path, pattern) {
   try {
     const value = read(path, 'utf8').match(pattern)?.[1];
@@ -46,10 +50,9 @@ export function outcomes(modules, onDuplicate = () => {}) {
   for (const module of modules) {
     const project = module.project.name;
     for (const test of module.children.allTests()) {
-      const title = `${project ? `[${project}] ` : ''}${module.relativeModuleId} > ${test.fullName}`;
-      const id = caseId(title);
+      const id = vitestCaseId(project, `${module.relativeModuleId} > ${test.fullName}`);
       if (seen.has(id)) {
-        if (seen.get(id) !== null) onDuplicate(module.relativeModuleId);
+        if (seen.get(id) !== null) onDuplicate(module.relativeModuleId, id);
         seen.set(id, null);
         delete timings[id];
         continue;

@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { vitestCaseId } from './vitest-ci-evidence.mjs';
 import { SUITES } from './vitest-nightly-results.mjs';
 
 export const RECORD_ARTIFACT = 'nightly-record';
@@ -68,7 +69,7 @@ export function unknownNight(night) {
 export function nightIndex(record) {
   const failed = new Set();
   const passed = new Set();
-  const files = new Set();
+  const files = new Map();
   const uncertainFiles = new Set();
   const missingModules = new Set();
   if (record.missing === true) return { missing: true, failed, passed, files };
@@ -79,25 +80,37 @@ export function nightIndex(record) {
     for (const entry of result.cases ?? []) if (entry.status === 'passed') passed.add(caseIdentity(result, entry));
     if (result.files?.length === 0 && result.errors?.length) missingModules.add(identity([result.platform, comparedAs(result)]));
     for (const entry of result.files ?? []) {
-      if (entry.passed + entry.failed === 0) continue;
       const id = fileIdentity(result, entry);
-      if (!entry.passed || entry.skipped > 0 || result.errors?.length) uncertainFiles.add(id);
-      else files.add(id);
+      if (Array.isArray(entry.passedIds)) files.set(id, entry);
+      else if (entry.passed + entry.failed > 0) {
+        if (!entry.passed || entry.skipped > 0 || result.errors?.length) uncertainFiles.add(id);
+        else files.set(id, entry);
+      }
     }
   }
   return { missing: false, incomplete, failed, passed, files, uncertainFiles, missingModules };
 }
 
+function currentFile(result, failure) {
+  return result.files?.find(entry => entry.project === failure.project && entry.file === failure.file);
+}
+
 export function statusOn(index, result, failure) {
   if (index.missing || (index.incomplete && comparedAs(result) === 'e2e')) return 'unknown';
-  if (index.failed.has(failureIdentity(result, failure))) return 'failed';
-  if (SUITES.includes(result.suite)) {
-    const id = fileIdentity(result, failure);
-    if (index.uncertainFiles.has(id)) return 'unknown';
-    if (index.files.has(id)) return 'passed';
-    return index.missingModules.has(identity([result.platform, comparedAs(result)])) ? 'unknown' : 'absent';
+  const key = failureIdentity(result, failure);
+  if (!SUITES.includes(result.suite)) {
+    if (index.failed.has(key)) return 'failed';
+    return index.passed.has(key) ? 'passed' : 'absent';
   }
-  return index.passed.has(failureIdentity(result, failure)) ? 'passed' : 'absent';
+  const id = fileIdentity(result, failure);
+  const file = index.files.get(id);
+  const target = vitestCaseId(failure.project, failure.title);
+  if (file?.ambiguousIds?.includes(target)) return 'unknown';
+  if (index.failed.has(key)) return 'failed';
+  if (file?.passedIds) return file.passedIds.includes(target) ? 'passed' : 'absent';
+  if (index.uncertainFiles.has(id)) return 'unknown';
+  if (file) return result.errors?.length || currentFile(result, failure)?.passedIds ? 'unknown' : 'passed';
+  return index.missingModules.has(identity([result.platform, comparedAs(result)])) ? 'unknown' : 'absent';
 }
 
 export function tracksPasses(result) {
@@ -106,6 +119,7 @@ export function tracksPasses(result) {
 
 export function crossNight(indexes, result, failure) {
   if (!tracksPasses(result)) return undefined;
+  if (SUITES.includes(result.suite) && currentFile(result, failure)?.ambiguousIds?.includes(vitestCaseId(failure.project, failure.title))) return undefined;
   const earlier = indexes.map(index => statusOn(index, result, failure)).filter(status => status !== 'absent');
   const streakEnd = earlier.findIndex(status => status !== 'failed');
   const streak = 1 + (streakEnd === -1 ? earlier.length : streakEnd);
