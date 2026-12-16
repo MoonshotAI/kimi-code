@@ -31,7 +31,7 @@ Kimi 自己发起回合时（汇报已完成的后台任务、`Stop` hook 拦截
 | `sessionCapabilities.close` | `{}` | 支持 `session/close` 拆除存活中的会话 |
 | `sessionCapabilities.delete` | `{}` | 支持 `session/delete` 永久删除会话 |
 | `sessionCapabilities.fork` | `{}` | 支持 `session/fork` 从已有会话分叉 |
-| `sessionCapabilities.additionalDirectories` | `{}` | 额外工作目录，仅在 `session/new` 时生效 |
+| `sessionCapabilities.additionalDirectories` | `{}` | 额外工作目录，在 `session/new` 以及冷恢复（`session/load` / `session/resume`）时生效 |
 | `mcpCapabilities.http` | `true` | 转发 IDE 配置的 HTTP MCP 服务 |
 | `mcpCapabilities.sse` | `true` | 转发 IDE 配置的旧式 SSE MCP 服务 |
 | `auth.logout` | `{}` | 支持 ACP `logout`，丢弃托管供应商的 token |
@@ -55,8 +55,8 @@ Kimi 自己发起回合时（汇报已完成的后台任务、`Stop` hook 拦截
 | 方法 | 状态 | 说明 |
 | --- | --- | --- |
 | `session/new` | 是 | 接受 `cwd` / `mcpServers` / `additionalDirectories`，返回 `sessionId` + `configOptions[]` + `modes` |
-| `session/load` | 是 | 恢复磁盘会话，在响应返回前把历史以 `session/update` 同步回放 |
-| `session/resume` | 是 | `session/load` 的轻量兄弟方法，跳过历史回放 |
+| `session/load` | 是 | 恢复磁盘会话，合并 `additionalDirectories`，在响应返回前把历史以 `session/update` 同步回放 |
+| `session/resume` | 是 | `session/load` 的轻量兄弟方法，合并 `additionalDirectories`，跳过历史回放 |
 | `session/list` | 是 | 枚举磁盘会话，可按 `cwd` 过滤 |
 | `session/fork` | 是 | 从源会话分叉；请求上的 `cwd` / `additionalDirectories` / `mcpServers` 会被忽略并写 warn |
 | `session/close` | 是 | 尽力拆除：中断进行中的 turn、释放会话级资源并关闭存活会话；未知 id 不算错误 |
@@ -74,7 +74,7 @@ Kimi 自己发起回合时（汇报已完成的后台任务、`Stop` hook 拦截
 
 | 方法 | 状态 | 说明 |
 | --- | --- | --- |
-| `session/update` | 是 | 流式推送 `agent_message_chunk` / `tool_call*` / `plan` / `config_option_update` / `available_commands_update`。客户端声明 `clientCapabilities.session.notices` 时，重试进度以 warning 级别的 `notice` 推送；其他客户端通过 `agent_message_chunk` 收到同样的状态。合成的重试状态不会写入模型历史 |
+| `session/update` | 是 | 流式推送 `agent_message_chunk` / `tool_call*` / `plan` / `config_option_update` / `available_commands_update`；`user_message_chunk` / `agent_message_chunk` / `agent_thought_chunk` 携带稳定的 `messageId`。客户端声明 `clientCapabilities.session.notices` 时，重试进度以 warning 级别的 `notice` 推送；其他客户端通过 `agent_message_chunk` 收到同样的状态。合成的重试状态不会写入模型历史 |
 | `session/request_permission` | 是 | 工具审批和提问共用此通道。Bash 审批包含完整命令和工作目录。已解析的绝对文件路径通过 `toolCall.locations` 提供 |
 | `fs/read_text_file` | 是 | 客户端声明 `fsCapabilities` 时，引擎的文件读取路由到客户端 |
 | `fs/write_text_file` | 是 | 引擎的文件写入路由到客户端 |

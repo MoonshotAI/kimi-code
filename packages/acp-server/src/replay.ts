@@ -52,13 +52,15 @@ export function projectHistoryToSessionUpdates(
     switch (message.role) {
       case 'user':
         for (const text of typedTexts(message, skillCommandMap)) {
-          out.push(userMessageChunk(sessionId, text));
+          out.push(userMessageChunk(sessionId, text, message.id));
         }
         break;
       case 'assistant': {
         turnId += 1;
+        let thinkIndex = 0;
         for (const part of message.content) {
-          const update = assistantContentPartToUpdate(part, sessionId, turnId);
+          const update = assistantContentPartToUpdate(part, sessionId, turnId, message.id, thinkIndex);
+          if (part.type === 'think') thinkIndex += 1;
           if (update !== null) out.push(update);
         }
         for (const toolCall of message.toolCalls ?? []) {
@@ -148,11 +150,12 @@ function slashCommandText(name: string, args: string | undefined): string {
   return trimmed.length > 0 ? `/${name} ${trimmed}` : `/${name}`;
 }
 
-function userMessageChunk(sessionId: string, text: string): SessionNotification {
+function userMessageChunk(sessionId: string, text: string, messageId?: string): SessionNotification {
   return {
     sessionId,
     update: {
       sessionUpdate: 'user_message_chunk',
+      ...(messageId !== undefined && messageId.length > 0 ? { messageId } : {}),
       content: { type: 'text', text },
     },
   };
@@ -162,20 +165,23 @@ function assistantContentPartToUpdate(
   part: ContentPart,
   sessionId: string,
   turnId: number,
+  persistedId: string | undefined,
+  thinkIndex: number,
 ): SessionNotification | null {
+  const baseId = persistedId !== undefined && persistedId.length > 0 ? persistedId : `replay_msg_${turnId}`;
   if (part.type === 'text' && part.text) {
     return assistantDeltaToSessionUpdate(sessionId, {
       type: 'assistant.delta',
       turnId,
       delta: part.text,
-    });
+    }, baseId);
   }
   if (part.type === 'think' && part.think && part.hidden !== true) {
     return thinkingDeltaToSessionUpdate(sessionId, {
       type: 'thinking.delta',
       turnId,
       delta: part.think,
-    });
+    }, `${baseId}:thought:${thinkIndex}`);
   }
   return null;
 }

@@ -166,6 +166,7 @@ export class AcpSession {
   private readonly pendingPromptAborts = new Set<{ aborted: boolean }>();
   private readonly subscriptions: IDisposable[] = [];
   private readonly streamToolIds = new Map<number, Map<number, Map<number | string | undefined, string>>>();
+  private readonly streamAttempts = new Map<string, number>();
   private readonly toolCallStreamArgs = new Map<string, { args: string }>();
   private readonly toolStatuses = new Map<string, string>();
   private readonly toolLocations = new Map<string, ToolCallLocation[]>();
@@ -265,16 +266,22 @@ export class AcpSession {
       onCoreLoopEvent(bus, 'llm.retry', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
           this.streamToolIds.get(event.turnId)?.delete(event.step);
+          const key = `${event.turnId}:${event.step}`;
+          this.streamAttempts.set(key, (this.streamAttempts.get(key) ?? 0) + 1);
         });
       }),
       onCoreLoopEvent(bus, 'step.ended', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
           this.streamToolIds.get(event.turnId)?.delete(event.step);
+          this.streamAttempts.delete(`${event.turnId}:${event.step}`);
         });
       }),
       onCoreLoopEvent(bus, 'turn.ended', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
           this.streamToolIds.delete(event.turnId);
+          for (const key of this.streamAttempts.keys()) {
+            if (key.startsWith(`${event.turnId}:`)) this.streamAttempts.delete(key);
+          }
         });
       }),
     );
@@ -328,6 +335,7 @@ export class AcpSession {
     this.interactionBridge.dispose();
     this.liveOutput.dispose();
     this.streamToolIds.clear();
+    this.streamAttempts.clear();
     for (const subscription of this.subscriptions.splice(0)) {
       subscription.dispose();
     }
@@ -613,14 +621,16 @@ export class AcpSession {
   }
 
   private onStreamPart(event: Extract<LoopEmitted, { type: 'llm.delta.part' }>): void {
-    const { turnId, block, part } = event;
+    const { turnId, step, block, part } = event;
+    const attempt = this.streamAttempts.get(`${turnId}:${step}`) ?? 0;
+    const suffix = attempt === 0 ? '' : `_${attempt}`;
     if (part.type === 'text') {
       this.emit(assistantDeltaToSessionUpdate(this.sessionId, {
         type: 'assistant.delta',
         turnId,
         delta: part.text,
         block,
-      }));
+      }, `msg_${turnId}_${step}${suffix}`));
       return;
     }
     if (part.type === 'think') {
@@ -630,7 +640,7 @@ export class AcpSession {
         turnId,
         delta: part.think,
         block,
-      }));
+      }, `thought_${turnId}_${step}${suffix}_${block ?? 0}`));
       return;
     }
     const toolCall = this.streamToolCallDelta(event);
