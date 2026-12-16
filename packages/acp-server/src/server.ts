@@ -422,18 +422,14 @@ export class AcpServer {
     const session = this.klient.session(sessionId);
     await this.bindDefaultModel(session.agent('main'));
     const hostCommands = await this.resolveSlashCommands(session);
-    const acpSession = new AcpSession(
-      this.conn,
-      this.klient,
-      sessionId,
-      this.acpConnection,
-      Boolean(this.clientCapabilities?.elicitation?.form),
-      this.resolveMediaStore,
-      this.resolveMainAgentBus,
+    const acpSession = new AcpSession(this.conn, this.klient, sessionId, this.acpConnection, {
+      elicitationForm: Boolean(this.clientCapabilities?.elicitation?.form),
+      resolveMediaStore: this.resolveMediaStore,
+      resolveMainAgentBus: this.resolveMainAgentBus,
       hostCommands,
-      Boolean(this.clientCapabilities?.session?.notices),
-      Boolean(this.clientCapabilities?.session?.compaction),
-    );
+      notices: Boolean(this.clientCapabilities?.session?.notices),
+      compactionUpdates: Boolean(this.clientCapabilities?.session?.compaction),
+    });
     await acpSession.init(() => this.resolveSessionMode?.(sessionId));
     return acpSession;
   }

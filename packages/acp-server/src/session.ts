@@ -153,10 +153,24 @@ interface TurnDriver {
   early: EarlyDispatch[];
 }
 
+export interface AcpSessionOptions {
+  readonly elicitationForm?: boolean;
+  readonly resolveMediaStore?: (sessionId: string) => ISessionMediaStore | undefined;
+  readonly resolveMainAgentBus: (sessionId: string) => IEventBus | undefined;
+  readonly hostCommands?: ReadonlyArray<AvailableCommand> | HostSlashCommandsSnapshot;
+  readonly notices?: boolean;
+  readonly compactionUpdates?: boolean;
+}
+
 export class AcpSession {
   private readonly klient: Klient;
   private readonly session: SessionHandle;
   private readonly agent: AgentHandle;
+  private readonly resolveMediaStore: ((sessionId: string) => ISessionMediaStore | undefined) | undefined;
+  private readonly resolveMainAgentBus: (sessionId: string) => IEventBus | undefined;
+  private readonly hostCommands: ReadonlyArray<AvailableCommand> | HostSlashCommandsSnapshot;
+  private readonly notices: boolean;
+  private readonly compactionUpdates: boolean;
 
   private currentModelId: string = '';
   private currentThinkingLevel: string = 'off';
@@ -184,25 +198,65 @@ export class AcpSession {
   private readonly interactionBridge: AcpInteractionBridge;
 
   constructor(
+    conn: AcpClient,
+    klient: Klient,
+    sessionId: string,
+    acpConnection: IAcpConnection,
+    options: AcpSessionOptions,
+  );
+  /** @deprecated Pass an {@link AcpSessionOptions} object instead of positional flags. */
+  constructor(
+    conn: AcpClient,
+    klient: Klient,
+    sessionId: string,
+    acpConnection: IAcpConnection,
+    elicitationForm: boolean,
+    resolveMediaStore: ((sessionId: string) => ISessionMediaStore | undefined) | undefined,
+    resolveMainAgentBus: (sessionId: string) => IEventBus | undefined,
+    hostCommands?: ReadonlyArray<AvailableCommand> | HostSlashCommandsSnapshot,
+    notices?: boolean,
+    compactionUpdates?: boolean,
+  );
+  constructor(
     private readonly conn: AcpClient,
     klient: Klient,
     readonly sessionId: string,
     private readonly acpConnection: IAcpConnection,
-    elicitationForm: boolean,
-    private readonly resolveMediaStore: ((sessionId: string) => ISessionMediaStore | undefined) | undefined,
-    private readonly resolveMainAgentBus: (sessionId: string) => IEventBus | undefined,
-    private readonly hostCommands:
-      | ReadonlyArray<AvailableCommand>
-      | HostSlashCommandsSnapshot = [],
-    private readonly notices = false,
-    private readonly compactionUpdates = false,
+    optionsOrElicitationForm: AcpSessionOptions | boolean,
+    resolveMediaStore?: (sessionId: string) => ISessionMediaStore | undefined,
+    resolveMainAgentBus?: (sessionId: string) => IEventBus | undefined,
+    hostCommands: ReadonlyArray<AvailableCommand> | HostSlashCommandsSnapshot = [],
+    notices = false,
+    compactionUpdates = false,
   ) {
+    const options: AcpSessionOptions =
+      typeof optionsOrElicitationForm === 'boolean'
+        ? {
+            elicitationForm: optionsOrElicitationForm,
+            resolveMediaStore,
+            resolveMainAgentBus: resolveMainAgentBus!,
+            hostCommands,
+            notices,
+            compactionUpdates,
+          }
+        : optionsOrElicitationForm;
+    this.resolveMediaStore = options.resolveMediaStore;
+    this.resolveMainAgentBus = options.resolveMainAgentBus;
+    this.hostCommands = options.hostCommands ?? [];
+    this.notices = options.notices ?? false;
+    this.compactionUpdates = options.compactionUpdates ?? false;
     this.klient = klient;
     this.session = klient.session(sessionId);
     this.agent = this.session.agent('main');
-    this.interactionBridge = new AcpInteractionBridge(conn, this.session, sessionId, elicitationForm, (dispatch) => {
-      this.dispatchUnscoped(dispatch);
-    });
+    this.interactionBridge = new AcpInteractionBridge(
+      conn,
+      this.session,
+      sessionId,
+      options.elicitationForm ?? false,
+      (dispatch) => {
+        this.dispatchUnscoped(dispatch);
+      },
+    );
   }
 
   async init(readMode?: () => AcpModeId | undefined): Promise<void> {
@@ -229,6 +283,7 @@ export class AcpSession {
         if (mode !== undefined && mode !== this.currentModeId) void this.publishMode(mode);
       }),
       events.on('turn.started', ({ turnId, origin }) => {
+        this.lastCancelledCompactionId = undefined;
         if (isAgentStartedOrigin(origin)) this.agentStartedTurnIds.add(turnId);
       }),
       events.on('turn.step.retrying', (event) => {
@@ -446,6 +501,7 @@ export class AcpSession {
   }
 
   async prompt(blocks: readonly ContentBlock[]): Promise<PromptResponse> {
+    this.lastCancelledCompactionId = undefined;
     const text = leadingText(blocks);
     if (text !== undefined) {
       const commands = this.resolveCommands();

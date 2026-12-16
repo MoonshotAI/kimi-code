@@ -10,6 +10,7 @@ export type {
 export { acpClientFromContext } from './acp-client';
 export type { AcpClient } from './acp-client';
 export { AcpSession } from './session';
+export type { AcpSessionOptions } from './session';
 export { runAcpServer, runAcpServerWithStream } from './start';
 export type { RunAcpServerOptions, RunningAcpServer } from './start';
 
