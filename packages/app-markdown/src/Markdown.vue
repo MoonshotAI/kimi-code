@@ -1551,6 +1551,42 @@ watch([() => numberedDiffs.size, segments], async () => {
   opacity: 1;
 }
 
+.md :deep(.table-node-wrapper.md-table-wide.is-user-resized) {
+  min-width: 0 !important;
+  max-width: none !important;
+  margin-left: 0 !important;
+  transform: none !important;
+}
+.md :deep(.table-node-wrapper.md-table-resizing) {
+  transition: none !important;
+}
+.md :deep(.table-node-wrapper.md-table-resizing),
+.md :deep(.table-node-wrapper.md-table-resizing *) {
+  user-select: none !important;
+}
+.md :deep(.md-table-edge-handle) {
+  position: absolute;
+  width: 12px;
+  z-index: calc(var(--markdown-z-controls) - 1);
+  cursor: col-resize;
+  touch-action: none;
+  background-image: linear-gradient(var(--color-accent), var(--color-accent));
+  background-repeat: no-repeat;
+  background-position: center center;
+  background-size: 3px 36px;
+  opacity: 0;
+  transition: opacity var(--duration-base) var(--ease-out);
+}
+.md :deep(.md-table-edge-handle[hidden]) { display: none; }
+.md :deep(.table-node-wrapper.md-table-wide:hover ~ .md-table-edge-handle),
+.md :deep(.md-table-edge-handle:hover),
+.md :deep(.md-table-edge-handle.md-table-handle-active) {
+  opacity: 1;
+}
+.md :deep(.md-table-edge-handle.md-table-handle-active) {
+  background-size: 4px 56px;
+}
+
 .diff-wrap {
   margin-top: var(--markdown-block-space-before);
   border: var(--markdown-code-border-width) solid var(--markdown-border-color);

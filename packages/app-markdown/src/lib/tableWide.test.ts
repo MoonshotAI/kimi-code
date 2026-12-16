@@ -49,6 +49,7 @@ class StubElement {
   title = '';
   type = '';
   textContent = '';
+  hidden = false;
   scrollLeft = 0;
   rectTop = 0;
   rectLeft = 0;
@@ -152,6 +153,15 @@ class StubElement {
       },
     };
     for (const fn of this.listeners.get('click') ?? []) fn(event);
+  }
+  emit(type: string, init: Record<string, unknown>): void {
+    const event = {
+      type,
+      preventDefault() {},
+      stopPropagation() {},
+      ...init,
+    };
+    for (const fn of this.listeners.get(type) ?? []) fn(event as unknown as StubEvent);
   }
   scrollTo(x: number): void {
     this.scrollLeft = x;
@@ -644,5 +654,58 @@ describe('table actions teardown', () => {
 
     expect(ensureTableWideToggle(wrapper, LABELS, () => TABLE_SOURCE)).not.toBeNull();
     expect(actionsOf(wrapper)).toBeTruthy();
+  });
+});
+
+describe('table edge resize', () => {
+  function setupWide() {
+    const host = new StubElement();
+    host.rectLeft = 200;
+    host.rectRight = 1400;
+    host.clientWidth = 1200;
+    const wrapper = makeWrapperInHost(host);
+    stubOf(wrapper).rectLeft = 600;
+    stubOf(wrapper).rectRight = 1447;
+    stubOf(wrapper).rectHeight = 360;
+    ensureTableWideToggle(wrapper, LABELS);
+    chipOf(wrapper).click();
+    return { wrapper, right: hostOf(wrapper).querySelector('.md-table-edge-right')! };
+  }
+
+  it('drags the right edge below prose width keeping the left edge fixed, clamping to 360px and safe right bound', () => {
+    const { wrapper, right } = setupWide();
+    expect(right.hidden).toBe(false);
+    right.emit('pointerdown', { clientX: 1447, button: 0, pointerId: 1 });
+    right.emit('pointermove', { clientX: 1220, pointerId: 1 });
+    expect(wrapper.classList.contains('is-user-resized')).toBe(true);
+    expect(wrapper.classList.contains('md-table-resizing')).toBe(true);
+    expect(wrapper.style.width).toBe('620px');
+    expect(wrapper.style.left).toBe('400px');
+    right.emit('pointermove', { clientX: 500, pointerId: 1 });
+    expect(wrapper.style.width).toBe('360px');
+    right.emit('pointermove', { clientX: 2000, pointerId: 1 });
+    expect(wrapper.style.width).toBe('748px');
+    right.emit('pointerup', { clientX: 2000, pointerId: 1 });
+    expect(wrapper.classList.contains('md-table-resizing')).toBe(false);
+  });
+
+  it('resets manual size on restore and returns to default fit-content when widened again', () => {
+    const { wrapper, right } = setupWide();
+    right.emit('pointerdown', { clientX: 1447, button: 0, pointerId: 1 });
+    right.emit('pointermove', { clientX: 1300, pointerId: 1 });
+    right.emit('pointerup', { clientX: 1300, pointerId: 1 });
+    expect(wrapper.style.width).toBe('700px');
+
+    chipOf(wrapper).click();
+    expect(wrapper.classList.contains(TABLE_WIDE_CLASS)).toBe(false);
+    expect(wrapper.classList.contains('is-user-resized')).toBe(false);
+    expect(wrapper.style.width).toBe('');
+    expect(wrapper.style.left).toBe('');
+    expect(right.hidden).toBe(true);
+
+    chipOf(wrapper).click();
+    expect(wrapper.classList.contains(TABLE_WIDE_CLASS)).toBe(true);
+    expect(wrapper.classList.contains('is-user-resized')).toBe(false);
+    expect(right.hidden).toBe(false);
   });
 });
