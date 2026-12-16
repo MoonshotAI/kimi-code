@@ -996,6 +996,15 @@ export function toAppProvider(wire: WireProvider): AppProvider {
     hasApiKey: wire.has_api_key,
     status: wire.status,
     models: wire.models,
+    ...(wire.registry === undefined
+      ? {}
+      : {
+          registry: {
+            id: wire.registry.id,
+            url: wire.registry.url,
+            excluded: [...wire.registry.excluded],
+          },
+        }),
   };
 }
 

@@ -613,6 +613,7 @@ export async function refreshProviderModels(
       if (targetId === undefined) {
         for (const entry of remoteEntries) {
           if (providerIdsToSync.has(entry.id)) continue;
+          if (registry.exclude?.includes(entry.id) === true) continue;
           if (isReservedProviderId(entry.id)) {
             failed.push({ provider: entry.id, reason: reservedProviderIdMessage(entry.id) });
             continue;

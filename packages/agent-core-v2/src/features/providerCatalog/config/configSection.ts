@@ -171,6 +171,7 @@ export const ProviderRegistryConfigSchema = z.object({
   url: z.string().min(1),
   apiKey: z.string().optional(),
   apiKeyEnv: z.string().optional(),
+  exclude: z.array(z.string()).optional(),
 });
 
 export const ProviderRegistriesSectionSchema = z.record(z.string(), ProviderRegistryConfigSchema);
@@ -182,7 +183,7 @@ type _AssertProviderRegistriesSection = AssertExact<
   Equal<z.infer<typeof ProviderRegistriesSectionSchema>, ProviderRegistriesSection>
 >;
 
-const PROVIDER_REGISTRY_OPTIONAL_FIELDS = ['apiKey', 'apiKeyEnv'] as const;
+const PROVIDER_REGISTRY_OPTIONAL_FIELDS = ['apiKey', 'apiKeyEnv', 'exclude'] as const;
 
 export const providerRegistriesFromToml = (rawSnake: unknown): unknown => {
   if (!isPlainObject(rawSnake)) return rawSnake;

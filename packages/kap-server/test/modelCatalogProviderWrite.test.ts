@@ -708,6 +708,58 @@ describe('server-v2 /api/v1 provider write endpoints', () => {
       });
     });
 
+    it('reports the registry a provider belongs to, with its excluded ids', async () => {
+      await boot(REGISTRY_TOML.replace('api_key = "sk-old"', 'api_key = "sk-old"\nexclude = ["corp-gemini"]'));
+      const { body } = await getJson<{ registry?: unknown }>('/api/v1/providers/corp-openai');
+      expect(body.data.registry).toEqual({
+        id: 'corp',
+        url: 'https://corp.example.test/api.json',
+        excluded: ['corp-gemini'],
+      });
+      const list = await getJson<{ items: Array<{ id: string; registry?: unknown }> }>('/api/v1/providers');
+      expect(list.body.data.items.find((item) => item.id === 'corp-claude')?.registry).toMatchObject({ id: 'corp' });
+    });
+
+    it('deletes one provider of a registry and records it in the exclude list', async () => {
+      await boot(REGISTRY_TOML);
+      const { status } = await deleteJson('/api/v1/providers/corp-openai');
+      expect(status).toBe(204);
+
+      const onDisk = await readConfigToml();
+      expect(Object.keys(onDisk['providers'] as Record<string, unknown>)).toEqual(['corp-claude']);
+      expect((onDisk['models'] as Record<string, unknown> | undefined)?.['corp-openai/gpt']).toBeUndefined();
+      expect(onDisk['provider_registries']).toEqual({
+        corp: { url: 'https://corp.example.test/api.json', api_key: 'sk-old', exclude: ['corp-openai'] },
+      });
+    });
+
+    it('removes the registry together with its last provider', async () => {
+      await boot(REGISTRY_TOML);
+      await deleteJson('/api/v1/providers/corp-openai');
+      await deleteJson('/api/v1/providers/corp-claude');
+
+      const onDisk = await readConfigToml();
+      expect(onDisk['providers']).toBeUndefined();
+      expect(onDisk['provider_registries']).toBeUndefined();
+    });
+
+    it('deletes a whole registry with its providers and models', async () => {
+      await boot(`${REGISTRY_TOML}\n[providers.manual]\ntype = "openai"\napi_key = "sk-manual"\n`);
+      const { status } = await deleteJson('/api/v1/provider_registries/corp');
+      expect(status).toBe(204);
+
+      const onDisk = await readConfigToml();
+      expect(onDisk['providers']).toEqual({ manual: { type: 'openai', api_key: 'sk-manual' } });
+      expect(onDisk['models']).toBeUndefined();
+      expect(onDisk['provider_registries']).toBeUndefined();
+    });
+
+    it('answers 40412 for an unknown registry', async () => {
+      await boot(REGISTRY_TOML);
+      const { body } = await deleteJson<unknown>('/api/v1/provider_registries/missing');
+      expect(body?.code).toBe(40412);
+    });
+
     it.each([
       ['base_url', { base_url: 'https://elsewhere.example.test/v1' }],
       ['type', { type: 'anthropic' }],

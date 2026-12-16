@@ -230,7 +230,7 @@ export class ModelsDevImportService implements IModelsDevImportService {
       submittedKey !== undefined
         ? { url, apiKey: submittedKey }
         : initialRegistryId !== undefined
-          ? { ...initialRegistries[initialRegistryId]!, url }
+          ? { ...initialRegistries[initialRegistryId]!, url, exclude: undefined }
           : { url };
 
     let entries: Record<string, CustomRegistryProviderEntry>;
@@ -270,7 +270,7 @@ export class ModelsDevImportService implements IModelsDevImportService {
       id: currentRegistryId ?? allocateProviderRegistryId(registries, url),
       registry:
         submittedKey === undefined && currentRegistryId !== undefined
-          ? { ...registries[currentRegistryId]!, url }
+          ? { ...registries[currentRegistryId]!, url, exclude: undefined }
           : registry,
     };
     for (const entry of Object.values(entries)) {

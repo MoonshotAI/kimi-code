@@ -369,6 +369,7 @@ merge_all_available_skills = true
   # url: string
   # api_key: string
   # api_key_env: string
+  # exclude: string[]
 
 # ##########################################################################
 # providers

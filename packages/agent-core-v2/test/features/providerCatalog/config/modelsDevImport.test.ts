@@ -601,6 +601,20 @@ describe('IModelsDevImportService', () => {
     expect(config.getAll()).toEqual(initial);
   });
 
+  it('clears the registry exclude list on a re-import so every listed provider comes back', async () => {
+    setModelsDevUpstreamForTest({ fetchImpl: fetchJson(REGISTRY_DOC) });
+    const { config, imports } = createHost({
+      providerRegistries: { internal: { url: REGISTRY_URL, apiKey: 'tok-1', exclude: ['acme-gpt'] } },
+    });
+
+    await imports.importCustomRegistry({ url: REGISTRY_URL });
+
+    expect(config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue?.['internal']?.exclude).toBeUndefined();
+    expect(config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue?.['acme-gpt']).toMatchObject({
+      registry: 'internal',
+    });
+  });
+
   it('migrates a legacy api.json source first so a re-import without a key reuses its key', async () => {
     const seen: Array<string | null> = [];
     setModelsDevUpstreamForTest({

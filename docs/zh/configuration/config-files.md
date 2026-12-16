@@ -161,6 +161,7 @@ KIMI_BASE_URL = "https://api.moonshot.ai/v1"
 | `url` | `string` | 是 | 源的地址。用同一个地址再次导入时复用这一项 |
 | `api_key` | `string` | 否 | 拉取源时作为 Bearer token 发送的密钥，源下所有供应商的请求也用它 |
 | `api_key_env` | `string` | 否 | 改从这个 shell 环境变量读取上述密钥。与 `api_key` 互斥 |
+| `exclude` | `string[]` | 否 | 你从这个源里删除过的供应商 id，刷新时跳过它们。用同一个地址再次导入时清空 |
 
 ```toml
 [provider_registries.llm-corp-example-com]
@@ -173,7 +174,7 @@ base_url = "https://llm.corp.example.com/openai/v1"
 registry = "llm-corp-example-com"
 ```
 
-条目的 id 由源的域名生成。旧版本写下的配置（每个导入的供应商各自带 `api_key` 和 `source` 子表）会在下次启动或刷新时自动迁移成这种结构。旧版本读不了迁移后的结构，降级后需要重新导入一次。
+条目的 id 由源的域名生成。在桌面端设置里删除源中的某一个供应商时，它会被记进 `exclude`；删除源里最后一个供应商，或者选择 **移除 api.json 源**，会把整个条目连同它下面的供应商一起删掉。旧版本写下的配置（每个导入的供应商各自带 `api_key` 和 `source` 子表）会在下次启动或刷新时自动迁移成这种结构。旧版本读不了迁移后的结构，降级后需要重新导入一次。
 
 ## `models`
 

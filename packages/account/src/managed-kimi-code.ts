@@ -178,6 +178,7 @@ export interface ManagedKimiProviderRegistry {
   url: string;
   apiKey?: string | undefined;
   apiKeyEnv?: string | undefined;
+  exclude?: string[] | undefined;
 }
 
 export interface ManagedKimiConfigShape {

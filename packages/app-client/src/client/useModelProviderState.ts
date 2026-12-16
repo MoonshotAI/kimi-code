@@ -405,6 +405,19 @@ export function useModelProviderState(
     }
   }
 
+  async function deleteProviderRegistry(id: string): Promise<boolean> {
+    try {
+      await api().deleteProviderRegistry(id);
+      forgetRefreshFailures();
+      await Promise.all([loadProviders(), loadModels(), loadConfig()]);
+      await checkAuth();
+      return true;
+    } catch (err) {
+      pushOperationFailure('deleteProviderRegistry', err);
+      return false;
+    }
+  }
+
   const refreshFailureSignatures = new Map<string, string>();
 
   function forgetRefreshFailures(): void {
@@ -626,6 +639,7 @@ export function useModelProviderState(
     addProvider,
     updateProvider,
     deleteProvider,
+    deleteProviderRegistry,
     getProvider,
     loadCatalogProviders,
     importCatalogProvider,

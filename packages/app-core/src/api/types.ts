@@ -994,6 +994,13 @@ export interface AppProvider {
   hasApiKey: boolean;
   status: 'connected' | 'error' | 'unconfigured';
   models?: string[];
+  registry?: AppProviderRegistryRef;
+}
+
+export interface AppProviderRegistryRef {
+  id: string;
+  url: string;
+  excluded: string[];
 }
 
 export interface AppProviderDetail extends AppProvider {
@@ -1603,6 +1610,7 @@ export interface KimiWebApi {
   addProvider(input: AddProviderInput): Promise<AppProvider>;
   updateProvider(id: string, input: UpdateProviderInput): Promise<UpdateProviderResult>;
   deleteProvider(id: string): Promise<DeleteProviderResult>;
+  deleteProviderRegistry(id: string): Promise<void>;
   refreshProvider(id: string): Promise<ProviderRefreshResult>;
   refreshAllProviders(): Promise<ProviderRefreshResult>;
   refreshOAuthProviderModels(): Promise<ProviderRefreshResult>;

@@ -825,6 +825,42 @@ describe('refreshProviderModels', () => {
     expect(host.current().models?.['mine/x']).toBeDefined();
   });
 
+  it('does not bring back a provider listed in the registry exclude list', async () => {
+    const registryUrl = 'https://registry.example.test/v1/models/api.json';
+    const host = makeRefreshHost({
+      providerRegistries: { example: { url: registryUrl, apiKey: 'sk-test-token', exclude: ['b'] } },
+      providers: {
+        a: { type: 'openai', baseUrl: 'https://a.example.test/v1', registry: 'example' },
+      },
+      models: {},
+    } as unknown as ManagedKimiConfigShape);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<FetchMock>(
+        async () =>
+          new Response(
+            JSON.stringify({
+              a: { id: 'a', name: 'A', api: 'https://a.example.test/v1', type: 'openai', models: {} },
+              b: { id: 'b', name: 'B', api: 'https://b.example.test/v1', type: 'openai', models: { m1: { id: 'm1' } } },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+      ),
+    );
+
+    const result = await refreshProviderModels({
+      getConfig: async () => host.current(),
+      removeProvider: host.removeProvider,
+      setConfig: host.setConfig,
+      resolveOAuthToken: vi.fn(),
+    });
+
+    expect(result.failed).toEqual([]);
+    expect(result.changed).toEqual([]);
+    expect(Object.keys(host.current().providers)).toEqual(['a']);
+    expect(host.current().models?.['b/m1']).toBeUndefined();
+  });
+
   it('refreshes only the registry that owns the requested provider', async () => {
     const fetchMock = vi.fn<FetchMock>(async (input) => {
       expect(fetchInputUrl(input)).toBe('https://two.example.test/api.json');
