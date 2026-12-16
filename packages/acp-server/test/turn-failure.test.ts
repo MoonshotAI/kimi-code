@@ -165,8 +165,8 @@ describe('how session/prompt answers a turn that ended', () => {
         });
         expect(updatesOf(client, sessionId, 'notice')).toContainEqual(expect.objectContaining({
           severity: 'warning',
-          title: 'Auto Review unavailable',
-          description: expect.stringContaining('Auto Review is unavailable'),
+          title: 'Tool approval review unavailable',
+          description: expect.stringContaining('Tool approval review is unavailable'),
         }));
         expect(agentText(client, sessionId)).toBe('Done.');
       },

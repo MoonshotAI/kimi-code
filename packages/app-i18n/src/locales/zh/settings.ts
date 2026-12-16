@@ -102,7 +102,7 @@ export default {
     promptPredictionHint: '回合完成后预测你接下来可能输入的内容，显示在输入框占位提示中，按 Tab 或右方向键填入',
     tower: 'Tower 多 Agent 协作模式',
     towerHint: '通过 /tower 协调多个 agent 共同推进同一目标，重启 Kimi Code 后生效',
-    autoReview: '自动复核',
+    autoReview: '工具审批复核',
     autoReviewHint: '在「必要时询问」和「完全自动」模式下，先由独立模型复核「始终询问」模式会向你确认的 Bash 和 MCP 工具调用',
     autoReviewFallbackNoticeTitle: '将使用主模型复核',
     autoReviewFallbackNoticeMessage: '可登录 Kimi Code 使用官方复核配置，或在配置文件中自定义。',

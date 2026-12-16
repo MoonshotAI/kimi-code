@@ -335,7 +335,7 @@ Retries only apply to transient failures: connection errors, timeouts, HTTP 429 
 
 ## `auto_review`
 
-`auto_review` configures the experimental LLM reviewer for `Bash` and MCP tool calls in Ask When Needed and Never Ask modes. It is disabled by default. Set `KIMI_CODE_EXPERIMENTAL_AUTO_REVIEW=1` or `auto_review = true` under `[experimental.cli]` / `[experimental.desktop]` to enable it.
+`auto_review` configures experimental tool approval review for `Bash` and MCP tool calls in Ask When Needed and Never Ask modes. It is disabled by default. Set `KIMI_CODE_EXPERIMENTAL_AUTO_REVIEW=1`, set `auto_review = true` under `[experimental.cli]` / `[experimental.desktop]`, or turn on **Tool approval review** in `/lab` or Settings > Lab to enable it.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |

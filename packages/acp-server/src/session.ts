@@ -259,7 +259,7 @@ export class AcpSession {
             update: {
               sessionUpdate: 'notice',
               severity: 'warning',
-              title: 'Auto Review unavailable',
+              title: 'Tool approval review unavailable',
               description: event.message,
             },
           });

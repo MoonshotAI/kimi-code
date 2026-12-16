@@ -81,7 +81,7 @@ test('kimi -p writes the auto review outage warning to stderr without polluting 
 
   expect(exit.code, cli.stderrTail()).toBe(0);
   expect(cli.stdoutTail()).toBe('• Done\n\n');
-  expect(cli.stderrTail()).toContain('Warning: Auto Review is unavailable');
+  expect(cli.stderrTail()).toContain('Warning: Tool approval review is unavailable');
 });
 
 test('kimi -p emits ordered JSON records for retries, assistant tool calls, results and the resume hint', { timeout: 90_000 }, async ({ model, testHome }) => {

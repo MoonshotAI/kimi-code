@@ -334,7 +334,7 @@ k3-max = "同一模型的 max Thinking 档位。适合最难的子任务。"
 
 ## `auto_review`
 
-`auto_review` 配置 "Ask When Needed" 和 "Never Ask" 模式下对 `Bash` 和 MCP 工具调用的实验性 LLM 复核，默认关闭。设置 `KIMI_CODE_EXPERIMENTAL_AUTO_REVIEW=1` 或在 `[experimental.cli]` / `[experimental.desktop]` 下设置 `auto_review = true` 开启。
+`auto_review` 配置 "Ask When Needed" 和 "Never Ask" 模式下对 `Bash` 和 MCP 工具调用的实验性工具审批复核，默认关闭。设置 `KIMI_CODE_EXPERIMENTAL_AUTO_REVIEW=1`、在 `[experimental.cli]` / `[experimental.desktop]` 下设置 `auto_review = true`，或在 `/lab` 与设置 > 实验室中开启**工具审批复核**即可启用。
 
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |

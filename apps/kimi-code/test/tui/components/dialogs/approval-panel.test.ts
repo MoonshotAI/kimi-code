@@ -130,7 +130,7 @@ describe('ApprovalPanelComponent', () => {
     },
     {
       detail: { outcome: 'failed', reason: 'Review timed out.' },
-      title: "Auto Review couldn't finish",
+      title: "Tool approval review couldn't finish",
     },
   ] as const)('renders review $detail.outcome above the pending command', ({ detail, title }) => {
     const data = adaptApprovalRequest({
@@ -178,7 +178,7 @@ describe('ApprovalPanelComponent', () => {
       approvalDetail: { outcome: 'failed', reason: 'Review timed out.' },
     });
     const out = strip(mount(new ApprovalPanelComponent({ data }, () => {})).render(100).join('\n'));
-    expect(out).toContain("Auto Review couldn't finish");
+    expect(out).toContain("Tool approval review couldn't finish");
     expect(out).toContain('Review timed out.');
     expect(out).toContain('Post message to #releases');
     expect(out.indexOf('Review timed out.')).toBeLessThan(out.indexOf('Post message to #releases'));

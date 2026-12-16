@@ -159,7 +159,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
       },
       {
         id: 'auto_review',
-        title: 'Auto Review',
+        title: 'Tool approval review',
         description: 'Review Bash and MCP tool calls',
         env: 'KIMI_CODE_EXPERIMENTAL_AUTO_REVIEW',
         stage: 'experimental',
@@ -269,7 +269,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
       'button[role="switch"][aria-label="Tower 多 Agent 协作模式"]',
     )!;
     const autoReviewSwitch = document.querySelector<HTMLButtonElement>(
-      'button[role="switch"][aria-label="自动复核"]',
+      'button[role="switch"][aria-label="工具审批复核"]',
     )!;
 
     expect(contextSwitch.getAttribute('aria-checked')).toBe('false');
@@ -520,7 +520,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
     configStore().experimentalFeatures = [
       {
         id: 'auto_review',
-        title: 'Auto Review',
+        title: 'Tool approval review',
         description: 'Review Bash and MCP tool calls',
         env: 'KIMI_CODE_EXPERIMENTAL_AUTO_REVIEW',
         stage: 'experimental',
@@ -561,7 +561,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
     await flush();
 
     const autoReviewSwitch = document.querySelector<HTMLButtonElement>(
-      'button[role="switch"][aria-label="自动复核"]',
+      'button[role="switch"][aria-label="工具审批复核"]',
     )!;
     const hints = () =>
       [...autoReviewSwitch.closest('.row')!.querySelectorAll('.hint')].map((el) => el.textContent?.trim());

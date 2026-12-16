@@ -847,7 +847,7 @@ export async function showExperimentsPanel(host: SlashCommandHost): Promise<void
   mountExperimentsPanel(host, features, betaState);
 }
 
-const AUTO_REVIEW_FALLBACK_NOTICE_TITLE = 'Auto Review will use your main model';
+const AUTO_REVIEW_FALLBACK_NOTICE_TITLE = 'Tool approval review will use your main model';
 const AUTO_REVIEW_FALLBACK_NOTICE_DETAIL =
   'Run /login to use the default Kimi Code review setup, or customize `[auto_review]` in config.toml.';
 

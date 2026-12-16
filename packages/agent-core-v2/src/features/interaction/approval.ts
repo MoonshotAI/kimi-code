@@ -9,7 +9,7 @@ export interface ApprovalReviewDetail {
 }
 
 export function formatApprovalReviewTitle(review: ApprovalReviewDetail): string | undefined {
-  return review.outcome === 'failed' ? "Auto Review couldn't finish" : undefined;
+  return review.outcome === 'failed' ? "Tool approval review couldn't finish" : undefined;
 }
 
 export interface ApprovalRequest {

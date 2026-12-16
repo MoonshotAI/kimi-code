@@ -211,7 +211,7 @@ describe('experimental feature command handlers', () => {
     host.harness.getExperimentalFeatures.mockResolvedValue([
       feature({
         id: 'auto_review',
-        title: 'Auto Review',
+        title: 'Tool approval review',
         stage: 'experimental',
         effectTiming: 'immediate',
         enabled: true,
@@ -222,7 +222,7 @@ describe('experimental feature command handlers', () => {
     await applyExperimentalFeatureChanges(host, [{ id: 'auto_review', enabled: true }]);
 
     expect(host.showNotice).toHaveBeenCalledWith(
-      'Auto Review will use your main model',
+      'Tool approval review will use your main model',
       expect.stringContaining('[auto_review]'),
     );
 

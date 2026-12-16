@@ -211,7 +211,7 @@ describe('buildPermissionToolCallUpdate', () => {
     },
     {
       approvalDetail: { outcome: 'failed', reason: 'HTTP 401' },
-      expected: "Auto Review couldn't finish: HTTP 401\n\nRequesting approval to run `echo hi`",
+      expected: "Tool approval review couldn't finish: HTTP 401\n\nRequesting approval to run `echo hi`",
     },
   ] as const)('includes Auto Review $approvalDetail.outcome details in the approval prompt', ({ approvalDetail, expected }) => {
     const update = buildPermissionToolCallUpdate({

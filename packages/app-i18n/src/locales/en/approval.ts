@@ -30,7 +30,7 @@ export default {
   },
   subagentBadge: 'sub agent · {name}',
   danger: 'Danger: {detail}',
-  reviewFailed: "Auto Review couldn't finish",
+  reviewFailed: "Tool approval review couldn't finish",
   searchQueryLabel: 'query',
   searchScope: 'scope: {scope}',
   feedbackPlaceholder: 'Explain why you are rejecting…',
