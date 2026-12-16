@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -7,17 +7,23 @@ import {
   mediaExtensionForMime,
   normalizeImageMime,
   parseImageDataUrl,
-  resolveEffectiveImageMime,
   type ContentPart,
   type ISessionMediaStore,
   type McpServerConfig,
 } from '@moonshot-ai/agent-core-v2';
-import { detectFileType, MEDIA_SNIFF_BYTES } from '@moonshot-ai/agent-core-v2/agent/media/file-type';
+import {
+  detectFileType,
+  MEDIA_SNIFF_BYTES,
+  sniffMediaFromMagic,
+} from '@moonshot-ai/agent-core-v2/agent/media/file-type';
 import type { ToolResultEvent } from '@moonshot-ai/agent-core-v2/events';
 import type { ToolInputDisplay } from '@moonshot-ai/agent-core-v2/tool/toolInputDisplay';
 
 import { log } from './log';
 import { isHideOutputMarker } from './marker';
+
+const FILE_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
+const BASE64_SNIFF_CHARS = Math.ceil(MEDIA_SNIFF_BYTES / 3) * 4;
 
 export function acpBlocksToContentParts(blocks: readonly ContentBlock[]): readonly ContentPart[] {
   const out: ContentPart[] = [];
@@ -70,16 +76,15 @@ export function acpBlocksToContentParts(blocks: readonly ContentBlock[]): readon
         out.push({ type: 'text', text });
         continue;
       }
-      const bytes = Buffer.from(resource.blob, 'base64');
-      const mimeType = resolveBlobMimeType(resource.mimeType, resource.uri, bytes);
+      const mimeType = resolveBlobMimeType(resource.mimeType, resource.uri, resource.blob);
       if (mimeType.startsWith('image/')) {
         out.push({
           type: 'image_url',
-          imageUrl: { url: `data:${mimeType};base64,${resource.blob}` },
+          imageUrl: { url: `data:${mimeType};base64,${stripBase64Whitespace(resource.blob)}` },
         });
         continue;
       }
-      const text = isTextLikeMime(mimeType) ? decodeUtf8Text(bytes) : undefined;
+      const text = isTextLikeMime(mimeType) ? decodeUtf8Text(Buffer.from(resource.blob, 'base64')) : undefined;
       if (text !== undefined) {
         out.push({ type: 'text', text: `<resource uri="${escapeXmlAttr(resource.uri)}">${text}</resource>` });
         continue;
@@ -103,7 +108,7 @@ export async function materializePromptImageParts(
 ): Promise<ContentPart[]> {
   const out: ContentPart[] = [];
   for (const part of parts) {
-    if (part.type === 'image_url' && part.imageUrl.url.startsWith('file:')) {
+    if (part.type === 'image_url' && /^file:/i.test(part.imageUrl.url)) {
       out.push(await materializeFileImagePart(part, mediaStore));
       continue;
     }
@@ -137,15 +142,37 @@ async function materializeFileImagePart(
   let bytes: Buffer;
   try {
     path = fileURLToPath(uri);
-    bytes = await readFile(path);
+    const handle = await open(path, 'r');
+    try {
+      const info = await handle.stat();
+      if (!info.isFile()) {
+        throw RequestError.invalidParams({ uri }, 'image file URI must point to a regular file');
+      }
+      if (info.size > FILE_IMAGE_MAX_BYTES) {
+        throw RequestError.invalidParams(
+          { uri },
+          `image file exceeds the ${String(FILE_IMAGE_MAX_BYTES / (1024 * 1024))} MiB limit`,
+        );
+      }
+      bytes = await handle.readFile();
+    } finally {
+      await handle.close();
+    }
   } catch (error) {
+    if (error instanceof RequestError) throw error;
     throw RequestError.invalidParams(
       { uri },
       `failed to read image file: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
+  if (bytes.byteLength > FILE_IMAGE_MAX_BYTES) {
+    throw RequestError.invalidParams(
+      { uri },
+      `image file exceeds the ${String(FILE_IMAGE_MAX_BYTES / (1024 * 1024))} MiB limit`,
+    );
+  }
   const filename = basename(path) || 'image.png';
-  const mimeType = resolveEffectiveImageMime('image/png', bytes);
+  const mimeType = resolveFileImageMime(path, bytes, uri);
   if (mediaStore !== undefined) {
     try {
       const url = await mediaStore.put({ bytes, mimeType, filename });
@@ -159,6 +186,18 @@ async function materializeFileImagePart(
   };
 }
 
+function resolveFileImageMime(path: string, bytes: Buffer, uri: string): string {
+  const header = bytes.subarray(0, MEDIA_SNIFF_BYTES);
+  const sniffed = sniffMediaFromMagic(header);
+  if (sniffed !== null) {
+    if (sniffed.kind === 'image') return normalizeImageMime(sniffed.mimeType);
+    throw RequestError.invalidParams({ uri }, `image file is not an image (${sniffed.mimeType})`);
+  }
+  const detected = detectFileType(path, header, 'media');
+  if (detected.mimeType === 'image/svg+xml') return detected.mimeType;
+  throw RequestError.invalidParams({ uri }, 'image file does not contain a recognized image');
+}
+
 function resolveImageUri(uri: string): string {
   if (!URL.canParse(uri)) return uri;
   const url = new URL(uri);
@@ -166,15 +205,29 @@ function resolveImageUri(uri: string): string {
     const path = url.searchParams.get('path');
     if (path !== null && path.length > 0) return pathToFileURL(path).href;
   }
+  if (url.protocol === 'file:') return url.href;
   return uri;
 }
 
-function resolveBlobMimeType(declared: string | null | undefined, uri: string, bytes: Buffer): string {
+function resolveBlobMimeType(declared: string | null | undefined, uri: string, blob: string): string {
   const normalized = declared?.split(';', 1)[0]?.trim().toLowerCase() ?? '';
   if (normalized !== '') return normalized;
   const path = URL.canParse(uri) ? new URL(uri).pathname : uri;
-  const detected = detectFileType(path, bytes.subarray(0, MEDIA_SNIFF_BYTES), 'media');
+  const detected = detectFileType(path, decodeBase64PrefixForSniff(blob), 'media');
   return detected.kind === 'image' || detected.kind === 'text' ? detected.mimeType : '';
+}
+
+function decodeBase64PrefixForSniff(base64: string): Buffer {
+  let prefix = '';
+  for (let i = 0; i < base64.length && prefix.length < BASE64_SNIFF_CHARS; i += 1) {
+    if (base64.charCodeAt(i) <= 0x20) continue;
+    prefix += base64[i]!;
+  }
+  return Buffer.from(prefix, 'base64');
+}
+
+function stripBase64Whitespace(base64: string): string {
+  return /\s/.test(base64) ? base64.replace(/\s+/g, '') : base64;
 }
 
 function decodeUtf8Text(bytes: Buffer): string | undefined {

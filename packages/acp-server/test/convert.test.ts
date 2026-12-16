@@ -1,4 +1,4 @@
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -121,6 +121,24 @@ describe('acpBlocksToContentParts', () => {
       acpBlocksToContentParts([{ type: 'image', data: '', mimeType: 'image/png' }] as never),
     ).toThrow(expect.objectContaining({ code: -32602 }));
   });
+
+  it('avoids decoding full base64 payloads for dropped binary blobs and image blobs', () => {
+    const png = solidPngBase64(2, 2);
+    const spy = vi.spyOn(Buffer, 'from');
+    try {
+      const parts = acpBlocksToContentParts([
+        { type: 'resource', resource: { uri: 'memory://bin/huge.pdf', mimeType: 'application/pdf', blob: 'AAAA'.repeat(1000) } },
+        { type: 'resource', resource: { uri: 'memory://img/declared', mimeType: 'image/png', blob: `${png.slice(0, 8)}\n${png.slice(8)}` } },
+      ] as never);
+
+      expect(parts).toEqual([
+        { type: 'image_url', imageUrl: { url: `data:image/png;base64,${png}` } },
+      ]);
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });
 
 describe('materializePromptImageParts', () => {
@@ -176,6 +194,44 @@ describe('materializePromptImageParts', () => {
       await expect(
         materializePromptImageParts([imagePart(pathToFileURL(join(dir, 'missing.png')).href)], undefined),
       ).rejects.toThrow(expect.objectContaining({ code: -32602 }));
+    } finally {
+      await removeDirectory(dir);
+    }
+  });
+
+  it('rejects non-image, non-regular, and oversized file-uri images, and keeps SVG MIME intact', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'acp-convert-validate-'));
+    try {
+      const textPath = join(dir, 'notes.txt');
+      await writeFile(textPath, 'not an image', 'utf8');
+      await expect(
+        materializePromptImageParts([imagePart(pathToFileURL(textPath).href)], undefined),
+      ).rejects.toThrow(expect.objectContaining({ code: -32602 }));
+
+      const mp4Path = join(dir, 'clip.mp4');
+      await writeFile(mp4Path, Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]));
+      await expect(
+        materializePromptImageParts([imagePart(pathToFileURL(mp4Path).href)], undefined),
+      ).rejects.toThrow(expect.objectContaining({ code: -32602 }));
+
+      await expect(
+        materializePromptImageParts([imagePart(pathToFileURL(dir).href)], undefined),
+      ).rejects.toThrow(expect.objectContaining({ code: -32602 }));
+
+      const hugePath = join(dir, 'huge.png');
+      await writeFile(hugePath, solidPng(2, 2));
+      await truncate(hugePath, 21 * 1024 * 1024);
+      await expect(
+        materializePromptImageParts([imagePart(pathToFileURL(hugePath).href)], undefined),
+      ).rejects.toThrow(expect.objectContaining({ code: -32602 }));
+
+      const svgPath = join(dir, 'icon.svg');
+      const svg = '<svg xmlns="http://www.w3.org/2000/svg"></svg>';
+      await writeFile(svgPath, svg, 'utf8');
+      const svgOut = await materializePromptImageParts([imagePart(pathToFileURL(svgPath).href)], undefined);
+      expect(svgOut).toEqual([
+        imagePart(`data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`),
+      ]);
     } finally {
       await removeDirectory(dir);
     }
