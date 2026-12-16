@@ -538,7 +538,11 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
     globalDefaultModel: string | undefined,
   ): Promise<ProviderCatalogItem> {
     const credential = await this.resolveCredential(providerId, provider);
-    return toProtocolProvider(providerId, provider, models, globalDefaultModel, credential);
+    const view =
+      provider.registry === undefined
+        ? provider
+        : { ...provider, apiKeyEnv: this.getProviderRegistry(provider.registry)?.apiKeyEnv };
+    return toProtocolProvider(providerId, view, models, globalDefaultModel, credential);
   }
 
   private async resolveCredential(

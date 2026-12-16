@@ -140,6 +140,7 @@ timeout = 5
 | `oauth` | `table` | 否 | OAuth 凭据引用（`storage`、`key` 两个字段），由登录流程自动注入，通常无需手写 |
 | `env` | `table<string, string>` | 否 | 供应商凭证的备用来源，见 `env` 子表 |
 | `custom_headers` | `table<string, string>` | 否 | 每次请求附加的自定义 HTTP 头 |
+| `registry` | `string` | 否 | 该供应商导入自哪个 [`provider_registries`](#provider-registries) 条目，由 api.json 导入写入。设置后供应商从这个源读取凭证，自身不能再设置 `api_key`、`api_key_env` 或 `oauth` |
 
 **`env` 子表**：可以把供应商惯用的键名（如 `KIMI_API_KEY`）写在 `[providers.<name>.env]` 里，作为 `api_key` / `base_url` 的备用来源。这个子表**只在配置文件里读取**，不会修改 shell 环境：
 
@@ -150,6 +151,29 @@ KIMI_BASE_URL = "https://api.moonshot.ai/v1"
 ```
 
 优先级：`api_key` 或 `api_key_env`（互斥替代项，只能设置其中一个）> `env` 子表键（两者都不存在时才读）> 全部缺失时启动报错。刷新 `/models` 时，声明的变量未设置或为空的供应商会被记为失败，不影响其他供应商。
+
+## `provider_registries`
+
+每一项对应一个通过 `kimi provider add`、TUI 或桌面端设置导入的自定义 registry（列出多个供应商的 `api.json` 文档，下文称 api.json 源）。导入时创建这一项，并让它列出的每个供应商通过 `registry` 指向它。源的密钥只存在这里：轮换一次，源下所有供应商同时生效；刷新也不会把密钥写到供应商上。
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `url` | `string` | 是 | 源的地址。用同一个地址再次导入时复用这一项 |
+| `api_key` | `string` | 否 | 拉取源时作为 Bearer token 发送的密钥，源下所有供应商的请求也用它 |
+| `api_key_env` | `string` | 否 | 改从这个 shell 环境变量读取上述密钥。与 `api_key` 互斥 |
+
+```toml
+[provider_registries.llm-corp-example-com]
+url = "https://llm.corp.example.com/api.json"
+api_key = "sk-xxx"
+
+[providers.corp-openai]
+type = "openai"
+base_url = "https://llm.corp.example.com/openai/v1"
+registry = "llm-corp-example-com"
+```
+
+条目的 id 由源的域名生成。旧版本写下的配置（每个导入的供应商各自带 `api_key` 和 `source` 子表）会在下次启动或刷新时自动迁移成这种结构。旧版本读不了迁移后的结构，降级后需要重新导入一次。
 
 ## `models`
 
