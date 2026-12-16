@@ -517,6 +517,8 @@ describe('conversation events in the client', () => {
 
   it('withdraws either end of a local queue without disturbing identical messages', async () => {
     const { client } = await boot();
+    const abort = vi.fn(async () => ({ aborted: true }));
+    clientApiMock['abortQueuedPrompt'] = abort;
     for (const draft of ['A', 'B', 'C']) client.enqueue(client.createPromptEnvelope({ text: 'repeat' }), draft);
     const entries = () => client.queued.value.map(({ id, editText }) => ({ id, editText }));
     const [first, middle, last] = entries();
@@ -526,6 +528,7 @@ describe('conversation events in the client', () => {
     expect(entries()).toEqual([first, middle]);
     expect(await client.unqueue(first!.id)).toBe(true);
     expect(entries()).toEqual([middle]);
+    expect(abort).not.toHaveBeenCalled();
   });
 
   it.each(['confirmed', 'offline'])('applies a delayed withdrawal to its original session and latest queue (%s)', async (result) => {
