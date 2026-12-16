@@ -1,0 +1,485 @@
+import assert from "node:assert";
+import { describe, it } from "node:test";
+import { indexedColor } from "../src/colors.ts";
+import { CellBuffer, cellColor } from "../src/dom/cell-buffer.ts";
+import { paintDocument, TuiDocument } from "../src/dom/document.ts";
+import { Box, type Rect, ScrollView } from "../src/dom/element.ts";
+import { layoutDocument } from "../src/dom/layout.ts";
+import { DocumentPointer, type PointerInput } from "../src/dom/pointer.ts";
+import { type Placement, Popover } from "../src/dom/popover.ts";
+import { TextBlock } from "../src/dom/text.ts";
+
+function createDocument(columns: number, rows: number) {
+	let renders = 0;
+	const document = new TuiDocument({ requestRender: () => renders++ });
+	let buffer = new CellBuffer(columns, rows);
+	const render = (): string[] => {
+		layoutDocument(document, columns, rows);
+		buffer = new CellBuffer(columns, rows);
+		paintDocument(document, buffer);
+		return Array.from({ length: rows }, (_, y) => buffer.rowText(y).trimEnd());
+	};
+	return { document, render, renders: () => renders, buffer: () => buffer };
+}
+
+function at(rect: Rect): Rect {
+	return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+}
+
+function sized(width: number, height: number): Popover {
+	const popover = new Popover();
+	Object.assign(popover.style, { width, height });
+	return popover;
+}
+
+function input(type: PointerInput["type"], x: number, y: number, extra: Partial<PointerInput> = {}): PointerInput {
+	return { type, x, y, button: type === "move" ? "none" : "left", shift: false, alt: false, ctrl: false, ...extra };
+}
+
+describe("Popover", () => {
+	it("takes no room in its parent, and covers only its own box once shown", () => {
+		const { document, render } = createDocument(6, 3);
+		const first = new TextBlock("aaaaaa");
+		const popover = new Popover();
+		popover.append(new TextBlock("pop"));
+		document.root.append(first, popover, new TextBlock("bbbbbb"), new TextBlock("cccccc"));
+		assert.deepStrictEqual(render(), ["aaaaaa", "bbbbbb", "cccccc"]);
+
+		popover.anchor = first;
+		popover.show();
+		assert.strictEqual(popover.open, true);
+		assert.deepStrictEqual(render(), ["aaaaaa", "popbbb", "cccccc"]);
+	});
+
+	it("goes on the placement side of its anchor and lines up with it", () => {
+		const { document, render } = createDocument(20, 9);
+		const popover = sized(6, 2);
+		popover.anchor = { getBoundingClientRect: () => ({ x: 8, y: 4, width: 4, height: 1 }) };
+		document.root.append(popover);
+		popover.show();
+		const expected: Record<Placement, Rect> = {
+			"bottom-start": { x: 8, y: 5, width: 6, height: 2 },
+			"bottom-end": { x: 6, y: 5, width: 6, height: 2 },
+			bottom: { x: 7, y: 5, width: 6, height: 2 },
+			"top-start": { x: 8, y: 2, width: 6, height: 2 },
+			"top-end": { x: 6, y: 2, width: 6, height: 2 },
+			top: { x: 7, y: 2, width: 6, height: 2 },
+			"right-start": { x: 12, y: 4, width: 6, height: 2 },
+			"right-end": { x: 12, y: 3, width: 6, height: 2 },
+			right: { x: 12, y: 3, width: 6, height: 2 },
+			"left-start": { x: 2, y: 4, width: 6, height: 2 },
+			"left-end": { x: 2, y: 3, width: 6, height: 2 },
+			left: { x: 2, y: 3, width: 6, height: 2 },
+		};
+		for (const [placement, rect] of Object.entries(expected)) {
+			popover.placement = placement as Placement;
+			render();
+			assert.deepStrictEqual(at(popover.getBoundingClientRect()), rect, placement);
+		}
+	});
+
+	it("shifts along its anchor to stay on screen, and shrinks toward the screen edge rather than cover the anchor", () => {
+		const { document, render } = createDocument(20, 9);
+		const popover = sized(6, 3);
+		let anchor: Rect = { x: 17, y: 2, width: 2, height: 1 };
+		popover.anchor = { getBoundingClientRect: () => anchor };
+		document.root.append(popover);
+		popover.show();
+		render();
+		assert.deepStrictEqual(at(popover.getBoundingClientRect()), { x: 14, y: 3, width: 6, height: 3 });
+
+		anchor = { x: 0, y: 7, width: 2, height: 1 };
+		render();
+		assert.deepStrictEqual(at(popover.getBoundingClientRect()), { x: 0, y: 8, width: 6, height: 1 });
+
+		anchor = { x: 0, y: 8, width: 2, height: 1 };
+		render();
+		assert.deepStrictEqual(at(popover.getBoundingClientRect()), { x: 0, y: 0, width: 0, height: 0 });
+		assert.strictEqual(popover.open, true);
+	});
+
+	it("is as wide as its anchor when asked to, unless its width is set", () => {
+		const { document, render } = createDocument(20, 9);
+		const popover = new Popover();
+		popover.append(new TextBlock("x"));
+		popover.anchor = { getBoundingClientRect: () => ({ x: 3, y: 1, width: 9, height: 1 }) };
+		popover.matchAnchorWidth = true;
+		document.root.append(popover);
+		popover.show();
+		render();
+		assert.deepStrictEqual(at(popover.getBoundingClientRect()), { x: 3, y: 2, width: 9, height: 1 });
+
+		popover.style.width = 4;
+		render();
+		assert.deepStrictEqual(at(popover.getBoundingClientRect()), { x: 3, y: 2, width: 4, height: 1 });
+	});
+
+	it("goes where its insets put it without an anchor, centered on an axis with neither side set", () => {
+		const { document, render } = createDocument(20, 9);
+		const popover = new Popover();
+		popover.append(new TextBlock("abcdef\nghijkl"));
+		document.root.append(popover);
+		popover.show();
+		const cases: [Partial<Record<"top" | "right" | "bottom" | "left", number>>, Rect][] = [
+			[{ top: 1, left: 2 }, { x: 2, y: 1, width: 6, height: 2 }],
+			[{ bottom: 0, right: 0 }, { x: 14, y: 7, width: 6, height: 2 }],
+			[{}, { x: 7, y: 3, width: 6, height: 2 }],
+			[{ left: 1, right: 1, top: 0 }, { x: 1, y: 0, width: 18, height: 2 }],
+			[{ top: 1, bottom: 1, left: 0 }, { x: 0, y: 1, width: 6, height: 7 }],
+		];
+		for (const [insets, rect] of cases) {
+			for (const side of ["top", "right", "bottom", "left"] as const) delete popover.style[side];
+			Object.assign(popover.style, insets);
+			render();
+			assert.deepStrictEqual(at(popover.getBoundingClientRect()), rect, JSON.stringify(insets));
+		}
+	});
+
+	it("can only be shown in a document, and only without insets when it has an anchor", () => {
+		const popover = new Popover();
+		assert.throws(() => popover.show(), /has to be in a document/);
+		assert.strictEqual(popover.open, false);
+
+		const { document } = createDocument(10, 3);
+		document.root.append(popover);
+		popover.anchor = document.root;
+		popover.style.top = 0;
+		assert.throws(() => popover.show(), /top, right, bottom and left place one without an anchor/);
+		assert.strictEqual(popover.open, false);
+	});
+
+	it("shows the popover shown last on top, and showing an open one again does not raise it", () => {
+		const { document, render } = createDocument(5, 1);
+		const below = new Popover();
+		below.append(new TextBlock("AAA"));
+		const above = new Popover();
+		above.append(new TextBlock("BB"));
+		for (const popover of [below, above]) Object.assign(popover.style, { top: 0, left: 0 });
+		document.root.append(below, above);
+		below.show();
+		above.show();
+		assert.deepStrictEqual(render(), ["BBA"]);
+
+		below.show();
+		assert.deepStrictEqual(render(), ["BBA"]);
+
+		above.close();
+		assert.deepStrictEqual(render(), ["AAA"]);
+		above.show();
+		assert.deepStrictEqual(render(), ["BBA"]);
+	});
+
+	it("follows its anchor, and is not drawn while the anchor does not show but stays open", () => {
+		const { document, render } = createDocument(6, 4);
+		const first = new TextBlock("a");
+		const anchor = new TextBlock("anchor");
+		const popover = new Popover();
+		popover.append(new TextBlock("pop"));
+		popover.anchor = anchor;
+		document.root.append(first, anchor, popover);
+		popover.show();
+		assert.deepStrictEqual(render(), ["a", "anchor", "pop", ""]);
+
+		first.textContent = "a\na";
+		assert.deepStrictEqual(render(), ["a", "a", "anchor", "pop"]);
+
+		anchor.hidden = true;
+		assert.deepStrictEqual(render(), ["a", "a", "", ""]);
+		assert.strictEqual(popover.open, true);
+
+		anchor.hidden = false;
+		assert.deepStrictEqual(render(), ["a", "a", "anchor", "pop"]);
+	});
+
+	it("sends close once when it closes, and closes without events when it leaves its document", () => {
+		const { document, render } = createDocument(6, 2);
+		const container = new Box();
+		const popover = new Popover();
+		popover.append(new TextBlock("pop"));
+		container.append(popover);
+		document.root.append(container);
+		const closes: string[] = [];
+		popover.addEventListener("close", (event) => closes.push(`${event.type} ${event.target === popover}`));
+
+		popover.show();
+		popover.close();
+		popover.close();
+		assert.deepStrictEqual(closes, ["close true"]);
+		assert.strictEqual(popover.open, false);
+
+		popover.show();
+		render();
+		container.remove();
+		assert.strictEqual(popover.open, false);
+		assert.deepStrictEqual(closes, ["close true"]);
+
+		document.root.append(container);
+		assert.deepStrictEqual(render(), ["", ""]);
+	});
+
+	it("draws a border on all four sides in its color, with the left side in its own color when set", () => {
+		const { document, render, buffer } = createDocument(8, 4);
+		const box = new Box();
+		Object.assign(box.style, { borderStyle: "rounded", borderColor: indexedColor(4), width: 6, paddingLeft: 1 });
+		box.append(new TextBlock("hi"));
+		document.root.append(box);
+		assert.deepStrictEqual(render(), ["╭────╮", "│ hi │", "╰────╯", ""]);
+		assert.strictEqual(buffer().fg[5], cellColor(indexedColor(4)));
+		assert.strictEqual(buffer().fg[8], cellColor(indexedColor(4)));
+
+		Object.assign(box.style, { borderStyle: "solid", borderLeftColor: indexedColor(2) });
+		assert.deepStrictEqual(render(), ["┌────┐", "│ hi │", "└────┘", ""]);
+		assert.strictEqual(buffer().fg[0], cellColor(indexedColor(2)));
+		assert.strictEqual(buffer().fg[8], cellColor(indexedColor(2)));
+		assert.strictEqual(buffer().fg[8 + 5], cellColor(indexedColor(4)));
+	});
+});
+
+describe("ScrollView scroll bar", () => {
+	function scrolling(rows: number) {
+		const { document, render, buffer } = createDocument(6, 3);
+		const view = new ScrollView();
+		Object.assign(view.style, { flexGrow: 1, flexBasis: 0 });
+		const blocks = Array.from({ length: rows }, (_, index) => new TextBlock(`row ${index}`));
+		view.append(...blocks);
+		document.root.append(view);
+		return { view, blocks, render, buffer };
+	}
+
+	it("keeps its last column for the bar, and draws the bar there while the content is taller than the view", () => {
+		const short = scrolling(2);
+		assert.deepStrictEqual(short.render(), ["row 0", "row 1", ""]);
+
+		const long = scrolling(9);
+		assert.deepStrictEqual(long.render(), ["row 0┃", "row 1┃", "row 2│"]);
+		long.view.scrollTop = 6;
+		assert.deepStrictEqual(long.render(), ["row 6│", "row 7┃", "row 8┃"]);
+		assert.strictEqual(long.buffer().fg[5], cellColor(indexedColor(8)));
+	});
+
+	it("keeps no column and draws no bar with scrollbarWidth none", () => {
+		const { view, render } = scrolling(9);
+		view.style.scrollbarWidth = "none";
+		view.style.flexDirection = "row";
+		view.replaceChildren(new TextBlock("abcdef"));
+		assert.deepStrictEqual(render(), ["abcdef", "", ""]);
+	});
+
+	it("scrolls to show an element, now or after the layout it waits for", () => {
+		const { view, blocks, render } = scrolling(9);
+		blocks[5]!.scrollIntoView();
+		render();
+		assert.strictEqual(view.scrollTop, 3);
+
+		blocks[4]!.scrollIntoView();
+		assert.strictEqual(view.scrollTop, 3);
+		blocks[1]!.scrollIntoView({ block: "nearest" });
+		assert.strictEqual(view.scrollTop, 1);
+		blocks[4]!.scrollIntoView({ block: "center" });
+		assert.strictEqual(view.scrollTop, 3);
+		blocks[8]!.scrollIntoView({ block: "start" });
+		render();
+		assert.strictEqual(view.scrollTop, 6);
+	});
+});
+
+describe("DocumentPointer", () => {
+	function menu(columns = 10, rows = 4) {
+		const created = createDocument(columns, rows);
+		created.document.root.append(new TextBlock("base"));
+		const popover = new Popover();
+		Object.assign(popover.style, { top: 1, left: 2 });
+		const first = new TextBlock("one");
+		const second = new TextBlock("two");
+		popover.append(first, second);
+		created.document.root.append(popover);
+		popover.show();
+		created.render();
+		return { ...created, popover, first, second, pointer: new DocumentPointer(created.document) };
+	}
+
+	it("sends the pointer events over the top layer to the element under the pointer, and leaves the rest to the host", () => {
+		const { popover, second, pointer } = menu();
+		const events: string[] = [];
+		for (const type of ["pointerdown", "pointerup", "click"] as const) {
+			popover.addEventListener(type, (event) => {
+				events.push(`${event.type} ${event.target === second ? "two" : "other"} ${event.x},${event.y} ${event.detail}`);
+			});
+		}
+		assert.strictEqual(pointer.handle(input("press", 3, 2), false), true);
+		assert.strictEqual(pointer.handle(input("release", 3, 2), false), true);
+		assert.strictEqual(pointer.handle(input("press", 3, 2), false), true);
+		assert.strictEqual(pointer.handle(input("release", 3, 2), false), true);
+		assert.deepStrictEqual(events, [
+			"pointerdown two 3,2 0",
+			"pointerup two 3,2 0",
+			"click two 3,2 1",
+			"pointerdown two 3,2 0",
+			"pointerup two 3,2 0",
+			"click two 3,2 2",
+		]);
+
+		assert.strictEqual(pointer.handle(input("press", 0, 0), false), false);
+		assert.strictEqual(pointer.handle(input("press", 3, 2), true), false);
+		assert.strictEqual(events.length, 6);
+	});
+
+	it("sends the click to the closest element around both the press and the release", () => {
+		const { popover, first, pointer } = menu();
+		const clicks: string[] = [];
+		popover.addEventListener("click", (event) => clicks.push(event.target === popover ? "popover" : "row"));
+		first.addEventListener("click", () => clicks.push("first"));
+		pointer.handle(input("press", 2, 1), false);
+		pointer.handle(input("drag", 2, 2), false);
+		pointer.handle(input("release", 2, 2), false);
+		assert.deepStrictEqual(clicks, ["popover"]);
+	});
+
+	it("runs capture listeners from the root down, then the target's, then bubbles, and stops where asked", () => {
+		const { document, popover, second, pointer } = menu();
+		const order: string[] = [];
+		const listen = (name: string, element: Box | TextBlock, capture: boolean, stop?: "stop" | "now") => {
+			element.addEventListener(
+				"pointerdown",
+				(event) => {
+					order.push(`${name}${capture ? " capture" : ""}`);
+					if (stop === "stop") event.stopPropagation();
+					if (stop === "now") event.stopImmediatePropagation();
+				},
+				{ capture },
+			);
+		};
+		listen("root", document.root, true);
+		listen("popover", popover, true);
+		listen("two", second, false);
+		listen("two", second, true);
+		listen("popover", popover, false);
+		listen("root", document.root, false);
+		pointer.handle(input("press", 3, 2), false);
+		pointer.handle(input("release", 3, 2), false);
+		assert.deepStrictEqual(order, ["root capture", "popover capture", "two capture", "two", "popover", "root"]);
+
+		order.length = 0;
+		listen("popover", popover, false, "stop");
+		pointer.handle(input("press", 3, 2), false);
+		pointer.handle(input("release", 3, 2), false);
+		assert.deepStrictEqual(order, ["root capture", "popover capture", "two capture", "two", "popover", "popover"]);
+	});
+
+	it("closes popovers that close on a click outside them and their anchor, unless cancel is cancelled", () => {
+		const { document, render, popover, pointer } = menu();
+		const base = document.root.children[0]!;
+		popover.closeOnOutsideClick = true;
+		popover.anchor = base;
+		popover.style.top = undefined;
+		popover.style.left = undefined;
+		render();
+		const events: string[] = [];
+		popover.addEventListener("cancel", (event) => events.push(`cancel ${event.reason}`));
+		popover.addEventListener("close", () => events.push("close"));
+
+		assert.strictEqual(pointer.handle(input("press", 1, 0), false), false);
+		assert.strictEqual(popover.open, true);
+		assert.strictEqual(pointer.handle(input("press", 1, 1), false), true);
+		pointer.handle(input("release", 1, 1), false);
+		assert.strictEqual(popover.open, true);
+
+		const keep = (event: { preventDefault(): void }) => event.preventDefault();
+		popover.addEventListener("cancel", keep);
+		assert.strictEqual(pointer.handle(input("press", 8, 3), false), false);
+		assert.strictEqual(popover.open, true);
+
+		popover.removeEventListener("cancel", keep);
+		pointer.handle(input("press", 8, 3), false);
+		assert.strictEqual(popover.open, false);
+		assert.deepStrictEqual(events, ["cancel outside", "cancel outside", "close"]);
+	});
+
+	it("leaves the popovers below the one a click is in open", () => {
+		const { document, render, popover, pointer } = menu();
+		popover.closeOnOutsideClick = true;
+		const above = new Popover();
+		Object.assign(above.style, { top: 3, left: 6 });
+		above.append(new TextBlock("top"));
+		document.root.append(above);
+		above.show();
+		render();
+		pointer.handle(input("press", 7, 3), false);
+		assert.strictEqual(popover.open, true);
+		pointer.handle(input("release", 7, 3), false);
+		pointer.handle(input("press", 0, 3), false);
+		assert.deepStrictEqual([popover.open, above.open], [false, true]);
+	});
+
+	it("sends pointerleave and pointerenter as the pointer moves, and as frames move what is under it", () => {
+		const { render, popover, first, second, pointer } = menu();
+		const log: string[] = [];
+		for (const [name, element] of [
+			["popover", popover],
+			["one", first],
+			["two", second],
+		] as const) {
+			element.addEventListener("pointerenter", () => log.push(`enter ${name}`));
+			element.addEventListener("pointerleave", () => log.push(`leave ${name}`));
+		}
+		pointer.handle(input("move", 2, 1), false);
+		assert.deepStrictEqual(log.splice(0), ["enter popover", "enter one"]);
+		pointer.handle(input("move", 3, 2), false);
+		assert.deepStrictEqual(log.splice(0), ["leave one", "enter two"]);
+
+		popover.close();
+		render();
+		pointer.afterFrame();
+		assert.deepStrictEqual(log.splice(0), ["leave two", "leave popover"]);
+
+		popover.show();
+		render();
+		pointer.afterFrame();
+		assert.deepStrictEqual(log.splice(0), ["enter popover", "enter two"]);
+		pointer.leave();
+		assert.deepStrictEqual(log.splice(0), ["leave two", "leave popover"]);
+	});
+
+	function scrollingMenu() {
+		const created = createDocument(10, 4);
+		const popover = new Popover();
+		Object.assign(popover.style, { top: 0, left: 0, height: 3 });
+		const view = new ScrollView();
+		Object.assign(view.style, { flexGrow: 1, flexBasis: 0 });
+		view.append(...Array.from({ length: 9 }, (_, index) => new TextBlock(`item${index}`)));
+		popover.append(view);
+		created.document.root.append(popover);
+		popover.show();
+		created.render();
+		return { ...created, view, pointer: new DocumentPointer(created.document) };
+	}
+
+	it("scrolls the scroll view under the wheel no further than its ends, unless the wheel event is cancelled", () => {
+		const { render, view, pointer } = scrollingMenu();
+		assert.strictEqual(pointer.handle(input("wheel", 1, 1, { button: "none", wheelDelta: 2 }), false), true);
+		assert.strictEqual(view.scrollTop, 2);
+		render();
+		pointer.handle(input("wheel", 1, 1, { button: "none", wheelDelta: 20 }), false);
+		assert.strictEqual(view.scrollTop, 6);
+		render();
+
+		view.addEventListener("wheel", (event) => event.preventDefault());
+		pointer.handle(input("wheel", 1, 1, { button: "none", wheelDelta: -3 }), false);
+		assert.strictEqual(view.scrollTop, 6);
+	});
+
+	it("drags the scroll bar, and draws the thumb solid while it is dragged", () => {
+		const { render, view, pointer } = scrollingMenu();
+		assert.deepStrictEqual(render(), ["item0┃", "item1┃", "item2│", ""]);
+		pointer.handle(input("press", 5, 0), false);
+		assert.deepStrictEqual(render(), ["item0█", "item1█", "item2│", ""]);
+		pointer.handle(input("drag", 5, 2), false);
+		assert.strictEqual(view.scrollTop, 6);
+		assert.deepStrictEqual(render(), ["item6│", "item7█", "item8█", ""]);
+		pointer.handle(input("release", 5, 2), false);
+		assert.deepStrictEqual(render(), ["item6│", "item7┃", "item8┃", ""]);
+
+		pointer.handle(input("press", 5, 0), false);
+		assert.strictEqual(view.scrollTop, 0);
+	});
+});
