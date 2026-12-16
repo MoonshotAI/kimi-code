@@ -1331,7 +1331,7 @@ function insertFileAttachments(
     });
     if (plan.startUpload) uploads.push({ file, attId: plan.attId });
   }
-  ed.insertAttachments(items);
+  ed.insertAttachments(items, { focus: !isMobile.value });
   for (const item of uploads) {
     drivePillUpload(item.file, item.file.name, scopeId.value, item.attId, upload);
   }

@@ -23,7 +23,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       isStartingFirstPrompt: vue.ref(false),
       inFlight: vue.ref(false),
       queued: vue.ref([]),
-      uploadImage: vi.fn(),
+      uploadImage: vi.fn(async () => ({ fileId: 'fake-upload', name: 'mock.png', mediaType: 'image/png' })),
       status: vue.ref({}),
       thinking: vue.ref('high'),
       planMode: vue.ref(false),
@@ -690,5 +690,22 @@ describe('mobile Add menu slash and mention sheets', () => {
     expect(inputClickSpy).toHaveBeenCalled();
     expect(inputEl().contains(document.activeElement)).toBe(false);
     inputClickSpy.mockRestore();
+  });
+
+  it('does not focus the editor when picked images are inserted after choosing files', async () => {
+    app?.unmount();
+    mobileViewport = true;
+    mountComposer();
+    await nextTick();
+
+    const fileInput = host.querySelector<HTMLInputElement>('input[type="file"]');
+    expect(fileInput).not.toBeNull();
+    const file = new File(['image-bytes'], 'sample.png', { type: 'image/png' });
+    Object.defineProperty(fileInput!, 'files', { configurable: true, value: [file] });
+    fileInput!.dispatchEvent(new Event('change', { bubbles: true }));
+    await nextTick();
+    await nextTick();
+
+    expect(inputEl().contains(document.activeElement)).toBe(false);
   });
 });
