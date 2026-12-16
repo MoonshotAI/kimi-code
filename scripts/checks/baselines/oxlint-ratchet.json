@@ -17,7 +17,6 @@
     "apps/desktop/src/renderer/components/panel/PanelTabs.vue": 1,
     "apps/desktop/src/renderer/lib/browserAnnotationHost.ts": 1,
     "apps/desktop/src/renderer/lib/keymap.ts": 1,
-    "packages/app-client/src/client/useKimiWebClient.ts": 1,
     "packages/app-client/src/composables/usePanelTabs.ts": 1,
     "packages/app-client/test/startSessionAndActivateSkill.test.ts": 1,
     "packages/app-components/src/AppToasts.vue": 1,

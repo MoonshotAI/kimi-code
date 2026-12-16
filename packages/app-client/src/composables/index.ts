@@ -46,6 +46,8 @@ export * from './useDebugContextOverlay';
 export * from './useGoalActions';
 export * from './useNewSessionEnvironment';
 export * from './useSessionInfo';
+export * from './useSessionMutations';
+export * from './useMainAgentState';
 export * from './useTaskActions';
 export * from './usePinnedOrdering';
 export * from './useWarningActions';
