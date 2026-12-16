@@ -65,8 +65,10 @@ const ruleTextareaRef = ref<InstanceType<typeof Textarea> | null>(null);
 const ruleSavedTextRef = ref<HTMLElement | null>(null);
 
 const descTruncated = ref<Record<string, boolean>>({});
+const pickerOpen = ref(false);
 
 let lastEmitted: { value: AppConfig['secondaryModel']; sig: string } | null = null;
+let lastSyncedSig: string | null = null;
 
 const optionById = computed(() => {
   const map: Record<string, { label: string; provider: string }> = {};
@@ -86,8 +88,8 @@ const pickerGroups = computed<SecondaryModelGroup[]>(() => [
 ]);
 
 const selectedAliases = computed(() => items.value.map((item) => item.alias));
-const followOnly = computed(
-  () => followMain.value && items.value.length === 0 && allProviders.value.length === 0,
+const isEmptySelection = computed(
+  () => !followMain.value && items.value.length === 0 && allProviders.value.length === 0,
 );
 const hasInvalidEmptyPool = computed(
   () => !followMain.value && items.value.length === 0 && allProviders.value.length > 0,
@@ -105,6 +107,7 @@ function emptyProvidersSummary(): string {
 }
 
 const summaryText = computed(() => {
+  if (isEmptySelection.value) return t('settings.secondaryModelSelectAtLeastOne');
   if (items.value.length === 0 && allProviders.value.length > 0) {
     const emptySummary = emptyProvidersSummary();
     return followMain.value
@@ -117,6 +120,7 @@ const summaryText = computed(() => {
 });
 
 const candidatesHint = computed(() => {
+  if (isEmptySelection.value) return t('settings.secondaryModelHintSelectAtLeastOne');
   if (followMain.value && items.value.length === 0) return t('settings.secondaryModelHintFollowOnly');
   if (candidateCount.value === 0) return t('settings.secondaryModelHintEmptyProvider');
   if (!followMain.value && items.value.length === 1 && allProviders.value.length === 0) {
@@ -173,8 +177,24 @@ function signatureOf(value: AppConfig['secondaryModel']): string {
   return JSON.stringify(canonicalize(value));
 }
 
+function committedConfig(): AppConfig['secondaryModel'] {
+  return lastEmitted === null ? props.config : lastEmitted.value;
+}
+
+function restoreCommittedSelection(): void {
+  if (!isEmptySelection.value) return;
+  const selection = readSecondaryModelSelection(committedConfig(), props.groups);
+  followMain.value = selection.followMain;
+  allProviders.value = selection.allProviders;
+  items.value = selection.items;
+  void nextTick(() => {
+    measureListScroll();
+    measureRuleClamp();
+  });
+}
+
 function emitConfig(next: AppConfig['secondaryModel']): void {
-  const base = lastEmitted === null ? props.config : lastEmitted.value;
+  const base = committedConfig();
   const sig = signatureOf(next);
   if (sig === signatureOf(base)) return;
   const patch = toSecondaryModelConfigPatch(base, next);
@@ -183,7 +203,16 @@ function emitConfig(next: AppConfig['secondaryModel']): void {
 }
 
 function emitSelection(): void {
-  if (items.value.length === 0 && allProviders.value.length === 0) followMain.value = true;
+  if (isEmptySelection.value) {
+    if (pickerOpen.value) {
+      void nextTick(() => {
+        measureListScroll();
+        measureRuleClamp();
+      });
+      return;
+    }
+    followMain.value = true;
+  }
   emitConfig(
     buildSecondaryModelConfig({
       followMain: followMain.value,
@@ -201,10 +230,19 @@ function emitSelection(): void {
 function syncFromConfig(next: AppConfig['secondaryModel']): void {
   const nextSig = signatureOf(next);
   if (lastEmitted !== null) {
-    if (nextSig === lastEmitted.sig) lastEmitted = null;
-    items.value = arrangeProviderModels(items.value, props.groups, allProviders.value);
+    if (nextSig === lastEmitted.sig) {
+      lastEmitted = null;
+      lastSyncedSig = nextSig;
+    }
+    if (!isEmptySelection.value) {
+      items.value = arrangeProviderModels(items.value, props.groups, allProviders.value);
+    }
     return;
   }
+  if (pickerOpen.value && isEmptySelection.value && nextSig === lastSyncedSig) {
+    return;
+  }
+  lastSyncedSig = nextSig;
 
   const selection = readSecondaryModelSelection(next, props.groups);
   followMain.value = selection.followMain;
@@ -230,7 +268,6 @@ watch([() => props.config, () => props.groups], () => syncFromConfig(props.confi
 });
 
 function onToggleFollow(): void {
-  if (followOnly.value) return;
   followMain.value = !followMain.value;
   emitSelection();
 }
@@ -407,6 +444,7 @@ function onDescPointerEnter(alias: string, event: PointerEvent): void {
 }
 
 function openRuleEditor(): void {
+  if (pickerOpen.value && isEmptySelection.value) return;
   saveDesc();
   ruleEditOriginal = rule.value;
   ruleDraft.value = rule.value;
@@ -485,6 +523,7 @@ measureOnResize(ruleSavedTextRef, measureRuleClamp);
 void document.fonts?.ready.then(measureRuleClamp);
 
 onBeforeUnmount(() => {
+  restoreCommittedSelection();
   saveDesc();
   saveRule();
 });
@@ -510,12 +549,15 @@ onBeforeUnmount(() => {
         <div v-if="pickerGroups.length > 0" class="select-wrap">
           <SecondaryModelPicker
             :summary="summaryText"
+            :placeholder="isEmptySelection"
+            :prevent-close="isEmptySelection"
             :error="hasInvalidEmptyPool"
             :follow-main="followMain"
-            :follow-disabled="followOnly"
             :selected="selectedAliases"
             :all-providers="allProviders"
             :groups="pickerGroups"
+            @open-change="pickerOpen = $event"
+            @discard="restoreCommittedSelection"
             @toggle-follow="onToggleFollow"
             @toggle-model="onToggleModel"
             @toggle-provider="onToggleProvider"
@@ -569,9 +611,6 @@ onBeforeUnmount(() => {
                     <span v-if="optionProvider(item.alias)" class="sm-provider">{{ optionProvider(item.alias) }}</span>
                     <Badge v-if="!isKnownModel(item.alias)" class="sm-provider-badge" variant="warning" size="sm">
                       {{ t('settings.secondaryModelUnavailable') }}
-                    </Badge>
-                    <Badge v-else-if="item.providerLocked" class="sm-provider-badge" variant="neutral" size="sm">
-                      {{ t('settings.secondaryModelAllProviderModels') }}
                     </Badge>
                   </div>
                   <Tooltip

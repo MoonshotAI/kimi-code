@@ -7,6 +7,8 @@ import SecondaryModelPicker from '../src/settings/SecondaryModelPicker.vue';
 let app: App | null = null;
 let host: HTMLDivElement;
 let followToggles: number;
+let discards: number;
+let openChanges: boolean[];
 let modelToggles: string[];
 let providerToggles: string[];
 
@@ -14,6 +16,8 @@ beforeEach(() => {
   host = document.createElement('div');
   document.body.append(host);
   followToggles = 0;
+  discards = 0;
+  openChanges = [];
   modelToggles = [];
   providerToggles = [];
   Element.prototype.scrollIntoView = vi.fn();
@@ -27,8 +31,10 @@ afterEach(() => {
 });
 
 function mount(options?: {
+  summary?: string;
+  placeholder?: boolean;
+  preventClose?: boolean;
   followMain?: boolean;
-  followDisabled?: boolean;
   selected?: string[];
   allProviders?: string[];
   withEmptyProvider?: boolean;
@@ -36,9 +42,10 @@ function mount(options?: {
   app = createApp({
     render: () =>
       h(SecondaryModelPicker, {
-        summary: '跟随当前会话',
+        summary: options?.summary ?? '跟随当前会话',
+        placeholder: options?.placeholder ?? false,
+        preventClose: options?.preventClose ?? false,
         followMain: options?.followMain ?? true,
-        followDisabled: options?.followDisabled ?? false,
         selected: options?.selected ?? [],
         allProviders: options?.allProviders ?? [],
         groups: [
@@ -51,6 +58,10 @@ function mount(options?: {
           },
           ...(options?.withEmptyProvider ? [{ provider: 'empty', options: [] }] : []),
         ],
+        onOpenChange: (isOpen: boolean) => openChanges.push(isOpen),
+        onDiscard: () => {
+          discards += 1;
+        },
         onToggleFollow: () => {
           followToggles += 1;
         },
@@ -104,21 +115,83 @@ describe('SecondaryModelPicker multi-select', () => {
     expect(document.querySelector('.sm-picker__menu')).not.toBeNull();
   });
 
-  it('locks follow-main when it is the only selected candidate and skips it in keyboard navigation', async () => {
-    mount({ followMain: true, followDisabled: true, selected: [] });
+  it('allows unchecking follow-main even when it is the only selected candidate', async () => {
+    mount({ followMain: true, selected: [] });
     await openMenu();
 
     const follow = option('跟随当前会话');
-    expect(follow.disabled).toBe(true);
-    expect(follow.classList.contains('is-active')).toBe(false);
+    expect(follow.disabled).toBe(false);
+    expect(follow.classList.contains('is-active')).toBe(true);
     follow.click();
     await nextTick();
-    expect(followToggles).toBe(0);
+    expect(followToggles).toBe(1);
+    expect(document.querySelector('.sm-picker__menu')).not.toBeNull();
+  });
 
-    await key('ArrowDown');
-    expect(option('全部模型').classList.contains('is-active')).toBe(true);
-    await key('ArrowDown');
-    expect(option('Alpha').classList.contains('is-active')).toBe(true);
+  it('blocks normal closing with a red flash when preventClose is true, but discards on Escape or ancestor hide', async () => {
+    vi.useFakeTimers();
+    try {
+      mount({
+        summary: '请选择至少一项',
+        placeholder: true,
+        preventClose: true,
+        followMain: false,
+        selected: [],
+      });
+      const picker = host.querySelector<HTMLElement>('.sm-picker')!;
+      const trigger = host.querySelector<HTMLButtonElement>('.sm-picker__trigger')!;
+      trigger.focus();
+      await openMenu();
+      expect(openChanges).toEqual([true]);
+      expect(picker.classList.contains('is-placeholder')).toBe(true);
+
+      trigger.click();
+      await nextTick();
+      expect(document.querySelector('.sm-picker__menu')).not.toBeNull();
+      expect(picker.classList.contains('is-flashing')).toBe(true);
+      expect(trigger.getAttribute('aria-invalid')).toBe('true');
+
+      await vi.advanceTimersByTimeAsync(600);
+      await nextTick();
+      expect(picker.classList.contains('is-flashing')).toBe(false);
+
+      document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+      document.body.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
+      await vi.advanceTimersByTimeAsync(10);
+      await nextTick();
+      expect(document.querySelector('.sm-picker__menu')).not.toBeNull();
+      expect(picker.classList.contains('is-flashing')).toBe(true);
+      expect(document.activeElement).toBe(trigger);
+
+      await vi.advanceTimersByTimeAsync(600);
+      await nextTick();
+      expect(picker.classList.contains('is-flashing')).toBe(false);
+
+      const tabEvent = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+      trigger.dispatchEvent(tabEvent);
+      await nextTick();
+      expect(tabEvent.defaultPrevented).toBe(true);
+      expect(document.querySelector('.sm-picker__menu')).not.toBeNull();
+      expect(picker.classList.contains('is-flashing')).toBe(true);
+      expect(discards).toBe(0);
+
+      await key('Escape');
+      expect(document.querySelector('.sm-picker__menu')).toBeNull();
+      expect(picker.classList.contains('is-flashing')).toBe(false);
+      expect(discards).toBe(1);
+      expect(openChanges).toEqual([true, false]);
+
+      await openMenu();
+      host.style.display = 'none';
+      await nextTick();
+      await vi.advanceTimersByTimeAsync(10);
+      await nextTick();
+      expect(document.querySelector('.sm-picker__menu')).toBeNull();
+      expect(picker.classList.contains('is-flashing')).toBe(false);
+      expect(discards).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('supports keyboard toggling without closing, and closes on Escape', async () => {
@@ -144,6 +217,8 @@ describe('SecondaryModelPicker multi-select', () => {
     await openMenu();
 
     const all = option('全部模型');
+    expect(all.textContent?.trim()).toBe('全部模型 随模型列表自动更新');
+    expect(all.querySelector('.sm-picker__option-hint')?.textContent).toBe('随模型列表自动更新');
     expect(all.getAttribute('aria-selected')).toBe('true');
     expect(all.classList.contains('is-active')).toBe(true);
     expect(option('Alpha').getAttribute('aria-selected')).toBe('true');
