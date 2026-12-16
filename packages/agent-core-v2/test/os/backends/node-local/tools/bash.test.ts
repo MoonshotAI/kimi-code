@@ -1200,7 +1200,7 @@ describe('BashTool', () => {
       return fields?.task?.timeoutMs;
     }
 
-    await expect(detachTimeoutMsFor({})).resolves.toBe(600_000);
+    await expect(detachTimeoutMsFor({})).resolves.toBe(0);
     await expect(detachTimeoutMsFor({ task: { bashTaskTimeoutS: 30 } })).resolves.toBe(30_000);
     await expect(detachTimeoutMsFor({ background: { bashTaskTimeoutS: 45 } })).resolves.toBe(
       45_000,
@@ -1372,7 +1372,7 @@ describe('BashTool background mode', () => {
     await running;
   });
 
-  it('applies the background timeout when a foreground command is detached', async () => {
+  it('does not apply a default timeout when a foreground command is detached', async () => {
     vi.useFakeTimers();
     try {
       const { proc } = pendingProcess();
@@ -1393,7 +1393,8 @@ describe('BashTool background mode', () => {
       expect(service.getTask(task.taskId)?.status).toBe('running');
 
       await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
-      expect(service.getTask(task.taskId)?.status).toBe('timed_out');
+      expect(service.getTask(task.taskId)?.status).toBe('running');
+      expect(proc.kill).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
     }
@@ -1423,6 +1424,10 @@ describe('BashTool background mode', () => {
       const taskId = /^task_id: (\S+)/m.exec(result.output as string)?.[1];
       expect(taskId).toBeDefined();
       expect(service.getTask(taskId!)).toMatchObject({ status: 'running', detached: true });
+
+      await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+      expect(proc.kill).not.toHaveBeenCalled();
+      expect(service.getTask(taskId!)?.status).toBe('running');
 
       (proc.stdout as PassThrough).write('after timeout\n');
       finish(0);
@@ -1824,7 +1829,7 @@ describe('BashTool background mode', () => {
     }
   });
 
-  it('timeout-stops a background task after the default 10 minute deadline', async () => {
+  it('does not timeout-stop a background task after the default 10 minute mark', async () => {
     vi.useFakeTimers();
     try {
       const proc = processThatNeverExits();
@@ -1837,12 +1842,39 @@ describe('BashTool background mode', () => {
         context({
           command: 'sleep 999',
           run_in_background: true,
-          description: 'default deadline',
+          description: 'no default deadline',
         }),
       );
       expect(result).toMatchObject({ isError: false });
 
-      await vi.advanceTimersByTimeAsync(600_000);
+      await vi.advanceTimersByTimeAsync(3_600_000);
+
+      expect(proc.kill).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('timeout-stops a background task when an explicit timeout is passed', async () => {
+    vi.useFakeTimers();
+    try {
+      const proc = processThatNeverExits();
+      const { runner } = createTestRunner(proc);
+      const { service } = createTaskChannel();
+      const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
+
+      const result = await executeTool(
+        tool,
+        context({
+          command: 'sleep 999',
+          run_in_background: true,
+          description: 'explicit deadline',
+          timeout: 30,
+        }),
+      );
+      expect(result).toMatchObject({ isError: false });
+
+      await vi.advanceTimersByTimeAsync(30_000);
 
       expect(proc.kill).toHaveBeenCalledWith('SIGTERM');
     } finally {
@@ -1850,20 +1882,61 @@ describe('BashTool background mode', () => {
     }
   });
 
-  it('does not timeout-stop a background task when disable_timeout is true', async () => {
+  it('timeout-stops a background task by default when bashTaskTimeoutS is configured', async () => {
     vi.useFakeTimers();
     try {
       const proc = processThatNeverExits();
       const { runner } = createTestRunner(proc);
       const { service } = createTaskChannel();
-      const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
+      const tool = bashTool(
+        runner,
+        createTestEnv(),
+        createTestCtx(),
+        service,
+        stubToolPolicy(),
+        stubConfig({ task: { bashTaskTimeoutS: 30 } }),
+      );
 
       const result = await executeTool(
         tool,
         context({
           command: 'sleep 999',
           run_in_background: true,
-          description: 'no deadline',
+          description: 'configured deadline',
+        }),
+      );
+      expect(result).toMatchObject({ isError: false });
+
+      await vi.advanceTimersByTimeAsync(30_000);
+
+      expect(proc.kill).toHaveBeenCalledWith('SIGTERM');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps a background task running past its timeout when disable_timeout is true', async () => {
+    vi.useFakeTimers();
+    try {
+      const proc = processThatNeverExits();
+      const { runner } = createTestRunner(proc);
+      const { service } = createTaskChannel();
+      const tool = bashTool(
+        runner,
+        createTestEnv(),
+        createTestCtx(),
+        service,
+        stubToolPolicy(),
+        stubConfig({ task: { bashTaskTimeoutS: 60 } }),
+      );
+
+      const result = await executeTool(
+        tool,
+        context({
+          command: 'sleep 999',
+          run_in_background: true,
+          description: 'disable timeout override',
+          timeout: 30,
           disable_timeout: true,
         }),
       );
