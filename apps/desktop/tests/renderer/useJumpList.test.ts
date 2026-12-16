@@ -1,7 +1,8 @@
 import { computed, nextTick, ref } from 'vue';
 import { describe, expect, it, vi } from 'vitest';
 import { workspacesStore } from '@moonshot-ai/app-client/stores';
-import { appWorkspace } from '@moonshot-ai/app-client/testing';
+import { initClientApi } from '@moonshot-ai/app-client/client';
+import { appWorkspace, createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 
 import {
   createJumpListReporter,
@@ -79,6 +80,7 @@ describe('createLaunchActionRouter', () => {
 
 describe('useJumpList', () => {
   function client(initialized: boolean, roots: string[]) {
+    initClientApi(createFakeKimiWebApi());
     workspacesStore().workspaces = roots.map((root, i) => appWorkspace(`id${i}`, { name: `w${i}`, root }));
     return { initialized: ref(initialized) };
   }
