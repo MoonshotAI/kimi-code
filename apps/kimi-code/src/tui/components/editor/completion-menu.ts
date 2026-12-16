@@ -67,6 +67,7 @@ export class CompletionMenu {
   private rows: MenuRow[] = [];
   private selected = -1;
   private followPointer = false;
+  private palette = currentTheme.palette;
   private styles = menuStyles();
 
   constructor(host: TuiDomScreen, editor: CompletionMenuEditor, anchor: Component) {
@@ -108,7 +109,7 @@ export class CompletionMenu {
       return true;
     }
     let changed = false;
-    if (list !== this.list) {
+    if (list !== this.list || this.palette !== currentTheme.palette) {
       const sameQuery = this.list?.prefix === list.prefix;
       this.list = list;
       this.build(list);
@@ -130,6 +131,7 @@ export class CompletionMenu {
   }
 
   private build(list: CompletionList): void {
+    this.palette = currentTheme.palette;
     this.styles = menuStyles();
     this.popover.style.borderColor = this.styles.border.color;
     const labels = list.suggestions.map((item) => labelOf(item, list.prefix));

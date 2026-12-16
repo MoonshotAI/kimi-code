@@ -7,6 +7,7 @@ import {
   type Terminal,
 } from '@moonshot-ai/pi-tui';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
+import chalk from 'chalk';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -14,6 +15,8 @@ import {
   type MentionSuggestEvent,
 } from '#/tui/components/editor/file-mention-provider';
 import { createTUIState } from '#/tui/kimi-tui';
+import { currentTheme } from '#/tui/theme';
+import { darkColors, lightColors } from '#/tui/theme/colors';
 import { mountFooter } from '#/tui/tui-state';
 import type { AppState } from '#/tui/types';
 
@@ -305,6 +308,32 @@ describe('completion menu on the DOM host', () => {
       expect.stringContaining('→ file-03.ts'),
     ]);
     state.ui.stop();
+  });
+
+  it('takes the colors of a theme that changes while it is open', async () => {
+    const level = chalk.level;
+    chalk.level = 3;
+    currentTheme.setPalette(darkColors);
+    const { state, vt } = await start(true);
+    try {
+      vt.sendInput('/');
+      const screen = await settle(vt, shows('→ /command-00'));
+      const top = screen.findIndex((row) => row.includes('/command-00')) - 1;
+      const left = screen[top]!.indexOf('╭');
+      const dark = vt.getCell(left, top).fg;
+
+      currentTheme.setPalette(lightColors);
+      state.ui.requestRender(true);
+      for (let attempt = 0; attempt < 50 && vt.getCell(left, top).fg === dark; attempt++) {
+        await vt.waitForRender();
+      }
+      expect(dark).toBe(Number.parseInt(darkColors.primary.slice(1), 16));
+      expect(vt.getCell(left, top).fg).toBe(Number.parseInt(lightColors.primary.slice(1), 16));
+    } finally {
+      state.ui.stop();
+      currentTheme.setPalette(darkColors);
+      chalk.level = level;
+    }
   });
 
   it('closes on a click outside it, as Escape does, and leaves the text alone', async () => {
