@@ -82,7 +82,11 @@ export interface AgentFacade {
     rejectIfBusy?: boolean;
   }): Promise<PromptLaunchResult>;
   promptWithSkills(input: PromptWithSkillsInput): Promise<PromptWithSkillsResult>;
-  steer(input: { input: readonly ContentPart[]; promptId?: string }): Promise<SteerResult>;
+  steer(input: {
+    input: readonly ContentPart[];
+    promptId?: string;
+    rejectIfIdle?: boolean;
+  }): Promise<SteerResult>;
   activateSkill(input: { name: string; path?: string; args?: string }): Promise<PromptLaunchResult>;
   cancel(input?: { turnId?: number; promptId?: string }): Promise<void>;
   runShellCommand(input: { command: string; commandId?: string }): Promise<ShellCommandResult>;
@@ -123,7 +127,9 @@ export function createAgentFacade(call: ScopedCaller, scope: ScopeRef): AgentFac
           ...(input.promptId === undefined ? {} : { promptId: input.promptId }),
         },
       };
-      return call(scope, 'agentLoopService', 'notifyClient', [entry]) as Promise<SteerResult>;
+      const args: [AgentSteerEntry, { rejectIfIdle?: boolean }?] = [entry];
+      if (input.rejectIfIdle !== undefined) args.push({ rejectIfIdle: input.rejectIfIdle });
+      return call(scope, 'agentLoopService', 'notifyClient', args) as Promise<SteerResult>;
     },
     activateSkill: (input) =>
       call(scope, 'agentSkillService', 'activate', [input]) as Promise<PromptLaunchResult>,

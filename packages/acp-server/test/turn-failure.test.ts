@@ -396,6 +396,8 @@ describe('a turn that fails after the editor asked to cancel it', () => {
       skills: [],
       hostCommands: [],
       agentStartedTurnIds: new Set<number>(),
+      steeredPromptIds: new Set<string>(),
+      steeredTurnIds: new Set<number>(),
       pendingPromptAborts: new Set(),
       terminalsAwaitingCall: [],
       conn: { sessionUpdate: async () => {} },

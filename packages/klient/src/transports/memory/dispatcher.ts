@@ -217,11 +217,10 @@ function agentLoopServiceView(agent: IAgentScopeHandle): Record<string, unknown>
   return {
     submit: (input: LegacyPromptPayload) =>
       loop.submit({ ...input, input: input.input.map(toCorePart) }),
-    notifyClient: (input: LegacySteerEntry) =>
-      loop.notifyClient({
-        ...input,
-        content: input.content.map(toCorePart),
-      }),
+    notifyClient: (input: LegacySteerEntry, options?: { rejectIfIdle?: boolean }) => {
+      const entry = { ...input, content: input.content.map(toCorePart) };
+      return options === undefined ? loop.notifyClient(entry) : loop.notifyClient(entry, options);
+    },
     get: () => loop.history(),
     cancelFromUser: (turnId?: number) => {
       const snapshot = loop.snapshot();
@@ -499,7 +498,12 @@ export function createMemoryDispatcher(root: ScopeLike): MemoryDispatcher {
         if (error instanceof Error2 && error.code === ErrorCodes.PROMPT_ID_CONFLICT) {
           throw new RPCError(PROMPT_ID_CONFLICT, error.message, error.details);
         }
-        if (service === 'agentLoopService' && method === 'submit' && error instanceof Error2 && error.code === ErrorCodes.TURN_AGENT_BUSY) {
+        if (
+          service === 'agentLoopService' &&
+          error instanceof Error2 &&
+          ((method === 'submit' && error.code === ErrorCodes.TURN_AGENT_BUSY) ||
+            (method === 'notifyClient' && error.code === ErrorCodes.TURN_NOT_ACTIVE))
+        ) {
           throw new RPCError(REQUEST_INVALID, error.message, { code: error.code });
         }
         throw error;

@@ -347,6 +347,28 @@ export function defineKlientConformance(
       }
     });
 
+    it('steer forwards rejectIfIdle and preserves turn.not_active across transports', async () => {
+      const workDir = await mkdtemp(join(tmpdir(), 'klient-conf-steer-idle-'));
+      try {
+        const created = await target.klient.global.sessions.create({ workDir });
+        try {
+          const agent = target.klient.session(created.id).agent('main');
+          await expect(
+            agent.steer({ input: [{ type: 'text', text: 'steer while idle' }], rejectIfIdle: true }),
+          ).rejects.toMatchObject({
+            code: 40001,
+            details: { code: 'turn.not_active' },
+          });
+          const { history } = await agent.getContext();
+          expect(history).toHaveLength(0);
+        } finally {
+          await target.klient.session(created.id).close();
+        }
+      } finally {
+        await rm(workDir, { recursive: true, force: true });
+      }
+    });
+
     it('providers.set/get/delete works and emits kosong.providers.changed', async () => {
       const events: Array<{
         added: readonly string[];

@@ -1802,6 +1802,49 @@ describe('Agent loop', () => {
     await expect(metadata.read()).resolves.toMatchObject({ lastPrompt: queued });
   });
 
+  testWithProvider('rejects a steer before admission when idle and rejectIfIdle is set', async ({ agent, model }) => {
+    const agentLoop = agent.get(IAgentLoopService);
+    const metadata = agent.get(ISessionMetadata);
+    const steerEntry = (text: string) => ({
+      role: 'user' as const,
+      content: [{ type: 'text' as const, text }],
+      attributes: { origin: { kind: 'user' as const } },
+    });
+    model.script(held('first', say('First reply.')), say('Steered reply.'), say('Idle steer reply.'));
+
+    await expect(agentLoop.notifyClient(steerEntry('Steer before start.'), { rejectIfIdle: true })).rejects.toMatchObject({
+      code: 'turn.not_active',
+    });
+    expect((await metadata.read()).lastPrompt).toBeUndefined();
+    expect(model.requests('main')).toHaveLength(0);
+
+    try {
+      await agentLoop.submit({ input: [{ type: 'text', text: 'Start the turn.' }] });
+      await model.hold('first').reached();
+      await expect(agentLoop.notifyClient(steerEntry('Steer while running.'), { rejectIfIdle: true })).resolves.toMatchObject({
+        state: 'running',
+        steered: true,
+      });
+      await expect(agentLoop.settled()).resolves.toMatchObject({ type: 'completed' });
+      expect(model.requests('main')[1]?.texts('user')).toContain('Steer while running.');
+    } finally {
+      model.hold('first').release();
+    }
+
+    await expect(agentLoop.notifyClient(steerEntry('Steer after finish.'), { rejectIfIdle: true })).rejects.toMatchObject({
+      code: 'turn.not_active',
+    });
+    await expect(metadata.read()).resolves.toMatchObject({ lastPrompt: 'Start the turn.' });
+    expect(model.requests('main')).toHaveLength(2);
+
+    await expect(agentLoop.notifyClient(steerEntry('Default idle steer.'))).resolves.toMatchObject({
+      state: 'running',
+      steered: false,
+    });
+    await expect(agentLoop.settled()).resolves.toMatchObject({ type: 'completed' });
+    expect(model.requests('main')[2]?.texts('user')).toContain('Default idle steer.');
+  });
+
   it('fails with the error handler error when recovery throws', async () => {
     const recoveryError = new Error('recovery failed');
     loop.addLoopHook({

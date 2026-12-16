@@ -61,6 +61,7 @@ import {
   toolCallStartToSessionUpdate,
   toolUpdatedToSessionUpdate,
   toolResultToSessionUpdate,
+  type TurnEndAnswer,
   type TurnEndError,
   usageUpdateNotification,
   isAuthError,
@@ -81,6 +82,7 @@ function leadingText(blocks: readonly ContentBlock[]): string | undefined {
 }
 
 const TURN_AGENT_BUSY_CODE = 'turn.agent_busy';
+const TURN_NOT_ACTIVE_CODE = 'turn.not_active';
 const SESSION_OCCUPIED_CODE = 'session.occupied';
 const SESSION_STALE_CODE = 'session.stale';
 
@@ -126,6 +128,10 @@ export function mapPromptLaunchError(error: unknown, sessionId: string): Request
   return RequestError.internalError(undefined, 'session prompt failed');
 }
 
+export type SteeringResponse =
+  | { readonly outcome: 'injected' }
+  | { readonly outcome: 'promptRequired'; readonly reason: 'noRunningTurn' };
+
 interface HostSlashCommandsSnapshot {
   readonly commands: ReadonlyArray<AvailableCommand>;
   readonly skillCommandMap?: ReadonlyMap<string, string>;
@@ -147,6 +153,8 @@ interface TurnDriver {
   turnId?: number;
   settled: boolean;
   cancelRequested?: boolean;
+  awaitingSteer?: boolean;
+  deferredEnd?: TurnEndAnswer;
   early: EarlyDispatch[];
 }
 
@@ -163,6 +171,9 @@ export class AcpSession {
   private skills: readonly SkillSummary[] = [];
   private driver: TurnDriver | undefined;
   private readonly agentStartedTurnIds = new Set<number>();
+  private readonly steeredPromptIds = new Set<string>();
+  private readonly steeredTurnIds = new Set<number>();
+  private steerSeq = 0;
   private readonly pendingPromptAborts = new Set<{ aborted: boolean }>();
   private readonly subscriptions: IDisposable[] = [];
   private readonly streamToolIds = new Map<number, Map<number, Map<number | string | undefined, string>>>();
@@ -209,7 +220,11 @@ export class AcpSession {
         const mode = this.readMode?.();
         if (mode !== undefined && mode !== this.currentModeId) void this.publishMode(mode);
       }),
-      events.on('turn.started', ({ turnId, origin }) => {
+      events.on('turn.started', ({ turnId, origin, promptId }) => {
+        if (promptId !== undefined && this.steeredPromptIds.has(promptId)) {
+          this.attachSteeredTurn(turnId, promptId);
+          return;
+        }
         if (isAgentStartedOrigin(origin)) this.agentStartedTurnIds.add(turnId);
       }),
       events.on('turn.step.retrying', (event) => {
@@ -327,6 +342,8 @@ export class AcpSession {
     }
     this.interactionBridge.dispose();
     this.liveOutput.dispose();
+    this.steeredPromptIds.clear();
+    this.steeredTurnIds.clear();
     this.streamToolIds.clear();
     for (const subscription of this.subscriptions.splice(0)) {
       subscription.dispose();
@@ -437,6 +454,42 @@ export class AcpSession {
     return this.driveTurn(content);
   }
 
+  async steer(blocks: readonly ContentBlock[]): Promise<SteeringResponse> {
+    const promptRequired: SteeringResponse = { outcome: 'promptRequired', reason: 'noRunningTurn' };
+    if (this.agentStartedTurnIds.size === 0 && (this.driver === undefined || this.driver.settled)) {
+      return promptRequired;
+    }
+    const content = await this.preparePromptContent(blocks);
+    if (content === undefined) return promptRequired;
+    const promptId = `acp-steer-${++this.steerSeq}`;
+    this.steeredPromptIds.add(promptId);
+    try {
+      const result = await this.agent.steer({ input: content, promptId, rejectIfIdle: true });
+      if (result.steered === false) {
+        this.steeredPromptIds.delete(promptId);
+        this.settleAbandonedSteerDriver();
+        return promptRequired;
+      }
+      if (result.turn_id !== undefined) {
+        this.attachSteeredTurn(result.turn_id, promptId);
+      } else {
+        this.steeredPromptIds.delete(promptId);
+      }
+      return { outcome: 'injected' };
+    } catch (error) {
+      this.steeredPromptIds.delete(promptId);
+      this.settleAbandonedSteerDriver();
+      const code = (error as { readonly code?: unknown } | null | undefined)?.code;
+      const detailsCode = error instanceof RPCError
+        ? (error.details as { readonly code?: unknown } | undefined)?.code
+        : undefined;
+      if (code === TURN_NOT_ACTIVE_CODE || detailsCode === TURN_NOT_ACTIVE_CODE) {
+        return promptRequired;
+      }
+      throw mapPromptLaunchError(error, this.sessionId);
+    }
+  }
+
   private async preparePromptContent(
     blocks: readonly ContentBlock[],
   ): Promise<readonly ContentPart[] | undefined> {
@@ -545,17 +598,9 @@ export class AcpSession {
             });
             return;
           }
-          driver.turnId = launched.turn_id;
-          if (driver.cancelRequested === true) {
-            void this.agent.cancel({ turnId: launched.turn_id }).catch((error) => {
-              log.warn('acp: deferred cancel failed', {
-                sessionId: this.sessionId,
-                error: error instanceof Error ? error.message : String(error),
-              });
-            });
-          }
-          for (const early of driver.early.splice(0)) {
-            if (early.kind !== 'turnEvent' || early.turnId === driver.turnId) early.dispatch();
+          const latestSteered = [...this.steeredTurnIds].at(-1);
+          if (!driver.awaitingSteer || latestSteered !== undefined) {
+            this.assignDriverTurn(driver, latestSteered ?? launched.turn_id);
           }
         },
         (error) => {
@@ -565,6 +610,50 @@ export class AcpSession {
         },
       );
     });
+  }
+
+  private attachSteeredTurn(turnId: number, promptId: string): void {
+    this.steeredPromptIds.delete(promptId);
+    const driver = this.driver;
+    if (driver === undefined || driver.settled) {
+      this.agentStartedTurnIds.add(turnId);
+      return;
+    }
+    if (driver.turnId === turnId) return;
+    this.steeredTurnIds.add(turnId);
+    if (driver.turnId !== undefined && !driver.awaitingSteer) return;
+    this.assignDriverTurn(driver, turnId);
+  }
+
+  private assignDriverTurn(driver: TurnDriver, turnId: number): void {
+    driver.awaitingSteer = false;
+    driver.deferredEnd = undefined;
+    driver.turnId = turnId;
+    if (driver.cancelRequested === true) {
+      void this.agent.cancel({ turnId }).catch((error) => {
+        log.warn('acp: deferred cancel failed', {
+          sessionId: this.sessionId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
+    }
+    for (const early of driver.early.splice(0)) {
+      if (early.kind !== 'turnEvent' || early.turnId === turnId) early.dispatch();
+    }
+  }
+
+  private settleAbandonedSteerDriver(): void {
+    const driver = this.driver;
+    if (
+      driver === undefined ||
+      driver.settled ||
+      !driver.awaitingSteer ||
+      this.steeredPromptIds.size > 0 ||
+      this.steeredTurnIds.size > 0
+    ) {
+      return;
+    }
+    this.finishDriverTurn(driver, driver.deferredEnd ?? { stopReason: 'end_turn' }, undefined);
   }
 
   private dispatchTurnEvent(turnId: number, dispatch: () => void): void {
@@ -803,6 +892,7 @@ export class AcpSession {
 
   private onTurnEnded(event: AgentEventPayloads['turn.ended']): void {
     this.terminalsAwaitingCall.length = 0;
+    this.steeredTurnIds.delete(event.turnId);
     if (this.agentStartedTurnIds.delete(event.turnId)) {
       void this.emitUsageUpdate();
       return;
@@ -810,10 +900,33 @@ export class AcpSession {
     const driver = this.driverFor(event.turnId);
     if (driver === undefined) return;
     const error = event.error as TurnEndError | undefined;
-    const answer =
+    const answer: TurnEndAnswer =
       event.reason === 'failed' && driver.cancelRequested === true
-        ? { stopReason: 'cancelled' as const }
+        ? { stopReason: 'cancelled' }
         : answerForTurnEnd(event.reason, error);
+    if (
+      event.continuation === 'turn' &&
+      driver.cancelRequested !== true &&
+      (this.steeredPromptIds.size > 0 || this.steeredTurnIds.size > 0)
+    ) {
+      const nextTurnId = [...this.steeredTurnIds].at(-1);
+      if (nextTurnId !== undefined) {
+        this.assignDriverTurn(driver, nextTurnId);
+      } else {
+        driver.turnId = undefined;
+        driver.awaitingSteer = true;
+        driver.deferredEnd = answer;
+      }
+      return;
+    }
+    this.finishDriverTurn(driver, answer, error);
+  }
+
+  private finishDriverTurn(
+    driver: TurnDriver,
+    answer: TurnEndAnswer,
+    error: TurnEndError | undefined,
+  ): void {
     if ('error' in answer) {
       log.warn('acp: turn failed', {
         sessionId: this.sessionId,

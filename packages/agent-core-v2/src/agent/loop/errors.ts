@@ -4,6 +4,7 @@ export const LoopErrors = {
   codes: {
     LOOP_MAX_STEPS_EXCEEDED: 'loop.max_steps_exceeded',
     TURN_AGENT_BUSY: 'turn.agent_busy',
+    TURN_NOT_ACTIVE: 'turn.not_active',
     TURN_NOT_FOUND: 'turn.not_found',
     TURN_NOT_CONTINUABLE: 'turn.not_continuable',
   },

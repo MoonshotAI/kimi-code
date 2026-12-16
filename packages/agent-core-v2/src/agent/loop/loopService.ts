@@ -114,6 +114,7 @@ import {
   type LoopDetachedTask,
   type LoopStepTool,
   type LoopNotify,
+  type LoopNotifyClientOptions,
   type LoopNotifyMessage,
   type LoopNotifyHandle,
   type LoopRequestContent,
@@ -999,10 +1000,16 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     return this.launchResult(id);
   }
 
-  async notifyClient(input: LoopNotifyMessage): Promise<SteerResult> {
-    this.telemetry.track2('input_steer', { parts: input.content.length });
-    await this.updatePromptMetadata(promptMetadataTextFromContentParts(input.content));
+  async notifyClient(input: LoopNotifyMessage, options?: LoopNotifyClientOptions): Promise<SteerResult> {
+    const rejectIfIdle = options?.rejectIfIdle === true;
+    if (!rejectIfIdle) {
+      await this.updatePromptMetadata(promptMetadataTextFromContentParts(input.content));
+    }
     const steerable = this.loop.state.status === 'running';
+    if (rejectIfIdle && !steerable) {
+      throw new Error2(ErrorCodes.TURN_NOT_ACTIVE, 'no active turn to steer');
+    }
+    this.telemetry.track2('input_steer', { parts: input.content.length });
     const { id, acceptedAs } = steerable ? this.sendNow(input) : this.submit(input);
     const initial = this.promptSnapshot(id)!;
     if (acceptedAs === 'queue') {

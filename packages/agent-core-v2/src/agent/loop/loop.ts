@@ -236,6 +236,10 @@ export interface LoopNotify {
 
 export type LoopNotifyMessage = UserMessage;
 
+export interface LoopNotifyClientOptions {
+  readonly rejectIfIdle?: boolean;
+}
+
 export interface LoopNotifyHandle {
   readonly dropped: boolean;
   drop(): void;
@@ -357,7 +361,7 @@ export interface IAgentLoopService extends EffectiveProfileReader {
 
   quiesceAndClose(options?: QuiesceAndCloseOptions): Promise<void>;
 
-  notifyClient(input: LoopNotifyMessage): Promise<SteerResult>;
+  notifyClient(input: LoopNotifyMessage, options?: LoopNotifyClientOptions): Promise<SteerResult>;
   notify(input: LoopNotifyMessage): LoopSubmitResult;
   notify(note?: LoopNotify): LoopNotifyHandle;
   sendNow(input: LoopNotifyMessage): LoopSubmitResult;

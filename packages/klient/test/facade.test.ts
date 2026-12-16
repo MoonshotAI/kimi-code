@@ -436,6 +436,7 @@ describe('session skills routing', () => {
     channel.results.set('agentCommandService.list', []);
     await agent.prompt({ input: [{ type: 'text', text: 'hi' }] });
     await agent.steer({ input: [{ type: 'text', text: 'steer' }], promptId: 'prompt-client-steer' });
+    await agent.steer({ input: [{ type: 'text', text: 'steer-strict' }], rejectIfIdle: true });
     await agent.cancel({ turnId: 2 });
     await agent.cancel();
     await agent.cancel({ promptId: 'prompt-1' });
@@ -461,6 +462,19 @@ describe('session skills routing', () => {
             content: [{ type: 'text', text: 'steer' }],
             attributes: { origin: { kind: 'user' }, promptId: 'prompt-client-steer' },
           },
+        ],
+      },
+      {
+        scope,
+        service: 'agentLoopService',
+        method: 'notifyClient',
+        args: [
+          {
+            role: 'user',
+            content: [{ type: 'text', text: 'steer-strict' }],
+            attributes: { origin: { kind: 'user' } },
+          },
+          { rejectIfIdle: true },
         ],
       },
       { scope, service: 'agentLoopService', method: 'cancelFromUser', args: [2] },
