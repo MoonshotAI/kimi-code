@@ -96,6 +96,31 @@ export interface BoxStyle extends FlexItemStyle {
  */
 export type UserSelect = "text" | "none" | "contain";
 
+export interface Insets {
+	readonly top: number;
+	readonly right: number;
+	readonly bottom: number;
+	readonly left: number;
+}
+
+/** The border cells on each side of a box: borderLeftStyle, when set, decides the left side. */
+export function bordersOf(style: BoxStyle): Insets {
+	const border = style.borderStyle === "solid" || style.borderStyle === "rounded" ? 1 : 0;
+	const left = style.borderLeftStyle === undefined ? border : style.borderLeftStyle === "solid" ? 1 : 0;
+	return { top: border, right: border, bottom: border, left };
+}
+
+/** The cells on each side of a box that its border and padding take. */
+export function insetsOf(style: BoxStyle): Insets {
+	const borders = bordersOf(style);
+	return {
+		top: (style.paddingTop ?? 0) + borders.top,
+		right: (style.paddingRight ?? 0) + borders.right,
+		bottom: (style.paddingBottom ?? 0) + borders.bottom,
+		left: (style.paddingLeft ?? 0) + borders.left,
+	};
+}
+
 /** How text looks. A span takes what its TextBlock and outer spans set, and overrides what it sets itself. */
 export interface CharStyle extends TextAttributes {
 	color?: Color;
@@ -690,24 +715,26 @@ export function scrollIntoViewNow(element: Element, block: ScrollBlock): boolean
 		top += rect.y;
 		if (!parent || child[layoutSymbol].topLayer) return true;
 		if (parent instanceof ScrollView) {
-			const { viewportHeight } = parent[scrollMetricsSymbol];
+			const { contentHeight, viewportHeight } = parent[scrollMetricsSymbol];
+			const insets = insetsOf(parent[layoutSymbol].style);
+			const shown = viewportHeight - insets.top - insets.bottom;
 			const height = node.rect.height;
 			const current = parent.scrollTop;
-			const start = top;
-			const end = top + height - viewportHeight;
+			const start = top - insets.top;
+			const end = start + height - shown;
 			const target =
 				block === "start"
 					? start
 					: block === "end"
 						? end
 						: block === "center"
-							? Math.round(top + height / 2 - viewportHeight / 2)
+							? Math.round(start + height / 2 - shown / 2)
 							: current > start
 								? start
 								: current < end
 									? Math.min(start, end)
 									: current;
-			parent.scrollTop = Math.max(0, target);
+			parent.scrollTop = Math.max(0, Math.min(contentHeight - viewportHeight, target));
 			return true;
 		}
 		if (parent[layoutSymbol].rect === EMPTY_RECT) return false;

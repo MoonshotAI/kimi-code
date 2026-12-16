@@ -8,6 +8,7 @@ import { VStack } from "../src/components/v-stack.ts";
 import { AnsiComponentElement, DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-element.ts";
 import { Box, type BoxStyle, type Element, ensureExtras, layoutSymbol, type UserSelect } from "../src/dom/element.ts";
 import { setLegacyUserSelect } from "../src/dom/legacy-bridge.ts";
+import { Popover } from "../src/dom/popover.ts";
 import { Span, TextBlock } from "../src/dom/text.ts";
 import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
 import type { Component } from "../src/tui.ts";
@@ -1153,6 +1154,42 @@ describe("TuiDomScreen text selection", () => {
 			await screen.tui.draw();
 			assert.deepStrictEqual(screen.tui.screen().slice(0, 2), ["seleOVERLAYxt under", "an overlay box"]);
 			assert.deepStrictEqual(screen.highlighted().slice(0, 2), ["selext under", "an overlay box"]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("copies the text around an open popover as if the popover were not there", async () => {
+		const screen = new Screen(20, 6);
+		try {
+			const below = new Popover();
+			below.append(block("under the first"));
+			const between = new Popover();
+			between.append(block("between"));
+			Object.assign(between.style, { top: 5, left: 10 });
+			const first = block("Alpha");
+			await screen.show(below, first, between, block("Beta"));
+			below.anchor = first;
+			below.show();
+			between.show();
+			assert.deepStrictEqual((await screen.tui.draw()).slice(0, 2), ["Alpha", "under the first"]);
+			assert.strictEqual(await screen.select([0, 0], [4, 0]), "Alpha");
+			below.close();
+			await screen.tui.draw();
+			assert.strictEqual(await screen.select([0, 0], [3, 1]), "Alpha\nBeta");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("selects the text beside a block cut short with an ellipsis", async () => {
+		const screen = new Screen(20, 2);
+		try {
+			const cut = block("hello wide world");
+			Object.assign(cut.style, { width: 8, flexShrink: 0, textWrap: "nowrap", textOverflow: "ellipsis" });
+			await screen.show(box({ flexDirection: "row", gap: 2 }, cut, block("RIGHT")));
+			assert.strictEqual(screen.tui.screen()[0], "hello w…  RIGHT");
+			assert.strictEqual(await screen.select([9, 0], [15, 0]), "RIGHT");
 		} finally {
 			screen.stop();
 		}

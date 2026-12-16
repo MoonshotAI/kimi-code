@@ -3,9 +3,9 @@ import {
 	type BoxStyle,
 	dispatchEvent,
 	Element,
-	EMPTY_RECT,
 	hooksSymbol,
 	hostOf,
+	insetsOf,
 	invalidateLayout,
 	layoutSymbol,
 	type Rect,
@@ -64,7 +64,8 @@ const INSETS = ["top", "right", "bottom", "left"] as const;
  *
  * With an anchor, it goes on the `placement` side of it, as close as it can, and follows it on every frame: along that
  * side it shifts to stay on screen, and toward the anchor it shrinks to the room between the anchor and the screen
- * edge rather than cover the anchor. Without one, style.top, right, bottom and left place it on the screen.
+ * edge rather than cover the anchor. When even its minimum size or its border and one row do not fit there, it does
+ * not show that frame. Without an anchor, style.top, right, bottom and left place it on the screen.
  */
 export class Popover extends Box {
 	declare readonly style: PopoverStyle;
@@ -197,14 +198,20 @@ export class Popover extends Box {
 			),
 		);
 		if (height <= 0) return undefined;
-		return anchor === undefined
-			? {
-					x: inset(style.left, style.right, width, columns),
-					y: inset(style.top, style.bottom, height, rows),
-					width,
-					height,
-				}
-			: placeAtAnchor(this.currentPlacement, anchor, width, height, columns, rows);
+		if (anchor === undefined) {
+			return {
+				x: inset(style.left, style.right, width, columns),
+				y: inset(style.top, style.bottom, height, rows),
+				width,
+				height,
+			};
+		}
+		const insets = insetsOf(style);
+		const least = {
+			width: Math.min(width, Math.max(style.minWidth ?? 0, insets.left + insets.right + 1)),
+			height: Math.min(height, Math.max(style.minHeight ?? 0, insets.top + insets.bottom + 1)),
+		};
+		return placeAtAnchor(this.currentPlacement, anchor, { width, height }, least, columns, rows);
 	}
 }
 
@@ -219,25 +226,30 @@ function inset(start: number | undefined, end: number | undefined, size: number,
 	return Math.max(0, Math.min(length - size, offset));
 }
 
+/**
+ * Puts a box of `size` on the `placement` side of the anchor. Toward the anchor it shrinks to the room there, but not
+ * below `least`: a box that does not fit at that size does not show, rather than lose its border or all its rows.
+ */
 function placeAtAnchor(
 	placement: Placement,
 	anchor: Rect,
-	width: number,
-	height: number,
+	size: { readonly width: number; readonly height: number },
+	least: { readonly width: number; readonly height: number },
 	columns: number,
 	rows: number,
 ): Rect | undefined {
 	const [side, align] = placement.split("-") as ["top" | "bottom" | "left" | "right", "start" | "end" | undefined];
+	const { width, height } = size;
 	if (side === "top" || side === "bottom") {
 		const room = side === "top" ? anchor.y : rows - anchor.y - anchor.height;
 		const shown = Math.min(height, room);
-		if (shown <= 0) return undefined;
+		if (shown < least.height) return undefined;
 		const y = side === "top" ? anchor.y - shown : anchor.y + anchor.height;
 		return { x: alongAnchor(align, anchor.x, anchor.width, width, columns), y, width, height: shown };
 	}
 	const room = side === "left" ? anchor.x : columns - anchor.x - anchor.width;
 	const shown = Math.min(width, room);
-	if (shown <= 0) return undefined;
+	if (shown < least.width) return undefined;
 	const x = side === "left" ? anchor.x - shown : anchor.x + anchor.width;
 	return { x, y: alongAnchor(align, anchor.y, anchor.height, height, rows), width: shown, height };
 }
@@ -255,11 +267,12 @@ function alongAnchor(
 	return Math.max(0, Math.min(length - size, offset));
 }
 
-/** The anchor's box on screen, or undefined while it does not show. */
+/** The anchor's box on screen, or undefined while it does not show. A Span's box covers the rows its text takes. */
 function anchorRect(anchor: Element | VirtualAnchor): Rect | undefined {
 	if (!(anchor instanceof Element)) return anchor.getBoundingClientRect() ?? undefined;
-	if (!rendered(anchor) || anchor[layoutSymbol].rect === EMPTY_RECT) return undefined;
+	if (!rendered(anchor)) return undefined;
 	const rect = anchor.getBoundingClientRect();
+	if (rect.width === 0 && rect.height === 0) return undefined;
 	for (let parent = anchor.parent; parent; parent = parent.parent) {
 		if (!(parent instanceof ScrollView)) continue;
 		const visible = intersect(rect, parent.getBoundingClientRect());

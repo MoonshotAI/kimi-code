@@ -1,7 +1,6 @@
 import type { ParsedLine } from "./ansi-line.ts";
 import { type CellBuffer, ColorMode, packColor } from "./cell-buffer.ts";
-import { layoutSymbol, type Rect, type ScrollView, scrollMetricsSymbol } from "./element.ts";
-import { bordersOf } from "./layout.ts";
+import { bordersOf, layoutSymbol, type Rect, type ScrollView, scrollMetricsSymbol } from "./element.ts";
 
 /** Where a ScrollView draws its scroll bar on screen. */
 export interface ScrollbarGeometry {

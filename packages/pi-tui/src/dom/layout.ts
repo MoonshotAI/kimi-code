@@ -8,6 +8,7 @@ import {
 	EMPTY_RECT,
 	ensureExtras,
 	hooksSymbol,
+	insetsOf,
 	invalidateLayout,
 	type LayoutExtras,
 	type LayoutHooks,
@@ -32,13 +33,6 @@ export function canvasHooksOf(element: Element): CanvasHooks | undefined {
 
 function isCanvasHooks(hooks: LayoutHooks): hooks is CanvasHooks {
 	return "paint" in hooks;
-}
-
-interface Insets {
-	readonly top: number;
-	readonly right: number;
-	readonly bottom: number;
-	readonly left: number;
 }
 
 interface RowPlan {
@@ -142,23 +136,6 @@ export function contentFrame(box: Box, rect: Rect, clip: Rect): ContentFrame {
 
 export function screenRect(frame: ContentFrame, rect: Rect): Rect {
 	return { x: frame.x + rect.x, y: frame.y + rect.y, width: rect.width, height: rect.height };
-}
-
-/** The border cells on each side of a box: borderLeftStyle, when set, decides the left side. */
-export function bordersOf(style: BoxStyle): Insets {
-	const border = style.borderStyle === "solid" || style.borderStyle === "rounded" ? 1 : 0;
-	const left = style.borderLeftStyle === undefined ? border : style.borderLeftStyle === "solid" ? 1 : 0;
-	return { top: border, right: border, bottom: border, left };
-}
-
-function insetsOf(style: BoxStyle): Insets {
-	const borders = bordersOf(style);
-	return {
-		top: (style.paddingTop ?? 0) + borders.top,
-		right: (style.paddingRight ?? 0) + borders.right,
-		bottom: (style.paddingBottom ?? 0) + borders.bottom,
-		left: (style.paddingLeft ?? 0) + borders.left,
-	};
 }
 
 function innerWidth(box: Box, width: number): number {

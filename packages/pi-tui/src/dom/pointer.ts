@@ -87,10 +87,16 @@ export class DocumentPointer {
 	private readonly document: TuiDocument;
 	private position: { readonly x: number; readonly y: number } | undefined;
 	private hovered: readonly Element[] = [];
-	private pressed: { readonly target: Element; readonly layer: Element } | undefined;
+	private pressed: { readonly target: Element; readonly layer: Element; readonly button: PointerButton } | undefined;
 	private dragged: { readonly view: ScrollView; readonly grabOffset: number } | undefined;
 	private lastClick:
-		| { readonly target: Element; readonly time: number; readonly x: number; readonly count: number }
+		| {
+				readonly target: Element;
+				readonly time: number;
+				readonly x: number;
+				readonly y: number;
+				readonly count: number;
+		  }
 		| undefined;
 
 	constructor(document: TuiDocument) {
@@ -125,7 +131,9 @@ export class DocumentPointer {
 		switch (input.type) {
 			case "press": {
 				const allowed = dispatchEvent(target, new TuiPointerEvent("pointerdown", init, { cancelable: true }), true);
-				if (!(allowed && this.startScrollbarDrag(target, input))) this.pressed = { target, layer };
+				if (!(allowed && this.startScrollbarDrag(target, input))) {
+					this.pressed = { target, layer, button: input.button };
+				}
 				break;
 			}
 			case "release":
@@ -165,12 +173,13 @@ export class DocumentPointer {
 			return;
 		}
 		const pressed = this.pressed!;
-		if (!pressed.target.isConnected) {
+		if (!pressed.target.isConnected || !this.inTopLayer(pressed.layer)) {
 			if (input.type === "release") this.endGesture();
 			return;
 		}
 		const hit = hitTest(this.document, input.x, input.y);
-		const over = hit?.layer === pressed.layer ? hit.element : pressed.layer;
+		const inside = hit !== undefined && hit.layer === pressed.layer;
+		const over = inside ? hit.element : pressed.layer;
 		const init = this.init(input);
 		if (input.type === "wheel") return;
 		if (input.type !== "release") {
@@ -179,11 +188,16 @@ export class DocumentPointer {
 		}
 		dispatchEvent(over, new TuiPointerEvent("pointerup", init, { cancelable: true }), true);
 		this.endGesture();
-		const target = commonAncestor(pressed.target, over);
+		// As in a browser, only the main button clicks, and a release outside the layer sends no click into it.
+		const target = inside && pressed.button === "left" ? commonAncestor(pressed.target, over) : undefined;
 		if (target) {
 			const detail = this.clickCount(target, input);
 			dispatchEvent(target, new TuiPointerEvent("click", { ...init, detail }, { cancelable: true }), true);
 		}
+	}
+
+	private inTopLayer(element: Element): boolean {
+		return this.document.root[layoutSymbol].extras?.topLayer?.includes(element) === true;
 	}
 
 	private startScrollbarDrag(target: Element, input: PointerInput): boolean {
@@ -234,9 +248,10 @@ export class DocumentPointer {
 			last !== undefined &&
 			last.target === target &&
 			now - last.time <= DOUBLE_CLICK_MS &&
+			last.y === input.y &&
 			Math.abs(last.x - input.x) <= 1;
 		const count = repeated ? (last.count % 3) + 1 : 1;
-		this.lastClick = { target, time: now, x: input.x, count };
+		this.lastClick = { target, time: now, x: input.x, y: input.y, count };
 		return count;
 	}
 

@@ -115,8 +115,10 @@ function selectableWithin(element: Element | null): boolean {
 	return true;
 }
 
+/** Whether the element has a place in its parent's flow, which an element in the top layer does not. */
 function isPlaced(element: Element): boolean {
-	return element[layoutSymbol].rect !== EMPTY_RECT && !element.hidden;
+	const node = element[layoutSymbol];
+	return node.rect !== EMPTY_RECT && node.inFlow;
 }
 
 function isContain(element: Element): element is Box {
@@ -301,10 +303,10 @@ function segmentOf({ element, rect, selectable }: VisibleLeaf, y: number, scope:
 		const text = selectableText(element, selectable);
 		const line = y - rect.y;
 		const span = line < rowCount(text) ? lineSpan(text, line) : undefined;
-		if (!span) return undefined;
+		if (!span || span.left >= rect.width) return undefined;
 		return {
 			left: rect.x + span.left,
-			right: rect.x + span.right,
+			right: rect.x + Math.min(span.right, rect.width),
 			start: textBoundary(scope, element, span.start),
 			end: textBoundary(scope, element, span.end),
 		};

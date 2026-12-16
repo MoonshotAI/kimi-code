@@ -9,6 +9,7 @@ export {
 	type FlexItemStyle,
 	type Rect,
 	type ScrollBlock,
+	type ScrollStyle,
 	ScrollView,
 	type SpanStyle,
 	type TextBlockStyle,

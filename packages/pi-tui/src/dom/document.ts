@@ -6,6 +6,7 @@ import { CellBuffer, cellColor } from "./cell-buffer.ts";
 import {
 	Box,
 	type BoxStyle,
+	bordersOf,
 	createDocumentRoot,
 	type Element,
 	EMPTY_RECT,
@@ -15,7 +16,7 @@ import {
 	ScrollView,
 	scrollMetricsSymbol,
 } from "./element.ts";
-import { bordersOf, canvasHooksOf, contentFrame, intersect, screenRect, withStandaloneLayout } from "./layout.ts";
+import { canvasHooksOf, contentFrame, intersect, screenRect, withStandaloneLayout } from "./layout.ts";
 import { cellLine, paintScrollbar } from "./scrollbar.ts";
 import { inDocumentFrame, TextSweep, textSweepSymbol, withTemporaryText } from "./text.ts";
 
@@ -194,7 +195,7 @@ function paintBorder(style: BoxStyle, rect: Rect, clip: Rect, buffer: CellBuffer
 	const borders = bordersOf(style);
 	if (borders.top + borders.right + borders.bottom + borders.left === 0) return;
 	const color = cellColor(style.borderColor);
-	const leftColor = style.borderLeftColor === undefined ? color : cellColor(style.borderLeftColor);
+	const leftColor = borders.left && style.borderLeftColor !== undefined ? cellColor(style.borderLeftColor) : color;
 	const corners = CORNERS[style.borderStyle === "rounded" ? "rounded" : "solid"];
 	const clipEnd = clip.x + clip.width;
 	const bottom = rect.y + rect.height - 1;

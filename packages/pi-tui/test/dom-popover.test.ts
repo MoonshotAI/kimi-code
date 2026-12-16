@@ -7,7 +7,7 @@ import { Box, type Rect, ScrollView } from "../src/dom/element.ts";
 import { layoutDocument } from "../src/dom/layout.ts";
 import { DocumentPointer, type PointerInput } from "../src/dom/pointer.ts";
 import { type Placement, Popover } from "../src/dom/popover.ts";
-import { TextBlock } from "../src/dom/text.ts";
+import { Span, TextBlock } from "../src/dom/text.ts";
 
 function createDocument(columns: number, rows: number) {
 	let renders = 0;
@@ -95,6 +95,28 @@ describe("Popover", () => {
 		anchor = { x: 0, y: 8, width: 2, height: 1 };
 		render();
 		assert.deepStrictEqual(at(popover.getBoundingClientRect()), { x: 0, y: 0, width: 0, height: 0 });
+		assert.strictEqual(popover.open, true);
+	});
+
+	it("does not show where its border and one row, or its minimum height, do not fit", () => {
+		const { document, render } = createDocument(8, 6);
+		const popover = new Popover();
+		popover.style.borderStyle = "rounded";
+		popover.append(new TextBlock("one\ntwo"));
+		let anchor: Rect = { x: 0, y: 3, width: 8, height: 1 };
+		popover.anchor = { getBoundingClientRect: () => anchor };
+		popover.placement = "top-start";
+		document.root.append(popover);
+		popover.show();
+		assert.deepStrictEqual(render(), ["╭───╮", "│one│", "╰───╯", "", "", ""]);
+
+		anchor = { x: 0, y: 2, width: 8, height: 1 };
+		assert.deepStrictEqual(render(), ["", "", "", "", "", ""]);
+
+		popover.style.borderStyle = "none";
+		assert.deepStrictEqual(render(), ["one", "two", "", "", "", ""]);
+		popover.style.minHeight = 3;
+		assert.deepStrictEqual(render(), ["", "", "", "", "", ""]);
 		assert.strictEqual(popover.open, true);
 	});
 
@@ -191,6 +213,19 @@ describe("Popover", () => {
 		assert.deepStrictEqual(render(), ["a", "a", "anchor", "pop"]);
 	});
 
+	it("goes next to a Span in a line of text", () => {
+		const { document, render } = createDocument(14, 2);
+		const word = new Span("here");
+		const line = new TextBlock("click ");
+		line.append(word, " now");
+		const popover = new Popover();
+		popover.append(new TextBlock("tip"));
+		popover.anchor = word;
+		document.root.append(line, popover);
+		popover.show();
+		assert.deepStrictEqual(render(), ["click here now", "      tip"]);
+	});
+
 	it("sends close once when it closes, and closes without events when it leaves its document", () => {
 		const { document, render } = createDocument(6, 2);
 		const container = new Box();
@@ -232,6 +267,10 @@ describe("Popover", () => {
 		assert.strictEqual(buffer().fg[0], cellColor(indexedColor(2)));
 		assert.strictEqual(buffer().fg[8], cellColor(indexedColor(2)));
 		assert.strictEqual(buffer().fg[8 + 5], cellColor(indexedColor(4)));
+
+		box.style.borderLeftStyle = "none";
+		assert.deepStrictEqual(render(), ["─────┐", " hi  │", "─────┘", ""]);
+		assert.strictEqual(buffer().fg[0], cellColor(indexedColor(4)));
 	});
 });
 
@@ -280,6 +319,32 @@ describe("ScrollView scroll bar", () => {
 		blocks[8]!.scrollIntoView({ block: "start" });
 		render();
 		assert.strictEqual(view.scrollTop, 6);
+	});
+
+	it("scrolls no further than the end of the content when asked before the first layout", () => {
+		const { view, blocks, render } = scrolling(9);
+		blocks[8]!.scrollIntoView({ block: "start" });
+		assert.deepStrictEqual(render(), ["row 6│", "row 7┃", "row 8┃"]);
+		assert.strictEqual(view.scrollTop, 6);
+	});
+
+	it("shows the element inside the view's border and padding", () => {
+		const { document, render } = createDocument(9, 5);
+		const view = new ScrollView();
+		Object.assign(view.style, { height: 5, borderStyle: "rounded" });
+		const blocks = Array.from({ length: 8 }, (_, index) => new TextBlock(`row ${index}`));
+		view.append(...blocks);
+		document.root.append(view);
+		render();
+		blocks[3]!.scrollIntoView({ block: "nearest" });
+		assert.deepStrictEqual(render().slice(1, 4), ["│row 1 ┃│", "│row 2 ┃│", "│row 3 ││"]);
+
+		view.style.paddingTop = 1;
+		render();
+		blocks[0]!.scrollIntoView({ block: "nearest" });
+		assert.deepStrictEqual(render().slice(1, 4), ["│      ┃│", "│row 0 ┃│", "│row 1 ││"]);
+		blocks[7]!.scrollIntoView({ block: "center" });
+		assert.deepStrictEqual(render().slice(1, 4), ["│      ││", "│row 6 ┃│", "│row 7 ┃│"]);
 	});
 });
 
@@ -333,6 +398,47 @@ describe("DocumentPointer", () => {
 		pointer.handle(input("drag", 2, 2), false);
 		pointer.handle(input("release", 2, 2), false);
 		assert.deepStrictEqual(clicks, ["popover"]);
+	});
+
+	it("clicks only with the main button, and only when the release is over the popover the press was in", () => {
+		const { popover, pointer } = menu();
+		const clicks: string[] = [];
+		popover.addEventListener("click", (event) => clicks.push(`${event.button} ${event.x},${event.y}`));
+		pointer.handle(input("press", 3, 2, { button: "right" }), false);
+		pointer.handle(input("release", 3, 2, { button: "right" }), false);
+		pointer.handle(input("press", 3, 2), false);
+		pointer.handle(input("drag", 9, 3), false);
+		pointer.handle(input("release", 9, 3), false);
+		assert.deepStrictEqual(clicks, []);
+
+		pointer.handle(input("press", 3, 2), false);
+		pointer.handle(input("release", 3, 2), false);
+		assert.deepStrictEqual(clicks, ["left 3,2"]);
+	});
+
+	it("ends a press in a popover that closes before the release without a click", () => {
+		const { popover, render, pointer } = menu();
+		const events: string[] = [];
+		for (const type of ["pointerup", "click"] as const) popover.addEventListener(type, () => events.push(type));
+		pointer.handle(input("press", 3, 2), false);
+		popover.close();
+		render();
+		assert.strictEqual(pointer.handle(input("release", 3, 2), false), true);
+		assert.deepStrictEqual(events, []);
+		assert.strictEqual(pointer.handle(input("press", 0, 0), false), false);
+	});
+
+	it("counts quick clicks as one double click only on the same row", () => {
+		const { popover, first, render, pointer } = menu();
+		first.textContent = "one\ntwo";
+		render();
+		const details: number[] = [];
+		popover.addEventListener("click", (event) => details.push(event.detail));
+		for (const [x, y] of [[3, 1], [3, 2], [4, 2]] as const) {
+			pointer.handle(input("press", x, y), false);
+			pointer.handle(input("release", x, y), false);
+		}
+		assert.deepStrictEqual(details, [1, 1, 2]);
 	});
 
 	it("runs capture listeners from the root down, then the target's, then bubbles, and stops where asked", () => {
