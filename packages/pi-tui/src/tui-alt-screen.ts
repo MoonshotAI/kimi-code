@@ -185,12 +185,6 @@ export interface TuiAltScreenOptions {
 	wheelScrollLines?: WheelScrollLines;
 	/** Capture mouse events for viewport scrolling and application-owned text selection. */
 	mouse?: boolean;
-	/**
-	 * Write mouse-tracking modes after the terminal starts instead of before it (default: false).
-	 * On Windows, also idempotently re-asserts mouse tracking after startup to outlast pre-1.22 ConPTY's
-	 * asynchronous console-mode flush.
-	 */
-	mouseTrackingAfterTerminalStart?: boolean;
 	/** Ignore mouse-button gestures for this long after terminal focus is reported as regained. */
 	refocusMouseGuardMs?: number;
 	/** Style a non-current transcript search match. */
@@ -269,7 +263,6 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	};
 	private refocusMouseGuardUntil?: number;
 	private readonly wheelScroll: WheelScrollAccelerator;
-	private readonly mouseTrackingAfterTerminalStart: boolean;
 	private readonly mouseTrackingReassertTimers = new Set<NodeJS.Timeout>();
 	private readonly refocusMouseGuardMs: number;
 	private readonly searchMatchStyle: (text: string) => string;
@@ -298,8 +291,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		this.implicitScrollView = new ScrollView(this.implicitDocument, { follow: "end", primary: true });
 		this.flashes = new AltScreenFlashContainer(() => this.requestRender());
 		this.wheelScroll = new WheelScrollAccelerator(options.wheelScrollLines ?? 1);
-		this.mouseTrackingAfterTerminalStart = options.mouseTrackingAfterTerminalStart ?? false;
-		this.modes = new AltScreenModes(options.mouse ?? true, this.mouseTrackingAfterTerminalStart);
+		this.modes = new AltScreenModes(options.mouse ?? true);
 		this.refocusMouseGuardMs = Math.max(0, options.refocusMouseGuardMs ?? 0);
 		this.searchMatchStyle = options.searchMatchStyle ?? ((text) => `\x1b[4m${text}\x1b[24m`);
 		this.searchCurrentMatchStyle = options.searchCurrentMatchStyle ?? ((text) => `\x1b[1;7m${text}\x1b[22;27m`);
@@ -419,7 +411,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	protected override afterTerminalStart(): void {
 		super.afterTerminalStart();
 		this.clearMouseTrackingReassertTimers();
-		if (this.stopped || !this.mouseTrackingAfterTerminalStart || !this.modes.active) return;
+		if (this.stopped || !this.modes.active) return;
 		const mouseSequence = this.modes.mouseTracking;
 		if (!mouseSequence) return;
 		this.terminal.write(mouseSequence);
@@ -433,12 +425,12 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 
 	private scheduleWindowsMouseTrackingReassert(): void {
 		this.clearMouseTrackingReassertTimers();
-		if (process.platform !== "win32" || !this.mouseTrackingAfterTerminalStart) return;
+		if (process.platform !== "win32") return;
 		for (const delayMs of WINDOWS_MOUSE_TRACKING_REASSERT_DELAYS_MS) {
 			let timer: NodeJS.Timeout | undefined;
 			timer = setTimeout(() => {
 				if (timer !== undefined) this.mouseTrackingReassertTimers.delete(timer);
-				if (this.stopped || !this.modes.active || !this.mouseTrackingAfterTerminalStart) return;
+				if (this.stopped || !this.modes.active) return;
 				const mouseSequence = this.modes.mouseTracking;
 				if (mouseSequence) this.terminal.write(mouseSequence);
 			}, delayMs);

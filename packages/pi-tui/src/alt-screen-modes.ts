@@ -35,12 +35,10 @@ function printedLine(line: string, width: number): string {
 
 export class AltScreenModes {
 	private readonly mouse: boolean;
-	private readonly deferMouseTracking: boolean;
 	private entered = false;
 
-	constructor(mouse: boolean, deferMouseTracking = false) {
+	constructor(mouse: boolean) {
 		this.mouse = mouse;
-		this.deferMouseTracking = deferMouseTracking;
 	}
 
 	get active(): boolean {
@@ -53,8 +51,7 @@ export class AltScreenModes {
 
 	enter(): string {
 		this.entered = true;
-		const mouseSequence = this.deferMouseTracking ? "" : this.mouseTracking;
-		return `${ENTER_ALT_SCREEN}${DISABLE_AUTOWRAP}${mouseSequence}\x1b[2J\x1b[H\x1b[?25l`;
+		return `${ENTER_ALT_SCREEN}${DISABLE_AUTOWRAP}\x1b[2J\x1b[H\x1b[?25l`;
 	}
 
 	restore(cleanup: string): string | undefined {

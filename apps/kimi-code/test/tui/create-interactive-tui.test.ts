@@ -65,7 +65,6 @@ describe('createInteractiveTui', () => {
     expect(Object.keys(options ?? {}).toSorted()).toEqual([
       'copyOnSelect',
       'copySelection',
-      'mouseTrackingAfterTerminalStart',
       'onRightClickPaste',
       'openUrl',
       'refocusMouseGuardMs',
@@ -75,7 +74,6 @@ describe('createInteractiveTui', () => {
     expect(options).toMatchObject({
       openUrl,
       refocusMouseGuardMs: CLICK_GUARD_MS,
-      mouseTrackingAfterTerminalStart: true,
       copyOnSelect: false,
       wheelScrollLines: 'auto',
     });

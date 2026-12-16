@@ -64,20 +64,27 @@ function indexes(terminal: RecordingTerminal) {
 
 describe("fullscreen mouse tracking startup", () => {
 	for (const [name, create] of renderers) {
-		it(`${name} keeps pre-start mouse tracking by default`, (context) => {
+		it(`${name} enables mouse tracking after terminal start`, (context) => {
 			const terminal = new RecordingTerminal();
 			const tui = create(terminal);
 			context.mock.timers.enable({ apis: ["setTimeout"] });
 			try {
-				withPlatform("win32", () => {
+				withPlatform("darwin", () => {
 					tui.start();
 					const { start, altScreen, mouse } = indexes(terminal);
 					assert.ok(start >= 0);
-					assert.strictEqual(altScreen, mouse);
-					assert.ok(mouse < start);
+					assert.ok(altScreen >= 0 && altScreen < start);
+					assert.ok(mouse > start);
 					assert.strictEqual(mouseEnableWrites(terminal).length, 1);
 					context.mock.timers.tick(1000);
 					assert.strictEqual(mouseEnableWrites(terminal).length, 1);
+					tui.stop();
+
+					terminal.events.length = 0;
+					tui.start();
+					const restarted = indexes(terminal);
+					assert.ok(restarted.altScreen >= 0 && restarted.altScreen < restarted.start);
+					assert.ok(restarted.mouse > restarted.start);
 					tui.stop();
 				});
 			} finally {
@@ -85,30 +92,9 @@ describe("fullscreen mouse tracking startup", () => {
 			}
 		});
 
-		it(`${name} enables mouse tracking after terminal start when opted in`, () => {
-			withPlatform("darwin", () => {
-				const terminal = new RecordingTerminal();
-				const tui = create(terminal, { mouseTrackingAfterTerminalStart: true });
-				tui.start();
-				const { start, altScreen, mouse } = indexes(terminal);
-				assert.ok(start >= 0);
-				assert.ok(altScreen >= 0 && altScreen < start);
-				assert.ok(mouse > start);
-				assert.strictEqual(mouseEnableWrites(terminal).length, 1);
-				tui.stop();
-
-				terminal.events.length = 0;
-				tui.start();
-				const restarted = indexes(terminal);
-				assert.ok(restarted.altScreen >= 0 && restarted.altScreen < restarted.start);
-				assert.ok(restarted.mouse > restarted.start);
-				tui.stop();
-			});
-		});
-
-		it(`${name} retries mouse tracking at 50ms and 200ms on Windows when opted in`, (context) => {
+		it(`${name} retries mouse tracking at 50ms and 200ms on Windows`, (context) => {
 			const terminal = new RecordingTerminal();
-			const tui = create(terminal, { mouseTrackingAfterTerminalStart: true });
+			const tui = create(terminal);
 			context.mock.timers.enable({ apis: ["setTimeout"] });
 			try {
 				withPlatform("win32", () => {
@@ -133,7 +119,7 @@ describe("fullscreen mouse tracking startup", () => {
 
 		it(`${name} cancels pending Windows mouse retries on stop and restart`, (context) => {
 			const terminal = new RecordingTerminal();
-			const tui = create(terminal, { mouseTrackingAfterTerminalStart: true });
+			const tui = create(terminal);
 			context.mock.timers.enable({ apis: ["setTimeout"] });
 			try {
 				withPlatform("win32", () => {
@@ -176,7 +162,7 @@ describe("fullscreen mouse tracking startup", () => {
 
 		it(`${name} writes no mouse tracking when mouse is disabled`, (context) => {
 			const terminal = new RecordingTerminal();
-			const tui = create(terminal, { mouse: false, mouseTrackingAfterTerminalStart: true });
+			const tui = create(terminal, { mouse: false });
 			context.mock.timers.enable({ apis: ["setTimeout"] });
 			try {
 				withPlatform("win32", () => {

@@ -19,7 +19,6 @@ export type TuiDomScreenOptions = Pick<
 	| "onRightClickPaste"
 	| "scrollToEndIndicator"
 	| "copySelection"
-	| "mouseTrackingAfterTerminalStart"
 >;
 
 /**
