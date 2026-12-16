@@ -1251,10 +1251,10 @@ describe('acp-server builtin slash commands (local execution, no LLM turn)', () 
         .filter((u): u is CompactionWire => u?.sessionUpdate === 'compaction_update');
 
     await expect.poll(() => compactionUpdates().some((u) => u.status === 'completed')).toBe(true);
-    const updates = compactionUpdates();
-    expect(updates[0]).toMatchObject({ compactionId: 'compaction-1', status: 'in_progress' });
-    expect(updates.at(-1)).toMatchObject({
-      compactionId: 'compaction-1',
+    const firstId = compactionUpdates()[0]?.compactionId;
+    expect(firstId).toMatch(/^compaction-/);
+    expect(compactionUpdates().at(-1)).toMatchObject({
+      compactionId: firstId,
       status: 'completed',
       summary: [{ type: 'text', text: expect.stringContaining('retained compaction summary') }],
     });
@@ -1264,6 +1264,25 @@ describe('acp-server builtin slash commands (local execution, no LLM turn)', () 
       .filter((u) => u?.sessionUpdate === 'agent_message_chunk')
       .map((u) => u?.content?.text ?? '');
     expect(legacyChunks.some((t) => t.includes('Compaction completed.'))).toBe(false);
+
+    await c.send('session/close', { sessionId });
+    await c.send('session/resume', { sessionId, cwd: homeDir, mcpServers: [] });
+    model!.expectCacheBreak('compaction');
+    model!.script(say('resumed compaction summary'));
+    await runSlash(c, sessionId, '/compact');
+
+    await expect
+      .poll(() => compactionUpdates().filter((u) => u.status === 'completed').length)
+      .toBe(2);
+    const startedIds = compactionUpdates().filter((u) => u.status === 'in_progress').map((u) => u.compactionId);
+    expect(startedIds).toHaveLength(2);
+    expect(startedIds[1]).toMatch(/^compaction-/);
+    expect(startedIds[1]).not.toBe(firstId);
+    expect(compactionUpdates().at(-1)).toMatchObject({
+      compactionId: startedIds[1],
+      status: 'completed',
+      summary: [{ type: 'text', text: expect.stringContaining('resumed compaction summary') }],
+    });
   }, 30_000);
 
   it('/compact patches compaction_update to failed when the compaction request fails', async () => {
@@ -1278,16 +1297,17 @@ describe('acp-server builtin slash commands (local execution, no LLM turn)', () 
 
     await runSlash(c, sessionId, '/compact');
     type CompactionWire = { sessionUpdate?: string; compactionId?: string; status?: string; error?: string | null };
-    const failedUpdate = () =>
+    const updates = () =>
       c
         .sessionUpdates()
         .map((m) => (m.params as { update?: CompactionWire }).update)
-        .find((u) => u?.sessionUpdate === 'compaction_update' && u.status === 'failed');
-    await expect.poll(failedUpdate).toMatchObject({
-      compactionId: 'compaction-1',
+        .filter((u): u is CompactionWire => u?.sessionUpdate === 'compaction_update');
+    await expect.poll(() => updates().find((u) => u.status === 'failed')).toMatchObject({
+      compactionId: updates()[0]?.compactionId,
       status: 'failed',
       error: expect.stringContaining('bad compaction request'),
     });
+    expect(updates()[0]?.compactionId).toMatch(/^compaction-/);
   }, 30_000);
 
   async function waitForChunk(c: TestClient, needle: string, timeoutMs = 10_000): Promise<string> {

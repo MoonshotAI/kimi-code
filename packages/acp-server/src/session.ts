@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import type {
   AvailableCommand,
   ContentBlock,
@@ -164,7 +166,6 @@ export class AcpSession {
   private profileChangesInFlight = 0;
   private activeCompactionId: string | undefined;
   private lastCancelledCompactionId: string | undefined;
-  private compactionSeq = 0;
   private skills: readonly SkillSummary[] = [];
   private driver: TurnDriver | undefined;
   private readonly agentStartedTurnIds = new Set<number>();
@@ -804,7 +805,7 @@ export class AcpSession {
   private onCompactionStarted(event: AgentEventPayloads['compaction.started']): void {
     this.lastCancelledCompactionId = undefined;
     if (this.compactionUpdates) {
-      const compactionId = `compaction-${++this.compactionSeq}`;
+      const compactionId = `compaction-${randomUUID()}`;
       this.activeCompactionId = compactionId;
       this.emit({
         sessionId: this.sessionId,
@@ -823,7 +824,7 @@ export class AcpSession {
   private onCompactionCompleted(event: AgentEventPayloads['compaction.completed']): void {
     const summaryText = formatCompactionCompleted(event.result);
     if (this.compactionUpdates) {
-      const compactionId = this.activeCompactionId ?? `compaction-${++this.compactionSeq}`;
+      const compactionId = this.activeCompactionId ?? `compaction-${randomUUID()}`;
       this.activeCompactionId = undefined;
       this.lastCancelledCompactionId = undefined;
       const retained = event.result.summary.trim();
@@ -1009,8 +1010,8 @@ export class AcpSession {
         const models = projectModelCatalog(await this.klient.global.kosong.listModels());
         const level = models.find((model) => model.id === baseId)?.defaultThinkingEffort ?? 'on';
         await this.agent.setThinking(level);
-        this.currentThinkingLevel = level;
       }
+      this.currentThinkingLevel = await this.agent.getThinking();
     } finally {
       this.profileChangesInFlight -= 1;
     }
@@ -1041,7 +1042,7 @@ export class AcpSession {
     this.profileChangesInFlight += 1;
     try {
       await this.agent.setThinking(level);
-      this.currentThinkingLevel = level;
+      this.currentThinkingLevel = await this.agent.getThinking();
     } finally {
       this.profileChangesInFlight -= 1;
     }
