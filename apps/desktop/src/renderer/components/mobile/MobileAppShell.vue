@@ -98,11 +98,22 @@ function onMultiTouchMove(event: TouchEvent): void {
 
 let skipNextUrlSync = false;
 
+function targetNarrowForUrl(): NarrowDetail | null {
+  if (isWideMobile.value) {
+    return props.activeId ? { kind: 'chat', sessionId: props.activeId } : null;
+  }
+  if (narrowDetail.value?.kind === 'chat') {
+    const sessionId = narrowDetail.value.sessionId || props.activeId;
+    return sessionId ? { kind: 'chat', sessionId } : { kind: 'chat' };
+  }
+  return narrowDetail.value;
+}
+
 function writeMobileUrl(mode: 'push' | 'replace'): void {
   if (typeof window === 'undefined' || !window.history) return;
   const target = buildMobileUrl(
     { pathname: window.location.pathname, search: window.location.search, hash: window.location.hash },
-    narrowDetail.value,
+    targetNarrowForUrl(),
     activeTab.value,
   );
   const current = window.location.pathname + window.location.search + window.location.hash;
@@ -222,6 +233,7 @@ const chatHeaderSubtitle = computed(() => {
 
 function onSelectTab(tab: MobileTabKey): void {
   activeTab.value = tab;
+  wideProjectFilterId.value = null;
   narrowDetail.value = null;
   writeMobileUrl('replace');
 }
@@ -1145,7 +1157,10 @@ body.m-duo-wide .app.mobile > .con {
   padding: 0;
   border-radius: var(--radius-full);
 }
-.app.mobile .con.mobile .composer-card:has(.stop) .send {
+.app.mobile .con.mobile .composer-card:has(.stop):has(.ph[data-empty='true']) .send {
+  display: none;
+}
+.app.mobile .con.mobile .composer-card:has(.stop):has(.ph:not([data-empty='true'])) .stop {
   display: none;
 }
 .app.mobile .con.mobile .composer-card .stop {
@@ -1199,7 +1214,7 @@ body.m-duo-wide .app.mobile > .con {
 .app.mobile .con.mobile .composer-card .swarm-chip,
 .app.mobile .con.mobile .composer-card .tower-chip {
   grid-column: 1 / -1;
-  grid-row: 3;
+  grid-row: auto;
   justify-self: start;
   margin: 4px 0 0 6px;
 }

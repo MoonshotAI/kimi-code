@@ -67,6 +67,9 @@ const searchQuery = ref('');
 const normalizedQuery = computed(() => searchQuery.value.trim().toLowerCase());
 
 const isFixedProject = computed(() => props.fixedWorkspaceId !== null && props.fixedWorkspaceId !== '');
+const fixedGroup = computed(() =>
+  isFixedProject.value ? (props.groups.find((g) => g.workspace.id === props.fixedWorkspaceId) ?? null) : null,
+);
 const effectiveGrouped = computed(
   () => !isFixedProject.value && props.showModeSwitch && viewMode.value === 'grouped',
 );
@@ -337,7 +340,17 @@ function deleteFromSheet(id: string): void {
             @menu="openSessionSheet"
           />
         </div>
-        <div v-if="!isFixedProject && flatHasMore" class="mshow-more-row">
+        <div v-if="isFixedProject && fixedGroup && (fixedGroup.hasMore || fixedGroup.loadingMore)" class="mshow-more-row">
+          <button
+            type="button"
+            class="mshow-more"
+            :disabled="fixedGroup.loadingMore"
+            @click.stop="emit('loadMore', fixedGroup.workspace.id)"
+          >
+            {{ fixedGroup.loadingMore ? t('sidebar.loadingMore') : t('sidebar.showMore') }}
+          </button>
+        </div>
+        <div v-else-if="!isFixedProject && flatHasMore" class="mshow-more-row">
           <button
             type="button"
             class="mshow-more"

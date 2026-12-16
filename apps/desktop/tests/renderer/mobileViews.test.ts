@@ -41,6 +41,7 @@ vi.mock('../../src/renderer/composables/useRemoteControl', () => ({
 }));
 
 import MobileAppShell from '../../src/renderer/components/mobile/MobileAppShell.vue';
+import MobileSessionListView from '../../src/renderer/components/mobile/MobileSessionListView.vue';
 import MobileDevicesView from '../../src/renderer/components/mobile/MobileDevicesView.vue';
 import type { RemoteControlController } from '../../src/renderer/composables/useRemoteControl';
 
@@ -252,5 +253,130 @@ describe('MobileDevicesView device management tab', () => {
 
     host.querySelectorAll<HTMLButtonElement>('.mdv-row')[1]!.click();
     expect(onOpenDevice).toHaveBeenCalledExactlyOnceWith('dev-other');
+  });
+});
+
+describe('Mobile session navigation and fixed project pagination', () => {
+  function mountShell(activeIdRef: { value: string }, extraGroups: WorkspaceGroup[] = []): void {
+    app = createApp({
+      render: () =>
+        h(MobileAppShell, {
+          groups: extraGroups,
+          flatSessions: [],
+          pinnedSessions: [],
+          activeWorkspaceId: 'w1',
+          activeId: activeIdRef.value,
+          status: baseStatus,
+          sessionTitle: '',
+          addWorkspaces: async () => true,
+          browseFs: async () => ({ path: '/work', parent: '/', entries: [] }),
+          searchFs: async () => [],
+          getFsHome: async () => ({ home: '/work', recentRoots: [] }),
+        }),
+    });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.provide(IconResolverKey, () => defineComponent({ setup: () => () => h('svg') }));
+    app.mount(host);
+  }
+
+  it('updates the URL to the created session path after the first message in a draft chat', async () => {
+    setupViewportForShell(false);
+    window.history.replaceState(null, '', '/?rc=1');
+    const activeIdRef = ref('');
+    mountShell(activeIdRef);
+    await nextTick();
+
+    host.querySelector<HTMLButtonElement>('.ms-new-chat-btn')!.click();
+    await nextTick();
+    expect(window.location.search).toContain('mView=chat');
+
+    activeIdRef.value = 'sess-new-1';
+    await nextTick();
+    await nextTick();
+
+    expect(window.location.pathname).toBe('/sessions/sess-new-1');
+    expect(window.location.search).not.toContain('mView=chat');
+  });
+
+  it('keeps the wide-layout URL on the newly picked session', async () => {
+    setupViewportForShell(true);
+    window.history.replaceState(null, '', '/sessions/s-old?rc=1');
+    const sOld = makeSession('s-old', 'Old Session', '2026-12-16T10:00:00.000Z');
+    const sNew = makeSession('s-wide-2', 'New Session', '2026-12-16T11:00:00.000Z');
+    const group = makeGroup('w1', 'Project A', [sOld, sNew]);
+    const activeIdRef = ref('s-old');
+    mountShell(activeIdRef, [group]);
+    await nextTick();
+
+    window.history.pushState(null, '', '/sessions/s-wide-2?rc=1');
+    activeIdRef.value = 's-wide-2';
+    await nextTick();
+    await nextTick();
+
+    expect(window.location.pathname).toBe('/sessions/s-wide-2');
+  });
+
+  it('lets users load more sessions from the project page when the group has more', () => {
+    setupViewportForShell(false);
+    const rows = [1, 2, 3].map((n) => makeSession(`w1-s${n}`, `Project Chat ${n}`, `2026-12-16T0${n}:00:00.000Z`));
+    const group = { ...makeGroup('w1', 'Project A', rows), hasMore: true, loadingMore: false };
+    const onLoadMore = vi.fn();
+    app = createApp({
+      render: () =>
+        h(MobileSessionListView, {
+          fixedWorkspaceId: 'w1',
+          groups: [group],
+          flatSessions: [],
+          pinnedSessions: [],
+          onLoadMore,
+        }),
+    });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.provide(IconResolverKey, () => defineComponent({ setup: () => () => h('svg') }));
+    app.mount(host);
+
+    const moreBtn = host.querySelector<HTMLButtonElement>('.mshow-more');
+    expect(moreBtn).not.toBeNull();
+    moreBtn!.click();
+    expect(onLoadMore).toHaveBeenCalledWith('w1');
+  });
+
+  it('does not show a load-more button on the project page when nothing more is stored', () => {
+    setupViewportForShell(false);
+    const group = makeGroup('w1', 'Project A', [makeSession('w1-s1', 'Project Chat 1', '2026-12-16T01:00:00.000Z')]);
+    app = createApp({
+      render: () =>
+        h(MobileSessionListView, {
+          fixedWorkspaceId: 'w1',
+          groups: [group],
+          flatSessions: [],
+          pinnedSessions: [],
+        }),
+    });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.provide(IconResolverKey, () => defineComponent({ setup: () => () => h('svg') }));
+    app.mount(host);
+
+    expect(host.querySelector('.mshow-more')).toBeNull();
+  });
+
+  it('exits the wide project filter when switching root tabs on the rail', async () => {
+    setupViewportForShell(true);
+    window.history.replaceState(null, '', '/?rc=1');
+    const group = makeGroup('w1', 'Project A', [makeSession('w1-s1', 'Project Chat 1', '2026-12-16T01:00:00.000Z')]);
+    mountShell(ref(''), [group]);
+    await nextTick();
+
+    const railBtns = host.querySelectorAll<HTMLButtonElement>('.ms-rail .mtb-btn');
+    railBtns[1]!.click();
+    await nextTick();
+    host.querySelector<HTMLButtonElement>('.ms-sidebar .mpv-open')!.click();
+    await nextTick();
+    expect(host.querySelector('.ms-filter-head')).not.toBeNull();
+
+    host.querySelectorAll<HTMLButtonElement>('.ms-rail .mtb-btn')[0]!.click();
+    await nextTick();
+
+    expect(host.querySelector('.ms-filter-head')).toBeNull();
   });
 });
