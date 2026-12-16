@@ -17,9 +17,18 @@ const props = withDefaults(
     showBack?: boolean;
     bodyScroll?: boolean;
     maxHeightRatio?: number;
+    minHeight?: number;
     restoreFocusOnClose?: boolean;
   }>(),
-  { title: '', closeOnEsc: true, showBack: false, bodyScroll: true, maxHeightRatio: 0.86, restoreFocusOnClose: true },
+  {
+    title: '',
+    closeOnEsc: true,
+    showBack: false,
+    bodyScroll: true,
+    maxHeightRatio: 0.86,
+    minHeight: 260,
+    restoreFocusOnClose: true,
+  },
 );
 
 const emit = defineEmits<{
@@ -149,6 +158,11 @@ const panelStyle = computed(() => {
   const style: Record<string, string> = {
     maxHeight: panelMaxHeight.value || `calc(var(--app-height, 100dvh) * ${props.maxHeightRatio})`,
   };
+  if (props.minHeight > 0) {
+    const maxPx = panelMaxHeight.value ? Number.parseFloat(panelMaxHeight.value) : Number.NaN;
+    const value = Number.isNaN(maxPx) ? props.minHeight : Math.min(props.minHeight, maxPx);
+    style.minHeight = `${value}px`;
+  }
   if (dragOffset.value > 0) style.transform = `translateY(${dragOffset.value}px)`;
   return style;
 });
