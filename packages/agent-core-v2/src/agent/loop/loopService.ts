@@ -188,7 +188,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   };
 
   private readonly clientPromptAdmissions: ClientPromptAdmission[] = [];
-  private readonly suppressedTaskNotifications = new Set<string>();
+  private readonly suppressedTaskNotifications = new Map<string, 'live' | 'persistent'>();
   private readonly promptWaitListeners = new Set<() => void>();
   private readonly suspensionBarriers = new Set<LoopSuspensionBarrier>();
   private taskReconciliation: Promise<void> | undefined;
@@ -242,6 +242,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
         this.notify(entry);
       },
       isSuppressed: (taskId) => this.suppressedTaskNotifications.has(taskId),
+      isSuppressedOnRestore: (taskId) => this.suppressedTaskNotifications.get(taskId) === 'persistent',
       consumeSuppressed: (taskId) => {
         if (!this.suppressedTaskNotifications.delete(taskId)) return false;
         this.dropTaskNotification(taskId);
@@ -1370,9 +1371,11 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this.loop.abortTool(toolCallId, reason);
   }
 
-  suppressTaskNotifications(taskIds: readonly string[]): void {
+  suppressTaskNotifications(taskIds: readonly string[], options?: { readonly onRestore?: boolean }): void {
     for (const taskId of taskIds) {
-      this.suppressedTaskNotifications.add(taskId);
+      if (options?.onRestore || !this.suppressedTaskNotifications.has(taskId)) {
+        this.suppressedTaskNotifications.set(taskId, options?.onRestore ? 'persistent' : 'live');
+      }
       this.dropTaskNotification(taskId);
     }
   }
