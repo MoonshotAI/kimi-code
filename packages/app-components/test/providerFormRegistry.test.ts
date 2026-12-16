@@ -9,6 +9,7 @@ vi.mock('@moonshot-ai/app-client/client', () => ({
   useKimiWebClient: () => client.current,
 }));
 
+import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
 
@@ -60,6 +61,7 @@ let app: App | null = null;
 let host: HTMLDivElement | null = null;
 
 afterEach(() => {
+  useConfirmDialog().settle(false);
   app?.unmount();
   app = null;
   host?.remove();
@@ -96,54 +98,77 @@ describe('ProviderForm for a provider managed by an api.json source', () => {
     const text = root.textContent ?? '';
 
     expect(text).toContain('api.json · llm.corp.example.test');
-    expect(text).toContain('Managed by the api.json source llm.corp.example.test');
-    expect(text).toContain('Applies to all 2 providers of this source: corp-a and corp-b');
+    expect(text).toContain('Managed by the api.json source llm.corp.example.test.');
+    expect(text).toContain('Changing the API key also applies to the other providers of this api.json source');
     const baseUrl = [...root.querySelectorAll('input')].find((input) => input.value === corpA.baseUrl);
     expect(baseUrl?.disabled).toBe(true);
     expect(buttons().some((b) => b.textContent?.trim() === 'Fetch model list')).toBe(false);
   });
 
-  it('restores hidden providers by re-importing the source URL', async () => {
+  it('omits the shared-key note when the provider is the only one of its source', async () => {
+    const corpA = provider('corp-a');
+    const { root } = await mount(corpA, [corpA]);
+
+    expect(root.textContent).not.toContain('Changing the API key also applies');
+  });
+
+  it('lists hidden providers on demand and restores them by re-importing the source URL', async () => {
     const corpA = provider('corp-a', { registry: { ...REGISTRY, excluded: ['corp-b'] } });
     const { root, fake, button } = await mount(corpA, [corpA]);
 
-    expect(root.textContent).toContain('1 hidden providers: corp-b');
+    expect(root.textContent).not.toContain('corp-b');
+    button('Show hidden providers (1)').click();
+    await nextTick();
+    expect(root.textContent).toContain('corp-b');
     button('Restore all').click();
     await nextTick();
     expect(fake.importCustomRegistry).toHaveBeenCalledWith({ url: REGISTRY.url });
   });
 
-  it('warns that deleting a provider keeps it out of later refreshes', async () => {
+  it('asks in a dialog before deleting a provider of a source', async () => {
     const corpA = provider('corp-a');
-    const { root, fake, button } = await mount(corpA, [corpA, provider('corp-b')]);
+    const { fake, button } = await mount(corpA, [corpA, provider('corp-b')]);
+    const dialog = useConfirmDialog();
 
     button('Delete provider').click();
     await nextTick();
-    expect(root.textContent).toContain('Refreshes will not add it back');
-    button('Delete').click();
-    await nextTick();
-    expect(fake.deleteProvider).toHaveBeenCalledWith('corp-a');
+    expect(dialog.current.value?.message).toBe('Delete the provider “corp-a”?');
+    dialog.settle(true);
+    await vi.waitFor(() => expect(fake.deleteProvider).toHaveBeenCalledWith('corp-a'));
   });
 
-  it('warns that deleting the last provider removes the whole source', async () => {
+  it('keeps the provider when the delete dialog is dismissed', async () => {
     const corpA = provider('corp-a');
-    const { root, button } = await mount(corpA, [corpA]);
+    const { fake, button } = await mount(corpA, [corpA, provider('corp-b')]);
 
     button('Delete provider').click();
     await nextTick();
-    expect(root.textContent).toContain('This is the last provider of llm.corp.example.test');
+    useConfirmDialog().settle(false);
+    await nextTick();
+    expect(fake.deleteProvider).not.toHaveBeenCalled();
   });
 
-  it('removes the whole source after confirming', async () => {
+  it('warns in the dialog that deleting the last provider removes the whole source', async () => {
     const corpA = provider('corp-a');
-    const { root, fake, button } = await mount(corpA, [corpA, provider('corp-b')]);
+    const { button } = await mount(corpA, [corpA]);
+
+    button('Delete provider').click();
+    await nextTick();
+    expect(useConfirmDialog().current.value?.message).toContain('It is the last provider of its api.json source');
+  });
+
+  it('removes the whole source after confirming the dialog', async () => {
+    const corpA = provider('corp-a');
+    const { fake, button } = await mount(corpA, [corpA, provider('corp-b')]);
+    const dialog = useConfirmDialog();
 
     button('Remove api.json source').click();
     await nextTick();
-    expect(root.textContent).toContain('This also deletes corp-a and corp-b (2 providers) and their 2 models');
-    button('Remove').click();
-    await nextTick();
-    expect(fake.deleteProviderRegistry).toHaveBeenCalledWith('corp');
+    expect(dialog.current.value?.message).toBe(
+      'Delete the api.json source this provider belongs to? This deletes its 2 providers and their 2 models.',
+    );
+    dialog.settle(true);
+    await vi.waitFor(() => expect(fake.deleteProviderRegistry).toHaveBeenCalledWith('corp'));
   });
 
   it('keeps the regular form for a provider outside any source', async () => {
@@ -153,6 +178,16 @@ describe('ProviderForm for a provider managed by an api.json source', () => {
     expect(root.textContent).not.toContain('api.json');
     expect(buttons().some((b) => b.textContent?.trim() === 'Remove api.json source')).toBe(false);
     expect(buttons().some((b) => b.textContent?.trim() === 'Fetch model list')).toBe(true);
+  });
+
+  it('keeps the inline delete confirmation for a provider outside any source', async () => {
+    const manual = provider('manual', { registry: undefined });
+    const { root, button } = await mount(manual, [manual]);
+
+    button('Delete provider').click();
+    await nextTick();
+    expect(useConfirmDialog().current.value).toBeNull();
+    expect(root.textContent).toContain('Delete manual and its 1 models?');
   });
 
   it('drops the hidden-providers notice once restoring brings them back', async () => {
@@ -165,11 +200,12 @@ describe('ProviderForm for a provider managed by an api.json source', () => {
 
     buttons().find((b) => b.textContent?.includes('corp-a'))!.click();
     await nextTick();
-    expect(root.textContent).toContain('1 hidden providers: corp-b');
+    button('Show hidden providers (1)').click();
+    await nextTick();
     button('Restore all').click();
     await nextTick();
     await nextTick();
-    expect(root.textContent).not.toContain('hidden providers');
-    expect(root.textContent).toContain('Applies to all 2 providers of this source: corp-a and corp-b');
+    expect(root.textContent).not.toContain('Show hidden providers');
+    expect(root.textContent).toContain('Changing the API key also applies to the other providers of this api.json source');
   });
 });

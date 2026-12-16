@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from
 import { useI18n } from 'vue-i18n';
 import type { AppProvider } from '@moonshot-ai/app-core/api';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
+import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import {
   adaptBaseUrlForType,
   buildAddProviderInput,
@@ -27,7 +28,7 @@ import {
   type ProviderFormState,
   type ProviderPreset,
 } from '@moonshot-ai/app-core/lib';
-import { Badge, Banner, Button, Icon, IconButton, Input, Select, Spinner } from '@moonshot-ai/app-ui';
+import { Badge, Banner, Button, Icon, IconButton, Input, Link, Select, Spinner } from '@moonshot-ai/app-ui';
 import ProviderBrandIcon from './ProviderBrandIcon.vue';
 import ProviderIdField from './ProviderIdField.vue';
 import ProviderModelTable from './ProviderModelTable.vue';
@@ -46,8 +47,9 @@ const emit = defineEmits<{
   cancel: [];
 }>();
 
-const { t, locale } = useI18n();
+const { t } = useI18n();
 const client = useKimiWebClient();
+const { confirm } = useConfirmDialog();
 
 const managed = computed(
   () => props.provider !== undefined && isManagedOAuthProvider(props.provider),
@@ -72,13 +74,7 @@ const registryModelCount = computed(() =>
   ),
 );
 
-function joinNames(names: readonly string[]): string {
-  return new Intl.ListFormat(locale.value, { type: 'conjunction' }).format(names);
-}
-
-function registryProviderNames(): string {
-  return joinNames(registryProviders.value.map((p) => providerDisplayName(p.id, t, [p])));
-}
+const hiddenOpen = ref(false);
 
 /* ================= preset 元信息（新建预填 + 页头） ================= */
 
@@ -340,7 +336,6 @@ async function runFetchModels(): Promise<void> {
 const error = ref('');
 const submitting = ref(false);
 const confirmingDelete = ref(false);
-const confirmingRemove = ref(false);
 const deleting = ref(false);
 const restoring = ref(false);
 const showApiKey = ref(false);
@@ -424,6 +419,25 @@ async function submit(): Promise<void> {
   }
 }
 
+async function requestDelete(): Promise<void> {
+  const p = props.provider;
+  if (p === undefined || deleting.value) return;
+  if (registry.value === undefined) {
+    confirmingDelete.value = true;
+    return;
+  }
+  const id = providerDisplayName(p.id, t, [p]);
+  const ok = await confirm({
+    title: t('providers.deleteProvider'),
+    message: isLastOfRegistry.value
+      ? t('providers.registry.deleteLastConfirm', { id })
+      : t('providers.registry.deleteConfirm', { id }),
+    confirmLabel: t('providers.deleteConfirmYes'),
+    variant: 'danger',
+  });
+  if (ok) await confirmDelete();
+}
+
 async function confirmDelete(): Promise<void> {
   const p = props.provider;
   if (p === undefined || deleting.value) return;
@@ -445,13 +459,17 @@ async function confirmRemoveRegistry(): Promise<void> {
   const p = props.provider;
   const r = registry.value;
   if (p === undefined || r === undefined || deleting.value) return;
+  const ok = await confirm({
+    title: t('providers.registry.remove'),
+    message: t('providers.registry.removeConfirm', { count: registryProviders.value.length, models: registryModelCount.value }),
+    confirmLabel: t('providers.registry.removeConfirmYes'),
+    variant: 'danger',
+  });
+  if (!ok) return;
   deleting.value = true;
   emit('deleting');
   try {
-    if (!(await client.deleteProviderRegistry(r.id))) {
-      confirmingRemove.value = false;
-      return;
-    }
+    if (!(await client.deleteProviderRegistry(r.id))) return;
     client.notify({ severity: 'success', title: t('providers.registry.removed', { host: registryHost.value }) });
     emit('deleted', p.id);
   } finally {
@@ -507,12 +525,20 @@ const persistedModelCount = computed(() => {
     <Banner v-if="registry !== undefined" variant="info">
       <span class="pf-registry-banner">
         <span>{{ t('providers.registry.managedBy', { host: registryHost }) }}</span>
-        <span v-if="registry.excluded.length > 0" class="pf-registry-hidden">
-          <span>{{ t('providers.registry.hidden', { count: registry.excluded.length, names: joinNames(registry.excluded) }) }}</span>
-          <Button variant="outline" size="xs" :loading="restoring" @click="restoreRegistry">
-            {{ t('providers.registry.restore') }}
-          </Button>
-        </span>
+        <template v-if="registry.excluded.length > 0">
+          <Link class="pf-registry-toggle" :aria-expanded="hiddenOpen" @click="hiddenOpen = !hiddenOpen">
+            {{ t('providers.registry.showHidden', { count: registry.excluded.length }) }}
+            <Icon :name="hiddenOpen ? 'chevron-up' : 'chevron-down'" size="sm" />
+          </Link>
+          <span v-if="hiddenOpen" class="pf-registry-hidden">
+            <span class="pf-registry-hidden-list">
+              <code v-for="id in registry.excluded" :key="id">{{ id }}</code>
+            </span>
+            <Button variant="outline" size="xs" :loading="restoring" @click="restoreRegistry">
+              {{ t('providers.registry.restore') }}
+            </Button>
+          </span>
+        </template>
       </span>
     </Banner>
 
@@ -572,8 +598,8 @@ const persistedModelCount = computed(() => {
           <Icon :name="showApiKey ? 'eye-off' : 'eye'" size="sm" />
         </IconButton>
       </div>
-      <div v-if="registry !== undefined" class="pf-help">
-        {{ t('providers.registry.keyShared', { count: registryProviders.length, names: registryProviderNames() }) }}
+      <div v-if="registry !== undefined && registryProviders.length > 1" class="pf-help">
+        {{ t('providers.registry.keyShared') }}
       </div>
     </div>
 
@@ -623,15 +649,7 @@ const persistedModelCount = computed(() => {
     <div class="pf-foot">
       <template v-if="props.mode === 'edit' && confirmingDelete && props.provider !== undefined">
         <span class="pf-confirm-msg">
-          <template v-if="registry === undefined">
-            {{ t('providers.deleteConfirm', { id: providerDisplayName(props.provider.id, t, [props.provider]), count: persistedModelCount }) }}
-          </template>
-          <template v-else-if="isLastOfRegistry">
-            {{ t('providers.registry.deleteLastConfirm', { host: registryHost }) }}
-          </template>
-          <template v-else>
-            {{ t('providers.registry.deleteConfirm', { id: providerDisplayName(props.provider.id, t, [props.provider]), count: persistedModelCount, host: registryHost }) }}
-          </template>
+          {{ t('providers.deleteConfirm', { id: providerDisplayName(props.provider.id, t, [props.provider]), count: persistedModelCount }) }}
         </span>
         <span class="spacer" />
         <Button variant="secondary" :disabled="deleting" @click="confirmingDelete = false">
@@ -641,23 +659,11 @@ const persistedModelCount = computed(() => {
           {{ t('providers.deleteConfirmYes') }}
         </Button>
       </template>
-      <template v-else-if="confirmingRemove && registry !== undefined">
-        <span class="pf-confirm-msg">
-          {{ t('providers.registry.removeConfirm', { host: registryHost, names: registryProviderNames(), count: registryProviders.length, models: registryModelCount }) }}
-        </span>
-        <span class="spacer" />
-        <Button variant="secondary" :disabled="deleting" @click="confirmingRemove = false">
-          {{ t('common.cancel') }}
-        </Button>
-        <Button variant="primary" danger :disabled="deleting" @click="confirmRemoveRegistry">
-          {{ t('providers.registry.removeConfirmYes') }}
-        </Button>
-      </template>
       <template v-else>
-        <Button v-if="props.mode === 'edit'" variant="secondary" danger @click="confirmingDelete = true">
+        <Button v-if="props.mode === 'edit'" variant="secondary" danger :disabled="deleting" @click="requestDelete">
           {{ t('providers.deleteProvider') }}
         </Button>
-        <Button v-if="registry !== undefined" variant="outline" @click="confirmingRemove = true">
+        <Button v-if="registry !== undefined" variant="outline" :disabled="deleting" @click="confirmRemoveRegistry">
           {{ t('providers.registry.remove') }}
         </Button>
         <span class="spacer" />
@@ -765,9 +771,19 @@ const persistedModelCount = computed(() => {
   flex-direction: column;
   gap: var(--space-2);
 }
+.pf-registry-toggle { align-self: flex-start; }
 .pf-registry-hidden {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+}
+.pf-registry-hidden-list {
+  display: flex;
+  flex-wrap: wrap;
+  flex: 1;
+  min-width: 0;
+  gap: var(--space-1) var(--space-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
 }
 </style>
