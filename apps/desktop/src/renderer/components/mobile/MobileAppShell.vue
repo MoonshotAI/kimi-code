@@ -801,7 +801,6 @@ defineExpose({ openAddProject });
 }
 .ms-new-chat-icon {
   flex: none;
-  color: var(--color-accent);
 }
 .ms-filter-head {
   flex: none;
