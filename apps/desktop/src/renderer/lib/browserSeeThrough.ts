@@ -10,10 +10,12 @@ export const BROWSER_SEE_THROUGH_CLASS = 'browser-see-through';
 const HOLE_PROPERTIES = ['--browser-hole-x', '--browser-hole-y', '--browser-hole-w', '--browser-hole-h'] as const;
 
 const holes = new Map<string, BrowserSeeThroughHole>();
+let covered = false;
 
 function render(): void {
+  if (typeof document === 'undefined') return;
   const root = document.documentElement;
-  const hole = [...holes.values()].at(-1);
+  const hole = covered ? undefined : [...holes.values()].at(-1);
   if (hole === undefined) {
     root.classList.remove(BROWSER_SEE_THROUGH_CLASS);
     for (const property of HOLE_PROPERTIES) root.style.removeProperty(property);
@@ -34,6 +36,12 @@ export function setBrowserSeeThrough(browserId: string, hole: BrowserSeeThroughH
   render();
 }
 
+export function setBrowserSeeThroughCovered(next: boolean): void {
+  if (covered === next) return;
+  covered = next;
+  render();
+}
+
 export function hasBrowserSeeThrough(browserId: string): boolean {
-  return holes.has(browserId);
+  return !covered && holes.has(browserId);
 }

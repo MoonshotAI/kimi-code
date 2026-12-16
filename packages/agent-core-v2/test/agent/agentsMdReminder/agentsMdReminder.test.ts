@@ -27,15 +27,19 @@ import type { WatchChange } from '#human/utils/watch';
 import {
   ToolAccesses,
   type ToolAccesses as ToolAccessesType,
-  type ExecutableTool,
-  type ExecutableToolContext,
-  type ExecutableToolResult,
-  type ToolExecution,
+  type AnyNativeExecutableTool,
 } from '#/tool/toolContract';
-import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { IAgentToolExecutorService, type AgentCoreTool } from '#/agent/toolExecutor/toolExecutor';
+import { rejectToolCall, type AgentToolResultData, type ToolDidExecuteContext } from '#/agent/toolExecutor/toolResult';
+import { textToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
+import type { ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
 import { AgentToolExecutorService } from '#/agent/toolExecutor/toolExecutorService';
+import { IAgentToolResultPipelineService } from '#/agent/toolExecutor/toolResultPipeline';
+import { AgentToolResultPipelineService } from '#/agent/toolExecutor/toolResultPipelineService';
+import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
+import { IAgentExternalHooksService } from '#/features/externalHooks/agent/agentExternalHooks';
 import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
-import { memoryOutputStore } from '#/tool/executor';
+import { memoryOutputStore } from '@moonshot-ai/core/tool/output-store';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
 import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
@@ -53,7 +57,6 @@ import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { createReminderHarness } from '../../features/reminder/stubs';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import type { ToolDidExecuteContext } from '#/agent/toolExecutor/toolHooks';
 import { IAgentAgentsMdReminderService } from '#/agent/agentsMdReminder/agentsMdReminder';
 import { AgentAgentsMdReminderService } from '#/agent/agentsMdReminder/agentsMdReminderService';
 import { extractBashTargetDirs } from '#/agent/agentsMdReminder/bashTargets';
@@ -63,7 +66,7 @@ import { runWillBeginStepHooks, stubLoopWithHooks, type StubLoop } from '../loop
 import { appendContext, compactContext, stubContextMemory, type StubContextMemory } from '../contextMemory/stubs';
 import { stubLog } from '../../_base/log/stubs';
 import { stubAgentContext } from '../agentContext/stubs';
-import { executeLegacyTool } from '../toolExecutor/execute';
+import { executeAgentTool } from '../toolExecutor/execute';
 import { testkitAgentFixtures } from '../../harness';
 
 let disposables: DisposableStore;
@@ -140,6 +143,10 @@ function createHarness(
           write: async () => {},
         });
         reg.define(IAgentToolResultTruncationService, ToolResultTruncationService);
+        reg.definePartialInstance(IAgentToolSelectService, {});
+        reg.definePartialInstance(IAgentExternalHooksService, {});
+        if (options.withDedupe !== true) reg.definePartialInstance(IAgentToolDedupeService, {});
+        reg.define(IAgentToolResultPipelineService, AgentToolResultPipelineService);
       } else {
         reg.defineInstance(IAgentToolExecutorService, events.executor);
       }
@@ -258,6 +265,7 @@ function createHarness(
     strict: true,
   });
   const reminder = ix.get(IAgentAgentsMdReminderService);
+  if (options.withRealExecutor === true) ix.get(IAgentToolResultPipelineService);
   const dispatcher = ix.get(IEventDispatcher) as IEventDispatcher & { runAfterRestore(): Promise<void> };
   const step = (): Promise<void> => runWillBeginStepHooks(loop);
   return {
@@ -279,7 +287,7 @@ function didCtx(
   args: unknown,
   options: {
     readonly id?: string;
-    readonly result?: ExecutableToolResult;
+    readonly result?: AgentToolResultData;
     readonly preflightRejected?: boolean;
     readonly accesses?: ToolAccessesType;
   } = {},
@@ -296,7 +304,7 @@ function didCtx(
     toolCall,
     toolCalls: [toolCall],
     args,
-    tool: options.preflightRejected === true ? undefined : ({} as ExecutableTool),
+    tool: options.preflightRejected === true ? undefined : ({} as AnyNativeExecutableTool),
     outcome: options.preflightRejected === true ? 'preflight-rejected' : 'executed',
     accesses:
       options.preflightRejected === true
@@ -318,13 +326,13 @@ function testAccesses(name: string, args: unknown): ToolAccessesType | undefined
   return undefined;
 }
 
-async function fire(h: Harness, ctx: ToolDidExecuteContext): Promise<ExecutableToolResult> {
-  await h.events.didExecuteSlot.run(ctx);
+async function fire(h: Harness, ctx: ToolDidExecuteContext): Promise<AgentToolResultData> {
+  h.events.fireDidExecute(ctx);
   await h.step();
   return ctx.result;
 }
 
-function outputText(result: ExecutableToolResult): string {
+function outputText(result: AgentToolResultData): string {
   const output = result.output;
   if (typeof output === 'string') return output;
   return output
@@ -782,16 +790,18 @@ describe('agentsMdReminder duplicate calls', () => {
     h.ix.get(IAgentToolDedupeService);
     const subAgentsMd = await writeAgentsMd(join(workDir, 'packages', 'kap-server'));
 
-    class ReadTool implements ExecutableTool<Record<string, unknown>> {
+    class ReadTool implements AgentCoreTool<Record<string, unknown>> {
       readonly name = 'Read';
       readonly description = 'Returns file contents.';
       readonly parameters = { type: 'object', additionalProperties: true };
-      resolveExecution(args: Record<string, unknown>): ToolExecution {
+      prepare({ args }: ToolPrepareContext<Record<string, unknown>>): ToolPreparation<AgentToolPrepared> {
         return {
-          accesses: ToolAccesses.readFile(String(args['path'])),
-          approvalRule: this.name,
-          execute: async (_ctx: ExecutableToolContext) => ({ output: 'file contents' }),
+          type: 'execute',
+          prepared: { accesses: ToolAccesses.readFile(String(args['path'])), approvalRule: this.name },
         };
+      }
+      execute(): ToolReturn {
+        return textToolReturn('file contents');
       }
     }
     h.ix.get(IAgentToolRegistryService).register(new ReadTool());
@@ -801,7 +811,7 @@ describe('agentsMdReminder duplicate calls', () => {
       { type: 'function', id: 'call-1', name: 'Read', arguments: JSON.stringify(args) },
       { type: 'function', id: 'call-2', name: 'Read', arguments: JSON.stringify(args) },
     ];
-    const results = await executeLegacyTool(
+    const results = await executeAgentTool(
       h.ix.get(IAgentToolExecutorService),
       calls,
       { turnId: 1, signal: new AbortController().signal },
@@ -962,13 +972,14 @@ describe('agentsMdReminder probing boundaries', () => {
     const subDir = join(workDir, 'packages', 'kap-server');
     await writeAgentsMd(subDir);
 
-    const [first, second] = await Promise.all([
-      fire(h, didCtx('Read', { path: join(subDir, 'a.ts') }, { id: 'call-a' })),
-      fire(h, didCtx('Read', { path: join(subDir, 'b.ts') }, { id: 'call-b' })),
-    ]);
+    const first = didCtx('Read', { path: join(subDir, 'a.ts') }, { id: 'call-a' });
+    const second = didCtx('Read', { path: join(subDir, 'b.ts') }, { id: 'call-b' });
+    h.events.fireDidExecute(first);
+    h.events.fireDidExecute(second);
+    await h.step();
 
-    expect(outputText(first)).toBe('original result');
-    expect(outputText(second)).toBe('original result');
+    expect(outputText(first.result)).toBe('original result');
+    expect(outputText(second.result)).toBe('original result');
     expect(agentsMdMessages(h)).toHaveLength(1);
   });
 
@@ -978,10 +989,10 @@ describe('agentsMdReminder probing boundaries', () => {
     const subAgentsMd = await writeAgentsMd(subDir);
     h.reminder.seedInjected([], workDir);
 
-    await h.events.didExecuteSlot.run(
+    h.events.fireDidExecute(
       didCtx('Read', { path: join(subDir, 'a.ts') }, { id: 'call-a' }),
     );
-    await h.events.didExecuteSlot.run(
+    h.events.fireDidExecute(
       didCtx('Read', { path: join(subDir, 'b.ts') }, { id: 'call-b' }),
     );
     await h.step();
@@ -997,10 +1008,10 @@ describe('agentsMdReminder probing boundaries', () => {
     const subAgentsMd = await writeAgentsMd(subDir);
     h.reminder.seedInjected([], workDir);
 
-    await h.events.didExecuteSlot.run(
+    h.events.fireDidExecute(
       didCtx('Read', { path: join(subDir, 'a.ts') }, { id: 'call-a' }),
     );
-    await h.events.didExecuteSlot.run(
+    h.events.fireDidExecute(
       didCtx('Read', { path: subAgentsMd }, { id: 'call-b' }),
     );
     await h.step();
@@ -1014,10 +1025,10 @@ describe('agentsMdReminder probing boundaries', () => {
     const subAgentsMd = await writeAgentsMd(subDir);
     h.reminder.seedInjected([], workDir);
 
-    await h.events.didExecuteSlot.run(
+    h.events.fireDidExecute(
       didCtx('Read', { path: subAgentsMd }, { id: 'call-read' }),
     );
-    await h.events.didExecuteSlot.run(
+    h.events.fireDidExecute(
       didCtx('Read', { path: join(subDir, 'a.ts') }, { id: 'call-access' }),
     );
     await h.step();
@@ -1035,9 +1046,10 @@ describe('agentsMdReminder probing boundaries', () => {
     const subAgentsMd = await writeAgentsMd(subDir);
     h.reminder.seedInjected([], workDir);
 
-    await h.events.didExecuteSlot.run(
+    h.events.fireDidExecute(
       didCtx('Read', { path: join(subDir, 'a.ts') }, { id: 'call-a' }),
     );
+    await h.reminder.settled();
     h.instructionsChange.fire([{ path: subAgentsMd, action: 'deleted', kind: 'file' }]);
     await h.step();
 
@@ -1185,16 +1197,18 @@ describe('agentsMdReminder round-2 hardening', () => {
     const h = createHarness({ withRealExecutor: true });
     const subAgentsMd = await writeAgentsMd(join(workDir, 'packages', 'kap-server'));
 
-    class BigTool implements ExecutableTool<Record<string, unknown>> {
+    class BigTool implements AgentCoreTool<Record<string, unknown>> {
       readonly name = 'Read';
       readonly description = 'Returns a huge output.';
       readonly parameters = { type: 'object', additionalProperties: true };
-      resolveExecution(args: Record<string, unknown>): ToolExecution {
+      prepare({ args }: ToolPrepareContext<Record<string, unknown>>): ToolPreparation<AgentToolPrepared> {
         return {
-          accesses: ToolAccesses.readFile(String(args['path'])),
-          approvalRule: this.name,
-          execute: async (_ctx: ExecutableToolContext) => ({ output: 'x'.repeat(60_000) }),
+          type: 'execute',
+          prepared: { accesses: ToolAccesses.readFile(String(args['path'])), approvalRule: this.name },
         };
+      }
+      execute(): ToolReturn {
+        return textToolReturn('x'.repeat(60_000));
       }
     }
     h.ix.get(IAgentToolRegistryService).register(new BigTool());
@@ -1205,7 +1219,7 @@ describe('agentsMdReminder round-2 hardening', () => {
       name: 'Read',
       arguments: JSON.stringify({ path: join(workDir, 'packages', 'kap-server', 'big.ts') }),
     };
-    const results = await executeLegacyTool(
+    const results = await executeAgentTool(
       h.ix.get(IAgentToolExecutorService),
       [toolCall],
       { turnId: 1, signal: new AbortController().signal },
@@ -1228,22 +1242,24 @@ describe('agentsMdReminder round-2 hardening', () => {
     const homePackage = join(homeDir, 'pkg');
     const homeAgentsMd = await writeAgentsMd(homePackage, 'home package instructions');
 
-    class ResolvedReadTool implements ExecutableTool<Record<string, unknown>> {
+    class ResolvedReadTool implements AgentCoreTool<Record<string, unknown>> {
       readonly name = 'Read';
       readonly description = 'Returns a resolved file result.';
       readonly parameters = { type: 'object', additionalProperties: true };
 
-      resolveExecution(_args: Record<string, unknown>): ToolExecution {
+      prepare(): ToolPreparation<AgentToolPrepared> {
         return {
-          accesses: ToolAccesses.readFile(join(homePackage, 'index.ts')),
-          approvalRule: this.name,
-          execute: async (_ctx: ExecutableToolContext) => ({ output: 'home file contents' }),
+          type: 'execute',
+          prepared: { accesses: ToolAccesses.readFile(join(homePackage, 'index.ts')), approvalRule: this.name },
         };
+      }
+      execute(): ToolReturn {
+        return textToolReturn('home file contents');
       }
     }
     h.ix.get(IAgentToolRegistryService).register(new ResolvedReadTool());
 
-    const results = await executeLegacyTool(h.ix.get(IAgentToolExecutorService), [
+    const results = await executeAgentTool(h.ix.get(IAgentToolExecutorService), [
       {
         type: 'function',
         id: 'call-resolved-read',
@@ -1267,27 +1283,27 @@ describe('agentsMdReminder round-2 hardening', () => {
     const stat = vi.spyOn(hostFs, 'stat');
     const readText = vi.spyOn(hostFs, 'readText');
 
-    class ReadTool implements ExecutableTool<Record<string, unknown>> {
+    class ReadTool implements AgentCoreTool<Record<string, unknown>> {
       readonly name = 'Read';
       readonly description = 'Returns file contents.';
       readonly parameters = { type: 'object', additionalProperties: true };
 
-      resolveExecution(_args: Record<string, unknown>): ToolExecution {
+      prepare(): ToolPreparation<AgentToolPrepared> {
         return {
-          accesses: ToolAccesses.readFile(join(subDir, 'index.ts')),
-          approvalRule: this.name,
-          execute: async () => {
-            throw new Error('vetoed tool must not execute');
-          },
+          type: 'execute',
+          prepared: { accesses: ToolAccesses.readFile(join(subDir, 'index.ts')), approvalRule: this.name },
         };
+      }
+      execute(): ToolReturn {
+        throw new Error('vetoed tool must not execute');
       }
     }
     h.ix.get(IAgentToolRegistryService).register(new ReadTool());
-    h.ix.get(IAgentToolExecutorService).registerLegacyStarting((event) => {
-      event.veto({ output: 'permission denied', isError: true });
+    h.ix.get(IAgentToolExecutorService).registerHook({
+      starting: (context) => rejectToolCall(context, { output: 'permission denied', isError: true }),
     });
 
-    const results = await executeLegacyTool(h.ix.get(IAgentToolExecutorService), [
+    const results = await executeAgentTool(h.ix.get(IAgentToolExecutorService), [
       {
         type: 'function',
         id: 'call-denied-read',
@@ -1318,41 +1334,43 @@ describe('agentsMdReminder cancellation outcomes', () => {
       resolveStarted = resolve;
     });
 
-    class BlockingBash implements ExecutableTool<Record<string, unknown>> {
+    class BlockingBash implements AgentCoreTool<Record<string, unknown>> {
       readonly name = 'Bash';
       readonly description = 'Blocks until cancelled.';
       readonly parameters = { type: 'object', additionalProperties: true };
 
-      resolveExecution(): ToolExecution {
+      prepare(): ToolPreparation<AgentToolPrepared> {
         return {
-          accesses: ToolAccesses.all(),
-          approvalRule: this.name,
-          execute: ({ signal }) => {
-            resolveStarted();
-            return new Promise<ExecutableToolResult>((resolve) => {
-              const onAbort = (): void => {
-                signal.removeEventListener('abort', onAbort);
-                resolve({ output: 'bash aborted', isError: true });
-              };
-              if (signal.aborted) onAbort();
-              else signal.addEventListener('abort', onAbort);
-            });
-          },
+          type: 'execute',
+          prepared: { accesses: ToolAccesses.all(), approvalRule: this.name },
         };
+      }
+      execute({ signal }: { readonly signal: AbortSignal }): Promise<ToolReturn> {
+        resolveStarted();
+        return new Promise<ToolReturn>((resolve) => {
+          const onAbort = (): void => {
+            signal.removeEventListener('abort', onAbort);
+            resolve({ content: [{ type: 'text', text: 'bash aborted' }], outcome: 'failed', reason: 'bash aborted' });
+          };
+          if (signal.aborted) onAbort();
+          else signal.addEventListener('abort', onAbort);
+        });
       }
     }
 
-    class ReadTool implements ExecutableTool<Record<string, unknown>> {
+    class ReadTool implements AgentCoreTool<Record<string, unknown>> {
       readonly name = 'Read';
       readonly description = 'Reads a file.';
       readonly parameters = { type: 'object', additionalProperties: true };
 
-      resolveExecution(): ToolExecution {
+      prepare(): ToolPreparation<AgentToolPrepared> {
         return {
-          accesses: ToolAccesses.readFile(join(subDir, 'index.ts')),
-          approvalRule: this.name,
-          execute: async () => ({ output: 'read result' }),
+          type: 'execute',
+          prepared: { accesses: ToolAccesses.readFile(join(subDir, 'index.ts')), approvalRule: this.name },
         };
+      }
+      execute(): ToolReturn {
+        return textToolReturn('read result');
       }
     }
 
@@ -1373,7 +1391,7 @@ describe('agentsMdReminder cancellation outcomes', () => {
         arguments: JSON.stringify({ path: join(subDir, 'index.ts') }),
       },
     ];
-    const pending = executeLegacyTool(h.ix.get(IAgentToolExecutorService), calls, {
+    const pending = executeAgentTool(h.ix.get(IAgentToolExecutorService), calls, {
       turnId: 1,
       signal: controller.signal,
     });
@@ -1389,7 +1407,7 @@ describe('agentsMdReminder cancellation outcomes', () => {
       h.telemetryEvents.filter((event) => event.event === 'agents_md_reminder_shown'),
     ).toEqual([]);
 
-    const real = await executeLegacyTool(h.ix.get(IAgentToolExecutorService), [
+    const real = await executeAgentTool(h.ix.get(IAgentToolExecutorService), [
       {
         type: 'function',
         id: 'call-real-read',

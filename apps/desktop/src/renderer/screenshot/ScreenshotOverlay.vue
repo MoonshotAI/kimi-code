@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Button, Icon, IconButton, Kbd, SegmentedControl, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
+import { Button, Icon, IconButton, isImeKeyEvent, Kbd, resetImeComposition, SegmentedControl, Tooltip } from '@moonshot-ai/app-ui';
 import type { IconName } from '@moonshot-ai/app-ui/icons';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
@@ -136,7 +136,6 @@ const selectedTool = ref<ScreenshotTool | null>(null);
 const propertyTool = computed(() => tool.value === 'select' ? selectedTool.value ?? 'select' : tool.value);
 const style = ref<ScreenshotToolStyle>({ color: COLORS[0]!, width: 4, fill: false, fontSize: 24, pixelSize: 16 });
 const comment = ref('');
-const { handleCompositionStart, handleCompositionEnd, resetComposition, isComposingKeyEvent } = useImeComposition();
 const manipulatingSelection = ref(false);
 const toolbarSize = ref({ width: 552, height: 42, rowHeight: 42 });
 const toolbarAnchor = ref<Point | null>(null);
@@ -609,7 +608,7 @@ function isEditableKeyTarget(target: EventTarget | null): boolean {
 }
 
 function onCommentKeydown(event: KeyboardEvent): void {
-  if (isComposingKeyEvent(event) || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.key !== 'Enter') return;
+  if (isImeKeyEvent(event) || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.key !== 'Enter') return;
   event.preventDefault();
   void perform('add');
 }
@@ -647,7 +646,7 @@ async function perform(action: ScreenshotOutputAction): Promise<void> {
 }
 
 function handleKey(event: KeyboardEvent): void {
-  if (isComposingKeyEvent(event)) return;
+  if (isImeKeyEvent(event)) return;
   if (event.key === 'Escape') {
     event.preventDefault();
     cancelCapture();
@@ -831,7 +830,7 @@ async function setContext(value: ScreenshotOverlayContext | null): Promise<void>
   pointer.value = null;
   previewEnabled.value = true;
   comment.value = '';
-  resetComposition();
+  resetImeComposition();
   busy.value = false;
   toolbarAnchor.value = null;
   message.value = '';
@@ -1068,7 +1067,7 @@ onBeforeUnmount(() => {
         </label>
       </div>
       <div class="shot__comment">
-        <textarea id="shot-comment" v-model="comment" rows="1" :disabled="busy" maxlength="20000" :aria-label="s.writeComment" :placeholder="s.comment" @keydown="onCommentKeydown" @compositionstart="handleCompositionStart" @compositionend="handleCompositionEnd" />
+        <textarea id="shot-comment" v-model="comment" rows="1" :disabled="busy" maxlength="20000" :aria-label="s.writeComment" :placeholder="s.comment" @keydown="onCommentKeydown" />
       </div>
       <div class="shot__conversation-actions" role="group" :aria-label="s.add">
         <Tooltip :text="s.addHint">

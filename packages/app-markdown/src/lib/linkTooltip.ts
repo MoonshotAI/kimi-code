@@ -1,10 +1,11 @@
 
 import { effectScope, watch } from 'vue';
-import { anyMenuOpen, ensurePointerTracking, installImeCompositionLatch, isImeKeyEvent, isSyntheticPointerMove, openDialogCount, openSheetCount } from '@moonshot-ai/app-ui';
+import { anyMenuOpen, isImeKeyEvent, isSyntheticPointerMove, openDialogCount, openSheetCount } from '@moonshot-ai/app-ui';
 import { lastPointerPosition } from '@moonshot-ai/app-core/lib';
 import { isPointInTooltipHoverRegion } from '@moonshot-ai/app-composer/transcript';
 import { iconSvg } from '@moonshot-ai/app-ui/icons';
 import { linkUrlParts } from './linkUrl';
+import { mountTooltipSurface } from './tooltipSurface';
 
 export interface LinkTooltipHost {
   openExternalLabel?: () => string;
@@ -394,10 +395,6 @@ function onKeyDown(event: KeyboardEvent): void {
   }
 }
 
-function onResize(): void {
-  hide();
-}
-
 function onClickCapture(event: MouseEvent): void {
   if (bubble && event.target instanceof Node && bubble.contains(event.target)) return;
   hide();
@@ -405,43 +402,35 @@ function onClickCapture(event: MouseEvent): void {
 
 export function ensureLinkTooltip(tooltipHost?: LinkTooltipHost): void {
   if (tooltipHost !== undefined) host = tooltipHost;
-  if (started || typeof document === 'undefined') return;
+  const surface = mountTooltipSurface({
+    started,
+    styleId: STYLE_ID,
+    styleText: STYLE_TEXT,
+    bubbleClass: BUBBLE_CLASS,
+    onPointerMove,
+    onMouseout,
+    onFocusin,
+    onFocusout,
+    hide,
+  });
+  if (!surface) return;
   started = true;
-  ensurePointerTracking();
-  installImeCompositionLatch();
-
-  if (!document.getElementById(STYLE_ID)) {
-    const style = document.createElement('style');
-    style.id = STYLE_ID;
-    style.textContent = STYLE_TEXT;
-    document.head.appendChild(style);
-  }
-  bubble = document.createElement('div');
-  bubble.className = `ui-tip-surface ${BUBBLE_CLASS}`;
-  bubble.id = BUBBLE_CLASS;
-  bubble.setAttribute('aria-hidden', 'true');
-  bubble.setAttribute('inert', '');
-  bubble.addEventListener('mouseenter', clearHideTimer);
-  bubble.addEventListener('mouseleave', () => scheduleHide());
-  bubble.addEventListener('focusin', clearHideTimer);
-  bubble.addEventListener('focusout', (event) => {
+  surface.id = BUBBLE_CLASS;
+  surface.setAttribute('inert', '');
+  surface.addEventListener('mouseenter', clearHideTimer);
+  surface.addEventListener('mouseleave', () => scheduleHide());
+  surface.addEventListener('focusin', clearHideTimer);
+  surface.addEventListener('focusout', (event) => {
     const to = event.relatedTarget;
-    if (to instanceof Node && (bubble?.contains(to) || anchor?.contains(to))) return;
+    if (to instanceof Node && (surface.contains(to) || anchor?.contains(to))) return;
     scheduleHide(false);
   });
-  document.body.appendChild(bubble);
+  document.body.appendChild(surface);
+  bubble = surface;
 
-  document.addEventListener('pointermove', onPointerMove, { passive: true });
-  document.addEventListener('mouseout', onMouseout);
-  document.addEventListener('focusin', onFocusin);
-  document.addEventListener('focusout', onFocusout);
   document.addEventListener('keydown', onKeyDown, true);
   document.addEventListener('click', onClickCapture, true);
-  window.addEventListener('resize', onResize);
   effectScope(true).run(() => {
-    watch(anyMenuOpen, (open) => {
-      if (open) hide();
-    });
     watch([openDialogCount, openSheetCount], ([dialogs, sheets]) => {
       if (dialogs > 0 || sheets > 0) hide();
     });

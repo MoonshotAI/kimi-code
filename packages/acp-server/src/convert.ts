@@ -1,11 +1,11 @@
 import type { ContentBlock, McpServer, ToolCallContent } from '@agentclientprotocol/sdk';
 import {
-  buildCompressedImageCaption,
-  compressBase64ForModel,
-  type ContentPart,
-  type McpServerConfig,
+  mediaExtensionForMime,
+  normalizeImageMime,
   parseImageDataUrl,
-  persistOriginalImage,
+  type ContentPart,
+  type ISessionMediaStore,
+  type McpServerConfig,
 } from '@moonshot-ai/agent-core-v2';
 import type { ToolResultEvent } from '@moonshot-ai/agent-core-v2/events';
 import type { ToolInputDisplay } from '@moonshot-ai/agent-core-v2/tool/toolInputDisplay';
@@ -63,36 +63,26 @@ export function acpBlocksToContentParts(blocks: readonly ContentBlock[]): readon
   return out;
 }
 
-export async function compressPromptImageParts(
+export async function materializePromptImageParts(
   parts: readonly ContentPart[],
-  options: {
-    readonly originalsDir?: string | undefined;
-    readonly maxImageEdgePx: number;
-  },
+  mediaStore: ISessionMediaStore | undefined,
 ): Promise<ContentPart[]> {
+  if (mediaStore === undefined) return [...parts];
   const out: ContentPart[] = [];
   for (const part of parts) {
     if (part.type === 'image_url') {
       const parsed = parseImageDataUrl(part.imageUrl.url);
       if (parsed !== null) {
-        const result = await compressBase64ForModel(parsed.base64, parsed.mimeType, {
-          maxEdge: options.maxImageEdgePx,
-        });
-        if (result.changed) {
-          const originalPath = await persistOriginalImage(
-            Buffer.from(parsed.base64, 'base64'),
-            parsed.mimeType,
-            { dir: options.originalsDir },
-          );
-          out.push({
-            type: 'text',
-            text: buildCompressedImageCaption(result, parsed.mimeType, originalPath),
+        const mimeType = normalizeImageMime(parsed.mimeType);
+        try {
+          const url = await mediaStore.put({
+            bytes: Buffer.from(parsed.base64, 'base64'),
+            mimeType,
+            filename: `image${mediaExtensionForMime(mimeType) ?? '.png'}`,
           });
-          out.push({
-            type: 'image_url',
-            imageUrl: { ...part.imageUrl, url: `data:${result.mimeType};base64,${result.base64}` },
-          });
+          out.push({ type: 'image_url', imageUrl: { ...part.imageUrl, url } });
           continue;
+        } catch {
         }
       }
     }

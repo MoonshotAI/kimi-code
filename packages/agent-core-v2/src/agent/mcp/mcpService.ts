@@ -11,10 +11,8 @@ import { timeoutOutcome } from '#/_base/utils/promise';
 import { IConfigService } from '#/app/config/config';
 import { DEFAULT_MCP_STARTUP_WAIT_MS, MCP_SECTION, type McpSection } from '#/app/mcpConfig/configSection';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { environmentTempTarget, IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
-import { IImageLimitsService } from '#/agent/media/imageLimits';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -70,8 +68,6 @@ export class AgentMcpService extends Service implements IAgentMcpService {
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @IAgentStateService private readonly states: IAgentStateService,
     @ISessionMediaStore private readonly attachmentStore: ISessionMediaStore,
-    @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,
-    @IImageLimitsService private readonly imageLimits: IImageLimitsService,
   ) {
     super();
     this.states.contributeState(mcpDiscoveryKey);
@@ -369,10 +365,8 @@ export class AgentMcpService extends Service implements IAgentMcpService {
           createMcpTool(qualified, tool, client, {
             serverName,
             attachmentStore: this.attachmentStore,
-            originals: () => environmentTempTarget(this.environment, 'original-images'),
             telemetry: this.telemetry,
             providerType: () => this.loop.getModelProviderType(),
-            maxImageEdgePx: () => this.imageLimits.maxEdgePx(),
             reconnect: (signal) => this.reconnectForToolCall(serverName, client, signal),
             isRemoved: () =>
               this.mcpHandle.connectionManager.get(serverName)?.status === 'removed',

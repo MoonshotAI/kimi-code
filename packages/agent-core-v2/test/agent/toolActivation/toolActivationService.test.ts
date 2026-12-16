@@ -37,23 +37,28 @@ import { SELECT_TOOLS_TOOL_NAME } from '#/features/toolSelect/toolSelect';
 import { toolSelectKey } from '#/features/toolSelect/toolSelectOps';
 import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
 import type { Environment, EnvironmentCapability } from '#/environment/environment';
-import type { AgentTool, ToolExecution } from '#/tool/toolContract';
+import type { NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
+import { failedToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
+import type { ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
 
-class StubTool implements AgentTool {
+class StubTool implements NativeAgentTool {
   declare readonly _serviceBrand: undefined;
   readonly description = 'stub';
   readonly parameters: Record<string, unknown> = {};
   constructor(readonly name: string) {}
-  resolveExecution(): ToolExecution {
-    return { isError: true, output: 'stub' };
+  prepare(): ToolPreparation<AgentToolPrepared> {
+    return { type: 'synthetic', prepared: { approvalRule: this.name }, result: failedToolReturn('stub') };
+  }
+  execute(): ToolReturn {
+    return failedToolReturn('stub');
   }
 }
 
-const IAlphaTool = createDecorator<AgentTool>('activationTestAlphaTool');
-const IBetaTool = createDecorator<AgentTool>('activationTestBetaTool');
-const IGammaTool = createDecorator<AgentTool>('activationTestGammaTool');
-const IAgentStubTool = createDecorator<AgentTool>('activationTestAgentTool');
-const ISelectToolsStub = createDecorator<AgentTool>('activationTestSelectToolsStub');
+const IAlphaTool = createDecorator<NativeAgentTool>('activationTestAlphaTool');
+const IBetaTool = createDecorator<NativeAgentTool>('activationTestBetaTool');
+const IGammaTool = createDecorator<NativeAgentTool>('activationTestGammaTool');
+const IAgentStubTool = createDecorator<NativeAgentTool>('activationTestAgentTool');
+const ISelectToolsStub = createDecorator<NativeAgentTool>('activationTestSelectToolsStub');
 
 let alphaConstructions = 0;
 let betaConstructions = 0;
@@ -264,7 +269,7 @@ describe('AgentToolActivationService', () => {
     });
   });
 
-  it('keeps Agent and environment-independent tools on a process-only environment', async () => {
+  it('registers contributed tools regardless of environment capabilities', async () => {
     environmentData.capabilities.delete('fs');
     const agentOptions = builtinToolContributions.find((record) => record.options.name === 'Agent')!.options;
     contributions.push({ id: IAlphaTool, ctor: AlphaTool, options: {
@@ -278,10 +283,10 @@ describe('AgentToolActivationService', () => {
     await ix.get(IAgentToolActivationService).activate();
 
     const registry = ix.get(IAgentToolRegistryService);
-    expect(registry.resolve('Alpha')).toBeUndefined();
+    expect(registry.resolve('Alpha')).toBeInstanceOf(AlphaTool);
     expect(registry.resolve('Agent')).toBeInstanceOf(AgentStubTool);
     expect(registry.resolve('Gamma')).toBeInstanceOf(GammaTool);
-    expect(alphaConstructions).toBe(0);
+    expect(alphaConstructions).toBe(1);
   });
 
   it('keeps Agent registered with the same identity when process availability changes', async () => {
@@ -391,78 +396,88 @@ describe('AgentToolActivationService', () => {
     expect(registry.resolve('Gamma')).toBe(gamma);
   });
 
-  it('activates only the tools allowed by the profile allowlist', async () => {
+  it('registers all contributed tools and filters descriptions by the profile allowlist', async () => {
     profileData.activeToolNames = ['Alpha'];
     contributions.push({ id: IAlphaTool, ctor: AlphaTool, options: { name: 'Alpha' } });
     contributions.push({ id: IBetaTool, ctor: BetaTool, options: { name: 'Beta' } });
     contributions.push({ id: ISelectToolsStub, ctor: SelectToolsStub, options: { name: SELECT_TOOLS_TOOL_NAME } });
     const ix = createActivationHost();
 
-    await ix.get(IAgentToolActivationService).activate();
+    const activation = ix.get(IAgentToolActivationService);
+    await activation.activate();
 
     const registry = ix.get(IAgentToolRegistryService);
     expect(registry.resolve('Alpha')).toBeInstanceOf(AlphaTool);
-    expect(registry.resolve('Beta')).toBeUndefined();
+    expect(registry.resolve('Beta')).toBeInstanceOf(BetaTool);
     expect(registry.resolve(SELECT_TOOLS_TOOL_NAME)).toBeInstanceOf(SelectToolsStub);
-    expect(betaConstructions).toBe(0);
+    expect(betaConstructions).toBe(1);
+    expect(activation.activeToolDescriptions().map((tool) => tool.name)).toEqual([
+      'Alpha',
+      SELECT_TOOLS_TOOL_NAME,
+    ]);
   });
 
-  it('honors the profile disallowedTools', async () => {
+  it('keeps profile-disallowed tools registered while hiding their descriptions', async () => {
     profileData.disallowedTools = ['Beta', SELECT_TOOLS_TOOL_NAME];
     contributions.push({ id: IAlphaTool, ctor: AlphaTool, options: { name: 'Alpha' } });
     contributions.push({ id: IBetaTool, ctor: BetaTool, options: { name: 'Beta' } });
     contributions.push({ id: ISelectToolsStub, ctor: SelectToolsStub, options: { name: SELECT_TOOLS_TOOL_NAME } });
     const ix = createActivationHost();
 
-    await ix.get(IAgentToolActivationService).activate();
+    const activation = ix.get(IAgentToolActivationService);
+    await activation.activate();
 
     const registry = ix.get(IAgentToolRegistryService);
     expect(registry.resolve('Alpha')).toBeInstanceOf(AlphaTool);
-    expect(registry.resolve('Beta')).toBeUndefined();
-    expect(registry.resolve(SELECT_TOOLS_TOOL_NAME)).toBeUndefined();
-    expect(betaConstructions).toBe(0);
+    expect(registry.resolve('Beta')).toBeInstanceOf(BetaTool);
+    expect(registry.resolve(SELECT_TOOLS_TOOL_NAME)).toBeInstanceOf(SelectToolsStub);
+    expect(betaConstructions).toBe(1);
+    expect(activation.activeToolDescriptions().map((tool) => tool.name)).toEqual(['Alpha']);
   });
 
-  it('skips contributions whose when predicate fails', async () => {
+  it('registers contributions even when their when predicate fails', async () => {
     contributions.push({ id: IGammaTool, ctor: GammaTool, options: { name: 'Gamma', when: () => false } });
     const ix = createActivationHost();
 
     await ix.get(IAgentToolActivationService).activate();
 
-    expect(ix.get(IAgentToolRegistryService).resolve('Gamma')).toBeUndefined();
-    expect(gammaConstructions).toBe(0);
+    expect(ix.get(IAgentToolRegistryService).resolve('Gamma')).toBeInstanceOf(GammaTool);
+    expect(gammaConstructions).toBe(1);
   });
 
-  it('honors the workspace tool-policy veto before the profile', async () => {
+  it('keeps workspace-disabled tools registered while hiding their descriptions', async () => {
     gateData.disabledTools = ['Beta'];
     contributions.push({ id: IAlphaTool, ctor: AlphaTool, options: { name: 'Alpha' } });
     contributions.push({ id: IBetaTool, ctor: BetaTool, options: { name: 'Beta' } });
     const ix = createActivationHost();
 
-    await ix.get(IAgentToolActivationService).activate();
+    const activation = ix.get(IAgentToolActivationService);
+    await activation.activate();
 
     const registry = ix.get(IAgentToolRegistryService);
     expect(registry.resolve('Alpha')).toBeInstanceOf(AlphaTool);
-    expect(registry.resolve('Beta')).toBeUndefined();
-    expect(registry.list().map((t) => t.name)).not.toContain('Beta');
-    expect(betaConstructions).toBe(0);
+    expect(registry.resolve('Beta')).toBeInstanceOf(BetaTool);
+    expect(betaConstructions).toBe(1);
+    expect(activation.activeToolDescriptions().map((tool) => tool.name)).toEqual(['Alpha']);
   });
 
-  it('lets the workspace veto win over a profile allowlist', async () => {
+  it('lets the workspace veto win over a profile allowlist in active descriptions', async () => {
     profileData.activeToolNames = ['Alpha', 'Beta'];
     gateData.disabledTools = ['Beta'];
     contributions.push({ id: IAlphaTool, ctor: AlphaTool, options: { name: 'Alpha' } });
     contributions.push({ id: IBetaTool, ctor: BetaTool, options: { name: 'Beta' } });
     const ix = createActivationHost();
 
-    await ix.get(IAgentToolActivationService).activate();
+    const activation = ix.get(IAgentToolActivationService);
+    await activation.activate();
 
     const registry = ix.get(IAgentToolRegistryService);
     expect(registry.resolve('Alpha')).toBeInstanceOf(AlphaTool);
-    expect(registry.resolve('Beta')).toBeUndefined();
+    expect(registry.resolve('Beta')).toBeInstanceOf(BetaTool);
+    expect(activation.activeToolDescriptions().map((tool) => tool.name)).toEqual(['Alpha']);
   });
 
-  it('is idempotent and picks up newly allowed tools on re-activation', async () => {
+  it('is idempotent and keeps tool identity across re-activation', async () => {
     profileData.activeToolNames = ['Alpha'];
     contributions.push({ id: IAlphaTool, ctor: AlphaTool, options: { name: 'Alpha' } });
     contributions.push({ id: IBetaTool, ctor: BetaTool, options: { name: 'Beta' } });
@@ -472,14 +487,16 @@ describe('AgentToolActivationService', () => {
 
     await activation.activate();
     const alpha = registry.resolve('Alpha');
+    const beta = registry.resolve('Beta');
     expect(alpha).toBeInstanceOf(AlphaTool);
-    expect(registry.resolve('Beta')).toBeUndefined();
+    expect(beta).toBeInstanceOf(BetaTool);
 
     profileData.activeToolNames = ['Alpha', 'Beta'];
     await activation.activate();
 
     expect(registry.resolve('Alpha')).toBe(alpha);
-    expect(registry.resolve('Beta')).toBeInstanceOf(BetaTool);
+    expect(registry.resolve('Beta')).toBe(beta);
+    expect(activation.activeToolDescriptions().map((tool) => tool.name)).toEqual(['Alpha', 'Beta']);
   });
 
   it('describes active registered tools with policy filtering, deferred flags, and cloned parameters', async () => {
@@ -545,7 +562,11 @@ describe('AgentToolActivationService', () => {
         [IAgentLoopService, { data: () => profileData as ProfileData }],
         [IEventBus, { subscribe: () => toDisposable(() => {}) }],
         [IAgentEnvironmentService, { _serviceBrand: undefined, ...environmentStub }],
-        [IAgentStateService, new AgentStateService()],
+        [IAgentStateService, (() => {
+          const states = new AgentStateService();
+          states.contributeState(toolSelectKey);
+          return states;
+        })()],
         [IAgentToolPolicyService, {
           isToolActive: (name: string, source = 'builtin' as const) =>
             isToolActive({ disallowedTools: gateData.disabledTools }, name, source) &&
@@ -586,9 +607,10 @@ describe('AgentToolActivationService', () => {
       contributions.push({ id: IAlphaTool, ctor: AlphaTool, options: { name: 'Alpha' } });
       contributions.push({ id: IBetaTool, ctor: BetaTool, options: { name: 'Beta' } });
       const { app, session, agent } = createScopeTree();
-      expect(alphaConstructions).toBe(0);
+      expect(alphaConstructions).toBe(1);
 
       await agent.accessor.get(IAgentToolActivationService).activate();
+      expect(alphaConstructions).toBe(1);
       const registry = agent.accessor.get(IAgentToolRegistryService);
       expect(registry.resolve('Alpha')).toBeInstanceOf(AlphaTool);
       expect(registry.resolve('Beta')).toBeInstanceOf(BetaTool);
@@ -628,7 +650,9 @@ describe('AgentToolActivationService', () => {
       expect(builtinToolContributions).toHaveLength(11);
       contributions.push(...builtinToolContributions);
       profileData.activeToolNames = [];
-      const { app, agent } = createScopeTree();
+      const { app, agent } = createScopeTree(
+        builtinToolContributions.map((record) => [record.id, new StubTool(record.options.name)]),
+      );
 
       const probe = app.accessor.get(ICollectionProbe);
       expect(probe.view.items).toHaveLength(builtinToolContributions.length);
@@ -640,19 +664,22 @@ describe('AgentToolActivationService', () => {
         expect(seen?.options).toBe(contribution.options);
       }
 
-      await agent.accessor.get(IAgentToolActivationService).activate();
+      const activation = agent.accessor.get(IAgentToolActivationService);
+      await activation.activate();
       const registered = agent.accessor.get(IAgentToolRegistryService).list();
-      expect(registered).toEqual([]);
+      expect(registered.map((tool) => tool.name).toSorted()).toEqual(
+        builtinToolContributions.map((record) => record.options.name).toSorted(),
+      );
+      expect(activation.activeToolDescriptions()).toEqual([]);
       app.dispose();
     });
 
-    it('dynamically registers and unregisters reconcileOnFlagChange contributions when flags change', async () => {
+    it('keeps flag-conditional contributions registered while flags change', async () => {
       let flagEnabled = false;
       const flagChangeEmitter = new Emitter<void>();
       contributions.push({ id: IGammaTool, ctor: GammaTool, options: {
         name: 'Gamma',
         when: (accessor) => accessor.get(IFlagService).enabled('wait_for'),
-        reconcileOnFlagChange: true,
       } });
 
       const app = createAppScope({
@@ -689,20 +716,17 @@ describe('AgentToolActivationService', () => {
 
       const registry = agent.accessor.get(IAgentToolRegistryService);
       await agent.accessor.get(IAgentToolActivationService).activate();
-      expect(registry.resolve('Gamma')).toBeUndefined();
+      const gamma = registry.resolve('Gamma');
+      expect(gamma).toBeInstanceOf(GammaTool);
 
       flagEnabled = true;
       flagChangeEmitter.fire();
-      expect(registry.resolve('Gamma')).toBeInstanceOf(GammaTool);
+      expect(registry.resolve('Gamma')).toBe(gamma);
 
       flagEnabled = false;
       flagChangeEmitter.fire();
-      expect(registry.resolve('Gamma')).toBeUndefined();
-      expect(registry.list().map((tool) => tool.name)).not.toContain('Gamma');
-
-      flagEnabled = true;
-      flagChangeEmitter.fire();
-      expect(registry.resolve('Gamma')).toBeInstanceOf(GammaTool);
+      expect(registry.resolve('Gamma')).toBe(gamma);
+      expect(gammaConstructions).toBe(1);
 
       flagChangeEmitter.dispose();
       app.dispose();

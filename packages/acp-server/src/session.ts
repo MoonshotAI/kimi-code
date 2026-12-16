@@ -8,7 +8,7 @@ import type {
   ToolCallLocation,
 } from '@agentclientprotocol/sdk';
 import { RequestError } from '@agentclientprotocol/sdk';
-import { onCoreLoopEvent, type ContextMessage, type IEventBus, type IImageLimitsService } from '@moonshot-ai/agent-core-v2';
+import { onCoreLoopEvent, type ContextMessage, type IEventBus, type ISessionMediaStore } from '@moonshot-ai/agent-core-v2';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { toCoreMessage } from '@moonshot-ai/agent-core-v2/human/message';
 import { toLlmMessage } from '@moonshot-ai/agent-core-v2/wire/message';
@@ -41,7 +41,7 @@ import {
   runBuiltinSlashCommand,
 } from './builtin-commands';
 import { buildSessionConfigOptions } from './config-options';
-import { acpBlocksToContentParts, compressPromptImageParts } from './convert';
+import { acpBlocksToContentParts, materializePromptImageParts } from './convert';
 import {
   acpToolCallId,
   answerForTurnEnd,
@@ -138,7 +138,8 @@ interface ResolvedCommands {
 
 type EarlyDispatch =
   | { readonly kind: 'turnEvent'; readonly turnId: number; readonly dispatch: () => void }
-  | { readonly kind: 'interaction'; readonly dispatch: () => void };
+  | { readonly kind: 'agentStartedTurnEvent'; readonly dispatch: () => void }
+  | { readonly kind: 'unscoped'; readonly dispatch: () => void };
 
 interface TurnDriver {
   resolve(response: PromptResponse): void;
@@ -161,7 +162,7 @@ export class AcpSession {
   private modeChangesInFlight = 0;
   private skills: readonly SkillSummary[] = [];
   private driver: TurnDriver | undefined;
-  private agentStartedTurnId: number | undefined;
+  private readonly agentStartedTurnIds = new Set<number>();
   private readonly pendingPromptAborts = new Set<{ aborted: boolean }>();
   private readonly subscriptions: IDisposable[] = [];
   private readonly streamToolIds = new Map<number, Map<number, Map<number | string | undefined, string>>>();
@@ -182,8 +183,7 @@ export class AcpSession {
     readonly sessionId: string,
     private readonly acpConnection: IAcpConnection,
     elicitationForm: boolean,
-    private readonly resolveOriginalsDir: ((sessionId: string) => string | undefined) | undefined,
-    private readonly imageLimits: IImageLimitsService,
+    private readonly resolveMediaStore: ((sessionId: string) => ISessionMediaStore | undefined) | undefined,
     private readonly resolveMainAgentBus: (sessionId: string) => IEventBus | undefined,
     private readonly hostCommands:
       | ReadonlyArray<AvailableCommand>
@@ -194,7 +194,7 @@ export class AcpSession {
     this.session = klient.session(sessionId);
     this.agent = this.session.agent('main');
     this.interactionBridge = new AcpInteractionBridge(conn, this.session, sessionId, elicitationForm, (dispatch) => {
-      this.dispatchInteraction(dispatch);
+      this.dispatchUnscoped(dispatch);
     });
   }
 
@@ -210,7 +210,7 @@ export class AcpSession {
         if (mode !== undefined && mode !== this.currentModeId) void this.publishMode(mode);
       }),
       events.on('turn.started', ({ turnId, origin }) => {
-        if (isAgentStartedOrigin(origin)) this.agentStartedTurnId = turnId;
+        if (isAgentStartedOrigin(origin)) this.agentStartedTurnIds.add(turnId);
       }),
       events.on('turn.step.retrying', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
@@ -289,7 +289,9 @@ export class AcpSession {
       }),
     );
     const unsubscribeTerminal = this.acpConnection.onTerminalCreated((event) => {
-      this.onTerminalCreated(event);
+      this.dispatchUnscoped(() => {
+        this.onTerminalCreated(event);
+      });
     });
     this.subscriptions.push({ dispose: unsubscribeTerminal });
     try {
@@ -442,10 +444,10 @@ export class AcpSession {
     this.pendingPromptAborts.add(pending);
     let content: readonly ContentPart[];
     try {
-      content = await compressPromptImageParts(acpBlocksToContentParts(blocks), {
-        originalsDir: this.resolveOriginalsDir?.(this.sessionId),
-        maxImageEdgePx: this.imageLimits.maxEdgePx(),
-      });
+      content = await materializePromptImageParts(
+        acpBlocksToContentParts(blocks),
+        this.resolveMediaStore?.(this.sessionId),
+      );
     } finally {
       this.pendingPromptAborts.delete(pending);
     }
@@ -517,7 +519,7 @@ export class AcpSession {
   }
 
   private assertNoActiveTurn(): void {
-    if (this.agentStartedTurnId !== undefined || (this.driver !== undefined && !this.driver.settled)) {
+    if (this.agentStartedTurnIds.size > 0 || (this.driver !== undefined && !this.driver.settled)) {
       throw RequestError.invalidRequest(
         { code: TURN_AGENT_BUSY_CODE },
         'another turn is already in progress',
@@ -553,7 +555,7 @@ export class AcpSession {
             });
           }
           for (const early of driver.early.splice(0)) {
-            if (early.kind === 'interaction' || early.turnId === driver.turnId) early.dispatch();
+            if (early.kind !== 'turnEvent' || early.turnId === driver.turnId) early.dispatch();
           }
         },
         (error) => {
@@ -566,11 +568,15 @@ export class AcpSession {
   }
 
   private dispatchTurnEvent(turnId: number, dispatch: () => void): void {
-    if (this.agentStartedTurnId === turnId) {
+    const driver = this.driver;
+    if (this.agentStartedTurnIds.has(turnId)) {
+      if (driver !== undefined && !driver.settled && driver.turnId === undefined && driver.early.length > 0) {
+        driver.early.push({ kind: 'agentStartedTurnEvent', dispatch });
+        return;
+      }
       dispatch();
       return;
     }
-    const driver = this.driver;
     if (driver === undefined || driver.settled) return;
     if (driver.turnId === undefined) {
       driver.early.push({ kind: 'turnEvent', turnId, dispatch });
@@ -579,13 +585,13 @@ export class AcpSession {
     if (driver.turnId === turnId) dispatch();
   }
 
-  private dispatchInteraction(dispatch: () => void): void {
+  private dispatchUnscoped(dispatch: () => void): void {
     const driver = this.driver;
     if (driver === undefined || driver.settled || driver.turnId !== undefined) {
       dispatch();
       return;
     }
-    driver.early.push({ kind: 'interaction', dispatch });
+    driver.early.push({ kind: 'unscoped', dispatch });
   }
 
   private settleDriver(driver: TurnDriver, action: () => void): void {
@@ -593,7 +599,7 @@ export class AcpSession {
     driver.settled = true;
     if (this.driver === driver) this.driver = undefined;
     for (const early of driver.early.splice(0)) {
-      if (early.kind === 'interaction') early.dispatch();
+      if (early.kind !== 'turnEvent') early.dispatch();
     }
     action();
   }
@@ -797,8 +803,7 @@ export class AcpSession {
 
   private onTurnEnded(event: AgentEventPayloads['turn.ended']): void {
     this.terminalsAwaitingCall.length = 0;
-    if (event.turnId === this.agentStartedTurnId) {
-      this.agentStartedTurnId = undefined;
+    if (this.agentStartedTurnIds.delete(event.turnId)) {
       void this.emitUsageUpdate();
       return;
     }
@@ -878,7 +883,7 @@ export class AcpSession {
     driver.cancelRequested = true;
     const turnId = driver.turnId;
     if (turnId === undefined) {
-      if (this.agentStartedTurnId !== undefined) return;
+      if (this.agentStartedTurnIds.size > 0) return;
       void this.agent.cancel().catch((error) => {
         log.warn('acp: cancel (unaddressed) failed', {
           sessionId: this.sessionId,

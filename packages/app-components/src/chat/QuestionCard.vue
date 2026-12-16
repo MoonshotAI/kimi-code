@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import type { UIQuestion } from '@moonshot-ai/app-core/client/types';
 import type { QuestionAnswer, QuestionResponse } from '@moonshot-ai/app-core/api';
 import { Markdown } from '@moonshot-ai/app-markdown';
-import { Button, Icon, IconButton, openDialogCount, useImeComposition } from '@moonshot-ai/app-ui';
+import { Button, Icon, IconButton, isImeKeyEvent, openDialogCount } from '@moonshot-ai/app-ui';
 
 const props = defineProps<{
   question: UIQuestion;
@@ -281,14 +281,12 @@ watch(step, () => {
   });
 });
 
-const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
-
 function handleKeydown(e: KeyboardEvent): void {
   const tag = (document.activeElement?.tagName ?? '').toLowerCase();
   const inField = tag === 'input' || tag === 'textarea';
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (busy.value) return;
-  if (isComposingKeyEvent(e)) return;
+  if (isImeKeyEvent(e)) return;
   if (openDialogCount.value > 0) return;
 
   if (e.key === 'Enter') {
@@ -441,8 +439,6 @@ onUnmounted(() => document.removeEventListener('keydown', handleKeydown));
                 :placeholder="current.otherLabel || t('question.otherPlaceholder')"
                 @input="pickOther(current.id)"
                 @focus="pickOther(current.id)"
-                @compositionstart="handleCompositionStart"
-                @compositionend="handleCompositionEnd"
               />
               <span v-if="current.options.length < 9" class="qopt-key">{{ current.options.length + 1 }}</span>
             </label>

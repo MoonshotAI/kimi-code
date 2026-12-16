@@ -32,21 +32,21 @@ import {
   workspaceContextAdditionalDirsKey,
   workspaceContextWorkDirKey,
 } from '#/session/workspaceContext/workspaceContextService';
-import type { ExecutableToolContext, ExecutableToolResult, ToolExecution } from '#/tool/toolContract';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 import {
   channelsByService,
   channelsByTool,
   createTaskChannel,
 } from '../../../../agent/task/stubs';
+import { memoryOutputStore } from '@moonshot-ai/core/tool/output-store';
 import {
   isToolDetachAck,
-  LegacyExecutableToolAdapter,
-  type LegacyToolAgentContext,
-  memoryOutputStore,
   ToolExecutor as HandlerToolExecutor,
-  type ToolExecutionHandler,
-  type ToolOutputStore,
-} from '#/tool/executor';
+} from '@moonshot-ai/core/tool/tool-executor';
+import type { ToolExecutionHandler, ToolOutputStore } from '@moonshot-ai/core/tool/types';
+import { splitSettledToolContent } from '#/agent/toolExecutor/toolResult';
+import { settledToolNote, toolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';
+import { prepareNativeTool } from '../../../../tools/fixtures/execute-tool';
 import type { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { AgentTaskRequestService, AgentTaskService } from '#/agent/task/taskService';
 import { createTaskCompletionEntry, IAgentTaskOutputService } from '#/agent/task/taskOutput';
@@ -332,15 +332,14 @@ const TERMINAL_STATUSES: ReadonlySet<AgentTaskStatus> = new Set([
 function context(
   args: BashInput,
   signal = new AbortController().signal,
-  onForegroundTaskStart?: (taskId: string) => void,
 ) {
-  return { turnId: 0, toolCallId: 'call_bash', args, signal, onForegroundTaskStart };
+  return { turnId: 0, toolCallId: 'call_bash', args, signal };
 }
 
 async function executeTool(
   tool: BashTool,
   ctx: ReturnType<typeof context>,
-): Promise<ExecutableToolResult & { readonly brief?: string }> {
+): Promise<AgentToolResultData & { readonly brief?: string }> {
   const channel = channelsByTool.get(tool)!;
   const handler = channel.raw.execute({
     type: 'function',
@@ -350,7 +349,6 @@ async function executeTool(
   }, {
     origin: 'loop',
     turnId: ctx.turnId,
-    onForegroundTaskStart: ctx.onForegroundTaskStart,
   });
   channel.handlers.set(handler.taskId, handler);
   const onAbort = (): void => {
@@ -368,17 +366,22 @@ async function executeTool(
       };
     }
     const final = await handler.wait();
-    const prepared = handler.snapshot().prepared;
-    const legacy = prepared?.kind === 'execute' || prepared?.kind === 'synthetic'
-      ? prepared.result
-      : undefined;
+    const snapshot = handler.snapshot();
+    const fields = snapshot.fields;
+    const { output, note } = splitSettledToolContent(final, settledToolNote(snapshot));
     const content = final.content.every((part) => part.type === 'text')
       ? final.content.map((part) => part.type === 'text' ? part.text : '').join('')
       : final.content;
     return {
-      ...legacy,
-      output: final.outcome.type === 'success' ? legacy?.output ?? content : content,
-      isError: final.outcome.type === 'success' ? legacy?.isError : true,
+      ...(fields['brief'] === undefined ? {} : { brief: fields['brief'] }),
+      ...(fields['spill'] === undefined ? {} : { spill: fields['spill'] }),
+      ...(fields['spillExempt'] === undefined ? {} : { spillExempt: fields['spillExempt'] }),
+      ...(fields['truncated'] === undefined ? {} : { truncated: fields['truncated'] }),
+      ...(final.stopTurn === undefined ? {} : { stopTurn: final.stopTurn }),
+      ...(final.stopTurnReason === undefined ? {} : { stopTurnReason: final.stopTurnReason }),
+      ...(note === undefined ? {} : { note }),
+      output: final.outcome.type === 'success' ? output : content,
+      isError: final.outcome.type === 'success' ? fields['isError'] : true,
     };
   } finally {
     ctx.signal.removeEventListener('abort', onAbort);
@@ -427,7 +430,7 @@ function bashTool(
   );
   const environment = stubAgentEnvironment(backend, { workDir: ctx.cwd });
   const tool = new BashTool(environment, ctx, stubWorkspaceContext(ctx.cwd), channel.toolExecutor, channel.outputs, toolPolicy, config);
-  channel.raw.addExecute(new LegacyExecutableToolAdapter(tool));
+  channel.raw.addExecute(tool);
   channelsByTool.set(tool, channel);
   return tool;
 }
@@ -450,7 +453,7 @@ describe('BashTool', () => {
   });
 
   describe('concurrency safety', () => {
-    function classifiedSafety(command: string, env: IHostEnvironment = createTestEnv()): boolean {
+    async function classifiedSafety(command: string, env: IHostEnvironment = createTestEnv()): Promise<boolean> {
       const channel = createTaskChannel();
       const backend = Object.assign(
         new FakeEnvironment(
@@ -471,9 +474,9 @@ describe('BashTool', () => {
         stubConfig(),
         new BashParserService(),
       );
-      const execution = tool.resolveExecution({ command });
-      if (!('execute' in execution)) throw new Error('expected runnable execution');
-      return isConcurrencySafe(execution);
+      const preparation = await prepareNativeTool(tool, { command });
+      if (preparation === undefined) throw new Error('expected runnable preparation');
+      return isConcurrencySafe(preparation.prepared);
     }
 
     it.for([
@@ -484,8 +487,8 @@ describe('BashTool', () => {
       'git status',
       'git diff --stat',
       'ls && cat package.json',
-    ])('marks AST-proven read-only command %j as concurrency-safe', (command) => {
-      expect(classifiedSafety(command)).toBe(true);
+    ])('marks AST-proven read-only command %j as concurrency-safe', async (command) => {
+      await expect(classifiedSafety(command)).resolves.toBe(true);
     });
 
     it.for([
@@ -497,20 +500,20 @@ describe('BashTool', () => {
       'ls &',
       'cat $(whoami)',
       'git commit -m "wip"',
-    ])('marks non-read-only command %j as an exclusive barrier', (command) => {
-      expect(classifiedSafety(command)).toBe(false);
+    ])('marks non-read-only command %j as an exclusive barrier', async (command) => {
+      await expect(classifiedSafety(command)).resolves.toBe(false);
     });
 
-    it('falls back to exclusive when no bash parser is provided', () => {
+    it('falls back to exclusive when no bash parser is provided', async () => {
       const { runner } = createTestRunner(processWithOutput());
-      const execution = bashTool(runner).resolveExecution({ command: 'ls' });
-      if (!('execute' in execution)) throw new Error('expected runnable execution');
-      expect(isConcurrencySafe(execution)).toBe(false);
+      const preparation = await prepareNativeTool(bashTool(runner), { command: 'ls' });
+      if (preparation === undefined) throw new Error('expected runnable preparation');
+      expect(isConcurrencySafe(preparation.prepared)).toBe(false);
     });
 
-    it('treats risky Windows UNC path arguments as exclusive on win32 only', () => {
-      expect(classifiedSafety('cat //server/share/a.txt', windowsBashEnv)).toBe(false);
-      expect(classifiedSafety('cat //server/share/a.txt', createTestEnv())).toBe(true);
+    it('treats risky Windows UNC path arguments as exclusive on win32 only', async () => {
+      await expect(classifiedSafety('cat //server/share/a.txt', windowsBashEnv)).resolves.toBe(false);
+      await expect(classifiedSafety('cat //server/share/a.txt', createTestEnv())).resolves.toBe(true);
     });
   });
 
@@ -695,7 +698,7 @@ describe('BashTool', () => {
       stubToolPolicy(),
       stubConfig(),
     );
-    channel.raw.addExecute(new LegacyExecutableToolAdapter(tool));
+    channel.raw.addExecute(tool);
     channelsByTool.set(tool, channel);
 
     await executeTool(tool, context({ command: 'pwd', timeout: 60 }));
@@ -1224,9 +1227,8 @@ describe('BashTool display cwd', () => {
   }
 
   async function displayCwd(tool: BashTool, args: BashInput): Promise<string | undefined> {
-    const resolved: ToolExecution = await Promise.resolve(tool.resolveExecution(args));
-    if (resolved.isError === true) return undefined;
-    const display = resolved.display;
+    const preparation = await prepareNativeTool(tool, args);
+    const display = toolExecutionMetadata(preparation?.prepared, tool.name)?.display;
     return display?.kind === 'command' ? display.cwd : undefined;
   }
 
@@ -1266,7 +1268,7 @@ describe('BashTool spawn cwd', () => {
       stubToolPolicy(),
       stubConfig(),
     );
-    channel.raw.addExecute(new LegacyExecutableToolAdapter(tool));
+    channel.raw.addExecute(tool);
     channelsByTool.set(tool, channel);
     return tool;
   }
@@ -1330,20 +1332,19 @@ describe('BashTool background mode', () => {
     });
   });
 
-  it('notifies when a foreground command registers its background task', async () => {
+  it('registers a foreground command task with its handler task id', async () => {
     const { proc, finish } = pendingProcess();
     const { runner } = createTestRunner(proc);
     const { service } = createTaskChannel();
     const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
-    const started = vi.fn();
 
-    const running = executeTool(tool, context({ command: 'sleep 10', timeout: 60 }, undefined, started));
+    const running = executeTool(tool, context({ command: 'sleep 10', timeout: 60 }));
     await vi.waitFor(() => {
       expect(service.list(false)).toHaveLength(1);
     });
     const task = service.list(false)[0]!;
 
-    expect(started).toHaveBeenCalledWith(task.taskId);
+    expect(task.taskId).toBe(channelsByTool.get(tool)!.handlers.values().next().value?.taskId);
 
     finish();
     await running;

@@ -5,13 +5,13 @@ import { join } from 'pathe';
 import { parse as parseToml } from 'smol-toml';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { IConfigRegistry } from '#/app/config/config';
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { TestInstantiationService } from '#/_base/di/test';
 import { ILogService } from '#/_base/log/log';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { IConfigRegistry, IConfigService } from '#/app/config/config';
-import { ConfigRegistry, ConfigService } from '#/app/config/configService';
+import { ConfigRegistry } from '#/app/config/configService';
 import { IFlagService } from '#/app/flag/flag';
 import { IPluginService } from '#/app/plugin/plugin';
 import { IProjectService } from '#/app/project/project';
@@ -27,6 +27,7 @@ import { TomlAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDo
 import { IAtomicTomlDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 
+import { registerTestConfigService } from '../../../app/config/stubs';
 import { stubLog } from '../../../_base/log/stubs';
 import { stubBootstrap } from '../../../app/bootstrap/stubs';
 import { stubFlag } from '../../../app/flag/stubs';
@@ -92,7 +93,7 @@ function createManager(pluginRoots: readonly SkillRoot[] = []): ISkillManager {
   ix.stub(IFileSystemStorageService, storage);
   ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
   ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
-  ix.set(IConfigService, new SyncDescriptor(ConfigService));
+  registerTestConfigService(ix);
   ix.stub(IFlagService, stubFlag());
   ix.stub(IHostFileSystem, new HostFileSystem());
   ix.set(ISkillDiscovery, new SyncDescriptor(FileSkillDiscovery));

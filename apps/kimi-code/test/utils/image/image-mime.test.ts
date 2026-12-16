@@ -66,6 +66,32 @@ describe('parseImageMeta', () => {
     expect(meta).toEqual({ mime: 'image/jpeg', width: 1280, height: 720 });
   });
 
+  it('transposes JPEG dimensions when EXIF orientation rotates by 90°/270°', () => {
+    const raw = jpeg(120, 80);
+    const withExif = (orientation: number): Uint8Array => {
+      const exif = new Uint8Array([
+        0x45, 0x78, 0x69, 0x66, 0x00, 0x00,
+        0x4d, 0x4d, 0x00, 0x2a, 0x00, 0x00, 0x00, 0x08,
+        0x00, 0x01,
+        0x01, 0x12, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01,
+        (orientation >> 8) & 0xff, orientation & 0xff, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+      ]);
+      const segLen = exif.length + 2;
+      const app1 = new Uint8Array(4 + exif.length);
+      app1.set([0xff, 0xe1, (segLen >> 8) & 0xff, segLen & 0xff], 0);
+      app1.set(exif, 4);
+      const out = new Uint8Array(2 + app1.length + raw.length - 2);
+      out.set(raw.subarray(0, 2), 0);
+      out.set(app1, 2);
+      out.set(raw.subarray(2), 2 + app1.length);
+      return out;
+    };
+
+    expect(parseImageMeta(withExif(6))).toEqual({ mime: 'image/jpeg', width: 80, height: 120 });
+    expect(parseImageMeta(withExif(3))).toEqual({ mime: 'image/jpeg', width: 120, height: 80 });
+  });
+
   it('recognises GIF (89a)', () => {
     const meta = parseImageMeta(gif(100, 200));
     expect(meta).toEqual({ mime: 'image/gif', width: 100, height: 200 });

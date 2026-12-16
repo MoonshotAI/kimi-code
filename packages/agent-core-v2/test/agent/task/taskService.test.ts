@@ -11,7 +11,7 @@ import {
   type IAgentTaskHistoryService,
 } from '#/agent/task/taskService';
 import type { AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
-import type { ToolExecutionStatus } from '#/tool/executor';
+import type { ToolExecutionStatus } from '@moonshot-ai/core/tool/types';
 import type { IWireService } from '#/wire/wire';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import {

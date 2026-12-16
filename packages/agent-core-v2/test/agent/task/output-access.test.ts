@@ -8,8 +8,7 @@ import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnviro
 import { IReadTool } from '#/agent/tools/os/read/read';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
-import { LegacyExecutableToolAdapter } from '#/tool/executor/legacy-adapter';
-import { ExternalFileBody } from '#/tool/executor/output-store';
+import { ExternalFileBody } from '@moonshot-ai/core/tool/output-store';
 import { createMapFs, stubPlanEnvironment } from '../../features/plan/stubs';
 import { IAgentTaskService, type AgentTaskInfo } from '#/agent/task/task';
 import { TaskOutputTool } from '#/agent/tools/task/task-output/taskOutputTool';
@@ -27,7 +26,13 @@ import {
 } from './stubs';
 import { agentService, homeDirServices, hostEnvironmentServices, openTestAgent, taskServices } from '../../harness';
 import { hostPathClass } from '../../mcpCore/stubs';
-import { executeTool, type TestExecutableToolContext } from '../../tools/fixtures/execute-tool';
+import {
+  executeTool,
+  runNativeTool,
+  stubNativeTool,
+  toolResultText,
+  type TestNativeToolContext,
+} from '../../tools/fixtures/execute-tool';
 
 interface TaskServiceFixture {
   readonly channel: TaskChannel;
@@ -66,7 +71,7 @@ async function registerProcess(channel: TaskChannel, output: string, description
   return task.handler.taskId;
 }
 
-function toolContext<Input>(toolCallId: string, args: Input): TestExecutableToolContext<Input> {
+function toolContext<Input>(toolCallId: string, args: Input): TestNativeToolContext<Input> {
   return { turnId: 0, toolCallId, args, signal: new AbortController().signal };
 }
 
@@ -138,8 +143,8 @@ describe('AgentTaskService — readOutput / getOutputSnapshot', () => {
       const acquire = vi.spyOn(environment, 'acquire').mockImplementation(() => { throw new Error('remote disconnected'); });
       const read = remoteCtx.get(IReadTool);
       const result = await executeTool(read, toolContext('read_local_fallback', { path: snapshot.outputPath! }));
-      expect(result.isError ?? false).toBe(false);
-      expect(outputString(result)).toContain('retained local output');
+      expect(result.outcome.type).toBe('success');
+      expect(toolResultText(result)).toContain('retained local output');
       expect(acquire).not.toHaveBeenCalled();
       acquire.mockRestore();
       const current = remoteCtx.get(ISessionContext).sessionDir;
@@ -154,8 +159,9 @@ describe('AgentTaskService — readOutput / getOutputSnapshot', () => {
         await host.writeText(path, 'host secret');
         remoteFiles.set(path, 'remote counterpart');
         const other = await executeTool(read, toolContext('read_not_local', { path }));
-        expect(outputString(other)).toContain('remote counterpart');
-        expect(outputString(other)).not.toContain('host secret');
+        expect(other.outcome.type).toBe('success');
+        expect(toolResultText(other)).toContain('remote counterpart');
+        expect(toolResultText(other)).not.toContain('host secret');
       }
     } finally {
       await remoteCtx.dispose();
@@ -242,7 +248,7 @@ describe('AgentTaskService — readOutput / getOutputSnapshot', () => {
 
     const freshFixture = createTaskService(sessionDir);
     const fresh = restoredTaskService(freshFixture.channel, [info]);
-    const result = await executeTool(
+    const result = await runNativeTool(
       new TaskOutputTool(freshFixture.channel.toolExecutor, fresh.history, freshFixture.channel.outputs),
       toolContext('task_output_restored', { task_id: taskId }),
     );
@@ -414,27 +420,27 @@ async function startExternalFileTask(
   let markReady!: (taskId: string) => void;
   const ready = new Promise<string>((resolve) => { markReady = resolve; });
   const toolCallId = `external-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  const tool = new LegacyExecutableToolAdapter({
+  const tool = stubNativeTool({
     name: 'ExternalFileTask',
     description: 'External file task',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
-    resolveExecution: () => ({
+    prepared: {
       approvalRule: 'ExternalFileTask',
-      stopping: () => release(),
-      execute: async (ctx) => {
-        ctx.useOutputFile?.();
-        ctx.set?.({
-          task: { kind: 'question', description: 'external file', questionCount: 1, toolCallId: ctx.toolCallId },
-        });
-        const logPath = fixture.persistence.taskOutputPhysicalPath(ctx.taskId!);
-        mkdirSync(dirname(logPath), { recursive: true });
-        writeFileSync(logPath, payload);
-        ctx.detach?.('detached');
-        markReady(ctx.taskId!);
-        await gate;
-        return { output: '' };
-      },
-    }),
+      stop: () => release(),
+    },
+    execute: async (ctx) => {
+      ctx.useOutputFile();
+      ctx.set({
+        task: { kind: 'question', description: 'external file', questionCount: 1, toolCallId: ctx.call.id },
+      });
+      const logPath = fixture.persistence.taskOutputPhysicalPath(ctx.taskId);
+      mkdirSync(dirname(logPath), { recursive: true });
+      writeFileSync(logPath, payload);
+      ctx.detach('detached');
+      markReady(ctx.taskId);
+      await gate;
+      return { output: '' };
+    },
   });
   fixture.channel.raw.addExecute(tool);
   const handler = fixture.channel.raw.execute({

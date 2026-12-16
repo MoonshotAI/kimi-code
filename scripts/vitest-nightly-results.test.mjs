@@ -35,10 +35,10 @@ const run = {
   repository: { html_url: 'https://github.com/example/repo' },
 };
 
-function vitestRun(args, env = {}) {
+function vitestRun(args, env = {}, fixture = FIXTURE) {
   const root = mkdtempSync(join(tmpdir(), 'vitest-nightly-results-'));
   try {
-    for (const [name, content] of Object.entries(FIXTURE)) writeFileSync(join(root, name), content);
+    for (const [name, content] of Object.entries(fixture)) writeFileSync(join(root, name), content);
     const results = join(root, 'results', 'windows-1.json');
     const child = spawnSync(process.execPath, [VITEST, 'run', '--root', root, '--config', join(root, 'vitest.config.mjs'), `--reporter=${REPORTER}`, ...args], {
       env: { ...process.env, [RESULTS_FILE]: results, ...env },
@@ -95,4 +95,25 @@ await test('names the suite the job sets, so the card puts the performance tests
 await test('names the runner image only when GitHub sets both of its variables, and the Node version and architecture always', () => {
   assert.deepEqual(runEnvironment({ ImageOS: 'ubuntu24', ImageVersion: '20251201.1' }), { node: process.version, arch: process.arch, image: 'ubuntu24 20251201.1' });
   assert.deepEqual(runEnvironment({}), { node: process.version, arch: process.arch, image: null });
+});
+
+await test('the reporter counts explicit missing dependency pairs without storing free-form console text', async () => {
+  const { default: Reporter } = await import('./vitest-nightly-results.mjs');
+  const reporter = new Reporter();
+  const warning = '[createInstance] eventDispatcher depends on logService which is NOT registered.';
+  reporter.onUserConsoleLog({ type: 'stderr', content: `${warning}\nexample ${warning}\n${warning}\n` });
+  reporter.onUserConsoleLog({ type: 'stdout', content: warning });
+  assert.deepEqual([...reporter.missingServices], [['eventDispatcher → logService', 2]]);
+});
+
+await test('attributes missing services to the owning Vitest file without retaining unrelated stderr', () => {
+  const { written } = vitestRun([], {}, {
+    ...FIXTURE,
+    'services.test.mjs': "test('owner', () => { console.error('[createInstance] reader depends on logger which is NOT registered.'); console.error('private marker'); });",
+  });
+  const owner = written.files.find(file => file.file === 'services.test.mjs');
+  assert.deepEqual(owner.missingServices, ['reader → logger']);
+  assert.equal(written.files.filter(file => file.missingServices).length, 1);
+  assert.deepEqual(written.missingServices, { 'reader → logger': 1 });
+  assert.doesNotMatch(JSON.stringify(written), /private marker/);
 });
