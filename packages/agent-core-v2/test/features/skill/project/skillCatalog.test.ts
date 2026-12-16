@@ -10,7 +10,7 @@ import { createScopedTestHost, stubPair, type ScopedTestServices } from '#/_base
 import { createScopedChildHandle } from '#/_base/di/scope';
 import { AsyncEmitter, Emitter, Event } from '#/_base/event';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { IMcpOAuthService } from '#/app/mcpConfig/oauthService';
+import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
 import { IRegionService } from '#/app/region/region';
 import { IPluginService } from '#/features/plugin/app/plugin';
 import { PluginService } from '#/features/plugin/app/pluginService';

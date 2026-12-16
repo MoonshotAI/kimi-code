@@ -121,7 +121,7 @@ import {
   McpSectionSchema,
   mcpTunablesFromSection,
   type McpSection,
-} from '#/app/mcpConfig/configSection';
+} from '#/features/mcp/app/mcpConfig/configSection';
 import { MAX_STDIO_MESSAGE_BYTES } from '#/mcpCore/stdio-read-buffer';
 import { ILogService } from '#/_base/log/log';
 import { IHostClock } from '#/os/interface/hostClock';

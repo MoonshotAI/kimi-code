@@ -2,7 +2,7 @@ import '#/app/hostsConfig/configSection';
 import '#/remote/declaration/configSection';
 import '#/project/projectTrust/configSection';
 import '#/features/skill/catalog/configSection';
-import '#/app/mcpConfig/configSection';
+import '#/features/mcp/app/mcpConfig/configSection';
 import '#/app/flag/flag';
 import '#/project/projectAgentProfileLoader/configSection';
 import '#/features/plan/configSection';

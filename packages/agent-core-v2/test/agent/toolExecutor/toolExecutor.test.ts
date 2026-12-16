@@ -19,7 +19,7 @@ import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, TestInstantiationService } from '#/_base/di/test';
 import { ToolAccesses } from '#/tool/toolContract';
 import { ToolOutputAccumulator } from '#/tool/output-accumulator';
-import { createMcpTool } from '#/agent/mcp/tools/mcp';
+import { createMcpTool } from '#/features/mcp/agent/tools/mcp';
 import type { MCPClient } from '#/mcpCore/types';
 import {
   IAgentToolExecutorService,

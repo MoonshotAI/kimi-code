@@ -43,7 +43,7 @@ export type {
   ToolCallDeltaEvent,
   ToolUpdatedEvent,
 } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
-export type { McpOAuthAuthorizationUrlUpdateData } from '@moonshot-ai/agent-core-v2/agent/mcp/tools/auth';
+export type { McpOAuthAuthorizationUrlUpdateData } from '@moonshot-ai/agent-core-v2/features/mcp/agent/tools/auth';
 
 export type { ToolCallRequest, ToolCallResponse } from '#/interaction';
 
@@ -54,7 +54,7 @@ export type {
 export type {
   ToolListUpdatedReason,
   McpServerStatusPayload,
-} from '@moonshot-ai/agent-core-v2/agent/mcp/mcpEvents';
+} from '@moonshot-ai/agent-core-v2/features/mcp/agent/mcpEvents';
 
 export type { ApprovalRequest, ApprovalScope } from '#/interaction';
 export type { ApprovalDecision, ApprovalResponse } from '#/interaction';

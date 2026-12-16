@@ -53,9 +53,9 @@
 //   interruptionReminder.requested     interruptionReminder                                       src/features/interruptionReminder/interruptionReminderOps.ts
 //   llm.request                        llm.requestTrace                                           src/agent/loop/llmRequestOps.ts
 //   llm.tools_snapshot                 llm.requestTrace                                           src/agent/loop/llmRequestOps.ts
-//   mcp.server_failed                  mcp.failures                                               src/agent/mcp/mcpFailureOps.ts
-//   mcp.server_failure_resolved        mcp.failures                                               src/agent/mcp/mcpFailureOps.ts
-//   mcp.tools_discovered               mcp.discovery                                              src/agent/mcp/mcpDiscoveryOps.ts
+//   mcp.server_failed                  mcp.failures                                               src/features/mcp/agent/mcpFailureOps.ts
+//   mcp.server_failure_resolved        mcp.failures                                               src/features/mcp/agent/mcpFailureOps.ts
+//   mcp.tools_discovered               mcp.discovery                                              src/features/mcp/agent/mcpDiscoveryOps.ts
 //   permission.record_approval_result  permissionRules                                            src/agent/permissionRules/permissionRulesOps.ts
 //   permission.set_mode                permissionMode, permissionMode.configured                  src/agent/permissionMode/permissionModeOps.ts
 //   plan_mode.cancel                   plan                                                       src/features/plan/planOps.ts
@@ -503,7 +503,7 @@ interface LlmToolsSnapshotPayload {
 
 /**
  * states: mcp.failures
- * owner: src/agent/mcp/mcpFailureOps.ts
+ * owner: src/features/mcp/agent/mcpFailureOps.ts
  */
 interface McpServerFailedPayload {
   _name: 'mcp.server_failed';
@@ -515,7 +515,7 @@ interface McpServerFailedPayload {
 
 /**
  * states: mcp.failures
- * owner: src/agent/mcp/mcpFailureOps.ts
+ * owner: src/features/mcp/agent/mcpFailureOps.ts
  */
 interface McpServerFailureResolvedPayload {
   _name: 'mcp.server_failure_resolved';
@@ -527,7 +527,7 @@ interface McpServerFailureResolvedPayload {
 
 /**
  * states: mcp.discovery
- * owner: src/agent/mcp/mcpDiscoveryOps.ts
+ * owner: src/features/mcp/agent/mcpDiscoveryOps.ts
  */
 interface McpToolsDiscoveredPayload {
   _name: 'mcp.tools_discovered';

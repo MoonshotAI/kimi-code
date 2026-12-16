@@ -24,7 +24,7 @@
 #   identity                 src/app/agentIdentity/configSection.ts
 #   image                    src/agent/media/configSection.ts
 #   loopControl              src/agent/loop/configSection.ts
-#   mcp                      src/app/mcpConfig/configSection.ts
+#   mcp                      src/features/mcp/app/mcpConfig/configSection.ts
 #   mergeAllAvailableSkills  src/features/skill/catalog/configSection.ts
 #   modelCatalog             src/features/providerCatalog/config/configSection.ts
 #   models                   src/features/providerCatalog/config/configSection.ts
@@ -248,7 +248,7 @@ extra_skill_dirs = []
 
 # ##########################################################################
 # mcp
-#   owner: src/app/mcpConfig/configSection.ts
+#   owner: src/features/mcp/app/mcpConfig/configSection.ts
 #   scope: core
 #   hooks: stripEnv
 #   env:

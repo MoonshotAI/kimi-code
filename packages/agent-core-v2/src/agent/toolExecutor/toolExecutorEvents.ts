@@ -3,7 +3,7 @@ import type { ToolCallDeltaPayload } from '#/agent/loop/turnEvents';
 import type {
   McpServerStatusEventPayload,
   ToolListUpdatedPayload,
-} from '#/agent/mcp/mcpEvents';
+} from '#/features/mcp/agent/mcpEvents';
 import type {
   ShellCompletedPayload,
   ShellOutputPayload,
