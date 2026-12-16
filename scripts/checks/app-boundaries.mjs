@@ -16,6 +16,8 @@ const SOURCE_FILE = /\.(?:ts|tsx|vue)$/;
 const TEST_FILE = /(?:^|\/)(?:test|tests|e2e|__tests__|testing)\/|\.(?:test|spec)\.[cm]?[jt]sx?$/;
 const STORES_PREFIX = 'packages/app-client/src/stores/';
 const STORES_INFRA = new Set(['packages/app-client/src/stores/index.ts', 'packages/app-client/src/stores/pinia.ts']);
+const CLIENT_FACADE = 'packages/app-client/src/client/useKimiWebClient.ts';
+const CLIENT_FACADE_FUNCTION = 'useKimiWebClient';
 const BROWSER_VIEW_PREFIXES = ['/components/browser/', '/components/browser-overlay/'];
 const SCRIPT_BLOCK = /<script\b((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/script>/g;
 const DIRECT_API_CALL = /(?<![\w.$])(?:getKimiWebApi|getClientApi|getDeviceApi|fetch)\s*\(/g;
@@ -41,6 +43,14 @@ export const BOUNDARY_RULES = {
   'runtime-cycle': {
     what: 'membership in a cross-package runtime import cycle (the count is the cycle size; intra-package cycles and type-only edges do not count)',
     instead: 'extract the shared contract or primitive into a lower-level package so package dependencies stay acyclic',
+  },
+  'facade-lines': {
+    what: `lines in the legacy client facade ${CLIENT_FACADE}, which is being taken apart`,
+    instead: 'put new client logic in a business hook under packages/app-client/src/composables and let components compose it',
+  },
+  'facade-fields': {
+    what: `fields returned by ${CLIENT_FACADE_FUNCTION}()`,
+    instead: 'expose the capability from a business hook and let components destructure that hook',
   },
 };
 
@@ -125,6 +135,21 @@ export function extractImports(file, text) {
     visit(program.body);
   }
   return imports;
+}
+
+function lineCount(text) {
+  const lines = text.split('\n').length;
+  return text.endsWith('\n') ? lines - 1 : lines;
+}
+
+export function countFacadeFields(file, text) {
+  const { program, errors } = parseSync(file, text);
+  if (errors.length > 0) throw new Error(`${file}: ${errors[0].message}`);
+  const facade = program.body.find(
+    (node) => node.type === 'ExportNamedDeclaration' && node.declaration?.type === 'FunctionDeclaration' && node.declaration.id?.name === CLIENT_FACADE_FUNCTION,
+  );
+  const returned = facade?.declaration.body.body.find((node) => node.type === 'ReturnStatement')?.argument;
+  return returned?.type === 'ObjectExpression' ? returned.properties.length : 0;
 }
 
 export function findRuntimeCycles(files, edges) {
@@ -213,6 +238,11 @@ export function countBoundaries({ files, readText, resolveTarget }) {
       const ipcCalls = [...script.matchAll(DIRECT_IPC_ACCESS)].length;
       if (ipcCalls > 0) add('view-direct-ipc', file, ipcCalls);
     }
+    if (file === CLIENT_FACADE) {
+      add('facade-lines', file, lineCount(text));
+      const fields = countFacadeFields(file, text);
+      if (fields > 0) add('facade-fields', file, fields);
+    }
   }
 
   for (const cycle of findRuntimeCycles(files, edges)) {
@@ -274,7 +304,7 @@ export function formatReport(changes) {
           `    instead: ${rule?.instead ?? 'keep the dependency direction one-way'}`,
         ];
       }),
-      '  Why: Desktop UI composes business hooks, Pinia stores stay isolated, and lower-level packages never depend on upper-level ones. Existing violations are frozen per file so refactoring can ratchet them down without new ones slipping in.',
+      '  Why: Desktop UI composes business hooks, Pinia stores stay isolated, lower-level packages never depend on upper-level ones, and the legacy client facade only shrinks. Existing violations are frozen per file so refactoring can ratchet them down without new ones slipping in.',
       `  What to do: fix the new violation. If you only moved existing code between files, run \`node ${CHECK_FILE} --update --allow-increase\` and say so in the PR.`,
     ],
     removed: (removed) => [

@@ -120,7 +120,8 @@ async function setup() {
   workspacesStore().workspaces = [{ id: 'ws1', root: '/workspace', name: 'workspace', sessionCount: 3 }];
   workspacesStore().storedActiveWorkspaceId = 'ws1';
   vi.spyOn(warningsStore(), 'pushOperationFailure').mockImplementation(() => {});
-  const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+  const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+  const stopClient = startKimiClient();
   const client = useKimiWebClient();
   const clock = createClock.mock.results[0]!.value as ReturnType<typeof clockModule.useTaskClock>;
   cleanups.push(() => {
@@ -189,7 +190,7 @@ async function setup() {
   const connection = (connected: boolean) => {
     handlers.onConnectionChange(connected);
   };
-  return { client, api, hostApi, clock, scopes, goal, hostEvent, connection, turn, conversation, agent, compaction, waitFor, baselines, event, filesStore, goalStore, approvalsStore, modelsStore, tasksStore, warningsStore, sessionsStore, sessionViewsStore, configStore };
+  return { client, stopClient, useKimiWebClient, api, hostApi, clock, scopes, goal, hostEvent, connection, turn, conversation, agent, compaction, waitFor, baselines, event, filesStore, goalStore, approvalsStore, modelsStore, tasksStore, warningsStore, sessionsStore, sessionListStore, sessionViewsStore, configStore };
 }
 
 async function addRemoteWorkspace() {
@@ -540,19 +541,20 @@ it('applies goal frames for an offscreen session', async () => {
   expect(h.goalStore().goalBySession.a).toBeUndefined();
 });
 
-it('executes the registered HMR cleanup against the real module-owned task clock', async () => {
+it('executes the registered HMR cleanup against the real client runtime and module-owned task clock', async () => {
   const h = await setup();
   await h.client.selectSession('a');
   const offscreen = h.scopes.sessionReadScope.offscreenOptions('background');
   const dispose = vi.spyOn(h.clock, 'dispose');
-  const cancel = vi.fn();
+  const cancelBackgroundReads = vi.spyOn(h.sessionListStore(), 'cancelBackgroundReads');
   const match = clientSource.match(/if \(import\.meta\.hot\) \{\s*import\.meta\.hot\.dispose\(\(\) => \{([\s\S]*?)\n  \}\);/);
   expect(match).not.toBeNull();
-  const cleanup = new Function('taskClock', 'workspaceBoot', 'sessionReadScope', 'workspaceReadScope', 'sessionViewsStore', match![1]!);
-  cleanup(h.clock, { cancel }, h.scopes.sessionReadScope, h.scopes.workspaceReadScope, h.sessionViewsStore);
+  const cleanup = new Function('stopKimiClient', 'taskClock', match![1]!);
+  cleanup(h.stopClient, h.clock);
   expect(dispose).toHaveBeenCalledOnce();
-  expect(cancel).toHaveBeenCalledOnce();
+  expect(cancelBackgroundReads).toHaveBeenCalledOnce();
   expect(offscreen.signal?.aborted).toBe(true);
+  expect(() => h.useKimiWebClient()).toThrow('Call startKimiClient() before useKimiWebClient().');
 });
 
 it('keeps sends queued while the main agent’s WaitFor waits and steers only on request', async () => {

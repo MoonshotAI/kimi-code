@@ -378,12 +378,10 @@ const GOAL_COMMAND = '/goal';
 const GOAL_START_TITLES = ['Start a goal with approvals on?', 'Start a goal in Ask When Needed mode?'];
 const GOAL_START_CHOICES = ['Switch to Never Ask and start', 'Switch to Ask When Needed and start', 'Keep Ask When Needed and start', 'Start in Always Ask', 'Do not start'];
 const GOAL_KEEP_MODE = ['Start in Always Ask', 'Keep Ask When Needed and start'];
-const GOAL_NOTICE: Record<GoalAction, string> = {
-  pause: 'Goal paused. Use `/goal resume` to continue.',
-  resume: `${DONE_MARK} Goal resumed by the user.`,
-  cancel: 'Goal cancelled.',
-};
+const GOAL_PAUSED = 'Goal paused. Use `/goal resume` to continue.';
+const GOAL_CANCELLED = 'Goal cancelled.';
 const GOAL_TURN_CANCELLED = ['Error: Goal cancelled', 'Error: Goal continuation cancelled'];
+const GOAL_RESUMED = `${DONE_MARK} Goal resumed by the user.`;
 const GOAL_BADGE = /\[goal ● (active|paused|blocked) · /;
 const PLAN_ALREADY = 'Plan mode is already ';
 const PLAN_NOTICES = ['Plan mode: ', PLAN_ALREADY, 'Error: Failed to set plan mode'] as const;
@@ -3157,7 +3155,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     if (current === 'none') throw this.failure(`controlGoal() found no goal to ${action}: the footer shows none.`, before);
     this.assertEmptyInput('controlGoal()', before);
     if (action === 'resume') {
-      if (!this.turnOver(before)) throw this.failure('controlGoal() expects the product to be idle before resuming a goal.', before);
+      if (!this.turnOver(before)) throw this.failure('controlGoal() resumes a goal only on an idle product: the CLI runs /goal resume only when no turn runs.', before);
       this.prompted = true;
       this.turn = { since: before };
       this.queued = [];
@@ -3166,8 +3164,9 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     const failures = goalCommandFailures(before);
     this.write(paste(`${GOAL_COMMAND} ${action}`));
     this.write(KEYS.enter);
-    const line = GOAL_NOTICE[action];
-    const outcome = await this.wait(`the transcript to record ${JSON.stringify(line)}`, (screen) => {
+    const line = action === 'pause' ? GOAL_PAUSED : action === 'resume' ? GOAL_RESUMED : GOAL_CANCELLED;
+    const evidence = `the transcript to record ${JSON.stringify(line)}`;
+    const outcome = await this.wait(evidence, (screen) => {
       if (goalCommandFailures(screen) > failures) return screen;
       return this.appeared(before, screen, (shown) => statusLines(shown, line)) ? 'done' : undefined;
     });

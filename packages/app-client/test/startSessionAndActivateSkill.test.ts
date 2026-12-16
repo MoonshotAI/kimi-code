@@ -11,6 +11,7 @@ import { createWorkspaceRig } from '../src/testing/workspaceRig';
 import { modelsStore } from '../src/stores/models';
 import { modeStore } from '../src/stores/mode';
 import { permissionsStore } from '../src/stores/permissions';
+import { sessionShellStore } from '../src/stores/sessionShell';
 import { sessionsStore } from '../src/stores/sessions';
 import { promptStore } from '../src/stores/prompt';
 import { workspacesStore } from '../src/stores/workspaces';
@@ -71,83 +72,7 @@ function createdSession(id: string): AppSession {
 }
 
 function createWorkspaceState() {
-  const rawState = {
-    get sessions() {
-      return sessionsStore().sessions;
-    },
-    set sessions(next: AppSession[]) {
-      sessionsStore().setSessions(next);
-    },
-    get activeSessionId() {
-      return sessionsStore().activeSessionId;
-    },
-    set activeSessionId(next: string | undefined) {
-      sessionsStore().setActiveSessionId(next);
-    },
-    sessionLoading: false,
-    gitStatusBySession: {},
-    get thinking() {
-      return modeStore().thinking;
-    },
-    set thinking(next: string | undefined) {
-      modeStore().thinking = next;
-    },
-    get draftThinkingExplicit() {
-      return modeStore().draftThinkingExplicit;
-    },
-    set draftThinkingExplicit(next: boolean) {
-      modeStore().draftThinkingExplicit = next;
-    },
-    get thinkingBySession() {
-      return modeStore().thinkingBySession;
-    },
-    set thinkingBySession(next: Record<string, string>) {
-      modeStore().thinkingBySession = next as never;
-    },
-    get pendingThinkingBySession() {
-      return modeStore().pendingThinkingBySession;
-    },
-    set pendingThinkingBySession(next: Record<string, number>) {
-      modeStore().pendingThinkingBySession = next;
-    },
-    get planModeBySession() {
-      return modeStore().planModeBySession;
-    },
-    set planModeBySession(next: Record<string, boolean>) {
-      modeStore().planModeBySession = next;
-    },
-    get planArmedBySession() {
-      return modeStore().planArmedBySession;
-    },
-    set planArmedBySession(next: Record<string, boolean>) {
-      modeStore().planArmedBySession = next;
-    },
-    get pendingPlanBySession() {
-      return modeStore().pendingPlanBySession;
-    },
-    set pendingPlanBySession(next: Record<string, number>) {
-      modeStore().pendingPlanBySession = next;
-    },
-    get swarmModeBySession() {
-      return modeStore().swarmModeBySession;
-    },
-    set swarmModeBySession(next: Record<string, boolean>) {
-      modeStore().swarmModeBySession = next;
-    },
-    get pendingSwarmBySession() {
-      return modeStore().pendingSwarmBySession;
-    },
-    set pendingSwarmBySession(next: Record<string, number>) {
-      modeStore().pendingSwarmBySession = next;
-    },
-    get goalModeBySession() {
-      return modeStore().goalModeBySession;
-    },
-    set goalModeBySession(next: Record<string, boolean>) {
-      modeStore().goalModeBySession = next;
-    },
-    goalBySession: {} as Record<string, unknown>,
-  };
+  sessionShellStore().sessionLoading = false;
   modeStore().thinking = DRAFT_PICK_LEVEL as never;
   modeStore().draftThinkingExplicit = true;
   let daemonProfileThinking: string | undefined;
@@ -164,22 +89,22 @@ function createWorkspaceState() {
   initClientApi(createFakeKimiWebApi(api as never));
 
   const setActiveSessionId = vi.fn((id: string | undefined) => {
-    if (id !== undefined) seedAtSelection.thinking = rawState.thinkingBySession[id];
-    rawState.activeSessionId = id;
+    if (id !== undefined) seedAtSelection.thinking = modeStore().thinkingBySession[id];
+    sessionsStore().setActiveSessionId(id);
   });
   const profileWrites: Array<Promise<boolean>> = [];
   const persistSessionProfile = vi.fn((patch: { thinking?: string }, sessionId?: string) => {
     const write = (async () => {
-      const sid = sessionId ?? rawState.activeSessionId;
+      const sid = sessionId ?? sessionsStore().activeSessionId;
       const token = patch.thinking !== undefined && sid !== undefined
-        ? rawState.pendingThinkingBySession[sid]
+        ? modeStore().pendingThinkingBySession[sid]
         : undefined;
       if (patch.thinking !== undefined) daemonProfileThinking = patch.thinking;
       if (persistControl.gate !== undefined) await persistControl.gate;
       if (persistControl.fail === true) return false;
       if (sid !== undefined) {
-        ackThinkingPending(rawState as never, sid, token);
-        foldDaemonThinkingLevel(rawState as never, sid, daemonProfileThinking ?? MODEL_DEFAULT_LEVEL);
+        ackThinkingPending(modeStore(), sid, token);
+        foldDaemonThinkingLevel(modeStore(), sid, daemonProfileThinking ?? MODEL_DEFAULT_LEVEL);
       }
       return true;
     })();
@@ -195,15 +120,15 @@ function createWorkspaceState() {
     draftModel: ref<string | null>('kimi-k3'),
     resolveThinkingForPrompt: vi.fn(
       (sessionId: string | null | undefined) =>
-        sessionId == null ? undefined : rawState.thinkingBySession[sessionId],
+        sessionId == null ? undefined : modeStore().thinkingBySession[sessionId],
     ),
     activateSkill: vi.fn(async () => true),
     setSessionModel: vi.fn(async () => true),
     normalizeDraftSessionModel: vi.fn(async (sessionId: string, model: string) => {
-      rawState.sessions = rawState.sessions.map((session) =>
+      sessionsStore().setSessions(sessionsStore().sessions.map((session) =>
         session.id === sessionId ? { ...session, model } : session,
-      );
-      return persistSessionProfile({ model, thinking: rawState.thinkingBySession[sessionId] }, sessionId, true);
+      ));
+      return persistSessionProfile({ model, thinking: modeStore().thinkingBySession[sessionId] }, sessionId, true);
     }),
   };
 
@@ -213,11 +138,11 @@ function createWorkspaceState() {
     pushOperationFailure: vi.fn(),
     activity: computed(() => 'idle' as const),
     setSessions: (sessions: AppSession[]) => {
-      rawState.sessions = sessions;
+      sessionsStore().setSessions(sessions);
     },
     updateSession: vi.fn(),
-    upsertSessionSorted: (next: AppSession) => rawState.sessions.unshift(next),
-    appendSession: (next: AppSession) => rawState.sessions.push(next),
+    upsertSessionSorted: (next: AppSession) => sessionsStore().sessions.unshift(next),
+    appendSession: (next: AppSession) => sessionsStore().sessions.push(next),
     forgetSession: vi.fn(),
     unpinSessions: vi.fn(),
     setActiveSessionId,
@@ -241,14 +166,13 @@ function createWorkspaceState() {
   store.storedActiveWorkspaceId = 'workspace';
 
   return {
-    rawState,
     api,
     modelProvider,
     persistSessionProfile,
     persistControl,
     setActiveSessionId,
     seedAtSelection,
-    ws: createWorkspaceRig(rawState as never, deps as never),
+    ws: createWorkspaceRig(deps as never),
   };
 }
 
@@ -329,8 +253,8 @@ describe('startSessionAndActivateSkill', () => {
   ])('replaces the history entry of %s with the session its draft turns into', async (_name, url) => {
     window.history.pushState(null, '', url);
     const entries = window.history.length;
-    const { rawState, ws } = createWorkspaceState();
-    Object.assign(rawState, { mainView: 'chat' });
+    const { ws } = createWorkspaceState();
+    sessionShellStore().mainView = 'chat';
     onTestFinished(() => ws.sessionRouter().options.history.destroy());
 
     await ws.startSessionAndActivateSkill('workspace', 'agent-browser', undefined);
@@ -345,8 +269,8 @@ describe('startSessionAndActivateSkill', () => {
   ])('keeps the draft entry of %s opened while the session was being created', async (_name, openDraft) => {
     window.history.pushState(null, '', '/');
     const entries = window.history.length;
-    const { api, rawState, ws } = createWorkspaceState();
-    Object.assign(rawState, { mainView: 'chat' });
+    const { api, ws } = createWorkspaceState();
+    sessionShellStore().mainView = 'chat';
     onTestFinished(() => ws.sessionRouter().options.history.destroy());
     const store = workspacesStore();
     store.workspaces = [...store.workspaces, { id: 'other', root: '/other', name: 'other', sessionCount: 0 }];
@@ -367,8 +291,8 @@ describe('startSessionAndActivateSkill', () => {
     window.history.pushState(null, '', '/sessions/existing');
     window.history.pushState(null, '', '/');
     const entries = window.history.length;
-    const { api, rawState, ws } = createWorkspaceState();
-    Object.assign(rawState, { mainView: 'chat' });
+    const { api, ws } = createWorkspaceState();
+    sessionShellStore().mainView = 'chat';
     onTestFinished(() => ws.sessionRouter().options.history.destroy());
     const created = Promise.withResolvers<AppSession>();
     api.createSession.mockReturnValueOnce(created.promise);
@@ -385,12 +309,12 @@ describe('startSessionAndActivateSkill', () => {
   });
 
   it('writes the seeded draft settings before activating the skill', async () => {
-    const { rawState, modelProvider, persistSessionProfile, ws } = createWorkspaceState();
+    const { modelProvider, persistSessionProfile, ws } = createWorkspaceState();
 
     const result = await ws.startSessionAndActivateSkill('workspace', 'agent-browser', undefined);
 
     expect(result).toEqual({ sessionId: 'session-1', activated: true });
-    expect(rawState.thinkingBySession['session-1']).toBe(DRAFT_PICK_LEVEL);
+    expect(modeStore().thinkingBySession['session-1']).toBe(DRAFT_PICK_LEVEL);
     expect(persistSessionProfile).toHaveBeenCalledWith(
       expect.objectContaining({ thinking: DRAFT_PICK_LEVEL, permissionMode: 'auto' }),
       'session-1',
@@ -399,17 +323,17 @@ describe('startSessionAndActivateSkill', () => {
     const persistOrder = persistSessionProfile.mock.invocationCallOrder[0]!;
     const activateOrder = modelProvider.activateSkill.mock.invocationCallOrder[0]!;
     expect(persistOrder).toBeLessThan(activateOrder);
-    await vi.waitFor(() => expect(rawState.pendingThinkingBySession['session-1']).toBeUndefined());
+    await vi.waitFor(() => expect(modeStore().pendingThinkingBySession['session-1']).toBeUndefined());
   });
 
   it('arms a draft plan intent for the activation to cash', async () => {
-    const { rawState, modelProvider, ws } = createWorkspaceState();
+    const { modelProvider, ws } = createWorkspaceState();
     modeStore().draftModes.planMode = true;
 
     const result = await ws.startSessionAndActivateSkill('workspace', 'agent-browser', undefined);
 
     expect(result).toEqual({ sessionId: 'session-1', activated: true });
-    expect(rawState.planArmedBySession['session-1']).toBe(true);
+    expect(modeStore().planArmedBySession['session-1']).toBe(true);
     expect(modelProvider.activateSkill).toHaveBeenCalledWith('agent-browser', undefined, undefined, 'session-1', {
       snapshot: undefined,
     });
@@ -440,7 +364,7 @@ describe('startSessionAndActivateSkill', () => {
   });
 
   it('shields the pending pick from daemon reports that predate the persist', async () => {
-    const { rawState, persistControl, ws } = createWorkspaceState();
+    const { persistControl, ws } = createWorkspaceState();
     let release!: () => void;
     persistControl.gate = new Promise<void>((r) => {
       release = r;
@@ -448,19 +372,19 @@ describe('startSessionAndActivateSkill', () => {
 
     const pending = ws.startSessionAndActivateSkill('workspace', 'agent-browser', undefined);
     await new Promise((r) => setTimeout(r, 0));
-    expect(rawState.pendingThinkingBySession['session-1']).toBeDefined();
-    foldDaemonThinkingLevel(rawState as never, 'session-1', MODEL_DEFAULT_LEVEL);
-    expect(rawState.thinkingBySession['session-1']).toBe(DRAFT_PICK_LEVEL);
+    expect(modeStore().pendingThinkingBySession['session-1']).toBeDefined();
+    foldDaemonThinkingLevel(modeStore(), 'session-1', MODEL_DEFAULT_LEVEL);
+    expect(modeStore().thinkingBySession['session-1']).toBe(DRAFT_PICK_LEVEL);
 
     release();
     await pending;
 
-    expect(rawState.thinkingBySession['session-1']).toBe(DRAFT_PICK_LEVEL);
-    expect(rawState.pendingThinkingBySession['session-1']).toBeUndefined();
+    expect(modeStore().thinkingBySession['session-1']).toBe(DRAFT_PICK_LEVEL);
+    expect(modeStore().pendingThinkingBySession['session-1']).toBeUndefined();
   });
 
   it('sends the first prompt after the draft settings write, without settings of its own', async () => {
-    const { rawState, api, persistSessionProfile, ws } = createWorkspaceState();
+    const { api, persistSessionProfile, ws } = createWorkspaceState();
 
     const started = await ws.startSessionAndSendPrompt(
       'workspace',
@@ -479,12 +403,12 @@ describe('startSessionAndActivateSkill', () => {
     expect(persistSessionProfile.mock.invocationCallOrder[0]!).toBeLessThan(
       api.submitPrompt.mock.invocationCallOrder[0]!,
     );
-    expect(rawState.thinkingBySession['session-1']).toBe(DRAFT_PICK_LEVEL);
-    expect(rawState.pendingThinkingBySession['session-1']).toBeUndefined();
+    expect(modeStore().thinkingBySession['session-1']).toBe(DRAFT_PICK_LEVEL);
+    expect(modeStore().pendingThinkingBySession['session-1']).toBeUndefined();
   });
 
   it('preserves the draft thinking level when the first prompt normalizes the session model id', async () => {
-    const { rawState, api, modelProvider, persistSessionProfile, ws } = createWorkspaceState();
+    const { api, modelProvider, persistSessionProfile, ws } = createWorkspaceState();
     modelsStore().setDefaultModel('kimi-k3');
     const session = { ...createdSession('session-1'), model: 'legacy-k3' };
     api.createSession.mockResolvedValue(session);
@@ -503,11 +427,11 @@ describe('startSessionAndActivateSkill', () => {
       'session-1',
       true,
     );
-    expect(rawState.thinkingBySession['session-1']).toBe(DRAFT_PICK_LEVEL);
+    expect(modeStore().thinkingBySession['session-1']).toBe(DRAFT_PICK_LEVEL);
   });
 
   it('keeps the config-derived draft thinking level when the created session reports no model yet', async () => {
-    const { rawState, api, modelProvider, persistSessionProfile, ws } = createWorkspaceState();
+    const { api, modelProvider, persistSessionProfile, ws } = createWorkspaceState();
     modeStore().draftThinkingExplicit = false;
     modelsStore().setDefaultModel('kimi-k3');
     api.createSession.mockResolvedValue({ ...createdSession('session-1'), model: '' });
@@ -519,7 +443,7 @@ describe('startSessionAndActivateSkill', () => {
 
     expect(started).toEqual({ sessionId: 'session-1', promptRejected: false });
     expect(api.createSession.mock.calls[0]?.[0]).toMatchObject({ model: 'kimi-k3' });
-    expect(rawState.sessions.find((s) => s.id === 'session-1')?.model).toBe('kimi-k3');
+    expect(sessionsStore().sessions.find((s) => s.id === 'session-1')?.model).toBe('kimi-k3');
     expect(modelProvider.setSessionModel).not.toHaveBeenCalled();
     expect(persistSessionProfile.mock.calls.map(([patch]) => patch.thinking)).toEqual(
       persistSessionProfile.mock.calls.map(() => undefined),
