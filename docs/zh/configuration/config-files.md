@@ -295,6 +295,29 @@ k3-max = "同一模型的 max Thinking 档位。适合最难的子任务。"
 - `default_model` 缺失、不是池中 key，或池中 key 无法解析到已配置的 [`[models]`](#models) 条目。
 :::
 
+## `model_overrides`
+
+`model_overrides` 覆盖当前活跃模型的请求参数，对该模型的所有请求生效（对话轮次、子 Agent、上下文压缩等）；未设置的字段保持默认。表名写成 `[modelOverrides]` 等价。
+
+| 字段 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `temperature` | `number` | — | 每次请求的采样温度 |
+| `top_p` | `number` | — | 每次请求的核采样 `top_p` |
+| `thinking_keep` | `string` | — | 思考内容在后续请求中的保留策略，覆盖 `[thinking] keep` |
+| `max_completion_tokens` | `integer` | — | 单次请求补全 token 的硬上限 |
+| `stream` | `boolean` | `true` | 是否使用流式请求；设为 `false` 时改用非流式（每次请求等待模型一次性返回完整回复，而不是逐段推送），支持 OpenAI / Anthropic / OpenAI Responses / Google GenAI 协议 |
+
+```toml
+[model_overrides]
+stream = false
+```
+
+每个字段都有优先级更高的环境变量对应项：`stream` 对应 `KIMI_CODE_MODEL_STREAM`，其余对应 `KIMI_MODEL_TEMPERATURE`、`KIMI_MODEL_TOP_P`、`KIMI_MODEL_THINKING_KEEP`、`KIMI_MODEL_MAX_COMPLETION_TOKENS`，详见[环境变量](./env-vars.md#运行时开关)。
+
+::: warning 注意
+Anthropic 官方 SDK 会拒绝预计生成时间超过 10 分钟的非流式请求（例如 `max_tokens` 超过约 `21333` 或超出模型的非流式上限）。对 Anthropic 协议开启 `stream = false` 时，请通过模型的 `max_output_size` 或 `max_completion_tokens` 将输出上限控制在允许范围内；长时间思考的超时可配合 `KIMI_CODE_LLM_HEADERS_TIMEOUT_MS` 调整。
+:::
+
 ## `thinking`
 
 `thinking` 设置 Thinking 模式的全局默认行为。
