@@ -11,7 +11,7 @@ import { createScopedTestHost, stubPair, type ScopedTestHost, type ScopedTestSer
 import { Emitter } from '#/_base/event';
 import { abortError, userCancellationReason } from '#/_base/utils/abort';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
-import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
+import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { turnKey } from '#/agent/loop/turnOps';

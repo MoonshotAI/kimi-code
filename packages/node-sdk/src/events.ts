@@ -86,8 +86,8 @@ export type {
   CompactionScheduleChangedEvent,
   CompactionCancelledEvent,
   CompactionCompletedEvent,
-} from '@moonshot-ai/agent-core-v2/agent/fullCompaction/compactionOps';
-export type { CompactionResult } from '@moonshot-ai/agent-core-v2/agent/fullCompaction/types';
+} from '@moonshot-ai/agent-core-v2/features/compaction/compactionOps';
+export type { CompactionResult } from '@moonshot-ai/agent-core-v2/features/compaction/types';
 
 export type {
   BackgroundTaskStartedEvent,

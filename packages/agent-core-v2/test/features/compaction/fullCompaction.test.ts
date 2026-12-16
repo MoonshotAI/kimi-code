@@ -1,5 +1,5 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { appendContext } from '../contextMemory/stubs';
+import { appendContext } from '../../agent/contextMemory/stubs';
 import { hostPathClass } from '../../mcpCore/stubs';
 import { tmpdir } from 'node:os';
 import { resolve as nativeResolve } from 'node:path';
@@ -11,7 +11,7 @@ import { grandTotal, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { userCancellationReason } from '#/_base/utils/abort';
 import { afterEach, describe, expect, it, test as base, vi } from 'vitest';
 
-import { COMPACTION_COMPLETION_BUDGET_MARGIN_RATIO, compactionRequestUsedTokens } from '#/agent/fullCompaction/compactionBudget';
+import { COMPACTION_COMPLETION_BUDGET_MARGIN_RATIO, compactionRequestUsedTokens } from '#/features/compaction/compactionBudget';
 import {
   COMPACTION_TOOL_RESULT_STUB,
   planCompactionCut,
@@ -19,8 +19,8 @@ import {
   fullCompactionCompactionCountInTurnKey,
   fullCompactionConsecutiveOverflowCompactionsKey,
   fullCompactionLastCompactedTokenCountKey,
-} from '#/agent/fullCompaction/fullCompactionService';
-import { DEFAULT_COMPACTION_CONFIG } from '#/agent/fullCompaction/strategy';
+} from '#/features/compaction/fullCompactionService';
+import { DEFAULT_COMPACTION_CONFIG } from '#/features/compaction/strategy';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IEventBus } from '#/app/event/eventBus';
 import { IAgentStateService } from '#/agent/state/agentState';
@@ -72,7 +72,7 @@ import {
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
-import { renderCompactionInstruction } from '#/agent/fullCompaction/compactionInstruction';
+import { renderCompactionInstruction } from '#/features/compaction/compactionInstruction';
 import { IAgentToolSelectAnnouncementsService } from '#/features/toolSelect/toolSelectAnnouncements';
 import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
 import {

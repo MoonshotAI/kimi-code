@@ -26,7 +26,7 @@ import {
   AgentExternalHooksService,
   HookResult,
 } from '#/features/externalHooks/agent/agentExternalHooksService';
-import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
+import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import {
   IAgentScopeContext,
   makeAgentScopeContext,
@@ -49,8 +49,8 @@ import { IExternalHooksRunnerService } from '#/features/externalHooks/app/extern
 import { ExternalHooksRunnerService } from '#/features/externalHooks/app/externalHooksRunnerService';
 import { makeHookRunner } from './runner-stub';
 import type { AgentTaskInfo } from '#/agent/task/task';
-import type { FullCompactionTask } from '#/agent/fullCompaction/fullCompaction';
-import type { CompactionResult } from '#/agent/fullCompaction/types';
+import type { FullCompactionTask } from '#/features/compaction/fullCompaction';
+import type { CompactionResult } from '#/features/compaction/types';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
