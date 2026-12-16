@@ -10,7 +10,6 @@ import { planAdminBatchToast, undoBatchDirectionOf, type AdminBatchToastPlan } f
 import type { ToastOptions } from '@moonshot-ai/app-ui';
 import { getDraftPromotion } from './draftPromotion';
 import {
-  DaemonApiError,
   isBusinessMembershipRevokedCode,
   isDaemonApiError,
   MANAGED_KIMI_CODE_PROVIDER_ID,
@@ -64,18 +63,15 @@ import { sessionTasksToAppTasks, subagentDisplayName } from '@moonshot-ai/app-co
 import {
   conversationTurnError,
   conversationTurnRetry,
-  createConversationProjector,
   pendingPromptTurn,
   sessionPlansOf,
 } from '@moonshot-ai/app-core/client';
 import {
   findPromptMessage,
-  openingItem,
   turnResult,
   undoableOpener,
   type CompactionItem,
   type ConversationContinuation,
-  type ConversationLoadError,
   type ConversationNotice,
   type ConversationTurn,
   type ConversationTurnHeader,
@@ -90,7 +86,8 @@ import { useSideChat } from './useSideChat';
 import { useTaskClock } from './useTaskClock';
 import { useTaskOutputStream } from './useTaskOutputStream';
 import type { ManagedMembership } from './types';
-import { createConversationPool, type ConversationEntry } from '../composables/useConversations';
+import { setConversationHooks, useConversations, type ConversationEntry } from '../composables/useConversations';
+import { useMainConversation } from '../composables/useMainConversation';
 import { useDebugContextOverlay } from '../composables/useDebugContextOverlay';
 import { createWorkspaceBoot } from './boot';
 import { createSessionRoute } from './sessionRoute';
@@ -163,7 +160,6 @@ import { composerAttachmentStore } from '../lib/composerAttachmentStore';
 import { formatTime, sessionViewsStore } from '../stores/sessionViews';
 
 const MAIN_AGENT_ID = 'main';
-const SESSION_NOT_FOUND_CODE = 40401;
 
 const appearance = useAppearance();
 import type {
@@ -246,6 +242,29 @@ const {
 } = useMainAgentState();
 const { chatHostId, isLocalManagedSession } = useSessionHost();
 const { persistSessionProfile, whenSessionProfileSettled } = useSessionProfile();
+const {
+  mainConversations,
+  auxiliaryConversations,
+  mainConversationProjector,
+  failConversations,
+  hasPendingLocalWork,
+} = useConversations();
+const {
+  mainConversationOf,
+  mainTurnsOf,
+  mainTurnRunning,
+  latestMainAgentTurnRunning,
+  mainCompacting,
+  isMainCompactingOrStarting,
+  activeMainConversation,
+  sessionExecutionState,
+  mainWaitForWaiting,
+  openerPromptId,
+  hasLoadedMessages,
+  whenMainConversationLoaded,
+  observeActiveMainConversation,
+  observeDebugContext,
+} = useMainConversation();
 
 const { listenToPageEvents } = usePageEvents();
 const { onboarded, setOnboarded, followOnboarding } = useOnboarding();
@@ -317,17 +336,6 @@ function forgetSession(sessionId: string): void {
 
 const connectIssue = computed<ConnectIssue | null>(() => authStore().connectIssue);
 
-function hasPendingLocalWork(sessionId: string): boolean {
-  return (
-    promptStore().inFlightBySession[sessionId] === true ||
-    (promptStore().queuedBySession[sessionId] ?? []).length > 0 ||
-    (promptStore().queueBySession[sessionId] ?? []).length > 0 ||
-    promptStore().pendingCompactionBySession[sessionId] !== undefined ||
-    (promptStore().optimisticMessagesBySession[sessionId] ?? []).length > 0 ||
-    promptStore().hasHeldFirstPrompt(sessionId)
-  );
-}
-
 function hasEmptyPromptPredictionInput(sessionId: string): boolean {
   const editor = liveComposerEditorFor(composerSessionScope(sessionId));
   if (editor !== undefined) {
@@ -371,31 +379,11 @@ function conversationConnection(): ReturnType<typeof getEventConn> {
   return getEventConn();
 }
 
-function reportConversationLoadFailure(entry: ConversationEntry, error: ConversationLoadError): void {
-  pushOperationFailure(
-    'loadConversation',
-    new DaemonApiError({ code: error.code, msg: error.msg, requestId: '' }),
-    { sessionId: entry.sessionId },
-  );
-}
-
-function failConversations(sessionId: string, code: number, msg: string): void {
-  if (code === SESSION_NOT_FOUND_CODE) {
-    void sessionListStore().applySessionDeletedLocally(sessionId);
-    return;
-  }
-  mainConversations.failSession(sessionId, { code, msg });
-  auxiliaryConversations.failSession(sessionId, { code, msg });
-}
-
 const { showDebugContext } = useDebugContextOverlay();
 
-const auxiliaryConversations = createConversationPool({
-  api: getClientApi,
+setConversationHooks({
   connection: conversationConnection,
-  debugContext: () => showDebugContext.value,
-  maxParked: 6,
-  listener: {
+  auxiliary: {
     onChange: (entry) => sideChat.pruneEchoedMessages(entry.sessionId, entry.agentId),
     onTurnEnded: (entry, turn) => {
       if (isBusinessMembershipRevokedCode(turn.error?.provider_error_code) && isLocalManagedSession(entry.sessionId)) {
@@ -412,17 +400,7 @@ const auxiliaryConversations = createConversationPool({
       }
     },
   },
-});
-
-const mainConversationProjector = createConversationProjector();
-
-const mainConversations = createConversationPool({
-  api: getClientApi,
-  connection: conversationConnection,
-  debugContext: () => showDebugContext.value,
-  maxParked: 3,
-  retain: (entry) => hasPendingLocalWork(entry.sessionId),
-  listener: {
+  main: {
     onPage: onMainPage,
     onTurnStarted: onMainTurnStarted,
     onTurnEnded: onMainTurnEnded,
@@ -433,45 +411,8 @@ const mainConversations = createConversationPool({
     },
     onChange: (entry) => observeMainRating(entry.sessionId),
     onNotice: (entry, notice) => onMainNotice(entry.sessionId, notice),
-    onLoadFailed: reportConversationLoadFailure,
-  },
-  onEvicted: (entry) => {
-    mainConversationProjector.forget(entry.sessionId);
-    agentStatesStore().forgetAgent(entry.sessionId, entry.agentId);
   },
 });
-
-function mainConversationOf(sessionId: string): ConversationEntry | undefined {
-  return mainConversations.getEntry(sessionId, MAIN_AGENT_ID);
-}
-
-function mainTurnsOf(sessionId: string): readonly ConversationTurn[] {
-  return mainConversationOf(sessionId)?.view.turns ?? [];
-}
-
-function mainTurnRunning(sessionId: string): boolean {
-  return mainAgentRunning(sessionId) || latestMainAgentTurnRunning(sessionId);
-}
-
-function mainAgentRunning(sessionId: string): boolean {
-  const state = agentStatesStore().stateOf(sessionId, MAIN_AGENT_ID);
-  if (state === undefined) return sessionsStore().sessions.find((session) => session.id === sessionId)?.mainTurnActive === true;
-  return state.status === 'running';
-}
-
-function latestMainAgentTurnRunning(sessionId: string): boolean {
-  const entry = mainConversationOf(sessionId);
-  const _trackedVersion = entry?.version.value;
-  if (entry?.loaded !== true || entry.loadError !== undefined) return false;
-  return entry.view.turns.findLast((turn) => turn.kind === 'agent')?.status === 'running';
-}
-
-function mainCompacting(sessionId: string): boolean {
-  return agentStatesStore().stateOf(sessionId, MAIN_AGENT_ID)?.compacting === true;
-}
-
-const isMainCompactingOrStarting = (sessionId: string): boolean =>
-  mainCompacting(sessionId) || promptStore().isCompactStarting(sessionId);
 
 function observeMainCompaction(sessionId: string): void {
   if (!mainCompacting(sessionId)) return;
@@ -517,57 +458,6 @@ function latestCompactionOf(turns: readonly ConversationTurn[]): { key: string; 
     if (item !== undefined) return { key: `${turn.turn_id}\u0000${item.item_id}`, item };
   }
   return undefined;
-}
-
-function activeMainConversation(): ConversationEntry | null {
-  const sid = sessionsStore().activeSessionId;
-  if (!sid) return null;
-  const entry = mainConversationOf(sid);
-  const _trackedVersion = entry?.version.value;
-  return entry !== undefined && entry.loaded ? entry : null;
-}
-
-function awaitedInteractionIds(turn: ConversationTurn | undefined): string[] {
-  return (turn?.items ?? []).flatMap((item) =>
-    item.type === 'tool_call' && item.stage === 'awaiting_approval' && item.interaction_id !== undefined
-      ? [item.interaction_id]
-      : [],
-  );
-}
-
-function sessionExecutionState(sessionId: string): SessionExecutionState {
-  const entry = mainConversationOf(sessionId);
-  const _trackedVersion = entry?.version.value;
-  if (connection.value !== 'connected' || entry?.loaded !== true) {
-    return { turnId: null, status: 'unknown' };
-  }
-  const turn = entry.view.turns.at(-1);
-  const turnId = turn?.turn_id ?? null;
-  if (!mainTurnRunning(sessionId)) return { turnId, status: 'idle' };
-  const awaited = awaitedInteractionIds(turn);
-  if (awaited.length > 0) {
-    const resolving = awaited.every((interactionId) => approvalsStore().isApprovalAnswered(sessionId, interactionId));
-    return resolving ? { turnId, status: 'paused', resolving } : { turnId, status: 'paused' };
-  }
-  return { turnId, status: 'running' };
-}
-
-function mainWaitForCallId(sessionId: string): string | undefined {
-  const tail = mainTurnsOf(sessionId).at(-1);
-  if (tail?.status !== 'running') return undefined;
-  const wait = tail.items.findLast(
-    (item) => item.type === 'tool_call' && item.name === 'WaitFor' && item.status === 'running' && item.input !== undefined,
-  );
-  return wait?.item_id;
-}
-
-function mainWaitForWaiting(sessionId: string): boolean {
-  return mainWaitForCallId(sessionId) !== undefined;
-}
-
-function openerPromptId(turn: ConversationTurn | undefined): string | undefined {
-  const opener = turn === undefined ? undefined : openingItem(turn);
-  return opener?.type === 'user_message' && opener.placement === 'opener' ? opener.prompt_ids[0] : undefined;
 }
 
 function mainPromptIdToAbort(sessionId: string): string | undefined {
@@ -1148,20 +1038,7 @@ export function connectEventsIfNeeded(): void {
   if (showDebugContext.value) getEventConn()?.setDebugContext(true);
 }
 
-watch(showDebugContext, (enabled) => {
-  mainConversations.replaceWithNextPage();
-  auxiliaryConversations.replaceWithNextPage();
-  getEventConn()?.setDebugContext(enabled);
-});
-
-function hasLoadedMessages(sessionId: string): boolean {
-  return mainConversationOf(sessionId)?.loaded === true;
-}
-
-function whenMainConversationLoaded(sessionId: string): Promise<void> {
-  const entry = mainConversationOf(sessionId);
-  return entry === undefined ? Promise.resolve() : mainConversations.whenLoaded(entry);
-}
+observeDebugContext();
 
 function toUiQuestion(q: AppQuestionRequest): UIQuestion {
   return {
@@ -1532,15 +1409,7 @@ watch(
 
 observeNewSessionAgentState();
 
-watch(
-  () => sessionsStore().activeSessionId,
-  (sid, prevSid) => {
-    sessionReadScope.activate(sid);
-    if (sid) mainConversations.activate(sid, MAIN_AGENT_ID);
-    if (prevSid !== undefined && prevSid !== sid) mainConversations.deactivate(prevSid, MAIN_AGENT_ID);
-  },
-  { immediate: true },
-);
+observeActiveMainConversation();
 
 function observeMainRating(sessionId: string): void {
   const last = mainTurnsOf(sessionId).findLast((turn) => turn.kind === 'agent');
