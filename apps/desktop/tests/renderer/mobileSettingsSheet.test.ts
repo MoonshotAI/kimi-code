@@ -579,3 +579,46 @@ describe('mobile settings conversation subpage and version footer', () => {
     expect(ver!.querySelector('.m-pref-ver-sha')).toBeNull();
   });
 });
+
+describe('mobile settings static profile header', () => {
+  it('does not make the signed-in profile row clickable to an account detail page', async () => {
+    host = document.createElement('div');
+    document.body.append(host);
+    const open = ref(true);
+    app = createApp({
+      render: () =>
+        h(MobileSettingsSheet, {
+          modelValue: open.value,
+          'onUpdate:modelValue': (v: boolean) => {
+            open.value = v;
+          },
+          status: baseStatus,
+          managedProviderStatus: 'authenticated',
+          managedUserInfo: baseUserInfo,
+        }),
+    });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.use(clientPinia);
+    app.provide(IconResolverKey, (name: string) =>
+      defineComponent({
+        setup: () => () => h('svg', { 'data-icon': name }),
+      }),
+    );
+    app.mount(host);
+    await nextTick();
+    await nextTick();
+
+    const card = document.querySelector<HTMLElement>('.pref-card.pref-acct')!;
+    const row = card.querySelector<HTMLElement>('.pref-acct-row')!;
+    expect(row).not.toBeNull();
+    expect(row.tagName).not.toBe('BUTTON');
+    expect(row.textContent).toContain('Alice');
+    expect(row.querySelector('.pref-chev')).toBeNull();
+
+    row.click();
+    await nextTick();
+
+    const home = document.querySelector<HTMLElement>('.pref-home')!;
+    expect(home.style.display).not.toBe('none');
+  });
+});

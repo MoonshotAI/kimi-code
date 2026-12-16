@@ -289,24 +289,23 @@ function onLogout(): void {
         </div>
 
         <div class="pref-card pref-acct">
-          <button
-            type="button"
-            class="pref-row pref-acct-row"
-            @click="signedIn ? (view = 'account') : onLogin()"
-          >
+          <div v-if="signedIn" class="pref-row pref-acct-row pref-static">
             <Avatar
-              :src="signedIn ? managedUserInfo?.avatar : undefined"
+              :src="managedUserInfo?.avatar"
               size="lg"
               shape="circle"
               aria-hidden="true"
             />
             <span class="pref-row-main">
-              <span class="pref-row-title">
-                {{ signedIn ? (managedUserInfo?.nickname || t('sidebar.defaultUserName')) : t('sidebar.signIn') }}
-              </span>
-              <span v-if="signedIn && managedUserInfo?.email" class="pref-row-sub">{{ managedUserInfo.email }}</span>
+              <span class="pref-row-title">{{ managedUserInfo?.nickname || t('sidebar.defaultUserName') }}</span>
+              <span v-if="managedUserInfo?.email" class="pref-row-sub">{{ managedUserInfo.email }}</span>
             </span>
-            <Icon class="pref-chev" name="chevron-right" size="sm" aria-hidden="true" />
+          </div>
+          <button v-else type="button" class="pref-row pref-acct-row" @click="onLogin()">
+            <Avatar size="lg" shape="circle" aria-hidden="true" />
+            <span class="pref-row-main">
+              <span class="pref-row-title">{{ t('sidebar.signIn') }}</span>
+            </span>
           </button>
 
           <div v-if="signedIn" class="pref-inset-sep" />
@@ -605,6 +604,12 @@ function onLogout(): void {
 }
 .pref-row:active {
   background: var(--color-hover);
+}
+.pref-row.pref-static {
+  cursor: default;
+}
+.pref-row.pref-static:active {
+  background: transparent;
 }
 .pref-acct-row {
   min-height: 68px;
