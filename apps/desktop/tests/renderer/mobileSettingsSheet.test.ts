@@ -445,3 +445,51 @@ describe('MobileSettingsSheet enterprise workspace behavior', () => {
     expect(el.querySelectorAll('.mobile-ws-row')).toHaveLength(4);
   });
 });
+
+describe('mobile settings appearance cards', () => {
+  it('renders three theme preview cards and emits the picked scheme', async () => {
+    host = document.createElement('div');
+    document.body.append(host);
+    const open = ref(true);
+    const onSetColorScheme = vi.fn();
+    app = createApp({
+      render: () =>
+        h(MobileSettingsSheet, {
+          modelValue: open.value,
+          'onUpdate:modelValue': (v: boolean) => {
+            open.value = v;
+          },
+          status: baseStatus,
+          colorScheme: 'dark',
+          onSetColorScheme,
+        }),
+    });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.use(clientPinia);
+    app.provide(IconResolverKey, (name: string) =>
+      defineComponent({
+        setup: () => () => h('svg', { 'data-icon': name }),
+      }),
+    );
+    app.mount(host);
+    await nextTick();
+    await nextTick();
+
+    const row = [...document.querySelectorAll<HTMLButtonElement>('.pref-line-btn')].find((btn) =>
+      btn.textContent?.includes('外观'),
+    );
+    expect(row).toBeDefined();
+    row!.click();
+    await nextTick();
+
+    const cards = [...document.querySelectorAll<HTMLButtonElement>('.pref-scheme-card')];
+    expect(cards).toHaveLength(3);
+    expect(cards.map((c) => c.textContent?.trim())).toEqual(['月之亮面', '月之暗面', '跟随系统']);
+    expect(cards[1]?.classList.contains('on')).toBe(true);
+    expect(cards[1]?.getAttribute('aria-checked')).toBe('true');
+    expect(cards[0]?.classList.contains('on')).toBe(false);
+
+    cards[0]!.click();
+    expect(onSetColorScheme).toHaveBeenCalledExactlyOnceWith('light');
+  });
+});

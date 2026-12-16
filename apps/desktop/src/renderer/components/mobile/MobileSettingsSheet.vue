@@ -17,7 +17,7 @@ import {
 import { BottomSheet, BrowserTabTitleSetting, KimiCodeWordmark, ProvidersPanel } from '@moonshot-ai/app-components';
 import LanguageSwitcher from '../settings/LanguageSwitcher.vue';
 import PlanUsageCard from '../settings/PlanUsageCard.vue';
-import { Avatar, Button, Icon, SegmentedControl, Spinner, Switch } from '@moonshot-ai/app-ui';
+import { Avatar, Button, Icon, Spinner, Switch } from '@moonshot-ai/app-ui';
 
 const { t } = useI18n();
 const { isConfirmOpen } = useConfirmDialog();
@@ -472,19 +472,36 @@ function onLogout(): void {
         <PlanUsageCard :on-fetch-usage="client.getUsage" :active="modelValue && view === 'usage'" />
       </div>
 
-      <div v-if="view === 'appearance'" class="pref-sub">
-        <div class="group-title">{{ t('theme.colorSchemeLabel') }}</div>
-        <div class="card pref-pad">
-          <SegmentedControl
-            :model-value="colorScheme ?? 'system'"
-            :options="[
+      <div v-if="view === 'appearance'" class="pref-sub pref-scheme-sub">
+        <div class="pref-scheme-grid" role="radiogroup" :aria-label="t('theme.colorSchemeLabel')">
+          <button
+            v-for="opt in [
               { value: 'light', label: t('theme.light') },
               { value: 'dark', label: t('theme.dark') },
               { value: 'system', label: t('theme.system') },
             ]"
-            @update:model-value="onColorScheme"
-          />
+            :key="opt.value"
+            type="button"
+            class="pref-scheme-card"
+            :class="{ on: (colorScheme ?? 'system') === opt.value }"
+            role="radio"
+            :aria-checked="(colorScheme ?? 'system') === opt.value"
+            @click="onColorScheme(opt.value)"
+          >
+            <span class="pref-scheme-thumb" aria-hidden="true">
+              <span v-if="opt.value !== 'dark'" class="pst-half pst-light">
+                <span class="pst-side" />
+                <span class="pst-lines"><span /><span /><span /></span>
+              </span>
+              <span v-if="opt.value !== 'light'" class="pst-half pst-dark">
+                <span class="pst-side" />
+                <span class="pst-lines"><span /><span /><span /></span>
+              </span>
+            </span>
+            <span class="pref-scheme-label">{{ opt.label }}</span>
+          </button>
         </div>
+        <p class="pref-scheme-hint">{{ t('settings.colorSchemeHint') }}</p>
       </div>
 
       <div v-if="view === 'runningSend'" class="pref-sub">
@@ -646,6 +663,92 @@ function onLogout(): void {
 
 .pref-sub {
   padding-bottom: var(--space-4);
+}
+.pref-scheme-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+  margin: var(--space-2) var(--space-4) 0;
+}
+.pref-scheme-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: var(--p-hairline) solid var(--color-line);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+  font-family: var(--font-ui);
+  cursor: pointer;
+  transition: border-color var(--duration-fast) var(--ease-out), background var(--duration-fast) var(--ease-out);
+}
+.pref-scheme-card.on {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+.pref-scheme-thumb {
+  display: flex;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border: var(--p-hairline) solid var(--color-line);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  box-sizing: border-box;
+}
+.pst-half {
+  flex: 1;
+  display: flex;
+  min-width: 0;
+}
+.pst-side {
+  width: 28%;
+  flex: none;
+}
+.pst-lines {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 18% 14%;
+}
+.pst-lines span {
+  height: 4px;
+  border-radius: var(--radius-full);
+}
+.pst-lines span:nth-child(1) { width: 62%; }
+.pst-lines span:nth-child(2) { width: 88%; }
+.pst-lines span:nth-child(3) { width: 45%; }
+.pst-light {
+  background: rgb(255 255 255);
+}
+.pst-light .pst-side {
+  background: rgb(0 0 0 / 0.05);
+}
+.pst-light .pst-lines span {
+  background: rgb(0 0 0 / 0.14);
+}
+.pst-dark {
+  background: rgb(24 24 24);
+}
+.pst-dark .pst-side {
+  background: rgb(255 255 255 / 0.08);
+}
+.pst-dark .pst-lines span {
+  background: rgb(255 255 255 / 0.26);
+}
+.pref-scheme-label {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--color-text);
+  text-align: center;
+  white-space: nowrap;
+}
+.pref-scheme-hint {
+  margin: var(--space-3) var(--space-4) var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  text-align: center;
 }
 .pref-usage-sub {
   padding: 0 var(--space-4) var(--space-4);
