@@ -9,6 +9,14 @@ vi.mock('@moonshot-ai/app-client/client', () => ({
   useKimiWebClient: () => client.current,
 }));
 
+vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@moonshot-ai/app-client/composables')>()),
+  useProviderRegistryActions: () => ({
+    deleteProviderRegistry: (id: string) =>
+      (client.current as { deleteProviderRegistry: (id: string) => Promise<boolean> }).deleteProviderRegistry(id),
+  }),
+}));
+
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';

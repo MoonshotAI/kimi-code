@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from
 import { useI18n } from 'vue-i18n';
 import type { AppProvider } from '@moonshot-ai/app-core/api';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
+import { useConfirmDialog, useProviderRegistryActions } from '@moonshot-ai/app-client/composables';
 import {
   adaptBaseUrlForType,
   buildAddProviderInput,
@@ -50,6 +50,7 @@ const emit = defineEmits<{
 const { t } = useI18n();
 const client = useKimiWebClient();
 const { confirm } = useConfirmDialog();
+const { deleteProviderRegistry } = useProviderRegistryActions();
 
 const managed = computed(
   () => props.provider !== undefined && isManagedOAuthProvider(props.provider),
@@ -469,7 +470,7 @@ async function confirmRemoveRegistry(): Promise<void> {
   deleting.value = true;
   emit('deleting');
   try {
-    if (!(await client.deleteProviderRegistry(r.id))) return;
+    if (!(await deleteProviderRegistry(r.id))) return;
     client.notify({ severity: 'success', title: t('providers.registry.removed', { host: registryHost.value }) });
     emit('deleted', p.id);
   } finally {

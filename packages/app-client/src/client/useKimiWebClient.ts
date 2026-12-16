@@ -3812,7 +3812,6 @@ export function useKimiWebClient() {
     updateProvider: modelProvider.updateProvider,
     getProvider: modelProvider.getProvider,
     deleteProvider: modelProvider.deleteProvider,
-    deleteProviderRegistry: modelProvider.deleteProviderRegistry,
     refreshAllProviders: modelProvider.refreshAllProviders,
     refreshOAuthProviderModels: modelProvider.refreshOAuthProviderModels,
     loadCatalogProviders: modelProvider.loadCatalogProviders,
