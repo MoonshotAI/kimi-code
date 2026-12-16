@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted } from 'vue';
+import { onMounted, onUnmounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Dialog, Kbd } from '@moonshot-ai/app-ui';
 
@@ -14,9 +14,10 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+const dialogRef = ref<InstanceType<typeof Dialog> | null>(null);
 
 function onKeydown(event: KeyboardEvent): void {
-  if (!props.open || props.busy) return;
+  if (!props.open || props.busy || dialogRef.value?.isTop === false) return;
   if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
     event.preventDefault();
     emit('trust');
@@ -33,6 +34,7 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown));
 
 <template>
   <Dialog
+    ref="dialogRef"
     :open="open"
     size="md"
     :padded="false"
