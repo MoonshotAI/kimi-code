@@ -900,22 +900,7 @@ export class Editor implements Component, Focusable {
 
 			if (kb.matches(data, "tui.input.tab")) {
 				const selected = this.autocompleteList.getSelectedItem();
-				if (selected && this.autocompleteProvider) {
-					this.pushUndoSnapshot();
-					this.lastAction = null;
-					const result = this.autocompleteProvider.applyCompletion(
-						this.state.lines,
-						this.state.cursorLine,
-						this.state.cursorCol,
-						selected,
-						this.autocompletePrefix,
-					);
-					this.state.lines = result.lines;
-					this.state.cursorLine = result.cursorLine;
-					this.setCursorCol(result.cursorCol);
-					this.cancelAutocomplete();
-					if (this.onChange) this.onChange(this.getText());
-				}
+				if (selected) this.acceptAutocompleteItem(selected);
 				return;
 			}
 
@@ -2442,8 +2427,8 @@ export class Editor implements Component, Focusable {
 		return new SelectList(items, this.autocompleteMaxVisible, this.theme.selectList, layout);
 	}
 
-	/** Inserts the item as Tab does, for a click on it. */
-	private acceptAutocompleteItem(selected: SelectItem): void {
+	/** Inserts the item and closes the list, for Tab or a click on the item. */
+	protected acceptAutocompleteItem(selected: SelectItem): void {
 		if (!this.autocompleteProvider) return;
 		this.pushUndoSnapshot();
 		this.lastAction = null;
@@ -2694,6 +2679,9 @@ export class Editor implements Component, Focusable {
 		this.autocompletePrefix = suggestions.prefix;
 		this.autocompleteList = this.createAutocompleteList(suggestions.prefix, suggestions.items);
 		this.autocompleteList.onSelect = (selected) => this.acceptAutocompleteItem(selected);
+		this.autocompleteList.onSelectionChange = () => {
+			this.autocompleteNavigated = true;
+		};
 
 		const bestMatchIndex = this.getBestAutocompleteMatchIndex(suggestions.items, suggestions.prefix);
 		if (bestMatchIndex >= 0) {
