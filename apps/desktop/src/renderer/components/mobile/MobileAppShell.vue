@@ -3,8 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { ConversationStatus, Session, WorkspaceGroup } from '../../types';
 import type { FsBrowseResult } from '@moonshot-ai/app-core/api';
-import type { RcDevice } from '@moonshot-ai/app-core/lib';
-import { copyTextToClipboard, deviceUrl, withRcQuery } from '@moonshot-ai/app-core/lib';
+import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
 import { toast } from '@moonshot-ai/app-client/client';
 import { useIsWideMobile } from '@moonshot-ai/app-client/composables';
 import { AddWorkspaceDialog, BottomSheet } from '@moonshot-ai/app-components';
@@ -393,16 +392,6 @@ async function onAddProjects(paths: string[]): Promise<void> {
   }
 }
 
-const deviceSwitchOpen = ref(false);
-const switchableDevices = computed<RcDevice[]>(() =>
-  (rc.devices.value ?? []).filter((d) => d.status === 'online'),
-);
-
-function switchToDevice(device: RcDevice): void {
-  deviceSwitchOpen.value = false;
-  window.location.assign(withRcQuery(deviceUrl(device.device_id), window.location.search));
-}
-
 const listSharedProps = computed(() => ({
   groups: props.groups,
   flatSessions: props.flatSessions,
@@ -492,14 +481,6 @@ defineExpose({ openAddProject });
               @click="void rc.refreshDevices(); void rc.loadStatus()"
             >
               <Icon name="refresh" size="sm" />
-            </button>
-          </div>
-
-          <div v-if="activeTab === 'sessions' && currentDeviceLabel" class="ms-lh-sub">
-            <button type="button" class="ms-dev-chip" @click="deviceSwitchOpen = true">
-              <span class="ms-dev-dot" />
-              <span class="ms-dev-name">{{ currentDeviceLabel }}</span>
-              <Icon name="chevron-down" size="sm" class="ms-dev-chev" />
             </button>
           </div>
         </div>
@@ -625,26 +606,6 @@ defineExpose({ openAddProject });
 
     <Teleport to="body">
       <BottomSheet
-        :model-value="deviceSwitchOpen"
-        :title="t('mobile.switchDevice')"
-        @update:model-value="deviceSwitchOpen = $event"
-      >
-        <div class="ms-switch-list">
-          <button
-            v-for="d in switchableDevices"
-            :key="d.device_id"
-            type="button"
-            class="m-sheet-row"
-            @click="switchToDevice(d)"
-          >
-            <Icon name="device-desktop" size="md" />
-            <span class="ms-switch-name">{{ d.alias }}</span>
-            <span class="ms-switch-meta">{{ t('remoteControl.online') }}</span>
-          </button>
-        </div>
-      </BottomSheet>
-
-      <BottomSheet
         class="ms-ws-sheet"
         :model-value="wsMenuId !== null"
         :title="wsMenuMode === 'rename' ? t('sidebar.rename') : (wsMenuTarget?.name ?? '')"
@@ -761,45 +722,6 @@ defineExpose({ openAddProject });
 }
 .ms-head-circle:active {
   opacity: 0.8;
-}
-.ms-lh-sub {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding-top: var(--space-1);
-}
-.ms-dev-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  max-width: 68%;
-  height: 34px;
-  padding: 0 var(--space-3);
-  border: none;
-  border-radius: var(--radius-full);
-  background: var(--color-surface-sunken);
-  color: var(--color-text);
-  font-family: var(--font-ui);
-  font-size: var(--text-xs);
-  cursor: pointer;
-}
-.ms-dev-dot {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: var(--radius-full);
-  background: var(--color-success);
-}
-.ms-dev-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: var(--weight-medium);
-}
-.ms-dev-chev {
-  flex: none;
-  color: var(--color-text-faint);
 }
 .ms-list-body {
   flex: 1;
@@ -1009,23 +931,6 @@ defineExpose({ openAddProject });
   gap: var(--space-3);
   padding: var(--space-2) var(--space-4) calc(var(--space-3) + var(--safe-bottom, 0px));
 }
-.ms-switch-list {
-  display: flex;
-  flex-direction: column;
-  padding: 0 var(--space-3) var(--space-3);
-}
-.ms-switch-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ms-switch-meta {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-}
-
 /* Duo inner screen three-column placement for shared pieces */
 .ms-chrome--wide .ms-sidebar {
   top: 0;
@@ -1043,12 +948,6 @@ defineExpose({ openAddProject });
 }
 .ms-chrome--wide .ms-avatar-btn {
   display: none;
-}
-.ms-chrome--wide .ms-lh-sub {
-  padding-top: 0;
-}
-.ms-chrome--wide .ms-dev-chip {
-  max-width: 100%;
 }
 .ms-chrome--wide .ms-chat-head {
   left: 280px;
