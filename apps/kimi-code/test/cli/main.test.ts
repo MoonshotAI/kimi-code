@@ -60,6 +60,7 @@ vi.mock('@moonshot-ai/kimi-telemetry', () => ({
   flushTelemetry: vi.fn(async () => {}),
   track: mocks.track,
   setTelemetryContext: mocks.setTelemetryContext,
+  setTelemetryIdentity: vi.fn(),
   withTelemetryContext: mocks.withTelemetryContext,
   shutdownTelemetry: mocks.shutdownTelemetry,
 }));
@@ -500,6 +501,7 @@ describe('main entry command handling', () => {
         track: mocks.track,
         withContext: mocks.withTelemetryContext,
         setContext: mocks.setTelemetryContext,
+        setIdentity: expect.any(Function),
         flush: expect.any(Function),
       },
     }));

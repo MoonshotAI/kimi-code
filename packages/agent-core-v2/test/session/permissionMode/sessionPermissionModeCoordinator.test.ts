@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { IConfigService } from '#/app/config/config';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { TestInstantiationService } from '#/_base/di/test';
@@ -19,6 +21,8 @@ import { ISessionPermissionModeCoordinator } from '#/session/permissionMode/sess
 import { SessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinatorService';
 import type { WireRecord } from '#/wire/record';
 
+import { stubConfigService } from '../../app/config/stubs';
+import { stubManagedPolicyService } from '../../app/managedPolicy/stubs';
 import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { stubFlag } from '../../app/flag/stubs';
 import {
@@ -62,7 +66,6 @@ describe('SessionPermissionModeCoordinator', () => {
     if (options.withTower === true) {
       agentIx.stub(IAgentToolExecutorService, {
         registerHook: () => ({ dispose: () => {} }),
-        registerLegacyStarting: () => ({ dispose: () => {} }),
       } as unknown as IAgentToolExecutorService);
       agentIx.stub(IFlagService, stubFlag(false));
       agentIx.set(IAgentTowerService, new SyncDescriptor(AgentTowerService));
@@ -75,6 +78,8 @@ describe('SessionPermissionModeCoordinator', () => {
   beforeEach(() => {
     disposables = new DisposableStore();
     sessionIx = disposables.add(new TestInstantiationService());
+    sessionIx.set(IConfigService, stubConfigService());
+    sessionIx.set(IManagedPolicyService, stubManagedPolicyService());
     sessionIx.stub(IBootstrapService, stubBootstrap('/tmp/kimi-permission-coordinator'));
     sessionIx.stub(ITelemetryService, noopTelemetryService);
     sessionIx.stub(IFileSystemStorageService, new InMemoryStorageService());

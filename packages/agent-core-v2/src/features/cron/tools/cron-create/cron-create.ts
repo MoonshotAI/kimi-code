@@ -1,7 +1,8 @@
 import { z } from 'zod';
 
 import { createDecorator } from '#/_base/di/instantiation';
-import type { AgentTool } from '#/tool/toolContract';
+import type { NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
+import type { CronCreatePrepared } from './cronCreateTool';
 
 export const MAX_CRON_JOBS_PER_SESSION = 50;
 
@@ -37,5 +38,5 @@ export interface CronCreateOutput {
   readonly nextFireAt: number | null;
 }
 
-export interface ICronCreateTool extends AgentTool<CronCreateInput> { readonly _serviceBrand: undefined }
+export interface ICronCreateTool extends NativeAgentTool<CronCreateInput, CronCreatePrepared> { readonly _serviceBrand: undefined }
 export const ICronCreateTool = createDecorator<ICronCreateTool>('cronCreateTool');

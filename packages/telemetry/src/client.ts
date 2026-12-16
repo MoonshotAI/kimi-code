@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import type { EventSink } from './sink';
-import type { TelemetryEvent, TelemetryProperties } from './types';
+import type { TelemetryEvent, TelemetryIdentity, TelemetryProperties } from './types';
 import { isTelemetryPrimitive } from './types';
 
 export interface TelemetryContextIds {
@@ -94,6 +94,10 @@ export class TelemetryClient {
       this.queue = [];
       this.sink?.clearBuffer();
     }
+  }
+
+  setIdentity(identity: TelemetryIdentity | null): void {
+    this.sink?.setIdentity(identity);
   }
 
   track(event: string, properties: TelemetryProperties = {}): void {
@@ -213,6 +217,10 @@ class ScopedTelemetryClient extends TelemetryClient {
 
   override setEnabled(enabled: boolean): void {
     this.parent.setEnabled(enabled);
+  }
+
+  override setIdentity(identity: TelemetryIdentity | null): void {
+    this.parent.setIdentity(identity);
   }
 
   override track(event: string, properties: TelemetryProperties = {}): void {

@@ -1,8 +1,11 @@
 import { toDisposable } from '#/_base/di/lifecycle';
-import type { IAgentLoopService, LoopErrorHandler, LoopErrorHandlerRegistrationOptions, LoopNotify, LoopNotifyMessage, PromptPayload, PromptSnapshot, PromptWaitMode, Turn, TurnResult } from '#/agent/loop/loop';
+import type { IAgentLoopService, LoopNotify, LoopNotifyMessage, PromptPayload, PromptSnapshot, PromptWaitMode, Turn, TurnResult } from '#/agent/loop/loop';
+import { PromptSubmitHookSlot } from '#/agent/loop/promptSubmitHooks';
+import { createLoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
+import { runStepStarting } from '@moonshot-ai/core/hook/loop/run';
 import type { LoopHooks } from '@moonshot-ai/core/loop/contract/hook';
 import { createPolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
-import { ToolExecutor } from '#/tool/executor';
+import { ToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
 import type { Message, UserMessage } from '@moonshot-ai/core/llm/message';
 import { contextFromHistoryEntry, historyEntryFromContext } from '#/agent/loop/history';
 import { UNKNOWN_CAPABILITY, type ModelCapability } from '#/features/providerCatalog/catalog/capability';
@@ -53,8 +56,6 @@ export function submitPromptTurn(
   };
 }
 import type { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import type { BeforeToolExecuteEvent, ToolDidExecuteContext, WillExecuteToolEvent } from '#/agent/toolExecutor/toolHooks';
-import { OrderedHookSlot, createHooks } from '#/hooks';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import type { IWireService } from '#/wire/wire';
 
@@ -81,16 +82,6 @@ export function makeTurn(id: number): StubTurn {
   return turn;
 }
 interface PendingEntry { readonly kind: string; readonly message?: ContextMessage; readonly onConsume?: () => void }
-function registry(): { handlers: LoopErrorHandler[]; register: IAgentLoopService['registerLoopErrorHandler'] } {
-  const handlers: LoopErrorHandler[] = [];
-  const remove = (id: string) => { const i = handlers.findIndex((h) => h.id === id); if (i >= 0) handlers.splice(i, 1); };
-  const register = (handler: LoopErrorHandler, options: LoopErrorHandlerRegistrationOptions = {}) => {
-    remove(handler.id); const target = options.before ?? options.after;
-    if (target === undefined) handlers.push(handler); else { const i = handlers.findIndex((h) => h.id === target); if (i < 0) throw new Error(`Loop error handler target "${target}" is not registered`); handlers.splice(options.before !== undefined ? i : i + 1, 0, handler); }
-    return toDisposable(() => remove(handler.id));
-  };
-  return { handlers, register };
-}
 export class StubEffectiveProfileReader {
   async applyProfile(): Promise<void> {}
   useProfile(): void {}
@@ -117,8 +108,9 @@ export class StubEffectiveProfileReader {
 }
 
 export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
-  const hooks = createHooks(['onWillBeginStep', 'onDidFinishStep', 'onBeforeSubmitPrompt']) as IAgentLoopService['hooks'];
-  const errorHandlers = registry(); const launches: number[] = []; const cancels: { turnId?: number; reason?: unknown }[] = [];
+  const hooks = { onBeforeSubmitPrompt: new PromptSubmitHookSlot() };
+  const loopHooks = createLoopHookRegistry();
+  const launches: number[] = []; const cancels: { turnId?: number; reason?: unknown }[] = [];
   const pending: PendingEntry[] = [];
   const batchStartingHooks: Array<LoopHooks['tool.batch-starting']> = [];
   const snapshots = new Map<string, PromptSnapshot>();
@@ -139,15 +131,34 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
     _serviceBrand: undefined, hooks, launches, cancels, startTurn, batchStartingHooks,
     requester: {} as IAgentLoopService['requester'],
     resolveMaxOutputTokens: () => undefined,
-    registerToolBatchStarting(hook) {
+    addLoopHook(registration) {
+      const id = loopHooks.addLoopHook(registration);
+      if (registration.point !== 'tool.batch-starting') {
+        return toDisposable(() => {
+          loopHooks.remove(id);
+        });
+      }
+      const hook = registration.hook;
       batchStartingHooks.push(hook);
       return toDisposable(() => {
+        loopHooks.remove(id);
         const index = batchStartingHooks.indexOf(hook);
         if (index >= 0) batchStartingHooks.splice(index, 1);
       });
     },
+    addLoopImplementer(registration) {
+      const id = loopHooks.addLoopImplementer(registration);
+      return toDisposable(() => {
+        loopHooks.remove(id);
+      });
+    },
+    stepTools: () => [],
     ready: async () => {},
     beforeStart: () => toDisposable(() => {}),
+    canDispatchImmediately: () => !hasPending() && active === undefined,
+    moveQueued: () => false,
+    registerSuspensionBarrier: () => toDisposable(() => {}),
+    acquireGate: () => ({ dispose: () => {} }),
     hasPersistedState: false,
     baselineTools: () => [],
     settledTools: () => undefined,
@@ -297,7 +308,6 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
     beginPromptAdmission: () => ({ dispose: () => {} }),
     quiesceAndClose: () => Promise.resolve(),
     resetLoop: () => Promise.resolve(),
-    registerLoopErrorHandler: errorHandlers.register,
     settled: () => Promise.resolve(undefined),
     retry: async () => { throw new Error('retry is not supported by this stub'); },
     close: () => Promise.resolve(),
@@ -324,18 +334,32 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
     },
     continueTurn() {},
   };
+  stubLoopHookRegistries.set(stub, loopHooks);
   return stub;
 }
+const stubLoopHookRegistries = new WeakMap<IAgentLoopService, ReturnType<typeof createLoopHookRegistry>>();
+
+export function stubLoopHookRegistry(loop: IAgentLoopService): ReturnType<typeof createLoopHookRegistry> {
+  const registry = stubLoopHookRegistries.get(loop) ?? (Reflect.get(loop, 'loopHooks') as ReturnType<typeof createLoopHookRegistry> | undefined);
+  if (registry === undefined) throw new Error('loop has no hook registry');
+  return registry;
+}
+
 export async function runWillBeginStepHooks(
   loop: IAgentLoopService,
   firstStepOfTurn = false,
 ): Promise<void> {
-  await loop.hooks.onWillBeginStep.run({
-    turnId: 0,
-    step: 0,
-    firstStepOfTurn,
-    signal: new AbortController().signal,
-  });
+  const registry = stubLoopHookRegistry(loop);
+  await runStepStarting(
+    registry.hook,
+    {
+      turnId: 0,
+      step: firstStepOfTurn ? 1 : 2,
+      messages: loop.rawHistory(),
+      profile: { systemPrompt: loop.getSystemPrompt() },
+    },
+    new AbortController().signal,
+  );
   if ('flushReminders' in loop && typeof loop.flushReminders === 'function') loop.flushReminders();
   else if ('drainNextBatch' in loop && typeof loop.drainNextBatch === 'function') loop.drainNextBatch(loop);
 }
@@ -345,7 +369,9 @@ export function stubToolExecutor(): IAgentToolExecutorService {
     _serviceBrand: undefined,
     executor: new ToolExecutor([]),
     registerHook: () => toDisposable(() => {}),
-    registerLegacyStarting: () => toDisposable(() => {}),
+    registerArgumentRewriter: () => toDisposable(() => {}),
+    registerPermitting: () => toDisposable(() => {}),
+    registerResultSettler: () => toDisposable(() => {}),
     handlers: () => [],
     handler: () => undefined,
     handlerForCall: () => undefined,

@@ -22,7 +22,9 @@ import {
 import { IAgentPlanService } from '#/features/plan/plan';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import type { ExecutableTool, ExecutableToolResult } from '#/tool/toolContract';
+import type { AgentCoreTool } from '#/agent/toolExecutor/toolExecutor';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
+import { stubNativeTool } from '../tools/fixtures/execute-tool';
 import { turnKey } from '#/agent/loop/turnOps';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import {
@@ -1234,7 +1236,7 @@ const SHAPE_TOOL = 'Shape';
 const TIMED_TOOL = 'mcp__probe__timed';
 const DENIED_TOOL = 'mcp__probe__denied';
 
-const SHAPES: Readonly<Record<string, ExecutableToolResult>> = {
+const SHAPES: Readonly<Record<string, AgentToolResultData>> = {
   text: { output: 'plain output' },
   withNote: { output: 'Wrote 8 bytes to out.txt', note: NOTE },
   failedWithNote: { output: 'Permission denied: out.txt', isError: true, note: NOTE },
@@ -1275,22 +1277,19 @@ function shapeCall(id: string, name: string, shape: string) {
   return call(name, { shape }, { id });
 }
 
-function stoppableTool(name: string, started: () => void): ExecutableTool<Record<string, never>> {
-  return {
+function stoppableTool(name: string, started: () => void): AgentCoreTool<Record<string, never>> {
+  return stubNativeTool<Record<string, never>>({
     name,
     description: 'Run until the turn is stopped, then throw.',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
-    resolveExecution: () => ({
-      approvalRule: name,
-      execute: async ({ signal }) => {
-        started();
-        await new Promise<void>((resolve) => {
-          signal.addEventListener('abort', () => resolve(), { once: true });
-        });
-        throw new Error(`the ${name} tool saw the stop and threw`);
-      },
-    }),
-  };
+    execute: async ({ signal }) => {
+      started();
+      await new Promise<void>((resolve) => {
+        signal.addEventListener('abort', () => resolve(), { once: true });
+      });
+      throw new Error(`the ${name} tool saw the stop and threw`);
+    },
+  });
 }
 
 describe('the first request after a resume', () => {

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { createDecorator } from '#/_base/di/instantiation';
-import type { AgentTool } from '#/tool/toolContract';
+import type { NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
 
 import { TOWER_EXEC_MAX_TIMEOUT_MS } from './sandbox';
 
@@ -14,7 +14,7 @@ export const TowerExecToolInputSchema = z.object({
 
 export type TowerExecToolInput = z.infer<typeof TowerExecToolInputSchema>;
 
-export interface ITowerExecTool extends AgentTool<TowerExecToolInput> {
+export interface ITowerExecTool extends NativeAgentTool<TowerExecToolInput> {
   readonly name: typeof TOWER_EXEC_TOOL_NAME;
 }
 

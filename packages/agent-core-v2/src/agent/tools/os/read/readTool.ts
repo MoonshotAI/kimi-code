@@ -1,7 +1,7 @@
 import * as posixPath from 'node:path/posix';
 import * as win32Path from 'node:path/win32';
 
-import { IHostEnvironment } from '#/os/interface/hostEnvironment';
+import { IHostEnvironment, type PathClass } from '#/os/interface/hostEnvironment';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { isTaskOutputFilePath } from '#/agent/task/persist';
@@ -15,6 +15,7 @@ import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { isDaemonFileUrl } from '#/agent/media/mediaRef';
 import { attachmentFileSource, environmentFileSource, withAttachmentLocation, type FileReadSource } from '#/agent/tools/fileReadSource';
+import { toolWorkspaceConfig, toolWorkspaceView } from '#/agent/tools/toolWorkspace';
 import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
 import { unwrapErrorCause } from '#/_base/errors/errors';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
@@ -28,11 +29,17 @@ import {
   tokensForCharCounts,
   type CharWeights,
 } from '@moonshot-ai/core/llm/context-usage';
+import { textToolContent } from '@moonshot-ai/core/tool/tool-executor';
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
 import {
-  ToolAccesses,
-  type ExecutableToolResult,
-  type ToolExecution,
-} from '#/tool/toolContract';
+  failedToolReturn,
+  syntheticToolFailure,
+  type AgentToolPrepared,
+  type AgentToolResultFields,
+} from '#/agent/toolExecutor/toolPrepared';
+import { ToolAccesses } from '#/tool/toolContract';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 import {
   resolvePathAccessPath,
   type WorkspaceConfig,
@@ -56,7 +63,6 @@ import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { READ_MEDIA_FILE_TOOL_NAME } from '#/agent/tools/read-media-file/read-media-file';
 import { readMediaFileContent } from '#/agent/tools/read-media-file/readMediaFileTool';
 import { IAgentReadMediaModeService } from '#/agent/media/readMediaMode';
-import { IImageLimitsService } from '#/agent/media/imageLimits';
 import { mergedReadDescription, MERGED_READ_PARAMETERS } from './mergedDefinition';
 import readDescriptionTemplate from './read.md?raw';
 
@@ -142,7 +148,7 @@ function approximateTokenCount(counts: CharWeights): number {
   );
 }
 
-function rangeTooLarge(page: ReadPage, lineCounts: readonly CharWeights[], tokenLimit: number): ExecutableToolResult {
+function rangeTooLarge(page: ReadPage, lineCounts: readonly CharWeights[], tokenLimit: number): AgentToolResultData {
   const indexes = page.renderedLines.map((_, index) => index);
   if (page.fromTail) indexes.reverse();
   let total: CharWeights = EMPTY_CHAR_WEIGHTS;
@@ -242,6 +248,27 @@ function notUtf8DecodableFileOutput(path: string): string {
   );
 }
 
+export type ReadPrepared = AgentToolPrepared & (
+  | { readonly readKind: 'attachment'; readonly source: FileReadSource }
+  | { readonly readKind: 'plan'; readonly target: PlanFileTarget }
+  | { readonly readKind: 'artifact'; readonly target: PlanFileTarget }
+  | { readonly readKind: 'file'; readonly path: string; readonly expectedGeneration: string | undefined }
+);
+
+function readToolReturn(
+  ctx: { set(fields: Partial<AgentToolResultFields>): void },
+  result: AgentToolResultData,
+): ToolReturn {
+  ctx.set({
+    ...(result.note === undefined ? {} : { note: result.note }),
+    ...(result.truncated === undefined ? {} : { truncated: result.truncated }),
+  });
+  if (result.isError === true) {
+    return failedToolReturn(typeof result.output === 'string' ? result.output : '');
+  }
+  return { content: typeof result.output === 'string' ? textToolContent(result.output) : result.output };
+}
+
 export class ReadTool implements IReadTool {
   declare readonly _serviceBrand: undefined;
   readonly name = READ_TOOL_NAME;
@@ -273,7 +300,6 @@ export class ReadTool implements IReadTool {
     @IAgentScopeContext private readonly agent?: IAgentScopeContext,
     @ITelemetryService private readonly telemetry?: ITelemetryService,
     @IAgentReadMediaModeService private readonly readMediaMode?: IAgentReadMediaModeService,
-    @IImageLimitsService private readonly imageLimits?: IImageLimitsService,
   ) {}
 
   private mediaMerged(): boolean {
@@ -284,25 +310,44 @@ export class ReadTool implements IReadTool {
     return { workspaceDir: view.workDir, additionalDirs: view.additionalDirs };
   }
 
-  async resolveExecution(args: ReadInput): Promise<ToolExecution> {
+  async prepare({ args }: ToolPrepareContext<ReadInput>): Promise<ToolPreparation<ReadPrepared>> {
     if (args.column_offset !== undefined && (args.line_offset ?? 1) < 0) {
-      return { isError: true, output: 'column_offset is only supported for forward reads. Use a positive line_offset or the forward Next Read arguments.' };
+      return syntheticToolFailure(
+        'column_offset is only supported for forward reads. Use a positive line_offset or the forward Next Read arguments.',
+        {
+          approvalRule: this.name,
+          readKind: 'file',
+          path: args.path,
+          expectedGeneration: undefined,
+        },
+      );
     }
-    if (isDaemonFileUrl(args.path)) return this.attachmentExecution(args);
+    if (isDaemonFileUrl(args.path)) {
+      const source = await attachmentFileSource(args.path, this.attachmentStore);
+      return {
+        type: 'execute',
+        prepared: {
+          accesses: ToolAccesses.readFile(source.localPath ?? args.path),
+          description: `Reading ${args.path}`,
+          display: { kind: 'file_io', operation: 'read', path: source.localPath ?? args.path },
+          approvalRule: literalRulePattern(this.name, args.path),
+          matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.path),
+          readKind: 'attachment',
+          source,
+        },
+      };
+    }
     const planTarget = await this.planService?.resolveFile(args.path, 'read');
-    if (planTarget !== undefined) return this.localArtifactExecution(args, planTarget, true);
+    if (planTarget !== undefined) return this.localArtifactPreparation(args, planTarget, true);
     const artifactTarget = this.localOutputTarget(args.path);
-    if (artifactTarget !== undefined) return this.localArtifactExecution(args, artifactTarget, false);
+    if (artifactTarget !== undefined) return this.localArtifactPreparation(args, artifactTarget, false);
     const resolutionLease = await acquireOrWhenReady(this.environment, ['fs']);
     try {
       const inspected = resolutionLease.environment;
       const expectedGeneration = pinnedGeneration(inspected);
-      const view = new EnvironmentWorkspaceView(inspected, {
-        workDir: this.workspaceCtx.workDir,
-        additionalDirs: [...this.workspaceCtx.additionalDirs, ...this.skillCatalog.catalog.getSkillRoots()],
-      });
+      const view = toolWorkspaceView(inspected, this.workspaceCtx, this.skillCatalog);
       const env = { _serviceBrand: undefined, ...view.host, ready: Promise.resolve() };
-      const workspace = this.workspaceConfig(view);
+      const workspace = toolWorkspaceConfig(view);
       const path = resolvePathAccessPath(args.path, {
         env,
         shellPathBridge: view.shellPathBridge,
@@ -310,26 +355,45 @@ export class ReadTool implements IReadTool {
         operation: 'read',
       });
       return {
-        accesses: ToolAccesses.readFile(path),
-        description: `Reading ${args.path}`,
-        display: { kind: 'file_io', operation: 'read', path },
-        approvalRule: literalRulePattern(this.name, path),
-        matchesRule: (ruleArgs) =>
-          matchesPathRuleSubject(ruleArgs, path, {
-            cwd: workspace.workspaceDir,
-            pathClass: env.pathClass,
-            homeDir: env.homeDir,
-          }),
-        execute: ({ signal }) =>
-          withPinnedGenerationFs(this.environment, expectedGeneration, async (fs) => {
-            const eventLog = this.resultTruncation.isWireJournalPath(path);
-            const result = await this.execution(environmentFileSource(fs, path), args, eventLog, signal);
-            return { ...result, spillExempt: true };
-          }),
+        type: 'execute',
+        prepared: {
+          ...this.readMetadata(args.path, path, workspace.workspaceDir, env.pathClass, env.homeDir),
+          readKind: 'file',
+          path,
+          expectedGeneration,
+        },
       };
     } finally {
       resolutionLease.dispose();
     }
+  }
+
+  async execute(
+    ctx: ToolExecuteContext<ReadInput, AgentToolContext, AgentToolFields, ReadPrepared>,
+  ): Promise<ToolReturn> {
+    const { args, prepared, signal } = ctx;
+    ctx.set({ spillExempt: true });
+    if (prepared.readKind === 'attachment') {
+      const result = await this.readSource(ctx, prepared.source, args, false, signal);
+      return withAttachmentLocation(result, prepared.source);
+    }
+    if (prepared.readKind === 'plan') {
+      const { target } = prepared;
+      if ((await this.planService?.resolveFile(target.path, 'read'))?.path !== target.path) {
+        return failedToolReturn('The active plan changed before execution. Retry the tool call.');
+      }
+      return this.readSource(ctx, environmentFileSource(target.fs, target.path), args, false);
+    }
+    if (prepared.readKind === 'artifact') {
+      const { target } = prepared;
+      return this.readSource(ctx, environmentFileSource(target.fs, target.path), args, false);
+    }
+    const { path, expectedGeneration } = prepared;
+    const result = await withPinnedGenerationFs(this.environment, expectedGeneration, (fs) => {
+      const eventLog = this.resultTruncation.isWireJournalPath(path);
+      return this.readSource(ctx, environmentFileSource(fs, path), args, eventLog, signal);
+    });
+    return 'isError' in result ? failedToolReturn(result.output) : result;
   }
 
   private localOutputTarget(path: string): PlanFileTarget | undefined {
@@ -345,59 +409,62 @@ export class ReadTool implements IReadTool {
     return { fs: this.hostFs, path: normalized, environmentPath: { ...environmentPath, separator: environmentPath.sep, delimiter: environmentPath.delimiter }, pathClass: this.hostEnvironment.pathClass };
   }
 
-  private localArtifactExecution(args: ReadInput, target: PlanFileTarget, planFile: boolean): ToolExecution {
-    const { path } = target;
+  private readMetadata(
+    displayPath: string,
+    path: string,
+    cwd: string,
+    pathClass: PathClass,
+    homeDir?: string,
+  ): AgentToolPrepared {
     return {
       accesses: ToolAccesses.readFile(path),
-      description: `Reading ${args.path}`,
+      description: `Reading ${displayPath}`,
       display: { kind: 'file_io', operation: 'read', path },
       approvalRule: literalRulePattern(this.name, path),
       matchesRule: (ruleArgs) => matchesPathRuleSubject(ruleArgs, path, {
-        cwd: target.environmentPath.dirname(path), pathClass: target.pathClass,
+        cwd,
+        pathClass,
+        ...(homeDir === undefined ? {} : { homeDir }),
       }),
-      execute: async () => {
-        if (planFile && (await this.planService?.resolveFile(path, 'read'))?.path !== path) {
-          return { isError: true, output: 'The active plan changed before execution. Retry the tool call.' };
-        }
-        return { ...await this.execution(environmentFileSource(target.fs, path), args, false), spillExempt: true };
+    };
+  }
+
+  private localArtifactPreparation(
+    args: ReadInput,
+    target: PlanFileTarget,
+    planFile: boolean,
+  ): ToolPreparation<ReadPrepared> {
+    const { path } = target;
+    return {
+      type: 'execute',
+      prepared: {
+        ...this.readMetadata(args.path, path, target.environmentPath.dirname(path), target.pathClass),
+        readKind: planFile ? 'plan' : 'artifact',
+        target,
       },
     };
   }
 
-  private async attachmentExecution(args: ReadInput): Promise<ToolExecution> {
-    const source = await attachmentFileSource(args.path, this.attachmentStore);
-    return {
-      accesses: ToolAccesses.readFile(source.localPath ?? args.path),
-      description: `Reading ${args.path}`,
-      display: { kind: 'file_io', operation: 'read', path: source.localPath ?? args.path },
-      approvalRule: literalRulePattern(this.name, args.path),
-      matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.path),
-      execute: async ({ signal }) => ({
-        ...withAttachmentLocation(await this.execution(source, args, false, signal), source),
-        spillExempt: true,
-      }),
-    };
-  }
-
-  private async execution(
+  private async readSource(
+    ctx: { set(fields: Partial<AgentToolResultFields>): void },
     source: FileReadSource,
     args: ReadInput,
     eventLog: boolean,
     signal?: AbortSignal,
-  ): Promise<ExecutableToolResult> {
+  ): Promise<ToolReturn> {
     try {
       let head: HostFileHead;
       try {
         head = await source.readHead(MEDIA_SNIFF_BYTES);
       } catch (error) {
         if (isHostFsNotFound(error) || isHostFsNotDirectory(error)) {
-          return { isError: true, output: `"${args.path}" does not exist.` };
+          return failedToolReturn(`"${args.path}" does not exist.`);
         }
         throw error;
       }
       const { stat, bytes: header } = head;
       if (!stat.isFile) {
-        return { isError: true, output: `"${args.path}" is not a file.` };
+        return failedToolReturn(`"${args.path}" is not a file.`);
       }
 
       const merged = this.mediaMerged();
@@ -408,14 +475,12 @@ export class ReadTool implements IReadTool {
         const capabilities = this.profile.getModelCapabilities();
         const supported = kind === 'image' ? capabilities?.image_in === true : capabilities?.video_in === true;
         if (!supported) {
-          return {
-            isError: true,
-            output: `"${args.path}" is ${article} ${kind} file. The current model does not support ${kind} input (missing ${kind}_in capability), so this agent cannot view it. Only text files can be read.`,
-          };
+          return failedToolReturn(
+            `"${args.path}" is ${article} ${kind} file. The current model does not support ${kind} input (missing ${kind}_in capability), so this agent cannot view it. Only text files can be read.`,
+          );
         }
-        if (merged && this.attachmentStore !== undefined && this.imageLimits !== undefined) {
-          return await readMediaFileContent(args, source, this.attachmentStore, {
-            imageLimits: this.imageLimits,
+        if (merged && this.attachmentStore !== undefined) {
+          return await readMediaFileContent(ctx, args, source, this.attachmentStore, {
             telemetry: this.telemetry,
             signal,
           });
@@ -423,12 +488,11 @@ export class ReadTool implements IReadTool {
         const mediaToolAvailable =
           this.toolRegistry.resolve(READ_MEDIA_FILE_TOOL_NAME) !== undefined &&
           this.toolPolicy.isToolActive(READ_MEDIA_FILE_TOOL_NAME);
-        return {
-          isError: true,
-          output: mediaToolAvailable
+        return failedToolReturn(
+          mediaToolAvailable
             ? `"${args.path}" is ${article} ${kind} file. Only text files can be read; use ReadMediaFile for image and video files.`
             : `"${args.path}" is ${article} ${kind} file. Only text files can be read.`,
-        };
+        );
       }
 
       const detection = detectTextEncoding(header);
@@ -437,13 +501,11 @@ export class ReadTool implements IReadTool {
       let lossyDecoding = false;
       if (!detection.seemsBinary && detection.encoding !== 'utf-8') {
         if (stat.size > TRANSCODE_MAX_BYTES) {
-          return {
-            isError: true,
-            output:
-              `"${args.path}" is ${encodingDisplayName(detection.encoding)} text but too large to transcode ` +
+          return failedToolReturn(
+            `"${args.path}" is ${encodingDisplayName(detection.encoding)} text but too large to transcode ` +
               `(${String(stat.size)} bytes > ${String(TRANSCODE_MAX_BYTES)}). ` +
               'Convert it to UTF-8 first (e.g. with `iconv`).',
-          };
+          );
         }
         const bytes = await source.readBytes();
         let decoded: string;
@@ -458,10 +520,7 @@ export class ReadTool implements IReadTool {
         const decodedContent = splitLinesKeepingTerminator(decoded);
         readLines = () => decodedLines(decodedContent);
       } else if (fileType.kind === 'unknown') {
-        return {
-          isError: true,
-          output: notReadableFileOutput(args.path, merged),
-        };
+        return failedToolReturn(notReadableFileOutput(args.path, merged));
       } else {
         readLines = () => source.readLines();
       }
@@ -478,33 +537,30 @@ export class ReadTool implements IReadTool {
         mediaMerged: merged,
       };
       const lineOffset = args.line_offset ?? 1;
-      if (lineOffset >= 0) return await this.readForward(readLines(), request);
+      if (lineOffset >= 0) return readToolReturn(ctx, await this.readForward(readLines(), request));
       const rereadsFile = detectedEncoding === undefined && (args.n_lines ?? Infinity) < -lineOffset;
       const result = await this.readTail(readLines, request);
       if (!result.isError && rereadsFile) {
         const currentStat = await source.stat();
         if (!currentStat.isFile || currentStat.size !== stat.size ||
           currentStat.mtimeMs !== stat.mtimeMs || currentStat.ino !== stat.ino) {
-          return { isError: true, output: 'File changed while reading its tail. Retry Read with the updated file.' };
+          return failedToolReturn('File changed while reading its tail. Retry Read with the updated file.');
         }
       }
-      return result;
+      return readToolReturn(ctx, result);
     } catch (error) {
       if (signal?.aborted) throw error;
       if (isTextDecodeError(error)) {
-        return { isError: true, output: notUtf8DecodableFileOutput(args.path) };
+        return failedToolReturn(notUtf8DecodableFileOutput(args.path));
       }
-      return {
-        isError: true,
-        output: error instanceof Error ? error.message : String(error),
-      };
+      return failedToolReturn(error instanceof Error ? error.message : String(error));
     }
   }
 
   private async readForward(
     lines: AsyncIterable<string>,
     request: ReadRequest,
-  ): Promise<ExecutableToolResult> {
+  ): Promise<AgentToolResultData> {
     const { args, maxChars } = request;
     const lineOffset = args.line_offset ?? 1;
     const columnOffset = args.column_offset ?? 0;
@@ -573,7 +629,7 @@ export class ReadTool implements IReadTool {
     });
   }
 
-  private finishPage(page: ReadPage): ExecutableToolResult {
+  private finishPage(page: ReadPage): AgentToolResultData {
     const { args, maxChars, tokenLimit, maxCharsLimit, eventLog, detectedEncoding, lossyDecoding } = page.request;
     let first = 0;
     let end = page.renderedLines.length;
@@ -682,7 +738,7 @@ export class ReadTool implements IReadTool {
       }
       if (count === 0) {
         if (!complete) {
-          const recovery: ExecutableToolResult = {
+          const recovery: AgentToolResultData = {
             isError: true,
             output: 'No complete line fits. Continue with the forward Next Read.',
             note,
@@ -710,7 +766,7 @@ export class ReadTool implements IReadTool {
   private async readTail(
     readLines: () => AsyncIterable<string>,
     request: ReadRequest,
-  ): Promise<ExecutableToolResult> {
+  ): Promise<AgentToolResultData> {
     const { args, maxChars } = request;
     const lineOffset = args.line_offset ?? 1;
     const requestedLines = args.n_lines ?? Infinity;

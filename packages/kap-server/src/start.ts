@@ -47,7 +47,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { installErrorHandler } from './error-handler';
 import { trackHttpConnections } from './httpConnections';
 import { createInstanceRegistry, type InstanceRegistration } from './instanceRegistry';
-import { transformOpenApiDocument } from './openapi/transforms';
+import { transformAsyncApiDocument, transformOpenApiDocument } from './openapi/transforms';
 import { registerRequestLogging } from './requestLogging';
 import { resolveRequestId } from './request-id';
 import { registerApiV1Routes } from './routes/registerApiV1Routes';
@@ -369,6 +369,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   const app = Fastify({
     loggerInstance: logger,
     disableRequestLogging: true,
+    routerOptions: { maxParamLength: 256 },
     genReqId: (req) => resolveRequestId(req.headers),
   }) as unknown as FastifyInstance;
   app.server.requestTimeout = 0;
@@ -705,7 +706,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     app.get('/asyncapi.json', async (_req, reply) => {
       return reply
         .type('application/json')
-        .send(createAsyncApiDocument({ version: serverVersion, serverHost: host }));
+        .send(transformAsyncApiDocument(createAsyncApiDocument({ version: serverVersion, serverHost: host })));
     });
 
     app.get('/openapi.json', async (_req, reply) => {

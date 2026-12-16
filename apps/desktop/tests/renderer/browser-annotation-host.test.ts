@@ -1,15 +1,32 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ref } from 'vue';
 import type { ComposerEditorApi } from '@moonshot-ai/app-composer/runtime';
 import type { BrowserReferenceComposerTarget } from '@moonshot-ai/app-components';
 import type { BrowserCapture } from '@moonshot-ai/app-core/browser-reference';
+import { createKimiI18n } from '@moonshot-ai/app-i18n';
 
 const dialogs = vi.hoisted(() => ({
-  handlers: null as null | { onConfirm(value?: string): void; onAuxiliary(value?: string): void; onCancel(): void },
+  useRealAdapter: false,
+  handlers: null as null | { id: string; onConfirm(value?: string, checked?: boolean): void; onAuxiliary(value?: string, checked?: boolean): void; onCancel(): void },
   show: vi.fn(), dispose: vi.fn(), release: vi.fn(),
 }));
 
+const hostPlatform = vi.hoisted(() => ({ macos: false }));
+vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@moonshot-ai/app-core/lib')>()),
+  get isMacosDesktop() { return hostPlatform.macos; },
+}));
 vi.mock('@moonshot-ai/app-ui', () => ({ registerExternalMenuSurface: () => dialogs.release }));
-vi.mock('../../src/renderer/lib/browserOverlayDialog', () => ({ registerBrowserOverlayDialog: (handlers: NonNullable<typeof dialogs.handlers>) => { dialogs.handlers = handlers; return { available: true, show: dialogs.show, dispose: dialogs.dispose }; } }));
+vi.mock('../../src/renderer/lib/browserOverlayDialog', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/lib/browserOverlayDialog')>();
+  return {
+    registerBrowserOverlayDialog: (handlers: NonNullable<typeof dialogs.handlers>) => {
+      if (dialogs.useRealAdapter) return actual.registerBrowserOverlayDialog(handlers);
+      dialogs.handlers = handlers;
+      return { available: true, show: dialogs.show, dispose: dialogs.dispose };
+    },
+  };
+});
 
 import { createBrowserAnnotationHost } from '../../src/renderer/lib/browserAnnotationHost';
 
@@ -23,15 +40,81 @@ const reference = { id: 'ref-example', captureId: capture.id, comment: 'Original
 
 beforeEach(() => {
   vi.clearAllMocks();
+  dialogs.useRealAdapter = false;
   dialogs.handlers = null;
   vi.stubGlobal('document', { activeElement: null, documentElement: {} });
   vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: () => '' }));
-  vi.stubGlobal('window', { localStorage: { length: 0 }, matchMedia: () => ({ matches: false }), kimiDesktop: { browserCollectAnnotationAssets: vi.fn(async () => {}), browserPickAnnotation: vi.fn(), browserCancelAnnotationPick: vi.fn(), browserReadAnnotationAsset: vi.fn(), browserCompleteAnnotationCapture: vi.fn(async () => {}), browserShowAnnotation: vi.fn(), browserHideAnnotation: vi.fn() } });
+  vi.stubGlobal('window', { localStorage: { length: 0 }, matchMedia: () => ({ matches: false }), requestAnimationFrame: (cb: () => void) => { cb(); return 1; }, kimiDesktop: { browserCollectAnnotationAssets: vi.fn(async () => {}), browserPickAnnotation: vi.fn(), browserCancelAnnotationPick: vi.fn(), browserReadAnnotationAsset: vi.fn(), browserCompleteAnnotationCapture: vi.fn(async () => {}), browserShowAnnotation: vi.fn(), browserHideAnnotation: vi.fn() } });
 });
 
 function host(notify = vi.fn()) {
   return createBrowserAnnotationHost({ context: () => 'session-a', revealBrowser: () => false, t: (key) => key, notify })!;
 }
+
+describe('browser annotation pill editing and locating', () => {
+  it('opens pill edits anchored to the pill and saves comments without requiring a live browser page', async () => {
+    const bridge = picker();
+    const editorHost = host();
+    const anchor = { x: 80, y: 660, width: 140, height: 24 };
+    const withScreenshot = { ...capture, screenshot: { attachmentId: 'shot', crop: { x: 0, y: 0, width: 800, height: 600 }, pixelWidth: 800, pixelHeight: 600 } };
+    const reactiveCapture = ref<BrowserCapture[]>([withScreenshot]).value[0]!;
+    const editing = editorHost.edit(reference, reactiveCapture, undefined, false, undefined, anchor);
+    const shown = dialogs.show.mock.lastCall?.[0];
+    expect(() => structuredClone(shown)).not.toThrow();
+    expect(structuredClone(shown)).toEqual(shown);
+    expect(shown).toEqual(expect.objectContaining({
+      title: withScreenshot.label,
+      annotation: expect.objectContaining({ capture: withScreenshot }),
+      placementSource: 'anchor',
+      anchor,
+      input: expect.objectContaining({ value: 'Original comment' }),
+      checkbox: expect.objectContaining({ checked: true }),
+    }));
+    (dialogs.handlers as unknown as { onConfirm(value?: string, checked?: boolean): void }).onConfirm('Updated comment', false);
+    await expect(editing).resolves.toEqual({ comment: 'Updated comment', locate: false, includeScreenshot: false });
+    expect(bridge.browserShowAnnotation).not.toHaveBeenCalled();
+    editorHost.dispose();
+  });
+
+  it('opens newly picked annotations anchored to the page element', async () => {
+    const bridge = picker();
+    const anchor = { x: 700, y: 200, width: 100, height: 30 };
+    bridge.browserPickAnnotation.mockResolvedValue({ capture, anchor });
+    const editorHost = host();
+    editorHost.registerTarget(target('origin').value);
+    const picking = editorHost.beginPick('page');
+    await vi.waitFor(() => expect(dialogs.handlers).not.toBeNull());
+    expect(dialogs.show).toHaveBeenCalledWith(expect.objectContaining({ placementSource: 'page', anchor }));
+    dialogs.handlers!.onConfirm('New comment');
+    await picking;
+    editorHost.dispose();
+  });
+
+  it('reveals the tab and retries locating when the page is initially hidden', async () => {
+    const bridge = picker();
+    const revealBrowser = vi.fn((id: string) => id === 'page');
+    bridge.browserShowAnnotation
+      .mockResolvedValueOnce({ located: false, browserId: 'page' })
+      .mockResolvedValueOnce({ located: true, browserId: 'page' });
+    const editorHost = createBrowserAnnotationHost({ context: () => 'session-a', revealBrowser, t: (key) => key, notify: vi.fn() })!;
+    await expect(editorHost.locate(capture)).resolves.toBe(true);
+    expect(revealBrowser).toHaveBeenCalledExactlyOnceWith('page');
+    expect(bridge.browserShowAnnotation).toHaveBeenCalledTimes(2);
+    editorHost.dispose();
+  });
+
+  it('degrades to false when the tab is closed or locating fails', async () => {
+    const bridge = picker();
+    const revealBrowser = vi.fn(() => false);
+    const editorHost = createBrowserAnnotationHost({ context: () => 'session-a', revealBrowser, t: (key) => key, notify: vi.fn() })!;
+    bridge.browserShowAnnotation.mockResolvedValueOnce({ located: false });
+    await expect(editorHost.locate(capture)).resolves.toBe(false);
+    expect(revealBrowser).not.toHaveBeenCalled();
+    bridge.browserShowAnnotation.mockRejectedValueOnce(new Error('tab destroyed'));
+    await expect(editorHost.locate(capture)).resolves.toBe(false);
+    editorHost.dispose();
+  });
+});
 
 describe('browser annotation screenshot recovery controls', () => {
   it('shows the screenshot failure and retries without discarding the edited comment', async () => {
@@ -66,6 +149,65 @@ describe('browser annotation screenshot recovery controls', () => {
     dialogs.handlers!.onAuxiliary('Late comment');
     await expect(result).resolves.toBeNull();
     expect(dialogs.dispose).toHaveBeenCalledOnce();
+    expect(dialogs.release).toHaveBeenCalledOnce();
+    editorHost.dispose();
+  });
+
+  it('requests overlay dismissal on outside mousedown and only cancels once the overlay closes', async () => {
+    dialogs.useRealAdapter = true;
+    let outsidePointer: (() => void) | undefined;
+    let closedListener: ((payload: { dialogId: string; reason: 'dismiss' }) => void) | undefined;
+    const openDialog = vi.fn();
+    const closeDialog = vi.fn();
+    const dismissDialog = vi.fn();
+    vi.stubGlobal('document', {
+      activeElement: null,
+      documentElement: {},
+      addEventListener: vi.fn((type: string, cb: () => void) => {
+        if (type === 'mousedown') outsidePointer = cb;
+      }),
+      removeEventListener: vi.fn(),
+    });
+    vi.stubGlobal('window', {
+      innerWidth: 1200,
+      innerHeight: 800,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      localStorage: { length: 0 },
+      matchMedia: () => ({ matches: false }),
+      kimiDesktop: {
+        browserCollectAnnotationAssets: vi.fn(async () => {}),
+        browserPickAnnotation: vi.fn(),
+        browserCancelAnnotationPick: vi.fn(),
+        browserReadAnnotationAsset: vi.fn(),
+        browserCompleteAnnotationCapture: vi.fn(async () => {}),
+        browserShowAnnotation: vi.fn(),
+        browserHideAnnotation: vi.fn(),
+        browserOverlayOpenDialog: openDialog,
+        browserOverlayCloseDialog: closeDialog,
+        browserOverlayDismissDialog: dismissDialog,
+        onBrowserOverlayDialogAction: () => () => {},
+        onBrowserOverlayDialogClosed: (cb: typeof closedListener) => {
+          closedListener = cb;
+          return () => {};
+        },
+      },
+    });
+    const editorHost = host();
+    let settled: unknown = 'pending';
+    const result = editorHost.edit(reference, capture, undefined, false);
+    void result.then((value) => { settled = value; });
+    const dialogId = openDialog.mock.lastCall?.[0].dialogId as string;
+
+    outsidePointer?.();
+    await Promise.resolve();
+    expect(dismissDialog).toHaveBeenCalledExactlyOnceWith(dialogId);
+    expect(settled).toBe('pending');
+    expect(closeDialog).not.toHaveBeenCalled();
+    expect(dialogs.release).not.toHaveBeenCalled();
+
+    closedListener?.({ dialogId, reason: 'dismiss' });
+    await expect(result).resolves.toBeNull();
     expect(dialogs.release).toHaveBeenCalledOnce();
     editorHost.dispose();
   });
@@ -170,6 +312,31 @@ describe('browser capture origin', () => {
     await picking;
     expect(dialogs.show).not.toHaveBeenCalled();
     editorHost.dispose();
+  });
+
+  it.each([
+    { macos: true, locale: 'zh' as const, modifierKey: 'Meta', symbol: '⌘' },
+    { macos: false, locale: 'zh' as const, modifierKey: 'Alt', symbol: 'Alt' },
+    { macos: true, locale: 'en' as const, modifierKey: 'Meta', symbol: '⌘' },
+    { macos: false, locale: 'en' as const, modifierKey: 'Alt', symbol: 'Alt' },
+  ])('passes the $locale picker hint with $modifierKey on macos=$macos', async ({ macos, locale, modifierKey, symbol }) => {
+    hostPlatform.macos = macos;
+    const bridge = picker();
+    const i18n = createKimiI18n({ locale });
+    const t = (key: string, values?: Record<string, string | number>) => i18n.global.t(key, values ?? {});
+    const editorHost = createBrowserAnnotationHost({ context: () => 'session-a', revealBrowser: () => false, t, notify: vi.fn() })!;
+    editorHost.registerTarget(target('origin').value);
+    const picking = editorHost.beginPick('page');
+    await vi.waitFor(() => expect(bridge.browserPickAnnotation).toHaveBeenCalledOnce());
+    const options = bridge.browserPickAnnotation.mock.calls[0]![1];
+    expect(options.modifierKey).toBe(modifierKey);
+    expect(options.hintLabel).toContain(`${symbol}+`);
+    expect(options.hintLabel).toContain('Esc');
+    expect(options.hintLabel).not.toContain('{modifier}');
+    editorHost.cancelAll();
+    await picking;
+    editorHost.dispose();
+    hostPlatform.macos = false;
   });
 });
 

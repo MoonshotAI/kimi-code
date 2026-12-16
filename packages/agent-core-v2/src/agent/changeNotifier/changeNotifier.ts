@@ -24,7 +24,6 @@ export interface ReloadNotificationGuard {
 export interface IAgentChangeNotifierService {
   readonly _serviceBrand: undefined;
   notifyAgentsMdChanges(): Promise<void>;
-  notifySkillChanges(): Promise<void>;
   notifySubagentChanges(input?: SubagentChangesInput): Promise<void>;
   notifyWorkspaceDirsChanges(): Promise<void>;
   notifyAllChanges(input?: SubagentChangesInput): Promise<void>;

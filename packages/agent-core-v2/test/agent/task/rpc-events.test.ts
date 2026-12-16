@@ -32,7 +32,7 @@ import {
   type TestAgentInput,
 } from '../../harness';
 import { submitPromptTurn } from '../loop/stubs';
-import { executeTool } from '../../tools/fixtures/execute-tool';
+import { runNativeTool as executeTool } from '../../tools/fixtures/execute-tool';
 import {
   restoreTaskHistory,
   startAgentTaskInLoop,
@@ -804,10 +804,13 @@ describe('AgentTaskService — notification delivery', () => {
     const canFinish = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const hook = loop.hooks.onWillBeginStep.register('test-notification-undo', async (_hookCtx, next) => {
-      markStarted();
-      await canFinish;
-      await next();
+    const hook = loop.addLoopHook({
+      id: 'test-notification-undo',
+      point: 'step.starting',
+      hook: async () => {
+        markStarted();
+        await canFinish;
+      },
     });
     try {
       ctx.appendTurnExchange('kept prompt', 'kept answer');
