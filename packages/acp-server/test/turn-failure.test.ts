@@ -396,8 +396,6 @@ describe('a turn that fails after the editor asked to cancel it', () => {
       skills: [],
       hostCommands: [],
       agentStartedTurnIds: new Set<number>(),
-      steeredPromptIds: new Set<string>(),
-      steeredTurnIds: new Set<number>(),
       pendingPromptAborts: new Set(),
       terminalsAwaitingCall: [],
       conn: { sessionUpdate: async () => {} },
@@ -723,5 +721,115 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
 
     agentEvent('turn.ended', { turnId: 3, reason: 'completed', continuation: 'none' });
     await expect(promptAnswer).resolves.toEqual({ stopReason: 'end_turn' });
+  });
+
+  test('ignores late steer RPC responses for finished turns, uses unique promptIds across sessions, and cancels pending steered turns', async () => {
+    const createHarness = async () => {
+      const agentListeners = new Map<string, (event: unknown) => void>();
+      const unsubscribed = { dispose: () => {} };
+      const launchResolvers: Array<(launched: { turn_id: number }) => void> = [];
+      const steerResolvers: Array<(result: { turn_id: number; steered: boolean; state: string; prompt_id: string; created_at: string }) => void> = [];
+      const steerPromptIds: string[] = [];
+      const cancels: unknown[] = [];
+      const agent = {
+        events: {
+          on: (name: string, listener: (event: unknown) => void) => {
+            agentListeners.set(name, listener);
+            return unsubscribed;
+          },
+        },
+        prompt: () =>
+          new Promise<{ turn_id: number }>((resolve) => {
+            launchResolvers.push(resolve);
+          }),
+        steer: (input: { promptId: string }) =>
+          new Promise<{ turn_id: number; steered: boolean; state: string; prompt_id: string; created_at: string }>((resolve) => {
+            steerPromptIds.push(input.promptId);
+            steerResolvers.push(resolve);
+          }),
+        cancel: async (target?: unknown) => {
+          cancels.push(target);
+        },
+        getModel: async () => 'k2',
+        getThinking: async () => 'off',
+      };
+      const handle = {
+        agent: () => agent,
+        events: { on: () => unsubscribed },
+        interactions: { list: async () => [] },
+        skills: { list: async () => [] },
+      };
+      const session = new AcpSession(
+        { sessionUpdate: async () => {} } as unknown as SessionArgs[0],
+        { session: () => handle, global: { kosong: { listModels: async () => [] } } } as unknown as SessionArgs[1],
+        'session-test',
+        { onTerminalCreated: () => () => {} } as unknown as SessionArgs[3],
+        false,
+        undefined,
+        () => ({ subscribe: () => unsubscribed }) as unknown as ReturnType<SessionArgs[6]>,
+      );
+      await session.init();
+      return {
+        session,
+        launchResolvers,
+        steerResolvers,
+        steerPromptIds,
+        cancels,
+        agentEvent: (name: string, event: unknown) => agentListeners.get(name)?.(event),
+      };
+    };
+
+    const h1 = await createHarness();
+    const prompt1 = h1.session.prompt([{ type: 'text', text: 'First prompt' }]);
+    await vi.waitFor(() => expect(h1.launchResolvers).toHaveLength(1));
+    h1.launchResolvers[0]!({ turn_id: 1 });
+    h1.agentEvent('turn.started', { turnId: 1, origin: { kind: 'user' } });
+
+    const steer1 = h1.session.steer([{ type: 'text', text: 'Steer 1' }]);
+    await vi.waitFor(() => expect(h1.steerPromptIds).toHaveLength(1));
+    h1.agentEvent('turn.started', { turnId: 2, origin: { kind: 'user' }, promptId: h1.steerPromptIds[0] });
+    h1.agentEvent('turn.ended', { turnId: 1, reason: 'completed', continuation: 'turn' });
+    h1.agentEvent('turn.ended', { turnId: 2, reason: 'completed', continuation: 'none' });
+    await expect(prompt1).resolves.toEqual({ stopReason: 'end_turn' });
+
+    const prompt2 = h1.session.prompt([{ type: 'text', text: 'Second prompt' }]);
+    await vi.waitFor(() => expect(h1.launchResolvers).toHaveLength(2));
+    h1.launchResolvers[1]!({ turn_id: 3 });
+    h1.agentEvent('turn.started', { turnId: 3, origin: { kind: 'user' } });
+
+    h1.steerResolvers[0]!({ turn_id: 2, steered: true, state: 'running', prompt_id: h1.steerPromptIds[0]!, created_at: '' });
+    await expect(steer1).resolves.toEqual({ outcome: 'injected' });
+
+    h1.agentEvent('turn.ended', { turnId: 3, reason: 'completed', continuation: 'turn' });
+    await expect(prompt2).resolves.toEqual({ stopReason: 'end_turn' });
+
+    const prompt3 = h1.session.prompt([{ type: 'text', text: 'Third prompt' }]);
+    await vi.waitFor(() => expect(h1.launchResolvers).toHaveLength(3));
+    h1.launchResolvers[2]!({ turn_id: 4 });
+    h1.agentEvent('turn.started', { turnId: 4, origin: { kind: 'user' } });
+    const steer3 = h1.session.steer([{ type: 'text', text: 'Steer before cancel' }]);
+    await vi.waitFor(() => expect(h1.steerPromptIds).toHaveLength(2));
+    h1.agentEvent('turn.started', { turnId: 5, origin: { kind: 'user' }, promptId: h1.steerPromptIds[1] });
+
+    h1.session.cancel();
+    expect(h1.cancels).toEqual(expect.arrayContaining([{ turnId: 4 }, { turnId: 5 }]));
+    h1.agentEvent('turn.ended', { turnId: 4, reason: 'cancelled', continuation: 'none' });
+    await expect(prompt3).resolves.toEqual({ stopReason: 'cancelled' });
+    h1.steerResolvers[1]!({ turn_id: 5, steered: false, state: 'queued', prompt_id: h1.steerPromptIds[1]!, created_at: '' });
+    await expect(steer3).resolves.toEqual({ outcome: 'promptRequired', reason: 'noRunningTurn' });
+
+    const h2 = await createHarness();
+    const p = h2.session.prompt([{ type: 'text', text: 'Resumed prompt' }]);
+    await vi.waitFor(() => expect(h2.launchResolvers).toHaveLength(1));
+    h2.launchResolvers[0]!({ turn_id: 10 });
+    const s = h2.session.steer([{ type: 'text', text: 'Resumed steer' }]);
+    await vi.waitFor(() => expect(h2.steerPromptIds).toHaveLength(1));
+    expect(h2.steerPromptIds[0]).not.toBe(h1.steerPromptIds[0]);
+    expect(h2.steerPromptIds[0]).toMatch(/^acp-steer-/);
+    h2.steerResolvers[0]!({ turn_id: 11, steered: true, state: 'running', prompt_id: h2.steerPromptIds[0]!, created_at: '' });
+    await expect(s).resolves.toEqual({ outcome: 'injected' });
+    h2.agentEvent('turn.ended', { turnId: 10, reason: 'completed', continuation: 'turn' });
+    h2.agentEvent('turn.ended', { turnId: 11, reason: 'completed', continuation: 'none' });
+    await expect(p).resolves.toEqual({ stopReason: 'end_turn' });
   });
 });
