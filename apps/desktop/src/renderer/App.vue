@@ -115,7 +115,7 @@ import { OpenShortcutSettingsKey } from './lib/shortcutSettings';
 import type { ShortcutActionId } from '../shared/action-ids';
 import { useAppDialogs, useCliSessionImportNotice, useDebugContextOverlay, useWorkspaceFolderPicker } from '@moonshot-ai/app-client/composables';
 import { useWorkspaceTrust } from '@moonshot-ai/app-client/composables';
-import { useDeviceFs, useSessionViews, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { useDeviceFs, usePinnedOrdering, useSessionViews, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import { isHistoryNavigationAction, shortcutActionById } from './lib/keymap';
 import {
   canOpenInNative,
@@ -238,6 +238,7 @@ const {
   activeLastTurnReason,
   activeSessionTitle,
 } = useSessionViews();
+const { togglePinSession } = usePinnedOrdering();
 const { models, activeModels } = storeToRefs(modelsStore());
 const { pending: modelSwitchConfirmPending } = storeToRefs(modelSwitchConfirmStore());
 const { pending: effortSwitchConfirmPending } = storeToRefs(effortSwitchStore());
@@ -344,7 +345,7 @@ function togglePinFromHeader(id: string): void {
   if (!pinnedSessionIds.value.includes(id)) {
     sidebarRef.value?.revealPinnedSection();
   }
-  client.togglePinSession(id);
+  togglePinSession(id);
 }
 
   const activeDisplayStatus = computed<SessionDisplayStatus>(() => {

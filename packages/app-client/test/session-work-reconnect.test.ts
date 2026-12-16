@@ -252,6 +252,8 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
       startKimiClient();
       const client = useKimiWebClient();
+      const { useSessionViews } = await import('../src/composables/useSessionViews');
+      const { workspaceGroups, pendingBySession } = useSessionViews();
       await client.load();
       await client.selectSession(queued.id);
       expect(handlers).toBeDefined();
@@ -266,7 +268,7 @@ describe('useKimiWebClient session work reconnect baseline', () => {
         },
         { sessionId: interaction.id },
       );
-      expect(client.pendingBySession.value[interaction.id]?.approvals).toBe(1);
+      expect(pendingBySession.value[interaction.id]?.approvals).toBe(1);
       handlers!.onEvent(
         {
           type: 'approvalRequested',
@@ -355,15 +357,15 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       });
 
       const byId = (id: string) =>
-        client.workspaceGroups.value.flatMap((group) => group.sessions).find((item) => item.id === id);
+        workspaceGroups.value.flatMap((group) => group.sessions).find((item) => item.id === id);
       expect(byId(liveTurn.id)?.lastTurnReason).toBe('completed');
       expect(byId(stale.id)?.title).toBe('renamed-while-offline');
       expect(byId(liveTurn.id)?.title).toBe('renamed-live');
       expect(byId(interaction.id)?.pendingInteraction).toBe('none');
       expect(byId(liveInteraction.id)?.pendingInteraction).toBe('question');
-      expect(client.pendingBySession.value[interaction.id]).toBeUndefined();
-      expect(client.pendingBySession.value[liveInteraction.id]?.questions).toBe(1);
-      expect(client.pendingBySession.value[mixedInteraction.id]).toEqual({
+      expect(pendingBySession.value[interaction.id]).toBeUndefined();
+      expect(pendingBySession.value[liveInteraction.id]?.questions).toBe(1);
+      expect(pendingBySession.value[mixedInteraction.id]).toEqual({
         approvals: 1,
         questions: 1,
       });
@@ -535,6 +537,8 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
       startKimiClient();
       const client = useKimiWebClient();
+      const { useSessionViews } = await import('../src/composables/useSessionViews');
+      const { pendingBySession } = useSessionViews();
       await client.load();
       await client.selectSession(target.id);
       expect(handlers).toBeDefined();
@@ -562,13 +566,13 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       );
       await new Promise((resolve) => setTimeout(resolve, 150));
       await vi.waitFor(() =>
-        expect(client.pendingBySession.value[target.id]?.approvals).toBe(1),
+        expect(pendingBySession.value[target.id]?.approvals).toBe(1),
       );
 
       handlers!.onAgentState?.(target.id, 'main', agentState('running'));
 
       await vi.waitFor(() =>
-        expect(client.pendingBySession.value[target.id]?.approvals).toBe(1),
+        expect(pendingBySession.value[target.id]?.approvals).toBe(1),
       );
 
       handlers!.onEvent(
@@ -582,7 +586,7 @@ describe('useKimiWebClient session work reconnect baseline', () => {
         { sessionId: target.id },
       );
       await vi.waitFor(() =>
-        expect(client.pendingBySession.value[target.id]?.approvals ?? 0).toBe(0),
+        expect(pendingBySession.value[target.id]?.approvals ?? 0).toBe(0),
       );
     } finally {
       connection.close();
@@ -766,6 +770,8 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       const { notificationsStore } = await import('../src/stores/notifications');
       const notifySpy = vi.spyOn(notificationsStore(), 'maybeNotifyApproval');
       const client = useKimiWebClient();
+      const { useSessionViews } = await import('../src/composables/useSessionViews');
+      const { pendingBySession } = useSessionViews();
       await client.load();
       await client.selectSession(target.id);
       expect(handlers).toBeDefined();
@@ -781,7 +787,7 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       handlers!.onEvent({ type: 'interactionsReset', sessionId: target.id }, meta);
       requestApproval('inter-1', 'main');
       await vi.waitFor(() =>
-        expect(client.pendingBySession.value[target.id]?.approvals).toBe(1),
+        expect(pendingBySession.value[target.id]?.approvals).toBe(1),
       );
       expect(notifySpy).toHaveBeenCalledTimes(1);
       expect(notifySpy).toHaveBeenLastCalledWith(expect.objectContaining({ approvalId: 'inter-1' }));
@@ -790,7 +796,7 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       requestApproval('inter-1', 'main');
       requestApproval('inter-2', 'agent-detail-1');
       await vi.waitFor(() =>
-        expect(client.pendingBySession.value[target.id]?.approvals).toBe(2),
+        expect(pendingBySession.value[target.id]?.approvals).toBe(2),
       );
       expect(notifySpy).toHaveBeenCalledTimes(2);
       expect(notifySpy).toHaveBeenLastCalledWith(expect.objectContaining({ approvalId: 'inter-2' }));
@@ -806,12 +812,12 @@ describe('useKimiWebClient session work reconnect baseline', () => {
         meta,
       );
       await vi.waitFor(() =>
-        expect(client.pendingBySession.value[target.id]?.approvals).toBe(1),
+        expect(pendingBySession.value[target.id]?.approvals).toBe(1),
       );
 
       handlers!.onEvent({ type: 'interactionsReset', sessionId: target.id }, meta);
       await vi.waitFor(() =>
-        expect(client.pendingBySession.value[target.id]).toBeUndefined(),
+        expect(pendingBySession.value[target.id]).toBeUndefined(),
       );
     } finally {
       connection.close();
