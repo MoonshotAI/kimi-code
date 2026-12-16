@@ -1,5 +1,6 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { Service } from '#/_base/di/service';
+import { Emitter, type Event } from '#/_base/event';
 import { defineState } from '#/state/state';
 import { userCancellationReason } from '#/_base/utils/abort';
 import { escapeXml } from '#/_base/utils/xml-escape';
@@ -71,6 +72,9 @@ export const shellCommandTasksKey = defineState<Map<string, string>>(
 export class AgentShellCommandService extends Service implements IAgentShellCommandService {
   declare readonly _serviceBrand: undefined;
   private readonly shellCommandControllers = new Map<string, AgentToolExecutionHandler>();
+  private foregroundRuns = 0;
+  private readonly _onDidFinishForegroundCommand = this._register(new Emitter<void>());
+  readonly onDidFinishForegroundCommand: Event<void> = this._onDidFinishForegroundCommand.event;
 
   constructor(
     @IAgentToolExecutorService private readonly toolExecutor: IAgentToolExecutorService,
@@ -130,6 +134,7 @@ export class AgentShellCommandService extends Service implements IAgentShellComm
       }
     });
     try {
+      this.foregroundRuns += 1;
       const response = await handler;
       const output = response.content.map((part) => part.type === 'text' ? part.text : '').join('');
       if (isToolDetachAck(response)) {
@@ -198,11 +203,17 @@ export class AgentShellCommandService extends Service implements IAgentShellComm
         is_error: isError,
         backgrounded,
       });
+      this.foregroundRuns -= 1;
+      this._onDidFinishForegroundCommand.fire();
     }
   }
 
   cancel(commandId: string): void {
     void this.shellCommandControllers.get(commandId)?.stop(userCancellationReason());
+  }
+
+  hasForegroundCommand(): boolean {
+    return this.foregroundRuns > 0;
   }
 
   private appendShellInput(command: string): void {
