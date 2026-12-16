@@ -1,11 +1,4 @@
 
-import type {
-  AppConfig,
-  AppSession,
-  GitStatusEntry,
-  KimiClientState,
-  ThinkingLevel,
-} from '@moonshot-ai/app-core/api';
 import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
 
 export type { GitStatusEntry } from '@moonshot-ai/app-core/api';
@@ -56,38 +49,3 @@ export interface QueuedPrompt extends PromptEnvelope {
 }
 
 export type ManagedMembership = 'member' | 'free' | null;
-
-export interface ExtendedState extends KimiClientState {
-  serverVersion: string;
-  dangerousBypassAuth: boolean;
-  backend: 'v1' | 'v2';
-  experimentalFlags: Record<string, boolean>;
-  webTitle: string;
-  thinking: ThinkingLevel | undefined;
-  draftThinkingExplicit: boolean;
-  thinkingBySession: Record<string, ThinkingLevel>;
-  pendingThinkingBySession: Record<string, number>;
-  planModeBySession: Record<string, boolean>;
-  planArmedBySession: Record<string, boolean>;
-  pendingPlanBySession: Record<string, number>;
-  swarmModeBySession: Record<string, boolean>;
-  pendingSwarmBySession: Record<string, number>;
-  towerModeBySession: Record<string, boolean>;
-  pendingTowerBySession: Record<string, number>;
-  goalModeBySession: Record<string, boolean>;
-  gitStatusBySession: Record<string, GitStatusEntry>;
-  availableOpenInApps: string[];
-  config: AppConfig | null;
-  sessionsFullyLoaded: boolean;
-  flatSessionsNextPageToken: string | null;
-  flatSessionsHasMore: boolean;
-  flatSessionsLoading: boolean;
-  flatSessionsLoadingMore: boolean;
-  flatSessionsSeeded: boolean;
-  doneSessions: AppSession[];
-  doneSessionsNextPageToken: string | null;
-  doneSessionsHasMore: boolean;
-  doneSessionsLoading: boolean;
-  doneSessionsLoadingMore: boolean;
-  doneSessionsSeeded: boolean;
-}

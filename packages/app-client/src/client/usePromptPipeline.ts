@@ -112,7 +112,7 @@ export function usePromptPipeline(deps: PromptPipelineDeps) {
     watchDraftEntry,
   } = deps;
   const { pushOperationFailure } = useWarningActions();
-  const { visibleWorkspace, mergedWorkspaces } = useWorkspaceViews();
+  const { activeWorkspaceId, visibleWorkspace, mergedWorkspaces } = useWorkspaceViews();
   const pushSendFailure = createSendFailureNotifier({
     pushOperationFailure,
     mapSendAuthFailure,
@@ -819,6 +819,22 @@ export function usePromptPipeline(deps: PromptPipelineDeps) {
     flushQueueHead(sid);
   }
 
+  async function sendTowerPrompt(text: string, editText?: string): Promise<void> {
+    const sid = sessionsStore().activeSessionId;
+    if (!sid) {
+      const wsId = activeWorkspaceId.value;
+      if (!wsId) return;
+      await startSessionAndSendPrompt(wsId, createPromptEnvelope({ text }));
+      return;
+    }
+    const busy = activity.value !== 'idle' || promptStore().inFlightBySession[sid] === true;
+    if (busy && (modeStore().towerModeBySession?.[sid] ?? false)) {
+      await steerPrompt(createPromptEnvelope({ text }));
+      return;
+    }
+    await sendPrompt(createPromptEnvelope({ text }), editText);
+  }
+
   async function steerPrompt(
     prompt: PromptEnvelope,
     editText?: string,
@@ -1103,6 +1119,7 @@ export function usePromptPipeline(deps: PromptPipelineDeps) {
     wouldEnqueuePrompt,
     wouldSteerPrompt,
     sendPrompt,
+    sendTowerPrompt,
     resumeQueueIfIdle,
     steerPrompt,
     steerQueued,
