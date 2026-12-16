@@ -13,6 +13,7 @@ import { sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 interface QueueActions {
   queued?: QueuedPromptView[];
   onEditQueued: (promptId: string) => Promise<void>;
+  onReorderQueue: (move: { from: number; to: number }) => void;
 }
 
 const mocks = vi.hoisted(() => ({
@@ -84,7 +85,7 @@ vi.mock('@moonshot-ai/app-components', async (importOriginal) => {
     },
   },
   ChatPane: {
-    props: ['queued', 'onEditQueued'],
+    props: ['queued', 'onEditQueued', 'onReorderQueue'],
     setup(props: QueueActions) {
       mocks.queueActions = props;
       return () => h('div', { class: 'chat' });
@@ -318,7 +319,7 @@ function mountShell(options: {
       return () => h('div', { class: 'harness', onTransitionend: motion.onTransitionEnd }, [
         h(ConversationPane, {
           sessionId: activeSessionId.value ?? undefined,
-          queued: options.queued,
+          queued: activeSessionId.value === 'session-a' ? options.queued : undefined,
           supportsReplyFeedback: false,
           status: client.status.value as never,
           rightPanelOpen: panel.panelVisible.value,
@@ -355,6 +356,16 @@ function mountShell(options: {
 }
 
 describe('session switch panel transitions', () => {
+  it('moves the first prompt into the middle before the remaining last prompt', () => {
+    const client = mocks.client as ReturnType<typeof createMockClient>;
+    mountShell({
+      queued: ['a', 'b', 'c'].map(id => ({ id, text: 'same', attachmentCount: 0 })),
+    });
+
+    mocks.queueActions!.onReorderQueue({ from: 0, to: 1 });
+    expect(client.reorderQueue).toHaveBeenCalledExactlyOnceWith('a', 'c');
+  });
+
   it.each([true, false])('restores a queued edit only to its original session after switching (withdrawn: %s)', async (withdrawn) => {
     const client = mocks.client as ReturnType<typeof createMockClient>;
     const withdrawal = deferred<boolean>();
