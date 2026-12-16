@@ -3,7 +3,7 @@ import { createApp, defineComponent, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
-import type { ConversationStatus, Session, WorkspaceGroup } from '../../src/renderer/types';
+import type { ConversationStatus, PinnedEntry, Session, WorkspaceGroup } from '../../src/renderer/types';
 import type { MainView, RcDevice } from '@moonshot-ai/app-core/lib';
 
 vi.mock('@moonshot-ai/app-components', () => ({
@@ -541,5 +541,239 @@ describe('Mobile shell browser back to root list', () => {
 
     expect(host.querySelector<HTMLElement>('.ms-chat-head')!.style.display).toBe('none');
     expect(window.location.search).not.toContain('mView=chat');
+  });
+});
+
+describe('Mobile session list pinned section and pin menus', () => {
+  function mountList(props: Record<string, unknown>): void {
+    app = createApp({
+      render: () =>
+        h(MobileSessionListView, {
+          groups: [],
+          flatSessions: [],
+          pinnedSessions: [],
+          ...props,
+        }),
+    });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.provide(IconResolverKey, () => defineComponent({ setup: () => () => h('svg') }));
+    app.mount(host);
+  }
+
+  function mountShellWithPins(props: Record<string, unknown>): void {
+    setupViewportForShell(false);
+    window.history.replaceState(null, '', '/?rc=1');
+    app = createApp({
+      render: () =>
+        h(MobileAppShell, {
+          groups: [],
+          flatSessions: [],
+          pinnedSessions: [],
+          activeWorkspaceId: 'w1',
+          activeId: '',
+          mainView: 'chat',
+          status: baseStatus,
+          sessionTitle: '',
+          addWorkspaces: async () => true,
+          browseFs: async () => ({ path: '/work', parent: '/', entries: [] }),
+          searchFs: async () => [],
+          getFsHome: async () => ({ home: '/work', recentRoots: [] }),
+          ...props,
+        }),
+    });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.provide(IconResolverKey, () => defineComponent({ setup: () => () => h('svg') }));
+    app.mount(host);
+  }
+
+  function sheetMenuRows(selector = '.msl-sheet-menu .m-sheet-row'): HTMLButtonElement[] {
+    return Array.from(document.querySelectorAll<HTMLButtonElement>(selector));
+  }
+
+  function titlesIn(root: ParentNode | null): string[] {
+    return Array.from(root?.querySelectorAll('.s-title') ?? []).map((el) => el.textContent?.trim() ?? '');
+  }
+
+  it('shows pinned sessions in a pinned section in flat mode without repeating them below', () => {
+    const sPin = { ...makeSession('p1', 'Pinned Old Chat', '2026-12-14T08:00:00.000Z'), workspaceId: 'w1', workspaceName: 'Project A' };
+    const sNormal = { ...makeSession('n1', 'Newer Normal Chat', '2026-12-16T12:00:00.000Z'), workspaceId: 'w1', workspaceName: 'Project A' };
+    const pinnedEntries: PinnedEntry[] = [{ key: 'pin:p1', kind: 'session', session: sPin }];
+
+    mountList({
+      groups: [makeGroup('w1', 'Project A', [sPin, sNormal])],
+      flatSessions: [sNormal],
+      pinnedSessions: [sPin],
+      pinnedIds: ['p1'],
+      pinnedEntries,
+    });
+
+    const pinned = host.querySelector('.msl-pinned');
+    expect(pinned).not.toBeNull();
+    expect(titlesIn(pinned?.querySelector('.msl-pinned-body') ?? null)).toEqual(['Pinned Old Chat']);
+    const normalList = host.querySelector('.msl-scroll > .slist');
+    expect(normalList).not.toBeNull();
+    expect(titlesIn(normalList)).toEqual(['Newer Normal Chat']);
+  });
+
+  it('shows pinned workspaces and pinned sessions in grouped mode and excludes them from normal groups', async () => {
+    const sInPinWs = { ...makeSession('ws-c1', 'Inside Pinned Project', '2026-12-15T09:00:00.000Z'), workspaceId: 'w-pin', workspaceName: 'Pinned Project' };
+    const sPin = { ...makeSession('ps1', 'Pinned Standalone', '2026-12-16T11:00:00.000Z'), workspaceId: 'w-normal', workspaceName: 'Normal Project' };
+    const sNormal = { ...makeSession('ns1', 'Normal Standalone', '2026-12-16T10:00:00.000Z'), workspaceId: 'w-normal', workspaceName: 'Normal Project' };
+    const pinWsGroup = makeGroup('w-pin', 'Pinned Project', [sInPinWs]);
+    const normalGroup = makeGroup('w-normal', 'Normal Project', [sPin, sNormal]);
+    const pinnedEntries: PinnedEntry[] = [
+      { key: 'ws:w-pin', kind: 'workspace', group: pinWsGroup },
+      { key: 'pin:ps1', kind: 'session', session: sPin },
+    ];
+
+    mountList({
+      groups: [makeGroup('w-pin', 'Pinned Project', [sInPinWs]), normalGroup],
+      flatSessions: [sNormal],
+      pinnedSessions: [sPin],
+      pinnedIds: ['ps1'],
+      pinnedEntries,
+    });
+
+    const segItems = host.querySelectorAll<HTMLButtonElement>('.msl-seg .ui-seg__item');
+    expect(segItems.length).toBeGreaterThanOrEqual(2);
+    segItems[1]!.click();
+    await nextTick();
+
+    const pinned = host.querySelector('.msl-pinned');
+    expect(pinned).not.toBeNull();
+    expect(pinned!.querySelector('.msl-pinned-grp .grp-name')?.textContent?.trim()).toBe('Pinned Project');
+    expect(titlesIn(pinned!.querySelector('.msl-pinned-grp') ?? null)).toEqual(['Inside Pinned Project']);
+    expect(titlesIn(pinned!.querySelector('.msl-pinned-row') ?? null)).toEqual(['Pinned Standalone']);
+
+    const normalGroups = host.querySelectorAll('.msl-scroll > .grp');
+    expect(normalGroups).toHaveLength(1);
+    expect(normalGroups[0]!.querySelector('.grp-name')?.textContent?.trim()).toBe('Normal Project');
+    expect(titlesIn(normalGroups[0]!)).toEqual(['Normal Standalone']);
+  });
+
+  it('offers pin in a session row menu and emits togglePin for unpinned sessions', async () => {
+    const s1 = makeSession('s1', 'Session One', '2026-12-16T10:00:00.000Z');
+    const onTogglePin = vi.fn();
+    mountList({ groups: [makeGroup('w1', 'Project A', [s1])], flatSessions: [s1], onTogglePin });
+
+    host.querySelector<HTMLButtonElement>('.s-more')!.click();
+    await nextTick();
+
+    const rows = sheetMenuRows();
+    expect(rows[0]?.textContent?.trim()).toBe('置顶');
+    rows[0]!.click();
+    await nextTick();
+
+    expect(onTogglePin).toHaveBeenCalledTimes(1);
+    expect(onTogglePin).toHaveBeenCalledWith('s1');
+    expect(document.querySelector('.msl-sheet-menu')).toBeNull();
+  });
+
+  it('offers unpin in a session row menu for pinned sessions', async () => {
+    const s1 = makeSession('s1', 'Session One', '2026-12-16T10:00:00.000Z');
+    const onTogglePin = vi.fn();
+    mountList({
+      groups: [makeGroup('w1', 'Project A', [s1])],
+      flatSessions: [],
+      pinnedSessions: [s1],
+      pinnedIds: ['s1'],
+      pinnedEntries: [{ key: 'pin:s1', kind: 'session', session: s1 }],
+      onTogglePin,
+    });
+    expect(host.querySelectorAll('.msl-pinned .s-more')).toHaveLength(1);
+
+    host.querySelector<HTMLButtonElement>('.s-more')!.click();
+    await nextTick();
+
+    const rows = sheetMenuRows();
+    expect(rows[0]?.textContent?.trim()).toBe('取消置顶');
+    rows[0]!.click();
+    await nextTick();
+
+    expect(onTogglePin).toHaveBeenCalledTimes(1);
+    expect(onTogglePin).toHaveBeenCalledWith('s1');
+  });
+
+  it('hides cross-project pinned section on fixed project pages but keeps row pin menu item', async () => {
+    const s1 = makeSession('s1', 'Session One', '2026-12-16T10:00:00.000Z');
+    const sPin = makeSession('p9', 'Pinned Elsewhere', '2026-12-15T10:00:00.000Z');
+    mountList({
+      fixedWorkspaceId: 'w1',
+      groups: [makeGroup('w1', 'Project A', [s1])],
+      pinnedSessions: [sPin],
+      pinnedIds: ['p9'],
+      pinnedEntries: [{ key: 'pin:p9', kind: 'session', session: sPin }],
+    });
+
+    expect(host.querySelector('.msl-pinned')).toBeNull();
+
+    host.querySelector<HTMLButtonElement>('.s-more')!.click();
+    await nextTick();
+    expect(sheetMenuRows()[0]?.textContent?.trim()).toBe('置顶');
+  });
+
+  it('wires row pin through MobileAppShell and toggles workspace pin from the project menu', async () => {
+    const s1 = makeSession('s1', 'Session One', '2026-12-16T10:00:00.000Z');
+    const onTogglePin = vi.fn();
+    const onTogglePinWorkspace = vi.fn();
+    mountShellWithPins({
+      groups: [makeGroup('w1', 'Project A', [s1])],
+      flatSessions: [s1],
+      onTogglePin,
+      onTogglePinWorkspace,
+    });
+    await nextTick();
+
+    host.querySelector<HTMLButtonElement>('.ms-sidebar .s-more')!.click();
+    await nextTick();
+    sheetMenuRows()[0]!.click();
+    await nextTick();
+    expect(onTogglePin).toHaveBeenCalledWith('s1');
+
+    const segItems = host.querySelectorAll<HTMLButtonElement>('.ms-sidebar .msl-seg .ui-seg__item');
+    segItems[1]!.click();
+    await nextTick();
+    host.querySelector<HTMLButtonElement>('.ms-sidebar .grp-more')!.click();
+    await nextTick();
+
+    const wsRows = sheetMenuRows('.ms-ws-menu .m-sheet-row');
+    expect(wsRows.some((row) => row.textContent?.trim() === '置顶')).toBe(true);
+    wsRows.find((row) => row.textContent?.trim() === '置顶')!.click();
+    await nextTick();
+
+    expect(onTogglePinWorkspace).toHaveBeenCalledTimes(1);
+    expect(onTogglePinWorkspace).toHaveBeenCalledWith('w1');
+  });
+
+  it('offers unpin workspace in MobileAppShell project menu for pinned workspaces', async () => {
+    const s1 = makeSession('s1', 'Session One', '2026-12-16T10:00:00.000Z');
+    const group = makeGroup('w1', 'Project A', [s1]);
+    const onTogglePinWorkspace = vi.fn();
+    mountShellWithPins({
+      groups: [group],
+      flatSessions: [],
+      pinnedSessions: [],
+      pinnedIds: [],
+      pinnedEntries: [{ key: 'ws:w1', kind: 'workspace', group }],
+      onTogglePinWorkspace,
+    });
+    await nextTick();
+
+    const segItems = host.querySelectorAll<HTMLButtonElement>('.ms-sidebar .msl-seg .ui-seg__item');
+    segItems[1]!.click();
+    await nextTick();
+
+    const pinnedMenuBtn = host.querySelector<HTMLButtonElement>('.msl-pinned .grp-more');
+    expect(pinnedMenuBtn).not.toBeNull();
+    pinnedMenuBtn!.click();
+    await nextTick();
+
+    const unpinRow = sheetMenuRows('.ms-ws-menu .m-sheet-row').find((row) => row.textContent?.trim() === '取消置顶');
+    expect(unpinRow).toBeTruthy();
+    unpinRow!.click();
+    await nextTick();
+
+    expect(onTogglePinWorkspace).toHaveBeenCalledTimes(1);
+    expect(onTogglePinWorkspace).toHaveBeenCalledWith('w1');
   });
 });

@@ -242,12 +242,13 @@ const { browseFs, searchFs, getFsHome, mkdirFs, fetchWorkspaceProjectConfigDirs 
 const {
   mobileWorkspaceGroups,
   pinnedSessions,
+  pinnedEntries,
   attentionBySession,
   attentionByWorkspace,
   activeLastTurnReason,
   activeSessionTitle,
 } = useSessionViews();
-const { togglePinSession } = usePinnedOrdering();
+const { togglePinSession, togglePinWorkspace } = usePinnedOrdering();
 const { models, activeModels } = storeToRefs(modelsStore());
 const { pending: modelSwitchConfirmPending } = storeToRefs(modelSwitchConfirmStore());
 const { pending: effortSwitchConfirmPending } = storeToRefs(effortSwitchStore());
@@ -2695,6 +2696,7 @@ function openPr(url: string): void {
       :groups="mobileWorkspaceGroups"
       :flat-sessions="flatSessions"
       :pinned-sessions="pinnedSessions"
+      :pinned-entries="pinnedEntries"
       :flat-has-more="flatSessionsHasMore"
       :flat-loading-more="flatSessionsLoadingMore"
       :active-workspace-id="activeWorkspaceId"
@@ -2727,6 +2729,7 @@ function openPr(url: string): void {
       @open-settings="showMobileSettings = true"
       @set-permission="setPermission($event)"
       @toggle-pin="togglePinFromHeader($event)"
+      @toggle-pin-workspace="togglePinWorkspace"
       @fork="void client.forkSession()"
       @open-side-chat="toggleBtwPanel"
     />

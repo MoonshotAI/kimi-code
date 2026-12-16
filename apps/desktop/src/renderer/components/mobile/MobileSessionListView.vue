@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { Session, WorkspaceGroup } from '../../types';
+import type { PinnedEntry, Session, WorkspaceGroup } from '../../types';
 import {
   loadMobileSwitcherViewMode,
   saveMobileSwitcherViewMode,
@@ -17,6 +17,8 @@ const props = withDefaults(
     groups: WorkspaceGroup[];
     flatSessions?: Session[];
     pinnedSessions?: Session[];
+    pinnedIds?: string[];
+    pinnedEntries?: PinnedEntry[];
     flatHasMore?: boolean;
     flatLoadingMore?: boolean;
     activeWorkspaceId?: string | null;
@@ -30,6 +32,8 @@ const props = withDefaults(
   {
     flatSessions: () => [],
     pinnedSessions: () => [],
+    pinnedIds: () => [],
+    pinnedEntries: () => [],
     flatHasMore: false,
     flatLoadingMore: false,
     activeWorkspaceId: null,
@@ -49,6 +53,7 @@ const emit = defineEmits<{
   rename: [id: string, title: string];
   archive: [id: string];
   delete: [id: string];
+  togglePin: [id: string];
   loadMore: [workspaceId: string];
   ensureFlatSessions: [];
   loadMoreFlatSessions: [];
@@ -95,6 +100,34 @@ function matchesQuery(s: Session): boolean {
   );
 }
 
+const pinnedSessionIdSet = computed(() => new Set(props.pinnedIds));
+const pinnedWorkspaceIdSet = computed(
+  () => new Set(props.pinnedEntries.flatMap((e) => (e.kind === 'workspace' ? [e.group.workspace.id] : []))),
+);
+
+type PinnedListItem =
+  | { key: string; kind: 'workspace'; group: WorkspaceGroup; items: Session[] }
+  | { key: string; kind: 'session'; session: Session };
+
+const visiblePinnedItems = computed<PinnedListItem[]>(() => {
+  if (isFixedProject.value) return [];
+  const out: PinnedListItem[] = [];
+  for (const entry of props.pinnedEntries) {
+    if (entry.kind === 'workspace') {
+      const items = entry.group.sessions.filter(matchesQuery);
+      if (normalizedQuery.value && items.length === 0) continue;
+      out.push({ key: entry.key, kind: 'workspace', group: entry.group, items });
+    } else {
+      if (!matchesQuery(entry.session)) continue;
+      out.push({ key: entry.key, kind: 'session', session: entry.session });
+    }
+  }
+  return out;
+});
+
+const hasVisiblePinned = computed(() => visiblePinnedItems.value.length > 0);
+const pinnedSectionCollapsed = ref(false);
+
 const flatRows = computed<Session[]>(() => {
   if (isFixedProject.value) {
     const group = props.groups.find((g) => g.workspace.id === props.fixedWorkspaceId);
@@ -102,14 +135,8 @@ const flatRows = computed<Session[]>(() => {
       .filter(matchesQuery)
       .toSorted((a, b) => new Date(b.updatedAt ?? 0).getTime() - new Date(a.updatedAt ?? 0).getTime());
   }
-  const seen = new Set<string>();
-  const merged: Session[] = [];
-  for (const s of [...props.flatSessions, ...props.pinnedSessions]) {
-    if (seen.has(s.id)) continue;
-    seen.add(s.id);
-    merged.push(s);
-  }
-  return merged
+  return props.flatSessions
+    .filter((s) => !pinnedSessionIdSet.value.has(s.id) && !pinnedWorkspaceIdSet.value.has(s.workspaceId ?? ''))
     .filter(matchesQuery)
     .toSorted((a, b) => new Date(b.updatedAt ?? 0).getTime() - new Date(a.updatedAt ?? 0).getTime());
 });
@@ -126,7 +153,8 @@ const sortedGroups = computed<WorkspaceGroup[]>(() => {
 const filteredGroups = computed<{ group: WorkspaceGroup; items: Session[] }[]>(() => {
   const out: { group: WorkspaceGroup; items: Session[] }[] = [];
   for (const group of sortedGroups.value) {
-    const items = group.sessions.filter(matchesQuery);
+    if (pinnedWorkspaceIdSet.value.has(group.workspace.id)) continue;
+    const items = group.sessions.filter((s) => !pinnedSessionIdSet.value.has(s.id) && matchesQuery(s));
     if (normalizedQuery.value && items.length === 0) continue;
     out.push({ group, items });
   }
@@ -200,6 +228,15 @@ function closeSessionSheet(): void {
   sheetSession.value = null;
 }
 
+const sheetPinned = computed(() => sheetSession.value !== null && pinnedSessionIdSet.value.has(sheetSession.value.id));
+
+function togglePinFromSheet(): void {
+  const s = sheetSession.value;
+  if (!s) return;
+  emit('togglePin', s.id);
+  closeSessionSheet();
+}
+
 function startSheetRename(): void {
   if (!sheetSession.value) return;
   renameInput.value = sheetSession.value.title;
@@ -244,8 +281,109 @@ function deleteFromSheet(id: string): void {
     </div>
 
     <div class="msl-scroll">
+      <div v-if="hasVisiblePinned" class="msl-pinned">
+        <div
+          class="grp-hd msl-pinned-hd"
+          role="button"
+          tabindex="0"
+          @click="pinnedSectionCollapsed = !pinnedSectionCollapsed"
+          @keydown.enter="pinnedSectionCollapsed = !pinnedSectionCollapsed"
+        >
+          <Icon class="grp-folder" name="pin" size="md" />
+          <span class="grp-name">{{ t('sidebar.pinned') }}</span>
+          <span class="grp-sp" />
+          <Icon
+            class="grp-chev"
+            name="chevron-down"
+            size="sm"
+            :style="{ transform: pinnedSectionCollapsed ? 'rotate(-90deg)' : 'rotate(0deg)' }"
+          />
+        </div>
+        <div v-show="!pinnedSectionCollapsed" class="msl-pinned-body">
+          <template v-for="item in visiblePinnedItems" :key="item.key">
+            <div v-if="item.kind === 'workspace'" class="grp msl-pinned-grp">
+              <div
+                class="grp-hd"
+                role="button"
+                tabindex="0"
+                @click="toggleCollapse(item.group.workspace.id)"
+                @keydown.enter="toggleCollapse(item.group.workspace.id)"
+              >
+                <Icon class="grp-folder" name="folder-closed" size="md" />
+                <span class="grp-name">{{ item.group.workspace.name }}</span>
+                <span class="grp-sp" />
+                <button
+                  type="button"
+                  class="grp-add"
+                  :aria-label="t('workspace.newInGroup')"
+                  @click.stop="emit('createInWorkspace', item.group.workspace.id)"
+                >
+                  <Icon name="plus" size="sm" />
+                </button>
+                <button
+                  type="button"
+                  class="grp-more"
+                  :aria-label="t('sidebar.options')"
+                  @click.stop="emit('menuProject', item.group.workspace.id)"
+                >
+                  <Icon name="dots-horizontal" size="sm" />
+                </button>
+                <Icon
+                  class="grp-chev"
+                  name="chevron-down"
+                  size="sm"
+                  :style="{ transform: isCollapsed(item.group.workspace.id) ? 'rotate(-90deg)' : 'rotate(0deg)' }"
+                />
+              </div>
+              <div v-show="!isCollapsed(item.group.workspace.id)" class="grp-body">
+                <div v-if="item.items.length === 0" class="mempty small">{{ t('sidebar.noSessions') }}</div>
+                <MobileSessionRow
+                  v-for="s in visibleSessions(item.group, item.items)"
+                  :key="s.id"
+                  :session="s"
+                  :active="s.id === activeId"
+                  :show-project="false"
+                  :attention-count="attentionBySession[s.id] ?? 0"
+                  @select="(id) => emit('select', id)"
+                  @menu="openSessionSheet"
+                />
+                <div v-if="canExpand(item.group, item.items) || canCollapse(item.group)" class="mshow-more-row">
+                  <button
+                    v-if="canExpand(item.group, item.items)"
+                    type="button"
+                    class="mshow-more"
+                    :disabled="item.group.loadingMore"
+                    @click.stop="onExpand(item.group)"
+                  >
+                    {{ item.group.loadingMore ? t('sidebar.loadingMore') : t('sidebar.showMore') }}
+                  </button>
+                  <button
+                    v-if="canCollapse(item.group)"
+                    type="button"
+                    class="mshow-more"
+                    @click.stop="onCollapse(item.group.workspace.id)"
+                  >
+                    {{ t('sidebar.showLess') }}
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div v-else class="msl-pinned-row">
+              <MobileSessionRow
+                :session="item.session"
+                :active="item.session.id === activeId"
+                :show-project="true"
+                :attention-count="attentionBySession[item.session.id] ?? 0"
+                @select="(id) => emit('select', id)"
+                @menu="openSessionSheet"
+              />
+            </div>
+          </template>
+        </div>
+      </div>
+
       <template v-if="effectiveGrouped">
-        <div v-if="filteredGroups.length === 0" class="mempty">
+        <div v-if="filteredGroups.length === 0 && !hasVisiblePinned" class="mempty">
           {{ normalizedQuery ? t('mobile.noMatchingSessions') : t('workspace.noWorkspace') }}
         </div>
         <div v-for="{ group, items } in filteredGroups" :key="group.workspace.id" class="grp">
@@ -319,7 +457,7 @@ function deleteFromSheet(id: string): void {
       </template>
 
       <template v-else>
-        <div v-if="flatRows.length === 0" class="mempty">
+        <div v-if="flatRows.length === 0 && (isFixedProject || !hasVisiblePinned)" class="mempty">
           {{
             normalizedQuery
               ? t('mobile.noMatchingSessions')
@@ -372,6 +510,10 @@ function deleteFromSheet(id: string): void {
         @back="sheetMode = 'menu'"
       >
         <div v-if="sheetMode === 'menu'" class="msl-sheet-menu">
+          <button type="button" class="m-sheet-row" @click="togglePinFromSheet">
+            <Icon :name="sheetPinned ? 'unpin' : 'pin'" size="sm" />
+            <span>{{ sheetPinned ? t('sidebar.unpin') : t('sidebar.pin') }}</span>
+          </button>
           <button type="button" class="m-sheet-row" @click="startSheetRename">
             <Icon name="pencil" size="sm" />
             <span>{{ t('sidebar.rename') }}</span>
@@ -526,6 +668,15 @@ function deleteFromSheet(id: string): void {
 .grp-body {
   padding: 0 20px 0 52px;
 }
+.msl-pinned {
+  margin-bottom: var(--space-1);
+}
+.msl-pinned-row {
+  padding: 0 20px;
+}
+.msl-pinned-grp:first-child {
+  margin-top: 0;
+}
 
 .mshow-more-row {
   display: flex;
@@ -557,6 +708,9 @@ function deleteFromSheet(id: string): void {
 }
 .msl--compact .grp-body {
   padding: 0 12px 0 36px;
+}
+.msl--compact .msl-pinned-row {
+  padding: 0 12px;
 }
 
 .msl-sheet-menu {

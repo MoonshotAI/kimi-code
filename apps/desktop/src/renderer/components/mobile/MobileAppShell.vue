@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { ConversationStatus, PermissionMode, Session, WorkspaceGroup } from '../../types';
+import type { ConversationStatus, PermissionMode, PinnedEntry, Session, WorkspaceGroup } from '../../types';
 import type { FsBrowseResult } from '@moonshot-ai/app-core/api';
 import { copyTextToClipboard, type MainView } from '@moonshot-ai/app-core/lib';
 import { toast } from '@moonshot-ai/app-client/client';
@@ -29,6 +29,7 @@ const props = withDefaults(
     mainView?: MainView;
     attentionBySession?: Record<string, number>;
     pinnedIds?: string[];
+    pinnedEntries?: PinnedEntry[];
     status: ConversationStatus;
     sessionTitle: string;
     workspaceName?: string;
@@ -45,6 +46,7 @@ const props = withDefaults(
     flatLoadingMore: false,
     attentionBySession: () => ({}),
     pinnedIds: () => [],
+    pinnedEntries: () => [],
     workspaceName: '',
     userAvatar: '',
     addProjectError: null,
@@ -67,6 +69,7 @@ const emit = defineEmits<{
   openSettings: [];
   setPermission: [mode: PermissionMode];
   togglePin: [id: string];
+  togglePinWorkspace: [workspaceId: string];
   fork: [];
   openSideChat: [];
 }>();
@@ -345,6 +348,10 @@ const wsMenuTarget = computed(() =>
   props.groups.find((g) => g.workspace.id === wsMenuId.value)?.workspace,
 );
 
+const wsMenuTargetPinned = computed(() =>
+  props.pinnedEntries.some((e) => e.kind === 'workspace' && e.group.workspace.id === wsMenuId.value),
+);
+
 function openProjectMenu(workspaceId: string): void {
   const group = props.groups.find((g) => g.workspace.id === workspaceId);
   wsMenuId.value = workspaceId;
@@ -360,6 +367,12 @@ function onProjectMenuCreateSession(): void {
   const id = wsMenuId.value;
   closeProjectMenu();
   if (id) onCreateInWorkspace(id);
+}
+
+function togglePinProjectMenu(): void {
+  const id = wsMenuId.value;
+  closeProjectMenu();
+  if (id) emit('togglePinWorkspace', id);
 }
 
 function openProjectRename(): void {
@@ -435,6 +448,8 @@ const listSharedProps = computed(() => ({
   groups: props.groups,
   flatSessions: props.flatSessions,
   pinnedSessions: props.pinnedSessions,
+  pinnedIds: props.pinnedIds,
+  pinnedEntries: props.pinnedEntries,
   flatHasMore: props.flatHasMore,
   flatLoadingMore: props.flatLoadingMore,
   activeWorkspaceId: props.activeWorkspaceId,
@@ -475,6 +490,7 @@ defineExpose({ openAddProject });
             @rename="(id, title) => emit('renameSession', id, title)"
             @archive="(id) => emit('archiveSession', id)"
             @delete="(id) => emit('deleteSession', id)"
+            @toggle-pin="(id) => emit('togglePin', id)"
             @load-more="(id) => emit('loadMore', id)"
             @ensure-flat-sessions="emit('ensureFlatSessions')"
             @load-more-flat-sessions="emit('loadMoreFlatSessions')"
@@ -540,6 +556,7 @@ defineExpose({ openAddProject });
               @rename="(id, title) => emit('renameSession', id, title)"
               @archive="(id) => emit('archiveSession', id)"
               @delete="(id) => emit('deleteSession', id)"
+              @toggle-pin="(id) => emit('togglePin', id)"
               @load-more="(id) => emit('loadMore', id)"
               @ensure-flat-sessions="emit('ensureFlatSessions')"
               @load-more-flat-sessions="emit('loadMoreFlatSessions')"
@@ -620,6 +637,7 @@ defineExpose({ openAddProject });
           @rename="(id, title) => emit('renameSession', id, title)"
           @archive="(id) => emit('archiveSession', id)"
           @delete="(id) => emit('deleteSession', id)"
+          @toggle-pin="(id) => emit('togglePin', id)"
           @load-more="(id) => emit('loadMore', id)"
           @ensure-flat-sessions="emit('ensureFlatSessions')"
           @load-more-flat-sessions="emit('loadMoreFlatSessions')"
@@ -657,6 +675,10 @@ defineExpose({ openAddProject });
         @back="wsMenuMode = 'menu'"
       >
         <div v-if="wsMenuMode === 'menu'" class="ms-ws-menu">
+          <button type="button" class="m-sheet-row" @click="togglePinProjectMenu">
+            <Icon :name="wsMenuTargetPinned ? 'unpin' : 'pin'" size="md" />
+            <span>{{ wsMenuTargetPinned ? t('sidebar.unpin') : t('sidebar.pin') }}</span>
+          </button>
           <button type="button" class="m-sheet-row" @click="onProjectMenuCreateSession">
             <Icon name="chat-new" size="md" />
             <span>{{ t('workspace.newInGroup') }}</span>
