@@ -141,7 +141,8 @@ describe('agent state frames', () => {
     for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
     Object.assign(clientApiMock, baseApi([session('s_1')], connection, handlersRef));
 
-    const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    startKimiClient();
     const client = useKimiWebClient();
     await client.load();
     await client.selectSession('s_1');
@@ -183,7 +184,8 @@ describe('agent state frames', () => {
     for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
     Object.assign(clientApiMock, baseApi([session('s_1')], connection, handlersRef));
 
-    const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    startKimiClient();
     const { sessionsStore } = await import('../src/stores/sessions');
     const client = useKimiWebClient();
     await client.load();
@@ -222,7 +224,8 @@ describe('agent state frames', () => {
       () => new Promise((resolve) => { releaseWrite = () => resolve(session('s_1')); }),
     );
 
-    const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    startKimiClient();
     const { sessionsStore } = await import('../src/stores/sessions');
     const client = useKimiWebClient();
     await client.load();
@@ -274,7 +277,8 @@ describe('agent state frames', () => {
     });
     clientApiMock.updateSession = vi.fn(async () => ({ session: session('s_1'), agent: state('model-2', 2) }));
 
-    const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    startKimiClient();
     const { sessionsStore } = await import('../src/stores/sessions');
     const client = useKimiWebClient();
     await client.load();
@@ -304,7 +308,8 @@ describe('agent state frames', () => {
     for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
     Object.assign(clientApiMock, baseApi([session('s_1')], connection, handlersRef));
 
-    const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    startKimiClient();
     const { sessionsStore } = await import('../src/stores/sessions');
     const { agentStatesStore } = await import('../src/stores/agentStates');
     const client = useKimiWebClient();
@@ -349,7 +354,8 @@ describe('agent state frames', () => {
     for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
     Object.assign(clientApiMock, baseApi([session('s_1')], connection, handlersRef));
 
-    const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    startKimiClient();
     const { sessionsStore } = await import('../src/stores/sessions');
     const client = useKimiWebClient();
     await client.load();
@@ -392,7 +398,8 @@ describe('agent state frames', () => {
     for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
     Object.assign(clientApiMock, baseApi([{ ...session('s_1'), hostId: 'host-1' }], connection, handlersRef));
 
-    const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    startKimiClient();
     const { sessionsStore } = await import('../src/stores/sessions');
     const client = useKimiWebClient();
     await client.load();
@@ -450,7 +457,8 @@ describe('agent state frames', () => {
         }),
     );
 
-    const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    startKimiClient();
     const { sessionsStore } = await import('../src/stores/sessions');
     const client = useKimiWebClient();
     await client.load();
@@ -489,7 +497,8 @@ describe('agent state frames', () => {
       () => new Promise((resolve) => { releaseWrite = () => resolve(created); }),
     );
 
-    const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    startKimiClient();
     const { modeStore } = await import('../src/stores/mode');
     const client = useKimiWebClient();
     await client.load();
@@ -537,7 +546,8 @@ describe('agent state frames', () => {
       () => new Promise((_resolve, reject) => { failWrite = () => reject(new Error('write failed')); }),
     );
 
-    const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    startKimiClient();
     const { sessionsStore } = await import('../src/stores/sessions');
     const client = useKimiWebClient();
     await client.load();
@@ -576,7 +586,8 @@ describe('agent state frames', () => {
       throw new Error('write failed');
     });
 
-    const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    startKimiClient();
     const { sessionsStore } = await import('../src/stores/sessions');
     const { modeStore } = await import('../src/stores/mode');
     const client = useKimiWebClient();
@@ -609,7 +620,8 @@ describe('agent state frames', () => {
       .mockRejectedValueOnce(new Error('write failed'))
       .mockResolvedValue(session('s_1'));
 
-    const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    startKimiClient();
     const client = useKimiWebClient();
     await client.load();
     await client.selectSession('s_1');
@@ -632,7 +644,8 @@ describe('agent state frames', () => {
     for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
     Object.assign(clientApiMock, baseApi([session('s_1')], connection, handlersRef));
 
-    const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    startKimiClient();
     const client = useKimiWebClient();
     await client.load();
     await client.selectSession('s_1');
@@ -665,7 +678,8 @@ describe('agent state frames', () => {
     for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
     Object.assign(clientApiMock, baseApi([session('s_1')], connection, handlersRef));
 
-    const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    startKimiClient();
     const client = useKimiWebClient();
     await client.load();
     await client.selectSession('s_1');
@@ -697,7 +711,8 @@ describe('agent state frames', () => {
     for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
     Object.assign(clientApiMock, baseApi([session('s_1')], connection, handlersRef));
 
-    const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    startKimiClient();
     const client = useKimiWebClient();
     await client.load();
     await client.selectSession('s_1');

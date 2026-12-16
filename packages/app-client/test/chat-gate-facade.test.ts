@@ -54,7 +54,8 @@ async function freshFacade() {
   vi.resetModules();
   const { initClientApi: initFreshClientApi } = await import('../src/client/api');
   initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
-  const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+  const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+  startKimiClient();
   const { authStore } = await import('../src/stores/auth');
   const { modelsStore } = await import('../src/stores/models');
   const { sessionsStore } = await import('../src/stores/sessions');
@@ -939,7 +940,7 @@ describe('send-failure → verdict channel (§2.2)', () => {
     await first;
     await vi.waitFor(() => expect(f.client.activity.value).toBe('running'));
 
-    await f.client.steerPromptDirect(f.client.createPromptEnvelope({ text, attachments, snapshot }));
+    await f.client.steerPrompt(f.client.createPromptEnvelope({ text, attachments, snapshot }));
     await vi.waitFor(() => expect(bodies).toHaveLength(2));
     expect(clientApiMock.steerPrompts).not.toHaveBeenCalled();
     const carried = bodies[1]!;
@@ -947,7 +948,7 @@ describe('send-failure → verdict channel (§2.2)', () => {
     expect(carried.content.some((part) => part.type === 'image')).toBe(true);
     expect(carried.metadata).toMatchObject({ kimi_code_composer: { browserReferences: [{ id: 'ref-a' }] } });
 
-    await f.client.steerPromptDirect(f.client.createPromptEnvelope({ text, attachments }));
+    await f.client.steerPrompt(f.client.createPromptEnvelope({ text, attachments }));
     await vi.waitFor(() => expect(bodies).toHaveLength(3));
     const dropped = bodies[2]!;
     expect(dropped.content.map((part) => part.text ?? '').join('\n')).not.toContain('<browser_references');

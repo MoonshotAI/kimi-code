@@ -1,10 +1,12 @@
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
 import {
-  ToolAccesses,
-  type ExecutableToolContext,
-  type ExecutableToolErrorResult,
-  type ExecutableToolResult,
-  type ToolExecution,
-} from '#/tool/toolContract';
+  failedToolReturn,
+  syntheticToolFailure,
+  textToolReturn,
+  type AgentToolPrepared,
+} from '#/agent/toolExecutor/toolPrepared';
+import { ToolAccesses } from '#/tool/toolContract';
 import { Error2, ErrorCodes } from '#/errors';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { IConfigService } from '#/app/config/config';
@@ -12,8 +14,8 @@ import { ISessionSwarmService, type SessionSwarmTask } from '#/features/swarm/se
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentSwarmService } from '#/features/swarm/agent/swarm';
 import { resolveSwarmTimeoutMs } from '#/features/swarm/configSection';
-import { ISessionSubagentService } from '#/session/subagent/subagent';
-import type { SubagentSpawnPlan } from '#/session/subagent/spawn';
+import { ISessionSubagentService } from '#/features/subagent/session/subagent';
+import type { SubagentSpawnPlan } from '#/features/subagent/session/spawn';
 import {
   AgentSwarmToolInputSchema,
   IAgentSwarmTool,
@@ -26,11 +28,8 @@ import AGENT_SWARM_DESCRIPTION from './agent-swarm.md?raw';
 
 const DEFAULT_SUBAGENT_TYPE = 'coder';
 
-const SWARM_MODE_OFF_RESULT: ExecutableToolErrorResult = {
-  output:
-    'Swarm mode is off, so AgentSwarm did not run and no subagents were started. Only the user can turn swarm mode on; do not call AgentSwarm again until they do. If the user asked for a swarm, tell them swarm mode is off and that they can turn it on with /swarm, or run /swarm <task> to start the task as a swarm. Otherwise, continue without AgentSwarm and do not mention swarm mode.',
-  isError: true,
-};
+const SWARM_MODE_OFF_MESSAGE =
+  'Swarm mode is off, so AgentSwarm did not run and no subagents were started. Only the user can turn swarm mode on; do not call AgentSwarm again until they do. If the user asked for a swarm, tell them swarm mode is off and that they can turn it on with /swarm, or run /swarm <task> to start the task as a swarm. Otherwise, continue without AgentSwarm and do not mention swarm mode.';
 
 const AGENT_SWARM_PARAMETERS = toInputJsonSchema(AgentSwarmToolInputSchema);
 
@@ -85,37 +84,35 @@ export class AgentSwarmTool implements IAgentSwarmTool {
     return AGENT_SWARM_DESCRIPTION;
   }
 
-  resolveExecution(args: AgentSwarmToolInput): ToolExecution {
-    if (!this.swarmMode.isActive) return SWARM_MODE_OFF_RESULT;
+  prepare({ args }: ToolPrepareContext<AgentSwarmToolInput>): ToolPreparation<AgentToolPrepared> {
+    if (!this.swarmMode.isActive) {
+      return syntheticToolFailure(SWARM_MODE_OFF_MESSAGE, { approvalRule: this.name });
+    }
     const agentCount = (args.items?.length ?? 0) + Object.keys(args.resume_agent_ids ?? {}).length;
     return {
-      accesses: ToolAccesses.all(),
-      description: `Launching agent swarm: ${args.description}`,
-      display: {
-        kind: 'agent_call',
-        agent_name: `swarm (${agentCount} subagents)`,
-        prompt: args.description,
+      type: 'execute',
+      prepared: {
+        accesses: ToolAccesses.all(),
+        description: `Launching agent swarm: ${args.description}`,
+        display: {
+          kind: 'agent_call',
+          agent_name: `swarm (${agentCount} subagents)`,
+          prompt: args.description,
+        },
+        approvalRule: this.name,
       },
-      approvalRule: this.name,
-      execute: (ctx) => this.execution(args, ctx),
     };
   }
 
-  private async execution(
-    args: AgentSwarmToolInput,
-    context: ExecutableToolContext,
-  ): Promise<ExecutableToolResult> {
-    if (!this.swarmMode.isActive) return SWARM_MODE_OFF_RESULT;
+  async execute(
+    ctx: ToolExecuteContext<AgentSwarmToolInput, AgentToolContext, AgentToolFields, AgentToolPrepared>,
+  ): Promise<ToolReturn> {
+    if (!this.swarmMode.isActive) return failedToolReturn(SWARM_MODE_OFF_MESSAGE);
     try {
-      const result = await this.runSwarm(args, context.signal, context.toolCallId);
-      return {
-        output: result,
-      };
+      const result = await this.runSwarm(ctx.args, ctx.signal, ctx.call.id);
+      return textToolReturn(result);
     } catch (error) {
-      return {
-        output: error instanceof Error ? error.message : String(error),
-        isError: true,
-      };
+      return failedToolReturn(error instanceof Error ? error.message : String(error));
     }
   }
 

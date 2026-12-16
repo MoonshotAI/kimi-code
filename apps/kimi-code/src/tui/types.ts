@@ -298,14 +298,6 @@ export interface QueuedBashCommand extends QueuedEntryBase {
   readonly agentId?: string;
 }
 
-export interface QueuedCompactCommand extends QueuedEntryBase {
-  readonly mode: 'compact';
-  readonly agentId?: string;
-  readonly compactInstruction?: string;
-  readonly compactRetries?: number;
-  readonly queuedAfterAutoSerial?: number;
-}
-
 export interface QueuedModelSwitch extends QueuedEntryBase {
   readonly mode: 'model-switch';
   readonly alias: string;
@@ -317,15 +309,19 @@ export interface QueuedModelSwitch extends QueuedEntryBase {
 export type QueuedMessage =
   | QueuedPromptMessage
   | QueuedBashCommand
-  | QueuedCompactCommand
   | QueuedModelSwitch;
+
+export interface ScheduledCompaction {
+  readonly promptId: string;
+  readonly instruction?: string;
+}
 
 export function isPromptQueuedMessage(message: QueuedMessage): message is QueuedPromptMessage {
   return message.mode === undefined || message.mode === 'prompt';
 }
 
 export function isQueuedCompactionBarrier(message: QueuedMessage): boolean {
-  return message.mode === 'compact' || message.mode === 'model-switch';
+  return message.mode === 'model-switch';
 }
 
 export type SteerOutcome = 'steered' | 'failed' | 'restored';

@@ -19,7 +19,7 @@ import {
 import {
   SECONDARY_MODEL_INLINE_ENTRY_TABLES,
   secondaryModelToToml,
-} from '@moonshot-ai/agent-core-v2/session/subagent/secondaryModelSchema';
+} from '@moonshot-ai/agent-core-v2/features/subagent/session/secondaryModelSchema';
 import { hooksFromToml, hooksToToml } from '@moonshot-ai/agent-core-v2/features/externalHooks/hookConfig';
 import { parse as parseToml, stringify as stringifyToml, TomlError } from 'smol-toml';
 

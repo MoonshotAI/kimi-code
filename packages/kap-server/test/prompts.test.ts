@@ -79,7 +79,10 @@ type PromptContentPart =
   | { type: 'text'; text: string }
   | {
       type: 'image';
-      source: { kind: 'base64'; media_type: string; data: string };
+      source:
+        | { kind: 'base64'; media_type: string; data: string }
+        | { kind: 'session_media'; file_id: string };
+      name?: string;
     };
 
 const PROMPT_TOML = [
@@ -641,13 +644,15 @@ describe('server-v2 /api/v1 prompts', () => {
     const started = new Promise<void>((resolve) => { markStarted = resolve; });
     const gate = new Promise<void>((resolve) => { releaseGate = resolve; });
     let armed = true;
-    const hook = loop.hooks.onWillBeginStep.register('prompts-test-steer', async (_ctx, next) => {
-      if (armed) {
+    const hook = loop.addLoopHook({
+      id: 'prompts-test-steer',
+      point: 'step.starting',
+      hook: async () => {
+        if (!armed) return;
         armed = false;
         markStarted();
         await gate;
-      }
-      await next();
+      },
     });
     try {
       await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
@@ -1146,7 +1151,7 @@ describe('server-v2 /api/v1 prompts', () => {
     await expectSessionMedia(server!, id, `${uploaded.data.id}.mp4`, videoBytes);
   });
 
-  it('carries a compressed uploaded image into the prompt as an internal kimi-file reference', async () => {
+  it('carries an oversized uploaded image into the prompt as a lossless session media reference', async () => {
     const id = await createSession(home as string);
     await createMainAgent(id);
     const bigPng = solidPng(3600, 1800);
@@ -1159,80 +1164,56 @@ describe('server-v2 /api/v1 prompts', () => {
     expect(submitted.body.code).toBe(0);
 
     const content = submitted.body.data.content as Array<Record<string, unknown>>;
-    expect(content).toHaveLength(2);
-    const caption = content[0] as { type: string; text: string };
-    expect(caption.type).toBe('text');
-    expect(caption.text).toContain('Image compressed');
-    expect(caption.text).toContain('3600x1800');
-    const pathMatch = /saved at "([^"]+)"/.exec(caption.text);
-    expect(pathMatch).not.toBeNull();
-    expect(pathMatch![1]!).toContain(`${sep}media-originals${sep}`);
-    expect(await readFile(pathMatch![1]!)).toEqual(bigPng);
+    expect(content).toEqual([
+      { type: 'image', source: { kind: 'session_media', file_id: uploaded.id }, name: 'big.png' },
+    ]);
 
-    const image = content[1] as { type: string; source: { kind: string; file_id: string } };
-    expect(image.type).toBe('image');
-    expect(image.source.kind).toBe('session_media');
-    const finalFileId = image.source.file_id;
-    expect(finalFileId).not.toBe(uploaded.id);
-
-    const mediaPath = join(sessionMediaDir(server!, id), `${finalFileId}.png`);
-    expect(pngDimensions(await readFileEventually(mediaPath))).toEqual({ width: 2000, height: 1000 });
+    const mediaPath = join(sessionMediaDir(server!, id), `${uploaded.id}.png`);
+    expect(await readFileEventually(mediaPath)).toEqual(bigPng);
+    expect(pngDimensions(await readFile(mediaPath))).toEqual({ width: 3600, height: 1800 });
     expect(JSON.stringify(normalize(content, { paths: { '<session-media>': mediaPath } }))).not.toContain('<session-media>');
-
-    const original = await server!.core.accessor.get(IFileService).get(uploaded.id);
-    expect(original.meta.size).toBe(bigPng.length);
-
-    const files = server!.core.accessor.get(IFileService);
-    await vi.waitFor(async () => {
-      const result = await files.get(finalFileId).catch((error: unknown) => error);
-      expect(result).toMatchObject({ code: 'file.not_found' });
-    });
-
     expect(JSON.stringify(content)).not.toContain('kimi-file://');
 
     const session = getLiveSessionById(server!.core.accessor, id);
-    const main = session!.accessor.get(IAgentLifecycleService).handleOf('main')!;
-    const memory = main.accessor.get(IAgentLoopService).history();
-    const promptMessage = memory.find((m) => m.origin?.kind === 'user');
-    const captionPart = promptMessage?.content[0];
-    expect(captionPart?.type).toBe('text');
-    expect((captionPart as { type: 'text'; text: string }).text).toContain('Image compressed');
+    const originalsDir = join(session!.accessor.get(ISessionContext).sessionDir, 'media-originals');
+    await expect(readdir(originalsDir)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
-  it('rolls back a compressed upload when a later prompt part fails to resolve', async () => {
+  it('rolls back a staged prompt image when a later prompt part fails to resolve', async () => {
     const id = await createSession(home as string);
     await createMainAgent(id);
-    const first = await uploadFile(solidPng(3600, 1800), 'image/png', 'big.png');
     const second = await uploadFile(solidPng(10, 10), 'image/png', 'small.png');
     const files = server!.core.accessor.get(IFileService);
     const originalGet = files.get.bind(files);
     const originalSave = files.save.bind(files);
-    let secondGets = 0;
-    let compressedFileId: string | undefined;
+    let stagedFileId: string | undefined;
     const getSpy = vi.spyOn(files, 'get').mockImplementation(async (fileId) => {
-      if (fileId === second.id && ++secondGets === 2) {
+      if (stagedFileId !== undefined && fileId === second.id) {
         throw new Error('injected second-part failure');
       }
       return originalGet(fileId);
     });
     const saveSpy = vi.spyOn(files, 'save').mockImplementation(async (...args) => {
       const saved = await originalSave(...args);
-      compressedFileId = saved.id;
+      stagedFileId = saved.id;
       return saved;
     });
 
     try {
       const submitted = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
         content: [
-          { type: 'image', source: { kind: 'file', file_id: first.id } },
+          {
+            type: 'image',
+            source: { kind: 'base64', media_type: 'image/png', data: solidPng(3600, 1800).toString('base64') },
+          },
           { type: 'image', source: { kind: 'file', file_id: second.id } },
         ],
       });
 
       expect(submitted.body.code).not.toBe(0);
-      expect(compressedFileId).toBeDefined();
-      if (compressedFileId === undefined) throw new Error('expected a compressed upload');
-      await expect(originalGet(compressedFileId)).rejects.toMatchObject({
+      expect(stagedFileId).toBeDefined();
+      if (stagedFileId === undefined) throw new Error('expected a staged upload');
+      await expect(originalGet(stagedFileId)).rejects.toMatchObject({
         code: 'file.not_found',
       });
     } finally {
@@ -1349,7 +1330,7 @@ describe('server-v2 /api/v1 prompts', () => {
     }
   });
 
-  it('compresses inline base64 image prompts into session media-originals', async () => {
+  it('stores inline base64 image prompts losslessly in session media', async () => {
     const id = await createSession(home as string);
     await createMainAgent(id);
     const bigPng = solidPng(3600, 1800);
@@ -1369,49 +1350,39 @@ describe('server-v2 /api/v1 prompts', () => {
     expect(submitted.body.code).toBe(0);
 
     const content = submitted.body.data.content as PromptContentPart[];
-    expect(content).toHaveLength(2);
-    const caption = content[0];
-    if (caption?.type !== 'text') throw new Error('expected compression caption');
-    const pathMatch = /saved at "([^"]+)"/.exec(caption.text);
-    expect(pathMatch).not.toBeNull();
-    expect(pathMatch![1]!).toContain(`${sep}media-originals${sep}`);
-    expect((await realpath(pathMatch![1]!)).startsWith(await realpath(home as string))).toBe(true);
-    expect(await readFile(pathMatch![1]!)).toEqual(bigPng);
-
-    const image = content[1];
-    if (image?.type !== 'image' || image.source.kind !== 'base64') {
-      throw new Error('expected resolved base64 image');
+    expect(content).toHaveLength(1);
+    const image = content[0];
+    if (image?.type !== 'image' || image.source.kind !== 'session_media') {
+      throw new Error('expected session media image');
     }
-    expect(pngDimensions(Buffer.from(image.source.data, 'base64'))).toEqual({
-      width: 2000,
-      height: 1000,
-    });
+    const mediaPath = join(sessionMediaDir(server!, id), `${image.source.file_id}.png`);
+    expect(await readFileEventually(mediaPath)).toEqual(bigPng);
+    expect(pngDimensions(await readFile(mediaPath))).toEqual({ width: 3600, height: 1800 });
   });
 
-  it('compresses prompt images to the configured [image] max_edge_px', async () => {
+  it('keeps the original prompt image in session media even when [image] max_edge_px is smaller', async () => {
     await writeConfigToml(home as string, `${PROMPT_TOML}\n[image]\nmax_edge_px = 1200\n`);
     await (server as RunningServer).core.accessor.get(IConfigService).reload();
     const id = await createSession(home as string);
     await createMainAgent(id);
+    const bigPng = solidPng(3600, 1800);
 
     const submitted = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
       content: [
         {
           type: 'image',
-          source: { kind: 'base64', media_type: 'image/png', data: solidPng(3600, 1800).toString('base64') },
+          source: { kind: 'base64', media_type: 'image/png', data: bigPng.toString('base64') },
         },
       ],
     });
     expect(submitted.body.code).toBe(0);
 
-    const image = (submitted.body.data.content as PromptContentPart[])[1];
-    if (image?.type !== 'image' || image.source.kind !== 'base64') {
-      throw new Error('expected resolved base64 image');
+    const image = (submitted.body.data.content as PromptContentPart[])[0];
+    if (image?.type !== 'image' || image.source.kind !== 'session_media') {
+      throw new Error('expected session media image');
     }
-    expect(pngDimensions(Buffer.from(image.source.data, 'base64'))).toEqual({
-      width: 1200,
-      height: 600,
-    });
+    const mediaPath = join(sessionMediaDir(server!, id), `${image.source.file_id}.png`);
+    expect(await readFileEventually(mediaPath)).toEqual(bigPng);
   });
 
   function avifBytes(): Buffer {
@@ -2058,7 +2029,7 @@ describe('server-v2 /api/v1 prompts', () => {
     }
   });
 
-  it('compresses a server-local image by path and captions the original path', async () => {
+  it('stores a server-local image by path losslessly in session media', async () => {
     const id = await createSession(home as string);
     await createMainAgent(id);
     const outside = await mkdtemp(join(tmpdir(), 'kimi-attach-big-'));
@@ -2073,18 +2044,13 @@ describe('server-v2 /api/v1 prompts', () => {
       expect(submitted.body.code).toBe(0);
 
       const content = submitted.body.data.content as Array<Record<string, unknown>>;
-      expect(content).toHaveLength(2);
-      const caption = content[0] as { type: string; text: string };
-      expect(caption.type).toBe('text');
-      expect(caption.text).toContain('Image compressed');
-      expect(caption.text).toContain(`saved at "${sourcePath}"`);
-      expect(await readFile(sourcePath)).toEqual(bigPng);
-
-      const image = content[1] as { type: string; source: { kind: string; file_id: string } };
+      expect(content).toHaveLength(1);
+      const image = content[0] as { type: string; source: { kind: string; file_id: string } };
       expect(image.type).toBe('image');
       expect(image.source.kind).toBe('session_media');
       const mediaPath = join(sessionMediaDir(server!, id), `${image.source.file_id}.png`);
-      expect(pngDimensions(await readFileEventually(mediaPath))).toEqual({ width: 2000, height: 1000 });
+      expect(await readFileEventually(mediaPath)).toEqual(bigPng);
+      expect(pngDimensions(await readFile(mediaPath))).toEqual({ width: 3600, height: 1800 });
 
       const session = getLiveSessionById(server!.core.accessor, id);
       const originalsDir = join(session!.accessor.get(ISessionContext).sessionDir, 'media-originals');

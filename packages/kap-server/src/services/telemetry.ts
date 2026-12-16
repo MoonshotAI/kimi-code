@@ -4,11 +4,12 @@ import {
   IBootstrapService,
   IConfigService,
   type IDisposable,
+  IOAuthService,
   IOAuthToolkit,
   ITelemetryService,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
-import { createKimiDeviceId } from '@moonshot-ai/kimi-code-oauth';
+import { createKimiDeviceId } from '@moonshot-ai/kimi-code-account';
 
 const SERVER_TELEMETRY_APP_NAME = 'kimi-code-cli';
 const SERVER_TELEMETRY_UI_MODE = 'web';
@@ -41,15 +42,18 @@ export async function initializeServerTelemetry(
   if (isServerTelemetryDisabled(core)) return {};
 
   const auth = core.accessor.get(IOAuthToolkit);
+  const oauth = core.accessor.get(IOAuthService);
   const appender = createCloudAppender(core.accessor, {
     deviceId: createKimiDeviceId(homeDir),
     appName: SERVER_TELEMETRY_APP_NAME,
     uiMode: SERVER_TELEMETRY_UI_MODE,
     model: config.get<string>('defaultModel') ?? undefined,
     getAccessToken: async () => (await auth.getCachedAccessToken()) ?? null,
+    getIdentity: () => oauth.getTelemetryIdentity(),
   });
   const registration = service.addAppender(appender);
   try {
+    void appender.refreshIdentity();
     appender.startPeriodicFlush();
   } catch (error) {
     registration.dispose();

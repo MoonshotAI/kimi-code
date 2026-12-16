@@ -22,14 +22,14 @@ import {
 } from '#/human/interaction/interaction';
 import { interactions } from '#/human/interaction/facade';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
-import { executeTool } from '../../tools/fixtures/execute-tool';
 import {
-  LegacyExecutableToolAdapter,
-  memoryOutputStore,
-  ToolExecutor as HandlerToolExecutor,
-  type LegacyToolAgentContext,
-  type ToolExecutionResponse,
-} from '#/tool/executor';
+  runNativeTool as executeTool,
+  runNativeToolUnchecked,
+} from '../../tools/fixtures/execute-tool';
+import type { AgentToolContext } from '#/agent/toolExecutor/toolExecutor';
+import { memoryOutputStore } from '@moonshot-ai/core/tool/output-store';
+import { ToolExecutor as HandlerToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
+import type { ToolExecutionResponse } from '@moonshot-ai/core/tool/types';
 
 const signal = new AbortController().signal;
 const TASK_TOOLS = new Set(['TaskList', 'TaskOutput', 'TaskStop']);
@@ -105,8 +105,8 @@ function makeTool(
   disposables.add(toDisposable(interactions.onDidChangePending(answerNewPending)));
   const tool = ix.get(IAskUserQuestionTool);
   const outputStore = memoryOutputStore();
-  const executor = new HandlerToolExecutor<LegacyToolAgentContext>([], { outputStore });
-  executor.addExecute(new LegacyExecutableToolAdapter(tool));
+  const executor = new HandlerToolExecutor<AgentToolContext>([], { outputStore });
+  executor.addExecute(tool);
   return { tool, request, telemetryTrack, executor, outputStore };
 }
 
@@ -249,12 +249,21 @@ describe('AskUserQuestionTool', () => {
       signal,
     });
 
-    expect(result).toEqual({
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain("must NOT have additional property 'background'");
+    expect(request).not.toHaveBeenCalled();
+
+    const guard = await runNativeToolUnchecked(tool, {
+      turnId: 0,
+      toolCallId: 'call_bg_disabled_guard',
+      args: { ...input(), background: true },
+      signal,
+    });
+    expect(guard).toMatchObject({
       isError: true,
       output:
         'Background questions are not available for this agent because TaskList, TaskOutput, and TaskStop are not enabled.',
     });
-    expect(request).not.toHaveBeenCalled();
   });
 
   it('preserves foreground answers when background mode is unavailable', async () => {
@@ -267,7 +276,7 @@ describe('AskUserQuestionTool', () => {
       signal,
     });
 
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       isError: false,
       output: JSON.stringify({ answers: { Postgres: true } }),
     });
@@ -287,7 +296,7 @@ describe('AskUserQuestionTool', () => {
       signal,
     });
 
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       isError: false,
       output: JSON.stringify({
         answers: {},
@@ -426,7 +435,7 @@ describe('AskUserQuestionTool', () => {
 
   it('resolves dismissed when the waiting question is aborted', async () => {
     const controller = new AbortController();
-    const { tool } = makeTool();
+    const { tool } = makeTool({ request: () => new Promise<QuestionResult>(() => {}) });
     const resolutions: unknown[] = [];
     disposables.add(toDisposable(interactions.onDidResolve((event) => resolutions.push(event.response))));
 
@@ -436,10 +445,13 @@ describe('AskUserQuestionTool', () => {
       args: input(),
       signal: controller.signal,
     });
+    await vi.waitFor(() => {
+      expect(interactions.findAll({ kind: 'question', resolved: false, tags: { sessionId: TEST_SESSION_ID } })).toHaveLength(1);
+    });
     controller.abort();
 
-    await expect(result).resolves.toMatchObject({ isError: false });
     const settled = await result;
+    expect(settled.result.outcome.type).toBe('aborted');
     const output = typeof settled.output === 'string' ? settled.output : '';
     expect(JSON.parse(output)).toEqual({
       answers: {},

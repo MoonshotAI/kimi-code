@@ -43,7 +43,7 @@ import type {
   SessionRestoreOptions,
   SessionSummary,
 } from '@moonshot-ai/klient';
-import { ErrorCodes, isError2, type IEventBus, type IImageLimitsService, type VisibilityClientKind } from '@moonshot-ai/agent-core-v2';
+import { ErrorCodes, isError2, type IEventBus, type ISessionMediaStore, type VisibilityClientKind } from '@moonshot-ai/agent-core-v2';
 import { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { RPCError } from '@moonshot-ai/klient';
 
@@ -86,8 +86,7 @@ export interface AcpServerOptions {
   readonly disableAuth?: boolean;
   readonly terminalAuthEnv?: Readonly<Record<string, string>>;
   readonly terminalAuthLegacyCommand?: string;
-  readonly resolveOriginalsDir?: (sessionId: string) => string | undefined;
-  readonly imageLimits: IImageLimitsService;
+  readonly resolveMediaStore?: (sessionId: string) => ISessionMediaStore | undefined;
   readonly resolveSessionMode?: (sessionId: string) => AcpModeId | undefined;
   readonly resolveMainAgentBus: (sessionId: string) => IEventBus | undefined;
   readonly slashCommands?: SlashCommandsResolver;
@@ -99,8 +98,7 @@ export class AcpServer {
   private readonly disableAuth: boolean;
   private readonly terminalAuthEnv: Readonly<Record<string, string>> | undefined;
   private readonly terminalAuthLegacyCommand: string | undefined;
-  private readonly resolveOriginalsDir: ((sessionId: string) => string | undefined) | undefined;
-  private readonly imageLimits: IImageLimitsService;
+  private readonly resolveMediaStore: ((sessionId: string) => ISessionMediaStore | undefined) | undefined;
   private readonly resolveSessionMode: AcpServerOptions['resolveSessionMode'];
   private readonly resolveMainAgentBus: AcpServerOptions['resolveMainAgentBus'];
   private readonly resolveSlashCommands: (
@@ -118,8 +116,7 @@ export class AcpServer {
     this.disableAuth = opts.disableAuth ?? false;
     this.terminalAuthEnv = opts.terminalAuthEnv;
     this.terminalAuthLegacyCommand = opts.terminalAuthLegacyCommand;
-    this.resolveOriginalsDir = opts.resolveOriginalsDir;
-    this.imageLimits = opts.imageLimits;
+    this.resolveMediaStore = opts.resolveMediaStore;
     this.resolveSessionMode = opts.resolveSessionMode;
     this.resolveMainAgentBus = opts.resolveMainAgentBus;
     const slashCommands = opts.slashCommands;
@@ -431,8 +428,7 @@ export class AcpServer {
       sessionId,
       this.acpConnection,
       Boolean(this.clientCapabilities?.elicitation?.form),
-      this.resolveOriginalsDir,
-      this.imageLimits,
+      this.resolveMediaStore,
       this.resolveMainAgentBus,
       hostCommands,
       Boolean(this.clientCapabilities?.session?.notices),

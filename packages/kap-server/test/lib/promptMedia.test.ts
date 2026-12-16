@@ -2,12 +2,18 @@ import { Readable } from 'node:stream';
 
 import { describe, expect, it } from 'vitest';
 
-import { MAX_IMAGE_EDGE_PX, type FileMeta, type GetResult, type IFileService } from '@moonshot-ai/agent-core-v2';
+import {
+  type FileMeta,
+  type GetResult,
+  type IFileService,
+  type ISessionMediaStore,
+} from '@moonshot-ai/agent-core-v2';
 import type { IHostFileSystem } from '@moonshot-ai/agent-core-v2/os/interface/hostFileSystem';
 import type { EnvironmentPath } from '@moonshot-ai/agent-core-v2/environment/environment';
 
 import {
   resolvePromptMediaFiles,
+  resolvePromptSessionMediaRefs,
   type PromptAttachmentsTarget,
 } from '../../src/lib/promptMedia';
 
@@ -121,7 +127,7 @@ describe('resolvePromptMediaFiles with an environment attachments target', () =>
       ],
       store,
       '/cache',
-      { maxImageEdgePx: MAX_IMAGE_EDGE_PX, resolveAttachmentsTarget: async () => targetFor(fake.fs) },
+      { resolveAttachmentsTarget: async () => targetFor(fake.fs) },
     );
     expect(result.attachments).toHaveLength(1);
     const target = result.attachments[0]!.path;
@@ -149,10 +155,143 @@ describe('resolvePromptMediaFiles with an environment attachments target', () =>
         ],
         store,
         '/cache',
-        { maxImageEdgePx: MAX_IMAGE_EDGE_PX, resolveAttachmentsTarget: async () => targetFor(fake.fs) },
+        { resolveAttachmentsTarget: async () => targetFor(fake.fs) },
       ),
     ).rejects.toThrow('no such file: f_missing');
     expect(fake.removed).toEqual([]);
     expectStoredBytes(fake.files, target, data);
+  });
+});
+
+const PNG_1X1_BASE64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC';
+
+function memoryFileStore() {
+  let seq = 0;
+  const saved = new Map<string, { meta: FileMeta; bytes: Buffer }>();
+  const store = {
+    save: async (stream: AsyncIterable<Uint8Array>, name: string, opts?: { mimeType?: string }) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of stream) chunks.push(Buffer.from(chunk));
+      const bytes = Buffer.concat(chunks);
+      const id = `f_stage_${String(++seq)}`;
+      const fileMeta: FileMeta = {
+        id,
+        name,
+        media_type: opts?.mimeType ?? 'application/octet-stream',
+        size: bytes.length,
+        created_at: new Date(0).toISOString(),
+      };
+      saved.set(id, { meta: fileMeta, bytes });
+      return fileMeta;
+    },
+    get: async (fileId: string): Promise<GetResult> => {
+      const entry = saved.get(fileId);
+      if (entry === undefined) throw new Error(`no such file: ${fileId}`);
+      return { meta: entry.meta, stream: () => Readable.from([entry.bytes]) };
+    },
+    delete: async (fileId: string) => {
+      saved.delete(fileId);
+    },
+  } as unknown as IFileService;
+  return { saved, store };
+}
+
+function memorySessionMediaStore(options: { failMaterialize?: boolean } = {}) {
+  const entries = new Map<string, { name: string; mediaType: string; bytes: Buffer }>();
+  const store = {
+    open: async (fileId: string) => {
+      const entry = entries.get(fileId);
+      if (entry === undefined) return undefined;
+      return {
+        name: entry.name,
+        mediaType: entry.mediaType,
+        size: entry.bytes.length,
+        stream: () => Readable.from([entry.bytes]),
+      };
+    },
+    materialize: async (input: {
+      fileId: string;
+      name: string;
+      mimeType: string;
+      stream: () => NodeJS.ReadableStream;
+    }) => {
+      if (options.failMaterialize) throw new Error('disk write failed');
+      const chunks: Buffer[] = [];
+      for await (const chunk of input.stream()) chunks.push(Buffer.from(chunk as Uint8Array));
+      entries.set(input.fileId, {
+        name: input.name,
+        mediaType: input.mimeType,
+        bytes: Buffer.concat(chunks),
+      });
+      return `/session/media/${input.fileId}`;
+    },
+  } as unknown as ISessionMediaStore;
+  return { entries, store };
+}
+
+describe('KAP base64 session media availability', () => {
+  it('materializes base64 images into SessionMediaStore before enqueue so queued resubmissions succeed', async () => {
+    const staged = memoryFileStore();
+    const sessionMedia = memorySessionMediaStore();
+    const prepared = await resolvePromptMediaFiles(
+      [
+        {
+          type: 'image',
+          source: { kind: 'base64', media_type: 'image/png', data: PNG_1X1_BASE64 },
+          name: 'queued.png',
+        },
+      ],
+      staged.store,
+      '/cache',
+      {},
+    );
+    await prepared.materializeToSession(sessionMedia.store);
+
+    const fileId = [...staged.saved.keys()][0]!;
+    expect(sessionMedia.entries.has(fileId)).toBe(true);
+
+    const resubmitted = await resolvePromptSessionMediaRefs(
+      [{ type: 'image', source: { kind: 'session_media', file_id: fileId } }],
+      sessionMedia.store,
+    );
+    expect(resubmitted).toEqual([
+      { type: 'image', source: { kind: 'session_media', file_id: fileId }, name: 'queued.png' },
+    ]);
+
+    await prepared.discard();
+    expect(staged.saved.has(fileId)).toBe(false);
+  });
+
+  it('retains the staged upload as a readable fallback when SessionMediaStore materialization fails', async () => {
+    const staged = memoryFileStore();
+    const failingSessionMedia = memorySessionMediaStore({ failMaterialize: true });
+    const prepared = await resolvePromptMediaFiles(
+      [
+        {
+          type: 'image',
+          source: { kind: 'base64', media_type: 'image/png', data: PNG_1X1_BASE64 },
+          name: 'fallback.png',
+        },
+      ],
+      staged.store,
+      '/cache',
+      {},
+    );
+    await prepared.materializeToSession(failingSessionMedia.store);
+    const fileId = [...staged.saved.keys()][0]!;
+    expect(failingSessionMedia.entries.has(fileId)).toBe(false);
+
+    await prepared.discard();
+    expect(staged.saved.has(fileId)).toBe(true);
+
+    const resubmitted = await resolvePromptSessionMediaRefs(
+      [{ type: 'image', source: { kind: 'session_media', file_id: fileId } }],
+      failingSessionMedia.store,
+      staged.store,
+    );
+    expect(resubmitted).toEqual([
+      { type: 'image', source: { kind: 'session_media', file_id: fileId }, name: 'fallback.png' },
+    ]);
   });
 });

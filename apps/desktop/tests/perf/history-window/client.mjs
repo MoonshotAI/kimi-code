@@ -1,7 +1,9 @@
 import { ref, watch } from 'vue';
 import { sessionReadScope } from '../../../../../packages/app-client/src/client/observationScope';
-import { useKimiWebClient as realClient } from '../../../../../packages/app-client/src/client/useKimiWebClient';
+import { startKimiClient, useKimiWebClient as realClient } from '../../../../../packages/app-client/src/client/useKimiWebClient';
 export * from '../../../../../packages/app-client/src/client/index';
+
+startKimiClient();
 
 export const turns = ref([]);
 export const sessionId = ref('history-a');

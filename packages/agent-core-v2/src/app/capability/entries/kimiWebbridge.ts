@@ -7,11 +7,11 @@ import {
   kimiCdnContentUrl,
   kimiRegionProfile,
   resolveKimiRegion,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 
 import { Error2 } from '#/errors';
+import { installResolvedMarketplacePlugin } from '#/features/plugin/app/pluginService';
 
-import { installResolvedMarketplacePlugin } from '../../plugin/pluginService';
 import { CapabilityErrors } from '../errors';
 import { downloadToFile, runCommand } from '../host';
 import type {

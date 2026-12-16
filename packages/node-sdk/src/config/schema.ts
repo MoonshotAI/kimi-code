@@ -20,7 +20,7 @@ import {
   type SecondaryModelConfig,
   type SecondaryModelEntry,
   type SecondaryModelEntryObject,
-} from '@moonshot-ai/agent-core-v2/session/subagent/secondaryModelSchema';
+} from '@moonshot-ai/agent-core-v2/features/subagent/session/secondaryModelSchema';
 import { z } from 'zod';
 
 import { ErrorCodes, KimiError } from '#/errors';

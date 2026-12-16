@@ -249,7 +249,8 @@ describe('useKimiWebClient session work reconnect baseline', () => {
     Object.assign(clientApiMock, api);
 
     try {
-      const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      startKimiClient();
       const client = useKimiWebClient();
       await client.load();
       await client.selectSession(queued.id);
@@ -285,7 +286,7 @@ describe('useKimiWebClient session work reconnect baseline', () => {
 
       await client.sendPrompt(client.createPromptEnvelope({ text: 'first' }));
       await client.sendPrompt(client.createPromptEnvelope({ text: 'follow-up' }));
-      expect(submitPrompt).toHaveBeenCalledTimes(1);
+      expect(submitPrompt).toHaveBeenCalledTimes(2);
 
       handlers!.onConnectionChange(false);
       handlers!.onConnectionChange(true);
@@ -383,7 +384,7 @@ describe('useKimiWebClient session work reconnect baseline', () => {
             .map((part) => part.text)
             .join(''),
         ),
-      ).toEqual(['first', 'new local turn', 'follow-up']);
+      ).toEqual(['first', 'follow-up', 'new local turn']);
 
       await client.selectSession(stale.id);
       const { filesStore } = await import('../src/stores/files');
@@ -531,7 +532,8 @@ describe('useKimiWebClient session work reconnect baseline', () => {
     Object.assign(clientApiMock, api);
 
     try {
-      const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      startKimiClient();
       const client = useKimiWebClient();
       await client.load();
       await client.selectSession(target.id);
@@ -660,7 +662,8 @@ describe('useKimiWebClient session work reconnect baseline', () => {
     Object.assign(clientApiMock, api);
 
     try {
-      const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      startKimiClient();
       const client = useKimiWebClient();
       await client.load();
       await client.selectSession(target.id);
@@ -758,7 +761,8 @@ describe('useKimiWebClient session work reconnect baseline', () => {
     });
 
     try {
-      const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      startKimiClient();
       const { notificationsStore } = await import('../src/stores/notifications');
       const notifySpy = vi.spyOn(notificationsStore(), 'maybeNotifyApproval');
       const client = useKimiWebClient();
@@ -888,7 +892,8 @@ describe('useKimiWebClient session work reconnect baseline', () => {
     Object.assign(clientApiMock, api);
 
     try {
-      const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      startKimiClient();
       const client = useKimiWebClient();
       await client.load();
       await client.selectSession(target.id);
@@ -993,7 +998,8 @@ describe('useKimiWebClient session work reconnect baseline', () => {
     Object.assign(clientApiMock, api);
 
     try {
-      const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      startKimiClient();
       const { notificationsStore } = await import('../src/stores/notifications');
       const notifySpy = vi.spyOn(notificationsStore(), 'maybeNotifyQuestion');
       const client = useKimiWebClient();
@@ -1082,7 +1088,8 @@ describe('useKimiWebClient session work reconnect baseline', () => {
     Object.assign(clientApiMock, api);
 
     try {
-      const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      startKimiClient();
       const { approvalsStore } = await import('../src/stores/approvals');
       const client = useKimiWebClient();
       await client.load();
@@ -1210,7 +1217,8 @@ describe('useKimiWebClient session work reconnect baseline', () => {
     Object.assign(clientApiMock, api);
 
     try {
-      const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      startKimiClient();
       const { STORAGE_KEYS } = await import('@moonshot-ai/app-core/lib');
       const client = useKimiWebClient();
       await client.load();
@@ -1305,7 +1313,8 @@ describe('useKimiWebClient session work reconnect baseline', () => {
     Object.assign(clientApiMock, api);
 
     try {
-      const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      startKimiClient();
       const { notificationsStore } = await import('../src/stores/notifications');
       const notifySpy = vi.spyOn(notificationsStore(), 'maybeNotifyCompletion');
       const client = useKimiWebClient();

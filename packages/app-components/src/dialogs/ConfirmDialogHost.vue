@@ -16,6 +16,7 @@ function onConfirm(): void {
     :open="true"
     :title="current.title"
     :message="current.message"
+    :blocks="current.blocks"
     :confirm-label="current.confirmLabel"
     :cancel-label="current.cancelLabel"
     :variant="current.variant"

@@ -9,7 +9,7 @@ import { formatUndoUnavailableMessage } from '#/agent/contextMemory/contextOps';
 import { isUndoAnchorOrigin, isValidUndoCount } from '#/agent/undo/undoAnchor';
 import { cutTurnUndo, type TurnUndoCutResult } from '#/agent/undo/turnUndo';
 import { activeChain, parseTree } from '#/wire/tree/tree';
-import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
+import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { isUserPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { AgentLoopService } from '#/agent/loop/loopService';
@@ -102,7 +102,7 @@ export class AgentConversationUndoService
       if (quiescence === undefined) {
         throw this.busyError('loop');
       }
-      if (this.fullCompaction.compacting !== null) {
+      if (this.fullCompaction.compacting !== null || this.fullCompaction.pendingManual !== null) {
         throw this.busyError('compaction');
       }
       if (this.dispatcher.restorePhase !== 'ready') {

@@ -178,10 +178,11 @@ export class AgentGroupComponent extends Container {
   private shouldShowDetachHint(snapshots: readonly ToolCallSubagentSnapshot[]): boolean {
     return snapshots.some(
       (s) =>
-        s.phase === 'running' ||
-        s.phase === 'queued' ||
-        s.phase === 'spawning' ||
-        s.phase === undefined,
+        s.foregroundTaskRunning &&
+        (s.phase === 'running' ||
+          s.phase === 'queued' ||
+          s.phase === 'spawning' ||
+          s.phase === undefined),
     );
   }
 
