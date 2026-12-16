@@ -225,13 +225,16 @@ export class ModelsDevImportService implements IModelsDevImportService {
     const initialRegistries =
       config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue ?? {};
     const initialRegistryId = findProviderRegistryId(initialRegistries, url);
-    const submittedKey = nonEmptyString(options.apiKey);
+    const submittedKey =
+      options.apiKey === undefined ? undefined : (nonEmptyString(options.apiKey) ?? '');
     const registry =
-      submittedKey !== undefined
-        ? { url, apiKey: submittedKey }
-        : initialRegistryId !== undefined
+      submittedKey === undefined
+        ? initialRegistryId !== undefined
           ? { ...initialRegistries[initialRegistryId]!, url }
-          : { url };
+          : { url }
+        : submittedKey === ''
+          ? { url }
+          : { url, apiKey: submittedKey };
 
     let entries: Record<string, CustomRegistryProviderEntry>;
     try {
