@@ -704,8 +704,8 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
       step: 1,
       part: { type: 'function', id: 'call_step1', name: 'Bash', arguments: '', _streamIndex: 0 },
     });
-    emit({ type: 'llm.delta.part', turnId: 0, step: 1, part: { type: 'tool_call_part', index: 0, argumentsPart: '{"command":' } });
-    emit({ type: 'llm.delta.part', turnId: 0, step: 1, part: { type: 'tool_call_part', index: 0, argumentsPart: '"echo hi"}' } });
+    emit({ type: 'llm.delta.part', turnId: 0, step: 1, part: { type: 'tool_call_part', index: 0, argumentsPart: '{"command":', toolCallId: 'call_step1' } });
+    emit({ type: 'llm.delta.part', turnId: 0, step: 1, part: { type: 'tool_call_part', index: 0, argumentsPart: '"echo hi"}', toolCallId: 'call_step1' } });
 
     emit({
       type: 'llm.retry',

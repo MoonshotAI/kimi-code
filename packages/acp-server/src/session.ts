@@ -165,7 +165,6 @@ export class AcpSession {
   private readonly agentStartedTurnIds = new Set<number>();
   private readonly pendingPromptAborts = new Set<{ aborted: boolean }>();
   private readonly subscriptions: IDisposable[] = [];
-  private readonly streamToolIds = new Map<number, Map<number, Map<number | string | undefined, string>>>();
   private readonly toolCallStreamArgs = new Map<string, { args: string }>();
   private readonly toolStatuses = new Map<string, string>();
   private readonly toolLocations = new Map<string, ToolCallLocation[]>();
@@ -262,21 +261,6 @@ export class AcpSession {
           this.onStreamPart(event);
         });
       }),
-      onCoreLoopEvent(bus, 'llm.retry', (event) => {
-        this.dispatchTurnEvent(event.turnId, () => {
-          this.streamToolIds.get(event.turnId)?.delete(event.step);
-        });
-      }),
-      onCoreLoopEvent(bus, 'step.ended', (event) => {
-        this.dispatchTurnEvent(event.turnId, () => {
-          this.streamToolIds.get(event.turnId)?.delete(event.step);
-        });
-      }),
-      onCoreLoopEvent(bus, 'turn.ended', (event) => {
-        this.dispatchTurnEvent(event.turnId, () => {
-          this.streamToolIds.delete(event.turnId);
-        });
-      }),
     );
     this.subscriptions.push(
       this.session.events.on('metadata.changed', (event) => {
@@ -327,7 +311,6 @@ export class AcpSession {
     }
     this.interactionBridge.dispose();
     this.liveOutput.dispose();
-    this.streamToolIds.clear();
     for (const subscription of this.subscriptions.splice(0)) {
       subscription.dispose();
     }
@@ -640,13 +623,8 @@ export class AcpSession {
   private streamToolCallDelta(
     event: Extract<LoopEmitted, { type: 'llm.delta.part' }>,
   ): AgentEventPayloads['tool.call.delta'] | undefined {
-    const { turnId, step, part } = event;
+    const { turnId, part } = event;
     if (part.type === 'function') {
-      const steps = this.streamToolIds.get(turnId) ?? new Map<number, Map<number | string | undefined, string>>();
-      const ids = steps.get(step) ?? new Map<number | string | undefined, string>();
-      ids.set(part._streamIndex, part.id);
-      steps.set(step, ids);
-      this.streamToolIds.set(turnId, steps);
       return {
         type: 'tool.call.delta',
         turnId,
@@ -655,13 +633,11 @@ export class AcpSession {
         argumentsPart: part.arguments ?? undefined,
       };
     }
-    if (part.type !== 'tool_call_part') return undefined;
-    const toolCallId = this.streamToolIds.get(turnId)?.get(step)?.get(part.index);
-    if (toolCallId === undefined) return undefined;
+    if (part.type !== 'tool_call_part' || part.toolCallId === undefined) return undefined;
     return {
       type: 'tool.call.delta',
       turnId,
-      toolCallId,
+      toolCallId: part.toolCallId,
       argumentsPart: part.argumentsPart ?? undefined,
     };
   }
