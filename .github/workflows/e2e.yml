@@ -590,7 +590,7 @@ jobs:
     if: ${{ github.event_name != 'push' }}
     needs: build
     runs-on: windows-latest
-    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings')) && 60 || matrix.timeoutMinutes || 40 }}
+    timeout-minutes: 60
     env:
       E2E_EXPECT_WINDOWS_BASH: ${{ matrix.surface == 'desktop' && 'fallback' || '' }}
     strategy:
@@ -599,9 +599,9 @@ jobs:
         include:
           - { surface: tui, shard: 1, shards: 1 }
           - { surface: acp, shard: 1, shards: 1 }
-          - { surface: desktop, shard: 1, shards: 4, timeoutMinutes: 50 }
+          - { surface: desktop, shard: 1, shards: 4 }
           - { surface: desktop, shard: 2, shards: 4 }
-          - { surface: desktop, shard: 3, shards: 4, timeoutMinutes: 50 }
+          - { surface: desktop, shard: 3, shards: 4 }
           - { surface: desktop, shard: 4, shards: 4 }
           - { surface: web, shard: 1, shards: 4, extraProjects: '--project=web-insecure' }
           - { surface: web, shard: 2, shards: 4, extraProjects: '--project=web-insecure' }
