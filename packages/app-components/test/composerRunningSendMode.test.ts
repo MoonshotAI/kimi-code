@@ -114,8 +114,6 @@ afterEach(() => {
 async function mountFreshComposer(locale: 'zh' | 'en' = 'zh', componentProps: Record<string, unknown> = {}) {
   const { initClientApi } = await import('@moonshot-ai/app-client/client');
   initClientApi(createFakeKimiWebApi());
-  const { showOnlyWorkspace } = await import('@moonshot-ai/app-client/testing');
-  showOnlyWorkspace('ws-1');
   const [{ default: Composer }, { useAppDialogs, useRunningSendMode }, { liveComposerEditorFor }] = await Promise.all([
     import('../src/composer/Composer.vue'),
     import('@moonshot-ai/app-client/composables'),
@@ -392,6 +390,9 @@ describe('Composer running send mode and first-time steer tip', () => {
   it('shows the host model setup pill and gates submit when the ready SSH host has no models', async () => {
     const { hostsStore } = await import('@moonshot-ai/app-client/stores');
     const { showOnlyWorkspace } = await import('@moonshot-ai/app-client/testing');
+    const { initClientApi } = await import('../../app-client/src/client/api');
+    const hostApi = createFakeKimiWebApi({ listModels: async () => [], getConfig: async () => ({ providers: {} }) } as never);
+    initClientApi(createFakeKimiWebApi({ deviceApi: () => hostApi } as never));
     const { setDraft, submits, dialogs } = await mountFreshComposer('en');
     hostsStore().loaded = true;
     hostsStore().byId = { devbox: { id: 'devbox', host: 'dev.example.test', name: 'Build box', status: 'ready' } };

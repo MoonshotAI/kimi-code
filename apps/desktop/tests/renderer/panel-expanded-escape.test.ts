@@ -91,7 +91,8 @@ vi.mock('../../src/renderer/components/panel/panelAdapters', () => ({
 
 import { usePanelTabs } from '@moonshot-ai/app-client/composables';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import { showOnlyWorkspace } from '@moonshot-ai/app-client/testing';
+import { initClientApi } from '@moonshot-ai/app-client/client';
+import { createFakeKimiWebApi, showOnlyWorkspace } from '@moonshot-ai/app-client/testing';
 import PanelTabs from '../../src/renderer/components/panel/PanelTabs.vue';
 import ApprovalCard from '../../src/renderer/components/chat/ApprovalCard.vue';
 import { usePanelExpandedEscape } from '../../src/renderer/composables/usePanelExpandedEscape';
@@ -143,6 +144,7 @@ let app: App | null = null;
 let host: HTMLDivElement;
 
 beforeEach(() => {
+  initClientApi(createFakeKimiWebApi());
   showOnlyWorkspace('workspace-1');
   localStorage.clear();
   Element.prototype.scrollIntoView = () => {};

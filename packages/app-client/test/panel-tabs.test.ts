@@ -5,7 +5,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { destroyPanelBtwTab } from '../src/panel/panelPersistence';
 import { destroyPanelSessionSnapshot, panelDraftContextKey, forkPanelBrowserTabs, usePanelTabs } from '../src/composables';
 import { sideChatDrafts } from '../src/client/sideChatDrafts';
+import { initClientApi } from '../src/client/api';
 import { filesStore } from '../src/stores/files';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { showOnlyWorkspace } from '../src/testing/workspaceViews';
 import type {
   BrowserTabPayload,
@@ -35,6 +37,7 @@ const clearFileDiff = vi.spyOn(filesStore(), 'clearFileDiff');
 const t = (key: string) => key;
 
 beforeEach(() => {
+  initClientApi(createFakeKimiWebApi());
   showOnlyWorkspace(null);
   fileActions.loadGitStatus.mockClear();
   fileActions.loadFileDiff.mockClear();
