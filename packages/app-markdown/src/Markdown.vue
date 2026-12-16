@@ -1567,6 +1567,7 @@ watch([() => numberedDiffs.size, segments], async () => {
 .md :deep(.table-node-wrapper.md-table-wide.is-user-resized table) {
   width: 100% !important;
   min-width: 0 !important;
+  max-width: none !important;
   table-layout: fixed !important;
 }
 .md :deep(.table-node-wrapper.md-table-wide.is-user-resized th),

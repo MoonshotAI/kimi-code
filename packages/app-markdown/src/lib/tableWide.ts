@@ -100,11 +100,7 @@ export function positionTableActions(wrapper: HTMLElement): void {
   syncTableEdgeHandles(wrapper);
 }
 
-const TABLE_SAFE_LEFT_GAP = 20;
-const TABLE_SAFE_RIGHT_GAP = 52;
-const TABLE_BAND_RESERVE = 72;
-const TABLE_FALLBACK_CAP = 1440;
-const TABLE_MIN_LAST_COL = 64;
+const TABLE_MAX_USER_WIDTH = 8000;
 const HANDLE_ACTIVE_CLASS = 'md-table-handle-active';
 
 interface TableEdgeResizeSession {
@@ -112,15 +108,13 @@ interface TableEdgeResizeSession {
   pointerId: number;
   startX: number;
   anchorLeftX: number;
-  startOuterW: number;
-  borderX: number;
-  baseCols: number[];
-  minOuterW: number;
+  startTableW: number;
+  borderPx: number;
+  minTableW: number;
 }
 
 interface TableUserModel {
   baseCols: number[];
-  borderX: number;
   cols: number[];
 }
 
@@ -146,37 +140,9 @@ function syncTableEdgeHandles(wrapper: HTMLElement): void {
   handle.style.height = `${Math.max(0, wr.height - 22)}px`;
 }
 
-function proseMinOuterWidth(wrapper: HTMLElement): number {
-  const msg = wrapper.closest('.msg') as HTMLElement | null;
-  const w = (msg ? msg.clientWidth : 0) || 0;
-  return Math.max(0, w);
-}
-
-function tableResizeLimits(wrapper: HTMLElement): { leftLimit: number; rightLimit: number; capW: number; minOuterW: number } {
-  let pane = wrapper.parentElement ?? wrapper;
-  for (let el = wrapper.parentElement; el; el = el.parentElement) {
-    const containerType = getComputedStyle(el).containerType ?? '';
-    if (containerType.includes('inline-size')) {
-      pane = el;
-      break;
-    }
-  }
-  const paneRect = pane.getBoundingClientRect();
-  const cs = getComputedStyle(pane);
-  const padL = Number.parseFloat(cs.paddingLeft) || 0;
-  const padR = Number.parseFloat(cs.paddingRight) || 0;
-  const contentLeft = paneRect.left + (pane.clientLeft || 0) + padL;
-  const contentW = Math.max(1, pane.clientWidth - padL - padR);
-  const rawCap = getComputedStyle(wrapper) as CSSStyleDeclaration;
-  const wideCapVar = typeof rawCap.getPropertyValue === 'function' ? rawCap.getPropertyValue('--p-table-wide-max') : '';
-  const wideCapPx = Number.parseFloat(wideCapVar) || TABLE_FALLBACK_CAP;
-  const capW = Math.max(1, Math.min(Math.max(1, contentW - TABLE_BAND_RESERVE), wideCapPx));
-  return {
-    leftLimit: contentLeft + TABLE_SAFE_LEFT_GAP,
-    rightLimit: Math.max(contentLeft + TABLE_SAFE_LEFT_GAP + 1, contentLeft + contentW - TABLE_SAFE_RIGHT_GAP),
-    capW,
-    minOuterW: proseMinOuterWidth(wrapper),
-  };
+function wrapperBorderPx(wrapper: HTMLElement): number {
+  const cs = getComputedStyle(wrapper);
+  return (Number.parseFloat(cs.borderLeftWidth) || 0) + (Number.parseFloat(cs.borderRightWidth) || 0);
 }
 
 function hostContentLeft(wrapper: HTMLElement): number {
@@ -186,30 +152,42 @@ function hostContentLeft(wrapper: HTMLElement): number {
   return host.getBoundingClientRect().left + (host.clientLeft || 0) + (Number.parseFloat(cs.paddingLeft) || 0);
 }
 
-function applyUserOuter(wrapper: HTMLElement, width: number, clientLeft: number): void {
-  wrapper.style.width = `${width}px`;
+function proseMinTableWidth(wrapper: HTMLElement): number {
+  const msg = wrapper.closest('.msg') as HTMLElement | null;
+  const msgW = (msg ? msg.clientWidth : 0) || 0;
+  if (msgW <= 0) return 0;
+  let pane = wrapper.parentElement ?? wrapper;
+  for (let el = wrapper.parentElement; el; el = el.parentElement) {
+    if ((getComputedStyle(el).containerType ?? '').includes('inline-size')) {
+      pane = el;
+      break;
+    }
+  }
+  const pcs = getComputedStyle(pane);
+  const contentW = pane.clientWidth - (Number.parseFloat(pcs.paddingLeft) || 0) - (Number.parseFloat(pcs.paddingRight) || 0);
+  return Math.max(0, Math.min(msgW, contentW > 0 ? contentW : msgW));
+}
+
+function applyUserSize(wrapper: HTMLElement, newTableW: number, borderPx: number, clientLeft: number): void {
+  wrapper.style.width = `${newTableW + borderPx}px`;
   wrapper.style.left = `${clientLeft - hostContentLeft(wrapper)}px`;
 }
 
-function computeUserCols(baseCols: number[], tableW: number): number[] {
+function computeUserCols(baseCols: number[], targetW: number): number[] {
   const n = baseCols.length;
   if (n === 0) return [];
-  const baseSum = baseCols.reduce((a, b) => a + b, 0);
-  if (tableW >= baseSum || n === 1) {
-    return [...baseCols.slice(0, n - 1), Math.max(0, tableW - baseSum + baseCols[n - 1]!)];
+  const sumBase = baseCols.reduce((a, b) => a + b, 0);
+  if (sumBase <= 0) return baseCols.map(() => Math.max(0, targetW / n));
+  const scale = targetW / sumBase;
+  const out: number[] = [];
+  let used = 0;
+  for (let i = 0; i < n - 1; i++) {
+    const w = Math.max(0, baseCols[i]! * scale);
+    out.push(w);
+    used += w;
   }
-  const lastFloor = Math.min(TABLE_MIN_LAST_COL, baseCols[n - 1]!);
-  const maxLastShrink = Math.max(0, baseCols[n - 1]! - lastFloor);
-  const totalShrink = baseSum - tableW;
-  const lastShrink = Math.min(totalShrink, maxLastShrink);
-  const lastW = baseCols[n - 1]! - lastShrink;
-  const prefixBudget = tableW - lastW;
-  const prefixBase = baseCols.slice(0, n - 1);
-  const prefixSum = prefixBase.reduce((a, b) => a + b, 0);
-  if (prefixSum <= 0 || prefixBudget <= 0 || baseSum <= 0) {
-    return baseCols.map(w => (w / (baseSum || 1)) * Math.max(0, tableW));
-  }
-  return [...prefixBase.map(w => (w / prefixSum) * prefixBudget), lastW];
+  out.push(Math.max(0, targetW - used));
+  return out;
 }
 
 function tableElementOf(wrapper: HTMLElement): HTMLTableElement | null {
@@ -223,13 +201,9 @@ function firstRowCells(table: HTMLTableElement): HTMLElement[] {
   return Array.from(row.cells) as HTMLElement[];
 }
 
-function measureCols(cells: HTMLElement[]): number[] {
-  return cells.map(cell => cell.getBoundingClientRect().width);
-}
-
-function renderUserCols(wrapper: HTMLElement, model: TableUserModel): void {
+function renderUserCols(wrapper: HTMLElement, cols: number[]): void {
   const table = tableElementOf(wrapper);
-  if (!table || model.cols.length === 0 || model.cols.every(w => w <= 0)) return;
+  if (!table || cols.every(w => w <= 0)) return;
   let entry = wrapperColgroups.get(wrapper);
   if (!entry || entry.table !== table || !entry.custom.parentNode) {
     const original = table.querySelector('colgroup') as HTMLElement | null;
@@ -245,7 +219,7 @@ function renderUserCols(wrapper: HTMLElement, model: TableUserModel): void {
   }
   const custom = entry.custom;
   while (custom.firstChild) custom.removeChild(custom.firstChild);
-  for (const w of model.cols) {
+  for (const w of cols) {
     const col = document.createElement('col');
     col.style.width = `${w}px`;
     custom.appendChild(col);
@@ -280,24 +254,19 @@ function onEdgeResizeWindowBlur(): void {
   }
 }
 
-function maxOuterForLeft(limits: ReturnType<typeof tableResizeLimits>, leftX: number): number {
-  return Math.max(1, Math.min(limits.capW, limits.rightLimit - leftX));
-}
-
 function moveTableEdgeResize(wrapper: HTMLElement, event: PointerEvent): void {
   const session = activeEdgeResizes.get(wrapper);
   if (!session || event.pointerId !== session.pointerId) return;
   event.preventDefault();
   const dx = event.clientX - session.startX;
-  const limits = tableResizeLimits(wrapper);
-  const maxAllowed = maxOuterForLeft(limits, session.anchorLeftX);
-  const minAllowed = Math.min(session.minOuterW, maxAllowed);
-  const outerW = Math.min(Math.max(session.startOuterW + dx, minAllowed), maxAllowed);
-  applyUserOuter(wrapper, outerW, session.anchorLeftX);
+  const minAllowed = Math.min(session.minTableW, TABLE_MAX_USER_WIDTH);
+  const newTableW = Math.min(Math.max(session.startTableW + dx, minAllowed), TABLE_MAX_USER_WIDTH);
+  applyUserSize(wrapper, newTableW, session.borderPx, session.anchorLeftX);
+  wrapper.scrollLeft = 0;
   const model = wrapperUserModels.get(wrapper);
   if (model) {
-    model.cols = computeUserCols(model.baseCols, Math.max(0, outerW - model.borderX));
-    renderUserCols(wrapper, model);
+    model.cols = computeUserCols(model.baseCols, newTableW);
+    renderUserCols(wrapper, model.cols);
   }
   positionTableActions(wrapper);
 }
@@ -310,29 +279,31 @@ function startTableEdgeResize(wrapper: HTMLElement, event: PointerEvent): void {
 
   const rect = wrapper.getBoundingClientRect();
   const table = tableElementOf(wrapper);
+  const domTableW = table ? table.getBoundingClientRect().width : 0;
+  const useDomTable = domTableW > 0;
+  const borderPx = useDomTable ? wrapperBorderPx(wrapper) : 0;
+  const startTableW = useDomTable ? domTableW : rect.width;
   const cells = table ? firstRowCells(table) : [];
-  const baseCols = measureCols(cells);
-  const sumCols = baseCols.reduce((a, b) => a + b, 0);
-  const startTableW = sumCols > 0 && table ? table.getBoundingClientRect().width : rect.width;
-  const borderX = Math.max(0, rect.width - startTableW);
+  const baseCols = cells.map(c => c.getBoundingClientRect().width);
+  const baseSum = baseCols.reduce((a, b) => a + b, 0);
   const session: TableEdgeResizeSession = {
     handle,
     pointerId: event.pointerId,
     startX: event.clientX,
     anchorLeftX: rect.left,
-    startOuterW: rect.width,
-    borderX,
-    baseCols,
-    minOuterW: Math.min(proseMinOuterWidth(wrapper), rect.width),
+    startTableW,
+    borderPx,
+    minTableW: proseMinTableWidth(wrapper),
   };
   wrapper.classList.toggle(TABLE_USER_RESIZED_CLASS, true);
   wrapper.classList.toggle(TABLE_RESIZING_CLASS, true);
   handle.classList.toggle(HANDLE_ACTIVE_CLASS, true);
-  applyUserOuter(wrapper, session.startOuterW, session.anchorLeftX);
-  if (baseCols.length > 0 && sumCols > 0) {
-    const model: TableUserModel = { baseCols, borderX, cols: baseCols.slice() };
+  applyUserSize(wrapper, startTableW, borderPx, rect.left);
+  wrapper.scrollLeft = 0;
+  if (baseCols.length > 0 && baseSum > 0) {
+    const model: TableUserModel = { baseCols, cols: computeUserCols(baseCols, startTableW) };
     wrapperUserModels.set(wrapper, model);
-    renderUserCols(wrapper, model);
+    renderUserCols(wrapper, model.cols);
   }
   activeEdgeResizes.set(wrapper, session);
   positionTableActions(wrapper);
@@ -379,36 +350,13 @@ export function restoreTableUserSize(wrapper: HTMLElement, size: TableUserSize |
   wrapper.classList.toggle(TABLE_USER_RESIZED_CLASS, true);
   wrapper.style.width = size.width;
   wrapper.style.left = size.left;
-  const rawW = Number.parseFloat(size.width) || 0;
+  wrapper.scrollLeft = 0;
   if (size.cols && size.cols.length > 0) {
-    const sumCols = size.cols.reduce((x, y) => x + y, 0);
-    const bW = rawW > sumCols ? rawW - sumCols : 0;
-    const model: TableUserModel = { baseCols: size.cols.slice(), borderX: bW, cols: size.cols.slice() };
+    const model: TableUserModel = { baseCols: size.cols.slice(), cols: size.cols.slice() };
     wrapperUserModels.set(wrapper, model);
-    renderUserCols(wrapper, model);
+    renderUserCols(wrapper, model.cols);
   }
   positionTableActions(wrapper);
-}
-
-function clampUserTableWidth(wrapper: HTMLElement): void {
-  if (!wrapper.classList.contains(TABLE_WIDE_CLASS) || !wrapper.classList.contains(TABLE_USER_RESIZED_CLASS) || activeEdgeResizes.has(wrapper)) return;
-  const rect = wrapper.getBoundingClientRect();
-  if (rect.width <= 0) return;
-  const limits = tableResizeLimits(wrapper);
-  const span = Math.max(1, limits.rightLimit - limits.leftLimit);
-  const wMin = Math.min(limits.minOuterW, span);
-  const wMax = Math.max(wMin, Math.min(limits.capW, span));
-  const width = Math.min(Math.max(rect.width, wMin), wMax);
-  const leftX = Math.min(Math.max(rect.left, limits.leftLimit), Math.max(limits.leftLimit, limits.rightLimit - width));
-  if (Math.abs(width - rect.width) > 0.5 || Math.abs(leftX - rect.left) > 0.5) {
-    applyUserOuter(wrapper, width, leftX);
-    const model = wrapperUserModels.get(wrapper);
-    if (model) {
-      model.cols = computeUserCols(model.baseCols, Math.max(0, width - model.borderX));
-      renderUserCols(wrapper, model);
-    }
-    positionTableActions(wrapper);
-  }
 }
 
 function createTableEdgeHandle(wrapper: HTMLElement): HTMLElement {
@@ -563,10 +511,7 @@ export function ensureTableWideToggle(
   host.appendChild(handle);
   wrapperHandles.set(wrapper, handle);
 
-  const observer = new ResizeObserver(() => {
-    positionTableActions(wrapper);
-    clampUserTableWidth(wrapper);
-  });
+  const observer = new ResizeObserver(() => positionTableActions(wrapper));
   observer.observe(wrapper);
   observer.observe(host);
   for (const ancestor of tableActionsClippingAncestors(host)) observer.observe(ancestor);
