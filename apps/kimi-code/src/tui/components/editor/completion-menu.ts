@@ -34,9 +34,16 @@ export class CompletionList extends SelectList {
   override render(): string[] {
     return [];
   }
+
+  selectByPointer(index: number): void {
+    this.setSelectedIndex(index);
+    const item = this.getSelectedItem();
+    if (item !== null) this.onSelectionChange?.(item);
+  }
 }
 
 export interface CompletionMenuEditor {
+  readonly focused: boolean;
   setFloatingAutocomplete(floating: boolean): void;
   getAutocompleteList(): CompletionList | undefined;
   closeAutocomplete(): void;
@@ -71,11 +78,9 @@ export class CompletionMenu {
     this.popover.closeOnOutsideClick = true;
     Object.assign(this.popover.style, {
       borderStyle: 'rounded',
-      paddingLeft: 1,
       paddingRight: 1,
       maxHeight: COMPLETION_MENU_ROWS + 2,
     });
-    this.view.style.paddingRight = 1;
     this.popover.append(this.view);
     this.popover.addEventListener('cancel', () => editor.closeAutocomplete());
     this.popover.addEventListener('wheel', () => {
@@ -95,7 +100,7 @@ export class CompletionMenu {
   }
 
   private sync(): boolean {
-    const list = this.editor.getAutocompleteList();
+    const list = this.editor.focused ? this.editor.getAutocompleteList() : undefined;
     if (list === undefined || list.suggestions.length === 0) {
       this.list = undefined;
       if (!this.popover.open) return false;
@@ -104,8 +109,10 @@ export class CompletionMenu {
     }
     let changed = false;
     if (list !== this.list) {
+      const sameQuery = this.list?.prefix === list.prefix;
       this.list = list;
       this.build(list);
+      if (!sameQuery) this.view.scrollTop = 0;
       changed = true;
     }
     const index = list.getSelectedIndex();
@@ -134,16 +141,15 @@ export class CompletionMenu {
     this.selected = -1;
     this.followPointer = false;
     this.view.replaceChildren(...this.rows.map((row) => row.box));
-    this.view.scrollTop = 0;
   }
 
   private row(item: SelectItem, label: string, nameWidth: number, index: number): MenuRow {
     const box = new Box();
-    box.style.flexDirection = 'row';
+    Object.assign(box.style, { flexDirection: 'row', paddingLeft: 1, paddingRight: 1 });
     const marker = new TextBlock('  ');
     Object.assign(marker.style, { width: 2, flexShrink: 0 });
     const name = new TextBlock(label);
-    Object.assign(name.style, singleLine(), { width: nameWidth, flexShrink: 0 }, this.styles.name);
+    Object.assign(name.style, singleLine(), { width: nameWidth, flexShrink: 1 }, this.styles.name);
     box.append(marker, name);
     const description = describe(item, label);
     const filler = new TextBlock(description === '' ? '' : `  ${description}`);
@@ -171,7 +177,7 @@ export class CompletionMenu {
   private hover(index: number): void {
     this.followPointer = true;
     if (index === this.selected) return;
-    this.list?.setSelectedIndex(index);
+    this.list?.selectByPointer(index);
     this.mark(index);
   }
 
@@ -179,7 +185,7 @@ export class CompletionMenu {
     const list = this.list;
     const item = list?.suggestions[index];
     if (list === undefined || item === undefined) return;
-    list.setSelectedIndex(index);
+    list.selectByPointer(index);
     list.onSelect?.(item);
     this.host.requestRender();
   }
@@ -214,7 +220,8 @@ function editorFrame(host: TuiDomScreen, anchor: Component): Rect | null {
 
 function labelOf(item: SelectItem, prefix: string): string {
   const text = item.label || item.value;
-  return prefix.startsWith('/') && !text.startsWith('/') ? `/${text}` : text;
+  const commandName = prefix.startsWith('/') && !/^["/]/.test(item.value);
+  return commandName && !text.startsWith('/') ? `/${text}` : text;
 }
 
 function describe(item: SelectItem, label: string): string {

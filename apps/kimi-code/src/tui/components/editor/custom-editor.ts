@@ -263,6 +263,11 @@ export class CustomEditor extends Editor implements CompletionMenuEditor {
     this.tui.requestRender();
   }
 
+  protected override acceptAutocompleteItem(item: SelectItem): void {
+    super.acceptAutocompleteItem(item);
+    this.reopenAutocompleteAfterInput();
+  }
+
   override render(width: number): string[] {
     const lines = super.render(width);
     if (lines.length < 3) return lines;

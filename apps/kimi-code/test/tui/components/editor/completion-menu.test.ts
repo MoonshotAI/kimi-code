@@ -3,11 +3,16 @@ import {
   Text,
   TuiAltScreen,
   TuiDomScreen,
+  type AutocompleteProvider,
   type Terminal,
 } from '@moonshot-ai/pi-tui';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import { describe, expect, it } from 'vitest';
 
+import {
+  FileMentionProvider,
+  type MentionSuggestEvent,
+} from '#/tui/components/editor/file-mention-provider';
 import { createTUIState } from '#/tui/kimi-tui';
 import { mountFooter } from '#/tui/tui-state';
 import type { AppState } from '#/tui/types';
@@ -54,20 +59,24 @@ function appState(): AppState {
   };
 }
 
-async function start(tuiDom: boolean) {
+async function start(
+  tuiDom: boolean,
+  provider: AutocompleteProvider = new CombinedAutocompleteProvider(COMMANDS, '/tmp'),
+  width = WIDTH,
+) {
   const state = createTUIState({
     initialAppState: appState(),
     startup: { continueLast: false, yolo: false, auto: false, plan: false },
     tuiDom,
   });
-  const vt = new VirtualTerminal(WIDTH, HEIGHT);
+  const vt = new VirtualTerminal(width, HEIGHT);
   (state.ui as { terminal: Terminal }).terminal = vt;
   mountFooter(state);
   state.editorContainer.addChild(state.editor);
   for (let line = 0; line < 30; line++) {
     state.transcriptContainer.addChild(new Text(`transcript line ${line}`, 0, 0));
   }
-  state.editor.setAutocompleteProvider(new CombinedAutocompleteProvider(COMMANDS, '/tmp'));
+  state.editor.setAutocompleteProvider(provider);
   state.ui.setFocus(state.editor);
   state.ui.start();
   await vt.waitForRender();
@@ -88,6 +97,18 @@ async function settle(
     if (until(screen)) return screen;
   }
   throw new Error(`the screen did not settle:\n${rows(vt).join('\n')}`);
+}
+
+function type(vt: VirtualTerminal, text: string): void {
+  for (const char of text) vt.sendInput(char);
+}
+
+function shows(text: string): (screen: readonly string[]) => boolean {
+  return (screen) => screen.some((row) => row.includes(text));
+}
+
+function move(vt: VirtualTerminal, x: number, y: number): void {
+  vt.sendInput(`\u001B[<35;${x + 1};${y + 1}M`);
 }
 
 function click(vt: VirtualTerminal, x: number, y: number): void {
@@ -150,6 +171,139 @@ describe('completion menu on the DOM host', () => {
     const shown = menuRows(screen);
     expect(shown[0]).toContain('/command-02');
     expect(shown.at(-1)).toContain('→ /command-09');
+    state.ui.stop();
+  });
+
+  it('selects a row from the cells beside its text', async () => {
+    const { state, vt } = await start(true);
+    vt.sendInput('/');
+    const screen = await settle(vt, shows('/command-00'));
+    const third = screen.findIndex((row) => row.includes('/command-02'));
+    const left = screen[third]!.indexOf('│') + 1;
+    move(vt, left, third);
+    await settle(vt, (shown) => shown[third]?.includes('→ /command-02') === true);
+
+    const fifth = third + 2;
+    move(vt, screen[fifth]!.lastIndexOf('│') - 3, fifth);
+    const after = await settle(vt, (shown) => shown[fifth]?.includes('→ /command-04') === true);
+    expect(after.filter((row) => row.includes('→ '))).toHaveLength(1);
+    state.ui.stop();
+  });
+
+  it('hides while the editor does not have the focus, and shows again when it does', async () => {
+    const { state, vt } = await start(true);
+    vt.sendInput('/');
+    await settle(vt, shows('/command-00'));
+    state.ui.setFocus(new Text('approval panel', 0, 0));
+    state.ui.requestRender();
+    await settle(vt, (shown) => !shows('/command-00')(shown));
+    expect(state.editor.isShowingAutocomplete()).toBe(true);
+
+    state.ui.setFocus(state.editor);
+    state.ui.requestRender();
+    await settle(vt, shows('→ /command-00'));
+    state.ui.stop();
+  });
+
+  it('opens the completions that follow a clicked item, as Tab does', async () => {
+    const models = [
+      { value: 'kimi-alpha', label: 'kimi-alpha' },
+      { value: 'kimi-beta', label: 'kimi-beta' },
+    ];
+    const provider = new FileMentionProvider(
+      [{ name: 'model', description: 'Switch model', getArgumentCompletions: () => models }],
+      process.cwd(),
+      null,
+    );
+    const { state, vt } = await start(true, provider);
+    type(vt, '/mod');
+    const screen = await settle(vt, shows('→ /model'));
+    click(vt, 10, screen.findIndex((row) => row.includes('→ /model')));
+    await settle(vt, shows('→ kimi-alpha'));
+    expect(state.editor.getText()).toBe('/model ');
+    state.ui.stop();
+  });
+
+  it('shows the entries under an absolute path by their names', async () => {
+    const entries = [
+      { value: '/tmp/shared/alpha.txt', label: 'alpha.txt' },
+      { value: '/tmp/shared/sub/', label: 'sub/' },
+    ];
+    const provider = new FileMentionProvider(
+      [
+        {
+          name: 'add-dir',
+          description: 'Add directory',
+          getArgumentCompletions: (prefix) => (prefix.startsWith('/tmp/shared/') ? entries : null),
+        },
+      ],
+      process.cwd(),
+      null,
+    );
+    const { state, vt } = await start(true, provider);
+    type(vt, '/add-dir /tmp/shared/');
+    const screen = await settle(vt, shows('sub/'));
+    expect(screen.some((row) => /│ → alpha\.txt /.test(row))).toBe(true);
+    expect(screen.some((row) => /│ {3}sub\/ /.test(row))).toBe(true);
+    state.ui.stop();
+  });
+
+  it("keeps a skill's source in view in a narrow terminal and cuts its name short", async () => {
+    const provider = new FileMentionProvider(
+      [
+        {
+          name: 'skill:review-the-whole-repository',
+          description: 'Reviews code',
+          isSkill: true,
+          skillSource: 'builtin',
+        },
+      ],
+      process.cwd(),
+      null,
+    );
+    const { state, vt } = await start(true, provider, 44);
+    vt.sendInput('/');
+    const screen = await settle(vt, shows('→ /skill:'));
+    const row = screen.find((line) => line.includes('→ /skill:'));
+    expect(row).toMatch(/→ \/skill:review-the-\S*… +Built-in +│$/);
+    state.ui.stop();
+  });
+
+  it('keeps the row the pointer selected when more files stream in', async () => {
+    let release = (): void => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const files = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        path: `file-${String(index).padStart(2, '0')}.ts`,
+        kind: 'file' as const,
+      }));
+    const provider = new FileMentionProvider(
+      [],
+      process.cwd(),
+      null,
+      [],
+      () => 'prompt',
+      undefined,
+      async function* (): AsyncIterable<MentionSuggestEvent> {
+        yield { phase: 'preview', items: files(6) };
+        await gate;
+        yield { phase: 'final', items: files(8) };
+      },
+    );
+    const { state, vt } = await start(true, provider);
+    vt.sendInput('@');
+    const screen = await settle(vt, shows('file-05.ts'));
+    const fourth = screen.findIndex((row) => row.includes('file-03.ts'));
+    move(vt, 10, fourth);
+    await settle(vt, shows('→ file-03.ts'));
+
+    release();
+    const after = await settle(vt, shows('file-07.ts'));
+    expect(after.filter((row) => row.includes('→ '))).toEqual([
+      expect.stringContaining('→ file-03.ts'),
+    ]);
     state.ui.stop();
   });
 
