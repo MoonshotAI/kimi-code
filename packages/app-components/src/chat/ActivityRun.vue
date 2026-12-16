@@ -5,7 +5,7 @@ import { Icon, Tooltip } from '@moonshot-ai/app-ui';
 import { HistoryStateKey, PinScrollKey } from '@moonshot-ai/app-core/contracts';
 import BlockList from './BlockList.vue';
 import { useHistoryState } from './historyState';
-import { useActivityRunFolding, useDebugContextOverlay } from '@moonshot-ai/app-client/composables';
+import { useActivityRunFolding, useDebugContextOverlay, useViewportWidth } from '@moonshot-ai/app-client/composables';
 import ThinkingBlock from './ThinkingBlock.vue';
 import ToolCall from './ToolCall.vue';
 import ContextCueRow from './ContextCueRow.vue';
@@ -161,6 +161,22 @@ const plainTitle = computed(() => {
 const showHead = computed(() => props.forceOpen || activityRunFolding.value);
 const showLive = computed(() => runStatus.value === 'running' && !props.forceOpen);
 
+const sumEl = ref<HTMLElement | null>(null);
+const sumTruncated = ref(false);
+const { viewportWidth } = useViewportWidth();
+
+function updateSumTruncated(): void {
+  const el = sumEl.value;
+  sumTruncated.value = !!el && el.scrollWidth > el.clientWidth + 1;
+}
+
+watch([sumEl, plainTitle, viewportWidth], () => void nextTick(updateSumTruncated), { flush: 'post' });
+
+const headTooltip = computed(() => {
+  const detail = runStatus.value === 'running' ? live.value.detail : settled.value.detail;
+  return detail || sumTruncated.value ? plainTitle.value : null;
+});
+
 function fragClass(tone: SummaryTone): string | undefined {
   if (tone === 'faint') return 'ar-faint';
   return undefined;
@@ -184,7 +200,7 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
 <template>
   <div class="activity-run" :class="{ open: effectiveOpen }">
     <div v-if="showHead || showLive" class="ar-top">
-      <Tooltip v-if="showHead" :text="plainTitle">
+      <Tooltip v-if="showHead" :text="headTooltip">
         <component
           :is="forceOpen ? 'div' : 'button'"
           ref="headEl"
@@ -192,9 +208,11 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
           :class="{ 'is-static': forceOpen }"
           v-bind="forceOpen ? {} : { type: 'button', 'aria-expanded': effectiveOpen }"
           @click="toggle"
+          @pointerenter="updateSumTruncated"
+          @focusin="updateSumTruncated"
         >
           <span class="ar-sr-only" role="status">{{ runStatus }}</span>
-          <span class="ar-sum">
+          <span ref="sumEl" class="ar-sum">
             <template v-for="(clause, ci) in displayClauses" :key="ci">
               <span v-if="ci > 0" class="ar-sep"> · </span><span
                 v-for="(frag, fi) in clause.fragments"
