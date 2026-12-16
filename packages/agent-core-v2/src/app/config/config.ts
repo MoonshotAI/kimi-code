@@ -99,7 +99,6 @@ export interface ConfigSection<T = unknown> {
   readonly toToml?: ConfigToToml;
   readonly deprecations?: readonly ConfigKeyDeprecation[];
   readonly collectDiagnostics?: ConfigCollectDiagnostics;
-  readonly inlineEntryTables?: readonly string[];
 }
 
 export interface RegisterSectionOptions<T> {
@@ -112,7 +111,6 @@ export interface RegisterSectionOptions<T> {
   readonly toToml?: ConfigToToml;
   readonly deprecations?: readonly ConfigKeyDeprecation[];
   readonly collectDiagnostics?: ConfigCollectDiagnostics;
-  readonly inlineEntryTables?: readonly string[];
 }
 
 export interface ConfigEffectiveOverlay {

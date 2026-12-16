@@ -21,7 +21,6 @@ import type { IProviderCatalogService } from '#/features/providerCatalog/catalog
 import { drivesThinkingThroughTraits } from '#/features/providerCatalog/catalog/model/thinking';
 
 import {
-  SECONDARY_MODEL_INLINE_ENTRY_TABLES,
   SecondaryModelConfigSchema,
   SecondaryModelEntryObjectSchema,
   SecondaryModelEntrySchema,
@@ -32,7 +31,6 @@ import {
 } from './secondaryModelSchema';
 
 export {
-  SECONDARY_MODEL_INLINE_ENTRY_TABLES,
   SecondaryModelConfigSchema,
   SecondaryModelEntryObjectSchema,
   SecondaryModelEntrySchema,
@@ -117,7 +115,6 @@ function collectRemovedSecondaryModelKeys(rawSection: unknown): ConfigDiagnostic
 registerConfigSection(SECONDARY_MODEL_SECTION, SecondaryModelConfigSchema, {
   collectDiagnostics: collectRemovedSecondaryModelKeys,
   toToml: secondaryModelToToml,
-  inlineEntryTables: SECONDARY_MODEL_INLINE_ENTRY_TABLES,
 });
 
 export function resolveSubagentTimeoutMs(config: IConfigService): number {

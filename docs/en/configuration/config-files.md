@@ -223,7 +223,7 @@ default_model = "kimi-code/kimi-for-coding-highspeed"
 Constraints between the fields:
 
 - `default_model`: required when a `models` table is configured, and must be one of its keys.
-- `models`: a string value is shorthand for `description` and may be Chinese or English; an empty string lists the alias with no hint. Entries without `effort` are still written as plain strings on save; only entries with an explicit `effort` are written as `{ description = "...", effort = "..." }` inline tables. Entries are always written in pool order inside the single `[secondary_model.models]` table; hand-written `[secondary_model.models."<alias>"]` sub-tables are rewritten as inline tables in the same order the next time this section is saved.
+- `models`: a string value is shorthand for `description` and may be Chinese or English; an empty string lists the alias with no hint. Entries without `effort` are still written as plain strings on save; only entries with an explicit `effort` are written as `{ description = "...", effort = "..." }`.
 - Per-entry `effort`: every pool model must support the effort written on its own entry; a model without an entry `effort` uses its own default effort.
 
 Pool aliases reference the current `[models]` table: if a provider is later deleted or logged out, or its refreshed model list no longer contains an alias, sessions still start and the main agent keeps working, but every spawn that binds the broken alias fails with a configuration error naming it; when the broken alias is `default_model`, that is every spawn that omits `model`. Fix or remove the entry to recover. The `[secondary_model]` section itself is never rewritten automatically.
