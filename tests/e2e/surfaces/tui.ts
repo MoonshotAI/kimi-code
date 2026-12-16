@@ -63,7 +63,7 @@ import {
 } from '../support/verbs';
 import { CastRecorder, recordMode, REPLAY_TYPES, SECOND_TERMINAL_CAST, type Recording } from '../support/replay';
 import { productEnv } from './environment';
-import { hasTaskAbove, lastEntryStopsTheTurn, mayRead, pinnedProvesSent, rowsSince, squash, TURN_STOPPED, WORKTREE_FORM_HINT, WORKTREE_FORM_TITLE, worktreeForm, worktreeLayer, worktreePanel, type WorktreeRow } from './tui-evidence';
+import { hasTaskAbove, lastEntryStopsTheTurn, mayRead, pinnedProvesSent, rowsSince, squash, taskDetails, TURN_STOPPED, WORKTREE_FORM_HINT, WORKTREE_FORM_TITLE, worktreeForm, worktreeLayer, worktreePanel, type WorktreeRow } from './tui-evidence';
 import { offlineStubs } from './offline';
 import { windowsLauncher } from './windows-console';
 import { MissingPlugin } from './plugin-list';
@@ -839,14 +839,12 @@ function taskBrowser(screen: Screen): TaskBrowser | undefined {
   const header = lines.find((line) => line.trimStart().startsWith(TASK_BROWSER));
   if (header === undefined) return undefined;
   const total = Number(/(\d+) total/.exec(header)?.[1] ?? 0);
-  const details = lines.map((line) => line.split('││')[1]?.replace(/│\s*$/, '').trim() ?? '');
-  const field = (name: string): string | undefined => details.find((text) => text.startsWith(`${name}:`))?.slice(name.length + 1).trim();
   const preview = lines.findIndex((line) => line.includes(TASK_PREVIEW));
   const below = preview < 0 ? [] : lines.slice(preview + 1);
   const end = below.findIndex((line) => line.includes('└'));
   const output = (end < 0 ? below : below.slice(0, end)).map((line) => line.split('││')[1]?.replace(/│\s*$/, '').trim() ?? '').filter((text) => text !== '');
   const hasPrevious = hasTaskAbove(lines.slice(lines.indexOf(header) + 1));
-  return { total, hasPrevious, id: field('Task ID'), status: field('Status'), description: field('Description'), output };
+  return { total, hasPrevious, ...taskDetails(preview < 0 ? lines : lines.slice(0, preview)), output };
 }
 
 type ForkOutcome = { readonly kind: 'forked'; readonly id: string } | { readonly kind: 'failed'; readonly screen: Screen };
@@ -2700,12 +2698,14 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       const reason = browser.description === description ? `it is ${browser.status ?? 'without a status'}` : 'the task browser does not list it';
       throw this.failure(`stopTask() needs a running task described as ${JSON.stringify(description)}, but ${reason}.`, shown);
     }
+    const id = browser.id;
+    if (id === undefined) throw this.failure(`stopTask() found no task ID for ${JSON.stringify(description)}.`, await this.read());
     this.write(KEYS.stopTask);
-    await this.wait('the task browser to ask for confirmation', (current) => (current.viewport.some((line) => line.includes(`Stop ${browser.id ?? ''}?`)) ? true : undefined));
+    await this.wait('the task browser to ask for confirmation', (current) => (current.viewport.some((line) => line.includes(`Stop ${id}?`)) ? true : undefined));
     this.write(KEYS.confirmStop);
     const stopped = await this.wait(`the task browser to show ${JSON.stringify(description)} stopped`, (current) => {
       const now = taskBrowser(current);
-      return now !== undefined && now.description === description && now.status !== TUI_TASK_STATUS.running ? current : undefined;
+      return now?.id === id && now.status !== undefined && now.status !== TUI_TASK_STATUS.running ? current : undefined;
     });
     this.write(KEYS.escape);
     await this.wait('the task browser to close', (current) => (current.input === 'editor' && taskBrowser(current) === undefined ? true : undefined));
