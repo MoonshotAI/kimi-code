@@ -84,10 +84,9 @@ import { useMainTranscript } from '../composables/useMainTranscript';
 import { useSessionActivity } from '../composables/useSessionActivity';
 import { useChatGate, useModelProvider } from '../composables/useModelProvider';
 import { useConversationStatus } from '../composables/useConversationStatus';
+import { useSessionRoute, useSessionSelection } from '../composables/useSessionSelection';
 import { useDebugContextOverlay } from '../composables/useDebugContextOverlay';
 import { createWorkspaceBoot } from './boot';
-import { createSessionRoute } from './sessionRoute';
-import { createSessionSelection } from './sessionSelection';
 import { sessionReadScope, workspaceReadScope } from './observationScope';
 import { createSessionActions } from './sessionActions';
 import { usePromptPipeline } from './usePromptPipeline';
@@ -219,10 +218,9 @@ export type {
   PromptAttachment,
 } from './types';
 
-const { setSessions, updateSession, upsertSessionSorted, appendSession, removeSession } = sessionsStore();
+const { setSessions, updateSession, upsertSessionSorted, removeSession } = sessionsStore();
 const { setActiveSessionId, scheduleSessionRowRefresh } = useSessionMutations();
 const {
-  markSessionStatusSettled,
   applyMainAgentState,
   applyMainAgentUsage,
   observeNewSessionAgentState,
@@ -246,8 +244,6 @@ const {
   sessionExecutionState,
   mainWaitForWaiting,
   openerPromptId,
-  hasLoadedMessages,
-  whenMainConversationLoaded,
   observeActiveMainConversation,
   observeDebugContext,
 } = useMainConversation();
@@ -1943,31 +1939,21 @@ const mainUndoTarget = (sessionId: string, turnId?: string): { turnId: string; t
   return turn === undefined || opener === undefined ? null : { turnId: turn.turn_id, text: opener.text };
 };
 
-const sessionSelection = createSessionSelection({
-  modelProvider,
-  hasLoadedMessages,
-  whenMainConversationLoaded,
-  prefetchMainConversation: (sessionId) => {
-    mainConversations.prefetch(sessionId, MAIN_AGENT_ID);
-  },
-  markSessionStatusSettled,
-  appendSession,
-  setActiveSessionId,
-  writeSessionUrl: (sessionId, mode) => sessionRoute.writeSessionUrl(sessionId, mode),
-});
-
-const sessionRoute = createSessionRoute({
-  selectSession: sessionSelection.selectSession,
-  fetchSessionIntoList: sessionSelection.fetchSessionIntoList,
-  setActiveSessionId,
-  beginNavigation: sessionSelection.beginNavigation,
-  isCurrentNavigation: sessionSelection.isCurrentNavigation,
-});
+const { selectSession, openSessionLink, refreshSessionSidecars } = useSessionSelection();
+const {
+  openDraft,
+  leaveToDraft,
+  leaveSession,
+  watchDraftEntry,
+  openSessionAdmin,
+  closeSessionAdmin,
+  bindSessionRoute,
+} = useSessionRoute();
 
 const workspaceNavigation: WorkspaceNavigation = {
-  selectSession: (sid, opts) => sessionSelection.selectSession(sid, opts),
-  openDraft: sessionRoute.openDraft,
-  leaveToDraft: sessionRoute.leaveToDraft,
+  selectSession: (sid, opts) => selectSession(sid, opts),
+  openDraft,
+  leaveToDraft,
 };
 const { openWorkspace, openWorkspaceDraft, openNewSessionDraft, openMostRecentWorkspaceByRoot } =
   useWorkspaceNavigation(workspaceNavigation);
@@ -1999,9 +1985,9 @@ const promptPipeline = usePromptPipeline({
   isMainWaitForWaiting: mainWaitForWaiting,
   promptIdToAbort: mainPromptIdToAbort,
   lastAgentTurnId: (sessionId) => mainTurnsOf(sessionId).findLast((turn) => turn.kind === 'agent')?.turn_id,
-  selectSession: sessionSelection.selectSession,
+  selectSession,
   upsertSessionSorted,
-  watchDraftEntry: sessionRoute.watchDraftEntry,
+  watchDraftEntry,
 });
 
 watch(
@@ -2064,7 +2050,7 @@ const activeSessionEnvironment = computed<SessionEnvironmentKind>(() =>
 const sessionActions = createSessionActions({
   mainUndoTarget,
   updateSession,
-  selectSession: sessionSelection.selectSession,
+  selectSession,
   upsertSessionSorted,
   promptBacklog: promptPipeline.promptBacklog,
   isCompactionRunning: (sessionId) => isMainCompactingOrStarting(sessionId),
@@ -2073,14 +2059,14 @@ const sessionActions = createSessionActions({
 const workspaceBoot = createWorkspaceBoot({
   connectEventsIfNeeded,
   modelProvider,
-  bindSessionRoute: sessionRoute.bindSessionRoute,
-  leaveToDraft: sessionRoute.leaveToDraft,
+  bindSessionRoute,
+  leaveToDraft,
   unpinSessions,
-  sessionSelection,
+  sessionSelection: useSessionSelection(),
   resumeObservationReads: () => {
     const sid = sessionsStore().activeSessionId;
     if (sessionReadScope.activate(sid) && sid !== undefined) {
-      sessionSelection.refreshSessionSidecars(sid, {
+      refreshSessionSidecars(sid, {
         skipStatus: sessionRuntimeStore().sessionStatusSettledBySession[sid] === true,
       });
     }
@@ -2125,7 +2111,7 @@ function installStoreHooks(): () => void {
       for (const id of ids) forgetSession(id);
       const activeSessionId = sessionsStore().activeSessionId;
       if (activeSessionId !== undefined && idSet.has(activeSessionId)) {
-        await sessionRoute.leaveSession();
+        await leaveSession();
       }
     },
     onSessionDeletedLocally: async (id) => {
@@ -2134,7 +2120,7 @@ function installStoreHooks(): () => void {
       sessionAdmin.dropSession(id);
       notifySessionDestroyed(id);
       notifySessionDeleted(id);
-      if (sessionsStore().activeSessionId === id) await sessionRoute.leaveSession();
+      if (sessionsStore().activeSessionId === id) await leaveSession();
     },
     notify: warningsStore().pushWarning,
   });
@@ -2426,7 +2412,7 @@ function onMainTurnEnd(
       sessionTitle: sessionsStore().sessions.find((s) => s.id === sid)?.title ?? '',
       promptId: opts.promptId,
       onClick: () => {
-        void sessionSelection.selectSession(sid, { source: 'notification' });
+        void selectSession(sid, { source: 'notification' });
       },
     });
   }
@@ -2449,7 +2435,7 @@ function onQuestionRequested(sid: string, question: AppQuestionRequest): void {
     questionPreview: preview,
     questionId: question.questionId,
     onClick: () => {
-      void sessionSelection.selectSession(sid, { source: 'notification' });
+      void selectSession(sid, { source: 'notification' });
     },
   });
 }
@@ -2461,7 +2447,7 @@ function onApprovalRequested(sid: string, approval: AppApprovalRequest): void {
     toolName: approval.toolName,
     approvalId: approval.approvalId,
     onClick: () => {
-      void sessionSelection.selectSession(sid, { source: 'notification' });
+      void selectSession(sid, { source: 'notification' });
     },
   });
 }
@@ -2635,8 +2621,8 @@ export function useKimiWebClient() {
     setOnboarded,
 
     load: workspaceBoot.load,
-    selectSession: sessionSelection.selectSession,
-    openSessionLink: sessionSelection.openSessionLink,
+    selectSession,
+    openSessionLink,
     openSessionAdmin: (workspaceId?: string) => {
       if (workspaceId !== undefined) {
         sessionAdmin.applyFilters({
@@ -2646,9 +2632,9 @@ export function useKimiWebClient() {
           updatedTo: '',
         });
       }
-      sessionRoute.openSessionAdmin();
+      openSessionAdmin();
     },
-    closeSessionAdmin: sessionRoute.closeSessionAdmin,
+    closeSessionAdmin,
 
     sessionAdminItems: computed(() => sessionAdmin.state.items),
     sessionAdminTotal: computed(() => sessionAdmin.state.total),
