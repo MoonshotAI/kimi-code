@@ -329,3 +329,60 @@ test('worktree creation releases the send but does not complete the held prompt'
   await page.setContent(conversation(['First message', reply('Now done')]));
   await driver.waitIdle();
 });
+
+test('controlGoal closes a panel once and waits for it to leave the page', async ({ page }) => {
+  await page.setContent(`
+    <button id="pill" aria-pressed="true">Goal Active</button>
+    <div class="dock-work-panel panel-goal">
+      <button onclick="document.getElementById('pill').textContent = 'Goal Paused'">Pause</button>
+      <button id="close">Close panel</button>
+    </div>
+    <output>0</output>
+    <script>
+      const panel = document.querySelector('.panel-goal');
+      const count = document.querySelector('output');
+      document.getElementById('close').onclick = () => {
+        document.getElementById('pill').setAttribute('aria-pressed', 'false');
+        count.value = String(Number(count.value) + 1);
+        if (count.value === '1') panel.animate({ opacity: [1, 0] }, 450).finished.then(() => panel.remove());
+      };
+    </script>
+  `);
+  await renderer(page).controlGoal('pause');
+  expect(await page.locator('.panel-goal').count()).toBe(0);
+  expect(await page.locator('output').textContent()).toBe('1');
+});
+
+test('controlGoal accepts a goal panel that closes itself when resumed', async ({ page }) => {
+  await page.setContent(`
+    <button id="pill" aria-pressed="true">Goal Paused</button>
+    <div class="dock-work-panel panel-goal">
+      <button id="resume">Resume</button>
+      <button onclick="document.querySelector('output').value = 'clicked'">Close panel</button>
+    </div>
+    <output>untouched</output>
+    <script>
+      document.getElementById('resume').onclick = () => {
+        const pill = document.getElementById('pill');
+        pill.textContent = 'Goal Active';
+        pill.setAttribute('aria-pressed', 'false');
+        const panel = document.querySelector('.panel-goal');
+        panel.animate({ opacity: [1, 0] }, 450).finished.then(() => panel.remove());
+      };
+    </script>
+  `);
+  await renderer(page).controlGoal('resume');
+  expect(await page.locator('.panel-goal').count()).toBe(0);
+  expect(await page.locator('output').textContent()).toBe('untouched');
+});
+
+test('controlGoal refuses an ambiguous close action', async ({ page }) => {
+  await page.setContent(`
+    <button id="pill" aria-pressed="true">Goal Active</button>
+    <div class="dock-work-panel panel-goal">
+      <button onclick="document.getElementById('pill').textContent = 'Goal Paused'">Pause</button>
+      <button>Close panel</button><button>Close panel</button>
+    </div>
+  `);
+  await expect(renderer(page).controlGoal('pause')).rejects.toThrow('multiple Close panel buttons');
+});

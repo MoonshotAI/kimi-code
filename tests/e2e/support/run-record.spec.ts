@@ -334,3 +334,28 @@ test('counts an action the scenario runs inside an assertion when it checks the 
   const record = buildRecord(input({ steps, replays: [{ name: 'tui-1.cast', contentType: REPLAY_TYPES.cast, text: cast.render() }] }));
   expect(record.problems, '断言里跑的动作也打了标记，核对时要算上').toEqual([]);
 });
+
+test('keeps earlier Desktop exits and never invents a duration for a pending close', () => {
+  const common = { exitMs: 75, exitCode: 0, signal: null, processCloseMs: 80, pipesReleasedMs: null, observedMs: 100 };
+  const desktopShutdown = [
+    { ...common, launch: 1, context: 'fulfilled', contextMs: 83 },
+    { ...common, launch: 2, context: 'pending', contextMs: null, processCloseMs: null, pipesReleasedMs: 10_088, observedMs: 20_088 },
+  ] as const;
+  const record = buildRecord(input({ data: { ...DATA, launches: 2, desktopShutdown } }));
+  expect(record.desktopShutdown).toEqual(desktopShutdown);
+  expect(recordProblems(record)).toEqual([]);
+  const markdown = renderMarkdown(record);
+  expect(markdown).toContain('Playwright 关闭完成于 83 ms');
+  expect(markdown).toContain('观察至 20088 ms 仍未完成');
+});
+
+test('refuses a passing record without a clean Desktop exit or with an unexplained close', () => {
+  const clean = { launch: 1, exitMs: 70, exitCode: 0, signal: null, processCloseMs: 72, pipesReleasedMs: null, observedMs: 75 };
+  const record = buildRecord(input());
+  for (const context of ['pending', 'rejected'] as const) {
+    const item = { ...clean, context, contextMs: context === 'pending' ? null : 75 };
+    expect(recordProblems({ ...record, desktopShutdown: [item] })).toHaveLength(1);
+  }
+  const item = { ...clean, exitCode: 19, context: 'fulfilled' as const, contextMs: 75 };
+  expect(recordProblems({ ...record, desktopShutdown: [item] })).toContain('Desktop launch 1 has no clean exit');
+});

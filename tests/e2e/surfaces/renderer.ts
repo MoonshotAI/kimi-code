@@ -2232,12 +2232,31 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       if (action === 'pause') return now === GOAL_PILL_NAMES.paused ? true : undefined;
       return now !== before ? true : undefined;
     });
-    const close = panel.getByRole('button', { name: CLOSE_DOCK_PANEL, exact: true });
-    await this.wait('the goal panel to close, by its Close panel button or by itself once the goal is gone', async () => {
-      if ((await panel.count()) === 0) return true;
-      await close.click({ timeout: TIMEOUTS.wait }).catch(() => undefined);
-      return undefined;
+    const pressed = this.page.getByRole('button', { name: GOAL_PILL, pressed: true });
+    const state = await this.wait('the goal panel to settle or close', async () => {
+      if (!(await pressed.count()) || !(await panel.count())) return 'closing';
+      const moving = await panel.evaluateAll((panels) =>
+        panels.some((node) => node.getAnimations().some(({ playState }: { playState: string }) => playState === 'running')),
+      );
+      return moving ? undefined : 'open';
     });
+    if (state === 'open') {
+      const buttons = await panel.getByRole('button', { name: CLOSE_DOCK_PANEL, exact: true }).elementHandles();
+      if (buttons.length > 1) throw new Error('controlGoal() found multiple Close panel buttons in the goal panel.');
+      const button = buttons[0];
+      if (button) {
+        try {
+          await button.click({ timeout: TIMEOUTS.wait });
+        } catch (error) {
+          if (this.page.isClosed() || (await pressed.count()) > 0) throw error;
+        } finally {
+          await button.dispose();
+        }
+      }
+    }
+    await this.wait('the goal panel to close', async () =>
+      (await panel.count()) === 0 && (await pressed.count()) === 0 ? true : undefined,
+    );
   }
 
   async expectGoal(state: GoalState): Promise<void> {
