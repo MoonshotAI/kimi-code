@@ -1084,7 +1084,7 @@ body.m-duo-wide .app.mobile > .con {
 }
 .app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card {
   display: grid;
-  grid-template-columns: 40px minmax(0, 1fr) 40px;
+  grid-template-columns: 50px minmax(0, 1fr) 50px;
   grid-template-rows: auto auto auto;
   column-gap: 0;
   row-gap: 0;
@@ -1132,16 +1132,18 @@ body.m-duo-wide .app.mobile > .con {
   grid-row: 2;
   position: relative;
   z-index: 1;
-  width: 40px;
-  height: 50px;
-  min-height: 50px;
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  min-height: 34px;
   margin: 0;
   padding: 0;
   align-self: center;
   justify-self: center;
   justify-content: center;
   border: none;
-  background: transparent;
+  border-radius: var(--radius-full);
+  background: var(--color-send-bg-disabled);
   box-shadow: none;
   color: var(--color-text);
 }
