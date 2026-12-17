@@ -568,6 +568,7 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
       type: 'anthropic',
       base_url: 'https://acme.example/anthropic',
       registry: 'internal-example',
+      api_key: 'tok-1',
     });
     expect(config['provider_registries']).toEqual({
       'internal-example': { url: REGISTRY_URL, api_key: 'tok-1' },
@@ -652,6 +653,7 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
       type: 'openai',
       base_url: 'https://acme.example/v1',
       registry: 'internal-example',
+      api_key: 'tok-2',
     });
     expect(after['provider_registries']).toEqual({
       'internal-example': { url: REGISTRY_URL, api_key: 'tok-2' },

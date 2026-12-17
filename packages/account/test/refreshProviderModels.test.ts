@@ -510,6 +510,7 @@ describe('refreshProviderModels', () => {
           type: 'openai',
           baseUrl: 'https://a.example.test/v1',
           registry: 'example',
+          apiKey: 'sk-test-token',
         },
       },
       models: {
@@ -574,6 +575,7 @@ describe('refreshProviderModels', () => {
       type: 'openai',
       baseUrl: 'https://b.example.test/v1',
       registry: 'example',
+      apiKey: 'sk-test-token',
     });
     expect(host.current().models?.['b/m1']).toEqual({
       provider: 'b',
@@ -674,13 +676,13 @@ describe('refreshProviderModels', () => {
     expect(host.current().thinking).toBeUndefined();
   });
 
-  it('fetches with the rotated registry key and never writes a key back onto the providers', async () => {
+  it('fetches with the rotated registry key and copies it onto every provider', async () => {
     const registryUrl = 'https://registry.example.test/v1/models/api.json';
     const host = makeRefreshHost({
       providerRegistries: { example: { url: registryUrl, apiKey: 'sk-new-token' } },
       providers: {
-        a: { type: 'openai', baseUrl: 'https://a.example.test/v1', registry: 'example' },
-        b: { type: 'openai', baseUrl: 'https://b.example.test/v1', registry: 'example' },
+        a: { type: 'openai', baseUrl: 'https://a.example.test/v1', registry: 'example', apiKey: 'sk-old-token' },
+        b: { type: 'openai', baseUrl: 'https://b.example.test/v1', registry: 'example', apiKey: 'sk-old-token' },
       },
       models: {
         'a/m1': { provider: 'a', model: 'm1', maxContextSize: 131072, capabilities: ['tool_use'], displayName: 'm1' },
@@ -727,11 +729,13 @@ describe('refreshProviderModels', () => {
       type: 'openai',
       baseUrl: 'https://a.example.test/v1',
       registry: 'example',
+      apiKey: 'sk-new-token',
     });
     expect(host.current().providers['b']).toEqual({
       type: 'openai',
       baseUrl: 'https://b.example.test/v1',
       registry: 'example',
+      apiKey: 'sk-new-token',
     });
     expect(host.current().providerRegistries).toEqual({
       example: { url: registryUrl, apiKey: 'sk-new-token' },
@@ -882,6 +886,7 @@ describe('refreshProviderModels', () => {
           type: 'openai',
           baseUrl: 'https://api.example.test/v1',
           registry: 'example',
+          apiKey: 'sk-test-token',
         },
       },
       models: {
@@ -954,6 +959,7 @@ describe('refreshProviderModels', () => {
       providers: {
         [providerId]: {
           registry: 'example',
+          apiKey: 'sk-test-token',
           baseUrl: 'https://api.example.test/v1',
           type: 'openai',
         },
@@ -1502,6 +1508,7 @@ describe('refreshProviderModels', () => {
           type: 'kimi',
           baseUrl,
           registry: 'example',
+          apiKey: 'sk-test-token',
         },
       },
       models: {

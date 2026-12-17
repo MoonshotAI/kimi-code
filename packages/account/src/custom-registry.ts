@@ -27,6 +27,35 @@ export function providerRegistryIdOf(provider: unknown): string | undefined {
   return isRecord(provider) ? nonEmptyString(provider['registry']) : undefined;
 }
 
+export function withProviderRegistryCredential(
+  provider: Readonly<Record<string, unknown>>,
+  registry: ManagedKimiProviderRegistry,
+): Record<string, unknown> {
+  const { apiKey: _apiKey, apiKeyEnv: _apiKeyEnv, ...rest } = provider;
+  const apiKey = nonEmptyString(registry.apiKey);
+  const apiKeyEnv = nonEmptyString(registry.apiKeyEnv);
+  return {
+    ...rest,
+    ...(apiKey === undefined ? {} : { apiKey }),
+    ...(apiKeyEnv === undefined ? {} : { apiKeyEnv }),
+  };
+}
+
+export function syncProviderRegistryCredential<T extends object>(
+  providers: Readonly<Record<string, T>>,
+  registryId: string,
+  registry: ManagedKimiProviderRegistry,
+): Record<string, T> {
+  return Object.fromEntries(
+    Object.entries(providers).map(([providerId, provider]) => [
+      providerId,
+      providerRegistryIdOf(provider) === registryId
+        ? (withProviderRegistryCredential(provider as Record<string, unknown>, registry) as T)
+        : provider,
+    ]),
+  );
+}
+
 export function findProviderRegistryId(
   registries: Readonly<Record<string, unknown>> | undefined,
   url: string,
@@ -468,11 +497,10 @@ export function applyCustomRegistryProvider(
   const providerKey = entry.id;
   const existing = priorProviders?.[providerKey] ?? config.providers[providerKey];
   assertRegistryProviderWritable(existing, entry, target);
-  const providerRecord: Record<string, unknown> = {
-    type: entry.type,
-    baseUrl: entry.api,
-    registry: target.id,
-  };
+  const providerRecord = withProviderRegistryCredential(
+    { type: entry.type, baseUrl: entry.api, registry: target.id },
+    target.registry,
+  );
   if (entry.search_url !== undefined) providerRecord['searchUrl'] = entry.search_url;
   if (entry.feedback_url !== undefined) providerRecord['feedbackUrl'] = entry.feedback_url;
   if (isRecord(existing) && typeof existing['displayName'] === 'string') {

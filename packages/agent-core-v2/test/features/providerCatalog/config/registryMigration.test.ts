@@ -44,7 +44,7 @@ describe('planLegacyRegistryMigration', () => {
     expect(planLegacyRegistryMigration({ acme: { type: 'openai', apiKey: 'sk' } }, {})).toBeUndefined();
   });
 
-  it('groups providers by URL into one registry and strips their own credentials', () => {
+  it('groups providers by URL into one registry, drops source, and copies the registry key onto each provider', () => {
     const plan = planLegacyRegistryMigration(
       {
         a: legacy(URL_A, 'sk-a'),
@@ -59,15 +59,26 @@ describe('planLegacyRegistryMigration', () => {
       'other-example-test': { url: URL_B, apiKey: 'sk-c' },
     });
     expect(plan?.providers).toEqual({
-      a: { type: 'openai', baseUrl: 'https://corp.example.test/v1', registry: 'llm-corp-example-test' },
+      a: {
+        type: 'openai',
+        baseUrl: 'https://corp.example.test/v1',
+        registry: 'llm-corp-example-test',
+        apiKey: 'sk-a',
+      },
       b: {
         type: 'openai',
         baseUrl: 'https://corp.example.test/v1',
         displayName: 'B',
         searchUrl: 'https://corp.example.test/search',
         registry: 'llm-corp-example-test',
+        apiKey: 'sk-a',
       },
-      c: { type: 'openai', baseUrl: 'https://corp.example.test/v1', registry: 'other-example-test' },
+      c: {
+        type: 'openai',
+        baseUrl: 'https://corp.example.test/v1',
+        registry: 'other-example-test',
+        apiKey: 'sk-c',
+      },
     });
     expect(plan?.ambiguous).toEqual([]);
   });
@@ -78,6 +89,8 @@ describe('planLegacyRegistryMigration', () => {
       {},
     );
     expect(plan?.registries).toEqual({ 'llm-corp-example-test': { url: URL_A, apiKey: 'sk-new' } });
+    expect(plan?.providers['a']).toMatchObject({ apiKey: 'sk-new' });
+    expect(plan?.providers['b']).toMatchObject({ apiKey: 'sk-new' });
     expect(plan?.ambiguous).toEqual([]);
   });
 
@@ -108,6 +121,10 @@ describe('planLegacyRegistryMigration', () => {
       {},
     );
     expect(plan?.registries).toEqual({ 'llm-corp-example-test': { url: URL_A, apiKeyEnv: 'CORP_KEY' } });
+    for (const provider of Object.values(plan?.providers ?? {})) {
+      expect(provider).toMatchObject({ apiKeyEnv: 'CORP_KEY' });
+      expect(provider).not.toHaveProperty('apiKey');
+    }
   });
 
   it('migrates a public registry without a credential', () => {
@@ -121,7 +138,7 @@ describe('planLegacyRegistryMigration', () => {
       { corp: { url: URL_A, apiKey: 'sk-current' }, 'llm-corp-example-test': { url: URL_B } },
     );
     expect(plan?.registries).toEqual({});
-    expect(plan?.providers['stale']).toMatchObject({ registry: 'corp' });
+    expect(plan?.providers['stale']).toMatchObject({ registry: 'corp', apiKey: 'sk-current' });
   });
 
   it('skips OAuth-managed and reserved provider ids', () => {
@@ -193,7 +210,7 @@ describe('migrateLegacyRegistrySources', () => {
     '',
   ].join('\n');
 
-  it('rewrites config.toml without legacy credential leftovers and leaves other entries alone', async () => {
+  it('rewrites config.toml with one registry key copied onto each provider and leaves other entries alone', async () => {
     const { config, disposables, readToml } = await createConfig(LEGACY_TOML);
     try {
       await migrateLegacyRegistrySources(config);
@@ -206,11 +223,13 @@ describe('migrateLegacyRegistrySources', () => {
         type: 'openai',
         base_url: 'https://corp.example.test/v1',
         registry: 'llm-corp-example-test',
+        api_key: 'sk-new',
       });
       expect(toml['providers']?.['corp-claude']).toEqual({
         type: 'anthropic',
         base_url: 'https://corp.example.test/anthropic',
         registry: 'llm-corp-example-test',
+        api_key: 'sk-new',
       });
       expect(toml['providers']?.['manual']).toEqual({ type: 'openai', api_key: 'sk-manual' });
       expect(toml['models']?.['corp-openai/gpt']).toMatchObject({ provider: 'corp-openai' });

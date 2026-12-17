@@ -2,6 +2,7 @@ import {
   allocateProviderRegistryId,
   findProviderRegistryId,
   isReservedProviderId,
+  withProviderRegistryCredential,
 } from '@moonshot-ai/kimi-code-account';
 import { nonEmptyString } from '@moonshot-ai/kimi-code-account/provider-credential';
 
@@ -30,8 +31,6 @@ export interface LegacyRegistryMigration {
   }>;
 }
 
-const LEGACY_FIELDS = new Set(['apiKey', 'apiKeyEnv', 'source']);
-
 export function planLegacyRegistryMigration(
   providers: Readonly<Record<string, unknown>>,
   registries: Readonly<Record<string, unknown>>,
@@ -57,19 +56,24 @@ export function planLegacyRegistryMigration(
   for (const [url, members] of groups) {
     const existingId = findProviderRegistryId(knownRegistries, url);
     const registryId = existingId ?? allocateProviderRegistryId(knownRegistries, url);
+    let registry: ProviderRegistryConfig;
     if (existingId === undefined) {
-      const { registry, candidates } = legacyRegistryCredential(url, members);
+      const legacy = legacyRegistryCredential(url, members);
+      registry = legacy.registry;
       knownRegistries[registryId] = registry;
       nextRegistries[registryId] = registry;
-      if (candidates > 1) {
+      if (legacy.candidates > 1) {
         ambiguous.push({ registryId, providerIds: members.map((member) => member.providerId) });
       }
+    } else {
+      registry = knownRegistries[existingId] as ProviderRegistryConfig;
     }
     for (const { providerId, provider } of members) {
-      const migrated = Object.fromEntries(
-        Object.entries(provider).filter(([key]) => !LEGACY_FIELDS.has(key)),
+      const { source: _source, ...migrated } = provider;
+      nextProviders[providerId] = withProviderRegistryCredential(
+        { ...migrated, registry: registryId },
+        registry,
       );
-      nextProviders[providerId] = { ...migrated, registry: registryId };
     }
   }
   return { providers: nextProviders, registries: nextRegistries, ambiguous };

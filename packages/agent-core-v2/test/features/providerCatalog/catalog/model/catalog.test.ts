@@ -615,12 +615,12 @@ describe('Model assembly (pure data)', () => {
       }
     });
 
-    it('rejects a provider that sets its own api_key next to the registry', () => {
+    it('uses the registry key over a stale key copy on the provider', async () => {
       const sections = registrySections({ apiKey: 'sk-reg' });
-      (sections['providers'] as Record<string, Record<string, unknown>>)['corp-openai']!['apiKey'] = 'sk-own';
+      (sections['providers'] as Record<string, Record<string, unknown>>)['corp-openai']!['apiKey'] = 'sk-stale-copy';
       const { host, catalog } = createHost(sections);
       try {
-        expect(() => catalog.get('corp-openai/gpt')).toThrow(/\[provider_registries\.corp\]/);
+        expect(await catalog.get('corp-openai/gpt').endpoint.credentials?.resolve()).toEqual({ apiKey: 'sk-reg' });
       } finally {
         host.dispose();
       }

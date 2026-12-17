@@ -75,14 +75,24 @@ describe('declaredProviderCredential', () => {
     });
 
     it.each([
-      [{ registry: 'corp', apiKey: 'sk-own' }, 'apiKey'],
-      [{ registry: 'corp', apiKeyEnv: 'OWN_KEY' }, 'apiKeyEnv'],
-      [{ registry: 'corp', oauth: { storage: 'file', key: 'k' } }, 'oauth'],
-    ])('rejects %o because the provider sets its own credential', (provider, field) => {
-      const declared = declaredProviderCredential(provider, 'acme', { apiKey: 'sk-reg' });
+      { registry: 'corp', apiKey: 'sk-stale-copy' },
+      { registry: 'corp', apiKeyEnv: 'STALE_COPY' },
+    ])('ignores the credential copy on %o and reads the registry', (provider) => {
+      expect(declaredProviderCredential(provider, 'acme', { apiKey: 'sk-reg' })).toEqual({
+        kind: 'inline',
+        apiKey: 'sk-reg',
+      });
+    });
+
+    it('rejects a provider that sets its own oauth', () => {
+      const declared = declaredProviderCredential(
+        { registry: 'corp', oauth: { storage: 'file', key: 'k' } },
+        'acme',
+        { apiKey: 'sk-reg' },
+      );
       expect(declared.kind).toBe('conflict');
       if (declared.kind !== 'conflict') return;
-      expect(declared.message).toContain(field);
+      expect(declared.message).toContain('oauth');
       expect(declared.message).toContain('[provider_registries.corp]');
     });
 
