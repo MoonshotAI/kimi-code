@@ -31,7 +31,6 @@ const showMobileSwitcher = ref(false);
 const showMobileSettings = ref(false);
 const showLogin = ref(false);
 const showAddWorkspace = ref(false);
-const showStatusPanel = ref(false);
 const showSettings = ref(false);
 const authRequired = ref(false);
 
@@ -66,7 +65,6 @@ const anyOverlayOpen = computed<boolean>(
     openDialogCount.value > 0 ||
     showLogin.value ||
     showAddWorkspace.value ||
-    showStatusPanel.value ||
     showSettings.value ||
     showOnboarding.value ||
     showMobileSwitcher.value ||
@@ -297,7 +295,6 @@ export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
     showMobileSettings,
     showLogin,
     showAddWorkspace,
-    showStatusPanel,
     showSettings,
     authRequired,
     showServerAuth,
