@@ -92,7 +92,7 @@
     {"id": "subagent-model", "name": "子 agent 的模型", "stage": "extend", "features": ["09", "T09", "G23"]},
     {"id": "mcp", "name": "MCP 工具和授权", "stage": "extend", "features": ["17", "T19", "A23"]},
     {"id": "mcp-startup", "name": "等 MCP 启动", "stage": "extend", "features": ["129", "T70", "A33", "G16"]},
-    {"id": "plugins", "name": "插件", "stage": "extend", "features": ["15", "T20"]},
+    {"id": "plugins", "name": "插件", "stage": "extend", "features": ["15", "132", "T20"]},
     {"id": "plugin-guide", "name": "插件引导装依赖", "stage": "extend", "features": ["16"]},
     {"id": "skills", "name": "技能", "stage": "extend", "features": ["18", "T68", "A26", "L16", "C18", "G02", "G10", "G17", "G34"]},
     {"id": "builtin-skills", "name": "内置技能", "stage": "extend", "features": ["S01", "S03", "S04", "S05", "S06", "S07", "S08", "S09"]},

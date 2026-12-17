@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch, type StyleValue } from 'vue';
 import { useKimiI18n } from '@moonshot-ai/app-i18n';
-import { pushDialog, removeDialog, topDialogId } from '../../composables/dialogStack';
+import { dialogStackIndex, pushDialog, removeDialog, topDialogId } from '../../composables/dialogStack';
 import IconButton from './IconButton.vue';
 import Icon from './Icon.vue';
 
@@ -44,6 +44,9 @@ let previouslyFocused: Element | null = null;
 
 const dialogId = Symbol('kimi-dialog');
 const isTop = computed(() => topDialogId.value === dialogId);
+const overlayStyle = computed(() => ({
+  zIndex: `calc(var(--z-modal) + ${Math.max(0, dialogStackIndex(dialogId)) * 10})`,
+}));
 
 defineExpose({ isTop });
 
@@ -144,7 +147,7 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body">
-    <div v-if="open" class="ui-dialog__overlay" @mousedown="onOverlayClick">
+    <div v-if="open" class="ui-dialog__overlay" :style="overlayStyle" @mousedown="onOverlayClick">
       <div
         ref="panel"
         class="ui-dialog"

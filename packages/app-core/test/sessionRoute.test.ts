@@ -7,13 +7,14 @@ describe('mainView location table', () => {
     ['/admin/sessions', 'sessionAdmin'],
     ['/', 'chat'],
     ['/sessions/session_123', 'chat'],
-    ['/extensions', 'chat'],
+    ['/plugins', 'plugins'],
   ] as const)('maps %s to %s', (pathname, view) => {
     expect(mainViewFromLocation({ pathname })).toBe(view);
   });
 
   it('maps standalone views to their paths and chat to no standalone path', () => {
     expect(mainViewPath('sessionAdmin')).toBe('/admin/sessions');
+    expect(mainViewPath('plugins')).toBe('/plugins');
     expect(mainViewPath('chat')).toBeUndefined();
   });
 });

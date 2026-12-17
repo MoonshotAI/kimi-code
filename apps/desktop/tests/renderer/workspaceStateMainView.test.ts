@@ -9,7 +9,7 @@ import {
   setKimiClientDeps, initClientApi, resetClientApi, getClientApi,
 } from '@moonshot-ai/app-client/client';
 import { checkOperationFailures, createFakeKimiWebApi, createWorkspaceRig } from '@moonshot-ai/app-client/testing';
-import { useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { usePluginsNavigation, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 
 
 beforeEach(() => {
@@ -734,5 +734,70 @@ describe('session admin on mobile devices', () => {
     expect(sessionShellStore().mainView).toBe('sessionAdmin');
     expect(url.path()).toBe('/admin/sessions');
     expect(url.added()).toBe(0);
+  });
+});
+
+describe('plugins main view', () => {
+  it('openMainView(plugins) pushes /plugins and closeMainView restores the chat URL', () => {
+    const { url, ws } = createState({
+      initialPath: '/sessions/s1',
+      sessions: [pooledSession('s1')],
+      activeSessionId: 's1',
+    });
+
+    ws.openMainView('plugins');
+    expect(sessionShellStore().mainView).toBe('plugins');
+    expect(url.path()).toBe('/plugins');
+
+    ws.closeMainView();
+    expect(sessionShellStore().mainView).toBe('chat');
+    expect(url.path()).toBe('/sessions/s1');
+  });
+
+  it('selecting a session leaves the plugins view and pushes the session URL', async () => {
+    const { url, ws } = await createBoundState({
+      initialPath: '/',
+      sessions: [pooledSession('s1')],
+    });
+    ws.openMainView('plugins');
+
+    await ws.selectSession('s1');
+
+    expect(sessionShellStore().mainView).toBe('chat');
+    expect(url.path()).toBe('/sessions/s1');
+  });
+
+  it('load() deep link /plugins opens the plugins view and keeps the URL', async () => {
+    const { url, ws } = createState({
+      initialPath: '/plugins',
+      sessions: [pooledSession('s1')],
+    });
+
+    await ws.load();
+
+    expect(sessionShellStore().mainView).toBe('plugins');
+    expect(sessionsStore().activeSessionId).toBe('s1');
+    expect(url.path()).toBe('/plugins');
+    expect(url.added()).toBe(0);
+  });
+
+  it('usePluginsNavigation opens /plugins and closes back to the active session', () => {
+    const { url } = createState({
+      initialPath: '/sessions/s1',
+      sessions: [pooledSession('s1')],
+      activeSessionId: 's1',
+    });
+    const { openPlugins, closePlugins } = usePluginsNavigation();
+
+    closePlugins();
+    expect(sessionShellStore().mainView).toBe('chat');
+
+    openPlugins();
+    expect(sessionShellStore().mainView).toBe('plugins');
+    expect(url.path()).toBe('/plugins');
+
+    closePlugins();
+    expect(sessionShellStore().mainView).toBe('chat');
+    expect(url.path()).toBe('/sessions/s1');
   });
 });

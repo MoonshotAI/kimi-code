@@ -36,7 +36,7 @@ import {
   useCodeMembership,
   handlePluginsShelfEvent,
   type PluginViewModel,
-} from '../src/composables/usePlugins';
+} from '../src/composables';
 import { authStore } from '../src/stores/auth';
 
 function emitCapabilitySettled(id: string, install: Record<string, unknown> = { running: false }): void {
@@ -114,6 +114,7 @@ function resetState(): void {
   state.installed = [];
   state.capabilities = [];
   state.loaded = false;
+  state.catalogLoaded = false;
   state.loading = false;
   state.error = null;
   state.catalogError = null;
@@ -223,6 +224,7 @@ describe('usePlugins', () => {
 
     expect(state.entries).toEqual([]);
     expect(state.catalogError).toBe('catalog offline');
+    expect(state.catalogLoaded).toBe(false);
     expect(rows.value.map((row) => row.id)).toEqual(['kimi-webbridge']);
     expect(installedRows.value.map((row) => row.id)).toEqual(['kimi-webbridge']);
     const installedOnly = rows.value[0]!;
@@ -393,6 +395,7 @@ describe('usePlugins', () => {
 
     await refresh();
     expect(state.error).toBe('engine down');
+    expect(state.loaded).toBe(false);
     expect(state.unsupported).toBe(false);
   });
 
@@ -455,11 +458,29 @@ describe('usePlugins', () => {
 
     await refresh();
 
-    expect(installedRows.value.map((row) => row.id)).toEqual(['vercel-plugin', 'my-local']);
-    expect(installedRows.value[1]).toMatchObject({
+    expect(installedRows.value.map((row) => row.id)).toEqual(['my-local', 'vercel-plugin']);
+    expect(installedRows.value[0]).toMatchObject({
       shortDescription: 'Local short description',
       longDescription: 'Local long description',
     });
+  });
+
+  it('groups managed plugins between custom and marketplace and falls back to installed description', async () => {
+    apiMock.listPluginMarketplace.mockResolvedValue([entryVercel]);
+    apiMock.listPlugins.mockResolvedValue([
+      { id: 'vercel-plugin', enabled: true, origin: 'marketplace', installedAt: '2026-01-03T00:00:00Z' },
+      { id: 'org-kit', displayName: 'Org Kit', description: 'Org standards', enabled: true, managed: true, origin: 'custom', installedAt: '2026-01-02T00:00:00Z' },
+      { id: 'my-local', enabled: true, origin: 'custom', installedAt: '2026-01-01T00:00:00Z' },
+    ]);
+    const { installedRows, installedGroups, refresh } = usePlugins();
+
+    await refresh();
+
+    expect(installedRows.value.map((row) => row.id)).toEqual(['my-local', 'org-kit', 'vercel-plugin']);
+    expect(installedGroups.value.custom.map((row) => row.id)).toEqual(['my-local']);
+    expect(installedGroups.value.managed.map((row) => row.id)).toEqual(['org-kit']);
+    expect(installedGroups.value.marketplace.map((row) => row.id)).toEqual(['vercel-plugin']);
+    expect(installedGroups.value.managed[0]?.shortDescription).toBe('Org standards');
   });
 
   it('installs a marketplace entry by id and expected version and refreshes', async () => {
@@ -618,6 +639,27 @@ describe('usePlugins', () => {
     await installSource('/nope');
 
     expect(state.rowErrors['__custom__']).toBe('bad zip');
+  });
+
+  it('returns conflict details without a row error when a custom source is already installed', async () => {
+    apiMock.installPlugin
+      .mockRejectedValueOnce(new DaemonApiError({
+        code: 40947,
+        msg: 'Plugin "team-kit" is already installed',
+        requestId: 'req-conflict',
+        details: { plugin_id: 'team-kit', display_name: 'Team Kit' },
+      }))
+      .mockResolvedValueOnce({ id: 'team-kit' });
+    const { state, installSource, refresh } = usePlugins();
+    await refresh();
+
+    const conflict = await installSource('https://example.test/team-kit.zip');
+    expect(conflict).toEqual({ status: 'conflict', conflict: { pluginId: 'team-kit', displayName: 'Team Kit' } });
+    expect(state.rowErrors['__custom__']).toBeUndefined();
+
+    const retried = await installSource('https://example.test/team-kit.zip', { overwrite: true });
+    expect(retried).toEqual({ status: 'installed', displayName: 'team-kit' });
+    expect(apiMock.installPlugin).toHaveBeenLastCalledWith('https://example.test/team-kit.zip', { overwrite: true });
   });
 
   it('a toggle re-syncs only the installed list (no catalog fetch, no re-detect)', async () => {
@@ -1735,16 +1777,16 @@ describe('usePlugins', () => {
       'market-old',
       'unknown-b',
     ]);
-    expect(Object.keys(installedGroups.value)).toEqual(['marketplace', 'custom']);
+    expect(Object.keys(installedGroups.value)).toEqual(['custom', 'managed', 'marketplace']);
     expect(installedRows.value.map((row) => row.id)).toEqual([
-      'market-new',
-      'market-old',
-      'unknown-b',
       'custom-new',
       'custom-a',
       'custom-b',
       'custom-z',
       'unknown-a',
+      'market-new',
+      'market-old',
+      'unknown-b',
     ]);
   });
 
