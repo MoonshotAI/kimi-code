@@ -50,11 +50,11 @@ describe('analyzeLeadingSlashCommand', () => {
   });
 
   it('accepts a command the submit path reaches past a leading newline', () => {
-    const source = '\n/clear';
+    const source = '\n/new';
     const match = analyzeLeadingSlashCommand(source);
-    expect(match?.item.name).toBe('/clear');
-    expect(source.slice(match!.commandRange.start, match!.commandRange.end)).toBe('/clear');
-    expect(match?.commandRange).toEqual({ start: 1, end: 7 });
+    expect(match?.item.name).toBe('/new');
+    expect(source.slice(match!.commandRange.start, match!.commandRange.end)).toBe('/new');
+    expect(match?.commandRange).toEqual({ start: 1, end: 5 });
   });
 
   it('still rejects a command that ordinary text precedes across lines', () => {
@@ -62,12 +62,12 @@ describe('analyzeLeadingSlashCommand', () => {
   });
 
   it('does not count a dropped span as an argument for a no-argument command', () => {
-    const source = '/clear <<pill>>';
-    const mapped = replaceWithSourceMap(source, [{ start: 7, end: 15 }]);
+    const source = '/undo <<pill>>';
+    const mapped = replaceWithSourceMap(source, [{ start: 6, end: 14 }]);
     const match = analyzeLeadingSlashCommand(mapped);
-    expect(match?.item.name).toBe('/clear');
-    expect(source.slice(match!.commandRange.start, match!.commandRange.end)).toBe('/clear');
-    expect(match?.argumentRange).toEqual({ start: 7, end: source.length });
+    expect(match?.item.name).toBe('/undo');
+    expect(source.slice(match!.commandRange.start, match!.commandRange.end)).toBe('/undo');
+    expect(match?.argumentRange).toEqual({ start: 6, end: source.length });
   });
 
   it('rejects a command that a dropped span leaves behind a space, as the submit path does', () => {
@@ -111,7 +111,7 @@ describe('analyzeLeadingSlashCommand', () => {
   it('leaves a flag-gated command undecorated while a plain command still matches', () => {
     expect(analyzeLeadingSlashCommand('/tower')).toBeNull();
     expect(analyzeLeadingSlashCommand('/tower main')).toBeNull();
-    expect(analyzeLeadingSlashCommand('/clear')?.item.name).toBe('/clear');
+    expect(analyzeLeadingSlashCommand('/compact')?.item.name).toBe('/compact');
     expect(analyzeLeadingSlashCommand('/tower', buildSlashItems([], { towerEnabled: true }))?.item.name).toBe('/tower');
   });
 });

@@ -26,7 +26,7 @@ function mountMenu(hovered: number[]): void {
     render: () => h(SlashMenu, {
       items: [
         { name: '/new', desc: 'commands.new.desc' },
-        { name: '/clear', desc: 'commands.clear.desc' },
+        { name: '/compact', desc: 'commands.compact.desc' },
       ],
       activeIndex: 0,
       onHover: (index: number) => hovered.push(index),
