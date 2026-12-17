@@ -67,6 +67,7 @@ export class CompletionMenu {
   private rows: MenuRow[] = [];
   private selected = -1;
   private followPointer = false;
+  private scrolledByPointer = false;
   private palette = currentTheme.palette;
   private styles = menuStyles();
 
@@ -86,6 +87,10 @@ export class CompletionMenu {
     this.popover.addEventListener('cancel', () => editor.closeAutocomplete());
     this.popover.addEventListener('wheel', () => {
       this.followPointer = true;
+      this.scrolledByPointer = true;
+    });
+    this.popover.addEventListener('pointerdown', () => {
+      this.scrolledByPointer = true;
     });
     host.document.root.append(this.popover);
     editor.setFloatingAutocomplete(true);
@@ -109,16 +114,20 @@ export class CompletionMenu {
       return true;
     }
     let changed = false;
+    const index = list.getSelectedIndex();
     if (list !== this.list || this.palette !== currentTheme.palette) {
-      const sameQuery = this.list?.prefix === list.prefix;
+      if (this.list?.prefix !== list.prefix) {
+        this.scrolledByPointer = false;
+        this.view.scrollTop = 0;
+      }
       this.list = list;
       this.build(list);
-      if (!sameQuery) this.view.scrollTop = 0;
+      this.mark(index);
+      if (!this.scrolledByPointer) this.rows[index]?.box.scrollIntoView({ block: 'nearest' });
       changed = true;
-    }
-    const index = list.getSelectedIndex();
-    if (index !== this.selected) {
+    } else if (index !== this.selected) {
       this.followPointer = false;
+      this.scrolledByPointer = false;
       this.mark(index);
       this.rows[index]?.box.scrollIntoView({ block: 'nearest' });
       changed = true;

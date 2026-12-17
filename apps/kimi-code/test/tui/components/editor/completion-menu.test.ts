@@ -119,6 +119,42 @@ function click(vt: VirtualTerminal, x: number, y: number): void {
   vt.sendInput(`\u001B[<0;${x + 1};${y + 1}m`);
 }
 
+async function startStreaming() {
+  let release = (): void => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const files = (extension: string) =>
+    Array.from({ length: 20 }, (_, index) => ({
+      path: `file-${String(index).padStart(2, '0')}.${extension}`,
+      kind: 'file' as const,
+    }));
+  const provider = new FileMentionProvider(
+    [],
+    process.cwd(),
+    null,
+    [],
+    () => 'prompt',
+    undefined,
+    async function* (): AsyncIterable<MentionSuggestEvent> {
+      yield { phase: 'preview', items: files('ts') };
+      await gate;
+      yield { phase: 'final', items: files('tsx') };
+    },
+  );
+  const { state, vt } = await start(true, provider);
+  vt.sendInput('@');
+  const screen = await settle(vt, shows('file-07.ts'));
+  return { state, vt, screen, release };
+}
+
+function scrolledDown(screen: readonly string[]): boolean {
+  return (
+    !screen.some((line) => line.includes('file-00.tsx')) &&
+    screen.some((line) => /file-1\d\.tsx/.test(line))
+  );
+}
+
 function menuRows(screen: readonly string[]): string[] {
   const top = screen.findIndex((row) => row.includes('/command-'));
   const rowsShown: string[] = [];
@@ -307,6 +343,29 @@ describe('completion menu on the DOM host', () => {
     expect(after.filter((row) => row.includes('→ '))).toEqual([
       expect.stringContaining('→ file-03.ts'),
     ]);
+    state.ui.stop();
+  });
+
+  it('keeps the rows the wheel scrolled to when more files stream in', async () => {
+    const { state, vt, screen, release } = await startStreaming();
+    const row = screen.findIndex((line) => line.includes('file-03.ts'));
+    release();
+    for (let step = 0; step < 6; step++) vt.sendInput(`\u001B[<65;11;${row + 1}M`);
+
+    expect(scrolledDown(await settle(vt, shows('.tsx')))).toBe(true);
+    state.ui.stop();
+  });
+
+  it('keeps the rows the scroll bar was dragged to when more files stream in', async () => {
+    const { state, vt, screen, release } = await startStreaming();
+    const top = screen.findIndex((line) => line.includes('file-00.ts'));
+    const column = screen[top]!.indexOf('┃');
+    vt.sendInput(`\u001B[<0;${column + 1};${top + 1}M`);
+    vt.sendInput(`\u001B[<32;${column + 1};${top + 8}M`);
+    vt.sendInput(`\u001B[<0;${column + 1};${top + 8}m`);
+    release();
+
+    expect(scrolledDown(await settle(vt, shows('.tsx')))).toBe(true);
     state.ui.stop();
   });
 
