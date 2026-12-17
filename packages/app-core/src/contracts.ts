@@ -151,6 +151,12 @@ export type ResolveOpenSessionLink = () => OpenSessionLink | undefined;
 
 export const OpenSessionLinkKey: InjectionKey<ResolveOpenSessionLink> = Symbol('openSessionLink');
 
+export type OpenPluginLink = (rawUrl: string) => void;
+
+export type ResolveOpenPluginLink = () => OpenPluginLink | undefined;
+
+export const OpenPluginLinkKey: InjectionKey<ResolveOpenPluginLink> = Symbol('openPluginLink');
+
 export type OpenHtmlFileInPanel = (target: FileLinkTarget) => void;
 
 export type ResolveOpenHtmlFileInPanel = () => OpenHtmlFileInPanel | undefined;

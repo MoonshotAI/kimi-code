@@ -23,6 +23,8 @@ import Sidebar from './components/Sidebar.vue';
 import { ResizeHandle } from '@moonshot-ai/app-components';
 import ConversationPane from './components/chat/ConversationPane.vue';
 import PanelTabs from './components/panel/PanelTabs.vue';
+import PluginPageView from './components/plugins/PluginPageView.vue';
+import PluginSandboxStage from './components/plugins/PluginSandboxStage.vue';
 import { focusAfterTabClose, focusClosedPanelToggle } from './components/panel/tabCloseFocus';
 import { SessionAdminView, useSessionAdminBatch } from '@moonshot-ai/app-components';
 import { SelectionActionBubble } from '@moonshot-ai/app-components';
@@ -52,7 +54,14 @@ import { GlobalLoading } from '@moonshot-ai/app-components';
 import { getDeviceApi, useKimiWebClient, promptAttachmentToTurnAttachment, turnFileContentFetcher } from '@moonshot-ai/app-client/client';
 import { approvalsStore, sessionViewsStore, workspacesStore, modelsStore, notificationsStore, authStore, sessionsStore, warningsStore, filesStore, permissionsStore, enableSessionRating, modelSwitchConfirmStore, effortSwitchStore, hostsStore, uiPreferencesStore } from '@moonshot-ai/app-client/stores';
 import { FetchTurnFileContentKey, InsertPathMentionKey, ModelDisplayKey, OpenWithDefaultAppKey, ResolveSwarmMembersKey, RevealInFolderKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
-import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
+import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenPluginLinkKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
+import {
+  dispatchPluginDeepLink,
+  runPluginSlashCommand,
+  startUiPluginHost,
+  stopUiPluginHost,
+  useUiPlugins,
+} from '@moonshot-ai/app-client/plugins';
 import { getKimiWebApi } from './api';
 import { useConfirmDialog, useSelectionQuoteBubble, useUpdateStatus } from '@moonshot-ai/app-client/composables';
 import { runComposerMenuEdit } from '@moonshot-ai/app-composer/runtime';
@@ -335,6 +344,10 @@ useJumpList(client, (payload) => {
     prPreview.openModal(String(payload.pr));
     return;
   }
+  if (payload.action === 'plugin-deep-link') {
+    dispatchPluginDeepLink(payload.url);
+    return;
+  }
   runWhenInitialized(client.initialized, () => {
     if (payload.action === 'new-chat') {
       setSessionIntent('jump_list');
@@ -549,6 +562,22 @@ const MENU_ACTION_TO_SHORTCUT: Record<string, AppActionId> = {
 
 const sidebarRef = ref<InstanceType<typeof Sidebar> | null>(null);
 const settingsDialogRef = ref<InstanceType<typeof SettingsDialog> | null>(null);
+const pluginPageViewRef = ref<InstanceType<typeof PluginPageView> | null>(null);
+const { activePluginPageKey, closePluginPage } = useUiPlugins();
+const systemPrefersDark = ref(
+  typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia('(prefers-color-scheme: dark)').matches
+    : false,
+);
+const resolvedPluginTheme = computed<'light' | 'dark'>(() =>
+  colorScheme.value === 'dark'
+    ? 'dark'
+    : colorScheme.value === 'light'
+      ? 'light'
+      : systemPrefersDark.value
+        ? 'dark'
+        : 'light',
+);
 
 const OPEN_IN_FILE_EXCLUDED_IDS: ReadonlySet<string> = new Set([
   'terminal',
@@ -621,6 +650,10 @@ function runShortcutAction(id: AppActionId, source: 'shortcut' | 'menu' | 'butto
       handleCreateSession();
       break;
     case 'closeSessionView':
+      if (!anyOverlayOpen.value && activePluginPageKey.value !== null) {
+        closePluginPage();
+        break;
+      }
       if (!anyOverlayOpen.value && panel.panelVisible.value && panel.activeTabId.value) {
         if (panelTabsRef.value?.requestClose) void panelTabsRef.value.requestClose('close', panel.activeTabId.value);
         else panel.closeTab(panel.activeTabId.value);
@@ -1283,6 +1316,11 @@ provide(panelApiKey, {
     closeDockWorkPanel();
     openTermTab();
   },
+  openPluginPanel: (payload) => {
+    closePluginPage();
+    closeDockWorkPanel();
+    panel.openPluginPanel(payload);
+  },
   isVisible: () => panel.panelVisible.value,
   isExpanded: () => panel.panelExpanded.value,
   activeTabType: () => panel.activeTab.value?.type ?? null,
@@ -1307,9 +1345,85 @@ provide(panelApiKey, {
 watch(
   () => client.mainView.value,
   (view) => {
+    closePluginPage();
     if (view !== 'chat') panel.leaveChatView();
   },
 );
+
+const activePluginHostView = computed<{
+  pluginId: string;
+  viewKind: 'page' | 'panel';
+  viewId: string;
+} | null>(() => {
+  const page = pluginPageViewRef.value?.activePage;
+  if (page?.usesHostFrame) {
+    return { pluginId: page.pluginId, viewKind: 'page', viewId: page.id };
+  }
+  if (activePluginPageKey.value === null) {
+    const panelEntry = panelTabsRef.value?.activePluginHostEntry;
+    if (panelEntry?.usesHostFrame) {
+      return { pluginId: panelEntry.pluginId, viewKind: 'panel', viewId: panelEntry.id };
+    }
+  }
+  return null;
+});
+
+onMounted(() => {
+  const media =
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-color-scheme: dark)')
+      : null;
+  const onThemeChange = (ev: MediaQueryListEvent): void => {
+    systemPrefersDark.value = ev.matches;
+  };
+  media?.addEventListener('change', onThemeChange);
+  const stopHost = startUiPluginHost({
+    theme: () => resolvedPluginTheme.value,
+    locale: () => locale.value,
+    delegates: {
+      fillDraft: ({ text, mode }) => {
+        closePluginPage();
+        conversationPaneRef.value?.fillComposerDraft(text, mode);
+        conversationPaneRef.value?.focusComposer();
+      },
+      sendPrompt: async ({ text, sessionId }) => {
+        if (sessionId && sessionId !== client.activeSessionId.value) {
+          await client.selectSession(sessionId);
+        }
+        const prompt = client.createPromptEnvelope({ text, attachments: [] });
+        const outcome = await client.sendPrompt(prompt);
+        return { status: outcome };
+      },
+      steerPrompt: async ({ text, sessionId }) => {
+        const prompt = client.createPromptEnvelope({ text, attachments: [] });
+        await client.steerPrompt(prompt, undefined, sessionId);
+      },
+      selectSession: async (sessionId) => {
+        closePluginPage();
+        await client.selectSession(sessionId);
+      },
+      openPluginPanel: (entry) => {
+        closePluginPage();
+        closeDockWorkPanel();
+        panel.openPluginPanel({
+          pluginId: entry.pluginId,
+          panelId: entry.id,
+          title: entry.title,
+          icon: entry.icon,
+          expandable: entry.expandable,
+        });
+      },
+      closePluginPanels: (pluginId, panelId) => {
+        panel.closePluginPanels(pluginId, panelId);
+      },
+    },
+  });
+  onUnmounted(() => {
+    media?.removeEventListener('change', onThemeChange);
+    stopHost();
+    stopUiPluginHost();
+  });
+});
 
 const pastedTextStats = usePastedTextStats();
 
@@ -1706,6 +1820,9 @@ const openSessionFromMention = (sessionId: string): void => {
   void client.openSessionLink(sessionId, 'mention');
 };
 provide(OpenSessionLinkKey, () => (sessionMentions.value ? openSessionFromMention : undefined));
+provide(OpenPluginLinkKey, () => (rawUrl: string) => {
+  dispatchPluginDeepLink(rawUrl);
+});
 provide(OpenLocalHtmlFileKey, localHtmlLinkHandler(localHtmlOpener, (target) => panel.openFilePreview(target), closeDockWorkPanel));
 provide(OpenHtmlFileInPanelKey, () => {
   if (!canOpenBrowserTab.value) return undefined;
@@ -2097,6 +2214,9 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
   const { cmd, attachments, restoreText, restoreEntries, snapshot, preserveDraft } = payload;
   if (cmd === '/feedback' && payload.skillName === undefined) {
     openGlobalFeedback('command');
+    return;
+  }
+  if (payload.skillName === undefined && (await runPluginSlashCommand(cmd))) {
     return;
   }
   if (cmd === '/compact' || cmd.startsWith('/compact ')) {
@@ -2559,15 +2679,18 @@ function setFontScaleFromSettings(
 }
 
 function handleCreateSession(): void {
+  closePluginPage();
   if (openNewSessionDraft()) focusComposerAfterDraft();
 }
 
 function handleCreateSessionInWorkspace(workspaceId: string): void {
+  closePluginPage();
   setSessionIntent('sidebar');
   if (client.openWorkspaceDraft(workspaceId, { entry: 'workspace' })) focusComposerAfterDraft();
 }
 
 function handleDraftWorkspaceSelect(workspaceId: string): void {
+  closePluginPage();
   if (client.openWorkspaceDraft(workspaceId)) focusComposerAfterDraft();
 }
 
@@ -2575,6 +2698,7 @@ function handleSelectSession(selection: {
   sessionId: string;
   source: SessionCreatedSource;
 }): void {
+  closePluginPage();
   void client.selectSession(selection.sessionId, { source: selection.source }).then(async () => {
     await nextTick();
     if (activeSessionId.value !== selection.sessionId || mainView.value !== 'chat') return;
@@ -2662,7 +2786,7 @@ function openPr(url: string): void {
 
     <ConversationPane
       ref="conversationPaneRef"
-      v-show="mainView === 'chat'"
+      v-show="mainView === 'chat' && activePluginPageKey === null"
       :mobile="isMobile"
       :right-panel-open="panel.panelVisible.value"
       :conversation-width="panel.conversationWidth.value"
@@ -2704,14 +2828,21 @@ function openPr(url: string): void {
     <!-- Session admin page (/admin/sessions): a full-pane main view switched
          with ConversationPane via v-show so the chat keeps its state. -->
     <SessionAdminView
-      v-show="mainView === 'sessionAdmin'"
+      v-show="mainView === 'sessionAdmin' && activePluginPageKey === null"
       :batch-running="sessionAdminBatchRunning"
       @archive-sessions="(ids) => void runSessionAdminBatch('archive', ids)"
       @restore-sessions="(ids) => void runSessionAdminBatch('restore', ids)"
     />
 
+    <PluginPageView
+      v-show="activePluginPageKey !== null"
+      ref="pluginPageViewRef"
+      @close="closePluginPage()"
+    />
+
     <PanelTabs
       v-if="!isMobile || panel.panelVisible.value || panelHasTermTabs"
+      v-show="activePluginPageKey === null"
       ref="panelTabsRef"
       :panel="panel"
       :layout-moving="layoutMotion.layoutMoving.value"
@@ -2730,7 +2861,7 @@ function openPr(url: string): void {
     />
 
     <IconButton
-      v-if="!isMobile"
+      v-if="!isMobile && activePluginPageKey === null"
       class="right-panel-toggle"
       size="sm"
       :label="rightPanelToggleLabel"
@@ -2799,6 +2930,7 @@ function openPr(url: string): void {
          first open — unmounting would lose xterm scrollback. -->
     <section
       v-if="terminalEverOpened"
+      v-show="activePluginPageKey === null"
       ref="terminalPanelEl"
       class="terminal-panel"
       :class="{ open: terminalOpen, moving: layoutMotion.terminalMoving.value && !terminalDragging }"
@@ -3062,6 +3194,12 @@ function openPr(url: string): void {
     <FileContextMenuHost />
     <ForcedUpgradeDialog @update:visible="forcedUpgradeVisible = $event" />
     <BusinessMembershipRevokedDialog @relogin="openLogin()" />
+    <PluginSandboxStage
+      :page-host-slot-el="pluginPageViewRef?.hostSlotEl ?? null"
+      :panel-host-slot-el="panelTabsRef?.pluginHostSlotEl ?? null"
+      :active-host-view="activePluginHostView"
+      :occluded="anyOverlayOpen"
+    />
   </div>
 </template>
 
@@ -3248,16 +3386,20 @@ function openPr(url: string): void {
   --panel-head-inset: calc((var(--panel-head-h) - var(--icon-button-sm)) / 2);
 }
 
-.app.sidebar-collapsed .session-admin .sa-head {
+.app.sidebar-collapsed .session-admin .sa-head,
+.app.sidebar-collapsed .plugin-page-view .ppv-head {
   padding-left: var(--header-collapsed-clearance);
 }
-.app.sidebar-collapsed.custom-titlebar .session-admin .sa-head {
+.app.sidebar-collapsed.custom-titlebar .session-admin .sa-head,
+.app.sidebar-collapsed.custom-titlebar .plugin-page-view .ppv-head {
   padding-left: var(--space-6);
 }
-.app.sidebar-collapsed.macos-desktop .session-admin .sa-head {
+.app.sidebar-collapsed.macos-desktop .session-admin .sa-head,
+.app.sidebar-collapsed.macos-desktop .plugin-page-view .ppv-head {
   padding-left: var(--header-collapsed-clearance-macos);
 }
-.app.fullscreen.sidebar-collapsed.macos-desktop .session-admin .sa-head {
+.app.fullscreen.sidebar-collapsed.macos-desktop .session-admin .sa-head,
+.app.fullscreen.sidebar-collapsed.macos-desktop .plugin-page-view .ppv-head {
   padding-left: var(--header-collapsed-clearance);
 }
 .app.panel-expanded.sidebar-collapsed .panel-tab-bar {

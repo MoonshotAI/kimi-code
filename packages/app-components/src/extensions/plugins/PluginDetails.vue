@@ -19,6 +19,7 @@ import PluginCapabilities from './PluginCapabilities.vue';
 import PluginIcon from './PluginIcon.vue';
 import PluginMembershipBadge from './PluginMembershipBadge.vue';
 import PluginStatus from './PluginStatus.vue';
+import PluginUiGovernanceSection from './PluginUiGovernanceSection.vue';
 
 const props = withDefaults(defineProps<{
   row: PluginViewModel;
@@ -200,6 +201,7 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
     <PluginStatus :row="row" />
 
     <div class="plugin-details__content">
+      <PluginUiGovernanceSection :row="row" />
       <section v-if="row.longDescription || row.catalogEntry?.homepage" class="plugin-details__section">
         <h4 class="plugin-details__section-title">{{ t('settings.plugins.introduction') }}</h4>
         <p v-if="row.longDescription" class="plugin-details__description">{{ row.longDescription }}</p>

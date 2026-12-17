@@ -1,7 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useConfirmDialog, useFileDiffs, useIsMobile, useWarningActions, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { useConfirmDialog, useFileDiffs, useIsMobile, usePlugins, useWarningActions, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import {
+  buildPluginIframeAllow,
+  buildPluginIframeSandbox,
+  registerRemoteViewWindow,
+  useUiPlugins,
+  type UiPluginPanelEntry,
+} from '@moonshot-ai/app-client/plugins';
 import { filesStore } from '@moonshot-ai/app-client/stores';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import type { useFilePreview, usePanelTabs } from '@moonshot-ai/app-client/composables';
@@ -19,6 +26,7 @@ import PanelBrowserTab from '../browser/PanelBrowserTab.vue';
 import type {
   BrowserTabPayload,
   PanelLauncherType,
+  PluginTabPayload,
   TermTabPayload,
   TurnDiffTabPayload,
 } from '@moonshot-ai/app-client/panel';
@@ -166,7 +174,8 @@ const activeBinding = computed(() => {
   if (
     !tab ||
     tab.type === 'term' ||
-    tab.type === 'browser'
+    tab.type === 'browser' ||
+    tab.type === 'plugin'
   ) {
     return null;
   }
@@ -423,7 +432,98 @@ async function browserShortcut(action: 'reload' | 'new-tab' | 'focus-address'): 
 }
 
 const pfcHostEl = ref<HTMLElement | null>(null);
-defineExpose({ focusSideChatInput, openBrowserUrl, browserShortcut, requestClose, openLauncherTab: onAddTab, syncActiveBrowserBounds, rootEl, pfcHostEl });
+const pluginHostSlotEl = ref<HTMLElement | null>(null);
+const { state: pluginsShelfState } = usePlugins();
+const { panels: registeredPluginPanels } = useUiPlugins();
+const everOpenedPluginUrlKeys = ref<Set<string>>(new Set());
+
+const activePluginEntry = computed<UiPluginPanelEntry | null>(() => {
+  if (!contentVisible.value) return null;
+  const tab = props.panel.activeTab.value;
+  if (!tab || tab.type !== 'plugin' || tab.payload === undefined) return null;
+  const payload = tab.payload as PluginTabPayload;
+  const key = `${payload.pluginId}:${payload.panelId}`;
+  return registeredPluginPanels.value.find((entry) => entry.key === key) ?? null;
+});
+
+const activePluginUrlKey = computed<string | null>(() =>
+  activePluginEntry.value?.resolvedUrl !== undefined ? activePluginEntry.value.key : null,
+);
+
+const activePluginHostEntry = computed<UiPluginPanelEntry | null>(() =>
+  activePluginEntry.value?.usesHostFrame === true ? activePluginEntry.value : null,
+);
+
+watch(
+  [() => props.panel.panelTabs.value, registeredPluginPanels],
+  ([tabs, regPanels]) => {
+    const validUrlKeys = new Set(
+      regPanels.filter((entry) => entry.resolvedUrl !== undefined).map((entry) => entry.key),
+    );
+    const next = new Set<string>();
+    for (const key of everOpenedPluginUrlKeys.value) {
+      if (validUrlKeys.has(key)) next.add(key);
+    }
+    for (const tab of tabs) {
+      if (tab.type !== 'plugin' || tab.payload === undefined) continue;
+      const p = tab.payload as PluginTabPayload;
+      const key = `${p.pluginId}:${p.panelId}`;
+      if (validUrlKeys.has(key)) next.add(key);
+    }
+    everOpenedPluginUrlKeys.value = next;
+  },
+  { immediate: true },
+);
+
+const mountedUrlPluginPanels = computed<UiPluginPanelEntry[]>(() =>
+  registeredPluginPanels.value.filter(
+    (entry) => entry.resolvedUrl !== undefined && everOpenedPluginUrlKeys.value.has(entry.key),
+  ),
+);
+
+function pluginPanelSandbox(pluginId: string): string {
+  const perms = pluginsShelfState.installed.find((p) => p.id === pluginId)?.uiGovernance?.effectivePermissions;
+  return buildPluginIframeSandbox(perms, 'remoteUrl');
+}
+
+function pluginPanelAllow(pluginId: string): string | undefined {
+  const perms = pluginsShelfState.installed.find((p) => p.id === pluginId)?.uiGovernance?.effectivePermissions;
+  const allow = buildPluginIframeAllow(perms);
+  return allow || undefined;
+}
+
+const remotePanelWindows = new Map<string, Window>();
+
+function bindPluginUrlIframe(entry: UiPluginPanelEntry, el: unknown): void {
+  const prev = remotePanelWindows.get(entry.key);
+  if (el instanceof HTMLIFrameElement && el.contentWindow) {
+    remotePanelWindows.set(entry.key, el.contentWindow);
+    registerRemoteViewWindow(entry.pluginId, el.contentWindow, prev);
+  } else if (prev) {
+    remotePanelWindows.delete(entry.key);
+    registerRemoteViewWindow(entry.pluginId, null, prev);
+  }
+}
+
+onUnmounted(() => {
+  for (const [key, win] of remotePanelWindows) {
+    const pluginId = key.split(':')[0];
+    if (pluginId) registerRemoteViewWindow(pluginId, null, win);
+  }
+  remotePanelWindows.clear();
+});
+
+function onOpenPluginPanel(entry: UiPluginPanelEntry): void {
+  props.panel.openPluginPanel({
+    pluginId: entry.pluginId,
+    panelId: entry.id,
+    title: entry.title,
+    icon: entry.icon,
+    expandable: entry.expandable,
+  });
+}
+
+defineExpose({ focusSideChatInput, openBrowserUrl, browserShortcut, requestClose, openLauncherTab: onAddTab, syncActiveBrowserBounds, rootEl, pfcHostEl, pluginHostSlotEl, activePluginHostEntry });
 const pfcHostH = ref(0);
 const terminalArea = ref<HTMLElement | null>(null);
 useTerminalArea('panelTabs', terminalArea, () => !props.panel.panelVisible.value || props.layoutMoving, pfcHostH);
@@ -522,6 +622,7 @@ watch(
         @close-to-right="requestClose('right', $event)"
         @close-all="requestClose('all')"
         @add="onAddTab"
+        @add-plugin="onOpenPluginPanel"
         @browser-tab-action="onBrowserTabAction"
         @toggle-expanded="panel.toggleExpanded()"
         @hide="panel.hidePanel()"
@@ -551,6 +652,23 @@ watch(
           :error="binding.error"
           :active="panel.panelVisible.value && binding.tabId === panel.activeTabId.value"
           @quote-action="onQuoteAction"
+        />
+        <iframe
+          v-for="entry in mountedUrlPluginPanels"
+          v-show="activePluginUrlKey === entry.key"
+          :key="`plugin-url:${entry.key}`"
+          :ref="(el) => bindPluginUrlIframe(entry, el)"
+          class="pt-plugin-frame"
+          :src="entry.resolvedUrl"
+          :sandbox="pluginPanelSandbox(entry.pluginId)"
+          :allow="pluginPanelAllow(entry.pluginId)"
+          :title="entry.title"
+          :data-plugin-panel-frame="entry.key"
+        />
+        <div
+          v-show="activePluginHostEntry !== null"
+          ref="pluginHostSlotEl"
+          class="pt-plugin-host-slot"
         />
         <KeepAlive :max="6">
           <component
@@ -585,6 +703,7 @@ watch(
           :can-open-browser="canOpenBrowser"
           :can-open-btw="Boolean(client.activeSessionId.value)"
           @open="onAddTab"
+          @open-plugin="onOpenPluginPanel"
         />
       </div>
       <div ref="pfcHostEl" class="pfc-host" />
@@ -689,5 +808,12 @@ watch(
 .pt-body > * {
   height: 100%;
   box-sizing: border-box;
+}
+.pt-plugin-frame,
+.pt-plugin-host-slot {
+  width: 100%;
+  height: 100%;
+  border: none;
+  display: block;
 }
 </style>

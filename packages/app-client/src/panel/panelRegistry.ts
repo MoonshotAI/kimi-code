@@ -13,7 +13,8 @@ export type PanelTabType =
   | 'term'
   | 'browser'
   | 'inspector'
-  | 'context';
+  | 'context'
+  | 'plugin';
 
 export type PanelTabPolicy = 'singleton' | 'keyed' | 'always';
 
@@ -83,6 +84,14 @@ export interface BrowserTabPayload {
   title?: string;
   favicon?: string;
   loading?: boolean;
+}
+
+export interface PluginTabPayload {
+  pluginId: string;
+  panelId: string;
+  title: string;
+  icon?: string;
+  expandable?: boolean;
 }
 
 function baseName(path: string): string {
@@ -190,6 +199,19 @@ export const panelRegistry: Record<PanelTabType, PanelTabDef> = {
     title: (_payload, t) => t('inspector.title'),
     icon: 'list-numbers',
     i18nKey: 'inspector.title',
+    restorable: true,
+    expandable: true,
+  },
+  plugin: {
+    type: 'plugin',
+    policy: 'keyed',
+    keyOf: (payload) => {
+      const p = payload as PluginTabPayload;
+      return `${p.pluginId}:${p.panelId}`;
+    },
+    title: (payload) => (payload as PluginTabPayload | undefined)?.title ?? 'Plugin',
+    icon: 'plugin',
+    i18nKey: 'settings.tabs.plugins',
     restorable: true,
     expandable: true,
   },

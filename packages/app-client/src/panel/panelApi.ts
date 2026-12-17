@@ -1,12 +1,13 @@
 
 import type { InjectionKey } from 'vue';
 import type { FilePreviewRequest, TurnFileChange } from '@moonshot-ai/app-core/client';
-import type { PanelTabType } from './panelRegistry';
+import type { PanelTabType, PluginTabPayload } from './panelRegistry';
 
 export interface PanelApi {
   openFile: (req: FilePreviewRequest) => void;
   openAgent: (id: string) => void;
   openContext?: () => void;
+  openPluginPanel?: (payload: PluginTabPayload) => void;
   openTurnDiff: (payload: {
     turnId: string;
     daemonTurnId?: number;

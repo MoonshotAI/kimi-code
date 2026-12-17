@@ -2,6 +2,7 @@ import type { AppMessageContent, AppSkillAttachment } from '@moonshot-ai/app-cor
 import { composerSnapshotDocument, parseBrowserReferenceLinks, stripAttachmentLinks, type ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
 import type { PromptEnvelope } from '../client/types';
 import { attachmentsToContent, contentToAttachments } from '../client/attachmentsToContent';
+import { appendReferencedPluginItems, type ReferencedPluginItem } from '../plugins/pluginReferences';
 import { withSessionReferences } from './sessionReferences';
 
 function xml(value: string): string {
@@ -97,11 +98,17 @@ export function promptFromSentContent(
   return { text: (context < 0 ? first : first.slice(0, context)).trimEnd(), attachments: restored };
 }
 
-export function buildPromptContent(prompt: Pick<PromptEnvelope, 'text' | 'attachments' | 'snapshot'>): AppSkillAttachment[] {
+export function buildPromptContent(
+  prompt: Pick<PromptEnvelope, 'text' | 'attachments' | 'snapshot'>,
+  pluginReferences: readonly ReferencedPluginItem[] = [],
+): AppSkillAttachment[] {
   const snapshot = prompt.snapshot;
   const ids = browserReferenceIds(snapshot);
   if (snapshot === undefined || ids.length === 0) {
-    const text = withSessionReferences(stripAttachmentLinks(prompt.text));
+    const text = appendReferencedPluginItems(
+      withSessionReferences(stripAttachmentLinks(prompt.text)),
+      pluginReferences,
+    );
     return [...(text ? [{ type: 'text' as const, text }] : []), ...attachmentsToContent(prompt.attachments)];
   }
   const referenceById = new Map(snapshot.browserReferences?.map((reference) => [reference.id, reference]));
@@ -141,7 +148,10 @@ export function buildPromptContent(prompt: Pick<PromptEnvelope, 'text' | 'attach
     context.push(xml(JSON.stringify({ page: capture.page, capturedAt: capture.capturedAt, target: capture.target, viewport: capture.viewport, crop: capture.screenshot?.crop })));
     context.push('</untrusted_page_evidence>', '</browser_capture>');
   }
-  const body = withSessionReferences(stripAttachmentLinks(browserReferenceText(prompt.text, snapshot)));
+  const body = appendReferencedPluginItems(
+    withSessionReferences(stripAttachmentLinks(browserReferenceText(prompt.text, snapshot))),
+    pluginReferences,
+  );
   const parts: AppSkillAttachment[] = [{ type: 'text', text: [body, context.join('\n')].filter(Boolean).join('\n\n') }];
   for (const attachment of prompt.attachments) {
     const aliases = attachment.clientId === undefined ? undefined : imageRefs.get(attachment.clientId);

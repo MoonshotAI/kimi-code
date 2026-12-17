@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, inject } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon } from '@moonshot-ai/app-ui';
-import { panelRegistry } from '@moonshot-ai/app-client/panel';
+import { ICONS, type IconName } from '@moonshot-ai/app-ui/icons';
+import { panelApiKey, panelRegistry, type PanelLauncherType } from '@moonshot-ai/app-client/panel';
 import type { PanelTab } from '@moonshot-ai/app-client/composables';
-import type { PanelLauncherType } from '@moonshot-ai/app-client/panel';
+import { useUiPlugins, type UiPluginPanelEntry } from '@moonshot-ai/app-client/plugins';
 import type { PanelLauncherItem } from '../../lib/panelLauncher';
 
 const props = withDefaults(defineProps<{
@@ -22,10 +23,28 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+const panelApi = inject(panelApiKey, undefined);
+const { panels: pluginPanels } = useUiPlugins();
 const visibleTabs = computed(() => props.tabs.slice(0, 5));
 const availableItems = computed(() => props.available.filter(item =>
   props.browserOnly ? item.type === 'browser' : item.type !== 'diff' && item.type !== 'inspector',
 ));
+const availablePluginPanels = computed(() => (props.browserOnly ? [] : pluginPanels.value));
+
+function resolvePluginIcon(raw: string | undefined): IconName {
+  if (raw && raw in ICONS) return raw as IconName;
+  return 'plugin';
+}
+
+function openPlugin(entry: UiPluginPanelEntry): void {
+  panelApi?.openPluginPanel?.({
+    pluginId: entry.pluginId,
+    panelId: entry.id,
+    title: entry.title,
+    icon: entry.icon,
+    expandable: entry.expandable,
+  });
+}
 </script>
 
 <template>
@@ -52,7 +71,7 @@ const availableItems = computed(() => props.available.filter(item =>
       </button>
     </section>
 
-    <section v-if="availableItems.length > 0" class="sit-section">
+    <section v-if="availableItems.length > 0 || availablePluginPanels.length > 0" class="sit-section">
       <div class="sit-label">{{ t('header.sessionInfoAvailableTabs') }}</div>
       <button
         v-for="item in availableItems"
@@ -64,6 +83,17 @@ const availableItems = computed(() => props.available.filter(item =>
       >
         <Icon :name="item.icon" size="md" />
         <span class="sit-name">{{ item.label }}</span>
+      </button>
+      <button
+        v-for="pluginPanel in availablePluginPanels"
+        :key="`plugin:${pluginPanel.key}`"
+        type="button"
+        class="sit-link sit-available"
+        :data-plugin-panel-open="pluginPanel.key"
+        @click="openPlugin(pluginPanel)"
+      >
+        <Icon :name="resolvePluginIcon(pluginPanel.icon)" size="md" />
+        <span class="sit-name">{{ pluginPanel.title }}</span>
       </button>
     </section>
   </div>

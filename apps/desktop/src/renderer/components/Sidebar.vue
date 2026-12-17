@@ -31,10 +31,12 @@ import { resolvedBindingKeys, shortcutTooltip } from '../composables/useShortcut
 import { canOpenDirectoryInNative, openDirectoryInNative } from '../lib/nativeOpenIn';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { useSessionViews, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { useUiPlugins, type UiPluginPageEntry } from '@moonshot-ai/app-client/plugins';
 import { sessionViewsStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { track } from '@moonshot-ai/app-client/contracts';
 import type { SessionCreatedSource } from '../../shared/track-events';
 import { Icon, IconButton, Kbd, Menu, MenuItem, Pill, SegmentedControl } from '@moonshot-ai/app-ui';
+import { ICONS, type IconName } from '@moonshot-ai/app-ui/icons';
 
 const { t } = useI18n();
 
@@ -99,6 +101,16 @@ const client = useKimiWebClient();
 const sessionViews = sessionViewsStore();
 const workspaces = workspacesStore();
 const sessionStore = sessionsStore();
+const { pages: pluginPages, activePluginPageKey, openPluginPage, closePluginPage } = useUiPlugins();
+
+function resolvePluginPageIcon(icon: string | undefined): IconName {
+  if (icon && icon in ICONS) return icon as IconName;
+  return 'plugin';
+}
+
+function onSelectPluginPage(page: UiPluginPageEntry): void {
+  openPluginPage(page.key);
+}
 
 const {
   sessionsForView: sessions,
@@ -142,6 +154,7 @@ function onSearchButtonClick(): void {
 const searchWorkspaces = computed(() => workspaceGroups.value.map((g) => g.workspace));
 
 function onSearchSelectSession(sessionId: string): void {
+  closePluginPage();
   emit('select', { sessionId, source: 'search' });
   panelRef.value?.locateSession(sessionId);
 }
@@ -228,6 +241,7 @@ function selectSibling(delta: 1 | -1): void {
 }
 
 function onSelectSession(sessionId: string): void {
+  closePluginPage();
   emit('select', { sessionId, source: 'sidebar' });
 }
 
@@ -414,7 +428,7 @@ function onLogoClick(): void {
       <!-- Sidebar actions share one container so New chat and Search are true
            sibling controls. The optional workspace action occupies column 2. -->
       <div class="sidebar-actions">
-        <button class="btn-new-chat" type="button" @click.stop="emit('create')">
+        <button class="btn-new-chat" type="button" @click.stop="closePluginPage(); emit('create')">
           <Icon name="chat-new" />
           <span>{{ t('sidebar.newChat') }}</span>
           <Kbd :keys="newChatKeys" />
@@ -423,6 +437,18 @@ function onLogoClick(): void {
           <Icon class="search-icon" name="search" />
           <span class="search-input">{{ t('sidebar.search') }}</span>
           <Kbd :keys="sessionSearchKeys" />
+        </button>
+        <button
+          v-for="page in pluginPages"
+          :key="page.key"
+          class="btn-plugin-page"
+          :class="{ 'is-active': activePluginPageKey === page.key }"
+          type="button"
+          :data-plugin-page="page.key"
+          @click.stop="onSelectPluginPage(page)"
+        >
+          <Icon :name="resolvePluginPageIcon(page.icon)" />
+          <span>{{ page.title }}</span>
         </button>
       </div>
 
@@ -697,6 +723,34 @@ function onLogoClick(): void {
   white-space: nowrap;
 }
 .btn-new-chat :deep(.ui-kbd) { margin-left: auto; }
+
+.btn-plugin-page {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: var(--sb-gap);
+  width: 100%;
+  margin: 0;
+  padding: 8px calc(var(--sb-pad-x) - var(--sb-inset));
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-tight);
+  text-align: left;
+  cursor: pointer;
+}
+.btn-plugin-page:hover { background: var(--sb-hover); }
+.btn-plugin-page.is-active { background: var(--sb-selected); }
+.btn-plugin-page svg { flex: none; }
+.btn-plugin-page span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .btn-new-chat :deep(.ui-kbd),
 .search :deep(.ui-kbd) {

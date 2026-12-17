@@ -37,6 +37,8 @@ function rowKey(item: MentionItem): string {
   if (item.kind === 'attachment') return `attachment:${item.attachment.entry.attId}`;
   if (item.kind === 'session-group') return 'session-group';
   if (item.kind === 'session') return `session:${item.session.id}`;
+  if (item.kind === 'plugin-group') return `plugin-group:${item.source.key}`;
+  if (item.kind === 'plugin-item') return `plugin-item:${item.sourceKey}:${item.itemId}`;
   return item.kind === 'skill' ? `skill:${skillIdentity(item.skill)}` : item.file.path;
 }
 
@@ -48,7 +50,14 @@ function rowSection(item: MentionItem): 'media' | 'file' | 'skill' | 'browser' |
       : 'file';
   }
   if (item.kind === 'skill') return 'skill';
-  if (item.kind === 'session-group' || item.kind === 'session') return 'session';
+  if (
+    item.kind === 'session-group' ||
+    item.kind === 'session' ||
+    item.kind === 'plugin-group' ||
+    item.kind === 'plugin-item'
+  ) {
+    return 'session';
+  }
   return 'file';
 }
 
@@ -79,7 +88,12 @@ function rowIcon(item: MentionItem): string {
   if (item.kind === 'attachment') return attachmentKindIconSvg(item.attachment.entry.kind);
   if (item.kind === 'skill') return mentionIconSvg('skill', '', item.skill.name);
   if (item.kind === 'session-group' || item.kind === 'session') return mentionIconSvg('session', '', '');
+  if (item.kind === 'plugin-group' || item.kind === 'plugin-item') return mentionIconSvg('plugin', '', '');
   return fileMentionIconSvg(item.file.path, item.file.name, item.kind === 'folder');
+}
+
+function pluginItemSpans(item: Extract<MentionItem, { kind: 'plugin-item' }>): MentionMatchSpan[] {
+  return mentionMatchSpans(item.label, item.matchPositions, 0);
 }
 
 function sessionSpans(item: Extract<MentionItem, { kind: 'session' }>): MentionMatchSpan[] {
@@ -242,6 +256,16 @@ defineExpose({ el: menuEl });
             <span class="mention-icon" v-html="rowIcon(row)" aria-hidden="true" />
             <span class="mention-name mention-session-title"><template v-for="(span, k) in sessionSpans(row)" :key="k"><span v-if="span.hit" class="mention-hit">{{ span.text }}</span><template v-else>{{ span.text }}</template></template></span>
             <span v-if="sessionMeta(row)" class="mention-dir">{{ sessionMeta(row) }}</span>
+          </template>
+          <template v-else-if="row.kind === 'plugin-group'">
+            <span class="mention-icon" v-html="rowIcon(row)" aria-hidden="true" />
+            <span class="mention-name">{{ row.source.title }}</span>
+            <span class="mention-icon mention-chevron" v-html="iconSvg('chevron-right', 'sm')" aria-hidden="true" />
+          </template>
+          <template v-else-if="row.kind === 'plugin-item'">
+            <span class="mention-icon" v-html="rowIcon(row)" aria-hidden="true" />
+            <span class="mention-name mention-session-title"><template v-for="(span, k) in pluginItemSpans(row)" :key="k"><span v-if="span.hit" class="mention-hit">{{ span.text }}</span><template v-else>{{ span.text }}</template></template></span>
+            <span v-if="row.meta" class="mention-dir">{{ row.meta }}</span>
           </template>
           <template v-else>
             <span class="mention-icon" v-html="rowIcon(row)" aria-hidden="true" />

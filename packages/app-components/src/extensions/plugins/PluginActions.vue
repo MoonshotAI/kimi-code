@@ -19,25 +19,42 @@ import {
   type PluginRowAction,
   type PluginViewModel,
 } from '@moonshot-ai/app-client/composables';
-import { openUpgrade } from '@moonshot-ai/app-core/lib';
+import { openUpgrade, hasDeclaredPluginUiPermissions } from '@moonshot-ai/app-core/lib';
+import type { AppPluginUiPermissions } from '@moonshot-ai/app-core/api';
 import { useAnchoredMenu } from '../../composables/useAnchoredMenu';
 import ConfirmDialog from '../../dialogs/ConfirmDialog.vue';
 import PluginIcon from './PluginIcon.vue';
+import PluginPermissionDialog from './PluginPermissionDialog.vue';
 
 const props = defineProps<{
   row: PluginViewModel;
   installVariant?: 'primary' | 'secondary';
 }>();
 const emit = defineEmits<{ installed: [row: PluginViewModel] }>();
-const { t } = useI18n();
-const { state, installRow, remove, setEnabled, busyKey } = usePlugins();
+const { t, locale } = useI18n();
+const {
+  state,
+  installRow,
+  reinstallPlugin,
+  loadPluginCapabilities,
+  approvePendingPermissions,
+  remove,
+  setEnabled,
+  busyKey,
+} = usePlugins({ locale });
 const { authorizePlugin } = useMcpAuthorization();
 
 const menuRef = ref<InstanceType<typeof Menu> | null>(null);
 const { open, menuStyle, toggleAnchored, close } = useAnchoredMenu(menuRef);
 let returnFocus: HTMLElement | undefined;
 
-const installBusy = computed(() => isBusy(props.row.installId, 'install'));
+const installBusy = computed(() =>
+  isBusy(props.row.installId, 'install') ||
+  (props.row.installedPlugin !== undefined && isBusy(props.row.installedPlugin.id, 'install')),
+);
+const governanceBusy = computed(() =>
+  props.row.installedPlugin === undefined ? false : isBusy(props.row.installedPlugin.id, 'governance'),
+);
 const removeBusy = computed(() =>
   props.row.installedPlugin === undefined ? false : isBusy(props.row.installedPlugin.id, 'remove'),
 );
@@ -46,8 +63,17 @@ const toggleBusy = computed(() =>
 );
 const running = computed(() => props.row.capability?.install.running === true);
 const managed = computed(() => props.row.installedPlugin?.managed === true);
+const canReinstall = computed(
+  () =>
+    !managed.value &&
+    !props.row.capabilityRequired &&
+    Boolean(props.row.installedPlugin?.originalSource),
+);
+const hasPendingPermissions = computed(
+  () => !managed.value && props.row.installedPlugin?.uiGovernance?.hasPendingPermissions === true,
+);
 const rowBusy = computed(() =>
-  installBusy.value || removeBusy.value || toggleBusy.value || running.value,
+  installBusy.value || removeBusy.value || toggleBusy.value || governanceBusy.value || running.value,
 );
 const showInstall = computed(() => !managed.value && pluginRowShowsInstall(props.row));
 const installing = computed(() => showInstall.value && (installBusy.value || running.value));
@@ -95,8 +121,48 @@ const creditDialogCopy = computed(() => {
   };
 });
 
+const permissionConfirmOpen = ref(false);
+const permissionProbePending = ref(false);
+const permissionDialogPermissions = ref<AppPluginUiPermissions | undefined>(undefined);
+const permissionDialogMode = ref<'install' | 'approve'>('install');
+
+async function installWithPermissionCheck(): Promise<void> {
+  const entry = props.row.catalogEntry;
+  if (
+    state.uiPluginsEnabled &&
+    entry !== undefined &&
+    entry.capabilityId === undefined &&
+    !props.row.capabilityRequired
+  ) {
+    permissionProbePending.value = true;
+    try {
+      const preview = await loadPluginCapabilities(props.row, 'marketplace');
+      if (hasDeclaredPluginUiPermissions(preview.ui?.permissions)) {
+        permissionDialogPermissions.value = preview.ui?.permissions;
+        permissionDialogMode.value = 'install';
+        permissionConfirmOpen.value = true;
+        return;
+      }
+    } catch {
+      await install();
+      return;
+    } finally {
+      permissionProbePending.value = false;
+    }
+  }
+  await install();
+}
+
 async function requestInstall(): Promise<void> {
-  if (installDisabled.value || installBusy.value || running.value || creditProbePending.value) return;
+  if (
+    installDisabled.value ||
+    installBusy.value ||
+    running.value ||
+    creditProbePending.value ||
+    permissionProbePending.value
+  ) {
+    return;
+  }
   const firstInstall = props.row.installedPlugin === undefined && !props.row.updateAvailable;
   if (firstInstall && isMembershipCreditPlugin(props.row)) {
     creditProbePending.value = true;
@@ -108,7 +174,7 @@ async function requestInstall(): Promise<void> {
     creditConfirmOpen.value = true;
     return;
   }
-  await install();
+  await installWithPermissionCheck();
 }
 
 async function confirmCreditAction(): Promise<void> {
@@ -127,22 +193,25 @@ async function confirmCreditAction(): Promise<void> {
     return;
   }
   if (installBusy.value) return;
-  await install();
+  await installWithPermissionCheck();
 }
 
 async function continueInstallAfterLogin(rowId: string): Promise<void> {
   await refreshMembership();
   if (disposed || props.row.id !== rowId || props.row.installedPlugin !== undefined || installDisabled.value) return;
   if (hasCodeMembership.value) {
-    await install();
+    await installWithPermissionCheck();
     return;
   }
   creditConfirmOpen.value = true;
 }
 
-async function install(): Promise<void> {
+async function install(grantPermissions?: boolean): Promise<void> {
   const firstInstall = props.row.installedPlugin === undefined;
-  const result = await installRow(props.row, { confirmStopProcesses });
+  const result = await installRow(props.row, {
+    confirmStopProcesses,
+    ...(grantPermissions === undefined ? {} : { grantPermissions }),
+  });
   if (firstInstall && result === 'installed') emit('installed', props.row);
   if (!firstInstall || result !== 'installed') return;
   const entry = props.row.catalogEntry;
@@ -152,6 +221,38 @@ async function install(): Promise<void> {
     state.installed.find((plugin) => plugin.id === entry.id);
   if (installed === undefined) return;
   await authorizePlugin(installed.id);
+}
+
+function openApprovePendingDialog(): void {
+  const pending = props.row.installedPlugin?.uiGovernance?.pendingPermissions;
+  if (!pending) return;
+  permissionDialogPermissions.value = pending;
+  permissionDialogMode.value = 'approve';
+  permissionConfirmOpen.value = true;
+}
+
+async function confirmPermissionDialog(): Promise<void> {
+  if (permissionDialogMode.value === 'approve') {
+    const id = props.row.installedPlugin?.id;
+    if (!id) return;
+    const updated = await approvePendingPermissions(id);
+    if (updated) permissionConfirmOpen.value = false;
+    return;
+  }
+  permissionConfirmOpen.value = false;
+  await install(true);
+}
+
+async function requestReinstall(): Promise<void> {
+  const id = props.row.installedPlugin?.id;
+  if (!id || rowBusy.value) return;
+  close();
+  const updated = await reinstallPlugin(id);
+  if (updated?.uiGovernance?.hasPendingPermissions && updated.uiGovernance.pendingPermissions) {
+    permissionDialogPermissions.value = updated.uiGovernance.pendingPermissions;
+    permissionDialogMode.value = 'approve';
+    permissionConfirmOpen.value = true;
+  }
 }
 
 const stopProcessesConfirmOpen = ref(false);
@@ -254,11 +355,21 @@ async function removePlugin(): Promise<void> {
 
 <template>
   <div class="plugin-actions" @click.stop>
+    <button
+      v-if="hasPendingPermissions"
+      type="button"
+      class="plugin-actions__authorize-pill"
+      :disabled="rowBusy"
+      data-testid="plugin-row-authorize-btn"
+      @click="openApprovePendingDialog"
+    >
+      {{ t('settings.plugins.authorizePermissions') }}
+    </button>
     <Button
       v-if="showInstall"
       size="xs"
       :variant="installVariant ?? (row.installedPlugin ? 'secondary' : 'primary')"
-      :loading="installBusy || running"
+      :loading="installBusy || running || permissionProbePending"
       :disabled="installDisabled"
       @click="requestInstall"
     >
@@ -292,6 +403,10 @@ async function removePlugin(): Promise<void> {
           @click.stop
           @keydown="onMenuKeydown"
         >
+          <MenuItem v-if="canReinstall" :disabled="rowBusy" @click="requestReinstall">
+            <Icon name="refresh" size="sm" />
+            {{ t('settings.plugins.reinstall') }}
+          </MenuItem>
           <MenuItem danger :disabled="rowBusy || managed" @click="requestRemove">
             <Icon name="trash" size="sm" />
             {{ t('settings.plugins.remove') }}
@@ -299,6 +414,20 @@ async function removePlugin(): Promise<void> {
         </Menu>
       </Transition>
     </template>
+    <PluginPermissionDialog
+      :open="permissionConfirmOpen"
+      :plugin-name="row.displayName"
+      :icon-url="row.iconUrl"
+      :permissions="permissionDialogPermissions"
+      :confirm-label="
+        permissionDialogMode === 'approve'
+          ? t('settings.plugins.permissionApproveAction')
+          : t('settings.plugins.permissionConfirmAction')
+      "
+      :loading="installBusy || governanceBusy"
+      @confirm="confirmPermissionDialog"
+      @cancel="permissionConfirmOpen = false"
+    />
     <ConfirmDialog
       :open="creditConfirmOpen"
       :title="row.displayName"
@@ -367,6 +496,28 @@ async function removePlugin(): Promise<void> {
   font-weight: var(--weight-medium);
   line-height: 24px;
   overflow-wrap: anywhere;
+}
+
+.plugin-actions__authorize-pill {
+  height: 26px;
+  padding: 0 var(--space-2-5);
+  border-radius: var(--radius-md);
+  border: var(--p-hairline) solid var(--color-warning-bd);
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.plugin-actions__authorize-pill:hover:not(:disabled) {
+  border-color: var(--color-warning);
+}
+
+.plugin-actions__authorize-pill:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 </style>
 

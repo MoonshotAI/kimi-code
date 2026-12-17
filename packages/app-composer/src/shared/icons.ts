@@ -1,5 +1,6 @@
 import RawFile from '~icons/kimi/file?raw';
 import RawFolderOpen from '~icons/kimi/folder-open?raw';
+import RawPlugin from '~icons/kimi/plugin?raw';
 import RawSkill from '~icons/kimi/skill?raw';
 import RawCopy from '~icons/kimi/copy?raw';
 import RawCheck from '~icons/kimi/check?raw';
@@ -38,7 +39,7 @@ import RawKimi from '~icons/kimi/kimi?raw';
 import RawHuggingface from '@lobehub/icons-static-svg/icons/huggingface.svg?raw';
 import RawLink from '~icons/ri/link?raw';
 
-type IconName = 'file' | 'folder' | 'skill' | 'session' | 'copy' | 'check' | 'external-link' | 'target' | 'file-edit' | 'close' | 'attachment' | 'image' | 'video' | 'fullscreen' | 'quote' | 'browser' | 'text' | 'kimi' | 'github' | 'gitlab' | 'jira' | 'notion' | 'figma' | 'stackoverflow' | 'huggingface' | 'npm' | 'docker' | 'vercel' | 'x' | 'youtube' | 'reddit' | 'medium' | 'zhihu' | 'bilibili' | 'weibo' | 'google' | 'slack' | 'discord' | 'link';
+type IconName = 'file' | 'folder' | 'plugin' | 'skill' | 'session' | 'copy' | 'check' | 'external-link' | 'target' | 'file-edit' | 'close' | 'attachment' | 'image' | 'video' | 'fullscreen' | 'quote' | 'browser' | 'text' | 'kimi' | 'github' | 'gitlab' | 'jira' | 'notion' | 'figma' | 'stackoverflow' | 'huggingface' | 'npm' | 'docker' | 'vercel' | 'x' | 'youtube' | 'reddit' | 'medium' | 'zhihu' | 'bilibili' | 'weibo' | 'google' | 'slack' | 'discord' | 'link';
 type IconSize = 'sm' | 'md' | 'lg';
 
 const SIZE_PX: Record<IconSize, number> = { sm: 14, md: 16, lg: 20 };
@@ -46,6 +47,7 @@ const SIZE_PX: Record<IconSize, number> = { sm: 14, md: 16, lg: 20 };
 const RAW: Record<IconName, string> = {
   file: RawFile,
   folder: RawFolderOpen,
+  plugin: RawPlugin,
   skill: RawSkill,
   session: RawComment,
   copy: RawCopy,

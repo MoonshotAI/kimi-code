@@ -356,6 +356,7 @@ function sendImmutableValidatedAsset(input: {
 }): void {
   const { reply, etag, csp } = input;
   reply
+    .header('Access-Control-Allow-Origin', '*')
     .header('Cache-Control', 'no-cache')
     .header('ETag', etag)
     .header('X-Content-Type-Options', 'nosniff')

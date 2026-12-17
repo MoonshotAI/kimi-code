@@ -10,9 +10,10 @@ import type {
   AppPluginCapabilities,
   AppPluginMarketplaceEntry,
   AppPluginSummary,
+  AppPluginUiGovernance,
 } from '@moonshot-ai/app-core/api';
 
-export type PluginRowAction = 'install' | 'remove' | 'toggle';
+export type PluginRowAction = 'install' | 'remove' | 'toggle' | 'governance' | 'settings';
 
 export type PluginInstallResult = 'installed' | 'failed' | 'cancelled';
 
@@ -44,6 +45,8 @@ export interface PluginsShelfState {
   entries: AppPluginMarketplaceEntry[];
   installed: AppPluginSummary[];
   capabilities: AppCapabilityStatus[];
+  uiPluginsEnabled: boolean;
+  assetToken?: string;
   loaded: boolean;
   loading: boolean;
   error: string | null;
@@ -59,6 +62,8 @@ const state = reactive<PluginsShelfState>({
   entries: [],
   installed: [],
   capabilities: [],
+  uiPluginsEnabled: false,
+  assetToken: undefined,
   loaded: false,
   loading: false,
   error: null,
@@ -69,6 +74,36 @@ const state = reactive<PluginsShelfState>({
   busy: {},
   rowErrors: {},
 });
+
+const governanceChangeListeners = new Set<(pluginId: string, governance: AppPluginUiGovernance) => void>();
+const pluginMutationListeners = new Set<(event: { kind: 'refresh' | 'install' | 'remove' | 'toggle' | 'governance' | 'settings'; pluginId?: string }) => void>();
+
+export function onPluginGovernanceUpdated(
+  listener: (pluginId: string, governance: AppPluginUiGovernance) => void,
+): () => void {
+  governanceChangeListeners.add(listener);
+  return () => {
+    governanceChangeListeners.delete(listener);
+  };
+}
+
+export function onPluginsShelfMutated(
+  listener: (event: { kind: 'refresh' | 'install' | 'remove' | 'toggle' | 'governance' | 'settings'; pluginId?: string }) => void,
+): () => void {
+  pluginMutationListeners.add(listener);
+  return () => {
+    pluginMutationListeners.delete(listener);
+  };
+}
+
+function emitPluginsShelfMutated(event: {
+  kind: 'refresh' | 'install' | 'remove' | 'toggle' | 'governance' | 'settings';
+  pluginId?: string;
+}): void {
+  for (const listener of pluginMutationListeners) {
+    listener(event);
+  }
+}
 
 const settleListeners = new Set<(capabilityId: string) => void>();
 const capabilityReconcileErrors = new Set<string>();
@@ -86,11 +121,15 @@ export function __setSettleTimersForTests(input: { timeoutMs: number; sliceMs: n
 export function __resetPluginsForTests(): void {
   settleListeners.clear();
   capabilityReconcileErrors.clear();
+  governanceChangeListeners.clear();
+  pluginMutationListeners.clear();
   settleTimeoutMs = 180_000;
   settleReadSliceMs = 5_000;
   pendingForceRefresh = false;
   installedReadGeneration += 1;
   capabilityReadGenerations.clear();
+  state.uiPluginsEnabled = false;
+  state.assetToken = undefined;
 }
 
 function onSettleOnce(id: string): { promise: Promise<void>; dispose: () => void } {
@@ -232,7 +271,7 @@ async function refresh(force = false): Promise<void> {
     const [marketplaceResult, installedResult, capabilitiesResult] =
       await Promise.allSettled([
         api.listPluginMarketplace(),
-        api.listPlugins(),
+        api.listPluginsState(),
         api.listCapabilities(),
       ]);
 
@@ -247,9 +286,15 @@ async function refresh(force = false): Promise<void> {
       state.entries = [];
       state.unsupported = isMissingRoute(installedResult.reason);
       state.error = state.unsupported ? null : errorMessage(installedResult.reason);
-      if (state.unsupported) state.installed = [];
+      if (state.unsupported) {
+        state.installed = [];
+        state.uiPluginsEnabled = false;
+        state.assetToken = undefined;
+      }
     } else {
-      state.installed = installedResult.value;
+      state.installed = installedResult.value.plugins;
+      state.uiPluginsEnabled = installedResult.value.uiPluginsEnabled;
+      state.assetToken = installedResult.value.assetToken;
       state.unsupported = false;
       if (marketplaceResult.status === 'fulfilled') {
         state.entries = marketplaceResult.value;
@@ -257,6 +302,7 @@ async function refresh(force = false): Promise<void> {
       }
       reconcileCatalogVersions();
       state.error = null;
+      emitPluginsShelfMutated({ kind: 'refresh' });
     }
 
     if (capabilitiesResult.status === 'fulfilled') {
@@ -368,12 +414,15 @@ async function reconcilePlugins(opts?: { markStale?: boolean; errorId?: string }
   if ((opts?.markStale ?? true) && state.loading) pendingForceRefresh = true;
   const generation = ++installedReadGeneration;
   try {
-    const installed = await getClientApi().listPlugins();
+    const installedState = await getClientApi().listPluginsState();
     if (generation !== installedReadGeneration) return;
-    state.installed = installed;
+    state.installed = installedState.plugins;
+    state.uiPluginsEnabled = installedState.uiPluginsEnabled;
+    state.assetToken = installedState.assetToken;
     if (opts?.errorId !== undefined) clearCapabilityReconcileError(opts.errorId);
     clearResolvedCapabilityReconcileErrors();
     reconcileCatalogVersions({ requeueCatalogOnDivergence: true });
+    emitPluginsShelfMutated({ kind: 'refresh' });
   } catch (error) {
     if (generation !== installedReadGeneration || opts?.errorId === undefined) return;
     capabilityReconcileErrors.add(opts.errorId);
@@ -770,8 +819,22 @@ async function loadPluginCapabilities(
   return { skills: [], mcpServers: [] };
 }
 
-interface PluginInstallOptions {
+function applyGovernanceLocally(pluginId: string, governance: AppPluginUiGovernance): void {
+  const index = state.installed.findIndex((candidate) => candidate.id === pluginId);
+  if (index >= 0) {
+    state.installed[index] = {
+      ...state.installed[index]!,
+      uiGovernance: governance,
+    };
+  }
+  for (const listener of governanceChangeListeners) {
+    listener(pluginId, governance);
+  }
+}
+
+export interface PluginInstallOptions {
   confirmStopProcesses?: () => Promise<boolean>;
+  grantPermissions?: boolean;
 }
 
 async function installEntry(
@@ -783,15 +846,20 @@ async function installEntry(
   if (currentEntry.capabilityId !== undefined) {
     return setupCapability(currentEntry.capabilityId, options);
   }
+  let installedId: string | undefined;
   const completed = await run(currentEntry.id, 'install', async () => {
-    applyInstalledLocally(
-      await getClientApi().installPlugin({
-        marketplaceId: currentEntry.id,
-        expectedVersion: currentEntry.version,
-        expectedSha256: currentEntry.sha256sum,
-      }),
-    );
+    const installed = await getClientApi().installPlugin({
+      marketplaceId: currentEntry.id,
+      expectedVersion: currentEntry.version,
+      expectedSha256: currentEntry.sha256sum,
+      ...(options?.grantPermissions === undefined
+        ? {}
+        : { grantPermissions: options.grantPermissions }),
+    });
+    installedId = installed.id;
+    applyInstalledLocally(installed);
   });
+  if (completed) emitPluginsShelfMutated({ kind: 'install', pluginId: installedId });
   return completed ? 'installed' : 'failed';
 }
 
@@ -873,6 +941,36 @@ async function requestCapabilityPermissions(
     }
     return { failed: true };
   }
+}
+
+export function canPickLocalPluginDirectory(): boolean {
+  if (typeof window === 'undefined') return false;
+  const desktop = (
+    window as {
+      kimiDesktop?: {
+        showOpenDialog?: (opts: Record<string, unknown>) => Promise<{ canceled: boolean; filePaths: string[] }>;
+      };
+    }
+  ).kimiDesktop;
+  return typeof desktop?.showOpenDialog === 'function';
+}
+
+export async function pickLocalPluginDirectory(title?: string): Promise<string | null> {
+  if (typeof window === 'undefined') return null;
+  const desktop = (
+    window as {
+      kimiDesktop?: {
+        showOpenDialog?: (opts: Record<string, unknown>) => Promise<{ canceled: boolean; filePaths: string[] }>;
+      };
+    }
+  ).kimiDesktop;
+  if (typeof desktop?.showOpenDialog !== 'function') return null;
+  const result = await desktop.showOpenDialog({
+    ...(title ? { title } : {}),
+    properties: ['openDirectory'],
+  });
+  if (result.canceled || result.filePaths.length === 0) return null;
+  return result.filePaths[0] ?? null;
 }
 
 export function usePlugins(options: { locale?: MaybeRefOrGetter<string> } = {}) {
@@ -966,17 +1064,121 @@ export function usePlugins(options: { locale?: MaybeRefOrGetter<string> } = {}) 
       if (row.catalogEntry === undefined) return 'failed';
       return installEntry(row.catalogEntry, options);
     },
-    installSource: async (source: string) => {
-      await run(CUSTOM_INSTALL_ROW_ID, 'install', async () => {
-        applyInstalledLocally(await getClientApi().installPlugin(source));
+    installSource: async (
+      source: string,
+      opts?: { grantPermissions?: boolean; rowId?: string },
+    ): Promise<AppPluginSummary | undefined> => {
+      let installed: AppPluginSummary | undefined;
+      const targetRowId = opts?.rowId ?? CUSTOM_INSTALL_ROW_ID;
+      const completed = await run(targetRowId, 'install', async () => {
+        installed = await getClientApi().installPlugin(
+          opts?.grantPermissions === undefined
+            ? source
+            : { source, grantPermissions: opts.grantPermissions },
+        );
+        applyInstalledLocally(installed);
       });
+      if (completed && installed !== undefined) {
+        emitPluginsShelfMutated({ kind: 'install', pluginId: installed.id });
+      }
+      return completed ? installed : undefined;
+    },
+    reinstallPlugin: async (
+      id: string,
+      opts?: { grantPermissions?: boolean },
+    ): Promise<AppPluginSummary | undefined> => {
+      const existing = state.installed.find((candidate) => candidate.id === id);
+      const source = existing?.originalSource;
+      if (!source) return undefined;
+      let installed: AppPluginSummary | undefined;
+      const completed = await run(id, 'install', async () => {
+        installed = await getClientApi().installPlugin(
+          opts?.grantPermissions === undefined
+            ? { source }
+            : { source, grantPermissions: opts.grantPermissions },
+        );
+        applyInstalledLocally(installed);
+      });
+      if (completed && installed !== undefined) {
+        emitPluginsShelfMutated({ kind: 'install', pluginId: installed.id });
+      }
+      return completed ? installed : undefined;
+    },
+    getGovernance: async (pluginId: string): Promise<AppPluginUiGovernance | undefined> => {
+      try {
+        const governance = await getClientApi().getPluginGovernance(pluginId);
+        applyGovernanceLocally(pluginId, governance);
+        return governance;
+      } catch {
+        return undefined;
+      }
+    },
+    approvePendingPermissions: async (
+      pluginId: string,
+    ): Promise<AppPluginUiGovernance | undefined> => {
+      let updated: AppPluginUiGovernance | undefined;
+      const ok = await run(
+        pluginId,
+        'governance',
+        async () => {
+          updated = await getClientApi().updatePluginGovernance(pluginId, {
+            approvePermissions: true,
+          });
+          applyGovernanceLocally(pluginId, updated);
+        },
+        { fullRefresh: false },
+      );
+      if (ok && updated !== undefined) {
+        emitPluginsShelfMutated({ kind: 'governance', pluginId });
+      }
+      return ok ? updated : undefined;
+    },
+    updateDisabledCapabilities: async (
+      pluginId: string,
+      disabledCapabilities: string[],
+    ): Promise<AppPluginUiGovernance | undefined> => {
+      let updated: AppPluginUiGovernance | undefined;
+      const ok = await run(
+        pluginId,
+        'governance',
+        async () => {
+          updated = await getClientApi().updatePluginGovernance(pluginId, {
+            disabledCapabilities,
+          });
+          applyGovernanceLocally(pluginId, updated);
+        },
+        { fullRefresh: false },
+      );
+      if (ok && updated !== undefined) {
+        emitPluginsShelfMutated({ kind: 'governance', pluginId });
+      }
+      return ok ? updated : undefined;
+    },
+    updatePluginSettings: async (
+      pluginId: string,
+      values: Record<string, unknown>,
+    ): Promise<AppPluginUiGovernance | undefined> => {
+      let updated: AppPluginUiGovernance | undefined;
+      const ok = await run(
+        pluginId,
+        'settings',
+        async () => {
+          updated = await getClientApi().updatePluginSettings(pluginId, values);
+          applyGovernanceLocally(pluginId, updated);
+        },
+        { fullRefresh: false },
+      );
+      if (ok && updated !== undefined) {
+        emitPluginsShelfMutated({ kind: 'settings', pluginId });
+      }
+      return ok ? updated : undefined;
     },
     setupCapability,
     remove: async (id: string) => {
       const capability = state.capabilities.find(
         (candidate) => candidate.id === id || candidate.pluginId === id,
       );
-      await run(id, 'remove', async () => {
+      const ok = await run(id, 'remove', async () => {
         try {
           await getClientApi().removePlugin(id);
         } catch (error) {
@@ -985,10 +1187,11 @@ export function usePlugins(options: { locale?: MaybeRefOrGetter<string> } = {}) 
         applyRemoveLocally(id);
         if (capability?.state === 'ready') capability.state = 'partial';
       });
+      if (ok) emitPluginsShelfMutated({ kind: 'remove', pluginId: id });
     },
     setEnabled: async (id: string, enabled: boolean) => {
       const revert = applyEnabledLocally(id, enabled);
-      await run(
+      const ok = await run(
         id,
         'toggle',
         async () => {
@@ -1010,6 +1213,7 @@ export function usePlugins(options: { locale?: MaybeRefOrGetter<string> } = {}) 
         },
         { fullRefresh: false },
       );
+      if (ok) emitPluginsShelfMutated({ kind: 'toggle', pluginId: id });
     },
     busyKey,
   };

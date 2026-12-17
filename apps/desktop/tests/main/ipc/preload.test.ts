@@ -1011,6 +1011,19 @@ describe('kimiDesktop preload bridge', () => {
     listeners.get('kimi:launch-action')?.({}, { action: 'pr-preview', pr: -1 });
     listeners.get('kimi:launch-action')?.({}, { action: 'pr-preview', pr: '6054' });
     expect(launchCb).toHaveBeenCalledTimes(5);
+    listeners.get('kimi:launch-action')?.({}, {
+      action: 'plugin-deep-link',
+      url: 'kimi-code://plugins/acme-board/oauth/callback?code=abc',
+    });
+    expect(launchCb).toHaveBeenLastCalledWith({
+      action: 'plugin-deep-link',
+      url: 'kimi-code://plugins/acme-board/oauth/callback?code=abc',
+    });
+    listeners.get('kimi:launch-action')?.({}, {
+      action: 'plugin-deep-link',
+      url: 'https://evil.example.test/callback',
+    });
+    expect(launchCb).toHaveBeenCalledTimes(6);
 
     const deepLinkAuthCb = vi.fn();
     exposed.onDeepLinkAuth(deepLinkAuthCb);
