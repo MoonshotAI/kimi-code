@@ -1567,7 +1567,7 @@ describe('KimiTUI message flow', () => {
   it.each([
     ['two words', '/plug:cmd two words'],
     ['', '/plug:cmd'],
-  ])('shows a wrapped occupied notice and restores the plugin command after cancellation', async (args, expected) => {
+  ])('shows a wrapped occupied notice and restores $1 after cancellation', async (args, expected) => {
     const message =
       'This session is in use by another Kimi Code process. Stop the session in that process or exit it, then try again.';
     const session = makeSession({

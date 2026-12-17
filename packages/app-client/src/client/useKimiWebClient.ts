@@ -93,6 +93,7 @@ import {
 } from '@moonshot-ai/app-core/conversation';
 import { useAppearance, useHostProfile, useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core/composables';
 import { shouldNotifyCompletion } from '../composables/useNotification';
+import { settleDraftInputHistory } from '../composables/useInputHistory';
 import { notificationsStore } from '../stores/notifications';
 import { promptAttachmentToTurnAttachment, queuedContentAttachment } from './attachmentsToContent';
 import { useModelProviderState, type PersistSessionProfilePatch } from './useModelProviderState';
@@ -306,6 +307,10 @@ function listenToPageEvents(): () => void {
 function setActiveSessionId(id: string | undefined): void {
   sessionReadScope.activate(id);
   consumeDraftPromotionOnSessionChange(id);
+  settleDraftInputHistory(id, {
+    workspaceId: activeWorkspaceId.value ?? undefined,
+    starting: promptStore().isStartingFirstPrompt,
+  });
   if (id === undefined) permissionsStore().enterDraft();
   sessionsStore().setActiveSessionId(id);
 }
