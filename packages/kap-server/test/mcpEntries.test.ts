@@ -116,7 +116,35 @@ describe('server-v2 /api/v1/mcp/entries', () => {
     expect((await getJson<null>('/api/v1/mcp/entries?project_id=wd_does-not-exist_000000000000')).code).toBe(40410);
   });
 
-  it('reports a broken project file as a validation failure', async () => {
+  it('exposes plugin MCP descriptions from interface.mcpOverrides', async () => {
+    const pluginRoot = join(home, `plugin-desc-${Date.now()}`);
+    await mkdir(pluginRoot, { recursive: true });
+    await writeFile(join(pluginRoot, 'kimi.plugin.json'), JSON.stringify({
+      name: 'acme-tools',
+      version: '1.0.0',
+      mcpServers: {
+        docs: { transport: 'http', url: 'https://example.com/mcp/docs' },
+        plain: { transport: 'http', url: 'https://example.com/mcp/plain' },
+      },
+      interface: {
+        mcpOverrides: {
+          docs: { description: '查询各类库的最新文档和代码示例' },
+        },
+      },
+    }));
+    const installed = await postJson<unknown>('/api/v1/plugins', { source: pluginRoot });
+    expect(installed.code).toBe(0);
+
+    const listed = await getJson<unknown>('/api/v1/mcp/entries?source=plugin');
+    const servers = listMcpEntriesResponseSchema.parse(listed.data).servers;
+    expect(servers.find((entry) => entry.name === 'plugin-acme-tools:docs')).toMatchObject({
+      source: 'plugin',
+      description: '查询各类库的最新文档和代码示例',
+    });
+    expect(servers.find((entry) => entry.name === 'plugin-acme-tools:plain')?.description).toBeUndefined();
+  });
+
+  it('reports a broken project file when listing it without blocking global creates', async () => {
     const project = await makeProject();
     await writeProjectFile(project.root, '{ broken');
 
@@ -127,9 +155,9 @@ describe('server-v2 /api/v1/mcp/entries', () => {
     const saved = await postJson<null>('/api/v1/mcp/entries:save', {
       target: { scope: 'global' },
       mode: 'create',
-      servers: [{ name: 'blocked-by-broken-project', entry: { command: 'x' } }],
+      servers: [{ name: 'not-blocked-by-broken-project', entry: { command: 'x' } }],
     });
-    expect(saved.code).toBe(40001);
+    expect(saved.code).toBe(0);
     await writeProjectFile(project.root, '{}');
   });
 
@@ -144,20 +172,37 @@ describe('server-v2 /api/v1/mcp/entries', () => {
     });
   });
 
-  it('refuses a create that collides with a project server and lists the conflict', async () => {
+  it('returns 40944 for a global name collision, replaces it with overwrite, and allows project name reuse', async () => {
     const project = await makeProject();
-    const path = await writeProjectFile(project.root, JSON.stringify({ mcpServers: { 'pg-conflict': { command: 'pg' } } }));
+    await writeProjectFile(project.root, JSON.stringify({ mcpServers: { 'pg-conflict': { command: 'pg' } } }));
 
-    const saved = await postJson<null>('/api/v1/mcp/entries:save', {
+    const created = await postJson<unknown>('/api/v1/mcp/entries:save', {
+      target: { scope: 'global' },
+      mode: 'create',
+      servers: [{ name: 'pg-conflict', entry: { command: 'global-pg' } }],
+    });
+    expect(created.code).toBe(0);
+
+    const conflict = await postJson<null>('/api/v1/mcp/entries:save', {
       target: { scope: 'global' },
       mode: 'create',
       servers: [{ name: 'pg-conflict', entry: { command: 'pg2' } }],
     });
-
-    expect(saved.code).toBe(40944);
-    expect(saved.details).toEqual({
-      conflicts: [{ name: 'pg-conflict', source: 'custom', scope: 'project', config_path: path.replaceAll('\\', '/'), project_id: project.id }],
+    expect(conflict.code).toBe(40944);
+    expect(conflict.details).toEqual({
+      conflicts: [expect.objectContaining({ name: 'pg-conflict', source: 'custom', scope: 'global' })],
     });
+
+    const overwritten = await postJson<unknown>('/api/v1/mcp/entries:save', {
+      target: { scope: 'global' },
+      mode: 'create',
+      servers: [{ name: 'pg-conflict', entry: { command: 'pg2' } }],
+      overwrite: true,
+    });
+    expect(overwritten.code).toBe(0);
+    expect(saveMcpEntriesResponseSchema.parse(overwritten.data).servers).toEqual([
+      expect.objectContaining({ name: 'pg-conflict', source: 'custom', scope: 'global', summary: 'pg2' }),
+    ]);
   });
 
   it('reads, updates and toggles a project entry in place', async () => {
@@ -203,6 +248,34 @@ describe('server-v2 /api/v1/mcp/entries', () => {
       enabled: false,
     });
     expect(result.code).toBe(40946);
+  });
+
+  it('deletes global and project entries in place without disturbing sibling entries', async () => {
+    const project = await makeProject();
+    const original = '{\n  "mcpServers": {\n    "keep": { "command": "keep-cmd", "args": ["--one-line"] },\n    "drop": { "command": "drop-cmd" }\n  }\n}\n';
+    const path = await writeProjectFile(project.root, original);
+    const globalPath = join(home, 'mcp.json');
+    await writeFile(globalPath, '{\n  "mcpServers": {\n    "global-drop": { "url": "https://example.com/mcp" }\n  }\n}\n');
+
+    const deletedProject = await postJson<{ ok: true }>('/api/v1/mcp/entries:delete', {
+      target: { scope: 'project', project_id: project.id },
+      name: 'drop',
+    });
+    expect(deletedProject).toMatchObject({ code: 0, data: { ok: true } });
+    expect(await readFile(path, 'utf8')).toBe('{\n  "mcpServers": {\n    "keep": { "command": "keep-cmd", "args": ["--one-line"] }\n  }\n}\n');
+
+    const deletedGlobal = await postJson<{ ok: true }>('/api/v1/mcp/entries:delete', {
+      target: { scope: 'global' },
+      name: 'global-drop',
+    });
+    expect(deletedGlobal).toMatchObject({ code: 0, data: { ok: true } });
+    expect(JSON.parse(await readFile(globalPath, 'utf8'))).toEqual({ mcpServers: {} });
+
+    const missing = await postJson<null>('/api/v1/mcp/entries:delete', {
+      target: { scope: 'project', project_id: project.id },
+      name: 'drop',
+    });
+    expect(missing.code).toBe(40408);
   });
 
   it('reports a failing probe and stops a probe when the client disconnects', async () => {
