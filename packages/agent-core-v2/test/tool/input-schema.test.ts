@@ -8,10 +8,10 @@ import { ReadInputSchema, ReadPublishedInputSchema } from '#/agent/tools/os/read
 import { WriteInputSchema } from '#/agent/tools/os/write/write';
 import { EditInputSchema } from '#/agent/tools/edit/edit';
 import { ReadMediaFileInputSchema } from '#/agent/tools/read-media-file/read-media-file';
-import { TaskListInputSchema } from '#/agent/tools/task/task-list/task-list';
-import { TaskOutputInputSchema } from '#/agent/tools/task/task-output/task-output';
-import { TaskStopInputSchema } from '#/agent/tools/task/task-stop/task-stop';
-import { WaitForInputSchema } from '#/agent/tools/task/task-wait/task-wait';
+import { TaskListInputSchema } from '#/features/task/tools/task-list/task-list';
+import { TaskOutputInputSchema } from '#/features/task/tools/task-output/task-output';
+import { TaskStopInputSchema } from '#/features/task/tools/task-stop/task-stop';
+import { WaitForInputSchema } from '#/features/task/tools/task-wait/task-wait';
 import {
   compileToolArgsValidator,
   validateToolArgs,
