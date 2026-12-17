@@ -16,6 +16,7 @@ import type {
   AddProviderModelInput,
   AppCatalogProvider,
   AppConfig,
+  AppConfigPatch,
   AppUiPreferences,
   EditableTextFile,
   AppHost,
@@ -2127,6 +2128,10 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return { deleted: id };
   }
 
+  async deleteProviderRegistry(id: string): Promise<void> {
+    await this.http.delete<null>(`/provider_registries/${encodeURIComponent(id)}`);
+  }
+
   async listCatalogProviders(): Promise<AppCatalogProvider[]> {
     const data = await this.http.get<{ items: WireCatalogProvider[] }>('/catalog/providers');
     return data.items.map(toAppCatalogProvider);
@@ -2212,7 +2217,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return toAppConfig(data);
   }
 
-  async setConfig(patch: Partial<AppConfig>): Promise<AppConfig> {
+  async setConfig(patch: AppConfigPatch): Promise<AppConfig> {
     const wirePatch: Record<string, unknown> = {};
     const keyMap: Partial<Record<keyof AppConfig, string>> = {
       providers: 'providers',

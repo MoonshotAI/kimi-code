@@ -12,7 +12,6 @@ import { FeatureManagerService } from '#/app/feature/featureManagerService';
 import { LifecycleScope } from '#/app/scopes';
 import { IAgentSubagentModelsReminderService } from '#/features/subagent/agent/subagentModelsReminder';
 import { ISessionSubagentService } from '#/features/subagent/session/subagent';
-import { ISessionSubagentModelsValidationService } from '#/features/subagent/session/subagentModelsValidation';
 import { ISessionSubagentScopeCacheService } from '#/features/subagent/session/subagentScopeCache';
 import { SubagentFeature } from '#/features/subagent/subagentFeature';
 import { ISubagentTool } from '#/features/subagent/tools/agent/agent';
@@ -38,7 +37,6 @@ describe('SubagentFeature — assembly (src/features/subagent)', () => {
       manager.contributedServices().map((entry) => ({ scope: entry.scope, id: String(entry.id) })),
     ).toEqual([
       { scope: LifecycleScope.Session, id: String(ISessionSubagentService) },
-      { scope: LifecycleScope.Session, id: String(ISessionSubagentModelsValidationService) },
       { scope: LifecycleScope.Session, id: String(ISessionSubagentScopeCacheService) },
       { scope: LifecycleScope.Agent, id: String(IAgentSubagentModelsReminderService) },
       { scope: LifecycleScope.Agent, id: String(ISubagentTool) },

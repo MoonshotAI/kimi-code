@@ -13,7 +13,18 @@ import {
 import { AutoReviewConfigSchema as CoreAutoReviewConfigSchema } from '@moonshot-ai/agent-core-v2/features/autoReview/autoReviewConfig';
 import { HookDefSchema } from '@moonshot-ai/agent-core-v2/features/externalHooks/hookConfig';
 import { ProtocolSchema } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/protocol/protocol';
+import { ProviderRegistryConfigSchema } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/providerRegistryConfig';
 import { EnvironmentsSectionSchema } from '@moonshot-ai/agent-core-v2/remote/declaration/remoteEnvironmentDeclaration';
+import {
+  SecondaryModelConfigPatchSchema,
+  SecondaryModelConfigSchema,
+  SecondaryModelEntryObjectSchema,
+  SecondaryModelEntrySchema,
+  type SecondaryModelConfig,
+  type SecondaryModelConfigPatch,
+  type SecondaryModelEntry,
+  type SecondaryModelEntryObject,
+} from '@moonshot-ai/agent-core-v2/features/subagent/session/secondaryModelSchema';
 import { z } from 'zod';
 
 import { ErrorCodes, KimiError } from '#/errors';
@@ -52,10 +63,12 @@ export const ProviderConfigSchema = z.object({
   oauth: OAuthRefSchema.optional(),
   env: StringRecordSchema.optional(),
   customHeaders: StringRecordSchema.optional(),
-  source: z.record(z.string(), z.unknown()).optional(),
+  registry: z.string().optional(),
 });
 
 export type ProviderConfig = z.infer<typeof ProviderConfigSchema>;
+
+export type ProviderRegistryConfig = z.infer<typeof ProviderRegistryConfigSchema>;
 
 const ModelUpgradeSchema = z.object({
   model: z.string().min(1),
@@ -99,14 +112,16 @@ export const ModelAliasSchema = ModelAliasBaseSchema.extend({
 
 export type ModelAlias = z.infer<typeof ModelAliasSchema>;
 
-export const SecondaryModelConfigSchema = z.object({
-  model: z.string().min(1).optional(),
-  defaultModel: z.string().min(1).optional(),
-  models: z.record(z.string(), z.string()).optional(),
-  defaultEffort: z.string().optional(),
-});
-
-export type SecondaryModelConfig = z.infer<typeof SecondaryModelConfigSchema>;
+export {
+  SecondaryModelConfigPatchSchema,
+  SecondaryModelConfigSchema,
+  SecondaryModelEntryObjectSchema,
+  SecondaryModelEntrySchema,
+  type SecondaryModelConfig,
+  type SecondaryModelConfigPatch,
+  type SecondaryModelEntry,
+  type SecondaryModelEntryObject,
+};
 
 export const AutoReviewConfigSchema = CoreAutoReviewConfigSchema;
 
@@ -279,6 +294,7 @@ const sessionModeFields = {
 
 export const KimiConfigSchema = z.object({
   providers: z.record(z.string(), ProviderConfigSchema).default({}),
+  providerRegistries: z.record(z.string(), ProviderRegistryConfigSchema).optional(),
   defaultProvider: z.string().optional(),
   defaultModel: z.string().optional(),
   models: z.record(z.string(), ModelAliasSchema).optional(),
@@ -315,7 +331,6 @@ const PermissionConfigPatchSchema = PermissionConfigSchema.partial();
 const LoopControlPatchSchema = LoopControlSchema.partial();
 const BackgroundConfigPatchSchema = BackgroundConfigSchema.partial();
 const SubagentConfigPatchSchema = SubagentConfigSchema.partial();
-const SecondaryModelConfigPatchSchema = SecondaryModelConfigSchema.partial();
 const AutoReviewConfigPatchSchema = AutoReviewConfigSchema.partial();
 const McpConfigPatchSchema = McpConfigSchema.partial();
 const ImageConfigPatchSchema = ImageConfigSchema.partial();
@@ -330,6 +345,7 @@ const ServicesConfigPatchSchema = z.object({
 export const KimiConfigPatchSchema = z
   .object({
     providers: z.record(z.string(), ProviderConfigPatchSchema).optional(),
+    providerRegistries: z.record(z.string(), ProviderRegistryConfigSchema.partial()).optional(),
     defaultProvider: z.string().optional(),
     defaultModel: z.string().optional(),
     models: z.record(z.string(), ModelAliasPatchSchema).optional(),
@@ -344,7 +360,7 @@ export const KimiConfigPatchSchema = z
     loopControl: LoopControlPatchSchema.optional(),
     background: BackgroundConfigPatchSchema.optional(),
     subagent: SubagentConfigPatchSchema.optional(),
-    secondaryModel: SecondaryModelConfigPatchSchema.optional(),
+    secondaryModel: SecondaryModelConfigPatchSchema.nullable().optional(),
     autoReview: AutoReviewConfigPatchSchema.optional(),
     mcp: McpConfigPatchSchema.optional(),
     image: ImageConfigPatchSchema.optional(),

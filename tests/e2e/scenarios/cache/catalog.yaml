@@ -1302,6 +1302,11 @@ sources:
     entries: [B3]
 
   - kind: config
+    name: providerRegistries
+    affects: request
+    entries: [B3]
+
+  - kind: config
     name: read
     affects: request
     entries: [B11]

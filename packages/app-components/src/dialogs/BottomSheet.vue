@@ -17,8 +17,18 @@ const props = withDefaults(
     showBack?: boolean;
     bodyScroll?: boolean;
     maxHeightRatio?: number;
+    minHeight?: number;
+    restoreFocusOnClose?: boolean;
   }>(),
-  { title: '', closeOnEsc: true, showBack: false, bodyScroll: true, maxHeightRatio: 0.86 },
+  {
+    title: '',
+    closeOnEsc: true,
+    showBack: false,
+    bodyScroll: true,
+    maxHeightRatio: 0.86,
+    minHeight: 260,
+    restoreFocusOnClose: true,
+  },
 );
 
 const emit = defineEmits<{
@@ -103,41 +113,151 @@ function syncViewport(): void {
   panelMaxHeight.value = `${Math.max(160, Math.floor(Math.min(window.innerHeight * props.maxHeightRatio, vv.height)))}px`;
 }
 
+type TouchPointLike = { identifier: number; clientX: number; clientY: number };
+
+function startSheetDrag(originY: number, pointY: number): void {
+  panelEl.value?.getAnimations?.().forEach((animation) => animation.cancel());
+  dragStartY = originY;
+  dragLastY = pointY;
+  dragLastTime = performance.now();
+  dragVelocity = 0;
+  dragOffset.value = Math.max(0, pointY - dragStartY);
+  dragging.value = true;
+}
+
+function moveSheetDrag(pointY: number): void {
+  const now = performance.now();
+  const dt = now - dragLastTime;
+  if (dt > 0) dragVelocity = (pointY - dragLastY) / dt;
+  dragLastY = pointY;
+  dragLastTime = now;
+  dragOffset.value = Math.max(0, pointY - dragStartY);
+}
+
+function finishSheetDrag(dropped: boolean, pointY: number): void {
+  dragging.value = false;
+  const offset = Math.max(0, pointY - dragStartY);
+  dragOffset.value = 0;
+  const idleMs = performance.now() - dragLastTime;
+  const releaseVelocity = idleMs >= FLING_IDLE_DECAY_MS ? 0 : dragVelocity * (1 - idleMs / FLING_IDLE_DECAY_MS);
+  const threshold = Math.min(120, (panelEl.value?.offsetHeight || 320) * 0.25);
+  if (dropped && (offset > threshold || releaseVelocity > FLING_VELOCITY_THRESHOLD)) {
+    close();
+    return;
+  }
+  if (panelEl.value) settleDraggedElement(panelEl.value, 0, offset);
+}
+
 const grabDrag = usePointerDragSession<void>({
   threshold: 4,
   allowTouch: true,
   begin: ({ origin, point }) => {
-    panelEl.value?.getAnimations?.().forEach((animation) => animation.cancel());
-    dragStartY = origin.y;
-    dragLastY = point.y;
-    dragLastTime = performance.now();
-    dragVelocity = 0;
-    dragOffset.value = Math.max(0, point.y - dragStartY);
-    dragging.value = true;
+    startSheetDrag(origin.y, point.y);
     return true;
   },
-  move: (point) => {
-    const now = performance.now();
-    const dt = now - dragLastTime;
-    if (dt > 0) dragVelocity = (point.y - dragLastY) / dt;
-    dragLastY = point.y;
-    dragLastTime = now;
-    dragOffset.value = Math.max(0, point.y - dragStartY);
+  move: (point) => moveSheetDrag(point.y),
+  end: (dropped, point) => finishSheetDrag(dropped, point.y),
+});
+
+const bodyPointerDrag = usePointerDragSession<void>({
+  threshold: 4,
+  allowTouch: false,
+  begin: ({ origin, point }) => {
+    if (Math.abs(point.x - origin.x) > Math.abs(point.y - origin.y) || point.y < origin.y) return false;
+    startSheetDrag(origin.y, point.y);
+    return true;
   },
-  end: (dropped, point) => {
-    dragging.value = false;
-    const offset = Math.max(0, point.y - dragStartY);
-    dragOffset.value = 0;
-    const idleMs = performance.now() - dragLastTime;
-    const releaseVelocity = idleMs >= FLING_IDLE_DECAY_MS ? 0 : dragVelocity * (1 - idleMs / FLING_IDLE_DECAY_MS);
-    const threshold = Math.min(120, (panelEl.value?.offsetHeight || 320) * 0.25);
-    if (dropped && (offset > threshold || releaseVelocity > FLING_VELOCITY_THRESHOLD)) {
-      close();
+  move: (point) => moveSheetDrag(point.y),
+  end: (dropped, point) => finishSheetDrag(dropped, point.y),
+});
+
+let contentTouchId: number | null = null;
+let contentTouchMode: 'idle' | 'pending' | 'drag' | 'skip' = 'idle';
+let contentTouchStartX = 0;
+let contentTouchStartY = 0;
+
+function resetContentTouchState(): void {
+  contentTouchId = null;
+  contentTouchMode = 'idle';
+}
+
+function contentAtTop(target: EventTarget | null): boolean {
+  const stop = bodyEl.value;
+  let node: HTMLElement | null =
+    target instanceof HTMLElement ? target : target instanceof Node ? target.parentElement : null;
+  while (node) {
+    if (node.scrollTop > 1) return false;
+    if (node === stop || node === panelEl.value) return true;
+    node = node.parentElement;
+  }
+  return stop === null;
+}
+
+function findTouch(list: ArrayLike<TouchPointLike>, id: number): TouchPointLike | null {
+  for (let i = 0; i < list.length; i++) {
+    const item = list[i];
+    if (item && item.identifier === id) return item;
+  }
+  return null;
+}
+
+function onBodyPointerDown(e: PointerEvent): void {
+  if (e.pointerType === 'touch' || !props.modelValue || !contentAtTop(e.target)) return;
+  bodyPointerDrag.onPointerDown(e, undefined);
+}
+
+function onBodyTouchStart(e: TouchEvent): void {
+  if (!props.modelValue || e.touches.length !== 1) {
+    resetContentTouchState();
+    contentTouchMode = 'skip';
+    return;
+  }
+  const t = e.touches[0];
+  if (!t) return;
+  contentTouchId = t.identifier;
+  contentTouchStartX = t.clientX;
+  contentTouchStartY = t.clientY;
+  contentTouchMode = 'pending';
+}
+
+function onBodyTouchMove(e: TouchEvent): void {
+  if (contentTouchId === null || (contentTouchMode !== 'pending' && contentTouchMode !== 'drag')) return;
+  const t = findTouch(e.touches, contentTouchId);
+  if (!t) return;
+  if (contentTouchMode === 'pending') {
+    const dx = t.clientX - contentTouchStartX;
+    const dy = t.clientY - contentTouchStartY;
+    if ((Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) || dy < -6) {
+      contentTouchMode = 'skip';
       return;
     }
-    if (panelEl.value) settleDraggedElement(panelEl.value, 0, offset);
-  },
-});
+    if (dy <= 6) return;
+    if (!contentAtTop(e.target)) {
+      contentTouchMode = 'skip';
+      return;
+    }
+    contentTouchMode = 'drag';
+    startSheetDrag(contentTouchStartY, t.clientY);
+  }
+  if (contentTouchMode === 'drag') {
+    if (e.cancelable) e.preventDefault();
+    moveSheetDrag(t.clientY);
+  }
+}
+
+function onBodyTouchEnd(e: TouchEvent): void {
+  if (contentTouchId === null) return;
+  if (contentTouchMode === 'drag') {
+    const t = findTouch(e.changedTouches, contentTouchId);
+    finishSheetDrag(true, t ? t.clientY : contentTouchStartY);
+  }
+  resetContentTouchState();
+}
+
+function onBodyTouchCancel(): void {
+  if (contentTouchMode === 'drag') finishSheetDrag(false, dragLastY);
+  resetContentTouchState();
+}
 
 function onGrabClick(): void {
   if (grabDrag.consumeClick()) return;
@@ -148,6 +268,11 @@ const panelStyle = computed(() => {
   const style: Record<string, string> = {
     maxHeight: panelMaxHeight.value || `calc(var(--app-height, 100dvh) * ${props.maxHeightRatio})`,
   };
+  if (props.minHeight > 0) {
+    const maxPx = panelMaxHeight.value ? Number.parseFloat(panelMaxHeight.value) : Number.NaN;
+    const value = Number.isNaN(maxPx) ? props.minHeight : Math.min(props.minHeight, maxPx);
+    style.minHeight = `${value}px`;
+  }
   if (dragOffset.value > 0) style.transform = `translateY(${dragOffset.value}px)`;
   return style;
 });
@@ -172,12 +297,14 @@ watch(
       }
     } else {
       grabDrag.cancel();
+      bodyPointerDrag.cancel();
+      resetContentTouchState();
       document.removeEventListener('keydown', onKeydown);
       window.visualViewport?.removeEventListener('resize', syncViewport);
       window.visualViewport?.removeEventListener('scroll', syncViewport);
       const restoreTo = previouslyFocused;
       previouslyFocused = null;
-      if (restoreTo?.isConnected) {
+      if (props.restoreFocusOnClose && restoreTo?.isConnected) {
         await nextTick();
         restoreTo.focus();
       }
@@ -193,9 +320,10 @@ watch([() => props.title, () => props.showBack], () => {
 defineExpose({ panelEl, bodyEl });
 
 onUnmounted(() => {
+  bodyPointerDrag.cancel();
   if (props.modelValue) {
     openSheetCount.value = Math.max(0, openSheetCount.value - 1);
-    if (previouslyFocused?.isConnected) previouslyFocused.focus();
+    if (props.restoreFocusOnClose && previouslyFocused?.isConnected) previouslyFocused.focus();
   }
   if (typeof document !== 'undefined') document.removeEventListener('keydown', onKeydown);
   if (typeof window !== 'undefined') {
@@ -240,6 +368,11 @@ onUnmounted(() => {
           class="sheet-body"
           :class="{ 'is-fixed-layout': !bodyScroll }"
           @scroll.capture.passive="onBodyScroll"
+          @pointerdown="onBodyPointerDown"
+          @touchstart.passive="onBodyTouchStart"
+          @touchmove="onBodyTouchMove"
+          @touchend.passive="onBodyTouchEnd"
+          @touchcancel.passive="onBodyTouchCancel"
         >
           <slot />
         </div>
