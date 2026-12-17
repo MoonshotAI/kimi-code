@@ -73,6 +73,7 @@ export * from './useSessionProfile';
 export * from './useMainConversation';
 export * from './useOptimisticPrompts';
 export * from './useMainTranscript';
+export * from './useSessionActivity';
 export * from './useWorktreeManageDialogs';
 export * from './useCliSessionImportNotice';
 export * from './useCliSessionImportActions';
