@@ -5,6 +5,7 @@ import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
 import type { ConversationStatus, PinnedEntry, Session, WorkspaceGroup } from '../../src/renderer/types';
 import type { MainView, RcDevice } from '@moonshot-ai/app-core/lib';
+import { parseMobileLocation } from '../../src/renderer/components/mobile/mobileRoute';
 
 vi.mock('@moonshot-ai/app-components', () => ({
   BottomSheet: defineComponent({
@@ -911,5 +912,45 @@ describe('Mobile session list mark unread', () => {
     markRead!.click();
     await nextTick();
     expect(onToggleUnread).toHaveBeenCalledWith('s1');
+  });
+});
+
+describe('Mobile shell external draft creation from an open chat', () => {
+  it('updates to the draft URL when an external new-session action runs inside an open mobile chat', async () => {
+    setupViewportForShell(false);
+    window.history.replaceState(null, '', '/sessions/sess-1?rc=1');
+    const activeIdRef = ref('sess-1');
+    const mainViewRef = ref<MainView>('chat');
+    app = createApp({
+      render: () =>
+        h(MobileAppShell, {
+          groups: [],
+          flatSessions: [],
+          pinnedSessions: [],
+          activeWorkspaceId: 'w1',
+          activeId: activeIdRef.value,
+          mainView: mainViewRef.value,
+          status: baseStatus,
+          sessionTitle: 'Session One',
+          addWorkspaces: async () => true,
+          browseFs: async () => ({ path: '/work', parent: '/', entries: [] }),
+          searchFs: async () => [],
+          getFsHome: async () => ({ home: '/work', recentRoots: [] }),
+        }),
+    });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.provide(IconResolverKey, () => defineComponent({ setup: () => () => h('svg') }));
+    app.mount(host);
+    await nextTick();
+    await nextTick();
+    expect(window.location.pathname).toBe('/sessions/sess-1');
+
+    window.history.pushState(null, '', '/?rc=1');
+    activeIdRef.value = '';
+    await nextTick();
+    await nextTick();
+
+    expect(window.location.pathname).toBe('/');
+    expect(parseMobileLocation({ pathname: window.location.pathname, search: window.location.search }).narrow).toEqual({ kind: 'chat' });
   });
 });

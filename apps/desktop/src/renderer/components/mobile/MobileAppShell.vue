@@ -154,6 +154,9 @@ watch(
     if (narrowDetail.value?.kind === 'chat' && activeId && narrowDetail.value.sessionId !== activeId) {
       narrowDetail.value = { kind: 'chat', sessionId: activeId };
     }
+    if (narrowDetail.value?.kind === 'chat' && !activeId && prev[1] && mainView === 'chat' && !restoringHistory) {
+      narrowDetail.value = { kind: 'chat' };
+    }
     if (isWideMobile.value || narrowDetail.value !== null || mainView !== 'chat') return;
     const prevActiveId = prev[1];
     if (activeId && activeId !== prevActiveId) {
@@ -1192,10 +1195,11 @@ body.m-duo-wide .app.mobile > .con {
   padding: 0;
   border-radius: var(--radius-full);
 }
-.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card:has(.stop):has(.ph[data-empty='true']) .send {
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card:has(.stop):has(.ph[data-empty='true']):not(.has-media) .send {
   display: none;
 }
-.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card:has(.stop):has(.ph:not([data-empty='true'])) .stop {
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card:has(.stop):has(.ph:not([data-empty='true'])) .stop,
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card:has(.stop).has-media .stop {
   display: none;
 }
 .app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .stop {

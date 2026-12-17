@@ -299,6 +299,7 @@ function confirmComment(): void {
 
 function onCommentInput(): void {
   autosizeComment();
+  if (isMobile.value) void updatePosition();
 }
 
 function onInputKeydown(e: KeyboardEvent): void {
