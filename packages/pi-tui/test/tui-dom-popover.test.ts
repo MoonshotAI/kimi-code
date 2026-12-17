@@ -2,6 +2,7 @@ import assert from "node:assert";
 import { after, before, describe, it } from "node:test";
 import { VStack } from "../src/components/v-stack.ts";
 import { DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-element.ts";
+import { Dialog } from "../src/dom/dialog.ts";
 import { Box, ScrollView } from "../src/dom/element.ts";
 import { Popover } from "../src/dom/popover.ts";
 import { TextBlock } from "../src/dom/text.ts";
@@ -95,6 +96,26 @@ describe("TuiDomScreen top layer", () => {
 		popover.show();
 		assert.deepStrictEqual(await tui.draw(), ["legacy 0", "legacy 1", "menu1234", "input"]);
 		assert.doesNotMatch(lastFrame(), /\x1b\[3;7H/);
+		tui.stop();
+	});
+
+	it("hides the cursor under a modal dialog and keeps every pointer event from the components", async () => {
+		const { tui, legacy } = await setUp();
+		const lastFrame = (): string => tui.writes.findLast((write) => write.includes("\x1b[?2026l")) ?? "";
+		const dialog = new Dialog();
+		dialog.append(new TextBlock("ok"));
+		tui.host.document.root.append(dialog);
+		dialog.showModal();
+		assert.deepStrictEqual(await tui.draw(), ["legacy 0", "legacok1", "legacy 2", "input"]);
+		assert.doesNotMatch(lastFrame(), /\x1b\[3;7H/);
+
+		press(tui, 6, 2);
+		release(tui, 6, 2);
+		tui.terminal.sendInput("\x1b[<65;7;3M");
+		assert.deepStrictEqual(legacy.mouse, []);
+		dialog.close();
+		await tui.draw();
+		assert.match(lastFrame(), /\x1b\[3;7H/);
 		tui.stop();
 	});
 

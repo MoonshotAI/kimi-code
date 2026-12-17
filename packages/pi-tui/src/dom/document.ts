@@ -3,7 +3,7 @@ import { SEGMENT_RESET } from "../tui.ts";
 import { sliceByColumn, visibleWidth } from "../utils.ts";
 import { type ParsedLine, serializeCells, shownWidth } from "./ansi-line.ts";
 import { AnsiComponentElement, renderedSymbol } from "./ansi-component-element.ts";
-import { CellBuffer, CellColors, cellColor, PLAIN_CELL_COLORS } from "./cell-buffer.ts";
+import { CellBuffer, CellColors, cellColor, PLAIN_CELL_COLORS, paintBackdrop } from "./cell-buffer.ts";
 import type { Theme } from "./color.ts";
 import {
 	Box,
@@ -12,6 +12,7 @@ import {
 	createDocumentRoot,
 	type Element,
 	EMPTY_RECT,
+	hooksSymbol,
 	hostOf,
 	layoutSymbol,
 	type PaintContext,
@@ -19,6 +20,7 @@ import {
 	rootOf,
 	ScrollView,
 	scrollMetricsSymbol,
+	type TopLayerHooks,
 } from "./element.ts";
 import type { FrameLayer, ImagePlacement } from "./image-placement.ts";
 import { canvasHooksOf, contentFrame, intersect, screenRect, withStandaloneLayout } from "./layout.ts";
@@ -112,7 +114,8 @@ export function paintTree(document: TuiDocument, buffer: CellBuffer, images: Ima
 
 /**
  * Paints the elements of the top layer, the last shown on top, `rowOffset` rows higher than they are laid out. Each
- * one first blanks the cells under its box, so nothing under it shows through.
+ * one first blanks the cells under its box, so nothing under it shows through. A modal one first paints its backdrop
+ * over all that is under it, and covers the screen so no image under it shows.
  */
 export function paintTopLayer(
 	document: TuiDocument,
@@ -125,6 +128,10 @@ export function paintTopLayer(
 	const viewport = { x: 0, y: 0, width: buffer.width, height: buffer.height };
 	inDocumentFrame(document[textSweepSymbol], () => {
 		for (const rect of topLayerRects(document, rowOffset)) {
+			if (rect.modal) {
+				paintBackdrop(buffer);
+				layers.push({ images: [], boxes: [viewport] });
+			}
 			const clip = intersect(rect.rect, viewport);
 			if (clip.width === 0 || clip.height === 0) continue;
 			const blank = cellLine(" ".repeat(clip.width), 0);
@@ -140,17 +147,26 @@ export function paintTopLayer(
 	return frame.cursor;
 }
 
+/** An element the top layer shows, and its box. */
+export interface TopLayerRect {
+	readonly element: Element;
+	readonly rect: Rect;
+	/** Whether it makes everything under it inert, as a modal dialog does. */
+	readonly modal: boolean;
+}
+
 /** The boxes of the elements the top layer shows, bottom first, `rowOffset` rows higher than they are laid out. */
-export function topLayerRects(
-	document: TuiDocument,
-	rowOffset = 0,
-): { readonly element: Element; readonly rect: Rect }[] {
+export function topLayerRects(document: TuiDocument, rowOffset = 0): TopLayerRect[] {
 	const stack = document.root[layoutSymbol].extras?.topLayer ?? [];
-	const rects: { element: Element; rect: Rect }[] = [];
+	const rects: TopLayerRect[] = [];
 	for (const element of stack) {
 		const { rect } = element[layoutSymbol];
 		if (rect === EMPTY_RECT) continue;
-		rects.push({ element, rect: { x: rect.x, y: rect.y - rowOffset, width: rect.width, height: rect.height } });
+		rects.push({
+			element,
+			rect: { x: rect.x, y: rect.y - rowOffset, width: rect.width, height: rect.height },
+			modal: (element[hooksSymbol] as TopLayerHooks).modal === true,
+		});
 	}
 	return rects;
 }

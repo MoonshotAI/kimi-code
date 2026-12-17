@@ -313,6 +313,8 @@ export interface ScrollHooks extends BoxHooks {
 }
 
 export interface TopLayerHooks extends BoxHooks {
+	/** Whether the element makes everything under it inert and fades it while it shows, as a modal dialog does. */
+	readonly modal?: boolean;
 	/** Where the element goes in a viewport of `columns` by `rows`, or undefined when it does not show this frame. */
 	placeInTopLayer(columns: number, rows: number): Rect | undefined;
 	/**
@@ -343,6 +345,24 @@ export function topLayerOf(root: Element): Element[] {
 	const extras = ensureExtras(root[layoutSymbol]);
 	extras.topLayer ??= [];
 	return extras.topLayer;
+}
+
+/**
+ * Whether the element and its ancestors are shown: in a document, none of them hidden, and none above it a top-layer
+ * element that is not shown.
+ */
+export function rendered(element: Element): boolean {
+	let top = element;
+	for (let current: Element | null = element; current; current = current.parent) {
+		if (current.hidden) return false;
+		if (current !== element && current[layoutSymbol].topLayer && !inTopLayer(current)) return false;
+		top = current;
+	}
+	return top[layoutSymbol].extras?.host !== undefined;
+}
+
+function inTopLayer(element: Element): boolean {
+	return rootOf(element)[layoutSymbol].extras?.topLayer?.includes(element) === true;
 }
 
 /** Takes the elements that are no longer in the document out of its top layer, after a removal from it. */

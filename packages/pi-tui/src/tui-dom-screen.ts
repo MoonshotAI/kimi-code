@@ -256,7 +256,8 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		const layers: FrameLayer[] = [{ images: contentImages, boxes: [] }];
 		if (frame.scrollToEndIndicator) this.drawPatch(buffer, frame.scrollToEndIndicator);
 		for (const overlay of frame.overlays) layers.push(this.drawPatch(buffer, overlay));
-		const popovers = topLayerRects(this.document, contentOffset).map(({ rect }) => rect);
+		const screen = { x: 0, y: 0, width, height };
+		const popovers = topLayerRects(this.document, contentOffset).map(({ rect, modal }) => (modal ? screen : rect));
 		const topLayerCursor = paintTopLayer(this.document, buffer, contentOffset, layers);
 		endDocumentFrame(this.document);
 		for (const flash of frame.flashes) this.drawPatch(buffer, flash);

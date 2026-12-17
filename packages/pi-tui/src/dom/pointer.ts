@@ -11,6 +11,7 @@ import {
 } from "./element.ts";
 import { type PointerButton, type PointerEventInit, TuiCancelEvent, TuiPointerEvent, TuiWheelEvent } from "./events.ts";
 import { contentFrame, intersect, screenRect } from "./layout.ts";
+import { Dialog } from "./dialog.ts";
 import { Popover } from "./popover.ts";
 import { scrollbarGeometry, scrollTopForThumb } from "./scrollbar.ts";
 
@@ -38,13 +39,15 @@ const BUTTON_BITS: Readonly<Record<PointerButton, number>> = { left: 1, right: 2
 
 /**
  * The deepest element at a cell, looking in the top layer first, the element shown last first, and then in the rest of
- * the document. Undefined when the cell is outside the document.
+ * the document. Outside a modal dialog, the cell is on its backdrop, which is the dialog's, and nothing under it is
+ * hit. Undefined when the cell is outside the document.
  */
 export function hitTest(document: TuiDocument, x: number, y: number): Hit | undefined {
 	const layers = topLayerRects(document);
 	for (let index = layers.length - 1; index >= 0; index--) {
-		const { element, rect } = layers[index]!;
+		const { element, rect, modal } = layers[index]!;
 		if (contains(rect, x, y)) return { element: hitWithin(element, rect, rect, x, y), layer: element };
+		if (modal) return { element, layer: element };
 	}
 	const { root } = document;
 	const { rect } = root[layoutSymbol];
@@ -97,7 +100,15 @@ export class DocumentPointer {
 	private readonly document: TuiDocument;
 	private position: { readonly x: number; readonly y: number } | undefined;
 	private hovered: readonly Element[] = [];
-	private pressed: { readonly target: Element; readonly layer: Element; readonly button: PointerButton } | undefined;
+	private pressed:
+		| {
+				readonly target: Element;
+				readonly layer: Element;
+				readonly button: PointerButton;
+				/** Whether the press was on the backdrop of the dialog it hit. */
+				readonly onBackdrop: boolean;
+		  }
+		| undefined;
 	private dragged: { readonly view: ScrollView; readonly grabOffset: number } | undefined;
 	private lastClick:
 		| {
@@ -145,7 +156,7 @@ export class DocumentPointer {
 			case "press": {
 				const allowed = dispatchEvent(target, new TuiPointerEvent("pointerdown", init, { cancelable: true }), true);
 				if (!(allowed && this.startScrollbarDrag(target, input))) {
-					this.pressed = { target, layer, button: input.button };
+					this.pressed = { target, layer, button: input.button, onBackdrop: onBackdrop(layer, input) };
 				}
 				break;
 			}
@@ -200,6 +211,13 @@ export class DocumentPointer {
 		}
 		dispatchEvent(over, new TuiPointerEvent("pointerup", init, { cancelable: true }), true);
 		this.endGesture();
+		// As in a browser, a dialog that closes on a click outside it closes when the press and the release were both on
+		// its backdrop, and not after a drag from inside it.
+		const { layer } = pressed;
+		const clickedOutside = pressed.onBackdrop && inside && onBackdrop(layer, input);
+		if (clickedOutside && layer instanceof Dialog && layer.closeOnOutsideClick) {
+			if (dispatchEvent(layer, new TuiCancelEvent("outside"), false)) layer.close();
+		}
 		// As in a browser, only the main button clicks, and a release outside the layer sends no click into it.
 		const target = inside && pressed.button === "left" ? commonAncestor(pressed.target, over) : undefined;
 		if (target) {
@@ -246,6 +264,7 @@ export class DocumentPointer {
 		const stack = this.document.root[layoutSymbol].extras?.topLayer;
 		if (!stack) return;
 		for (const element of stack.slice().reverse()) {
+			if (element instanceof Dialog) return;
 			if (!(element instanceof Popover) || !element.open) continue;
 			if (hit?.layer === element || insideAnchor(element.anchor, x, y)) return;
 			if (!element.closeOnOutsideClick) continue;
@@ -330,6 +349,14 @@ function scrollBy(document: TuiDocument, target: Element, layer: Element, delta:
 		}
 		if (element === layer) break;
 	}
+	// While a modal dialog is open, the wheel scrolls nothing under it, so the faded content under the backdrop stays
+	// still, even from a popover shown over the dialog.
+	if (topLayerRects(document).some((rect) => rect.modal)) return;
 	const page = document.scrollingElement;
 	if (page) page.scrollTop += delta;
+}
+
+/** Whether the pointer is outside `layer`, on its backdrop, when the layer is a dialog. */
+function onBackdrop(layer: Element, input: PointerInput): boolean {
+	return layer instanceof Dialog && !contains(layer[layoutSymbol].rect, input.x, input.y);
 }

@@ -143,6 +143,40 @@ export class CellColors {
 /** Paints with no theme and no known terminal colors. */
 export const PLAIN_CELL_COLORS = new CellColors(null, {});
 
+/** How much of each color under a modal dialog's backdrop still shows; the rest is the terminal's background. */
+const BACKDROP_SHOWS = 0.4;
+/** How much of a faint foreground shows over its background, as terminals show faint text. */
+const FAINT_SHOWS = 0.55;
+const DARK_TEXT: RgbColor = { r: 0, g: 0, b: 0 };
+const LIGHT_TEXT: RgbColor = { r: 229, g: 229, b: 229 };
+
+/**
+ * Fades every cell toward the terminal's background, as the backdrop of a modal dialog does: its foreground and a
+ * background it sets, while a default background stays default, so a translucent terminal stays translucent. Faint
+ * text first gets the color it shows and loses the attribute, so the terminal does not dim it again. Links under the
+ * backdrop stop working. Does nothing until the terminal reported its background.
+ */
+export function paintBackdrop(buffer: CellBuffer): void {
+	const { colors } = buffer;
+	const { background } = colors.terminal;
+	if (background === undefined) return;
+	const foreground =
+		colors.terminal.foreground ??
+		(0.299 * background.r + 0.587 * background.g + 0.114 * background.b > 127.5 ? DARK_TEXT : LIGHT_TEXT);
+	const { fg, bg, attrs, links } = buffer;
+	for (let cell = 0; cell < fg.length; cell++) {
+		const under = colors.rgb(bg[cell]!, background)!;
+		let shown = colors.rgb(fg[cell]!, foreground)!;
+		if ((attrs[cell]! & CellAttr.Dim) !== 0) {
+			shown = colors.rgb(mixRgb(shown, under, FAINT_SHOWS), undefined)!;
+			attrs[cell]! &= ~CellAttr.Dim;
+		}
+		fg[cell] = mixRgb(shown, background, BACKDROP_SHOWS);
+		if (colorMode(bg[cell]!) !== ColorMode.Default) bg[cell] = mixRgb(under, background, BACKDROP_SHOWS);
+		links[cell] = "";
+	}
+}
+
 export const CellAttr = {
 	Bold: 1,
 	Dim: 2,

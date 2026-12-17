@@ -447,7 +447,7 @@ function placePositioned(box: Box): void {
 		if (!childNode.positioned) continue;
 		const { style } = childNode;
 		const { top, right, bottom, left } = style;
-		const ownWidth = limit(
+		const ownWidth = limitSize(
 			style.width ??
 				(left !== undefined && right !== undefined
 					? width - left - right
@@ -455,7 +455,7 @@ function placePositioned(box: Box): void {
 			style.minWidth,
 			style.maxWidth,
 		);
-		const ownHeight = limit(
+		const ownHeight = limitSize(
 			style.height ??
 				(top !== undefined && bottom !== undefined ? height - top - bottom : naturalHeight(child, ownWidth)),
 			style.minHeight,
@@ -467,7 +467,8 @@ function placePositioned(box: Box): void {
 	}
 }
 
-function limit(size: number, min: number | undefined, max: number | undefined): number {
+/** `size` within the min and max sizes a style sets, and not below 0. */
+export function limitSize(size: number, min: number | undefined, max: number | undefined): number {
 	return Math.max(0, min ?? 0, Math.min(max ?? Number.MAX_SAFE_INTEGER, size));
 }
 
