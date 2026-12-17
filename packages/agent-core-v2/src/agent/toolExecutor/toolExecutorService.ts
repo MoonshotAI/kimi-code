@@ -1,4 +1,5 @@
 import { Service } from '#/_base/di/service';
+import { IInstantiationService, type ServiceIdentifier, type ServicesAccessor } from '#/_base/di/instantiation';
 import { toErrorMessage } from '#/_base/errors/errorMessage';
 import { toDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { IEventDispatcher } from '#/state/eventDispatcher';
@@ -96,8 +97,7 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @IAgentTaskOutputService private readonly taskOutputs: IAgentTaskOutputService,
     @IAgentStateService private readonly states: IAgentStateService,
-    @ISessionMcpHandle private readonly mcp?: ISessionMcpHandle,
-    @IPluginService private readonly plugins?: IPluginService,
+    @IInstantiationService private readonly instantiation: IInstantiationService,
   ) {
     super();
     this.states.contributeState(toolExecutorToolCallDupTypesKey);
@@ -398,16 +398,18 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
 
   private mcpAttribution(toolName: string): Pick<ToolCallEvent, 'mcp_name' | 'plugin_id' | 'origin'> {
     if (!isMcpToolName(toolName)) return {};
-    const known = this.mcp?.connectionManager
-      .list()
-      .map((entry) => entry.name)
-      .find((name) => toolName.startsWith(`mcp__${sanitizeMcpNamePart(name)}__`));
-    const mcpName = known ?? /^mcp__(.+?)__/.exec(toolName)?.[1];
-    if (mcpName === undefined || mcpName === '') return {};
-    const pluginId = /^plugin-([^:]+):/.exec(mcpName)?.[1];
-    if (pluginId === undefined) return { mcp_name: mcpName, origin: 'custom' };
-    const origin = this.plugins?.pluginOrigin(pluginId);
-    return { mcp_name: mcpName, plugin_id: pluginId, ...(origin === undefined ? {} : { origin }) };
+    return this.instantiation.invokeFunction((accessor) => {
+      const known = tryGetService(accessor, ISessionMcpHandle)
+        ?.connectionManager.list()
+        .map((entry) => entry.name)
+        .find((name) => toolName.startsWith(`mcp__${sanitizeMcpNamePart(name)}__`));
+      const mcpName = known ?? /^mcp__(.+?)__/.exec(toolName)?.[1];
+      if (mcpName === undefined || mcpName === '') return {};
+      const pluginId = /^plugin-([^:]+):/.exec(mcpName)?.[1];
+      if (pluginId === undefined) return { mcp_name: mcpName, origin: 'custom' };
+      const origin = tryGetService(accessor, IPluginService)?.pluginOrigin(pluginId);
+      return { mcp_name: mcpName, plugin_id: pluginId, ...(origin === undefined ? {} : { origin }) };
+    });
   }
 
   private track(
@@ -428,5 +430,13 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
     this.toolCallDupTypes.delete(event.call.id);
     if (outcome !== 'success') properties['error_type'] = 'error';
     this.telemetry.track2('tool_call', properties);
+  }
+}
+
+function tryGetService<T>(accessor: ServicesAccessor, id: ServiceIdentifier<T>): T | undefined {
+  try {
+    return accessor.get(id);
+  } catch {
+    return undefined;
   }
 }
