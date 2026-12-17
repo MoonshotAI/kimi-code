@@ -338,6 +338,7 @@ describe('SessionAutoReviewService', () => {
       }),
       {
         get: lookupModel,
+        aliases: () => (options.catalogModels === undefined ? [] : Object.keys(options.catalogModels)),
         findByName: (name: string) => {
           if (options.catalogModels === undefined) return [];
           return Object.entries(options.catalogModels)
@@ -505,8 +506,29 @@ describe('SessionAutoReviewService', () => {
     expect((await execute(bothExplicit, signal, undefined, 'kimi-code/kimi-primary')).modelAlias).toBe('kimi-code/kimi-fast');
     expect(loadCloud).not.toHaveBeenCalled();
 
-    const nonManaged = makeSessionService({ configured: false, catalogModels, cloudService });
-    const fallback = await execute(nonManaged, signal, undefined, 'custom/main');
+    const thirdPartyWithLogin = makeSessionService({ configured: false, catalogModels, cloudService });
+    const thirdPartyCloud = await execute(thirdPartyWithLogin, signal, undefined, 'custom/main');
+    expect(thirdPartyCloud.modelAlias).toBe('kimi-code/kimi-fast');
+    expect(thirdPartyCloud.timeoutMs).toBe(45_000);
+    expect(requestedEfforts.at(-1)).toBe('high');
+    expect(loadCloud).toHaveBeenCalledTimes(1);
+
+    const thirdPartyWithoutCloudModel = makeSessionService({
+      configured: false,
+      catalogModels,
+      cloudConfig: { effort: 'high', timeout_ms: 25_000 },
+    });
+    const thirdPartyFallback = await execute(thirdPartyWithoutCloudModel, signal, undefined, 'custom/main');
+    expect(thirdPartyFallback.modelAlias).toBe('custom/main');
+    expect(thirdPartyFallback.timeoutMs).toBe(25_000);
+
+    loadCloud.mockClear();
+    const unauthenticated = makeSessionService({
+      configured: false,
+      catalogModels: { 'custom/main': baseModel },
+      cloudService,
+    });
+    const fallback = await execute(unauthenticated, signal, undefined, 'custom/main');
     expect(fallback.modelAlias).toBe('custom/main');
     expect(fallback.timeoutMs).toBe(30_000);
     expect(loadCloud).not.toHaveBeenCalled();
@@ -516,7 +538,7 @@ describe('SessionAutoReviewService', () => {
     const services = await startKimiServices({ accessToken: 'tok-e2e' });
     const cacheDir = await mkdtemp(join(tmpdir(), 'auto-review-cache-'));
     try {
-      services.clientConfig('auto_review', { model: 'kimi-fast', effort: 'high', timeout_ms: 40_000 });
+      services.clientConfig('permission_auto_review', { model: 'kimi-fast', effort: 'high', timeout_ms: 40_000 });
       const bootstrap = {
         cacheDir,
         getEnv: (name: string) => (name === 'KIMI_CODE_BASE_URL' ? services.baseUrl : undefined),
@@ -686,6 +708,27 @@ describe('SessionAutoReviewService', () => {
       vi.useRealTimers();
     }
   });
+  it('marks timed-out reviews as timedOut so unavailable warnings stay silent', async () => {
+    vi.useFakeTimers();
+    try {
+      const svc = makeSessionService({
+        respond: (requestSignal) => new Promise((_resolve, reject) => {
+          requestSignal.addEventListener(
+            'abort',
+            () => reject(requestSignal.reason instanceof Error ? requestSignal.reason : new Error(String(requestSignal.reason))),
+            { once: true },
+          );
+        }),
+      });
+      const pending = execute(svc, signal, 50);
+      await vi.advanceTimersByTimeAsync(100);
+      await expect(pending).resolves.toMatchObject({
+        outcome: { decision: 'failed', kind: 'unavailable', reason: 'Review timed out.', timedOut: true },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('AutoReviewService', () => {
@@ -849,8 +892,12 @@ describe('AutoReviewService', () => {
     expect(sentInputs).toHaveLength(0);
   });
 
-  it('warns once per unavailable streak and never warns on config failures', async () => {
+  it('warns once per unavailable streak and never warns on timeouts or config failures', async () => {
     const main = await spawn({ agentId: 'main' });
+    runSessionReview = async () => ({ decision: 'failed', kind: 'unavailable', reason: 'Review timed out.', timedOut: true });
+    await main.review(reviewContext(), 'fallback-ask');
+    expect(warnings).toHaveLength(0);
+
     runSessionReview = async () => ({ decision: 'failed', kind: 'unavailable', reason: 'HTTP 503' });
     await main.review(reviewContext(), 'fallback-ask');
     await main.review(reviewContext(), 'fallback-ask');
@@ -859,7 +906,11 @@ describe('AutoReviewService', () => {
 
     runSessionReview = async () => ({ decision: 'allow', risk: 'low' });
     await main.review(reviewContext(), 'fallback-ask');
-    runSessionReview = async () => ({ decision: 'failed', kind: 'unavailable', reason: 'Review timed out.' });
+    runSessionReview = async () => ({ decision: 'failed', kind: 'unavailable', reason: 'Review timed out.', timedOut: true });
+    await main.review(reviewContext(), 'fallback-ask');
+    expect(warnings).toHaveLength(1);
+
+    runSessionReview = async () => ({ decision: 'failed', kind: 'unavailable', reason: 'HTTP 502' });
     await main.review(reviewContext(), 'fallback-ask');
     expect(warnings).toHaveLength(2);
 
@@ -877,13 +928,13 @@ describe('autoReview cloud config', () => {
     expect(autoReviewCloudConfigSchema.parse(null)).toEqual({});
   });
 
-  it('fetches auto_review once with the managed token after hydrating region, then caches, dedupes, and cools down after failure', async () => {
+  it('fetches permission_auto_review once with the managed token after hydrating region, then caches, dedupes, and cools down after failure', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(1_000_000);
     const services = await startKimiServices({ accessToken: 'tok-123' });
     try {
       const expected = { model: 'kimi-for-coding-highspeed', timeout_ms: 20_000 };
-      services.clientConfig('auto_review', expected);
+      services.clientConfig('permission_auto_review', expected);
       const bootstrap = {
         cacheDir: '/tmp/unused',
         getEnv: (name: string) => (name === 'KIMI_CODE_BASE_URL' ? services.baseUrl : undefined),
@@ -907,11 +958,11 @@ describe('autoReview cloud config', () => {
       expect(getCachedAccessToken).toHaveBeenCalledWith('managed:kimi-code');
       expect(services.requests('client-configs')[0]).toMatchObject({
         method: 'POST',
-        json: { name: 'auto_review' },
+        json: { name: 'permission_auto_review' },
         authorization: 'Bearer tok-123',
       });
 
-      services.clientConfig('auto_review', serviceError(503));
+      services.clientConfig('permission_auto_review', serviceError(503));
       const failing = new AutoReviewCloudConfigService(bootstrap, auth, client());
       expect(await failing.load(signal)).toBeUndefined();
       expect(await failing.load(signal)).toBeUndefined();

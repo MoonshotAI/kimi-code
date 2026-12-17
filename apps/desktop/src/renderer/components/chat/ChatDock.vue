@@ -86,6 +86,7 @@ const planArmed = client.planArmed;
 const panelApi = inject(panelApiKey, undefined);
 const focusComposer = computed(
   () =>
+    !props.mobile &&
     panelApi?.isExpanded() === true &&
     panelApi.activeTabType() !== 'btw' &&
     !panelApi.activeTabPurePreview(),

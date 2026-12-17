@@ -91,9 +91,21 @@ export function useTranscriptScrollBinding(options: TranscriptScrollBindingOptio
   async function handleLoadOlderMessages(): Promise<void> {
     const sid = sessionId();
     if (!sid || loadingMore.value || loadingOlder.has(sid) || !hasMoreMessages.value) return;
+    const preserveScroller = mobile() === true ? scroll.scroller.value : null;
+    const heightBefore = preserveScroller?.scrollHeight ?? 0;
+    const topBefore = preserveScroller?.scrollTop ?? 0;
     loadingOlder.add(sid);
     try {
       await loadOlderMessages(sid);
+      if (preserveScroller && preserveScroller === scroll.scroller.value) {
+        await nextTick();
+        if (sessionId() !== sid) return;
+        const addedHeight = preserveScroller.scrollHeight - heightBefore;
+        if (addedHeight > 0) {
+          preserveScroller.scrollTop = topBefore + addedHeight;
+          scroll.onScroll();
+        }
+      }
     } finally {
       loadingOlder.delete(sid);
     }

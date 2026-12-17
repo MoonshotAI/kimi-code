@@ -227,6 +227,7 @@ class TreeBuilder {
 		const content = this.node(depth + 1, "scroll", true);
 		const component = new LegacyScrollView(content.component);
 		const element = new ScrollView();
+		element.style.scrollbarWidth = "none";
 		element.append(content.element);
 		this.scrolls.push({ component, element, scrollTop: this.random.int(0, 12) });
 		return { component, element };
@@ -373,7 +374,7 @@ describe("TuiDocument layout", () => {
 	it("keeps scrollTop within the content after layout and moves the content with it", () => {
 		const { document, render } = createDocument(4, 3);
 		const view = new ScrollView();
-		view.style.flexGrow = 1;
+		Object.assign(view.style, { flexGrow: 1, scrollbarWidth: "none" });
 		const content = lines("l0", "l1", "l2", "l3", "l4");
 		view.append(content);
 		document.root.append(view);
@@ -421,7 +422,7 @@ describe("TuiDocument layout", () => {
 		const { document, render } = createDocument(8, 5);
 		Object.assign(document.root.style, { paddingTop: 1, paddingRight: 2, paddingBottom: 1, paddingLeft: 2 });
 		const view = new ScrollView();
-		view.style.flexGrow = 1;
+		Object.assign(view.style, { flexGrow: 1, scrollbarWidth: "none" });
 		const canvas = new UnclippedCanvas(
 			["0aaaaaaa", "1bbbbbbb", "2ccccccc", "3ddddddd", "4eeeeeee", "5fffffff"],
 			[

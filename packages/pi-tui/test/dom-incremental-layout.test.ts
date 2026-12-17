@@ -89,8 +89,7 @@ function column(...children: (Box | CellCanvas)[]): Box {
 
 function scrollView(...children: (Box | CellCanvas)[]): ScrollView {
 	const view = new ScrollView();
-	view.style.flexBasis = 0;
-	view.style.flexGrow = 1;
+	Object.assign(view.style, { flexBasis: 0, flexGrow: 1, scrollbarWidth: "none" });
 	view.append(...children);
 	return view;
 }

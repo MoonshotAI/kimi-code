@@ -204,3 +204,50 @@ await test('a later process failure cannot erase the observed pass of a specific
   assert.equal(job.comparableReports, 1);
   assert.deepEqual(job.failures[0].passedOn, [2]);
 });
+
+await test('PR summaries count repeated titles and excluded results without publishing titles or changing exits', t => {
+  const root = mkdtempSync(join(tmpdir(), 'ci-summary-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const config = join(root, 'vitest.config.mjs');
+  writeFileSync(config, "export default { test: { globals: true, name: 'fixture' } };");
+  writeFileSync(join(root, 'cases.test.mjs'), `
+    test.each([1, 2, 3])('private-title', n => {
+      if (n === 2 && process.env.FAIL_CASE === 'yes') throw new Error('secret-message');
+    });
+    test('other-private-title', () => {});
+    test.skip('other-private-title', () => {});
+    test('unique', () => {});
+  `);
+  const reporter = fileURLToPath(new URL('../vitest-ci-evidence.mjs', import.meta.url));
+  const vitest = join(dirname(createRequire(import.meta.url).resolve('vitest/package.json')), 'vitest.mjs');
+  const summary = join(root, 'summary.md');
+  const evidence = join(root, 'evidence.json');
+  function run(enabled, fail, destination = summary) {
+    const child = spawnSync(process.execPath, [vitest, 'run', '--root', root, '--config', config,
+      '--shard=1/1', '--reporter=default', `--reporter=${reporter}`], {
+      env: {
+        ...process.env, CI_TEST_EVIDENCE: evidence, CI_TEST_SUMMARY: String(enabled),
+        GITHUB_STEP_SUMMARY: destination, FAIL_CASE: fail ? 'yes' : 'no',
+        GITHUB_RUN_ID: '1', GITHUB_RUN_ATTEMPT: '1',
+      },
+      encoding: 'utf8', timeout: 30000,
+    });
+    assert.equal(child.status, fail ? 1 : 0, child.stdout + child.stderr);
+    const { results } = JSON.parse(readFileSync(evidence, 'utf8'));
+    assert.equal(results.ambiguous, 2);
+    assert.equal(results.passed.length, 1);
+    assert.equal(results.failed.length, 0);
+    assert.equal(results.counts.failed, fail ? 1 : 0);
+    assert.equal(results.exitCode, child.status);
+    return child;
+  }
+  writeFileSync(summary, 'earlier results\n');
+  run(false, false);
+  assert.equal(readFileSync(summary, 'utf8'), 'earlier results\n');
+  run(true, true);
+  const output = readFileSync(summary, 'utf8');
+  assert.match(output, /^earlier results\n/);
+  assert.match(output, /fixture.*cases\.test\.mjs.*\| 2 \| 5 \| 4 \|/);
+  assert.doesNotMatch(output, /private-title|secret-message|unique/);
+  assert.match(run(true, false, join(root, 'missing', 'report')).stderr, /summary unavailable/);
+});

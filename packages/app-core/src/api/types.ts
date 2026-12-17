@@ -1001,6 +1001,13 @@ export interface AppProvider {
   hasApiKey: boolean;
   status: 'connected' | 'error' | 'unconfigured';
   models?: string[];
+  registry?: AppProviderRegistryRef;
+}
+
+export interface AppProviderRegistryRef {
+  id: string;
+  url: string;
+  excluded: string[];
 }
 
 export interface AppProviderDetail extends AppProvider {
@@ -1166,6 +1173,20 @@ export interface AppProviderCopyResult {
   providers: string[];
 }
 
+export interface SecondaryModelEntryObject {
+  description?: string;
+  effort?: string;
+}
+
+export type SecondaryModelEntry = string | SecondaryModelEntryObject;
+
+export interface SecondaryModelConfigPatch {
+  models?: Record<string, SecondaryModelEntry | null> | null;
+  followMain?: boolean | null;
+  providers?: string[] | null;
+  rule?: string | null;
+}
+
 export type ExperimentalProfile = 'cli' | 'desktop';
 
 export interface AppExperimentalConfig {
@@ -1178,11 +1199,11 @@ export interface AppConfig {
   defaultProvider?: string;
   defaultModel?: string;
   secondaryModel?: {
-    model?: string;
-    defaultModel?: string;
-    models?: Record<string, string>;
+    models?: Record<string, SecondaryModelEntry>;
     force?: boolean;
-    defaultEffort?: string;
+    followMain?: boolean;
+    providers?: string[];
+    rule?: string;
   } | null;
   autoReview?: {
     model?: string;
@@ -1210,6 +1231,10 @@ export interface AppConfig {
   raw?: Record<string, unknown>;
   warnings?: readonly { domain?: string; message: string }[];
 }
+
+export type AppConfigPatch = Omit<Partial<AppConfig>, 'secondaryModel'> & {
+  secondaryModel?: SecondaryModelConfigPatch | null;
+};
 
 export interface EditableTextFile {
   path: string;
@@ -1619,6 +1644,7 @@ export interface KimiWebApi {
   addProvider(input: AddProviderInput): Promise<AppProvider>;
   updateProvider(id: string, input: UpdateProviderInput): Promise<UpdateProviderResult>;
   deleteProvider(id: string): Promise<DeleteProviderResult>;
+  deleteProviderRegistry(id: string): Promise<void>;
   refreshProvider(id: string): Promise<ProviderRefreshResult>;
   refreshAllProviders(): Promise<ProviderRefreshResult>;
   refreshOAuthProviderModels(): Promise<ProviderRefreshResult>;
@@ -1638,7 +1664,7 @@ export interface KimiWebApi {
   downloadHostFile(path: string, opts?: { prefixBytes?: number; maxBytes?: number }): Promise<Blob>;
 
   getConfig(): Promise<AppConfig>;
-  setConfig(patch: Partial<AppConfig>): Promise<AppConfig>;
+  setConfig(patch: AppConfigPatch): Promise<AppConfig>;
   readHostTextFile(path: string): Promise<EditableTextFile>;
   writeHostTextFile(path: string, content: string, revision: string | null): Promise<{ revision: string }>;
 

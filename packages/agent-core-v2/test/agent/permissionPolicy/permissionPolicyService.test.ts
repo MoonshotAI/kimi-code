@@ -883,17 +883,17 @@ describe('AgentPermissionPolicyService chain', () => {
   const askRm: PermissionRule = { decision: 'ask', scope: 'user', pattern: 'Bash(rm *)' };
 
   it.each([
-    ['yolo', false, [askRm], [], 'rm -rf build', 0, 1],
-    ['yolo', true, [askRm], [], 'rm -rf build', 0, 1],
-    ['yolo', false, [{ decision: 'allow', scope: 'project', pattern: 'Bash(sudo *)' }, { decision: 'ask', scope: 'user', pattern: 'Bash(sudo *)' }], [], 'sudo rm -rf dir', 0, 1],
-    ['yolo', false, [{ decision: 'allow', scope: 'user', pattern: 'Bash(rm *)' }], [], 'rm -rf build', 0, 0],
-    ['yolo', false, [askRm], ['Bash(rm -rf build)'], 'rm -rf build', 0, 0],
-    ['yolo', false, [askRm], ['Bash(rm -rf build)'], 'rm -rf dist', 0, 1],
-    ['auto', false, [askRm], [], 'rm -rf build', 1, 0],
-    ['yolo', false, [], [], 'rm -rf build', 1, 0],
-  ] satisfies Array<[PermissionMode, boolean, PermissionRule[], string[], string, number, number]>)(
-    'keeps explicit rules ahead of dangerous command review (%s nonInteractive=%s %s)',
-    async (nextMode, nonInteractive, configuredRules, sessionApprovals, command, expectedReviews, expectedHumanAsks) => {
+    ['yolo', false, [askRm], [], 'rm -rf build', 0, 1, 'ask rule'],
+    ['yolo', true, [askRm], [], 'rm -rf build', 0, 1, 'ask rule'],
+    ['yolo', false, [{ decision: 'allow', scope: 'project', pattern: 'Bash(sudo *)' }, { decision: 'ask', scope: 'user', pattern: 'Bash(sudo *)' }], [], 'sudo rm -rf dir', 0, 1, 'user ask and project allow'],
+    ['yolo', false, [{ decision: 'allow', scope: 'user', pattern: 'Bash(rm *)' }], [], 'rm -rf build', 0, 0, 'user allow'],
+    ['yolo', false, [askRm], ['Bash(rm -rf build)'], 'rm -rf build', 0, 0, 'matching session approval'],
+    ['yolo', false, [askRm], ['Bash(rm -rf build)'], 'rm -rf dist', 0, 1, 'different command than the session approval'],
+    ['auto', false, [askRm], [], 'rm -rf build', 1, 0, 'ask rule'],
+    ['yolo', false, [], [], 'rm -rf build', 1, 0, 'no explicit rule'],
+  ] satisfies Array<[PermissionMode, boolean, PermissionRule[], string[], string, number, number, string]>)(
+    'applies explicit rules before dangerous command review ($0 nonInteractive=$1, $7)',
+    async (nextMode, nonInteractive, configuredRules, sessionApprovals, command, expectedReviews, expectedHumanAsks, _label) => {
       autoReviewEnabled = true;
       mode = nextMode;
       hostArgs = { ...hostArgs, nonInteractive };

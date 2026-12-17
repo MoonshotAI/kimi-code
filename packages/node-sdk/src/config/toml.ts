@@ -16,6 +16,10 @@ import {
   type DomainUpdate,
   planConfigWriteback,
 } from '@moonshot-ai/agent-core-v2/app/config/tomlWriteback';
+import {
+  secondaryModelFromToml,
+  secondaryModelToToml,
+} from '@moonshot-ai/agent-core-v2/features/subagent/session/secondaryModelSchema';
 import { hooksFromToml, hooksToToml } from '@moonshot-ai/agent-core-v2/features/externalHooks/hookConfig';
 import { parse as parseToml, stringify as stringifyToml, TomlError } from 'smol-toml';
 
@@ -38,7 +42,7 @@ import {
   type MoonshotServiceConfig,
   type OAuthRef,
   type ProviderConfig,
-  type SecondaryModelConfig,
+  type ProviderRegistryConfig,
   type ServicesConfig,
   type SubagentConfig,
   type ThinkingConfig,
@@ -279,6 +283,8 @@ export function transformTomlData(data: Record<string, unknown>): Record<string,
 
     if (targetKey === 'providers' && isPlainObject(value)) {
       result[targetKey] = transformRecord(value, transformCredentialEntryData);
+    } else if (targetKey === 'providerRegistries' && isPlainObject(value)) {
+      result[targetKey] = transformRecord(value, transformPlainObject);
     } else if (targetKey === 'models' && isPlainObject(value)) {
       result[targetKey] = transformRecord(value, transformModelData);
     } else if (targetKey === 'thinking' && isPlainObject(value)) {
@@ -300,7 +306,7 @@ export function transformTomlData(data: Record<string, unknown>): Record<string,
     } else if (targetKey === 'subagent' && isPlainObject(value)) {
       result[targetKey] = transformPlainObject(value);
     } else if (targetKey === 'secondaryModel' && isPlainObject(value)) {
-      result[targetKey] = transformPlainObject(value);
+      result[targetKey] = secondaryModelFromToml(value);
     } else if (targetKey === 'autoReview' && isPlainObject(value)) {
       result[targetKey] = transformPlainObject(value);
     } else if (targetKey === 'mcp' && isPlainObject(value)) {
@@ -423,6 +429,7 @@ export function configToTomlData(config: KimiConfig): Record<string, unknown> {
   }
 
   setRecordSection(out, 'providers', config.providers, providerToToml);
+  setRecordSection(out, 'provider_registries', config.providerRegistries, providerRegistryToToml);
   setRecordSection(out, 'models', config.models, modelToToml);
   setSection(out, 'thinking', config.thinking, thinkingToToml);
   setSection(out, 'services', config.services, servicesToToml);
@@ -435,7 +442,9 @@ export function configToTomlData(config: KimiConfig): Record<string, unknown> {
   );
   setSection(out, 'background', config.background, backgroundToToml);
   setSection(out, 'subagent', config.subagent, subagentToToml);
-  setSection(out, 'secondary_model', config.secondaryModel, secondaryModelToToml);
+  setSection(out, 'secondary_model', config.secondaryModel, (value, raw) =>
+    secondaryModelToToml(value, raw) as Record<string, unknown>,
+  );
   setSection(out, 'auto_review', config.autoReview, autoReviewToToml);
   setSection(out, 'mcp', config.mcp, mcpToToml);
   setSection(out, 'image', config.image, imageToToml);
@@ -518,7 +527,24 @@ const PROVIDER_CREDENTIAL_FIELDS = [
   'apiKeyEnv',
   'searchUrl',
   'feedbackUrl',
+  'registry',
 ] as const;
+
+function providerRegistryToToml(
+  registry: ProviderRegistryConfig,
+  rawRegistry: unknown,
+): Record<string, unknown> {
+  const out = cloneRecord(rawRegistry);
+  for (const key of PROVIDER_REGISTRY_OPTIONAL_FIELDS) {
+    if (registry[key] === undefined) delete out[camelToSnake(key)];
+  }
+  for (const [key, value] of Object.entries(registry)) {
+    setDefined(out, camelToSnake(key), value);
+  }
+  return out;
+}
+
+const PROVIDER_REGISTRY_OPTIONAL_FIELDS = ['apiKey', 'apiKeyEnv', 'exclude'] as const;
 
 function modelToToml(model: ModelAlias, rawModel: unknown): Record<string, unknown> {
   const out = cloneRecord(rawModel);
@@ -610,17 +636,6 @@ function subagentToToml(subagent: SubagentConfig, rawSubagent: unknown): Record<
   return out;
 }
 
-function secondaryModelToToml(
-  secondaryModel: SecondaryModelConfig,
-  rawSecondaryModel: unknown,
-): Record<string, unknown> {
-  const out = cloneRecord(rawSecondaryModel);
-  for (const [key, value] of Object.entries(secondaryModel)) {
-    setDefined(out, camelToSnake(key), value);
-  }
-  return out;
-}
-
 function autoReviewToToml(
   autoReview: AutoReviewConfig,
   rawAutoReview: unknown,
@@ -631,7 +646,6 @@ function autoReviewToToml(
   }
   return out;
 }
-
 function mcpToToml(mcp: McpConfig, rawMcp: unknown): Record<string, unknown> {
   const out = cloneRecord(rawMcp);
   for (const [key, value] of Object.entries(mcp)) {

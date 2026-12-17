@@ -214,8 +214,9 @@ function historyScrollRoot(el: HTMLElement): HTMLElement | null {
 }
 
 function observeTopSentinel(): void {
-  if (!topSentinelRef.value || typeof IntersectionObserver === 'undefined') return;
   topSentinelObserver?.disconnect();
+  topSentinelObserver = null;
+  if (isMobile.value || !topSentinelRef.value || typeof IntersectionObserver === 'undefined') return;
   const root = historyScrollRoot(topSentinelRef.value);
   topSentinelObserver = new IntersectionObserver(
     (entries) => {
@@ -2023,7 +2024,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
               <template v-for="(att, ai) in queueFileAttachments(item)" :key="ai">
                 <span class="q-file">
                   <Icon name="file" size="sm" />
-                  {{ att.name ?? att.fileId }}
+                  <span class="q-file-name">{{ att.name ?? att.fileId }}</span>
                 </span>
               </template>
             </div>
