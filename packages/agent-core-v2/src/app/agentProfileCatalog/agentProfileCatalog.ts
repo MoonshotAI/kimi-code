@@ -23,9 +23,7 @@ export interface AgentProfileContext {
   readonly organizationInstructions?: string;
   readonly productName?: string;
   readonly replyStyleGuide?: string;
-  readonly notifyUserActive?: boolean;
-  readonly todoListActive?: boolean;
-  readonly planModeAvailable?: boolean;
+  readonly builtinInstructions?: string;
   readonly [key: string]: unknown;
 }
 

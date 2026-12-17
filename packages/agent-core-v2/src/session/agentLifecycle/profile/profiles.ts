@@ -89,7 +89,10 @@ registerAgentProfile({
   tools: AGENT_TOOLS,
   subagents: ['coder', 'explore', 'plan'],
   renderSystemPrompt: (context) =>
-    renderSystemPromptResult('', context, { skillActive: skillActiveFor(AGENT_TOOLS) }),
+    renderSystemPromptResult('', context, {
+      skillActive: skillActiveFor(AGENT_TOOLS),
+      builtinInstructions: context.builtinInstructions,
+    }),
 });
 
 registerAgentProfile({

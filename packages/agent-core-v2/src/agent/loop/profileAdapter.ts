@@ -193,8 +193,11 @@ export class AgentLoopProfileAdapter implements EffectiveProfileReader {
       await this.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: alias });
       this.telemetry.track2('model_switch', { model: alias });
     } else if (this.state.profile.modelAlias !== alias) {
+      const previous = this.state.profile;
       this.update({ modelAlias: alias });
       this.telemetry.track2('model_switch', { model: alias });
+      const prompt = await this.profile.resolveModelSwitchPrompt(alias, previous);
+      if (prompt !== undefined && this.state.profile?.modelAlias === alias) this.update(prompt);
     }
     return result;
   }
