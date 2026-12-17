@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive } from 'vue';
-import { Badge, Button, Icon } from '@moonshot-ai/app-ui';
+import { Button, Icon } from '@moonshot-ai/app-ui';
 import {
   useUiPlugins,
   type PluginSessionCardActionItem,
@@ -17,17 +17,6 @@ const expandedOverrides = reactive<Record<string, boolean>>({});
 const visibleCards = computed<UiPluginSessionCardEntry[]>(() =>
   sessionCards.value.filter((card) => card.data !== null),
 );
-
-const BADGE_VARIANT_BY_TONE: Record<
-  PluginSessionCardTone,
-  'neutral' | 'info' | 'success' | 'warning' | 'danger'
-> = {
-  neutral: 'neutral',
-  info: 'info',
-  success: 'success',
-  warning: 'warning',
-  danger: 'danger',
-};
 
 function readPersistedExpanded(key: string): boolean | undefined {
   if (typeof localStorage === 'undefined') return undefined;
@@ -71,13 +60,32 @@ function collapsedSummary(card: UiPluginSessionCardEntry): string {
   return '';
 }
 
-function visibleActions(card: UiPluginSessionCardEntry): PluginSessionCardActionItem[] {
-  return (card.data?.actions ?? []).slice(0, MAX_ACTIONS);
+function expandedBadge(card: UiPluginSessionCardEntry): string {
+  const badge = card.data?.badge?.trim();
+  if (!badge) return '';
+  const duplicatedInRows = (card.data?.rows ?? []).some((row) => row.value.trim() === badge);
+  return duplicatedInRows ? '' : badge;
 }
 
-function badgeVariant(card: UiPluginSessionCardEntry) {
-  const tone = card.data?.tone ?? 'neutral';
-  return BADGE_VARIANT_BY_TONE[tone] ?? 'neutral';
+function headingMeta(card: UiPluginSessionCardEntry): string {
+  return isCardExpanded(card) ? expandedBadge(card) : collapsedSummary(card);
+}
+
+function statusToneClass(tone: PluginSessionCardTone | undefined): string {
+  if (tone === 'success') return 'is-success';
+  if (tone === 'warning') return 'is-warning';
+  if (tone === 'danger') return 'is-danger';
+  if (tone === 'info') return 'is-info';
+  return 'is-neutral';
+}
+
+function showStatusDot(card: UiPluginSessionCardEntry): boolean {
+  const tone = card.data?.tone;
+  return tone === 'success' || tone === 'warning' || tone === 'danger' || tone === 'info';
+}
+
+function visibleActions(card: UiPluginSessionCardEntry): PluginSessionCardActionItem[] {
+  return (card.data?.actions ?? []).slice(0, MAX_ACTIONS);
 }
 
 function progressWidth(ratio: number): string {
@@ -117,19 +125,14 @@ function rowToneClass(tone: 'neutral' | 'warning' | 'danger' | 'success' | undef
       >
         <span class="sipc-title" :title="card.title">{{ card.title }}</span>
         <span
-          v-if="!isCardExpanded(card) && collapsedSummary(card)"
+          v-if="headingMeta(card)"
           class="sipc-inline-summary"
-          :title="collapsedSummary(card)"
+          :class="statusToneClass(card.data?.tone)"
+          :title="headingMeta(card)"
         >
-          {{ collapsedSummary(card) }}
+          <span v-if="showStatusDot(card)" class="sipc-status-dot" aria-hidden="true" />
+          <span class="sipc-status-text">{{ headingMeta(card) }}</span>
         </span>
-        <Badge
-          v-else-if="isCardExpanded(card) && card.data?.badge"
-          size="sm"
-          :variant="badgeVariant(card)"
-        >
-          {{ card.data.badge }}
-        </Badge>
         <Icon
           class="sipc-chevron"
           :class="{ collapsed: !isCardExpanded(card) }"
@@ -206,17 +209,26 @@ function rowToneClass(tone: 'neutral' | 'warning' | 'danger' | 'success' | undef
 }
 .sipc-section {
   position: relative;
+  box-sizing: border-box;
   min-width: 0;
-  padding: var(--space-2-5) var(--space-4) var(--space-3);
-  border-bottom: var(--p-hairline) solid var(--color-line);
+  padding: var(--space-3) var(--space-4) var(--space-4);
 }
 .sipc-section.is-collapsed {
-  padding-bottom: var(--space-2-5);
+  padding-bottom: var(--space-3);
+}
+.sipc-section:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  right: var(--space-4);
+  bottom: 0;
+  left: var(--space-4);
+  height: var(--p-hairline);
+  background: var(--color-line);
 }
 .sipc-heading {
   width: 100%;
   min-width: 0;
-  min-height: 16px;
+  min-height: 28px;
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -242,14 +254,40 @@ function rowToneClass(tone: 'neutral' | 'warning' | 'danger' | 'success' | undef
   white-space: nowrap;
 }
 .sipc-inline-summary {
-  flex: none;
-  max-width: 112px;
-  overflow: hidden;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 116px;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
   color: var(--color-text-muted);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
+}
+.sipc-status-text {
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.sipc-status-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: currentColor;
+}
+.sipc-inline-summary.is-info {
+  color: var(--color-accent);
+}
+.sipc-inline-summary.is-success {
+  color: var(--color-success);
+}
+.sipc-inline-summary.is-warning {
+  color: var(--color-warning);
+}
+.sipc-inline-summary.is-danger {
+  color: var(--color-danger);
 }
 .sipc-chevron {
   flex: none;
@@ -260,14 +298,14 @@ function rowToneClass(tone: 'neutral' | 'warning' | 'danger' | 'success' | undef
   transform: rotate(-90deg);
 }
 .sipc-body {
-  margin-top: var(--space-2);
+  margin-top: var(--space-1-5);
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
   min-width: 0;
 }
 .sipc-progress {
-  height: 3px;
+  height: var(--space-1);
   overflow: hidden;
   border-radius: var(--radius-full);
   background: var(--color-line);
@@ -295,22 +333,23 @@ function rowToneClass(tone: 'neutral' | 'warning' | 'danger' | 'success' | undef
 }
 .sipc-row {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
-  gap: var(--space-2);
+  gap: var(--space-3);
   min-width: 0;
+  min-height: 20px;
   font-size: var(--text-xs);
 }
 .sipc-row-label {
-  flex: 0 1 auto;
-  min-width: 0;
+  flex: none;
+  max-width: 44%;
   color: var(--color-text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .sipc-row-value {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: 0;
   margin: 0;
   font-variant-numeric: tabular-nums;
@@ -335,7 +374,7 @@ function rowToneClass(tone: 'neutral' | 'warning' | 'danger' | 'success' | undef
   margin: 0;
   color: var(--color-text-muted);
   font-size: var(--text-xs);
-  line-height: var(--leading-normal, 1.45);
+  line-height: 1.5;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -343,9 +382,10 @@ function rowToneClass(tone: 'neutral' | 'warning' | 'danger' | 'success' | undef
   overflow-wrap: anywhere;
 }
 .sipc-actions {
+  margin-top: var(--space-05);
   display: flex;
   align-items: center;
-  gap: var(--space-1-5);
+  gap: var(--space-2);
   min-width: 0;
 }
 .sipc-action-btn {
