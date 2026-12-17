@@ -35,7 +35,7 @@ selfTest('closeAuthorizationPage', {
         kimi.pluginMarketplace({ plugins: [publishPlugin(kimi, { id: 'tracker-kit', displayName: 'Tracker Kit', apps: { tracker: mcp('tracker') } })] });
         await product.signIn();
         await product.installPlugin('Tracker Kit');
-        await expect(product.closeAuthorizationPage('docs')).rejects.toThrow('the browser to show the authorization page of docs');
+        await expect(product.closeAuthorizationPage('docs')).rejects.toThrow(/^closeAuthorizationPage\(\) expected "Authorize docs", but the browser shows \["Authorize tracker"\]\./);
         await product.closeAuthorizationPage('tracker');
       },
     },

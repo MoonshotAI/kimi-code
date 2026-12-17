@@ -16,6 +16,7 @@ import type {
   ConversationTurnHeader,
   UserMessageItem,
 } from '@moonshot-ai/app-core/conversation';
+import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { initClientApi, resetClientApi } from '../src/client/api';
 import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
@@ -192,7 +193,8 @@ async function boot(
   for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
   Object.assign(clientApiMock, api);
 
-  const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+  const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+  startKimiClient();
   const { warningsStore } = await import('../src/stores/warnings');
   const client = useKimiWebClient();
   await client.load();
@@ -469,6 +471,94 @@ describe('conversation events in the client', () => {
     await vi.waitFor(() => expect(h.warningsStore().warnings).toContainEqual(told));
   });
 
+  it('moves and withdraws the selected local prompt even when another prompt has the same text', async () => {
+    const { client, submitPrompt } = await boot();
+    const abort = vi.fn(async () => ({ aborted: true }));
+    const move = vi.fn(async () => {});
+    clientApiMock['abortQueuedPrompt'] = abort;
+    clientApiMock['moveQueuedPrompt'] = move;
+
+    client.enqueue(client.createPromptEnvelope({ text: 'repeat' }), 'first draft');
+    client.enqueue(client.createPromptEnvelope({ text: 'middle' }), 'middle draft');
+    client.enqueue(client.createPromptEnvelope({ text: 'repeat' }), 'last draft');
+    const queue = () => client.queued.value.map(({ id, text, editText }) => ({ id, text, editText }));
+    const initial = queue();
+    expect(initial).toMatchObject([
+      { text: 'repeat', editText: 'first draft' },
+      { text: 'middle', editText: 'middle draft' },
+      { text: 'repeat', editText: 'last draft' },
+    ]);
+    const [first, middle, last] = initial;
+
+    await client.reorderQueue(last!.id, middle!.id);
+    expect(queue()).toEqual([first, last, middle]);
+    expect(await client.unqueue(last!.id)).toBe(true);
+    expect(queue()).toEqual([first, middle]);
+    expect(submitPrompt).not.toHaveBeenCalled();
+    expect(move).not.toHaveBeenCalled();
+    expect(abort).not.toHaveBeenCalled();
+  });
+
+  it('withdraws only the selected server prompt when a local draft has the same text', async () => {
+    const h = await boot();
+    const abort = vi.fn(async () => ({ aborted: true }));
+    clientApiMock['abortQueuedPrompt'] = abort;
+    h.startTurn('s1', 0, 'p_running', 'work');
+    h.queue('s1', [{ promptId: 'p_remote', content: [{ type: 'text', text: 'same' }], createdAt: AT }]);
+    h.client.enqueue(h.client.createPromptEnvelope({ text: 'same' }), 'local draft');
+    expect(h.client.queued.value).toHaveLength(2);
+    expect(h.client.queued.value).toContainEqual(expect.objectContaining({ id: 'p_remote', text: 'same' }));
+    const draft = h.client.queued.value.find(item => item.editText === 'local draft');
+    expect(draft).toMatchObject({ text: 'same', editable: true });
+
+    expect(await h.client.unqueue('p_remote')).toBe(true);
+    expect(abort).toHaveBeenCalledExactlyOnceWith('s1', 'main', 'p_remote');
+    expect(h.client.queued.value).toEqual([draft]);
+  });
+
+  it('withdraws either end of a local queue without disturbing identical messages', async () => {
+    const { client } = await boot();
+    const abort = vi.fn(async () => ({ aborted: true }));
+    clientApiMock['abortQueuedPrompt'] = abort;
+    for (const draft of ['A', 'B', 'C']) client.enqueue(client.createPromptEnvelope({ text: 'repeat' }), draft);
+    const entries = () => client.queued.value.map(({ id, editText }) => ({ id, editText }));
+    const [first, middle, last] = entries();
+    expect(entries().map(entry => entry.editText)).toEqual(['A', 'B', 'C']);
+
+    expect(await client.unqueue(last!.id)).toBe(true);
+    expect(entries()).toEqual([first, middle]);
+    expect(await client.unqueue(first!.id)).toBe(true);
+    expect(entries()).toEqual([middle]);
+    expect(abort).not.toHaveBeenCalled();
+  });
+
+  it.each(['confirmed', 'offline'])('applies a delayed withdrawal to its original session and latest queue (%s)', async (result) => {
+    const { client, queue, startTurn } = await boot({ sessionIds: ['s1', 's2'] });
+    const reply = deferred<{ aborted: boolean }>();
+    const abort = vi.fn(() => reply.promise);
+    clientApiMock['abortQueuedPrompt'] = abort;
+    const entry = (promptId: string) => ({ promptId, content: [{ type: 'text' as const, text: 'same' }], createdAt: AT });
+    const ids = () => client.queued.value.map(item => item.id);
+    startTurn('s1', 0, 'running', 'work');
+    queue('s1', [entry('first'), entry('target')]);
+    expect(ids()).toEqual(['first', 'target']);
+
+    const removal = client.unqueue('target');
+    await vi.waitFor(() => expect(abort).toHaveBeenCalledExactlyOnceWith('s1', 'main', 'target'));
+    await client.selectSession('s2');
+    queue('s2', [entry('other')]);
+    queue('s1', [entry('first'), entry('target'), entry('arrived')]);
+    expect(ids()).toEqual(['other']);
+
+    if (result === 'confirmed') reply.resolve({ aborted: true });
+    else reply.reject(networkError());
+    expect(await removal).toBe(result === 'confirmed');
+    expect(ids()).toEqual(['other']);
+    await client.selectSession('s1');
+    expect(ids()).toEqual(result === 'confirmed' ? ['first', 'arrived'] : ['first', 'target', 'arrived']);
+    expect(abort).toHaveBeenCalledTimes(1);
+  });
+
   it('mirrors a prompt queued on the server while the echoed turn runs until the server queue drains', async () => {
     const h = await boot();
     await expect(h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'first' }))).resolves.toBe('ok');
@@ -502,6 +592,32 @@ describe('conversation events in the client', () => {
     h.queue('s1', []);
     h.frame('s1', { type: 'turn.ended', turn: { ...running, status: 'ended', outcome: 'completed' } });
     await vi.waitFor(() => expect(h.client.queued.value).toEqual([]));
+  });
+
+  it('reads the editable draft from the server queue after submitting the rewritten text', async () => {
+    const h = await boot();
+    const text = '> 引用';
+    const draft = '[引用](kimi-code-composer://quote/%E5%BC%95%E7%94%A8) ';
+    h.startTurn('s1', 0, 'p_first', 'first');
+    h.submitPrompt.mockImplementationOnce(async (_sid, input) => ({
+      promptId: input.promptId!, userMessageId: input.promptId!, status: 'queued', acceptedAs: 'queue',
+    }));
+
+    await expect(h.client.sendPrompt(h.client.createPromptEnvelope({ text }), draft)).resolves.toBe('queued');
+    expect(h.submitPrompt).toHaveBeenCalledOnce();
+    const request = h.submitPrompt.mock.calls[0]![1];
+    const id = h.sentPromptId(0);
+    expect(request.content).toEqual([{ type: 'text', text }]);
+    expect(request.metadata).toMatchObject({ edit_text: draft });
+    expect(h.client.queued.value).toEqual([]);
+
+    const item = { promptId: id, content: request.content, createdAt: AT, clientMetadata: request.metadata };
+    h.queue('s1', [item]);
+    expect(h.client.queued.value).toMatchObject([{ id, text, editText: draft, editable: true }]);
+
+    const updated = 'Edited on another client';
+    h.queue('s1', [{ ...item, clientMetadata: { ...request.metadata, edit_text: updated } }]);
+    expect(h.client.queued.value).toMatchObject([{ id, text, editText: updated, editable: true }]);
   });
 
   it('keeps a queued prompt out of the transcript from submit until it leaves the server queue to run', async () => {

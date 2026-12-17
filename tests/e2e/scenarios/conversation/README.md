@@ -8,6 +8,10 @@
 
 | 场景 | 保障什么 | 来源 | 改动须知 |
 |---|---|---|---|
+| `links-in-opposite-directions-open-the-sessions-received-by-the-model` | 在两个会话之间来回粘贴链接并跳转，核对模型收到的链接、引用标识、日志和实际打开的对话，追问不串历史 | #6424 | 契约。造景：在 GitHub 临时机器使用系统剪贴板并打开会话引用开关 |
+| `pasted-session-link-opens-the-referenced-conversation` | 复制真实会话 ID，粘贴对应链接后发送。核对引用的标题和日志路径，点击链接回到原会话再追问 | #6424 | 契约。造景：在隔离 CI 开启实验性引用会话。只覆盖复制 ID 和应用内跳转，不涉及系统协议注册 |
+| `edited-paste-replaces-the-original-text` | 粘贴长文本，打开文本块修改首尾后发送。重开后只保留修改后的完整内容 | #6424 | 契约。造景：在隔离的 CI 机器上通过剪切和粘贴键输入测试文本 |
+| `selected-reply-reaches-the-model-with-the-follow-up` | 选中回答中的一段加入输入框，模型只收到选中部分和追问。重开后历史只有一份 | #6424 | 契约。造景：对照未选中段落，核对模型输入中引用和正文顺序 |
 | `chinese-prompt-and-reply` | 中文提示原样发出，中文回复完整显示、只出现一次 | #5423，迁自 P0 journey | 契约。造景：回复分两段流式输出，内容随意 |
 | `multi-line-prompt-reaches-the-model-as-typed` | 多行提示（含空行、行首空格）原样发给模型，重启后下一次请求里也原样只出现一次 | #5981，迁自旧 Desktop journey `composer-writing` | 契约。造景：提示的具体行和回复内容随意；四个面各用自己的换行方式输入（见 `tests/e2e/AGENTS.md` 提示词一行），展开编辑框、Mod+Enter 这类输入框操作不在契约里 |
 | `continues-after-restart` | 重启后对话回到界面上，下一次请求带着之前的用户消息、回复和工具结果 | #5373 | 契约 |
@@ -20,6 +24,7 @@
 | `undo-puts-the-prompt-back` | 撤销把提示退回输入框，下一次请求不带被撤销的回合 | #5530 | 契约：被撤销的回复不进下一次请求。撤销不回滚文件是现状，产品加了回滚就改。缓存断点声明的规矩见 `tests/e2e/AGENTS.md`。ACP 排除是协议如此 |
 | `undo-a-blocked-prompt-and-resubmit` | 提示被 `UserPromptSubmit` hook 拦截后撤销该提示：不报 `session.busy`，提示退回输入框，原样重发正常完成 | #5831（守 #5241 / #5518） | 契约：被拦截回合可以撤销；拦截提醒属于该被拦截回合，随撤销一起移除。ACP 排除是协议无撤销；TUI 排除是驱动缺口：`turnOver()` 认不出无模型回复的 hook 拦截回合 |
 | `recalls-earlier-prompts-after-restart` | 上键按从新到旧调回之前的提示，重启后也能 | #5530 | 契约：顺序从新到旧。只在 Desktop、Web 上跑：TUI 的历史里记着重启用的 `/exit`（现状），由驱动自测覆盖；ACP 的输入归编辑器 |
+| `recalls-the-prompt-that-started-the-conversation` | 新对话的第一条提示也进输入历史，回复之后在空输入框里按上键能调回它 | 修 bug #5600（Desktop、Web 上新对话的第一条提示在会话建立之前发出，没有记进输入历史） | 契约。ACP 排除：输入框和输入历史归编辑器 |
 | `reopening-with-an-unfinished-background-task-waits-for-the-user` | 重开一个后台子 agent 还在跑的会话时，产品不自己调模型；用户再发消息时，模型只收到一次「任务已停止」的通知 | 修 bug #5583（会话关闭时后台子 agent 没停干净）；守 #4949（恢复时擅自调模型，花用户的钱）、#4836（通知重复） | 契约：用户发消息前不发请求；通知恰好一次；不出现 `[object Object]` |
 
 ## 不在这里

@@ -1,5 +1,5 @@
 import { ILogService } from '#/_base/log/log';
-import { IPluginService } from '#/app/plugin/plugin';
+import { IPluginService } from '#/features/plugin/app/plugin';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { IProjectContext } from '#/project/projectContext/projectContext';
 

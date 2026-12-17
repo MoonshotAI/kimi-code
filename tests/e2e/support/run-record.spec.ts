@@ -154,6 +154,47 @@ test('records the pending step when the attempt fails before Playwright reports 
   expect(renderMarkdown(record)).toContain('| 检查浏览器对话框 | 中断 | 0.1 秒 | — |');
 });
 
+test('preserves normal wall durations and records the observed interval only for a completed rollback', () => {
+  const normal = step('normal', 'test.step', 50, 4);
+  const instant = step('instant', 'expect', 54, 0);
+  const rolledBack = step('rolled back', 'expect', 55, -5);
+  const record = buildRecord(input({ steps: [normal, instant, rolledBack], elapsedMsOf: () => 7.8 }));
+
+  expect(record.steps.map(({ startMs, endMs }) => [startMs, endMs])).toEqual([[50, 54], [54, 54], [55, 63]]);
+  expect(record.steps[0]).not.toHaveProperty('wallDurationMs');
+  expect(record.steps[1]).not.toHaveProperty('wallDurationMs');
+  expect(record.steps[2]).toMatchObject({ status: 'passed', wallDurationMs: -5 });
+  expect(recordProblems(record)).toEqual([]);
+  expect(renderMarkdown(record)).toContain('Playwright 原始耗时为 -5 毫秒');
+});
+
+test('a completed step with a clock rollback does not hide or invent an interrupted assertion', () => {
+  const message = 'the actual failure';
+  const record = buildRecord(input({
+    attempt: { ...input().attempt, status: 'failed' },
+    errors: [{ message }],
+    steps: [
+      step('completed', 'expect', 90, -1),
+      step('failed', 'test.step', 91, -1, { error: { message } }),
+    ],
+    elapsedMsOf: () => 0,
+  }));
+
+  expect(record.steps.map(item => item.status)).toEqual(['passed', 'failed']);
+  expect(record.steps.some(item => item.interrupted)).toBe(false);
+  expect(record.failure).toMatchObject({ step: 2, message });
+  expect(recordProblems(record)).toEqual([]);
+});
+
+test('a negative wall duration still fails without a valid measured interval', () => {
+  for (const elapsed of [undefined, -1, NaN, Infinity]) {
+    const record = buildRecord(input({ steps: [step('incomplete', 'expect', 90, -1)], elapsedMsOf: () => elapsed }));
+    expect(recordProblems(record)).toEqual(['step 1 ends before it starts']);
+  }
+  const corrupt = buildRecord(input({ steps: [step('corrupt', 'expect', 90, NaN)], elapsedMsOf: () => 2 }));
+  expect(recordProblems(corrupt)).toEqual(['step 1 has invalid timing']);
+});
+
 test('names the closing checks as the failed step when only they fail', () => {
   const problems = ['The workspace differs from what the scenario declared:\n- added stray.txt'];
   const steps = [...input().steps];
@@ -292,4 +333,29 @@ test('counts an action the scenario runs inside an assertion when it checks the 
   steps.splice(4, 0, nested);
   const record = buildRecord(input({ steps, replays: [{ name: 'tui-1.cast', contentType: REPLAY_TYPES.cast, text: cast.render() }] }));
   expect(record.problems, '断言里跑的动作也打了标记，核对时要算上').toEqual([]);
+});
+
+test('keeps earlier Desktop exits and never invents a duration for a pending close', () => {
+  const common = { exitMs: 75, exitCode: 0, signal: null, processCloseMs: 80, pipesReleasedMs: null, observedMs: 100 };
+  const desktopShutdown = [
+    { ...common, launch: 1, context: 'fulfilled', contextMs: 83 },
+    { ...common, launch: 2, context: 'pending', contextMs: null, processCloseMs: null, pipesReleasedMs: 10_088, observedMs: 20_088 },
+  ] as const;
+  const record = buildRecord(input({ data: { ...DATA, launches: 2, desktopShutdown } }));
+  expect(record.desktopShutdown).toEqual(desktopShutdown);
+  expect(recordProblems(record)).toEqual([]);
+  const markdown = renderMarkdown(record);
+  expect(markdown).toContain('Playwright 关闭完成于 83 ms');
+  expect(markdown).toContain('观察至 20088 ms 仍未完成');
+});
+
+test('refuses a passing record without a clean Desktop exit or with an unexplained close', () => {
+  const clean = { launch: 1, exitMs: 70, exitCode: 0, signal: null, processCloseMs: 72, pipesReleasedMs: null, observedMs: 75 };
+  const record = buildRecord(input());
+  for (const context of ['pending', 'rejected'] as const) {
+    const item = { ...clean, context, contextMs: context === 'pending' ? null : 75 };
+    expect(recordProblems({ ...record, desktopShutdown: [item] })).toHaveLength(1);
+  }
+  const item = { ...clean, exitCode: 19, context: 'fulfilled' as const, contextMs: 75 };
+  expect(recordProblems({ ...record, desktopShutdown: [item] })).toContain('Desktop launch 1 has no clean exit');
 });

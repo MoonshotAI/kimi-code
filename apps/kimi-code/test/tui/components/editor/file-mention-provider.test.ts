@@ -22,11 +22,7 @@ const NO_FD = null;
 
 function engineSuggest(workDir: string, additionalDirs: readonly string[] = []): MentionFileSuggest {
   const processService = new HostProcessService();
-  const environment = {
-    path: ENVIRONMENT_PATHS[process.platform === 'win32' ? 'win32' : 'posix'],
-    process: processService,
-    host: { homeDir: homedir() },
-  };
+  const environment = { path: ENVIRONMENT_PATHS[process.platform === 'win32' ? 'win32' : 'posix'], process: processService, host: { homeDir: homedir() } };
   const resolver = {
     inspect: () => environment,
     acquire: () => ({ environment, track: (resource: unknown) => resource, dispose: () => {} }),

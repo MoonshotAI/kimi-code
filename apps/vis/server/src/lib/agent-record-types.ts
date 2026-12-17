@@ -20,7 +20,7 @@ export type {
   ProcessTaskInfo as ProcessBackgroundTaskInfo,
   QuestionTaskInfo as QuestionBackgroundTaskInfo,
   SubagentTaskInfo as AgentBackgroundTaskInfo,
-} from '@moonshot-ai/agent-core-v2/agent/task/types';
+} from '@moonshot-ai/agent-core-v2/features/task/agent/types';
 
 import type {
   AgentTaskInfo as BackgroundTaskInfo,

@@ -9,8 +9,8 @@ import { USER_PROMPT_ORIGIN, type ContextMessage } from '#/agent/contextMemory/t
 import {
   IAgentFullCompactionService,
   type FullCompactionTask,
-} from '#/agent/fullCompaction/fullCompaction';
-import type { CompactionResult } from '#/agent/fullCompaction/types';
+} from '#/features/compaction/fullCompaction';
+import type { CompactionResult } from '#/features/compaction/types';
 import {
   lastUserMessage,
   onCoreTurnLifecycle,
@@ -22,8 +22,8 @@ import { IAgentLoopService, type PromptSubmitContext } from '#/agent/loop/loop';
 import type { FinishReason } from '@moonshot-ai/core/llm/response';
 import { emptyUsage, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { PromptQueued } from '#/agent/prompt/promptEvents';
-import type { AgentTaskInfo } from '#/agent/task/task';
-import { TaskStarted } from '#/agent/task/taskOps';
+import type { AgentTaskInfo } from '#/features/task/agent/task';
+import { TaskStarted } from '#/features/task/agent/taskOps';
 import {
   PermissionApprovalRequested,
   PermissionApprovalResolved,

@@ -40,7 +40,7 @@ import { IAgentToolResultPipelineService } from '#/agent/toolExecutor/toolResult
 import { AgentToolResultPipelineService } from '#/agent/toolExecutor/toolResultPipelineService';
 import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
 import { IAgentExternalHooksService } from '#/features/externalHooks/agent/agentExternalHooks';
-import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
+import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { memoryOutputStore } from '@moonshot-ai/core/tool/output-store';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';

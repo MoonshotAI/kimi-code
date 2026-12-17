@@ -14,8 +14,8 @@ import { ISessionSwarmService, type SessionSwarmTask } from '#/features/swarm/se
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentSwarmService } from '#/features/swarm/agent/swarm';
 import { resolveSwarmTimeoutMs } from '#/features/swarm/configSection';
-import { ISessionSubagentService } from '#/session/subagent/subagent';
-import type { SubagentSpawnPlan } from '#/session/subagent/spawn';
+import { ISessionSubagentService } from '#/features/subagent/session/subagent';
+import type { SubagentSpawnPlan } from '#/features/subagent/session/spawn';
 import {
   AgentSwarmToolInputSchema,
   IAgentSwarmTool,

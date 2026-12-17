@@ -1,6 +1,6 @@
 import { repeatFiles } from '../e2e-nightly-sample.mjs';
-import { resultPart } from '../nightly-history.mjs';
-import { caseKey, expectedCases } from './plan.mjs';
+import { matchesRun, resultPart, validCase } from '../nightly-history.mjs';
+import { caseKey, expectedCases, scenarioInventoryProblems } from './plan.mjs';
 
 const kinds = { scenario: '用户场景', 'self-test': '驱动自测', 'driver-test': '底层驱动检查' };
 
@@ -13,11 +13,14 @@ function sameShard(left, right) {
   return left?.current === right.current && left?.total === right.total;
 }
 
-export function checkExecution(record, catalog) {
+export function checkExecution(record, catalog, scenarios) {
   const groups = Object.fromEntries(Object.keys(kinds).map(kind => [kind, counts()]));
   const problems = [];
   if (!catalog || !record.run.sha || catalog.commit !== record.run.sha || !Array.isArray(catalog.reports) || !catalog.reports.length) {
     return { complete: false, groups, problems: ['缺少同一提交的 E2E 用例目录或分片计划'] };
+  }
+  if (catalog.runId !== undefined && catalog.runId !== String(record.run.id)) {
+    return { complete: false, groups, problems: ['E2E 用例目录来自其他运行'] };
   }
   if (catalog.reports.some(report => !report?.source || !report.platform || !Array.isArray(report.projects) || !report.projects.length)
     || catalog.cases.some(entry => !Object.hasOwn(groups, entry.kind))) {
@@ -26,6 +29,11 @@ export function checkExecution(record, catalog) {
 
   const { expected, combinations, problems: planProblems } = expectedCases(catalog);
   problems.push(...planProblems);
+  if (scenarios) {
+    for (const problem of scenarioInventoryProblems(catalog.cases, scenarios)) {
+      if (!problems.includes(problem)) problems.push(problem);
+    }
+  }
   for (const kind of expected.values()) groups[kind].expected += 1;
 
   const planned = new Map(catalog.reports.map(report => [report.source, report]));
@@ -50,13 +58,22 @@ export function checkExecution(record, catalog) {
       problems.push(`${source} 提交不匹配或缺少提交号`);
       continue;
     }
+    if (!matchesRun(result, record.run, catalog.runId !== undefined)) {
+      problems.push(`${source} 运行、尝试或分片来源不匹配`);
+      continue;
+    }
     if (platform !== plan.platform || !sameShard(result.shard, plan.shard) || result.repeatEach !== 1 || !Array.isArray(result.cases)) {
       problems.push(`${source} 平台、分片或运行模式不符`);
       continue;
     }
-    if (result.errors.length || !['passed', 'failed'].includes(result.status)) problems.push(`${source} 运行中断或存在套件错误`);
+    if (!Array.isArray(result.errors) || result.errors.length || !['passed', 'failed'].includes(result.status)) problems.push(`${source} 运行中断或存在套件错误`);
     if (result.cases.length === 0) problems.push(`${source} 空报告`);
+    const failed = new Set();
     for (const entry of result.cases) {
+      if (!validCase(entry)) {
+        problems.push(`${source} 用例结果格式错误`);
+        continue;
+      }
       const { projectName, file, title, status } = entry;
       const key = caseKey(platform, projectName, file, title);
       const kind = expected.get(key);
@@ -77,8 +94,15 @@ export function checkExecution(record, catalog) {
       seen.add(key);
       const group = groups[kind];
       group.ran++;
-      if (status !== 'passed') group.failed++;
+      if (status !== 'passed') {
+        group.failed++;
+        failed.add(key);
+      }
       if (Number.isFinite(entry.duration)) group.durationMs += entry.duration;
+    }
+    if ((result.status === 'failed') !== (failed.size > 0) || !Array.isArray(result.failures)
+      || result.failures.length !== failed.size || result.failures.some(f => !f || !failed.delete(caseKey(platform, f.projectName, f.file, f.title)))) {
+      problems.push(`${source} 用例首错、失败清单与分片状态不一致`);
     }
   }
 
@@ -139,9 +163,10 @@ export function checkRepeats(record, catalog) {
     expected += remaining.size;
     const matches = record.results.filter(result => result.source === source);
     const result = matches[0];
-    if (matches.length !== 1 || result.commit !== record.run.sha || result.platform !== 'linux'
+    if (matches.length !== 1 || !matchesRun(result, record.run, catalog.runId !== undefined)
+      || result.commit !== record.run.sha || result.platform !== 'linux'
       || result.repeatEach !== 3 || result.shard !== null || !['passed', 'failed'].includes(result.status)
-      || !Array.isArray(result.cases) || result.errors?.length) {
+      || !Array.isArray(result.cases) || !result.cases.every(validCase) || result.errors?.length) {
       problems.push(`额外重复 ${source} 缺报、重复或元数据无效`);
       continue;
     }

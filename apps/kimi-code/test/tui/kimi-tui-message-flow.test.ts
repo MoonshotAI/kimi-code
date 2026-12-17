@@ -24,7 +24,8 @@ import {
   type GoalSnapshot,
   type Session,
 } from '@moonshot-ai/kimi-code-sdk';
-import { call, startFakeModel } from '@moonshot-ai/testkit/model';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
+import { call, held, say, startFakeModel } from '@moonshot-ai/testkit/model';
 import { useKimiServices } from '@moonshot-ai/testkit/vitest';
 import chalk from 'chalk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -104,6 +105,8 @@ import {
   extractMediaAttachments,
   type ExtractionResult,
 } from '#/tui/utils/image-placeholder';
+
+import { textStyle } from '../helpers/terminal-cells';
 
 vi.mock('#/tui/commands/prompts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('#/tui/commands/prompts')>();
@@ -498,6 +501,10 @@ function renderTranscript(driver: MessageDriver): string {
   return driver.state.transcriptContainer.render(120).join('\n');
 }
 
+async function isFaded(driver: MessageDriver, text: string): Promise<boolean> {
+  return (await textStyle(driver.state.transcriptContainer.render(120), text)).dim;
+}
+
 function clickTranscriptLine(driver: MessageDriver, needle: string): void {
   const width = 120;
   const lines = driver.state.transcriptContainer.render(width);
@@ -627,7 +634,7 @@ afterEach(async () => {
   resetModelSwitchConfirmConfigCache();
   resetEffortSwitchConfigCache();
   for (const dir of tempDirs.splice(0)) {
-    await rm(dir, { recursive: true, force: true });
+    await removeDirectory(dir);
   }
 });
 
@@ -1560,7 +1567,7 @@ describe('KimiTUI message flow', () => {
   it.each([
     ['two words', '/plug:cmd two words'],
     ['', '/plug:cmd'],
-  ])('shows a wrapped occupied notice and restores the plugin command after cancellation', async (args, expected) => {
+  ])('shows a wrapped occupied notice and restores $1 after cancellation', async (args, expected) => {
     const message =
       'This session is in use by another Kimi Code process. Stop the session in that process or exit it, then try again.';
     const session = makeSession({
@@ -5860,7 +5867,7 @@ command = "vim"
 
       driver.state.editor.onCtrlS?.();
 
-      expect(renderTranscript(driver)).toContain('\u001B[2m');
+      expect(await isFaded(driver, 'keep this input')).toBe(true);
       expect(stripSgr(renderTranscript(driver))).toContain('keep this input');
       driver.sessionEventHandler.handleEvent(
         {
@@ -5875,7 +5882,7 @@ command = "vim"
       );
       const restored = renderTranscript(driver);
       expect(stripSgr(restored)).toContain('keep this input');
-      expect(restored).not.toContain('\u001B[2m');
+      expect(await isFaded(driver, 'keep this input')).toBe(false);
       resolveSteer();
     } finally {
       chalk.level = previousLevel;
@@ -5916,7 +5923,7 @@ command = "vim"
         } as Event,
         () => {},
       );
-      expect(renderTranscript(driver)).toContain('\u001B[2m');
+      expect(await isFaded(driver, 'original input')).toBe(true);
       driver.sessionEventHandler.handleEvent(
         {
           type: 'turn.steer',
@@ -5930,10 +5937,10 @@ command = "vim"
         () => {},
       );
 
-      expect(renderTranscript(driver)).toContain('\u001B[2m');
+      expect(await isFaded(driver, 'original input')).toBe(true);
       resolveSteer();
       await new Promise((resolve) => setImmediate(resolve));
-      expect(renderTranscript(driver)).not.toContain('\u001B[2m');
+      expect(await isFaded(driver, 'original input')).toBe(false);
     } finally {
       chalk.level = previousLevel;
     }
@@ -5964,7 +5971,7 @@ command = "vim"
         { type: 'turn.ended', agentId: 'main', sessionId: 'ses-1', turnId: 1, reason: 'cancelled' } as Event,
         () => {},
       );
-      expect(renderTranscript(driver)).toContain('\u001B[2m');
+      expect(await isFaded(driver, 'carry me forward')).toBe(true);
       driver.sessionEventHandler.handleEvent(
         {
           type: 'turn.prompt',
@@ -5978,7 +5985,7 @@ command = "vim"
         () => {},
       );
 
-      expect(renderTranscript(driver)).not.toContain('\u001B[2m');
+      expect(await isFaded(driver, 'carry me forward')).toBe(false);
     } finally {
       chalk.level = previousLevel;
     }
@@ -6074,7 +6081,7 @@ command = "vim"
       driver.handleUserInput('queued but rejected');
       await vi.waitFor(() => { expect(session.steer).toHaveBeenCalledOnce(); });
       await new Promise((resolve) => setImmediate(resolve));
-      expect(renderTranscript(driver)).toContain('\u001B[2m');
+      expect(await isFaded(driver, 'queued but rejected')).toBe(true);
 
       driver.sessionEventHandler.handleEvent(
         {
@@ -6093,7 +6100,7 @@ command = "vim"
           (entry) => entry.content === 'queued but rejected',
         )?.steerPending,
       ).toBeUndefined();
-      expect(renderTranscript(driver)).not.toContain('\u001B[2m');
+      expect(await isFaded(driver, 'queued but rejected')).toBe(false);
     } finally {
       chalk.level = previousLevel;
     }
@@ -6119,7 +6126,7 @@ command = "vim"
       await vi.waitFor(() => { expect(session.steer).toHaveBeenCalledOnce(); });
       await new Promise((resolve) => setImmediate(resolve));
 
-      expect(renderTranscript(driver)).not.toContain('\u001B[2m');
+      expect(await isFaded(driver, 'blocked input')).toBe(false);
     } finally {
       chalk.level = previousLevel;
     }
@@ -6145,11 +6152,11 @@ command = "vim"
       driver.state.editor.onCtrlS?.();
       await vi.waitFor(() => { expect(session.steer).toHaveBeenCalledOnce(); });
       await new Promise((resolve) => setImmediate(resolve));
-      expect(renderTranscript(driver)).toContain('\u001B[2m');
+      expect(await isFaded(driver, 'pending through reload')).toBe(true);
 
       await driver.reloadCurrentSessionView(session as unknown as Session, 'Reloaded.');
 
-      expect(renderTranscript(driver)).not.toContain('\u001B[2m');
+      expect(await isFaded(driver, 'pending through reload')).toBe(false);
     } finally {
       chalk.level = previousLevel;
     }
@@ -6234,7 +6241,7 @@ command = "vim"
       });
       const rendered = renderTranscript(driver);
       expect(stripSgr(rendered)).toContain('keep this input');
-      expect(rendered).not.toContain('\u001B[2m');
+      expect(await isFaded(driver, 'keep this input')).toBe(false);
     } finally {
       chalk.level = previousLevel;
     }
@@ -9219,6 +9226,294 @@ capabilities = ["image_in", "video_in"]
     } finally {
       driver?.state.activitySpinner?.instance.stop();
       await driver?.waitForSessionAssembly().catch(() => {});
+      await driver?.closeSession('test').catch(() => {});
+      await harness?.close();
+      await model.close();
+    }
+  }, 20_000);
+
+  it('resumes a blocked or paused goal during and after live turns with the real engine', async () => {
+    const homeDir = await makeTempHome();
+    const workDir = await mkdtemp(join(tmpdir(), 'kimi-code-tui-goal-resume-'));
+    tempDirs.push(workDir);
+    const model = await startFakeModel();
+    model.script(
+      call('UpdateGoal', { status: 'blocked' }),
+      say('Blocked: waiting for an API token.'),
+      held('normal-turn-1', say('Token accepted, working on the feature.')),
+      call('UpdateGoal', { status: 'blocked' }),
+      say('Blocked again: waiting for the design spec.'),
+      held('normal-turn-2', say('Reviewing the design spec.')),
+      held('normal-turn-3', say('Checking the remaining edge cases.')),
+      held('continuation-after-idle-resume', say('Making progress after idle resume.')),
+      call('UpdateGoal', { status: 'blocked' }),
+      say('Blocked for a shell check.'),
+      call('UpdateGoal', { status: 'blocked' }),
+      say('Blocked for SDK shell check.'),
+      call('UpdateGoal', { status: 'blocked' }),
+      say('Blocked for final review.'),
+      held('final-user-turn', say('Reviewing the final diff.')),
+      call('UpdateGoal', { status: 'complete' }),
+      say('Feature shipped, goal complete.'),
+    );
+    await writeFile(
+      join(homeDir, 'config.toml'),
+      `
+default_model = "stub"
+
+[providers.stub]
+type = "kimi"
+base_url = "${model.baseUrl}"
+api_key = "test-key"
+
+[models.stub]
+provider = "stub"
+model = "stub"
+max_context_size = 262144
+`,
+      'utf-8',
+    );
+
+    let harness: ReturnType<typeof createKimiHarness> | undefined;
+    let driver: MessageDriver | undefined;
+    try {
+      harness = createKimiHarness({
+        homeDir,
+        identity: { productName: 'kimi-code-cli', version: '0.0.0-test', platform: 'kimi_code_cli' },
+      });
+      const startupInput = { ...makeStartupInput(), workDir };
+      startupInput.cliOptions.model = 'stub';
+      driver = new KimiTUI(harness, startupInput) as unknown as MessageDriver;
+      vi.spyOn(driver.state.ui, 'requestRender').mockImplementation(() => {});
+      vi.spyOn(driver.state.terminal, 'setProgress').mockImplementation(() => {});
+      driver.persistInputHistory = vi.fn(async () => {});
+      await driver.init();
+      const session = await harness.createSession({ workDir, permission: 'auto' });
+      await driver.setSession(session);
+      await driver.syncRuntimeState(session);
+      driver.sessionEventHandler.startSubscription();
+
+      const startedTurns = new Map<number, Extract<Event, { type: 'turn.started' }>>();
+      let shellStarts = 0;
+      session.onEvent((event) => {
+        if (event.type === 'turn.started') startedTurns.set(event.turnId, event);
+        if (event.type === 'shell.started') shellStarts += 1;
+      });
+      const continuationTurns = () =>
+        [...startedTurns.values()].filter(
+          (event) => event.origin?.kind === 'system_trigger' && event.origin.name === 'goal_continuation',
+        );
+      const userTurns = () =>
+        [...startedTurns.values()].filter((event) => event.origin?.kind === 'user' && event.prompt !== undefined);
+      const transcriptText = (): string => {
+        driver!.state.transcriptContainer.invalidate();
+        return renderTranscript(driver!);
+      };
+
+      driver.handleUserInput('/goal Ship feature X');
+      await vi.waitFor(() => {
+        expect(driver!.state.appState.streamingPhase).toBe('idle');
+        expect(driver!.state.appState.goal?.status).toBe('blocked');
+        expect(transcriptText()).toContain('Blocked: waiting for an API token.');
+      });
+      expect((await session.getGoal()).goal).toMatchObject({ status: 'blocked', turnsUsed: 1 });
+      expect(model.requests('main')).toHaveLength(2);
+      expect(userTurns().map((event) => event.prompt)).toEqual(['Ship feature X']);
+      expect(continuationTurns()).toHaveLength(0);
+
+      driver.handleUserInput('I added the API token, please continue.');
+      const firstLiveRequest = await model.hold('normal-turn-1').reached();
+      await vi.waitFor(() => {
+        expect(driver!.state.appState.streamingPhase).not.toBe('idle');
+      });
+      expect(firstLiveRequest.remindersSinceReply.join('\n')).toContain(
+        'If the user does ask you to work on it, call UpdateGoal with `active` before resuming goal-driven work.',
+      );
+      expect(driver.state.appState.goal?.status).toBe('blocked');
+
+      driver.handleUserInput('/goal resume');
+      await vi.waitFor(() => {
+        expect(driver!.state.appState.goal?.status).toBe('active');
+      });
+      expect(driver.state.editor.getText()).toBe('');
+      expect(driver.state.queuedMessages).toEqual([]);
+      expect(renderTranscript(driver)).not.toContain('Cannot /goal while streaming');
+      expect(renderTranscript(driver)).toContain('Goal resumed by the user.');
+      expect(model.requests('main')).toHaveLength(3);
+      expect(continuationTurns()).toHaveLength(0);
+
+      model.hold('normal-turn-1').release();
+      await vi.waitFor(() => {
+        expect(driver!.state.appState.streamingPhase).toBe('idle');
+        expect(driver!.state.appState.goal?.status).toBe('blocked');
+        expect(transcriptText()).toContain('Blocked again: waiting for the design spec.');
+      });
+      expect(continuationTurns()).toHaveLength(1);
+      expect(userTurns()).toHaveLength(2);
+      expect(model.requests('main')).toHaveLength(5);
+      expect((await session.getGoal()).goal).toMatchObject({ status: 'blocked', turnsUsed: 3 });
+      expect(driver.state.queuedMessages).toEqual([]);
+      expect(
+        driver.state.transcriptEntries.some(
+          (entry) => entry.kind === 'user' && entry.content === 'Resume the active goal.',
+        ),
+      ).toBe(false);
+
+      driver.handleUserInput('Here is the design spec, take another look.');
+      await model.hold('normal-turn-2').reached();
+      driver.handleUserInput('/goal resume');
+      await vi.waitFor(() => {
+        expect(driver!.state.appState.goal?.status).toBe('active');
+      });
+      expect(driver.state.editor.getText()).toBe('');
+      expect(driver.state.queuedMessages).toEqual([]);
+
+      driver.state.editor.onEscape?.();
+      await vi.waitFor(async () => {
+        expect(driver!.state.appState.streamingPhase).toBe('idle');
+        expect((await session.getGoal()).goal).toMatchObject({
+          status: 'paused',
+          terminalReason: 'Paused after interruption',
+          turnsUsed: 3,
+        });
+        expect(model.requests('main')).toHaveLength(6);
+        expect(model.requests('main')[5]?.state).toBe('aborted');
+      });
+      expect(transcriptText()).toContain("Goal paused due to user's interruption");
+      expect(continuationTurns()).toHaveLength(1);
+      expect(driver.state.queuedMessages).toEqual([]);
+
+      driver.handleUserInput('One more check before resuming.');
+      await model.hold('normal-turn-3').reached();
+      driver.handleUserInput('/goal resume');
+      await vi.waitFor(() => {
+        expect(driver!.state.appState.goal?.status).toBe('active');
+      });
+      driver.state.editor.onEscape?.();
+      await vi.waitFor(async () => {
+        expect(driver!.state.appState.streamingPhase).toBe('idle');
+        expect((await session.getGoal()).goal).toMatchObject({
+          status: 'paused',
+          terminalReason: 'Paused after interruption',
+          turnsUsed: 3,
+        });
+        expect(model.requests('main')).toHaveLength(7);
+        expect(model.requests('main')[6]?.state).toBe('aborted');
+      });
+      expect(continuationTurns()).toHaveLength(1);
+      expect(driver.state.queuedMessages).toEqual([]);
+
+      driver.handleUserInput('/goal resume');
+      await model.hold('continuation-after-idle-resume').reached();
+      expect(model.requests('main')[7]?.metadata?.turnTrigger).toBe('goal_continuation');
+      expect(continuationTurns()).toHaveLength(2);
+      expect(userTurns()).toHaveLength(4);
+      expect((await session.getGoal()).goal).toMatchObject({ status: 'active', turnsUsed: 4 });
+      expect(driver.state.queuedMessages).toEqual([]);
+
+      driver.handleUserInput('/goal pause');
+      await vi.waitFor(async () => {
+        expect((await session.getGoal()).goal?.status).toBe('paused');
+        expect(model.requests('main')[7]?.state).toBe('aborted');
+        expect(transcriptText()).toContain('Goal paused. Use `/goal resume` to continue.');
+      });
+      driver.handleUserInput('/goal resume');
+      await vi.waitFor(async () => {
+        expect(driver!.state.appState.streamingPhase).toBe('idle');
+        expect((await session.getGoal()).goal).toMatchObject({ status: 'blocked', turnsUsed: 5 });
+        expect(transcriptText()).toContain('Blocked for a shell check.');
+        expect(model.requests('main')).toHaveLength(10);
+      });
+      expect(continuationTurns()).toHaveLength(3);
+      expect(userTurns()).toHaveLength(4);
+      expect(model.requests('main')[7]?.state).toBe('aborted');
+
+      driver.state.editor.inputMode = 'bash';
+      driver.state.appState.inputMode = 'bash';
+      driver.handleUserInput('sleep 0.2');
+      await vi.waitFor(() => {
+        expect(driver!.state.appState.streamingPhase).toBe('shell');
+        expect(shellStarts).toBe(1);
+      });
+      driver.handleUserInput('/goal resume');
+      await vi.waitFor(() => {
+        expect(driver!.state.appState.goal?.status).toBe('active');
+      });
+      expect(driver.state.editor.getText()).toBe('');
+      expect(driver.state.queuedMessages).toEqual([]);
+      expect(continuationTurns()).toHaveLength(3);
+
+      await vi.waitFor(async () => {
+        expect(driver!.state.appState.streamingPhase).toBe('idle');
+        expect((await session.getGoal()).goal).toMatchObject({ status: 'blocked', turnsUsed: 6 });
+        expect(transcriptText()).toContain('Blocked for SDK shell check.');
+        expect(model.requests('main')).toHaveLength(12);
+      });
+      expect(continuationTurns()).toHaveLength(4);
+      expect(model.requests('main')[10]?.metadata?.turnTrigger).toBe('goal_continuation');
+      expect(model.requests('main')[10]?.texts('user').join('\n')).toContain('<bash-stdout>');
+
+      const sdkShell = session.runShellCommand('sleep 0.21');
+      await vi.waitFor(async () => {
+        const context = await session.getContext();
+        expect(JSON.stringify(context.history)).toContain('sleep 0.21');
+      });
+      expect(shellStarts).toBe(1);
+      driver.handleUserInput('/goal resume');
+      await vi.waitFor(() => {
+        expect(driver!.state.appState.goal?.status).toBe('active');
+      });
+      expect(continuationTurns()).toHaveLength(4);
+      await sdkShell;
+
+      await vi.waitFor(async () => {
+        expect(driver!.state.appState.streamingPhase).toBe('idle');
+        expect((await session.getGoal()).goal).toMatchObject({ status: 'blocked', turnsUsed: 7 });
+        expect(transcriptText()).toContain('Blocked for final review.');
+        expect(model.requests('main')).toHaveLength(14);
+      });
+      expect(continuationTurns()).toHaveLength(5);
+      expect(model.requests('main')[12]?.metadata?.turnTrigger).toBe('goal_continuation');
+
+      driver.handleUserInput('Review the final diff.');
+      await model.hold('final-user-turn').reached();
+      driver.handleUserInput('/goal resume');
+      await vi.waitFor(() => {
+        expect(driver!.state.appState.goal?.status).toBe('active');
+      });
+      const pausedBeforeCancel = new Promise<void>((resolve) => {
+        const unsubscribe = session.onEvent((event) => {
+          if (
+            event.type === 'goal.updated' &&
+            event.change?.kind === 'lifecycle' &&
+            event.change.status === 'paused' &&
+            event.change.actor === 'user'
+          ) {
+            unsubscribe();
+            resolve();
+          }
+        });
+      });
+      driver.handleUserInput('/goal pause');
+      await pausedBeforeCancel;
+      driver.handleUserInput('/goal resume');
+      await vi.waitFor(async () => {
+        expect(driver!.state.appState.streamingPhase).toBe('idle');
+        expect((await session.getGoal()).goal).toBeNull();
+        expect(model.requests('main')).toHaveLength(17);
+      });
+      expect(model.requests('main')[14]?.state).toBe('aborted');
+      expect(continuationTurns()).toHaveLength(6);
+      expect(userTurns()).toHaveLength(5);
+      expect(transcriptText()).toContain('Feature shipped, goal complete.');
+      expect(
+        model
+          .requests('main')
+          .every((request) => !request.texts('user').some((text) => text.includes('Resume the active goal.'))),
+      ).toBe(true);
+      model.verify();
+    } finally {
+      driver?.state.activitySpinner?.instance.stop();
       await driver?.closeSession('test').catch(() => {});
       await harness?.close();
       await model.close();
@@ -16295,6 +16590,53 @@ describe('footer ctrl+o hint', () => {
 });
 
 describe('activity bar Ctrl+B hint', () => {
+  function taskUpdatedEvent(
+    toolCallId: string,
+    command: string,
+    overrides: Record<string, unknown> = {},
+  ): Event & Record<string, unknown> {
+    return {
+      agentId: 'main',
+      sessionId: 'ses-1',
+      origin: 'loop',
+      turnId: 1,
+      toolCallId,
+      type: 'tool.updated',
+      taskId: 'task-slow',
+      status: 'running',
+      detached: false,
+      fields: {
+        task: {
+          kind: 'process',
+          description: 'run a slow command',
+          command,
+          pid: 1234,
+          exitCode: null,
+        },
+      },
+      ...overrides,
+    } as Event & Record<string, unknown>;
+  }
+
+  async function makeHintDriver(options: {
+    readonly transcript?: TranscriptConfig;
+    readonly session?: ReturnType<typeof makeSession>;
+  } = {}) {
+    const base = makeStartupInput();
+    const session = options.session ?? makeSession();
+    const { driver } = await makeDriver(session, {}, {
+      ...base,
+      tuiConfig: {
+        ...base.tuiConfig,
+        tuiMode: 'fullscreen' as const,
+        ...(options.transcript === undefined ? {} : { transcript: options.transcript }),
+      },
+    });
+    await driver.setSession(session);
+    await driver.syncRuntimeState(session);
+    return { driver, session };
+  }
+
   it.each([false, true])('handles run_in_background=%s without changing the card hint contract', async (runInBackground) => {
     const base = makeStartupInput();
     const startup = {
@@ -16319,6 +16661,10 @@ describe('activity bar Ctrl+B hint', () => {
           name: 'Bash',
           args: { command: 'sleep 30', run_in_background: runInBackground },
         } as Event,
+        vi.fn(),
+      );
+      driver.sessionEventHandler.handleEvent(
+        taskUpdatedEvent('call_slow', 'sleep 30'),
         vi.fn(),
       );
       vi.advanceTimersByTime(9_999);
@@ -16362,6 +16708,379 @@ describe('activity bar Ctrl+B hint', () => {
       driver.state.transcriptContainer.clear();
     }
   });
+
+  it('reports a still-starting command when Ctrl+B is pressed before the foreground task runs', async () => {
+    const session = makeSession({ listBackgroundTasks: vi.fn(async () => []) });
+    const { driver } = await makeDriver(session);
+    try {
+      vi.useFakeTimers();
+      driver.sessionEventHandler.handleEvent(
+        {
+          type: 'tool.call.started',
+          agentId: 'main',
+          sessionId: 'ses-1',
+          origin: 'loop',
+          turnId: 1,
+          toolCallId: 'call_slow',
+          name: 'Bash',
+          args: { command: 'sleep 30' },
+        } as Event,
+        vi.fn(),
+      );
+      await (driver as unknown as KimiTUI).detachCurrentForegroundTask();
+      expect(driver.state.footer.getTransientHint()).toBe('Command is still starting — try again.');
+    } finally {
+      vi.useRealTimers();
+      driver.state.transcriptContainer.clear();
+    }
+  });
+
+  it('reports no foreground task for a tool argument preview before execution starts', async () => {
+    const session = makeSession({ listBackgroundTasks: vi.fn(async () => []) });
+    const { driver } = await makeHintDriver({ session });
+    try {
+      vi.useFakeTimers();
+      emitSlowBash(driver, {
+        type: 'tool.call.delta',
+        name: 'Bash',
+        argumentsPart: JSON.stringify({ command: 'sleep 30' }),
+      });
+      await (driver as unknown as KimiTUI).detachCurrentForegroundTask();
+      expect(driver.state.footer.getTransientHint()).toBe('No foreground task running.');
+    } finally {
+      vi.useRealTimers();
+      driver.state.transcriptContainer.clear();
+    }
+  });
+
+  it('reports a still-starting task for a foreground Agent', async () => {
+    const session = makeSession({ listBackgroundTasks: vi.fn(async () => []) });
+    const { driver } = await makeHintDriver({ session });
+    try {
+      vi.useFakeTimers();
+      emitSlowBash(driver, {
+        type: 'tool.call.started',
+        name: 'Agent',
+        args: { description: 'explore' },
+      });
+      await (driver as unknown as KimiTUI).detachCurrentForegroundTask();
+      expect(driver.state.footer.getTransientHint()).toBe('Task is still starting — try again.');
+    } finally {
+      vi.useRealTimers();
+      driver.state.transcriptContainer.clear();
+    }
+  });
+
+  it.each([
+    ['detached', { detached: true }],
+    ['finished', { status: 'success' }],
+  ] as const)('does not report still starting after the foreground task was %s', async (_name, overrides) => {
+    const session = makeSession({ listBackgroundTasks: vi.fn(async () => []) });
+    const { driver } = await makeHintDriver({ session });
+    try {
+      vi.useFakeTimers();
+      emitSlowBash(driver, { type: 'tool.call.started', name: 'Bash', args: { command: 'sleep 30' } });
+      emitSlowBash(driver, taskUpdatedEvent('call_slow', 'sleep 30'));
+      emitSlowBash(driver, taskUpdatedEvent('call_slow', 'sleep 30', overrides));
+      await (driver as unknown as KimiTUI).detachCurrentForegroundTask();
+      expect(driver.state.footer.getTransientHint()).toBe('No foreground task running.');
+    } finally {
+      vi.useRealTimers();
+      driver.state.transcriptContainer.clear();
+    }
+  });
+
+  it('does not report success when detach returns a task that is not detached', async () => {
+    const task = {
+      taskId: 'task-1',
+      kind: 'process',
+      description: 'run a slow command',
+      status: 'running',
+      detached: false,
+      startedAt: 1,
+      endedAt: null,
+      command: 'sleep 30',
+      pid: 1,
+      exitCode: null,
+    };
+    const session = makeSession({
+      listBackgroundTasks: vi.fn(async () => [task]),
+      detachBackgroundTask: vi.fn(async () => task),
+    });
+    const { driver } = await makeHintDriver({ session });
+    try {
+      vi.useFakeTimers();
+      await (driver as unknown as KimiTUI).detachCurrentForegroundTask();
+      expect(driver.state.footer.getTransientHint()).toBe('Task cannot be moved to background.');
+    } finally {
+      vi.useRealTimers();
+      driver.state.transcriptContainer.clear();
+    }
+  });
+
+  it('rechecks a task missing a handler instead of reporting it finished', async () => {
+    const task = {
+      taskId: 'task-1',
+      kind: 'agent',
+      description: 'explore',
+      status: 'running',
+      detached: false,
+      startedAt: 1,
+      endedAt: null,
+      agentId: 'agent-1',
+    };
+    const session = makeSession({
+      listBackgroundTasks: vi.fn(async () => [task]),
+      detachBackgroundTask: vi.fn(async () => undefined),
+    });
+    const { driver } = await makeHintDriver({ session });
+    try {
+      vi.useFakeTimers();
+      await (driver as unknown as KimiTUI).detachCurrentForegroundTask();
+      expect(driver.state.footer.getTransientHint()).toBe('Task cannot be moved to background.');
+    } finally {
+      vi.useRealTimers();
+      driver.state.transcriptContainer.clear();
+    }
+  });
+
+  it('reports a recheck failure instead of reporting tasks finished', async () => {
+    const task = {
+      taskId: 'task-1',
+      kind: 'process',
+      description: 'run a slow command',
+      status: 'running',
+      detached: false,
+      startedAt: 1,
+      endedAt: null,
+      command: 'sleep 30',
+      pid: 1,
+      exitCode: null,
+    };
+    const session = makeSession({
+      listBackgroundTasks: vi.fn()
+        .mockResolvedValueOnce([task])
+        .mockRejectedValueOnce(new Error('boom')),
+      detachBackgroundTask: vi.fn(async () => undefined),
+    });
+    const { driver } = await makeHintDriver({ session });
+    try {
+      vi.useFakeTimers();
+      await (driver as unknown as KimiTUI).detachCurrentForegroundTask();
+      expect(stripSgr(renderTranscript(driver))).toContain('Error: Failed to list tasks: boom');
+      expect(driver.state.footer.getTransientHint()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      driver.state.transcriptContainer.clear();
+    }
+  });
+
+  it('reports finished when a missing task is gone on recheck', async () => {
+    const task = {
+      taskId: 'task-1',
+      kind: 'process',
+      description: 'run a slow command',
+      status: 'running',
+      detached: false,
+      startedAt: 1,
+      endedAt: null,
+      command: 'sleep 30',
+      pid: 1,
+      exitCode: null,
+    };
+    const session = makeSession({
+      listBackgroundTasks: vi.fn()
+        .mockResolvedValueOnce([task])
+        .mockResolvedValueOnce([]),
+      detachBackgroundTask: vi.fn(async () => undefined),
+    });
+    const { driver } = await makeHintDriver({ session });
+    try {
+      vi.useFakeTimers();
+      await (driver as unknown as KimiTUI).detachCurrentForegroundTask();
+      expect(driver.state.footer.getTransientHint()).toBe('Task already finished.');
+    } finally {
+      vi.useRealTimers();
+      driver.state.transcriptContainer.clear();
+    }
+  });
+
+  it('waits for engine task fields before starting the Bash hint timer', async () => {
+    const { driver } = await makeHintDriver();
+    try {
+      vi.useFakeTimers();
+      driver.handleUserInput('run a slow command');
+      emitSlowBash(driver, { type: 'tool.call.started', name: 'Bash', args: { command: 'sleep 30' } });
+      emitSlowBash(driver, {
+        type: 'tool.updated',
+        taskId: 'task-slow',
+        status: 'running',
+        detached: false,
+        fields: {},
+      });
+      emitSlowBash(driver, {
+        type: 'tool.updated',
+        taskId: 'task-slow',
+        status: 'running',
+        detached: false,
+        fields: { task: { kind: 'question', questionCount: 1 } },
+      });
+      vi.advanceTimersByTime(15_000);
+      expect(hintCounts(driver)).toEqual({ transcript: 0, activity: 0 });
+
+      emitSlowBash(driver, taskUpdatedEvent('call_slow', 'sleep 30'));
+      vi.advanceTimersByTime(9_999);
+      expect(hintCounts(driver)).toEqual({ transcript: 0, activity: 0 });
+      vi.advanceTimersByTime(1);
+      const counts = hintCounts(driver);
+      expect(counts.transcript + counts.activity).toBe(1);
+    } finally {
+      vi.useRealTimers();
+      driver.state.transcriptContainer.clear();
+    }
+  });
+
+  it.each([
+    ['detached', { detached: true }],
+    ['success', { status: 'success' }],
+    ['failed', { status: 'failed' }],
+    ['aborted', { status: 'aborted' }],
+    ['stopping', { status: 'stopping' }],
+  ] as const)('clears the Bash hint on %s task updates before tool.result', async (_name, overrides) => {
+    const { driver } = await makeHintDriver();
+    try {
+      vi.useFakeTimers();
+      driver.handleUserInput('run a slow command');
+      emitSlowBash(driver, { type: 'tool.call.started', name: 'Bash', args: { command: 'sleep 30' } });
+      emitSlowBash(driver, taskUpdatedEvent('call_slow', 'sleep 30'));
+      vi.advanceTimersByTime(10_000);
+      const before = hintCounts(driver);
+      expect(before.transcript + before.activity).toBe(1);
+
+      emitSlowBash(driver, taskUpdatedEvent('call_slow', 'sleep 30', overrides));
+      expect(hintCounts(driver)).toEqual({ transcript: 0, activity: 0 });
+      vi.advanceTimersByTime(10_000);
+      expect(hintCounts(driver)).toEqual({ transcript: 0, activity: 0 });
+    } finally {
+      vi.useRealTimers();
+      driver.state.transcriptContainer.clear();
+    }
+  });
+
+  it('does not reset the 10s timer on repeated task updates', async () => {
+    const { driver } = await makeHintDriver({
+      transcript: { toolCallDensity: 'ungrouped', thinking: 'grouped' },
+    });
+    try {
+      vi.useFakeTimers();
+      driver.handleUserInput('run a slow command');
+      emitSlowBash(driver, { type: 'tool.call.started', name: 'Bash', args: { command: 'sleep 30' } });
+      emitSlowBash(driver, taskUpdatedEvent('call_slow', 'sleep 30'));
+      vi.advanceTimersByTime(5_000);
+      emitSlowBash(driver, taskUpdatedEvent('call_slow', 'sleep 30', {
+        output: { offset: 0, text: 'out-1\n' },
+      }));
+      vi.advanceTimersByTime(4_999);
+      expect(hintCounts(driver)).toEqual({ transcript: 0, activity: 0 });
+      vi.advanceTimersByTime(1);
+      expect(hintCounts(driver)).toEqual({ transcript: 1, activity: 0 });
+    } finally {
+      vi.useRealTimers();
+      driver.state.transcriptContainer.clear();
+    }
+  });
+
+  it('applies a foreground task start that arrived before the Bash card', async () => {
+    const { driver } = await makeHintDriver({
+      transcript: { toolCallDensity: 'ungrouped', thinking: 'grouped' },
+    });
+    try {
+      vi.useFakeTimers();
+      driver.handleUserInput('run a slow command');
+      emitSlowBash(driver, taskUpdatedEvent('call_slow', 'sleep 30'));
+      vi.advanceTimersByTime(5_000);
+      emitSlowBash(driver, { type: 'tool.call.started', name: 'Bash', args: { command: 'sleep 30' } });
+      vi.advanceTimersByTime(4_999);
+      expect(hintCounts(driver)).toEqual({ transcript: 0, activity: 0 });
+      vi.advanceTimersByTime(1);
+      expect(hintCounts(driver)).toEqual({ transcript: 1, activity: 0 });
+    } finally {
+      vi.useRealTimers();
+      driver.state.transcriptContainer.clear();
+    }
+  });
+
+  it('shows the Agent hint immediately after the engine reports the foreground agent task', async () => {
+    const { driver } = await makeHintDriver({
+      transcript: { toolCallDensity: 'ungrouped', thinking: 'grouped' },
+    });
+    try {
+      vi.useFakeTimers();
+      driver.handleUserInput('run an agent');
+      emitSlowBash(driver, {
+        type: 'tool.call.started',
+        name: 'Agent',
+        args: { description: 'explore' },
+      });
+      emitSlowBash(driver, {
+        type: 'subagent.spawned',
+        agentId: 'main',
+        sessionId: 'ses-1',
+        parentToolCallId: 'call_slow',
+        subagentId: 'agent-1',
+        subagentName: 'explore',
+        description: 'explore',
+        runInBackground: false,
+      });
+      expect(hintCounts(driver)).toEqual({ transcript: 0, activity: 0 });
+
+      emitSlowBash(driver, taskUpdatedEvent('call_slow', '', {
+        fields: {
+          task: {
+            kind: 'agent',
+            description: 'explore',
+            agentId: 'agent-1',
+            subagentType: 'explore',
+            parentToolCallId: 'call_slow',
+          },
+        },
+      }));
+      expect(hintCounts(driver).transcript).toBe(1);
+
+      emitSlowBash(driver, taskUpdatedEvent('call_slow', '', { detached: true }));
+      expect(hintCounts(driver)).toEqual({ transcript: 0, activity: 0 });
+    } finally {
+      vi.useRealTimers();
+      driver.state.transcriptContainer.clear();
+    }
+  });
+
+  it('clears the hint when the tool UI resets without tool.result', async () => {
+    const { driver } = await makeHintDriver({
+      transcript: { toolCallDensity: 'ungrouped', thinking: 'grouped' },
+    });
+    try {
+      vi.useFakeTimers();
+      driver.handleUserInput('run a slow command');
+      emitSlowBash(driver, { type: 'tool.call.started', name: 'Bash', args: { command: 'sleep 30' } });
+      emitSlowBash(driver, taskUpdatedEvent('call_slow', 'sleep 30'));
+      vi.advanceTimersByTime(10_000);
+      expect(hintCounts(driver)).toEqual({ transcript: 1, activity: 0 });
+
+      emitSlowBash(driver, {
+        type: 'turn.ended',
+        agentId: 'main',
+        sessionId: 'ses-1',
+        turnId: 1,
+        reason: 'cancelled',
+      });
+      expect(hintCounts(driver)).toEqual({ transcript: 0, activity: 0 });
+    } finally {
+      vi.useRealTimers();
+      driver.state.transcriptContainer.clear();
+    }
+  });
+
   it.each([
     [
       'step retry',
@@ -16412,6 +17131,10 @@ describe('activity bar Ctrl+B hint', () => {
         } as Event,
         vi.fn(),
       );
+      driver.sessionEventHandler.handleEvent(
+        taskUpdatedEvent('call_slow', 'sleep 30'),
+        vi.fn(),
+      );
       driver.sessionEventHandler.handleEvent(event, vi.fn());
       vi.advanceTimersByTime(9_999);
       expect(activityLine()).toContain(label);
@@ -16456,6 +17179,10 @@ describe('activity bar Ctrl+B hint', () => {
           name: 'Bash',
           args: { command: 'sleep 30' },
         } as Event,
+        vi.fn(),
+      );
+      driver.sessionEventHandler.handleEvent(
+        taskUpdatedEvent('call_without_grouping', 'sleep 30'),
         vi.fn(),
       );
       vi.advanceTimersByTime(9_999);
@@ -16515,7 +17242,6 @@ describe('activity bar Ctrl+B hint', () => {
     transcript: TranscriptConfig,
     command: string,
     check: (driver: MessageDriver) => Promise<void> | void,
-    opening: 'started' | 'preview' = 'started',
   ): Promise<void> {
     vi.stubEnv('KIMI_CODE_HOME', await makeTempHome());
     const base = makeStartupInput();
@@ -16528,20 +17254,25 @@ describe('activity bar Ctrl+B hint', () => {
     try {
       vi.useFakeTimers();
       driver.handleUserInput('run a slow command');
-      const events = opening === 'preview'
-        ? [{ type: 'tool.call.delta', name: 'Bash', argumentsPart: JSON.stringify({ command }) }]
-        : [
-            { type: 'tool.call.started', name: 'Bash', args: { command } },
-            {
-              type: 'tool.updated',
-              taskId: 'task-slow',
-              status: 'running',
-              detached: false,
-              fields: {},
-              output: { offset: 0, text: 'out-1\nout-2\nout-3\n' },
+      for (const event of [
+        { type: 'tool.call.started', name: 'Bash', args: { command } },
+        {
+          type: 'tool.updated',
+          taskId: 'task-slow',
+          status: 'running',
+          detached: false,
+          fields: {
+            task: {
+              kind: 'process',
+              description: 'run a slow command',
+              command,
+              pid: 1234,
+              exitCode: null,
             },
-          ];
-      for (const event of events) emitSlowBash(driver, event);
+          },
+          output: { offset: 0, text: 'out-1\nout-2\nout-3\n' },
+        },
+      ]) emitSlowBash(driver, event);
       vi.advanceTimersByTime(9_999);
       expect(hintCounts(driver)).toEqual({ transcript: 0, activity: 0 });
       vi.advanceTimersByTime(1);
@@ -16627,13 +17358,53 @@ describe('activity bar Ctrl+B hint', () => {
   it.each([
     ['only read-only tools fold', { toolCallDensity: 'detailed', thinking: 'grouped' }, { transcript: 1, activity: 0 }],
     ['every tool folds', COMPACT_GROUPED, { transcript: 0, activity: 1 }],
-  ] as const)('keeps one hint when an argument preview becomes `npm install` while %s', async (_name, transcript, counts) => {
-    await withTenSecondBash(transcript, 'npm install', (driver) => {
-      expect(hintCounts(driver)).toEqual(counts);
+  ] as const)('shows one hint after an argument preview becomes a running `npm install` while %s', async (_name, transcript, counts) => {
+    vi.stubEnv('KIMI_CODE_HOME', await makeTempHome());
+    const base = makeStartupInput();
+    const { driver, session } = await makeDriver(makeSession(), {}, {
+      ...base,
+      tuiConfig: { ...base.tuiConfig, tuiMode: 'fullscreen' as const, transcript },
+    });
+    await driver.setSession(session);
+    await driver.syncRuntimeState(session);
+    try {
+      vi.useFakeTimers();
+      driver.handleUserInput('run a slow command');
+      emitSlowBash(driver, {
+        type: 'tool.call.delta',
+        name: 'Bash',
+        argumentsPart: JSON.stringify({ command: 'npm install' }),
+      });
+      vi.advanceTimersByTime(15_000);
+      expect(hintCounts(driver)).toEqual({ transcript: 0, activity: 0 });
 
       emitSlowBash(driver, { type: 'tool.call.started', name: 'Bash', args: { command: 'npm install' } });
+      vi.advanceTimersByTime(15_000);
+      expect(hintCounts(driver)).toEqual({ transcript: 0, activity: 0 });
+
+      emitSlowBash(driver, {
+        type: 'tool.updated',
+        taskId: 'task-slow',
+        status: 'running',
+        detached: false,
+        fields: {
+          task: {
+            kind: 'process',
+            description: 'run a slow command',
+            command: 'npm install',
+            pid: 1234,
+            exitCode: null,
+          },
+        },
+      });
+      vi.advanceTimersByTime(9_999);
+      expect(hintCounts(driver)).toEqual({ transcript: 0, activity: 0 });
+      vi.advanceTimersByTime(1);
       expect(hintCounts(driver)).toEqual(counts);
-    }, 'preview');
+    } finally {
+      vi.useRealTimers();
+      driver.state.transcriptContainer.clear();
+    }
   });
 
   it('keeps ctrl+o expansion to the last three turns when a session replays', async () => {
