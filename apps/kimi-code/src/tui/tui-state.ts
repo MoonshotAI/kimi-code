@@ -6,13 +6,14 @@ import {
   VStack,
   type TUI,
 } from '@moonshot-ai/pi-tui';
+import { setLegacyUserSelect } from '@moonshot-ai/pi-tui/dom';
 
 import { TranscriptContainer } from '#/tui/components/messages/transcript-container';
 import { TranscriptView } from '#/tui/components/messages/transcript-view';
 
 import { DockSection } from './components/chrome/dock-section';
 import { FooterComponent } from './components/chrome/footer';
-import { GutterContainer } from './components/chrome/gutter-container';
+import { GutterContainer, UserSelectGutter } from './components/chrome/gutter-container';
 import type { MoonLoader, SpinnerStyle } from './components/chrome/moon-loader';
 import { NotifyPanelComponent } from './components/chrome/notify-panel';
 import { BtwPanelComponent } from './components/panes/btw-panel';
@@ -68,7 +69,7 @@ export class TuiLayoutShell {
   private disposeLayoutEffect: (() => void) | undefined;
 
   constructor(footer: FooterComponent, dockSlots: readonly DockSlotContainer[] = []) {
-    this.footerWrap = new GutterContainer(CHROME_GUTTER, CHROME_GUTTER);
+    this.footerWrap = new UserSelectGutter(CHROME_GUTTER, CHROME_GUTTER, 'none');
     this.footerWrap.addChild(footer);
     this.dockSlots = dockSlots;
   }
@@ -110,6 +111,7 @@ export class TuiLayoutShell {
       });
       dockContainer.addChild(state.surveyContainer, { shrink: 0, minSize: 0 });
       const editorSlot = new VStack();
+      setLegacyUserSelect(editorSlot, 'contain');
       editorSlot.addChild(state.editorContainer, EDITOR_SLOT_ENTRY);
       dockContainer.addChild(editorSlot, EDITOR_SLOT_ENTRY);
       if (this.footerMounted) {
@@ -128,6 +130,7 @@ export class TuiLayoutShell {
       ui.setLayoutRoot(root);
       this.disposeLayoutEffect = ui.addLayoutEffect(() => {
         if (ui.getLayoutRoot() !== root) return;
+        state.transcriptContainer.syncAfterLayout();
         const stickyChanged = fullscreenView.updateStickyMessage();
         const dockOverflowChanged = consumeDockOverflowChange(state);
         if (stickyChanged || dockOverflowChanged) ui.requestRender();
@@ -246,14 +249,17 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
   });
 
   const transcriptContainer = new TranscriptContainer(CHROME_GUTTER, CHROME_GUTTER, ui);
-  const activityContainer = new GutterContainer(CHROME_GUTTER, CHROME_GUTTER);
+  const activityContainer = new UserSelectGutter(CHROME_GUTTER, CHROME_GUTTER, 'none');
   const queueContainer = new DockSlotContainer();
+  setLegacyUserSelect(queueContainer, 'contain');
   const queuePane = new QueuePaneComponent();
   const notifyPanelContainer = new DockSlotContainer();
+  setLegacyUserSelect(notifyPanelContainer, 'contain');
   const notifyPanel = new NotifyPanelComponent();
   const btwPanelContainer = new DockSlotContainer();
-  const surveyContainer = new GutterContainer(CHROME_GUTTER, CHROME_GUTTER);
-  const editorContainer = new GutterContainer(CHROME_GUTTER, CHROME_GUTTER);
+  setLegacyUserSelect(btwPanelContainer, 'contain');
+  const surveyContainer = new UserSelectGutter(CHROME_GUTTER, CHROME_GUTTER, 'none');
+  const editorContainer = new UserSelectGutter(CHROME_GUTTER, CHROME_GUTTER, 'contain');
   const editor = new CustomEditor(ui, {
     disablePasteBurst: initialAppState.disablePasteBurst ?? DEFAULT_TUI_CONFIG.disablePasteBurst,
   });

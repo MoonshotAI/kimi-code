@@ -5,10 +5,12 @@ import type {
   TuiMouseEvent,
   TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
+import { DOM_ELEMENT, type Box, type DomComponent } from '@moonshot-ai/pi-tui/dom';
 
 import {
   GutterContainer,
   type GutterLayout,
+  type GutterRows,
 } from '#/tui/components/chrome/gutter-container';
 import {
   DEFAULT_TRANSCRIPT_CONFIG,
@@ -64,9 +66,10 @@ interface ProjectionCache {
   readonly projections: readonly TranscriptProjection[];
   readonly viewChildren: readonly Component[];
   readonly viewSourceIndices: readonly number[];
+  readonly thoughts: readonly ThinkingComponent[];
 }
 
-export class TranscriptContainer implements Component, TranscriptGroupInteraction {
+export class TranscriptContainer implements DomComponent, TranscriptGroupInteraction {
   private readonly sourceChildren: Component[] = [];
   private readonly gutter: GutterContainer;
   private readonly inspector = new TranscriptItemInspector();
@@ -81,6 +84,7 @@ export class TranscriptContainer implements Component, TranscriptGroupInteractio
   private sourceVersion = 0;
   private projectionCache: ProjectionCache | undefined;
   private globalExpanded = false;
+  private layoutWidth = 80;
   private timeline: TimelineReader = new TurnTimeline();
   private host: TranscriptGroupingHost | undefined;
 
@@ -189,6 +193,28 @@ export class TranscriptContainer implements Component, TranscriptGroupInteractio
     return this.gutter.render(width);
   }
 
+  [DOM_ELEMENT](): Box {
+    this.ensureProjection();
+    this.syncExpandedGroups();
+    return this.gutter.element();
+  }
+
+  syncAfterLayout(): void {
+    const laidOut = this.getElementLayout() ?? this.getRenderedLayout();
+    const width = Math.max(1, laidOut?.contentWidth ?? this.layoutWidth);
+    if (width !== this.layoutWidth) {
+      this.layoutWidth = width;
+      for (const thought of this.ensureProjection().thoughts) thought.setLayoutWidth(width);
+    }
+    this.syncExpandedGroups();
+  }
+
+  private syncExpandedGroups(): void {
+    for (const group of this.groups.values()) {
+      if (group.isExpanded) group.syncElement(this.layoutWidth);
+    }
+  }
+
   handleMouse(event: TuiMouseEvent): TuiMouseDispatchResult | undefined {
     this.ensureProjection();
     return this.gutter.handleMouse(event);
@@ -197,6 +223,10 @@ export class TranscriptContainer implements Component, TranscriptGroupInteractio
   getRenderedLayout(): GutterLayout | undefined {
     this.ensureProjection();
     return this.gutter.getRenderedLayout();
+  }
+
+  getElementLayout(): GutterRows | undefined {
+    return this.gutter.getElementLayout();
   }
 
   toggleGroup(anchor: Component, fromBottom?: { readonly removedLines: number }): void {
@@ -309,6 +339,7 @@ export class TranscriptContainer implements Component, TranscriptGroupInteractio
     const cutoff = this.firstExpandableSourceIndex();
     const viewChildren: Component[] = [];
     const viewSourceIndices: number[] = [];
+    const thoughts: ThinkingComponent[] = [];
     const nextGroups = new Map<Component, TranscriptGroupComponent>();
     const nextRows = new Map<Component, TranscriptRowComponent>();
     for (const [index, projection] of projections.entries()) {
@@ -324,9 +355,11 @@ export class TranscriptContainer implements Component, TranscriptGroupInteractio
       if (projection.kind === 'single') {
         const { item } = projection;
         if (item.display instanceof ThinkingComponent) {
+          item.display.setLayoutWidth(this.layoutWidth);
           item.display.setFinishedForm(
             this.isOpenedOutsideGroup(item) ? { kind: 'opened', title: itemText(item) } : { kind: 'standalone' },
           );
+          thoughts.push(item.display);
         }
         viewChildren.push(item.display);
         viewSourceIndices.push(item.sourceIndex);
@@ -369,6 +402,7 @@ export class TranscriptContainer implements Component, TranscriptGroupInteractio
       projections,
       viewChildren,
       viewSourceIndices,
+      thoughts,
     };
     return this.projectionCache;
   }

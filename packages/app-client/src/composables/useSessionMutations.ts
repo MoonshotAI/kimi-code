@@ -3,7 +3,10 @@ import { getClientApi } from '../client/api';
 import { consumeDraftPromotionOnSessionChange } from '../client/draftPromotion';
 import { sessionReadScope } from '../client/observationScope';
 import { permissionsStore } from '../stores/permissions';
+import { promptStore } from '../stores/prompt';
 import { sessionsStore } from '../stores/sessions';
+import { settleDraftInputHistory } from './useInputHistory';
+import { useWorkspaceViews } from './useWorkspaceViews';
 
 const sessionRowRefreshBySession = new Map<string, Promise<void>>();
 
@@ -21,9 +24,15 @@ function mergeSessionRowDurable(sessionId: string, row: Partial<AppSession>, bef
 }
 
 export function useSessionMutations() {
+  const { activeWorkspaceId } = useWorkspaceViews();
+
   function setActiveSessionId(id: string | undefined): void {
     sessionReadScope.activate(id);
     consumeDraftPromotionOnSessionChange(id);
+    settleDraftInputHistory(id, {
+      workspaceId: activeWorkspaceId.value ?? undefined,
+      starting: promptStore().isStartingFirstPrompt,
+    });
     if (id === undefined) permissionsStore().enterDraft();
     sessionsStore().setActiveSessionId(id);
   }

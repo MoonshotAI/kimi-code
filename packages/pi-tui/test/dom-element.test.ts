@@ -67,6 +67,45 @@ describe("dom elements", () => {
 		assert.strictEqual(b.parent, null);
 	});
 
+	it("keeps one children array for the element's life, which changes as the children do", () => {
+		const [box, other] = [labeled("box"), labeled("other")];
+		const [a, b, c] = [labeled("a"), labeled("b"), labeled("c")];
+		const children = box.children;
+		other.append(c);
+
+		box.append(a, c, b, a);
+		assert.strictEqual(box.children, children);
+		assert.deepStrictEqual(names(children), ["c", "b", "a"]);
+		assert.deepStrictEqual(names(other.children), []);
+		box.replaceChildren(b);
+		assert.deepStrictEqual(names(children), ["b"]);
+		b.remove();
+		assert.deepStrictEqual(names(children), []);
+
+		const appended = labeled("appended");
+		other.append(c);
+		appended.append(b, c, b);
+		const kept = appended.children;
+		assert.deepStrictEqual(names(kept), ["c", "b"]);
+		assert.deepStrictEqual(names(other.children), []);
+		appended.replaceChildren();
+		appended.append(a);
+		assert.strictEqual(appended.children, kept);
+		assert.deepStrictEqual(names(kept), ["a"]);
+	});
+
+	it("appends none of the elements when one of them cannot go in the box", () => {
+		const [box, a, b] = [labeled("box"), labeled("a"), labeled("b")];
+		assert.throws(() => box.append(a, box));
+		assert.deepStrictEqual(names(box.children), []);
+		assert.strictEqual(a.parent, null);
+
+		box.append(a);
+		assert.throws(() => box.append(b, box));
+		assert.deepStrictEqual(names(box.children), ["a"]);
+		assert.strictEqual(b.parent, null);
+	});
+
 	it("removes an element from its parent, and does nothing for an element without one", () => {
 		const [box, child] = [labeled("box"), labeled("child")];
 		box.append(child);

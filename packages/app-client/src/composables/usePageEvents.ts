@@ -1,6 +1,5 @@
 import { STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
-import { traceClientEvent, traceKeyEvent } from '../lib/trace';
-import { getEventConn } from '../stores/connection';
+import { recoverConnection } from '../client/connectionRecovery';
 import { sessionViewsStore } from '../stores/sessionViews';
 import { sessionsStore } from '../stores/sessions';
 
@@ -23,24 +22,10 @@ function onUnreadStorageChange(event: StorageEvent): void {
   }
 }
 
-function recoverStaleConnection(): void {
-  const conn = getEventConn();
-  if (conn !== null && conn.health().stale) {
-    traceKeyEvent('ws:stale-reconnect', {
-      sessionId: sessionsStore().activeSessionId,
-      status: 'stale',
-    });
-    traceClientEvent('ws: stale socket on focus, reconnecting', {
-      activeSessionId: sessionsStore().activeSessionId,
-    });
-    conn.reconnect();
-  }
-}
-
 function onDocumentVisibilityChange(): void {
   if (document.visibilityState !== 'visible') return;
   clearActiveUnread();
-  recoverStaleConnection();
+  recoverConnection();
 }
 
 export function usePageEvents() {
@@ -49,15 +34,17 @@ export function usePageEvents() {
     const hasDocument = typeof document !== 'undefined';
     if (hasWindow) {
       window.addEventListener('storage', onUnreadStorageChange);
-      window.addEventListener('focus', recoverStaleConnection);
-      window.addEventListener('online', recoverStaleConnection);
+      window.addEventListener('focus', recoverConnection);
+      window.addEventListener('online', recoverConnection);
+      window.addEventListener('pageshow', recoverConnection);
     }
     if (hasDocument) document.addEventListener('visibilitychange', onDocumentVisibilityChange);
     return () => {
       if (hasWindow) {
         window.removeEventListener('storage', onUnreadStorageChange);
-        window.removeEventListener('focus', recoverStaleConnection);
-        window.removeEventListener('online', recoverStaleConnection);
+        window.removeEventListener('focus', recoverConnection);
+        window.removeEventListener('online', recoverConnection);
+        window.removeEventListener('pageshow', recoverConnection);
       }
       if (hasDocument) document.removeEventListener('visibilitychange', onDocumentVisibilityChange);
     };
