@@ -1840,7 +1840,6 @@ describe('BashTool background mode', () => {
         createTestEnv(),
         createTestCtx(),
         service,
-        stubToolPolicy(),
         stubConfig({ task: { bashTaskTimeoutS: 30 } }),
       );
 
@@ -1873,7 +1872,6 @@ describe('BashTool background mode', () => {
         createTestEnv(),
         createTestCtx(),
         service,
-        stubToolPolicy(),
         stubConfig({ task: { bashTaskTimeoutS: 60 } }),
       );
 
