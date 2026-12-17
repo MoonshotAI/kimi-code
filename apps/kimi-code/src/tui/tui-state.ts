@@ -27,6 +27,7 @@ import { DEFAULT_MARKDOWN_CONFIG, DEFAULT_TUI_CONFIG, resolveWheelScrollLines } 
 import { CHROME_GUTTER, DOCK_QUEUE_ROWS, DOCK_UPDATES_ROWS } from './constant/rendering';
 import type { TasksBrowserState } from './controllers/tasks-browser';
 import { currentTheme, type Theme } from './theme';
+import { documentTheme } from './theme/dom-color';
 import { TuiRendererSession } from './tui-renderer';
 import {
   INITIAL_LIVE_PANE,
@@ -144,6 +145,7 @@ export class TuiLayoutShell {
       }
       this.disposeLayoutEffect = ui.addLayoutEffect(() => {
         if (ui.getLayoutRoot() !== root) return;
+        if (ui instanceof TuiDomScreen) ui.document.theme = documentTheme(currentTheme.palette);
         state.transcriptContainer.syncAfterLayout();
         const stickyChanged = fullscreenView.updateStickyMessage();
         const dockOverflowChanged = consumeDockOverflowChange(state);
@@ -230,6 +232,7 @@ export interface TUIState {
     | 'cache-hint'
     | 'model-switch-confirm'
     | 'goal-start'
+    | 'report'
     | null;
   editorReplacementMounted: boolean;
   tasksBrowser: TasksBrowserState | undefined;

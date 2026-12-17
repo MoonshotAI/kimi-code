@@ -1,0 +1,310 @@
+import { isViewportTUI, Text, type Terminal, type TUI } from '@moonshot-ai/pi-tui';
+import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
+import chalk from 'chalk';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import type { SlashCommandHost } from '#/tui/commands/dispatch';
+import { showMcpServers } from '#/tui/commands/info';
+import { ReportDialog } from '#/tui/components/dialogs/report-dialog';
+import { UsagePanelComponent } from '#/tui/components/messages/usage-panel';
+import { createTUIState } from '#/tui/kimi-tui';
+import { currentTheme } from '#/tui/theme';
+import { darkColors, lightColors } from '#/tui/theme/colors';
+import { mountFooter, type TUIState } from '#/tui/tui-state';
+import type { AppState } from '#/tui/types';
+
+const WIDTH = 70;
+const HEIGHT = 20;
+
+function appState(fullscreen: boolean): AppState {
+  return {
+    model: 'test-model',
+    workDir: '/tmp/kimi-test',
+    additionalDirs: [],
+    sessionId: 'sess-1',
+    permissionMode: 'manual',
+    planMode: false,
+    inputMode: 'prompt',
+    swarmMode: false,
+    towerMode: false,
+    thinkingEffort: 'off',
+    contextUsage: 0,
+    contextTokens: 0,
+    maxContextTokens: 0,
+    isCompacting: false,
+    isReplaying: false,
+    streamingPhase: 'idle',
+    streamingStartTime: 0,
+    stepRetry: null,
+    theme: 'dark',
+    version: '0.0.0-test',
+    editorCommand: null,
+    notifications: { enabled: true, condition: 'unfocused' },
+    upgrade: { autoInstall: true },
+    transcript: { toolCallDensity: 'compact', thinking: 'grouped' },
+    availableModels: {},
+    availableProviders: {},
+    sessionTitle: null,
+    mcpServersSummary: null,
+    tuiMode: fullscreen ? 'fullscreen' : 'regular',
+    copyOnSelect: false,
+  };
+}
+
+async function start(fullscreen = true) {
+  const state = createTUIState({
+    initialAppState: appState(fullscreen),
+    startup: { continueLast: false, yolo: false, auto: false, plan: false },
+    tuiDom: true,
+  });
+  const vt = new VirtualTerminal(WIDTH, HEIGHT);
+  (state.ui as { terminal: Terminal }).terminal = vt;
+  mountFooter(state);
+  state.editorContainer.addChild(state.editor);
+  for (let line = 0; line < 30; line++) {
+    state.transcriptContainer.addChild(new Text(`transcript line ${line}`, 0, 0));
+  }
+  state.ui.setFocus(state.editor);
+  state.ui.start();
+  await vt.waitForRender();
+  return { state, vt };
+}
+
+function rows(vt: VirtualTerminal): string[] {
+  return vt.getViewport().map((row) => row.trimEnd());
+}
+
+async function settle(vt: VirtualTerminal, until: (screen: string[]) => boolean): Promise<string[]> {
+  for (let attempt = 0; attempt < 50; attempt++) {
+    await vt.waitForRender();
+    const screen = rows(vt);
+    if (until(screen)) return screen;
+  }
+  throw new Error(`the screen did not settle:\n${rows(vt).join('\n')}`);
+}
+
+function shows(text: string): (screen: readonly string[]) => boolean {
+  return (screen) => screen.some((row) => row.includes(text));
+}
+
+function hides(text: string): (screen: readonly string[]) => boolean {
+  return (screen) => !screen.some((row) => row.includes(text));
+}
+
+function find(screen: readonly string[], text: string): { x: number; y: number } {
+  const y = screen.findIndex((row) => row.includes(text));
+  if (y < 0) throw new Error(`no "${text}" on the screen:\n${screen.join('\n')}`);
+  return { x: screen[y]!.indexOf(text), y };
+}
+
+function pointer(vt: VirtualTerminal, code: number, x: number, y: number, final: 'M' | 'm'): void {
+  vt.sendInput(`\u001B[<${code};${x + 1};${y + 1}${final}`);
+}
+
+function report(lines: number): () => readonly string[] {
+  return () => Array.from({ length: lines }, (_, index) => currentTheme.fg('text', `report line ${index}`));
+}
+
+function hasSelection(ui: TUI): boolean {
+  return isViewportTUI(ui) && ui.hasActiveSelection();
+}
+
+function open(state: TUIState, lines: number, title = 'Report'): ReportDialog {
+  const dialog = new ReportDialog(state.ui as never, state, title, report(lines));
+  dialog.open();
+  return dialog;
+}
+
+let chalkLevel = chalk.level;
+
+beforeEach(() => {
+  chalkLevel = chalk.level;
+  chalk.level = 3;
+});
+
+afterEach(() => {
+  chalk.level = chalkLevel;
+  currentTheme.setPalette(darkColors);
+});
+
+describe('ReportDialog', () => {
+  it('opens a framed dialog over the screen, takes the keys, and gives them back to the input on Escape', async () => {
+    const { state, vt } = await start();
+    state.editor.setText('draft');
+    open(state, 3);
+    const screen = await settle(vt, shows('╭─ Report '));
+    const top = find(screen, '╭─ Report ');
+    expect(screen[top.y + 2]!.slice(top.x)).toMatch(/^│ {2}report line 0 +│$/);
+    expect(screen[top.y + 6]!.slice(top.x)).toMatch(/^╰─+ esc ─╯$/);
+    expect(state.editor.focused).toBe(false);
+    expect(state.activeDialog).toBe('report');
+
+    vt.sendInput('x');
+    vt.sendInput('\u001B');
+    await settle(vt, hides('╭─ Report '));
+    expect(state.ui.getFocusedComponent()).toBe(state.editor);
+    expect(state.editor.getText()).toBe('draft');
+    expect(state.activeDialog).toBeNull();
+    state.ui.stop();
+  });
+
+  it('replaces a report that is still open, and gives the keys back to the input when the new one closes', async () => {
+    const { state, vt } = await start();
+    open(state, 3, 'First');
+    await settle(vt, shows('╭─ First '));
+    open(state, 3, 'Second');
+    await settle(vt, (screen) => shows('╭─ Second ')(screen) && hides('╭─ First ')(screen));
+    expect(state.activeDialog).toBe('report');
+
+    vt.sendInput('\u001B');
+    await settle(vt, hides('╭─ Second '));
+    expect(state.ui.getFocusedComponent()).toBe(state.editor);
+    expect(state.activeDialog).toBeNull();
+    vt.sendInput('ok');
+    await vt.waitForRender();
+    expect(state.editor.getText()).toBe('ok');
+    state.ui.stop();
+  });
+
+  it('leaves another dialog marked active alone', async () => {
+    const { state, vt } = await start();
+    state.activeDialog = 'help';
+    open(state, 3);
+    await settle(vt, shows('╭─ Report '));
+    expect(state.activeDialog).toBe('help');
+    vt.sendInput('\u001B');
+    await settle(vt, hides('╭─ Report '));
+    expect(state.activeDialog).toBe('help');
+    state.ui.stop();
+  });
+
+  it('closes on Ctrl+C, a click on esc, and a click on the backdrop, but not after a drag out of it', async () => {
+    const { state, vt } = await start();
+    open(state, 3);
+    await settle(vt, shows('╭─ Report '));
+    vt.sendInput('\u0003');
+    await settle(vt, hides('╭─ Report '));
+
+    open(state, 3);
+    let screen = await settle(vt, shows('╭─ Report '));
+    const esc = find(screen, ' esc ');
+    pointer(vt, 0, esc.x + 1, esc.y, 'M');
+    pointer(vt, 0, esc.x + 1, esc.y, 'm');
+    await settle(vt, hides('╭─ Report '));
+
+    open(state, 3);
+    screen = await settle(vt, shows('╭─ Report '));
+    const line = find(screen, 'report line 1');
+    pointer(vt, 0, line.x, line.y, 'M');
+    pointer(vt, 32, 0, 0, 'M');
+    pointer(vt, 0, 0, 0, 'm');
+    screen = await settle(vt, shows('╭─ Report '));
+    expect(state.ui.getFocusedComponent()).not.toBe(state.editor);
+
+    pointer(vt, 0, 0, 0, 'M');
+    pointer(vt, 0, 0, 0, 'm');
+    await settle(vt, hides('╭─ Report '));
+    expect(state.ui.getFocusedComponent()).toBe(state.editor);
+    state.ui.stop();
+  });
+
+  it('clears a selection on the page when it opens, so Ctrl+C closes it instead of copying', async () => {
+    const { state, vt } = await start();
+    const line = find(rows(vt), 'transcript line 2');
+    pointer(vt, 0, line.x, line.y, 'M');
+    pointer(vt, 32, line.x + 10, line.y, 'M');
+    pointer(vt, 0, line.x + 10, line.y, 'm');
+    await vt.waitForRender();
+    expect(hasSelection(state.ui)).toBe(true);
+
+    open(state, 3);
+    await settle(vt, shows('╭─ Report '));
+    expect(hasSelection(state.ui)).toBe(false);
+    vt.sendInput('\u0003');
+    await settle(vt, hides('╭─ Report '));
+    state.ui.stop();
+  });
+
+  it('scrolls a long report with the arrows, the page keys, Home and End, and tells how much is below', async () => {
+    const { state, vt } = await start();
+    open(state, 30);
+    let screen = await settle(vt, shows('↑↓ scroll'));
+    expect(screen.join('\n')).toMatch(/╰─ ↓ 16 more ─+ ↑↓ scroll ─ esc ─╯/);
+    const firstShown = () => rows(vt).find((row) => row.includes('report line'))!.match(/report line (\d+)/)![1];
+
+    vt.sendInput('\u001B[B');
+    screen = await settle(vt, shows('↓ 15 more'));
+    vt.sendInput('\u001B[6~');
+    await settle(vt, shows('↓ 2 more'));
+    vt.sendInput('\u001B[F');
+    screen = await settle(vt, hides(' more '));
+    expect(screen.some((row) => row.includes('report line 29'))).toBe(true);
+    vt.sendInput('\u001B[H');
+    await settle(vt, shows('↓ 16 more'));
+    expect(firstShown()).toBe('0');
+    vt.sendInput('\u001B[A');
+    await settle(vt, shows('↓ 16 more'));
+    state.ui.stop();
+  });
+
+  it('closes when something else takes the keys, and leaves them there', async () => {
+    const { state, vt } = await start();
+    open(state, 3);
+    await settle(vt, shows('╭─ Report '));
+    const other = new Text('other', 0, 0);
+    state.ui.setFocus(other);
+    state.ui.requestRender();
+    await settle(vt, hides('╭─ Report '));
+    expect(state.ui.getFocusedComponent()).toBe(other);
+    expect(state.activeDialog).toBeNull();
+    state.ui.stop();
+  });
+
+  it('paints the new theme while it is open', async () => {
+    const { state, vt } = await start();
+    open(state, 3);
+    const screen = await settle(vt, shows('╭─ Report '));
+    const top = find(screen, '╭─ Report ');
+    const cell = (x: number, y: number) => vt.getCell(x, y);
+    const hex = (color: string) => Number.parseInt(color.slice(1), 16);
+    expect(cell(top.x, top.y).fg).toBe(hex(darkColors.primary));
+
+    currentTheme.setPalette(lightColors);
+    state.ui.requestRender();
+    for (let attempt = 0; attempt < 50 && cell(top.x, top.y).fg !== hex(lightColors.primary); attempt++) {
+      await vt.waitForRender();
+    }
+    expect(cell(top.x, top.y).fg).toBe(hex(lightColors.primary));
+    const text = find(rows(vt), 'report line 0');
+    expect(cell(text.x, text.y).fg).toBe(hex(lightColors.text));
+    state.ui.stop();
+  });
+});
+
+describe('/mcp', () => {
+  function host(state: TUIState): SlashCommandHost {
+    return {
+      session: { listMcpServers: async () => [] },
+      state,
+      showError: (message: string) => {
+        throw new Error(message);
+      },
+    } as unknown as SlashCommandHost;
+  }
+
+  it('opens a dialog on the DOM host', async () => {
+    const { state, vt } = await start();
+    const before = state.transcriptContainer.children.length;
+    await showMcpServers(host(state));
+    await settle(vt, shows('╭─ MCP '));
+    expect(state.transcriptContainer.children).toHaveLength(before);
+    state.ui.stop();
+  });
+
+  it('adds a card to the transcript in the regular mode', async () => {
+    const { state } = await start(false);
+    await showMcpServers(host(state));
+    expect(state.transcriptContainer.children.at(-1)).toBeInstanceOf(UsagePanelComponent);
+    (state.ui as TUI).stop();
+  });
+});

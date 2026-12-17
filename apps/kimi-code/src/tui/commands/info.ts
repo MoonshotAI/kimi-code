@@ -6,7 +6,9 @@ import type {
   SessionStatus,
   SessionUsage,
 } from '@moonshot-ai/kimi-code-sdk';
+import { TuiDomScreen } from '@moonshot-ai/pi-tui';
 
+import { ReportDialog } from '../components/dialogs/report-dialog';
 import { buildMcpStatusReportLines } from '../components/messages/mcp-status-panel';
 import { buildStatusReportLines } from '../components/messages/status-panel';
 import { buildUsageReportLines, UsagePanelComponent, type ManagedUsageReport } from '../components/messages/usage-panel';
@@ -175,9 +177,7 @@ export async function showUsage(host: SlashCommandHost): Promise<void> {
     managedUsage: managedUsage?.usage,
     managedUsageError: managedUsage?.error,
   };
-  const panel = new UsagePanelComponent(() => buildUsageReportLines(reportArgs), 'primary');
-  host.state.transcriptContainer.addChild(panel);
-  host.state.ui.requestRender();
+  showReport(host, ' Usage ', () => buildUsageReportLines(reportArgs));
 }
 
 export async function showStatusReport(host: SlashCommandHost): Promise<void> {
@@ -234,9 +234,7 @@ export async function showStatusReport(host: SlashCommandHost): Promise<void> {
       : undefined,
     managedWorkspaceError: managedWorkspace?.error,
   };
-  const panel = new UsagePanelComponent(() => buildStatusReportLines(reportArgs), 'primary', ' Status ');
-  host.state.transcriptContainer.addChild(panel);
-  host.state.ui.requestRender();
+  showReport(host, ' Status ', () => buildStatusReportLines(reportArgs));
 }
 
 export async function showMcpServers(host: SlashCommandHost): Promise<void> {
@@ -256,13 +254,17 @@ export async function showMcpServers(host: SlashCommandHost): Promise<void> {
   }
 
   const title = servers.length > 0 ? ` MCP (${servers.length}) ` : ' MCP ';
-  const panel = new UsagePanelComponent(
-    () => buildMcpStatusReportLines({ servers }),
-    'primary',
-    title,
-  );
-  host.state.transcriptContainer.addChild(panel);
-  host.state.ui.requestRender();
+  showReport(host, title, () => buildMcpStatusReportLines({ servers }));
+}
+
+function showReport(host: SlashCommandHost, title: string, buildLines: () => readonly string[]): void {
+  const { ui } = host.state;
+  if (ui instanceof TuiDomScreen) {
+    new ReportDialog(ui, host.state, title.trim(), buildLines).open();
+    return;
+  }
+  host.state.transcriptContainer.addChild(new UsagePanelComponent(buildLines, 'primary', title));
+  ui.requestRender();
 }
 
 async function loadSessionUsageReport(host: SlashCommandHost): Promise<SessionUsageResult> {

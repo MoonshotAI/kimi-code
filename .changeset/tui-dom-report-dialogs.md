@@ -1,0 +1,5 @@
+---
+"@moonshot-ai/kimi-code": patch
+---
+
+With the Beta `New fullscreen renderer` on (`/lab`), `/status`, `/usage` and `/mcp` open in a dialog over the conversation instead of adding a card to it.
