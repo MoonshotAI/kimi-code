@@ -125,6 +125,13 @@ let storage: Map<string, string>;
 let isMobileViewport = true;
 let menuDimensions = { modelWidth: 360, modelHeight: 305, permWidth: 390, permHeight: 180, ctxWidth: 268, ctxHeight: 210 };
 
+const originalUserAgent = window.navigator.userAgent;
+function stubMobileUa(): void {
+  Object.defineProperty(window.navigator, 'userAgent', {
+    configurable: true,
+    value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+  });
+}
 const origOffsetWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth');
 const origOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
 const origClientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
@@ -218,6 +225,7 @@ afterEach(() => {
   app?.unmount();
   app = undefined;
   host.remove();
+  Object.defineProperty(window.navigator, 'userAgent', { configurable: true, value: originalUserAgent });
   document.querySelectorAll('body > .sheet-root').forEach((el) => el.remove());
   if (origOffsetWidth) Object.defineProperty(HTMLElement.prototype, 'offsetWidth', origOffsetWidth);
   if (origOffsetHeight) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOffsetHeight);
@@ -846,6 +854,7 @@ describe('Composer toolbar popup viewport clamping', () => {
 
   it('opens the model bottom sheet with top search on mobile viewports instead of the anchored dropdown', async () => {
     isMobileViewport = true;
+    stubMobileUa();
     await mountComposer(360, 740);
 
     const modelPill = host.querySelector<HTMLElement>('.model-pill')!;
@@ -911,6 +920,7 @@ describe('Composer toolbar popup viewport clamping', () => {
 
   it('keeps the mobile model sheet open when the software keyboard resizes visualViewport and commits on scrim tap', async () => {
     isMobileViewport = true;
+    stubMobileUa();
     clientState.selectModel.mockClear();
     clientState.setThinking.mockClear();
     let onVisualResize: (() => void) | undefined;
@@ -948,6 +958,7 @@ describe('Composer toolbar popup viewport clamping', () => {
 
   it('discards staged mobile sheet selections on Escape while focus remains on the model pill', async () => {
     isMobileViewport = true;
+    stubMobileUa();
     await mountComposer(390, 844);
 
     const pill = host.querySelector<HTMLButtonElement>('.model-pill')!;

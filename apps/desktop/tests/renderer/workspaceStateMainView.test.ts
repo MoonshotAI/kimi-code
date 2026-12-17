@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { computed, nextTick, ref } from 'vue';
 
 import { DaemonApiError, type AppSession } from '@moonshot-ai/app-core/api';
@@ -656,6 +656,83 @@ describe('load() deep links', () => {
     expect(sessionShellStore().mainView).toBe('chat');
     expect(sessionsStore().activeSessionId).toBe('s1');
     expect(url.path()).toBe('/sessions/s1');
+    expect(url.added()).toBe(0);
+  });
+});
+
+describe('session admin on mobile devices', () => {
+  const IPHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+  const IPAD_UA = 'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+
+  function stubDevice(userAgent: string, maxTouchPoints: number): void {
+    vi.stubGlobal('navigator', Object.create(navigator, {
+      userAgent: { value: userAgent, configurable: true },
+      maxTouchPoints: { value: maxTouchPoints, configurable: true },
+    }));
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('lands an iPhone on the session list root instead of /admin/sessions when loaded via deep link', async () => {
+    stubDevice(IPHONE_UA, 5);
+    const { url, ws } = createState({
+      initialPath: '/admin/sessions',
+      sessions: [pooledSession('s1'), pooledSession('s2')],
+    });
+
+    await ws.load();
+
+    expect(sessionShellStore().mainView).toBe('chat');
+    expect(sessionsStore().activeSessionId).toBeUndefined();
+    expect(url.path()).toBe('/');
+    expect(url.added()).toBe(0);
+  });
+
+  it('keeps an iPhone on its current chat session when openSessionAdmin is invoked', async () => {
+    stubDevice(IPHONE_UA, 5);
+    const { url, ws } = await createBoundState({
+      initialPath: '/sessions/s1',
+      sessions: [pooledSession('s1')],
+      activeSessionId: 's1',
+    });
+
+    ws.openSessionAdmin();
+    await Promise.resolve();
+
+    expect(sessionShellStore().mainView).toBe('chat');
+    expect(sessionsStore().activeSessionId).toBe('s1');
+    expect(url.path()).toBe('/sessions/s1');
+    expect(url.added()).toBe(0);
+  });
+
+  it('redirects an iPhone back to the current session on external navigation to /admin/sessions', async () => {
+    stubDevice(IPHONE_UA, 5);
+    const { url, ws } = await createBoundState({
+      initialPath: '/sessions/s1',
+      sessions: [pooledSession('s1')],
+      activeSessionId: 's1',
+    });
+
+    await ws.sessionRouter().push('/admin/sessions');
+
+    await vi.waitFor(() => expect(url.path()).toBe('/sessions/s1'));
+    expect(sessionShellStore().mainView).toBe('chat');
+    expect(sessionsStore().activeSessionId).toBe('s1');
+  });
+
+  it('still opens /admin/sessions via deep link on an iPad', async () => {
+    stubDevice(IPAD_UA, 5);
+    const { url, ws } = createState({
+      initialPath: '/admin/sessions',
+      sessions: [pooledSession('s1'), pooledSession('s2')],
+    });
+
+    await ws.load();
+
+    expect(sessionShellStore().mainView).toBe('sessionAdmin');
+    expect(url.path()).toBe('/admin/sessions');
     expect(url.added()).toBe(0);
   });
 });

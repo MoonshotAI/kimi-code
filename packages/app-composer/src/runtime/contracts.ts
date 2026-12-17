@@ -72,6 +72,7 @@ export interface ComposerEditorApi extends TextFieldLike {
       range?: { start: number; end: number };
       reference: boolean;
     }[],
+    opts?: { focus?: boolean },
   ): void;
   insertAttachmentWithText(attrs: AttachmentAttrs, text: string, pos?: number, entry?: AttachmentEntry): void;
   activateAttachment(attId: string, index?: number): void;

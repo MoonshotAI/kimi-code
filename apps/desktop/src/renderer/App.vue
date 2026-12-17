@@ -44,8 +44,7 @@ import { AddWorkspaceDialog, WorkspaceEditDialog } from '@moonshot-ai/app-compon
 import { CliSessionImportDialog, ConfirmDialogHost, LinkCardHost, PastedTextDialog, WorktreeManageDialogHost, mountLinkCard, openPastedTextDialog, usePastedTextStats, type CliSessionImportDialogTrack } from '@moonshot-ai/app-components';
 import BrowserOverlayConfirmHost from './components/browser-overlay/BrowserOverlayConfirmHost.vue';
 import BrowserOverlayHostConfirm from './components/browser-overlay/BrowserOverlayHostConfirm.vue';
-import { MobileTopBar } from '@moonshot-ai/app-components';
-import MobileSwitcherSheet from './components/mobile/MobileSwitcherSheet.vue';
+import MobileAppShell from './components/mobile/MobileAppShell.vue';
 import MobileSettingsSheet from './components/mobile/MobileSettingsSheet.vue';
 import OnboardingWizard from './components/onboarding/OnboardingWizard.vue';
 import { GlobalLoading } from '@moonshot-ai/app-components';
@@ -241,12 +240,13 @@ const { browseFs, searchFs, getFsHome, mkdirFs, fetchWorkspaceProjectConfigDirs 
 const {
   mobileWorkspaceGroups,
   pinnedSessions,
+  pinnedEntries,
   attentionBySession,
   attentionByWorkspace,
   activeLastTurnReason,
   activeSessionTitle,
 } = useSessionViews();
-const { togglePinSession } = usePinnedOrdering();
+const { togglePinSession, togglePinWorkspace } = usePinnedOrdering();
 const { models, activeModels } = storeToRefs(modelsStore());
 const { pending: modelSwitchConfirmPending } = storeToRefs(modelSwitchConfirmStore());
 const { pending: effortSwitchConfirmPending } = storeToRefs(effortSwitchStore());
@@ -352,6 +352,11 @@ function togglePinFromHeader(id: string): void {
     sidebarRef.value?.revealPinnedSection();
   }
   togglePinSession(id);
+}
+
+function toggleSessionUnread(id: string): void {
+  if (client.unreadBySession.value[id]) sessionViewsStore().clearUnread(id);
+  else sessionViewsStore().markManualUnread(id);
 }
 
   const activeDisplayStatus = computed<SessionDisplayStatus>(() => {
@@ -1476,7 +1481,6 @@ function onMobileFocusGoal(): void {
 
 const {
   showOnboarding,
-  showMobileSwitcher,
   showMobileSettings,
   showLogin,
   showAddWorkspace,
@@ -2583,6 +2587,30 @@ function handleSelectSession(selection: {
   });
 }
 
+const mobileChatVisible = ref(false);
+const mobileAppShellRef = ref<InstanceType<typeof MobileAppShell> | null>(null);
+const mobileAddWorkspaceError = ref<string | null>(null);
+
+function handleMobileSelectSession(sessionId: string): void {
+  handleSelectSession({ sessionId, source: 'sidebar' });
+}
+
+function handleMobileNewSession(): void {
+  runShortcutAction('newSession', 'button');
+}
+
+async function handleMobileAddWorkspaces(paths: string[]): Promise<boolean> {
+  mobileAddWorkspaceError.value = null;
+  for (const root of paths) {
+    const added = await addWorkspace(root);
+    if (!added) {
+      mobileAddWorkspaceError.value = t('workspace.addFailed');
+      return false;
+    }
+  }
+  return true;
+}
+
 function openPr(url: string): void {
   if (!url) return;
   window.open(url, '_blank', 'noopener');
@@ -2650,19 +2678,55 @@ function openPr(url: string): void {
       />
     </template>
 
-    <!-- Mobile navigation: slim top bar (switcher + settings sheets). -->
-    <MobileTopBar
+    <MobileAppShell
       v-else
-      :workspace="visibleWorkspace"
+      ref="mobileAppShellRef"
+      :groups="mobileWorkspaceGroups"
+      :flat-sessions="flatSessions"
+      :pinned-sessions="pinnedSessions"
+      :pinned-entries="pinnedEntries"
+      :flat-has-more="flatSessionsHasMore"
+      :flat-loading-more="flatSessionsLoadingMore"
+      :active-workspace-id="activeWorkspaceId"
+      :active-id="activeSessionId"
+      :main-view="mainView"
+      :attention-by-session="attentionBySession"
+      :unread-by-session="client.unreadBySession.value"
+      :pinned-ids="pinnedSessionIds"
+      :status="status"
       :session-title="activeSessionTitle"
-      :status="activeDisplayStatus"
-      @open-switcher="showMobileSwitcher = true"
-      @open-settings="runShortcutAction('openSettings', 'button')"
+      :workspace-name="visibleWorkspace?.name ?? ''"
+      :user-avatar="managedUserInfo?.avatar ?? ''"
+      :add-project-error="mobileAddWorkspaceError"
+      :add-workspaces="handleMobileAddWorkspaces"
+      :browse-fs="(path, signal) => browseFs(path, signal)"
+      :search-fs="(root, query, signal) => searchFs(root, query, signal)"
+      :get-fs-home="getFsHome"
+      :mkdir-fs="mkdirFs"
+      @update:chat-visible="mobileChatVisible = $event"
+      @select-session="handleMobileSelectSession"
+      @new-session="handleMobileNewSession"
+      @create-in-workspace="handleCreateSessionInWorkspace"
+      @rename-session="(id, title) => renameSession(id, title)"
+      @archive-session="(id) => void archiveSessionWithToast(id)"
+      @delete-session="(id) => void deleteSessionWithToast(id)"
+      @delete-workspace="(id) => void confirmDeleteWorkspace(id)"
+      @rename-workspace="(id, name) => void saveWorkspace({ id, name })"
+      @load-more="(id) => void loadMoreSessions(id)"
+      @ensure-flat-sessions="void ensureFlatSessions()"
+      @load-more-flat-sessions="void loadMoreFlatSessions()"
+      @open-settings="showMobileSettings = true"
+      @set-permission="setPermission($event)"
+      @toggle-pin="togglePinFromHeader($event)"
+      @toggle-pin-workspace="togglePinWorkspace"
+      @toggle-unread="toggleSessionUnread"
+      @fork="void client.forkSession()"
+      @open-side-chat="toggleBtwPanel"
     />
 
     <ConversationPane
       ref="conversationPaneRef"
-      v-show="mainView === 'chat'"
+      v-show="mainView === 'chat' && (!isMobile || mobileChatVisible)"
       :mobile="isMobile"
       :right-panel-open="panel.panelVisible.value"
       :conversation-width="panel.conversationWidth.value"
@@ -2680,7 +2744,7 @@ function openPr(url: string): void {
       :panel-tabs="panel.panelTabs.value"
       :available-tabs="sessionInfoAvailableTabs"
       @select-workspace="handleDraftWorkspaceSelect($event)"
-      @add-workspace="requestWorkspaceDialog()"
+      @add-workspace="isMobile ? mobileAppShellRef?.openAddProject() : requestWorkspaceDialog()"
       @open-pr="openPr"
       @open-diff="panel.openDiffDetail"
       @activate-tab="panel.activateTab"
@@ -2946,33 +3010,6 @@ function openPr(url: string): void {
     <PastedTextDialog />
     <LinkCardHost />
 
-    <!-- Mobile switcher bottom-sheet: workspace groups + sessions (mirrors the
-         desktop sidebar) -->
-    <MobileSwitcherSheet
-      v-if="isMobile"
-      v-model="showMobileSwitcher"
-      :groups="mobileWorkspaceGroups"
-      :flat-sessions="flatSessions"
-      :pinned-sessions="pinnedSessions"
-      :flat-has-more="flatSessionsHasMore"
-      :flat-loading-more="flatSessionsLoadingMore"
-      :active-workspace-id="activeWorkspaceId"
-      :active-id="activeSessionId"
-      :attention-by-session="attentionBySession"
-      :attention-by-workspace="attentionByWorkspace"
-      @select="handleSelectSession($event)"
-      @create="runShortcutAction('newSession', 'button')"
-      @create-in-workspace="handleCreateSessionInWorkspace($event)"
-      @add-workspace="requestWorkspaceDialog()"
-      @rename="(id, title) => renameSession(id, title)"
-      @archive="void archiveSessionWithToast($event)"
-      @delete="void deleteSessionWithToast($event)"
-      @delete-workspace="confirmDeleteWorkspace($event)"
-      @load-more="(id) => void loadMoreSessions(id)"
-      @ensure-flat-sessions="void ensureFlatSessions()"
-      @load-more-flat-sessions="void loadMoreFlatSessions()"
-    />
-
     <!-- Mobile settings bottom-sheet: session controls + app prefs + auth -->
     <MobileSettingsSheet
       v-if="isMobile"
@@ -3003,6 +3040,9 @@ function openPr(url: string): void {
       @set-permission="setPermission($event)"
       @set-color-scheme="setColorSchemeFromSettings($event, 'mobile_settings')"
       @set-font-scale="setFontScaleFromSettings($event, 'mobile_settings')"
+      :notify="notifyEnabled"
+      :notify-permission="notifyPermission"
+      @set-notify="setNotifyEnabled($event)"
       @login="() => { showMobileSettings = false; openLogin(); }"
       @logout="confirmLogout"
     />
@@ -3211,7 +3251,7 @@ function openPr(url: string): void {
 
 .app.mobile {
   grid-template-columns: 1fr;
-  grid-template-rows: auto 1fr;
+  grid-template-rows: minmax(0, 1fr);
 }
 
 .terminal-panel {
