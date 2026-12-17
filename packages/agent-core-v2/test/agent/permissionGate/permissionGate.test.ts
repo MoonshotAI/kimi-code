@@ -327,20 +327,20 @@ describe('AgentPermissionGate', () => {
   }
 
   it.each([
-    [false, 'yolo', 'Bash', fallbackAsk, undefined, false, 1],
-    [true, 'manual', 'Bash', fallbackAsk, undefined, false, 1],
-    [true, 'yolo', 'Write', fallbackAsk, undefined, false, 1],
-    [true, 'yolo', 'Edit', modeApproval, fallbackAsk, false, 0],
-    [true, 'yolo', 'Bash', denyPolicy, undefined, false, 0],
-    [true, 'auto', 'Bash', modeApproval, allowPolicy('default-tool-approve'), false, 0],
-    [true, 'yolo', 'Bash', fallbackAsk, undefined, true, 0],
-    [true, 'yolo', 'Bash', configuredAsk, undefined, false, 1],
-    [true, 'auto', 'Bash', modeApproval, configuredAsk, true, 0],
-    [true, 'auto', 'Bash', modeApproval, fallbackAsk, true, 0],
-    [true, 'yolo', 'mcp__fs__write_file', modeApproval, fallbackAsk, true, 0],
-  ] satisfies Array<[boolean, PermissionMode, string, PermissionPolicyEvaluation, PermissionPolicyEvaluation | undefined, boolean, number]>)(
-    'reviews tool=%s mode=%s policy=%s -> %s',
-    async (enabled, nextMode, tool, policy, manualPolicy, expected, expectedHumanAsks) => {
+    [false, 'yolo', 'Bash', fallbackAsk, undefined, false, 1, 'fallback ask'],
+    [true, 'manual', 'Bash', fallbackAsk, undefined, false, 1, 'fallback ask'],
+    [true, 'yolo', 'Write', fallbackAsk, undefined, false, 1, 'fallback ask'],
+    [true, 'yolo', 'Edit', modeApproval, fallbackAsk, false, 0, 'mode approval with manual fallback'],
+    [true, 'yolo', 'Bash', denyPolicy, undefined, false, 0, 'explicit deny'],
+    [true, 'auto', 'Bash', modeApproval, allowPolicy('default-tool-approve'), false, 0, 'mode approval with manual allow'],
+    [true, 'yolo', 'Bash', fallbackAsk, undefined, true, 0, 'fallback ask'],
+    [true, 'yolo', 'Bash', configuredAsk, undefined, false, 1, 'configured ask'],
+    [true, 'auto', 'Bash', modeApproval, configuredAsk, true, 0, 'mode approval with manual configured ask'],
+    [true, 'auto', 'Bash', modeApproval, fallbackAsk, true, 0, 'mode approval with manual fallback'],
+    [true, 'yolo', 'mcp__fs__write_file', modeApproval, fallbackAsk, true, 0, 'mode approval with manual fallback'],
+  ] satisfies Array<[boolean, PermissionMode, string, PermissionPolicyEvaluation, PermissionPolicyEvaluation | undefined, boolean, number, string]>)(
+    'review enabled=$0 mode=$1 tool=$2 policy=$7',
+    async (enabled, nextMode, tool, policy, manualPolicy, expected, expectedHumanAsks, _label) => {
       autoReviewEnabled = enabled;
       mode = nextMode;
       policyResult = policy;
