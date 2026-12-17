@@ -1,5 +1,14 @@
 import { AltScreenModes, BEGIN_SYNCHRONIZED_OUTPUT, END_SYNCHRONIZED_OUTPUT } from "./alt-screen-modes.ts";
 import {
+	DOUBLE_CLICK_INTERVAL_MS,
+	type SelectionModel,
+	type SelectionRange,
+	selectionColumns,
+	TextSelection,
+	topPaddingDelta,
+	wordAround,
+} from "./alt-screen-selection.ts";
+import {
 	AltScreenSearchComponent,
 	AltScreenSearchIndex,
 	type AltScreenSearchMatch,
@@ -38,12 +47,15 @@ import {
 import {
 	type Component,
 	Container,
+	compositeOverlayPatches,
 	compositeTuiLine,
 	dispatchMouseEvent,
 	type LayoutEffect,
 	type OverlayHandle,
+	overlayViewportStart,
 	retargetMouseEvent,
 	SEGMENT_RESET,
+	type ScreenPatch,
 	TuiBase,
 	type TuiMouseButton,
 	type TuiMouseDispatchResult,
@@ -57,7 +69,6 @@ import {
 	extractAnsiCode,
 	getGraphemeCellRange,
 	getOsc8LinkAtColumn,
-	getWordSegmenter,
 	sliceByColumn,
 	stripTerminalSequences,
 	truncateToWidth,
@@ -73,13 +84,7 @@ const ALT_WHEEL_SCROLL_MULTIPLIER = 5;
 export const MAX_CACHED_OFFSCREEN_KITTY_IMAGES = 16;
 const MAX_CACHED_OFFSCREEN_KITTY_TRANSMISSION_BYTES = 32 * 1024 * 1024;
 const MAX_CACHED_OFFSCREEN_KITTY_DECODED_BYTES = 64 * 1024 * 1024;
-const DOUBLE_CLICK_INTERVAL_MS = 500;
 const COPY_ERROR_FLASH_DURATION_MS = 5000;
-// Regular mode delegates double-click selection to the terminal emulator. Fullscreen owns mouse selection,
-// so it uses iTerm2's default "characters considered part of a word" set:
-// https://github.com/gnachman/iTerm2/blob/7f4ff739721f95d0b93003d8701c4523a7edf261/sources/Settings/iTermPreferences.m#L743
-const TERMINAL_WORD_SELECTION_JOINERS = new Set(["/", "-", "+", "\\", "~", "_", "."]);
-const wordSegmenter = getWordSegmenter();
 
 interface CachedKittyImage {
 	transmissionGeneration: number;
@@ -94,7 +99,12 @@ export interface ImageFrame {
 	readonly drawImagesLast: boolean;
 }
 
-interface SelectionPoint {
+export interface ChangedRows {
+	readonly any: boolean;
+	has(row: number): boolean;
+}
+
+export interface SelectionPoint {
 	row: number;
 	col: number;
 	scrollView?: ScrollView;
@@ -102,20 +112,13 @@ interface SelectionPoint {
 	boundary?: boolean;
 }
 
-interface SelectionRange {
-	start: SelectionPoint;
-	end: SelectionPoint;
-}
-
-type SelectionGranularity = "character" | "word" | "line";
-
-interface ClickTarget {
-	timestamp: number;
-	count: number;
-	row: number;
-	scrollView?: ScrollView;
-	wordStart: number;
-	wordEnd: number;
+export interface ScreenSelection {
+	readonly start: SelectionPoint;
+	readonly end: SelectionPoint;
+	readonly firstRow: number;
+	readonly endRow: number;
+	readonly firstColumn: number;
+	readonly endColumn: number;
 }
 
 interface SgrMouseEvent {
@@ -162,14 +165,208 @@ interface ActiveSearch {
 	selectionMode: SearchSelectionMode;
 }
 
-interface SearchHighlightRange {
+export interface SearchHighlightRange {
 	startCol: number;
 	endCol: number;
 	current: boolean;
 }
 
+/**
+ * `layout` and `content` are in content rows, and the screen shows content row `contentOffset` at its top: an overlay
+ * that reaches below the screen pushes the content up. The search highlights, scroll-to-end indicator, overlays,
+ * selection and flashes are in screen rows.
+ */
+export interface ScreenFrame {
+	readonly layout: LayoutFrame;
+	readonly width: number;
+	readonly height: number;
+	readonly content: readonly string[];
+	readonly contentOffset: number;
+	readonly searchHighlights: ReadonlyMap<number, readonly SearchHighlightRange[]>;
+	readonly scrollToEndIndicator: ScreenPatch | undefined;
+	readonly overlays: readonly ScreenPatch[];
+	readonly selection: ScreenSelection | undefined;
+	readonly flashes: readonly ScreenPatch[];
+}
+
+const NO_SEARCH_HIGHLIGHTS: ReadonlyMap<number, readonly SearchHighlightRange[]> = new Map();
+
 function sanitizeSearchQuery(query: string): string {
 	return query.replace(/\r\n|[\r\n\t]/g, " ");
+}
+
+interface ScreenSelectionSource {
+	readonly terminal: Terminal;
+	layout(): LayoutFrame | undefined;
+	lines(): readonly string[];
+	hasOverlay(): boolean;
+}
+
+class ScreenSelectionModel implements SelectionModel<SelectionPoint> {
+	private readonly source: ScreenSelectionSource;
+	private readonly linesBeforeEffects = new Map<ScrollView, readonly string[]>();
+
+	constructor(source: ScreenSelectionSource) {
+		this.source = source;
+	}
+
+	pressAt(x: number, y: number): SelectionPoint {
+		const layout = this.source.layout();
+		const scrollView = !this.source.hasOverlay() && layout ? getScrollViewsAt(layout, x, y)[0] : undefined;
+		return this.pointIn(x, y, scrollView);
+	}
+
+	pointAt(x: number, y: number, anchor: SelectionPoint): SelectionPoint {
+		return this.pointIn(x, y, anchor.scrollView);
+	}
+
+	scrollViewOf(point: SelectionPoint): ScrollView | undefined {
+		return point.scrollView;
+	}
+
+	compare(a: SelectionPoint, b: SelectionPoint): number | undefined {
+		return a.scrollView === b.scrollView ? a.row - b.row || a.col - b.col : undefined;
+	}
+
+	wordAt(point: SelectionPoint): SelectionRange<SelectionPoint> | undefined {
+		const word = wordAround(stripTerminalSequences(this.sourceLine(point)), point.col, visibleWidth);
+		return word && { start: { ...point, col: word.start }, end: { ...point, col: word.end, boundary: true } };
+	}
+
+	lineAt(point: SelectionPoint): SelectionRange<SelectionPoint> {
+		return {
+			start: { ...point, col: 0 },
+			end: { ...point, col: visibleWidth(this.sourceLine(point)), boundary: true },
+		};
+	}
+
+	textOf(selection: SelectionRange<SelectionPoint>): string | undefined {
+		let sourceLines = this.source.lines();
+		if (selection.start.scrollView) {
+			const layout = this.source.layout();
+			if (!layout) return undefined;
+			const contentLines = getScrollViewBox(layout, selection.start.scrollView)?.scrollContentLines?.();
+			if (!contentLines) return undefined;
+			sourceLines = contentLines;
+		}
+		const lines: string[] = [];
+		for (let row = selection.start.row; row <= selection.end.row; row++) {
+			const line = sourceLines[row] ?? "";
+			const lineWidth = visibleWidth(line);
+			const columns = selectionColumns(row, selection, lineWidth, (column) => getGraphemeCellRange(line, column));
+			lines.push(
+				stripTerminalSequences(
+					sliceByColumn(line, columns.start, Math.max(0, columns.end - columns.start), true),
+				).trimEnd(),
+			);
+		}
+		const text = lines.join("\n");
+		return text.length === 0 ? undefined : text;
+	}
+
+	linkAt(x: number, y: number): string | undefined {
+		const { terminal } = this.source;
+		return getOsc8LinkAtColumn(
+			this.source.lines()[Math.max(0, Math.min(terminal.rows - 1, y))] ?? "",
+			Math.max(0, Math.min(terminal.columns - 1, x)),
+		);
+	}
+
+	beforeEffects(points: readonly SelectionPoint[], layout: LayoutFrame): void {
+		this.linesBeforeEffects.clear();
+		for (const { scrollView } of points) {
+			const lines = scrollView && getScrollViewBox(layout, scrollView)?.scrollContentLines?.();
+			if (lines) this.linesBeforeEffects.set(scrollView, lines);
+		}
+	}
+
+	afterEffects(points: readonly SelectionPoint[], layout: LayoutFrame): Map<SelectionPoint, SelectionPoint> {
+		const moved = new Map<SelectionPoint, SelectionPoint>();
+		for (const [scrollView, before] of this.linesBeforeEffects) {
+			const after = getScrollViewBox(layout, scrollView)?.scrollContentLines?.();
+			const delta = after ? topPaddingDelta(before, after) : 0;
+			if (delta === 0) continue;
+			for (const point of points) {
+				if (point.scrollView === scrollView) moved.set(point, { ...point, row: Math.max(0, point.row + delta) });
+			}
+		}
+		return moved;
+	}
+
+	onScreen(selection: SelectionRange<SelectionPoint>, layout: LayoutFrame, height: number): ScreenSelection | undefined {
+		const { columns } = this.source.terminal;
+		const scrollView = selection.start.scrollView;
+		if (!scrollView) {
+			return {
+				start: { ...selection.start },
+				end: { ...selection.end },
+				firstRow: 0,
+				endRow: height,
+				firstColumn: 0,
+				endColumn: columns,
+			};
+		}
+		const box = getScrollViewBox(layout, scrollView);
+		if (!box) return undefined;
+		return {
+			start: {
+				...selection.start,
+				row: box.rect.y + selection.start.row - scrollView.scrollTop,
+				col: box.rect.x + selection.start.col,
+			},
+			end: {
+				...selection.end,
+				row: box.rect.y + selection.end.row - scrollView.scrollTop,
+				col: box.rect.x + selection.end.col,
+			},
+			firstRow: Math.max(0, box.rect.y, box.clip.y),
+			endRow: Math.min(height, box.rect.y + box.rect.height, box.clip.y + box.clip.height),
+			firstColumn: Math.max(0, box.rect.x, box.clip.x),
+			endColumn: Math.min(columns, box.rect.x + box.rect.width, box.clip.x + box.clip.width),
+		};
+	}
+
+	private pointIn(x: number, y: number, scrollView: ScrollView | undefined): SelectionPoint {
+		if (scrollView) {
+			const point = this.scrollPointIn(scrollView, x, y);
+			if (point) return point;
+		}
+		const { terminal } = this.source;
+		return {
+			row: Math.max(0, Math.min(terminal.rows - 1, y)),
+			col: Math.max(0, Math.min(terminal.columns - 1, x)),
+		};
+	}
+
+	private scrollPointIn(scrollView: ScrollView, x: number, y: number): SelectionPoint | undefined {
+		const layout = this.source.layout();
+		if (!layout) return undefined;
+		const box = getScrollViewBox(layout, scrollView);
+		if (!box || box.rect.height <= 0 || box.clip.height <= 0) return undefined;
+		const visibleTop = Math.max(0, box.rect.y, box.clip.y);
+		const visibleBottom = Math.min(
+			this.source.terminal.rows - 1,
+			box.rect.y + box.rect.height - 1,
+			box.clip.y + box.clip.height - 1,
+		);
+		if (visibleBottom < visibleTop) return undefined;
+		const pointerRow = Math.max(visibleTop, Math.min(visibleBottom, y));
+		const maxContentRow = Math.max(0, (box.scrollContentLines?.().length ?? 1) - 1);
+		return {
+			row: Math.max(0, Math.min(maxContentRow, scrollView.scrollTop + pointerRow - box.rect.y)),
+			col: Math.max(0, Math.min(box.rect.width - 1, x - box.rect.x)),
+			scrollView,
+		};
+	}
+
+	private sourceLine(point: SelectionPoint): string {
+		const layout = this.source.layout();
+		if (point.scrollView && layout) {
+			const lines = getScrollViewBox(layout, point.scrollView)?.scrollContentLines?.();
+			if (lines) return lines[point.row] ?? "";
+		}
+		return this.source.lines()[point.row] ?? "";
+	}
 }
 
 export interface TuiAltScreenOptions {
@@ -219,7 +416,6 @@ function terminalPastesOnRightClick(): boolean {
 export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	readonly mode = "fullscreen" as const;
 	readonly [VIEWPORT_TUI] = true as const;
-	protected previousScreen: string[] = [];
 	private layoutRoot: Component | undefined;
 	private currentLayout: LayoutFrame | undefined;
 	private readonly layoutEffects = new LayoutEffects();
@@ -230,21 +426,13 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	private imageProtocol: ImageProtocol = null;
 	private savedCapabilities?: TerminalCapabilities;
 	private readonly uploadedKittyImages = new Map<number, CachedKittyImage>();
-	private selectionAnchor?: SelectionPoint;
-	private selectionFocus?: SelectionPoint;
-	private selectionGranularity: SelectionGranularity = "character";
-	private selectionInitialRange?: SelectionRange;
-	private lastClick?: ClickTarget;
 	private selectionDragPointer?: { x: number; y: number };
 	private selectionAutoScrollDirection: -1 | 0 | 1 = 0;
 	private selectionAutoScrollTimer?: NodeJS.Timeout;
-	private selectionPressActive = false;
 	private scrollbarDrag?: ScrollbarDrag;
 	private scrollbarHover?: ScrollView;
 	private scrollToEndIndicatorRect?: ScrollToEndIndicatorRect;
 	private activeSearch?: ActiveSearch;
-	private pressedUrl?: string;
-	private selectionDragged = false;
 	private mouseCapture?: TuiMouseDispatchTarget;
 	private mousePressTarget?: TuiMouseDispatchTarget;
 	private mousePressPoint?: { x: number; y: number };
@@ -259,8 +447,8 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	private refocusMouseGuardUntil?: number;
 	private readonly wheelScroll: WheelScrollAccelerator;
 	private readonly refocusMouseGuardMs: number;
-	private readonly searchMatchStyle: (text: string) => string;
-	private readonly searchCurrentMatchStyle: (text: string) => string;
+	protected readonly searchMatchStyle: (text: string) => string;
+	protected readonly searchCurrentMatchStyle: (text: string) => string;
 	private readonly searchNavigationButtonStyle: (text: string, hovered: boolean) => string;
 	private readonly scrollToEndIndicator?: () => string;
 	private readonly openUrl?: (url: string) => void;
@@ -319,18 +507,19 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	}
 
 	hasActiveSelection(): boolean {
-		return this.getActiveSelectionText() !== undefined;
+		return this.textSelection.text() !== undefined;
 	}
 
 	async copyActiveSelectionToClipboard(): Promise<boolean> {
-		const text = this.getActiveSelectionText();
+		const text = this.textSelection.text();
 		if (!text) return false;
 		return this.copyTextToClipboard(text);
 	}
 
 	resetTextSelection(): void {
-		this.clearTextSelection();
-		this.lastClick = undefined;
+		this.stopSelectionAutoScroll();
+		this.textSelection.clear();
+		this.textSelection.forgetClicks();
 	}
 
 	setLayoutRoot(component: Component | undefined): void {
@@ -375,8 +564,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	}
 
 	protected override beforeTerminalStart(): void {
-		this.stopSelectionAutoScroll();
-		this.selectionPressActive = false;
+		this.resetTextSelection();
 		this.stopScrollbarHover();
 		this.stopScrollbarDrag();
 		this.flashes.dispose();
@@ -388,13 +576,6 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 			setCapabilities({ ...capabilities, images: null });
 			this.invalidate();
 		}
-		this.selectionAnchor = undefined;
-		this.selectionFocus = undefined;
-		this.selectionGranularity = "character";
-		this.selectionInitialRange = undefined;
-		this.lastClick = undefined;
-		this.pressedUrl = undefined;
-		this.selectionDragged = false;
 		this.clearComponentMouseGesture();
 		this.lastComponentClick = undefined;
 		this.resetRenderState();
@@ -404,7 +585,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	protected override beforeTerminalStop(_options: TuiStopOptions): void {
 		this.closeSearch();
 		this.stopSelectionAutoScroll();
-		this.selectionPressActive = false;
+		this.textSelection.stopPressing();
 		this.stopScrollbarHover();
 		this.stopScrollbarDrag();
 		this.clearComponentMouseGesture();
@@ -439,7 +620,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		return this.imageProtocol === "kitty" ? deleteAllKittyImages() : "";
 	}
 
-	private prepareKittyScreen(screen: string[]): { lines: string[]; evictedImageDeletion: string } {
+	private prepareKittyScreen(screen: readonly string[]): { lines: string[]; evictedImageDeletion: string } {
 		const visibleImageIds = new Set<number>();
 		const lines = screen.map((line) => {
 			const placement = getKittyImagePlacement(line);
@@ -489,20 +670,29 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		return { lines, evictedImageDeletion };
 	}
 
-	protected prepareImageFrame(screen: string[], fullRedraw: boolean): ImageFrame {
-		const changedRows = screen.map((line, row) => line !== this.previousScreen[row]);
-		const imageAnchorsNeedRedraw = screen.some(
-			(line, row) => changedRows[row] && (isImageLine(line) || isImageLine(this.previousScreen[row] ?? "")),
-		);
+	protected prepareImageFrame(
+		screen: readonly string[],
+		previous: readonly string[],
+		fullRedraw: boolean,
+		changedRows: ChangedRows,
+	): ImageFrame {
+		const imageAnchorsNeedRedraw =
+			changedRows.any &&
+			screen.some((line, row) => {
+				const previousLine = previous[row] ?? "";
+				if (line.length === 0 && previousLine.length === 0) return false;
+				return changedRows.has(row) && (isImageLine(line) || isImageLine(previousLine));
+			});
 		const imageCellsNeedRedraw =
 			!imageAnchorsNeedRedraw &&
 			this.imageProtocol === "kitty" &&
-			changedRows.some(Boolean) &&
+			changedRows.any &&
 			screen.some((line, row) => {
 				const placementRows = getKittyImagePlacementRows(line);
 				if (placementRows === undefined) return false;
-				for (let coveredRow = row; coveredRow < row + placementRows; coveredRow++) {
-					if (changedRows[coveredRow]) return true;
+				const end = Math.min(row + placementRows, screen.length);
+				for (let coveredRow = row; coveredRow < end; coveredRow++) {
+					if (changedRows.has(coveredRow)) return true;
 				}
 				return false;
 			});
@@ -542,7 +732,6 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	}
 
 	protected override resetRenderState(): void {
-		this.previousScreen = [];
 		this.currentLayout = undefined;
 	}
 
@@ -564,7 +753,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	private scrollToPrompt(direction: -1 | 1): void {
 		if (!this.currentLayout) return;
 		const scrollView = this.getPrimaryScrollView();
-		const lines = getScrollViewBox(this.currentLayout, scrollView)?.scrollContentLines;
+		const lines = getScrollViewBox(this.currentLayout, scrollView)?.scrollContentLines?.();
 		if (!lines) return;
 
 		for (let row = scrollView.scrollTop + direction; row >= 0 && row < lines.length; row += direction) {
@@ -684,7 +873,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		if (!search) return false;
 		const scrollView = layout.primaryScrollView ?? this.implicitScrollView;
 		const box = getScrollViewBox(layout, scrollView);
-		const lines = box?.scrollContentLines;
+		const lines = box?.scrollContentLines?.();
 		if (!lines || !search.query.trim()) {
 			search.matches = [];
 			search.selectedIndex = -1;
@@ -770,25 +959,17 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 
 	private handleViewportInput(data: string): { consume?: boolean } | undefined {
 		if (data === FOCUS_OUT) {
-			const hadActiveSelection = this.selectionPressActive;
-			const hadNonEmptyActiveSelection = hadActiveSelection && this.getSelectionBounds() !== undefined;
-			this.selectionPressActive = false;
+			const selection = this.textSelection;
+			const droppedSelection = selection.pressing && selection.range() !== undefined;
+			if (selection.pressing) selection.clear();
+			selection.forgetClicks();
 			this.stopSelectionAutoScroll();
 			this.stopScrollbarHover();
 			if (this.activeSearch?.component.setHoveredNavigationDirection(undefined)) this.requestRender();
 			this.stopScrollbarDrag();
-			this.pressedUrl = undefined;
-			this.selectionDragged = false;
 			this.clearComponentMouseGesture();
 			this.lastComponentClick = undefined;
-			if (hadActiveSelection) {
-				this.selectionAnchor = undefined;
-				this.selectionFocus = undefined;
-				this.selectionGranularity = "character";
-				this.selectionInitialRange = undefined;
-				if (hadNonEmptyActiveSelection) this.requestRender();
-			}
-			this.lastClick = undefined;
+			if (droppedSelection) this.requestRender();
 			// Do not consume focus reports: app-level input listeners (terminal
 			// focus tracking for notifications, clipboard-image hints) rely on
 			// them too, and the main-screen renderer lets them through.
@@ -1008,13 +1189,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 
 	private clearTextSelection(): void {
 		this.stopSelectionAutoScroll();
-		this.selectionPressActive = false;
-		this.selectionAnchor = undefined;
-		this.selectionFocus = undefined;
-		this.selectionGranularity = "character";
-		this.selectionInitialRange = undefined;
-		this.pressedUrl = undefined;
-		this.selectionDragged = false;
+		this.textSelection.clear();
 	}
 
 	private handleMouseEvent(raw: SgrMouseEvent): void {
@@ -1087,7 +1262,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		}
 
 		if (this.handleRightClickPaste(raw)) return;
-		this.handleSelectionMouseEvent(raw);
+		this.handleSelectionMouseEvent(raw, overlay.hit);
 	}
 
 	private parseWheelEvent(data: string): WheelEvent | undefined {
@@ -1244,15 +1419,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		if (event.release || (event.button & 32) !== 0 || (event.button & 3) !== 0) return false;
 		const target = this.getScrollbarTargetAt(event.x, event.y);
 		if (!target) return false;
-		this.stopSelectionAutoScroll();
-		this.selectionPressActive = false;
-		this.selectionAnchor = undefined;
-		this.selectionFocus = undefined;
-		this.selectionGranularity = "character";
-		this.selectionInitialRange = undefined;
-		this.lastClick = undefined;
-		this.pressedUrl = undefined;
-		this.selectionDragged = false;
+		this.resetTextSelection();
 		this.setScrollbarHover(target.scrollView);
 		const onThumb =
 			event.y >= target.geometry.thumbTop && event.y < target.geometry.thumbTop + target.geometry.thumbHeight;
@@ -1269,137 +1436,8 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		this.scrollbarDrag = undefined;
 	}
 
-	private getScrollSelectionPoint(scrollView: ScrollView, x: number, y: number): SelectionPoint | undefined {
-		if (!this.currentLayout) return undefined;
-		const box = getScrollViewBox(this.currentLayout, scrollView);
-		if (!box || box.rect.height <= 0 || box.clip.height <= 0) return undefined;
-		const visibleTop = Math.max(0, box.rect.y, box.clip.y);
-		const visibleBottom = Math.min(
-			this.terminal.rows - 1,
-			box.rect.y + box.rect.height - 1,
-			box.clip.y + box.clip.height - 1,
-		);
-		if (visibleBottom < visibleTop) return undefined;
-		const pointerRow = Math.max(visibleTop, Math.min(visibleBottom, y));
-		const maxContentRow = Math.max(0, (box.scrollContentLines?.length ?? 1) - 1);
-		return {
-			row: Math.max(0, Math.min(maxContentRow, scrollView.scrollTop + pointerRow - box.rect.y)),
-			col: Math.max(0, Math.min(box.rect.width - 1, x - box.rect.x)),
-			scrollView,
-		};
-	}
-
-	private getSelectionPoint(event: SgrMouseEvent, scrollView?: ScrollView): SelectionPoint {
-		if (scrollView) {
-			const point = this.getScrollSelectionPoint(scrollView, event.x, event.y);
-			if (point) return point;
-		}
-		return {
-			row: Math.max(0, Math.min(this.terminal.rows - 1, event.y)),
-			col: Math.max(0, Math.min(this.terminal.columns - 1, event.x)),
-		};
-	}
-
-	private getSelectionSourceLine(point: SelectionPoint): string {
-		if (point.scrollView && this.currentLayout) {
-			const lines = getScrollViewBox(this.currentLayout, point.scrollView)?.scrollContentLines;
-			if (lines) return lines[point.row] ?? "";
-		}
-		return this.previousScreen[point.row] ?? "";
-	}
-
-	private getWordSelection(point: SelectionPoint): SelectionRange | undefined {
-		const line = stripTerminalSequences(this.getSelectionSourceLine(point));
-		const segments: Array<{ start: number; end: number; selectable: boolean; joiner: boolean }> = [];
-		let start = 0;
-		for (const segment of wordSegmenter.segment(line)) {
-			const end = start + visibleWidth(segment.segment);
-			const joiner = TERMINAL_WORD_SELECTION_JOINERS.has(segment.segment);
-			segments.push({ start, end, selectable: segment.isWordLike === true || joiner, joiner });
-			start = end;
-		}
-		const clickedSegmentIndex = segments.findIndex(
-			(segment) => point.col >= segment.start && point.col < segment.end,
-		);
-		if (clickedSegmentIndex < 0) return undefined;
-
-		const canJoin = (
-			left: { selectable: boolean; joiner: boolean },
-			right: { selectable: boolean; joiner: boolean },
-		): boolean => left.selectable && right.selectable && (left.joiner || right.joiner);
-		let selectionStart = segments[clickedSegmentIndex]!.start;
-		let selectionEnd = segments[clickedSegmentIndex]!.end;
-		for (let index = clickedSegmentIndex; index > 0 && canJoin(segments[index - 1]!, segments[index]!); index--) {
-			selectionStart = segments[index - 1]!.start;
-		}
-		for (
-			let index = clickedSegmentIndex;
-			index < segments.length - 1 && canJoin(segments[index]!, segments[index + 1]!);
-			index++
-		) {
-			selectionEnd = segments[index + 1]!.end;
-		}
-		return {
-			start: { ...point, col: selectionStart },
-			end: { ...point, col: selectionEnd, boundary: true },
-		};
-	}
-
-	private getLineSelection(point: SelectionPoint): SelectionRange {
-		return {
-			start: { ...point, col: 0 },
-			end: { ...point, col: visibleWidth(this.getSelectionSourceLine(point)), boundary: true },
-		};
-	}
-
-	private updateSelectionFocus(point: SelectionPoint): void {
-		if (this.selectionGranularity === "character" || !this.selectionInitialRange) {
-			this.selectionFocus = point;
-			return;
-		}
-		const range = this.selectionGranularity === "word" ? this.getWordSelection(point) : this.getLineSelection(point);
-		if (!range) return;
-		const initial = this.selectionInitialRange;
-		const targetBeforeInitial =
-			range.start.row < initial.start.row ||
-			(range.start.row === initial.start.row && range.start.col < initial.start.col);
-		if (targetBeforeInitial) {
-			this.selectionAnchor = initial.end;
-			this.selectionFocus = range.start;
-		} else {
-			this.selectionAnchor = initial.start;
-			this.selectionFocus = range.end;
-		}
-	}
-
-	private getClickCount(point: SelectionPoint, word: SelectionRange | undefined): number {
-		const now = Date.now();
-		const previous = this.lastClick;
-		const count =
-			word &&
-			previous &&
-			now - previous.timestamp <= DOUBLE_CLICK_INTERVAL_MS &&
-			previous.row === point.row &&
-			previous.scrollView === point.scrollView &&
-			previous.wordStart === word.start.col &&
-			previous.wordEnd === word.end.col
-				? (previous.count % 3) + 1
-				: 1;
-		this.lastClick = word
-			? {
-					timestamp: now,
-					count,
-					row: point.row,
-					scrollView: point.scrollView,
-					wordStart: word.start.col,
-					wordEnd: word.end.col,
-				}
-			: undefined;
-		return count;
-	}
-
 	private updateSelectionAutoScroll(event: SgrMouseEvent): void {
-		const scrollView = this.selectionAnchor?.scrollView;
+		const scrollView = this.textSelection.scrollView;
 		if (!scrollView || !this.currentLayout) {
 			this.stopSelectionAutoScroll();
 			return;
@@ -1427,7 +1465,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	}
 
 	private autoScrollSelection(): void {
-		const scrollView = this.selectionAnchor?.scrollView;
+		const scrollView = this.textSelection.scrollView;
 		const pointer = this.selectionDragPointer;
 		const direction = this.selectionAutoScrollDirection;
 		if (!scrollView || !pointer || direction === 0) {
@@ -1439,8 +1477,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 			this.stopSelectionAutoScroll();
 			return;
 		}
-		const point = this.getScrollSelectionPoint(scrollView, pointer.x, pointer.y);
-		if (point) this.updateSelectionFocus(point);
+		this.textSelection.extendAfterScroll(pointer.x, pointer.y, scrollView);
 		// Selection is painted onto the screen after layout, so it needs no new component output.
 		this.requestViewRender();
 	}
@@ -1454,38 +1491,27 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		this.selectionDragPointer = undefined;
 	}
 
-	private handleSelectionMouseEvent(event: SgrMouseEvent): void {
+	private handleSelectionMouseEvent(event: SgrMouseEvent, overOverlay: boolean): void {
 		const button = event.button & 3;
 		if (button !== 0 && !(event.release && button === 3)) return;
-		const anchorScrollView = this.selectionAnchor?.scrollView;
-		const point = this.getSelectionPoint(event, anchorScrollView);
+		const selection = this.textSelection;
 		if (event.release) {
-			if (!this.selectionPressActive) return;
-			this.selectionPressActive = false;
+			const release = selection.releaseAt(event.x, event.y);
+			if (!release) return;
 			this.stopSelectionAutoScroll();
-			if (!this.selectionAnchor) return;
-			this.updateSelectionFocus(point);
-			const isClick =
-				!this.selectionDragged &&
-				this.selectionAnchor.scrollView === point.scrollView &&
-				this.selectionAnchor.row === point.row &&
-				this.selectionAnchor.col === point.col;
-			const clickedUrl = isClick ? this.pressedUrl : undefined;
-			this.pressedUrl = undefined;
-			if (clickedUrl && this.openUrl) {
-				this.selectionAnchor = undefined;
-				this.selectionFocus = undefined;
+			if (release.url && this.openUrl) {
+				selection.clear();
 				try {
-					this.openUrl(clickedUrl);
+					this.openUrl(release.url);
 				} catch {
 					// URL activation is best-effort.
 				}
 				this.requestRender();
 				return;
 			}
-			if (isClick) {
+			if (release.click) {
 				const clickEvent = this.createMouseEvent("click", event.button, event.x, event.y, {
-					clickCount: this.lastClick?.count ?? 1,
+					clickCount: release.clickCount,
 				});
 				const overlay = this.dispatchMouseToOverlay(clickEvent);
 				const result = overlay.result ?? (overlay.hit ? undefined : this.dispatchMouseToLayout(clickEvent));
@@ -1496,133 +1522,24 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 					return;
 				}
 			}
-			if (this.copyOnSelect) void this.copySelectionToClipboard();
+			if (this.copyOnSelect && release.startedSelection) void this.copySelectionToClipboard();
 			this.requestRender();
 			return;
 		}
 		if ((event.button & 32) !== 0) {
-			if (!this.selectionPressActive || !this.selectionAnchor) return;
-			this.selectionDragged = true;
-			this.lastClick = undefined;
-			this.pressedUrl = undefined;
-			this.updateSelectionFocus(point);
+			if (!selection.pressing) return;
+			selection.dragTo(event.x, event.y);
 			this.updateSelectionAutoScroll(event);
 			this.requestRender();
 			return;
 		}
 		this.stopSelectionAutoScroll();
-		this.selectionPressActive = true;
-		const scrollView =
-			!this.hasOverlay() && this.currentLayout
-				? getScrollViewsAt(this.currentLayout, event.x, event.y)[0]
-				: undefined;
-		const anchor = this.getSelectionPoint(event, scrollView);
-		const word = this.getWordSelection(anchor);
-		const clickCount = this.getClickCount(anchor, word);
-		const range = clickCount === 2 ? word : clickCount === 3 ? this.getLineSelection(anchor) : undefined;
-		this.selectionGranularity = range ? (clickCount === 2 ? "word" : "line") : "character";
-		this.selectionInitialRange = range;
-		this.selectionAnchor = range?.start ?? anchor;
-		this.selectionFocus = range?.end ?? anchor;
-		this.selectionDragged = false;
-		this.pressedUrl = range
-			? undefined
-			: getOsc8LinkAtColumn(
-					this.previousScreen[Math.max(0, Math.min(this.terminal.rows - 1, event.y))] ?? "",
-					Math.max(0, Math.min(this.terminal.columns - 1, event.x)),
-				);
+		selection.pressAt(event.x, event.y, overOverlay);
 		this.requestRender();
 	}
 
-	private getSelectionBounds(): { start: SelectionPoint; end: SelectionPoint } | undefined {
-		if (!this.selectionAnchor || !this.selectionFocus) return undefined;
-		if (this.selectionAnchor.scrollView !== this.selectionFocus.scrollView) return undefined;
-		const anchorBeforeFocus =
-			this.selectionAnchor.row < this.selectionFocus.row ||
-			(this.selectionAnchor.row === this.selectionFocus.row && this.selectionAnchor.col < this.selectionFocus.col);
-		if (
-			this.selectionAnchor.row === this.selectionFocus.row &&
-			this.selectionAnchor.col === this.selectionFocus.col
-		) {
-			return undefined;
-		}
-		return anchorBeforeFocus
-			? { start: this.selectionAnchor, end: this.selectionFocus }
-			: { start: this.selectionFocus, end: this.selectionAnchor };
-	}
-
-	private getSelectionColumns(
-		line: string,
-		row: number,
-		selection: { start: SelectionPoint; end: SelectionPoint },
-		minColumn = 0,
-		maxColumn = visibleWidth(line),
-	): { start: number; end: number } {
-		const lineWidth = visibleWidth(line);
-		let start = Math.max(0, minColumn);
-		let end = Math.min(lineWidth, maxColumn);
-		if (row === selection.start.row) {
-			start = getGraphemeCellRange(line, selection.start.col)?.start ?? Math.min(selection.start.col, lineWidth);
-		}
-		if (row === selection.end.row) {
-			end = selection.end.boundary
-				? Math.min(selection.end.col, lineWidth)
-				: (getGraphemeCellRange(line, selection.end.col)?.end ?? Math.min(selection.end.col + 1, lineWidth));
-		}
-		return { start: Math.max(minColumn, start), end: Math.min(maxColumn, end) };
-	}
-
-	private preserveSelectionAcrossPadding(before: LayoutFrame, after: LayoutFrame): void {
-		const scrollView = this.selectionAnchor?.scrollView;
-		if (!scrollView) return;
-		const oldLines = getScrollViewBox(before, scrollView)?.scrollContentLines;
-		const newLines = getScrollViewBox(after, scrollView)?.scrollContentLines;
-		if (!oldLines || !newLines || oldLines.length === newLines.length) return;
-		const delta = newLines.length - oldLines.length;
-		const longer = delta > 0 ? newLines : oldLines;
-		const shorter = delta > 0 ? oldLines : newLines;
-		const padding = Math.abs(delta);
-		if (!longer.slice(0, padding).every((line) => line === "")) return;
-		if (!shorter.every((line, row) => line === longer[row + padding])) return;
-		// Word/line selections can share their endpoints with the initial range.
-		const points = new Set([
-			this.selectionAnchor,
-			this.selectionFocus,
-			this.selectionInitialRange?.start,
-			this.selectionInitialRange?.end,
-		]);
-		for (const point of points) {
-			if (point?.scrollView === scrollView) point.row = Math.max(0, point.row + delta);
-		}
-		if (this.lastClick?.scrollView === scrollView) this.lastClick.row = Math.max(0, this.lastClick.row + delta);
-	}
-
-	private getActiveSelectionText(): string | undefined {
-		const selection = this.getSelectionBounds();
-		if (!selection) return undefined;
-		let sourceLines: readonly string[] = this.previousScreen;
-		if (selection.start.scrollView) {
-			if (!this.currentLayout) return undefined;
-			const box = getScrollViewBox(this.currentLayout, selection.start.scrollView);
-			if (!box?.scrollContentLines) return undefined;
-			sourceLines = box.scrollContentLines;
-		}
-		const lines: string[] = [];
-		for (let row = selection.start.row; row <= selection.end.row; row++) {
-			const line = sourceLines[row] ?? "";
-			const columns = this.getSelectionColumns(line, row, selection);
-			lines.push(
-				stripTerminalSequences(
-					sliceByColumn(line, columns.start, Math.max(0, columns.end - columns.start), true),
-				).trimEnd(),
-			);
-		}
-		const text = lines.join("\n");
-		return text.length === 0 ? undefined : text;
-	}
-
 	private async copySelectionToClipboard(): Promise<boolean> {
-		const text = this.getActiveSelectionText();
+		const text = this.textSelection.text();
 		if (!text) return false;
 		return this.copyTextToClipboard(text);
 	}
@@ -1666,17 +1583,20 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		return result;
 	}
 
-	private applySearchHighlights(screen: string[], layout: LayoutFrame): string[] {
+	private getSearchHighlights(
+		content: readonly string[],
+		layout: LayoutFrame,
+	): ReadonlyMap<number, readonly SearchHighlightRange[]> {
 		const search = this.activeSearch;
-		if (!search || search.selectedIndex < 0 || search.matches.length === 0) return screen;
+		if (!search || search.selectedIndex < 0 || search.matches.length === 0) return NO_SEARCH_HIGHLIGHTS;
 		const scrollView = layout.primaryScrollView ?? this.implicitScrollView;
 		const box = getScrollViewBox(layout, scrollView);
-		if (!box) return screen;
+		if (!box) return NO_SEARCH_HIGHLIGHTS;
 
 		const rangesByRow = new Map<number, SearchHighlightRange[]>();
 		const scrollbarColumn = getScrollbarGeometry(box)?.column;
 		const minRow = Math.max(0, box.rect.y, box.clip.y);
-		const maxRow = Math.min(screen.length, box.rect.y + box.rect.height, box.clip.y + box.clip.height);
+		const maxRow = Math.min(content.length, box.rect.y + box.rect.height, box.clip.y + box.clip.height);
 		const minColumn = Math.max(0, box.rect.x, box.clip.x);
 		const maxColumn = Math.min(
 			this.terminal.columns,
@@ -1709,13 +1629,20 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 				rangesByRow.set(row, ranges);
 			}
 		}
+		return rangesByRow;
+	}
 
-		const result = [...screen];
-		for (const [row, ranges] of rangesByRow) {
+	private highlightSearchMatches(
+		content: readonly string[],
+		highlights: ReadonlyMap<number, readonly SearchHighlightRange[]>,
+		contentOffset: number,
+	): string[] {
+		const result = [...content];
+		for (const [screenRow, ranges] of highlights) {
+			const row = screenRow + contentOffset;
 			let line = result[row] ?? "";
-			if (isImageLine(line)) continue;
 			const lineWidth = visibleWidth(line);
-			for (const range of ranges.sort((a, b) => b.startCol - a.startCol)) {
+			for (const range of ranges.toSorted((a, b) => b.startCol - a.startCol)) {
 				const startCol = Math.min(range.startCol, lineWidth);
 				const endCol = Math.min(range.endCol, lineWidth);
 				if (endCol <= startCol) continue;
@@ -1746,47 +1673,27 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		return `${result}\x1b[27m`;
 	}
 
-	private applySelection(screen: string[], layout = this.currentLayout): string[] {
-		const selection = this.getSelectionBounds();
+	private highlightSelection(screen: string[], selection: ScreenSelection | undefined): string[] {
 		if (!selection) return screen;
-		let screenSelection = selection;
-		let minRow = 0;
-		let maxRow = screen.length - 1;
-		let minColumn = 0;
-		let maxColumn = this.terminal.columns;
-		if (selection.start.scrollView) {
-			if (!layout) return screen;
-			const box = getScrollViewBox(layout, selection.start.scrollView);
-			if (!box) return screen;
-			minRow = Math.max(0, box.rect.y, box.clip.y);
-			maxRow = Math.min(screen.length - 1, box.rect.y + box.rect.height - 1, box.clip.y + box.clip.height - 1);
-			minColumn = Math.max(0, box.rect.x, box.clip.x);
-			maxColumn = Math.min(this.terminal.columns, box.rect.x + box.rect.width, box.clip.x + box.clip.width);
-			screenSelection = {
-				start: {
-					...selection.start,
-					row: box.rect.y + selection.start.row - selection.start.scrollView.scrollTop,
-					col: box.rect.x + selection.start.col,
-				},
-				end: {
-					...selection.end,
-					row: box.rect.y + selection.end.row - selection.start.scrollView.scrollTop,
-					col: box.rect.x + selection.end.col,
-				},
-			};
-		}
 		return screen.map((line, row) => {
 			if (
-				row < minRow ||
-				row > maxRow ||
-				row < screenSelection.start.row ||
-				row > screenSelection.end.row ||
+				row < selection.firstRow ||
+				row >= selection.endRow ||
+				row < selection.start.row ||
+				row > selection.end.row ||
 				isImageLine(line)
 			) {
 				return line;
 			}
 			const lineWidth = visibleWidth(line);
-			const columns = this.getSelectionColumns(line, row, screenSelection, minColumn, maxColumn);
+			const columns = selectionColumns(
+				row,
+				selection,
+				lineWidth,
+				(column) => getGraphemeCellRange(line, column),
+				selection.firstColumn,
+				selection.endColumn,
+			);
 			if (columns.end <= columns.start) return line;
 			const before = sliceByColumn(line, 0, columns.start, true);
 			const selected = sliceByColumn(line, columns.start, columns.end - columns.start, true);
@@ -1799,15 +1706,15 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		return /^\x1b\[<\d+;\d+;\d+[Mm]$/.test(data) || (data.length === 6 && data.startsWith("\x1b[M"));
 	}
 
-	private compositeScrollToEndIndicator(screen: string[], layout: LayoutFrame, width: number): string[] {
+	private layoutScrollToEndIndicator(content: readonly string[], layout: LayoutFrame): ScreenPatch | undefined {
 		this.scrollToEndIndicatorRect = undefined;
 		const scrollView = layout.primaryScrollView ?? this.implicitScrollView;
-		if (!this.scrollToEndIndicator || !scrollView.followEnd || scrollView.isFollowingEnd) return screen;
+		if (!this.scrollToEndIndicator || !scrollView.followEnd || scrollView.isFollowingEnd) return undefined;
 		const box = getScrollViewBox(layout, scrollView);
 		const clip = box?.clip;
-		if (!clip || clip.width <= 0 || clip.height <= 0) return screen;
+		if (!clip || clip.width <= 0 || clip.height <= 0) return undefined;
 		const row = clip.y + clip.height - 1;
-		if (row >= screen.length || isImageLine(screen[row] ?? "")) return screen;
+		if (row >= content.length || isImageLine(content[row] ?? "")) return undefined;
 		const scrollbarColumn = box ? getScrollbarGeometry(box)?.column : undefined;
 		const label = truncateToWidth(this.scrollToEndIndicator(), clip.width, "");
 		const labelWidth = visibleWidth(label);
@@ -1816,25 +1723,76 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		const availableWidth = Math.max(0, rightEdge - column);
 		const text = truncateToWidth(label, availableWidth, "");
 		const textWidth = visibleWidth(text);
-		if (textWidth === 0) return screen;
-		const result = [...screen];
-		result[row] = compositeTuiLine(result[row] ?? "", text, column, textWidth, width);
+		if (textWidth === 0) return undefined;
 		this.scrollToEndIndicatorRect = { row, column, width: textWidth };
-		return result;
+		return { row, col: column, width: textWidth, lines: [text] };
 	}
 
-	private compositeFlashes(screen: string[], width: number, height: number): string[] {
-		const flashLines = this.flashes.render(width).slice(-height);
-		if (flashLines.length === 0) return screen;
-		const result = [...screen];
-		while (result.length < height) result.push("");
-		for (let row = 0; row < flashLines.length; row++) {
-			const line = flashLines[row]!;
+	private layoutFlashes(width: number, height: number): ScreenPatch[] {
+		const patches: ScreenPatch[] = [];
+		const lines = this.flashes.render(width).slice(-height);
+		for (let row = 0; row < lines.length; row++) {
+			const line = lines[row]!;
 			const flashWidth = visibleWidth(line);
-			if (flashWidth === 0) continue;
-			result[row] = compositeTuiLine(result[row] ?? "", line, width - flashWidth, flashWidth, width);
+			if (flashWidth > 0) patches.push({ row, col: width - flashWidth, width: flashWidth, lines: [line] });
 		}
-		return result;
+		return patches;
+	}
+
+	private layoutScreenFrame(layout: LayoutFrame, width: number, height: number): ScreenFrame {
+		// Resolve fake cursors before highlighting and compositing, which only track SGR codes
+		const content = this.resolveFakeCursors(layout.lines.map((line) => line.replace(OSC133_ZONE_PREFIX, "")));
+		const searchHighlights = this.getSearchHighlights(content, layout);
+		const indicator = this.layoutScrollToEndIndicator(content, layout);
+		const overlays = this.layoutOverlays(width, height);
+		const contentOffset = overlayViewportStart(content.length, overlays, height);
+		const highlightsOnScreen = new Map<number, readonly SearchHighlightRange[]>();
+		for (const [row, ranges] of searchHighlights) {
+			if (row >= contentOffset && !isImageLine(content[row]!)) highlightsOnScreen.set(row - contentOffset, ranges);
+		}
+		return {
+			layout,
+			width,
+			height,
+			content,
+			contentOffset,
+			searchHighlights: highlightsOnScreen,
+			scrollToEndIndicator:
+				indicator && indicator.row >= contentOffset ? { ...indicator, row: indicator.row - contentOffset } : undefined,
+			overlays,
+			selection: this.screenSelection(layout, height),
+			flashes: this.layoutFlashes(width, height),
+		};
+	}
+
+	protected composeScreen(frame: ScreenFrame, content: readonly string[]): string[] {
+		const { width, height, contentOffset } = frame;
+		let screen = this.highlightSearchMatches(content, frame.searchHighlights, contentOffset);
+		const indicator = frame.scrollToEndIndicator;
+		if (indicator) {
+			const row = indicator.row + contentOffset;
+			screen[row] = compositeTuiLine(screen[row] ?? "", indicator.lines[0]!, indicator.col, indicator.width, width);
+		}
+		if (frame.overlays.length > 0) screen = compositeOverlayPatches(screen, frame.overlays, width, height);
+		if (screen.length > height) screen = screen.slice(screen.length - height);
+		screen = this.highlightSelection(screen, frame.selection);
+		for (const flash of frame.flashes) {
+			screen[flash.row] = compositeTuiLine(screen[flash.row] ?? "", flash.lines[0]!, flash.col, flash.width, width);
+		}
+		return screen;
+	}
+
+	protected finishScreen(
+		screen: string[],
+		width: number,
+		height: number,
+	): { lines: string[]; cursor: { row: number; col: number } | null } {
+		const cursor = this.extractCursorPosition(screen, height);
+		const lines = this.applyLineResets(screen).map((line) => {
+			if (isImageLine(line) || visibleWidth(line) <= width) return line;
+			return sliceByColumn(line, 0, width, true) + SEGMENT_RESET;
+		});
+		return { lines, cursor };
 	}
 
 	protected abstract layoutFrame(
@@ -1844,12 +1802,22 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		reusableOutput: LayoutRenderCache | undefined,
 	): LayoutFrame;
 
-	protected abstract writeFrame(
-		screen: string[],
-		width: number,
-		height: number,
-		cursor: { row: number; col: number } | null,
-	): void;
+	protected abstract drawFrame(frame: ScreenFrame): void;
+
+	protected abstract readonly textSelection: TextSelection<unknown>;
+
+	protected screenSelection(_layout: LayoutFrame, _height: number): ScreenSelection | undefined {
+		return undefined;
+	}
+
+	protected createScreenRowModel(lines: () => readonly string[]): ScreenSelectionModel {
+		return new ScreenSelectionModel({
+			terminal: this.terminal,
+			layout: () => this.currentLayout,
+			lines,
+			hasOverlay: () => this.hasOverlay(),
+		});
+	}
 
 	protected override doRender(): void {
 		if (this.stopped || !this.modes.active) return;
@@ -1858,7 +1826,6 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		const revealSelection = this.activeSearch !== undefined && this.activeSearch.selectionMode !== "retain";
 		let passReusableOutput = this.contentChanged ? undefined : this.currentLayout?.renderCache;
 		this.contentChanged = false;
-		let previousPass: LayoutFrame | undefined;
 		const nextLayout = this.layoutEffects.settle({
 			layout: (pass) => {
 				const root = this.layoutRoot ?? this.implicitScrollView;
@@ -1866,44 +1833,33 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 				if (this.refreshSearch(layout, { retainIndex: pass > 0, revealSelection })) {
 					layout = this.layoutFrame(root, width, height, layout.renderCache);
 				}
-				if (previousPass) this.preserveSelectionAcrossPadding(previousPass, layout);
+				if (pass > 0) this.textSelection.afterEffects(layout);
 				return layout;
 			},
 			beforeEffects: (layout) => {
 				this.currentLayout = layout;
+				this.textSelection.beforeEffects(layout);
 			},
 			beforeNextPass: (layout, force, contentChanged) => {
-				previousPass = layout;
 				if (force) this.resetRenderState();
 				passReusableOutput = contentChanged || this.contentChanged ? undefined : layout.renderCache;
 				this.contentChanged = false;
 			},
 		});
-		// Resolve fake cursors before highlighting and compositing, which only track SGR codes
-		let screen = this.resolveFakeCursors(nextLayout.lines.map((line) => line.replace(OSC133_ZONE_PREFIX, "")));
-		screen = this.applySearchHighlights(screen, nextLayout);
-		screen = this.compositeScrollToEndIndicator(screen, nextLayout, width);
-		screen = this.compositeOverlays(screen, width, height);
-		if (screen.length > height) screen = screen.slice(screen.length - height);
-		screen = this.applySelection(screen, nextLayout);
-		screen = this.compositeFlashes(screen, width, height);
-
-		const cursorPos = this.extractCursorPosition(screen, height);
-		screen = this.applyLineResets(screen).map((line) => {
-			if (isImageLine(line) || visibleWidth(line) <= width) return line;
-			return sliceByColumn(line, 0, width, true) + SEGMENT_RESET;
-		});
-
-		this.writeFrame(screen, width, height, cursorPos);
-		this.previousScreen = screen;
+		this.textSelection.clearEffects();
+		this.textSelection.dropDetached();
+		this.drawFrame(this.layoutScreenFrame(nextLayout, width, height));
 		this.currentLayout = nextLayout;
 	}
 }
 
 /** Alternate-screen TUI with a scrollable, application-owned viewport, written as lines of text. */
 export class TuiAltScreen extends AltScreenTuiBase {
+	private previousScreen: string[] = [];
 	private previousScreenWidth = 0;
 	private previousScreenHeight = 0;
+	private readonly screenRows = this.createScreenRowModel(() => this.previousScreen);
+	protected override readonly textSelection = new TextSelection(this.screenRows);
 
 	/** The lines of the last rendered frame, one per terminal row, as written to the terminal. */
 	getScreenLines(): string[] {
@@ -1912,6 +1868,7 @@ export class TuiAltScreen extends AltScreenTuiBase {
 
 	protected override resetRenderState(): void {
 		super.resetRenderState();
+		this.previousScreen = [];
 		this.previousScreenWidth = 0;
 		this.previousScreenHeight = 0;
 	}
@@ -1925,16 +1882,22 @@ export class TuiAltScreen extends AltScreenTuiBase {
 		return renderLayoutFrame(root, width, height, () => this.requestViewRender(), reusableOutput);
 	}
 
-	protected override writeFrame(
-		screen: string[],
-		width: number,
-		height: number,
-		cursor: { row: number; col: number } | null,
-	): void {
+	protected override screenSelection(layout: LayoutFrame, height: number): ScreenSelection | undefined {
+		const range = this.textSelection.range();
+		return range && this.screenRows.onScreen(range, layout, height);
+	}
+
+	protected override drawFrame(frame: ScreenFrame): void {
+		const { width, height } = frame;
+		const { lines: screen, cursor } = this.finishScreen(this.composeScreen(frame, frame.content), width, height);
 		const fullRedraw =
 			this.previousScreen.length === 0 || this.previousScreenWidth !== width || this.previousScreenHeight !== height;
 		if (fullRedraw) this.fullRedrawCount += 1;
-		const images = this.prepareImageFrame(screen, fullRedraw);
+		const changed = screen.map((line, row) => line !== this.previousScreen[row]);
+		const images = this.prepareImageFrame(screen, this.previousScreen, fullRedraw, {
+			any: changed.includes(true),
+			has: (row) => changed[row]!,
+		});
 
 		let buffer = BEGIN_SYNCHRONIZED_OUTPUT + images.before;
 		if (images.drawImagesLast) {
@@ -1968,6 +1931,7 @@ export class TuiAltScreen extends AltScreenTuiBase {
 		buffer += END_SYNCHRONIZED_OUTPUT;
 		this.terminal.write(buffer);
 
+		this.previousScreen = screen;
 		this.previousScreenWidth = width;
 		this.previousScreenHeight = height;
 	}

@@ -20,7 +20,7 @@ import { basename, dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
   MAX_REVIEW_ROUNDS,
@@ -47,7 +47,7 @@ import type {
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
-  return { ...actual, link: vi.fn(actual.link), rm: vi.fn(actual.rm) };
+  return { ...actual, link: vi.fn(actual.link), open: vi.fn(actual.open), rm: vi.fn(actual.rm) };
 });
 
 const execFileAsync = promisify(execFile);
@@ -4786,6 +4786,52 @@ describe('state lock recovery and prepared writes', () => {
     });
     return { promise, resolve };
   }
+
+  function onPlatform(platform: NodeJS.Platform): void {
+    const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { value: platform, configurable: true });
+    onTestFinished(() => {
+      Object.defineProperty(process, 'platform', descriptor);
+      vi.mocked(open).mockReset();
+    });
+  }
+
+  it.each(['EPERM', 'EBUSY', 'EACCES'])('retries a transient Windows %s only when opening the lock exclusively', async (code) => {
+    onPlatform('win32');
+    const lockPath = `${store.abs(STATE_FILE)}.lock`;
+    const openSpy = vi.mocked(open).mockClear().mockRejectedValueOnce(Object.assign(new Error(code), { code }));
+
+    await store.registerAgent(rosterEntry({ name: 'w1', kind: 'worker' }));
+
+    expect(openSpy.mock.calls.slice(0, 2)).toEqual([[lockPath, 'wx'], [lockPath, 'wx']]);
+    expect((await store.load()).roster.agents.map((entry) => entry.name)).toEqual(['w1']);
+    expect(await lockExists(lockPath)).toBe(false);
+  });
+
+  it.each([
+    ['win32', 4],
+    ['linux', 1],
+  ] as const)('preserves persistent lock access errors on %s', async (platform, attempts) => {
+    onPlatform(platform);
+    const denied = Object.assign(new Error('permission denied'), { code: 'EPERM' });
+    const openSpy = vi.mocked(open).mockClear().mockRejectedValue(denied);
+    const writer = new TowerStore(repo, { stateLockPollMs: 1 });
+
+    await expect(writer.registerAgent(rosterEntry({ name: 'w1', kind: 'worker' }))).rejects.toBe(denied);
+
+    expect(openSpy).toHaveBeenCalledTimes(attempts);
+    expect((await store.load()).roster.agents).toEqual([]);
+  });
+
+  it('does not retry an exclusive Windows open past the lock deadline', async () => {
+    onPlatform('win32');
+    const denied = Object.assign(new Error('permission denied'), { code: 'EPERM' });
+    const openSpy = vi.mocked(open).mockClear().mockRejectedValueOnce(denied);
+    const writer = new TowerStore(repo, { stateLockTimeoutMs: 0 });
+
+    await expect(writer.registerAgent(rosterEntry({ name: 'w1', kind: 'worker' }))).rejects.toBe(denied);
+    expect(openSpy).toHaveBeenCalledTimes(1);
+  });
 
   it('reclaims a dead holder after matching its lock content even at the timeout boundary', async () => {
     await store.plan([{ title: 'alpha', scope: ['src/alpha/**'] }]);

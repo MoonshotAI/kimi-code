@@ -5,6 +5,9 @@ import { HStack } from "../src/components/h-stack.ts";
 import { Image } from "../src/components/image.ts";
 import { ScrollView } from "../src/components/scroll-view.ts";
 import { VStack } from "../src/components/v-stack.ts";
+import { parseAnsiLine } from "../src/dom/ansi-line.ts";
+import { AnsiComponentElement, DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-element.ts";
+import { Box as ElementBox, CellCanvas, type PaintContext } from "../src/dom/element.ts";
 import {
 	encodeKitty,
 	registerKittyImageMetadata,
@@ -15,6 +18,7 @@ import {
 import type { Component } from "../src/tui.ts";
 import { type AltScreenTuiBase, MAX_CACHED_OFFSCREEN_KITTY_IMAGES, TuiAltScreen } from "../src/tui-alt-screen.ts";
 import { TuiDomScreen } from "../src/tui-dom-screen.ts";
+import { visibleWidth } from "../src/utils.ts";
 import { RecordingTerminal } from "./test-tui.ts";
 import type { VirtualTerminalCell } from "./virtual-terminal.ts";
 
@@ -82,6 +86,80 @@ function buildFixture(): Fixture {
 		{ component: footer, basis: "auto" },
 	]);
 	return { root, transcript, messages, beside };
+}
+
+class MessageCanvas extends CellCanvas {
+	static override readonly reportsLayoutChanges = true;
+	lines: readonly string[];
+
+	constructor(lines: readonly string[]) {
+		super();
+		this.lines = lines;
+	}
+
+	setLines(lines: readonly string[]): void {
+		this.lines = lines;
+		this.requestLayout();
+	}
+
+	protected override measureWidth(): number {
+		return Math.max(0, ...this.lines.map((line) => visibleWidth(line)));
+	}
+
+	protected override measureHeight(): number {
+		return this.lines.length;
+	}
+
+	protected override paint(context: PaintContext): void {
+		this.lines.forEach((line, y) => context.writeLine(parseAnsiLine(line), 0, y));
+	}
+}
+
+class MountedTranscript implements DomComponent {
+	readonly box = new ElementBox();
+	renders = 0;
+	private readonly parts: readonly (MessageCanvas | Lines)[];
+	private readonly indent: string;
+
+	constructor(parts: readonly (MessageCanvas | Lines)[], indent: number) {
+		this.parts = parts;
+		this.indent = " ".repeat(indent);
+		this.box.style.paddingLeft = indent;
+		this.box.append(...parts.map((part) => (part instanceof Lines ? new AnsiComponentElement(part) : part)));
+	}
+
+	[DOM_ELEMENT](): ElementBox {
+		return this.box;
+	}
+
+	render(): readonly string[] {
+		this.renders++;
+		const lines = this.parts.flatMap((part) => (part instanceof Lines ? part.render() : part.lines));
+		return lines.map((line) => this.indent + line);
+	}
+
+	invalidate(): void {}
+}
+
+interface MountedFixture {
+	readonly root: Component;
+	readonly transcript: ScrollView;
+	readonly content: MountedTranscript;
+	readonly messages: MessageCanvas[];
+}
+
+function buildMountedFixture(indent = 0): MountedFixture {
+	const messages: MessageCanvas[] = [];
+	const parts: (MessageCanvas | Lines)[] = [];
+	for (let index = 0; index < IMAGE_COUNT; index++) {
+		const message = new MessageCanvas([`message ${index}`]);
+		messages.push(message);
+		parts.push(message, new Lines(imageLines(index)));
+	}
+	const content = new MountedTranscript(parts, indent);
+	const transcript = new ScrollView(content, { follow: "end", primary: true, scrollbar: "hidden" });
+	const root = new VStack([{ component: transcript, basis: 0, grow: 1, minSize: 1 }]);
+	return { root, transcript, content, messages };
 }
 
 interface ITerm2Fixture {
@@ -207,6 +285,58 @@ describe("TuiDomScreen images", () => {
 		await pair.step("scroll to the end", (side) => side.fixture.transcript.scrollToEnd());
 		await pair.step("resize", (side) => side.terminal.resize(COLUMNS + 4, ROWS + 2));
 		await pair.step("forced full redraw", (side) => side.tui.requestRender(true));
+		await pair.stop();
+	});
+
+	it("places the images of legacy components in an element tree as TuiAltScreen places the same lines", async () => {
+		const pair = new Pair(buildMountedFixture, KITTY);
+		await pair.step("first frame", () => {});
+		assert.ok(pair.dom.terminal.writes.some((write) => write.includes("\x1b_Ga=T")));
+
+		await pair.step("scroll an image partly above the transcript", (side) => side.fixture.transcript.scrollBy(-2));
+		const cropped = /\x1b_G[^;]*,y=\d+,h=\d+,r=2;/;
+		assert.match(pair.dom.terminal.writes.at(-1) ?? "", cropped, "crops the image cut off at the top");
+		await pair.step("a message above the images grows", (side) =>
+			side.fixture.messages[IMAGE_COUNT - 2]!.setLines(["message", "grown"]),
+		);
+		for (let page = 1; pair.alt.fixture.transcript.scrollTop > 0; page++) {
+			await pair.step(`scroll up, page ${page}`, (side) => side.fixture.transcript.scrollBy(-9));
+		}
+		await pair.step("scroll to the end", (side) => side.fixture.transcript.scrollToEnd());
+		await pair.step("resize", (side) => side.terminal.resize(COLUMNS + 4, ROWS + 2));
+		await pair.stop();
+	});
+
+	it("crops the image an element tree shows at a column without rendering the tree as lines", async () => {
+		const pair = new Pair(() => buildMountedFixture(2), KITTY);
+		await pair.step("first frame", () => {});
+		await pair.step("scroll an image partly above the transcript", (side) => side.fixture.transcript.scrollBy(-2));
+		const cropped = /\x1b\[\d+;1H {2}\x1b_G[^;]*,y=\d+,h=\d+,r=2;/;
+		assert.match(pair.dom.terminal.writes.at(-1) ?? "", cropped, "crops the image cut off at the top in its column");
+		await pair.step("a message above the images grows", (side) =>
+			side.fixture.messages[IMAGE_COUNT - 2]!.setLines(["message", "grown"]),
+		);
+		await pair.step("scroll up a line", (side) => side.fixture.transcript.scrollBy(-1));
+		await pair.step("resize", (side) => side.terminal.resize(COLUMNS + 4, ROWS + 2));
+		assert.strictEqual(pair.dom.fixture.content.renders, 0);
+		await pair.stop();
+	});
+
+	it("draws the images in overlays and hides the images overlays cover as TuiAltScreen does", async () => {
+		const imageId = FIRST_IMAGE_ID + IMAGE_COUNT + 1;
+		registerKittyImageMetadata({ imageId, columns: 4, rows: 3, widthPx: 100, heightPx: 100 });
+		const image = encodeKitty("AAAA", { columns: 4, rows: 3, imageId, moveCursor: false });
+		const pair = new Pair(buildFixture, KITTY);
+		await pair.step("first frame", () => {});
+		await pair.step("an overlay over an image", (side) => {
+			side.tui.showOverlay(new Lines(["PANEL", "PANEL"]), { row: 8, col: 0, width: 8 });
+		});
+		await pair.step("an overlay holding an image", (side) => {
+			side.tui.showOverlay(new Lines([image, "", "caption"]), { row: 3, col: 10, width: 12 });
+		});
+		assert.ok(pair.alt.terminal.writes.at(-1)?.includes(`i=${imageId};`));
+		await pair.step("hide the overlay holding the image", (side) => side.tui.hideOverlay());
+		await pair.step("hide the overlay over an image", (side) => side.tui.hideOverlay());
 		await pair.stop();
 	});
 
