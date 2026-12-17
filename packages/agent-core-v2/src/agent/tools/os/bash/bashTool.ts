@@ -44,7 +44,6 @@ import bashDescriptionTemplate from './bash.md?raw';
 import {
   type BashInput,
   BashInputSchema,
-  DEFAULT_BACKGROUND_TIMEOUT_S,
   DEFAULT_TIMEOUT_S,
   IBashTool,
   MAX_BACKGROUND_TIMEOUT_S,
@@ -59,7 +58,7 @@ const OUTPUT_FILE_SIZE_CHECK_MS = 5_000;
 const READ_ONLY_PARSE_OPTIONS = { timeoutMs: 500, maxNodes: 10_000 } as const;
 
 const BACKGROUND_GUIDANCE =
-  'For long-running builds, tests, watchers, or servers that the conversation should not wait on, set `run_in_background=true` with a short `description`; the call returns a task ID. Set `disable_timeout=true` only when the task should run without a timeout. You are notified automatically when the task completes, so return control to the user instead of waiting on it. Use `TaskOutput` only for a non-blocking snapshot, and `TaskStop` only to cancel.';
+  'For long-running builds, tests, watchers, or servers that the conversation should not wait on, set `run_in_background=true` with a short `description`; the call returns a task ID. Background commands run without a timeout by default. You are notified automatically when the task completes, so return control to the user instead of waiting on it. Use `TaskOutput` only for a non-blocking snapshot, and `TaskStop` only to cancel.';
 
 const TIMEOUT_MOVES_TO_BACKGROUND =
   'Set `timeout` for possibly long-running commands. A foreground command that hits its timeout is moved to the background instead of being killed, and you are notified when it completes. The user can also move a running foreground command to the background at any time.';
@@ -82,8 +81,7 @@ function timeoutCapS(isBackground: boolean): number {
 }
 
 function normalizeTimeoutMs(timeout: number | undefined, isBackground: boolean): number {
-  const defaultSeconds = isBackground ? DEFAULT_BACKGROUND_TIMEOUT_S : DEFAULT_TIMEOUT_S;
-  const value = timeout ?? defaultSeconds;
+  const value = timeout ?? DEFAULT_TIMEOUT_S;
   return Math.min(value, timeoutCapS(isBackground)) * MS_PER_SECOND;
 }
 
@@ -115,7 +113,7 @@ export class BashTool implements IBashTool {
 
   private detachTimeoutMs(): number {
     const configuredS = resolveAgentTaskConfig(this.config)?.bashTaskTimeoutS;
-    if (configuredS === undefined) return DEFAULT_BACKGROUND_TIMEOUT_S * MS_PER_SECOND;
+    if (configuredS === undefined) return 0;
     return configuredS * MS_PER_SECOND;
   }
 
