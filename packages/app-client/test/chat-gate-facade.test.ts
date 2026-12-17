@@ -59,12 +59,14 @@ async function freshFacade() {
   const { authStore } = await import('../src/stores/auth');
   const { modelsStore } = await import('../src/stores/models');
   const { sessionsStore } = await import('../src/stores/sessions');
+  const { warningsStore } = await import('../src/stores/warnings');
   const { DaemonApiError, DaemonNetworkError } = await import('@moonshot-ai/app-core/api');
   return {
     client: useKimiWebClient(),
     auth: authStore(),
     models: modelsStore(),
     sessions: sessionsStore(),
+    warnings: warningsStore(),
     DaemonApiError,
     DaemonNetworkError,
   };
@@ -589,7 +591,7 @@ describe('remote chat isolation', () => {
       throw authError(f, 40111, { provider_id: 'managed:kimi-code' });
     });
     await expect(f.client.sendPrompt(f.client.createPromptEnvelope({ text: 'hello' }))).resolves.toBe('rejected');
-    expect(f.client.warnings.value).toHaveLength(1);
+    expect(f.warnings.warnings).toHaveLength(1);
     expect(f.client.sendFailureVerdict.value).toBeNull();
     expect(clientApiMock.getAuth).not.toHaveBeenCalled();
   });
@@ -766,8 +768,8 @@ describe('send-failure → verdict channel (§2.2)', () => {
   }
 
   function expectSendFailureNotice(f: Facade): void {
-    expect(f.client.warnings.value).toHaveLength(1);
-    expect(f.client.warnings.value[0]).toMatchObject({
+    expect(f.warnings.warnings).toHaveLength(1);
+    expect(f.warnings.warnings[0]).toMatchObject({
       severity: 'error',
       title: 'warnings.sendFailedTitle',
       message: 'warnings.sendFailedNoDefaultModelMessage',
@@ -794,8 +796,8 @@ describe('send-failure → verdict channel (§2.2)', () => {
     await expect(f.client.sendPrompt(f.client.createPromptEnvelope({ text: 'hello' }))).resolves.toBe('rejected');
 
     expect(f.client.sendFailureVerdict.value).toEqual({ verdict: 'login', sessionId: 's1' });
-    expect(f.client.warnings.value).toHaveLength(1);
-    expect(f.client.warnings.value[0]).toMatchObject({
+    expect(f.warnings.warnings).toHaveLength(1);
+    expect(f.warnings.warnings[0]).toMatchObject({
       severity: 'error',
       title: 'warnings.daemonApiTitle',
     });
@@ -850,8 +852,8 @@ describe('send-failure → verdict channel (§2.2)', () => {
 
     await expect(f.client.sendPrompt(f.client.createPromptEnvelope({ text: 'hello' }))).resolves.toBe('rejected');
 
-    expect(f.client.warnings.value).toHaveLength(1);
-    expect(f.client.warnings.value[0]).toMatchObject({
+    expect(f.warnings.warnings).toHaveLength(1);
+    expect(f.warnings.warnings[0]).toMatchObject({
       severity: 'error',
       title: 'warnings.daemonApiTitle',
       message: 'auth error 40113',
@@ -882,19 +884,19 @@ describe('send-failure → verdict channel (§2.2)', () => {
       const result = f.client.sendPrompt(f.client.createPromptEnvelope({ text: 'hello' }));
       await vi.advanceTimersByTimeAsync(499);
       expect(clientApiMock.submitPrompt).toHaveBeenCalledTimes(1);
-      expect(f.client.warnings.value).toHaveLength(0);
+      expect(f.warnings.warnings).toHaveLength(0);
       await vi.advanceTimersByTimeAsync(1);
       expect(clientApiMock.submitPrompt).toHaveBeenCalledTimes(2);
       await vi.advanceTimersByTimeAsync(1499);
       expect(clientApiMock.submitPrompt).toHaveBeenCalledTimes(2);
-      expect(f.client.warnings.value).toHaveLength(0);
+      expect(f.warnings.warnings).toHaveLength(0);
       await vi.advanceTimersByTimeAsync(1);
       await expect(result).resolves.toBe('rejected');
       expect(clientApiMock.submitPrompt).toHaveBeenCalledTimes(3);
 
       expect(f.client.sendFailureVerdict.value).toBeNull();
-      expect(f.client.warnings.value).toHaveLength(1);
-      expect(f.client.warnings.value[0]).toMatchObject({
+      expect(f.warnings.warnings).toHaveLength(1);
+      expect(f.warnings.warnings[0]).toMatchObject({
         severity: 'error',
         title: 'warnings.daemonNetworkTitle',
         message: 'warnings.daemonNetworkMessage',
@@ -1034,7 +1036,7 @@ describe('send-failure → verdict channel (§2.2)', () => {
       expect(f.client.sendFailureVerdict.value).toEqual({ verdict: 'pick-model', sessionId: 's1' });
     });
     expect(
-      f.client.warnings.value.some(
+      f.warnings.warnings.some(
         (w) => w.title === 'warnings.sendFailedTitle' && w.message === 'warnings.sendFailedNoDefaultModelMessage',
       ),
     ).toBe(true);
@@ -1091,7 +1093,7 @@ describe('send-failure → verdict channel (§2.2)', () => {
 
     expect(f.client.sendFailureVerdict.value).toBeNull();
     await vi.waitFor(() => {
-      expect(f.client.warnings.value.length).toBeGreaterThan(0);
+      expect(f.warnings.warnings.length).toBeGreaterThan(0);
     });
   });
 
@@ -1106,8 +1108,8 @@ describe('send-failure → verdict channel (§2.2)', () => {
     await expect(f.client.activateSkill('agent-browser', 'do it')).resolves.toBe(false);
 
     expect(f.client.sendFailureVerdict.value).toEqual({ verdict: 'login', sessionId: 's1' });
-    expect(f.client.warnings.value).toHaveLength(1);
-    expect(f.client.warnings.value[0]).toMatchObject({
+    expect(f.warnings.warnings).toHaveLength(1);
+    expect(f.warnings.warnings[0]).toMatchObject({
       severity: 'error',
       title: 'warnings.daemonApiTitle',
     });
@@ -1160,8 +1162,8 @@ describe('send-failure → verdict channel (§2.2)', () => {
     await expect(f.client.sendSideChatPromptOn('s1', 'agent-1', 'btw question')).resolves.toBe(false);
 
     expect(f.client.sendFailureVerdict.value).toEqual({ verdict: 'configure-model', sessionId: 's1' });
-    expect(f.client.warnings.value).toHaveLength(1);
-    expect(f.client.warnings.value[0]).toMatchObject({
+    expect(f.warnings.warnings).toHaveLength(1);
+    expect(f.warnings.warnings[0]).toMatchObject({
       severity: 'error',
       title: 'warnings.daemonApiTitle',
     });
@@ -1294,7 +1296,7 @@ describe('the just-opened cold session model window', () => {
 
     await expect(f.client.sendPrompt(f.client.createPromptEnvelope({ text: 'first' }))).resolves.toBe('rejected');
     await expect(f.client.sendPrompt(f.client.createPromptEnvelope({ text: 'second' }))).resolves.toBe('rejected');
-    await vi.waitFor(() => expect(f.client.warnings.value.length).toBeGreaterThan(0));
+    await vi.waitFor(() => expect(f.warnings.warnings.length).toBeGreaterThan(0));
     expect(f.client.sendFailureVerdict.value).toBeNull();
     resolveModels([MODEL]);
     await vi.waitFor(() => expect(f.client.sendFailureVerdict.value).toEqual({ verdict: 'pick-model', sessionId: 's1' }));

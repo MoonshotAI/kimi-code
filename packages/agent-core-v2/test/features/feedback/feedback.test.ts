@@ -40,6 +40,7 @@ function service(options: {
       getDefaultProviderId: () => options.defaultProvider,
       getModelRecord: (id: string) => models[id],
       getDefaultModelId: () => options.defaultModel,
+      getProviderRegistry: () => undefined,
     } as unknown as IProviderCatalogService,
     { get: () => undefined } as unknown as IConfigService,
     {

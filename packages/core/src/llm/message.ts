@@ -213,6 +213,7 @@ export interface ToolCallPart {
   type: 'tool_call_part';
   argumentsPart: string | null;
   index?: number | string;
+  readonly toolCallId?: string;
 }
 
 export type StreamedMessagePart = ContentPart | ToolCall | ToolCallPart;

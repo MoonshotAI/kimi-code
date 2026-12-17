@@ -6,6 +6,7 @@ import {
   type RefreshResult,
 } from '@moonshot-ai/kimi-code-account';
 import { Disposable } from '#/_base/di/lifecycle';
+import { ILogService } from '#/_base/log/log';
 import { Emitter, type Event } from '#/_base/event';
 import { Error2 } from '#/_base/errors/errors';
 import { IOAuthService } from '#/features/auth/auth';
@@ -20,12 +21,14 @@ import {
   type ModelSource,
   type OAuthRef,
   type ProviderConfig,
+  type ProviderRegistriesSection,
 } from '#/features/providerCatalog/catalog/provider/provider';
 import { getProviderDefinition } from '#/features/providerCatalog/catalog/provider/provider-definition';
 
 import {
   DEFAULT_MODEL_SECTION,
   MODELS_SECTION,
+  PROVIDER_REGISTRIES_SECTION,
   PROVIDERS_SECTION,
   THINKING_SECTION,
 } from './configSection';
@@ -36,6 +39,7 @@ import {
   type RefreshProviderModelsResponse,
   type RetiredModel,
 } from './discovery';
+import { migrateLegacyRegistrySources } from './registryMigration';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 interface StaticExclusion {
@@ -53,7 +57,7 @@ export class ProviderDiscoveryService extends Disposable implements IProviderDis
   private readonly _onDidRetireModel = this._register(new Emitter<RetiredModel>());
   readonly onDidRetireModel: Event<RetiredModel> = this._onDidRetireModel.event;
 
-  private refreshChain: Promise<unknown> = Promise.resolve();
+  private refreshChain: Promise<unknown>;
   private readonly retiredModels = new Map<string, string>();
 
   constructor(
@@ -62,8 +66,13 @@ export class ProviderDiscoveryService extends Disposable implements IProviderDis
     @IOAuthService private readonly oauth: IOAuthService,
     @IEventService private readonly events: IEventService,
     @IAgentIdentity private readonly identity: IAgentIdentity,
+    @ILogService private readonly log?: ILogService,
   ) {
     super();
+    this.refreshChain = this.config.ready.then(
+      () => migrateLegacyRegistrySources(this.config, this.log),
+      () => undefined,
+    );
   }
 
   refreshProviderModels(
@@ -88,6 +97,7 @@ export class ProviderDiscoveryService extends Disposable implements IProviderDis
     options: RefreshProviderModelsOptions,
   ): Promise<RefreshProviderModelsResponse> {
     await this.config.reload();
+    await migrateLegacyRegistrySources(this.config, this.log);
     if (options.providerId !== undefined) {
       const provider = this.providerService.getProviderConfig(options.providerId);
       if (provider === undefined) {
@@ -169,6 +179,7 @@ export class ProviderDiscoveryService extends Disposable implements IProviderDis
       getConfig: async () => this.readUserConfigShape(exclusion),
       removeProvider: (providerId) => this.shapeWithoutProvider(providerId),
       setConfig: (patch) => this.applyRefreshPatch(patch, exclusion),
+      staticProviderIds: new Set(Object.keys(exclusion.providers)),
       resolveOAuthToken: (providerName, oauthRef) => this.resolveOAuthToken(providerName, oauthRef),
       userAgent,
     };
@@ -182,12 +193,15 @@ export class ProviderDiscoveryService extends Disposable implements IProviderDis
     const defaultModel = this.config.inspect<string>(DEFAULT_MODEL_SECTION).userValue;
     const thinking =
       this.config.inspect<ManagedKimiConfigShape['thinking']>(THINKING_SECTION).userValue;
+    const providerRegistries =
+      this.config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue ?? {};
     const visibleModels = withoutKeys(models, exclusion.models);
     const excludedDefaultModel = exclusion.defaultModel;
     const excludedDefaultRecord =
       excludedDefaultModel !== undefined ? models[excludedDefaultModel] : undefined;
     return {
       providers: withoutKeys(providers, exclusion.providers) as ManagedKimiConfigShape['providers'],
+      providerRegistries: structuredClone(providerRegistries),
       models: (excludedDefaultModel !== undefined && excludedDefaultRecord !== undefined
         ? { ...visibleModels, [excludedDefaultModel]: excludedDefaultRecord }
         : visibleModels) as ManagedKimiConfigShape['models'],
@@ -245,6 +259,9 @@ export class ProviderDiscoveryService extends Disposable implements IProviderDis
     }
     await this.config.replaceSections(sections);
     return {
+      providerRegistries: structuredClone(
+        this.config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue ?? {},
+      ),
       providers:
         patch.providers !== undefined
           ? ({ ...exclusion.providers, ...patch.providers } as ManagedKimiConfigShape['providers'])
