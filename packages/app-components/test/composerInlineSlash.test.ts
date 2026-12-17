@@ -655,7 +655,7 @@ describe('mobile Add menu slash and mention sheets', () => {
     entry!.click();
     await nextTick();
     await nextTick();
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    for (let i = 0; i < 6; i++) await nextTick();
     await nextTick();
 
     const sheetInput = document.querySelector<HTMLInputElement>('.sheet-root input');
@@ -684,7 +684,7 @@ describe('mobile Add menu slash and mention sheets', () => {
     expect(fileEntry).toBeDefined();
     fileEntry!.click();
     await nextTick();
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    for (let i = 0; i < 6; i++) await nextTick();
     await nextTick();
 
     expect(inputClickSpy).toHaveBeenCalled();
