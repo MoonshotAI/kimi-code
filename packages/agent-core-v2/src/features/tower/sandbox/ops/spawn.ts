@@ -56,6 +56,7 @@ import {
   wrapSubagentModelError,
 } from '#/features/subagent/session/configSection';
 import { emitAgentRunSpawned, mirrorAgentRun } from '#/features/subagent/session/mirrorAgentRun';
+import { trackSubagentSpawnFailed } from '#/features/subagent/session/secondaryModelTelemetry';
 import { ISessionSubagentService } from '#/features/subagent/session/subagent';
 
 import type { SubagentHandle } from '#/features/subagent/tools/agent/agentTool';
@@ -259,6 +260,20 @@ export class TowerSpawnOp implements AgentCoreTool<TowerSpawnInput, TowerSpawnPr
                 thinkingLevel: own.thinkingLevel,
               });
       } catch (error) {
+        const requester = this.agentLifecycle.handleOf(this.callerAgentId);
+        if (requester !== undefined) {
+          trackSubagentSpawnFailed(
+            requester,
+            this.config,
+            this.modelCatalog,
+            {
+              profileName: TOWER_WORKER_PROFILE,
+              callerModel: own.modelAlias,
+              requestedModel: args.model,
+            },
+            error,
+          );
+        }
         return timedToolReturn(ctx, failedToolReturn(error instanceof Error ? error.message : String(error)));
       }
 
@@ -558,6 +573,22 @@ export class TowerSpawnOp implements AgentCoreTool<TowerSpawnInput, TowerSpawnPr
         .setMode('auto');
       return createdContext;
     } catch (error) {
+      if (binding !== undefined) {
+        const requester = this.agentLifecycle.handleOf(this.callerAgentId);
+        if (requester !== undefined) {
+          trackSubagentSpawnFailed(
+            requester,
+            this.config,
+            this.modelCatalog,
+            {
+              profileName: TOWER_WORKER_PROFILE,
+              callerModel: this.profile.data().modelAlias,
+              boundModel: binding.model,
+            },
+            error,
+          );
+        }
+      }
       throw binding === undefined
         ? error
         : wrapSubagentModelError(error, binding.model, this.profile.data().modelAlias);
