@@ -12,6 +12,13 @@ import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { showOnlyWorkspace } from '../src/testing/workspaceViews';
 import { appSession } from '../src/testing/worktreeFixtures';
 
+const logs = vi.hoisted(() => ({ error: vi.fn() }));
+
+vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@moonshot-ai/app-core/lib')>();
+  return { ...actual, logError: logs.error };
+});
+
 const unauthorized = (): DaemonApiError => new DaemonApiError({ code: 40112, msg: 'unauthorized', requestId: 'r1' });
 
 const api: Record<string, unknown> = {};
@@ -32,6 +39,7 @@ afterEach(() => {
   showOnlyWorkspace(null);
   resetClientApi();
   resetKimiClientDeps();
+  logs.error.mockReset();
 });
 
 describe('useModelProvider and useChatGate', () => {
@@ -86,5 +94,6 @@ describe('useModelProvider and useChatGate', () => {
     expect(await activateSkill('review', '', [], 's1')).toBe(false);
 
     expect(sendFailureVerdict.value).toEqual({ verdict: 'login', sessionId: 's1' });
+    expect(logs.error).toHaveBeenCalledWith('[kimi-code] operation failed: activateSkill', expect.any(DaemonApiError));
   });
 });
