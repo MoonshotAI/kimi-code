@@ -2,23 +2,27 @@ import { Disposable } from '#/_base/di/lifecycle';
 import { Emitter } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
+import { ICapabilityService } from '#/app/capability/capability';
+import type { CapabilityId } from '#/app/capability/types';
+import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment/environment';
+import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { mergeMcpServerEntries } from '#/features/mcp/app/mcpConfig/configLoader';
 import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
-import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { McpConnectionManager } from '#/mcpCore/connection-manager';
+import { arbitrateMcpSources, MCP_SOURCE_PRIORITY, type McpSource } from '#/features/mcp/session/mcpSource';
+import { MergedMcpConnectionView } from '#/features/mcp/session/mergedConnectionView';
+import { IPluginService } from '#/features/plugin/app/plugin';
+import { normalizePluginId } from '#/features/plugin/app/types';
+import { McpConnectionManager, type McpConnectionView } from '#/mcpCore/connection-manager';
 import { subscribeMcpOAuthEvents } from '#/mcpCore/oauth/connectionBinding';
 import type { McpOAuthService } from '#/mcpCore/oauth/service';
 import { RefCountedMcpServerPool } from '#/mcpCore/refCountedPool';
 import { IProjectDirs } from '#/project/projectDirs/projectDirs';
-import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment/environment';
 import {
   IProjectMcpConfigService,
   MCP_PROJECT_SOURCE_IDS,
   type McpDirs,
   type McpProjectSourceId,
 } from '#/project/projectMcpConfig/projectMcpConfig';
-import { arbitrateMcpSources, MCP_SOURCE_PRIORITY, type McpSource } from '#/features/mcp/session/mcpSource';
-import { MergedMcpConnectionView } from '#/features/mcp/session/mergedConnectionView';
 
 import { IProjectMcpService } from './projectMcp';
 
@@ -53,6 +57,8 @@ export class ProjectMcpService extends Disposable implements IProjectMcpService 
     @ILogService private readonly log: ILogService,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IAgentIdentity private readonly identity: IAgentIdentity,
+    @ICapabilityService private readonly capabilities?: ICapabilityService,
+    @IPluginService private readonly plugins?: IPluginService,
   ) {
     super();
     this._register(this.combined);
@@ -116,6 +122,16 @@ export class ProjectMcpService extends Disposable implements IProjectMcpService 
         this.schedulePrimaryRebind();
       }),
     );
+    if (this.capabilities !== undefined) {
+      this._register(
+        this.capabilities.onDidChangeInstall(({ id, install }) => {
+          if (install.running || install.error !== undefined || install.confirmationRequired !== undefined) {
+            return;
+          }
+          void this.reconnectCapabilityServers(id);
+        }),
+      );
+    }
   }
 
   override dispose(): void {
@@ -199,6 +215,39 @@ export class ProjectMcpService extends Disposable implements IProjectMcpService 
     return tail;
   }
 
+  private reconnectCapabilityServers(capabilityId: CapabilityId): Promise<void> {
+    return this.mutate(async () => {
+      const capabilities = this.capabilities;
+      const plugins = this.plugins;
+      if (this.shutdown !== undefined || capabilities === undefined || plugins === undefined) return;
+      await this.ready;
+      if (this.shutdown !== undefined) return;
+      const descriptor = capabilities.describeCapabilities().find((item) => item.id === capabilityId);
+      if (descriptor?.pluginId === undefined) return;
+      const pluginId = normalizePluginId(descriptor.pluginId);
+      const entries = await plugins.mcpServerEntries();
+      if (this.shutdown !== undefined) return;
+      const serverNames = entries
+        .filter((entry) => normalizePluginId(entry.pluginId) === pluginId)
+        .map((entry) => entry.name);
+      if (serverNames.length === 0) return;
+      const pluginSource = this.projectSources.find(({ source }) => source.id === 'plugin');
+      if (pluginSource === undefined) return;
+      const view: McpConnectionView = pluginSource.source.view;
+      const winners = arbitrateMcpSources(this.sources()).get('plugin') ?? {};
+      for (const name of serverNames) {
+        if (winners[name] === undefined) continue;
+        await waitForPendingServer(view, name);
+        if (this.shutdown !== undefined || view.get(name)?.status !== 'failed') continue;
+        try {
+          await view.reconnect(name);
+        } catch (error) {
+          this.log.warn(`mcp capability reconnect failed for ${name}: ${String(error)}`);
+        }
+      }
+    });
+  }
+
   private schedulePrimaryRebind(): void {
     void this.ready
       .then(() =>
@@ -260,4 +309,19 @@ export class ProjectMcpService extends Disposable implements IProjectMcpService 
       });
     }
   }
+}
+
+function waitForPendingServer(view: McpConnectionView, name: string): Promise<void> {
+  if (view.get(name)?.status !== 'pending') return Promise.resolve();
+  return new Promise((resolve) => {
+    const dispose = view.onStatusChange((entry) => {
+      if (entry.name !== name || entry.status === 'pending') return;
+      dispose();
+      resolve();
+    });
+    if (view.get(name)?.status !== 'pending') {
+      dispose();
+      resolve();
+    }
+  });
 }
