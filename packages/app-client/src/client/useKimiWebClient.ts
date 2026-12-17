@@ -9,7 +9,7 @@ import { traceKeyEvent } from '../lib/trace';
 import { dismissToastByKey, nextToastKey, onToast, toast, toastReplaceRevision } from './toast';
 import { planAdminBatchToast, undoBatchDirectionOf, type AdminBatchToastPlan } from './adminBatchToast';
 import type { ToastOptions } from '@moonshot-ai/app-ui';
-import { consumeDraftPromotionOnSessionChange, getDraftPromotion } from './draftPromotion';
+import { getDraftPromotion } from './draftPromotion';
 import {
   DaemonApiError,
   isBusinessMembershipRevokedCode,
@@ -27,7 +27,7 @@ import {
 import type { ConnectIssue } from '@moonshot-ai/app-core/lib';
 import { notifyPluginsShelfEvent, openArchivedSettings, openModelPicker, track } from '../contracts';
 import { basename, filterListedSessions, isDesktop, logWarn, workspaceRootKey } from '@moonshot-ai/app-core/lib';
-import { insertSessionByRecency, sessionDisplayStatus } from '@moonshot-ai/app-core/lib';
+import { sessionDisplayStatus } from '@moonshot-ai/app-core/lib';
 import {
   classifySessionEnvironment,
   sessionEnvironmentTag,
@@ -36,11 +36,11 @@ import {
   type SessionEnvironmentKind,
 } from '@moonshot-ai/app-core/lib';
 import { buildApprovalBlock } from '@moonshot-ai/app-core/client';
-import { ackThinkingPending, foldDaemonThinkingLevel, thinkingLevelToConfig, thinkingLevelToPersist } from '@moonshot-ai/app-core/lib';
+import { ackThinkingPending, thinkingLevelToConfig, thinkingLevelToPersist } from '@moonshot-ai/app-core/lib';
 import { permissionModeFromConfig } from '@moonshot-ai/app-core/lib';
 import { clearTurnFileHistorySession } from './turnFileHistory';
-import { ackSwarmPending, foldDaemonSwarmMode } from '@moonshot-ai/app-core/lib';
-import { ackTowerPending, foldDaemonTowerMode } from '@moonshot-ai/app-core/lib';
+import { ackSwarmPending } from '@moonshot-ai/app-core/lib';
+import { ackTowerPending } from '@moonshot-ai/app-core/lib';
 import {
   effectiveThinkingLevel,
   matchEffortSwitchRule,
@@ -54,7 +54,7 @@ import {
 import { detect as detectKimiLocale } from '@moonshot-ai/app-i18n';
 import { modelSwitchConfirmStore } from '../stores/modelSwitchConfirm';
 import { effortSwitchStore } from '../stores/effortSwitch';
-import { ackPlanPending, foldDaemonPlanMode } from '@moonshot-ai/app-core/lib';
+import { ackPlanPending } from '@moonshot-ai/app-core/lib';
 import {
   composerSessionScope,
   draftSnapshotStorageKey,
@@ -93,7 +93,6 @@ import {
 } from '@moonshot-ai/app-core/conversation';
 import { useAppearance, useHostProfile, useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core/composables';
 import { shouldNotifyCompletion } from '../composables/useNotification';
-import { settleDraftInputHistory } from '../composables/useInputHistory';
 import { notificationsStore } from '../stores/notifications';
 import { promptAttachmentToTurnAttachment, queuedContentAttachment } from './attachmentsToContent';
 import { useModelProviderState, type PersistSessionProfilePatch } from './useModelProviderState';
@@ -114,6 +113,8 @@ import { useConfirmDialog } from '../composables/useConfirmDialog';
 import { useGoalActions } from '../composables/useGoalActions';
 import { usePinnedOrdering } from '../composables/usePinnedOrdering';
 import { useSessionInfo } from '../composables/useSessionInfo';
+import { useSessionMutations } from '../composables/useSessionMutations';
+import { useMainAgentState } from '../composables/useMainAgentState';
 import { useWarningActions } from '../composables/useWarningActions';
 import { useWorkspaceFiles } from '../composables/useWorkspaceFiles';
 import { useWorkspaceTrustActions } from '../composables/useWorkspaceTrustActions';
@@ -172,8 +173,6 @@ const SESSION_NOT_FOUND_CODE = 40401;
 
 const appearance = useAppearance();
 import type {
-  AppAgentState,
-  AppAgentUsage,
   AppEvent,
   AppApprovalRequest,
   AppCatalogProvider,
@@ -242,21 +241,16 @@ export type {
   PromptAttachment,
 } from './types';
 
-function setSessions(next: AppSession[]): void {
-  sessionsStore().setSessions(next);
-}
-function updateSession(id: string, update: (session: AppSession) => AppSession): void {
-  sessionsStore().setSessions(sessionsStore().sessions.map((s) => (s.id === id ? update(s) : s)));
-}
-function upsertSessionSorted(session: AppSession): void {
-  sessionsStore().setSessions(insertSessionByRecency(sessionsStore().sessions, session));
-}
-function appendSession(session: AppSession): void {
-  sessionsStore().setSessions([...sessionsStore().sessions, session]);
-}
-function removeSession(id: string): void {
-  sessionsStore().setSessions(sessionsStore().sessions.filter((s) => s.id !== id));
-}
+const { setSessions, updateSession, upsertSessionSorted, appendSession, removeSession } = sessionsStore();
+const { setActiveSessionId, scheduleSessionRowRefresh } = useSessionMutations();
+const {
+  markSessionStatusSettled,
+  whenSessionStatusSettled,
+  applyMainAgentState,
+  resyncMainAgentState,
+  applyMainAgentUsage,
+  observeNewSessionAgentState,
+} = useMainAgentState();
 
 function clearActiveUnread(): void {
   const active = sessionsStore().activeSessionId;
@@ -302,17 +296,6 @@ function listenToPageEvents(): () => void {
     }
     if (hasDocument) document.removeEventListener('visibilitychange', onDocumentVisibilityChange);
   };
-}
-
-function setActiveSessionId(id: string | undefined): void {
-  sessionReadScope.activate(id);
-  consumeDraftPromotionOnSessionChange(id);
-  settleDraftInputHistory(id, {
-    workspaceId: activeWorkspaceId.value ?? undefined,
-    starting: promptStore().isStartingFirstPrompt,
-  });
-  if (id === undefined) permissionsStore().enterDraft();
-  sessionsStore().setActiveSessionId(id);
 }
 
 const { refresh: refreshSessionInfo } = useSessionInfo();
@@ -394,65 +377,6 @@ function forgetSession(sessionId: string): void {
 }
 
 const connectIssue = computed<ConnectIssue | null>(() => authStore().connectIssue);
-
-const MAIN_AGENT_STATE_WAIT_MS = 3000;
-
-function whenSessionStatusSettled(sessionId: string): Promise<void> {
-  if (sessionRuntimeStore().sessionStatusSettledBySession[sessionId] === true) return Promise.resolve();
-  return new Promise((resolve) => {
-    const finish = (): void => {
-      clearTimeout(timer);
-      stop();
-      resolve();
-    };
-    const timer = setTimeout(finish, MAIN_AGENT_STATE_WAIT_MS);
-    const stop = watch(
-      () => sessionRuntimeStore().sessionStatusSettledBySession[sessionId] === true,
-      (settled) => {
-        if (settled) finish();
-      },
-    );
-  });
-}
-
-function applyMainAgentState(sessionId: string, state: AppAgentState): void {
-  if (state.model !== undefined && state.model !== '' && sessionRuntimeStore().unavailableModelBySession?.[sessionId] !== undefined) {
-    const nextUnavailable = { ...sessionRuntimeStore().unavailableModelBySession };
-    delete nextUnavailable[sessionId];
-    sessionRuntimeStore().unavailableModelBySession = nextUnavailable;
-  }
-  foldDaemonPlanMode(modeStore(), sessionId, state.planMode);
-  foldDaemonSwarmMode(modeStore(), sessionId, state.swarmMode);
-  foldDaemonTowerMode(modeStore(), sessionId, state.towerMode);
-  modeStore().saveTowerModeToStorage();
-  if (sessionRuntimeStore().peekRuntime(sessionId)?.pendingModel === undefined) {
-    const model = state.model ?? '';
-    updateSession(sessionId, (s) => (s.model === model ? s : { ...s, model }));
-  }
-  if (state.thinking !== undefined) {
-    foldDaemonThinkingLevel(modeStore(), sessionId, state.thinking as ThinkingLevel);
-  } else if (modeStore().pendingThinkingBySession[sessionId] === undefined) {
-    delete modeStore().thinkingBySession[sessionId];
-  }
-  if (state.permissionMode !== undefined) {
-    permissionsStore().foldDaemonMode(sessionId, state.permissionMode);
-  }
-  markSessionStatusSettled(sessionId);
-}
-
-function resyncMainAgentState(sessionId: string): void {
-  const state = agentStatesStore().stateOf(sessionId, MAIN_AGENT_ID);
-  if (state !== undefined) applyMainAgentState(sessionId, state);
-}
-
-function applyMainAgentUsage(sessionId: string, usage: AppAgentUsage): void {
-  const contextLimit = usage.contextLimit ?? 0;
-  updateSession(sessionId, (s) =>
-    s.usage.contextTokens === usage.contextTokens && s.usage.contextLimit === contextLimit
-      ? s
-      : { ...s, usage: { ...s.usage, contextTokens: usage.contextTokens, contextLimit } },
-  );
-}
 
 interface ProfileWriteTokens {
   model: number | undefined;
@@ -934,11 +858,6 @@ function processEvent(appEvent: AppEvent, meta: KimiEventMeta): void {
   }
 }
 
-function markSessionStatusSettled(sid: string): void {
-  if (sessionRuntimeStore().sessionStatusSettledBySession[sid] === true) return;
-  sessionRuntimeStore().sessionStatusSettledBySession = { ...sessionRuntimeStore().sessionStatusSettledBySession, [sid]: true };
-}
-
 function applySessionWorkBaseline(
   sessions: AppSession[],
   run: SessionWorkBaselineRun,
@@ -1403,35 +1322,6 @@ function whenMainConversationLoaded(sessionId: string): Promise<void> {
   return entry === undefined ? Promise.resolve() : mainConversations.whenLoaded(entry);
 }
 
-function mergeSessionRowDurable(sessionId: string, row: Partial<AppSession>, before: AppSession | undefined): void {
-  updateSession(sessionId, (s) => ({
-    ...s,
-    title: s.title === before?.title ? (row.title ?? s.title) : s.title,
-    archived: row.archived ?? s.archived,
-    archivedAt: row.archivedAt ?? s.archivedAt,
-    updatedAt:
-      row.updatedAt !== undefined && row.updatedAt > s.updatedAt ? row.updatedAt : s.updatedAt,
-    lastPrompt: s.lastPrompt === before?.lastPrompt ? (row.lastPrompt ?? s.lastPrompt) : s.lastPrompt,
-    messageCount: row.messageCount ?? s.messageCount,
-  }));
-}
-
-const sessionRowRefreshBySession = new Map<string, Promise<void>>();
-
-function scheduleSessionRowRefresh(sessionId: string): void {
-  if (sessionRowRefreshBySession.has(sessionId)) return;
-  const task = (async () => {
-    try {
-      const before = sessionsStore().sessions.find((s) => s.id === sessionId);
-      const row: Partial<AppSession> | undefined = await getClientApi().getSession(sessionId);
-      if (row != null) mergeSessionRowDurable(sessionId, row, before);
-    } catch {} finally {
-      sessionRowRefreshBySession.delete(sessionId);
-    }
-  })();
-  sessionRowRefreshBySession.set(sessionId, task);
-}
-
 function toUiQuestion(q: AppQuestionRequest): UIQuestion {
   return {
     questionId: q.questionId,
@@ -1799,18 +1689,7 @@ watch(
   },
 );
 
-watch(
-  () => sessionsStore().sessions.map((s) => s.id),
-  (ids, previous) => {
-    const known = new Set(previous);
-    for (const id of ids) {
-      if (known.has(id)) continue;
-      resyncMainAgentState(id);
-      const usage = agentStatesStore().usageOf(id, MAIN_AGENT_ID);
-      if (usage !== undefined) applyMainAgentUsage(id, usage);
-    }
-  },
-);
+observeNewSessionAgentState();
 
 watch(
   () => sessionsStore().activeSessionId,
