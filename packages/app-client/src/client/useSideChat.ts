@@ -106,7 +106,7 @@ export interface UseSideChatDeps {
   onSideChatClosed?: (sessionId: string, agentId: string) => void;
 }
 
-export function useSideChat(deps: UseSideChatDeps) {
+export function createSideChat(deps: UseSideChatDeps) {
   const {
     api,
     conversations,
@@ -685,4 +685,4 @@ export function useSideChat(deps: UseSideChatDeps) {
   };
 }
 
-export type UseSideChat = ReturnType<typeof useSideChat>;
+export type UseSideChat = ReturnType<typeof createSideChat>;
