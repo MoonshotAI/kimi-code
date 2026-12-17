@@ -425,8 +425,10 @@ describe("ScrollView scroll bar", () => {
 		blocks[3]!.scrollIntoView({ block: "nearest" });
 		assert.deepStrictEqual(render().slice(1, 4), ["│row 1 ┃│", "│row 2 ┃│", "│row 3 ││"]);
 
+		assert.deepStrictEqual([view.scrollHeight, view.clientHeight], [8, 3]);
 		view.style.paddingTop = 1;
 		render();
+		assert.deepStrictEqual([view.scrollHeight, view.clientHeight], [9, 3]);
 		blocks[0]!.scrollIntoView({ block: "nearest" });
 		assert.deepStrictEqual(render().slice(1, 4), ["│      ┃│", "│row 0 ┃│", "│row 1 ││"]);
 		blocks[7]!.scrollIntoView({ block: "center" });

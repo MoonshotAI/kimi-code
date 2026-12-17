@@ -762,9 +762,24 @@ export class ScrollView extends Box {
 		invalidateLayout(this)?.requestRender();
 	}
 
+	/** The rows of its content, padding included, as of the last layout. */
+	get scrollHeight(): number {
+		return Math.max(0, this[scrollMetricsSymbol].contentHeight - this.borderRows());
+	}
+
+	/** The rows it shows its content in, inside its border, as of the last layout. */
+	get clientHeight(): number {
+		return Math.max(0, this[scrollMetricsSymbol].viewportHeight - this.borderRows());
+	}
+
 	protected contentWidth(width: number): number {
 		const { scrollbarWidth } = this[layoutSymbol].style;
 		return scrollbarWidth === "none" || scrollbarWidth === "thin" ? width : Math.max(0, width - 1);
+	}
+
+	private borderRows(): number {
+		const borders = bordersOf(this[layoutSymbol].style);
+		return borders.top + borders.bottom;
 	}
 
 	protected afterLayout(contentHeight: number, viewportHeight: number): void {
