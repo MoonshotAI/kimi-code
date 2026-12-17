@@ -321,3 +321,18 @@ await test('unknown journey evidence never borrows a pass from another run or an
   assert.deepEqual(card.featureCoverage.diagnostics, []);
   assert.ok(!card.metrics.some(m => m.name === 'e2e.journeys.coverage'));
 });
+
+await test('an unrelated stale report cannot hide valid target evidence or donate results to it', () => {
+  const current = { ...today.results[0], runId: '3', attempt: 2, shardSource: source };
+  const other = { ...current, attempt: 1, cases: [{ ...current.cases[0], title: 'unrelated' }] };
+  function reason(results) {
+    const record = { ...today, run: { ...today.run, attempt: 2 }, results };
+    const card = scorecard({ record, catalog: { ...catalog, runId: '3' }, history: [], featureMap: map });
+    assert.equal(card.execution.complete, false);
+    return card.featureCoverage.diagnostics.find(item => item.platform === process.platform).reason;
+  }
+  assert.equal(reason([current, other]), 'observed');
+  assert.equal(reason([{ ...current, attempt: 1 }]), 'identity');
+  assert.equal(reason([{ ...current, shard: { current: 2, total: 4 } }]), 'identity');
+  assert.equal(reason([{ ...current, commit: 'wrong' }]), 'commit');
+});

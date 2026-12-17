@@ -883,6 +883,7 @@ jobs:
       - name: Compare the case catalog with this attempt's reports
         env:
           RESULTS_DOWNLOAD: ${{ steps.results.outcome }}
+          UPSTREAM_FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
         run: node scripts/test-infra/pr-execution.mjs "$RUNNER_TEMP/e2e-catalog/catalog.json" "$RUNNER_TEMP/e2e-results"
 
   engine-random:

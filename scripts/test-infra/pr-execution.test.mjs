@@ -77,7 +77,7 @@ await test('a PR summary counts first results, rejects stale reports and disting
     status: 'passed', errors: [], failures: [], cases, shard: null,
   };
   const command = jobs['pr-summary'].steps.at(-1).run;
-  function read(report, download = 'success') {
+  function read(report, download = 'success', upstreamFailed = false) {
     const summary = join(dir, 'summary');
     writeFileSync(summary, '');
     const path = join(reportDir, 'e2e-results.json');
@@ -85,7 +85,7 @@ await test('a PR summary counts first results, rejects stale reports and disting
     else writeFileSync(path, JSON.stringify(report));
     execFileSync('bash', ['-c', command], {
       cwd: new URL('../../', import.meta.url),
-      env: { ...process.env, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: summary, RESULTS_DOWNLOAD: download,
+      env: { ...process.env, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: summary, RESULTS_DOWNLOAD: download, UPSTREAM_FAILED: String(upstreamFailed),
         GITHUB_RUN_ID: '42', GITHUB_RUN_ATTEMPT: '1', E2E_COMMIT: 'head' },
     });
     return readFileSync(summary, 'utf8');
@@ -93,6 +93,8 @@ await test('a PR summary counts first results, rejects stale reports and disting
   assert.match(read(result), /应跑和实跑数量未知/);
   writeFileSync(join(catalogDir, 'catalog.json'), JSON.stringify(catalog));
   assert.match(read(result), /全部通过[\s\S]*适用 2 项，已核实结束 2 项/);
+  assert.match(jobs['pr-summary'].steps.at(-1).env.UPSTREAM_FAILED, /needs\.\*\.result/);
+  assert.match(read(result, 'success', true), /用例通过，作业未成功/);
   const excluded = { ...cases[0], title: 'other platform', status: 'skipped' };
   assert.match(read({ ...result, cases: [...cases, excluded] }), /意外跳过 0 项.*1 条适用范围外/);
   assert.match(read({ ...result, cases: [...cases, cases[0]] }), /证据不足/);

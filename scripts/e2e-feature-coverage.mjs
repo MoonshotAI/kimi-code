@@ -114,12 +114,16 @@ function nightOutcome({ night, byFile, incomplete, diagnosticPlan }, journey, su
   if (missing && journeys) return unknown;
   const introducedLater = [...current.ids].filter(id => !ids.has(id)).length;
   const entries = night.results.filter(r => r.platform === platform && (r.repeatEach ?? 1) === 1);
-  if (entries.some(r => (r.commit || diagnosticPlan) && r.commit !== night.run?.sha)) return { ...unknown, reason: 'commit' };
-  if (diagnosticPlan && entries.some(r => !matchesRun(r, night.run, diagnosticPlan.runId !== undefined)
-    || !diagnosticPlan.reports.some(report => report?.source === r.source && report?.platform === platform))) {
+  const isTarget = entry => entry?.projectName === project && ids.has(catalogCaseId(entry));
+  const sources = entries.filter(r => r.cases?.some(isTarget));
+  const checkCommit = diagnosticPlan ? sources : entries;
+  if (checkCommit.some(r => (r.commit || diagnosticPlan) && r.commit !== night.run?.sha)) return { ...unknown, reason: 'commit' };
+  if (diagnosticPlan && sources.some(r => !matchesRun(r, night.run, diagnosticPlan.runId !== undefined)
+    || !diagnosticPlan.reports.some(report => report?.source === r.source && report?.platform === platform
+      && report.projects?.includes(project) && report.shard?.current === r.shard?.current && report.shard?.total === r.shard?.total))) {
     return { ...unknown, reason: 'identity' };
   }
-  const relevant = entries.flatMap(r => r.cases ?? []).filter(entry => entry?.projectName === project && ids.has(catalogCaseId(entry)));
+  const relevant = sources.flatMap(r => r.cases.filter(isTarget));
   const passed = relevant.filter(entry => entry.status === 'passed').length;
   const skipped = relevant.filter(entry => entry.status === 'skipped').length;
   const unique = new Set(relevant.map(catalogCaseId)).size;
@@ -132,7 +136,7 @@ function nightOutcome({ night, byFile, incomplete, diagnosticPlan }, journey, su
   else status = passed ? 'partial' : 'absent';
   const result = { runId, status, expected: ids.size, passed, skipped, introducedLater };
   if (status !== 'unknown') return result;
-  if (entries.some(r => !matchesRun(r, night.run))) result.reason = 'identity';
+  if (sources.some(r => !matchesRun(r, night.run))) result.reason = 'identity';
   else if (relevant.length !== unique) result.reason = 'duplicate';
   else if (legacy) result.reason = 'catalog';
   else if (!ids.size) result.reason = missing ? 'not_introduced' : 'not_applicable';

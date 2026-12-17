@@ -45,7 +45,7 @@ export function budgetRows(reports, runs) {
     }
     const samples = runs.map(run => sample(run, name));
     const known = samples.filter(job => !job.missing);
-    const successes = known.filter(job => job.conclusion === 'success').sort((a, b) => a.seconds - b.seconds);
+    const successes = known.filter(job => job.conclusion === 'success').toSorted((a, b) => a.seconds - b.seconds);
     const interrupted = known.filter(job => job.interruption);
     const limit = Number.isSafeInteger(minutes) && minutes > 0 ? minutes : null;
     const close = limit === null ? null : successes.filter(job => job.seconds >= limit * 60 * 0.9).length;
