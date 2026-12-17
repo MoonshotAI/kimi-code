@@ -1,3 +1,4 @@
+import { chmodSync, mkdirSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, realpath, rename, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -45,6 +46,8 @@ import {
   type PluginUpdateStatus,
   type ReloadSummary,
 } from './types';
+import type { PluginUiManifest } from './uiContract';
+import { resolvePluginDataDirPath } from './uiGovernance';
 
 export interface PluginManagerOptions {
   readonly kimiHomeDir: string;
@@ -54,6 +57,11 @@ export interface PluginManagerOptions {
   readonly discoverSkills?: (roots: readonly SkillRoot[]) => Promise<SkillDiscoveryResult>;
   readonly managedPlugins?: () => readonly ManagedPluginDescriptor[];
   readonly pluginsPolicy?: () => ManagedPluginsPolicy;
+  readonly bundledNodePath?: () => string | undefined;
+  readonly isProcessNodeGranted?: (
+    pluginId: string,
+    manifestUi: PluginUiManifest | undefined,
+  ) => boolean;
 }
 
 export interface PluginInstallOptions {
@@ -104,6 +112,11 @@ export class PluginManager {
   private readonly discoverSkills: (roots: readonly SkillRoot[]) => Promise<SkillDiscoveryResult>;
   private readonly managedPlugins: () => readonly ManagedPluginDescriptor[];
   private readonly pluginsPolicy: () => ManagedPluginsPolicy;
+  private readonly bundledNodePath: () => string | undefined;
+  private readonly isProcessNodeGranted: (
+    pluginId: string,
+    manifestUi: PluginUiManifest | undefined,
+  ) => boolean;
   private readonly packages: PluginPackageCache;
   private readonly inspections = new Map<string, PluginInspection>();
   private readonly inspectionLoads = new Map<string, Promise<PluginInspection>>();
@@ -118,6 +131,9 @@ export class PluginManager {
     this.discoverSkills = options.discoverSkills ?? discoverFileSkills;
     this.managedPlugins = options.managedPlugins ?? (() => []);
     this.pluginsPolicy = options.pluginsPolicy ?? (() => ({}));
+    this.bundledNodePath =
+      options.bundledNodePath ?? (() => process.env['KIMI_BUNDLED_NODE_PATH']);
+    this.isProcessNodeGranted = options.isProcessNodeGranted ?? (() => true);
     this.packages = new PluginPackageCache(options.kimiHomeDir);
   }
 
@@ -653,13 +669,19 @@ export class PluginManager {
     for (const record of this.activeRecords().values()) {
       if ((record.managed === true) !== managed) continue;
       if (!record.enabled || record.state !== 'ok' || record.manifest === undefined) continue;
+      const processNodeGranted = this.allowBundledNodeForRecord(record);
       for (const [name, config] of Object.entries(record.manifest.mcpServers ?? {})) {
         if (!isMcpServerEnabled(record, name, config)) continue;
-        out[pluginMcpRuntimeName(record.id, name)] = withPluginMcpRuntime(
-          withMcpServerEnabled(config, true),
-          record.root,
-          this.kimiHomeDir,
-        );
+        if (!this.isMcpServerAllowedByProcessNode(record, config, processNodeGranted)) continue;
+        out[pluginMcpRuntimeName(record.id, name)] = withPluginMcpRuntime({
+          config: withMcpServerEnabled(config, true),
+          pluginId: record.id,
+          pluginRoot: record.root,
+          kimiHomeDir: this.kimiHomeDir,
+          ensureDataDir: true,
+          bundledNodePath: this.bundledNodePath(),
+          allowBundledNode: processNodeGranted,
+        });
       }
     }
     return out;
@@ -673,13 +695,23 @@ export class PluginManager {
     const out: PluginMcpServerEntry[] = [];
     for (const record of this.activeRecords().values()) {
       if (record.state !== 'ok' || record.manifest === undefined) continue;
+      const processNodeGranted = this.allowBundledNodeForRecord(record);
       for (const [name, config] of Object.entries(record.manifest.mcpServers ?? {})) {
-        const enabled = record.enabled && isMcpServerEnabled(record, name, config);
-        const effective = withPluginMcpRuntime(
-          withMcpServerEnabled(config, enabled),
-          record.root,
-          this.kimiHomeDir,
+        const allowedByPerm = this.isMcpServerAllowedByProcessNode(
+          record,
+          config,
+          processNodeGranted,
         );
+        const enabled = record.enabled && allowedByPerm && isMcpServerEnabled(record, name, config);
+        const effective = withPluginMcpRuntime({
+          config: withMcpServerEnabled(config, enabled),
+          pluginId: record.id,
+          pluginRoot: record.root,
+          kimiHomeDir: this.kimiHomeDir,
+          ensureDataDir: enabled,
+          bundledNodePath: this.bundledNodePath(),
+          allowBundledNode: processNodeGranted,
+        });
         out.push({
           name: pluginMcpRuntimeName(record.id, name),
           config: effective,
@@ -690,6 +722,25 @@ export class PluginManager {
       }
     }
     return out;
+  }
+
+  private allowBundledNodeForRecord(record: PluginRecord): boolean {
+    if (record.manifest?.ui === undefined) return true;
+    return this.isProcessNodeGranted(record.id, record.manifest.ui);
+  }
+
+  private isMcpServerAllowedByProcessNode(
+    record: PluginRecord,
+    config: McpServerConfig,
+    processNodeGranted: boolean,
+  ): boolean {
+    if (record.manifest?.ui === undefined) return true;
+    if (config.transport === 'http' || config.transport === 'sse') return true;
+    if (config.command !== 'node') return true;
+    const declaresProcessNode =
+      record.manifest.ui.permissions?.kimi?.includes('process:node') === true;
+    if (!declaresProcessNode) return true;
+    return processNodeGranted;
   }
 
   summaries(): readonly PluginSummary[] {
@@ -1098,6 +1149,7 @@ function recordToSummary(record: PluginRecord): PluginSummary {
     installedAt: record.installedAt,
     originalSource: record.originalSource,
     github: record.github,
+    ui: record.manifest?.ui,
   };
 }
 
@@ -1124,6 +1176,7 @@ function pluginCapabilities(
   return {
     skills: pluginSkillsInfo(record, locale),
     mcpServers: pluginMcpServersInfo(record, locale),
+    ui: record.manifest?.ui,
   };
 }
 
@@ -1224,20 +1277,47 @@ function withMcpServerEnabled(config: McpServerConfig, enabled: boolean): McpSer
   return { ...config, enabled };
 }
 
-function withPluginMcpRuntime(
-  config: McpServerConfig,
-  pluginRoot: string,
-  kimiHomeDir: string,
-): McpServerConfig {
+function withPluginMcpRuntime(input: {
+  readonly config: McpServerConfig;
+  readonly pluginId: string;
+  readonly pluginRoot: string;
+  readonly kimiHomeDir: string;
+  readonly ensureDataDir: boolean;
+  readonly bundledNodePath?: string;
+  readonly allowBundledNode: boolean;
+}): McpServerConfig {
+  const { config, pluginId, pluginRoot, kimiHomeDir } = input;
   if (config.transport === 'http' || config.transport === 'sse') return config;
+
+  const pluginDataDir = resolvePluginDataDirPath(kimiHomeDir, pluginId);
+  if (input.ensureDataDir) {
+    ensurePluginDataDirSync(kimiHomeDir, pluginDataDir);
+  }
 
   const env = {
     ...config.env,
     KIMI_CODE_HOME: kimiHomeDir,
     KIMI_PLUGIN_ROOT: pluginRoot,
+    KIMI_PLUGIN_DATA_DIR: pluginDataDir,
   };
 
-  if (config.command === 'node' && isElectron()) {
+  const trimmedBundledNode = input.bundledNodePath?.trim();
+  if (
+    config.command === 'node' &&
+    input.allowBundledNode &&
+    trimmedBundledNode !== undefined &&
+    trimmedBundledNode.length > 0
+  ) {
+    return {
+      ...config,
+      command: trimmedBundledNode,
+      args: config.args ?? [],
+      cwd: config.cwd ?? pluginRoot,
+      env: { ...env, ELECTRON_RUN_AS_NODE: '1' },
+    };
+  }
+
+  if (config.command === 'node' && input.allowBundledNode && isElectron()) {
     return {
       ...config,
       command: process.execPath,
@@ -1247,7 +1327,7 @@ function withPluginMcpRuntime(
     };
   }
 
-  if (config.command === 'node' && isKimiNativeBinary()) {
+  if (config.command === 'node' && input.allowBundledNode && isKimiNativeBinary()) {
     return {
       ...config,
       command: process.execPath,
@@ -1258,6 +1338,17 @@ function withPluginMcpRuntime(
   }
 
   return { ...config, cwd: config.cwd ?? pluginRoot, env };
+}
+
+function ensurePluginDataDirSync(kimiHomeDir: string, pluginDataDir: string): void {
+  try {
+    const parentDir = path.join(kimiHomeDir, 'plugins', 'plugin-data');
+    mkdirSync(pluginDataDir, { recursive: true, mode: 0o700 });
+    if (process.platform !== 'win32') {
+      chmodSync(parentDir, 0o700);
+      chmodSync(pluginDataDir, 0o700);
+    }
+  } catch {}
 }
 
 function isElectron(): boolean {

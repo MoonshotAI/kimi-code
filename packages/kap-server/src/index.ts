@@ -33,3 +33,19 @@ export type {
   InstanceRegistryOptions,
   ServerInstanceInfo,
 } from './instanceRegistry';
+export type {
+  PluginUiGovernanceWire,
+  PluginUiManifestWire,
+  PluginUiPermissionsWire,
+  PluginUiSettingWire,
+} from './protocol/rest-plugin';
+export type {
+  PluginHookInvokeMessage,
+  PluginHookRegisterMessage,
+  PluginHookResultMessage,
+  PluginHookUnregisterMessage,
+  PluginToolCallMessage,
+  PluginToolRegisterMessage,
+  PluginToolResultMessage,
+  PluginToolUnregisterMessage,
+} from './protocol/ws-plugin';

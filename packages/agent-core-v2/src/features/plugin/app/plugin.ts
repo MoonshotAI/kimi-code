@@ -21,13 +21,14 @@ import type {
 } from './types';
 
 export type InstallPluginInput =
-  | { readonly source: string }
+  | { readonly source: string; readonly grantPermissions?: boolean }
   | {
       readonly marketplaceId: string;
       readonly expectedVersion?: string;
       readonly expectedSha256?: string;
       readonly marketplaceSource?: string;
       readonly migrateFrom?: string;
+      readonly grantPermissions?: boolean;
     };
 
 export interface SetPluginEnabledInput {

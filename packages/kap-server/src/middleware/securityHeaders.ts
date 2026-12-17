@@ -14,7 +14,15 @@ export function createSecurityHeadersHook(
   return async (_req, reply, payload) => {
     reply.header('X-Content-Type-Options', 'nosniff');
     reply.header('Referrer-Policy', 'no-referrer');
-    reply.header('Content-Security-Policy', CONTENT_SECURITY_POLICY);
+    const hasCsp =
+      typeof reply.hasHeader === 'function'
+        ? reply.hasHeader('Content-Security-Policy')
+        : typeof reply.getHeader === 'function'
+          ? reply.getHeader('Content-Security-Policy') !== undefined
+          : false;
+    if (!hasCsp) {
+      reply.header('Content-Security-Policy', CONTENT_SECURITY_POLICY);
+    }
     if (opts.tls === true) {
       reply.header('Strict-Transport-Security', HSTS_VALUE);
     }

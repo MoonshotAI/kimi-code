@@ -158,6 +158,9 @@ export function transformOpenApiDocument(
   });
   patchFileDownload(paths);
   patchKapSpec(paths);
+  patchPluginDocs(paths);
+  patchPluginMcpToolCallAction(paths);
+  patchPluginAssetRoutes(paths);
   patchSessionExport(paths);
   patchSessionAction(paths);
   patchAgentAction(paths);
@@ -188,6 +191,119 @@ function patchKapSpec(paths: Record<string, unknown>): void {
       },
     },
   });
+}
+
+function patchPluginDocs(paths: Record<string, unknown>): void {
+  const sdkOp = getOperation(paths, '/api/v1/plugins/sdk.md', 'get');
+  if (sdkOp !== undefined) {
+    setResponse(sdkOp, '200', {
+      description: 'Dynamically generated Kimi Code Extension SDK Markdown guide',
+      content: {
+        'text/markdown': {
+          schema: { type: 'string' },
+        },
+      },
+    });
+  }
+
+  const schemaOp = getOperation(paths, '/api/v1/plugins/schema.json', 'get');
+  if (schemaOp !== undefined) {
+    setResponse(schemaOp, '200', {
+      description: 'Dynamically generated JSON Schema for kimi.plugin.json',
+      content: jsonContent({ type: 'object', additionalProperties: true }),
+    });
+  }
+}
+
+function patchPluginMcpToolCallAction(paths: Record<string, unknown>): void {
+  const internalPath = '/api/v1/plugins/{plugin_id}/mcp/{server_name}/tools/{tail}';
+  const pathItem = asRecord(paths[internalPath]);
+  const operation = asRecord(pathItem?.['post']);
+  if (pathItem === undefined || operation === undefined) return;
+
+  const cloned = cloneRecord(pathItem);
+  replacePathParamName(cloned, 'tail', 'tool_name');
+  const clonedOperation = asRecord(cloned['post']);
+  if (clonedOperation !== undefined) {
+    clonedOperation['operationId'] = 'callPluginMcpTool';
+  }
+  paths['/api/v1/plugins/{plugin_id}/mcp/{server_name}/tools/{tool_name}:call'] = cloned;
+  delete paths[internalPath];
+}
+
+function patchPluginAssetRoutes(paths: Record<string, unknown>): void {
+  const bridgeOp = getOperation(paths, '/api/v1/plugin-assets/{asset_token}/_runtime/bridge.js', 'get');
+  if (bridgeOp !== undefined) {
+    setResponse(bridgeOp, '200', {
+      description: 'Plugin runtime bridge ES module',
+      headers: {
+        'cache-control': headerString(),
+        etag: headerString(),
+        'content-security-policy': headerString(),
+      },
+      content: {
+        'text/javascript': { schema: { type: 'string' } },
+      },
+    });
+    setResponse(bridgeOp, '304', {
+      description: 'Not modified',
+      headers: { etag: headerString() },
+    });
+    setResponse(bridgeOp, '404', {
+      description: 'Disabled or invalid asset token',
+      content: { 'text/plain': { schema: { type: 'string' } } },
+    });
+  }
+
+  const hostOp = getOperation(paths, '/api/v1/plugin-assets/{asset_token}/_runtime/host.html', 'get');
+  if (hostOp !== undefined) {
+    setResponse(hostOp, '200', {
+      description: 'Plugin sandbox bootstrap HTML',
+      headers: {
+        'cache-control': headerString(),
+        etag: headerString(),
+        'content-security-policy': headerString(),
+      },
+      content: {
+        'text/html': { schema: { type: 'string' } },
+      },
+    });
+    setResponse(hostOp, '304', {
+      description: 'Not modified',
+      headers: { etag: headerString() },
+    });
+    setResponse(hostOp, '404', {
+      description: 'Disabled or invalid asset token',
+      content: { 'text/plain': { schema: { type: 'string' } } },
+    });
+  }
+
+  const assetOp = getOperation(paths, '/api/v1/plugin-assets/{asset_token}/{plugin_id}/{*}', 'get');
+  if (assetOp !== undefined) {
+    setResponse(assetOp, '200', {
+      description: 'Isolated static plugin asset',
+      headers: {
+        'cache-control': headerString(),
+        etag: headerString(),
+        'content-security-policy': headerString(),
+      },
+      content: {
+        'application/octet-stream': { schema: binarySchema },
+      },
+    });
+    setResponse(assetOp, '304', {
+      description: 'Not modified',
+      headers: { etag: headerString() },
+    });
+    setResponse(assetOp, '403', {
+      description: 'Path traversal rejected',
+      content: { 'text/plain': { schema: { type: 'string' } } },
+    });
+    setResponse(assetOp, '404', {
+      description: 'Asset or enabled plugin not found',
+      content: { 'text/plain': { schema: { type: 'string' } } },
+    });
+  }
 }
 
 function patchSessionExport(paths: Record<string, unknown>): void {
