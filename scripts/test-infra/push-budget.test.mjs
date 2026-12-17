@@ -29,6 +29,16 @@ await test('the full successful ACP job in run 49548910440 fits with room for ru
   assert.equal(budgetRows(reports, [run(1, 'success', 880)])[0].close, 1);
 });
 
+await test('ordinary Web jobs leave room to upload after the 1197s test finish in run 50003353056', () => {
+  const web = reportPlan().filter(row => row.platform === 'linux' && row.source.startsWith('e2e-results-web-'));
+  assert.equal(web.length, jobs.web.strategy.matrix.shard.length);
+  for (const { push } of web) {
+    const elapsedBeforeUpload = 46 + 1_151;
+    const uploadAndCleanup = 12;
+    assert.ok(push.minutes * 60 >= elapsedBeforeUpload + uploadAndCleanup, push.name);
+  }
+});
+
 await test('read ordinary Linux job limits separately from nightly and recording budgets', () => {
   const plan = reportPlan();
   const rows = budgetRows(plan, []);
