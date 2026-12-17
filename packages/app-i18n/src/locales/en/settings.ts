@@ -103,7 +103,7 @@ export default {
     tower: 'Tower multi-agent mode',
     towerHint: 'Coordinate multiple agents on a shared objective with /tower. Takes effect after restarting Kimi Code.',
     autoReview: 'Tool approval review',
-    autoReviewHint: 'In Ask When Needed and Never Ask modes, let a separate model review Bash and MCP tool calls that Always Ask mode would ask about.',
+    autoReviewHint: 'In Ask When Needed and Never Ask modes, use a model to review agent tool calls. May use your Kimi Code subscription quota.',
     autoReviewFallbackNoticeTitle: 'Using main model for tool approval review',
     autoReviewFallbackNoticeMessage: 'Sign in to Kimi Code to use the default review setup, or customize it in your config file.',
     autoReviewFallbackNoticeConfirm: 'Got it',

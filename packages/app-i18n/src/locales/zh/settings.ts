@@ -103,7 +103,7 @@ export default {
     tower: 'Tower 多 Agent 协作模式',
     towerHint: '通过 /tower 协调多个 agent 共同推进同一目标，重启 Kimi Code 后生效',
     autoReview: '工具审批复核',
-    autoReviewHint: '在「必要时询问」和「完全自动」模式下，先由独立模型复核「始终询问」模式会向你确认的 Bash 和 MCP 工具调用',
+    autoReviewHint: '在「必要时询问」和「完全自动」模式下，使用模型审核 agent 的工具调用，可能会消耗你的 Kimi Code 订阅额度',
     autoReviewFallbackNoticeTitle: '将使用主模型复核',
     autoReviewFallbackNoticeMessage: '可登录 Kimi Code 使用官方复核配置，或在配置文件中自定义。',
     autoReviewFallbackNoticeConfirm: '我知道了',
