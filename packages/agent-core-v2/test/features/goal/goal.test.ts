@@ -2833,7 +2833,7 @@ describe('AgentGoalService WaitFor background scenarios', () => {
       expect(continuationTurnIds).toEqual([]);
       const history = JSON.stringify(model().requests()[2]?.view.messages);
       expect(history).toContain('wait_status: completed');
-      expect(history).toContain('<output-file');
+      expect(history).toContain('BG-OUTPUT');
       await expectBackgroundOutput(ctx, 'BG-OUTPUT');
       expect((await ctx.rpc.getGoal({})).goal).toBeNull();
       expect(endedReasons).toEqual(['completed', 'completed', 'completed']);
@@ -2925,7 +2925,7 @@ describe('AgentGoalService WaitFor background scenarios', () => {
       expect(continuationTurnIds).toEqual([]);
       const completedHistory = JSON.stringify(model().requests()[3]?.view.messages);
       expect(completedHistory).toContain('wait_status: completed');
-      expect(completedHistory).toContain('<output-file');
+      expect(completedHistory).toContain('BG-OUTPUT');
       await expectBackgroundOutput(ctx, 'BG-OUTPUT');
       expect((await ctx.rpc.getGoal({})).goal).toBeNull();
       expect(endedReasons).toEqual(['completed', 'completed', 'completed']);
@@ -2977,7 +2977,7 @@ describe('AgentGoalService WaitFor background scenarios', () => {
       expect(endedReasons).toEqual(Array<string>(12).fill('completed'));
       const waitResultHistory = JSON.stringify(model().requests()[3]?.view.messages);
       expect(waitResultHistory).toContain('wait_status: completed');
-      expect(waitResultHistory).toContain('<output-file');
+      expect(waitResultHistory).toContain('BG-OUTPUT');
       await expectBackgroundOutput(ctx, 'BG-OUTPUT');
       expect((await ctx.rpc.getGoal({})).goal).toBeNull();
     } finally {
