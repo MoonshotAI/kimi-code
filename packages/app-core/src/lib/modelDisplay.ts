@@ -58,3 +58,11 @@ export function groupModelsByProvider<T extends { id: string; label: string; pro
     })
     .map(([provider, groupOptions]) => ({ provider, options: groupOptions }));
 }
+
+export function providerRegistryHost(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}

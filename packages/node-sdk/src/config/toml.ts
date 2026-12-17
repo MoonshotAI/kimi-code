@@ -42,6 +42,7 @@ import {
   type MoonshotServiceConfig,
   type OAuthRef,
   type ProviderConfig,
+  type ProviderRegistryConfig,
   type ServicesConfig,
   type SubagentConfig,
   type ThinkingConfig,
@@ -282,6 +283,8 @@ export function transformTomlData(data: Record<string, unknown>): Record<string,
 
     if (targetKey === 'providers' && isPlainObject(value)) {
       result[targetKey] = transformRecord(value, transformCredentialEntryData);
+    } else if (targetKey === 'providerRegistries' && isPlainObject(value)) {
+      result[targetKey] = transformRecord(value, transformPlainObject);
     } else if (targetKey === 'models' && isPlainObject(value)) {
       result[targetKey] = transformRecord(value, transformModelData);
     } else if (targetKey === 'thinking' && isPlainObject(value)) {
@@ -426,6 +429,7 @@ export function configToTomlData(config: KimiConfig): Record<string, unknown> {
   }
 
   setRecordSection(out, 'providers', config.providers, providerToToml);
+  setRecordSection(out, 'provider_registries', config.providerRegistries, providerRegistryToToml);
   setRecordSection(out, 'models', config.models, modelToToml);
   setSection(out, 'thinking', config.thinking, thinkingToToml);
   setSection(out, 'services', config.services, servicesToToml);
@@ -523,7 +527,24 @@ const PROVIDER_CREDENTIAL_FIELDS = [
   'apiKeyEnv',
   'searchUrl',
   'feedbackUrl',
+  'registry',
 ] as const;
+
+function providerRegistryToToml(
+  registry: ProviderRegistryConfig,
+  rawRegistry: unknown,
+): Record<string, unknown> {
+  const out = cloneRecord(rawRegistry);
+  for (const key of PROVIDER_REGISTRY_OPTIONAL_FIELDS) {
+    if (registry[key] === undefined) delete out[camelToSnake(key)];
+  }
+  for (const [key, value] of Object.entries(registry)) {
+    setDefined(out, camelToSnake(key), value);
+  }
+  return out;
+}
+
+const PROVIDER_REGISTRY_OPTIONAL_FIELDS = ['apiKey', 'apiKeyEnv', 'exclude'] as const;
 
 function modelToToml(model: ModelAlias, rawModel: unknown): Record<string, unknown> {
   const out = cloneRecord(rawModel);

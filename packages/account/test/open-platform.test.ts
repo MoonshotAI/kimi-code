@@ -453,12 +453,7 @@ describe('applyOpenPlatformConfig', () => {
         'moonshot-cn': {
           type: 'openai',
           baseUrl: 'https://registry.example.test/v1',
-          apiKey: 'sk-registry',
-          source: {
-            kind: 'apiJson',
-            url: 'https://registry.example.test/api.json',
-            apiKey: 'sk-registry',
-          },
+          registry: 'registry-example-test',
         },
       },
     };
@@ -481,7 +476,7 @@ describe('applyOpenPlatformConfig', () => {
       credential: { apiKey: 'sk-registry' },
     });
 
-    expect(config.providers['moonshot-cn']).not.toHaveProperty('source');
+    expect(config.providers['moonshot-cn']).not.toHaveProperty('registry');
   });
 
   it('persists the apiKeyEnv declaration instead of a resolved secret and keeps hand-written fields', () => {

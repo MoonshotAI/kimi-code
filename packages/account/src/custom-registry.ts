@@ -4,35 +4,112 @@ import {
   KIMI_CODE_PROVIDER_NAME,
   type ManagedKimiConfigShape,
   type ManagedKimiModelAlias,
+  type ManagedKimiProviderRegistry,
 } from './managed-kimi-code';
 import { CUSTOM_REGISTRY_MODEL_FIELDS, mergeRefreshedModelAlias } from './model-alias-merge';
 import { OPEN_PLATFORMS } from './open-platform';
-import { nonEmptyString } from './provider-credential';
+import { credentialConflictMessage, nonEmptyString } from './provider-credential';
 import { isRecord } from './utils';
 
-export type { ManagedKimiConfigShape };
+export type { ManagedKimiConfigShape, ManagedKimiProviderRegistry };
 
-export interface CustomRegistrySource {
-  readonly kind: 'apiJson';
+export interface CustomRegistryRequest {
   readonly url: string;
   readonly apiKey: string;
 }
 
-function customRegistrySourceUrl(provider: unknown): string | undefined {
-  if (!isRecord(provider)) return undefined;
-  const candidate = provider['source'];
-  if (!isRecord(candidate) || candidate['kind'] !== 'apiJson') return undefined;
-  const url = candidate['url'];
-  return typeof url === 'string' && url.length > 0 ? url : undefined;
+export interface CustomRegistryTarget {
+  readonly id: string;
+  readonly registry: ManagedKimiProviderRegistry;
 }
 
-export function readCustomRegistrySource(provider: unknown): CustomRegistrySource | undefined {
-  if (!isRecord(provider)) return undefined;
-  const candidate = provider['source'];
-  const url = customRegistrySourceUrl(provider);
-  const apiKey = isRecord(candidate) ? candidate['apiKey'] : undefined;
-  if (url === undefined || typeof apiKey !== 'string') return undefined;
-  return { kind: 'apiJson', url, apiKey };
+export function providerRegistryIdOf(provider: unknown): string | undefined {
+  return isRecord(provider) ? nonEmptyString(provider['registry']) : undefined;
+}
+
+export function withProviderRegistryCredential(
+  provider: Readonly<Record<string, unknown>>,
+  registry: ManagedKimiProviderRegistry,
+): Record<string, unknown> {
+  const { apiKey: _apiKey, apiKeyEnv: _apiKeyEnv, ...rest } = provider;
+  const apiKey = nonEmptyString(registry.apiKey);
+  const apiKeyEnv = nonEmptyString(registry.apiKeyEnv);
+  return {
+    ...rest,
+    ...(apiKey === undefined ? {} : { apiKey }),
+    ...(apiKeyEnv === undefined ? {} : { apiKeyEnv }),
+  };
+}
+
+export function syncProviderRegistryCredential<T extends object>(
+  providers: Readonly<Record<string, T>>,
+  registryId: string,
+  registry: ManagedKimiProviderRegistry,
+): Record<string, T> {
+  return Object.fromEntries(
+    Object.entries(providers).map(([providerId, provider]) => [
+      providerId,
+      providerRegistryIdOf(provider) === registryId
+        ? (withProviderRegistryCredential(provider as Record<string, unknown>, registry) as T)
+        : provider,
+    ]),
+  );
+}
+
+export function findProviderRegistryId(
+  registries: Readonly<Record<string, unknown>> | undefined,
+  url: string,
+): string | undefined {
+  for (const [id, registry] of Object.entries(registries ?? {})) {
+    if (isRecord(registry) && registry['url'] === url) return id;
+  }
+  return undefined;
+}
+
+export function allocateProviderRegistryId(
+  registries: Readonly<Record<string, unknown>> | undefined,
+  url: string,
+): string {
+  let host: string;
+  try {
+    host = new URL(url).hostname;
+  } catch {
+    host = url;
+  }
+  const base =
+    host
+      .toLowerCase()
+      .replaceAll(/[^a-z0-9]+/g, '-')
+      .replaceAll(/^-+|-+$/g, '') || 'registry';
+  const taken = registries ?? {};
+  if (!(base in taken)) return base;
+  for (let suffix = 2; ; suffix += 1) {
+    const candidate = `${base}-${String(suffix)}`;
+    if (!(candidate in taken)) return candidate;
+  }
+}
+
+export function providerRegistryEnvMissingMessage(registryId: string, envName: string): string {
+  return `Provider registry "${registryId}" declares api_key_env = "${envName}" in config.toml, but the environment variable is not set or is empty.`;
+}
+
+export function resolveProviderRegistryApiKey(
+  registryId: string,
+  registry: ManagedKimiProviderRegistry,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): string {
+  const apiKey = nonEmptyString(registry.apiKey);
+  const apiKeyEnv = nonEmptyString(registry.apiKeyEnv);
+  if (apiKey !== undefined && apiKeyEnv !== undefined) {
+    throw new Error(credentialConflictMessage('Provider registry', registryId, 'apiKey', 'apiKeyEnv'));
+  }
+  if (apiKey !== undefined) return apiKey;
+  if (apiKeyEnv === undefined) return '';
+  const fromEnv = nonEmptyString(env[apiKeyEnv]);
+  if (fromEnv === undefined) {
+    throw new Error(providerRegistryEnvMissingMessage(registryId, apiKeyEnv));
+  }
+  return fromEnv;
 }
 
 export interface FetchCustomRegistryOptions {
@@ -287,7 +364,7 @@ function toProviderEntry(value: unknown): CustomRegistryProviderEntry | undefine
 }
 
 export async function fetchCustomRegistry(
-  source: CustomRegistrySource,
+  request: CustomRegistryRequest,
   options: FetchCustomRegistryOptions = {},
 ): Promise<Record<string, CustomRegistryProviderEntry>> {
   const { signal, fetchImpl = fetch, userAgent } = options;
@@ -297,18 +374,18 @@ export async function fetchCustomRegistry(
   if (userAgent !== undefined) {
     headers['User-Agent'] = userAgent;
   }
-  if (source.apiKey.length > 0) {
-    headers['Authorization'] = `Bearer ${source.apiKey}`;
+  if (request.apiKey.length > 0) {
+    headers['Authorization'] = `Bearer ${request.apiKey}`;
   }
 
   const init: RequestInit = { headers };
   if (signal !== undefined) init.signal = signal;
 
-  const response = await fetchImpl(source.url, init);
+  const response = await fetchImpl(request.url, init);
   if (!response.ok) {
     const message = await readApiErrorMessage(
       response,
-      `Failed to fetch custom registry at ${source.url} (HTTP ${response.status}).`,
+      `Failed to fetch custom registry at ${request.url} (HTTP ${response.status}).`,
     );
     throw new CustomRegistryApiError(message, response.status);
   }
@@ -316,7 +393,7 @@ export async function fetchCustomRegistry(
   const payload: unknown = await response.json();
   if (!isRecord(payload)) {
     throw new Error(
-      `Unexpected custom registry response at ${source.url}: expected a JSON object keyed by provider id.`,
+      `Unexpected custom registry response at ${request.url}: expected a JSON object keyed by provider id.`,
     );
   }
 
@@ -325,7 +402,7 @@ export async function fetchCustomRegistry(
     const entry = toProviderEntry(raw);
     if (entry === undefined) {
       console.warn(
-        `[custom-registry] Skipping invalid entry "${key}" at ${source.url}: missing required fields or unsupported type (id, name, api, type, models).`,
+        `[custom-registry] Skipping invalid entry "${key}" at ${request.url}: missing required fields or unsupported type (id, name, api, type, models).`,
       );
       continue;
     }
@@ -389,55 +466,41 @@ function changedActiveEndpoint(previous: unknown, next: string | undefined): boo
   return nextNorm !== undefined && normalizedEndpoint(previous) !== nextNorm;
 }
 
-function retainedApiKeyEnv(
+function assertRegistryProviderWritable(
   existing: unknown,
   entry: CustomRegistryProviderEntry,
-  source: CustomRegistrySource,
-): string | undefined {
+  target: CustomRegistryTarget,
+): void {
   assertCustomRegistryProviderId(entry.id);
   if (isRecord(existing) && existing['oauth'] !== undefined) {
     throw new Error(oauthManagedProviderMessage(entry.id));
   }
-  if (!isRecord(existing) || readCustomRegistrySource(existing)?.url !== source.url) {
-    return undefined;
-  }
-  const apiKeyEnv = nonEmptyString(existing['apiKeyEnv']);
+  if (providerRegistryIdOf(existing) !== target.id || !isRecord(existing)) return;
   if (
-    apiKeyEnv !== undefined &&
+    nonEmptyString(target.registry.apiKeyEnv) !== undefined &&
     (normalizedEndpoint(existing['baseUrl']) !== normalizedEndpoint(entry.api) ||
       changedActiveEndpoint(existing['searchUrl'], entry.search_url) ||
       changedActiveEndpoint(existing['feedbackUrl'], entry.feedback_url))
   ) {
     throw new Error(
-      `Custom registry provider "${entry.id}" changed endpoint while api_key_env is configured. Remove api_key_env, re-import the registry, verify the new endpoint, then restore api_key_env.`,
+      `Custom registry provider "${entry.id}" changed endpoint while [provider_registries.${target.id}] uses api_key_env. Remove api_key_env, re-import the registry, verify the new endpoint, then restore api_key_env.`,
     );
   }
-  return apiKeyEnv;
 }
 
 export function applyCustomRegistryProvider(
   config: ManagedKimiConfigShape,
   entry: CustomRegistryProviderEntry,
-  source: CustomRegistrySource,
+  target: CustomRegistryTarget,
   priorProviders?: Readonly<Record<string, unknown>>,
 ): void {
   const providerKey = entry.id;
   const existing = priorProviders?.[providerKey] ?? config.providers[providerKey];
-  const existingApiKeyEnv = retainedApiKeyEnv(existing, entry, source);
-  const providerRecord: Record<string, unknown> =
-    existingApiKeyEnv === undefined
-      ? {
-          type: entry.type,
-          baseUrl: entry.api,
-          apiKey: source.apiKey,
-          source,
-        }
-      : {
-          type: entry.type,
-          baseUrl: entry.api,
-          apiKeyEnv: existingApiKeyEnv,
-          source,
-        };
+  assertRegistryProviderWritable(existing, entry, target);
+  const providerRecord = withProviderRegistryCredential(
+    { type: entry.type, baseUrl: entry.api, registry: target.id },
+    target.registry,
+  );
   if (entry.search_url !== undefined) providerRecord['searchUrl'] = entry.search_url;
   if (entry.feedback_url !== undefined) providerRecord['feedbackUrl'] = entry.feedback_url;
   if (isRecord(existing) && typeof existing['displayName'] === 'string') {
@@ -562,7 +625,7 @@ export interface CustomRegistryRemoval {
 export function removeCustomRegistryEntries(
   config: ManagedKimiConfigShape,
   entries: Record<string, CustomRegistryProviderEntry>,
-  source: CustomRegistrySource,
+  registryId: string,
 ): CustomRegistryRemoval {
   const surviving = new Set(Object.values(entries).map((entry) => entry.id));
   const removal: CustomRegistryRemoval = {
@@ -574,12 +637,7 @@ export function removeCustomRegistryEntries(
   for (const [providerId, provider] of Object.entries(config.providers)) {
     if (!isRecord(provider)) continue;
     if (provider['oauth'] !== undefined || isReservedProviderId(providerId)) continue;
-    const existingSource = provider['source'];
-    const sameRegistry =
-      isRecord(existingSource) &&
-      existingSource['kind'] === 'apiJson' &&
-      existingSource['url'] === source.url;
-    if (surviving.has(providerId) || sameRegistry) {
+    if (surviving.has(providerId) || providerRegistryIdOf(provider) === registryId) {
       removeCustomRegistryProvider(config, providerId);
     }
   }
@@ -591,13 +649,13 @@ export type CustomRegistryReplacementKeys = Readonly<Record<string, readonly str
 export function customRegistryReplacementKeys(
   config: ManagedKimiConfigShape,
   entries: Record<string, CustomRegistryProviderEntry>,
-  source: CustomRegistrySource,
+  registryId: string,
 ): CustomRegistryReplacementKeys {
   const providerIds = new Set(Object.values(entries).map((entry) => entry.id));
   for (const [providerId, provider] of Object.entries(config.providers)) {
     if (!isRecord(provider)) continue;
     if (provider['oauth'] !== undefined || isReservedProviderId(providerId)) continue;
-    if (customRegistrySourceUrl(provider) === source.url) providerIds.add(providerId);
+    if (providerRegistryIdOf(provider) === registryId) providerIds.add(providerId);
   }
   const modelIds = new Set<string>();
   for (const [modelId, model] of Object.entries(config.models ?? {})) {
@@ -610,6 +668,7 @@ export function customRegistryReplacementKeys(
   }
   return {
     providers: [...providerIds],
+    providerRegistries: [registryId],
     models: [...modelIds],
     thinking: ['enabled', 'effort', 'keep'],
   };
@@ -618,18 +677,19 @@ export function customRegistryReplacementKeys(
 export function applyCustomRegistryEntries(
   config: ManagedKimiConfigShape,
   entries: Record<string, CustomRegistryProviderEntry>,
-  source: CustomRegistrySource,
+  target: CustomRegistryTarget,
   removal?: CustomRegistryRemoval,
 ): void {
   const entryList = Object.values(entries);
   const priorProviders = removal?.prior ?? config.providers;
   for (const entry of entryList) {
-    retainedApiKeyEnv(priorProviders[entry.id], entry, source);
+    assertRegistryProviderWritable(priorProviders[entry.id], entry, target);
   }
-  const r = removal ?? removeCustomRegistryEntries(config, entries, source);
+  const r = removal ?? removeCustomRegistryEntries(config, entries, target.id);
   for (const entry of entryList) {
-    applyCustomRegistryProvider(config, entry, source, r.prior);
+    applyCustomRegistryProvider(config, entry, target, r.prior);
   }
+  config.providerRegistries = { ...config.providerRegistries, [target.id]: target.registry };
 
   config.defaultModel = [r.previousDefault, r.previousDefaultUpgrade].find(
     (alias) => alias !== undefined && config.models?.[alias] !== undefined,

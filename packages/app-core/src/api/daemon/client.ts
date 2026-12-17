@@ -1954,6 +1954,10 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return { deleted: id };
   }
 
+  async deleteProviderRegistry(id: string): Promise<void> {
+    await this.http.delete<null>(`/provider_registries/${encodeURIComponent(id)}`);
+  }
+
   async listCatalogProviders(): Promise<AppCatalogProvider[]> {
     const data = await this.http.get<{ items: WireCatalogProvider[] }>('/catalog/providers');
     return data.items.map(toAppCatalogProvider);
