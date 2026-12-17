@@ -29,8 +29,9 @@ export function readUserPermissionRules(config: IConfigService): readonly Permis
 }
 
 export const DANGEROUS_COMMAND_GUARD_ENV = 'KIMI_CODE_DANGEROUS_COMMAND_GUARD';
+export const SENSITIVE_FILE_GUARD_ENV = 'KIMI_CODE_SENSITIVE_FILE_GUARD';
 
-function parseDangerousCommandGuardEnv(raw: string): boolean | undefined {
+function parseBooleanEnv(raw: string): boolean | undefined {
   if (raw === 'true') return true;
   if (raw === 'false') return false;
   return undefined;
@@ -41,7 +42,11 @@ export const permissionEnvBindings: EnvBindings<PermissionConfig> = envBindings(
   {
     dangerousCommandGuard: {
       env: DANGEROUS_COMMAND_GUARD_ENV,
-      parse: parseDangerousCommandGuardEnv,
+      parse: parseBooleanEnv,
+    },
+    sensitiveFileGuard: {
+      env: SENSITIVE_FILE_GUARD_ENV,
+      parse: parseBooleanEnv,
     },
   },
 );
@@ -52,6 +57,11 @@ export function isDangerousCommandGuardEnabled(config: IConfigService): boolean 
   return (
     config.get<PermissionConfig | undefined>(PERMISSION_SECTION)?.dangerousCommandGuard ?? true
   );
+}
+
+export function isSensitiveFileGuardEnabled(config: IConfigService): boolean {
+  if (!isDangerousCommandGuardEnabled(config)) return false;
+  return config.get<PermissionConfig | undefined>(PERMISSION_SECTION)?.sensitiveFileGuard ?? false;
 }
 
 registerConfigSection(PERMISSION_SECTION, PermissionConfigSchema, {
