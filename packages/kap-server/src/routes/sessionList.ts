@@ -58,6 +58,7 @@ const DEFAULT_PAGE_SIZE = 50;
 const DEFAULT_GROUP_PAGE_SIZE = 5;
 const GIT_DOMAIN_TTL_MS = 60_000;
 const REMOTE_GIT_DOMAIN_TIMEOUT_MS = 3_000;
+const LOCAL_GIT_DOMAIN_CONCURRENCY = 4;
 const GIT_DOMAIN_UNAVAILABLE: SessionGit = {};
 const PAGE_TOKEN_VERSION = 1;
 
@@ -198,6 +199,8 @@ function gitTarget(summary: SessionSummary, workspaceCwd: string): GitTarget | u
 class GitDomainResolver {
   private readonly cache = new Map<string, { value: SessionGit; fetchedAt: number }>();
   private readonly inflight = new Map<string, Promise<SessionGit | undefined>>();
+  private activeLocalReads = 0;
+  private readonly queuedLocalReads: Array<() => void> = [];
 
   constructor(private readonly core: Scope) {}
 
@@ -252,30 +255,46 @@ class GitDomainResolver {
 
   private async fetch(target: GitTarget): Promise<SessionGit | undefined> {
     try {
-      let status: Awaited<ReturnType<IGitService['status']>>;
       if (target.environmentId === LOCAL_ENVIRONMENT_ID) {
-        status = await this.core.accessor.get(IGitService).status(target.cwd);
-      } else {
-        const environments = this.core.accessor.get(IEnvironmentService);
-        const lease = environments.acquire({ environmentId: target.environmentId }, ['fs']);
-        try {
-          status = await new GitService(
-            environments,
-            lease.environment.fs!,
-            target.environmentId,
-          ).status(target.cwd);
-        } finally {
-          lease.dispose();
-        }
+        const git = this.core.accessor.get(IGitService);
+        return await this.withLocalSlot(() => readSessionGit(git, target.cwd));
       }
-      return {
-        branch: status.branch.length === 0 ? undefined : status.branch,
-        pull_request: mapPullRequest(status.pullRequest),
-      };
+      const environments = this.core.accessor.get(IEnvironmentService);
+      const lease = environments.acquire({ environmentId: target.environmentId }, ['fs']);
+      try {
+        return await readSessionGit(
+          new GitService(environments, lease.environment.fs!, target.environmentId),
+          target.cwd,
+        );
+      } finally {
+        lease.dispose();
+      }
     } catch (error) {
       return error instanceof EnvironmentError ? undefined : GIT_DOMAIN_UNAVAILABLE;
     }
   }
+
+  private async withLocalSlot<T>(read: () => Promise<T>): Promise<T> {
+    if (this.activeLocalReads < LOCAL_GIT_DOMAIN_CONCURRENCY) this.activeLocalReads += 1;
+    else await new Promise<void>((resolve) => this.queuedLocalReads.push(resolve));
+    try {
+      return await read();
+    } finally {
+      const next = this.queuedLocalReads.shift();
+      if (next === undefined) this.activeLocalReads -= 1;
+      else next();
+    }
+  }
+}
+
+async function readSessionGit(git: IGitService, cwd: string): Promise<SessionGit> {
+  const branch = await git.currentBranch(cwd);
+  if (branch === null) return GIT_DOMAIN_UNAVAILABLE;
+  const { pullRequest } = await git.pullRequestLookup(cwd);
+  return {
+    branch: branch.length === 0 ? undefined : branch,
+    pull_request: mapPullRequest(pullRequest),
+  };
 }
 
 async function runBatchArchive(

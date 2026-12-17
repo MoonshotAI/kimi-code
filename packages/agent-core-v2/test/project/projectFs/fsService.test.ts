@@ -416,6 +416,7 @@ function defaultGitStub(): IGitService {
     pullRequest: async () => null,
     pullRequestLookup: async () => ({ pullRequest: null, status: 'none' }),
     findWorkTree: async () => null,
+    currentBranch: async () => null,
   };
 }
 
@@ -602,6 +603,7 @@ describe('WorkspaceFsService.gitStatus', () => {
       pullRequest: async () => null,
       pullRequestLookup: async () => ({ pullRequest: null, status: 'none' }),
       findWorkTree: async () => null,
+      currentBranch: async () => null,
     };
     const fs = makeSession({}, emptyHandler, [], git);
     const result = await fs.gitStatus({ paths: ['src/a.ts'] });
@@ -626,6 +628,7 @@ describe('WorkspaceFsService.gitStatus', () => {
       pullRequest: async () => null,
       pullRequestLookup: async () => ({ pullRequest: null, status: 'none' }),
       findWorkTree: async () => null,
+      currentBranch: async () => null,
     };
     const fs = makeSession({ '/extra/placeholder': '' }, emptyHandler, [], git, [], undefined, {}, ['/extra']);
 
@@ -650,6 +653,7 @@ describe('WorkspaceFsService.gitStatus', () => {
       pullRequest: async () => null,
       pullRequestLookup: async () => ({ pullRequest: null, status: 'none' }),
       findWorkTree: async () => null,
+      currentBranch: async () => null,
     };
     const fs = makeSession(
       { 'sub/link/file.ts': '', '/outside/file.ts': '' },
@@ -702,6 +706,7 @@ describe('WorkspaceFsService.gitStatus', () => {
       pullRequest: async () => null,
       pullRequestLookup: async () => ({ pullRequest: null, status: 'none' }),
       findWorkTree: async () => null,
+      currentBranch: async () => null,
     };
     const fs = makeSession({ '/placeholder': '' }, emptyHandler, [], git, [], undefined, {}, ['/']);
 
@@ -721,6 +726,7 @@ describe('WorkspaceFsService.gitStatus', () => {
       pullRequest: async () => null,
       pullRequestLookup: async () => ({ pullRequest: null, status: 'none' }),
       findWorkTree: async () => null,
+      currentBranch: async () => null,
     };
     const fs = makeSession({}, emptyHandler, [], git);
     await expect(fs.gitStatus({})).rejects.toMatchObject({ code: 'fs.git_unavailable' });
@@ -754,6 +760,7 @@ describe('WorkspaceFsService git batches', () => {
       },
       diff: async () => ({ path: '', diff: '', truncated: false }),
       findWorkTree: async () => null,
+      currentBranch: async () => null,
     };
     const fs = makeSession(
       { '/a/placeholder': '', '/b/placeholder': '', '/c/placeholder': '' },
@@ -801,6 +808,7 @@ describe('WorkspaceFsService git batches', () => {
       pullRequestLookup: async () => ({ pullRequest: null, status: 'none' }),
       diff: async () => ({ path: '', diff: '', truncated: false }),
       findWorkTree: async () => null,
+      currentBranch: async () => null,
     };
     const roots = ['__proto__', '/missing-env', '/invalid-cwd', '/conflict', '/unavailable', '/handshake'];
     const files = Object.fromEntries(roots.filter(root => root.startsWith('/')).map(root => [`${root}/placeholder`, '']));
@@ -851,6 +859,7 @@ describe('WorkspaceFsService.diff', () => {
       pullRequest: async () => null,
       pullRequestLookup: async () => ({ pullRequest: null, status: 'none' }),
       findWorkTree: async () => null,
+      currentBranch: async () => null,
     };
     const fs = makeSession({ 'src/a.ts': 'content' }, emptyHandler, [], git);
     const result = await fs.diff({ path: 'src/a.ts' });
@@ -874,6 +883,7 @@ describe('WorkspaceFsService.diff', () => {
       pullRequest: async () => null,
       pullRequestLookup: async () => ({ pullRequest: null, status: 'none' }),
       findWorkTree: async () => null,
+      currentBranch: async () => null,
     };
     const fs = makeSession({ '/extra/src/a.ts': 'content' }, emptyHandler, [], git, [], undefined, {}, ['/extra']);
 
@@ -895,6 +905,7 @@ describe('WorkspaceFsService.diff', () => {
       pullRequest: async () => null,
       pullRequestLookup: async () => ({ pullRequest: null, status: 'none' }),
       findWorkTree: async () => null,
+      currentBranch: async () => null,
     };
     const fs = makeSession({ '/extra/src/a.ts': 'content' }, emptyHandler, [], git, [], undefined, {}, ['/extra']);
 
