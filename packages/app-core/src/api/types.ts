@@ -1021,6 +1021,7 @@ export interface AddProviderModelInput {
   protocol?: ProviderModelProtocol;
   maxOutputSize?: number;
   supportEfforts?: string[];
+  offEffort?: string;
   adaptiveThinking?: boolean;
 }
 
@@ -1057,6 +1058,9 @@ export interface AppCatalogModel {
   maxContextSize: number;
   capabilities?: string[];
   reasoning: boolean;
+  maxOutputSize?: number;
+  supportEfforts?: string[];
+  offEffort?: string;
 }
 
 export interface AppCatalogProvider {

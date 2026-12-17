@@ -841,7 +841,7 @@ it.each([
   ['browser.close_tab', 'close_tab', 'transfer'],
   ['browser.release_tab', 'release_tab', 'reacquire'],
   ['browser.close_tab', 'close_tab', 'reacquire'],
-] as const)('keeps the current lease and tab when stale %s arrives after %s', async (operation, action, change) => {
+] as const)('keeps the current lease and tab when stale %s arrives after %s and %s', async (operation, action, change) => {
   const host = createHost();
   attachBrowserAutomationWindow(host as never);
   const first = { run: { agentId: 'agent-1', generation: 2, turnId: 7 }, assertActive: vi.fn() };

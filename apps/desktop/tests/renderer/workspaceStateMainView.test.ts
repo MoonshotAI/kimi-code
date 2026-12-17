@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { beforeEach, afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { computed, ref } from 'vue';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { computed, nextTick, ref } from 'vue';
 
 import { DaemonApiError, type AppSession } from '@moonshot-ai/app-core/api';
 import { filesStore, promptStore, sessionListStore, sessionShellStore, sessionsStore, warningsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
@@ -8,19 +8,21 @@ import {
   resetKimiClientDeps,
   setKimiClientDeps, initClientApi, resetClientApi, getClientApi,
 } from '@moonshot-ai/app-client/client';
-import { createFakeKimiWebApi, createWorkspaceRig } from '@moonshot-ai/app-client/testing';
+import { checkOperationFailures, createFakeKimiWebApi, createWorkspaceRig } from '@moonshot-ai/app-client/testing';
 import { useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 
 
 beforeEach(() => {
+  checkOperationFailures(warningsStore());
   sessionsStore().setSessions([]);
   sessionsStore().setActiveSessionId(undefined);
   warningsStore().resetWarnings();
   setKimiClientDeps({ t: (key) => key });
-});
-afterEach(() => {
-  resetClientApi();
-  resetKimiClientDeps();
+  onTestFinished(async () => {
+    await nextTick();
+    resetClientApi();
+    resetKimiClientDeps();
+  });
 });
 
 function startAt(initialPath: string) {
