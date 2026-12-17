@@ -1,4 +1,5 @@
-import type { Color, TextAttributes } from "../colors.ts";
+import type { TextAttributes } from "../colors.ts";
+import type { StyleColor } from "./color.ts";
 import type { StackSizing } from "../components/stack.ts";
 import type { ParsedLine } from "./ansi-line.ts";
 import type { DocumentHost } from "./document.ts";
@@ -75,10 +76,10 @@ export interface BoxStyle extends FlexItemStyle {
 	 * ┌─┐ corners, "rounded" with ╭─╮ corners. borderLeftStyle and borderLeftColor, when set, take over the left side.
 	 */
 	borderStyle?: "none" | "solid" | "rounded";
-	borderColor?: Color;
+	borderColor?: StyleColor;
 	/** "solid" draws │ down the left column of the box, which its content then starts after, as a CSS border does. */
 	borderLeftStyle?: "none" | "solid";
-	borderLeftColor?: Color;
+	borderLeftColor?: StyleColor;
 	/**
 	 * "contain" works as CSS user-select: contain does: a selection started in the box cannot extend outside it, and
 	 * one started outside it ends at its edge instead of in it, while one that extends across it includes its content.
@@ -123,8 +124,8 @@ export function insetsOf(style: BoxStyle): Insets {
 
 /** How text looks. A span takes what its TextBlock and outer spans set, and overrides what it sets itself. */
 export interface CharStyle extends TextAttributes {
-	color?: Color;
-	backgroundColor?: Color;
+	color?: StyleColor;
+	backgroundColor?: StyleColor;
 }
 
 export interface TextBlockStyle extends FlexItemStyle, CharStyle {

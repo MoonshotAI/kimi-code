@@ -1,5 +1,6 @@
 export { AnsiComponentElement, DOM_ELEMENT, type DomComponent } from "./ansi-component-element.ts";
 export { spansFromAnsi } from "./ansi-style.ts";
+export { type AlphaColor, type StyleColor, Theme, type ThemeColor, themeColor, withAlpha } from "./color.ts";
 export { renderElementToAnsiLines } from "./document.ts";
 export {
 	Box,

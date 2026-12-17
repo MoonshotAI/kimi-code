@@ -1,5 +1,7 @@
-import { type Color, colorToRgb } from "../colors.ts";
+import { type Color, colorToRgb, indexedColor } from "../colors.ts";
+import type { RgbColor, TerminalColors } from "../terminal-colors.ts";
 import type { ParsedLine } from "./ansi-line.ts";
+import type { StyleColor, Theme } from "./color.ts";
 
 export const ColorMode = {
 	Default: 0,
@@ -13,15 +15,6 @@ export function packColor(mode: ColorMode, value: number): number {
 	return ((mode << 24) | value) >>> 0;
 }
 
-export function cellColor(color: Color | undefined): number {
-	if (color === undefined) return 0;
-	if (color.kind === "indexed") {
-		return packColor(color.index < 16 ? ColorMode.Palette16 : ColorMode.Palette256, color.index);
-	}
-	const { r, g, b } = colorToRgb(color);
-	return packColor(ColorMode.Rgb, (Math.round(r) << 16) | (Math.round(g) << 8) | Math.round(b));
-}
-
 export function colorMode(color: number): ColorMode {
 	return (color >>> 24) as ColorMode;
 }
@@ -29,6 +22,126 @@ export function colorMode(color: number): ColorMode {
 export function colorValue(color: number): number {
 	return color & 0xffffff;
 }
+
+function packRgb(r: number, g: number, b: number): number {
+	return packColor(ColorMode.Rgb, (Math.round(r) << 16) | (Math.round(g) << 8) | Math.round(b));
+}
+
+/*
+ * Style colors become cell colors in layout, before the theme and the colors under them are known. Theme colors and
+ * colors with an opacity become references, numbered from here on, which CellBuffer.writeLine resolves.
+ */
+const THEME_REFERENCE = 4 << 24;
+const ALPHA_REFERENCE = 5 << 24;
+
+const themeNames: string[] = [];
+const themeNameIds = new Map<string, number>();
+/** A color with an opacity, painted over `under`, or over the cell it is written into when `under` is 0. */
+const alphaColors: { readonly color: number; readonly alpha: number; readonly under: number }[] = [];
+const alphaColorIds = new Map<string, number>();
+
+function alphaReference(color: number, alpha: number, under: number): number {
+	const key = `${color}/${alpha}/${under}`;
+	let id = alphaColorIds.get(key);
+	if (id === undefined) {
+		id = alphaColors.push({ color, alpha, under }) - 1;
+		alphaColorIds.set(key, id);
+	}
+	return ALPHA_REFERENCE | id;
+}
+
+export function cellColor(color: StyleColor | undefined): number {
+	if (color === undefined) return 0;
+	switch (color.kind) {
+		case "theme": {
+			let id = themeNameIds.get(color.name);
+			if (id === undefined) {
+				id = themeNames.push(color.name) - 1;
+				themeNameIds.set(color.name, id);
+			}
+			return THEME_REFERENCE | id;
+		}
+		case "alpha":
+			return alphaReference(cellColor(color.color), color.alpha, 0);
+		case "indexed":
+			return packColor(color.index < 16 ? ColorMode.Palette16 : ColorMode.Palette256, color.index);
+		default: {
+			const { r, g, b } = colorToRgb(color);
+			return packRgb(r, g, b);
+		}
+	}
+}
+
+/** The background `color` set inside text with the background `under`, which an opacity then mixes with. */
+export function backgroundOver(color: number, under: number): number {
+	if (color < ALPHA_REFERENCE || under === 0) return color;
+	const { color: base, alpha } = alphaColors[colorValue(color)]!;
+	return alphaReference(base, alpha, under);
+}
+
+/** Mixes `amount` of `over` into `under`. */
+export function mixRgb(over: RgbColor, under: RgbColor, amount: number): number {
+	const blend = (top: number, bottom: number) => top * amount + bottom * (1 - amount);
+	return packRgb(blend(over.r, under.r), blend(over.g, under.g), blend(over.b, under.b));
+}
+
+/** Resolves the cell colors of a frame with the document's theme and the colors the terminal reported. */
+export class CellColors {
+	readonly theme: Theme | null;
+	readonly terminal: TerminalColors;
+	private readonly themeCells: number[] = [];
+
+	constructor(theme: Theme | null, terminal: TerminalColors) {
+		this.theme = theme;
+		this.terminal = terminal;
+	}
+
+	/** The background `color` paints over the cell background `cell`; what is under it when that is not known. */
+	background(color: number, cell: number): number {
+		if (color < ALPHA_REFERENCE) return this.opaque(color);
+		const { color: base, alpha, under } = alphaColors[colorValue(color)]!;
+		const below = under === 0 ? cell : this.background(under, cell);
+		const shown = this.rgb(below, this.terminal.background);
+		return shown === undefined ? below : mixRgb(this.shown(this.opaque(base)), shown, alpha);
+	}
+
+	/** The foreground `color` paints over the cell background `background`, opaque when that is not known. */
+	foreground(color: number, background: number): number {
+		if (color < ALPHA_REFERENCE) return this.opaque(color);
+		const { color: base, alpha } = alphaColors[colorValue(color)]!;
+		const below = this.rgb(background, this.terminal.background);
+		const top = this.opaque(base);
+		return below === undefined ? top : mixRgb(this.shown(top), below, alpha);
+	}
+
+	/** The RGB value a resolved cell color shows, or `fallback` for the terminal's default color. */
+	rgb(color: number, fallback: RgbColor | undefined): RgbColor | undefined {
+		return colorMode(color) === ColorMode.Default ? fallback : this.shown(color);
+	}
+
+	private shown(color: number): RgbColor {
+		const value = colorValue(color);
+		if (colorMode(color) === ColorMode.Rgb) return { r: value >> 16, g: (value >> 8) & 0xff, b: value & 0xff };
+		return (value < 16 ? this.terminal.palette?.[value] : undefined) ?? colorToRgb(indexedColor(value));
+	}
+
+	private opaque(color: number): number {
+		if (color < THEME_REFERENCE) return color;
+		const id = colorValue(color);
+		const cached = this.themeCells[id];
+		if (cached !== undefined) return cached;
+		const name = themeNames[id]!;
+		if (this.theme === null) throw new Error(`No document theme to paint the color "${name}" with`);
+		const value: Color | undefined = this.theme.colors[name];
+		if (value === undefined) throw new Error(`The document theme has no color "${name}"`);
+		const cell = cellColor(value);
+		this.themeCells[id] = cell;
+		return cell;
+	}
+}
+
+/** Paints with no theme and no known terminal colors. */
+export const PLAIN_CELL_COLORS = new CellColors(null, {});
 
 export const CellAttr = {
 	Bold: 1,
@@ -52,6 +165,8 @@ export class CellBuffer {
 	readonly bg: Uint32Array;
 	readonly attrs: Uint8Array;
 	readonly links: string[];
+	/** Resolves the theme colors and the colors with an opacity that lines written into the buffer paint. */
+	colors = PLAIN_CELL_COLORS;
 
 	constructor(width: number, height: number) {
 		this.width = width;
@@ -89,13 +204,17 @@ export class CellBuffer {
 		const row = y * this.width;
 		this.blankPartlyOverwrittenGraphemes(row, start, end);
 
+		const { colors } = this;
 		for (let column = start; column < end; column++) {
 			const cell = row + column;
 			const source = column - x;
 			this.chars[cell] = line.chars[source]!;
 			this.links[cell] = line.links[source]!;
-			this.fg[cell] = line.fg[source]!;
-			this.bg[cell] = line.bg[source]!;
+			let bg = line.bg[source]!;
+			if (bg >= THEME_REFERENCE) bg = colors.background(bg, this.bg[cell]!);
+			const fg = line.fg[source]!;
+			this.fg[cell] = fg >= THEME_REFERENCE ? colors.foreground(fg, bg) : fg;
+			this.bg[cell] = bg;
 			this.attrs[cell] = line.attrs[source]!;
 		}
 

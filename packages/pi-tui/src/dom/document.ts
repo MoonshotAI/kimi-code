@@ -1,8 +1,10 @@
+import type { TerminalColors } from "../terminal-colors.ts";
 import { SEGMENT_RESET } from "../tui.ts";
 import { sliceByColumn, visibleWidth } from "../utils.ts";
 import { type ParsedLine, serializeCells, shownWidth } from "./ansi-line.ts";
 import { AnsiComponentElement, renderedSymbol } from "./ansi-component-element.ts";
-import { CellBuffer, cellColor } from "./cell-buffer.ts";
+import { CellBuffer, CellColors, cellColor, PLAIN_CELL_COLORS } from "./cell-buffer.ts";
+import type { Theme } from "./color.ts";
 import {
 	Box,
 	type BoxStyle,
@@ -10,9 +12,11 @@ import {
 	createDocumentRoot,
 	type Element,
 	EMPTY_RECT,
+	hostOf,
 	layoutSymbol,
 	type PaintContext,
 	type Rect,
+	rootOf,
 	ScrollView,
 	scrollMetricsSymbol,
 } from "./element.ts";
@@ -46,6 +50,11 @@ interface ComponentLine {
 /** A column with this many children looks its first visible child up instead of walking to it. */
 export const MANY_CHILDREN = 32;
 
+export const cellColorsSymbol = Symbol("pi-tui.dom.cellColors");
+
+/** The document of each document root, so an element can find the colors it is painted with. */
+const documents = new WeakMap<Element, TuiDocument>();
+
 export class TuiDocument {
 	/**
 	 * Created with the document and never replaced. Its box is always the viewport, so its own size and flex item
@@ -56,10 +65,31 @@ export class TuiDocument {
 	scrollingElement: ScrollView | null = null;
 	/** @internal */
 	readonly [textSweepSymbol] = new TextSweep();
+	/** @internal The theme and the colors the terminal reported, which the cells of the document are painted with. */
+	[cellColorsSymbol] = PLAIN_CELL_COLORS;
 
 	constructor(host: DocumentHost) {
 		this.root = createDocumentRoot(host);
+		documents.set(this.root, this);
 	}
+
+	/** The colors that elements name with themeColor(). Assigning another theme repaints the document. */
+	get theme(): Theme | null {
+		return this[cellColorsSymbol].theme;
+	}
+
+	set theme(theme: Theme | null) {
+		const colors = this[cellColorsSymbol];
+		if (theme === colors.theme) return;
+		this[cellColorsSymbol] = new CellColors(theme, colors.terminal);
+		hostOf(this.root)?.requestRender();
+	}
+}
+
+/** Sets the colors the terminal reported, which colors with an opacity are mixed with, and repaints the document. */
+export function setTerminalColors(document: TuiDocument, terminal: TerminalColors): void {
+	document[cellColorsSymbol] = new CellColors(document.theme, terminal);
+	hostOf(document.root)?.requestRender();
 }
 
 /** Paints the document, its top layer over the rest, and ends its frame. */
@@ -73,6 +103,7 @@ export function paintDocument(document: TuiDocument, buffer: CellBuffer): Cursor
 /** Paints the document without its top layer, for a host that paints more between the two. */
 export function paintTree(document: TuiDocument, buffer: CellBuffer, images: ImagePlacement[]): CursorPosition | null {
 	const frame: Frame = { buffer, cursor: null, images };
+	buffer.colors = document[cellColorsSymbol];
 	const { root } = document;
 	const { rect } = root[layoutSymbol];
 	inDocumentFrame(document[textSweepSymbol], () => paintElement(root, rect, rect, frame));
@@ -90,6 +121,7 @@ export function paintTopLayer(
 	layers: FrameLayer[],
 ): CursorPosition | null {
 	const frame: Frame = { buffer, cursor: null, images: [] };
+	buffer.colors = document[cellColorsSymbol];
 	const viewport = { x: 0, y: 0, width: buffer.width, height: buffer.height };
 	inDocumentFrame(document[textSweepSymbol], () => {
 		for (const rect of topLayerRects(document, rowOffset)) {
@@ -141,6 +173,8 @@ export function renderElementToAnsiLines(element: Element, width: number): strin
 	return withTemporaryText(() =>
 		withStandaloneLayout(element, columns, (rect) => {
 			const buffer = new CellBuffer(columns, rect.height);
+			const document = documents.get(rootOf(element));
+			if (document) buffer.colors = document[cellColorsSymbol];
 			const clip = intersect(rect, { x: 0, y: 0, width: columns, height: rect.height });
 			const componentLines: ComponentLine[][] = [];
 			const images: ImagePlacement[] = [];
