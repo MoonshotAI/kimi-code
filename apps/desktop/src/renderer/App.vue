@@ -1155,6 +1155,7 @@ function openFileTarget(request: FilePreviewRequest): void {
 
 function openTermTab(): Promise<void> | void {
   if (!canOpenTermTab.value) return;
+  if (!panel.panelVisible.value) panel.showPanel();
   const sessionAtCall = client.activeSessionId.value;
   const workspaceAtCall = activeWorkspaceId.value;
   const interactionAtCall = panel.panelInteractionVersion.value;
@@ -2817,7 +2818,12 @@ function openPr(url: string): void {
         @update:height="terminalHeight = $event"
         @update:dragging="terminalDragging = $event"
       />
-      <TerminalPanel :cwd="terminalCwd" @quote-action="handleQuoteAction" @move-to-panel="moveTerminalToPanel" />
+      <TerminalPanel
+        :cwd="terminalCwd"
+        :moving="layoutMotion.terminalMoving.value || layoutMotion.layoutMoving.value"
+        @quote-action="handleQuoteAction"
+        @move-to-panel="moveTerminalToPanel"
+      />
     </section>
 
     <TerminalDropZone v-if="terminalStore.available && !isMobile" />

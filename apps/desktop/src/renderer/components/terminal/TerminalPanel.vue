@@ -8,18 +8,21 @@ import { nativePath } from '@moonshot-ai/app-core/lib';
 import { createTerminalCloseGuard } from '../../lib/terminalCloseGuard';
 import { Icon, IconButton, Tooltip } from '@moonshot-ai/app-ui';
 import type { SelectionActionPayload } from '@moonshot-ai/app-client/lib';
+import { useTerminalArea } from '../../composables/terminalStartup';
 import { useNativeTerminal, type NativeTerminalTab } from '../../composables/useNativeTerminal';
 import { bottomPanelDropTargets, rightPanelDropTargets, useTabBarDropTarget } from '../../lib/terminalTabDropTarget';
 import { panelTabCloseAction, panelTabContextItems, usePanelTabContextMenu } from '../../lib/panelTabContextMenu';
 import TerminalView from './TerminalView.vue';
 
-const props = defineProps<{ cwd: string | null }>();
+const props = defineProps<{ cwd: string | null; moving?: boolean }>();
 const emit = defineEmits<{
   quoteAction: [payload: SelectionActionPayload];
   moveToPanel: [id: string, index: number];
 }>();
 
 const store = useNativeTerminal();
+const terminalArea = ref<HTMLElement | null>(null);
+useTerminalArea('tabs', terminalArea, () => !store.open.value || props.moving);
 const { t } = useI18n();
 const { confirm } = useConfirmDialog();
 const approveClose = createTerminalCloseGuard({ inspect: ids => store.inspect(ids), confirm, t });
@@ -259,7 +262,7 @@ function onTabKeydown(event: KeyboardEvent, index: number): void {
         </Tooltip>
       </div>
     </div>
-    <div class="tp-body">
+    <div ref="terminalArea" class="tp-body">
       <template v-for="bucket in store.bucketsWithTabs.value" :key="bucket.key">
         <TerminalView
           v-for="tab in viewsInStableOrder(bucket.tabs)"

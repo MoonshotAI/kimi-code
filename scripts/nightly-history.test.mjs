@@ -258,3 +258,44 @@ await test('reports nothing when every earlier record was read, and names a time
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+await test('a sibling result cannot prove a unit test passed when its file has skips or the process failed outside a case', () => {
+  const failure = { project: 'desktop', file: 'a.test.ts', title: 'a.test.ts > first', status: 'failed' };
+  const unit = { suite: 'unit', platform: 'linux', failures: [failure], files: [], errors: [], status: 'failed' };
+  const file = { project: 'desktop', file: 'a.test.ts', passed: 1, failed: 0, skipped: 0 };
+  for (const previous of [
+    { ...unit, failures: [], errors: ['Vitest exited abnormally'], files: [file] },
+    { ...unit, status: 'passed', failures: [], files: [{ ...file, skipped: 1 }] },
+    { ...unit, failures: [{ ...failure, title: 'a.test.ts > second' }], files: [{ ...file, passed: 0, failed: 1 }] },
+  ]) {
+    const index = nightIndex(night(1, '2026-12-15T20:07:00Z', [previous]));
+    assert.equal(statusOn(index, unit, failure), 'unknown');
+    assert.deepEqual(crossNight([index], unit, failure), { kind: 'unknown', streak: 1, failedNights: 1, ranNights: 1 });
+  }
+  const index = nightIndex(night(1, '2026-12-15T20:07:00Z', [{ ...unit, errors: ['late exit'], files: [{ ...file, failed: 1 }] }]));
+  assert.equal(statusOn(index, unit, failure), 'failed');
+});
+
+await test('a unit run without modules breaks the streak only when the process failed', () => {
+  const failure = { project: 'desktop', file: 'first.test.ts', title: 'first.test.ts > example', status: 'failed' };
+  const unit = { suite: 'unit', platform: 'linux', failures: [], files: [], errors: [], status: 'passed' };
+  const failed = { ...unit, status: 'failed', errors: ['Vitest process exited with code 1'] };
+  const indexOf = (...reports) => nightIndex(night(1, '2026-12-15T20:07:00Z', reports));
+  assert.equal(statusOn(indexOf(unit), unit, failure), 'absent');
+  assert.equal(statusOn(indexOf(failed), unit, failure), 'unknown');
+  assert.equal(statusOn(indexOf(failed), { ...unit, platform: 'win32' }, failure), 'absent');
+  assert.equal(statusOn(indexOf(failed), { ...unit, suite: 'perf' }, failure), 'absent');
+  const otherShard = { ...unit, files: [{ project: 'desktop', file: 'first.test.ts', passed: 1, failed: 0, skipped: 0 }] };
+  assert.equal(statusOn(indexOf(failed, otherShard), unit, failure), 'passed');
+});
+
+await test('a new failure with a precise identity cannot use a legacy file count as proof it passed', () => {
+  const failure = { project: 'desktop', file: 'a.test.ts', title: 'a.test.ts > added today', status: 'failed' };
+  const counts = { project: 'desktop', file: 'a.test.ts', passed: 1, failed: 0, skipped: 0 };
+  const legacy = { suite: 'perf', platform: 'linux', failures: [], files: [counts], errors: [], status: 'passed' };
+  const current = { ...legacy, status: 'failed', failures: [failure], files: [{ ...counts, failed: 1, passed: 0, passedIds: [] }] };
+  const earlier = nightIndex({ results: [legacy] });
+  assert.equal(statusOn(earlier, current, failure), 'unknown');
+  assert.equal(statusOn(nightIndex({ results: [current] }), current, failure), 'failed');
+  assert.equal(crossNight([earlier], current, failure).kind, 'unknown');
+});

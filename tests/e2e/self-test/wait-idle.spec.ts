@@ -76,9 +76,20 @@ selfTest('waitIdle', {
       },
     },
     'returns once a command has finished, even though it left a process running in the background': {
-      workspace: { 'linger.sh': 'here=$PWD\nfor tick in $(seq 1 300); do [ -d "$here" ] || exit 0; sleep 1; done\n' },
-      run: async ({ product, model }) => {
-        const command = 'sh linger.sh > /dev/null 2>&1 & echo started | tee /dev/null';
+      workspace: {
+        'linger.sh': `here=$PWD
+for tick in $(seq 1 300); do
+  [ -d "$here" ] && [ -f hold ] || exit 0
+  if [ ! -f answer ] && [ -s challenge ] && IFS= read -r token < challenge; then
+    printf '%s' "$token" > answer
+  fi
+  sleep 1
+done
+`,
+      },
+      run: async ({ product, model, workspace }) => {
+        await workspace.holdUntilShutdown('hold');
+        const command = 'set -m; sh linger.sh > /dev/null 2>&1 & echo started | tee /dev/null';
         model.script(bash(command), say('Started it.'));
         await product.send('Start something in the background.');
         await product.approve();
@@ -86,6 +97,18 @@ selfTest('waitIdle', {
         expect(model.requests('main')[1]?.texts('tool').join('\n')).toContain('started');
         await product.expectTool({ name: 'Bash', target: command, status: 'done' });
         await product.expectReply('Started it.');
+
+        const token = crypto.getRandomValues(new Uint32Array(4)).join('-');
+        await workspace.write('challenge', `${token}\n`);
+        await expect.poll(async () => {
+          try {
+            return await workspace.read('answer');
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+            return undefined;
+          }
+        }, { message: 'The background command must still respond after waitIdle returns' }).toBe(token);
+        await workspace.expectFile('answer', token);
       },
     },
   },

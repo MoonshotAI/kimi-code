@@ -24,6 +24,7 @@ import {
   type GoalSnapshot,
   type Session,
 } from '@moonshot-ai/kimi-code-sdk';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { call, held, say, startFakeModel } from '@moonshot-ai/testkit/model';
 import { useKimiServices } from '@moonshot-ai/testkit/vitest';
 import chalk from 'chalk';
@@ -633,7 +634,7 @@ afterEach(async () => {
   resetModelSwitchConfirmConfigCache();
   resetEffortSwitchConfigCache();
   for (const dir of tempDirs.splice(0)) {
-    await rm(dir, { recursive: true, force: true });
+    await removeDirectory(dir);
   }
 });
 
@@ -1566,7 +1567,7 @@ describe('KimiTUI message flow', () => {
   it.each([
     ['two words', '/plug:cmd two words'],
     ['', '/plug:cmd'],
-  ])('shows a wrapped occupied notice and restores the plugin command after cancellation', async (args, expected) => {
+  ])('shows a wrapped occupied notice and restores $1 after cancellation', async (args, expected) => {
     const message =
       'This session is in use by another Kimi Code process. Stop the session in that process or exit it, then try again.';
     const session = makeSession({

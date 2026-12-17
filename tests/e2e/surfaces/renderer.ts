@@ -61,7 +61,8 @@ import {
   type TurnChanges,
 } from '../support/verbs';
 import { MissingPlugin, MY_PLUGINS, PLUGIN_ROW, PLUGIN_ROW_NAME, readPlugins, type PluginView } from './plugin-list';
-import { waitForSidebarSessions } from './session-list';
+import { terminalPrompt, waitForTerminalEcho } from './terminal-echo';
+import { waitForSessionBadge, waitForSidebarSessions } from './session-list';
 
 const REJECTION_NOTICE = 'was not run because the user rejected the approval request';
 const TOOL_LABELS: Readonly<Record<Exclude<ToolName, 'AskUserQuestion'>, string>> = { Read: 'Read', Edit: 'Edit', Write: 'Write', Bash: 'Run', WaitFor: 'Wait' };
@@ -259,7 +260,6 @@ const AGENT_MARK = /^Agent /;
 const ABOUT_SETTINGS = 'About';
 const TERMINAL_SCREEN_READER = 'Terminal screen reader support';
 const TERMINAL_SCREEN = '.terminal-host:visible';
-const SHELL_PROMPT = /[$#%>]$/;
 const PLAN_PLACEHOLDER = 'What should the agent plan for?';
 const ADD_MENU = 'Add';
 const PLAN_ITEM = /^Plan/;
@@ -2232,12 +2232,31 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       if (action === 'pause') return now === GOAL_PILL_NAMES.paused ? true : undefined;
       return now !== before ? true : undefined;
     });
-    const close = panel.getByRole('button', { name: CLOSE_DOCK_PANEL, exact: true });
-    await this.wait('the goal panel to close, by its Close panel button or by itself once the goal is gone', async () => {
-      if ((await panel.count()) === 0) return true;
-      await close.click({ timeout: TIMEOUTS.wait }).catch(() => undefined);
-      return undefined;
+    const pressed = this.page.getByRole('button', { name: GOAL_PILL, pressed: true });
+    const state = await this.wait('the goal panel to settle or close', async () => {
+      if (!(await pressed.count()) || !(await panel.count())) return 'closing';
+      const moving = await panel.evaluateAll((panels) =>
+        panels.some((node) => node.getAnimations().some(({ playState }: { playState: string }) => playState === 'running')),
+      );
+      return moving ? undefined : 'open';
     });
+    if (state === 'open') {
+      const buttons = await panel.getByRole('button', { name: CLOSE_DOCK_PANEL, exact: true }).elementHandles();
+      if (buttons.length > 1) throw new Error('controlGoal() found multiple Close panel buttons in the goal panel.');
+      const button = buttons[0];
+      if (button) {
+        try {
+          await button.click({ timeout: TIMEOUTS.wait });
+        } catch (error) {
+          if (this.page.isClosed() || (await pressed.count()) > 0) throw error;
+        } finally {
+          await button.dispose();
+        }
+      }
+    }
+    await this.wait('the goal panel to close', async () =>
+      (await panel.count()) === 0 && (await pressed.count()) === 0 ? true : undefined,
+    );
   }
 
   async expectGoal(state: GoalState): Promise<void> {
@@ -2539,35 +2558,26 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       const reason = matching.length === 0 ? 'no session has that title' : `${matching.length} sessions have that title`;
       throw new Error(`expectSessionBadge() cannot pick the session ${JSON.stringify(title)}: ${reason}. The sidebar lists ${describeRows(rows, this.openSessionId())}.\n${await this.describe()}`);
     }
-    const row = this.sessionRow(matching[0]!.id);
-    const marks = async (): Promise<SessionBadge[]> => {
-      const shown: SessionBadge[] = [];
-      if ((await row.getByTestId(UNREAD_MARK).count()) > 0) shown.push('unread');
-      if ((await row.getByText(SESSION_BADGE_LABELS.approval, { exact: true }).count()) > 0) shown.push('approval');
-      if ((await row.getByText(SESSION_BADGE_LABELS.question, { exact: true }).count()) > 0) shown.push('question');
-      return shown;
-    };
-    const wanted = (shown: readonly SessionBadge[]): boolean => (badge === 'none' ? shown.length === 0 : shown.includes(badge));
-    let previous: string | undefined;
-    const shown = await this.wait(`the session ${JSON.stringify(title)} to show ${badge === 'none' ? 'no mark' : `the ${badge} mark`}`, async () => {
-      if ((await row.getByRole('status', { name: SESSION_BUSY, exact: true }).count()) > 0) {
-        previous = undefined;
-        return undefined;
-      }
-      const now = await marks();
-      const reading = JSON.stringify(now);
-      if (wanted(now)) return now;
-      if (!(await this.idle())) {
-        previous = undefined;
-        return undefined;
-      }
-      const settled = reading === previous;
-      previous = reading;
-      return settled ? now : undefined;
-    });
-    if (!wanted(shown)) {
-      const listed = shown.length === 0 ? 'no mark' : shown.join(' and ');
-      throw new Error(`expectSessionBadge() wanted the session ${JSON.stringify(title)} to show ${badge === 'none' ? 'no mark' : `the ${badge} mark`}, but it shows ${listed}.\n${await this.describe()}`);
+    const target = matching[0]!.id;
+    const row = this.sessionRow(target).filter({ visible: true });
+    const busy = this.page.getByRole('status', { name: SESSION_BUSY, exact: true });
+    const unread = this.page.getByTestId(UNREAD_MARK).filter({ visible: true });
+    const approval = this.page.getByText(SESSION_BADGE_LABELS.approval, { exact: true }).filter({ visible: true });
+    const question = this.page.getByText(SESSION_BADGE_LABELS.question, { exact: true }).filter({ visible: true });
+    const ready = row.filter({ hasNot: busy });
+    const unmarked = ready.filter({ hasNot: unread.or(approval).or(question) });
+    try {
+      await waitForSessionBadge(title, badge, async () => {
+        if (this.page.isClosed()) return 'closed';
+        const shown: SessionBadge[] = [];
+        if ((await ready.filter({ has: unread }).count()) > 0) shown.push('unread');
+        if ((await ready.filter({ has: approval }).count()) > 0) shown.push('approval');
+        if ((await ready.filter({ has: question }).count()) > 0) shown.push('question');
+        if (shown.length === 0 && (await unmarked.count()) === 0) return undefined;
+        return { marks: shown, open: this.openSessionId() === target };
+      }, () => this.idle(), TIMEOUTS.server);
+    } catch (cause) {
+      throw new Error(`${reasonOf(cause)}\n${await this.describe()}`, { cause });
     }
   }
 
@@ -2814,9 +2824,12 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   async runInTerminal(command: string): Promise<void> {
     const verb = 'runInTerminal()';
     await this.openTerminal(verb);
-    const prompted = async (): Promise<boolean> => SHELL_PROMPT.test((await this.terminalLines()).findLast((line) => line !== '') ?? '');
+    let before: string[];
     try {
-      await until('the shell in the terminal panel to show its prompt', async () => ((await prompted()) ? true : undefined), { timeoutMs: TIMEOUTS.server });
+      before = await until('the shell in the terminal panel to show its prompt', async () => {
+        const lines = await this.terminalLines();
+        return terminalPrompt(lines) ? lines : undefined;
+      }, { timeoutMs: TIMEOUTS.server });
     } catch (cause) {
       if (!(cause instanceof WaitTimeoutError)) throw cause;
       throw new Error(`${verb} found no shell prompt in the terminal panel, so a program may still be running there. The terminal shows:\n${(await this.terminalLines()).join('\n')}\n${await this.describe()}`, { cause });
@@ -2824,8 +2837,12 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.press(verb, 'the terminal screen', this.terminalPanel().locator(TERMINAL_SCREEN));
     await this.page.keyboard.type(command);
     await this.page.keyboard.press('Enter');
-    const typed = command.replace(/\s/g, '');
-    await this.wait(`the terminal to echo ${JSON.stringify(command)}`, async () => ((await this.terminalLines()).join('').replace(/\s/g, '').includes(typed) ? true : undefined));
+    try {
+      await waitForTerminalEcho(command, before, async () =>
+        this.page.isClosed() ? 'closed' : this.terminalLines(), TIMEOUTS.server);
+    } catch (cause) {
+      throw new Error(`${reasonOf(cause)}\n${await this.describe()}`, { cause });
+    }
   }
 
   async expectTerminal(line: string): Promise<void> {
@@ -2910,9 +2927,9 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (!(await this.terminalPanel().isVisible())) {
       await this.press(verb, OPEN_TERMINAL, this.page.getByRole('button', { name: OPEN_TERMINAL, exact: true }));
       await this.wait('the terminal panel to open', async () => ((await this.terminalPanel().isVisible()) ? true : undefined));
+    } else if ((await tabs.count()) === 0) {
+      await this.press(verb, NEW_TERMINAL, this.terminalPanel().getByRole('button', { name: NEW_TERMINAL, exact: true }));
     }
-    if ((await tabs.count()) > 0) return;
-    await this.press(verb, NEW_TERMINAL, this.terminalPanel().getByRole('button', { name: NEW_TERMINAL, exact: true }));
     await this.wait('a terminal tab to open', async () => ((await tabs.count()) > 0 ? true : undefined));
   }
 
