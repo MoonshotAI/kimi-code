@@ -1,5 +1,5 @@
 export default {
-  title: '扩展',
+  title: '插件',
   marketplace: '市场',
   installed: '已安装',
   refresh: '刷新',

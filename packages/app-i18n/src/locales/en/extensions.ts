@@ -1,5 +1,5 @@
 export default {
-  title: 'Extensions',
+  title: 'Plugins',
   marketplace: 'Marketplace',
   installed: 'Installed',
   refresh: 'Refresh',

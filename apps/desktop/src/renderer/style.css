@@ -633,13 +633,13 @@ button:hover #af-p1 {
   100% { transform: rotate(90deg); }
 }
 
-/* Extensions sidebar entry: on hover the plug nudges forward along its 45°
+/* Plugins sidebar entry: on hover the plug nudges forward along its 45°
    axis with a slight swell, holds briefly, then settles back. */
 #ext-plug {
   transform-box: view-box;
   transform-origin: 12px 12px;
 }
-.extensions-entry:hover #ext-plug {
+.plugins-entry:hover #ext-plug {
   animation: ext-plug-push var(--anim-ext-plug) linear 1 forwards;
 }
 @keyframes ext-plug-push {

@@ -148,7 +148,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
   const activeTabId = ref<string | null>(null);
   const panelVisible = ref(false);
   const panelExpanded = ref(false);
-  const panelAllowed = computed(() => client.mainView?.value !== 'extensions');
+  const panelAllowed = computed(() => client.mainView?.value !== 'plugins');
 
   const conversationWidth = computed(() =>
     Math.max(0, previewAreaWidth.value - (panelVisible.value && !panelExpanded.value ? previewPanelWidth.value : 0)),

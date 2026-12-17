@@ -139,13 +139,13 @@ function onSearchButtonClick(): void {
   openSearch();
 }
 
-function onExtensionsClick(): void {
-  if (client.mainView.value === 'extensions') {
+function onPluginsClick(): void {
+  if (client.mainView.value === 'plugins') {
     client.closeMainView();
     return;
   }
   track('extension_viewed', { source: 'sidebar' });
-  client.openMainView('extensions');
+  client.openMainView('plugins');
 }
 
 const searchWorkspaces = computed(() => workspaceGroups.value.map((g) => g.workspace));
@@ -429,14 +429,14 @@ function onLogoClick(): void {
           <Kbd :keys="newChatKeys" />
         </button>
         <button
-          class="search extensions-entry"
-          :class="{ 'is-active': client.mainView.value === 'extensions' }"
+          class="search plugins-entry"
+          :class="{ 'is-active': client.mainView.value === 'plugins' }"
           type="button"
-          :aria-current="client.mainView.value === 'extensions' ? 'page' : undefined"
-          @click.stop="onExtensionsClick"
+          :aria-current="client.mainView.value === 'plugins' ? 'page' : undefined"
+          @click.stop="onPluginsClick"
         >
           <Icon class="search-icon" name="plugin" />
-          <span class="search-input">{{ t('sidebar.extensions') }}</span>
+          <span class="search-input">{{ t('sidebar.plugins') }}</span>
         </button>
         <button class="search" type="button" @click="onSearchButtonClick">
           <Icon class="search-icon" name="search" />
@@ -746,7 +746,7 @@ function onLogoClick(): void {
   cursor: pointer;
 }
 .search:hover { background: var(--sb-hover); }
-.extensions-entry.is-active { background: var(--sb-active, var(--color-selected)); }
+.plugins-entry.is-active { background: var(--sb-active, var(--color-selected)); }
 .search:focus-visible {
   background: var(--sb-hover);
   color: var(--color-text);

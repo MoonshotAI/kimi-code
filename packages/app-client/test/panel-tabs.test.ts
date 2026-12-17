@@ -2135,7 +2135,7 @@ describe('usePanelTabs main view gating', () => {
     expect(panel.panelVisible.value).toBe(true);
     expect(panel.panelAllowed.value).toBe(true);
 
-    mainView.value = 'extensions';
+    mainView.value = 'plugins';
     await nextTick();
     expect(panel.panelAllowed.value).toBe(false);
     expect(panel.panelVisible.value).toBe(false);
@@ -2158,7 +2158,7 @@ describe('usePanelTabs main view gating', () => {
     scope.stop();
   });
 
-  it('does not restore a visible snapshot while on extensions', async () => {
+  it('does not restore a visible snapshot while on plugins', async () => {
     const values = new Map<string, string>();
     const storage = {
       getItem: (key: string) => values.get(key) ?? null,
@@ -2177,7 +2177,7 @@ describe('usePanelTabs main view gating', () => {
     client.activeSessionId.value = 'session-2';
     await nextTick();
 
-    mainView.value = 'extensions';
+    mainView.value = 'plugins';
     client.activeSessionId.value = 'session-1';
     await nextTick();
     await nextTick();

@@ -2700,8 +2700,8 @@ function openPr(url: string): void {
     />
 
     <ExtensionsView
-      v-show="mainView === 'extensions'"
-      :active="mainView === 'extensions'"
+      v-show="mainView === 'plugins'"
+      :active="mainView === 'plugins'"
     />
 
     <PanelTabs

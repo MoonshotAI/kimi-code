@@ -686,29 +686,29 @@ describe('load() deep links', () => {
   });
 });
 
-describe('extensions main view', () => {
-  it('openMainView(extensions) pushes /extensions and closeMainView restores the chat URL', () => {
+describe('plugins main view', () => {
+  it('openMainView(plugins) pushes /plugins and closeMainView restores the chat URL', () => {
     const { rawState, url, ws } = createState({
       initialPath: '/sessions/s1',
       sessions: [pooledSession('s1')],
       activeSessionId: 's1',
     });
 
-    ws.openMainView('extensions');
-    expect(rawState.mainView).toBe('extensions');
-    expect(url.path()).toBe('/extensions');
+    ws.openMainView('plugins');
+    expect(rawState.mainView).toBe('plugins');
+    expect(url.path()).toBe('/plugins');
 
     ws.closeMainView();
     expect(rawState.mainView).toBe('chat');
     expect(url.path()).toBe('/sessions/s1');
   });
 
-  it('selecting a session leaves the extensions view and pushes the session URL', async () => {
+  it('selecting a session leaves the plugins view and pushes the session URL', async () => {
     const { rawState, url, ws } = await createBoundState({
       initialPath: '/',
       sessions: [pooledSession('s1')],
     });
-    ws.openMainView('extensions');
+    ws.openMainView('plugins');
 
     await ws.selectSession('s1');
 
@@ -716,17 +716,17 @@ describe('extensions main view', () => {
     expect(url.path()).toBe('/sessions/s1');
   });
 
-  it('load() deep link /extensions opens the extensions view and keeps the URL', async () => {
+  it('load() deep link /plugins opens the plugins view and keeps the URL', async () => {
     const { rawState, url, ws } = createState({
-      initialPath: '/extensions',
+      initialPath: '/plugins',
       sessions: [pooledSession('s1')],
     });
 
     await ws.load();
 
-    expect(rawState.mainView).toBe('extensions');
+    expect(rawState.mainView).toBe('plugins');
     expect(rawState.activeSessionId).toBe('s1');
-    expect(url.path()).toBe('/extensions');
+    expect(url.path()).toBe('/plugins');
     expect(url.added()).toBe(0);
   });
 });

@@ -12,7 +12,7 @@ export default {
   collapseAll: 'Collapse all projects',
   expandAll: 'Expand all projects',
   newChat: 'New Session',
-  extensions: 'Extensions',
+  plugins: 'Plugins',
   newWorkspace: 'New Project',
   newWorkspaceNeedsConnection: 'Connect to create a project',
   dropToAddWorkspace: 'Drop to add project',
