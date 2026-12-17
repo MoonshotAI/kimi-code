@@ -3,6 +3,7 @@ import { Service } from '#/_base/di/service';
 import { Emitter } from '#/_base/event';
 import { codePointBoundaryStart } from '#/_base/text/code-points';
 import { userCancellationReason } from '#/_base/utils/abort';
+import { isCompactionSummaryMessage } from '#/agent/contextMemory/compactionHandoff';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
@@ -161,6 +162,8 @@ export class AgentTaskHistoryService extends Service implements IAgentTaskHistor
   }
 }
 
+const BACKGROUND_TASKS_AFTER_COMPACTION_VARIANT = 'background_tasks_after_compaction';
+
 export class AgentTaskRequestService extends Service implements IAgentTaskService {
   declare readonly _serviceBrand: undefined;
   private readonly _onDidChangeTask = this._register(new Emitter<AgentTaskInfo>());
@@ -172,8 +175,26 @@ export class AgentTaskRequestService extends Service implements IAgentTaskServic
     @IAgentToolExecutorService private readonly toolExecutor: IAgentToolExecutorService,
     @IAgentTaskHistoryService private readonly history: IAgentTaskHistoryService,
     @IAgentTaskOutputService private readonly outputs: IAgentTaskOutputService,
+    @IAgentLoopService loop: IAgentLoopService,
+    @IAgentReminderService reminder: IAgentReminderService,
   ) {
     super();
+    this._register(
+      reminder.register(BACKGROUND_TASKS_AFTER_COMPACTION_VARIANT, (context) => {
+        const historyMessages = loop.history();
+        const summaryIndex = historyMessages.findLastIndex(isCompactionSummaryMessage);
+        if (summaryIndex < 0) return undefined;
+        if (context.injectedPositions.some((position) => position > summaryIndex)) return undefined;
+        const activeTasks = this.activeBackgroundTasks();
+        if (activeTasks.length === 0) return undefined;
+        const taskLines = activeTasks.map((task) => `- ${task.taskId} (${task.kind}): ${task.description}`);
+        return [
+          'Background tasks are still running after context compaction:',
+          ...taskLines,
+          'They remain running in the harness and each sends a <notification> when it completes. Use TaskList or TaskOutput to check their status; do not start duplicate tasks.',
+        ].join('\n');
+      }),
+    );
     this._register(this.toolExecutor.registerHook({
       observe: (event) => {
         if (event.type !== 'change' || event.handler.snapshot().fields['task'] === undefined) return;
@@ -196,6 +217,18 @@ export class AgentTaskRequestService extends Service implements IAgentTaskServic
       if (this.disposed || handler.snapshot().fields.task === undefined) return;
       this._onDidChangeTask.fire(agentTaskInfo(handler));
     });
+  }
+
+  private activeBackgroundTasks(): readonly AgentTaskInfo[] {
+    const active: AgentTaskInfo[] = [];
+    for (const handler of this.toolExecutor.handlers()) {
+      const snapshot = handler.snapshot();
+      if (snapshot.fields.task === undefined || !snapshot.detached) continue;
+      const info = agentTaskInfo(handler);
+      if (TERMINAL_STATUSES.has(info.status)) continue;
+      active.push(info);
+    }
+    return active;
   }
 
   getTask(taskId: string): AgentTaskInfo | undefined {
