@@ -1,6 +1,6 @@
 import { resolveEndpoint } from '#/llm/endpoint';
-import { isAbortError, toLlmErrorMessage, toLlmSyntaxErrorMessage } from '#/llm/protocol/errors';
-import type { DecodeSink, LlmModule, ProtocolReply } from '#/llm/protocol/protocol';
+import { applyErrorWording, isAbortError, toLlmErrorMessage, toLlmSyntaxErrorMessage } from '#/llm/protocol/errors';
+import type { DecodeSink, ErrorWording, LlmModule, ProtocolReply } from '#/llm/protocol/protocol';
 import { passthroughKey, type LlmRequest } from '#/llm/request';
 import type {
   LlmDeltaEvent,
@@ -44,7 +44,8 @@ function remoteErrorOf(
   source?: 'stream',
 ): LlmRemoteErrorMessage {
   if (isAbortError(error)) return toLlmErrorMessage(error);
-  return request.protocol.base.decodeError(error, source);
+  const { base } = request.protocol;
+  return applyErrorWording(base.decodeError(error, source), base.errorWording);
 }
 
 interface EventSink extends DecodeSink {
@@ -118,6 +119,7 @@ function createAttemptClock(): AttemptClock {
 function createEventSink(
   control: Pick<LlmGenerateControl, 'onEvent' | 'onToolCallEnd'>,
   attemptClock: AttemptClock,
+  errorWording: ErrorWording | undefined,
 ): EventSink {
   const { onEvent, onToolCallEnd } = control;
   let messageId: string | undefined;
@@ -148,8 +150,9 @@ function createEventSink(
       onEvent?.(event);
     },
     onError: (message) => {
-      failure = { error: message };
-      log.info({ error: message }, 'llm decoder failed');
+      const error = applyErrorWording(message, errorWording);
+      failure = { error };
+      log.info({ error }, 'llm decoder failed');
     },
     onToolCallEnd: (index) => {
       log.info({ index }, 'llm tool call ended');
@@ -221,7 +224,7 @@ export async function generate(
       clientFactory === undefined
         ? base.client(endpoint, options)
         : clientFactory(endpoint);
-    const sink = createEventSink({ onEvent, onToolCallEnd }, attemptClock);
+    const sink = createEventSink({ onEvent, onToolCallEnd }, attemptClock, base.errorWording);
     attemptClock.sent();
     const chunks = stream
       ? receive(request, await base.sendStream(client, encodedRequest, attempt.signal), onEvent)

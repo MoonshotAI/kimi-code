@@ -21,6 +21,8 @@ import { decodeError as convertGoogleGenAIError } from '#/llm/builtin/protocol/g
 import { decodeError as decodeOpenAIError } from '#/llm/builtin/protocol/openai/decode';
 import { createDecoder as createOpenAIResponsesDecoder } from '#/llm/builtin/protocol/openai-responses/decode';
 import { isRetryableError } from '#/llm/policy/retry';
+import { applyErrorWording } from '#/llm/protocol/errors';
+import type { ErrorWording, Protocol } from '#/llm/protocol/protocol';
 import type { LlmRemoteErrorMessage } from '#/llm/response';
 
 describe('OpenAI error decoding', () => {
@@ -327,9 +329,95 @@ describe('retry policy', () => {
   });
 });
 
+describe('applyErrorWording', () => {
+  const wording: ErrorWording = {
+    quota_exhausted: [/usage limit/],
+    overloaded: [/engine busy/],
+    rate_limit: [/concurrent limit/, /usage limit/],
+  };
+
+  function statusError(overrides: Partial<LlmRemoteErrorMessage> = {}): LlmRemoteErrorMessage {
+    return {
+      kind: 'rate_limit',
+      message: 'Usage Limit reached',
+      statusCode: 429,
+      requestId: 'req-1',
+      retryAfterMs: 2500,
+      headers: { 'x-trace-id': 'trace-1' },
+      retryable: true,
+      code: 'upstream_code',
+      ...overrides,
+    } as LlmRemoteErrorMessage;
+  }
+
+  it.each([
+    ['rate_limit', 'Usage Limit reached', 'quota_exhausted', false],
+    ['rate_limit', 'engine busy, retry later', 'overloaded', true],
+    ['auth', 'You hit the concurrent limit', 'rate_limit', true],
+    ['status', 'engine busy', 'overloaded', true],
+  ] as const)(
+    'as an API consumer, I want %s errors with provider wording "%s" refined to %s while keeping decoded metadata',
+    (kind, message, expectedKind, retryable) => {
+      expect(applyErrorWording(statusError({ kind, message }), wording)).toEqual({
+        kind: expectedKind,
+        message,
+        statusCode: 429,
+        requestId: 'req-1',
+        retryAfterMs: 2500,
+        headers: { 'x-trace-id': 'trace-1' },
+        retryable,
+        code: 'upstream_code',
+      });
+    },
+  );
+
+  it('as an API consumer, I want stream errors without a status refined without inventing one', () => {
+    const refined = applyErrorWording(
+      { kind: 'auth', message: 'concurrent limit', requestId: null, retryAfterMs: null, headers: null, retryable: false },
+      wording,
+    );
+    expect(refined).toMatchObject({ kind: 'rate_limit', retryable: true });
+    expect(refined).not.toHaveProperty('statusCode');
+  });
+
+  it('as an API consumer, I want unmatched, unconfigured and already-matching errors returned unchanged', () => {
+    const unmatched = statusError({ message: 'too many requests' });
+    const sameKind = statusError({ kind: 'rate_limit', message: 'concurrent limit' });
+    expect(applyErrorWording(unmatched, wording)).toBe(unmatched);
+    expect(applyErrorWording(sameKind, wording)).toBe(sameKind);
+    expect(applyErrorWording(statusError(), undefined)).toEqual(statusError());
+  });
+
+  it.each([
+    { kind: 'abort', message: 'usage limit', retryable: false },
+    { kind: 'connection', message: 'usage limit', retryable: true },
+    { kind: 'timeout', message: 'usage limit', retryable: true },
+    { kind: 'unknown', message: 'usage limit', retryable: false },
+    { kind: 'provider', message: 'usage limit', retryable: true },
+    statusError({ kind: 'context_overflow', retryable: false }),
+    statusError({ kind: 'request_structure', retryable: false }),
+    statusError({ kind: 'overloaded' }),
+    statusError({ kind: 'quota_exhausted', message: 'concurrent limit', retryable: false }),
+  ] satisfies readonly LlmRemoteErrorMessage[])(
+    'as an API consumer, I want $kind errors never rewritten by provider wording',
+    (error) => {
+      expect(applyErrorWording(error, wording)).toBe(error);
+    },
+  );
+});
+
 describe('kimi error refinement', () => {
+  function decodeKimiError(
+    protocol: Pick<Protocol, 'decodeError' | 'errorWording'>,
+    error: unknown,
+    source?: 'stream',
+  ): LlmRemoteErrorMessage {
+    return applyErrorWording(protocol.decodeError(error, source), protocol.errorWording);
+  }
+
   it('as an API consumer, I want structured error codes classified with the backend message preserved', () => {
-    const classified = kimiOpenAIProtocol.decodeError(
+    const classified = decodeKimiError(
+      kimiOpenAIProtocol,
       new RawOpenAISDKAPIError(
         429,
         { message: 'backend quota message', code: 'exceeded_current_quota_error' },
@@ -351,7 +439,8 @@ describe('kimi error refinement', () => {
   });
 
   it('as an Anthropic user, I want quota errors read from the nested response body', () => {
-    const classified = kimiAnthropicProtocol.decodeError(
+    const classified = decodeKimiError(
+      kimiAnthropicProtocol,
       anthropicError(429, 'exceeded_current_quota_error', 'backend anthropic quota message'),
     );
     expect(classified).toMatchObject({
@@ -363,7 +452,7 @@ describe('kimi error refinement', () => {
 
   it('as an API consumer, I want generic balance wording without KFC billing phrases left unclassified', () => {
     expect(
-      kimiAnthropicProtocol.decodeError(anthropicError(429, 'rate_limit_error', 'insufficient balance')),
+      decodeKimiError(kimiAnthropicProtocol, anthropicError(429, 'rate_limit_error', 'insufficient balance')),
     ).toMatchObject({
       kind: 'rate_limit',
       statusCode: 429,
@@ -374,7 +463,8 @@ describe('kimi error refinement', () => {
 
   it('as an API consumer, I want non-429 errors ignored even when they carry a quota code', () => {
     expect(
-      kimiOpenAIProtocol.decodeError(
+      decodeKimiError(
+        kimiOpenAIProtocol,
         new RawOpenAISDKAPIError(
           400,
           { message: 'backend quota message', code: 'exceeded_current_quota_error' },
@@ -410,7 +500,7 @@ describe('kimi error refinement', () => {
     "You've reached your usage limit for this billing cycle. Your quota will be refreshed in the next cycle.",
     "You've reached kimi monthly usage limit for this billing cycle. Your quota will be refreshed in the next cycle.",
   ])('as a Kimi Anthropic user, I want 429 rate_limit_error with KFC quota wording treated as non-retryable quota_exhausted: %s', (message) => {
-    const decoded = kimiAnthropicProtocol.decodeError(anthropicError(429, 'rate_limit_error', message));
+    const decoded = decodeKimiError(kimiAnthropicProtocol, anthropicError(429, 'rate_limit_error', message));
     expect(decoded).toMatchObject({
       kind: 'quota_exhausted',
       statusCode: 429,
@@ -427,19 +517,21 @@ describe('kimi error refinement', () => {
     'service overloaded, please try again later',
     '[Service concurrency exceeded.]',
   ])('as a Kimi Anthropic user, I want 429 overload wording behind rate_limit_error treated as retryable overloaded: %s', (message) => {
-    const decoded = kimiAnthropicProtocol.decodeError(anthropicError(429, 'rate_limit_error', message));
+    const decoded = decodeKimiError(kimiAnthropicProtocol, anthropicError(429, 'rate_limit_error', message));
     expect(decoded).toMatchObject({ kind: 'overloaded', statusCode: 429, message, retryable: true });
   });
 
   it('as a Kimi Anthropic user, I want mid-stream rate_limit_error events refined by quota and overload wording', () => {
     expect(
-      kimiAnthropicProtocol.decodeError(
+      decodeKimiError(
+        kimiAnthropicProtocol,
         anthropicError(undefined, 'rate_limit_error', "You've reached your weekly (7-day) usage limit."),
         'stream',
       ),
     ).toMatchObject({ kind: 'quota_exhausted', retryable: false });
     expect(
-      kimiAnthropicProtocol.decodeError(
+      decodeKimiError(
+        kimiAnthropicProtocol,
         anthropicError(undefined, 'rate_limit_error', 'queue timeout, please retry'),
         'stream',
       ),
@@ -460,7 +552,7 @@ describe('kimi error refinement', () => {
         onFinish: () => {},
         onMessageId: () => {},
         onUsage: () => {},
-        onError: (error) => errors.push(error),
+        onError: (error) => errors.push(applyErrorWording(error, kimiResponsesProtocol.errorWording)),
         onToolCallEnd: () => {},
       },
     );
@@ -484,12 +576,14 @@ describe('kimi error refinement', () => {
 
   it('as a Kimi user, I want 401, non-concurrency 403 and local transport errors unchanged', () => {
     expect(
-      kimiOpenAIProtocol.decodeError(
+      decodeKimiError(
+        kimiOpenAIProtocol,
         new RawOpenAISDKAPIError(401, { type: 'invalid_authentication_error', message: 'Invalid Authentication' }, undefined, new Headers()),
       ),
     ).toMatchObject({ kind: 'auth', statusCode: 401, retryable: false });
     expect(
-      kimiOpenAIProtocol.decodeError(
+      decodeKimiError(
+        kimiOpenAIProtocol,
         new RawOpenAISDKAPIError(
           403,
           { type: 'permission_error', message: 'Your current subscription does not have access to k3.' },
@@ -499,7 +593,7 @@ describe('kimi error refinement', () => {
       ),
     ).toMatchObject({ kind: 'auth', statusCode: 403, retryable: false });
     expect(
-      kimiAnthropicProtocol.decodeError(new RawAnthropicSDKConnectionError({ message: 'connect ECONNREFUSED' })),
+      decodeKimiError(kimiAnthropicProtocol, new RawAnthropicSDKConnectionError({ message: 'connect ECONNREFUSED' })),
     ).toMatchObject({ kind: 'connection' });
   });
 });

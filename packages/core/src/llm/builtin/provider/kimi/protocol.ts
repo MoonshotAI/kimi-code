@@ -24,7 +24,7 @@ import {
   openAIResponsesProtocol,
 } from '#/llm/builtin/protocol/openai-responses/index';
 
-import { kimiErrorRulesPatch } from './errors';
+import { KIMI_ERROR_WORDING } from './errors';
 import { normalizeKimiToolSchema } from './schema';
 
 export const KIMI_DEFAULT_BASE_URL = 'https://api.moonshot.ai/v1';
@@ -135,6 +135,7 @@ function diagnoseKimiError({ error, headers }: LlmErrorDiagnosticsInput) {
 export const kimiOpenAIProtocol = openAIProtocol.with((base) => ({
   requestId: requestIdFromHeader('x-trace-id'),
   diagnoseError: diagnoseKimiError,
+  errorWording: KIMI_ERROR_WORDING,
   legality: {
     ...openAIModelLegality,
     fillMaxOutputTokens: fillKimiMaxOutputTokens,
@@ -166,12 +167,12 @@ export const kimiOpenAIProtocol = openAIProtocol.with((base) => ({
     const options = { ...module.options, extras: { ...extras, ...extraBody } };
     return base.flatten(native, { ...module, options });
   },
-  ...kimiErrorRulesPatch(base),
 }));
 
-export const kimiAnthropicProtocol = anthropicProtocol.with((base) => ({
+export const kimiAnthropicProtocol = anthropicProtocol.with({
   requestId: requestIdFromHeader('x-trace-id'),
   diagnoseError: diagnoseKimiError,
+  errorWording: KIMI_ERROR_WORDING,
   thinking: (thinking) =>
     thinking === undefined
       ? undefined
@@ -183,16 +184,15 @@ export const kimiAnthropicProtocol = anthropicProtocol.with((base) => ({
             betaFeatures: [CONTEXT_MANAGEMENT_BETA],
           },
   message: (message) => lowerAnthropicMessage(message, KIMI_IMAGE_POLICY.acceptedMimes),
-  ...kimiErrorRulesPatch(base),
-}));
+});
 
-export const kimiResponsesProtocol = openAIResponsesProtocol.with((base) => ({
+export const kimiResponsesProtocol = openAIResponsesProtocol.with({
   requestId: requestIdFromHeader('x-trace-id'),
   diagnoseError: diagnoseKimiError,
+  errorWording: KIMI_ERROR_WORDING,
   legality: {
     ...openAIResponsesModelLegality,
     fillMaxOutputTokens: fillKimiMaxOutputTokens,
   },
-  ...kimiErrorRulesPatch(base),
-}));
+});
 
