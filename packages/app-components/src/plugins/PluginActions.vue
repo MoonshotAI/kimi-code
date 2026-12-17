@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, ref, toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import {
   Button,
@@ -12,31 +12,19 @@ import {
   Tooltip,
 } from '@moonshot-ai/app-ui';
 import {
-  isMembershipCreditPlugin,
   pluginRowShowsInstall,
-  useCodeMembership,
   usePlugins,
-  useMcpAuthorization,
   type PluginRowAction,
   type PluginViewModel,
 } from '@moonshot-ai/app-client/composables';
 import { toast } from '@moonshot-ai/app-client/client';
-import { openUpgrade } from '@moonshot-ai/app-core/lib';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import ConfirmDialog from '../dialogs/ConfirmDialog.vue';
 import ItemIcon from './ItemIcon.vue';
-import {
-  pluginOriginOf,
-  pluginTargetId,
-  trackPluginManageItemAction,
-  trackPluginInstallFinished,
-  trackPluginInstallGateClick,
-  trackPluginInstallGateView,
-  trackPluginUpdateFinished,
-  type PluginInstallGateType,
-} from './pluginsTelemetry';
-import { showRetryToast as showActionRetryToast } from './retryToast';
-import { formatPluginVersion, pluginUnsupportedTooltip } from './pluginPresentation';
+import { pluginOriginOf, trackPluginManageItemAction } from './pluginsTelemetry';
+import { showRetryToast as showActionRetryToast, showSuccessToast } from './retryToast';
+import { pluginUnsupportedTooltip } from './pluginPresentation';
+import { usePluginInstallFlow } from './usePluginInstallFlow';
 import './pluginsMenu.css';
 import './pluginsRow.css';
 
@@ -50,8 +38,7 @@ const props = withDefaults(defineProps<{
 });
 const emit = defineEmits<{ installed: [row: PluginViewModel]; details: [] }>();
 const { t } = useI18n();
-const { state, rows, installRow, remove, setEnabled, refresh, busyKey, lastErrorFor } = usePlugins();
-const { authorizePlugin } = useMcpAuthorization();
+const { state, rows, remove, setEnabled, refresh, busyKey } = usePlugins();
 
 const menuRef = ref<InstanceType<typeof Menu> | null>(null);
 const { open, menuStyle, toggleMenu, onMenuKeydown, restoreFocus, close } = useAnchoredMenu(menuRef);
@@ -120,189 +107,22 @@ watch(installing, (isInstalling) => {
   if (isInstalling) close();
 });
 
-const creditConfirmOpen = ref(false);
-const creditProbePending = ref(false);
-const { signedIn, hasCodeMembership, refreshMembership, openLogin } = useCodeMembership();
-
-const creditDialogCopy = computed(() => {
-  if (!signedIn.value) {
-    return {
-      message: t('settings.plugins.creditLoginMessage'),
-      action: t('settings.plugins.creditLoginAction'),
-    };
-  }
-  if (!hasCodeMembership.value) {
-    return {
-      message: t('settings.plugins.creditUpgradeMessage'),
-      action: t('settings.plugins.creditUpgradeAction'),
-    };
-  }
-  return {
-    message: t('settings.plugins.creditInstallConfirmMessage'),
-    action: t('settings.plugins.install'),
-  };
-});
-
-const creditGateType = computed<PluginInstallGateType>(() => {
-  if (!signedIn.value) return 'login_required';
-  if (!hasCodeMembership.value) return 'upgrade_required';
-  return 'quota_ok';
-});
-
-function openCreditGate(): void {
-  creditConfirmOpen.value = true;
-  trackPluginInstallGateView(pluginTargetId(props.row), creditGateType.value);
-}
-
-function cancelCreditGate(): void {
-  if (!creditConfirmOpen.value) return;
-  creditConfirmOpen.value = false;
-  trackPluginInstallGateClick(pluginTargetId(props.row), creditGateType.value, 'cancel');
-}
-
-async function requestInstall(): Promise<void> {
-  if (installDisabled.value || installBusy.value || running.value || creditProbePending.value) return;
-  const firstInstall = props.row.installedPlugin === undefined && !props.row.updateAvailable;
-  if (firstInstall && isMembershipCreditPlugin(props.row)) {
-    creditProbePending.value = true;
-    try {
-      await refreshMembership();
-    } finally {
-      creditProbePending.value = false;
-    }
-    openCreditGate();
-    return;
-  }
-  await install();
-}
-
-async function confirmCreditAction(): Promise<void> {
-  creditConfirmOpen.value = false;
-  const targetId = pluginTargetId(props.row);
-  if (!signedIn.value) {
-    trackPluginInstallGateClick(targetId, 'login_required', 'login');
-    const rowId = props.row.id;
-    openLogin({
-      onSuccess: () => {
-        void continueInstallAfterLogin(rowId);
-      },
-    });
-    return;
-  }
-  if (!hasCodeMembership.value) {
-    trackPluginInstallGateClick(targetId, 'upgrade_required', 'upgrade');
-    openUpgrade('pricing');
-    return;
-  }
-  if (installBusy.value) return;
-  trackPluginInstallGateClick(targetId, 'quota_ok', 'install');
-  await install();
-}
-
-async function continueInstallAfterLogin(rowId: string): Promise<void> {
-  await refreshMembership();
-  if (disposed || props.row.id !== rowId || props.row.installedPlugin !== undefined || installDisabled.value) return;
-  if (hasCodeMembership.value) {
-    await install();
-    return;
-  }
-  openCreditGate();
-}
-
-async function install(): Promise<void> {
-  const firstInstall = props.row.installedPlugin === undefined;
-  const result = await installRow(props.row, { confirmStopProcesses });
-  const errorKey = props.row.catalogEntry?.capabilityId ?? props.row.catalogEntry?.id ?? props.row.installId;
-  const clearInlineError = (): void => {
-    if (props.row.catalogEntry !== undefined) state.rowErrors[props.row.catalogEntry.id] = undefined;
-    state.rowErrors[props.row.installId] = undefined;
-  };
-  if (firstInstall && props.row.catalogEntry !== undefined && result !== 'cancelled') {
-    trackPluginInstallFinished(props.row, result === 'installed' ? 'ok' : 'error', lastErrorFor(errorKey));
-  }
-  if (firstInstall && result === 'installed') {
-    emit('installed', props.row);
-    toast({
-      layout: 'bar',
-      mode: 'replace',
-      variant: 'success',
-      title: t('plugins.installSucceeded', { name: props.row.displayName }),
-      duration: 3_000,
-    });
-  }
-  if (firstInstall && result === 'failed') {
-    clearInlineError();
-    const isCu = props.row.capability?.id === 'kimi-cu' || props.row.catalogEntry?.capabilityId === 'kimi-cu';
-    showActionRetryToast(
-      t(isCu ? 'plugins.cuInstallFailed' : 'plugins.installFailed'),
-      t('plugins.retry'),
-      install,
-    );
-    return;
-  }
-  if (!firstInstall && result !== 'installed') {
-    if (result === 'failed') trackPluginUpdateFinished(props.row, 'error', lastErrorFor(errorKey));
-    clearInlineError();
-    showActionRetryToast(t('plugins.updateFailed'), t('plugins.retry'), install);
-    return;
-  }
-  if (!firstInstall) {
-    trackPluginUpdateFinished(props.row, 'ok');
-    const version = props.row.installedPlugin?.version ?? props.row.catalogEntry?.version;
-    toast({
-      layout: 'bar',
-      mode: 'replace',
-      variant: 'success',
-      title: version === undefined
-        ? t('plugins.installSucceeded', { name: props.row.displayName })
-        : t('plugins.updatedTo', { name: props.row.displayName, version: formatPluginVersion(version) }),
-      duration: 3_000,
-    });
-    return;
-  }
-  if (result !== 'installed') return;
-  const entry = props.row.catalogEntry;
-  if (entry === undefined || entry.capabilityId !== undefined) return;
-  if (state.rowErrors[entry.id] !== undefined) return;
-  const installed = state.installed.find((plugin) => plugin.catalogId === entry.id) ??
-    state.installed.find((plugin) => plugin.id === entry.id);
-  if (installed === undefined) return;
-  await authorizePlugin(installed.id);
-}
-
-const stopProcessesConfirmOpen = ref(false);
-const stopProcessesConfirmCopy = computed(() => {
-  const webbridge = props.row.updateAvailable && props.row.capability?.id === 'kimi-webbridge';
-  return {
-    title: t(webbridge
-      ? 'settings.plugins.webbridgeStopProcessesConfirmTitle'
-      : 'settings.plugins.stopProcessesConfirmTitle'),
-    message: t(webbridge
-      ? 'settings.plugins.webbridgeStopProcessesConfirmMessage'
-      : 'settings.plugins.stopProcessesConfirmMessage', { name: props.row.displayName }),
-    action: t(webbridge
-      ? 'settings.plugins.webbridgeStopProcessesConfirmAction'
-      : 'settings.plugins.stopProcessesConfirmAction'),
-  };
-});
-let resolveStopProcesses: ((confirmed: boolean) => void) | undefined;
-
-function confirmStopProcesses(): Promise<boolean> {
-  stopProcessesConfirmOpen.value = true;
-  return new Promise((resolve) => { resolveStopProcesses = resolve; });
-}
-
-function finishStopProcessesConfirmation(confirmed: boolean): void {
-  stopProcessesConfirmOpen.value = false;
-  resolveStopProcesses?.(confirmed);
-  resolveStopProcesses = undefined;
-}
-
-let disposed = false;
-
-onBeforeUnmount(() => {
-  disposed = true;
-  finishStopProcessesConfirmation(false);
+const {
+  creditConfirmOpen,
+  creditProbePending,
+  creditDialogCopy,
+  cancelCreditGate,
+  confirmCreditAction,
+  requestInstall,
+  stopProcessesConfirmOpen,
+  stopProcessesConfirmCopy,
+  finishStopProcessesConfirmation,
+} = usePluginInstallFlow({
+  row: toRef(props, 'row'),
+  installDisabled,
+  installBusy,
+  running,
+  onInstalled: (installedRow) => emit('installed', installedRow),
 });
 
 const removeConfirmOpen = ref(false);
@@ -374,13 +194,7 @@ async function removePlugin(): Promise<void> {
       outcome: error === undefined ? 'ok' : 'error',
     });
     if (error === undefined) {
-      toast({
-        layout: 'bar',
-        mode: 'replace',
-        variant: 'success',
-        title: t('plugins.uninstallSucceeded', { name: props.row.displayName }),
-        duration: 3_000,
-      });
+      showSuccessToast(t('plugins.uninstallSucceeded', { name: props.row.displayName }));
       return;
     }
     state.rowErrors[id] = undefined;
