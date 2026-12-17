@@ -532,6 +532,53 @@ describe('acp-server session lifecycle', () => {
   );
 
   it(
+    'session/load and session/resume forward additionalDirectories to the engine workspace dirs',
+    async () => {
+      const c = await boot();
+      const loadDir = join(homeDir!, 'load-root');
+      const resumeDir = join(homeDir!, 'resume-root');
+      await mkdir(loadDir, { recursive: true });
+      await mkdir(resumeDir, { recursive: true });
+
+      const created = (await c.send('session/new', {
+        cwd: homeDir,
+        mcpServers: [],
+      })) as { sessionId: string };
+      await c.send('session/close', { sessionId: created.sessionId });
+      await c.send('session/load', {
+        sessionId: created.sessionId,
+        cwd: homeDir,
+        mcpServers: [],
+        additionalDirectories: [loadDir],
+      });
+
+      const readDirs = async (): Promise<string[]> => {
+        const lease = await c.server.core.accessor
+          .get(IProjectInstanceManager)
+          .acquire({ cwd: homeDir! });
+        try {
+          const dirs = lease.instance.program.dirs;
+          await dirs.ready;
+          return dirs.additionalDirs.map((d) => slashPathOf(d));
+        } finally {
+          lease.dispose();
+        }
+      };
+      expect(await readDirs()).toContain(slashPathOf(loadDir));
+
+      await c.send('session/close', { sessionId: created.sessionId });
+      await c.send('session/resume', {
+        sessionId: created.sessionId,
+        cwd: homeDir,
+        mcpServers: [],
+        additionalDirectories: [resumeDir],
+      });
+      expect(await readDirs()).toContain(slashPathOf(resumeDir));
+    },
+    30_000,
+  );
+
+  it(
     'a title change pushes session_info_update',
     async () => {
       const c = await boot();

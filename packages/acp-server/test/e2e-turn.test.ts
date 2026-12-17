@@ -97,8 +97,9 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     });
 
     const chunk = await c.waitForSessionUpdate('agent_message_chunk', 10_000);
-    const update = (chunk.params as { update?: { content?: { text?: string } } }).update;
+    const update = (chunk.params as { update?: { messageId?: string; content?: { text?: string } } }).update;
     expect(update?.content?.text).toContain('hello from the scripted model');
+    expect(update?.messageId).toBe('msg_0_1');
 
     const result = (await promptPromise) as { stopReason: string };
     expect(result.stopReason).toBe('end_turn');

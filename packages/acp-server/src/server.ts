@@ -219,10 +219,10 @@ export class AcpServer {
 
   async loadSession(params: LoadSessionRequest): Promise<LoadSessionResponse> {
     await this.ensureAuthed();
-    this.warnIgnoredAdditionalDirs('session/load', params.additionalDirectories);
     const acpSession = await this.resumeAcpSession(
       params.sessionId,
       acpMcpServersToConfigRecord(params.mcpServers),
+      params.additionalDirectories,
     );
     const summary = await this.klient.global.sessions.get(params.sessionId);
     await acpSession.replayHistory(summary?.cwd ?? params.cwd);
@@ -232,10 +232,10 @@ export class AcpServer {
 
   async resumeSession(params: ResumeSessionRequest): Promise<ResumeSessionResponse> {
     await this.ensureAuthed();
-    this.warnIgnoredAdditionalDirs('session/resume', params.additionalDirectories);
     const acpSession = await this.resumeAcpSession(
       params.sessionId,
       acpMcpServersToConfigRecord(params.mcpServers),
+      params.additionalDirectories,
     );
     this.scheduleAvailableCommandsUpdate(acpSession);
     return { configOptions: await acpSession.configOptions(), modes: acpSession.modeState() };
@@ -417,8 +417,9 @@ export class AcpServer {
   private async resumeAcpSession(
     sessionId: string,
     mcpServers?: SessionRestoreOptions['mcpServers'],
+    additionalDirs?: SessionRestoreOptions['additionalDirs'],
   ): Promise<AcpSession> {
-    const restored = await this.klient.session(sessionId).restore({ mcpServers });
+    const restored = await this.klient.session(sessionId).restore({ mcpServers, additionalDirs });
     if (!restored) {
       throw RequestError.invalidParams({ sessionId }, `Unknown sessionId: ${sessionId}`);
     }
