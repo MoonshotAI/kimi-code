@@ -136,6 +136,7 @@ export class AgentToolApprovalService extends Service implements IAgentToolAppro
       toolName: name,
       action,
       display,
+      approvalDetail: result.approvalDetail,
     };
     const approvalContext = {
       ...approvalRequest,
@@ -184,10 +185,6 @@ export class AgentToolApprovalService extends Service implements IAgentToolAppro
           error: error instanceof Error ? error.message : String(error),
         }),
       );
-      const resolved = result.resolveError?.(error);
-      if (resolved !== undefined) {
-        return this.resolvePermissionResolution(resolved, context, origin);
-      }
       throw error;
     }
 
