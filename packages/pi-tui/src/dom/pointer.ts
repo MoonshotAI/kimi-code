@@ -105,12 +105,15 @@ export class DocumentPointer {
 
 	/**
 	 * Takes a pointer event and returns whether it is the document's, which the host then leaves alone: one over the
-	 * top layer, or one that goes on with a press that started there. `hostBusy` tells that the host is in the middle of
-	 * a gesture of its own, which the document leaves alone in turn.
+	 * top layer, or one other than the wheel that goes on with a press that started there. `hostBusy` tells that the
+	 * host is in the middle of a gesture of its own, which the document leaves alone in turn.
 	 */
 	handle(input: PointerInput, hostBusy: boolean): boolean {
 		this.position = { x: input.x, y: input.y };
-		if (this.dragged || this.pressed) {
+		if (input.type === "wheel") {
+			// As in Chrome, the wheel scrolls what is under the pointer while a button is held, and ends a scroll bar drag.
+			if (this.dragged) this.endGesture();
+		} else if (this.dragged || this.pressed) {
 			this.continueGesture(input);
 			this.updateHover();
 			return true;
@@ -181,7 +184,6 @@ export class DocumentPointer {
 		const inside = hit !== undefined && hit.layer === pressed.layer;
 		const over = inside ? hit.element : pressed.layer;
 		const init = this.init(input);
-		if (input.type === "wheel") return;
 		if (input.type !== "release") {
 			dispatchEvent(over, new TuiPointerEvent("pointermove", init, { cancelable: true }), true);
 			return;

@@ -588,4 +588,28 @@ describe("DocumentPointer", () => {
 		pointer.handle(input("press", 5, 0), false);
 		assert.strictEqual(view.scrollTop, 0);
 	});
+
+	it("scrolls with the wheel while a button is held, as Chrome does, and clicks where the press and release meet", () => {
+		const { render, view, pointer } = scrollingMenu();
+		const clicks: unknown[] = [];
+		view.addEventListener("click", (event) => clicks.push(event.target));
+		pointer.handle(input("press", 1, 0), false);
+		pointer.handle(input("wheel", 1, 0, { button: "none", wheelDelta: 2 }), false);
+		assert.strictEqual(view.scrollTop, 2);
+		render();
+		pointer.handle(input("release", 1, 0), false);
+		assert.deepStrictEqual(clicks, [view]);
+	});
+
+	it("ends a scroll bar drag when the wheel scrolls during it, as Chrome does", () => {
+		const { render, view, pointer } = scrollingMenu();
+		pointer.handle(input("press", 5, 0), false);
+		assert.deepStrictEqual(render(), ["item0█", "item1█", "item2│", ""]);
+		pointer.handle(input("wheel", 5, 0, { button: "none", wheelDelta: 2 }), false);
+		assert.strictEqual(view.scrollTop, 2);
+		assert.deepStrictEqual(render(), ["item2┃", "item3┃", "item4│", ""]);
+		pointer.handle(input("drag", 5, 2), false);
+		assert.strictEqual(view.scrollTop, 2);
+		pointer.handle(input("release", 5, 2), false);
+	});
 });
