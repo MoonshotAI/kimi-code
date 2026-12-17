@@ -1022,14 +1022,14 @@ describe('core LoopService integration', () => {
           expect(recordsText).toContain(`type=\\"task.${status}\\"`);
           expect(recordsText).toContain('source_kind=\\"background_task\\"');
           expect(recordsText).toContain('Wall time:');
-          expect(recordsText).toContain('<output-file');
+          expect(recordsText).toContain('<output-preview');
           expect(recordsText).not.toContain('[async tool');
           expect(records.some((record) =>
             record.type === 'turn.prompt' &&
             (record['origin'] as { kind?: string; taskId?: string }).kind === 'task' &&
             (record['origin'] as { taskId?: string }).taskId === taskId
           )).toBe(true);
-          expect(JSON.stringify(modelInputs(subjectModel))).toContain('<output-file');
+          expect(JSON.stringify(modelInputs(subjectModel))).toContain('<output-preview');
           expect(JSON.stringify(records)).toContain('async finished');
           if (completionError !== undefined) {
             expect(JSON.stringify(records)).toContain(`task:${taskId}:failed`);

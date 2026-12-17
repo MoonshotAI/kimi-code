@@ -35,6 +35,7 @@ import {
 } from './subagent';
 import { runAgentTurn } from './runAgentTurn';
 import { resolveSubagentBinding, wrapSubagentModelError } from './configSection';
+import { trackSubagentSpawnFailed } from './secondaryModelTelemetry';
 import {
   DEFAULT_PROFILE_NAME,
   type SpawnSubagentOptions,
@@ -118,16 +119,36 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
         details: { agentId: input.callerAgentId },
       });
     }
-    const binding = resolveSubagentBinding(
-      this.configService,
-      this.modelCatalog,
-      { modelAlias: own.modelAlias, thinkingLevel: own.thinkingLevel },
-      input.model,
-    );
+    let binding: ReturnType<typeof resolveSubagentBinding>;
+    try {
+      binding = resolveSubagentBinding(
+        this.configService,
+        this.modelCatalog,
+        { modelAlias: own.modelAlias, thinkingLevel: own.thinkingLevel },
+        input.model,
+      );
+    } catch (error) {
+      trackSubagentSpawnFailed(
+        caller,
+        this.configService,
+        this.modelCatalog,
+        { profileName: requestedProfileName, callerModel: own.modelAlias, requestedModel: input.model },
+        error,
+      );
+      throw error;
+    }
     try {
       this.modelCatalog.get(binding.model);
     } catch (error) {
-      throw wrapSubagentModelError(error, binding.model, own.modelAlias);
+      const wrapped = wrapSubagentModelError(error, binding.model, own.modelAlias);
+      trackSubagentSpawnFailed(
+        caller,
+        this.configService,
+        this.modelCatalog,
+        { profileName: requestedProfileName, callerModel: own.modelAlias, boundModel: binding.model },
+        error,
+      );
+      throw wrapped;
     }
     return {
       profileName: profile.name,
@@ -157,11 +178,15 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
         });
         created = this.agentLifecycle.handleOf(createdContext.agentId)!;
       } catch (error) {
-        throw wrapSubagentModelError(
+        const callerModel = caller.accessor.get(IAgentLoopService).data().modelAlias;
+        trackSubagentSpawnFailed(
+          caller,
+          this.configService,
+          this.modelCatalog,
+          { profileName: plan.profileName, callerModel, boundModel: plan.model },
           error,
-          plan.model,
-          caller.accessor.get(IAgentLoopService).data().modelAlias,
         );
+        throw wrapSubagentModelError(error, plan.model, callerModel);
       }
       created.accessor
         .get(IAgentPermissionModeService)

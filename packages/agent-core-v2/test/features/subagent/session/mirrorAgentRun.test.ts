@@ -4,9 +4,13 @@ import { describe, expect, it, vi } from 'vitest';
 import type { IAgentScopeHandle } from '#/_base/di/scope';
 import { Event } from '#/_base/event';
 import { userCancellationReason } from '#/_base/utils/abort';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import type { Event2 } from '#/app/event/event2';
 import { LifecycleScope } from '#/app/scopes';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
+import { Error2, ErrorCodes } from '#/errors';
+import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import { APIProviderRateLimitError } from '#/features/providerCatalog/catalog/errors';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
@@ -256,5 +260,106 @@ describe('mirrorAgentRun', () => {
     expect(terminalized).toHaveLength(1);
     expect(terminalized[0]!.agentId).toBe('agent-child');
     expect(terminalized[0]!.event).toMatchObject({ type: 'subagent.failed', error: 'child crashed' });
+  });
+
+  it('tracks subagent_finished with usage on failed and cancelled runs from session usage', async () => {
+    const records: Array<{ event: string; properties: unknown }> = [];
+    const usage = {
+      total: { inputOther: 80, inputCacheRead: 20, inputCacheCreation: 5, output: 12 },
+    };
+    const child = {
+      accessor: {
+        get: (id: unknown) => {
+          if (id === IAgentScopeContext) return { agentContext: {} };
+          if (id === IAgentLoopService) {
+            return {
+              data: () => ({ modelAlias: 'provider/fast' }),
+              getEffectiveThinkingLevel: () => 'high',
+            };
+          }
+          if (id === ISessionUsageService) return { status: () => usage };
+          return undefined;
+        },
+      },
+    };
+    const fixture = createMirrorFixture();
+    const services = new Map<unknown, unknown>([
+      [
+        IAgentLifecycleService,
+        {
+          handleOf: () => child,
+        },
+      ],
+      [
+        ITelemetryService,
+        {
+          ...noopTelemetryService,
+          track2: (event: string, properties: unknown) => records.push({ event, properties }),
+        },
+      ],
+    ]);
+    const requester: IAgentScopeHandle = {
+      id: 'main',
+      kind: LifecycleScope.Agent,
+      accessor: {
+        get: ((id: unknown) => services.get(id) ?? fixture.requester.accessor.get(id as never)) as IAgentScopeHandle['accessor']['get'],
+      },
+      dispose: () => {},
+    };
+
+    const failure = new Error2(ErrorCodes.PROVIDER_RATE_LIMIT, '429 slow down');
+    await expect(
+      mirrorAgentRun(requester, runHandle(Promise.reject(failure)), {
+        profileName: 'coder',
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toBe(failure);
+
+    const reason = userCancellationReason();
+    const controller = new AbortController();
+    controller.abort(reason);
+    await expect(
+      mirrorAgentRun(requester, runHandle(Promise.reject(reason)), {
+        profileName: 'coder',
+        signal: controller.signal,
+      }),
+    ).rejects.toBe(reason);
+
+    expect(records).toEqual([
+      {
+        event: 'subagent_finished',
+        properties: {
+          subagent_name: 'coder',
+          agent_id: 'agent-child',
+          parent_agent_id: 'main',
+          model: 'provider/fast',
+          thinking_effort: 'high',
+          outcome: 'failed',
+          duration_ms: expect.any(Number),
+          error_code: 'provider.rate_limit',
+          input_tokens: 105,
+          input_cache_read: 20,
+          input_cache_creation: 5,
+          output_tokens: 12,
+        },
+      },
+      {
+        event: 'subagent_finished',
+        properties: {
+          subagent_name: 'coder',
+          agent_id: 'agent-child',
+          parent_agent_id: 'main',
+          model: 'provider/fast',
+          thinking_effort: 'high',
+          outcome: 'cancelled',
+          duration_ms: expect.any(Number),
+          input_tokens: 105,
+          input_cache_read: 20,
+          input_cache_creation: 5,
+          output_tokens: 12,
+        },
+      },
+    ]);
+    expect(JSON.stringify(records)).not.toContain('slow down');
   });
 });

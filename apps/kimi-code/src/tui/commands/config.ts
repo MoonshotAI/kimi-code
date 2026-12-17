@@ -243,6 +243,30 @@ export async function handleModelCommand(host: SlashCommandHost, args: string): 
 
 const SECONDARY_MODEL_FOLLOW_ARGS = new Set(['follow', 'reset', 'clear', 'off']);
 
+type SecondaryModelSaveTelemetryHost = {
+  track?: (event: string, props?: Record<string, unknown>) => void;
+};
+
+function trackSecondaryModelSaved(
+  host: SecondaryModelSaveTelemetryHost,
+  props: {
+    readonly follow_main: boolean;
+    readonly models: string;
+    readonly candidate_count: number;
+    readonly described_model_count: number;
+    readonly has_rule: boolean;
+    readonly mode: 'follow' | 'single';
+  },
+  error?: unknown,
+): void {
+  host.track?.('secondary_model_config_saved', {
+    ...props,
+    providers: '',
+    outcome: error === undefined ? 'ok' : 'error',
+    ...(error !== undefined && isKimiError(error) ? { error_code: error.code } : {}),
+  });
+}
+
 function currentSecondarySelection(secondary: KimiConfig['secondaryModel']): {
   isPool: boolean;
   alias: string;
@@ -261,12 +285,22 @@ export async function handleSecondaryModelCommand(host: SlashCommandHost, args: 
   await refreshModelsForPicker(host);
   const models = pickerModelsForHost(host);
   if (SECONDARY_MODEL_FOLLOW_ARGS.has(normalized) && models[alias] === undefined) {
+    const props = {
+      follow_main: true,
+      models: '',
+      candidate_count: 0,
+      described_model_count: 0,
+      has_rule: false,
+      mode: 'follow' as const,
+    };
     try {
       await host.harness.setConfig({ secondaryModel: null });
     } catch (error) {
+      trackSecondaryModelSaved(host, props, error);
       host.showError(`Failed to reset secondary model: ${formatErrorMessage(error)}`);
       return;
     }
+    trackSecondaryModelSaved(host, props);
     host.showStatus('Subagents now follow the primary model.', 'success');
     return;
   }
@@ -759,6 +793,14 @@ function showSecondaryModelPicker(
 async function performSecondaryModelSave(host: SlashCommandHost, alias: string): Promise<void> {
   const displayName = modelDisplayName(alias, host.state.appState.availableModels[alias]);
   let replacedPool = false;
+  const props = {
+    follow_main: false,
+    models: alias,
+    candidate_count: 1,
+    described_model_count: 0,
+    has_rule: false,
+    mode: 'single' as const,
+  };
   try {
     const config = await host.harness.getConfig({ reload: true });
     const secondary = config.secondaryModel;
@@ -771,6 +813,10 @@ async function performSecondaryModelSave(host: SlashCommandHost, alias: string):
       if (key !== alias) models[key] = null;
     }
     replacedPool = currentSecondarySelection(secondary).isPool;
+    const entry = existing[alias];
+    const description = typeof entry === 'string' ? entry : (entry?.description ?? '');
+    props.described_model_count = description.trim().length > 0 ? 1 : 0;
+    props.has_rule = (secondary?.rule?.trim().length ?? 0) > 0;
     await host.harness.setConfig({
       secondaryModel: {
         followMain: null,
@@ -779,9 +825,11 @@ async function performSecondaryModelSave(host: SlashCommandHost, alias: string):
       },
     });
   } catch (error) {
+    trackSecondaryModelSaved(host, props, error);
     host.showError(`Failed to save secondary model: ${formatErrorMessage(error)}`);
     return;
   }
+  trackSecondaryModelSaved(host, props);
   const replacedNote = replacedPool ? ' Replaced the previous candidate pool.' : '';
   host.showStatus(
     `Subagents now run only on ${displayName}.${replacedNote} Run /secondary-model follow to reset.`,

@@ -538,7 +538,7 @@ describe('SessionAutoReviewService', () => {
     const services = await startKimiServices({ accessToken: 'tok-e2e' });
     const cacheDir = await mkdtemp(join(tmpdir(), 'auto-review-cache-'));
     try {
-      services.clientConfig('auto_review', { model: 'kimi-fast', effort: 'high', timeout_ms: 40_000 });
+      services.clientConfig('permission_auto_review', { model: 'kimi-fast', effort: 'high', timeout_ms: 40_000 });
       const bootstrap = {
         cacheDir,
         getEnv: (name: string) => (name === 'KIMI_CODE_BASE_URL' ? services.baseUrl : undefined),
@@ -928,13 +928,13 @@ describe('autoReview cloud config', () => {
     expect(autoReviewCloudConfigSchema.parse(null)).toEqual({});
   });
 
-  it('fetches auto_review once with the managed token after hydrating region, then caches, dedupes, and cools down after failure', async () => {
+  it('fetches permission_auto_review once with the managed token after hydrating region, then caches, dedupes, and cools down after failure', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(1_000_000);
     const services = await startKimiServices({ accessToken: 'tok-123' });
     try {
       const expected = { model: 'kimi-for-coding-highspeed', timeout_ms: 20_000 };
-      services.clientConfig('auto_review', expected);
+      services.clientConfig('permission_auto_review', expected);
       const bootstrap = {
         cacheDir: '/tmp/unused',
         getEnv: (name: string) => (name === 'KIMI_CODE_BASE_URL' ? services.baseUrl : undefined),
@@ -958,11 +958,11 @@ describe('autoReview cloud config', () => {
       expect(getCachedAccessToken).toHaveBeenCalledWith('managed:kimi-code');
       expect(services.requests('client-configs')[0]).toMatchObject({
         method: 'POST',
-        json: { name: 'auto_review' },
+        json: { name: 'permission_auto_review' },
         authorization: 'Bearer tok-123',
       });
 
-      services.clientConfig('auto_review', serviceError(503));
+      services.clientConfig('permission_auto_review', serviceError(503));
       const failing = new AutoReviewCloudConfigService(bootstrap, auth, client());
       expect(await failing.load(signal)).toBeUndefined();
       expect(await failing.load(signal)).toBeUndefined();

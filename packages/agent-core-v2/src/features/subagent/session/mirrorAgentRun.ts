@@ -8,14 +8,19 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { tryAgentContextOf } from '#/agent/scopeContext/scopeContext';
 import { isProviderRateLimitError } from '#/features/providerCatalog/catalog/errors';
 import { type TokenUsage } from '@moonshot-ai/core/llm/usage';
+import { IConfigService } from '#/app/config/config';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import type { SubagentCreatedEvent } from '#/app/telemetry/events';
+import type { SubagentCreatedEvent, SubagentFinishedEvent } from '#/app/telemetry/events';
 import { Event2, registerEvent2Class } from '#/app/event/event2';
+import { toKimiErrorPayload } from '#/errors';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
+import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 
 import { type AgentRunCompletion, type AgentRunHandle, ISessionSubagentService } from './subagent';
-import type { SubagentModelSource } from './configSection';
+import { resolveSubagentModelPool, type SubagentModelSource } from './configSection';
+import { isSubagentModelInPool, subagentPoolTelemetry } from './secondaryModelTelemetry';
 
 export interface SubagentSpawnedPayload {
   readonly subagentId: string;
@@ -183,6 +188,28 @@ export function emitAgentRunSpawned(
     }),
   );
   childProfile?.republishStatus();
+  let poolProps:
+    | {
+        caller_model: string | undefined;
+        pool_models: string;
+        pool_size: number;
+        follow_main: boolean;
+        in_pool: boolean;
+      }
+    | undefined;
+  if (meta.modelSource !== undefined) {
+    const config = requester.accessor.get(IConfigService);
+    const catalog = requester.accessor.get(IProviderCatalogService);
+    const pool =
+      config !== undefined && catalog !== undefined
+        ? resolveSubagentModelPool(config, catalog)
+        : undefined;
+    poolProps = {
+      caller_model: requester.accessor.get(IAgentLoopService)?.data?.().modelAlias,
+      ...subagentPoolTelemetry(pool),
+      in_pool: isSubagentModelInPool(pool, meta.model, meta.modelSource),
+    };
+  }
   const telemetryEvent: SubagentCreatedEvent = {
     subagent_name: meta.profileName,
     run_in_background: meta.runInBackground ?? false,
@@ -191,6 +218,7 @@ export function emitAgentRunSpawned(
     parent_tool_call_id: meta.parentToolCallId ?? '',
     model: meta.model,
     model_source: meta.modelSource,
+    ...poolProps,
   };
   requester.accessor.get(ITelemetryService)?.track2('subagent_created', telemetryEvent);
 }
@@ -207,6 +235,7 @@ export async function mirrorAgentRun(
   const dispatcher = requester.accessor.get(IEventDispatcher);
   const subagents = requester.accessor.get(ISessionSubagentService);
   const agentLifecycle = requester.accessor.get(IAgentLifecycleService);
+  const startedAt = Date.now();
   void run.completion.catch(() => {});
   if (options.deferStarted !== true) {
     void dispatcher?.dispatch(new SubagentStarted({ subagentId: run.agentId }));
@@ -218,9 +247,20 @@ export async function mirrorAgentRun(
       throw outcome.error;
     }
     settled = true;
+    const durationMs = Date.now() - startedAt;
     if (!outcome.ok) {
+      const termination = classifyRunTermination(outcome.error, options.signal);
       const event = terminalEventFor(run.agentId, outcome.error, options);
       if (event !== undefined) emitTerminal(dispatcher, options, run.agentId, event);
+      emitSubagentFinished(
+        requester,
+        agentLifecycle,
+        run.agentId,
+        options.profileName,
+        termination,
+        durationMs,
+        outcome.error,
+      );
       throw outcome.error;
     }
     const { result } = outcome;
@@ -232,6 +272,16 @@ export async function mirrorAgentRun(
         usage: result.usage,
         contextTokens,
       }),
+    );
+    emitSubagentFinished(
+      requester,
+      agentLifecycle,
+      run.agentId,
+      options.profileName,
+      'completed',
+      durationMs,
+      undefined,
+      result.usage,
     );
     subagents?.notifyAgentTaskStopped({
       agentName: options.profileName,
@@ -311,6 +361,47 @@ function suppressesRateLimitFailure(options: MirrorAgentRunOptions, error: unkno
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function emitSubagentFinished(
+  requester: IAgentScopeHandle,
+  agentLifecycle: IAgentLifecycleService,
+  agentId: string,
+  profileName: string,
+  outcome: SubagentFinishedEvent['outcome'],
+  durationMs: number,
+  error?: unknown,
+  completionUsage?: TokenUsage,
+): void {
+  const telemetry = requester.accessor.get(ITelemetryService);
+  if (!telemetry) return;
+  const child = agentLifecycle.handleOf(agentId);
+  const loop = child?.accessor.get(IAgentLoopService);
+  const context = child ? tryAgentContextOf(child) : undefined;
+  const usage =
+    completionUsage ??
+    (child && context ? child.accessor.get(ISessionUsageService)?.status(context).total : undefined);
+  const event: SubagentFinishedEvent = {
+    subagent_name: profileName,
+    agent_id: agentId,
+    parent_agent_id: requester.id,
+    model: loop?.data?.().modelAlias,
+    thinking_effort: loop?.getEffectiveThinkingLevel?.(),
+    outcome,
+    duration_ms: durationMs,
+    ...(outcome === 'failed' && error !== undefined
+      ? { error_code: toKimiErrorPayload(error).code }
+      : {}),
+    ...(usage !== undefined
+      ? {
+          input_tokens: usage.inputOther + (usage.inputCacheRead ?? 0) + usage.inputCacheCreation,
+          input_cache_read: usage.inputCacheRead,
+          input_cache_creation: usage.inputCacheCreation,
+          output_tokens: usage.output,
+        }
+      : {}),
+  };
+  telemetry.track2('subagent_finished', event);
 }
 
 function childContextTokens(
