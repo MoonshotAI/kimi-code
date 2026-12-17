@@ -19,7 +19,7 @@ import {
 } from "./layout.ts";
 import { isImageLine } from "./terminal-image.ts";
 import type { Terminal } from "./terminal.ts";
-import { type Component, CURSOR_MARKER, type ScreenPatch, type TuiMouseEvent } from "./tui.ts";
+import { type Component, CURSOR_MARKER, type ScreenPatch, type TuiMouseEvent, type TuiStopOptions } from "./tui.ts";
 import {
 	AltScreenTuiBase,
 	type ScreenFrame,
@@ -163,6 +163,11 @@ export class TuiDomScreen extends AltScreenTuiBase {
 
 	protected override pointerLeftTerminal(): void {
 		this.pointer.leave();
+	}
+
+	protected override beforeTerminalStop(options: TuiStopOptions): void {
+		super.beforeTerminalStop(options);
+		this.bridge.detach(this.document);
 	}
 
 	protected override resetRenderState(): void {

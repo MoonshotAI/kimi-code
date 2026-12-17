@@ -422,6 +422,11 @@ export class LegacyComponentBridge implements LegacyMeasures {
 		element.contentLinesWidth = state.getContentWidth(element[layoutSymbol].rect.width);
 	}
 
+	detach(document: TuiDocument): void {
+		this.attachRoot(document.root, undefined);
+		document.scrollingElement = null;
+	}
+
 	/** The element that shows the component in the last frame, if it showed. */
 	elementOf(component: Component): Element | undefined {
 		return this.nodes.get(component)?.element;
