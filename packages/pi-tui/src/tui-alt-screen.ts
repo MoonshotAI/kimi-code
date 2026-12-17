@@ -1346,8 +1346,12 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	private parseSgrMouseEvent(data: string): SgrMouseEvent | undefined {
 		const match = /^\x1b\[<(\d+);(\d+);(\d+)([Mm])$/.exec(data);
 		if (!match) return undefined;
+		const button = Number.parseInt(match[1]!, 10);
+		// Wheel reports have no release, so they must never start a press. Sideways ones reach this point and are
+		// dropped, as nothing scrolls sideways.
+		if ((button & 64) !== 0) return undefined;
 		return {
-			button: Number.parseInt(match[1]!, 10),
+			button,
 			x: Number.parseInt(match[2]!, 10) - 1,
 			y: Number.parseInt(match[3]!, 10) - 1,
 			release: match[4] === "m",

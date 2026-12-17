@@ -2,7 +2,7 @@ import assert from "node:assert";
 import { after, before, describe, it } from "node:test";
 import { VStack } from "../src/components/v-stack.ts";
 import { DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-element.ts";
-import { Box } from "../src/dom/element.ts";
+import { Box, ScrollView } from "../src/dom/element.ts";
 import { Popover } from "../src/dom/popover.ts";
 import { TextBlock } from "../src/dom/text.ts";
 import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
@@ -117,6 +117,26 @@ describe("TuiDomScreen top layer", () => {
 		assert.strictEqual(popover.open, false);
 		assert.deepStrictEqual(legacy.mouse, ["press 6,2", "release 6,2", "click 6,2"]);
 		assert.deepStrictEqual(await tui.draw(), ["legacy 0", "legacy 1", "legacy 2", "input"]);
+		tui.stop();
+	});
+
+	it("drops a sideways wheel report instead of taking it for a press that stops the wheel", async () => {
+		const { tui, popover } = await setUp();
+		const view = new ScrollView();
+		Object.assign(view.style, { flexGrow: 1, flexBasis: 0 });
+		view.append(...Array.from({ length: 9 }, (_, index) => new TextBlock(`item${index}`)));
+		popover.replaceChildren(view);
+		popover.style.height = 3;
+		tui.host.setWheelScrollLines(1);
+		await tui.draw();
+		popover.show();
+		await tui.draw();
+		const pressed: string[] = [];
+		popover.addEventListener("pointerdown", (event) => pressed.push(event.button));
+
+		for (const button of [65, 66, 67, 65]) tui.terminal.sendInput(`\x1b[<${button};2;2M`);
+		assert.deepStrictEqual(pressed, []);
+		assert.strictEqual(view.scrollTop, 2);
 		tui.stop();
 	});
 });
