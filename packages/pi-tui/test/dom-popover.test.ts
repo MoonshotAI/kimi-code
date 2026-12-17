@@ -78,7 +78,7 @@ describe("Popover", () => {
 		}
 	});
 
-	it("shifts along its anchor to stay on screen, and shrinks toward the screen edge rather than cover the anchor", () => {
+	it("flips to the other alignment, then to the opposite side, where it does not fit, as Floating UI's flip() does", () => {
 		const { document, render } = createDocument(20, 9);
 		const popover = sized(6, 3);
 		let anchor: Rect = { x: 17, y: 2, width: 2, height: 1 };
@@ -86,20 +86,35 @@ describe("Popover", () => {
 		document.root.append(popover);
 		popover.show();
 		render();
-		assert.deepStrictEqual(at(popover.getBoundingClientRect()), { x: 14, y: 3, width: 6, height: 3 });
+		assert.deepStrictEqual(at(popover.getBoundingClientRect()), { x: 13, y: 3, width: 6, height: 3 });
 
 		anchor = { x: 0, y: 7, width: 2, height: 1 };
 		render();
-		assert.deepStrictEqual(at(popover.getBoundingClientRect()), { x: 0, y: 8, width: 6, height: 1 });
+		assert.deepStrictEqual(at(popover.getBoundingClientRect()), { x: 0, y: 4, width: 6, height: 3 });
 
-		anchor = { x: 0, y: 8, width: 2, height: 1 };
+		anchor = { x: 17, y: 7, width: 2, height: 1 };
 		render();
-		assert.deepStrictEqual(at(popover.getBoundingClientRect()), { x: 0, y: 0, width: 0, height: 0 });
-		assert.strictEqual(popover.open, true);
+		assert.deepStrictEqual(at(popover.getBoundingClientRect()), { x: 13, y: 4, width: 6, height: 3 });
 	});
 
-	it("does not show where its border and one row, or its minimum height, do not fit", () => {
-		const { document, render } = createDocument(8, 6);
+	it("shifts along its anchor where no alignment fits, and shrinks where it runs least off screen when no side fits", () => {
+		const { document, render } = createDocument(20, 9);
+		const popover = sized(14, 3);
+		let anchor: Rect = { x: 10, y: 2, width: 2, height: 1 };
+		popover.anchor = { getBoundingClientRect: () => anchor };
+		document.root.append(popover);
+		popover.show();
+		render();
+		assert.deepStrictEqual(at(popover.getBoundingClientRect()), { x: 0, y: 3, width: 14, height: 3 });
+
+		Object.assign(popover.style, { width: 6, height: 6 });
+		anchor = { x: 0, y: 5, width: 2, height: 1 };
+		render();
+		assert.deepStrictEqual(at(popover.getBoundingClientRect()), { x: 0, y: 0, width: 6, height: 5 });
+	});
+
+	it("does not show where its border and one row, or its minimum height, fit on neither side", () => {
+		const { document, render } = createDocument(8, 4);
 		const popover = new Popover();
 		popover.style.borderStyle = "rounded";
 		popover.append(new TextBlock("one\ntwo"));
@@ -108,15 +123,15 @@ describe("Popover", () => {
 		popover.placement = "top-start";
 		document.root.append(popover);
 		popover.show();
-		assert.deepStrictEqual(render(), ["╭───╮", "│one│", "╰───╯", "", "", ""]);
+		assert.deepStrictEqual(render(), ["╭───╮", "│one│", "╰───╯", ""]);
 
 		anchor = { x: 0, y: 2, width: 8, height: 1 };
-		assert.deepStrictEqual(render(), ["", "", "", "", "", ""]);
+		assert.deepStrictEqual(render(), ["", "", "", ""]);
 
 		popover.style.borderStyle = "none";
-		assert.deepStrictEqual(render(), ["one", "two", "", "", "", ""]);
+		assert.deepStrictEqual(render(), ["one", "two", "", ""]);
 		popover.style.minHeight = 3;
-		assert.deepStrictEqual(render(), ["", "", "", "", "", ""]);
+		assert.deepStrictEqual(render(), ["", "", "", ""]);
 		assert.strictEqual(popover.open, true);
 	});
 
