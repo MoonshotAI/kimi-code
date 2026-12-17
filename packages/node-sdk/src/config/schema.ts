@@ -6,11 +6,11 @@ import {
   PermissionRuleSchema,
   PermissionRuleScopeSchema,
 } from '@moonshot-ai/agent-core-v2/agent/permissionRules/permissionRuleSchema';
-import { AutoReviewConfigSchema as CoreAutoReviewConfigSchema } from '@moonshot-ai/agent-core-v2/features/autoReview/configSection';
 import {
   ExperimentalBucketSchema as CoreExperimentalBucketSchema,
   ExperimentalConfigSchema as CoreExperimentalConfigSchema,
 } from '@moonshot-ai/agent-core-v2/app/flag/experimentalConfig';
+import { AutoReviewConfigSchema as CoreAutoReviewConfigSchema } from '@moonshot-ai/agent-core-v2/features/autoReview/autoReviewConfig';
 import { HookDefSchema } from '@moonshot-ai/agent-core-v2/features/externalHooks/hookConfig';
 import { ProtocolSchema } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/protocol/protocol';
 import { EnvironmentsSectionSchema } from '@moonshot-ai/agent-core-v2/remote/declaration/remoteEnvironmentDeclaration';
