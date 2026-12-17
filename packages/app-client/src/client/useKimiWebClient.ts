@@ -2,9 +2,10 @@
 import { computed, h, ref, watch, watchEffect, type Component } from 'vue';
 import { formatDuration as formatTaskDuration } from '@moonshot-ai/app-core/lib';
 import { getClientApi } from './api';
+import { recoverConnection } from './connectionRecovery';
 import { t } from './deps';
 import { notifySessionDeleted, notifySessionDestroyed, notifyWorkspaceDestroyed } from './sessionLifecycle';
-import { traceClientEvent, traceKeyEvent } from '../lib/trace';
+import { traceKeyEvent } from '../lib/trace';
 import { dismissToastByKey, nextToastKey, onToast, toast, toastReplaceRevision } from './toast';
 import { planAdminBatchToast, undoBatchDirectionOf, type AdminBatchToastPlan } from './adminBatchToast';
 import type { ToastOptions } from '@moonshot-ai/app-ui';
@@ -273,22 +274,6 @@ function onUnreadStorageChange(event: StorageEvent): void {
     sessionViewsStore().reloadUnread();
     clearActiveUnread();
   }
-}
-
-function recoverConnection(): void {
-  const conn = getEventConn();
-  if (conn === null) return;
-  const { open, stale } = conn.health();
-  if (open && !stale) return;
-  traceKeyEvent('ws:stale-reconnect', {
-    sessionId: sessionsStore().activeSessionId,
-    status: stale ? 'stale' : 'closed',
-  });
-  traceClientEvent('ws: page resumed without a live socket, reconnecting', {
-    activeSessionId: sessionsStore().activeSessionId,
-    stale,
-  });
-  conn.reconnect();
 }
 
 function onDocumentVisibilityChange(): void {
