@@ -1,3 +1,4 @@
+import { ansi256ToAnsi16, rgbToAnsi256, type TerminalColorMode } from "../colors.ts";
 import { CURSOR_MARKER } from "../tui.ts";
 import { ansiCodeLength, graphemesOf, graphemeWidth, normalizeTerminalOutput, parseOsc8Hyperlink } from "../utils.ts";
 import {
@@ -205,15 +206,34 @@ export function shownWidth(buffer: CellBuffer, y: number): number {
 	return end;
 }
 
-export function serializeCells(buffer: CellBuffer, y: number, from: number, to: number): string {
+/** Writes cells `from` to `to` of row `y`, with each color as `mode` shows it. */
+export function serializeCells(
+	buffer: CellBuffer,
+	y: number,
+	from: number,
+	to: number,
+	mode: TerminalColorMode = "truecolor",
+): string {
 	const row = y * buffer.width;
 	const pen: Pen = { fg: 0, bg: 0, attrs: 0, link: "" };
 	let output = "";
 	for (let index = row + from; index < row + to; index++) {
 		if (buffer.chars[index] === CONTINUATION) continue;
-		output += penTransition(pen, buffer, index) + buffer.chars[index];
+		output += penTransition(pen, buffer, index, mode) + buffer.chars[index];
 	}
 	return output + resetPen(pen);
+}
+
+/** The color a terminal with `mode` shows for `color`, picked as chalk picks it. */
+function colorIn(mode: TerminalColorMode, color: number): number {
+	if (mode === "truecolor") return color;
+	if (mode === "none") return 0;
+	const kind = colorMode(color);
+	if (kind === ColorMode.Default || kind === ColorMode.Palette16) return color;
+	const value = colorValue(color);
+	const index = kind === ColorMode.Rgb ? rgbToAnsi256(value >> 16, (value >> 8) & 0xff, value & 0xff) : value;
+	if (mode === "256color") return packColor(ColorMode.Palette256, index);
+	return packColor(ColorMode.Palette16, ansi256ToAnsi16(index));
 }
 
 function isErased(buffer: CellBuffer, index: number): boolean {
@@ -226,7 +246,7 @@ function isErased(buffer: CellBuffer, index: number): boolean {
 	);
 }
 
-function penTransition(pen: Pen, buffer: CellBuffer, index: number): string {
+function penTransition(pen: Pen, buffer: CellBuffer, index: number, mode: TerminalColorMode): string {
 	let output = "";
 	const link = buffer.links[index]!;
 	if (link !== pen.link) {
@@ -235,8 +255,8 @@ function penTransition(pen: Pen, buffer: CellBuffer, index: number): string {
 		pen.link = link;
 	}
 
-	const fg = buffer.fg[index]!;
-	const bg = buffer.bg[index]!;
+	const fg = colorIn(mode, buffer.fg[index]!);
+	const bg = colorIn(mode, buffer.bg[index]!);
 	const attrs = buffer.attrs[index]!;
 	if (fg === pen.fg && bg === pen.bg && attrs === pen.attrs) return output;
 	const params: string[] = [];

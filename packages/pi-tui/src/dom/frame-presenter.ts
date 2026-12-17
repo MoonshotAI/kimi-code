@@ -1,3 +1,4 @@
+import type { TerminalColorMode } from "../colors.ts";
 import { serializeCells, shownWidth } from "./ansi-line.ts";
 import { CellBuffer } from "./cell-buffer.ts";
 
@@ -24,6 +25,12 @@ export interface PresentOptions {
 
 export class FramePresenter {
 	private previous: CellBuffer | null = null;
+	private readonly colorMode: TerminalColorMode;
+
+	/** Writes frames for a terminal that shows colors as `colorMode` says. */
+	constructor(colorMode: TerminalColorMode = "truecolor") {
+		this.colorMode = colorMode;
+	}
 
 	present(next: CellBuffer, options: PresentOptions): string {
 		const previous = this.previousFrameFor(next, options.fullRedraw);
@@ -33,7 +40,7 @@ export class FramePresenter {
 		let lastImages = "";
 		for (let y = 0; y < next.height; y++) {
 			if (!options.rewriteRows && !rowChanged(previous, next, y)) continue;
-			output += writeRow(next, y);
+			output += writeRow(next, y, this.colorMode);
 			const commands = images.get(y);
 			if (commands === undefined) continue;
 			if (options.imagesLast) lastImages += commands;
@@ -95,8 +102,8 @@ function rowChanged(previous: CellBuffer, next: CellBuffer, y: number): boolean 
 	return false;
 }
 
-function writeRow(buffer: CellBuffer, y: number): string {
+function writeRow(buffer: CellBuffer, y: number, colorMode: TerminalColorMode): string {
 	// Rows are written from column 1: moving the cursor to a column inside the row would rely on the terminal
 	// measuring every grapheme before it the way visibleWidth() does.
-	return `\x1b[${y + 1};1H${CLEAR_LINE}${serializeCells(buffer, y, 0, shownWidth(buffer, y))}`;
+	return `\x1b[${y + 1};1H${CLEAR_LINE}${serializeCells(buffer, y, 0, shownWidth(buffer, y), colorMode)}`;
 }

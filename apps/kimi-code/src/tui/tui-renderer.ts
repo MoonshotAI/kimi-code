@@ -1,3 +1,4 @@
+import chalk, { type ChalkInstance } from 'chalk';
 import {
   isViewportTUI,
   TuiAltScreen,
@@ -9,6 +10,7 @@ import {
   type OverlayOptions,
   type OverlayUnfocusOptions,
   type Terminal,
+  type TerminalColorMode,
   type TerminalColorScheme,
   type TUI,
   type TuiDomScreenOptions,
@@ -50,6 +52,13 @@ export interface InteractiveTuiOptions {
   readonly getUi: () => TUI;
 }
 
+const CHALK_COLOR_MODES: Readonly<Record<ChalkInstance['level'], TerminalColorMode>> = {
+  0: 'none',
+  1: '16color',
+  2: '256color',
+  3: 'truecolor',
+};
+
 export function createInteractiveTui(options: InteractiveTuiOptions): ActiveTuiRenderer {
   if (options.mode === 'fullscreen') {
     const fullscreenOptions: TuiDomScreenOptions = {
@@ -84,7 +93,7 @@ export function createInteractiveTui(options: InteractiveTuiOptions): ActiveTuiR
       },
     };
     return options.tuiDom === true
-      ? new TuiDomScreen(options.terminal, fullscreenOptions)
+      ? new TuiDomScreen(options.terminal, { ...fullscreenOptions, colorMode: CHALK_COLOR_MODES[chalk.level] })
       : new TuiAltScreen(options.terminal, undefined, undefined, fullscreenOptions);
   }
   return new TuiMainScreen(options.terminal);

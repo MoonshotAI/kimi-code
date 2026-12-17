@@ -1,7 +1,15 @@
 import { TextSelection } from "./alt-screen-selection.ts";
+import type { TerminalColorMode } from "./colors.ts";
 import { applyEscapeCodes, type ParsedLine, type Pen, parseAnsiLine } from "./dom/ansi-line.ts";
 import { CellBuffer, CONTINUATION, SPACE } from "./dom/cell-buffer.ts";
-import { endDocumentFrame, paintTopLayer, paintTree, TuiDocument, topLayerRects } from "./dom/document.ts";
+import {
+	endDocumentFrame,
+	paintTopLayer,
+	paintTree,
+	setTerminalColors,
+	TuiDocument,
+	topLayerRects,
+} from "./dom/document.ts";
 import type { Element, Rect } from "./dom/element.ts";
 import { FramePresenter } from "./dom/frame-presenter.ts";
 import { type FrameLayer, type ImagePlacement, placeImageLine, uncoveredImages } from "./dom/image-placement.ts";
@@ -17,7 +25,8 @@ import {
 	type ScrollbarPaint,
 	scrollbarGlyph,
 } from "./layout.ts";
-import { isImageLine } from "./terminal-image.ts";
+import type { TerminalColors } from "./terminal-colors.ts";
+import { getTerminalColorMode, isImageLine } from "./terminal-image.ts";
 import type { Terminal } from "./terminal.ts";
 import { type Component, CURSOR_MARKER, type ScreenPatch, type TuiMouseEvent, type TuiStopOptions } from "./tui.ts";
 import {
@@ -28,16 +37,23 @@ import {
 } from "./tui-alt-screen.ts";
 import { ansiCodeLength } from "./utils.ts";
 
-export type TuiDomScreenOptions = Pick<
-	TuiAltScreenOptions,
-	| "openUrl"
-	| "refocusMouseGuardMs"
-	| "copyOnSelect"
-	| "wheelScrollLines"
-	| "onRightClickPaste"
-	| "scrollToEndIndicator"
-	| "copySelection"
->;
+export interface TuiDomScreenOptions
+	extends Pick<
+		TuiAltScreenOptions,
+		| "openUrl"
+		| "refocusMouseGuardMs"
+		| "copyOnSelect"
+		| "wheelScrollLines"
+		| "onRightClickPaste"
+		| "scrollToEndIndicator"
+		| "copySelection"
+	> {
+	/** The colors the terminal shows, which colors are written down to. Defaults to what the environment reports. */
+	colorMode?: TerminalColorMode;
+}
+
+/** How long a terminal has to report its colors before frames are painted without the ones it has not reported. */
+const TERMINAL_COLORS_TIMEOUT_MS = 1000;
 
 class StyleCodes {
 	private readonly codes: string;
@@ -112,7 +128,7 @@ class FrameCache<T> {
  */
 export class TuiDomScreen extends AltScreenTuiBase {
 	readonly document: TuiDocument;
-	private readonly presenter = new FramePresenter();
+	private readonly presenter: FramePresenter;
 	private readonly bridge = new LegacyComponentBridge({ requestViewRender: () => this.requestViewRender() });
 	private buffer: CellBuffer | undefined;
 	private previousBuffer: CellBuffer | undefined;
@@ -130,7 +146,9 @@ export class TuiDomScreen extends AltScreenTuiBase {
 
 	constructor(terminal: Terminal, options: TuiDomScreenOptions = {}) {
 		super(terminal, undefined, undefined, options);
+		this.presenter = new FramePresenter(options.colorMode ?? getTerminalColorMode());
 		this.document = new TuiDocument({ requestRender: () => this.requestRender() });
+		this.onTerminalColorSchemeChange(() => this.queryDocumentColors());
 		this.selectionModel = new ElementSelectionModel(this.document, () => this.buffer);
 		this.textSelection = new TextSelection(this.selectionModel);
 		this.pointer = new DocumentPointer(this.document);
@@ -163,6 +181,17 @@ export class TuiDomScreen extends AltScreenTuiBase {
 
 	protected override pointerLeftTerminal(): void {
 		this.pointer.leave();
+	}
+
+	protected override afterTerminalStart(): void {
+		super.afterTerminalStart();
+		this.queryDocumentColors();
+	}
+
+	/** Asks the terminal for the colors that colors with an opacity are mixed with. */
+	private queryDocumentColors(): void {
+		const update = (colors: TerminalColors) => setTerminalColors(this.document, colors);
+		void this.queryTerminalColors({ timeoutMs: TERMINAL_COLORS_TIMEOUT_MS, onLateReply: update }).then(update);
 	}
 
 	protected override beforeTerminalStop(options: TuiStopOptions): void {
