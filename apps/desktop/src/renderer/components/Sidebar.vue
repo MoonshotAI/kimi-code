@@ -144,7 +144,7 @@ function onPluginsClick(): void {
     client.closeMainView();
     return;
   }
-  track('extension_viewed', { source: 'sidebar' });
+  track('plugin_manage_viewed', { source: 'sidebar' });
   client.openMainView('plugins');
 }
 

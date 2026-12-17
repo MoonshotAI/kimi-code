@@ -1,0 +1,118 @@
+<script setup lang="ts">
+import type { IconName } from '@moonshot-ai/app-ui/icons';
+import ItemIcon from './ItemIcon.vue';
+import './pluginsRow.css';
+
+withDefaults(defineProps<{
+  icon: IconName;
+  title: string;
+  description?: string;
+  clickable?: boolean;
+}>(), {
+  description: '',
+  clickable: true,
+});
+
+const emit = defineEmits<{ select: [] }>();
+</script>
+
+<template>
+  <article class="ext-item ext-row-hover" :class="{ 'ext-item--static': !clickable }">
+    <component
+      :is="clickable ? 'button' : 'div'"
+      :type="clickable ? 'button' : undefined"
+      class="ext-item__main"
+      @click="clickable && emit('select')"
+    >
+      <ItemIcon :icon="icon" size="sm" />
+      <span class="ext-item__text">
+        <span class="ext-item__title">
+          <span class="ext-item__name">{{ title }}</span>
+          <slot name="badge" />
+        </span>
+        <slot name="detail">
+          <span v-if="description" class="ext-item__desc">{{ description }}</span>
+        </slot>
+      </span>
+    </component>
+    <div v-if="$slots.actions" class="ext-item__actions" @click.stop>
+      <slot name="actions" />
+    </div>
+  </article>
+</template>
+
+<style scoped>
+.ext-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  background: transparent;
+}
+
+.ext-item__main {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
+  padding: 12px 0;
+  border: none;
+  background: transparent;
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+.ext-item--static .ext-item__main {
+  cursor: default;
+}
+
+.ext-item__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ext-item__title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  line-height: 20px;
+}
+
+.ext-item__name {
+  overflow: hidden;
+  color: var(--color-text);
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ext-item__desc {
+  overflow: hidden;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ext-item__ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ext-item__actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+  padding: 12px 0 12px 12px;
+}
+</style>

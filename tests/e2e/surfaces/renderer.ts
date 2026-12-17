@@ -153,7 +153,7 @@ const AGENT_SETTINGS = 'Agent & Sessions';
 const SUBAGENT_MODEL = 'Subagent model';
 const SUBAGENT_EFFORT = 'Thinking effort';
 const MODEL_DEFAULT_EFFORT = 'Model default';
-const EXTENSIONS_ENTRY = 'Extensions';
+const PLUGINS_ENTRY = 'Plugins';
 const MARKETPLACE_TAB = 'Marketplace';
 const INSTALLED_TAB = 'Installed';
 const EXTENSIONS_PAGE = 'section.ext-page';
@@ -1472,7 +1472,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   async installPlugin(name: string): Promise<void> {
-    const extensions = await this.openExtensions('installPlugin()', 'marketplace');
+    const extensions = await this.openPlugins('installPlugin()', 'marketplace');
     try {
       const row = await this.pluginRow('installPlugin()', extensions, name, 'marketplace');
       const install = row.getByRole('button', { name: INSTALL_PLUGIN, exact: true });
@@ -1487,13 +1487,13 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       });
       if (failure.length > 0) throw new Error(`installPlugin() saw ${name} fail to install: ${JSON.stringify(failure)}\n${await this.describe()}`);
     } finally {
-      await this.closeExtensions('installPlugin()', extensions);
+      await this.closePlugins('installPlugin()', extensions);
     }
   }
 
   async setPluginEnabled(name: string, enabled: boolean): Promise<void> {
     const verb = 'setPluginEnabled()';
-    const extensions = await this.openExtensions(verb, 'installed');
+    const extensions = await this.openPlugins(verb, 'installed');
     try {
       const row = await this.pluginRow(verb, extensions, name, 'installed');
       const toggle = row.getByRole('switch', { name: PLUGIN_ENABLED, exact: true });
@@ -1509,13 +1509,13 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       });
       if (failure.length > 0) throw new Error(`${verb} saw ${name} fail to turn ${enabled ? 'on' : 'off'}: ${JSON.stringify(failure)}\n${await this.describe()}`);
     } finally {
-      await this.closeExtensions(verb, extensions);
+      await this.closePlugins(verb, extensions);
     }
   }
 
   async uninstallPlugin(name: string): Promise<void> {
     const verb = 'uninstallPlugin()';
-    const extensions = await this.openExtensions(verb, 'installed');
+    const extensions = await this.openPlugins(verb, 'installed');
     const confirm = this.page.getByRole('dialog', { name: UNINSTALL_PLUGIN_CONFIRM, exact: true });
     try {
       const row = await this.pluginRow(verb, extensions, name, 'installed');
@@ -1534,7 +1534,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
         await this.page.keyboard.press('Escape');
         await this.wait('the uninstall confirmation to close', async () => ((await confirm.isVisible()) ? undefined : true));
       }
-      await this.closeExtensions(verb, extensions);
+      await this.closePlugins(verb, extensions);
     }
   }
 
@@ -1583,7 +1583,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
 
   async connectPluginApp(plugin: string, app: string): Promise<void> {
     const verb = 'connectPluginApp()';
-    const extensions = await this.openExtensions(verb, 'installed');
+    const extensions = await this.openPlugins(verb, 'installed');
     try {
       const row = await this.pluginRow(verb, extensions, plugin, 'installed');
       await this.press(verb, `the details of ${plugin}`, row.locator(PLUGIN_ROW_MAIN));
@@ -1610,7 +1610,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       });
       if (failed.length > 0) throw new Error(`${verb} approved the authorization page of ${app}, but the details of ${plugin} say ${JSON.stringify(failed)}.\n${await this.describe()}`);
     } finally {
-      await this.closeExtensions(verb, extensions);
+      await this.closePlugins(verb, extensions);
     }
   }
 
@@ -1626,27 +1626,27 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     return this.kimi?.account.signIns().some((login) => opensVerification(url, login)) === true;
   }
 
-  private async openExtensions(verb: string, tab: 'marketplace' | 'installed'): Promise<Locator> {
+  private async openPlugins(verb: string, tab: 'marketplace' | 'installed'): Promise<Locator> {
     if (!(await this.idle())) {
       throw new Error(`${verb} needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
     }
     const extensions = this.page.locator(EXTENSIONS_PAGE);
     if (!(await extensions.isVisible())) {
-      await this.press(verb, `the ${EXTENSIONS_ENTRY} button`, this.page.getByRole('button', { name: EXTENSIONS_ENTRY, exact: true }).first());
-      await this.wait(`the ${EXTENSIONS_ENTRY} page to open`, async () => ((await extensions.isVisible()) ? true : undefined));
+      await this.press(verb, `the ${PLUGINS_ENTRY} button`, this.page.getByRole('button', { name: PLUGINS_ENTRY, exact: true }).first());
+      await this.wait(`the ${PLUGINS_ENTRY} page to open`, async () => ((await extensions.isVisible()) ? true : undefined));
     }
     const tabName = tab === 'marketplace' ? MARKETPLACE_TAB : INSTALLED_TAB;
     await this.press(verb, `the ${tabName} tab`, extensions.getByRole('tab', { name: tabName, exact: true }));
     return extensions;
   }
 
-  private async closeExtensions(verb: string, extensions: Locator): Promise<void> {
+  private async closePlugins(verb: string, extensions: Locator): Promise<void> {
     const details = extensions.locator(PLUGIN_DETAILS);
     if (await details.isVisible()) {
       await this.press(verb, 'the Back button in the plugin details', extensions.locator('.plugin-details__header').getByRole('button', { name: 'Back', exact: true }));
       await this.wait('the plugin details to close', async () => ((await details.isVisible()) ? undefined : true));
     }
-    await this.press(verb, `the ${EXTENSIONS_ENTRY} button`, this.page.getByRole('button', { name: EXTENSIONS_ENTRY, exact: true }).first());
+    await this.press(verb, `the ${PLUGINS_ENTRY} button`, this.page.getByRole('button', { name: PLUGINS_ENTRY, exact: true }).first());
     await this.wait('the extensions page to close and the message input to come back', async () => (!(await extensions.isVisible()) && (await this.composer().isVisible()) ? true : undefined));
   }
 
