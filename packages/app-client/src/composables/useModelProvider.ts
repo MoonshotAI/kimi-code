@@ -102,6 +102,17 @@ function createChatGate() {
   let sendFailureMapGeneration = 0;
   let ensureChatReadyFlight: { sid: string | undefined; promise: Promise<EnsureChatReadyResult> } | null = null;
 
+  async function reloadGateSources(): Promise<EnsureChatReadyResult | undefined> {
+    const [authResult, catalogOk, configOutcome] = await Promise.all([
+      authStore().checkAuth(),
+      useModelProvider().loadModels(),
+      configStore().loadConfig(),
+    ]);
+    if (authResult === 'retry' || !catalogOk || configOutcome === 'failed') return 'ok';
+    if (authResult === 'server-auth-required') return 'server-auth-required';
+    return undefined;
+  }
+
   function ensureChatReady(): Promise<EnsureChatReadyResult> {
     const sid = sessionsStore().activeSessionId;
     if (ensureChatReadyFlight !== null && ensureChatReadyFlight.sid === sid) {
@@ -131,13 +142,8 @@ function createChatGate() {
       const earlyVerdict = computeGateVerdict(gateVerdictInput());
       if (earlyVerdict === 'ok' || earlyVerdict === 'upgrade') return earlyVerdict;
     }
-    const [authResult, catalogOk, configOutcome] = await Promise.all([
-      authStore().checkAuth(),
-      useModelProvider().loadModels(),
-      configStore().loadConfig(),
-    ]);
-    if (authResult === 'retry' || !catalogOk || configOutcome === 'failed') return 'ok';
-    if (authResult === 'server-auth-required') return 'server-auth-required';
+    const unresolved = await reloadGateSources();
+    if (unresolved !== undefined) return unresolved;
     let verdict = computeGateVerdict(gateVerdictInput());
     if (verdict !== 'upgrade' && verdict !== 'configure-model') return verdict;
     await authStore().probeMembership();
@@ -157,13 +163,8 @@ function createChatGate() {
     if (sid === sessionsStore().activeSessionId) {
       verdict = await ensureChatReady();
     } else {
-      const [authResult, catalogOk, configOutcome] = await Promise.all([
-        authStore().checkAuth(),
-        useModelProvider().loadModels(),
-        configStore().loadConfig(),
-      ]);
-      if (authResult === 'retry' || !catalogOk || configOutcome === 'failed') return 'ok';
-      if (authResult === 'server-auth-required') return 'server-auth-required';
+      const unresolved = await reloadGateSources();
+      if (unresolved !== undefined) return unresolved;
       const input = gateVerdictInput();
       Object.assign(
         input,
