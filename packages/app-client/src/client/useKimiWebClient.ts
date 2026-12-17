@@ -2,7 +2,6 @@
 import { computed, h, ref, watch, watchEffect, type Component } from 'vue';
 import { formatDuration as formatTaskDuration } from '@moonshot-ai/app-core/lib';
 import { getClientApi } from './api';
-import { recoverConnection } from './connectionRecovery';
 import { t } from './deps';
 import { notifySessionDeleted, notifySessionDestroyed, notifyWorkspaceDestroyed } from './sessionLifecycle';
 import { traceKeyEvent } from '../lib/trace';
@@ -57,14 +56,10 @@ import {
   composerSessionScope,
   draftSnapshotStorageKey,
   draftStorageKey,
-  followUiPreferences,
-  loadOnboarded,
   safeGetJson,
   safeGetString,
   safeRemove,
-  saveOnboarded,
   STORAGE_KEYS,
-  UI_PREFERENCE_KEYS,
 } from '@moonshot-ai/app-core/lib';
 import { liveComposerEditorFor } from '@moonshot-ai/app-composer/runtime';
 import { createPromptPrediction } from './promptPrediction';
@@ -126,6 +121,9 @@ import { useWorkspaceRecency } from '../composables/useWorkspaceRecency';
 import { useSessionViews } from '../composables/useSessionViews';
 import { useSidebarSessionLists } from '../composables/useSidebarSessionLists';
 import { useSessionMentionSearch } from '../composables/useSessionMentionSearch';
+import { usePageEvents } from '../composables/usePageEvents';
+import { useOnboarding } from '../composables/useOnboarding';
+import { useDocumentBaseTitle } from '../composables/useDocumentBaseTitle';
 import { toastWithManage, useWorktreeManageDialogs } from '../composables/useWorktreeManageDialogs';
 import { persistComposerDraftSnapshot } from '../lib/composerDraftLifecycle';
 import { configureWorkspaceHooks } from '../lib/workspaceHooks';
@@ -133,8 +131,6 @@ import { workspaceModeActions } from '../lib/workspaceModeActions';
 import { closeSessionBusyWindow, openSessionBusyWindow } from '../lib/perfTracking';
 import { waitForSessionExecution, type SessionExecutionState } from '../lib/sessionExecutionReadiness';
 import { useSessionAdmin } from './useSessionAdmin';
-import { useBrowserTabTitle } from '../composables/useBrowserTabTitle';
-import { useDocumentTitle } from '../composables/useDocumentTitle';
 import { sessionsStore } from '../stores/sessions';
 import { sessionListStore, setSessionListHooks } from '../stores/sessionList';
 import { workspacesStore } from '../stores/workspaces';
@@ -251,51 +247,9 @@ const {
   observeNewSessionAgentState,
 } = useMainAgentState();
 
-function clearActiveUnread(): void {
-  const active = sessionsStore().activeSessionId;
-  if (
-    active &&
-    sessionViewsStore().unreadBySession[active] &&
-    typeof document !== 'undefined' &&
-    document.visibilityState === 'visible'
-  ) {
-    sessionViewsStore().clearAutomaticUnread(active);
-  }
-}
-
-function onUnreadStorageChange(event: StorageEvent): void {
-  if (event.key === STORAGE_KEYS.unread || event.key === STORAGE_KEYS.manualUnread) {
-    sessionViewsStore().reloadUnread();
-    clearActiveUnread();
-  }
-}
-
-function onDocumentVisibilityChange(): void {
-  if (document.visibilityState !== 'visible') return;
-  clearActiveUnread();
-  recoverConnection();
-}
-
-function listenToPageEvents(): () => void {
-  const hasWindow = typeof window !== 'undefined';
-  const hasDocument = typeof document !== 'undefined';
-  if (hasWindow) {
-    window.addEventListener('storage', onUnreadStorageChange);
-    window.addEventListener('focus', recoverConnection);
-    window.addEventListener('online', recoverConnection);
-    window.addEventListener('pageshow', recoverConnection);
-  }
-  if (hasDocument) document.addEventListener('visibilitychange', onDocumentVisibilityChange);
-  return () => {
-    if (hasWindow) {
-      window.removeEventListener('storage', onUnreadStorageChange);
-      window.removeEventListener('focus', recoverConnection);
-      window.removeEventListener('online', recoverConnection);
-      window.removeEventListener('pageshow', recoverConnection);
-    }
-    if (hasDocument) document.removeEventListener('visibilitychange', onDocumentVisibilityChange);
-  };
-}
+const { listenToPageEvents } = usePageEvents();
+const { onboarded, setOnboarded, followOnboarding } = useOnboarding();
+const { documentBaseTitle } = useDocumentBaseTitle();
 
 const { refresh: refreshSessionInfo } = useSessionInfo();
 const { pushOperationFailure, refreshSessionWarnings } = useWarningActions();
@@ -442,23 +396,6 @@ async function whenSessionProfileSettled(sid: string): Promise<boolean> {
     if (tail === undefined) return ok;
     ok = (await tail) && ok;
     if (sessionRuntimeStore().profileWriteChainBySid.get(sid) === tail) return ok;
-  }
-}
-
-function readInjectedOnboarded(): boolean {
-  if (typeof window === 'undefined') return false;
-  return new URLSearchParams(window.location.search).get('kimi_onboarded') === '1';
-}
-const injectedOnboarded = readInjectedOnboarded();
-const onboarded = ref<boolean>(injectedOnboarded || loadOnboarded());
-function reloadOnboarded(): void {
-  onboarded.value = injectedOnboarded || loadOnboarded();
-}
-function setOnboarded(done: boolean): void {
-  onboarded.value = done;
-  saveOnboarded(done);
-  if (done) {
-    (window as { kimiDesktop?: { setOnboarded?: () => void } }).kimiDesktop?.setOnboarded?.();
   }
 }
 
@@ -1923,7 +1860,6 @@ const loadingMoreMessages = computed<boolean>(() => activeMainConversation()?.lo
 const hasMoreMessages = computed<boolean>(() => activeMainConversation()?.view.hasMore === true);
 const loadMoreMessagesError = computed<boolean>(() => activeMainConversation()?.loadOlderError ?? false);
 const serverVersion = computed<string>(() => configStore().serverVersion);
-const webTitle = computed<string>(() => configStore().webTitle);
 const experimentalFlags = computed<Record<string, boolean>>(() => configStore().experimentalFlags);
 const backend = computed<'v1' | 'v2'>(() => configStore().backend);
 const dangerousBypassAuth = computed<boolean>(() => configStore().dangerousBypassAuth);
@@ -2588,26 +2524,6 @@ function observeWorkspace(id: string | null): void {
 
 watch(activeWorkspaceId, observeWorkspace, { immediate: true });
 
-const browserTabTitle = useBrowserTabTitle();
-
-const activeSessionTitleForTab = computed<string>(() => {
-  const id = sessionsStore().activeSessionId;
-  if (!id) return '';
-  return (
-    sessionsStore().sessions.find((s) => s.id === id)?.title ??
-    sessionListStore().doneSessions.find((s) => s.id === id)?.title ??
-    ''
-  );
-});
-
-const documentBaseTitle = useDocumentTitle({
-  webTitle,
-  activeWorkspaceRoot: () => visibleWorkspace.value?.root ?? null,
-  activeWorkspaceName: () => visibleWorkspace.value?.name ?? null,
-  activeSessionTitle: activeSessionTitleForTab,
-  segments: browserTabTitle.segments,
-});
-
 const unreadBySession = computed<Record<string, boolean>>(
   () => sessionViewsStore().unreadBySession,
 );
@@ -3171,8 +3087,7 @@ export function startKimiClient(): () => void {
   for (const key of LEGACY_PREFERENCE_KEYS) safeRemove(key);
   const stopPageEvents = listenToPageEvents();
   const stopObservers = [observeSessionMoves(), observeUnseenWorkspaces(), observeWorkspaceRecency()];
-  if (injectedOnboarded && !loadOnboarded()) saveOnboarded(true);
-  const stopFollowingOnboarded = followUiPreferences([UI_PREFERENCE_KEYS.onboardingCompleted], reloadOnboarded);
+  const stopFollowingOnboarded = followOnboarding();
   const uninstallStoreHooks = installStoreHooks();
   sessionViewsStore().ensureSessionTimeClock();
   const stop = (): void => {
