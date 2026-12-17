@@ -19,6 +19,7 @@ import { saveDefaultOpenInTarget, useDefaultOpenInTarget } from '@moonshot-ai/ap
 import { canSetDockIconChoice, useDockIconChoice, type DockIconChoice } from '../../lib/dockIconChoice';
 import {
   buildSecondaryModelPatch,
+  readSecondaryModelEntry,
   logWarn,
   nativePath,
   workspaceRootKey,
@@ -163,6 +164,13 @@ const towerToggleEnabled = computed(
 const towerLockedByEnv = computed(() => towerFeature.value?.source === 'env');
 const towerLocked = computed(() => towerLockedByEnv.value || labProfilePending.value);
 
+const autoReviewFeature = computed(() => findExperimentalFeature('auto_review'));
+const autoReviewToggleEnabled = computed(
+  () => autoReviewFeature.value?.enabled ?? configStore().experimentalFlags['auto_review'] === true,
+);
+const autoReviewLockedByEnv = computed(() => autoReviewFeature.value?.source === 'env');
+const autoReviewLocked = computed(() => autoReviewLockedByEnv.value || labProfilePending.value);
+
 async function onBetaMasterChange(on: boolean): Promise<void> {
   if (on) {
     const confirmed = await confirm({
@@ -223,6 +231,21 @@ async function onSidebarTabsChange(on: boolean): Promise<void> {
 async function onTowerChange(on: boolean): Promise<void> {
   if (await configStore().setExperimentalFlag('tower', on)) {
     track('settings_changed', { key: 'tower', value: on ? 'on' : 'off', source_panel: 'settings' });
+  }
+}
+
+async function onAutoReviewChange(on: boolean): Promise<void> {
+  if (await configStore().setExperimentalFlag('auto_review', on)) {
+    track('settings_changed', { key: 'auto-review', value: on ? 'on' : 'off', source_panel: 'settings' });
+    if (on && showAutoReviewFallbackNotice.value) {
+      void confirm({
+        title: t('settings.lab.autoReviewFallbackNoticeTitle'),
+        message: t('settings.lab.autoReviewFallbackNoticeMessage'),
+        confirmLabel: t('settings.lab.autoReviewFallbackNoticeConfirm'),
+        variant: 'primary',
+        hideCancel: true,
+      });
+    }
   }
 }
 
@@ -652,10 +675,21 @@ function formatConfigModelLabel(id: string, raw: unknown, provider?: string): st
 const secondaryModel = computed(
   () => props.config?.secondaryModel?.defaultModel ?? props.config?.secondaryModel?.model ?? '',
 );
-const secondaryModelEffort = computed(() => props.config?.secondaryModel?.defaultEffort ?? '');
+const secondaryModelEffort = computed(
+  () => readSecondaryModelEntry(props.config?.secondaryModel?.models?.[secondaryModel.value]).effort,
+);
 
 const modelInfoById = computed(() =>
   Object.fromEntries((props.models ?? []).map((model) => [model.id, model])),
+);
+
+const effectiveConfig = computed(() => configStore().config ?? props.config ?? null);
+const hasConfiguredAutoReview = computed(() => {
+  const model = effectiveConfig.value?.autoReview?.model;
+  return typeof model === 'string' && model.trim().length > 0;
+});
+const showAutoReviewFallbackNotice = computed(
+  () => !signedIn.value && !hasConfiguredAutoReview.value,
 );
 
 async function setSecondaryModel(value: { model: string | null; effort?: string }): Promise<void> {
@@ -1570,6 +1604,21 @@ defineExpose({ confirmDiscard });
                 :disabled="towerLocked"
                 :label="t('settings.lab.tower')"
                 @update:model-value="onTowerChange"
+              />
+            </label>
+            <label class="row">
+              <span class="rlabel">
+                {{ t('settings.lab.autoReview') }}
+                <span class="hint">{{ t('settings.lab.autoReviewHint') }}</span>
+                <span v-if="autoReviewLockedByEnv && autoReviewFeature" class="hint">
+                  {{ t('settings.lab.lockedByEnv', { env: autoReviewFeature.env }) }}
+                </span>
+              </span>
+              <Switch
+                :model-value="autoReviewToggleEnabled"
+                :disabled="autoReviewLocked"
+                :label="t('settings.lab.autoReview')"
+                @update:model-value="onAutoReviewChange"
               />
             </label>
             </div>

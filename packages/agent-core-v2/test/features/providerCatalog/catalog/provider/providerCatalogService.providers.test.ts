@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  ProviderRegistriesSectionSchema,
   ProvidersSectionSchema,
+  providerRegistriesFromToml,
+  providerRegistriesToToml,
   providersFromToml,
   providersToToml,
 } from '#/features/providerCatalog/config/configSection';
@@ -72,6 +75,43 @@ describe('providers TOML transforms', () => {
       raw,
     ) as Record<string, Record<string, unknown>>;
     expect(next['acme']).toEqual({ type: 'openai', api_key: 'sk-new' });
+  });
+});
+
+describe('provider_registries TOML transforms', () => {
+  it('converts snake_case entries to camelCase and back', () => {
+    const from = providerRegistriesFromToml({
+      corp: { url: 'https://corp.example.test/api.json', api_key_env: 'CORP_KEY' },
+    }) as Record<string, Record<string, unknown>>;
+    expect(from['corp']).toEqual({ url: 'https://corp.example.test/api.json', apiKeyEnv: 'CORP_KEY' });
+    expect(ProviderRegistriesSectionSchema.parse(from)['corp']?.apiKeyEnv).toBe('CORP_KEY');
+
+    const back = providerRegistriesToToml(from, undefined) as Record<string, Record<string, unknown>>;
+    expect(back['corp']).toEqual({ url: 'https://corp.example.test/api.json', api_key_env: 'CORP_KEY' });
+  });
+
+  it('drops a stale api_key_env when the registry switches to an inline api_key', () => {
+    const next = providerRegistriesToToml(
+      { corp: { url: 'https://corp.example.test/api.json', apiKey: 'sk-new' } },
+      { corp: { url: 'https://corp.example.test/api.json', api_key_env: 'CORP_KEY' } },
+    ) as Record<string, Record<string, unknown>>;
+    expect(next['corp']).toEqual({ url: 'https://corp.example.test/api.json', api_key: 'sk-new' });
+  });
+
+  it('drops registries that are no longer present', () => {
+    const next = providerRegistriesToToml(
+      { corp: { url: 'https://corp.example.test/api.json' } },
+      { corp: { url: 'https://corp.example.test/api.json' }, gone: { url: 'https://gone.example.test' } },
+    ) as Record<string, unknown>;
+    expect(Object.keys(next)).toEqual(['corp']);
+  });
+
+  it('drops a stale registry reference from a provider entry', () => {
+    const next = providersToToml(
+      { acme: { type: 'openai', apiKey: 'sk-a' } },
+      { acme: { type: 'openai', registry: 'corp' } },
+    ) as Record<string, Record<string, unknown>>;
+    expect(next['acme']).toEqual({ type: 'openai', api_key: 'sk-a' });
   });
 });
 

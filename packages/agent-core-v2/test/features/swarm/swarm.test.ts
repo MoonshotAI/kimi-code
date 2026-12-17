@@ -686,7 +686,7 @@ describe('AgentSwarmTool', () => {
         runInBackground: false,
         signal: expect.any(AbortSignal),
         timeout: DEFAULT_SWARM_TIMEOUT_MS,
-        plan: { profileName: 'explore', model: 'provider/fast', modelSource: 'secondary_pool', thinking: undefined },
+        plan: { profileName: 'explore', model: 'provider/fast', modelSource: 'secondary_pool', thinking: 'off' },
       },
       {
         kind: 'spawn',
@@ -705,7 +705,7 @@ describe('AgentSwarmTool', () => {
         runInBackground: false,
         signal: expect.any(AbortSignal),
         timeout: DEFAULT_SWARM_TIMEOUT_MS,
-        plan: { profileName: 'explore', model: 'provider/fast', modelSource: 'secondary_pool', thinking: undefined },
+        plan: { profileName: 'explore', model: 'provider/fast', modelSource: 'secondary_pool', thinking: 'off' },
       },
     ] }));
     expect(result.output).toBe(
@@ -1205,10 +1205,10 @@ describe('AgentSwarmTool', () => {
       expect.objectContaining({
         tasks: [
           expect.objectContaining({
-            plan: { profileName: 'coder', model: 'provider/fast', modelSource: 'secondary_pool', thinking: undefined },
+            plan: { profileName: 'coder', model: 'provider/fast', modelSource: 'secondary_pool', thinking: 'off' },
           }),
           expect.objectContaining({
-            plan: { profileName: 'coder', model: 'provider/fast', modelSource: 'secondary_pool', thinking: undefined },
+            plan: { profileName: 'coder', model: 'provider/fast', modelSource: 'secondary_pool', thinking: 'off' },
           }),
         ],
       }),
@@ -1233,10 +1233,10 @@ describe('AgentSwarmTool', () => {
       expect.objectContaining({
         tasks: [
           expect.objectContaining({
-            plan: { profileName: 'coder', model: 'main-model', modelSource: 'secondary_pool', thinking: undefined },
+            plan: { profileName: 'coder', model: 'main-model', modelSource: 'secondary_pool', thinking: 'off' },
           }),
           expect.objectContaining({
-            plan: { profileName: 'coder', model: 'main-model', modelSource: 'secondary_pool', thinking: undefined },
+            plan: { profileName: 'coder', model: 'main-model', modelSource: 'secondary_pool', thinking: 'off' },
           }),
         ],
       }),

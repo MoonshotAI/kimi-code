@@ -1,5 +1,5 @@
 import { chmodSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -221,6 +221,30 @@ describe('server-v2 /api/v1/config', () => {
     expect(after.default_model).toBe('provider/main');
   });
 
+  it('POST { secondary_model } persists per-entry effort, preserves model aliases, and drops default_effort from older clients', async () => {
+    await boot();
+    await patchConfig({
+      secondary_model: {
+        default_model: 'provider/fast_model',
+        default_effort: 'high',
+        models: {
+          'provider/fast_model': { description: 'fast', effort: 'low' },
+          'provider/smart_model': 'smart',
+        },
+      },
+    });
+    await (server as RunningServer).core.accessor.get(IConfigService).reload();
+    expect((await getConfig()).secondary_model).toEqual({
+      defaultModel: 'provider/fast_model',
+      models: {
+        'provider/fast_model': { description: 'fast', effort: 'low' },
+        'provider/smart_model': 'smart',
+      },
+    });
+    const onDisk = await readFile(join(home as string, 'config.toml'), 'utf-8');
+    expect(onDisk).not.toContain('default_effort');
+  });
+
   it('POST { providers } converts fields of a provider id colliding with a map-valued key', async () => {
     await boot();
     await patchConfig({
@@ -246,6 +270,51 @@ describe('server-v2 /api/v1/config', () => {
     vi.stubEnv('KIMI_TEST_CONFIG_ROUTE_KEY', '');
     const empty = await getConfig();
     expect(empty.providers['acme']).toMatchObject({ has_api_key: false });
+  });
+
+  it('GET reports registry providers from the registry credential and never echoes the registry key', async () => {
+    await boot(
+      [
+        '[provider_registries.corp]',
+        'url = "https://corp.example.test/api.json"',
+        'api_key = "sk-registry-secret"',
+        '',
+        '[providers.corp-openai]',
+        'type = "openai"',
+        'base_url = "https://corp.example.test/v1"',
+        'registry = "corp"',
+        '',
+      ].join('\n'),
+    );
+    const res = await authedFetch(server as RunningServer, base, '/api/v1/config');
+    const raw = await res.text();
+    expect(raw).not.toContain('sk-registry-secret');
+    expect(raw).not.toContain('provider_registries');
+
+    const cfg = await getConfig();
+    expect(cfg.providers['corp-openai']).toMatchObject({ has_api_key: true });
+  });
+
+  it('GET reports a registry api_key_env on the registry providers', async () => {
+    await boot(
+      [
+        '[provider_registries.corp]',
+        'url = "https://corp.example.test/api.json"',
+        'api_key_env = "KIMI_TEST_CONFIG_ROUTE_REGISTRY_KEY"',
+        '',
+        '[providers.corp-openai]',
+        'type = "openai"',
+        'registry = "corp"',
+        '',
+      ].join('\n'),
+    );
+    vi.stubEnv('KIMI_TEST_CONFIG_ROUTE_REGISTRY_KEY', 'sk-live');
+    expect((await getConfig()).providers['corp-openai']).toMatchObject({
+      api_key_env: 'KIMI_TEST_CONFIG_ROUTE_REGISTRY_KEY',
+      has_api_key: true,
+    });
+    vi.stubEnv('KIMI_TEST_CONFIG_ROUTE_REGISTRY_KEY', '');
+    expect((await getConfig()).providers['corp-openai']).toMatchObject({ has_api_key: false });
   });
 
   it('session create with a broken subagent model pool still succeeds', async () => {

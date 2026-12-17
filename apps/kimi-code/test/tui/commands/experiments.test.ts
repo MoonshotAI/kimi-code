@@ -205,4 +205,43 @@ describe('experimental feature command handlers', () => {
     expect(isExperimentalFlagEnabled('tower')).toBe(false);
     expect(host.showNotice).not.toHaveBeenCalled();
   });
+
+  it('notices when enabling auto_review without [auto_review].model on an unmanaged or unauthenticated setup', async () => {
+    const host = makeHost();
+    host.harness.getExperimentalFeatures.mockResolvedValue([
+      feature({
+        id: 'auto_review',
+        title: 'Tool approval review',
+        stage: 'experimental',
+        effectTiming: 'immediate',
+        enabled: true,
+        active: true,
+      }),
+    ]);
+
+    await applyExperimentalFeatureChanges(host, [{ id: 'auto_review', enabled: true }]);
+
+    expect(host.showNotice).toHaveBeenCalledWith(
+      'Tool approval review will use your main model',
+      expect.stringContaining('[auto_review]'),
+    );
+
+    host.showNotice.mockClear();
+    host.harness.setConfig.mockResolvedValueOnce({
+      providers: {},
+      autoReview: { model: 'acme/fast' },
+    });
+    await applyExperimentalFeatureChanges(host, [{ id: 'auto_review', enabled: true }]);
+    expect(host.showNotice).not.toHaveBeenCalled();
+
+    host.showNotice.mockClear();
+    host.harness.setConfig.mockResolvedValueOnce({
+      providers: {
+        'managed:kimi-code': { type: 'kimi', oauth: { storage: 'file', key: 'oauth/kimi-code' } },
+      },
+      defaultModel: 'kimi-code/kimi-for-coding',
+    });
+    await applyExperimentalFeatureChanges(host, [{ id: 'auto_review', enabled: true }]);
+    expect(host.showNotice).not.toHaveBeenCalled();
+  });
 });
