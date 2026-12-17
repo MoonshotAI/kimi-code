@@ -383,6 +383,66 @@ describe('server-v2 /api/v1 provider write endpoints', () => {
     });
   });
 
+  it('creates models with off_effort', async () => {
+    await boot();
+    const { status } = await postJson<unknown>('/api/v1/providers', {
+      ...CREATE_BODY,
+      models: [
+        {
+          model: 'gpt-4.1',
+          max_context_size: 1047576,
+          support_efforts: ['low', 'high'],
+          off_effort: 'none',
+        },
+      ],
+    });
+    expect(status).toBe(201);
+
+    const onDisk = await readConfigToml();
+    expect(onDisk['models']).toMatchObject({
+      'my-openai/gpt-4.1': { support_efforts: ['low', 'high'], off_effort: 'none' },
+    });
+  });
+
+  it('updates off_effort on replace and keeps the stored one when a model omits it', async () => {
+    await boot(
+      [
+        '[providers.openai]',
+        'type = "openai"',
+        'api_key = "sk-openai"',
+        '',
+        '[models."openai/gpt-4o"]',
+        'provider = "openai"',
+        'model = "gpt-4o"',
+        'max_context_size = 128000',
+        'support_efforts = ["low", "high"]',
+        'off_effort = "none"',
+        '',
+        '[models."openai/gpt-4o-mini"]',
+        'provider = "openai"',
+        'model = "gpt-4o-mini"',
+        'max_context_size = 128000',
+        'support_efforts = ["low", "high"]',
+        'off_effort = "none"',
+        '',
+      ].join('\n'),
+    );
+    const { status } = await putJson<unknown>('/api/v1/providers/openai', {
+      type: 'openai',
+      models: [
+        { model: 'gpt-4o', max_context_size: 128000, support_efforts: ['low', 'high'], off_effort: 'minimal' },
+        { model: 'gpt-4o-mini', max_context_size: 128000, support_efforts: ['low', 'high'] },
+      ],
+    });
+    expect(status).toBe(200);
+
+    const onDisk = await readConfigToml();
+    expect(onDisk['models']).toMatchObject({
+      'openai/gpt-4o': { off_effort: 'minimal' },
+      'openai/gpt-4o-mini': { off_effort: 'none' },
+    });
+  });
+
   it('rejects invalid create bodies with 40001', async () => {
     await boot();
     const cases: Array<{ name: string; body: unknown; path?: string }> = [

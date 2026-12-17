@@ -317,6 +317,7 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
           if (entry.max_output_size !== undefined) alias.maxOutputSize = entry.max_output_size;
           if (entry.support_efforts !== undefined)
             alias.supportEfforts = [...entry.support_efforts];
+          if (entry.off_effort !== undefined) alias.offEffort = entry.off_effort;
           if (entry.adaptive_thinking !== undefined)
             alias.adaptiveThinking = entry.adaptive_thinking;
           aliases[`${id}/${entry.model}`] = alias;
@@ -478,6 +479,7 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
           alias.maxOutputSize = entry.max_output_size !== undefined ? entry.max_output_size : undefined;
           alias.supportEfforts =
             entry.support_efforts !== undefined ? [...entry.support_efforts] : undefined;
+          if (entry.off_effort !== undefined) alias.offEffort = entry.off_effort;
           alias.adaptiveThinking =
             entry.adaptive_thinking !== undefined ? entry.adaptive_thinking : undefined;
           nextModels[aliasIdFor(entry.model)] = alias;

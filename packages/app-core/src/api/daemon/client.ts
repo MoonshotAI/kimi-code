@@ -2499,6 +2499,7 @@ function toWireProviderModel(model: AddProviderModelInput): WireCreateProviderMo
   if (model.protocol !== undefined) wire.protocol = model.protocol;
   if (model.maxOutputSize !== undefined) wire.max_output_size = model.maxOutputSize;
   if (model.supportEfforts !== undefined) wire.support_efforts = model.supportEfforts;
+  if (model.offEffort !== undefined) wire.off_effort = model.offEffort;
   if (model.adaptiveThinking !== undefined) wire.adaptive_thinking = model.adaptiveThinking;
   return wire;
 }

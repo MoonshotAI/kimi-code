@@ -2,7 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppApprovalRequest, AppQueuedInput, AppQuestionRequest, AppSession, InteractionRespondResult, PromptSubmission, PromptSubmitResult } from '@moonshot-ai/app-core/api';
-import { DaemonApiError } from '@moonshot-ai/app-core/api';
+import { DaemonApiError, DaemonKimiWebApi } from '@moonshot-ai/app-core/api';
 import { mergeWorkspaces } from '@moonshot-ai/app-core/lib';
 import { foldDaemonThinkingLevel } from '@moonshot-ai/app-core/lib';
 import { loadWorkspaceNameOverridesById, saveWorkspaceNameOverridesById } from '@moonshot-ai/app-core/lib';
@@ -175,6 +175,7 @@ function resetPromptStore(): void {
   for (const sid of Object.keys(store.queueBySession)) store.forgetPromptState(sid);
   for (const sid of Object.keys(store.inFlightBySession)) store.forgetPromptState(sid);
   store.queueBySession = {};
+  store.queuedBySession = {};
   store.inFlightBySession = {};
   store.optimisticMessagesBySession = {};
   store.setDraftEntry('newChat');
@@ -204,11 +205,11 @@ function resetSessionRuntimeStore(): void {
 }
 const pushFailureSpy = vi.spyOn(warningsStore(), 'pushOperationFailure');
 beforeEach(() => {
+  vi.stubGlobal('localStorage', createMemoryStorage());
+  for (const method of Object.values(apiMock)) method.mockReset();
   initClientApi(createFakeKimiWebApi(apiMock as never));
   setKimiClientDeps({ t });
   pushFailureSpy.mockClear();
-  apiMock.abortQueuedPrompt.mockReset();
-  apiMock.moveQueuedPrompt.mockReset();
   warningsStore().resetWarnings();
   resetWorkspacesStore();
   resetPromptStore();
@@ -228,6 +229,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   resetClientApi();
   resetKimiClientDeps();
   setModeHooks(null);
@@ -267,10 +269,24 @@ function resetClientState(): void {
   sessionsStore().setSessions([createSession()]);
 }
 
+function expectSessionReady(id: string): void {
+  expect(sessionsStore().activeSessionId).toBe(id);
+  expect(sessionShellStore().sessionLoading).toBe(false);
+  expect(pushFailureSpy).not.toHaveBeenCalled();
+}
+
 function createDeps(): WorkspaceRigDeps {
+  const modelProvider = {
+    resolveThinkingForPrompt: () => undefined,
+    skillsBySession: computed(() => ({})),
+    loadSkillsForSession: vi.fn(async () => true),
+    loadModels: vi.fn(async () => true),
+    loadProviders: vi.fn(async () => {}),
+  } satisfies Pick<WorkspaceRigDeps['modelProvider'],
+    'resolveThinkingForPrompt' | 'skillsBySession' | 'loadSkillsForSession' | 'loadModels' | 'loadProviders'>;
   return {
     sideChat: { clearSideChatForSession: vi.fn() },
-    modelProvider: { resolveThinkingForPrompt: () => undefined },
+    modelProvider,
     activity: computed(() => 'running'),
     setSessions: vi.fn(),
     updateSession: vi.fn(),
@@ -314,13 +330,6 @@ function createMemoryStorage(): Storage {
   };
 }
 
-function installStorage(storage: Storage): void {
-  Object.defineProperty(globalThis, 'localStorage', {
-    configurable: true,
-    value: storage,
-  });
-}
-
 function workspace(id: string, root: string, name: string) {
   return {
     id,
@@ -361,11 +370,6 @@ function approvalRequest(approvalId: string): AppApprovalRequest {
 }
 
 describe('useWorkspaceState — abortCurrentPrompt', () => {
-  beforeEach(() => {
-    apiMock.abortPrompt.mockReset();
-    apiMock.cancelSession.mockReset();
-  });
-
   function abortDeps(promptId: string | undefined): WorkspaceRigDeps {
     return { ...createDeps(), promptIdToAbort: () => promptId, isMainTurnRunning: () => true };
   }
@@ -377,7 +381,7 @@ describe('useWorkspaceState — abortCurrentPrompt', () => {
 
     expect(await workspace.abortCurrentPrompt()).toBe(false);
 
-    expect(apiMock.abortPrompt).toHaveBeenCalledWith('sess_1', 'prompt_live');
+    expect(apiMock.abortPrompt).toHaveBeenCalledExactlyOnceWith('sess_1', 'prompt_live');
     expect(apiMock.cancelSession).not.toHaveBeenCalled();
   });
 
@@ -387,10 +391,10 @@ describe('useWorkspaceState — abortCurrentPrompt', () => {
     promptStore().inFlightBySession = { sess_1: true };
     const workspace = createWorkspaceRig(abortDeps(undefined));
 
-    await workspace.abortCurrentPrompt();
+    expect(await workspace.abortCurrentPrompt()).toBe(true);
 
     expect(apiMock.abortPrompt).not.toHaveBeenCalled();
-    expect(apiMock.cancelSession).toHaveBeenCalledWith('sess_1');
+    expect(apiMock.cancelSession).toHaveBeenCalledExactlyOnceWith('sess_1');
   });
 
   it('cancels the session when the main agent is compacting without a prompt id', async () => {
@@ -406,7 +410,7 @@ describe('useWorkspaceState — abortCurrentPrompt', () => {
     expect(await workspace.abortCurrentPrompt()).toBe(true);
 
     expect(apiMock.abortPrompt).not.toHaveBeenCalled();
-    expect(apiMock.cancelSession).toHaveBeenCalledWith('sess_1');
+    expect(apiMock.cancelSession).toHaveBeenCalledExactlyOnceWith('sess_1');
   });
 
   it('does not fall back when prompt abort succeeds, and drops the aborted prompt bubble', async () => {
@@ -420,9 +424,63 @@ describe('useWorkspaceState — abortCurrentPrompt', () => {
 
     expect(await workspace.abortCurrentPrompt()).toBe(true);
 
-    expect(apiMock.abortPrompt).toHaveBeenCalledWith('sess_1', 'prompt_live');
+    expect(apiMock.abortPrompt).toHaveBeenCalledExactlyOnceWith('sess_1', 'prompt_live');
     expect(apiMock.cancelSession).not.toHaveBeenCalled();
     expect(promptStore().optimisticMessagesBySession.sess_1?.map((message) => message.id)).toEqual(['m2']);
+  });
+
+  it.each([
+    { promptId: undefined, path: '/api/v1/sessions/sess_1:cancel', data: { cancelled: true } },
+    { promptId: 'prompt_live', path: '/api/v1/sessions/sess_1/prompts/prompt_live:abort', data: { aborted: true } },
+  ])('sends only one successful POST to $path for one stop', async ({ promptId, path, data }) => {
+    resetClientState();
+    promptStore().inFlightBySession = { sess_1: true };
+    const workspace = createWorkspaceRig(abortDeps(promptId));
+    const sent: string[] = [];
+    const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const request = new Request(input, init);
+      sent.push(`${request.method} ${new URL(request.url).pathname}`);
+      return Response.json({ code: 0, msg: '', data });
+    });
+    const daemon = new DaemonKimiWebApi({
+      origin: 'http://daemon.test',
+      identity: { clientId: 'test', clientName: 'test', clientVersion: '0', clientUiMode: 'test' },
+    });
+    vi.useFakeTimers();
+    try {
+      initClientApi(daemon);
+      expect(await workspace.abortCurrentPrompt()).toBe(true);
+      await vi.runAllTimersAsync();
+      expect(sent).toEqual([`POST ${path}`]);
+    } finally {
+      vi.useRealTimers();
+      daemon.dispose();
+      transport.mockRestore();
+    }
+  });
+
+  it('reports a declined cancellation and lets the user try again', async () => {
+    resetClientState();
+    const workspace = createWorkspaceRig(abortDeps(undefined));
+    apiMock.cancelSession.mockResolvedValueOnce({ cancelled: false }).mockResolvedValueOnce({ cancelled: true });
+
+    expect(await workspace.abortCurrentPrompt()).toBe(false);
+    expect(apiMock.cancelSession).toHaveBeenCalledExactlyOnceWith('sess_1');
+    expect(await workspace.abortCurrentPrompt()).toBe(true);
+    expect(apiMock.cancelSession.mock.calls).toEqual([['sess_1'], ['sess_1']]);
+    expect(apiMock.abortPrompt).not.toHaveBeenCalled();
+  });
+
+  it('sends no stop when there is no work or no active session', async () => {
+    resetClientState();
+    let busy = false;
+    const workspace = createWorkspaceRig({ ...abortDeps(undefined), isMainTurnRunning: () => busy });
+    expect(await workspace.abortCurrentPrompt()).toBe(false);
+    busy = true;
+    sessionsStore().setActiveSessionId(undefined);
+    expect(await workspace.abortCurrentPrompt()).toBe(false);
+    expect(apiMock.cancelSession).not.toHaveBeenCalled();
+    expect(apiMock.abortPrompt).not.toHaveBeenCalled();
   });
 
   it('stops a prompt before the client sends it, so the server never receives it', async () => {
@@ -537,7 +595,7 @@ describe('useWorkspaceState — exportSession', () => {
   let revokeObjectURL: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
-    apiMock.exportSession.mockReset();
+    vi.useFakeTimers();
     clearTraceRecords();
     anchor = { href: '', download: '', click: vi.fn(), remove: vi.fn() };
     append = vi.fn();
@@ -551,8 +609,14 @@ describe('useWorkspaceState — exportSession', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     clearTraceRecords();
   });
+
+  async function expectExportReleased(): Promise<void> {
+    await vi.runAllTimersAsync();
+    expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:session-export');
+  }
 
   it('downloads the returned ZIP and reclaims its temporary browser resources', async () => {
     const secret = 'PROMPT_TEXT_MUST_NOT_ENTER_EXPORT_REQUEST';
@@ -579,10 +643,7 @@ describe('useWorkspaceState — exportSession', () => {
     expect(append).toHaveBeenCalledWith(anchor);
     expect(anchor.click).toHaveBeenCalledOnce();
     expect(anchor.remove).toHaveBeenCalledOnce();
-    await vi.waitFor(() => {
-      expect(revokeObjectURL).toHaveBeenCalledOnce();
-      expect(revokeObjectURL).toHaveBeenCalledWith('blob:session-export');
-    });
+    await expectExportReleased();
   });
 
   it('keeps one request targeted at the session selected when export started', async () => {
@@ -602,9 +663,7 @@ describe('useWorkspaceState — exportSession', () => {
     resolveExport({ blob: new Blob(['zip']), fileName: 'sess_1.zip' });
     await expect(first).resolves.toBe(true);
     await expect(second).resolves.toBe(false);
-    await vi.waitFor(() => {
-      expect(revokeObjectURL).toHaveBeenCalledWith('blob:session-export');
-    });
+    await expectExportReleased();
 
     expect(apiMock.exportSession).toHaveBeenCalledTimes(1);
     expect(apiMock.exportSession).toHaveBeenCalledWith('sess_1', expect.any(String), {
@@ -624,10 +683,7 @@ describe('useWorkspaceState — exportSession', () => {
     await workspace.exportSession();
 
     expect(anchor.remove).toHaveBeenCalledOnce();
-    await vi.waitFor(() => {
-      expect(revokeObjectURL).toHaveBeenCalledOnce();
-      expect(revokeObjectURL).toHaveBeenCalledWith('blob:session-export');
-    });
+    await expectExportReleased();
     expect(pushFailureSpy).toHaveBeenCalledWith(
       'exportSession',
       expect.any(Error),
@@ -661,6 +717,7 @@ describe('useWorkspaceState — exportSession', () => {
     await expect(workspace.exportSession()).resolves.toBe(false);
     apiMock.exportSession.mockResolvedValue({ blob: new Blob(['zip']), fileName: 'sess_1.zip' });
     await expect(workspace.exportSession()).resolves.toBe(true);
+    await expectExportReleased();
   });
 
   it('maps the server archive-cap rejection to an actionable CLI fallback message', async () => {
@@ -758,15 +815,6 @@ describe('mergeWorkspaces', () => {
 });
 
 describe('kimi.workspaces — renameWorkspace', () => {
-  beforeEach(() => {
-    apiMock.updateWorkspace.mockReset();
-    installStorage(createMemoryStorage());
-  });
-
-  afterEach(() => {
-    installStorage(createMemoryStorage());
-  });
-
   it('renames via the daemon and applies the name locally', async () => {
     apiMock.updateWorkspace.mockResolvedValue(workspace('wd_1', '/abs/path', 'New'));
     resetClientState();
@@ -1802,14 +1850,8 @@ describe('useWorkspaceState — session list loading', () => {
   function createSessionLoadRig(sessions: AppSession[]) {
     resetClientState();
     sessionsStore().setSessions(sessions);
-    sessionsStore().setActiveSessionId(sessions[0]?.id ?? null);
-    const deps = {
-      ...createDeps(),
-      modelProvider: {
-        loadModels: vi.fn().mockResolvedValue(undefined),
-        loadProviders: vi.fn().mockResolvedValue(undefined),
-      },
-    } as unknown as WorkspaceRigDeps;
+    sessionsStore().setActiveSessionId(sessions[0]?.id);
+    const deps = createDeps();
     setSessionListHooks({
       pushOperationFailure: (...args) => pushFailureSpy(...args),
       onSessionsArchivedLocally: async (ids) => {
@@ -2056,8 +2098,9 @@ describe('useWorkspaceState — session list loading', () => {
     resolveList!({ items: [archived, live], hasMore: false });
     await pending;
 
-    expect(apiMock.getSession).not.toHaveBeenCalledWith('sess_arch');
-    expect(sessionsStore().activeSessionId).toBe('sess_live');
+    expect(apiMock.getSession.mock.calls.map(([id]) => id)).not.toContain('sess_arch');
+    expect(sessionsStore().sessions.map(session => session.id)).toEqual(['sess_live']);
+    expectSessionReady('sess_live');
   });
 
   it('preserves a concurrently backfilled row when the stale first page commits', async () => {
@@ -3415,14 +3458,6 @@ describe('useWorkspaceState — archiveSession backfill and cursor re-anchoring'
 });
 
 describe('useWorkspaceState — upsertWorkspacePreserveOrder hidden ids', () => {
-  beforeEach(() => {
-    installStorage(createMemoryStorage());
-  });
-
-  afterEach(() => {
-    installStorage(createMemoryStorage());
-  });
-
   it('clears a hidden entry when the same workspace id is re-added', () => {
     workspacesStore().hiddenWorkspaceIds = ['wd_x'];
 
@@ -3495,7 +3530,7 @@ describe('useWorkspaceState — recency-ordered restore/fork', () => {
 
     expect(apiMock.forkSession).toHaveBeenCalledWith('b', { turnIndex: undefined });
     expect(sessionsStore().sessions.map((s) => s.id)).toEqual(['a', 'b', 'forked', 'c']);
-    expect(sessionsStore().activeSessionId).toBe('forked');
+    expectSessionReady('forked');
   });
 });
 
@@ -3662,17 +3697,13 @@ describe('useWorkspaceState — grouped initial session load (view=by_workspace)
   function createLoadDeps(): WorkspaceRigDeps {
     const deps = {
       ...createDeps(),
-      modelProvider: {
-        loadModels: vi.fn().mockResolvedValue(undefined),
-        loadProviders: vi.fn().mockResolvedValue(undefined),
-      },
       updateSession: (id: string, update: (s: AppSession) => AppSession) => {
         sessionsStore().setSessions(sessionsStore().sessions.map((s) => (s.id === id ? update(s) : s)));
       },
       appendSession: (session: AppSession) => {
         sessionsStore().setSessions([...sessionsStore().sessions, session]);
       },
-    } as unknown as WorkspaceRigDeps;
+    } satisfies WorkspaceRigDeps;
     registerListHooks(deps);
     return deps;
   }
@@ -4032,14 +4063,7 @@ describe('useWorkspaceState — grouped initial session load (view=by_workspace)
   });
 
   it('keeps a pinned backfill that lands during the background drain', async () => {
-    const store = new Map<string, string>([
-      ['kimi-web.pinned-sessions', JSON.stringify(['pin_1'])],
-    ]);
-    vi.stubGlobal('localStorage', {
-      getItem: (key: string) => store.get(key) ?? null,
-      setItem: (key: string, value: string) => void store.set(key, value),
-      removeItem: (key: string) => void store.delete(key),
-    });
+    localStorage.setItem('kimi-web.pinned-sessions', JSON.stringify(['pin_1']));
     let resolvePage2: ((page: unknown) => void) | undefined;
     apiMock.listSessionGroups
       .mockResolvedValueOnce({
@@ -4529,7 +4553,9 @@ describe('useWorkspaceState — grouped initial session load (view=by_workspace)
 
     await ws.load();
 
+    expect(apiMock.getSession.mock.calls.map(([id]) => id)).toContain('sess_gone');
     expect(deps.setActiveSessionId).toHaveBeenCalledWith(undefined);
+    expectSessionReady('s1');
   });
 
   it('filters archive tombstones out of grouped rows and cursors', async () => {
@@ -4821,19 +4847,22 @@ describe('useWorkspaceState — tower/plan mutual exclusion', () => {
 });
 
 describe('useWorkspaceState — queued prompt keeps the editable draft (editText)', () => {
-  it('sends the pre-rewrite draft as edit_text and reads it back from the server queue', async () => {
+  it('sends the pre-rewrite draft as edit_text and confirms queue acceptance', async () => {
     resetClientState();
+    apiMock.submitPrompt.mockImplementationOnce(echoPromptSubmit('queued'));
     const ws = createWorkspaceRig(createDeps());
     const wire = '> 引用';
     const draft = '[引用](kimi-code-composer://quote/%E5%BC%95%E7%94%A8) ';
 
-    await ws.sendPrompt(ws.createPromptEnvelope({ text: wire }), draft);
+    const outcome = await ws.sendPrompt(ws.createPromptEnvelope({ text: wire }), draft);
 
+    expect(apiMock.submitPrompt).toHaveBeenCalledOnce();
     const request = apiMock.submitPrompt.mock.calls[0]![1] as PromptSubmission;
     expect(request.content).toEqual([{ type: 'text', text: wire }]);
     expect(request.metadata).toMatchObject({ edit_text: draft });
+    expect(outcome).toBe('queued');
+    expect(pushFailureSpy).not.toHaveBeenCalled();
   });
-
 });
 
 describe('useWorkspaceState — setPermission owns the pick per session', () => {

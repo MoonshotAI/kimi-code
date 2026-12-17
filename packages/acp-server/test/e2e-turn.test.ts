@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { RequestError, type NewSessionResponse, type RequestPermissionRequest } from '@agentclientprotocol/sdk';
-import { CoreLoopEvent, getLiveSessionById, IAgentLifecycleService, IEventBus, type Interaction } from '@moonshot-ai/agent-core-v2';
+import { CoreLoopEvent, getLiveSessionById, IAgentLifecycleService, IAgentLoopService, IEventBus, type Interaction } from '@moonshot-ai/agent-core-v2';
 import { ToolUpdated } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
 import {
   askUserQuestion,
@@ -111,6 +111,264 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     expect(usageUpdate?.size).toBe(262144);
     expect(usageUpdate?.used).toBeGreaterThan(0);
     expect(usageUpdate?.cost).toBeUndefined();
+  }, 30_000);
+
+  it('steers a running turn via _session/steering and leaves an idle session for session/prompt', async () => {
+    const c = await boot();
+    const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as { sessionId: string };
+    await c.waitForSessionUpdate('available_commands_update', 10_000);
+
+    expect(
+      await c.send('_session/steering', {
+        sessionId: created.sessionId,
+        prompt: [{ type: 'text', text: 'steer while idle' }],
+        _meta: { steering: { idleBehavior: 'promptRequired' } },
+      }),
+    ).toEqual({ outcome: 'promptRequired', reason: 'noRunningTurn' });
+    expect(model!.requests()).toHaveLength(0);
+
+    model!.script(
+      held('steer-hold', say('partial reply')),
+      held('steer-second-hold', say('continued after steer')),
+    );
+    let promptSettled = false;
+    const promptPromise = c
+      .send('session/prompt', {
+        sessionId: created.sessionId,
+        prompt: [{ type: 'text', text: 'start work' }],
+      })
+      .then((res) => {
+        promptSettled = true;
+        return res as { stopReason: string };
+      });
+    await model!.hold('steer-hold').reached();
+
+    expect(
+      await c.send('_session/steering', {
+        sessionId: created.sessionId,
+        prompt: [{ type: 'text', text: 'redirect to plan B' }],
+      }),
+    ).toEqual({ outcome: 'injected' });
+    expect(promptSettled).toBe(false);
+    model!.hold('steer-second-hold').release();
+
+    const result = await promptPromise;
+    expect(result.stopReason).toBe('end_turn');
+    expect(model!.requests()).toHaveLength(2);
+    expect(model!.requests()[1]?.rawBody).toContain('redirect to plan B');
+    const agentText = () =>
+      c
+        .sessionUpdates()
+        .map((m) => (m.params as { update?: { sessionUpdate?: string; content?: { text?: string } } }).update)
+        .filter((u) => u?.sessionUpdate === 'agent_message_chunk')
+        .map((u) => u?.content?.text ?? '')
+        .join('');
+    await expect.poll(agentText).toContain('continued after steer');
+  }, 30_000);
+
+  it('settles the prompt as cancelled when session/cancel arrives during a steered continuation', async () => {
+    const c = await boot();
+    model!.script(
+      held('steer-cancel-first', say('partial')),
+      held('steer-cancel-second', say('never finished')),
+    );
+    const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as { sessionId: string };
+    await c.waitForSessionUpdate('available_commands_update', 10_000);
+
+    const promptPromise = c.send('session/prompt', {
+      sessionId: created.sessionId,
+      prompt: [{ type: 'text', text: 'start work' }],
+    });
+    await model!.hold('steer-cancel-first').reached();
+
+    expect(
+      await c.send('_session/steering', {
+        sessionId: created.sessionId,
+        prompt: [{ type: 'text', text: 'change direction' }],
+      }),
+    ).toEqual({ outcome: 'injected' });
+    await model!.hold('steer-cancel-second').reached();
+
+    c.notify('session/cancel', { sessionId: created.sessionId });
+    expect(await promptPromise).toEqual({ stopReason: 'cancelled' });
+  }, 30_000);
+
+  it('cancels a pending mid-tool steer on session/cancel instead of starting an orphan continuation turn', async () => {
+    const c = await boot();
+    model!.script(call('Bash', { command: 'printf tool_probe > steer-cancel-probe.txt' }, { id: 'call_steer_cancel' }));
+
+    let permissionReached!: () => void;
+    const permissionSeen = new Promise<void>((resolve) => {
+      permissionReached = resolve;
+    });
+    c.onRequest('session/request_permission', () => {
+      permissionReached();
+      return new Promise(() => {});
+    });
+
+    const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as { sessionId: string };
+    await c.waitForSessionUpdate('available_commands_update', 10_000);
+
+    const promptPromise = c.send('session/prompt', {
+      sessionId: created.sessionId,
+      prompt: [{ type: 'text', text: 'run the probe' }],
+    });
+    await permissionSeen;
+
+    let steerSettled = false;
+    const steerPromise = c
+      .send('_session/steering', {
+        sessionId: created.sessionId,
+        prompt: [{ type: 'text', text: 'do something else after tool' }],
+      })
+      .then((res) => {
+        steerSettled = true;
+        return res;
+      });
+    await expect
+      .poll(async () => (await c.server.klient.session(created.sessionId).get()).lastPrompt)
+      .toBe('do something else after tool');
+    expect(steerSettled).toBe(false);
+
+    c.notify('session/cancel', { sessionId: created.sessionId });
+    expect(await promptPromise).toEqual({ stopReason: 'cancelled' });
+    expect(await steerPromise).toEqual({ outcome: 'promptRequired', reason: 'noRunningTurn' });
+    expect(model!.requests()).toHaveLength(1);
+
+    model!.script(say('fresh turn after cancel'));
+    expect(
+      await c.send('session/prompt', {
+        sessionId: created.sessionId,
+        prompt: [{ type: 'text', text: 'start fresh' }],
+      }),
+    ).toEqual({ stopReason: 'end_turn' });
+    expect(model!.requests()).toHaveLength(2);
+    expect(model!.requests()[1]?.rawBody).not.toContain('do something else after tool');
+  }, 30_000);
+
+  it('returns promptRequired instead of starting an orphan turn when the turn finishes before steer dispatch', async () => {
+    const c = await boot();
+    model!.script(say('done'));
+    const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as { sessionId: string };
+    await c.waitForSessionUpdate('available_commands_update', 10_000);
+
+    let releaseSteer!: () => void;
+    const steerHeld = new Promise<void>((resolve) => {
+      releaseSteer = resolve;
+    });
+    const proto = AcpSession.prototype as unknown as {
+      preparePromptContent(blocks: Parameters<AcpSession['steer']>[0]): Promise<unknown>;
+    };
+    const originalPrepare = proto.preparePromptContent;
+    let steerPreparing!: () => void;
+    const steerPreparingReached = new Promise<void>((resolve) => {
+      steerPreparing = resolve;
+    });
+    const heldPrepare = vi.spyOn(proto, 'preparePromptContent').mockImplementation(async function (
+      this: AcpSession,
+      blocks,
+    ) {
+      const content = await originalPrepare.call(this, blocks);
+      if (blocks.some((b) => b.type === 'text' && b.text === 'too late to steer')) {
+        steerPreparing();
+        await steerHeld;
+      }
+      return content;
+    });
+    try {
+      const promptPromise = c.send('session/prompt', {
+        sessionId: created.sessionId,
+        prompt: [{ type: 'text', text: 'finish fast' }],
+      });
+      const steerPromise = c.send('_session/steering', {
+        sessionId: created.sessionId,
+        prompt: [{ type: 'text', text: 'too late to steer' }],
+      });
+      await steerPreparingReached;
+      expect(await promptPromise).toEqual({ stopReason: 'end_turn' });
+      releaseSteer();
+
+      expect(await steerPromise).toEqual({ outcome: 'promptRequired', reason: 'noRunningTurn' });
+      expect(model!.requests()).toHaveLength(1);
+    } finally {
+      releaseSteer();
+      heldPrepare.mockRestore();
+    }
+  }, 30_000);
+
+  it('adopts the fallback turn when the engine finishes right before notifyClient checks status', async () => {
+    const c = await boot();
+    model!.script(say('first answer'), say('follow-up answer'));
+    const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as { sessionId: string };
+    await c.waitForSessionUpdate('available_commands_update', 10_000);
+
+    const session = getLiveSessionById(c.server.core.accessor, created.sessionId)!;
+    const loop = session.accessor.get(IAgentLifecycleService).handleOf('main')!.accessor.get(IAgentLoopService);
+    const originalNotifyClient = loop.notifyClient.bind(loop);
+    let steerEntered!: () => void;
+    const steerEnteredSeen = new Promise<void>((resolve) => {
+      steerEntered = resolve;
+    });
+    let releaseSteer!: () => void;
+    const steerGate = new Promise<void>((resolve) => {
+      releaseSteer = resolve;
+    });
+    const heldNotify = vi.spyOn(loop, 'notifyClient').mockImplementation(async (input) => {
+      steerEntered();
+      await steerGate;
+      return originalNotifyClient(input);
+    });
+
+    try {
+      let promptSettled = false;
+      const promptPromise = c
+        .send('session/prompt', {
+          sessionId: created.sessionId,
+          prompt: [{ type: 'text', text: 'finish first' }],
+        })
+        .then((res) => {
+          promptSettled = true;
+          return res as { stopReason: string };
+        });
+      const steerPromise = c.send('_session/steering', {
+        sessionId: created.sessionId,
+        prompt: [{ type: 'text', text: 'right as it finished' }],
+      });
+      await steerEnteredSeen;
+      await loop.settled();
+      expect(loop.snapshot().state).toBe('idle');
+      releaseSteer();
+
+      expect(await steerPromise).toEqual({ outcome: 'injected' });
+      expect(promptSettled).toBe(false);
+      expect(await promptPromise).toEqual({ stopReason: 'end_turn' });
+      expect(model!.requests()).toHaveLength(2);
+      expect(model!.requests()[1]?.rawBody.match(/right as it finished/g)).toHaveLength(1);
+      const agentText = () =>
+        c
+          .sessionUpdates()
+          .map((m) => (m.params as { update?: { sessionUpdate?: string; content?: { text?: string } } }).update)
+          .filter((u) => u?.sessionUpdate === 'agent_message_chunk')
+          .map((u) => u?.content?.text ?? '')
+          .join('');
+      await expect.poll(agentText).toContain('first answer');
+      await expect.poll(agentText).toContain('follow-up answer');
+    } finally {
+      releaseSteer();
+      heldNotify.mockRestore();
+    }
+  }, 30_000);
+
+  it('rejects invalid _session/steering params and unknown sessions with invalidParams', async () => {
+    const c = await boot();
+    const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as { sessionId: string };
+
+    await expect(
+      c.send('_session/steering', { sessionId: created.sessionId, prompt: 'not-an-array' }),
+    ).rejects.toThrow(/-32602/);
+    await expect(
+      c.send('_session/steering', { sessionId: 'session_missing', prompt: [{ type: 'text', text: 'hi' }] }),
+    ).rejects.toThrow(/-32602/);
   }, 30_000);
 
   it('replays a file tool card at the session directory, even when the editor loads the session from another one', async () => {
@@ -704,8 +962,8 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
       step: 1,
       part: { type: 'function', id: 'call_step1', name: 'Bash', arguments: '', _streamIndex: 0 },
     });
-    emit({ type: 'llm.delta.part', turnId: 0, step: 1, part: { type: 'tool_call_part', index: 0, argumentsPart: '{"command":' } });
-    emit({ type: 'llm.delta.part', turnId: 0, step: 1, part: { type: 'tool_call_part', index: 0, argumentsPart: '"echo hi"}' } });
+    emit({ type: 'llm.delta.part', turnId: 0, step: 1, part: { type: 'tool_call_part', index: 0, argumentsPart: '{"command":', toolCallId: 'call_step1' } });
+    emit({ type: 'llm.delta.part', turnId: 0, step: 1, part: { type: 'tool_call_part', index: 0, argumentsPart: '"echo hi"}', toolCallId: 'call_step1' } });
 
     emit({
       type: 'llm.retry',
