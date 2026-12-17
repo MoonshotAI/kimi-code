@@ -6,6 +6,7 @@ import { useSelectionQuoteBubble } from '../../app-client/src/composables/useSel
 import SelectionActionBubble from '../src/chat/SelectionActionBubble.vue';
 
 const keyMocks = vi.hoisted(() => ({ apple: null as boolean | null, sendWithModifier: false }));
+const bubbleEnv = vi.hoisted(() => ({ mobile: false }));
 
 vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@moonshot-ai/app-core/lib')>();
@@ -21,6 +22,12 @@ vi.mock('@moonshot-ai/app-client/contracts', async (importOriginal) => {
         ? { matches: (e: KeyboardEvent) => e.key === 'Enter' && (keyMocks.apple ? e.metaKey : e.ctrlKey) }
         : actual.resolveComposerBinding(name, ctx)) as typeof actual.resolveComposerBinding,
   };
+});
+
+vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/composables')>();
+  const vue = await import('vue');
+  return { ...actual, useIsMobile: () => vue.ref(bubbleEnv.mobile) };
 });
 
 let app: App;
@@ -289,5 +296,94 @@ describe('selection bubble add-to-chat key hint', () => {
     vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
     await enterComment();
     expect(document.querySelector('.sab-enter')?.textContent).toContain('Command');
+  });
+});
+
+describe('mobile selection comment bubble positioning while typing', () => {
+  let composerEl: HTMLDivElement | null = null;
+
+  afterEach(() => {
+    bubbleEnv.mobile = false;
+    composerEl?.remove();
+    composerEl = null;
+    delete (window as { visualViewport?: unknown }).visualViewport;
+  });
+
+  it('keeps the mobile comment popup positioned above the composer as its textarea grows', async () => {
+    bubbleEnv.mobile = true;
+    Object.defineProperty(window, 'visualViewport', {
+      configurable: true,
+      value: {
+        width: 390,
+        height: 600,
+        offsetLeft: 0,
+        offsetTop: 0,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      },
+    });
+
+    composerEl = document.createElement('div');
+    composerEl.className = 'composer';
+    document.body.append(composerEl);
+    const composerRect = {
+      left: 0,
+      top: 560,
+      right: 390,
+      bottom: 660,
+      width: 390,
+      height: 100,
+      x: 0,
+      y: 560,
+      toJSON: () => ({}),
+    } as DOMRect;
+    vi.spyOn(composerEl, 'getBoundingClientRect').mockReturnValue(composerRect);
+    vi.spyOn(composerEl, 'getClientRects').mockReturnValue([composerRect] as unknown as DOMRectList);
+
+    app.unmount();
+    host.remove();
+    host = document.createElement('div');
+    document.body.append(host);
+    app = createApp({
+      render: () =>
+        h(SelectionActionBubble, {
+          visible: true,
+          x: 100,
+          y: 200,
+          bottom: 220,
+          quote: 'Selected paragraph',
+        }),
+    });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.mount(host);
+
+    await settle();
+    const commentMenuItem = Array.from(document.querySelectorAll<HTMLButtonElement>('.sab button')).find((button) =>
+      button.textContent?.includes('Comment'),
+    )!;
+    commentMenuItem.click();
+    await settle();
+
+    const sabEl = document.querySelector<HTMLElement>('.sab')!;
+    const inputEl = document.querySelector<HTMLTextAreaElement>('.sab-input')!;
+    Object.defineProperty(sabEl, 'offsetHeight', {
+      configurable: true,
+      get: () => {
+        const textHeight = Number.parseFloat(inputEl.style.height || '') || 36;
+        return textHeight + 64;
+      },
+    });
+
+    window.dispatchEvent(new Event('resize'));
+    await settle();
+    expect(sabEl.style.top).toBe('452px');
+
+    Object.defineProperty(inputEl, 'scrollHeight', { configurable: true, get: () => 160 });
+    inputEl.value = 'one\ntwo\nthree\nfour\nfive\nsix';
+    inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+    await settle();
+
+    expect(sabEl.style.top).toBe('328px');
+    expect(Math.round(Number.parseFloat(sabEl.style.top) + sabEl.offsetHeight)).toBe(552);
   });
 });

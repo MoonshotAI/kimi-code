@@ -6,15 +6,18 @@ import { CellBuffer, cellColor } from "./cell-buffer.ts";
 import {
 	Box,
 	type BoxStyle,
+	bordersOf,
 	createDocumentRoot,
 	type Element,
 	EMPTY_RECT,
 	layoutSymbol,
 	type PaintContext,
 	type Rect,
-	type ScrollView,
+	ScrollView,
+	scrollMetricsSymbol,
 } from "./element.ts";
 import { canvasHooksOf, contentFrame, intersect, screenRect, withStandaloneLayout } from "./layout.ts";
+import { cellLine, paintScrollbar } from "./scrollbar.ts";
 import { inDocumentFrame, TextSweep, textSweepSymbol, withTemporaryText } from "./text.ts";
 
 export interface DocumentHost {
@@ -57,14 +60,62 @@ export class TuiDocument {
 	}
 }
 
+/** Paints the document, its top layer over the rest, and ends its frame. */
 export function paintDocument(document: TuiDocument, buffer: CellBuffer): CursorPosition | null {
+	const cursor = paintTree(document, buffer);
+	const topCursor = paintTopLayer(document, buffer, 0);
+	endDocumentFrame(document);
+	return topCursor ?? cursor;
+}
+
+/** Paints the document without its top layer, for a host that paints more between the two. */
+export function paintTree(document: TuiDocument, buffer: CellBuffer): CursorPosition | null {
 	const frame: Frame = { buffer, cursor: null };
 	const { root } = document;
-	const sweep = document[textSweepSymbol];
 	const { rect } = root[layoutSymbol];
-	inDocumentFrame(sweep, () => paintElement(root, rect, rect, frame));
-	sweep.endFrame();
+	inDocumentFrame(document[textSweepSymbol], () => paintElement(root, rect, rect, frame));
 	return frame.cursor;
+}
+
+/**
+ * Paints the elements of the top layer, the last shown on top, `rowOffset` rows higher than they are laid out. Each
+ * one first blanks the cells under its box, so nothing under it shows through.
+ */
+export function paintTopLayer(document: TuiDocument, buffer: CellBuffer, rowOffset: number): CursorPosition | null {
+	const frame: Frame = { buffer, cursor: null };
+	const viewport = { x: 0, y: 0, width: buffer.width, height: buffer.height };
+	inDocumentFrame(document[textSweepSymbol], () => {
+		for (const rect of topLayerRects(document, rowOffset)) {
+			const clip = intersect(rect.rect, viewport);
+			if (clip.width === 0 || clip.height === 0) continue;
+			const blank = cellLine(" ".repeat(clip.width), 0);
+			for (let y = clip.y; y < clip.y + clip.height; y++) {
+				buffer.writeLine(blank, clip.x, y, clip.x, clip.x + clip.width);
+			}
+			paintElement(rect.element, rect.rect, clip, frame);
+		}
+	});
+	return frame.cursor;
+}
+
+/** The boxes of the elements the top layer shows, bottom first, `rowOffset` rows higher than they are laid out. */
+export function topLayerRects(
+	document: TuiDocument,
+	rowOffset = 0,
+): { readonly element: Element; readonly rect: Rect }[] {
+	const stack = document.root[layoutSymbol].extras?.topLayer ?? [];
+	const rects: { element: Element; rect: Rect }[] = [];
+	for (const element of stack) {
+		const { rect } = element[layoutSymbol];
+		if (rect === EMPTY_RECT) continue;
+		rects.push({ element, rect: { x: rect.x, y: rect.y - rowOffset, width: rect.width, height: rect.height } });
+	}
+	return rects;
+}
+
+/** Releases what the frame laid out and no longer needs; see TextSweep. */
+export function endDocumentFrame(document: TuiDocument): void {
+	document[textSweepSymbol].endFrame();
 }
 
 /**
@@ -125,25 +176,60 @@ function serializeRow(buffer: CellBuffer, y: number, componentLines: readonly Co
 function paintElement(element: Element, rect: Rect, clip: Rect, frame: Frame): void {
 	if (clip.width === 0 || clip.height === 0) return;
 	if (element instanceof Box) {
-		paintLeftBorder(element[layoutSymbol].style, rect, clip, frame.buffer);
+		paintBorder(element[layoutSymbol].style, rect, clip, frame.buffer);
 		forEachVisibleChild(element, rect, clip, paintElement, frame);
+		if (element instanceof ScrollView) {
+			paintScrollbar(element, rect, clip, frame.buffer, element[scrollMetricsSymbol].dragged);
+		}
 	} else {
 		canvasHooksOf(element)?.paint(paintContext(rect, clip, frame));
 	}
 }
 
-function paintLeftBorder(style: BoxStyle, rect: Rect, clip: Rect, buffer: CellBuffer): void {
-	if (style.borderLeftStyle !== "solid" || rect.x < clip.x) return;
-	const border: ParsedLine = {
-		width: 1,
-		chars: ["│"],
-		fg: Uint32Array.of(cellColor(style.borderLeftColor)),
-		bg: new Uint32Array(1),
-		attrs: new Uint8Array(1),
-		links: [""],
-		cursorColumn: null,
-	};
-	for (let y = clip.y; y < clip.y + clip.height; y++) buffer.writeLine(border, rect.x, y, clip.x, clip.x + clip.width);
+const CORNERS = {
+	solid: { topLeft: "┌", topRight: "┐", bottomLeft: "└", bottomRight: "┘" },
+	rounded: { topLeft: "╭", topRight: "╮", bottomLeft: "╰", bottomRight: "╯" },
+} as const;
+
+function paintBorder(style: BoxStyle, rect: Rect, clip: Rect, buffer: CellBuffer): void {
+	const borders = bordersOf(style);
+	if (borders.top + borders.right + borders.bottom + borders.left === 0) return;
+	const color = cellColor(style.borderColor);
+	const leftColor = borders.left && style.borderLeftColor !== undefined ? cellColor(style.borderLeftColor) : color;
+	const corners = CORNERS[style.borderStyle === "rounded" ? "rounded" : "solid"];
+	const clipEnd = clip.x + clip.width;
+	const bottom = rect.y + rect.height - 1;
+	const sideTop = rect.y + borders.top;
+	const sideEnd = rect.y + rect.height - borders.bottom;
+	const edge = (left: string, right: string): string =>
+		(borders.left ? left : "─") +
+		"─".repeat(Math.max(0, rect.width - 2)) +
+		(borders.right && rect.width > 1 ? right : "─");
+	if (borders.top) paintEdge(buffer, edge(corners.topLeft, corners.topRight), rect, rect.y, clip, color, leftColor);
+	if (borders.bottom && bottom > rect.y) {
+		paintEdge(buffer, edge(corners.bottomLeft, corners.bottomRight), rect, bottom, clip, color, leftColor);
+	}
+	const left = cellLine("│", leftColor);
+	const right = cellLine("│", color);
+	for (let y = Math.max(sideTop, clip.y); y < Math.min(sideEnd, clip.y + clip.height); y++) {
+		if (borders.left) buffer.writeLine(left, rect.x, y, clip.x, clipEnd);
+		if (borders.right) buffer.writeLine(right, rect.x + rect.width - 1, y, clip.x, clipEnd);
+	}
+}
+
+function paintEdge(
+	buffer: CellBuffer,
+	glyphs: string,
+	rect: Rect,
+	y: number,
+	clip: Rect,
+	color: number,
+	leftColor: number,
+): void {
+	if (y < clip.y || y >= clip.y + clip.height) return;
+	const line = cellLine(glyphs, color);
+	line.fg[0] = leftColor;
+	buffer.writeLine(line, rect.x, y, clip.x, clip.x + clip.width);
 }
 
 export function forEachVisibleChild<T>(
@@ -165,7 +251,7 @@ export function forEachVisibleChild<T>(
 	for (; index < children.length; index++) {
 		const child = children[index]!;
 		const childRect = child[layoutSymbol].rect;
-		if (childRect === EMPTY_RECT) continue;
+		if (childRect === EMPTY_RECT || child[layoutSymbol].topLayer) continue;
 		if (column && childRect.y >= bottom) break;
 		const childScreen = screenRect(content, childRect);
 		const childClip = intersect(visible, childScreen);
@@ -190,8 +276,8 @@ export function firstVisibleChild(children: readonly Element[], top: number): nu
 /** The bottom of the last child up to `index` that is laid out, looking back no further than `from`. */
 function bottomAt(children: readonly Element[], index: number, from: number): number | undefined {
 	for (let at = index; at >= from; at--) {
-		const { rect } = children[at]![layoutSymbol];
-		if (rect !== EMPTY_RECT) return rect.y + rect.height;
+		const { rect, topLayer } = children[at]![layoutSymbol];
+		if (rect !== EMPTY_RECT && !topLayer) return rect.y + rect.height;
 	}
 	return undefined;
 }

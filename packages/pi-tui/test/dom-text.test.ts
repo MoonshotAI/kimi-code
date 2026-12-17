@@ -344,6 +344,22 @@ describe("TextBlock", () => {
 		assert.deepStrictEqual(spaces.getBoundingClientRect(), { x: 0, y: 3, width: 8, height: 1 });
 	});
 
+	it("keeps each line on one row with textWrap nowrap, and ends a cut row with … with textOverflow ellipsis", () => {
+		const { document, render } = createDocument(8, 4);
+		const clipped = new TextBlock("hello wide world\nnext");
+		clipped.style.textWrap = "nowrap";
+		const ended = new TextBlock("hello wide world");
+		Object.assign(ended.style, { textWrap: "nowrap", textOverflow: "ellipsis" });
+		const wide = new TextBlock("abcdef中文");
+		Object.assign(wide.style, { textWrap: "nowrap", textOverflow: "ellipsis" });
+		document.root.append(clipped, ended, wide);
+		assert.deepStrictEqual(render(), ["hello wi", "next", "hello w…", "abcdef…"]);
+		assert.deepStrictEqual(ended.getBoundingClientRect(), { x: 0, y: 2, width: 8, height: 1 });
+
+		ended.textContent = "fits";
+		assert.deepStrictEqual(render(), ["hello wi", "next", "fits", "abcdef…"]);
+	});
+
 	it("keeps line breaks and shows a tab as three columns, while its text keeps the tab", () => {
 		const { document, render } = createDocument(12, 3);
 		const block = new TextBlock("a\tb\r\nnext");
@@ -777,7 +793,7 @@ describe("Span bounds", () => {
 		const block = new TextBlock("first\nab");
 		block.append(span, "cd");
 		const view = new ScrollView();
-		Object.assign(view.style, { flexBasis: 0, flexGrow: 1 });
+		Object.assign(view.style, { flexBasis: 0, flexGrow: 1, scrollbarWidth: "none" });
 		view.append(block);
 		document.root.append(view);
 		render();

@@ -258,11 +258,15 @@ export function withTemporaryText<T>(use: () => T): T {
 	}
 }
 
+/** The width a nowrap block lays its text out at: wide enough that no line wraps, and still a small integer. */
+const NO_WRAP = 0x3fffffff;
+
 function layOut(content: BlockContent, width: number): TextLayout {
 	const built = content.layout === undefined;
 	if (content.stale) flatten(content);
-	if (content.layout) content.layout.update(content.renderedText, width);
-	else content.layout = new TextLayout(content.renderedText, width);
+	const wrapWidth = content.block[layoutSymbol].style.textWrap === "nowrap" ? NO_WRAP : width;
+	if (content.layout) content.layout.update(content.renderedText, wrapWidth);
+	else content.layout = new TextLayout(content.renderedText, wrapWidth);
 	scope?.laidOut(content, built);
 	return content.layout;
 }
@@ -453,11 +457,13 @@ function paintText(content: BlockContent, layout: TextLayout, context: PaintCont
 	const lines = text === "" ? [] : layout.lines;
 	const { visible } = context;
 	const end = visible.y + visible.height;
+	const ellipsis = content.block[layoutSymbol].style.textOverflow === "ellipsis";
 	for (let y = visible.y; y < (fill === 0 ? Math.min(end, lines.length) : end); y++) {
 		const line = lines[y];
 		row.reserve(Math.max(line?.width ?? 0, context.width));
 		let x = 0;
 		if (line) {
+			const cut = ellipsis && line.width > context.width ? context.width - 1 : Number.POSITIVE_INFINITY;
 			let runIndex = runIndexAt(runs, line.start);
 			let style = runs[runIndex]!.style;
 			let nextRun = runs[runIndex + 1]?.start ?? text.length;
@@ -468,6 +474,11 @@ function paintText(content: BlockContent, layout: TextLayout, context: PaintCont
 				while (start >= nextRun) {
 					style = runs[++runIndex]!.style;
 					nextRun = runs[runIndex + 1]?.start ?? text.length;
+				}
+				if (x + (text.charCodeAt(start) === TAB ? TAB_WIDTH : width) > cut) {
+					if (cut >= 0) row.setGrapheme(x, "…", 1, style);
+					x += 1;
+					break;
 				}
 				const length = layout.graphemeEnd(index) - start;
 				const code = text.charCodeAt(start);
