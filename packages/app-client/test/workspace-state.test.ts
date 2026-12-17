@@ -269,10 +269,24 @@ function resetClientState(): void {
   sessionsStore().setSessions([createSession()]);
 }
 
+function expectSessionReady(id: string): void {
+  expect(sessionsStore().activeSessionId).toBe(id);
+  expect(sessionShellStore().sessionLoading).toBe(false);
+  expect(pushFailureSpy).not.toHaveBeenCalled();
+}
+
 function createDeps(): WorkspaceRigDeps {
+  const modelProvider = {
+    resolveThinkingForPrompt: () => undefined,
+    skillsBySession: computed(() => ({})),
+    loadSkillsForSession: vi.fn(async () => true),
+    loadModels: vi.fn(async () => true),
+    loadProviders: vi.fn(async () => {}),
+  } satisfies Pick<WorkspaceRigDeps['modelProvider'],
+    'resolveThinkingForPrompt' | 'skillsBySession' | 'loadSkillsForSession' | 'loadModels' | 'loadProviders'>;
   return {
     sideChat: { clearSideChatForSession: vi.fn() },
-    modelProvider: { resolveThinkingForPrompt: () => undefined },
+    modelProvider,
     activity: computed(() => 'running'),
     setSessions: vi.fn(),
     updateSession: vi.fn(),
@@ -1836,14 +1850,8 @@ describe('useWorkspaceState — session list loading', () => {
   function createSessionLoadRig(sessions: AppSession[]) {
     resetClientState();
     sessionsStore().setSessions(sessions);
-    sessionsStore().setActiveSessionId(sessions[0]?.id ?? null);
-    const deps = {
-      ...createDeps(),
-      modelProvider: {
-        loadModels: vi.fn().mockResolvedValue(undefined),
-        loadProviders: vi.fn().mockResolvedValue(undefined),
-      },
-    } as unknown as WorkspaceRigDeps;
+    sessionsStore().setActiveSessionId(sessions[0]?.id);
+    const deps = createDeps();
     setSessionListHooks({
       pushOperationFailure: (...args) => pushFailureSpy(...args),
       onSessionsArchivedLocally: async (ids) => {
@@ -2090,8 +2098,9 @@ describe('useWorkspaceState — session list loading', () => {
     resolveList!({ items: [archived, live], hasMore: false });
     await pending;
 
-    expect(apiMock.getSession).not.toHaveBeenCalledWith('sess_arch');
-    expect(sessionsStore().activeSessionId).toBe('sess_live');
+    expect(apiMock.getSession.mock.calls.map(([id]) => id)).not.toContain('sess_arch');
+    expect(sessionsStore().sessions.map(session => session.id)).toEqual(['sess_live']);
+    expectSessionReady('sess_live');
   });
 
   it('preserves a concurrently backfilled row when the stale first page commits', async () => {
@@ -3521,7 +3530,7 @@ describe('useWorkspaceState — recency-ordered restore/fork', () => {
 
     expect(apiMock.forkSession).toHaveBeenCalledWith('b', { turnIndex: undefined });
     expect(sessionsStore().sessions.map((s) => s.id)).toEqual(['a', 'b', 'forked', 'c']);
-    expect(sessionsStore().activeSessionId).toBe('forked');
+    expectSessionReady('forked');
   });
 });
 
@@ -3688,17 +3697,13 @@ describe('useWorkspaceState — grouped initial session load (view=by_workspace)
   function createLoadDeps(): WorkspaceRigDeps {
     const deps = {
       ...createDeps(),
-      modelProvider: {
-        loadModels: vi.fn().mockResolvedValue(undefined),
-        loadProviders: vi.fn().mockResolvedValue(undefined),
-      },
       updateSession: (id: string, update: (s: AppSession) => AppSession) => {
         sessionsStore().setSessions(sessionsStore().sessions.map((s) => (s.id === id ? update(s) : s)));
       },
       appendSession: (session: AppSession) => {
         sessionsStore().setSessions([...sessionsStore().sessions, session]);
       },
-    } as unknown as WorkspaceRigDeps;
+    } satisfies WorkspaceRigDeps;
     registerListHooks(deps);
     return deps;
   }
@@ -4548,7 +4553,9 @@ describe('useWorkspaceState — grouped initial session load (view=by_workspace)
 
     await ws.load();
 
+    expect(apiMock.getSession.mock.calls.map(([id]) => id)).toContain('sess_gone');
     expect(deps.setActiveSessionId).toHaveBeenCalledWith(undefined);
+    expectSessionReady('s1');
   });
 
   it('filters archive tombstones out of grouped rows and cursors', async () => {
@@ -4840,19 +4847,22 @@ describe('useWorkspaceState — tower/plan mutual exclusion', () => {
 });
 
 describe('useWorkspaceState — queued prompt keeps the editable draft (editText)', () => {
-  it('sends the pre-rewrite draft as edit_text and reads it back from the server queue', async () => {
+  it('sends the pre-rewrite draft as edit_text and confirms queue acceptance', async () => {
     resetClientState();
+    apiMock.submitPrompt.mockImplementationOnce(echoPromptSubmit('queued'));
     const ws = createWorkspaceRig(createDeps());
     const wire = '> 引用';
     const draft = '[引用](kimi-code-composer://quote/%E5%BC%95%E7%94%A8) ';
 
-    await ws.sendPrompt(ws.createPromptEnvelope({ text: wire }), draft);
+    const outcome = await ws.sendPrompt(ws.createPromptEnvelope({ text: wire }), draft);
 
+    expect(apiMock.submitPrompt).toHaveBeenCalledOnce();
     const request = apiMock.submitPrompt.mock.calls[0]![1] as PromptSubmission;
     expect(request.content).toEqual([{ type: 'text', text: wire }]);
     expect(request.metadata).toMatchObject({ edit_text: draft });
+    expect(outcome).toBe('queued');
+    expect(pushFailureSpy).not.toHaveBeenCalled();
   });
-
 });
 
 describe('useWorkspaceState — setPermission owns the pick per session', () => {
