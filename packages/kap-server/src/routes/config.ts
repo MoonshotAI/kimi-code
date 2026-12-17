@@ -1,8 +1,10 @@
 import { IConfigRegistry, IConfigService, ITelemetryService, type Scope } from '@moonshot-ai/agent-core-v2';
 import { applySectionToToml } from '@moonshot-ai/agent-core-v2/app/config/toml';
 import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
+import { PROVIDER_REGISTRIES_SECTION } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/configSection';
 import { IKosongConfigService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/kosongConfig';
 import { secondaryModelConfigSavedProperties } from '@moonshot-ai/agent-core-v2/features/subagent/session/secondaryModelTelemetry';
+import { declaredProviderCredential } from '@moonshot-ai/kimi-code-account/provider-credential';
 
 import { errEnvelope, okEnvelope } from '../envelope';
 import { requestLog } from '../lib/requestLog';
@@ -113,7 +115,9 @@ export function toConfigResponse(
   diagnostics: readonly { domain?: string; message: string }[] = [],
 ): ConfigResponse {
   const wire: Record<string, unknown> = {};
+  const registries = resolved[PROVIDER_REGISTRIES_SECTION];
   for (const [domain, value] of Object.entries(resolved)) {
+    if (domain === PROVIDER_REGISTRIES_SECTION) continue;
     let output = value;
     if (domain === 'hosts') {
       const section: Record<string, unknown> = {};
@@ -122,7 +126,7 @@ export function toConfigResponse(
     }
     wire[camelToSnake(domain)] =
       domain === 'providers'
-        ? toProviderResponses(value)
+        ? toProviderResponses(value, registries)
         : domain === 'models'
           ? toModelResponses(value)
           : domain === 'services'
@@ -153,22 +157,45 @@ interface ProviderLike {
   readonly apiKey?: unknown;
   readonly apiKeyEnv?: unknown;
   readonly oauth?: unknown;
+  readonly registry?: unknown;
 }
 
-function toProviderResponses(value: unknown): Record<string, ProviderResponse> {
+function toProviderResponses(
+  value: unknown,
+  registries: unknown,
+): Record<string, ProviderResponse> {
   const result: Record<string, ProviderResponse> = {};
   if (!isPlainObject(value)) return result;
   for (const [id, raw] of Object.entries(value)) {
     const provider = raw as ProviderLike;
+    const registryId = nonEmpty(provider.registry);
+    const registry =
+      registryId !== undefined && isPlainObject(registries) && isPlainObject(registries[registryId])
+        ? registries[registryId]
+        : undefined;
     result[id] = {
       type: typeof provider.type === 'string' ? provider.type : '',
       base_url: nonEmpty(provider.baseUrl),
       default_model: nonEmpty(provider.defaultModel),
-      api_key_env: nonEmpty(provider.apiKeyEnv),
-      has_api_key: hasProviderCredential(provider),
+      api_key_env: nonEmpty(registryId === undefined ? provider.apiKeyEnv : registry?.['apiKeyEnv']),
+      has_api_key:
+        registryId === undefined
+          ? hasProviderCredential(provider)
+          : hasRegistryCredential(id, provider, registry),
     };
   }
   return result;
+}
+
+function hasRegistryCredential(
+  id: string,
+  provider: ProviderLike,
+  registry: Record<string, unknown> | undefined,
+): boolean {
+  const declared = declaredProviderCredential(provider, id, registry);
+  if (declared.kind === 'inline') return true;
+  if (declared.kind === 'env') return nonEmpty(process.env[declared.apiKeyEnv]) !== undefined;
+  return false;
 }
 
 function hasProviderCredential(provider: ProviderLike): boolean {

@@ -113,6 +113,7 @@ timeout = 5
 | [`models`](#models) | `table` | — | 模型别名表 |
 | [`thinking`](#thinking) | `table` | — | Thinking 模式默认参数 |
 | [`loop_control`](#loop-control) | `table` | — | Agent 循环控制参数 |
+| [`auto_review`](#auto-review) | `table` | — | "Ask When Needed" 和 "Never Ask" 模式下的实验性 LLM 复核 |
 | [`task`](#task) | `table` | — | 后台任务与 Tower Agent 运行参数；`background` 为 legacy 配置节名称 |
 | [`tools`](#tools) | `table` | — | 全局工具开关 |
 | [`skills`](#skills) | `table` | — | 按名称或路径禁用 Skill |
@@ -140,6 +141,7 @@ timeout = 5
 | `oauth` | `table` | 否 | OAuth 凭据引用（`storage`、`key` 两个字段），由登录流程自动注入，通常无需手写 |
 | `env` | `table<string, string>` | 否 | 供应商凭证的备用来源，见 `env` 子表 |
 | `custom_headers` | `table<string, string>` | 否 | 每次请求附加的自定义 HTTP 头 |
+| `registry` | `string` | 否 | 该供应商导入自哪个 [`provider_registries`](#provider-registries) 条目，由 api.json 导入写入。设置后供应商从这个源读取凭证，自身的 `api_key`、`api_key_env` 只是供旧版本读取的副本，会被忽略；不能设置 `oauth` |
 
 **`env` 子表**：可以把供应商惯用的键名（如 `KIMI_API_KEY`）写在 `[providers.<name>.env]` 里，作为 `api_key` / `base_url` 的备用来源。这个子表**只在配置文件里读取**，不会修改 shell 环境：
 
@@ -150,6 +152,30 @@ KIMI_BASE_URL = "https://api.moonshot.ai/v1"
 ```
 
 优先级：`api_key` 或 `api_key_env`（互斥替代项，只能设置其中一个）> `env` 子表键（两者都不存在时才读）> 全部缺失时启动报错。刷新 `/models` 时，声明的变量未设置或为空的供应商会被记为失败，不影响其他供应商。
+
+## `provider_registries`
+
+每一项对应一个通过 `kimi provider add`、TUI 或桌面端设置导入的自定义 registry（列出多个供应商的 `api.json` 文档，下文称 api.json 源）。导入时创建这一项，并让它列出的每个供应商通过 `registry` 指向它。源的密钥以这里为准：轮换一次，源下所有供应商同时生效。导入、刷新和在桌面端设置里改密钥时，还会把同一把密钥复制到每个供应商的 `api_key`（或 `api_key_env`），供尚未升级的旧版本读取；当前版本忽略这份副本，手动修改它不会生效。
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `url` | `string` | 是 | 源的地址。用同一个地址再次导入时复用这一项 |
+| `api_key` | `string` | 否 | 拉取源时作为 Bearer token 发送的密钥，源下所有供应商的请求也用它 |
+| `api_key_env` | `string` | 否 | 改从这个 shell 环境变量读取上述密钥。与 `api_key` 互斥 |
+| `exclude` | `string[]` | 否 | 你从这个源里删除过的供应商 id，刷新时跳过它们。用同一个地址再次导入时清空 |
+
+```toml
+[provider_registries.llm-corp-example-com]
+url = "https://llm.corp.example.com/api.json"
+api_key = "sk-xxx"
+
+[providers.corp-openai]
+type = "openai"
+base_url = "https://llm.corp.example.com/openai/v1"
+registry = "llm-corp-example-com"
+```
+
+条目的 id 由源的域名生成。在桌面端设置里删除源中的某一个供应商时，它会被记进 `exclude`；删除源里最后一个供应商，或者选择 **移除 api.json 源**，会把整个条目连同它下面的供应商一起删掉。旧版本写下的配置（每个导入的供应商各自带 `api_key` 和 `source` 子表）会在下次启动或刷新时自动迁移成这种结构。旧版本读不了迁移后的结构，降级后需要重新导入一次。
 
 ## `models`
 
@@ -247,7 +273,7 @@ rule = "常规检索与总结优先使用轻量模型，复杂任务使用高阶
 
 在交互式 TUI 中，可以用 [`/secondary-model`](../reference/slash-commands.md) 命令（别名 `/subagent-model`）让 subagent 只用一个模型：不带参数或传入模型别名时打开模型选择器，选择后将 `[secondary_model.models]` 设为仅含该模型，并移除其他候选（连同它们的描述）、`providers` 和 `follow_main`；所选模型已有的描述与档位以及 `rule` 会保留。已有多个候选时，选择器标题会提示选择后将替换现有候选池，按 Esc 可取消。`/secondary-model follow`（同义词 `reset`、`clear`、`off`）清空本节并恢复跟随主模型。
 
-在桌面端或 Web 设置页的「智能体与会话 → 子智能体」下，「候选模型」多选框支持同时勾选「跟随当前会话」（对应 `follow_main`）和多个具体模型。每个供应商分组下还有「全部模型」选项：勾选后该供应商当前及后续刷新的模型都会加入候选（列表行标注「全部模型」标签），组内模型自动勾选；仍可单独编辑描述和 Thinking 档位（写入 `models` 覆盖），取消「全部模型」时移除该供应商下的全部已选模型。在下拉框或下方列表中移除整组选中的某个模型时，该供应商不再整组选中（复选框转为半选态），其余模型改为单独选中并保留已有的描述和档位，此后该供应商新增的模型不再自动加入。已选模型逐行展示，可为每个具体模型选择实际生效的 Thinking 档位（不支持 Thinking 的模型标注「不支持思考」；仅单一固定档位的模型直接显示档位文本；未单独设置时显示模型自己的默认档位）。移除模型或整组供应商立即生效，其描述随之移除；移除最后一个具体模型后回到仅跟随当前会话，已有的规则会保留。描述和规则的修改在编辑框失去焦点或关闭设置时自动保存，按 Esc 或点「取消」放弃。平级的「模型选择规则」卡片始终显示且可编辑，可添加、点击文本或按钮修改、清空规则；规则在实际候选模型不少于 2 个（含「跟随当前会话 + 1 个具体模型」）时生效。配置了 SSH 主机时，该区块会注明这些设置仅对本机项目生效。所有修改实时生效，当前会话下一次派生即按新配置执行，无需重启会话。
+在桌面端或 Web 设置页的「智能体与会话 → 子智能体」下，「候选模型」多选框支持同时勾选「跟随当前会话」（对应 `follow_main`）和多个具体模型。每个供应商分组下还有「全部模型」选项：勾选后该供应商当前及后续刷新的模型都会加入候选，组内模型自动勾选；仍可单独编辑描述和 Thinking 档位（写入 `models` 覆盖），取消「全部模型」时移除该供应商下的全部已选模型。在下拉框或下方列表中移除整组选中的某个模型时（从下方列表移除有多个模型的整组中的某一项前会先弹出确认），该供应商不再整组选中（复选框转为半选态），其余模型改为单独选中并保留已有的描述和档位，此后该供应商新增的模型不再自动加入。已选模型逐行展示，可为每个具体模型选择实际生效的 Thinking 档位（不支持 Thinking 的模型标注「不支持思考」；仅单一固定档位的模型直接显示档位文本；未单独设置时显示模型自己的默认档位）。移除模型或整组供应商立即生效，其描述随之移除；在下方列表中移除最后一个具体模型后回到仅跟随当前会话（已有的规则会保留），而在下拉框内可先取消全部勾选再勾选新候选（未选任何项时按 Esc 或切走页面将放弃清空并保留原选择）。描述和规则的修改在编辑框失去焦点或关闭设置时自动保存，按 Esc 或点「取消」放弃。平级的「模型选择规则」卡片始终显示且可编辑，可添加、点击文本或按钮修改、清空规则；规则在实际候选模型不少于 2 个（含「跟随当前会话 + 1 个具体模型」）时生效。配置了 SSH 主机时，该区块会注明这些设置仅对本机项目生效。所有修改实时生效，当前会话下一次派生即按新配置执行，无需重启会话。
 
 配置模型池后，subagent 只会运行在候选模型上：当实际候选只有 1 个时，新的 subagent 自动绑定到该模型，系统提醒只把这个模型及其描述、档位告知 main agent，不要求传 `model`；当实际候选有 2 个及以上时，可选模型列表通过系统提醒注入上下文，main agent 每次派生新的 subagent 都必须通过 `Agent`、`AgentSwarm`（带 `items` 时）和 Tower 的 `tower.spawn`（在 `TowerExec` 内，用于 worker）的 `model` 参数指定其中一个（Tower 的 reviewer 可以省略 `model`，此时继承 Tower 当前模型）。系统提醒中 `follow_main` 列为 `inherit` 一条（注明当前主模型），条目档位标注 `[effort: ...]`，`rule` 附在 `Selection rule:` 之后，因此会话运行中修改 `[secondary_model]` 不会改变工具定义。池 key 只能引用已配置的 [`[models]`](#models) 条目。下面的 `kimi-code/*` 别名由 `/login` 自动提供：
 
@@ -267,12 +293,6 @@ rule = "检索、阅读、总结与简单修改优先使用轻量模型；复杂
 - 实际候选不少于 2 个时，只接受候选模型，省略 `model` 会使本次派生报错并列出可选值。开启 `follow_main` 时，`inherit` 始终是候选之一，传入它会继承主会话当前的模型与实时 Thinking 档位。传入池别名始终按池条目自身的档位绑定，即使该别名就是主会话当前的模型。未开启 `follow_main` 时，main agent 自己的模型不是候选：如果希望难的子任务能用主模型，开启 `follow_main` 或把主模型的别名写进模型池。
 - 绑定池中别名时，Thinking 档位取该条目的 `effort`；未设置时使用所绑定模型自己的默认档位（模型声明且在 `support_efforts` 中的 `default_effort`，否则取 `support_efforts` 的中间项）。全局 `[thinking]` 节（包括 `enabled` 和 `effort`）只作用于 main agent，不影响池中模型；想让池中模型关闭 Thinking，请在条目上写 `effort = "off"`。
 - 传入不在可选列表中的值时，本次派生报错并列出可选值；恢复已有 subagent 或未传 `items` 调用 `AgentSwarm` 时传入 `model`，也会报错。
-
-原来的 `force` 字段已移除：只配置 1 个候选模型已经能把 Agent、AgentSwarm subagent 和 tower worker 固定到该模型。仍设置了 `force` 的配置会在加载时给出警告，该字段被忽略。
-
-原来的节级 `default_effort` 字段同样已移除：请改为在 `[secondary_model.models]` 的条目上写 `effort`，例如 `"<alias>" = { effort = "high" }`，未写 `effort` 的条目使用所绑定模型自己的默认档位。仍设置了 `default_effort` 的配置会在加载时给出警告，该字段被忽略。
-
-原来的 `default_model` 字段（以及更早的 `model` 字段）也已移除。以前，单独写 `default_model` 会把所有 subagent 固定到该模型，与 `models` 并存时它是省略 `model` 参数时使用的默认模型。现在这两个字段都被忽略：只写了它们的配置，subagent 会改为继承调用方模型；与 `models` 并存时，候选只来自 `models` 和 `providers`，候选不少于 2 个时必须传 `model`。迁移时把该别名写到 `[secondary_model.models]` 下，例如 `"<alias>" = ""`，只有这 1 个条目时效果与原来的固定模型相同。仍设置了这两个字段的配置会在加载时给出警告，重新保存 `[secondary_model]` 时自动移除。
 
 ### 为池内条目配置不同 Thinking 档位
 
@@ -326,6 +346,29 @@ k3-max = "同一模型的 max Thinking 档位。适合最难的子任务。"
 每次派生都按当前配置检查，因此会话运行中修改的配置从下一次派生起生效。除上述情况外，`providers` 中未配置的供应商会被跳过；在桌面端或 Web 设置页中，它仍列在「候选模型」中，可以直接取消勾选。
 :::
 
+## `model_overrides`
+
+`model_overrides` 覆盖当前活跃模型的请求参数，对该模型的所有请求生效（对话轮次、子 Agent、上下文压缩等）；未设置的字段保持默认。表名写成 `[modelOverrides]` 等价。
+
+| 字段 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `temperature` | `number` | — | 每次请求的采样温度 |
+| `top_p` | `number` | — | 每次请求的核采样 `top_p` |
+| `thinking_keep` | `string` | — | 思考内容在后续请求中的保留策略，覆盖 `[thinking] keep` |
+| `max_completion_tokens` | `integer` | — | 单次请求补全 token 的硬上限 |
+| `stream` | `boolean` | `true` | 是否使用流式请求；设为 `false` 时改用非流式（每次请求等待模型一次性返回完整回复，而不是逐段推送），支持 OpenAI / Anthropic / OpenAI Responses / Google GenAI 协议 |
+
+```toml
+[model_overrides]
+stream = false
+```
+
+每个字段都有优先级更高的环境变量对应项：`stream` 对应 `KIMI_CODE_MODEL_STREAM`，其余对应 `KIMI_MODEL_TEMPERATURE`、`KIMI_MODEL_TOP_P`、`KIMI_MODEL_THINKING_KEEP`、`KIMI_MODEL_MAX_COMPLETION_TOKENS`，详见[环境变量](./env-vars.md#运行时开关)。
+
+::: warning 注意
+Anthropic 官方 SDK 会拒绝预计生成时间超过 10 分钟的非流式请求（例如 `max_tokens` 超过约 `21333` 或超出模型的非流式上限）。对 Anthropic 协议开启 `stream = false` 时，请通过模型的 `max_output_size` 或 `max_completion_tokens` 将输出上限控制在允许范围内；长时间思考的超时可配合 `KIMI_CODE_LLM_HEADERS_TIMEOUT_MS` 调整。
+:::
+
 ## `thinking`
 
 `thinking` 设置 Thinking 模式的全局默认行为。
@@ -356,11 +399,34 @@ k3-max = "同一模型的 max Thinking 档位。适合最难的子任务。"
 | `max_steps_per_turn` | `integer` | — | 单轮最大步数；不设或设为 `0` 则无上限 |
 | `max_attempts_per_step` | `integer` | `10` | 单步失败后的最大总尝试次数（含首次尝试） |
 | `reserved_context_size` | `integer` | — | 预留给模型输出的 token 数；上下文窗口剩余量低于此值时触发自动压缩 |
+| `compaction_trigger_ratio` | `number` | `0.85` | 触发上下文自动压缩的用量比例；接受 `0.5` 到 `0.99`（含边界）的值 |
 | `compaction_max_attempts` | `integer` | `5` | 压缩请求失败后的最大总尝试次数（含首次尝试） |
 
-`max_steps_per_turn` 可被环境变量 `KIMI_LOOP_MAX_STEPS_PER_TURN` 覆盖，`max_attempts_per_step` 可被 `KIMI_LOOP_MAX_ATTEMPTS_PER_STEP` 覆盖，优先级均高于配置文件。旧的 `KIMI_LOOP_MAX_RETRIES_PER_STEP` 已废弃，但在新变量未设置时仍生效（启动时会给出警告）。
+`max_steps_per_turn` 可被环境变量 `KIMI_LOOP_MAX_STEPS_PER_TURN` 覆盖，`max_attempts_per_step` 可被 `KIMI_LOOP_MAX_ATTEMPTS_PER_STEP` 覆盖，`compaction_trigger_ratio` 可被 `KIMI_LOOP_COMPACTION_TRIGGER_RATIO` 覆盖，优先级均高于配置文件。旧的 `KIMI_LOOP_MAX_RETRIES_PER_STEP` 已废弃，但在新变量未设置时仍生效（启动时会给出警告）。
 
 重试仅针对瞬时故障：连接错误、超时、HTTP 429 限流和 5xx 服务端错误。账户额度耗尽或余额不足导致的 429 不会重试，会立即失败：在充值之前重试不可能成功。
+
+## `auto_review`
+
+`auto_review` 配置 "Ask When Needed" 和 "Never Ask" 模式下对 `Bash` 和 MCP 工具调用的实验性工具审批复核，默认关闭。设置 `KIMI_CODE_EXPERIMENTAL_AUTO_REVIEW=1`、在 `[experimental.cli]` / `[experimental.desktop]` 下设置 `auto_review = true`，或在 `/lab` 与设置 > 实验室中开启**工具审批复核**即可启用。
+
+| 字段 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `model` | `string` | 主模型 | 独立复核请求使用的模型别名 |
+| `effort` | `string` | — | 复核请求的 Thinking 档位，必须是复核模型支持的档位，否则报配置错误 |
+| `timeout_ms` | `integer` | `30000` | 复核截止时间（毫秒），范围 `1000` 到 `120000` |
+
+只复核 `Bash` 和 MCP 工具调用中、未被显式规则放行且静态分析无法确认安全的调用（包括未命中规则的危险命令和普通写命令）；`Edit`、`Write` 等其他内置工具不参与复核，沿用当前权限模式的静态结果。你配置的 `allow` 规则、本会话已批准的调用、组织受管策略（managed policy）中的 `allow` 规则，以及静态可确认只读的 `Bash` 命令会直接放行，不再触发内置护栏或复核。组织受管策略中的 `ask` 规则始终直接请你确认，不交给复核模型；你显式配置的 `ask` 规则在 "Ask When Needed" 模式下同样直接请你确认（即使命中危险命令），在 "Never Ask" 模式下则交给复核模型审查。复核结果为 `allow` 时直接执行；为 `deny` 时在 "Ask When Needed" 和 "Never Ask" 模式下均直接拒绝执行并返回错误，交由主 Agent 继续处理；为 `escalate`（用户指令范围有歧义或动作影响难以单凭上下文定性）、配置或鉴权错误，或复核模型被[受管策略](./managed-policy.md)禁止时，"Ask When Needed" 模式转人工确认，"Never Ask" 模式不执行工具并返回错误，引导主 Agent 优先改用更收敛的安全做法或在回复中向你确认。如果复核因超时、限流、服务异常、返回格式非法或请求超出模型窗口而暂时不可用，Kimi Code 会提示警告并回退到各模式原有的审批规则（例如 `kimi -p` 按原有规则直接放行）。
+
+复核模型的系统提示词会包含当前组织受管指令；复核模型还会收到当前工作目录、当前的 AGENTS.md 快照、压缩后仍在上下文里的用户和父级指令（每条用户指令附带它所回复的上一条 Agent 回复，最多取末尾 2000 个字符）、压缩摘要（仅用于保留显式边界，不作为放行授权）、已完成的历史工具调用（含用户人工批准标记；`Edit` 调用的 `old_string` 最多取前 3000 个字符，`new_string` 完整保留），以及待审工具的完整参数与目标目录的 Git 工作树状态（仅探测工作区和已批准附加目录内的路径）。工具输出文本和媒体不会发送。请求超出模型窗口时，这次复核失败。
+
+复核请求的 Thinking 档位独立于主循环与全局 `[thinking]` 配置，也不会借用 `[secondary_model]`。设置了 `effort` 时按它请求；未设置时，支持 Thinking 的复核模型默认使用除 `off` 外的最低档（仅支持开关的模型为 `on`，不支持 Thinking 的模型为 `off`），不受 `[thinking].enabled = false` 或 `[thinking].effort` 影响。档位越高复核越慢，频繁超时时可调低 `effort` 或调大 `timeout_ms`。
+
+```toml
+[auto_review]
+model = "kimi-code/kimi-for-coding-highspeed"
+timeout_ms = 30000
+```
 
 ## `token_counting`
 
@@ -489,6 +555,8 @@ slug = "acme-dev"        # 可选
 disabled = ["WebSearch", "FetchURL", "mcp__github__*"]
 ```
 
+`disabled` 也可以用环境变量 `KIMI_CODE_TOOLS_DISABLED` 设置（逗号分隔，语义相同）；设置时整体替换本字段且不写回配置文件，适合不便改配置的容器和 CI 场景，见 [环境变量](./env-vars.md#运行时开关)。
+
 ::: warning 注意
 与 Agent 文件中的 `tools` / `disallowedTools` 一样，本节不仅决定模型能 "看到" 哪些工具，还会在执行前再次强制检查。[权限规则](#permission)仍是独立的控制层，用于决定哪些操作需要审批。
 :::
@@ -612,7 +680,7 @@ api_key = "sk-xxx"
 
 ## `permission`
 
-`permission` 设置会话启动时自动加载的权限规则，控制 Agent 调用工具时是否需要用户确认。规则用 `[[permission.rules]]` 数组表写出。命中的 `deny` 规则优先于 `ask` 规则，`ask` 规则优先于 `allow` 规则。
+`permission` 设置会话启动时自动加载的权限规则，控制 Agent 调用工具时是否需要用户确认。规则用 `[[permission.rules]]` 数组表写出。命中的 `deny` 规则优先于 `ask` 规则，`ask` 规则优先于 `allow` 规则。显式 `allow` 规则以及在审批弹窗中选择 "Approve for this session" 记住的精确调用优先于内置护栏（危险命令、敏感文件、git 控制路径），命中后直接放行；"Never Ask" 模式下你自己的 `ask` 规则会被自动批准覆盖。
 
 用户规则在会话启动时从用户 `config.toml` 加载。为兼容旧配置，用户 `config.toml` 中的 `turn-override` 和 `session-runtime` 规则会静默忽略，不产生警告。
 

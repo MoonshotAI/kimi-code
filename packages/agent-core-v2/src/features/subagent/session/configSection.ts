@@ -25,6 +25,7 @@ import {
   SecondaryModelConfigSchema,
   SecondaryModelEntryObjectSchema,
   SecondaryModelEntrySchema,
+  secondaryModelFromToml,
   secondaryModelToToml,
   type SecondaryModelConfig,
   type SecondaryModelEntry,
@@ -74,18 +75,6 @@ registerConfigSection(SUBAGENT_SECTION, SubagentConfigSchema, {
   stripEnv: stripSubagentEnv,
 });
 
-export const SECONDARY_MODEL_FORCE_REMOVED_MESSAGE =
-  "[secondary_model] 'force' is no longer supported and is ignored: a single [secondary_model.models] entry already pins every Agent and AgentSwarm subagent to that model, and a table with several entries only offers those entries. Remove the key; run /update-config to fix it.";
-
-export const SECONDARY_MODEL_DEFAULT_EFFORT_REMOVED_MESSAGE =
-  "[secondary_model] 'default_effort' is no longer supported and is ignored: set the thinking effort on each [secondary_model.models] entry instead, for example \"<alias>\" = { effort = \"high\" }; entries without an effort use the bound model's own default. Remove the key; run /update-config to fix it.";
-
-const REMOVED_SECONDARY_MODEL_PIN_KEYS = ['default_model', 'model'] as const;
-
-export function secondaryModelRemovedPinKeyMessage(key: string): string {
-  return `[secondary_model] '${key}' is no longer supported and is ignored, so it no longer selects the subagent model: list the alias under [secondary_model.models] instead, for example "<alias>" = "" (a single entry pins subagents to that model). Remove the key; run /update-config to fix it.`;
-}
-
 const REMOVED_SECONDARY_MODEL_TUNING_KEYS = [
   'max_context_size',
   'max_input_size',
@@ -104,28 +93,23 @@ export function secondaryModelRemovedKeysMessage(keys: readonly string[]): strin
 
 function collectRemovedSecondaryModelKeys(rawSection: unknown): ConfigDiagnostic[] {
   if (!isPlainObject(rawSection)) return [];
-  const messages: string[] = [];
-  for (const key of REMOVED_SECONDARY_MODEL_PIN_KEYS) {
-    if (rawSection[key] !== undefined) messages.push(secondaryModelRemovedPinKeyMessage(key));
-  }
-  if (rawSection['force'] !== undefined) messages.push(SECONDARY_MODEL_FORCE_REMOVED_MESSAGE);
-  if (rawSection['default_effort'] !== undefined) {
-    messages.push(SECONDARY_MODEL_DEFAULT_EFFORT_REMOVED_MESSAGE);
-  }
   const tuningKeys = REMOVED_SECONDARY_MODEL_TUNING_KEYS.filter(
     (key) => rawSection[key] !== undefined,
   );
-  if (tuningKeys.length > 0) messages.push(secondaryModelRemovedKeysMessage(tuningKeys));
-  return messages.map((message) => ({
-    domain: SECONDARY_MODEL_SECTION,
-    severity: 'warning',
-    message,
-  }));
+  if (tuningKeys.length === 0) return [];
+  return [
+    {
+      domain: SECONDARY_MODEL_SECTION,
+      severity: 'warning',
+      message: secondaryModelRemovedKeysMessage(tuningKeys),
+    },
+  ];
 }
 
 registerConfigSection(SECONDARY_MODEL_SECTION, SecondaryModelConfigSchema, {
   merge: mergeSecondaryModelPatch,
   collectDiagnostics: collectRemovedSecondaryModelKeys,
+  fromToml: secondaryModelFromToml,
   toToml: (value, rawSnake) => secondaryModelToToml(value, rawSnake, { dropRemovedKeys: true }),
 });
 
@@ -321,6 +305,43 @@ function assertModelSupportsEntryEffort(configured: string, alias: string, model
   throw new Error2(
     ErrorCodes.CONFIG_INVALID,
     `${key} "${effort}" is not supported by model "${alias}". Supported efforts: ${model.spec.thinking?.supportEfforts?.join(', ')}.`,
+    { details },
+  );
+}
+
+export interface ConfiguredEffortSetting {
+  readonly section: string;
+  readonly field: string;
+  readonly key: string;
+}
+
+export function assertModelSupportsConfiguredEffort(
+  setting: ConfiguredEffortSetting,
+  configured: string,
+  alias: string,
+  model: Model,
+): void {
+  const effort = normalizeRequestedThinkingEffort(configured);
+  if (effort === undefined) return;
+  const details = { section: setting.section, field: setting.field, model: alias, effort };
+  if (effort === 'off' && model.spec.thinking?.alwaysThinking === true) {
+    throw new Error2(
+      ErrorCodes.CONFIG_INVALID,
+      `${setting.key} "off" cannot disable thinking for model "${alias}", which always reasons. Choose a concrete thinking effort instead of "off".`,
+      { details },
+    );
+  }
+  if (modelSupportsThinkingEffort(effort, model.spec, true)) return;
+  if (!modelSupportsThinking(model.spec)) {
+    throw new Error2(
+      ErrorCodes.CONFIG_INVALID,
+      `${setting.key} "${effort}" is set but model "${alias}" does not support thinking.`,
+      { details },
+    );
+  }
+  throw new Error2(
+    ErrorCodes.CONFIG_INVALID,
+    `${setting.key} "${effort}" is not supported by model "${alias}". Supported efforts: ${model.spec.thinking?.supportEfforts?.join(', ')}.`,
     { details },
   );
 }

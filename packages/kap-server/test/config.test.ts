@@ -339,6 +339,51 @@ describe('server-v2 /api/v1/config', () => {
     expect(empty.providers['acme']).toMatchObject({ has_api_key: false });
   });
 
+  it('GET reports registry providers from the registry credential and never echoes the registry key', async () => {
+    await boot(
+      [
+        '[provider_registries.corp]',
+        'url = "https://corp.example.test/api.json"',
+        'api_key = "sk-registry-secret"',
+        '',
+        '[providers.corp-openai]',
+        'type = "openai"',
+        'base_url = "https://corp.example.test/v1"',
+        'registry = "corp"',
+        '',
+      ].join('\n'),
+    );
+    const res = await authedFetch(server as RunningServer, base, '/api/v1/config');
+    const raw = await res.text();
+    expect(raw).not.toContain('sk-registry-secret');
+    expect(raw).not.toContain('provider_registries');
+
+    const cfg = await getConfig();
+    expect(cfg.providers['corp-openai']).toMatchObject({ has_api_key: true });
+  });
+
+  it('GET reports a registry api_key_env on the registry providers', async () => {
+    await boot(
+      [
+        '[provider_registries.corp]',
+        'url = "https://corp.example.test/api.json"',
+        'api_key_env = "KIMI_TEST_CONFIG_ROUTE_REGISTRY_KEY"',
+        '',
+        '[providers.corp-openai]',
+        'type = "openai"',
+        'registry = "corp"',
+        '',
+      ].join('\n'),
+    );
+    vi.stubEnv('KIMI_TEST_CONFIG_ROUTE_REGISTRY_KEY', 'sk-live');
+    expect((await getConfig()).providers['corp-openai']).toMatchObject({
+      api_key_env: 'KIMI_TEST_CONFIG_ROUTE_REGISTRY_KEY',
+      has_api_key: true,
+    });
+    vi.stubEnv('KIMI_TEST_CONFIG_ROUTE_REGISTRY_KEY', '');
+    expect((await getConfig()).providers['corp-openai']).toMatchObject({ has_api_key: false });
+  });
+
   it('session create with a broken subagent model pool still succeeds', async () => {
     await boot('[secondary_model.models]\n"provider/fast" = "fast and cheap"\n');
     const res = await authedFetch(server as RunningServer, base, '/api/v1/sessions', {

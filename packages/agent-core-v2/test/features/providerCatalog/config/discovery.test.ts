@@ -13,7 +13,12 @@ import { ConfigRegistry } from '#/app/config/configService';
 import { IEventService } from '#/app/event/event';
 import { IProviderDiscoveryService, type RetiredModel } from '#/features/providerCatalog/config/discovery';
 import { ProviderDiscoveryService } from '#/features/providerCatalog/config/discoveryService';
-import { MODEL_CATALOG_SECTION } from '#/features/providerCatalog/config/configSection';
+import {
+  MODEL_CATALOG_SECTION,
+  MODELS_SECTION,
+  PROVIDER_REGISTRIES_SECTION,
+  PROVIDERS_SECTION,
+} from '#/features/providerCatalog/config/configSection';
 import { IKosongConfigService } from '#/features/providerCatalog/config/kosongConfig';
 import { KosongConfigService } from '#/features/providerCatalog/config/kosongConfigService';
 import { HostRequestHeadersAdapter } from '#/features/providerCatalog/config/hostRequestHeadersAdapter';
@@ -168,12 +173,12 @@ describe('refreshProviderModels modelSource short-circuit', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     const { host, config, discovery, events, providers, models } = await createHost({
+      providerRegistries: { reg: { url: 'https://registry.example.test/api.json', apiKey: 'sk-registry' } },
       providers: {
         ...staticProviders,
         acme: {
           type: 'openai',
-          apiKey: 'sk-acme',
-          source: { kind: 'apiJson', url: 'https://registry.example.test/api.json', apiKey: 'sk-registry' },
+          registry: 'reg',
         },
       },
       models: staticModels,
@@ -199,6 +204,57 @@ describe('refreshProviderModels modelSource short-circuit', () => {
       expect(modelRecords['acme/m1']).toBeDefined();
       expect(config.get<string>('defaultModel')).toBe('s1');
       expect(config.get('thinking')).toEqual({ enabled: true });
+    } finally {
+      host.dispose();
+    }
+  });
+
+  it('keeps a static provider of a registry out of the registry refresh', async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            acme: {
+              id: 'acme',
+              name: 'Acme',
+              api: 'https://acme.example.test/v1',
+              type: 'openai',
+              models: { m1: { id: 'm1', name: 'M1' } },
+            },
+            pinned: {
+              id: 'pinned',
+              name: 'Pinned',
+              api: 'https://pinned.example.test/v1',
+              type: 'openai',
+              models: { remote: { id: 'remote', name: 'Remote' } },
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const pinned: ProviderConfig = {
+      type: 'openai',
+      baseUrl: 'https://pinned.example.test/v1',
+      registry: 'reg',
+      modelSource: 'static',
+    };
+    const pinnedModel: ModelRecord = { provider: 'pinned', model: 'kept', maxContextSize: 1000 };
+    const { host, discovery, providers, models } = await createHost({
+      providerRegistries: { reg: { url: 'https://registry.example.test/api.json', apiKey: 'sk-registry' } },
+      providers: { acme: { type: 'openai', registry: 'reg' }, pinned },
+      models: { 'pinned/kept': pinnedModel },
+    });
+    try {
+      const result = await discovery.refreshProviderModels({ scope: 'all' });
+
+      expect(result.failed).toEqual([]);
+      expect(result.changed.map((change) => change.provider_id)).toEqual(['acme']);
+      expect(providers.listProviderConfigs()['pinned']).toEqual(pinned);
+      const modelRecords = models.listModelRecords();
+      expect(modelRecords['pinned/kept']).toEqual(pinnedModel);
+      expect(modelRecords['pinned/remote']).toBeUndefined();
     } finally {
       host.dispose();
     }
@@ -233,12 +289,12 @@ describe('refreshProviderModels modelSource short-circuit', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     const { host, config, discovery, events, models } = await createHost({
+      providerRegistries: { reg: { url: 'https://registry.example.test/api.json', apiKey: 'sk-registry' } },
       providers: {
         ...staticProviders,
         acme: {
           type: 'openai',
-          apiKey: 'sk-acme',
-          source: { kind: 'apiJson', url: 'https://registry.example.test/api.json', apiKey: 'sk-registry' },
+          registry: 'reg',
         },
       },
       models: {
@@ -306,12 +362,12 @@ describe('refreshProviderModels modelSource short-circuit', () => {
     }
 
     const retiringSections: Record<string, unknown> = {
+      providerRegistries: { reg: { url: 'https://registry.example.test/api.json', apiKey: 'sk-registry' } },
       providers: {
         ...staticProviders,
         acme: {
           type: 'openai',
-          apiKey: 'sk-acme',
-          source: { kind: 'apiJson', url: 'https://registry.example.test/api.json', apiKey: 'sk-registry' },
+          registry: 'reg',
         },
       },
       models: {
@@ -470,15 +526,11 @@ describe('refreshProviderModels write behavior', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     const { host, discovery } = await createHost({
+      providerRegistries: { reg: { url: 'https://registry.example.test/api.json', apiKey: 'sk-registry' } },
       providers: {
         acme: {
           type: 'openai',
-          apiKey: 'sk-acme',
-          source: {
-            kind: 'apiJson',
-            url: 'https://registry.example.test/api.json',
-            apiKey: 'sk-registry',
-          },
+          registry: 'reg',
         },
       },
       models: {},
@@ -492,6 +544,57 @@ describe('refreshProviderModels write behavior', () => {
           headers: expect.objectContaining({ 'User-Agent': 'kimi-test/1.0' }),
         }),
       );
+    } finally {
+      host.dispose();
+    }
+  });
+
+  it('migrates legacy api.json sources before refreshing and fetches with the migrated key', async () => {
+    const fetchMock = vi.fn(
+      async (_input: unknown, init?: { headers?: Record<string, string> }) =>
+        new Response(
+          JSON.stringify({
+            acme: {
+              id: 'acme',
+              name: 'Acme',
+              api: 'https://acme.example.test/v1',
+              type: 'openai',
+              models: { m1: { id: 'm1', name: 'M1' } },
+            },
+          }),
+          {
+            status: new Headers(init?.headers).get('Authorization') === 'Bearer sk-rotated' ? 200 : 401,
+            headers: { 'Content-Type': 'application/json' },
+          },
+        ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { host, config, discovery } = await createHost({
+      providers: {
+        acme: {
+          type: 'openai',
+          baseUrl: 'https://acme.example.test/v1',
+          apiKey: 'sk-rotated',
+          source: { kind: 'apiJson', url: 'https://registry.example.test/api.json', apiKey: 'sk-revoked' },
+        },
+      },
+      models: {},
+    });
+    try {
+      const result = await discovery.refreshProviderModels({ scope: 'all' });
+
+      expect(result.failed).toEqual([]);
+      expect(config.get(PROVIDER_REGISTRIES_SECTION)).toEqual({
+        'registry-example-test': { url: 'https://registry.example.test/api.json', apiKey: 'sk-rotated' },
+      });
+      expect(config.get<Record<string, unknown>>(PROVIDERS_SECTION)?.['acme']).toEqual({
+        type: 'openai',
+        baseUrl: 'https://acme.example.test/v1',
+        registry: 'registry-example-test',
+        apiKey: 'sk-rotated',
+      });
+      expect(config.get<Record<string, unknown>>(MODELS_SECTION)?.['acme/m1']).toMatchObject({ model: 'm1' });
     } finally {
       host.dispose();
     }
@@ -558,6 +661,50 @@ describe('refreshProviderModels write behavior', () => {
       expect(modelRecords['my-kimi/kimi-k2']?.displayName).toBe('Fresh K2');
       expect(modelRecords['my-kimi/kimi-k2.5']).toBeDefined();
       expect(config.get<string>('defaultModel')).toBe('my-kimi/kimi-k2');
+    } finally {
+      host.dispose();
+    }
+  });
+
+  it('still refreshes provider registries after an earlier provider changed in the same run', async () => {
+    const baseUrl = 'https://api.managed.example.test/coding/v1';
+    vi.stubEnv('KIMI_CODE_BASE_URL', baseUrl);
+    const fetchMock = vi.fn(async (input: unknown) => {
+      if (String(input).endsWith('api.json')) {
+        return new Response(
+          JSON.stringify({
+            acme: {
+              id: 'acme',
+              name: 'Acme',
+              api: 'https://acme.example.test/v1',
+              type: 'openai',
+              models: { m1: { id: 'm1', name: 'M1' } },
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({ data: [{ id: 'kimi-k2', limit: { context: 262144 } }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { host, discovery, models } = await createHost({
+      providerRegistries: { reg: { url: 'https://registry.example.test/api.json', apiKey: 'sk-registry' } },
+      providers: {
+        'my-kimi': { type: 'kimi', baseUrl, apiKey: 'sk-distributed-key' },
+        acme: { type: 'openai', registry: 'reg' },
+      },
+      models: {},
+    });
+    try {
+      const result = await discovery.refreshProviderModels({ scope: 'all' });
+
+      expect(result.failed).toEqual([]);
+      expect(result.changed.map((change) => change.provider_id).toSorted()).toEqual(['acme', 'my-kimi']);
+      expect(models.listModelRecords()['acme/m1']).toBeDefined();
     } finally {
       host.dispose();
     }
@@ -708,15 +855,11 @@ describe('refreshProviderModels write behavior', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     const { host, config, discovery, providers, models } = await createHost({
+      providerRegistries: { reg: { url: 'https://registry.example.test/api.json', apiKey: 'sk-registry' } },
       providers: {
         acme: {
           type: 'openai',
-          apiKey: 'sk-acme',
-          source: {
-            kind: 'apiJson',
-            url: 'https://registry.example.test/api.json',
-            apiKey: 'sk-registry',
-          },
+          registry: 'reg',
         },
       },
       models: {
@@ -776,6 +919,7 @@ describe('refreshProviderModels api_key_env credentials', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
     const { host, discovery, models } = await createHost({
+      providerRegistries: { reg: { url: 'https://registry.example.test/api.json', apiKey: 'sk-registry' } },
       providers: {
         'moonshot-cn': {
           type: 'kimi',
@@ -784,8 +928,7 @@ describe('refreshProviderModels api_key_env credentials', () => {
         },
         acme: {
           type: 'openai',
-          apiKey: 'sk-acme',
-          source: { kind: 'apiJson', url: 'https://registry.example.test/api.json', apiKey: 'sk-registry' },
+          registry: 'reg',
         },
       },
       models: {},

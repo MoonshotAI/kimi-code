@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { effectScope, nextTick, ref, type EffectScope } from 'vue';
 import type { WorkspaceTrustError } from '../src/stores/workspaces';
 import { useWorkspaceTrust } from '../src/composables/useWorkspaceTrust';
+import { showOnlyWorkspace } from '../src/testing/workspaceViews';
 
 const client = {
-  activeWorkspaceId: ref<string | null>('ws/1'),
   activeWorkspaceTrust: ref<boolean | undefined>(undefined),
   activeWorkspaceTrustError: ref<WorkspaceTrustError | undefined>(undefined),
   activeWorkspaceTrustLoading: ref(false),
@@ -31,7 +31,7 @@ describe('useWorkspaceTrust', () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
-    client.activeWorkspaceId.value = 'ws/1';
+    showOnlyWorkspace('ws/1');
     client.activeWorkspaceTrust.value = undefined;
     client.activeWorkspaceTrustError.value = undefined;
     client.activeWorkspaceTrustLoading.value = false;
@@ -40,7 +40,7 @@ describe('useWorkspaceTrust', () => {
   });
 
   afterEach(async () => {
-    client.activeWorkspaceId.value = null;
+    showOnlyWorkspace(null);
     await nextTick();
     scope.stop();
   });
@@ -53,7 +53,7 @@ describe('useWorkspaceTrust', () => {
     client.activeWorkspaceTrust.value = true;
     expect(trust.trustReadPending.value).toBe(false);
 
-    client.activeWorkspaceId.value = 'ws/2';
+    showOnlyWorkspace('ws/2');
     client.activeWorkspaceTrust.value = undefined;
     expect(trust.trustReadPending.value).toBe(true);
 
@@ -63,7 +63,7 @@ describe('useWorkspaceTrust', () => {
     client.activeWorkspaceTrust.value = undefined;
     client.activeWorkspaceTrustError.value = failure('read', 'trust read failed');
     expect(trust.trustReadPending.value).toBe(false);
-    client.activeWorkspaceId.value = null;
+    showOnlyWorkspace(null);
     client.activeWorkspaceTrustError.value = undefined;
     expect(trust.trustReadPending.value).toBe(false);
   });
@@ -171,7 +171,7 @@ describe('useWorkspaceTrust', () => {
     const firstResult = client.ensureWorkspaceTrust.mock.results[0]!.value;
     expect(trust.busy.value).toBe(true);
 
-    client.activeWorkspaceId.value = 'ws/2';
+    showOnlyWorkspace('ws/2');
     client.activeWorkspaceTrustError.value = failure('read', 'second workspace failed');
     await nextTick();
     expect(trust.busy.value).toBe(false);
@@ -193,7 +193,7 @@ describe('useWorkspaceTrust', () => {
     expect(trust.gateSubmitForTrust()).toBe(false);
     expect(trust.trustGateOpen.value).toBe(true);
 
-    client.activeWorkspaceId.value = 'ws/2';
+    showOnlyWorkspace('ws/2');
     client.activeWorkspaceTrustError.value = undefined;
     await nextTick();
 

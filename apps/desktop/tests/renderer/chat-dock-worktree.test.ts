@@ -26,8 +26,6 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       activeSessionWorktree: worktree,
       controlGoal: vi.fn(),
       togglePlanMode: vi.fn(),
-      cancelTask: vi.fn(),
-      dismissQuestion: vi.fn(),
       ...actions,
     }),
   };

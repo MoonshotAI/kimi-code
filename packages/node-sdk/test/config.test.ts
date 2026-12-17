@@ -315,6 +315,26 @@ base_url = "https://api.example.test/v1"
     expect(providers['acme']?.['display_name']).toBe('Acme Gateway');
   });
 
+  it('reads and writes [auto_review] settings', () => {
+    const config = parseConfigString(`
+[auto_review]
+model = "acme/reviewer"
+effort = "low"
+timeout_ms = 20000
+`);
+
+    expect(config.autoReview).toEqual({
+      model: 'acme/reviewer',
+      effort: 'low',
+      timeoutMs: 20000,
+    });
+    expect(configToTomlData(config)['auto_review']).toEqual({
+      model: 'acme/reviewer',
+      effort: 'low',
+      timeout_ms: 20000,
+    });
+  });
+
   it('preserves comments and table order in writeConfigFile when updating config', async () => {
     const dir = await makeTempDir();
     const filePath = join(dir, 'config.toml');
@@ -337,6 +357,7 @@ base_url = "https://api.example.test/v1"
     ].join('\n');
     await writeFile(filePath, seed, 'utf-8');
     const config = parseConfigString(seed);
+    expect(config.secondaryModel).toEqual({ models: { 'acme/old': '' } });
     config.defaultModel = 'acme/new';
     config.models = {
       'acme/new': { provider: 'acme', model: 'new', maxContextSize: 262144 },
@@ -354,7 +375,7 @@ base_url = "https://api.example.test/v1"
     ).toBe(true);
   });
 
-  it('adds table-valued and plain secondary model entries after the existing lines and drops removed pin keys', async () => {
+  it('adds table-valued and plain secondary model entries after the existing lines and drops removed keys', async () => {
     const dir = await makeTempDir();
     const filePath = join(dir, 'config.toml');
     const seed =

@@ -30,7 +30,6 @@ vi.mock('@moonshot-ai/app-client/client', async () => {
       resolveImageUrl,
       skills: vue.ref([]),
       notify: vi.fn(),
-      detachTask: vi.fn(),
       unqueue: vi.fn(),
     }),
     getClientApi: () => ({}),

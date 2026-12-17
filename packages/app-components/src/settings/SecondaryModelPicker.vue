@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Checkbox, computeSelectMenuLayout, Icon, Menu, shouldBlockBehindScroll } from '@moonshot-ai/app-ui';
 import { providerDisplayName } from '@moonshot-ai/app-core/lib';
@@ -9,19 +9,23 @@ export type SecondaryModelGroup = { provider: string; options: Array<{ id: strin
 
 const props = withDefaults(defineProps<{
   summary: string;
+  placeholder?: boolean;
+  preventClose?: boolean;
   error?: boolean;
   followMain: boolean;
-  followDisabled?: boolean;
   selected: readonly string[];
   allProviders?: readonly string[];
   groups: SecondaryModelGroup[];
 }>(), {
+  placeholder: false,
+  preventClose: false,
   error: false,
-  followDisabled: false,
   allProviders: () => [],
 });
 
 const emit = defineEmits<{
+  openChange: [open: boolean];
+  discard: [];
   toggleFollow: [];
   toggleModel: [alias: string];
   toggleProvider: [provider: string];
@@ -31,7 +35,8 @@ const FOLLOW_ID = '__follow_main__';
 const PROVIDER_PREFIX = '__provider_all__:';
 const MENU_GAP = 4;
 const VIEWPORT_MARGIN = 8;
-const MIN_MENU_WIDTH = 252;
+const MIN_MENU_WIDTH = 268;
+const FLASH_DURATION_MS = 450;
 
 const { t } = useI18n();
 const providerCatalog = modelsStore();
@@ -41,11 +46,15 @@ const triggerRef = ref<HTMLButtonElement | null>(null);
 const menuSurfaceRef = ref<InstanceType<typeof Menu> | null>(null);
 const menuRef = computed(() => menuSurfaceRef.value?.el ?? null);
 const open = ref(false);
+const flashing = ref(false);
 const flipUp = ref(false);
 const menuStyle = ref<Record<string, string>>({});
 const activeIndex = ref(0);
 const menuId = `sm-picker-${Math.random().toString(36).slice(2, 9)}`;
 let gestureInMenu = false;
+let outsidePointerPending = false;
+let flashTimer: ReturnType<typeof setTimeout> | undefined;
+let outsideCloseCheckTimer: ReturnType<typeof setTimeout> | undefined;
 
 const selectedSet = computed(() => new Set(props.selected));
 const allProviderSet = computed(() => new Set(props.allProviders));
@@ -63,13 +72,49 @@ function isSelected(id: string): boolean {
   return selectedSet.value.has(id);
 }
 
-function isDisabled(id: string): boolean {
-  return id === FOLLOW_ID && props.followDisabled;
-}
-
 function isProviderIndeterminate(group: SecondaryModelGroup): boolean {
   if (allProviderSet.value.has(group.provider) || group.options.length === 0) return false;
   return group.options.some((option) => selectedSet.value.has(option.id));
+}
+
+function isElementHidden(el: HTMLElement | null): boolean {
+  if (!el || !el.isConnected) return true;
+  for (let cur: HTMLElement | null = el; cur; cur = cur.parentElement) {
+    if (cur.hidden || cur.style.display === 'none') return true;
+    if (typeof window !== 'undefined' && window.getComputedStyle(cur).display === 'none') {
+      return true;
+    }
+  }
+  return false;
+}
+
+function clearFlash(): void {
+  if (flashTimer !== undefined) {
+    clearTimeout(flashTimer);
+    flashTimer = undefined;
+  }
+  flashing.value = false;
+}
+
+function clearOutsideCloseCheck(): void {
+  outsidePointerPending = false;
+  if (outsideCloseCheckTimer !== undefined) {
+    clearTimeout(outsideCloseCheckTimer);
+    outsideCloseCheckTimer = undefined;
+  }
+}
+
+function rejectClose(): void {
+  if (flashTimer !== undefined) clearTimeout(flashTimer);
+  flashing.value = true;
+  rootRef.value?.getAnimations?.({ subtree: true }).forEach((animation) => {
+    animation.cancel();
+    animation.play();
+  });
+  flashTimer = setTimeout(() => {
+    flashTimer = undefined;
+    flashing.value = false;
+  }, FLASH_DURATION_MS);
 }
 
 function positionMenu(): void {
@@ -101,24 +146,36 @@ function scrollActiveIntoView(): void {
 function openMenu(): void {
   if (open.value) return;
   open.value = true;
-  const firstSelected = optionIds.value.findIndex((id) => isSelected(id) && !isDisabled(id));
+  const firstSelected = optionIds.value.findIndex((id) => isSelected(id));
   activeIndex.value = firstSelected >= 0 ? firstSelected : 0;
   void nextTick(positionMenu);
 }
 
 function closeMenu({ restoreFocus = false } = {}): void {
   if (!open.value) return;
+  clearOutsideCloseCheck();
+  clearFlash();
   open.value = false;
   if (restoreFocus) void nextTick(() => triggerRef.value?.focus());
 }
 
+function discardAndClose({ restoreFocus = false } = {}): void {
+  if (!open.value) return;
+  const shouldDiscard = props.preventClose;
+  closeMenu({ restoreFocus });
+  if (shouldDiscard) emit('discard');
+}
+
 function toggleMenu(): void {
-  if (open.value) closeMenu();
-  else openMenu();
+  if (open.value) {
+    if (props.preventClose) rejectClose();
+    else closeMenu();
+  } else {
+    openMenu();
+  }
 }
 
 function activate(id: string): void {
-  if (isDisabled(id)) return;
   const index = optionIds.value.indexOf(id);
   if (index >= 0) activeIndex.value = index;
   if (id === FOLLOW_ID) emit('toggleFollow');
@@ -129,15 +186,8 @@ function activate(id: string): void {
 function moveActive(delta: 1 | -1): void {
   const list = optionIds.value;
   if (list.length === 0) return;
-  let index = activeIndex.value;
-  for (let step = 0; step < list.length; step += 1) {
-    index = (index + delta + list.length) % list.length;
-    if (!isDisabled(list[index]!)) {
-      activeIndex.value = index;
-      scrollActiveIntoView();
-      return;
-    }
-  }
+  activeIndex.value = (activeIndex.value + delta + list.length) % list.length;
+  scrollActiveIntoView();
 }
 
 function onKeydown(event: KeyboardEvent): void {
@@ -157,10 +207,8 @@ function onKeydown(event: KeyboardEvent): void {
   } else if (event.key === 'Home' || event.key === 'End') {
     event.preventDefault();
     const list = optionIds.value;
-    const candidates = event.key === 'Home' ? list : list.toReversed();
-    const index = list.indexOf(candidates.find((id) => !isDisabled(id)) ?? FOLLOW_ID);
-    if (index >= 0) {
-      activeIndex.value = index;
+    if (list.length > 0) {
+      activeIndex.value = event.key === 'Home' ? 0 : list.length - 1;
       scrollActiveIntoView();
     }
   } else if (event.key === 'Enter' || event.key === ' ') {
@@ -170,15 +218,25 @@ function onKeydown(event: KeyboardEvent): void {
   } else if (event.key === 'Escape') {
     event.preventDefault();
     event.stopPropagation();
-    closeMenu({ restoreFocus: true });
+    discardAndClose({ restoreFocus: true });
   } else if (event.key === 'Tab') {
-    closeMenu();
+    if (props.preventClose) {
+      event.preventDefault();
+      rejectClose();
+    } else {
+      closeMenu();
+    }
   }
 }
 
 function onDocumentPointerDown(event: PointerEvent): void {
+  if (!open.value) return;
   const target = event.target as Node;
   if (rootRef.value?.contains(target) || menuRef.value?.contains(target)) return;
+  if (props.preventClose) {
+    outsidePointerPending = true;
+    return;
+  }
   closeMenu();
 }
 
@@ -189,15 +247,32 @@ function onMenuPointerDown(): void {
 function onPointerSettled(): void {
   const wasInMenu = gestureInMenu;
   gestureInMenu = false;
-  if (wasInMenu && open.value) triggerRef.value?.focus();
+  if (wasInMenu && open.value) {
+    triggerRef.value?.focus({ preventScroll: true });
+    return;
+  }
+  if (!outsidePointerPending) return;
+  outsidePointerPending = false;
+  if (!open.value || !props.preventClose) return;
+  if (outsideCloseCheckTimer !== undefined) clearTimeout(outsideCloseCheckTimer);
+  outsideCloseCheckTimer = setTimeout(() => {
+    outsideCloseCheckTimer = undefined;
+    if (!open.value || !props.preventClose) return;
+    if (isElementHidden(rootRef.value)) {
+      discardAndClose();
+      return;
+    }
+    rejectClose();
+    triggerRef.value?.focus({ preventScroll: true });
+  }, 0);
 }
 
 function onFocusOut(event: FocusEvent): void {
-  if (gestureInMenu) return;
+  if (gestureInMenu || props.preventClose) return;
   const to = event.relatedTarget;
   if (to instanceof Node && (rootRef.value?.contains(to) || menuRef.value?.contains(to))) return;
   requestAnimationFrame(() => {
-    if (!open.value || gestureInMenu) return;
+    if (!open.value || gestureInMenu || props.preventClose) return;
     const active = document.activeElement;
     if (active && (rootRef.value?.contains(active) || menuRef.value?.contains(active))) return;
     closeMenu();
@@ -219,6 +294,30 @@ function onWheelOrTouch(event: Event): void {
 }
 
 let triggerResizeObserver: ResizeObserver | undefined;
+let ancestorMutationObserver: MutationObserver | undefined;
+
+function disconnectOpenObservers(): void {
+  triggerResizeObserver?.disconnect();
+  triggerResizeObserver = undefined;
+  ancestorMutationObserver?.disconnect();
+  ancestorMutationObserver = undefined;
+}
+
+function checkHiddenWhileOpen(): void {
+  if (open.value && isElementHidden(rootRef.value)) {
+    discardAndClose();
+  }
+}
+
+watch(
+  () => props.preventClose,
+  (blocked) => {
+    if (!blocked) {
+      clearOutsideCloseCheck();
+      clearFlash();
+    }
+  },
+);
 
 watch(
   () => [props.summary, props.groups, props.selected.length, props.allProviders.length],
@@ -228,13 +327,25 @@ watch(
 );
 
 watch(open, (isOpen) => {
-  triggerResizeObserver?.disconnect();
-  triggerResizeObserver = undefined;
-  if (isOpen && triggerRef.value && typeof ResizeObserver !== 'undefined') {
+  emit('openChange', isOpen);
+  disconnectOpenObservers();
+  if (!isOpen) return;
+  if (triggerRef.value && typeof ResizeObserver !== 'undefined') {
     triggerResizeObserver = new ResizeObserver(() => {
-      if (open.value) positionMenu();
+      if (!open.value) return;
+      if (isElementHidden(rootRef.value)) discardAndClose();
+      else positionMenu();
     });
     triggerResizeObserver.observe(triggerRef.value);
+  }
+  if (rootRef.value && typeof MutationObserver !== 'undefined') {
+    ancestorMutationObserver = new MutationObserver(checkHiddenWhileOpen);
+    for (let cur: HTMLElement | null = rootRef.value; cur; cur = cur.parentElement) {
+      ancestorMutationObserver.observe(cur, {
+        attributes: true,
+        attributeFilter: ['style', 'class', 'hidden'],
+      });
+    }
   }
 });
 
@@ -247,8 +358,18 @@ onMounted(() => {
   document.addEventListener('touchmove', onWheelOrTouch, { capture: true, passive: false });
   window.addEventListener('resize', onWindowResize);
 });
+onBeforeUnmount(() => {
+  if (open.value) {
+    const shouldDiscard = props.preventClose;
+    open.value = false;
+    emit('openChange', false);
+    if (shouldDiscard) emit('discard');
+  }
+});
 onUnmounted(() => {
-  triggerResizeObserver?.disconnect();
+  disconnectOpenObservers();
+  clearOutsideCloseCheck();
+  clearFlash();
   document.removeEventListener('pointerdown', onDocumentPointerDown);
   document.removeEventListener('pointerup', onPointerSettled);
   document.removeEventListener('pointercancel', onPointerSettled);
@@ -260,7 +381,16 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div ref="rootRef" class="sm-picker" :class="{ 'is-open': open, 'has-error': error }">
+  <div
+    ref="rootRef"
+    class="sm-picker"
+    :class="{
+      'is-open': open,
+      'is-placeholder': placeholder,
+      'is-flashing': flashing,
+      'has-error': error,
+    }"
+  >
     <button
       ref="triggerRef"
       class="sm-picker__trigger"
@@ -268,7 +398,7 @@ onUnmounted(() => {
       role="combobox"
       :aria-controls="menuId"
       :aria-expanded="open"
-      :aria-invalid="error || undefined"
+      :aria-invalid="error || flashing || undefined"
       aria-haspopup="listbox"
       :aria-label="t('settings.secondaryModelCandidates')"
       @click="toggleMenu"
@@ -301,15 +431,14 @@ onUnmounted(() => {
             class="sm-picker__option"
             :class="{
               'is-selected': followMain,
-              'is-active': !followDisabled && activeIndex === 0,
+              'is-active': activeIndex === 0,
             }"
             type="button"
             role="option"
             :aria-selected="followMain"
-            :disabled="followDisabled"
             @mousedown.prevent
-            @mouseenter="!followDisabled && (activeIndex = 0)"
-            @focus="!followDisabled && (activeIndex = 0)"
+            @mouseenter="activeIndex = 0"
+            @focus="activeIndex = 0"
             @click="activate(FOLLOW_ID)"
           >
             <Checkbox :model-value="followMain" decorative />
@@ -338,7 +467,10 @@ onUnmounted(() => {
                 :indeterminate="isProviderIndeterminate(group)"
                 decorative
               />
-              <span class="sm-picker__option-label">{{ t('settings.secondaryModelAllProviderModels') }}</span>
+              <span class="sm-picker__option-label">
+                {{ t('settings.secondaryModelAllProviderModels') }}
+                <span class="sm-picker__option-hint">{{ t('settings.secondaryModelAllProviderModelsHint') }}</span>
+              </span>
             </button>
             <div v-if="group.options.length === 0" class="sm-picker__empty">
               {{ t('settings.secondaryModelProviderEmpty') }}
@@ -408,6 +540,25 @@ onUnmounted(() => {
 .sm-picker.has-error .sm-picker__trigger:focus-visible,
 .sm-picker.has-error.is-open .sm-picker__trigger {
   box-shadow: 0 0 0 3px var(--color-danger-soft);
+}
+@keyframes sm-picker-border-flash {
+  0%,
+  45% {
+    border-color: var(--color-danger);
+    box-shadow: 0 0 0 var(--p-focus-ring-w) var(--color-danger-soft);
+  }
+  100% {
+    border-color: var(--color-accent);
+    box-shadow: var(--p-focus-ring);
+  }
+}
+.sm-picker.is-placeholder .sm-picker__value-text {
+  color: var(--color-text-faint);
+}
+.sm-picker.is-flashing .sm-picker__trigger {
+  border-color: var(--color-danger);
+  box-shadow: 0 0 0 var(--p-focus-ring-w) var(--color-danger-soft);
+  animation: sm-picker-border-flash 0.44s var(--ease-out) forwards;
 }
 .sm-picker__value {
   min-width: 0;
@@ -480,6 +631,12 @@ onUnmounted(() => {
 }
 .sm-picker__option--all .sm-picker__option-label {
   font-weight: var(--weight-medium);
+}
+.sm-picker__option-hint {
+  margin-inline-start: var(--space-1);
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-regular);
 }
 .sm-picker__empty {
   padding: 2px var(--space-2) 6px;
