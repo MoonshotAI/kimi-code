@@ -278,6 +278,26 @@ export function stripImageSequences(line: string): string {
 	return line.replace(/\x1b_G[^\x1b]*\x1b\\/g, "").replace(/(?:\x1b\[\d+A)?\x1b\]1337;File=[^\x07]*\x07/g, "");
 }
 
+export interface ImageCommand {
+	readonly column: number;
+	readonly sequence: string;
+}
+
+// A Kitty image sent in chunks is one command.
+const IMAGE_COMMAND = /(?:\x1b_G[^\x1b]*\x1b\\)+|(?:\x1b\[\d+A)?\x1b\]1337;File=[^\x07]*\x07/g;
+
+export function splitImageLine(line: string): { readonly text: string; readonly commands: ImageCommand[] } {
+	let text = "";
+	let end = 0;
+	const commands: ImageCommand[] = [];
+	for (const match of line.matchAll(IMAGE_COMMAND)) {
+		text += line.slice(end, match.index);
+		commands.push({ column: visibleWidth(text), sequence: match[0] });
+		end = match.index + match[0].length;
+	}
+	return { text: text + line.slice(end), commands };
+}
+
 /**
  * Generate a random image ID for Kitty graphics protocol.
  * Uses random IDs to avoid collisions between different module instances

@@ -7,7 +7,9 @@ import { ScrollView } from "../src/components/scroll-view.ts";
 import { VStack } from "../src/components/v-stack.ts";
 import { parseAnsiLine } from "../src/dom/ansi-line.ts";
 import { AnsiComponentElement, DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-element.ts";
+import { renderElementToAnsiLines } from "../src/dom/document.ts";
 import { Box as ElementBox, CellCanvas, type PaintContext } from "../src/dom/element.ts";
+import { TextBlock } from "../src/dom/text.ts";
 import {
 	encodeKitty,
 	registerKittyImageMetadata,
@@ -19,7 +21,7 @@ import type { Component } from "../src/tui.ts";
 import { type AltScreenTuiBase, MAX_CACHED_OFFSCREEN_KITTY_IMAGES, TuiAltScreen } from "../src/tui-alt-screen.ts";
 import { TuiDomScreen } from "../src/tui-dom-screen.ts";
 import { visibleWidth } from "../src/utils.ts";
-import { RecordingTerminal } from "./test-tui.ts";
+import { RecordingTerminal, TestTui } from "./test-tui.ts";
 import type { VirtualTerminalCell } from "./virtual-terminal.ts";
 
 const COLUMNS = 30;
@@ -160,6 +162,34 @@ function buildMountedFixture(indent = 0): MountedFixture {
 	const transcript = new ScrollView(content, { follow: "end", primary: true, scrollbar: "hidden" });
 	const root = new VStack([{ component: transcript, basis: 0, grow: 1, minSize: 1 }]);
 	return { root, transcript, content, messages };
+}
+
+class LabeledImage implements DomComponent {
+	readonly box = new ElementBox();
+
+	constructor() {
+		const label = new TextBlock("AB");
+		label.style.width = 2;
+		this.box.style.flexDirection = "row";
+		const image = new AnsiComponentElement(new Lines(imageLines(IMAGE_COUNT)));
+		image.style.flexGrow = 1;
+		this.box.append(label, image);
+	}
+
+	[DOM_ELEMENT](): ElementBox {
+		return this.box;
+	}
+
+	render(width: number): readonly string[] {
+		return renderElementToAnsiLines(this.box, width);
+	}
+
+	invalidate(): void {}
+}
+
+function buildLabeledImageFixture(): { readonly root: Component } {
+	const transcript = new ScrollView(new LabeledImage(), { follow: "end", primary: true, scrollbar: "hidden" });
+	return { root: new VStack([{ component: transcript, basis: 0, grow: 1, minSize: 1 }]) };
 }
 
 interface ITerm2Fixture {
@@ -311,7 +341,7 @@ describe("TuiDomScreen images", () => {
 		const pair = new Pair(() => buildMountedFixture(2), KITTY);
 		await pair.step("first frame", () => {});
 		await pair.step("scroll an image partly above the transcript", (side) => side.fixture.transcript.scrollBy(-2));
-		const cropped = /\x1b\[\d+;1H {2}\x1b_G[^;]*,y=\d+,h=\d+,r=2;/;
+		const cropped = /\x1b\[\d+;3H\x1b_G[^;]*,y=\d+,h=\d+,r=2;/;
 		assert.match(pair.dom.terminal.writes.at(-1) ?? "", cropped, "crops the image cut off at the top in its column");
 		await pair.step("a message above the images grows", (side) =>
 			side.fixture.messages[IMAGE_COUNT - 2]!.setLines(["message", "grown"]),
@@ -338,6 +368,49 @@ describe("TuiDomScreen images", () => {
 		await pair.step("hide the overlay holding the image", (side) => side.tui.hideOverlay());
 		await pair.step("hide the overlay over an image", (side) => side.tui.hideOverlay());
 		await pair.stop();
+	});
+
+	it("keeps the text an element paints on the row of an image as TuiAltScreen does", async () => {
+		const pair = new Pair(buildLabeledImageFixture, KITTY);
+		await pair.step("first frame", () => {});
+		assert.ok(pair.dom.terminal.writes.some((write) => write.includes("\x1b_Ga=T")));
+		assert.ok(pair.dom.terminal.getViewport().some((line) => line.startsWith("AB")));
+		await pair.stop();
+	});
+
+	it("draws an overlay on the rows of an image beside it, and the image after it", async () => {
+		setCapabilities(KITTY);
+		const { terminal, tui } = createSide("dom", buildFixture());
+		tui.renderNow();
+		tui.showOverlay(new Lines(["PANEL"]), { row: ROWS - 3, col: 12, width: 8 });
+		tui.renderNow();
+		await terminal.flush();
+		const frame = terminal.writes.at(-1) ?? "";
+		assert.ok(terminal.getViewport()[ROWS - 3]?.includes("PANEL"));
+		const placement = `\x1b_Ga=p,q=2,C=1,c=4,r=3,i=${FIRST_IMAGE_ID + IMAGE_COUNT}\x1b\\`;
+		assert.strictEqual(imageCommands(frame).at(-1), `row ${ROWS - 2}, 0 rows erased after: ${placement}`);
+		tui.stop();
+	});
+
+	it("keeps an image that the scroll-to-end indicator or a flash draws over, as TuiAltScreen does", async () => {
+		setCapabilities(KITTY);
+		const transcript = new ScrollView(new Lines(["top", ...imageLines(0), "bottom"]), {
+			follow: "end",
+			primary: true,
+			scrollbar: "hidden",
+		});
+		const tui = new TestTui(10, 4, { scrollToEndIndicator: () => "jump" });
+		await tui.start();
+		tui.host.setLayoutRoot(new VStack([{ component: transcript, basis: 0, grow: 1, minSize: 1 }]));
+		await tui.draw();
+
+		tui.host.flash("copied");
+		assert.strictEqual((await tui.draw())[0], "   copied");
+		assert.match(tui.writes.at(-1)!, /\x1b\[1;1H\x1b_Ga=p,q=2,C=1,c=4,r=3,i=\d+\x1b\\/);
+		transcript.scrollBy(-1);
+		assert.strictEqual((await tui.draw())[3], "   jump");
+		assert.match(tui.writes.at(-1)!, /\x1b\[2;1H\x1b_Ga=p,q=2,C=1,c=4,r=3,i=\d+\x1b\\/);
+		tui.stop();
 	});
 
 	it("shows iTerm2 images as text and clears raw ones that move as TuiAltScreen does", async () => {
