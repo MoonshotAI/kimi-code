@@ -176,7 +176,7 @@ function createTaskViews() {
     swarms,
     swarmMembersByToolCallId,
     findBashCommandForTask,
-    disposeTaskClock: taskClock.dispose,
+    taskClock,
   };
 }
 

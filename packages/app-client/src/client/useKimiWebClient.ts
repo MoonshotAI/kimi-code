@@ -1101,7 +1101,7 @@ const {
   swarms,
   swarmMembersByToolCallId,
   findBashCommandForTask,
-  disposeTaskClock,
+  taskClock,
 } = useTaskViews();
 const taskOutputStream = useTaskOutputStream({
   connection: () => {
@@ -2309,7 +2309,7 @@ export function startKimiClient(): () => void {
 if (import.meta.hot) {
   import.meta.hot.dispose(() => {
     stopKimiClient?.();
-    disposeTaskClock();
+    taskClock.dispose();
   });
 }
 
