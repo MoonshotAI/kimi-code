@@ -216,13 +216,13 @@ describe('upstreamModelIdFromConfigModels', () => {
   const models = {
     'kimi-code/k3': { provider: 'kimi-code', model: 'k3' },
     'kimi-code/k3-256k': { provider: 'kimi-code', model: 'k3-256k' },
-    'free-tokens_kimi/kimi-k3': { provider: 'free-tokens_kimi', model: 'kimi-k3' },
+    'test-provider/kimi-k3': { provider: 'test-provider', model: 'kimi-k3' },
   };
 
   it('resolves the upstream model id from the alias definition', () => {
     expect(upstreamModelIdFromConfigModels(models, 'kimi-code/k3')).toBe('k3');
     expect(upstreamModelIdFromConfigModels(models, 'kimi-code/k3-256k')).toBe('k3-256k');
-    expect(upstreamModelIdFromConfigModels(models, 'free-tokens_kimi/kimi-k3')).toBe('kimi-k3');
+    expect(upstreamModelIdFromConfigModels(models, 'test-provider/kimi-k3')).toBe('kimi-k3');
   });
 
   it('returns undefined for unknown aliases and malformed entries', () => {
