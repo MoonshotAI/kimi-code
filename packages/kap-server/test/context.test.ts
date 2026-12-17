@@ -28,7 +28,7 @@ import type {
   ContextItemsResponse,
   ContextSummary,
 } from '../src/protocol/rest-context';
-import { splitSystemPromptParts } from '../src/routes/context';
+import { splitSystemPromptParts } from '../src/routes/contextShared';
 import { selectContextItems } from '../src/routes/contextItems';
 import { type RunningServer, startServer } from '../src/start';
 import { authHeaders } from './helpers/auth';

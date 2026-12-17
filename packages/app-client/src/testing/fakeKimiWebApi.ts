@@ -198,6 +198,8 @@ function emptyDaemon(): KimiWebApi {
     getSessionContextSummary: () => notScripted('getSessionContextSummary'),
     getSessionContextItems: () => notScripted('getSessionContextItems'),
     getSessionContextItem: () => notScripted('getSessionContextItem'),
+    getSessionContextExchanges: () => notScripted('getSessionContextExchanges'),
+    getSessionContextExchangeDetail: () => notScripted('getSessionContextExchangeDetail'),
   };
 }
 

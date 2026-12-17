@@ -81,7 +81,8 @@ import { effectiveThinkingLevel } from '@moonshot-ai/app-core/lib';
 import { isPurePreviewFile, modelDisplayName, subagentEffortSuffix } from '@moonshot-ai/app-core/lib';
 import { stripSkillPrefix, skillCommandArgs } from '@moonshot-ai/app-core/lib';
 import { TOWER_STATUS_PROMPT, TOWER_TEARDOWN_PROMPT } from '@moonshot-ai/app-core/lib';
-import { useSessionMentions } from '@moonshot-ai/app-core/composables';
+import { useContextInspector, useSessionMentions } from '@moonshot-ai/app-core/composables';
+import { isDebugModeEnabled } from '@moonshot-ai/app-client/trace';
 import { sessionDisplayStatus, type SessionDisplayStatus } from '@moonshot-ai/app-core/lib';
 import { Icon, IconButton, StatusDot } from '@moonshot-ai/app-ui';
 import { hasCustomTitleBar, hasDesktopBridge, isMacosDesktop, isWindowsDesktop } from '@moonshot-ai/app-core/lib';
@@ -1133,6 +1134,14 @@ function reapPanelTabs(ids: readonly string[]): void {
 }
 watch(deadBtwTabIds, reapPanelTabs);
 
+const { contextInspectorEnabled } = useContextInspector();
+const disabledContextInspectorTabIds = computed(() =>
+  contextInspectorEnabled.value && isDebugModeEnabled()
+    ? []
+    : panel.panelTabs.value.filter((tab) => tab.type === 'context-inspector').map((tab) => tab.id),
+);
+watch(disabledContextInspectorTabIds, reapPanelTabs, { immediate: true });
+
 
 const canOpenTermTab = computed(() => terminalStore.available && !isMobile.value);
 const canOpenBrowserTab = computed(() => canUseNativeBrowser() && !isMobile.value);
@@ -1267,6 +1276,10 @@ provide(panelApiKey, {
   openAgent: (id) => {
     closeDockWorkPanel();
     panel.openAgentPanel(id);
+  },
+  openContextInspector: () => {
+    closeDockWorkPanel();
+    panel.openTab('context-inspector', {});
   },
   openTurnDiff: (payload) => {
     closeDockWorkPanel();

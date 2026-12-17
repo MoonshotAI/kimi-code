@@ -631,6 +631,7 @@ export * from '#/features/compaction/contextRecovery';
 export * from '#/features/compaction/compactionInstruction';
 export * from '#/agent/loop/requesterContract';
 export * from '#/agent/loop/llmRequestOps';
+export * from '#/agent/loop/requestSnapshots';
 export * from '#/_base/utils/promise';
 export * from '#/_base/utils/retry';
 export * from '#/_base/utils/timer';

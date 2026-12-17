@@ -66,7 +66,7 @@ import { composerSnapshotDocument, docToText } from '@moonshot-ai/app-composer/m
 import type { NativeMenuItem } from '@moonshot-ai/app-core/native-menu';
 import { measureNaturalWidth, prepareWithSegments } from '@chenglou/pretext';
 import { v4 as randomUUID } from 'uuid';
-import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useId, watch, watchEffect } from 'vue';
+import { computed, inject, nextTick, onMounted, onUnmounted, ref, shallowRef, useId, watch, watchEffect } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { MANAGED_KIMI_CODE_PROVIDER_ID, type AppModel, type ReadRequestOptions, type SessionContextSummary, type ThinkingLevel } from '@moonshot-ai/app-core/api';
 import type { ModelSelectMenuAction, ModelSelectMenuPayload } from '@moonshot-ai/app-core/model-select-menu';
@@ -149,6 +149,8 @@ import {
   trackMenuSurface,
 } from '@moonshot-ai/app-ui';
 import { resolveComposerBinding } from '@moonshot-ai/app-client/contracts';
+import { panelApiKey } from '@moonshot-ai/app-client/panel';
+import { isDebugModeEnabled } from '@moonshot-ai/app-client/trace';
 import BottomSheet from '../dialogs/BottomSheet.vue';
 import MediaLightbox from '../chat/MediaLightbox.vue';
 import ComposerMediaRail from './ComposerMediaRail.vue';
@@ -186,6 +188,7 @@ const composerStatusNote = computed(() => props.sessionSubmitBlockedReason ?? pr
 const { t, locale } = useI18n();
 const providerCatalog = modelsStore();
 const client = useKimiWebClient();
+const panelApi = inject(panelApiKey, undefined);
 const { activeWorkspaceId, visibleWorkspace } = useWorkspaceViews();
 
 const sessionId = client.activeSessionId;
@@ -2809,6 +2812,13 @@ function handleCompactFromCard(): void {
   emit('command', { cmd: '/compact', attachments: [], preserveDraft: true });
 }
 
+const canOpenContextDetail = computed(() => isDebugModeEnabled() && panelApi?.openContextInspector !== undefined);
+
+function handleOpenContextDetail(): void {
+  closeCtxCard();
+  panelApi?.openContextInspector?.();
+}
+
 function handleCancelScheduledCompact(): void {
   closeCtxCard();
   void client.cancelScheduledCompaction?.();
@@ -3943,7 +3953,9 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
               :compact-phase="compactPhase"
               show-divider
               @compact="handleCompactFromCard"
+              :can-open-detail="canOpenContextDetail"
               @cancel-compact="handleCancelScheduledCompact"
+              @open-detail="handleOpenContextDetail"
             />
           </Menu>
         </Transition>

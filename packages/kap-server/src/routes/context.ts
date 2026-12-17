@@ -22,6 +22,8 @@ import { okEnvelope } from '../envelope';
 import { defineRoute, type GetRouteHost } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
+  contextExchangeDetailSchema,
+  contextExchangesResponseSchema,
   contextItemDetailSchema,
   contextItemsResponseSchema,
   contextSummarySchema,
@@ -35,8 +37,10 @@ import {
 import { userMessageOriginOf } from '../services/conversation/conversationItems';
 import { readLegacyStatus } from '../services/legacyStatus/legacyStatus';
 import { ensureMainAgent, MAIN_AGENT_ID } from '../transport/mainAgent';
+import { readSessionContextExchangeDetail, readSessionContextExchanges } from './contextExchanges';
 import { sendMappedError, sessionConflictErrors } from './sessionErrors';
 import { selectContextItems } from './contextItems';
+import { reminderNameOf, splitSystemPromptParts } from './contextShared';
 
 const sessionParamsSchema = z.object({
   session_id: z.string().min(1),
@@ -45,6 +49,11 @@ const sessionParamsSchema = z.object({
 const itemParamsSchema = z.object({
   session_id: z.string().min(1),
   item_id: z.string().min(1),
+});
+
+const exchangeParamsSchema = z.object({
+  session_id: z.string().min(1),
+  exchange_id: z.string().min(1),
 });
 
 const summaryQuerySchema = z.object({
@@ -95,14 +104,6 @@ function partPreview(part: ContentPart): string {
 interface MessageIdentity {
   readonly role: string;
   readonly name: string | undefined;
-}
-
-function reminderNameOf(origin: PromptOrigin | undefined): string | undefined {
-  if (origin === undefined) return undefined;
-  if (origin.kind === 'injection') return origin.variant;
-  if (origin.kind === 'system_trigger') return origin.name;
-  if (origin.kind === 'hook_result') return origin.event;
-  return origin.kind;
 }
 
 function userMessageIdentity(message: Message): MessageIdentity {
@@ -320,45 +321,6 @@ async function resolveAgent(
     throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `Agent not found: ${resolvedAgentId}`);
   }
   return { agent, resolvedAgentId };
-}
-
-export function splitSystemPromptParts(systemPrompt: string): ContextItemPart[] {
-  if (!systemPrompt) return [];
-  const sections: ContextItemPart[] = [];
-  let fence: string | undefined;
-  let currentName: string | undefined;
-  let currentLines: string[] = [];
-
-  for (const line of systemPrompt.split('\n')) {
-    const fenceMatch = /^(`{3,}|~{3,})/.exec(line);
-    if (fenceMatch !== null) {
-      const marker = fenceMatch[1]!;
-      if (fence === undefined) {
-        fence = marker;
-      } else if (
-        marker[0] === fence[0] &&
-        marker.length >= fence.length &&
-        line.slice(marker.length).trim() === ''
-      ) {
-        fence = undefined;
-      }
-    } else if (fence === undefined && /^# \S/.test(line)) {
-      const text = currentLines.join('\n').trim();
-      if (text.length > 0 || currentName !== undefined) {
-        sections.push({ kind: 'text', name: currentName, text });
-      }
-      currentName = line.slice(2).trim();
-      currentLines = [];
-      continue;
-    }
-    currentLines.push(line);
-  }
-
-  const tail = currentLines.join('\n').trim();
-  if (tail.length > 0 || currentName !== undefined) {
-    sections.push({ kind: 'text', name: currentName, text: tail });
-  }
-  return sections.length > 0 ? sections : [{ kind: 'text', text: systemPrompt }];
 }
 
 function readAgentContextSources(agent: IAgentScopeHandle) {
@@ -644,5 +606,78 @@ export function registerContextRoutes(app: GetRouteHost, core: Scope): void {
     itemDetailRoute.path,
     itemDetailRoute.options,
     itemDetailRoute.handler as Parameters<GetRouteHost['get']>[2],
+  );
+
+  const exchangesRoute = defineRoute(
+    {
+      method: 'GET',
+      path: '/sessions/{session_id}/context/exchanges',
+      params: sessionParamsSchema,
+      querystring: summaryQuerySchema,
+      success: { data: contextExchangesResponseSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
+        [ErrorCode.SESSION_NOT_FOUND]: {},
+        ...sessionConflictErrors,
+      },
+      description: 'List the LLM requests of a session agent rebuilt from its wire records, with per-request token deltas and context events',
+      tags: ['sessions'],
+    },
+    async (req, reply) => {
+      try {
+        const { session_id } = req.params;
+        const { agent, resolvedAgentId } = await resolveAgent(core, session_id, req.query.agent_id);
+        reply.send(okEnvelope(await readSessionContextExchanges(session_id, resolvedAgentId, agent), req.id));
+      } catch (error) {
+        sendMappedError(reply, req, error);
+      }
+    },
+  );
+  app.get(
+    exchangesRoute.path,
+    exchangesRoute.options,
+    exchangesRoute.handler as Parameters<GetRouteHost['get']>[2],
+  );
+
+  const exchangeDetailRoute = defineRoute(
+    {
+      method: 'GET',
+      path: '/sessions/{session_id}/context/exchanges/{exchange_id}',
+      params: exchangeParamsSchema,
+      querystring: summaryQuerySchema,
+      success: { data: contextExchangeDetailSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
+        [ErrorCode.SESSION_NOT_FOUND]: {},
+        [ErrorCode.MESSAGE_NOT_FOUND]: {},
+        ...sessionConflictErrors,
+      },
+      description: 'Get the rebuilt items, tool audit, and delta from the previous request for one LLM request of a session agent',
+      tags: ['sessions'],
+    },
+    async (req, reply) => {
+      try {
+        const { session_id, exchange_id } = req.params;
+        const { agent } = await resolveAgent(core, session_id, req.query.agent_id);
+        const detail = await readSessionContextExchangeDetail(agent, exchange_id);
+        if (detail === undefined) {
+          reply.send({
+            code: ErrorCode.MESSAGE_NOT_FOUND,
+            msg: `Context exchange not found: ${exchange_id}`,
+            data: null,
+            request_id: req.id,
+          });
+          return;
+        }
+        reply.send(okEnvelope(detail, req.id));
+      } catch (error) {
+        sendMappedError(reply, req, error);
+      }
+    },
+  );
+  app.get(
+    exchangeDetailRoute.path,
+    exchangeDetailRoute.options,
+    exchangeDetailRoute.handler as Parameters<GetRouteHost['get']>[2],
   );
 }
