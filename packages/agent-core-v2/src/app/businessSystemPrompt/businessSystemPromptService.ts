@@ -1,18 +1,11 @@
-import {
-  KIMI_CODE_PROVIDER_NAME,
-  KIMI_REGION_PROFILES,
-  OAuthUnauthorizedError,
-  resolveKimiCodeRuntimeAuth,
-} from '@moonshot-ai/kimi-code-account';
+import { KIMI_CODE_PROVIDER_NAME, OAuthUnauthorizedError } from '@moonshot-ai/kimi-code-account';
 
 import { Disposable } from '#/_base/di/lifecycle';
 import { ILogService } from '#/_base/log/log';
 import { IOAuthService } from '#/features/auth/auth';
+import { resolveManagedKimiCodeAuth } from '#/features/auth/managedKimiCodeAuth';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
-import { kimiRegionEnv } from '#/app/region/regionService';
-import { isOAuthCatalogVendor } from '#/features/providerCatalog/catalog/provider/provider-definition';
-import type { OAuthRef } from '#/features/providerCatalog/catalog/provider/provider';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 import {
@@ -205,36 +198,8 @@ export class BusinessSystemPromptService
     return this.resolveManagedAuth()?.identityKey;
   }
 
-  private resolveManagedAuth(): {
-    readonly baseUrl: string;
-    readonly oauthRef: OAuthRef;
-    readonly identityKey: string;
-  } | undefined {
-    const provider = this.providers.getProviderConfig(KIMI_CODE_PROVIDER_NAME);
-    if (
-      provider === undefined ||
-      !isOAuthCatalogVendor(provider.type) ||
-      provider.oauth === undefined
-    ) {
-      return undefined;
-    }
-    const runtime = resolveKimiCodeRuntimeAuth({
-      configuredBaseUrl: provider.baseUrl,
-      configuredOAuthRef: provider.oauth,
-      env: kimiRegionEnv(this.bootstrap),
-    });
-    const baseUrl =
-      runtime.baseUrl ?? KIMI_REGION_PROFILES[this.oauth.getRegion()].baseUrl;
-    return {
-      baseUrl,
-      oauthRef: runtime.oauthRef,
-      identityKey: JSON.stringify([
-        baseUrl,
-        runtime.oauthRef.storage,
-        runtime.oauthRef.key,
-        runtime.oauthRef.oauthHost,
-      ]),
-    };
+  private resolveManagedAuth() {
+    return resolveManagedKimiCodeAuth(this.providers, this.oauth, this.bootstrap);
   }
 
   private invalidate(): void {
