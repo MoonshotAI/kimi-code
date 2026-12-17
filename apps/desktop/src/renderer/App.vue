@@ -44,7 +44,6 @@ import { AddWorkspaceDialog, WorkspaceEditDialog } from '@moonshot-ai/app-compon
 import { CliSessionImportDialog, ConfirmDialogHost, LinkCardHost, PastedTextDialog, WorktreeManageDialogHost, mountLinkCard, openPastedTextDialog, usePastedTextStats, type CliSessionImportDialogTrack } from '@moonshot-ai/app-components';
 import BrowserOverlayConfirmHost from './components/browser-overlay/BrowserOverlayConfirmHost.vue';
 import BrowserOverlayHostConfirm from './components/browser-overlay/BrowserOverlayHostConfirm.vue';
-import { StatusPanel } from '@moonshot-ai/app-components';
 import { MobileTopBar } from '@moonshot-ai/app-components';
 import MobileSwitcherSheet from './components/mobile/MobileSwitcherSheet.vue';
 import MobileSettingsSheet from './components/mobile/MobileSettingsSheet.vue';
@@ -76,8 +75,7 @@ import ServerAuthDialog from './components/ServerAuthDialog.vue';
 import { getCredential, initServerAuth, isAbsoluteLocalPath, onAuthRequired, pathRelativeTo, resolveLocalPath } from '@moonshot-ai/app-core/lib';
 import { clearEmbeddedServerCredential } from './lib/embeddedServerAuth';
 import { pickWorkspaceDirectoryWithFallback } from './lib/nativeWorkspacePicker';
-import type { AppConfig, OAuthRegion, ThinkingLevel } from './api/types';
-import { effectiveThinkingLevel } from '@moonshot-ai/app-core/lib';
+import type { AppConfig, OAuthRegion } from './api/types';
 import { isPurePreviewFile, modelDisplayName, subagentEffortSuffix } from '@moonshot-ai/app-core/lib';
 import { stripSkillPrefix, skillCommandArgs } from '@moonshot-ai/app-core/lib';
 import { TOWER_STATUS_PROMPT, TOWER_TEARDOWN_PROMPT } from '@moonshot-ai/app-core/lib';
@@ -274,7 +272,6 @@ const {
   working,
   queued,
   loadMoreMessagesError,
-  sessionCost,
   config,
   serverVersion,
   colorScheme,
@@ -371,13 +368,6 @@ function togglePinFromHeader(id: string): void {
 });
 
 usePageTitle({ title: desktopBridge ? 'Kimi Code' : client.documentBaseTitle });
-
-const statusPanelModel = computed(() =>
-  client.models.value.find((m) => m.id === client.status.value.modelId),
-);
-const statusPanelThinking = computed<ThinkingLevel>(() =>
-  effectiveThinkingLevel(statusPanelModel.value, client.thinking.value),
-);
 
 let appHeightRaf = 0;
 const writeAppViewportVars = createAppViewportVarsWriter(document.documentElement.style);
@@ -1490,7 +1480,6 @@ const {
   showMobileSettings,
   showLogin,
   showAddWorkspace,
-  showStatusPanel,
   showSettings,
   authRequired,
   showServerAuth,
@@ -2231,7 +2220,6 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
   }
   switch (cmd) {
     case '/new':
-    case '/clear':
       setSessionIntent('slash_command');
       handleCreateSession();
       break;
@@ -2247,12 +2235,6 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
       break;
     case '/undo':
       void client.undo();
-      break;
-    case '/status':
-      showStatusPanel.value = true;
-      break;
-    case '/login':
-      openLogin();
       break;
     default: {
       const space = cmd.indexOf(' ');
@@ -2900,22 +2882,6 @@ function openPr(url: string): void {
       @close="showSettings = false; settingsInitialTab = undefined; settingsBrowserSection = 'settings'"
     />
     </ErrorBoundary>
-
-    <!-- Status panel overlay (/status) — renders current client state -->
-    <StatusPanel
-      v-if="showStatusPanel"
-      :status="status"
-      :session-id="client.activeSessionId.value"
-      :thinking="statusPanelThinking"
-      :model="statusPanelModel"
-      :plan-mode="planMode"
-      :swarm-mode="swarmMode"
-      :tower-mode="client.towerMode.value"
-      :tower-enabled="towerEnabled"
-      :cost-usd="sessionCost"
-      @close="showStatusPanel = false"
-      @set-thinking="setThinking($event)"
-    />
 
     <WorkspaceEditDialog
       v-if="workspaceDialog"

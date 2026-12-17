@@ -279,9 +279,9 @@ describe('Composer inline slash menu', () => {
     ed.replaceTextRange({ start: 0, end: 0 }, trigger);
     await nextTick();
     const names = optionNames();
-    expect(names).toContain('clear');
+    expect(names).toContain('new');
     expect(names).toContain('plan');
-    expect(names).toContain('status');
+    expect(names).toContain('compact');
     expect(names).toContain('review');
     expect(names).toContain('release-notes');
   });
@@ -520,12 +520,12 @@ describe('Composer inline slash menu', () => {
 
     ed.replaceTextRange({ start: 0, end: ed.getText().length }, '/');
     await nextTick();
-    expect(optionNames()).toContain('clear');
+    expect(optionNames()).toContain('new');
     expect(optionNames()).toContain('review');
 
     ed.replaceTextRange({ start: 0, end: ed.getText().length }, '、');
     await nextTick();
-    expect(optionNames()).toContain('clear');
+    expect(optionNames()).toContain('new');
     expect(optionNames()).toContain('review');
   });
 

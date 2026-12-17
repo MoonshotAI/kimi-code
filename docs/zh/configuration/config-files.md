@@ -113,6 +113,7 @@ timeout = 5
 | [`models`](#models) | `table` | — | 模型别名表 |
 | [`thinking`](#thinking) | `table` | — | Thinking 模式默认参数 |
 | [`loop_control`](#loop-control) | `table` | — | Agent 循环控制参数 |
+| [`auto_review`](#auto-review) | `table` | — | "Ask When Needed" 和 "Never Ask" 模式下的实验性 LLM 复核 |
 | [`task`](#task) | `table` | — | 后台任务与 Tower Agent 运行参数；`background` 为 legacy 配置节名称 |
 | [`tools`](#tools) | `table` | — | 全局工具开关 |
 | [`skills`](#skills) | `table` | — | 按名称或路径禁用 Skill |
@@ -380,6 +381,28 @@ Anthropic 官方 SDK 会拒绝预计生成时间超过 10 分钟的非流式请�
 
 重试仅针对瞬时故障：连接错误、超时、HTTP 429 限流和 5xx 服务端错误。账户额度耗尽或余额不足导致的 429 不会重试，会立即失败：在充值之前重试不可能成功。
 
+## `auto_review`
+
+`auto_review` 配置 "Ask When Needed" 和 "Never Ask" 模式下对 `Bash` 和 MCP 工具调用的实验性工具审批复核，默认关闭。设置 `KIMI_CODE_EXPERIMENTAL_AUTO_REVIEW=1`、在 `[experimental.cli]` / `[experimental.desktop]` 下设置 `auto_review = true`，或在 `/lab` 与设置 > 实验室中开启**工具审批复核**即可启用。
+
+| 字段 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `model` | `string` | 主模型 | 独立复核请求使用的模型别名 |
+| `effort` | `string` | — | 复核请求的 Thinking 档位，必须是复核模型支持的档位，否则报配置错误 |
+| `timeout_ms` | `integer` | `30000` | 复核截止时间（毫秒），范围 `1000` 到 `120000` |
+
+只复核 `Bash` 和 MCP 工具调用中、未被显式规则放行且静态分析无法确认安全的调用（包括未命中规则的危险命令和普通写命令）；`Edit`、`Write` 等其他内置工具不参与复核，沿用当前权限模式的静态结果。你配置的 `allow` 规则、本会话已批准的调用、组织受管策略（managed policy）中的 `allow` 规则，以及静态可确认只读的 `Bash` 命令会直接放行，不再触发内置护栏或复核。组织受管策略中的 `ask` 规则始终直接请你确认，不交给复核模型；你显式配置的 `ask` 规则在 "Ask When Needed" 模式下同样直接请你确认（即使命中危险命令），在 "Never Ask" 模式下则交给复核模型审查。复核结果为 `allow` 时直接执行；为 `deny` 时在 "Ask When Needed" 和 "Never Ask" 模式下均直接拒绝执行并返回错误，交由主 Agent 继续处理；为 `escalate`（用户指令范围有歧义或动作影响难以单凭上下文定性）、配置或鉴权错误，或复核模型被[受管策略](./managed-policy.md)禁止时，"Ask When Needed" 模式转人工确认，"Never Ask" 模式不执行工具并返回错误，引导主 Agent 优先改用更收敛的安全做法或在回复中向你确认。如果复核因超时、限流、服务异常、返回格式非法或请求超出模型窗口而暂时不可用，Kimi Code 会提示警告并回退到各模式原有的审批规则（例如 `kimi -p` 按原有规则直接放行）。
+
+复核模型的系统提示词会包含当前组织受管指令；复核模型还会收到当前工作目录、当前的 AGENTS.md 快照、压缩后仍在上下文里的用户和父级指令（每条用户指令附带它所回复的上一条 Agent 回复，最多取末尾 2000 个字符）、压缩摘要（仅用于保留显式边界，不作为放行授权）、已完成的历史工具调用（含用户人工批准标记；`Edit` 调用的 `old_string` 最多取前 3000 个字符，`new_string` 完整保留），以及待审工具的完整参数与目标目录的 Git 工作树状态（仅探测工作区和已批准附加目录内的路径）。工具输出文本和媒体不会发送。请求超出模型窗口时，这次复核失败。
+
+复核请求的 Thinking 档位独立于主循环与全局 `[thinking]` 配置，也不会借用 `[secondary_model]`。设置了 `effort` 时按它请求；未设置时，支持 Thinking 的复核模型默认使用除 `off` 外的最低档（仅支持开关的模型为 `on`，不支持 Thinking 的模型为 `off`），不受 `[thinking].enabled = false` 或 `[thinking].effort` 影响。档位越高复核越慢，频繁超时时可调低 `effort` 或调大 `timeout_ms`。
+
+```toml
+[auto_review]
+model = "kimi-code/kimi-for-coding-highspeed"
+timeout_ms = 30000
+```
+
 ## `token_counting`
 
 `token_counting` 决定对外上报的上下文 token 计数，即上下文大小显示所基于的值。内部逻辑（自动压缩触发、预算、超限退避）始终同时使用供应商实测与估算，不受本配置影响。
@@ -632,7 +655,7 @@ api_key = "sk-xxx"
 
 ## `permission`
 
-`permission` 设置会话启动时自动加载的权限规则，控制 Agent 调用工具时是否需要用户确认。规则用 `[[permission.rules]]` 数组表写出。命中的 `deny` 规则优先于 `ask` 规则，`ask` 规则优先于 `allow` 规则。
+`permission` 设置会话启动时自动加载的权限规则，控制 Agent 调用工具时是否需要用户确认。规则用 `[[permission.rules]]` 数组表写出。命中的 `deny` 规则优先于 `ask` 规则，`ask` 规则优先于 `allow` 规则。显式 `allow` 规则以及在审批弹窗中选择 "Approve for this session" 记住的精确调用优先于内置护栏（危险命令、敏感文件、git 控制路径），命中后直接放行；"Never Ask" 模式下你自己的 `ask` 规则会被自动批准覆盖。
 
 用户规则在会话启动时从用户 `config.toml` 加载。为兼容旧配置，用户 `config.toml` 中的 `turn-override` 和 `session-runtime` 规则会静默忽略，不产生警告。
 

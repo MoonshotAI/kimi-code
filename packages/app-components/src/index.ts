@@ -58,7 +58,6 @@ export { default as TableSelectionContextMenu } from './chat/TableSelectionConte
 export { default as SideChatPanel } from './chat/SideChatPanel.vue';
 export { default as JumpToBottomPill } from './chat/JumpToBottomPill.vue';
 export { default as StatusGlyph, type StatusGlyphStatus } from './chat/StatusGlyph.vue';
-export { default as StatusPanel } from './chat/StatusPanel.vue';
 export { default as ThinkingBlock } from './chat/ThinkingBlock.vue';
 export { default as CompactionPanel } from './chat/CompactionPanel.vue';
 export { default as ToolCall } from './chat/ToolCall.vue';

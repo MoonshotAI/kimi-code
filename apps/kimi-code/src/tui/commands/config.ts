@@ -4,6 +4,7 @@ import {
   isKimiError,
   type BetaMasterSwitchState,
   type ExperimentalFeatureState,
+  type KimiConfig,
   type ModelAlias,
   type PermissionMode,
   type Session,
@@ -846,6 +847,29 @@ export async function showExperimentsPanel(host: SlashCommandHost): Promise<void
   mountExperimentsPanel(host, features, betaState);
 }
 
+const AUTO_REVIEW_FALLBACK_NOTICE_TITLE = 'Tool approval review will use your main model';
+const AUTO_REVIEW_FALLBACK_NOTICE_DETAIL =
+  'Run /login to use the default Kimi Code review setup, or customize `[auto_review]` in config.toml.';
+
+async function shouldShowAutoReviewFallbackNotice(
+  host: SlashCommandHost,
+  config: KimiConfig | undefined,
+): Promise<boolean> {
+  const configuredModel = config?.autoReview?.model;
+  if (typeof configuredModel === 'string' && configuredModel.trim().length > 0) {
+    return false;
+  }
+  if (typeof host.harness.auth?.status === 'function') {
+    const status = await host.harness.auth.status(DEFAULT_OAUTH_PROVIDER_NAME).catch(() => undefined);
+    const hasToken =
+      status?.providers.some(
+        (entry) => entry.providerName === DEFAULT_OAUTH_PROVIDER_NAME && entry.hasToken,
+      ) ?? false;
+    return !hasToken;
+  }
+  return config?.providers?.[DEFAULT_OAUTH_PROVIDER_NAME]?.oauth === undefined;
+}
+
 export async function applyExperimentalFeatureChanges(
   host: SlashCommandHost,
   changes: readonly ExperimentalFeatureDraftChange[],
@@ -864,7 +888,9 @@ export async function applyExperimentalFeatureChanges(
   }
 
   try {
-    await host.harness.setConfig({ experimental: { cli: experimentalBucket } });
+    const updatedConfig = await host.harness.setConfig({
+      experimental: { cli: experimentalBucket },
+    });
     const [features, betaState] = await Promise.all([
       host.harness.getExperimentalFeatures(),
       host.harness.getExperimentalBetaState?.(),
@@ -920,6 +946,17 @@ export async function applyExperimentalFeatureChanges(
           );
         }
       }
+    }
+
+    const enabledAutoReview = changes.some(
+      (change) => change.id === 'auto_review' && change.enabled,
+    );
+    if (
+      enabledAutoReview &&
+      featureById.get('auto_review')?.enabled !== false &&
+      (await shouldShowAutoReviewFallbackNotice(host, updatedConfig))
+    ) {
+      host.showNotice(AUTO_REVIEW_FALLBACK_NOTICE_TITLE, AUTO_REVIEW_FALLBACK_NOTICE_DETAIL);
     }
 
     const betaChange = changes.find((change) => change.id === BETA_MASTER_CONFIG_KEY);
