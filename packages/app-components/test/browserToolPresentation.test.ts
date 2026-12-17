@@ -14,6 +14,8 @@ import {
   isBrowserTool,
 } from '../src/chat/tool-calls/browserToolPresentation';
 
+const locales = [{ language: 'zh', locale: zh }, { language: 'en', locale: en }];
+
 function translate(locale = zh) {
   return (key: string, params: Record<string, string | number> = {}) => {
     let value: unknown = { tools: locale };
@@ -143,7 +145,7 @@ it('distinguishes visible tab switching from taking control in both locales', ()
 
 
 describe('browser approval presentation', () => {
-  it.each([zh, en])('provides approval wording for every browser action in both languages', locale => {
+  it.each(locales)('provides approval wording for every browser action in $language', ({ locale }) => {
     for (const action of Object.values(locale.browser.actions)) {
       expect(action.approval).toBeTruthy();
       expect(action.approval).not.toBe(action.running);
@@ -188,7 +190,7 @@ describe('browser approval presentation', () => {
   });
 });
 
-it.each([zh, en])('does not present a guarded-click miss as a successful click', locale => {
+it.each(locales)('does not present a guarded-click miss as a successful click in $language', ({ locale }) => {
   const missed = tool('page.visual.click_if_interactive', { x: 30, y: 40 }, { ok: true, click: { outcome: 'no_target', nearby: [{ ref: 'e1', name: 'Save' }] } });
   const presentation = browserToolPresentation(missed, {}, translate(locale));
   expect(presentation.label).toBe(locale.browser.noClickTarget);

@@ -2629,11 +2629,25 @@
                   "minimum": 1,
                   "type": "integer"
                 },
+                "max_output_size": {
+                  "maximum": 9007199254740991,
+                  "minimum": 1,
+                  "type": "integer"
+                },
                 "name": {
+                  "type": "string"
+                },
+                "off_effort": {
                   "type": "string"
                 },
                 "reasoning": {
                   "type": "boolean"
+                },
+                "support_efforts": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 }
               },
               "required": [
@@ -5543,6 +5557,10 @@
               "type": "integer"
             },
             "model": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "off_effort": {
               "minLength": 1,
               "type": "string"
             },
