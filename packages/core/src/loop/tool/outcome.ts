@@ -20,7 +20,6 @@ export function toolOutcomeMessage(
   return createToolMessage(toolCall.id, result.content, {
     source: 'tool',
     isError: failed ? true : undefined,
-    stopTurn: 'stopTurn' in result && result.stopTurn === true ? true : undefined,
     detached,
     durationMs: 'durationMs' in result ? result.durationMs : undefined,
   });

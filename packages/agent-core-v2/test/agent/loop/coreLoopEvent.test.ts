@@ -619,7 +619,7 @@ describe('subscribeLegacyTurnEvents', () => {
         type: 'llm.delta.part',
         turnId: 9,
         step: 1,
-        part: { type: 'tool_call_part', index: 0, argumentsPart: '"*.ts"}' },
+        part: { type: 'tool_call_part', index: 0, toolCallId: 'call-1', argumentsPart: '"*.ts"}' },
       });
       projector.emit({ type: 'step.started', turnId: 9, step: 2, stepId: 's9-2' });
       projector.emit({

@@ -34,6 +34,10 @@ const sessionInfoHeadingSource = readFileSync(
   resolve(__dirname, '../../src/renderer/components/chat/session-info-heading.css'),
   'utf8',
 );
+const markdownWideTableStyle = readFileSync(
+  resolve(__dirname, '../../../../packages/app-components/src/chat/markdown-wide-table.css'),
+  'utf8',
+);
 
 const store = vi.hoisted(() => ({
   rows: vi.fn(),
@@ -1000,6 +1004,7 @@ describe('SessionInfoPanel', () => {
   it('keeps compact clickable while a turn is running and reflects queued and compacting phases', async () => {
     useContextInspector().setContextInspectorEnabled(true);
     const compact = vi.fn();
+    const cancelCompact = vi.fn();
     store.rows.mockReturnValue([readyRow()]);
     store.foldersForSession.mockReturnValue([{ path: '/repo/a', primary: true }]);
     store.contextState.mockReturnValue({
@@ -1021,7 +1026,7 @@ describe('SessionInfoPanel', () => {
     });
     host = document.createElement('div');
     document.body.append(host);
-    app = createApp({ render: () => h(SessionInfoPanel, { ...props, onCompact: compact }) });
+    app = createApp({ render: () => h(SessionInfoPanel, { ...props, onCompact: compact, onCancelCompact: cancelCompact }) });
     app.use(createKimiI18n({ locale: 'zh' }));
     app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
     app.mount(host);
@@ -1033,12 +1038,15 @@ describe('SessionInfoPanel', () => {
     btn().click();
     expect(compact).toHaveBeenCalledOnce();
 
-    props.compactPhase = resolveCompactPhase(null, [{ kind: 'compact' }]);
+    props.compactPhase = resolveCompactPhase(null, { promptId: 'p_compact' });
     await nextTick();
-    expect(btn().disabled).toBe(true);
+    expect(btn().disabled).toBe(false);
     expect(btn().textContent?.trim()).toBe('等待压缩');
+    btn().click();
+    expect(cancelCompact).toHaveBeenCalledOnce();
+    expect(compact).toHaveBeenCalledOnce();
 
-    props.compactPhase = resolveCompactPhase({ status: 'running' }, [{ kind: 'compact' }]);
+    props.compactPhase = resolveCompactPhase({ status: 'running' }, { promptId: 'p_compact' });
     await nextTick();
     expect(btn().disabled).toBe(true);
     expect(btn().getAttribute('aria-busy')).toBe('true');
@@ -1125,8 +1133,10 @@ describe('Wide table session info layout', () => {
     { name: 'ChatPane', source: chatPaneSource },
     { name: 'TurnFold', source: turnFoldSource },
   ])('keeps the expanded minimum width within its maximum in $name', ({ source }) => {
-    expect(source).toContain('min-width: min(100%, var(--md-table-wide-width));');
+    expect(source).toContain('<style scoped src="./markdown-wide-table.css"></style>');
     expect(source).not.toContain('--chat-table-inline-reserve');
+    expect(markdownWideTableStyle).toContain('min-width: min(100%, var(--md-table-wide-width));');
+    expect(markdownWideTableStyle).not.toContain('--chat-table-inline-reserve');
   });
 
   it('lets expanded tables and their actions escape the open fold clip boundary', () => {

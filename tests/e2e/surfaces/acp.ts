@@ -46,6 +46,7 @@ import {
   namesFile,
   PERMISSION_MODE_NAMES,
   QUESTION_PENDING,
+  UnexpectedTranscriptText,
   waitOutcome,
   wantedOutput,
   describeChanges,
@@ -282,19 +283,8 @@ export function repliesOf(updates: readonly SessionUpdate[]): string[] {
   return entriesOf(updates).flatMap((entry) => (entry.kind === 'reply' ? [entry.text] : []));
 }
 
-function userTextsOf(updates: readonly SessionUpdate[]): string[] {
-  const texts: string[] = [];
-  let open = false;
-  for (const update of updates) {
-    if (update.sessionUpdate === 'user_message_chunk') {
-      const text = update.content.type === 'text' ? update.content.text : '';
-      texts.push(`${open ? (texts.pop() ?? '') : ''}${text}`);
-      open = true;
-    } else {
-      open = false;
-    }
-  }
-  return texts;
+export function userTextsOf(updates: readonly SessionUpdate[]): string[] {
+  return updates.flatMap((update) => update.sessionUpdate === 'user_message_chunk' && update.content.type === 'text' ? [update.content.text] : []);
 }
 
 function approvalTexts(toolCall: ToolCallUpdate): string[] {
@@ -526,8 +516,14 @@ class AcpDriver implements SurfaceDriver<'acp'> {
     return { sessionId: this.sessionId };
   }
 
-  async expectTranscript(text: string): Promise<void> {
+  async expectTranscript(text: string, expectedCount: 0 | 1 = 1): Promise<void> {
     const count = (): number => this.conversation().reduce((sum, entry) => sum + entry.split(text).length - 1, 0);
+    if (expectedCount === 0) {
+      await this.settledForSessions('expectTranscript()');
+      const times = count();
+      if (times > 0) throw new UnexpectedTranscriptText(text, times, this.conversation().join('\n'));
+      return;
+    }
     const state = await this.wait(`${JSON.stringify(text)} in the conversation`, () => {
       if (count() > 0) return 'shown' as const;
       return this.turnOver() ? ('over' as const) : undefined;

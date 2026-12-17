@@ -1,7 +1,8 @@
 import { TIMEOUTS, WaitTimeoutError } from '@moonshot-ai/testkit/fixtures';
 import { expect, test } from '@playwright/test';
 
-import { sessionMismatch, waitForSidebarSessions } from '../surfaces/session-list';
+import type { SessionBadge } from '../support/verbs';
+import { sessionMismatch, waitForSessionBadge, waitForSidebarSessions } from '../surfaces/session-list';
 
 test('session order is immaterial but each copy of a title counts', () => {
   expect(sessionMismatch([], [])).toBeUndefined();
@@ -41,4 +42,44 @@ test('missing or unreadable evidence cannot satisfy either session assertion', a
   const frames = [['B'], 'closed' as const, ['A']];
   await expect(waitForSidebarSessions(['A'], async () => frames.shift(), TIMEOUTS.wait)).rejects.toThrow(/^The page closed/);
   expect(frames).toEqual([['A']]);
+});
+
+test('a background session can finish after two unchanged empty readings without showing a spinner', async () => {
+  const frames: SessionBadge[][] = [[], [], [], ['unread'], []];
+  await waitForSessionBadge('Background', 'unread', async () => {
+    const marks = frames.shift();
+    return marks && { marks, open: false };
+  }, async () => true, TIMEOUTS.wait);
+  expect(frames).toEqual([[]]);
+});
+
+test('opening a session can clear its unread mark after the foreground becomes idle', async () => {
+  const frames: SessionBadge[][] = [['unread'], ['unread'], [], ['unread']];
+  await waitForSessionBadge('Opened', 'none', async () => {
+    const marks = frames.shift();
+    return marks && { marks, open: true };
+  }, async () => true, TIMEOUTS.wait);
+  expect(frames).toEqual([['unread']]);
+  await expect(waitForSessionBadge('Opened', 'none', async () => ({ marks: ['unread'], open: true }), async () => true, 0))
+    .rejects.toThrow('but it shows unread');
+});
+
+test('a missing or wrong background badge still fails with the last observed state', async () => {
+  await expect(waitForSessionBadge('Background', 'unread', async () => ({ marks: [], open: false }), async () => true, 0))
+    .rejects.toThrow('but it shows no mark');
+  await expect(waitForSessionBadge('Background', 'unread', async () => ({ marks: ['approval'], open: false }), async () => true, 0))
+    .rejects.toThrow('but it shows approval');
+});
+
+test('a missing session or a closed page cannot prove that a badge has cleared', async () => {
+  await expect(waitForSessionBadge('Background', 'none', async () => undefined, async () => false, 0))
+    .rejects.toBeInstanceOf(WaitTimeoutError);
+  await expect(waitForSessionBadge('Background', 'none', async () => 'closed', async () => false, 0))
+    .rejects.toThrow(/^The page closed/);
+  await waitForSessionBadge('Background', 'none', async () => ({ marks: [], open: false }), async () => true, 0);
+});
+
+test('a busy foreground cannot establish a missing mark on the open session', async () => {
+  await expect(waitForSessionBadge('Open', 'approval', async () => ({ marks: [], open: true }), async () => false, 0))
+    .rejects.toBeInstanceOf(WaitTimeoutError);
 });

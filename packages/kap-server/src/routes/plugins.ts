@@ -23,7 +23,7 @@ import {
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
-import { defineRoute } from '../middleware/defineRoute';
+import { defineRoute, type GetRouteHost, type PostRouteHost } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
   installPluginRequestSchema,
@@ -45,24 +45,7 @@ import {
 } from '../protocol/rest-plugin';
 import { type ActionTable, dispatchAction } from './action-dispatch';
 
-interface PluginsRouteHost {
-  get(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> },
-    handler: (
-      req: { id: string; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-  post(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> },
-    handler: (
-      req: { id: string; body: unknown; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-}
+type PluginsRouteHost = GetRouteHost & PostRouteHost;
 
 const pluginActions: ActionTable<'enable' | 'disable' | 'remove', PluginActionExtra> = {
   enable: { handle: enablePluginAction },

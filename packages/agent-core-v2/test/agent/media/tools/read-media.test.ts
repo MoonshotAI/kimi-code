@@ -38,12 +38,7 @@ import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDo
 import { makeSessionContext } from '#/session/sessionContext/sessionContext';
 import { AgentStateService } from '#/agent/state/agentStateService';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
-import {
-  ToolAccesses,
-  type ExecutableToolContext,
-  type ExecutableToolResult,
-  type ToolExecution,
-} from '#/tool/toolContract';
+import { ToolAccesses } from '#/tool/toolContract';
 import { EventBusService } from '#/app/event/eventBusService';
 import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import type { Model } from '#/features/providerCatalog/catalog/model/catalog';
@@ -53,6 +48,12 @@ import { sniffImageDimensions } from '#/agent/media/file-type';
 import { stubAgentContext } from '../../agentContext/stubs';
 import { stubFlag } from '../../../app/flag/stubs';
 import { ProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
+import {
+  prepareNativeTool,
+  runNativeTool,
+  startNativeTool,
+  type NativeToolRunResult,
+} from '../../../tools/fixtures/execute-tool';
 
 const WORKSPACE: WorkspaceConfig = { workspaceDir: '/workspace', additionalDirs: [] };
 
@@ -224,20 +225,16 @@ function makeTool(
 async function execute(
   tool: ReadMediaFileTool,
   args: ReadMediaFileInput,
-): Promise<ExecutableToolResult> {
-  const execution = await tool.resolveExecution(args);
-  if (!('execute' in execution)) {
-    return execution;
-  }
-  const ctx: ExecutableToolContext = {
+): Promise<NativeToolRunResult> {
+  return runNativeTool(tool, {
     turnId: 1,
     toolCallId: 'call_media',
+    args,
     signal: new AbortController().signal,
-  };
-  return execution.execute(ctx);
+  });
 }
 
-function outputParts(result: ExecutableToolResult): ContentPart[] {
+function outputParts(result: NativeToolRunResult): ContentPart[] {
   expect(result.isError).toBeFalsy();
   expect(Array.isArray(result.output)).toBe(true);
   return result.output as ContentPart[];
@@ -250,7 +247,7 @@ function mediaUrl(part: ContentPart | undefined): string {
   return mediaUrlOf(part);
 }
 
-function noteText(result: ExecutableToolResult): string {
+function noteText(result: NativeToolRunResult): string {
   expect(typeof result.note).toBe('string');
   return result.note as string;
 }
@@ -290,12 +287,10 @@ describe('ReadMediaFileTool', () => {
       properties: { path: { type: 'string' } },
     });
 
-    const execution = (await tool.resolveExecution({ path: '/workspace/sample.png' })) as Extract<
-      ToolExecution,
-      { execute: unknown }
-    >;
-    expect(execution.accesses).toEqual(ToolAccesses.readFile('/workspace/sample.png'));
-    expect(execution.approvalRule).toBe('ReadMediaFile(/workspace/sample.png)');
+    const preparation = await prepareNativeTool(tool, { path: '/workspace/sample.png' });
+    if (preparation === undefined) throw new Error('expected runnable preparation');
+    expect(preparation.prepared.accesses).toEqual(ToolAccesses.readFile('/workspace/sample.png'));
+    expect(preparation.prepared.approvalRule).toBe('ReadMediaFile(/workspace/sample.png)');
   });
 
   it('describes media support without model capability claims', () => {
@@ -370,7 +365,6 @@ describe('ReadMediaFileTool', () => {
     const stored = await store.get(url);
     expect(stored?.mimeType).toBe('image/png');
     expect(Buffer.from(stored!.bytes)).toEqual(big);
-
     const fullResult = await execute(
       makeTool({ '/workspace/big.png': { data: big } }, undefined, store),
       { path: '/workspace/big.png', full_resolution: true },
@@ -402,12 +396,12 @@ describe('ReadMediaFileTool', () => {
     const wideResult = await execute(tool, { path: '/workspace/wide.png' });
     const wideUrl = mediaUrl(outputParts(wideResult)[1]);
     expect(wideUrl).toMatch(/^kimi-file:\/\/f_[0-9a-f]+$/);
-    expect(Buffer.from((await store.get(wideUrl))!.bytes)).toEqual(wide);
+    expect(Buffer.from((await store.get(wideUrl))!.bytes).equals(wide)).toBe(true);
 
     const oversizedResult = await execute(tool, { path: '/workspace/oversized.png' });
     const oversizedUrl = mediaUrl(outputParts(oversizedResult)[1]);
     expect(oversizedUrl).toMatch(/^kimi-file:\/\/f_[0-9a-f]+$/);
-    expect(Buffer.from((await store.get(oversizedUrl))!.bytes)).toEqual(oversized);
+    expect(Buffer.from((await store.get(oversizedUrl))!.bytes).equals(oversized)).toBe(true);
   });
 
   it('stores default reads above the safe decode allocation without decoding at tool time', async () => {
@@ -434,7 +428,7 @@ describe('ReadMediaFileTool', () => {
       region: { x: 0, y: 0, width: 100, height: 100 },
     });
 
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       isError: true,
       output:
         'Image is too large to process safely for region or full_resolution (67108865 bytes; safe decode limit 67108864 bytes). ' +
@@ -581,7 +575,7 @@ describe('ReadMediaFileTool', () => {
       full_resolution: true,
     });
 
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       isError: true,
       output:
         'Image is too large to process safely for region or full_resolution (67108865 bytes; safe decode limit 67108864 bytes). ' +
@@ -740,17 +734,20 @@ describe('ReadMediaFileTool', () => {
       undefined,
       store,
     );
-    const execution = await tool.resolveExecution({ path: '/workspace/clip.mp4' });
-    if (!('execute' in execution)) throw new Error('Expected an executable tool call');
-
-    const pending = execution.execute({ turnId: 1, toolCallId: 'call_media', signal: controller.signal });
+    const handler = startNativeTool(tool, {
+      turnId: 1,
+      toolCallId: 'call_media',
+      args: { path: '/workspace/clip.mp4' },
+      signal: controller.signal,
+    });
     await vi.waitFor(() => {
       expect(put).toHaveBeenCalledOnce();
     });
     controller.abort();
 
-    expect(put.mock.calls[0]?.[0].signal).toBe(controller.signal);
-    await expect(pending).rejects.toThrow('storage cancelled');
+    expect(put.mock.calls[0]?.[0].signal?.aborted).toBe(true);
+    const result = await handler.wait();
+    expect(result.outcome.type).toBe('aborted');
   });
 
   it('reads stored video bytes and metadata for deferred resolution', async () => {
@@ -1092,10 +1089,14 @@ describe('AgentMediaToolsRegistrar', () => {
     bindModel('vision-model', capabilities({ image_in: true, video_in: false }));
     setEnvironmentAvailable(false);
     const tool = registry.resolve('ReadMediaFile');
-    expect(tool).toBeDefined();
-    const execution = await tool!.resolveExecution({ path: 'kimi-file://f_picture', region });
-    if (execution.isError === true) throw new Error('expected runnable attachment read');
-    const result = await execution.execute({ turnId: 1, toolCallId: 'image', signal: new AbortController().signal });
+    expect(tool).toBeInstanceOf(ReadMediaFileTool);
+    if (!(tool instanceof ReadMediaFileTool)) throw new Error('expected a ReadMediaFile tool');
+    const result = await runNativeTool(tool, {
+      turnId: 1,
+      toolCallId: 'image',
+      args: { path: 'kimi-file://f_picture', region },
+      signal: new AbortController().signal,
+    });
     expect(result.isError).not.toBe(true);
     expect(outputParts(result).some((part) => part.type === 'image_url')).toBe(true);
   });

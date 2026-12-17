@@ -8,7 +8,7 @@ import { ISessionEventBus } from '@moonshot-ai/agent-core-v2/app/event/eventBus'
 import { ISessionManager } from '@moonshot-ai/agent-core-v2/app/sessionManager/sessionManager';
 import { IAgentLifecycleService } from '@moonshot-ai/agent-core-v2/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '@moonshot-ai/agent-core-v2/session/sessionContext/sessionContext';
-import { SubagentSpawned } from '@moonshot-ai/agent-core-v2/session/subagent/mirrorAgentRun';
+import { SubagentSpawned } from '@moonshot-ai/agent-core-v2/features/subagent/session/mirrorAgentRun';
 
 import { IHostBrowser, type ISessionHostBrowserService } from './browser-host-contract';
 

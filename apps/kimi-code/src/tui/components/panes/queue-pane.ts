@@ -2,13 +2,14 @@ import { truncateToWidth, visibleWidth } from '@moonshot-ai/pi-tui';
 import type { ModelAlias } from '@moonshot-ai/kimi-code-sdk';
 
 import { SELECT_POINTER } from '../../constant/symbols';
-import { isQueuedCompactionBarrier, type QueuedMessage } from '../../types';
+import { isQueuedCompactionBarrier, type QueuedMessage, type ScheduledCompaction } from '../../types';
 import { modelDisplayName } from '../dialogs/model-selector';
 import { DockSection, type DockPart } from '#/tui/components/chrome/dock-section';
 import { currentTheme } from '#/tui/theme';
 
 export interface QueuePaneOptions {
   readonly messages: readonly QueuedMessage[];
+  readonly scheduledCompaction?: ScheduledCompaction;
   readonly isCompacting: boolean;
   readonly isStreaming: boolean;
   readonly canSteerImmediately: boolean;
@@ -19,13 +20,15 @@ const ELLIPSIS = '…';
 
 export class QueuePaneComponent extends DockSection {
   private messages: readonly QueuedMessage[] = [];
+  private scheduledCompaction: ScheduledCompaction | undefined;
   private availableModels: Record<string, ModelAlias> = {};
   private hint: string | undefined;
 
   setOptions(options: QueuePaneOptions): void {
     this.messages = options.messages;
+    this.scheduledCompaction = options.scheduledCompaction;
     this.availableModels = options.availableModels ?? {};
-    if (options.messages.length === 0) {
+    if (options.messages.length === 0 && options.scheduledCompaction === undefined) {
       this.hint = undefined;
       return;
     }
@@ -38,6 +41,10 @@ export class QueuePaneComponent extends DockSection {
       this.layout !== undefined && options.messages.length > this.layout.maxBodyRows
         ? `${String(options.messages.length)} queued · `
         : '';
+    if (options.messages.length === 0 && options.scheduledCompaction !== undefined) {
+      this.hint = '  ↑ to withdraw · esc to cancel scheduled /compact';
+      return;
+    }
     this.hint =
       options.isCompacting && !options.isStreaming
         ? `  ${count}↑ to edit · will send after compaction`
@@ -47,18 +54,27 @@ export class QueuePaneComponent extends DockSection {
   }
 
   protected renderPart(part: DockPart, width: number): string[] {
-    if (this.messages.length === 0) return [];
+    if (this.messages.length === 0 && this.scheduledCompaction === undefined) return [];
     switch (part) {
       case 'head':
         return [currentTheme.fg('border', '─'.repeat(width))];
-      case 'body':
-        return this.messages.map((item) => renderItem(item, width, this.availableModels));
+      case 'body': {
+        const scheduled = this.scheduledCompaction;
+        const scheduledRows = scheduled === undefined ? [] : [renderScheduledCompaction(scheduled, width)];
+        return [...scheduledRows, ...this.messages.map((item) => renderItem(item, width, this.availableModels))];
+      }
       case 'foot':
         return this.hint === undefined
           ? []
           : [currentTheme.fg('textDim', truncateToWidth(this.hint, width, ELLIPSIS))];
     }
   }
+}
+
+function renderScheduledCompaction(scheduled: ScheduledCompaction, width: number): string {
+  const suffix = scheduled.instruction === undefined ? '' : `: ${scheduled.instruction.replaceAll(/\s+/g, ' ').trim()}`;
+  const text = truncateToWidth(`Scheduled /compact after current turn${suffix}`, Math.max(1, width - 4), ELLIPSIS);
+  return currentTheme.fg('textDim', `  ${text}`);
 }
 
 function renderItem(

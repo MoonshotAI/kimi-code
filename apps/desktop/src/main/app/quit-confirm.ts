@@ -38,6 +38,8 @@ interface QuitConfirmStrings {
   detailBoth: string;
   cancel: string;
   quit: string;
+  restartTitle: string;
+  restartConfirm: string;
   updateTitle: string;
   updateDetail: string;
   updateDetailSessions: string;
@@ -55,6 +57,8 @@ const QUIT_CONFIRM_STRINGS: Record<TrayLocale, QuitConfirmStrings> = {
     detailBoth: '还有会话在进行，退出会中断它们；远程控制正在运行，退出客户端会停止远程控制',
     cancel: '取消',
     quit: '退出',
+    restartTitle: '重启 Kimi Code？',
+    restartConfirm: '重启',
     updateTitle: '重启并更新 Kimi Code？',
     updateDetail: '还有会话在进行，重启会中断它们。',
     updateDetailSessions: '以下会话正在进行，重启会中断它们：',
@@ -71,6 +75,8 @@ const QUIT_CONFIRM_STRINGS: Record<TrayLocale, QuitConfirmStrings> = {
       'Sessions are still in progress and will be interrupted. Remote Control is also running — quitting the app will stop it',
     cancel: 'Cancel',
     quit: 'Quit',
+    restartTitle: 'Restart Kimi Code?',
+    restartConfirm: 'Restart',
     updateTitle: 'Restart and update Kimi Code?',
     updateDetail: 'Sessions are still in progress on this machine and will be interrupted by the restart.',
     updateDetailSessions: 'These sessions are still in progress and will be interrupted by the restart:',
@@ -164,7 +170,7 @@ async function queryBusySessions(
 ): Promise<{ busy: boolean; sessions: BusySession[] }> {
   const [payload, sessions] = await Promise.all([
     requestJson(busySessionsUrl(origin), token),
-    purpose === 'update' ? listSessionsToShow(origin, token) : Promise.resolve<BusySession[]>([]),
+    purpose !== 'quit' ? listSessionsToShow(origin, token) : Promise.resolve<BusySession[]>([]),
   ]);
   return { busy: hasBusySession(payload) || sessions.length > 0, sessions };
 }
@@ -316,13 +322,24 @@ function updateRestartDetail(locale: TrayLocale, prompt: QuitConfirmPrompt): str
 
 function quitConfirmDialogOptions(locale: TrayLocale, prompt: QuitConfirmPrompt): MessageBoxOptions {
   const strings = quitConfirmStrings(locale);
-  const update = prompt.purpose === 'update';
   const checkboxLabel = offersSessionContinue(prompt) ? strings.updateContinueSessions : undefined;
+  const message =
+    prompt.purpose === 'update'
+      ? strings.updateTitle
+      : prompt.purpose === 'restart'
+        ? strings.restartTitle
+        : strings.title;
+  const confirmLabel =
+    prompt.purpose === 'update'
+      ? strings.updateConfirm
+      : prompt.purpose === 'restart'
+        ? strings.restartConfirm
+        : strings.quit;
   return {
     type: 'warning',
-    message: update ? strings.updateTitle : strings.title,
-    detail: update ? updateRestartDetail(locale, prompt) : quitConfirmDetail(locale, prompt.reasons),
-    buttons: [strings.cancel, update ? strings.updateConfirm : strings.quit],
+    message,
+    detail: prompt.purpose === 'quit' ? quitConfirmDetail(locale, prompt.reasons) : updateRestartDetail(locale, prompt),
+    buttons: [strings.cancel, confirmLabel],
     defaultId: 0,
     cancelId: 0,
     noLink: true,
@@ -385,6 +402,11 @@ export async function shouldBlockQuit(
   options: { interceptWindowClose?: boolean } = {},
 ): Promise<boolean> {
   const answer = await runQuitConfirmation(win, 'quit', options.interceptWindowClose ?? true);
+  return answer !== null && !answer.quit;
+}
+
+export async function shouldBlockRelaunch(win: BaseWindow | null): Promise<boolean> {
+  const answer = await runQuitConfirmation(win, 'restart', false);
   return answer !== null && !answer.quit;
 }
 

@@ -1,6 +1,6 @@
 import { toDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import {
-  type ExecutableTool,
+  type AnyNativeExecutableTool,
   type ToolDisclosure,
   type ToolInfo,
   type ToolSource,
@@ -14,7 +14,7 @@ import {
 } from './toolRegistry';
 
 interface ToolEntry {
-  readonly tool: ExecutableTool;
+  readonly tool: AnyNativeExecutableTool;
   readonly source: ToolSource;
   readonly disclosure?: ToolDisclosure;
   readonly info: ToolInfo;
@@ -29,7 +29,7 @@ function normalizeToolParameters(parameters: Record<string, unknown>): Record<st
   };
 }
 
-function createEntry(tool: ExecutableTool, source: ToolSource, disclosure?: ToolDisclosure): ToolEntry {
+function createEntry(tool: AnyNativeExecutableTool, source: ToolSource, disclosure?: ToolDisclosure): ToolEntry {
   return {
     tool,
     source,
@@ -61,7 +61,7 @@ export class AgentToolRegistryService implements IAgentToolRegistryService {
   private readonly listeners = new Set<(change: ToolRegistryChange) => void>();
   private readonly reservations = new Map<string, number>();
 
-  register(tool: ExecutableTool, options: ToolRegistrationOptions = {}): ToolRegistration {
+  register(tool: AnyNativeExecutableTool, options: ToolRegistrationOptions = {}): ToolRegistration {
     if (this.tools.has(tool.name)) {
       throw new Error(`Tool "${tool.name}" is already registered; unregister it before registering again`);
     }
@@ -91,7 +91,7 @@ export class AgentToolRegistryService implements IAgentToolRegistryService {
       .toSorted((a, b) => a.name.localeCompare(b.name));
   }
 
-  resolve(name: string): ExecutableTool | undefined {
+  resolve(name: string): AnyNativeExecutableTool | undefined {
     return this.tools.get(name)?.tool;
   }
 

@@ -3,21 +3,49 @@ import { createRequire } from 'node:module';
 
 const workflow = new URL('../../.github/workflows/e2e.yml', import.meta.url);
 
+function projectsOf(args) {
+  return [...args.matchAll(/--project=([\w-]+)/g)].map(match => match[1]);
+}
+
+export function repeatPlan(day) {
+  const { parse } = createRequire(import.meta.url)('yaml');
+  const { repeat } = parse(readFileSync(workflow, 'utf8')).jobs;
+  return {
+    day,
+    reports: repeat.strategy.matrix.include.map(row => ({ source: `e2e-results-${row.artifact}`, projects: projectsOf(row.projects) })),
+  };
+}
+
+const extendedRun = "(github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings'))";
+const tuiVariant = "${{ matrix.variant && format(' {0}', matrix.variant) || '' }}";
+
+function pushJob(job, name) {
+  const limit = job['timeout-minutes'];
+  if (Number.isInteger(limit)) return { name, minutes: limit };
+  const expression = /^\$\{\{\s*(.+?)\s+&&\s+\d+\s+\|\|\s+(\d+)\s*\}\}$/.exec(limit);
+  return { name, minutes: expression?.[1] === extendedRun ? Number(expression[2]) : null };
+}
+
 export function reportPlan({ macos = true, yaml = readFileSync(workflow, 'utf8') } = {}) {
   const { parse } = createRequire(import.meta.url)('yaml');
   const { jobs } = parse(yaml);
   const plan = [];
-  function add(platform, name, projects, current = 1, total = 1) {
+  function add(platform, name, projects, current = 1, total = 1, push) {
     const source = `e2e-results-${name}${total > 1 ? `-${current}` : ''}`;
     if (!projects.length || plan.some(report => report.source === source)) throw new Error(`Invalid E2E plan for ${source}`);
-    plan.push({ source, platform, projects, shard: total > 1 ? { current, total } : null });
+    plan.push({ source, platform, projects, shard: total > 1 ? { current, total } : null, ...(push && { push }) });
   }
-  const projectsOf = args => [...args.matchAll(/--project=([\w-]+)/g)].map(match => match[1]);
-  for (const { artifact, projects } of jobs.tui.strategy.matrix.include) add('linux', artifact, projectsOf(projects));
+  for (const { artifact, projects, variant } of jobs.tui.strategy.matrix.include) {
+    const name = jobs.tui.name?.replace(tuiVariant, variant ? ` ${variant}` : '');
+    add('linux', artifact, projectsOf(projects), 1, 1, pushJob(jobs.tui, name));
+  }
   for (const job of ['acp', 'desktop', 'web']) {
     const suite = jobs[job].steps.find(step => step.id === 'suite');
     const shards = jobs[job].strategy?.matrix.shard ?? [1];
-    for (const shard of shards) add('linux', job, projectsOf(suite.run), shard, shards.length);
+    for (const shard of shards) {
+      const name = jobs[job].name?.replace('${{ matrix.shard }}', String(shard));
+      add('linux', job, projectsOf(suite.run), shard, shards.length, pushJob(jobs[job], name));
+    }
   }
   for (const os of macos ? ['windows', 'macos'] : ['windows']) {
     const suite = jobs[os].steps.find(step => step.id === 'suite');
@@ -27,6 +55,15 @@ export function reportPlan({ macos = true, yaml = readFileSync(workflow, 'utf8')
     }
   }
   return plan;
+}
+
+export function scenarioInventoryProblems(cases, scenarios) {
+  const listed = new Set(scenarios.map(item => `scenarios/${item.file}`));
+  const discovered = new Set(cases.filter(item => item.kind === 'scenario').map(item => item.file));
+  return [
+    ...[...listed].filter(file => !discovered.has(file)).map(file => `功能地图已登记但目录未发现 ${file}`),
+    ...[...discovered].filter(file => !listed.has(file)).map(file => `目录已发现但功能地图未登记 ${file}`),
+  ];
 }
 
 export function expectedCases(catalog) {

@@ -18,7 +18,9 @@ All flags are optional — run `kimi` directly to enter an interactive session:
 | `--session [id]` | `-S` | Resume a session. With an ID, opens that session directly; without an ID, enters an interactive selector |
 | `--continue` | `-c` | Continue the most recent session in the current working directory, without specifying an ID manually |
 | `--model <model>` | `-m` | Specify a model alias for this launch. When omitted, new sessions use `default_model` from the config file |
-| `--prompt <prompt>` | `-p` | Run a single prompt non-interactively and stream the Assistant output to stdout. This mode does not open the TUI |
+| `--prompt [prompt]` | `-p` | Run a single prompt non-interactively and stream the Assistant output to stdout. Pass the prompt inline, or read it with `--stdin` or `--file`. This mode does not open the TUI |
+| `--stdin` | | Read the prompt from `stdin` (standard input, the channel a program reads piped or typed input from) until the input ends. Can only be used with `--prompt` |
+| `--file <file-path>` | | Read the prompt from a UTF-8 text file. Relative paths resolve against the current working directory. Can only be used with `--prompt` |
 | `--output-format <format>` | | Set the non-interactive output format; supports `text` and `stream-json`. Can only be used with `--prompt`; defaults to `text` |
 | `--yolo` | `-y` | Start in Ask When Needed mode: routine edits and commands run automatically; risky actions, questions, and plans still ask |
 | `--auto` | | Start in Never Ask mode: everything runs and is decided automatically; only plans in Plan mode wait for your review |
@@ -44,6 +46,8 @@ The following combinations are rejected at startup:
 - `--yolo` and `--auto` are mutually exclusive — the two permission modes cannot be combined
 - `--prompt` cannot be used with `--yolo`, `--auto`, or `--plan` — non-interactive mode uses `auto` permission by default
 - `--output-format` can only be used together with `--prompt`
+- `--stdin` and `--file` can only be used together with `--prompt`
+- Inline prompt text, `--stdin`, and `--file` are mutually exclusive — provide exactly one prompt source
 - `--environment` cannot be combined with `--session`/`--continue` — the environment is bound at session creation and the bound environment is restored automatically on resume
 - `--environment-cwd` requires `--environment`; both flags are creation-only and cannot be combined with `--session`/`--continue`
 - `--worktree` cannot be combined with `--session`, `--continue`, or `--environment`
@@ -136,6 +140,20 @@ By default, Kimi outputs plain text with output and progress separated. The fina
 ::: warning Unattended auto-approval
 `-p` runs without interactive approval prompts. Regular file operations and shell commands are allowed automatically, while `deny` rules in your configuration file still apply.
 :::
+
+### Reading prompts from stdin or a file
+
+When a prompt is long or produced by another command, pass `-p` without inline text and read the prompt with `--stdin` or `--file`. Kimi sends the content to the model as-is, including line breaks.
+
+```sh
+# Pipe another command's output as the prompt
+git diff --staged | kimi -p --stdin
+
+# Read the prompt from a file
+kimi -p --file ./prompts/review.md
+```
+
+Provide exactly one prompt source: inline text, `--stdin`, or `--file`. If the input is empty or whitespace-only, or the file cannot be read, Kimi writes an error to `stderr` and exits with a non-zero exit code (the status number a program returns when it finishes; `0` means success) without calling the model.
 
 ### Structured output
 

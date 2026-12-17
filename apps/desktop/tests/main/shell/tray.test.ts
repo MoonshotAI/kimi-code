@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   trackDesktopEvent: vi.fn(),
   setRuntimeLocale: vi.fn(),
   buildFromTemplate: vi.fn((template: unknown) => template),
+  traySetContextMenu: vi.fn(),
   dockSetMenu: vi.fn(),
   dockSetBadge: vi.fn(),
 }));
@@ -34,7 +35,7 @@ vi.mock('electron', () => ({
   Tray: class extends EventEmitter {
     setTitle = vi.fn();
     setToolTip = vi.fn();
-    setContextMenu = vi.fn();
+    setContextMenu = mocks.traySetContextMenu;
     destroy = vi.fn();
   },
 }));
@@ -266,7 +267,7 @@ describe('tray telemetry', () => {
   }
 
   function lastTemplate(): MenuItemConstructorOptions[] {
-    const template = mocks.buildFromTemplate.mock.calls.at(-1)?.[0];
+    const template = mocks.traySetContextMenu.mock.calls.at(-1)?.[0];
     expect(template, 'tray menu was (re)built').toBeDefined();
     return template as MenuItemConstructorOptions[];
   }

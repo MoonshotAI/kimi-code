@@ -8,6 +8,7 @@
 
 | 场景 | 保障什么 | 来源 | 改动须知 |
 |---|---|---|---|
+| `only-the-selected-conversation-is-in-the-feedback-archive` | 从另一会话切回后给较早回复点踩。对照打开的会话和具体回复，解包服务端收到的两份 ZIP，检查各自的真实内容和额外夹带 | #6424 | 契约。造景：用两份互不包含的问答作标记，反馈只上传勾选的会话 |
 | `reply-ratings-reach-the-service-for-the-reply-rated` | 登录后给第一条回复点赞、给第二条点踩并选原因、写说明，再撤销第一条的赞、改成点踩并勾选附上对话：每次评价带着被评回复的回合和回复 ID（两条回复的不同，同一条回复两次评价的相同）；不勾选的说明里标着不带会话、没有任何上传，勾选的上传恰好一个 `session.zip`；撤销的那条收到撤回。重启后再给第二条回复点赞，评价仍落在重启前同一个回合和回复上 | #6091，迁自旧 Desktop 旅程 `desktop-feedback` 的回复评价部分 | 契约：评价指向被评的回复、不勾选就没有上传、撤销会撤回、重启后归属不变。现状：评价的按下状态只存在界面内存里，重启后按钮回到没评价的样子，所以重启后能再评一次；只在 Desktop 和 Web 跑（TUI 只有整场会话的评分问卷，ACP 没有评价请求）；原因按钮的名字来自产品自带的原因列表。造景：两条回复、原因和说明文字 |
 | `feedback-carries-the-conversation-only-when-the-user-opts-in` | 登录后用 `/feedback` 提交两次：不勾选时反馈标着不带会话、没有任何上传；勾选后标着带会话，上传恰好一个 `session.zip` 并且传完。两次反馈指向同一个会话 | #5981，迁自旧 Desktop 旅程 `desktop-feedback`；#6012 加上 Desktop | 契约：不勾选就没有上传。`session.zip` 这个文件名是现状。只在 Desktop 和 Web 跑是现状：驱动还不会操作 TUI 的 `/feedback` 面板，ACP 没有发反馈的请求 |
 | `a-picked-image-reaches-the-feedback-service-unchanged` | 登录后用 `/feedback` 提交反馈，用 `Add media` 选一张图片：反馈标着不带会话、不带诊断日志，图片是这条反馈唯一的上传，文件名和大小对，传到存储的字节和原图完全相同 | #5150，迁自旧 Desktop 旅程 `desktop-feedback` | 契约：用户选的图片原样到达反馈服务，只传一次。只在 Desktop 和 Web 跑：TUI 的 `/feedback` 和 ACP 都不能附图片 |

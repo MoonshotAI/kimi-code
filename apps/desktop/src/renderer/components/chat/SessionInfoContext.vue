@@ -20,6 +20,7 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   compact: [];
+  cancelCompact: [];
 }>();
 
 const { t } = useI18n();
@@ -65,6 +66,7 @@ const usageLabel = computed(() => {
       :compact-phase="compactPhase"
       :can-open-detail="canOpenDetail"
       @compact="emit('compact')"
+      @cancel-compact="emit('cancelCompact')"
       @open-detail="panelApi?.openContext?.()"
     />
   </section>

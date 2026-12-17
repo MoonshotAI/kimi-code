@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { createDecorator } from '#/_base/di/instantiation';
-import { type AgentTool } from '#/tool/toolContract';
+import { type NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
 
 export const SelectToolsInputSchema = z
   .object({
@@ -14,5 +14,5 @@ export const SelectToolsInputSchema = z
 
 export type SelectToolsInput = z.infer<typeof SelectToolsInputSchema>;
 
-export interface ISelectToolsTool extends AgentTool<SelectToolsInput> { readonly _serviceBrand: undefined }
+export interface ISelectToolsTool extends NativeAgentTool<SelectToolsInput> { readonly _serviceBrand: undefined }
 export const ISelectToolsTool = createDecorator<ISelectToolsTool>('selectToolsTool');

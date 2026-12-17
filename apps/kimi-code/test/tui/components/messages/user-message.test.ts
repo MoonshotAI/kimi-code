@@ -1,6 +1,6 @@
 import { resetCapabilitiesCache, setCapabilities, visibleWidth } from '@moonshot-ai/pi-tui';
 import chalk from 'chalk';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
   UserMessageComponent,
@@ -8,6 +8,8 @@ import {
 } from '#/tui/components/messages/user-message';
 import { currentTheme, darkColors, lightColors } from '#/tui/theme';
 import type { ImageAttachment } from '#/tui/utils/image-attachment-store';
+
+import { textStyle } from '../../../helpers/terminal-cells';
 
 function stripAnsi(text: string): string {
   return text.replaceAll(/\u001B\[[0-9;]*m/g, '').replaceAll(/\u001B\]133;[ABC]\u0007/g, '');
@@ -138,86 +140,83 @@ describe('UserMessageComponent', () => {
   });
 
   describe('skillNames', () => {
-    function withChalkLevel(run: () => void): void {
-      const previousLevel = chalk.level;
+    const userText = { fg: darkColors.roleUser, bold: true, dim: false };
+    const skillToken = { fg: darkColors.primary, bold: true, dim: false };
+    const previousLevel = chalk.level;
+
+    beforeEach(() => {
       chalk.level = 3;
-      try {
-        run();
-      } finally {
-        chalk.level = previousLevel;
-      }
-    }
+    });
 
     afterEach(() => {
+      chalk.level = previousLevel;
       currentTheme.setPalette(darkColors);
     });
 
-    it('highlights only the listed skill tokens and keeps the text verbatim', () => {
+    it('highlights only the listed skill tokens and keeps the text verbatim', async () => {
       setCapabilities({ images: null, trueColor: true, hyperlinks: true });
-      withChalkLevel(() => {
-        const component = new UserMessageComponent(
-          'please /skill:review this and /skill:security too /unknown https://example.com/a',
-          [],
-          undefined,
-          ['review', 'security'],
-        );
+      const component = new UserMessageComponent(
+        'please /skill:review this and /skill:security too /unknown https://example.com/a',
+        [],
+        undefined,
+        ['review', 'security'],
+      );
 
-        const lines = component.render(120);
-        const joined = lines.join('\n');
-        expect(stripAnsi(joined)).toContain(
-          'please /skill:review this and /skill:security too /unknown https://example.com/a',
-        );
-        expect(joined).toContain(currentTheme.boldFg('primary', '/skill:review'));
-        expect(joined).toContain(currentTheme.boldFg('primary', '/skill:security'));
-        expect(joined).not.toContain(currentTheme.boldFg('primary', '/unknown'));
-        expect(joined).toContain(currentTheme.boldFg('roleUser', 'please '));
-      });
+      const lines = component.render(120);
+      expect(stripAnsi(lines.join('\n'))).toContain(
+        'please /skill:review this and /skill:security too /unknown https://example.com/a',
+      );
+      expect(await textStyle(lines, 'please ')).toEqual(userText);
+      expect(await textStyle(lines, '/skill:review')).toEqual(skillToken);
+      expect(await textStyle(lines, ' this and ')).toEqual(userText);
+      expect(await textStyle(lines, '/skill:security')).toEqual(skillToken);
+      expect(await textStyle(lines, ' too /unknown https://example.com/a')).toEqual(userText);
     });
 
-    it('highlights a leading skill command and bare-name aliases', () => {
+    it('highlights a leading skill command and bare-name aliases', async () => {
       setCapabilities({ images: null, trueColor: true, hyperlinks: true });
-      withChalkLevel(() => {
-        const leading = new UserMessageComponent('/skill:review src/app.ts', [], undefined, [
-          'review',
-        ]).render(80);
-        expect(leading.join('\n')).toContain(currentTheme.boldFg('primary', '/skill:review'));
-        expect(stripAnsi(leading.join('\n'))).toContain('/skill:review src/app.ts');
+      const leading = new UserMessageComponent('/skill:review src/app.ts', [], undefined, [
+        'review',
+      ]).render(80);
+      expect(await textStyle(leading, '/skill:review')).toEqual(skillToken);
+      expect(await textStyle(leading, ' src/app.ts')).toEqual(userText);
+      expect(stripAnsi(leading.join('\n'))).toContain('/skill:review src/app.ts');
 
-        const alias = new UserMessageComponent('please /commit this', [], undefined, [
-          'commit',
-        ]).render(80);
-        expect(alias.join('\n')).toContain(currentTheme.boldFg('primary', '/commit'));
-      });
+      const alias = new UserMessageComponent('please /commit this', [], undefined, [
+        'commit',
+      ]).render(80);
+      expect(await textStyle(alias, 'please ')).toEqual(userText);
+      expect(await textStyle(alias, '/commit')).toEqual(skillToken);
+      expect(await textStyle(alias, ' this')).toEqual(userText);
     });
 
-    it('renders no highlight when skill names are absent or unmatched', () => {
+    it('renders no highlight when skill names are absent or unmatched', async () => {
       setCapabilities({ images: null, trueColor: true, hyperlinks: true });
-      withChalkLevel(() => {
-        const plain = new UserMessageComponent('please /skill:review this', []).render(80);
-        expect(plain.join('\n')).not.toContain(currentTheme.boldFg('primary', '/skill:review'));
+      const plain = new UserMessageComponent('please /skill:review this', []).render(80);
+      expect(await textStyle(plain, 'please /skill:review this')).toEqual(userText);
 
-        const unmatched = new UserMessageComponent('please /skill:review this', [], undefined, [
-          'security',
-        ]).render(80);
-        expect(unmatched.join('\n')).not.toContain(currentTheme.boldFg('primary', '/skill:review'));
-      });
+      const unmatched = new UserMessageComponent('please /skill:review this', [], undefined, [
+        'security',
+      ]).render(80);
+      expect(await textStyle(unmatched, 'please /skill:review this')).toEqual(userText);
     });
 
-    it('re-dyes the highlight from the current theme after a switch', () => {
+    it('re-dyes the highlight from the current theme after a switch', async () => {
       setCapabilities({ images: null, trueColor: true, hyperlinks: true });
-      withChalkLevel(() => {
-        const component = new UserMessageComponent('please /skill:review this', [], undefined, [
-          'review',
-        ]);
-        const dark = component.render(80).join('\n');
-        expect(dark).toContain(chalk.hex(darkColors.primary).bold('/skill:review'));
+      const component = new UserMessageComponent('please /skill:review this', [], undefined, [
+        'review',
+      ]);
+      expect(await textStyle(component.render(80), '/skill:review')).toEqual(skillToken);
 
-        currentTheme.setPalette(lightColors);
-        component.invalidate();
-        const light = component.render(80).join('\n');
-        expect(light).toContain(chalk.hex(lightColors.primary).bold('/skill:review'));
-        expect(stripAnsi(light)).toContain('please /skill:review this');
+      currentTheme.setPalette(lightColors);
+      component.invalidate();
+      const light = component.render(80);
+      expect(await textStyle(light, '/skill:review')).toEqual({
+        fg: lightColors.primary,
+        bold: true,
+        dim: false,
       });
+      expect(stripAnsi(light.join('\n'))).toContain('please /skill:review this');
     });
   });
 });

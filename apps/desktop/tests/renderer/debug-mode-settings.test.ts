@@ -14,8 +14,10 @@ vi.mock('@moonshot-ai/app-markdown', () => ({
 }));
 
 let app: App | null = null;
+let stopClient: () => void = () => {};
 
 afterEach(() => {
+  stopClient();
   app?.unmount();
   app = null;
   document.body.innerHTML = '';
@@ -34,7 +36,7 @@ async function mountSettings(): Promise<void> {
   vi.stubGlobal('kimiDesktop', undefined);
   const { IconResolverKey } = await import('@moonshot-ai/app-ui');
   const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
-  const { initClientApi, setKimiClientDeps } = await import('@moonshot-ai/app-client/client');
+  const { initClientApi, setKimiClientDeps, startKimiClient } = await import('@moonshot-ai/app-client/client');
   const { clientPinia } = await import('@moonshot-ai/app-client/stores');
   const { default: i18n } = await import('../../src/renderer/i18n');
   const { default: SettingsDialog } = await import(
@@ -42,6 +44,7 @@ async function mountSettings(): Promise<void> {
   );
   initClientApi(createFakeKimiWebApi());
   setKimiClientDeps({ t: (key: string) => key } as never);
+  stopClient = startKimiClient();
 
   const host = document.createElement('div');
   document.body.append(host);
