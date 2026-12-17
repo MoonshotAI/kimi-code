@@ -272,6 +272,7 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
 }
 
 .tf-body {
+  position: relative;
   display: grid;
   grid-template-rows: minmax(0, 0fr);
   overflow: hidden;
