@@ -612,7 +612,14 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   private readonly kimi: RendererSignIn | undefined;
   private readonly opener: RendererBrowser | undefined;
 
-  constructor(page: Page, workspace: string, menus: MenuPage, kimi: RendererSignIn | undefined, browser: RendererBrowser | undefined) {
+  constructor(
+    page: Page,
+    workspace: string,
+    menus: MenuPage,
+    kimi: RendererSignIn | undefined,
+    browser: RendererBrowser | undefined,
+    private readonly originalTab?: RendererSurface,
+  ) {
     this.page = page;
     this.workspace = workspace;
     this.menus = menus;
@@ -4309,8 +4316,49 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.pendingApproval(verb);
     const pressed = await button.elementHandle({ timeout: TIMEOUTS.wait });
     if (pressed === null) throw new Error(`${verb} lost the approval before it could answer it.\n${await this.describe()}`);
-    await pressed.click({ timeout: TIMEOUTS.wait });
-    await pressed.waitForElementState('hidden', { timeout: TIMEOUTS.server });
+    const answer = async () => {
+      await pressed.click({ timeout: TIMEOUTS.wait });
+      await pressed.waitForElementState('hidden', { timeout: TIMEOUTS.server });
+    };
+    try {
+      if (this.originalTab) await this.originalTab.followApproval(this, answer);
+      else await answer();
+    } finally {
+      await pressed.dispose();
+    }
+  }
+
+  private async followApproval(other: RendererSurface, answer: () => Promise<void>): Promise<void> {
+    const session = this.openSessionId();
+    const prompt = await this.latestPromptId();
+    const checkTabs = async () => {
+      if (this.page.isClosed() || other.page.isClosed()) throw new Error('A tab closed while answering an approval.');
+      if (!session || this.openSessionId() !== session || other.openSessionId() !== session) {
+        throw new Error('Both tabs must stay in the same session while answering an approval.');
+      }
+      if (!prompt || (await this.latestPromptId()) !== prompt || (await other.latestPromptId()) !== prompt) {
+        throw new Error('Both tabs must show the same turn while answering an approval.');
+      }
+    };
+    await checkTabs();
+    const card = await this.approvalCard().elementHandle({ timeout: TIMEOUTS.wait });
+    if (!card) throw new Error('The original tab lost the pending approval.');
+    try {
+      const [first, second] = await Promise.all([
+        card.innerText(),
+        other.approvalCard().innerText({ timeout: TIMEOUTS.wait }),
+      ]);
+      if (first !== second) throw new Error('Both tabs must show the same approval before answering it.');
+      await answer();
+      try {
+        await card.waitForElementState('hidden', { timeout: TIMEOUTS.wait });
+      } catch (cause) {
+        throw new Error(`The original tab did not clear the answered approval: ${reasonOf(cause)}`, { cause });
+      }
+      await checkTabs();
+    } finally {
+      await card.dispose();
+    }
   }
 
   private async press(verb: string, name: string, control: Locator): Promise<void> {
