@@ -13,11 +13,13 @@ export interface PluginListSection {
 withDefaults(defineProps<{
   sections: readonly PluginListSection[];
   installed?: boolean;
-  layout?: 'card' | 'flat' | 'grid';
+  layout?: 'card' | 'flat' | 'grid' | 'list';
+  highlight?: string;
   showEmptyCustom?: boolean;
   attentionFor?: (row: PluginViewModel) => PluginRowAttention | undefined;
 }>(), {
   layout: 'card',
+  highlight: '',
   showEmptyCustom: false,
   attentionFor: undefined,
 });
@@ -27,11 +29,7 @@ const emit = defineEmits<{
   installed: [row: PluginViewModel];
 }>();
 
-function onRowAction(row: PluginViewModel, attention?: PluginRowAttention): void {
-  if (attention?.openDetails) {
-    emit('details', row);
-    return;
-  }
+function onRowAction(attention?: PluginRowAttention): void {
   attention?.run?.();
 }
 </script>
@@ -49,7 +47,7 @@ function onRowAction(row: PluginViewModel, attention?: PluginRowAttention): void
     }"
     :data-origin="installed ? section.key : undefined"
   >
-    <ExtensionGroupHeader :title="section.title" />
+    <ExtensionGroupHeader v-if="section.title" :title="section.title" />
     <div
       v-if="layout === 'card'"
       class="settings-group settings-group-divided"
@@ -73,19 +71,16 @@ function onRowAction(row: PluginViewModel, attention?: PluginRowAttention): void
         :row="row"
         flat
         :grid="layout === 'grid'"
-        :dimmed="installed && row.installedPlugin !== undefined && !row.installedPlugin.enabled"
-        :status-text="attentionFor?.(row)?.text"
-        :status-tone="attentionFor?.(row)?.tone"
-        :status-loading="attentionFor?.(row)?.loading"
-        :authorized="attentionFor?.(row)?.authorized"
+        :marketplace="layout === 'grid' || layout === 'list'"
+        :highlight="highlight"
+        :status-badge="attentionFor?.(row)?.badge"
         :action-label="attentionFor?.(row)?.actionLabel"
-        :action-tone="attentionFor?.(row)?.actionTone"
         :action-busy="attentionFor?.(row)?.busy"
         :authorization-url="attentionFor?.(row)?.authorizationUrl"
         :show-cancel="attentionFor?.(row)?.cancel !== undefined"
         @details="emit('details', row)"
         @installed="emit('installed', row)"
-        @action="onRowAction(row, attentionFor?.(row))"
+        @action="onRowAction(attentionFor?.(row))"
         @cancel-action="attentionFor?.(row)?.cancel?.()"
       />
     </div>

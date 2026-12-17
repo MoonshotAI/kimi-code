@@ -6,18 +6,21 @@ import {
   useMcpAuthorization,
   type PluginViewModel,
 } from '@moonshot-ai/app-client/composables';
-import { trackExtensionsAuthResult } from '../extensionsTelemetry';
+import { toast } from '@moonshot-ai/app-client/client';
+import { pluginOriginOf, pluginTargetId, trackExtensionOAuthFinished } from '../extensionsTelemetry';
+import { showMcpAuthFailedToast } from '../mcpAuthPresentation';
+
+export interface PluginRowStatusBadge {
+  text: string;
+  tone: 'warning' | 'danger' | 'muted';
+  loading?: boolean;
+}
 
 export interface PluginRowAttention {
-  text?: string;
-  tone?: 'warning' | 'danger' | 'muted';
-  loading?: boolean;
+  badge?: PluginRowStatusBadge;
   actionLabel?: string;
-  actionTone?: 'warning';
   busy?: boolean;
   authorizationUrl?: string;
-  authorized?: boolean;
-  openDetails?: boolean;
   run?: () => void;
   cancel?: () => void;
 }
@@ -26,14 +29,13 @@ export function usePluginRowStates(
   rows: ComputedRef<readonly PluginViewModel[]>,
   guides: {
     cuPermissionWaiting: ComputedRef<boolean> | { value: boolean };
-    openWebBridgeGuide: (entry: 'list') => void;
+    openWebBridgeGuide: (entry: 'status_badge') => void;
     requestCuPermissionsFromList: () => Promise<void>;
   },
 ) {
   const { t } = useI18n();
   const { states, refresh, authorizePlugin, cancel } = useMcpAuthorization();
   const pendingAuthRow = ref<PluginViewModel | null>(null);
-  const authorizedRowIds = ref<ReadonlySet<string>>(new Set());
 
   function runtimePrefix(row: PluginViewModel): string | undefined {
     const id = row.installedPlugin?.id;
@@ -76,20 +78,35 @@ export function usePluginRowStates(
   function settlePendingAuth(row: PluginViewModel): void {
     if (pendingAuthRow.value !== row) return;
     const current = authStatesFor(row);
-    if (current.some((item) => item.status === 'oauth-authorized' && item.phase === 'idle' && !item.error)) {
-      trackExtensionsAuthResult(row, 'success');
-      authorizedRowIds.value = new Set([...authorizedRowIds.value, row.id]);
+    const report = (outcome: 'ok' | 'error' | 'cancelled'): void => {
+      trackExtensionOAuthFinished({
+        objectType: 'plugin',
+        entry: 'status_badge',
+        targetId: pluginTargetId(row),
+        origin: pluginOriginOf(row),
+        outcome,
+      });
       pendingAuthRow.value = null;
+    };
+    if (current.some((item) => item.status === 'oauth-authorized' && item.phase === 'idle' && !item.error)) {
+      report('ok');
+      toast({
+        layout: 'bar',
+        mode: 'replace',
+        variant: 'success',
+        title: t('extensions.authorizedToast', { name: row.displayName }),
+        duration: 3_000,
+      });
       return;
     }
     if (current.some((item) => item.error !== undefined)) {
-      trackExtensionsAuthResult(row, 'failed');
-      pendingAuthRow.value = null;
+      report('error');
+      showMcpAuthFailedToast(t);
       return;
     }
     if (current.some((item) => item.cancelled === true)) {
-      trackExtensionsAuthResult(row, 'cancelled');
-      pendingAuthRow.value = null;
+      report('cancelled');
+      showMcpAuthFailedToast(t);
     }
   }
 
@@ -107,60 +124,43 @@ export function usePluginRowStates(
 
   function attentionFor(row: PluginViewModel): PluginRowAttention | undefined {
     const plugin = row.installedPlugin;
-    if (plugin === undefined) return undefined;
-    if (plugin.state === 'error') {
-      return {
-        text: t('extensions.pluginUnavailable'),
-        tone: 'danger',
-        actionLabel: t('extensions.viewReason'),
-        openDetails: true,
-      };
-    }
-    if (!plugin.enabled || plugin.managed) return undefined;
+    if (plugin === undefined || plugin.state === 'error' || !plugin.enabled || plugin.managed) return undefined;
     const entries = authEntriesFor(row);
     const auth = entries.map(([, value]) => value);
     const pending = entries.find(([, item]) => item.phase === 'waiting' || item.phase === 'starting');
     if (pending !== undefined) {
       const [runtimeName, item] = pending;
       return {
-        text: t('extensions.authorizing'),
-        tone: 'muted',
-        loading: true,
+        badge: { text: t('extensions.authorizing'), tone: 'muted', loading: true },
         busy: true,
         authorizationUrl: item.authorizationUrl,
         cancel: () => void cancel(runtimeName),
       };
     }
-    if (auth.some((item) => item.error !== undefined)) {
+    if (
+      auth.some((item) =>
+        item.status === 'oauth-required' ||
+        item.status === 'oauth-expired' ||
+        (item.status !== 'oauth-authorized' && (item.error !== undefined || item.cancelled === true)),
+      )
+    ) {
       return {
-        text: t('extensions.authFailed'),
-        tone: 'danger',
-        actionLabel: t('extensions.retryAuth'),
-        actionTone: 'warning',
-        run: () => startAuthorization(row),
-      };
-    }
-    if (auth.some((item) => item.status === 'oauth-required' || item.status === 'oauth-expired')) {
-      return {
+        badge: { text: t('extensions.pendingAuth'), tone: 'warning' },
         actionLabel: t('extensions.authorize'),
-        actionTone: 'warning',
         run: () => startAuthorization(row),
       };
-    }
-    if (authorizedRowIds.value.has(row.id)) {
-      return { authorized: true };
     }
     if (isWebBridgeExtensionDisconnected(row)) {
       return {
+        badge: { text: t('extensions.pendingConfig'), tone: 'warning' },
         actionLabel: t('extensions.configure'),
-        actionTone: 'warning',
-        run: () => guides.openWebBridgeGuide('list'),
+        run: () => guides.openWebBridgeGuide('status_badge'),
       };
     }
     if (isKimiCuPermissionMissing(row)) {
       return {
+        badge: { text: t('extensions.pendingConfig'), tone: 'warning' },
         actionLabel: t('extensions.configure'),
-        actionTone: 'warning',
         busy: guides.cuPermissionWaiting.value,
         run: () => void guides.requestCuPermissionsFromList(),
       };

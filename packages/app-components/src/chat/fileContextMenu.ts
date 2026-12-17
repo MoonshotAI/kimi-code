@@ -11,9 +11,19 @@ export interface FileContextMenuState {
   cwd?: string;
   deleted: boolean;
   symlink: boolean;
+  allowAddToChat: boolean;
 }
 
-const state = reactive<FileContextMenuState>({ open: false, x: 0, y: 0, path: '', kind: 'file', deleted: false, symlink: false });
+const state = reactive<FileContextMenuState>({
+  open: false,
+  x: 0,
+  y: 0,
+  path: '',
+  kind: 'file',
+  deleted: false,
+  symlink: false,
+  allowAddToChat: true,
+});
 
 export function useFileContextMenuState(): FileContextMenuState {
   return state;
@@ -51,19 +61,40 @@ function fileMenuTarget(el: Element): { path: string; kind: 'file' | 'folder'; s
   return null;
 }
 
+export interface FileContextMenuTarget {
+  path: string;
+  kind?: 'file' | 'folder';
+  cwd?: string;
+  deleted?: boolean;
+  symlink?: boolean;
+  allowAddToChat?: boolean;
+}
+
+export function showFileContextMenu(event: MouseEvent, target: FileContextMenuTarget): void {
+  if (target.path === '') return;
+  event.preventDefault();
+  event.stopPropagation();
+  state.x = event.clientX;
+  state.y = event.clientY;
+  state.path = target.path;
+  state.kind = target.kind ?? 'file';
+  state.cwd = target.cwd;
+  state.deleted = target.deleted === true;
+  state.symlink = target.symlink === true;
+  state.allowAddToChat = target.allowAddToChat !== false;
+  state.open = true;
+}
+
 export function openFileContextMenu(event: MouseEvent, cwd?: string): void {
   const target = event.target;
   if (!(target instanceof Element)) return;
   const hit = fileMenuTarget(target);
   if (hit === null) return;
-  event.preventDefault();
-  event.stopPropagation();
-  state.x = event.clientX;
-  state.y = event.clientY;
-  state.path = hit.path;
-  state.kind = hit.kind;
-  state.cwd = cwd;
-  state.deleted = target.closest('[data-file-deleted]') !== null;
-  state.symlink = hit.symlink;
-  state.open = true;
+  showFileContextMenu(event, {
+    path: hit.path,
+    kind: hit.kind,
+    cwd,
+    deleted: target.closest('[data-file-deleted]') !== null,
+    symlink: hit.symlink,
+  });
 }

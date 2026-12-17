@@ -57,7 +57,10 @@ export function useMcpEntries() {
 
   function refreshAuthorization(items: readonly AppMcpEntry[]): void {
     const targets = items
-      .filter((entry) => entry.source === 'custom' || (entry.source === 'plugin' && entry.enabled))
+      .filter((entry) =>
+        entry.overriddenBy === undefined &&
+        (entry.source === 'custom' || (entry.source === 'plugin' && entry.enabled)),
+      )
       .map((entry) => {
         const locator = authLocatorOf(entry);
         return {
@@ -99,7 +102,7 @@ export function useMcpEntries() {
 
   async function setEnabled(entry: AppMcpEntry, enabled: boolean): Promise<boolean> {
     const key = mcpEntryKey(entry);
-    if (!entry.editable || busy[key] === true) return false;
+    if (!entry.editable || entry.overriddenBy !== undefined || busy[key] === true) return false;
     busy[key] = true;
     delete rowErrors[key];
     try {

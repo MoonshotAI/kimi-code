@@ -68,6 +68,8 @@ import KimiHand from '~icons/kimi/hand';
 import KimiHistogram from '~icons/kimi/histogram';
 import KimiImage from '~icons/kimi/image';
 import KimiImageFailed from '~icons/kimi/image-failed';
+import KimiExclamation from '~icons/kimi/exclamation';
+import KimiBan from '~icons/kimi/ban';
 import KimiInfo from '~icons/kimi/info';
 import KimiKeyboard from '~icons/kimi/keyboard';
 import KimiLeftBar from '~icons/kimi/left-panel';
@@ -317,6 +319,8 @@ import RawKimiHand from '~icons/kimi/hand?raw';
 import RawKimiHistogram from '~icons/kimi/histogram?raw';
 import RawKimiImage from '~icons/kimi/image?raw';
 import RawKimiImageFailed from '~icons/kimi/image-failed?raw';
+import RawKimiExclamation from '~icons/kimi/exclamation?raw';
+import RawKimiBan from '~icons/kimi/ban?raw';
 import RawKimiInfo from '~icons/kimi/info?raw';
 import RawKimiKeyboard from '~icons/kimi/keyboard?raw';
 import RawKimiLeftBar from '~icons/kimi/left-panel?raw';
@@ -650,6 +654,8 @@ export type IconName =
   | 'mail'
   | 'user'
   | 'info'
+  | 'exclamation'
+  | 'ban'
   | 'help-circle'
   | 'alert-triangle'
   | 'clock'
@@ -910,6 +916,8 @@ export const ICONS: Record<IconName, IconEntry> = {
   mail: entry(KimiMail, RawKimiMail),
   user: entry(KimiUser, RawKimiUser),
   info: entry(KimiInfo, RawKimiInfo),
+  exclamation: entry(KimiExclamation, RawKimiExclamation),
+  ban: entry(KimiBan, RawKimiBan),
   'help-circle': entry(KimiQuestion, RawKimiQuestion),
   'alert-triangle': entry(KimiWarning, RawKimiWarning),
   clock: entry(KimiClock, RawKimiClock),

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Badge, Icon, Link } from '@moonshot-ai/app-ui';
+import { Badge, Button, Icon, Link } from '@moonshot-ai/app-ui';
 import {
   isKimiCuPermissionMissing,
   isMembershipCreditPlugin,
@@ -12,13 +12,16 @@ import {
   type PluginViewModel,
 } from '@moonshot-ai/app-client/composables';
 import type { AppPluginCapabilities } from '@moonshot-ai/app-core/api';
+import { toast } from '@moonshot-ai/app-client/client';
 import ExtensionIcon from '../ExtensionIcon.vue';
 import PluginActions from './PluginActions.vue';
 import PluginCapabilities from './PluginCapabilities.vue';
-import PluginIssueBanner from './PluginIssueBanner.vue';
 import PluginMembershipBadge from './PluginMembershipBadge.vue';
 import PluginStatus from './PluginStatus.vue';
-import { formatPluginVersion, pluginErrorDetails } from './pluginPresentation';
+import { formatPluginVersion } from './pluginPresentation';
+import { pluginOriginOf, pluginTargetId, trackExtensionOAuthFinished } from '../extensionsTelemetry';
+import { showMcpAuthFailedToast, showMcpResetFailedToast } from '../mcpAuthPresentation';
+import '../extensionsRow.css';
 
 const props = withDefaults(defineProps<{
   row: PluginViewModel;
@@ -33,7 +36,7 @@ const emit = defineEmits<{
   requestCuPermissions: [];
 }>();
 const { t, locale } = useI18n();
-const { loadPluginCapabilities, reloadPlugins } = usePlugins({ locale });
+const { loadPluginCapabilities } = usePlugins({ locale });
 
 const originLabel = computed(() => {
   if (props.sourceView === 'installed' && props.row.installedPlugin?.origin === 'custom') {
@@ -50,54 +53,33 @@ const officialBadge = computed(() => originLabel.value === t('settings.plugins.o
 const membershipPlugin = computed(() => isMembershipCreditPlugin(props.row));
 const installedVersion = computed(() => props.row.installedPlugin?.version);
 const catalogVersion = computed(() => props.row.catalogEntry?.version ?? props.row.capability?.version);
-const versionLabel = computed(() => {
+const updateVersionLabel = computed(() => {
   if (
     props.row.updateAvailable &&
     installedVersion.value &&
     catalogVersion.value &&
     installedVersion.value !== catalogVersion.value
   ) {
-    return `${formatPluginVersion(installedVersion.value)} → ${formatPluginVersion(catalogVersion.value)}`;
+    return t('extensions.updateToVersion', { version: formatPluginVersion(catalogVersion.value) });
   }
+  return '';
+});
+const currentVersionLabel = computed(() => {
   const current = installedVersion.value ?? catalogVersion.value;
   return current ? formatPluginVersion(current) : '';
 });
-const issue = computed(() => {
-  if (props.row.installedPlugin?.state === 'error') {
-    return {
-      tone: 'danger' as const,
-      title: t('extensions.issueLoadFailedTitle'),
-      hint: t('extensions.issueLoadFailedHint'),
-      actionLabel: t('extensions.reload'),
-      errorText: pluginErrorDetails(props.row) || undefined,
-    };
-  }
-  if (isWebBridgeExtensionDisconnected(props.row)) {
-    return {
-      tone: 'warning' as const,
-      title: t('extensions.webBridgeIssueTitle'),
-      hint: t('extensions.webBridgeIssueHint'),
-      actionLabel: t('extensions.configure'),
-    };
-  }
-  if (isKimiCuPermissionMissing(props.row)) {
-    return {
-      tone: 'warning' as const,
-      title: t('extensions.cuIssueTitle'),
-      hint: t('extensions.cuIssueHint'),
-      actionLabel: t('extensions.configure'),
-      actionBusy: props.cuPermissionWaiting,
-    };
-  }
-  return undefined;
+const hasTagline = computed(() => Boolean(props.row.shortDescription && props.row.shortDescription !== '-'));
+const localPath = computed(() => {
+  const plugin = props.row.installedPlugin;
+  if (plugin?.origin !== 'custom' || plugin.source !== 'local-path' || !plugin.originalSource) return '';
+  return plugin.originalSource.replace(/^(?:\/Users\/|\/home\/|[A-Za-z]:\\Users\\)[^/\\]+(?=[/\\]|$)/, '~');
 });
+const webBridgeDisconnected = computed(() => isWebBridgeExtensionDisconnected(props.row));
+const cuPermissionMissing = computed(() => isKimiCuPermissionMissing(props.row));
+const needsConfig = computed(() => webBridgeDisconnected.value || cuPermissionMissing.value);
 
-function onIssueAction(): void {
-  if (props.row.installedPlugin?.state === 'error') {
-    void reloadPlugins();
-    return;
-  }
-  if (isWebBridgeExtensionDisconnected(props.row)) {
+function onConfigure(): void {
+  if (webBridgeDisconnected.value) {
     emit('openWebbridgeGuide');
     return;
   }
@@ -168,6 +150,63 @@ async function refreshAuthorizationStatuses(): Promise<void> {
 watch([pluginId, () => props.row.installedPlugin?.version], () => {
   void refreshAuthorizationStatuses();
 }, { immediate: true });
+
+const pendingAuthTarget = ref<Parameters<typeof authorize>[0]>();
+
+function settlePendingAuth(): void {
+  const target = pendingAuthTarget.value;
+  if (target === undefined) return;
+  const state = authorization[target.runtimeName];
+  if (state === undefined || state.phase !== 'idle') return;
+  pendingAuthTarget.value = undefined;
+  const outcome = state.status === 'oauth-authorized' && state.error === undefined
+    ? 'ok'
+    : state.error !== undefined
+      ? 'error'
+      : state.cancelled === true
+        ? 'cancelled'
+        : undefined;
+  if (outcome === undefined) return;
+  trackExtensionOAuthFinished({
+    objectType: 'plugin',
+    entry: 'detail_button',
+    targetId: pluginTargetId(props.row),
+    origin: pluginOriginOf(props.row),
+    outcome,
+  });
+  if (outcome === 'ok') {
+    toast({
+      layout: 'bar',
+      mode: 'replace',
+      variant: 'success',
+      title: t('extensions.authorizedToast', { name: 'name' in target ? target.name : target.serverName }),
+      duration: 3_000,
+    });
+    return;
+  }
+  showMcpAuthFailedToast(t);
+}
+
+watch(
+  () => {
+    const key = pendingAuthTarget.value?.runtimeName;
+    const state = key === undefined ? undefined : authorization[key];
+    return state === undefined ? '' : `${state.status ?? ''}:${state.phase}:${state.error ?? ''}:${state.cancelled === true}`;
+  },
+  settlePendingAuth,
+);
+
+async function onAuthorize(target: Parameters<typeof authorize>[0]): Promise<void> {
+  pendingAuthTarget.value = target;
+  await authorize(target);
+  settlePendingAuth();
+}
+
+async function onResetAuthorization(target: Parameters<typeof reset>[0]): Promise<void> {
+  await reset(target);
+  const error = authorization[target.runtimeName]?.error;
+  if (error !== undefined) showMcpResetFailedToast(t, error);
+}
 </script>
 
 <template>
@@ -187,12 +226,12 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
           </Badge>
           <PluginMembershipBadge v-if="membershipPlugin" />
           <Badge
-            v-if="versionLabel"
+            v-if="updateVersionLabel"
             size="sm"
             variant="neutral"
             class="plugin-details__origin-badge plugin-details__version"
           >
-            {{ versionLabel }}
+            {{ updateVersionLabel }}
           </Badge>
           <Badge
             v-if="row.installedPlugin?.managed"
@@ -203,27 +242,34 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
           >
             {{ t('settings.plugins.managed') }}
           </Badge>
+          <span v-if="needsConfig" class="ext-status-badge ext-status-badge--warning">
+            <span class="ext-status-badge__dot" aria-hidden="true" />
+            <span>{{ t('extensions.pendingConfig') }}</span>
+          </span>
         </div>
-        <p v-if="row.shortDescription && row.shortDescription !== '-'" class="plugin-details__tagline">{{ row.shortDescription }}</p>
-        <p v-if="row.capability?.supported === false" class="plugin-details__unsupported">
-          {{ t('settings.plugins.unsupported') }}
-        </p>
+        <p v-if="hasTagline" class="plugin-details__tagline">{{ row.shortDescription }}</p>
+        <p v-else-if="localPath" class="plugin-details__tagline plugin-details__path">{{ localPath }}</p>
       </div>
-      <PluginActions :row="row" hide-details @installed="emit('installed', $event)" />
+      <PluginActions
+        :row="row"
+        surface="detail"
+        :has-action="needsConfig"
+        @installed="emit('installed', $event)"
+      >
+        <template v-if="needsConfig" #action>
+          <Button
+            size="xs"
+            variant="secondary"
+            :loading="cuPermissionMissing && cuPermissionWaiting"
+            @click="onConfigure"
+          >
+            {{ t('extensions.configure') }}
+          </Button>
+        </template>
+      </PluginActions>
     </div>
 
-    <PluginIssueBanner
-      v-if="issue"
-      :tone="issue.tone"
-      :title="issue.title"
-      :hint="issue.hint"
-      :action-label="issue.actionLabel"
-      :action-busy="issue.actionBusy"
-      :error-text="issue.errorText"
-      @action="onIssueAction"
-    />
-
-    <PluginStatus :row="row" hide-unsupported />
+    <PluginStatus :row="row" />
 
     <div class="plugin-details__content">
       <section v-if="row.longDescription || row.catalogEntry?.homepage" class="plugin-details__section">
@@ -240,6 +286,10 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
           <Icon name="external-link" size="sm" />
         </Link>
       </section>
+      <section v-if="currentVersionLabel" class="plugin-details__section">
+        <h4 class="plugin-details__section-title">{{ t('settings.plugins.version') }}</h4>
+        <p class="plugin-details__description plugin-details__current-version">{{ currentVersionLabel }}</p>
+      </section>
       <PluginCapabilities
         :capabilities="capabilities"
         :loading="capabilitiesLoading"
@@ -247,9 +297,9 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
         :plugin-id="pluginId"
         :authorization="authorization"
         :authorization-error="authorizationError"
-        @authorize="authorize"
+        @authorize="onAuthorize"
         @cancel="cancel"
-        @reset="reset"
+        @reset="onResetAuthorization"
         @retry="refreshAuthorizationStatuses"
         @retry-capabilities="loadCapabilities"
       />
@@ -320,10 +370,6 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
   white-space: nowrap;
 }
 
-.plugin-details__version {
-  font-variant-numeric: tabular-nums;
-}
-
 .plugin-details__tagline {
   margin: 0;
   color: var(--color-text-muted);
@@ -332,11 +378,8 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
   overflow-wrap: anywhere;
 }
 
-.plugin-details__unsupported {
-  margin: 0;
+.plugin-details__path {
   color: var(--color-text-faint);
-  font-size: var(--text-xs);
-  line-height: 18px;
 }
 
 .plugin-details__content,

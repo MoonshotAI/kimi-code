@@ -11,9 +11,20 @@ export function formatPluginVersion(version: string): string {
   return /^\d/.test(version) ? `v${version}` : version;
 }
 
-export function pluginErrorDetails(row: PluginViewModel): string {
-  return (row.installedPlugin?.diagnostics ?? [])
-    .filter((diagnostic) => diagnostic.severity === 'error')
-    .map((diagnostic) => diagnostic.message)
-    .join('\n');
+type Translate = (key: string, params?: Record<string, unknown>) => string;
+
+export function pluginUnsupportedTooltip(row: PluginViewModel, t: Translate): string | undefined {
+  const capability = row.capability;
+  if (capability?.supported !== false) return undefined;
+  const reason = capability.unsupportedReason;
+  if (reason?.code === 'macos') {
+    return t('extensions.unsupportedMacos', { name: row.displayName });
+  }
+  if (reason?.code === 'macos-version') {
+    return t('extensions.unsupportedMacosVersion', { name: row.displayName, version: reason.minVersion });
+  }
+  if (reason?.code === 'windows-x64') {
+    return t('extensions.unsupportedWindowsX64', { name: row.displayName });
+  }
+  return t('extensions.unsupportedGeneric', { name: row.displayName });
 }

@@ -4,10 +4,10 @@ import { useI18n } from 'vue-i18n';
 import { Button, EmptyState, Icon } from '@moonshot-ai/app-ui';
 import { usePlugins, type PluginViewModel } from '@moonshot-ai/app-client/composables';
 import ExtensionSearchEmpty from '../ExtensionSearchEmpty.vue';
-import PluginIssuesCard from './PluginIssuesCard.vue';
 import PluginSectionList from './PluginSectionList.vue';
 import { matchesPluginSearch } from './pluginPresentation';
 import type { PluginRowAttention } from './usePluginRowStates';
+import '../extensionsRow.css';
 
 const props = withDefaults(defineProps<{
   search?: string;
@@ -22,7 +22,6 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   details: [row: PluginViewModel];
   browseMarketplace: [];
-  addPlugin: [];
 }>();
 
 const { t, locale } = useI18n();
@@ -35,16 +34,10 @@ const sections = computed(() => [
 ]);
 const hasVisibleRows = computed(() => sections.value.some((section) => section.rows.length > 0));
 const searching = computed(() => props.search.trim() !== '');
-const failedRows = computed(() => installedRows.value.filter((row) => row.installedPlugin?.state === 'error'));
 </script>
 
 <template>
   <div class="pp-view">
-    <PluginIssuesCard
-      v-if="!searching && failedRows.length > 0"
-      :rows="failedRows"
-      @select="emit('details', $event)"
-    />
     <PluginSectionList
       v-if="installedRows.length > 0"
       :sections="sections"
@@ -55,17 +48,16 @@ const failedRows = computed(() => installedRows.value.filter((row) => row.instal
       @details="emit('details', $event)"
     >
       <template #empty>
-        <div class="pp-inline-empty">
-          <span class="pp-inline-empty__text">{{ t('extensions.emptyCustomPluginsHint') }}</span>
-          <Button size="xs" variant="secondary" @click="emit('addPlugin')">
-            {{ t('extensions.addPlugin') }}
-          </Button>
+        <div class="ext-inline-empty">
+          <p class="ext-inline-empty__title">{{ t('extensions.emptyCustomPluginsTitle') }}</p>
+          <p class="ext-inline-empty__hint">{{ t('extensions.emptyCustomPluginsHint') }}</p>
         </div>
       </template>
     </PluginSectionList>
     <ExtensionSearchEmpty
       v-if="searching && !hasVisibleRows"
       :query="search.trim()"
+      :title="t('settings.plugins.searchEmpty')"
       :target="t('extensions.searchTargetPlugins')"
       :hint="t('extensions.searchEmptyPluginsHint')"
     />
@@ -93,24 +85,6 @@ const failedRows = computed(() => installedRows.value.filter((row) => row.instal
   flex-direction: column;
   gap: 28px;
   padding-top: 8px;
-}
-
-.pp-inline-empty {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 50px;
-  padding: 12px 0;
-  border-top: var(--p-hairline) solid var(--color-line);
-  box-sizing: border-box;
-}
-
-.pp-inline-empty__text {
-  min-width: 0;
-  color: var(--color-text-faint);
-  font-size: var(--text-base);
-  line-height: 20px;
 }
 
 .pp-empty-installed {

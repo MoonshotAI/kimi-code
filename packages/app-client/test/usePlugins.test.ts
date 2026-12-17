@@ -641,6 +641,27 @@ describe('usePlugins', () => {
     expect(state.rowErrors['__custom__']).toBe('bad zip');
   });
 
+  it('returns conflict details without a row error when a custom source is already installed', async () => {
+    apiMock.installPlugin
+      .mockRejectedValueOnce(new DaemonApiError({
+        code: 40947,
+        msg: 'Plugin "team-kit" is already installed',
+        requestId: 'req-conflict',
+        details: { plugin_id: 'team-kit', display_name: 'Team Kit' },
+      }))
+      .mockResolvedValueOnce({ id: 'team-kit' });
+    const { state, installSource, refresh } = usePlugins();
+    await refresh();
+
+    const conflict = await installSource('https://example.test/team-kit.zip');
+    expect(conflict).toEqual({ status: 'conflict', conflict: { pluginId: 'team-kit', displayName: 'Team Kit' } });
+    expect(state.rowErrors['__custom__']).toBeUndefined();
+
+    const retried = await installSource('https://example.test/team-kit.zip', { overwrite: true });
+    expect(retried).toEqual({ status: 'installed', displayName: 'team-kit' });
+    expect(apiMock.installPlugin).toHaveBeenLastCalledWith('https://example.test/team-kit.zip', { overwrite: true });
+  });
+
   it('a toggle re-syncs only the installed list (no catalog fetch, no re-detect)', async () => {
     apiMock.listPlugins.mockResolvedValue([{ id: 'vercel-plugin', enabled: true }]);
     apiMock.setPluginEnabled.mockResolvedValue({ ok: true });

@@ -144,7 +144,7 @@ function onExtensionsClick(): void {
     client.closeMainView();
     return;
   }
-  track('extensions_enter', { source: 'sidebar' });
+  track('extension_viewed', { source: 'sidebar' });
   client.openMainView('extensions');
 }
 

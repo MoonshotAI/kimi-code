@@ -14,3 +14,26 @@ export function matchesExtensionQuery(query: string, fields: readonly (string | 
   if (query === '') return true;
   return fields.some((value) => (value ?? '').toLocaleLowerCase().includes(query));
 }
+
+const CONFIG_ERROR_PREFIXES = [
+  'Plugin state failed to load:',
+  'Invalid JSON in ',
+  'Invalid MCP server config in ',
+  'Failed to read ',
+];
+
+export function isExtensionConfigError(error: string | null | undefined): boolean {
+  if (!error) return false;
+  return CONFIG_ERROR_PREFIXES.some((prefix) => error.startsWith(prefix)) || /frontmatter/i.test(error);
+}
+
+export function skillEntryKey(entry: {
+  source: string;
+  scope: string;
+  projectId?: string;
+  plugin?: { id: string };
+  path?: string;
+  name: string;
+}): string {
+  return [entry.source, entry.scope, entry.projectId ?? '', entry.plugin?.id ?? '', entry.path ?? entry.name].join(':');
+}

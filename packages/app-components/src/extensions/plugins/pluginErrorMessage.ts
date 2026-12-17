@@ -13,18 +13,13 @@ export function pluginErrorMessage(error: string | undefined, t: Translate): str
   return t('settings.plugins.missingManifest', { source });
 }
 
-export interface CustomPluginInstallFailure {
-  message: string;
-  raw: string;
-  expandable: boolean;
-}
-
 const DOWNLOAD_ERROR_RE =
   /network error calling|fetch failed|failed to fetch|etimedout|econnreset|econnrefused|enotfound|eai_again|und_err|timed?\s*out|operation was aborted|rate limit|\bhttp (?:429|5\d\d)\b/i;
 const NOT_FOUND_ERROR_RE =
   /^Plugin root does not exist:|^Plugin root is not a directory:|not found or not accessible|\bhttp (?:401|403|404)\b/i;
+const CORRUPT_ZIP_ERROR_RE = /^Failed to open zip:|^Path traversal detected in zip entry:/i;
 const INVALID_PLUGIN_ERROR_RE =
-  /^Cannot install plugin (?:from|at) |^Failed to open zip:|^Path traversal detected in zip entry:|from archive:|^Plugin manifest ID mismatch:|after installation reload|SHA-256 mismatch/i;
+  /^Cannot install plugin (?:from|at) |from archive:|^Plugin manifest ID mismatch:|after installation reload|SHA-256 mismatch/i;
 const INVALID_SOURCE_PREFIX_RE = /^(?:git@|ssh:|git:|ftp:|file:|~[/\\]|[.]{1,2}[/\\])/i;
 
 function isNonZipWebUrl(source: string): boolean {
@@ -48,26 +43,19 @@ export function describeCustomPluginInstallError(
   error: string | undefined,
   source: string,
   t: Translate,
-): CustomPluginInstallFailure | undefined {
+): string | undefined {
   if (error === undefined) return undefined;
-  if (/^Blocked by managed policy:/i.test(error)) {
-    return { message: t('extensions.addPluginErrorPolicy'), raw: error, expandable: false };
-  }
-  if (DOWNLOAD_ERROR_RE.test(error)) {
-    return { message: t('extensions.addPluginErrorDownload'), raw: error, expandable: true };
-  }
-  if (NOT_FOUND_ERROR_RE.test(error)) {
-    return { message: t('extensions.addPluginErrorNotFound'), raw: error, expandable: false };
-  }
+  if (/^Blocked by managed policy:/i.test(error)) return t('extensions.addPluginErrorPolicy');
+  if (DOWNLOAD_ERROR_RE.test(error)) return t('extensions.addPluginErrorDownload');
+  if (NOT_FOUND_ERROR_RE.test(error)) return t('extensions.addPluginErrorNotFound');
   if (
     /^Plugin root must be an absolute path/i.test(error) ||
     INVALID_SOURCE_PREFIX_RE.test(source.trim()) ||
     (/^Failed to open zip:/i.test(error) && isNonZipWebUrl(source))
   ) {
-    return { message: t('extensions.addPluginErrorInvalidSource'), raw: error, expandable: false };
+    return t('extensions.addPluginErrorNotFound');
   }
-  if (INVALID_PLUGIN_ERROR_RE.test(error)) {
-    return { message: t('extensions.addPluginErrorInvalidPlugin'), raw: error, expandable: true };
-  }
-  return { message: t('extensions.addPluginErrorInstallFailed'), raw: error, expandable: true };
+  if (CORRUPT_ZIP_ERROR_RE.test(error)) return t('extensions.addPluginErrorCorruptZip');
+  if (INVALID_PLUGIN_ERROR_RE.test(error)) return t('extensions.addPluginErrorInvalidPlugin');
+  return t('extensions.addPluginErrorInstallFailed');
 }

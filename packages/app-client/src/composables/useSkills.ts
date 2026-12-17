@@ -1,5 +1,12 @@
 import { computed, type MaybeRefOrGetter } from 'vue';
-import type { AppSkillEntriesQuery, AppSkillEntry, AppPluginSummary } from '@moonshot-ai/app-core/api';
+import type {
+  AppPluginSummary,
+  AppSkillEntriesQuery,
+  AppSkillEntry,
+  AppSkillFileContent,
+  AppSkillFileEntry,
+  AppSkillFileTarget,
+} from '@moonshot-ai/app-core/api';
 import { getClientApi } from '../client/api';
 import { extensionListErrorMessage, useExtensionList } from './useExtensionList';
 import { useEnabledPluginEntries, usePlugins } from './usePlugins';
@@ -41,7 +48,10 @@ export function useSkills(options?: { locale?: MaybeRefOrGetter<string> }) {
         : { sources: ['custom'], scopes: ['project'], projectId };
       const [custom, fixed] = await Promise.all([
         api.listSkillEntries(customQuery),
-        api.listSkillEntries({ sources: ['plugin', 'builtin'] }),
+        api.listSkillEntries({
+          sources: ['plugin', 'builtin'],
+          ...(projectId === null ? {} : { projectId }),
+        }),
       ]);
       return [...custom, ...fixed.filter((entry) => !custom.some((existing) => sameSkill(existing, entry)))];
     });
@@ -49,7 +59,7 @@ export function useSkills(options?: { locale?: MaybeRefOrGetter<string> }) {
 
   async function setEnabled(entry: AppSkillEntry, enabled: boolean): Promise<boolean> {
     const path = entry.path;
-    if (!entry.toggleable || path === undefined || busy[path] === true) return false;
+    if (!entry.toggleable || entry.overriddenBy !== undefined || path === undefined || busy[path] === true) return false;
     busy[path] = true;
     delete rowErrors[path];
     try {
@@ -87,6 +97,23 @@ export function useSkills(options?: { locale?: MaybeRefOrGetter<string> }) {
     return pluginsState.installed.find((plugin) => plugin.id === pluginId);
   }
 
+  function fileTarget(entry: AppSkillEntry): AppSkillFileTarget | undefined {
+    if (entry.source === 'builtin') return { builtin: entry.name };
+    return entry.path === undefined ? undefined : { path: entry.path };
+  }
+
+  async function listFiles(entry: AppSkillEntry): Promise<AppSkillFileEntry[]> {
+    const target = fileTarget(entry);
+    if (target === undefined) return [];
+    return getClientApi().listSkillFiles(target);
+  }
+
+  async function readFile(entry: AppSkillEntry, file: string): Promise<AppSkillFileContent> {
+    const target = fileTarget(entry);
+    if (target === undefined) throw new Error(`Skill "${entry.name}" has no files`);
+    return getClientApi().readSkillFile(target, file);
+  }
+
   return {
     ...list,
     entries: visibleEntries,
@@ -95,5 +122,7 @@ export function useSkills(options?: { locale?: MaybeRefOrGetter<string> }) {
     refresh,
     setEnabled,
     remove,
+    listFiles,
+    readFile,
   };
 }

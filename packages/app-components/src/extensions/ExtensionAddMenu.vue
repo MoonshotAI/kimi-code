@@ -45,7 +45,7 @@ function onMenuKeydown(event: KeyboardEvent): void {
       :aria-expanded="open"
       @click="onTriggerClick"
     >
-      {{ t('extensions.add') }}
+      {{ t('extensions.custom') }}
     </Button>
     <Button
       v-else
@@ -69,7 +69,7 @@ function onMenuKeydown(event: KeyboardEvent): void {
           {{ t('extensions.addPlugin') }}
         </MenuItem>
         <MenuItem @click="choose('mcp')">
-          <Icon name="mcp" size="sm" />
+          <Icon name="server" size="sm" />
           {{ t('extensions.addMcp') }}
         </MenuItem>
       </Menu>

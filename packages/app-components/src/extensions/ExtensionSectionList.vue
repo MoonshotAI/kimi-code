@@ -1,9 +1,9 @@
 <script setup lang="ts" generic="T">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button } from '@moonshot-ai/app-ui';
 import ExtensionGroupHeader from './ExtensionGroupHeader.vue';
 import ExtensionSearchEmpty from './ExtensionSearchEmpty.vue';
+import './extensionsRow.css';
 
 export interface ExtensionSection<T> {
   key: string;
@@ -15,21 +15,25 @@ export interface ExtensionSection<T> {
 const props = withDefaults(defineProps<{
   sections: readonly ExtensionSection<T>[];
   rowKey: (row: T) => string;
-  emptyCustomText: string;
-  emptyCustomAction?: string;
+  emptyCustomText?: string;
+  emptyCustomHint?: string;
   searching?: boolean;
   searchQuery?: string;
+  searchTitle?: string;
   searchTarget?: string;
+  searchHint?: string;
   groupAttr?: string;
 }>(), {
-  emptyCustomAction: undefined,
+  emptyCustomText: undefined,
+  emptyCustomHint: undefined,
   searching: false,
   searchQuery: '',
+  searchTitle: undefined,
   searchTarget: '',
+  searchHint: undefined,
   groupAttr: undefined,
 });
 
-const emit = defineEmits<{ emptyAction: [] }>();
 const { t } = useI18n();
 const visibleSections = computed(() =>
   props.searching
@@ -48,16 +52,9 @@ const hasVisibleRows = computed(() => visibleSections.value.some((section) => se
       v-bind="groupAttr !== undefined ? { [groupAttr]: section.key } : {}"
     >
       <ExtensionGroupHeader :title="section.title" />
-      <div v-if="section.rows.length === 0" class="ext-section__empty">
-        <span class="ext-section__empty-text">{{ emptyCustomText }}</span>
-        <Button
-          v-if="emptyCustomAction"
-          size="xs"
-          variant="secondary"
-          @click="emit('emptyAction')"
-        >
-          {{ emptyCustomAction }}
-        </Button>
+      <div v-if="section.rows.length === 0" class="ext-inline-empty">
+        <p class="ext-inline-empty__title">{{ emptyCustomText }}</p>
+        <p v-if="emptyCustomHint" class="ext-inline-empty__hint">{{ emptyCustomHint }}</p>
       </div>
       <div v-else class="ext-list">
         <template v-for="row in section.rows" :key="rowKey(row)">
@@ -69,8 +66,9 @@ const hasVisibleRows = computed(() => visibleSections.value.some((section) => se
     <ExtensionSearchEmpty
       v-if="searching && !hasVisibleRows"
       :query="searchQuery"
+      :title="searchTitle"
       :target="searchTarget"
-      :hint="t('extensions.searchEmptyScopedHint')"
+      :hint="searchHint ?? t('extensions.searchEmptyScopedHint')"
     />
   </div>
 </template>
@@ -87,25 +85,6 @@ const hasVisibleRows = computed(() => visibleSections.value.some((section) => se
   display: flex;
   flex-direction: column;
   gap: 6px;
-}
-
-.ext-section__empty {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 50px;
-  margin: 0;
-  padding: 12px 0;
-  border-top: var(--p-hairline) solid var(--color-line);
-  box-sizing: border-box;
-}
-
-.ext-section__empty-text {
-  min-width: 0;
-  color: var(--color-text-faint);
-  font-size: var(--text-base);
-  line-height: 20px;
 }
 
 .ext-list {

@@ -1,22 +1,14 @@
 <script setup lang="ts">
-import { computed, inject, ref } from 'vue';
+import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Switch } from '@moonshot-ai/app-ui';
+import { Switch, Tooltip } from '@moonshot-ai/app-ui';
 import type { AppSkillEntry } from '@moonshot-ai/app-core/api';
-import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
-import { toast } from '@moonshot-ai/app-client/client';
-import { RevealInFolderKey } from '@moonshot-ai/app-client/contracts';
-import { workspacesStore } from '@moonshot-ai/app-client/stores';
-import ConfirmDialog from '../../dialogs/ConfirmDialog.vue';
-import { shortenHomePath } from '../../worktree/sessionDirectoryDisplay';
-import { extensionProjectLabel, matchesExtensionQuery } from '../extensionItemUtils';
+import { extensionProjectLabel, isExtensionConfigError, matchesExtensionQuery, skillEntryKey } from '../extensionItemUtils';
 import ExtensionItemRow from '../ExtensionItemRow.vue';
 import ExtensionListState from '../ExtensionListState.vue';
 import ExtensionRowMenu, { type ExtensionRowMenuItem } from '../ExtensionRowMenu.vue';
 import ExtensionSectionList, { type ExtensionSection } from '../ExtensionSectionList.vue';
 import ExtensionSourceTag from '../ExtensionSourceTag.vue';
-import { useDeleteConfirm } from '../useDeleteConfirm';
-import SkillDetailDialog from './SkillDetailDialog.vue';
 
 const props = withDefaults(defineProps<{
   search?: string;
@@ -44,6 +36,7 @@ const props = withDefaults(defineProps<{
 });
 
 const emit = defineEmits<{
+  openDetails: [entry: AppSkillEntry];
   toggle: [entry: AppSkillEntry, enabled: boolean];
   delete: [entry: AppSkillEntry];
   managePlugin: [pluginId: string];
@@ -51,38 +44,6 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
-const revealInFolder = inject(RevealInFolderKey, undefined);
-const selectedSkill = ref<AppSkillEntry | null>(null);
-const {
-  target: deleteTarget,
-  busy: deleteBusy,
-  open: openDelete,
-  close: closeDelete,
-} = useDeleteConfirm<AppSkillEntry>(
-  (entry) => entry.path !== undefined && props.busy?.[entry.path] === true,
-  (deleted) => {
-    if (selectedSkill.value !== null && rowKey(selectedSkill.value) === rowKey(deleted)) {
-      selectedSkill.value = null;
-    }
-  },
-);
-
-const deleteMessage = computed(() => {
-  const entry = deleteTarget.value;
-  if (entry === undefined) return '';
-  const projectName = entry.scope === 'project' ? props.projectNameOf?.(entry.projectId) : undefined;
-  const scope = entry.scope === 'project'
-    ? projectName !== undefined
-      ? t('extensions.skills.deleteScopeProject', { name: projectName })
-      : t('extensions.skills.deleteScopeProjectUnknown')
-    : t('extensions.skills.deleteScopeGlobal');
-  const dir = entry.path?.replace(/[\\/]?SKILL\.md$/i, '') ?? '';
-  return t('extensions.skills.deleteConfirmMessage', {
-    scope,
-    name: entry.name,
-    dir: shortenHomePath(dir, workspacesStore().fsHome),
-  });
-});
 
 const normalizedQuery = computed(() => props.search.trim().toLocaleLowerCase());
 const searching = computed(() => normalizedQuery.value !== '');
@@ -91,35 +52,38 @@ const sections = computed<ExtensionSection<AppSkillEntry>[]>(() => {
   const query = normalizedQuery.value;
   const filterBy = (entry: AppSkillEntry) => matchesExtensionQuery(query, [entry.name, entry.description, entry.plugin?.name]);
   return [
-    { key: 'custom', title: props.customTitle ?? t('settings.plugins.custom'), rows: props.groups.custom.filter(filterBy), showEmpty: true },
+    { key: 'custom', title: props.customTitle ?? t('settings.plugins.custom'), rows: props.groups.custom.filter(filterBy) },
     { key: 'managed', title: t('settings.plugins.managed'), rows: props.groups.managed.filter(filterBy) },
     { key: 'plugin', title: t('extensions.skills.fromPlugins'), rows: props.groups.plugin.filter(filterBy) },
     { key: 'builtin', title: t('extensions.skills.builtin'), rows: props.groups.builtin.filter(filterBy) },
   ];
 });
 
-function rowKey(entry: AppSkillEntry): string {
-  return [entry.source, entry.scope, entry.projectId ?? '', entry.plugin?.id ?? '', entry.path ?? entry.name].join(':');
-}
-
-function isDimmed(entry: AppSkillEntry): boolean {
-  return !entry.enabled;
-}
-
 function projectLabel(entry: AppSkillEntry): string {
   return extensionProjectLabel(entry, props.projectNameOf);
 }
 
+function overriddenTooltip(entry: AppSkillEntry): string {
+  const override = entry.overriddenBy;
+  if (override === undefined) return '';
+  if (override.source === 'plugin') {
+    return t('extensions.skills.overriddenByPlugin', { name: override.plugin?.name ?? '' });
+  }
+  if (override.source === 'builtin') return t('extensions.skills.overriddenByBuiltin');
+  if (override.scope === 'project') {
+    const name = props.projectNameOf?.(override.projectId) ?? override.projectId ?? '';
+    return t('extensions.skills.overriddenByProject', { name });
+  }
+  return t('extensions.skills.overriddenByGlobal');
+}
+
 function menuItems(entry: AppSkillEntry): ExtensionRowMenuItem[] {
+  if (entry.source === 'builtin') return [];
   const items: ExtensionRowMenuItem[] = [
-    { key: 'details', label: t('extensions.viewDetails') },
+    { key: 'details', label: t('extensions.viewDetails'), icon: 'info' },
   ];
   if (entry.source === 'custom' && entry.path !== undefined) {
-    if (revealInFolder !== undefined) {
-      items.push({ key: 'reveal', label: t('conversation.revealInFolder') });
-    }
-    items.push({ key: 'copy-path', label: t('filePreview.copyPath') });
-    items.push({ key: 'delete', label: t('extensions.delete'), danger: true, separatorBefore: true });
+    items.push({ key: 'delete', label: t('extensions.delete'), icon: 'trash', danger: true, separatorBefore: true });
   }
   if (entry.source === 'plugin' && entry.plugin !== undefined && props.canManagePlugin?.(entry) !== false) {
     items.push({ key: 'manage-plugin', label: t('extensions.skills.managePlugin') });
@@ -127,35 +91,17 @@ function menuItems(entry: AppSkillEntry): ExtensionRowMenuItem[] {
   return items;
 }
 
-async function onMenuSelect(entry: AppSkillEntry, key: string): Promise<void> {
+function onMenuSelect(entry: AppSkillEntry, key: string): void {
   if (key === 'details') {
-    selectedSkill.value = entry;
+    emit('openDetails', entry);
     return;
   }
   if (key === 'manage-plugin' && entry.plugin !== undefined) {
     emit('managePlugin', entry.plugin.id);
     return;
   }
-  if (entry.path === undefined) return;
-  if (key === 'delete') {
-    openDelete(entry);
-    return;
-  }
-  if (key === 'reveal' && revealInFolder !== undefined) {
-    await revealInFolder(entry.path);
-    return;
-  }
-  if (key === 'copy-path') {
-    const ok = await copyTextToClipboard(entry.path);
-    if (ok) toast({ layout: 'bar', mode: 'replace', title: t('filePreview.copied'), duration: 2_000 });
-  }
+  if (key === 'delete') emit('delete', entry);
 }
-
-function openDetails(entry: AppSkillEntry): void {
-  selectedSkill.value = entry;
-}
-
-defineExpose({ openDetails, rowKey });
 </script>
 
 <template>
@@ -163,14 +109,16 @@ defineExpose({ openDetails, rowKey });
     :loading="loading"
     :loaded="loaded"
     :error="error"
+    :error-title="t('extensions.installedLoadFailed')"
+    :error-mode="isExtensionConfigError(error) ? 'raw' : 'plain'"
     @retry="emit('retry')"
   >
     <ExtensionSectionList
       :sections="sections"
-      :row-key="rowKey"
-      :empty-custom-text="t('extensions.skills.emptyCustom')"
+      :row-key="skillEntryKey"
       :searching="searching"
       :search-query="search.trim()"
+      :search-title="t('extensions.searchEmptySkillsTitle')"
       :search-target="t('extensions.searchTargetSkills')"
       group-attr="data-skill-group"
     >
@@ -179,8 +127,7 @@ defineExpose({ openDetails, rowKey });
           icon="skill"
           :title="entry.name"
           :description="entry.description"
-          :dimmed="isDimmed(entry)"
-          @select="selectedSkill = entry"
+          @select="emit('openDetails', entry)"
         >
           <template #badge>
             <ExtensionSourceTag
@@ -188,43 +135,46 @@ defineExpose({ openDetails, rowKey });
               :project-dir="entry.scope === 'project' ? entry.projectDir : undefined"
               :plugin-name="entry.source === 'plugin' ? entry.plugin?.name : undefined"
             />
+            <Tooltip
+              v-if="entry.overriddenBy"
+              :text="overriddenTooltip(entry)"
+              placement="bottom"
+              arrow
+            >
+              <span class="ext-status-badge ext-status-badge--muted" tabindex="0">
+                <span class="ext-status-badge__dot" aria-hidden="true" />
+                <span>{{ t('extensions.skills.overridden') }}</span>
+              </span>
+            </Tooltip>
           </template>
           <template #actions>
-            <Switch
-              v-if="entry.toggleable"
-              :model-value="entry.enabled"
-              :disabled="entry.path !== undefined && busy?.[entry.path] === true"
-              :label="t('extensions.skills.enableSkill')"
-              @update:model-value="emit('toggle', entry, $event)"
-            />
             <ExtensionRowMenu
               :items="menuItems(entry)"
+              reveal-on-hover
               @select="onMenuSelect(entry, $event)"
+            />
+            <Tooltip
+              v-if="entry.toggleable && !entry.overriddenBy"
+              :text="t(entry.enabled ? 'extensions.clickToDisable' : 'extensions.clickToEnable')"
+              placement="bottom"
+              arrow
+            >
+              <Switch
+                :model-value="entry.enabled"
+                :disabled="entry.path !== undefined && busy?.[entry.path] === true"
+                :label="t('extensions.skills.enableSkill')"
+                @update:model-value="emit('toggle', entry, $event)"
+              />
+            </Tooltip>
+            <Switch
+              v-else-if="entry.toggleable"
+              :model-value="false"
+              disabled
+              :label="t('extensions.skills.enableSkill')"
             />
           </template>
         </ExtensionItemRow>
       </template>
     </ExtensionSectionList>
   </ExtensionListState>
-
-  <SkillDetailDialog
-    :open="selectedSkill !== null"
-    :skill="selectedSkill"
-    :project-name="selectedSkill?.scope === 'project' ? projectNameOf?.(selectedSkill.projectId) : undefined"
-    @close="selectedSkill = null"
-  />
-  <ConfirmDialog
-    :open="deleteTarget !== undefined"
-    :title="t('extensions.skills.deleteConfirmTitle')"
-    :message="deleteMessage"
-    :confirm-label="t('extensions.delete')"
-    :loading="deleteBusy"
-    variant="danger"
-    size="sm"
-    panel-class="ext-dialog"
-    initial-focus="cancel"
-    @update:open="(open) => { if (!open) closeDelete(); }"
-    @confirm="deleteTarget !== undefined && emit('delete', deleteTarget)"
-    @cancel="closeDelete"
-  />
 </template>

@@ -31,10 +31,11 @@ const submenuLeft = ref(0);
 const submenuTop = ref(0);
 const query = ref('');
 
-const selectedLabel = computed(() => {
-  if (props.modelValue === null) return t('extensions.scopeGlobal');
-  return props.projects.find((project) => project.id === props.modelValue)?.name ?? t('extensions.scopeGlobal');
-});
+const selectedProjectName = computed(() =>
+  props.modelValue === null ? undefined : props.projects.find((project) => project.id === props.modelValue)?.name,
+);
+const selectedLabel = computed(() => selectedProjectName.value ?? t('extensions.scopeGlobal'));
+const showSearch = computed(() => props.projects.length > 8);
 
 const filteredProjects = computed(() => {
   const q = query.value.trim().toLocaleLowerCase();
@@ -64,7 +65,7 @@ async function openSubmenu(): Promise<void> {
   const left = rect.left - width - 4 >= 8 ? rect.left - width - 4 : rect.right + 4;
   submenuLeft.value = Math.max(8, Math.min(left, window.innerWidth - width - 8));
   submenuTop.value = Math.max(8, Math.min(rect.top - 4, window.innerHeight - subEl.offsetHeight - 8));
-  searchRef.value?.focus();
+  if (showSearch.value) searchRef.value?.focus();
 }
 
 function focusProjectItem(delta: number): void {
@@ -163,7 +164,10 @@ function onSubmenuKeydown(event: KeyboardEvent): void {
           >
             <span class="ext-scope__row">
               <span>{{ t('extensions.scopeProject') }}</span>
-              <Icon class="ext-scope__chevron" name="chevron-right" size="sm" />
+              <span class="ext-scope__project-trailing">
+                <span v-if="selectedProjectName" class="ext-scope__meta">{{ selectedProjectName }}</span>
+                <Icon class="ext-scope__chevron" name="chevron-right" size="sm" />
+              </span>
             </span>
           </MenuItem>
         </div>
@@ -180,6 +184,7 @@ function onSubmenuKeydown(event: KeyboardEvent): void {
         @keydown="onSubmenuKeydown"
       >
         <MenuSearch
+          v-if="showSearch"
           ref="searchRef"
           v-model="query"
           class="ext-scope__search"
@@ -248,7 +253,24 @@ function onSubmenuKeydown(event: KeyboardEvent): void {
 }
 
 .ext-scope__menu {
-  width: 208px;
+  width: 200px;
+}
+
+.ext-scope__project-trailing {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ext-scope__meta {
+  max-width: 108px;
+  overflow: hidden;
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ext-scope__menu :deep(.ui-menu-item.is-selected),
@@ -268,7 +290,7 @@ function onSubmenuKeydown(event: KeyboardEvent): void {
 .ext-scope__submenu {
   position: fixed;
   z-index: 1000;
-  width: 250px;
+  width: 240px;
 }
 
 .ext-scope__submenu :deep(.ext-scope__search) {
@@ -294,7 +316,7 @@ function onSubmenuKeydown(event: KeyboardEvent): void {
 }
 
 .ext-scope__projects {
-  max-height: 280px;
+  max-height: 304px;
   overflow-y: auto;
 }
 

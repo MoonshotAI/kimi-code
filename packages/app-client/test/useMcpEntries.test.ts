@@ -114,6 +114,19 @@ describe('useMcpEntries', () => {
     expect(apiMock.setMcpEntryEnabled).not.toHaveBeenCalled();
   });
 
+  it('refuses to toggle a custom server overridden by a managed server', async () => {
+    apiMock.listMcpEntries.mockImplementation(async (query?: AppMcpEntriesQuery) =>
+      query?.sources?.includes('custom')
+        ? [entry({ name: 'pg', overriddenBy: { source: 'managed' } })]
+        : [entry({ name: 'pg', source: 'managed', editable: false, managed: true })],
+    );
+    const mcp = useMcpEntries();
+    await mcp.refresh(null);
+
+    await expect(mcp.setEnabled(mcp.groups.value.custom[0]!, false)).resolves.toBe(false);
+    expect(apiMock.setMcpEntryEnabled).not.toHaveBeenCalled();
+  });
+
   it('keeps the previous list when manually refreshing the same scope fails', async () => {
     const mcp = useMcpEntries();
     await mcp.refresh('proj-1');

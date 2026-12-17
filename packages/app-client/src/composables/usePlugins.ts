@@ -18,6 +18,28 @@ export type PluginInstallResult = 'installed' | 'failed' | 'cancelled';
 
 export const CUSTOM_INSTALL_ROW_ID = '__custom__';
 
+export const PLUGIN_INSTALL_CONFLICT_CODE = 40947;
+
+export interface PluginInstallConflict {
+  pluginId: string;
+  displayName: string;
+}
+
+export type PluginSourceInstallResult =
+  | { readonly status: 'installed'; readonly displayName: string }
+  | { readonly status: 'conflict'; readonly conflict: PluginInstallConflict }
+  | { readonly status: 'failed' };
+
+function pluginInstallConflict(error: unknown): PluginInstallConflict | undefined {
+  if (!isDaemonApiError(error) || error.code !== PLUGIN_INSTALL_CONFLICT_CODE) return undefined;
+  const details = error.details as { plugin_id?: unknown; display_name?: unknown } | null | undefined;
+  if (details === null || details === undefined || typeof details.plugin_id !== 'string') return undefined;
+  return {
+    pluginId: details.plugin_id,
+    displayName: typeof details.display_name === 'string' ? details.display_name : details.plugin_id,
+  };
+}
+
 export interface PluginViewModel {
   id: string;
   installId: string;
@@ -75,6 +97,7 @@ const state = reactive<PluginsShelfState>({
 
 const settleListeners = new Set<(capabilityId: string) => void>();
 const capabilityReconcileErrors = new Set<string>();
+const lastRowErrors = new Map<string, unknown>();
 let settleTimeoutMs = 180_000;
 let settleReadSliceMs = 5_000;
 let pendingForceRefresh = false;
@@ -348,12 +371,14 @@ async function run(
   if (state.busy[key]) return false;
   state.busy[key] = true;
   capabilityReconcileErrors.delete(id);
+  lastRowErrors.delete(id);
   state.rowErrors[id] = undefined;
   let failed = false;
   try {
     await task();
   } catch (error) {
     failed = true;
+    lastRowErrors.set(id, error);
     state.rowErrors[id] = errorMessage(error);
     if (isPluginCatalogChanged(error)) await refresh(true);
   } finally {
@@ -992,11 +1017,31 @@ export function usePlugins(options: { locale?: MaybeRefOrGetter<string> } = {}) 
       if (row.catalogEntry === undefined) return 'failed';
       return installEntry(row.catalogEntry, options);
     },
-    installSource: async (source: string) => {
+    installSource: async (
+      source: string,
+      options?: { overwrite?: boolean },
+    ): Promise<PluginSourceInstallResult> => {
+      let conflict: PluginInstallConflict | undefined;
+      let installedName: string | undefined;
       await run(CUSTOM_INSTALL_ROW_ID, 'install', async () => {
-        applyInstalledLocally(await getClientApi().installPlugin(source));
+        try {
+          const installed = options?.overwrite === true
+            ? await getClientApi().installPlugin(source, { overwrite: true })
+            : await getClientApi().installPlugin(source);
+          applyInstalledLocally(installed);
+          installedName = installed.displayName || installed.id;
+        } catch (error) {
+          conflict = pluginInstallConflict(error);
+          throw error;
+        }
       });
+      if (conflict !== undefined) {
+        state.rowErrors[CUSTOM_INSTALL_ROW_ID] = undefined;
+        return { status: 'conflict', conflict };
+      }
+      return installedName === undefined ? { status: 'failed' } : { status: 'installed', displayName: installedName };
     },
+    lastErrorFor: (id: string) => lastRowErrors.get(id),
     setupCapability,
     remove: async (id: string) => {
       const capability = state.capabilities.find(

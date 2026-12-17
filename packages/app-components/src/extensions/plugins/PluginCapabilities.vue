@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, Spinner, Tooltip } from '@moonshot-ai/app-ui';
+import { Button, Icon } from '@moonshot-ai/app-ui';
 import type { AppPluginCapabilities } from '@moonshot-ai/app-core/api';
 import type {
   McpAuthorizationTarget,
   McpAuthorizationViewState,
 } from '@moonshot-ai/app-client/composables';
 import ConfirmDialog from '../../dialogs/ConfirmDialog.vue';
+import ExtensionRowMenu, { type ExtensionRowMenuItem } from '../ExtensionRowMenu.vue';
+import McpAuthStatusBadge from '../McpAuthStatusBadge.vue';
+import { isMcpAuthAuthorized, isMcpAuthVisible } from '../mcpAuthPresentation';
 import '../extensionsRow.css';
 
 type McpServer = AppPluginCapabilities['mcpServers'][number];
@@ -70,15 +73,12 @@ function authState(server: McpServer): McpAuthorizationViewState | undefined {
 
 function authVisible(server: McpServer): boolean {
   if (props.pluginId === undefined) return false;
-  const state = authState(server);
-  if (state === undefined) return false;
-  return state.status === 'oauth-required' ||
-    state.status === 'oauth-expired' ||
-    state.status === 'oauth-authorized' ||
-    state.phase !== 'idle' ||
-    state.error !== undefined ||
-    state.cancelled === true;
+  return isMcpAuthVisible(authState(server));
 }
+
+const authorizedMenuItems = computed<ExtensionRowMenuItem[]>(() => [
+  { key: 'reset', label: t('extensions.cancelAuthorization'), icon: 'log-out' },
+]);
 
 function authorize(server: McpServer): void {
   if (props.pluginId === undefined) return;
@@ -145,49 +145,19 @@ function confirmReset(): void {
             <div class="plugin-capabilities__text">
               <div class="plugin-capabilities__identity">
                 <strong class="plugin-capabilities__name">{{ server.displayName ?? server.name }}</strong>
-                <span
-                  v-if="authVisible(server) && authState(server)?.phase !== 'idle'"
-                  class="plugin-capabilities__authorization-status"
-                >
-                  <Spinner size="sm" />
-                  {{ authState(server)?.phase === 'resetting'
-                    ? t('extensions.resettingAuthorization')
-                    : t('extensions.authorizing') }}
-                </span>
-                <Tooltip
-                  v-else-if="authVisible(server) && authState(server)?.error !== undefined"
-                  :text="authState(server)?.error"
-                >
-                  <span
-                    class="plugin-capabilities__error plugin-capabilities__authorization-error"
-                    role="alert"
-                  >
-                    {{ t('extensions.authFailed') }}
-                  </span>
-                </Tooltip>
-                <span
-                  v-else-if="authVisible(server) && authState(server)?.status === 'oauth-authorized'"
-                  class="plugin-capabilities__authorized"
-                >
-                  {{ t('extensions.authorized') }}
-                </span>
+                <McpAuthStatusBadge v-if="authVisible(server)" :state="authState(server)!" />
               </div>
               <div class="plugin-capabilities__detail">
                 <span v-if="server.description" class="plugin-capabilities__description">{{ server.description }}</span>
               </div>
             </div>
             <div v-if="authVisible(server)" class="plugin-capabilities__actions">
-              <template v-if="authState(server)?.status === 'oauth-authorized'">
-                <Button
-                  v-if="authState(server)?.phase === 'idle'"
-                  size="xs"
-                  variant="secondary"
-                  @click="reset(server)"
-                >
-                  {{ t('extensions.cancelAuthorization') }}
-                </Button>
-              </template>
-              <template v-else>
+              <ExtensionRowMenu
+                v-if="isMcpAuthAuthorized(authState(server)) && authState(server)?.phase === 'idle'"
+                :items="authorizedMenuItems"
+                @select="reset(server)"
+              />
+              <template v-else-if="!isMcpAuthAuthorized(authState(server))">
                 <Button
                   v-if="authState(server)?.phase === 'waiting' && authState(server)?.authorizationUrl !== undefined"
                   size="xs"
@@ -209,12 +179,9 @@ function confirmReset(): void {
                   v-else-if="authState(server)?.phase === 'idle'"
                   size="xs"
                   variant="secondary"
-                  class="plugin-capabilities__auth-button"
                   @click="authorize(server)"
                 >
-                  {{ authState(server)?.cancelled !== true && authState(server)?.error !== undefined
-                    ? t('extensions.retryAuth')
-                    : t('extensions.authorize') }}
+                  {{ t('extensions.authorize') }}
                 </Button>
               </template>
             </div>
@@ -296,7 +263,7 @@ function confirmReset(): void {
 
 .plugin-capabilities__item {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 12px;
   min-height: 64px;
   padding: 12px 0;
@@ -355,23 +322,14 @@ function confirmReset(): void {
   min-width: 0;
 }
 
-button.plugin-capabilities__auth-button {
-  border-color: transparent;
-  background: var(--color-warning-soft);
-  color: var(--color-warning);
-}
-
-button.plugin-capabilities__auth-button:not(:disabled):hover {
-  background: var(--color-warning-soft);
-  color: var(--color-warning);
-}
-
 .plugin-capabilities__description {
   min-width: 0;
+  overflow: hidden;
   color: var(--color-text-muted);
   font-size: var(--text-xs);
   line-height: 18px;
-  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .plugin-capabilities__actions {
@@ -382,35 +340,6 @@ button.plugin-capabilities__auth-button:not(:disabled):hover {
   flex-wrap: wrap;
   gap: var(--space-2);
   padding-left: 12px;
-}
-
-.plugin-capabilities__authorization-status {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 4px;
-  color: var(--color-text-faint);
-  font-size: var(--text-xs);
-  line-height: 18px;
-}
-
-.plugin-capabilities__authorization-status :deep(.ui-spinner) {
-  color: var(--color-text-quaternary);
-}
-
-.plugin-capabilities__authorization-error {
-  color: var(--color-danger);
-  font-size: var(--text-xs);
-  line-height: 18px;
-  overflow-wrap: anywhere;
-}
-
-.plugin-capabilities__authorized {
-  flex: none;
-  color: var(--color-success);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
-  line-height: 18px;
 }
 
 .plugin-capabilities__loading,

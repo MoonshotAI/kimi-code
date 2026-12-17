@@ -65,7 +65,7 @@ const canOpenWith = computed(
     isAbsoluteFilePath(targetPath.value) &&
     /\.(md|markdown|mdx)$/i.test(targetPath.value),
 );
-const canAddToChat = computed(() => insertPathMention !== undefined && !state.deleted);
+const canAddToChat = computed(() => state.allowAddToChat && insertPathMention !== undefined && !state.deleted);
 const canCopyPath = computed(() => !homePending.value);
 
 const catalog = ref<OpenInAppEntry[]>([]);

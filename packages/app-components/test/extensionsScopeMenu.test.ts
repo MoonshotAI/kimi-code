@@ -12,6 +12,11 @@ const projects = [
   { id: 'p-3', name: 'web-console' },
 ];
 
+const manyProjects = [
+  ...projects,
+  ...Array.from({ length: 6 }, (_, index) => ({ id: `p-extra-${index}`, name: `extra-${index}` })),
+];
+
 let app: App | null = null;
 let host: HTMLDivElement;
 let selected = ref<string | null>(null);
@@ -20,12 +25,12 @@ async function settle(): Promise<void> {
   for (let index = 0; index < 6; index += 1) await nextTick();
 }
 
-async function mountMenu(locale: 'en' | 'zh' = 'zh'): Promise<void> {
+async function mountMenu(locale: 'en' | 'zh' = 'zh', projectList = projects): Promise<void> {
   selected = ref<string | null>(null);
   app = createApp({
     setup() {
       return () => h(ExtensionsScopeMenu, {
-        projects,
+        projects: projectList,
         modelValue: selected.value,
         'onUpdate:modelValue': (value: string | null) => {
           selected.value = value;
@@ -53,7 +58,7 @@ afterEach(() => {
 
 describe('ExtensionsScopeMenu', () => {
   it('defaults to Global and opens the project submenu with searchable project names', async () => {
-    await mountMenu();
+    await mountMenu('zh', manyProjects);
     const trigger = host.querySelector<HTMLButtonElement>('.ext-scope__trigger')!;
     expect(trigger.textContent?.trim()).toBe('全局');
 
@@ -67,7 +72,17 @@ describe('ExtensionsScopeMenu', () => {
     const search = document.body.querySelector<HTMLInputElement>('.ext-scope__submenu input')!;
     expect(search.placeholder).toBe('搜索项目');
     const projectItems = () => [...document.body.querySelectorAll<HTMLElement>('.ext-scope__submenu .ui-menu-item')];
-    expect(projectItems().map((item) => item.textContent?.trim())).toEqual(['kimi-code', 'auth-service', 'web-console']);
+    expect(projectItems().map((item) => item.textContent?.trim())).toEqual([
+      'kimi-code',
+      'auth-service',
+      'web-console',
+      'extra-0',
+      'extra-1',
+      'extra-2',
+      'extra-3',
+      'extra-4',
+      'extra-5',
+    ]);
 
     search.value = 'auth';
     search.dispatchEvent(new Event('input', { bubbles: true }));
@@ -82,7 +97,7 @@ describe('ExtensionsScopeMenu', () => {
   });
 
   it('keeps ArrowDown navigation inside the project submenu instead of moving focus to the main menu', async () => {
-    await mountMenu();
+    await mountMenu('zh', manyProjects);
     host.querySelector<HTMLButtonElement>('.ext-scope__trigger')!.click();
     await settle();
     [...document.body.querySelectorAll<HTMLElement>('.ext-scope__menu .ui-menu-item')][1]!.click();
@@ -97,7 +112,7 @@ describe('ExtensionsScopeMenu', () => {
   });
 
   it('keeps the menu open when pressing the mouse inside the project search input', async () => {
-    await mountMenu();
+    await mountMenu('zh', manyProjects);
     host.querySelector<HTMLButtonElement>('.ext-scope__trigger')!.click();
     await settle();
     [...document.body.querySelectorAll<HTMLElement>('.ext-scope__menu .ui-menu-item')][1]!.click();

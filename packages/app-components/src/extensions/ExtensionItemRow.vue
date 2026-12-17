@@ -7,11 +7,9 @@ withDefaults(defineProps<{
   icon: IconName;
   title: string;
   description?: string;
-  dimmed?: boolean;
   clickable?: boolean;
 }>(), {
   description: '',
-  dimmed: false,
   clickable: true,
 });
 
@@ -19,7 +17,7 @@ const emit = defineEmits<{ select: [] }>();
 </script>
 
 <template>
-  <article class="ext-item" :class="{ 'ext-item--dimmed': dimmed, 'ext-item--static': !clickable, 'ext-row-hover': clickable }">
+  <article class="ext-item ext-row-hover" :class="{ 'ext-item--static': !clickable }">
     <component
       :is="clickable ? 'button' : 'div'"
       :type="clickable ? 'button' : undefined"
@@ -116,10 +114,5 @@ const emit = defineEmits<{ select: [] }>();
   gap: 12px;
   flex: none;
   padding: 12px 0 12px 12px;
-}
-
-.ext-item--dimmed .ext-item__name,
-.ext-item--dimmed .ext-item__main:hover .ext-item__name {
-  color: var(--color-text-faint);
 }
 </style>

@@ -2,12 +2,15 @@
 import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, IconButton, Menu, MenuItem } from '@moonshot-ai/app-ui';
+import type { IconName } from '@moonshot-ai/app-ui/icons';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import './extensionsMenu.css';
+import './extensionsRow.css';
 
 export interface ExtensionRowMenuItem {
   key: string;
   label: string;
+  icon?: IconName;
   danger?: boolean;
   separatorBefore?: boolean;
 }
@@ -15,6 +18,7 @@ export interface ExtensionRowMenuItem {
 defineProps<{
   items: readonly ExtensionRowMenuItem[];
   disabled?: boolean;
+  revealOnHover?: boolean;
 }>();
 
 const emit = defineEmits<{ select: [key: string] }>();
@@ -31,18 +35,21 @@ function choose(key: string): void {
 </script>
 
 <template>
-  <div class="ext-row-menu" @click.stop>
-    <IconButton
-      size="sm"
-      :label="t('settings.plugins.moreActions')"
-      :tooltip="t('settings.plugins.moreActions')"
-      :aria-expanded="open"
-      aria-haspopup="menu"
-      :disabled="disabled"
-      @click="toggleMenu"
-    >
-      <Icon name="dots-horizontal" size="md" />
-    </IconButton>
+  <div v-if="items.length > 0" class="ext-row-menu" @click.stop>
+    <span :class="revealOnHover ? 'ext-reveal' : undefined">
+      <IconButton
+        size="sm"
+        :label="t('settings.plugins.moreActions')"
+        :tooltip="t('settings.plugins.moreActions')"
+        :pressed="open"
+        :aria-expanded="open"
+        aria-haspopup="menu"
+        :disabled="disabled"
+        @click="toggleMenu"
+      >
+        <Icon name="dots-horizontal" size="md" />
+      </IconButton>
+    </span>
     <Transition name="ui-menu-pop">
       <Menu
         v-if="open"
@@ -58,6 +65,7 @@ function choose(key: string): void {
             :danger="item.danger"
             @click="choose(item.key)"
           >
+            <Icon v-if="item.icon" :name="item.icon" size="sm" />
             {{ item.label }}
           </MenuItem>
         </template>

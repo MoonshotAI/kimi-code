@@ -1,26 +1,34 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Dialog, Icon, Input } from '@moonshot-ai/app-ui';
+import { Button, Dialog, Input } from '@moonshot-ai/app-ui';
 import { CUSTOM_INSTALL_ROW_ID, usePlugins } from '@moonshot-ai/app-client/composables';
 import { canDropWorkspaceFolders, partitionDroppedItems, resolveFilePath } from '@moonshot-ai/app-core/lib';
+import ConfirmDialog from '../../dialogs/ConfirmDialog.vue';
 import { describeCustomPluginInstallError } from './pluginErrorMessage';
-import { trackCustomAddResult } from '../extensionsTelemetry';
-import '../extensionsError.css';
+import {
+  classifyPluginFailure,
+  classifyPluginSourceType,
+  trackExtensionCustomAddFinished,
+  trackExtensionCustomAddSubmit,
+  type PluginSourceType,
+} from '../extensionsTelemetry';
 
 const props = defineProps<{ open: boolean }>();
 
 const emit = defineEmits<{
   close: [];
-  installed: [];
+  installed: [name: string];
 }>();
 
 const { t } = useI18n();
-const { state, installSource, busyKey } = usePlugins();
+const { state, installSource, busyKey, lastErrorFor } = usePlugins();
 
 const source = ref('');
 const dragOver = ref(false);
-const detailsOpen = ref(false);
+const pendingOverwrite = ref<{ source: string; name: string } | null>(null);
+let settled = false;
+let lastSourceType: PluginSourceType = 'local_path';
 const canDrop = canDropWorkspaceFolders();
 const busy = computed(() => state.busy[busyKey(CUSTOM_INSTALL_ROW_ID, 'install')] === true);
 const failure = computed(() =>
@@ -30,9 +38,20 @@ const failure = computed(() =>
 watch(
   () => props.open,
   (open) => {
-    if (open) return;
+    if (open) {
+      settled = false;
+      return;
+    }
+    if (!settled) {
+      trackExtensionCustomAddFinished({
+        objectType: 'plugin',
+        sourceType: source.value.trim() === '' ? lastSourceType : classifyPluginSourceType(source.value),
+        outcome: 'cancelled',
+      });
+    }
     source.value = '';
     dragOver.value = false;
+    pendingOverwrite.value = null;
     state.rowErrors[CUSTOM_INSTALL_ROW_ID] = undefined;
   },
 );
@@ -43,20 +62,44 @@ watch(source, () => {
   }
 });
 
-watch(() => [props.open, state.rowErrors[CUSTOM_INSTALL_ROW_ID]], () => {
-  detailsOpen.value = false;
-});
+async function runInstall(value: string, overwrite: boolean): Promise<void> {
+  lastSourceType = classifyPluginSourceType(value);
+  const result = overwrite
+    ? await installSource(value, { overwrite: true })
+    : await installSource(value);
+  if (result.status === 'conflict') {
+    pendingOverwrite.value = { source: value, name: result.conflict.displayName };
+    return;
+  }
+  pendingOverwrite.value = null;
+  if (result.status === 'installed') {
+    settled = true;
+    trackExtensionCustomAddFinished({ objectType: 'plugin', sourceType: lastSourceType, outcome: 'ok' });
+    source.value = '';
+    emit('installed', result.displayName);
+    return;
+  }
+  settled = true;
+  trackExtensionCustomAddFinished({
+    objectType: 'plugin',
+    sourceType: lastSourceType,
+    outcome: 'error',
+    attribution: classifyPluginFailure(lastErrorFor(CUSTOM_INSTALL_ROW_ID)),
+  });
+}
 
 async function submit(): Promise<void> {
   const value = source.value.trim();
   if (value === '' || busy.value) return;
-  await installSource(value);
-  const error = state.rowErrors[CUSTOM_INSTALL_ROW_ID];
-  trackCustomAddResult('plugin', error === undefined ? 'success' : 'failed', error);
-  if (error === undefined) {
-    source.value = '';
-    emit('installed');
-  }
+  lastSourceType = classifyPluginSourceType(value);
+  trackExtensionCustomAddSubmit('plugin', lastSourceType);
+  await runInstall(value, false);
+}
+
+async function confirmOverwrite(): Promise<void> {
+  const pending = pendingOverwrite.value;
+  if (pending === null || busy.value) return;
+  await runInstall(pending.source, true);
 }
 
 function onDrop(event: DragEvent): void {
@@ -78,9 +121,9 @@ function onDrop(event: DragEvent): void {
 
 <template>
   <Dialog
-    v-if="open"
+    v-if="open && pendingOverwrite === null"
     :open="true"
-    :title="t('extensions.addPluginTitle')"
+    :title="t('settings.plugins.customInstall')"
     size="md"
     :panel-style="{ width: 'min(560px, 100%)' }"
     initial-focus="input"
@@ -104,23 +147,11 @@ function onDrop(event: DragEvent): void {
         v-model="source"
         :disabled="busy"
         :error="failure !== undefined"
-        :placeholder="t('extensions.addPluginPlaceholder')"
-        :aria-label="t('extensions.addPluginTitle')"
+        :placeholder="t('settings.plugins.customInstallPlaceholder')"
+        :aria-label="t('settings.plugins.customInstall')"
       />
-      <p v-if="failure" class="pp-error" role="alert">{{ failure.message }}</p>
-      <p v-else class="pp-custom-hint">{{ t(canDrop ? 'extensions.addPluginHint' : 'extensions.addPluginHintWeb') }}</p>
-      <div v-if="failure?.expandable" class="pp-error-disclosure">
-        <button
-          type="button"
-          class="pp-error-toggle"
-          :aria-expanded="detailsOpen"
-          @click="detailsOpen = !detailsOpen"
-        >
-          <span>{{ t('extensions.errorDetailsTitle') }}</span>
-          <Icon :name="detailsOpen ? 'chevron-down' : 'chevron-right'" size="sm" />
-        </button>
-        <pre v-if="detailsOpen" class="pp-error-details ext-error-raw">{{ failure.raw }}</pre>
-      </div>
+      <p v-if="failure" class="pp-error" role="alert">{{ failure }}</p>
+      <p v-else class="pp-custom-hint">{{ t('settings.plugins.customInstallHint') }}</p>
     </form>
     <template #foot>
       <Button variant="secondary" :disabled="busy" @click="emit('close')">
@@ -133,10 +164,26 @@ function onDrop(event: DragEvent): void {
         :loading="busy"
         :disabled="source.trim() === ''"
       >
-        {{ t('extensions.addPluginAction') }}
+        {{ t('settings.plugins.install') }}
       </Button>
     </template>
   </Dialog>
+  <ConfirmDialog
+    :open="open && pendingOverwrite !== null"
+    :title="t('extensions.addPluginOverwriteTitle')"
+    :message="pendingOverwrite === null
+      ? ''
+      : t('extensions.addPluginOverwriteMessage', { name: pendingOverwrite.name })"
+    :confirm-label="t('extensions.addPluginOverwriteAction')"
+    :loading="busy"
+    variant="danger"
+    size="sm"
+    panel-class="ext-dialog"
+    initial-focus="cancel"
+    @update:open="(value) => { if (!value) pendingOverwrite = null; }"
+    @confirm="confirmOverwrite"
+    @cancel="pendingOverwrite = null"
+  />
 </template>
 
 <style scoped>
@@ -172,40 +219,5 @@ function onDrop(event: DragEvent): void {
 
 .pp-error {
   color: var(--color-danger);
-}
-
-.pp-error-disclosure {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-2);
-  width: 100%;
-  margin-top: var(--space-4);
-}
-
-.pp-error-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: var(--color-text-faint);
-  font-size: var(--text-xs);
-  line-height: 18px;
-  cursor: pointer;
-}
-
-.pp-error-toggle:hover {
-  color: var(--color-text-muted);
-}
-
-.pp-error-toggle :deep(svg) {
-  width: 14px;
-  height: 14px;
-}
-
-.pp-error-details {
-  max-height: 160px;
 }
 </style>

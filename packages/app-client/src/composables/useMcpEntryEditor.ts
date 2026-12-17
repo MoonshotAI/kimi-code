@@ -1,36 +1,52 @@
 import { computed, onScopeDispose, ref, toValue, watch, type MaybeRefOrGetter } from 'vue';
-import type { AppMcpEntry, AppMcpParseError, AppMcpParsedServer } from '@moonshot-ai/app-core/api';
+import type {
+  AppMcpEditTarget,
+  AppMcpEntry,
+  AppMcpEntryConfig,
+  AppMcpParseError,
+  AppMcpParsedServer,
+  AppMcpServerConflict,
+} from '@moonshot-ai/app-core/api';
 import { getClientApi } from '../client/api';
 import { mcpConflictDetails, mcpErrorMessage, mcpTargetOf } from './useMcpEntries';
-
-const PARSE_DEBOUNCE_MS = 300;
 
 export interface McpEditorSubmitError {
   summary: string;
   detail: string;
-  conflicts?: ReturnType<typeof mcpConflictDetails>;
+  conflicts?: readonly AppMcpServerConflict[];
+}
+
+export interface McpEditorFailure {
+  readonly detail: string;
+  readonly reason: 'invalid_config' | 'network_or_timeout' | 'other';
+  readonly transport?: string;
+  readonly error?: unknown;
+}
+
+interface PendingSave {
+  target: AppMcpEditTarget;
+  servers: { name: string; entry: AppMcpEntryConfig }[];
 }
 
 export function useMcpEntryEditor(options: {
   open: MaybeRefOrGetter<boolean>;
   entry: MaybeRefOrGetter<AppMcpEntry | null>;
-  onSaved?: (mode: 'create' | 'update') => void;
-  onFailed?: (detail: string) => void;
+  onSaved?: (mode: 'create' | 'update', transport?: string) => void;
+  onFailed?: (failure: McpEditorFailure) => void;
 }) {
   const text = ref('');
-  const configPath = ref('');
   const originalName = ref('');
   const loadingEntry = ref(false);
   const loadError = ref<string | null>(null);
-  const parsing = ref(false);
   const parseErrors = ref<AppMcpParseError[]>([]);
   const parsedServers = ref<AppMcpParsedServer[]>([]);
+  const validationFailed = ref(false);
   const submitting = ref(false);
-  const submitPhase = ref<'testing' | 'saving'>('testing');
   const submitError = ref<McpEditorSubmitError | null>(null);
+  const overwriteConflicts = ref<readonly AppMcpServerConflict[]>([]);
 
-  let parseTimer: ReturnType<typeof setTimeout> | undefined;
-  let parseGeneration = 0;
+  let pendingSave: PendingSave | null = null;
+  let pendingTransport: string | undefined;
   let loadGeneration = 0;
   let activeController: AbortController | undefined;
 
@@ -43,76 +59,44 @@ export function useMcpEntryEditor(options: {
     return undefined;
   });
 
-  const isValidInput = computed(() =>
-    text.value.trim() !== '' &&
-    parseErrors.value.length === 0 &&
-    parsedServers.value.length > 0 &&
-    editStructureError.value === undefined,
-  );
-
   const canSave = computed(() =>
-    !loadingEntry.value && !parsing.value && !submitting.value && isValidInput.value,
+    !loadingEntry.value && !submitting.value && text.value.trim() !== '' && !validationFailed.value,
   );
 
-  function clearParseTimer(): void {
-    if (parseTimer !== undefined) clearTimeout(parseTimer);
-    parseTimer = undefined;
-  }
-
-  async function validateNow(value: string): Promise<void> {
-    const generation = ++parseGeneration;
-    if (value.trim() === '') {
-      parsing.value = false;
-      parseErrors.value = [];
-      parsedServers.value = [];
-      return;
-    }
-    parsing.value = true;
+  async function parseNow(value: string): Promise<{ servers: AppMcpParsedServer[]; errors: AppMcpParseError[] }> {
     try {
-      const result = await getClientApi().parseMcpEntries(value);
-      if (generation !== parseGeneration) return;
-      parseErrors.value = result.errors;
-      parsedServers.value = result.servers;
+      return await getClientApi().parseMcpEntries(value);
     } catch (error) {
-      if (generation !== parseGeneration) return;
-      parseErrors.value = [{ code: 'invalid-json', message: mcpErrorMessage(error) }];
-      parsedServers.value = [];
-    } finally {
-      if (generation === parseGeneration) parsing.value = false;
+      return { servers: [], errors: [{ code: 'invalid-json', message: mcpErrorMessage(error) }] };
     }
   }
 
-  watch(text, (value) => {
+  function clearValidation(): void {
+    validationFailed.value = false;
+    parseErrors.value = [];
+    parsedServers.value = [];
     submitError.value = null;
+    overwriteConflicts.value = [];
+    pendingSave = null;
+  }
+
+  watch(text, () => {
     if (loadingEntry.value) return;
-    clearParseTimer();
-    parseTimer = setTimeout(() => {
-      parseTimer = undefined;
-      void validateNow(value);
-    }, PARSE_DEBOUNCE_MS);
+    clearValidation();
   });
 
   watch(
     () => toValue(options.open),
     (isOpen) => {
-      clearParseTimer();
-      if (!isOpen) {
-        parseGeneration += 1;
-        loadGeneration += 1;
-        activeController?.abort();
-        activeController = undefined;
-        return;
-      }
-      const generation = ++loadGeneration;
-      parseGeneration += 1;
+      loadGeneration += 1;
+      activeController?.abort();
+      activeController = undefined;
+      if (!isOpen) return;
+      const generation = loadGeneration;
       text.value = '';
-      configPath.value = '';
       loadError.value = null;
-      submitError.value = null;
-      parseErrors.value = [];
-      parsedServers.value = [];
-      parsing.value = false;
       submitting.value = false;
+      clearValidation();
       const target = toValue(options.entry);
       originalName.value = target?.name ?? '';
       if (target === null) {
@@ -122,13 +106,10 @@ export function useMcpEntryEditor(options: {
       loadingEntry.value = true;
       void getClientApi()
         .readMcpEntry(mcpTargetOf(target), target.name)
-        .then(async (content) => {
+        .then((content) => {
           if (generation !== loadGeneration) return;
-          configPath.value = content.configPath;
-          const formatted = JSON.stringify({ mcpServers: { [content.name]: content.entry } }, null, 2);
           loadingEntry.value = false;
-          text.value = formatted;
-          await validateNow(formatted);
+          text.value = JSON.stringify({ mcpServers: { [content.name]: content.entry } }, null, 2);
         })
         .catch((error: unknown) => {
           if (generation !== loadGeneration) return;
@@ -140,17 +121,79 @@ export function useMcpEntryEditor(options: {
   );
 
   onScopeDispose(() => {
-    clearParseTimer();
     activeController?.abort();
   });
 
   function cancel(): void {
-    clearParseTimer();
-    parseGeneration += 1;
     loadGeneration += 1;
     activeController?.abort();
     activeController = undefined;
     submitting.value = false;
+    overwriteConflicts.value = [];
+    pendingSave = null;
+  }
+
+  function dismissOverwrite(): void {
+    overwriteConflicts.value = [];
+    pendingSave = null;
+  }
+
+  function fail(
+    detail: string,
+    failure: Omit<McpEditorFailure, 'detail'>,
+    conflicts: readonly AppMcpServerConflict[] = [],
+  ): false {
+    submitError.value = { summary: detail, detail, ...(conflicts.length > 0 ? { conflicts } : {}) };
+    options.onFailed?.({ detail, ...failure });
+    return false;
+  }
+
+  async function saveNow(
+    pending: PendingSave,
+    mode: 'create' | 'update',
+    overwrite: boolean,
+    controller: AbortController,
+    transport: string | undefined,
+  ): Promise<boolean> {
+    try {
+      await getClientApi().saveMcpEntries(pending.target, mode, pending.servers, overwrite ? { overwrite: true } : undefined);
+      if (controller.signal.aborted) return false;
+      overwriteConflicts.value = [];
+      pendingSave = null;
+      options.onSaved?.(mode, transport);
+      return true;
+    } catch (error) {
+      if (controller.signal.aborted) return false;
+      const conflicts = mcpConflictDetails(error);
+      if (
+        mode === 'create' &&
+        !overwrite &&
+        conflicts.length > 0 &&
+        conflicts.every((conflict) => conflict.source === 'custom' && conflict.scope === pending.target.scope)
+      ) {
+        pendingSave = pending;
+        overwriteConflicts.value = conflicts;
+        return false;
+      }
+      return fail(mcpErrorMessage(error), { reason: 'other', transport, error }, conflicts);
+    }
+  }
+
+  async function confirmOverwrite(): Promise<boolean> {
+    const pending = pendingSave;
+    if (pending === null || submitting.value) return false;
+    const controller = new AbortController();
+    activeController = controller;
+    submitting.value = true;
+    submitError.value = null;
+    try {
+      return await saveNow(pending, 'create', true, controller, pendingTransport);
+    } finally {
+      if (activeController === controller) {
+        submitting.value = false;
+        activeController = undefined;
+      }
+    }
   }
 
   async function submit(): Promise<boolean> {
@@ -158,26 +201,31 @@ export function useMcpEntryEditor(options: {
     const controller = new AbortController();
     activeController = controller;
     submitting.value = true;
-    submitPhase.value = 'testing';
     submitError.value = null;
 
     try {
-      if (parseTimer !== undefined) {
-        clearParseTimer();
-        parseTimer = undefined;
-        await validateNow(text.value);
+      const result = await parseNow(text.value);
+      if (controller.signal.aborted) return false;
+      parseErrors.value = result.errors;
+      parsedServers.value = result.servers;
+      if (result.errors.length > 0 || result.servers.length === 0 || editStructureError.value !== undefined) {
+        validationFailed.value = true;
+        const detail = result.errors[0]?.message ?? 'Invalid MCP configuration';
+        options.onFailed?.({ detail, reason: 'invalid_config', transport: result.servers[0]?.transport });
+        return false;
       }
-      if (controller.signal.aborted || !isValidInput.value) return false;
 
-      const servers = parsedServers.value.map((server) => ({ name: server.name, entry: server.entry }));
       const currentEntry = toValue(options.entry);
       const mode: 'create' | 'update' = currentEntry !== null ? 'update' : 'create';
       const target = currentEntry === null ? { scope: 'global' as const } : mcpTargetOf(currentEntry);
       const projectId = target.scope === 'project' ? target.projectId : undefined;
+      const servers = result.servers.map((server) => ({ name: server.name, entry: server.entry }));
+      const transport = result.servers[0]?.transport;
+      pendingTransport = transport;
       const api = getClientApi();
       for (const server of servers) {
         const { enabled: _enabled, ...probeEntry } = server.entry;
-        const result = await api.testMcpEntry(
+        const tested = await api.testMcpEntry(
           {
             name: server.name,
             entry: probeEntry,
@@ -185,27 +233,16 @@ export function useMcpEntryEditor(options: {
           },
           { signal: controller.signal },
         );
-        if (result.status === 'failed') {
-          const detail = `${server.name}: ${result.message}`;
-          submitError.value = { summary: detail, detail };
-          options.onFailed?.(detail);
-          return false;
+        if (controller.signal.aborted) return false;
+        if (tested.status === 'failed') {
+          return fail(`${server.name}: ${tested.message}`, { reason: 'network_or_timeout', transport });
         }
       }
-      submitPhase.value = 'saving';
-      await api.saveMcpEntries(target, mode, servers);
-      if (controller.signal.aborted) return false;
-      submitting.value = false;
-      activeController = undefined;
-      options.onSaved?.(mode);
-      return true;
+
+      return await saveNow({ target, servers }, mode, false, controller, transport);
     } catch (error) {
       if (controller.signal.aborted) return false;
-      const conflicts = mcpConflictDetails(error);
-      const detail = mcpErrorMessage(error);
-      submitError.value = { summary: detail, detail, ...(conflicts.length > 0 ? { conflicts } : {}) };
-      options.onFailed?.(detail);
-      return false;
+      return fail(mcpErrorMessage(error), { reason: 'other', error });
     } finally {
       if (activeController === controller) {
         submitting.value = false;
@@ -216,18 +253,18 @@ export function useMcpEntryEditor(options: {
 
   return {
     text,
-    configPath,
     originalName,
     loadingEntry,
     loadError,
-    parsing,
     parseErrors,
     submitting,
-    submitPhase,
     submitError,
     editStructureError,
+    overwriteConflicts,
     canSave,
     cancel,
     submit,
+    confirmOverwrite,
+    dismissOverwrite,
   };
 }

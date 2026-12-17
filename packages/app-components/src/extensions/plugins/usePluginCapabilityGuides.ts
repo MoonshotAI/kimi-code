@@ -17,7 +17,7 @@ const WEBBRIDGE_FOCUS_THROTTLE_MS = 3_000;
 const CU_FOCUS_THROTTLE_MS = 500;
 const CU_PERMISSION_TIMEOUT_MS = 240_000;
 
-export type PluginGuideEntry = 'install' | 'detail' | 'list';
+export type PluginGuideEntry = 'install' | 'detail' | 'status_badge';
 
 export function usePluginCapabilityGuides(rows: ComputedRef<readonly PluginViewModel[]>) {
   const { t } = useI18n();
@@ -151,7 +151,7 @@ export function usePluginCapabilityGuides(rows: ComputedRef<readonly PluginViewM
     syncFocusListeners();
   }
 
-  async function requestCuPermissions(entry: 'detail' | 'list'): Promise<void> {
+  async function requestCuPermissions(entry: 'detail' | 'status_badge'): Promise<void> {
     const row = cuRow.value;
     if (row === undefined || !isKimiCuMacCapability(row) || cuWatchActive) return;
     startCuPermissionWatch(entry);
@@ -284,6 +284,6 @@ export function usePluginCapabilityGuides(rows: ComputedRef<readonly PluginViewM
     confirmWebBridgeGuideDone,
     selectWebBridgeBrowser,
     requestCuPermissionsFromDetail: () => requestCuPermissions('detail'),
-    requestCuPermissionsFromList: () => requestCuPermissions('list'),
+    requestCuPermissionsFromList: () => requestCuPermissions('status_badge'),
   };
 }

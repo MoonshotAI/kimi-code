@@ -5,6 +5,7 @@ import { Icon, Menu, MenuItem } from '@moonshot-ai/app-ui';
 import type { IconName } from '@moonshot-ai/app-ui/icons';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import ExtensionIcon from './ExtensionIcon.vue';
+import { splitHighlightParts } from './highlightMatch';
 import './extensionsMenu.css';
 
 export interface ExtensionSearchSuggestion {
@@ -13,15 +14,18 @@ export interface ExtensionSearchSuggestion {
   subtitle: string;
   icon: IconName;
   iconUrl?: string;
+  installed?: boolean;
 }
 
 const props = withDefaults(defineProps<{
   modelValue: string;
   placeholder?: string;
   suggestions?: readonly ExtensionSearchSuggestion[];
+  autoSelectFirst?: boolean;
 }>(), {
   placeholder: '',
   suggestions: () => [],
+  autoSelectFirst: false,
 });
 
 const emit = defineEmits<{
@@ -41,13 +45,13 @@ const { open, menuStyle, place, close } = useAnchoredMenu(menuRef);
 
 const hasQuery = computed(() => props.modelValue.trim() !== '');
 const hasSuggestions = computed(() => props.suggestions.length > 0);
-const showMenu = computed(() => open.value && hasQuery.value && hasSuggestions.value);
+const showMenu = computed(() => open.value && hasQuery.value);
 
 watch(
-  () => props.modelValue,
+  () => [props.modelValue, props.suggestions] as const,
   () => {
-    activeIndex.value = -1;
-    if (focused.value && hasQuery.value && hasSuggestions.value) void openMenu();
+    activeIndex.value = props.autoSelectFirst && hasSuggestions.value ? 0 : -1;
+    if (focused.value && hasQuery.value) void openMenu();
     else close();
   },
 );
@@ -69,7 +73,9 @@ function onInput(event: Event): void {
 
 function onFocus(): void {
   focused.value = true;
-  if (hasQuery.value && hasSuggestions.value) void openMenu();
+  if (!hasQuery.value) return;
+  activeIndex.value = props.autoSelectFirst && hasSuggestions.value ? 0 : -1;
+  void openMenu();
 }
 
 function onBlur(): void {
@@ -87,7 +93,7 @@ function clear(): void {
 function onKeydown(event: KeyboardEvent): void {
   if (event.isComposing) return;
   if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-    if (!showMenu.value) return;
+    if (!showMenu.value || !hasSuggestions.value) return;
     event.preventDefault();
     const count = props.suggestions.length + 1;
     activeIndex.value = event.key === 'ArrowDown'
@@ -118,18 +124,6 @@ function chooseSuggestion(key: string): void {
 function submitAll(): void {
   close();
   emit('submit');
-}
-
-function highlightParts(text: string): { text: string; match: boolean }[] {
-  const query = props.modelValue.trim();
-  if (query === '') return [{ text, match: false }];
-  const index = text.toLocaleLowerCase().indexOf(query.toLocaleLowerCase());
-  if (index < 0) return [{ text, match: false }];
-  return [
-    { text: text.slice(0, index), match: false },
-    { text: text.slice(index, index + query.length), match: true },
-    { text: text.slice(index + query.length), match: false },
-  ].filter((part) => part.text !== '');
 }
 
 watch(showMenu, async (visible) => {
@@ -179,43 +173,54 @@ watch(showMenu, async (visible) => {
         role="listbox"
         @mousedown.prevent
       >
-        <button
-          v-for="(item, index) in suggestions"
-          :key="item.key"
-          type="button"
-          class="ext-search__suggestion"
-          :class="{ 'is-active': activeIndex === index }"
-          role="option"
-          :aria-selected="activeIndex === index"
-          @mouseenter="activeIndex = index"
-          @click="chooseSuggestion(item.key)"
-        >
-          <ExtensionIcon
-            :src="item.iconUrl"
-            :icon="item.icon"
-            size="xs"
-            class="ext-search__suggestion-icon"
-          />
-          <span class="ext-search__suggestion-text">
-            <span class="ext-search__suggestion-title">
-              <template v-for="(part, i) in highlightParts(item.title)" :key="i">
-                <span v-if="part.match" class="ext-search__match">{{ part.text }}</span>
-                <template v-else>{{ part.text }}</template>
-              </template>
+        <template v-if="hasSuggestions">
+          <button
+            v-for="(item, index) in suggestions"
+            :key="item.key"
+            type="button"
+            class="ext-search__suggestion"
+            :class="{ 'is-active': activeIndex === index }"
+            role="option"
+            :aria-selected="activeIndex === index"
+            @mouseenter="activeIndex = index"
+            @click="chooseSuggestion(item.key)"
+          >
+            <ExtensionIcon
+              :src="item.iconUrl"
+              :icon="item.icon"
+              size="xs"
+              class="ext-search__suggestion-icon"
+            />
+            <span class="ext-search__suggestion-text">
+              <span class="ext-search__suggestion-title">
+                <template v-for="(part, i) in splitHighlightParts(item.title, modelValue)" :key="i">
+                  <span v-if="part.match" class="ext-search__match">{{ part.text }}</span>
+                  <template v-else>{{ part.text }}</template>
+                </template>
+              </span>
+              <span class="ext-search__suggestion-subtitle">{{ item.subtitle }}</span>
             </span>
-            <span class="ext-search__suggestion-subtitle">{{ item.subtitle }}</span>
-          </span>
-        </button>
-        <MenuItem separator />
-        <MenuItem
-          class="ext-search__all"
-          :active="activeIndex === suggestions.length"
-          @mouseenter="activeIndex = suggestions.length"
-          @click="submitAll"
-        >
-          <span class="ext-search__all-icon"><Icon name="search" size="sm" /></span>
-          {{ t('extensions.viewAllResults') }}
-        </MenuItem>
+            <span
+              v-if="item.installed"
+              class="ext-search__suggestion-check"
+              role="img"
+              :aria-label="t('extensions.installedBadge')"
+            >
+              <Icon name="check" size="sm" />
+            </span>
+          </button>
+          <MenuItem separator />
+          <MenuItem
+            class="ext-search__all"
+            :active="activeIndex === suggestions.length"
+            @mouseenter="activeIndex = suggestions.length"
+            @click="submitAll"
+          >
+            <span class="ext-search__all-icon"><Icon name="search" size="sm" /></span>
+            {{ t('extensions.viewAllResults') }}
+          </MenuItem>
+        </template>
+        <p v-else class="ext-search__empty">{{ t('extensions.noRelatedResults') }}</p>
       </Menu>
     </Transition>
   </div>
@@ -353,8 +358,30 @@ watch(showMenu, async (visible) => {
 
 .ext-search__suggestion-text {
   display: flex;
+  flex: 1;
   flex-direction: column;
   min-width: 0;
+}
+
+.ext-search__suggestion-check {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  flex: none;
+  color: var(--color-success);
+}
+
+.ext-search__suggestion-check :deep(svg) {
+  width: 16px;
+  height: 16px;
+}
+
+.ext-search__empty {
+  margin: 0;
+  padding: 8px;
+  color: var(--color-text-faint);
+  font-size: var(--text-base);
+  line-height: 20px;
 }
 
 .ext-search__suggestion-title {

@@ -4,6 +4,7 @@ import { Icon } from '@moonshot-ai/app-ui';
 
 defineProps<{
   query: string;
+  title?: string;
   target: string;
   hint: string;
 }>();
@@ -14,7 +15,7 @@ const { t } = useI18n();
 <template>
   <div class="ext-search-empty">
     <Icon name="search" size="lg" class="ext-search-empty__icon" />
-    <p class="ext-search-empty__title">{{ t('extensions.searchEmptyTitle', { query, target }) }}</p>
+    <p class="ext-search-empty__title">{{ title ?? t('extensions.searchEmptyTitle', { query, target }) }}</p>
     <p class="ext-search-empty__hint">{{ hint }}</p>
   </div>
 </template>
