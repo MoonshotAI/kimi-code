@@ -703,9 +703,11 @@ export interface ScrollMetrics {
 export interface ScrollStyle extends BoxStyle {
 	/**
 	 * "auto", the default, keeps the last column inside the border for a scroll bar, as scrollbar-gutter: stable does,
-	 * and draws the bar there while the content is taller than the view. "none" keeps no column and draws no bar.
+	 * and draws the bar there while the content is taller than the view. "thin" keeps no column and draws the thumb
+	 * on the right border, in the border color, so a view without a right border shows no bar. "none" keeps no column
+	 * and draws no bar.
 	 */
-	scrollbarWidth?: "auto" | "none";
+	scrollbarWidth?: "auto" | "thin" | "none";
 	/**
 	 * "auto", the default, lets the wheel scroll the document's scrolling element when it is over a popover in which
 	 * nothing scrolls that way, as scroll chaining does in a browser. "contain" keeps the wheel over the view in it, as
@@ -741,7 +743,8 @@ export class ScrollView extends Box {
 	}
 
 	protected contentWidth(width: number): number {
-		return this[layoutSymbol].style.scrollbarWidth === "none" ? width : Math.max(0, width - 1);
+		const { scrollbarWidth } = this[layoutSymbol].style;
+		return scrollbarWidth === "none" || scrollbarWidth === "thin" ? width : Math.max(0, width - 1);
 	}
 
 	protected afterLayout(contentHeight: number, viewportHeight: number): void {

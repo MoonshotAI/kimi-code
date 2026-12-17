@@ -1,7 +1,7 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import { indexedColor } from "../src/colors.ts";
-import { CellBuffer, cellColor } from "../src/dom/cell-buffer.ts";
+import { CellAttr, CellBuffer, cellColor } from "../src/dom/cell-buffer.ts";
 import { paintDocument, TuiDocument } from "../src/dom/document.ts";
 import { Box, type Rect, ScrollView } from "../src/dom/element.ts";
 import { layoutDocument } from "../src/dom/layout.ts";
@@ -368,6 +368,28 @@ describe("ScrollView scroll bar", () => {
 		assert.deepStrictEqual(render(), ["abcdef", "", ""]);
 	});
 
+	it("draws a thin bar's thumb on the right border in the border color, bold, and keeps no column for it", () => {
+		const { document, render, buffer } = createDocument(8, 5);
+		const view = new ScrollView();
+		Object.assign(view.style, {
+			height: 5,
+			borderStyle: "rounded",
+			borderColor: indexedColor(4),
+			scrollbarWidth: "thin",
+		});
+		view.append(...Array.from({ length: 9 }, (_, index) => new TextBlock(`row ${index}+`)));
+		document.root.append(view);
+		assert.deepStrictEqual(render(), ["╭──────╮", "│row 0+┃", "│row 1+┃", "│row 2+│", "╰──────╯"]);
+		const thumb = 8 + 7;
+		assert.deepStrictEqual([buffer().fg[thumb], buffer().attrs[thumb]], [cellColor(indexedColor(4)), CellAttr.Bold]);
+		assert.strictEqual(buffer().attrs[3 * 8 + 7], 0);
+
+		view.scrollTop = 6;
+		assert.deepStrictEqual(render().slice(1, 4), ["│row 6+│", "│row 7+┃", "│row 8+┃"]);
+		view.style.borderStyle = "none";
+		assert.deepStrictEqual(render().slice(0, 3), ["row 4+", "row 5+", "row 6+"]);
+	});
+
 	it("scrolls to show an element, now or after the layout it waits for", () => {
 		const { view, blocks, render } = scrolling(9);
 		blocks[5]!.scrollIntoView();
@@ -683,6 +705,34 @@ describe("DocumentPointer", () => {
 
 		pointer.handle(input("press", 5, 0), false);
 		assert.strictEqual(view.scrollTop, 0);
+	});
+
+	it("drags a thin scroll bar's thumb on the border, drawn in the default color while it is dragged", () => {
+		const { document, render, buffer } = createDocument(8, 6);
+		const popover = new Popover();
+		Object.assign(popover.style, { top: 0, left: 0, height: 6 });
+		const view = new ScrollView();
+		Object.assign(view.style, {
+			flexGrow: 1,
+			borderStyle: "rounded",
+			borderColor: indexedColor(4),
+			scrollbarWidth: "thin",
+		});
+		view.append(...Array.from({ length: 9 }, (_, index) => new TextBlock(`item${index}`)));
+		popover.append(view);
+		document.root.append(popover);
+		popover.show();
+		const pointer = new DocumentPointer(document);
+		assert.deepStrictEqual(render(), ["╭─────╮", "│item0┃", "│item1┃", "│item2│", "│item3│", "╰─────╯"]);
+		const thumb = 8 + 6;
+		assert.strictEqual(buffer().fg[thumb], cellColor(indexedColor(4)));
+		pointer.handle(input("press", 6, 1), false);
+		assert.deepStrictEqual([render()[1], buffer().fg[thumb]], ["│item0┃", 0]);
+		pointer.handle(input("drag", 6, 3), false);
+		assert.strictEqual(view.scrollTop, 5);
+		pointer.handle(input("release", 6, 3), false);
+		assert.deepStrictEqual(render().slice(1, 5), ["│item5│", "│item6│", "│item7┃", "│item8┃"]);
+		assert.strictEqual(buffer().fg[4 * 8 + 6], cellColor(indexedColor(4)));
 	});
 
 	it("scrolls with the wheel while a button is held, as Chrome does, and clicks where the press and release meet", () => {
