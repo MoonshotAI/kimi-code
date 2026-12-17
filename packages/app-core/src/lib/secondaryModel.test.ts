@@ -1,90 +1,156 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildSecondaryModelPatch,
-  readSecondaryModelEntry,
+  buildSecondaryModelConfig,
+  normalizeSecondaryModelDescription,
+  readSecondaryModelSelection,
   serializeSecondaryModelEntry,
+  toSecondaryModelConfigPatch,
 } from './secondaryModel';
 
-describe('buildSecondaryModelPatch', () => {
-  it('writes defaultModel when no pool exists', () => {
-    expect(buildSecondaryModelPatch(undefined, { model: 'kimi/k2' })).toEqual({
-      defaultModel: 'kimi/k2',
-    });
+describe('readSecondaryModelSelection', () => {
+  it.each([
+    ['unconfigured', undefined, { followMain: true, allProviders: [], items: [], rule: '' }],
+    ['null section', null, { followMain: true, allProviders: [], items: [], rule: '' }],
+    ['section without candidates', {}, { followMain: true, allProviders: [], items: [], rule: '' }],
+    [
+      'follow_main with annotated pool',
+      { followMain: true, rule: 'Cost first', models: { a: 'fast', b: { description: 'smart', effort: 'high' } } },
+      {
+        followMain: true,
+        allProviders: [],
+        items: [
+          { alias: 'a', description: 'fast', effort: '' },
+          { alias: 'b', description: 'smart', effort: 'high' },
+        ],
+        rule: 'Cost first',
+      },
+    ],
+  ])('maps %s', (_label, config, expected) => {
+    expect(readSecondaryModelSelection(config)).toEqual(expected);
   });
 
-  it('appends an empty-description entry when the choice is outside the pool', () => {
+  it('lists every row in group order whatever the config order, locking provider-covered items and putting models outside every group last', () => {
     expect(
-      buildSecondaryModelPatch(
-        { defaultModel: 'a', models: { a: 'fast', b: '' } },
-        { model: 'c' },
+      readSecondaryModelSelection(
+        {
+          providers: ['acme', 'missing-provider'],
+          models: {
+            solo: 'standalone',
+            'acme/smart': { description: 'hard', effort: 'high' },
+            'other/extra': 'spare',
+            'other/plain': '',
+          },
+        },
+        [
+          {
+            provider: 'other',
+            options: [{ id: 'other/plain' }, { id: 'other/unpicked' }, { id: 'other/extra' }],
+          },
+          { provider: 'acme', options: [{ id: 'acme/fast' }, { id: 'acme/smart' }] },
+        ],
       ),
     ).toEqual({
-      defaultModel: 'c',
-      models: { a: 'fast', b: '', c: '' },
+      followMain: false,
+      allProviders: ['acme', 'missing-provider'],
+      items: [
+        { alias: 'other/plain', description: '', effort: '' },
+        { alias: 'other/extra', description: 'spare', effort: '' },
+        { alias: 'acme/fast', description: '', effort: '', providerLocked: true },
+        { alias: 'acme/smart', description: 'hard', effort: 'high', providerLocked: true },
+        { alias: 'solo', description: 'standalone', effort: '' },
+      ],
+      rule: '',
     });
-  });
-
-  it('leaves the pool untouched when the choice is already a pool key with the same effort', () => {
-    expect(
-      buildSecondaryModelPatch({ defaultModel: 'a', models: { a: '', b: '' } }, { model: 'b' }),
-    ).toEqual({ defaultModel: 'b' });
-    expect(
-      buildSecondaryModelPatch(
-        { defaultModel: 'a', models: { a: '', b: { description: 'smart', effort: 'high' } } },
-        { model: 'b', effort: 'high' },
-      ),
-    ).toEqual({ defaultModel: 'b' });
-  });
-
-  it('writes the chosen effort on the model entry instead of the section', () => {
-    expect(buildSecondaryModelPatch(undefined, { model: 'kimi/k2', effort: 'high' })).toEqual({
-      defaultModel: 'kimi/k2',
-      models: { 'kimi/k2': { effort: 'high' } },
-    });
-    expect(
-      buildSecondaryModelPatch(
-        { defaultModel: 'a', models: { a: 'fast', b: 'smart' } },
-        { model: 'b', effort: 'low' },
-      ),
-    ).toEqual({
-      defaultModel: 'b',
-      models: { a: 'fast', b: { description: 'smart', effort: 'low' } },
-    });
-  });
-
-  it('clears an entry effort by writing the entry back as its description', () => {
-    expect(
-      buildSecondaryModelPatch(
-        { defaultModel: 'a', models: { a: { description: 'fast', effort: 'high' } } },
-        { model: 'a' },
-      ),
-    ).toEqual({ defaultModel: 'a', models: { a: 'fast' } });
-  });
-
-  it('does not write the legacy model key, the removed default_effort, or touch force', () => {
-    const patch = buildSecondaryModelPatch(
-      { defaultModel: 'a', force: true },
-      { model: 'b', effort: 'low' },
-    );
-    expect(patch).toEqual({ defaultModel: 'b', models: { b: { effort: 'low' } } });
-    expect('defaultEffort' in patch).toBe(false);
-    expect('model' in patch).toBe(false);
   });
 });
 
-describe('secondary model entries', () => {
-  it('reads string and object entries', () => {
-    expect(readSecondaryModelEntry('fast')).toEqual({ description: 'fast', effort: '' });
-    expect(readSecondaryModelEntry({ effort: 'low' })).toEqual({ description: '', effort: 'low' });
-    expect(readSecondaryModelEntry(undefined)).toEqual({ description: '', effort: '' });
+describe('buildSecondaryModelConfig', () => {
+  it.each([
+    ['follow-main only', { followMain: true, items: [], rule: '' }, null],
+    [
+      'follow-main with a retained rule after removing the last extra model',
+      { followMain: true, items: [], rule: '  Cost first  ' },
+      { followMain: true, rule: 'Cost first' },
+    ],
+    [
+      'follow_main with annotated item and trimmed rule',
+      { followMain: true, items: [{ alias: 'a', description: 'fast', effort: 'low' }], rule: '  Use a  ' },
+      { followMain: true, rule: 'Use a', models: { a: { description: 'fast', effort: 'low' } } },
+    ],
+    [
+      'concrete-only',
+      {
+        followMain: false,
+        items: [
+          { alias: 'b', description: 'smart', effort: '' },
+          { alias: 'a', description: '', effort: 'high' },
+        ],
+      },
+      { models: { b: 'smart', a: { effort: 'high' } } },
+    ],
+    [
+      'deduped providers without snapshotting unannotated locked items',
+      {
+        followMain: true,
+        allProviders: ['acme', 'acme'],
+        items: [
+          { alias: 'acme/fast', description: '', effort: '', providerLocked: true },
+          { alias: 'acme/smart', description: 'hard', effort: '', providerLocked: true },
+        ],
+      },
+      { followMain: true, providers: ['acme'], models: { 'acme/smart': 'hard' } },
+    ],
+    [
+      'providers only without follow-main',
+      {
+        followMain: false,
+        allProviders: ['acme'],
+        items: [{ alias: 'acme/fast', description: '', effort: '', providerLocked: true }],
+      },
+      { providers: ['acme'] },
+    ],
+  ])('builds %s', (_label, selection, expected) => {
+    expect(buildSecondaryModelConfig(selection)).toEqual(expected);
   });
 
-  it('serializes entries without an effort as plain strings', () => {
-    expect(serializeSecondaryModelEntry({ description: 'fast' })).toBe('fast');
+  it('serializes description-only, effort-only, and combined entries', () => {
+    expect(serializeSecondaryModelEntry({ description: 'fast', effort: '' })).toBe('fast');
+    expect(serializeSecondaryModelEntry({ description: '', effort: 'high' })).toEqual({ effort: 'high' });
     expect(serializeSecondaryModelEntry({ description: 'fast', effort: 'low' })).toEqual({
       description: 'fast',
       effort: 'low',
     });
-    expect(serializeSecondaryModelEntry({ effort: 'low' })).toEqual({ effort: 'low' });
+  });
+});
+
+describe('toSecondaryModelConfigPatch', () => {
+  it.each([
+    ['clears the section when next follows main', { models: { a: '' } }, null, null],
+    [
+      'sends null for dropped keys and entries',
+      { rule: 'Cost first', followMain: true, models: { a: 'fast', b: 'smart' } },
+      { followMain: true, models: { a: 'fast', b: { description: 'smart', effort: 'high' } } },
+      {
+        rule: null,
+        followMain: true,
+        models: { a: 'fast', b: { description: 'smart', effort: 'high' } },
+      },
+    ],
+    [
+      'clears dropped providers and models',
+      { followMain: true, providers: ['acme'], models: { a: '' } },
+      { followMain: true },
+      { followMain: true, providers: null, models: null },
+    ],
+  ])('%s', (_label, current, next, expected) => {
+    expect(toSecondaryModelConfigPatch(current, next)).toEqual(expected);
+  });
+});
+
+describe('normalizeSecondaryModelDescription', () => {
+  it('collapses embedded line breaks into single spaces and trims', () => {
+    expect(normalizeSecondaryModelDescription('  快速检索\n适合小改动\r\n  成本低  ')).toBe(
+      '快速检索 适合小改动 成本低',
+    );
   });
 });

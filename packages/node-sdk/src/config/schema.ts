@@ -16,10 +16,12 @@ import { ProtocolSchema } from '@moonshot-ai/agent-core-v2/features/providerCata
 import { ProviderRegistryConfigSchema } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/providerRegistryConfig';
 import { EnvironmentsSectionSchema } from '@moonshot-ai/agent-core-v2/remote/declaration/remoteEnvironmentDeclaration';
 import {
+  SecondaryModelConfigPatchSchema,
   SecondaryModelConfigSchema,
   SecondaryModelEntryObjectSchema,
   SecondaryModelEntrySchema,
   type SecondaryModelConfig,
+  type SecondaryModelConfigPatch,
   type SecondaryModelEntry,
   type SecondaryModelEntryObject,
 } from '@moonshot-ai/agent-core-v2/features/subagent/session/secondaryModelSchema';
@@ -111,10 +113,12 @@ export const ModelAliasSchema = ModelAliasBaseSchema.extend({
 export type ModelAlias = z.infer<typeof ModelAliasSchema>;
 
 export {
+  SecondaryModelConfigPatchSchema,
   SecondaryModelConfigSchema,
   SecondaryModelEntryObjectSchema,
   SecondaryModelEntrySchema,
   type SecondaryModelConfig,
+  type SecondaryModelConfigPatch,
   type SecondaryModelEntry,
   type SecondaryModelEntryObject,
 };
@@ -327,7 +331,6 @@ const PermissionConfigPatchSchema = PermissionConfigSchema.partial();
 const LoopControlPatchSchema = LoopControlSchema.partial();
 const BackgroundConfigPatchSchema = BackgroundConfigSchema.partial();
 const SubagentConfigPatchSchema = SubagentConfigSchema.partial();
-const SecondaryModelConfigPatchSchema = SecondaryModelConfigSchema.partial();
 const AutoReviewConfigPatchSchema = AutoReviewConfigSchema.partial();
 const McpConfigPatchSchema = McpConfigSchema.partial();
 const ImageConfigPatchSchema = ImageConfigSchema.partial();
@@ -357,7 +360,7 @@ export const KimiConfigPatchSchema = z
     loopControl: LoopControlPatchSchema.optional(),
     background: BackgroundConfigPatchSchema.optional(),
     subagent: SubagentConfigPatchSchema.optional(),
-    secondaryModel: SecondaryModelConfigPatchSchema.optional(),
+    secondaryModel: SecondaryModelConfigPatchSchema.nullable().optional(),
     autoReview: AutoReviewConfigPatchSchema.optional(),
     mcp: McpConfigPatchSchema.optional(),
     image: ImageConfigPatchSchema.optional(),

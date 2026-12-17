@@ -74,7 +74,7 @@ import ServerAuthDialog from './components/ServerAuthDialog.vue';
 import { getCredential, initServerAuth, isAbsoluteLocalPath, onAuthRequired, pathRelativeTo, resolveLocalPath } from '@moonshot-ai/app-core/lib';
 import { clearEmbeddedServerCredential } from './lib/embeddedServerAuth';
 import { pickWorkspaceDirectoryWithFallback } from './lib/nativeWorkspacePicker';
-import type { AppConfig, OAuthRegion } from './api/types';
+import type { AppConfig, AppConfigPatch, OAuthRegion } from './api/types';
 import { isPurePreviewFile, modelDisplayName, subagentEffortSuffix } from '@moonshot-ai/app-core/lib';
 import { stripSkillPrefix, skillCommandArgs } from '@moonshot-ai/app-core/lib';
 import { TOWER_STATUS_PROMPT, TOWER_TEARDOWN_PROMPT } from '@moonshot-ai/app-core/lib';
@@ -1780,7 +1780,7 @@ async function confirmDeleteWorkspace(id: string): Promise<void> {
   terminalStore.destroySession(terminalBucketKey('', id));
 }
 
-async function handleUpdateConfig(patch: Partial<AppConfig>): Promise<void> {
+async function handleUpdateConfig(patch: AppConfigPatch): Promise<void> {
   configSaving.value = true;
   try {
     const saved = await client.updateConfig(patch);

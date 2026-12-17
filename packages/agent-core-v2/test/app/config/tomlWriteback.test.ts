@@ -152,6 +152,29 @@ describe('planConfigWriteback', () => {
     );
   });
 
+  it('adds a table-valued entry ahead of a plain entry in one edit without rewriting the file', () => {
+    const text = ['# keep', '[secondary_model.models]', '"acme/fast"   =   "first" # mine', ''].join(
+      '\n',
+    );
+    const next = {
+      models: { 'acme/fast': 'first', 'acme/smart': { effort: 'high' }, 'acme/mid': 'third' },
+    };
+    const result = edit(text, 'secondary_model', { models: { 'acme/fast': 'first' } }, next, {
+      secondary_model: next,
+    });
+    expect(result).toBe(
+      [
+        '# keep',
+        '[secondary_model.models]',
+        '"acme/fast"   =   "first" # mine',
+        '"acme/mid" = "third"',
+        '[secondary_model.models."acme/smart"]',
+        'effort = "high"',
+        '',
+      ].join('\n'),
+    );
+  });
+
   it('edits nested sub-tables without touching sibling lines', () => {
     const text = [
       '[providers.acme.limits]',

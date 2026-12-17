@@ -21,9 +21,11 @@ import type { IProviderCatalogService } from '#/features/providerCatalog/catalog
 import { drivesThinkingThroughTraits } from '#/features/providerCatalog/catalog/model/thinking';
 
 import {
+  mergeSecondaryModelPatch,
   SecondaryModelConfigSchema,
   SecondaryModelEntryObjectSchema,
   SecondaryModelEntrySchema,
+  secondaryModelFromToml,
   secondaryModelToToml,
   type SecondaryModelConfig,
   type SecondaryModelEntry,
@@ -41,6 +43,7 @@ export {
 
 export const SUBAGENT_SECTION = 'subagent';
 export const SECONDARY_MODEL_SECTION = 'secondaryModel';
+export const INHERIT_SUBAGENT_MODEL = 'inherit';
 
 export const SubagentConfigSchema = z.object({
   timeoutMs: z.number().int().min(0).optional(),
@@ -72,12 +75,6 @@ registerConfigSection(SUBAGENT_SECTION, SubagentConfigSchema, {
   stripEnv: stripSubagentEnv,
 });
 
-export const SECONDARY_MODEL_FORCE_REMOVED_MESSAGE =
-  "[secondary_model] 'force' is no longer supported and is ignored: a lone default_model already pins every Agent and AgentSwarm subagent to that model, and a [secondary_model.models] table only offers its own entries. Remove the key; run /update-config to fix it.";
-
-export const SECONDARY_MODEL_DEFAULT_EFFORT_REMOVED_MESSAGE =
-  "[secondary_model] 'default_effort' is no longer supported and is ignored: set the thinking effort on each [secondary_model.models] entry instead, for example \"<alias>\" = { effort = \"high\" }; entries without an effort use the bound model's own default. Remove the key; run /update-config to fix it.";
-
 const REMOVED_SECONDARY_MODEL_TUNING_KEYS = [
   'max_context_size',
   'max_input_size',
@@ -96,25 +93,24 @@ export function secondaryModelRemovedKeysMessage(keys: readonly string[]): strin
 
 function collectRemovedSecondaryModelKeys(rawSection: unknown): ConfigDiagnostic[] {
   if (!isPlainObject(rawSection)) return [];
-  const messages: string[] = [];
-  if (rawSection['force'] !== undefined) messages.push(SECONDARY_MODEL_FORCE_REMOVED_MESSAGE);
-  if (rawSection['default_effort'] !== undefined) {
-    messages.push(SECONDARY_MODEL_DEFAULT_EFFORT_REMOVED_MESSAGE);
-  }
   const tuningKeys = REMOVED_SECONDARY_MODEL_TUNING_KEYS.filter(
     (key) => rawSection[key] !== undefined,
   );
-  if (tuningKeys.length > 0) messages.push(secondaryModelRemovedKeysMessage(tuningKeys));
-  return messages.map((message) => ({
-    domain: SECONDARY_MODEL_SECTION,
-    severity: 'warning',
-    message,
-  }));
+  if (tuningKeys.length === 0) return [];
+  return [
+    {
+      domain: SECONDARY_MODEL_SECTION,
+      severity: 'warning',
+      message: secondaryModelRemovedKeysMessage(tuningKeys),
+    },
+  ];
 }
 
 registerConfigSection(SECONDARY_MODEL_SECTION, SecondaryModelConfigSchema, {
+  merge: mergeSecondaryModelPatch,
   collectDiagnostics: collectRemovedSecondaryModelKeys,
-  toToml: secondaryModelToToml,
+  fromToml: secondaryModelFromToml,
+  toToml: (value, rawSnake) => secondaryModelToToml(value, rawSnake, { dropRemovedKeys: true }),
 });
 
 export function resolveSubagentTimeoutMs(config: IConfigService): number {
@@ -143,38 +139,73 @@ function normalizeSecondaryModelEntry(
 }
 
 function normalizeSecondaryModelEntries(
-  models: Record<string, SecondaryModelEntry>,
+  models: SecondaryModelConfig['models'],
 ): Record<string, NormalizedSubagentModelEntry> {
   const out: Record<string, NormalizedSubagentModelEntry> = {};
-  for (const [alias, entry] of Object.entries(models)) {
+  for (const [alias, entry] of Object.entries(models ?? {})) {
     out[alias] = normalizeSecondaryModelEntry(entry);
   }
   return out;
 }
 
 export interface SubagentModelPool {
-  readonly defaultModel?: string;
   readonly models: Record<string, NormalizedSubagentModelEntry>;
+  readonly followMain?: boolean;
+  readonly rule?: string;
 }
 
-export function resolveSubagentModelPool(config: IConfigService): SubagentModelPool | undefined {
-  const section = config.get<SecondaryModelConfig | undefined>(SECONDARY_MODEL_SECTION);
-  if (section?.models !== undefined) {
-    return {
-      defaultModel: section.defaultModel,
-      models: normalizeSecondaryModelEntries(section.models),
-    };
+function normalizedRule(rule: string | undefined): string | undefined {
+  if (rule === undefined) return undefined;
+  const trimmed = rule.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function expandSectionModels(
+  section: SecondaryModelConfig,
+  modelCatalog: IProviderCatalogService,
+): Record<string, NormalizedSubagentModelEntry> {
+  const listed = normalizeSecondaryModelEntries(section.models);
+  const providers = new Set(section.providers ?? []);
+  const models: Record<string, NormalizedSubagentModelEntry> = {};
+  for (const alias of modelCatalog.aliases()) {
+    if (Object.hasOwn(listed, alias)) {
+      models[alias] = listed[alias]!;
+    } else if (providers.size > 0) {
+      const provider = modelCatalog.lookup(alias)?.spec.provider;
+      if (provider !== undefined && providers.has(provider)) models[alias] = UNANNOTATED_ENTRY;
+    }
   }
-  if (section?.defaultModel !== undefined) {
-    return {
-      defaultModel: section.defaultModel,
-      models: { [section.defaultModel]: UNANNOTATED_ENTRY },
-    };
+  for (const [alias, entry] of Object.entries(listed)) {
+    if (!Object.hasOwn(models, alias)) models[alias] = entry;
   }
-  if (section?.model !== undefined) {
-    return { defaultModel: section.model, models: { [section.model]: UNANNOTATED_ENTRY } };
+  return models;
+}
+
+function poolFromSection(
+  section: SecondaryModelConfig | null | undefined,
+  modelCatalog: IProviderCatalogService,
+): SubagentModelPool | undefined {
+  if (!section) return undefined;
+  const models = expandSectionModels(section, modelCatalog);
+  if (Object.keys(models).length === 0 && (section.providers?.length ?? 0) === 0) {
+    return undefined;
   }
-  return undefined;
+  const rule = normalizedRule(section.rule);
+  return {
+    models,
+    ...(section.followMain === true ? { followMain: true } : {}),
+    ...(rule !== undefined ? { rule } : {}),
+  };
+}
+
+export function resolveSubagentModelPool(
+  config: IConfigService,
+  modelCatalog: IProviderCatalogService,
+): SubagentModelPool | undefined {
+  return poolFromSection(
+    config.get<SecondaryModelConfig | null | undefined>(SECONDARY_MODEL_SECTION),
+    modelCatalog,
+  );
 }
 
 export function resolvePoolEntryThinking(
@@ -184,8 +215,55 @@ export function resolvePoolEntryThinking(
   return normalizeRequestedThinkingEffort(entry.effort) ?? defaultThinkingEffortForModel(modelSpec);
 }
 
-export const SECONDARY_MODEL_DEFAULT_MODEL_REQUIRED_MESSAGE =
-  '[secondary_model].default_model is required when [secondary_model.models] is configured';
+export function subagentModelCandidates(pool: SubagentModelPool): string[] {
+  const aliases = Object.keys(pool.models);
+  return pool.followMain === true ? [INHERIT_SUBAGENT_MODEL, ...aliases] : aliases;
+}
+
+export const SECONDARY_MODEL_RESERVED_INHERIT_MESSAGE = `Model alias "${INHERIT_SUBAGENT_MODEL}" is reserved for [secondary_model].follow_main and cannot be configured as a pool entry.`;
+
+function unknownProviders(
+  providers: readonly string[],
+  modelCatalog: IProviderCatalogService,
+): string[] {
+  const known = new Set(modelCatalog.providerIds());
+  for (const alias of modelCatalog.aliases()) {
+    const provider = modelCatalog.lookup(alias)?.spec.provider;
+    if (provider !== undefined) known.add(provider);
+  }
+  return providers.filter((provider) => !known.has(provider));
+}
+
+function usablePoolFromSection(
+  section: SecondaryModelConfig | null | undefined,
+  modelCatalog: IProviderCatalogService,
+): SubagentModelPool | undefined {
+  const pool = poolFromSection(section, modelCatalog);
+  if (pool === undefined) return undefined;
+  if (Object.hasOwn(pool.models, INHERIT_SUBAGENT_MODEL)) {
+    throw new Error2(ErrorCodes.CONFIG_INVALID, SECONDARY_MODEL_RESERVED_INHERIT_MESSAGE, {
+      details: { section: SECONDARY_MODEL_SECTION, model: INHERIT_SUBAGENT_MODEL },
+    });
+  }
+  if (subagentModelCandidates(pool).length === 0) {
+    const providers = section?.providers ?? [];
+    const unknown = unknownProviders(providers, modelCatalog);
+    if (unknown.length > 0) {
+      const names = unknown.map((provider) => `"${provider}"`).join(', ');
+      throw new Error2(
+        ErrorCodes.CONFIG_INVALID,
+        `[secondary_model].providers ${names} ${unknown.length === 1 ? 'is not a configured provider' : 'are not configured providers'}, and follow_main is not enabled, so no subagent model is available; fix or remove ${unknown.length === 1 ? 'it' : 'them'} in [secondary_model], or enable follow_main.`,
+        { details: { section: SECONDARY_MODEL_SECTION, field: 'providers', providers: unknown } },
+      );
+    }
+    throw new Error2(
+      ErrorCodes.CONFIG_INVALID,
+      `[secondary_model].providers (${providers.join(', ')}) currently expand to no models in [models], and follow_main is not enabled; add a model under the provider, enable follow_main, or remove it from [secondary_model].`,
+      { details: { section: SECONDARY_MODEL_SECTION, field: 'providers' } },
+    );
+  }
+  return pool;
+}
 
 function assertModelSupportsEntryEffort(configured: string, alias: string, model: Model): void {
   const effort = normalizeRequestedThinkingEffort(configured);
@@ -278,7 +356,13 @@ export function resolveSubagentBinding(
   own: { modelAlias: string; thinkingLevel: string },
   requested?: string,
 ): SubagentBinding {
-  const pool = resolveSubagentModelPool(config);
+  const section = config.get<SecondaryModelConfig | null | undefined>(SECONDARY_MODEL_SECTION);
+  const pool = usablePoolFromSection(section, modelCatalog);
+  const inherited: SubagentBinding = {
+    model: own.modelAlias,
+    thinking: own.thinkingLevel,
+    modelSource: 'inherited',
+  };
   if (pool === undefined) {
     if (requested !== undefined) {
       throw new Error2(
@@ -287,16 +371,21 @@ export function resolveSubagentBinding(
         { details: { model: requested } },
       );
     }
-    return { model: own.modelAlias, thinking: own.thinkingLevel, modelSource: 'inherited' };
+    return inherited;
   }
-  const choice = requested ?? pool.defaultModel;
+  const available = subagentModelCandidates(pool);
+  const choice = requested ?? (available.length === 1 ? available[0] : undefined);
   if (choice === undefined) {
-    throw new Error2(ErrorCodes.CONFIG_INVALID, SECONDARY_MODEL_DEFAULT_MODEL_REQUIRED_MESSAGE, {
-      details: { section: SECONDARY_MODEL_SECTION, field: 'defaultModel' },
-    });
+    throw new Error2(
+      ErrorCodes.VALIDATION_FAILED,
+      `The model parameter is required because multiple subagent models are configured. Available models: ${available.join(', ')}.`,
+      { details: { availableModels: available } },
+    );
+  }
+  if (pool.followMain === true && choice === INHERIT_SUBAGENT_MODEL) {
+    return inherited;
   }
   if (!Object.hasOwn(pool.models, choice)) {
-    const available = Object.keys(pool.models);
     throw new Error2(
       ErrorCodes.CONFIG_INVALID,
       `Invalid model "${choice}". Available models: ${available.join(', ')}.`,

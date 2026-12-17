@@ -12,9 +12,16 @@ import { StubConfigService } from '../../../stubs';
 
 const OWN = { modelAlias: 'provider/main', thinkingLevel: 'medium' };
 
-function catalogOf(models: Record<string, Record<string, unknown>>): IProviderCatalogService {
+function catalogOf(
+  models: Record<string, Record<string, unknown>>,
+  providerIds: readonly string[] = [],
+): IProviderCatalogService {
+  const providerOf = (id: string) => (models[id]?.['provider'] as string | undefined) ?? 'stub';
   return {
     _serviceBrand: undefined,
+    aliases: () => Object.keys(models),
+    providerIds: () => [...providerIds],
+    lookup: (id: string) => (models[id] === undefined ? undefined : { id, spec: { provider: providerOf(id), name: id } }),
     get: (id: string) => {
       const meta = models[id];
       if (meta === undefined) {
@@ -22,13 +29,13 @@ function catalogOf(models: Record<string, Record<string, unknown>>): IProviderCa
           details: { model: id },
         });
       }
-      const { capabilities, supportEfforts, defaultEffort, offEffort, alwaysThinking, adaptiveThinking, ...rest } =
+      const { provider: _provider, capabilities, supportEfforts, defaultEffort, offEffort, alwaysThinking, adaptiveThinking, ...rest } =
         meta;
       return {
         ...rest,
         id,
         spec: {
-          provider: 'stub',
+          provider: providerOf(id),
           name: id,
           capability: capabilities,
           thinking: { supportEfforts, defaultEffort, offEffort, alwaysThinking, adaptiveThinking },
@@ -38,10 +45,10 @@ function catalogOf(models: Record<string, Record<string, unknown>>): IProviderCa
   } as unknown as IProviderCatalogService;
 }
 
-function bind(section: Record<string, unknown>, catalog: IProviderCatalogService, requested?: string): unknown {
+function bind(section: Record<string, unknown> | undefined, catalog: IProviderCatalogService, requested?: string): unknown {
   try {
     return resolveSubagentBinding(
-      new StubConfigService({ [SECONDARY_MODEL_SECTION]: section }),
+      new StubConfigService(section === undefined ? {} : { [SECONDARY_MODEL_SECTION]: section }),
       catalog,
       OWN,
       requested,
@@ -58,43 +65,25 @@ function expectConfigInvalid(result: unknown, ...fragments: string[]): void {
 }
 
 function singleEntryPool(alias: string, effort: string): Record<string, unknown> {
-  return { defaultModel: alias, models: { [alias]: { effort } } };
+  return { models: { [alias]: { effort } } };
 }
 
 describe('resolveSubagentBinding pool validation at spawn', () => {
   it('fails only the spawn that binds an unresolvable pool alias, naming it', () => {
     const catalog = catalogOf({ 'provider/fast': {} });
-    const section = {
-      defaultModel: 'provider/fast',
-      models: { 'provider/fast': 'fast and cheap', 'provider/typo': 'hard tasks' },
-    };
+    const section = { models: { 'provider/fast': 'fast and cheap', 'provider/typo': 'hard tasks' } };
 
-    expect(bind(section, catalog)).toMatchObject({ model: 'provider/fast', modelSource: 'secondary_pool' });
+    expect(bind(section, catalog, 'provider/fast')).toMatchObject({
+      model: 'provider/fast',
+      modelSource: 'secondary_pool',
+    });
     const error = bind(section, catalog, 'provider/typo');
     expectConfigInvalid(error, '"provider/typo" is not configured', 'comes from [secondary_model.models]');
     expect(isError2((error as Error2).cause)).toBe(true);
   });
 
-  it.each([
-    ['a pool-less default_model', { defaultModel: 'provider/typo' }],
-    ['the legacy model key', { model: 'provider/typo' }],
-  ])('fails every spawn when %s does not resolve', (_label, section) => {
-    expectConfigInvalid(bind(section, catalogOf({})), '"provider/typo" is not configured');
-  });
-
-  it('fails spawns that omit the model when the pool default is missing or outside the pool', () => {
-    const catalog = catalogOf({ 'provider/fast': {}, 'provider/smart': {} });
-    const models = { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' };
-
-    expectConfigInvalid(
-      bind({ models }, catalog),
-      '[secondary_model].default_model is required when [secondary_model.models] is configured',
-    );
-    expectConfigInvalid(
-      bind({ defaultModel: 'provider/typo', models }, catalog),
-      'Invalid model "provider/typo". Available models: provider/fast, provider/smart.',
-    );
-    expect(bind({ models }, catalog, 'provider/smart')).toMatchObject({ model: 'provider/smart' });
+  it('fails every spawn when the only pool alias does not resolve', () => {
+    expectConfigInvalid(bind({ models: { 'provider/typo': '' } }, catalogOf({})), '"provider/typo" is not configured');
   });
 
   it('validates only the bound entry effort against its own model', () => {
@@ -103,14 +92,13 @@ describe('resolveSubagentBinding pool validation at spawn', () => {
       'provider/smart': { capabilities: { thinking: true }, alwaysThinking: true, supportEfforts: ['high', 'xhigh'] },
     });
     const section = {
-      defaultModel: 'provider/smart',
       models: {
         'provider/fast': { description: 'fast and cheap', effort: 'xhigh' },
         'provider/smart': { description: 'hard tasks', effort: 'xhigh' },
       },
     };
 
-    expect(bind(section, catalog)).toEqual({
+    expect(bind(section, catalog, 'provider/smart')).toEqual({
       model: 'provider/smart',
       thinking: 'xhigh',
       modelSource: 'secondary_pool',
@@ -165,6 +153,39 @@ describe('resolveSubagentBinding pool validation at spawn', () => {
         `[secondary_model.models]."${rejected}".effort "off"`,
         'off_effort',
       );
+    }
+  });
+
+  it('names unknown providers only when they leave no candidate', () => {
+    const catalog = catalogOf(
+      { 'acme/fast': { provider: 'acme' }, solo: { provider: 'implicit-bucket' } },
+      ['acme', 'empty'],
+    );
+
+    expectConfigInvalid(
+      bind({ providers: ['typo'] }, catalog),
+      '[secondary_model].providers "typo" is not a configured provider, and follow_main is not enabled',
+    );
+    expectConfigInvalid(
+      bind({ providers: ['typo', 'gone'] }, catalog),
+      '[secondary_model].providers "typo", "gone" are not configured providers',
+    );
+    expectConfigInvalid(
+      bind({ providers: ['empty'] }, catalog),
+      '[secondary_model].providers (empty) currently expand to no models in [models], and follow_main is not enabled',
+    );
+    expect(bind({ providers: ['acme', 'typo'] }, catalog)).toMatchObject({ model: 'acme/fast' });
+    expect(bind({ providers: ['implicit-bucket'] }, catalog)).toMatchObject({ model: 'solo' });
+    expect(bind({ providers: ['typo'], followMain: true }, catalog)).toMatchObject({ modelSource: 'inherited' });
+  });
+
+  it('rejects the reserved inherit alias as a pool entry, whether written explicitly or expanded from providers', () => {
+    const catalog = catalogOf({ inherit: { provider: 'other' }, 'other/fast': { provider: 'other' } }, ['other']);
+
+    expect(bind(undefined, catalog)).toMatchObject({ modelSource: 'inherited' });
+    expect(bind({ models: { 'other/fast': '' } }, catalog)).toMatchObject({ model: 'other/fast' });
+    for (const section of [{ models: { inherit: 'bad' } }, { providers: ['other'] }]) {
+      expectConfigInvalid(bind(section, catalog), '"inherit"');
     }
   });
 });

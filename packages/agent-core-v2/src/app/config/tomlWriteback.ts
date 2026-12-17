@@ -273,7 +273,11 @@ class TomlWritebackPlanner {
     previous: Record<string, unknown>,
     next: Record<string, unknown>,
   ): boolean {
-    const keys = [...new Set([...Object.keys(previous), ...Object.keys(next)])];
+    const writtenAsBlock = (key: string) =>
+      isTableRecord(next[key]) || isArrayOfTablesValue(next[key]);
+    const keys = [...new Set([...Object.keys(previous), ...Object.keys(next)])].toSorted(
+      (a, b) => Number(writtenAsBlock(a)) - Number(writtenAsBlock(b)),
+    );
     for (const key of keys) {
       const prev = previous[key];
       const nextValue = next[key];
