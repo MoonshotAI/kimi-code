@@ -275,6 +275,7 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
   display: grid;
   grid-template-rows: minmax(0, 0fr);
   overflow: hidden;
+  position: relative;
   margin-right: calc(-1 * var(--space-1-5));
   transition: grid-template-rows var(--duration-base) var(--ease-out);
 }
