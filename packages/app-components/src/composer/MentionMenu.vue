@@ -3,10 +3,10 @@ import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { attachmentKindIconSvg } from '@moonshot-ai/app-composer/features/attachment';
 import { fileMentionIconSvg, mentionIconSvg, mentionMatchSpans, type MentionMatchSpan } from '@moonshot-ai/app-composer/features/mention';
-import type { MentionItem } from '@moonshot-ai/app-client/composables';
+import { mentionItemKey, type MentionItem } from '@moonshot-ai/app-client/composables';
 import { iconSvg } from '@moonshot-ai/app-ui/icons';
 import type { FileItem } from '@moonshot-ai/app-core/client/types';
-import { formatSkillSourceLabel, skillIdentity, skillSourceKind } from '@moonshot-ai/app-core/lib';
+import { formatSkillSourceLabel, skillSourceKind } from '@moonshot-ai/app-core/lib';
 import AuthMedia from '../chat/AuthMedia.vue';
 import VideoRailPreview from '../chat/VideoRailPreview.vue';
 import ComposerMenuHints from './ComposerMenuHints.vue';
@@ -32,15 +32,7 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 
-function rowKey(item: MentionItem): string {
-  if (item.kind === 'browser') return `browser:${item.browser.captureId}`;
-  if (item.kind === 'attachment') return `attachment:${item.attachment.entry.attId}`;
-  if (item.kind === 'session-group') return 'session-group';
-  if (item.kind === 'session') return `session:${item.session.id}`;
-  if (item.kind === 'plugin-group') return `plugin-group:${item.source.key}`;
-  if (item.kind === 'plugin-item') return `plugin-item:${item.sourceKey}:${item.itemId}`;
-  return item.kind === 'skill' ? `skill:${skillIdentity(item.skill)}` : item.file.path;
-}
+const rowKey = (item: MentionItem): string => mentionItemKey(item, false);
 
 function rowSection(item: MentionItem): 'media' | 'file' | 'skill' | 'browser' | 'session' {
   if (item.kind === 'browser') return 'browser';
@@ -92,31 +84,38 @@ function rowIcon(item: MentionItem): string {
   return fileMentionIconSvg(item.file.path, item.file.name, item.kind === 'folder');
 }
 
-function pluginItemSpans(item: Extract<MentionItem, { kind: 'plugin-item' }>): MentionMatchSpan[] {
-  return mentionMatchSpans(item.label, item.matchPositions, 0);
+function secondaryGroupLabel(
+  item: Extract<MentionItem, { kind: 'session-group' | 'plugin-group' }>,
+): string {
+  return item.kind === 'session-group' ? t('mention.sessions') : item.source.title;
 }
 
-function sessionSpans(item: Extract<MentionItem, { kind: 'session' }>): MentionMatchSpan[] {
-  return mentionMatchSpans(item.session.title, item.matchPositions, 0);
+function rowTitleSpans(
+  item: Extract<MentionItem, { kind: 'skill' | 'session' | 'plugin-item' }>,
+): MentionMatchSpan[] {
+  if (item.kind === 'skill') return mentionMatchSpans(item.skill.name, item.matchPositions, 0);
+  const title = item.kind === 'session' ? item.session.title : item.label;
+  return mentionMatchSpans(title, item.matchPositions, 0);
 }
 
-function sessionMeta(item: Extract<MentionItem, { kind: 'session' }>): string {
-  return [item.session.workspaceName, item.session.time].filter((part) => part !== undefined && part !== '').join(' · ');
+function rowTrailingDir(
+  item: Extract<MentionItem, { kind: 'skill' | 'session' | 'plugin-item' }>,
+): string | undefined {
+  if (item.kind === 'skill') {
+    const source = item.sourceKind ?? skillSourceKind(item.skill.source);
+    return formatSkillSourceLabel(source, item.workspaceLabel, t);
+  }
+  if (item.kind === 'plugin-item') return item.meta || undefined;
+  const joined = [item.session.workspaceName, item.session.time]
+    .filter((part) => part !== undefined && part !== '')
+    .join(' · ');
+  return joined || undefined;
 }
 
 function rowDir(path: string): string {
   const trimmed = path.endsWith('/') ? path.slice(0, -1) : path;
   const idx = trimmed.lastIndexOf('/');
   return idx === -1 ? '' : trimmed.slice(0, idx);
-}
-
-function skillSpans(item: Extract<MentionItem, { kind: 'skill' }>): MentionMatchSpan[] {
-  return mentionMatchSpans(item.skill.name, item.matchPositions, 0);
-}
-
-function skillWorkspaceLabel(item: Extract<MentionItem, { kind: 'skill' }>): string | undefined {
-  const source = item.sourceKind ?? skillSourceKind(item.skill.source);
-  return formatSkillSourceLabel(source, item.workspaceLabel, t);
 }
 
 function attachmentLabelSpans(item: Extract<MentionItem, { kind: 'attachment' }>): MentionMatchSpan[] {
@@ -241,31 +240,16 @@ defineExpose({ el: menuEl });
             <span class="mention-name"><template v-for="(span, k) in attachmentLabelSpans(row)" :key="k"><span v-if="span.hit" class="mention-hit">{{ span.text }}</span><template v-else>{{ span.text }}</template></template></span>
             <span v-if="row.attachment.entry.name !== row.attachment.label" class="mention-meta"><template v-for="(span, k) in attachmentNameSpans(row)" :key="k"><span v-if="span.hit" class="mention-hit">{{ span.text }}</span><template v-else>{{ span.text }}</template></template></span>
           </template>
-          <template v-else-if="row.kind === 'skill'">
+          <template v-else-if="row.kind === 'session-group' || row.kind === 'plugin-group'">
             <span class="mention-icon" v-html="rowIcon(row)" aria-hidden="true" />
-            <span class="mention-name"><template v-for="(span, k) in skillSpans(row)" :key="k"><span v-if="span.hit" class="mention-hit">{{ span.text }}</span><template v-else>{{ span.text }}</template></template></span>
-            <span class="mention-meta">{{ row.skill.description }}</span>
-            <span v-if="skillWorkspaceLabel(row)" class="mention-dir">{{ skillWorkspaceLabel(row) }}</span>
-          </template>
-          <template v-else-if="row.kind === 'session-group'">
-            <span class="mention-icon" v-html="rowIcon(row)" aria-hidden="true" />
-            <span class="mention-name">{{ t('mention.sessions') }}</span>
+            <span class="mention-name">{{ secondaryGroupLabel(row) }}</span>
             <span class="mention-icon mention-chevron" v-html="iconSvg('chevron-right', 'sm')" aria-hidden="true" />
           </template>
-          <template v-else-if="row.kind === 'session'">
+          <template v-else-if="row.kind === 'skill' || row.kind === 'session' || row.kind === 'plugin-item'">
             <span class="mention-icon" v-html="rowIcon(row)" aria-hidden="true" />
-            <span class="mention-name mention-session-title"><template v-for="(span, k) in sessionSpans(row)" :key="k"><span v-if="span.hit" class="mention-hit">{{ span.text }}</span><template v-else>{{ span.text }}</template></template></span>
-            <span v-if="sessionMeta(row)" class="mention-dir">{{ sessionMeta(row) }}</span>
-          </template>
-          <template v-else-if="row.kind === 'plugin-group'">
-            <span class="mention-icon" v-html="rowIcon(row)" aria-hidden="true" />
-            <span class="mention-name">{{ row.source.title }}</span>
-            <span class="mention-icon mention-chevron" v-html="iconSvg('chevron-right', 'sm')" aria-hidden="true" />
-          </template>
-          <template v-else-if="row.kind === 'plugin-item'">
-            <span class="mention-icon" v-html="rowIcon(row)" aria-hidden="true" />
-            <span class="mention-name mention-session-title"><template v-for="(span, k) in pluginItemSpans(row)" :key="k"><span v-if="span.hit" class="mention-hit">{{ span.text }}</span><template v-else>{{ span.text }}</template></template></span>
-            <span v-if="row.meta" class="mention-dir">{{ row.meta }}</span>
+            <span class="mention-name" :class="{ 'mention-session-title': row.kind !== 'skill' }"><template v-for="(span, k) in rowTitleSpans(row)" :key="k"><span v-if="span.hit" class="mention-hit">{{ span.text }}</span><template v-else>{{ span.text }}</template></template></span>
+            <span v-if="row.kind === 'skill'" class="mention-meta">{{ row.skill.description }}</span>
+            <span v-if="rowTrailingDir(row)" class="mention-dir">{{ rowTrailingDir(row) }}</span>
           </template>
           <template v-else>
             <span class="mention-icon" v-html="rowIcon(row)" aria-hidden="true" />

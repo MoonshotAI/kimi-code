@@ -109,20 +109,12 @@ function rowToneClass(tone: 'neutral' | 'warning' | 'danger' | 'success' | undef
 
 <style scoped>
 .sipc {
-  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  padding: var(--space-3) var(--space-4) var(--space-4);
-}
-.sipc::after {
-  content: "";
-  position: absolute;
-  right: var(--space-4);
-  bottom: 0;
-  left: var(--space-4);
-  height: var(--p-hairline);
-  background: var(--color-line);
+  margin-inline: var(--space-4);
+  padding: var(--space-3) 0 var(--space-4);
+  border-bottom: var(--p-hairline) solid var(--color-line);
 }
 .sipc-card {
   display: flex;

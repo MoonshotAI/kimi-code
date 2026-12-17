@@ -1020,16 +1020,11 @@ export class HostRouter implements HostRoutingControls {
     }
   }
 
-  protected async route_listSessionIds(
-    input?: Parameters<KimiWebApi['listSessionIds']>[0],
-  ): ReturnType<KimiWebApi['listSessionIds']> {
-    const page = await this.local.listSessionIds(input);
-    this.rememberTagged(page.items);
-    if (this.externalSources.size === 0 || (input?.pageToken !== undefined && input.pageToken !== '')) {
-      return page;
-    }
-    const unavailable = new Set(page.unavailableHosts ?? []);
-    const extraItems: SessionIdProjection[] = [];
+  private async collectFromExternalSources<TInput extends { workspaceIds?: string[] }>(
+    input: TInput | undefined,
+    unavailable: Set<string>,
+    visit: (namespace: string, ext: HostClient, extInput: TInput | undefined) => Promise<number>,
+  ): Promise<number> {
     let extraTotal = 0;
     await Promise.all(
       [...this.externalSources.entries()].map(async ([namespace, ext]) => {
@@ -1044,17 +1039,37 @@ export class HostRouter implements HostRoutingControls {
                 }
               : input;
           if (extInput?.workspaceIds !== undefined && extInput.workspaceIds.length === 0) return;
-          const extPage = await ext.api.listSessionIds(extInput);
-          extraTotal += extPage.total;
-          for (const item of extPage.items) {
-            const id = this.prefixExternalId(namespace, item.id);
-            this.setSessionHost(id, namespace);
-            extraItems.push({ id, archived: item.archived, host_id: namespace });
-          }
+          extraTotal += await visit(namespace, ext, extInput);
         } catch {
           unavailable.add(namespace);
         }
       }),
+    );
+    return extraTotal;
+  }
+
+  protected async route_listSessionIds(
+    input?: Parameters<KimiWebApi['listSessionIds']>[0],
+  ): ReturnType<KimiWebApi['listSessionIds']> {
+    const page = await this.local.listSessionIds(input);
+    this.rememberTagged(page.items);
+    if (this.externalSources.size === 0 || (input?.pageToken !== undefined && input.pageToken !== '')) {
+      return page;
+    }
+    const unavailable = new Set(page.unavailableHosts ?? []);
+    const extraItems: SessionIdProjection[] = [];
+    const extraTotal = await this.collectFromExternalSources(
+      input,
+      unavailable,
+      async (namespace, ext, extInput) => {
+        const extPage = await ext.api.listSessionIds(extInput);
+        for (const item of extPage.items) {
+          const id = this.prefixExternalId(namespace, item.id);
+          this.setSessionHost(id, namespace);
+          extraItems.push({ id, archived: item.archived, host_id: namespace });
+        }
+        return extPage.total;
+      },
     );
     return {
       ...page,
@@ -1077,35 +1092,22 @@ export class HostRouter implements HostRoutingControls {
     }
     const unavailable = new Set(page.unavailableHosts ?? []);
     const extraGroups: SessionGroup[] = [];
-    let extraTotal = 0;
-    await Promise.all(
-      [...this.externalSources.entries()].map(async ([namespace, ext]) => {
-        try {
-          const extInput =
-            input?.workspaceIds !== undefined
-              ? {
-                  ...input,
-                  workspaceIds: input.workspaceIds
-                    .filter((wsId) => (this.workspaceHost.get(wsId) ?? this.externalOwnerOf(wsId)) === namespace)
-                    .map((wsId) => this.stripExternalId(namespace, wsId)),
-                }
-              : input;
-          if (extInput?.workspaceIds !== undefined && extInput.workspaceIds.length === 0) return;
-          const extPage = await ext.api.listSessionGroups(extInput, options);
-          extraTotal += extPage.total;
-          for (const group of extPage.groups) {
-            const workspaceId = this.prefixExternalId(namespace, group.workspaceId);
-            this.workspaceHost.set(workspaceId, namespace);
-            extraGroups.push({
-              workspaceId,
-              sessions: group.sessions.map((s) => this.wrapExternalSession(namespace, s)),
-              total: group.total,
-            });
-          }
-        } catch {
-          unavailable.add(namespace);
+    const extraTotal = await this.collectFromExternalSources(
+      input,
+      unavailable,
+      async (namespace, ext, extInput) => {
+        const extPage = await ext.api.listSessionGroups(extInput, options);
+        for (const group of extPage.groups) {
+          const workspaceId = this.prefixExternalId(namespace, group.workspaceId);
+          this.workspaceHost.set(workspaceId, namespace);
+          extraGroups.push({
+            workspaceId,
+            sessions: group.sessions.map((s) => this.wrapExternalSession(namespace, s)),
+            total: group.total,
+          });
         }
-      }),
+        return extPage.total;
+      },
     );
     return {
       ...page,

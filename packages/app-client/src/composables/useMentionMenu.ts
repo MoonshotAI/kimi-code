@@ -11,6 +11,17 @@ export interface AttachmentMentionCandidate {
   label: string;
 }
 
+export function mentionItemKey(item: MentionItem, includeFileKind = true): string {
+  if (item.kind === 'browser') return `browser:${item.browser.captureId}`;
+  if (item.kind === 'attachment') return `attachment:${item.attachment.entry.attId}`;
+  if (item.kind === 'session-group') return 'session-group';
+  if (item.kind === 'session') return `session:${item.session.id}`;
+  if (item.kind === 'plugin-group') return `plugin-group:${item.source.key}`;
+  if (item.kind === 'plugin-item') return `plugin-item:${item.sourceKey}:${item.itemId}`;
+  if (item.kind === 'skill') return `skill:${skillIdentity(item.skill)}`;
+  return includeFileKind ? `${item.kind}:${item.file.path}` : item.file.path;
+}
+
 export interface BrowserMentionCandidate {
   captureId: string;
   label: string;
@@ -417,15 +428,7 @@ export function useMentionMenu(deps: MentionMenuDeps) {
     return { token: word.slice(trigger + 1), start: start + trigger, end: pos };
   }
 
-  function itemKey(item: MentionItem): string {
-    if (item.kind === 'browser') return `browser:${item.browser.captureId}`;
-    if (item.kind === 'attachment') return `attachment:${item.attachment.entry.attId}`;
-    if (item.kind === 'session-group') return 'session-group';
-    if (item.kind === 'session') return `session:${item.session.id}`;
-    if (item.kind === 'plugin-group') return `plugin-group:${item.source.key}`;
-    if (item.kind === 'plugin-item') return `plugin-item:${item.sourceKey}:${item.itemId}`;
-    return item.kind === 'skill' ? `skill:${skillIdentity(item.skill)}` : `${item.kind}:${item.file.path}`;
-  }
+  const itemKey = (item: MentionItem): string => mentionItemKey(item, true);
 
   let userNavigated = false;
   let activeGuard = false;

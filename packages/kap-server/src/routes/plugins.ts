@@ -78,6 +78,15 @@ interface PluginsReply {
   send(payload: unknown): unknown;
 }
 
+type PluginsBodyRouteMethod = (
+  path: string,
+  options: { preHandler: unknown[]; schema?: Record<string, unknown> },
+  handler: (
+    req: { id: string; body: unknown; params: unknown },
+    reply: PluginsReply,
+  ) => Promise<void> | void,
+) => unknown;
+
 interface PluginsRouteHost {
   get(
     path: string,
@@ -87,22 +96,8 @@ interface PluginsRouteHost {
       reply: PluginsReply,
     ) => Promise<void> | void,
   ): unknown;
-  post(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> },
-    handler: (
-      req: { id: string; body: unknown; params: unknown },
-      reply: PluginsReply,
-    ) => Promise<void> | void,
-  ): unknown;
-  put(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> },
-    handler: (
-      req: { id: string; body: unknown; params: unknown },
-      reply: PluginsReply,
-    ) => Promise<void> | void,
-  ): unknown;
+  post: PluginsBodyRouteMethod;
+  put: PluginsBodyRouteMethod;
   delete(
     path: string,
     options: { preHandler: unknown[]; schema?: Record<string, unknown> },
@@ -175,26 +170,29 @@ function fromUiPermissionsWire(
   };
 }
 
+type PluginSettingSource = NonNullable<PluginUiManifest['settings']>[number];
+
+function toUiSettingWire(setting: PluginSettingSource) {
+  return {
+    key: setting.key,
+    title: setting.title,
+    description: setting.description,
+    type: setting.type,
+    default: setting.default,
+    options:
+      setting.options === undefined
+        ? undefined
+        : setting.options.map((o) => ({ label: o.label, value: o.value })),
+  };
+}
+
 function toUiManifestWire(ui: PluginUiManifest | undefined): PluginUiManifestWire | undefined {
   if (ui === undefined) return undefined;
   return {
     main: ui.main,
     entry_path: ui.entryPath,
     permissions: ui.permissions === undefined ? undefined : toUiPermissionsWire(ui.permissions),
-    settings:
-      ui.settings === undefined
-        ? undefined
-        : ui.settings.map((setting) => ({
-            key: setting.key,
-            title: setting.title,
-            description: setting.description,
-            type: setting.type,
-            default: setting.default,
-            options:
-              setting.options === undefined
-                ? undefined
-                : setting.options.map((o) => ({ label: o.label, value: o.value })),
-          })),
+    settings: ui.settings?.map(toUiSettingWire),
   };
 }
 
@@ -207,17 +205,7 @@ function toUiGovernanceWire(snapshot: PluginUiGovernanceSnapshot): PluginUiGover
     has_pending_permissions: snapshot.hasPendingPermissions,
     disabled_capabilities: [...snapshot.disabledCapabilities],
     effective_permissions: toUiPermissionsWire(snapshot.effectivePermissions),
-    settings_schema: snapshot.settingsSchema.map((setting) => ({
-      key: setting.key,
-      title: setting.title,
-      description: setting.description,
-      type: setting.type,
-      default: setting.default,
-      options:
-        setting.options === undefined
-          ? undefined
-          : setting.options.map((o) => ({ label: o.label, value: o.value })),
-    })),
+    settings_schema: snapshot.settingsSchema.map(toUiSettingWire),
     settings: { ...snapshot.settings },
     secret_set_keys: [...snapshot.secretSetKeys],
   };

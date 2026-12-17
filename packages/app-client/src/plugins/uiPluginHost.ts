@@ -503,6 +503,24 @@ function buildSessionInfo(sessionId: string): Record<string, unknown> | null {
   };
 }
 
+function resolveRequestedPluginWorkspace(
+  instance: PluginSandboxInstance,
+  params: Record<string, unknown>,
+): { requestedWsId: string | undefined; ws: ReturnType<typeof useWorkspaceViews>['mergedWorkspaces']['value'][number] | undefined } {
+  const { activeWorkspaceId, mergedWorkspaces } = useWorkspaceViews();
+  const currentWsId = activeWorkspaceId.value ?? undefined;
+  const rawWsId = params['workspaceId'];
+  const requestedWsId =
+    typeof rawWsId === 'string' && rawWsId.length > 0 ? rawWsId : currentWsId;
+  if (requestedWsId !== undefined && requestedWsId !== currentWsId) {
+    assertKimiPermission(instance, 'workspace:all');
+  }
+  return {
+    requestedWsId,
+    ws: mergedWorkspaces.value.find((w) => w.id === requestedWsId),
+  };
+}
+
 async function handleRpcRequest(
   instance: PluginSandboxInstance,
   binding: PortBinding,
@@ -924,15 +942,7 @@ async function handleRpcRequest(
     }
     case 'workspace.listSessions': {
       assertKimiPermission(instance, 'workspace:read');
-      const { activeWorkspaceId } = useWorkspaceViews();
-      const currentWsId = activeWorkspaceId.value ?? undefined;
-      const requestedWsId =
-        typeof params['workspaceId'] === 'string' && params['workspaceId'].length > 0
-          ? params['workspaceId']
-          : currentWsId;
-      if (requestedWsId !== undefined && requestedWsId !== currentWsId) {
-        assertKimiPermission(instance, 'workspace:all');
-      }
+      const { requestedWsId } = resolveRequestedPluginWorkspace(instance, params);
       const limit =
         typeof params['limit'] === 'number' && Number.isFinite(params['limit'])
           ? params['limit']
@@ -970,15 +980,7 @@ async function handleRpcRequest(
         (err as Error & { code?: string }).code = 'PERMISSION_DENIED';
         throw err;
       }
-      const { activeWorkspaceId, mergedWorkspaces } = useWorkspaceViews();
-      const currentWsId = activeWorkspaceId.value ?? undefined;
-      const requestedWsId =
-        typeof params['workspaceId'] === 'string' && params['workspaceId'].length > 0
-          ? params['workspaceId']
-          : currentWsId;
-      if (requestedWsId !== undefined && requestedWsId !== currentWsId) {
-        assertKimiPermission(instance, 'workspace:all');
-      }
+      const { requestedWsId, ws } = resolveRequestedPluginWorkspace(instance, params);
       const session = sessionsStore().sessions.find(
         (s) =>
           (requestedWsId === undefined || workspacesStore().sessionBelongsToWorkspace(s, requestedWsId)) &&
@@ -990,7 +992,6 @@ async function handleRpcRequest(
         const file = await api.readFile(session.id, { path: relPath });
         return { content: file.content };
       }
-      const ws = mergedWorkspaces.value.find((w) => w.id === requestedWsId);
       if (!ws) throw new Error('No active workspace');
       const rootClean = ws.root.replace(/[\\/]+$/, '');
       const fullPath = `${rootClean}/${relPath.replace(/^[/\\]+/, '')}`;
@@ -999,16 +1000,7 @@ async function handleRpcRequest(
     }
     case 'workspace.createSession': {
       assertKimiPermission(instance, 'workspace:write');
-      const { activeWorkspaceId, mergedWorkspaces } = useWorkspaceViews();
-      const currentWsId = activeWorkspaceId.value ?? undefined;
-      const requestedWsId =
-        typeof params['workspaceId'] === 'string' && params['workspaceId'].length > 0
-          ? params['workspaceId']
-          : currentWsId;
-      if (requestedWsId !== undefined && requestedWsId !== currentWsId) {
-        assertKimiPermission(instance, 'workspace:all');
-      }
-      const ws = mergedWorkspaces.value.find((w) => w.id === requestedWsId);
+      const { requestedWsId, ws } = resolveRequestedPluginWorkspace(instance, params);
       const rawWorktree =
         typeof params['worktree'] === 'object' && params['worktree'] !== null
           ? (params['worktree'] as { sourceBranch?: unknown })
@@ -1380,6 +1372,45 @@ export function teardownUiPlugin(pluginId: string): void {
   bumpRegistry();
 }
 
+function createSandboxInstanceRecord(init: {
+  pluginId: string;
+  version: string;
+  bootNonce: number;
+  manifest: AppPluginUiManifest;
+  effectivePermissions: AppPluginUiPermissions;
+  src: string;
+  entryUrl: string;
+  activated: boolean;
+}): PluginSandboxInstance {
+  return {
+    pluginId: init.pluginId,
+    version: init.version,
+    bootNonce: init.bootNonce,
+    bootKey: `${init.pluginId}:${init.bootNonce}`,
+    manifest: init.manifest,
+    effectivePermissions: init.effectivePermissions,
+    src: init.src,
+    entryUrl: init.entryUrl,
+    sandbox: buildPluginIframeSandbox(init.effectivePermissions, 'host'),
+    allow: buildPluginIframeAllow(init.effectivePermissions),
+    activated: init.activated,
+    primaryPort: null,
+    auxiliaryPorts: new Set(),
+    iframeWindow: null,
+    remoteViewWindows: new Set(),
+    mountedViewKey: null,
+    sessionSubscribed: false,
+    pages: new Map(),
+    panels: new Map(),
+    sessionCards: new Map(),
+    kapSources: new Map(),
+    tools: new Map(),
+    hooks: new Map(),
+    commands: new Map(),
+    mentionSources: new Map(),
+  };
+}
+
 export function bootstrapUiPlugin(
   summary: AppPluginSummary,
   assetToken: string,
@@ -1403,33 +1434,16 @@ export function bootstrapUiPlugin(
     `${encodeURIComponent(summary.id)}/${mainClean}?v=${bootNonce}`,
   );
 
-  const instance: PluginSandboxInstance = {
+  const instance = createSandboxInstanceRecord({
     pluginId: summary.id,
     version: summary.version ?? '0.0.0',
     bootNonce,
-    bootKey: `${summary.id}:${bootNonce}`,
     manifest: summary.ui,
     effectivePermissions,
     src,
     entryUrl,
-    sandbox: buildPluginIframeSandbox(effectivePermissions, 'host'),
-    allow: buildPluginIframeAllow(effectivePermissions),
     activated: false,
-    primaryPort: null,
-    auxiliaryPorts: new Set(),
-    iframeWindow: null,
-    remoteViewWindows: new Set(),
-    mountedViewKey: null,
-    sessionSubscribed: false,
-    pages: new Map(),
-    panels: new Map(),
-    sessionCards: new Map(),
-    kapSources: new Map(),
-    tools: new Map(),
-    hooks: new Map(),
-    commands: new Map(),
-    mentionSources: new Map(),
-  };
+  });
 
   instances[summary.id] = instance;
   installedFingerprints.set(summary.id, fingerprintFor(summary, assetToken));
@@ -1448,35 +1462,16 @@ export function attachUiPluginPort(
 ): PluginSandboxInstance {
   let instance = instances[input.pluginId];
   if (!instance) {
-    const bootNonce = ++bootCounter;
-    const effectivePermissions = input.effectivePermissions ?? {};
-    instance = {
+    instance = createSandboxInstanceRecord({
       pluginId: input.pluginId,
       version: input.version ?? '0.0.0',
-      bootNonce,
-      bootKey: `${input.pluginId}:${bootNonce}`,
+      bootNonce: ++bootCounter,
       manifest: input.manifest ?? { main: './dist/index.js', entryPath: 'dist/index.js' },
-      effectivePermissions,
+      effectivePermissions: input.effectivePermissions ?? {},
       src: '',
       entryUrl: '',
-      sandbox: buildPluginIframeSandbox(effectivePermissions, 'host'),
-      allow: buildPluginIframeAllow(effectivePermissions),
       activated: true,
-      primaryPort: null,
-      auxiliaryPorts: new Set(),
-      iframeWindow: null,
-      remoteViewWindows: new Set(),
-      mountedViewKey: null,
-      sessionSubscribed: false,
-      pages: new Map(),
-      panels: new Map(),
-      sessionCards: new Map(),
-      kapSources: new Map(),
-      tools: new Map(),
-      hooks: new Map(),
-      commands: new Map(),
-      mentionSources: new Map(),
-    };
+    });
     instances[input.pluginId] = instance;
   } else if (input.effectivePermissions !== undefined) {
     instance.effectivePermissions = input.effectivePermissions;
