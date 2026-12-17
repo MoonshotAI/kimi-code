@@ -69,12 +69,12 @@ import { terminalPrompt, waitForTerminalEcho } from './terminal-echo';
 import { type SessionRowReading, type SessionTarget, waitForSessionBadge, waitForSessionTitles, waitForSidebarSessions } from './session-list';
 
 const REJECTION_NOTICE = 'was not run because the user rejected the approval request';
-const TOOL_LABELS: Readonly<Record<Exclude<ToolName, 'AskUserQuestion'>, string>> = { Read: 'Read', Edit: 'Edit', Write: 'Write', Bash: 'Run', WaitFor: 'Wait' };
+const TOOL_LABELS: Readonly<Record<Exclude<ToolName, 'AskUserQuestion'>, string>> = { Read: 'Read', Edit: 'Edit', Write: 'Write', Bash: 'Run', TaskOutput: 'Read Task Output' };
 const WAIT_SHOWS: { readonly [O in WaitOutcome | 'running']: RegExp } = {
   running: /^Waiting for /,
   finished: /^A task finished$/,
   interrupted: /^Wait interrupted by new input$/,
-  'timed out': /^(?:Timed out|\d+ still running)$/,
+  'timed out': /^Timed out$/,
 };
 const OUTPUT_PANEL = 'Output';
 const PANEL_BODY = 'xpath=ancestor::*[2]/following-sibling::*[1]';
@@ -1902,7 +1902,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     let waitingForApproval = false;
     const observation = this.settleConversation(`the tool ${wanted}`, async () => {
       if (expectation.status === 'running' && (await this.idle()) && !(await this.approvalShown())) return false;
-      stuck.push(...(await this.unfoldGroups(expectation.name === 'WaitFor' ? this.turnWithSteered() : this.turnItems())));
+      stuck.push(...(await this.unfoldGroups(expectation.name === 'TaskOutput' ? this.turnWithSteered() : this.turnItems())));
       if (await this.showsTool(expectation, stuck)) return true;
       waitingForApproval = expectation.status === 'running' && (await this.approvalShown());
       return waitingForApproval;
@@ -4404,7 +4404,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   }
 
   private async showsTool(expectation: ToolExpectation, stuck: string[]): Promise<boolean> {
-    if (expectation.name === 'WaitFor') return this.showsWait(expectation);
+    if (expectation.name === 'TaskOutput') return this.showsWait(expectation);
     if (expectation.name === 'AskUserQuestion') {
       const asked = [...(await this.askedAnswers()).map((row) => row.question), ...(await this.unansweredQuestions())];
       return asked.includes(expectation.target);
@@ -4428,7 +4428,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   private async showsWait(expectation: WaitExpectation): Promise<boolean> {
     const cards = this.turnWithSteered()
       .locator(`${BLOCK}:not(${REPLY})`)
-      .filter({ has: this.page.getByText(TOOL_LABELS.WaitFor, { exact: true }).and(this.page.locator(ON_A_CARD)) })
+      .filter({ has: this.page.getByText(TOOL_LABELS.TaskOutput, { exact: true }).and(this.page.locator(ON_A_CARD)) })
       .filter({ has: this.page.getByText(WAIT_SHOWS[waitOutcome(expectation) ?? 'running']) });
     const count = await cards.count();
     for (let index = 0; index < count; index += 1) {

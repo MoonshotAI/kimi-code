@@ -7950,7 +7950,7 @@ command = "vim"
   ): Event {
     const base = { agentId: 'main', sessionId: 'ses-1', origin: 'loop', turnId: 1, toolCallId: 'call_wait' };
     if (type === 'tool.call.started') {
-      return { type, ...base, name: 'WaitFor', args: { timeout: 60 }, ...extra } as Event;
+      return { type, ...base, name: 'TaskOutput', args: { timeout: 60 }, ...extra } as Event;
     }
     if (type === 'tool.updated') {
       return {

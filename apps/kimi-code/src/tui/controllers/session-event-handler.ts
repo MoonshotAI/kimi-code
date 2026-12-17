@@ -784,7 +784,7 @@ export class SessionEventHandler {
   }
 
   private handleToolUpdated(event: ToolUpdatedEvent): void {
-    if (event.fields['wait'] !== undefined && this.host.streamingUI.markWaitForRunning(event.toolCallId)) {
+    if (event.fields['wait'] !== undefined && this.host.streamingUI.markTaskOutputWaitRunning(event.toolCallId)) {
       this.host.steerQueuedMessagesIntoRunningTurn();
     }
     this.syncForegroundTaskState(event);

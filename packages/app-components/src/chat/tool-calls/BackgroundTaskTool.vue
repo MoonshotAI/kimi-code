@@ -15,9 +15,13 @@ import OutputPanel from './OutputPanel.vue';
 import { useToolCard, useToolCardExpansion, type ToolCardProps } from './useToolCard';
 
 const props = withDefaults(defineProps<ToolCardProps>(), { mobile: false });
+const { t, te } = useI18n();
+const { status, kind, args, hasOutput, toolNameLabel } = useToolCard(props, t);
+
 const glyph = computed(() => {
   if (kind.value === 'tasklist') return 'list';
-  return kind.value === 'taskstop' ? 'stop' : 'file-text';
+  if (kind.value === 'taskstop') return 'stop';
+  return isWait.value ? 'clock' : 'file-text';
 });
 
 const taskId = computed(() => str(args.value?.task_id) ?? '');
@@ -28,6 +32,16 @@ const list = computed(() => (ok.value && kind.value === 'tasklist' ? parseTaskLi
 const read = computed(() => (ok.value && kind.value === 'taskoutput' ? parseTaskOutputResult(props.tool.output) : null));
 const stop = computed(() => (ok.value && kind.value === 'taskstop' ? parseTaskStopResult(props.tool.output) : null));
 const fields = computed<TaskFields | null>(() => read.value?.fields ?? stop.value);
+const waitStatus = computed(() => read.value?.fields['output_status']);
+const isWait = computed(
+  () =>
+    kind.value === 'taskoutput' &&
+    (Number(args.value?.timeout ?? 0) > 0 ||
+      waitStatus.value === 'timed_out' ||
+      waitStatus.value === 'interrupted' ||
+      waitStatus.value === 'no_tasks' ||
+      (waitStatus.value === 'completed' && Number(read.value?.fields['timeout_ms'] ?? 0) > 0)),
+);
 
 function translated(key: string, fallback: string): string {
   return te(key) ? t(key) : fallback;
@@ -38,14 +52,26 @@ function statusText(value: string | undefined): string {
 function kindText(value: string | undefined): string {
   return value ? translated(`tools.bgTask.kind.${value}`, value) : '';
 }
+function waitStatusText(value: string): string {
+  if (value === 'timed_out') return t('tools.waitfor.timedOut');
+  if (value === 'interrupted') return t('tools.waitfor.interrupted');
+  if (value === 'no_tasks') return t('tools.waitfor.noTasks');
+  if (value === 'completed') return t('tools.waitfor.result.completed');
+  return value;
+}
 
 const subject = computed(() => {
   if (kind.value === 'tasklist') return t(activeOnly.value ? 'tools.bgTask.active' : 'tools.bgTask.all');
+  if (status.value === 'running' && Number(args.value?.timeout ?? 0) > 0) {
+    return taskId.value ? t('tools.waitfor.waitingTask', { id: taskId.value }) : t('tools.waitfor.waitingAny');
+  }
+  if (isWait.value && waitStatus.value) return waitStatusText(waitStatus.value);
   return fields.value?.description || taskId.value;
 });
 
 const chip = computed(() => {
   if (list.value) return list.value.count > 0 ? t('tools.bgTask.count', { count: list.value.count }) : t('tools.bgTask.none');
+  if (isWait.value && waitStatus.value !== 'completed') return '';
   return statusText(fields.value?.status);
 });
 
@@ -54,17 +80,19 @@ const DETAIL_FIELDS = ['status', 'kind', 'command', 'pid', 'exit_code', 'subagen
 const details = computed(() => {
   const f = fields.value;
   if (!f) return [];
-  return DETAIL_FIELDS.filter((key) => f[key]).map((key) => ({
+  const rows = DETAIL_FIELDS.filter((key) => f[key]).map((key) => ({
     key,
     label: t(`tools.bgTask.field.${key}`),
     value: key === 'status' ? statusText(f[key]) : key === 'kind' ? kindText(f[key]) : f[key]!,
     mono: key === 'command' || key === 'output_path',
   }));
+  if (isWait.value && waitStatus.value) {
+    rows.unshift({ key: 'result', label: t('tools.waitfor.field.result'), value: waitStatusText(waitStatus.value), mono: false });
+  }
+  return rows;
 });
 
 const parsed = computed(() => list.value !== null || fields.value !== null);
-const { t, te } = useI18n();
-const { status, kind, args, hasOutput, toolNameLabel } = useToolCard(props, t);
 const canExpand = computed(() => (list.value?.tasks.length ?? 0) > 0 || details.value.length > 0 || hasOutput.value);
 const { open } = useToolCardExpansion(props, canExpand);
 </script>

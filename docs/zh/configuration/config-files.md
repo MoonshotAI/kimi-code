@@ -645,14 +645,12 @@ require_trust = false
 [experimental.cli]
 beta = true
 notify_user = true
-wait_for = true
 tower = true
 
 [experimental.desktop]
 beta = false
 context_inspector = true
 notify_user = true
-wait_for = true
 ```
 
 ## `services`

@@ -291,6 +291,27 @@ describe('refactored tool cards render and interact', () => {
     expect(host.textContent).toContain('Run tests');
   });
 
+  it('BackgroundTaskTool shows TaskOutput waiting, finished and interrupted states', async () => {
+    mountTool(BackgroundTaskTool, tool('to1', 'TaskOutput', '{"timeout":90}', 'running'));
+    await settle();
+    expect(host.textContent).toContain('Waiting for any background task');
+
+    app?.unmount();
+    mountTool(BackgroundTaskTool, tool('to2', 'TaskOutput', '{"timeout":90}', 'ok', {
+      output: ['output_status: completed\nretrieval_status: success\ntask_id: bash-1234abcd\nwaited_ms: 1500\ntimeout_ms: 90000\n\n[finished]\nWall time: 1.5s\nstarted_at: 2026-01-01T00:00:00.000Z\nended_at: 2026-01-01T00:00:01.500Z\ntask_id: bash-1234abcd\nkind: process\ncommand: sleep 1\nstatus: completed\n\n[new_output] (bytes 0..9, new since last check)\nBuild log'],
+    }));
+    await settle();
+    expect(host.textContent).toContain('A task finished');
+    expect(host.textContent).toContain('Build log');
+
+    app?.unmount();
+    mountTool(BackgroundTaskTool, tool('to3', 'TaskOutput', '{"timeout":90}', 'ok', {
+      output: ['output_status: interrupted\nreason: steer\ntask_id: bash-1234abcd\nwaited_ms: 500\ntimeout_ms: 90000'],
+    }));
+    await settle();
+    expect(host.textContent).toContain('Wait interrupted by new input');
+  });
+
   it('WebFetchTool shows URL host and error output', async () => {
     mountTool(WebFetchTool, tool('ft1', 'FetchURL', '{"url":"https://example.com/docs/api"}', 'error', { output: ['404 Not Found'] }));
     await settle();

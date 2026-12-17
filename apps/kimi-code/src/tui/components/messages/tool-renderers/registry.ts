@@ -1,6 +1,7 @@
 import { readMediaSummary } from './media';
 import { shellExecutionResultRenderer } from '../shell-execution';
 import { goalSummary } from './goal';
+import { taskOutputSummary } from './task-output';
 import { waitForSummary } from './wait-for';
 import {
   fetchSummary,
@@ -45,6 +46,8 @@ export function pickResultRenderer(toolName: string): ResultRenderer {
     case 'SetGoalBudget':
     case 'UpdateGoal':
       return goalSummary;
+    case 'TaskOutput':
+      return taskOutputSummary;
     case 'WaitFor':
       return waitForSummary;
     default:

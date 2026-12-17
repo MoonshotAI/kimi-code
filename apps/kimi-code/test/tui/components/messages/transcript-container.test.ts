@@ -1147,7 +1147,6 @@ describe('TranscriptGroupComponent', () => {
     ['Skill', { skill: 'review' }, 'Load skill review'],
     ['WebSearch', { query: 'terminal grouping' }, 'Search web "terminal grouping"'],
     ['FetchURL', { url: 'https://example.com/docs' }, 'Fetch example.com/docs'],
-    ['WaitFor', { task_id: 'task-1' }, 'Wait for task-1'],
     ['TaskOutput', { task_id: 'task-1' }, 'Read output of task-1'],
     ['TaskList', {}, 'List tasks'],
     ['mcp__server__tool', {}, 'server: tool'],
@@ -1162,8 +1161,7 @@ describe('TranscriptGroupComponent', () => {
     ['Skill', {}, 'Load skill'],
     ['WebSearch', {}, 'Search web'],
     ['FetchURL', {}, 'Fetch'],
-    ['WaitFor', {}, 'Wait for any task'],
-    ['TaskOutput', {}, 'Read output'],
+    ['TaskOutput', {}, 'Read output any task'],
     ['Read', { path: '' }, 'Read'],
     ['Edit', { path: '' }, 'Edit'],
     ['Write', { path: '' }, 'Write'],
@@ -1692,7 +1690,7 @@ describe('TranscriptRowComponent', () => {
   const failed: ToolResultBlockData = { tool_call_id: 'call-failed', output: 'exit code 1', is_error: true };
   const timedOut: ToolResultBlockData = {
     tool_call_id: 'call-timed-out',
-    output: 'wait_status: timed_out\ntask_id: task-1\nwaited_ms: 1000\ntimeout_ms: 1000',
+    output: 'output_status: timed_out\ntask_id: task-1\nwaited_ms: 1000\ntimeout_ms: 1000',
     is_error: false,
   };
   const goalUpdated: ToolResultBlockData = { tool_call_id: 'call-goal', output: 'Goal marked complete.', is_error: false };
@@ -1708,7 +1706,7 @@ describe('TranscriptRowComponent', () => {
     ['failed', () => tool('Bash', { command: 'npm test' }, failed), 'error', '✗ '],
     ['interrupted', () => tool('Bash', { command: 'npm test' }, interrupted), 'error', '✗ '],
     ['truncated', truncated, 'error', '✗ '],
-    ['timed-out wait', () => tool('WaitFor', { task_id: 'task-1' }, timedOut), 'warning', '● '],
+    ['timed-out wait', () => tool('TaskOutput', { task_id: 'task-1', timeout: 1 }, timedOut), 'warning', '● '],
     ['goal report', () => tool('UpdateGoal', { status: 'complete' }, goalUpdated), 'primary', '● '],
   ] as const)('marks a %s row with the bullet its ungrouped and detailed cards draw', (_state, make, token, glyph) => {
     chalk.level = 3;

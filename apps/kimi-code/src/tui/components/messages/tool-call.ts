@@ -74,6 +74,7 @@ import {
   todoListFromResult,
 } from './tool-renderers/todo';
 import { sanitizeShellOutput } from '#/tui/utils/shell-output';
+import { buildTaskOutputHeader, parseTaskOutputView } from './tool-renderers/task-output';
 import { buildWaitForHeader, parseWaitForOutput } from './tool-renderers/wait-for';
 
 const MAX_ARG_LENGTH = 60;
@@ -880,6 +881,9 @@ export class ToolCallComponent extends Container {
     }
     if (result.is_error === true) return currentTheme.fg('error', FAILURE_MARK);
     if (isGoalToolName(toolCall.name)) return currentTheme.fg('primary', STATUS_BULLET);
+    if (toolCall.name === 'TaskOutput' && parseTaskOutputView(result.output)?.status === 'timed_out') {
+      return currentTheme.fg('warning', STATUS_BULLET);
+    }
     if (toolCall.name === 'WaitFor' && parseWaitForOutput(result.output)?.status === 'timed_out') {
       return currentTheme.fg('warning', STATUS_BULLET);
     }
@@ -976,6 +980,11 @@ export class ToolCallComponent extends Container {
       case 'Glob':
         return (
           !searchNoticeOnly(this.toolCall, result.output) ||
+          nonEmptyLines(result.output).length > OUTCOME_MAX_LINES
+        );
+      case 'TaskOutput':
+        return (
+          parseTaskOutputView(result.output) !== undefined ||
           nonEmptyLines(result.output).length > OUTCOME_MAX_LINES
         );
       case 'WaitFor':
@@ -1794,6 +1803,14 @@ export class ToolCallComponent extends Container {
     });
     if (goalHeader !== undefined) return goalHeader;
 
+    const taskOutputHeader = buildTaskOutputHeader({
+      toolCall,
+      result,
+      bullet,
+      chip: isFinished && result !== undefined ? this.buildHeaderChip(result) : '',
+    });
+    if (taskOutputHeader !== undefined) return taskOutputHeader;
+
     const waitForHeader = buildWaitForHeader({
       toolCall,
       result,
@@ -2155,7 +2172,7 @@ export class ToolCallComponent extends Container {
       current?.phase === 'ongoing' &&
       current.output !== undefined &&
       current.output.trim().length > 0 &&
-      (current.name === 'Bash' || current.name === 'WaitFor' || isGenericToolResult(current.name))
+      (current.name === 'Bash' || current.name === 'WaitFor' || current.name === 'TaskOutput' || isGenericToolResult(current.name))
     ) {
       return { text: current.output, tone: 'text' };
     }

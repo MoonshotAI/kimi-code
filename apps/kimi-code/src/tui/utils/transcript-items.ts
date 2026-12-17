@@ -13,6 +13,7 @@ import {
   computeEditStats,
   computeWriteStats,
 } from '#/tui/components/messages/tool-renderers/chip';
+import { parseTaskOutputView } from '#/tui/components/messages/tool-renderers/task-output';
 import { parseWaitForOutput } from '#/tui/components/messages/tool-renderers/wait-for';
 import {
   DENSITY,
@@ -451,7 +452,7 @@ export class TranscriptItemInspector {
       return { calls: 1, failed: 1, interrupted: 0 };
     }
     if (component.toolCallView.name === 'WaitFor') {
-      const waitStatus = parseWaitForOutput(result.output)?.finishedStatus;
+      const waitStatus = parseWaitForOutput(result.output)?.taskStatus;
       if (waitStatus !== undefined && waitStatus !== 'completed') {
         return { calls: 1, failed: 1, interrupted: 0 };
       }
@@ -540,7 +541,7 @@ function toolLabel(component: ToolCallComponent): ItemLabel {
     }
     case 'FetchURL': return label('Fetch', nonEmpty(argument('url')?.replace(/^[a-z][a-z\d+.-]*:\/\//i, '')));
     case 'WaitFor': return label('Wait for', taskId ?? 'any task');
-    case 'TaskOutput': return label('Read output', taskId === undefined ? undefined : `of ${taskId}`);
+    case 'TaskOutput': return label('Read output', taskId === undefined ? 'any task' : `of ${taskId}`);
     case 'TaskList': return label('List tasks');
     default: {
       const decoded = decodeMcpToolName(name);
@@ -573,6 +574,10 @@ function isInterruptedOutput(output: string): boolean {
 }
 
 function taskOutputFailed(result: ToolResultBlockData): boolean {
+  const view = parseTaskOutputView(result.output);
+  if (view?.taskStatus !== undefined) {
+    return /^(?:failed|timed_out|killed|lost)$/.test(view.taskStatus);
+  }
   const header = result.output.split('[output]', 1)[0] ?? '';
   return /^status:\s*(?:failed|timed_out|killed|lost)\s*$/m.test(header);
 }

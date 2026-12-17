@@ -438,9 +438,9 @@ describe('transcript projection', () => {
     },
   );
 
-  it.each(['failed', 'timed_out', 'killed', 'lost'])('counts WaitFor %s task status', (status) => {
+  it.each(['failed', 'timed_out', 'killed', 'lost'])('counts TaskOutput %s task status', (status) => {
     const output = [
-      'wait_status: completed',
+      'output_status: completed',
       'task_id: task-1',
       'waited_ms: 1000',
       '',
@@ -448,11 +448,11 @@ describe('transcript projection', () => {
       'task_id: task-1',
       `status: ${status}`,
       '',
-      '[output]',
+      '[new_output] (bytes 0..12, new since last check)',
       'tests failed',
     ].join('\n');
     const summaryResult = summary([
-      tool('WaitFor', {}, result(output)),
+      tool('TaskOutput', {}, result(output)),
       thought(1),
     ], options({ toolCallDensity: 'compact' }));
 
@@ -460,9 +460,9 @@ describe('transcript projection', () => {
     expect(summaryResult.interrupted).toBe(0);
   });
 
-  it('does not count a WaitFor timeout without a finished task as a failure', () => {
+  it('does not count a TaskOutput wait timeout without a finished task as a failure', () => {
     const output = [
-      'wait_status: timed_out',
+      'output_status: timed_out',
       'task_id: task-1',
       'waited_ms: 1000',
       '',
@@ -471,7 +471,7 @@ describe('transcript projection', () => {
       'description: build',
     ].join('\n');
     const summaryResult = summary([
-      tool('WaitFor', {}, result(output)),
+      tool('TaskOutput', {}, result(output)),
       thought(1),
     ], options({ toolCallDensity: 'compact' }));
 

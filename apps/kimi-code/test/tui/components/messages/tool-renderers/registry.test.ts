@@ -362,26 +362,26 @@ describe('tool-result registry', () => {
   });
 
   const waitForCompletedOutput = [
-    'wait_status: completed',
+    'output_status: completed',
     'task_id: question-80w0h7nw',
     'waited_ms: 9607',
     'timeout_ms: 300000',
     '',
     '[finished]',
     'task_id: question-80w0h7nw',
-    'description: Pick one so I can demonstrate WaitFor with background questions?',
+    'description: Pick one so I can demonstrate TaskOutput with background questions?',
     'status: completed',
     'kind: question',
     '',
-    '[output]',
+    '[new_output] (bytes 0..24, new since last check)',
     '{"answers":{"Pick one":"Beta"}}',
   ].join('\n');
 
-  it('WaitFor completed renders the finished task instead of raw fields', () => {
-    const renderer = pickResultRenderer('WaitFor');
+  it('TaskOutput completed renders the finished task instead of raw fields', () => {
+    const renderer = pickResultRenderer('TaskOutput');
     const out = strip(
       joinRender(
-        renderer(call('WaitFor', { task_id: 'question-80w0h7nw' }), result(waitForCompletedOutput), ctx),
+        renderer(call('TaskOutput', { task_id: 'question-80w0h7nw', timeout: 30 }), result(waitForCompletedOutput), ctx),
       ),
     );
     expect(out).toContain('✓ question-80w0h7nw completed');
@@ -390,12 +390,12 @@ describe('tool-result registry', () => {
     expect(out).not.toContain('[finished]');
   });
 
-  it('WaitFor completed expands to the raw timeline output', () => {
-    const renderer = pickResultRenderer('WaitFor');
+  it('TaskOutput completed expands to the raw timeline output', () => {
+    const renderer = pickResultRenderer('TaskOutput');
     const out = strip(
       joinRender(
         renderer(
-          call('WaitFor', { task_id: 'question-80w0h7nw' }),
+          call('TaskOutput', { task_id: 'question-80w0h7nw', timeout: 30 }),
           result(waitForCompletedOutput),
           expandedCtx,
         ),
@@ -405,9 +405,9 @@ describe('tool-result registry', () => {
     expect(out).toContain('waited_ms: 9607');
   });
 
-  it('WaitFor completed mentions extras and still-running counts', () => {
+  it('TaskOutput completed mentions extras and still-running counts', () => {
     const output = [
-      'wait_status: completed',
+      'output_status: completed',
       'task_id: bash-a1',
       'waited_ms: 1200',
       'timeout_ms: 30000',
@@ -432,20 +432,28 @@ describe('tool-result registry', () => {
       'description: another slow one',
       'status: running',
     ].join('\n');
-    const renderer = pickResultRenderer('WaitFor');
-    const out = strip(joinRender(renderer(call('WaitFor', { task_id: 'bash-a1' }), result(output), ctx)));
+    const renderer = pickResultRenderer('TaskOutput');
+    const out = strip(joinRender(renderer(call('TaskOutput', { task_id: 'bash-a1', timeout: 30 }), result(output), ctx)));
     expect(out).toContain('✗ bash-a1 failed');
     expect(out).toContain('+1 more finished during wait');
     expect(out).toContain('2 background tasks still running');
   });
 
-  it('WaitFor timed_out lists the still-running tasks without an error tone', () => {
+  it('TaskOutput timed_out and snapshot render still-running tasks and new output bytes', () => {
     const output = [
-      'wait_status: timed_out',
+      'output_status: timed_out',
       'task_id: bash-a1',
       'waited_ms: 30000',
       'timeout_ms: 30000',
       'The wait ended before the task finished.',
+      '',
+      '[task]',
+      'task_id: bash-a1',
+      'description: bg sleep',
+      'status: running',
+      '',
+      '[new_output] (bytes 0..12, new since last check)',
+      'tick',
       '',
       '[still_running]',
       'active_background_tasks: 2',
@@ -457,26 +465,32 @@ describe('tool-result registry', () => {
       'description: investigate flaky test',
       'status: running',
     ].join('\n');
-    const renderer = pickResultRenderer('WaitFor');
-    const out = strip(joinRender(renderer(call('WaitFor', { task_id: 'bash-a1' }), result(output), ctx)));
+    const renderer = pickResultRenderer('TaskOutput');
+    const out = strip(joinRender(renderer(call('TaskOutput', { task_id: 'bash-a1', timeout: 30 }), result(output), ctx)));
+    expect(out).toContain('+12 bytes new output');
     expect(out).toContain('2 background tasks still running');
     expect(out).toContain('bg sleep');
     expect(out).toContain('investigate flaky test');
     expect(out).not.toContain('waited_ms');
+
+    const snapshot = output.replace('output_status: timed_out', 'output_status: snapshot').replace('waited_ms: 30000', 'waited_ms: 0');
+    const snapshotOut = strip(joinRender(renderer(call('TaskOutput', { task_id: 'bash-a1', timeout: 0 }), result(snapshot), ctx)));
+    expect(snapshotOut).toContain('bash-a1 running · bg sleep');
+    expect(snapshotOut).toContain('+12 bytes new output');
   });
 
-  it('WaitFor no_tasks renders no body in collapsed state', () => {
-    const renderer = pickResultRenderer('WaitFor');
-    const output = 'wait_status: no_tasks\nwaited_ms: 0\ntimeout_ms: 30000';
-    const out = joinRender(renderer(call('WaitFor', { timeout: 30 }), result(output), ctx));
+  it('TaskOutput no_tasks renders no body in collapsed state', () => {
+    const renderer = pickResultRenderer('TaskOutput');
+    const output = 'output_status: no_tasks\nwaited_ms: 0\ntimeout_ms: 30000';
+    const out = joinRender(renderer(call('TaskOutput', { timeout: 30 }), result(output), ctx));
     expect(out.trim()).toBe('');
   });
 
-  it('WaitFor errors fall back to the truncated renderer', () => {
-    const renderer = pickResultRenderer('WaitFor');
+  it('TaskOutput errors fall back to the truncated renderer', () => {
+    const renderer = pickResultRenderer('TaskOutput');
     const out = strip(
       joinRender(
-        renderer(call('WaitFor', { task_id: 'bash-x' }), result('Task not found: bash-x', true), ctx),
+        renderer(call('TaskOutput', { task_id: 'bash-x' }), result('Task not found: bash-x', true), ctx),
       ),
     );
     expect(out).toContain('Task not found: bash-x');
@@ -651,5 +665,123 @@ describe('a search whose only matches were filtered as sensitive', () => {
       ),
     );
     expect(out).toBe('  No non-sensitive matches found\n  Filtered 2 sensitive file(s): .env, secrets.json');
+  });
+});
+
+describe('legacy WaitFor result renderer', () => {
+  const waitForCompletedOutput = [
+    'wait_status: completed',
+    'task_id: question-80w0h7nw',
+    'waited_ms: 9607',
+    'timeout_ms: 300000',
+    '',
+    '[finished]',
+    'task_id: question-80w0h7nw',
+    'description: Pick one so I can demonstrate WaitFor with background questions?',
+    'status: completed',
+    'kind: question',
+    '',
+    '[output]',
+    '{"answers":{"Pick one":"Beta"}}',
+  ].join('\n');
+
+  it('renders the finished task instead of raw fields', () => {
+    const renderer = pickResultRenderer('WaitFor');
+    const out = strip(
+      joinRender(
+        renderer(call('WaitFor', { task_id: 'question-80w0h7nw' }), result(waitForCompletedOutput), ctx),
+      ),
+    );
+    expect(out).toContain('✓ question-80w0h7nw completed');
+    expect(out).not.toContain('[finished]');
+  });
+
+  it('expands to the raw timeline output', () => {
+    const renderer = pickResultRenderer('WaitFor');
+    const out = strip(
+      joinRender(
+        renderer(
+          call('WaitFor', { task_id: 'question-80w0h7nw' }),
+          result(waitForCompletedOutput),
+          expandedCtx,
+        ),
+      ),
+    );
+    expect(out).toContain('waited_ms: 9607');
+  });
+
+  it('mentions extras and still-running counts', () => {
+    const output = [
+      'wait_status: completed',
+      'task_id: bash-a1',
+      'waited_ms: 1200',
+      'timeout_ms: 30000',
+      '',
+      '[finished]',
+      'task_id: bash-a1',
+      'description: bg sleep',
+      'status: failed',
+      '',
+      '[completed_during_wait]',
+      'task_id: bash-b2',
+      'description: second job',
+      'status: completed',
+      '',
+      '[still_running]',
+      'active_background_tasks: 2',
+      'task_id: bash-c3',
+      'description: slow build',
+      'status: running',
+      'task_id: agent-d4',
+      'description: another slow one',
+      'status: running',
+    ].join('\n');
+    const renderer = pickResultRenderer('WaitFor');
+    const out = strip(joinRender(renderer(call('WaitFor', { task_id: 'bash-a1' }), result(output), ctx)));
+    expect(out).toContain('✗ bash-a1 failed');
+    expect(out).toContain('+1 more finished during wait');
+    expect(out).toContain('2 background tasks still running');
+  });
+
+  it('lists still-running tasks on timeout without an error tone', () => {
+    const output = [
+      'wait_status: timed_out',
+      'task_id: bash-a1',
+      'waited_ms: 30000',
+      'timeout_ms: 30000',
+      'The wait ended before the task finished.',
+      '',
+      '[still_running]',
+      'active_background_tasks: 2',
+      'task_id: bash-a1',
+      'description: bg sleep',
+      'status: running',
+      'task_id: agent-b2',
+      'description: investigate flaky test',
+      'status: running',
+    ].join('\n');
+    const renderer = pickResultRenderer('WaitFor');
+    const out = strip(joinRender(renderer(call('WaitFor', { task_id: 'bash-a1' }), result(output), ctx)));
+    expect(out).toContain('2 background tasks still running');
+    expect(out).toContain('bg sleep');
+    expect(out).toContain('investigate flaky test');
+    expect(out).not.toContain('waited_ms');
+  });
+
+  it('renders no body for no_tasks in collapsed state', () => {
+    const renderer = pickResultRenderer('WaitFor');
+    const output = 'wait_status: no_tasks\nwaited_ms: 0\ntimeout_ms: 30000';
+    const out = joinRender(renderer(call('WaitFor', { timeout: 30 }), result(output), ctx));
+    expect(out.trim()).toBe('');
+  });
+
+  it('falls back to the truncated renderer on errors', () => {
+    const renderer = pickResultRenderer('WaitFor');
+    const out = strip(
+      joinRender(
+        renderer(call('WaitFor', { task_id: 'bash-x' }), result('Task not found: bash-x', true), ctx),
+      ),
+    );
+    expect(out).toContain('Task not found: bash-x');
   });
 });

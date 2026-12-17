@@ -7,6 +7,7 @@ import { parseGlobOutput, parseGrepOutput, searchNoticeOnly } from './grep-outpu
 import { parseReadMediaOutput, readMediaChip } from './media';
 import { nonEmptyLines } from './outcome';
 import { isSpilledToolOutput, strArg, stripSpillPointer } from './types';
+import { taskOutputChip } from './task-output';
 import { waitForChip } from './wait-for';
 
 export type ChipProvider = (toolCall: ToolCallBlockData, result: ToolResultBlockData) => string;
@@ -136,6 +137,7 @@ const REGISTRY: Record<string, ChipProvider> = {
   WebSearch: webSearchChip,
   CreateGoal: goalStatusOutputChip,
   GetGoal: goalStatusOutputChip,
+  TaskOutput: taskOutputChip,
   WaitFor: waitForChip,
 };
 

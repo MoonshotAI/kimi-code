@@ -5860,7 +5860,7 @@ describe('SDKRpcClientV2 engine telemetry', () => {
     tempDirs.push(workDir);
     await writeFile(
       join(homeDir, 'config.toml'),
-      '[experimental]\nprompt_prediction = true\nwait_for = true\n',
+      '[experimental]\nprompt_prediction = true\nauto_review = true\n',
       'utf-8',
     );
     const records: TelemetryRecord[] = [];
@@ -5888,7 +5888,7 @@ describe('SDKRpcClientV2 engine telemetry', () => {
       for (const record of started) {
         const flags = String(record.properties?.['experimental_flags'] ?? '').split(',');
         expect(flags).toContain('prompt_prediction');
-        expect(flags).toContain('wait_for');
+        expect(flags).toContain('auto_review');
         expect(flags).not.toContain('notify_user');
       }
       const forked = await harness.forkSession({ id: session.id });

@@ -46,6 +46,51 @@ describe('parseTaskOutputResult', () => {
     expect(r?.truncated).toBe(true);
     expect(r?.output).toEqual([]);
   });
+
+  it('preserves task metadata under the wait header in the incremental format', () => {
+    const r = parseTaskOutputResult([
+      [
+        'output_status: completed',
+        'retrieval_status: success',
+        'task_id: bash-1',
+        'waited_ms: 1200',
+        'timeout_ms: 30000',
+        '',
+        '[finished]',
+        'Wall time: 1.2s',
+        'started_at: 2026-12-20T00:00:00.000Z',
+        'ended_at: 2026-12-20T00:00:01.200Z',
+        'task_id: bash-1',
+        'description: nightly build',
+        'status: failed',
+        'timeout_ms: 600000',
+        'kind: process',
+        'command: pnpm build',
+        'pid: 4242',
+        'exit_code: 1',
+        'stop_reason: boom',
+        'output_path: /tmp/x.log',
+        'output_size_bytes: 4',
+        '',
+        '[new_output] (bytes 0..4, new since last check)',
+        'err\n',
+      ].join('\n'),
+    ]);
+    expect(r?.fields).toMatchObject({
+      task_id: 'bash-1',
+      output_status: 'completed',
+      description: 'nightly build',
+      status: 'failed',
+      kind: 'process',
+      command: 'pnpm build',
+      pid: '4242',
+      exit_code: '1',
+      stop_reason: 'boom',
+      output_path: '/tmp/x.log',
+    });
+    expect(r?.fields.timeout_ms?.trim()).toBe('30000');
+    expect(r?.output).toEqual(['err']);
+  });
 });
 
 describe('parseTaskStopResult', () => {

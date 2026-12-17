@@ -1032,7 +1032,7 @@ describe('BashTool', () => {
     expect(spill!.totalChars).toBe(fullOutput.length);
     expect(spill!.suffix).toContain(`task_id: ${taskId}`);
     expect(spill!.suffix).toContain('output_size_bytes:');
-    expect(spill!.suffix).toContain(`TaskOutput(task_id="${taskId}")`);
+    expect(spill!.suffix).toContain(`TaskOutput(task_id="${taskId}", timeout=0)`);
   });
 
   it('leaves the result for generic pipeline spill when task-log persistence is unavailable', async () => {
@@ -1297,7 +1297,7 @@ describe('BashTool background mode', () => {
     expect(result.output).toContain('automatic_notification: true');
     expect(result.output).toContain('The user moved this task to the background.');
     expect(result.output).toContain('detached_by_user: true');
-    expect(result.output).toContain('do NOT wait, poll, or call TaskOutput');
+    expect(result.output).toContain('do NOT wait or poll it with TaskOutput');
     expect(result.output).toContain('human_shell_hint: The task is visible in the background-task panel.');
     expect((result as { brief?: string }).brief).toBe(`Backgrounded ${task.taskId} by the user`);
     expect(service.getTask(task.taskId)).toMatchObject({ detached: true });
@@ -1437,7 +1437,7 @@ describe('BashTool background mode', () => {
     expect(result.output).toContain(`task_id: ${task.taskId}`);
     expect(result.output).toContain('detached_by_user: true');
     expect(result.output).toContain('You will be automatically notified when it completes');
-    expect(result.output).toContain('do NOT wait, poll, or call TaskOutput on it');
+    expect(result.output).toContain('do NOT wait or poll it with TaskOutput');
 
     finish();
     await expect(service.wait(task.taskId)).resolves.toMatchObject({
@@ -1481,7 +1481,7 @@ describe('BashTool background mode', () => {
     );
     expect(output).toContain('only the first 50000 are shown');
     expect(output).toContain('The task is still running');
-    expect(output).toContain(`TaskOutput(task_id="${task.taskId}")`);
+    expect(output).toContain(`TaskOutput(task_id="${task.taskId}", timeout=0)`);
     expect(output.indexOf(`task_id: ${task.taskId}`)).toBeLessThan(
       output.indexOf('foreground_output:'),
     );
@@ -1523,7 +1523,7 @@ describe('BashTool background mode', () => {
     expect(output).not.toContain('after detach');
     expect(output).toContain('foreground output truncated: 50019 characters');
     expect(output).toContain('only the first 50000 are shown');
-    expect(output).toContain(`TaskOutput(task_id="${task.taskId}")`);
+    expect(output).toContain(`TaskOutput(task_id="${task.taskId}", timeout=0)`);
 
     await vi.waitFor(async () => {
       const fullOutput = await service.readOutput(task.taskId);
@@ -1567,7 +1567,7 @@ describe('BashTool background mode', () => {
       expect(output).not.toContain('TAIL-BEFORE-TIMEOUT');
       const taskId = /^task_id: (\S+)/m.exec(output)?.[1];
       expect(taskId).toBeDefined();
-      expect(output).toContain(`TaskOutput(task_id="${taskId!}")`);
+      expect(output).toContain(`TaskOutput(task_id="${taskId!}", timeout=0)`);
 
       (proc.stdout as PassThrough).write('after timeout\n');
       finish(0);
@@ -1634,7 +1634,7 @@ describe('BashTool background mode', () => {
     const output = result.output as string;
     expect(output).toContain('foreground output truncated: 60000 characters');
     expect(output).toContain('only the first 50000 are shown');
-    expect(output).toContain(`use TaskOutput(task_id="${task.taskId}") to read the full output`);
+    expect(output).toContain(`use TaskOutput(task_id="${task.taskId}", timeout=0) to read incremental output`);
 
     finish();
     await expect(service.wait(task.taskId)).resolves.toMatchObject({ status: 'completed' });
@@ -1653,7 +1653,7 @@ describe('BashTool background mode', () => {
 
     expect(result.output).toMatch(/task_id: bash-[0-9a-z]{8}/);
     expect(result.output).toContain('automatic_notification: true');
-    expect(result.output).toContain('do NOT wait, poll, or call TaskOutput on it');
+    expect(result.output).toContain('do NOT wait or poll it with TaskOutput');
     expect(result.output).not.toContain('block=false');
     expect(service.list(false)).toHaveLength(1);
   });
@@ -1911,7 +1911,7 @@ describe('BashTool background mode', () => {
     expect(output).toContain('task_id:');
     expect(output).toContain('status: running');
     expect(output).toContain('automatic_notification: true');
-    expect(output).toContain('do NOT wait, poll, or call TaskOutput on it');
+    expect(output).toContain('do NOT wait or poll it with TaskOutput');
     expect(output).not.toContain('block=false');
     expect(output).toContain('human_shell_hint: The task is visible in the background-task panel.');
     expect(output).not.toContain('/tasks');

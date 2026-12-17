@@ -2856,9 +2856,9 @@ describe('ToolCallComponent', () => {
     }
   });
 
-  describe('WaitFor header', () => {
+  describe('TaskOutput header', () => {
     const waitForCompletedOutput = [
-      'wait_status: completed',
+      'output_status: completed',
       'task_id: question-80w0h7nw',
       'waited_ms: 9607',
       'timeout_ms: 300000',
@@ -2874,7 +2874,7 @@ describe('ToolCallComponent', () => {
       const component = new ToolCallComponent(
         {
           id: 'call_wait_pending',
-          name: 'WaitFor',
+          name: 'TaskOutput',
           args: { task_id: 'question-80w0h7nw', timeout: 300 },
         },
         undefined,
@@ -2890,7 +2890,7 @@ describe('ToolCallComponent', () => {
 
     it('falls back to "any background task" when no task id is given', () => {
       const component = new ToolCallComponent(
-        { id: 'call_wait_any', name: 'WaitFor', args: { timeout: 300 } },
+        { id: 'call_wait_any', name: 'TaskOutput', args: { timeout: 300 } },
         undefined,
         stubTui(30),
       );
@@ -2904,7 +2904,7 @@ describe('ToolCallComponent', () => {
       const component = new ToolCallComponent(
         {
           id: 'call_wait_done',
-          name: 'WaitFor',
+          name: 'TaskOutput',
           args: { task_id: 'question-80w0h7nw', timeout: 300 },
         },
         {
@@ -2923,12 +2923,12 @@ describe('ToolCallComponent', () => {
       const component = new ToolCallComponent(
         {
           id: 'call_wait_timeout',
-          name: 'WaitFor',
+          name: 'TaskOutput',
           args: { task_id: 'question-80w0h7nw', timeout: 1 },
         },
         {
           tool_call_id: 'call_wait_timeout',
-          output: 'wait_status: timed_out\ntask_id: question-80w0h7nw\nwaited_ms: 1000\ntimeout_ms: 1000',
+          output: 'output_status: timed_out\ntask_id: question-80w0h7nw\nwaited_ms: 1000\ntimeout_ms: 1000',
           is_error: false,
         },
       );
@@ -2942,13 +2942,13 @@ describe('ToolCallComponent', () => {
       const component = new ToolCallComponent(
         {
           id: 'call_wait_interrupted',
-          name: 'WaitFor',
+          name: 'TaskOutput',
           args: { task_id: 'bash-x', timeout: 60 },
         },
         {
           tool_call_id: 'call_wait_interrupted',
           output: [
-            'wait_status: interrupted',
+            'output_status: interrupted',
             'reason: steer',
             'task_id: bash-x',
             'waited_ms: 4000',
@@ -2972,7 +2972,7 @@ describe('ToolCallComponent', () => {
       const component = new ToolCallComponent(
         {
           id: 'call_wait_error',
-          name: 'WaitFor',
+          name: 'TaskOutput',
           args: { task_id: 'bash-x', timeout: 300 },
         },
         {
@@ -2983,13 +2983,33 @@ describe('ToolCallComponent', () => {
       );
 
       expect(strip(component.render(100).join('\n'))).toContain(
-        'Could not wait for background task (bash-x)',
+        'Could not read background task output (bash-x)',
       );
     });
 
-    it('replaces the previous status block when progress arrives with replace', () => {
+    it('renders a non-blocking snapshot header while pending and once returned', () => {
+      const pending = new ToolCallComponent(
+        { id: 'call_snap', name: 'TaskOutput', args: { task_id: 'bash-snap', timeout: 0 } },
+        undefined,
+        stubTui(30),
+      );
+      expect(strip(pending.render(100).join('\n'))).toContain('Reading background task output (bash-snap)');
+      pending.dispose();
+
+      const done = new ToolCallComponent(
+        { id: 'call_snap_done', name: 'TaskOutput', args: { task_id: 'bash-snap' } },
+        {
+          tool_call_id: 'call_snap_done',
+          output: 'output_status: snapshot\ntask_id: bash-snap\nwaited_ms: 0\ntimeout_ms: 0\n\n[task]\nstatus: running',
+          is_error: false,
+        },
+      );
+      expect(strip(done.render(100).join('\n'))).toContain('Background task snapshot (bash-snap)');
+    });
+
+    it('replaces the previous status block only when progress arrives with replace', () => {
       const component = new ToolCallComponent(
-        { id: 'call_wait_replace', name: 'WaitFor', args: { timeout: 600 } },
+        { id: 'call_wait_replace', name: 'TaskOutput', args: { timeout: 600 } },
         undefined,
         stubTui(30),
       );
@@ -3005,22 +3025,11 @@ describe('ToolCallComponent', () => {
       expect(out).toContain('Waiting 20s / 600s');
       expect(out).not.toContain('Waiting 10s / 600s');
 
-      component.dispose();
-    });
-
-    it('keeps appending status rows when replace is not set', () => {
-      const component = new ToolCallComponent(
-        { id: 'call_wait_append', name: 'WaitFor', args: { timeout: 600 } },
-        undefined,
-        stubTui(30),
-      );
-
       component.appendProgress('first status');
       component.appendProgress('second status');
-
-      const out = strip(component.render(100).join('\n'));
-      expect(out).toContain('first status');
-      expect(out).toContain('second status');
+      const appended = strip(component.render(100).join('\n'));
+      expect(appended).toContain('first status');
+      expect(appended).toContain('second status');
 
       component.dispose();
     });
@@ -3038,7 +3047,7 @@ describe('ToolCallComponent', () => {
       });
       component.appendSubToolCall({
         id: 'sub_wait_1:wait',
-        name: 'WaitFor',
+        name: 'TaskOutput',
         args: { timeout: 600 },
       });
 
@@ -3389,13 +3398,13 @@ describe('ToolCallComponent hasHiddenContent for a search cut short before any r
   });
 });
 
-describe('ToolCallComponent hasHiddenContent for WaitFor', () => {
-  it('is true for a parsed wait, whose raw result only appears when expanded', () => {
+describe('ToolCallComponent hasHiddenContent for TaskOutput', () => {
+  it('is true for a parsed result, whose raw result only appears when expanded', () => {
     const component = new ToolCallComponent(
-      { id: 'call_wait', name: 'WaitFor', args: { timeout: 30 } },
+      { id: 'call_wait', name: 'TaskOutput', args: { timeout: 30 } },
       {
         tool_call_id: 'call_wait',
-        output: 'wait_status: no_tasks\nwaited_ms: 0\ntimeout_ms: 30000',
+        output: 'output_status: no_tasks\nwaited_ms: 0\ntimeout_ms: 30000',
         is_error: false,
       },
     );
@@ -3534,5 +3543,108 @@ describe('ToolCallComponent expanded clip detection', () => {
       setRenderCacheEnabled(true);
       measure.mockRestore();
     }
+  });
+});
+
+describe('ToolCallComponent legacy WaitFor history', () => {
+  const completedOutput = [
+    'wait_status: completed',
+    'task_id: question-80w0h7nw',
+    'waited_ms: 9607',
+    'timeout_ms: 300000',
+    '',
+    '[finished]',
+    'task_id: question-80w0h7nw',
+    'description: demo question',
+    'status: completed',
+    'kind: question',
+  ].join('\n');
+
+  it('renders the waiting tense while pending and the elapsed chip once completed', () => {
+    const pending = new ToolCallComponent(
+      { id: 'call_wait_pending', name: 'WaitFor', args: { task_id: 'question-80w0h7nw', timeout: 300 } },
+      undefined,
+      stubTui(30),
+    );
+    expect(strip(pending.render(100).join('\n'))).toContain(
+      'Waiting for background task (question-80w0h7nw)',
+    );
+    pending.dispose();
+
+    const any = new ToolCallComponent(
+      { id: 'call_wait_any', name: 'WaitFor', args: { timeout: 300 } },
+      undefined,
+      stubTui(30),
+    );
+    expect(strip(any.render(100).join('\n'))).toContain('Waiting for any background task');
+    any.dispose();
+
+    const done = new ToolCallComponent(
+      { id: 'call_wait_done', name: 'WaitFor', args: { task_id: 'question-80w0h7nw', timeout: 300 } },
+      { tool_call_id: 'call_wait_done', output: completedOutput, is_error: false },
+    );
+    const out = strip(done.render(100).join('\n'));
+    expect(out).toContain('Waited for background task (question-80w0h7nw)');
+    expect(out).toContain('10s');
+    done.dispose();
+  });
+
+  it('renders timeout, steer interruption, and failure headers', () => {
+    const timeout = new ToolCallComponent(
+      { id: 'call_wait_timeout', name: 'WaitFor', args: { task_id: 'question-80w0h7nw', timeout: 1 } },
+      {
+        tool_call_id: 'call_wait_timeout',
+        output: 'wait_status: timed_out\ntask_id: question-80w0h7nw\nwaited_ms: 1000\ntimeout_ms: 1000',
+        is_error: false,
+      },
+    );
+    expect(strip(timeout.render(100).join('\n'))).toContain('Wait timed out (question-80w0h7nw)');
+    timeout.dispose();
+
+    const interrupted = new ToolCallComponent(
+      { id: 'call_wait_interrupted', name: 'WaitFor', args: { task_id: 'bash-x', timeout: 60 } },
+      {
+        tool_call_id: 'call_wait_interrupted',
+        output: [
+          'wait_status: interrupted',
+          'reason: steer',
+          'task_id: bash-x',
+          'waited_ms: 4000',
+          'timeout_ms: 60000',
+          '',
+          '[still_running]',
+          'active_background_tasks: 1',
+          'task_id: bash-x',
+          'description: slow build',
+        ].join('\n'),
+        is_error: false,
+      },
+    );
+    const interruptedOut = strip(interrupted.render(100).join('\n'));
+    expect(interruptedOut).toContain('Wait interrupted by new input (bash-x)');
+    expect(interruptedOut).toContain('1 background task still running: slow build');
+    interrupted.dispose();
+
+    const failed = new ToolCallComponent(
+      { id: 'call_wait_error', name: 'WaitFor', args: { task_id: 'bash-x', timeout: 300 } },
+      { tool_call_id: 'call_wait_error', output: 'Task not found: bash-x', is_error: true },
+    );
+    expect(strip(failed.render(100).join('\n'))).toContain(
+      'Could not wait for background task (bash-x)',
+    );
+    failed.dispose();
+  });
+
+  it('treats parsed legacy wait results as hidden until expanded', () => {
+    const component = new ToolCallComponent(
+      { id: 'call_wait', name: 'WaitFor', args: { timeout: 30 } },
+      {
+        tool_call_id: 'call_wait',
+        output: 'wait_status: no_tasks\nwaited_ms: 0\ntimeout_ms: 30000',
+        is_error: false,
+      },
+    );
+    expect(component.hasHiddenContent()).toBe(true);
+    component.dispose();
   });
 });

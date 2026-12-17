@@ -12,6 +12,8 @@ import { stubLoopWithHooks } from '../../../../agent/loop/stubs';
 import { AgentToolContribution, type AgentToolContribution as AgentToolContributionRecord } from '#/agent/toolRegistry/toolContribution';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
+import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { stubToolExecutorEvents } from '../../../../agent/toolExecutor/stubs';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
@@ -335,6 +337,7 @@ describe('GrepTool', () => {
             isToolActiveForDisclosure: () => true,
           });
           reg.define(IAgentToolRegistryService, AgentToolRegistryService);
+          reg.defineInstance(IAgentToolExecutorService, stubToolExecutorEvents().executor);
           reg.define(IAgentToolActivationService, AgentToolActivationService);
           reg.defineInstance(ISessionToolPolicyGate, {
             _serviceBrand: undefined,
