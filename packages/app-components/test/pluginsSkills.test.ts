@@ -8,7 +8,7 @@ import { getIcon, type IconName } from '@moonshot-ai/app-ui/icons';
 import type { AppPluginSummary, AppSkillEntriesQuery, AppSkillEntry } from '@moonshot-ai/app-core/api';
 import { initClientApi, onToast, resetClientApi, setKimiClientDeps } from '@moonshot-ai/app-client/client';
 import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
-import { usePlugins, __resetPluginsForTests } from '@moonshot-ai/app-client/composables';
+import { resolveSkillMarkdownLink, skillDirectoryOf, usePlugins, __resetPluginsForTests } from '@moonshot-ai/app-client/composables';
 
 const fakes = vi.hoisted(() => ({
   workspaces: [
@@ -62,7 +62,6 @@ vi.mock('@moonshot-ai/app-markdown', () => ({
 
 import PluginsView from '../src/plugins/PluginsView.vue';
 import { closeFileContextMenu, useFileContextMenuState } from '../src/chat/fileContextMenu';
-import { resolveSkillMarkdownLink, skillDirectoryOf } from '../src/plugins/skills/skillMarkdownLinks';
 
 const apiMock = {
   listPluginMarketplace: vi.fn(),
