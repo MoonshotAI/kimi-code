@@ -48,21 +48,16 @@ jobs:
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
-      - name: Reuse the locked MSYS2 packages for the native manifest tests
+      - uses: ./.github/actions/setup-windows-test-bash
         if: runner.os == 'Windows'
-        uses: actions/cache/restore@v5
-        with:
-          path: apps/desktop/resources-stage/windows-bash-cache
-          key: windows-bash-packages-${{ hashFiles('apps/desktop/build/windows-bash-packages.lock.json') }}
+        timeout-minutes: 5
       - name: Provide unzip without putting GNU tar or Bash on PATH
         if: runner.os == 'Windows'
         timeout-minutes: 5
         shell: pwsh
         run: |
-          $runtime = Join-Path $env:RUNNER_TEMP 'manifest-runtime'
-          node --input-type=module -e "import { prepareWindowsBash } from './apps/desktop/scripts/prepare-windows-bash.mjs'; await prepareWindowsBash({ outputDir: process.argv[1] })" "$runtime"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $tools = New-Item -ItemType Directory -Path "$runtime/manifest-tools" -Force
+          $runtime = 'apps/desktop/resources-stage/windows-bash'
+          $tools = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'manifest-tools') -Force
           Copy-Item "$runtime/usr/bin/unzip.exe", "$runtime/usr/bin/msys-*.dll" -Destination $tools
           & (Join-Path $tools.FullName 'unzip.exe') -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
