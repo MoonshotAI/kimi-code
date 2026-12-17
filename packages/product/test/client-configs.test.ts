@@ -462,6 +462,35 @@ describe('region awareness', () => {
     expect(client.peek('estimated_cache_duration', configSchema)).toBeUndefined();
   });
 
+  it('keeps the region read at the start of get() when the region switches mid-request', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'client-configs-'));
+    try {
+      let current: KimiRegion = 'global';
+      const switching = new ClientConfigClient({
+        region: () => {
+          const value = current;
+          current = 'mainland-cn';
+          return value;
+        },
+        baseUrlOverride: () => undefined,
+        cacheDir: () => dir,
+      });
+      const fetchImpl = vi.fn(async () => jsonResponse(ENVELOPE));
+
+      await switching.get('estimated_cache_duration', configSchema, { fetchImpl: fetchImpl as typeof fetch });
+
+      expect(fetchImpl).toHaveBeenCalledWith(
+        expect.stringContaining('https://api.kimi.ai/coding/v1/client_configs'),
+        expect.anything(),
+      );
+      expect(await readdir(dir)).toEqual([
+        `${encodeURIComponent('global:/client_configs:estimated_cache_duration')}.json`,
+      ]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('keeps honoring the KIMI_CODE_BASE_URL override ahead of the profile', async () => {
     baseUrlOverride = 'https://env-api.example.com';
     const fetchImpl = vi.fn(async () => jsonResponse(ENVELOPE));

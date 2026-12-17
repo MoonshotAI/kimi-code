@@ -11,7 +11,7 @@ scenario(
       models: {
         helper: { provider: 'testkit', model: 'testkit-helper', maxContextSize: 262_144, capabilities: ['thinking'], supportEfforts: ['low', 'high'], defaultEffort: 'low' },
       },
-      extra: { secondary_model: { default_model: 'helper', default_effort: 'high' } },
+      extra: { secondary_model: { default_model: 'helper', models: { helper: { effort: 'high' } } } },
     },
   },
   async ({ product, model }) => {

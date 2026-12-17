@@ -23,7 +23,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       isStartingFirstPrompt: vue.ref(false),
       inFlight: vue.ref(false),
       queued: vue.ref([]),
-      uploadImage: vi.fn(),
+      uploadImage: vi.fn(async () => ({ fileId: 'fake-upload', name: 'mock.png', mediaType: 'image/png' })),
       status: vue.ref({}),
       thinking: vue.ref('high'),
       planMode: vue.ref(false),
@@ -76,7 +76,14 @@ let submitted: string[] = [];
 let sessionSeq = 0;
 let currentSid = '';
 
+const originalUserAgent = window.navigator.userAgent;
+const IPHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+
 function mountComposer(): void {
+  Object.defineProperty(window.navigator, 'userAgent', {
+    configurable: true,
+    value: mobileViewport ? IPHONE_UA : originalUserAgent,
+  });
   submitted = [];
   app = createApp({
     render: () => h(Composer, {
@@ -279,9 +286,9 @@ describe('Composer inline slash menu', () => {
     ed.replaceTextRange({ start: 0, end: 0 }, trigger);
     await nextTick();
     const names = optionNames();
-    expect(names).toContain('clear');
+    expect(names).toContain('new');
     expect(names).toContain('plan');
-    expect(names).toContain('status');
+    expect(names).toContain('compact');
     expect(names).toContain('review');
     expect(names).toContain('release-notes');
   });
@@ -520,12 +527,12 @@ describe('Composer inline slash menu', () => {
 
     ed.replaceTextRange({ start: 0, end: ed.getText().length }, '/');
     await nextTick();
-    expect(optionNames()).toContain('clear');
+    expect(optionNames()).toContain('new');
     expect(optionNames()).toContain('review');
 
     ed.replaceTextRange({ start: 0, end: ed.getText().length }, '、');
     await nextTick();
-    expect(optionNames()).toContain('clear');
+    expect(optionNames()).toContain('new');
     expect(optionNames()).toContain('review');
   });
 
@@ -631,5 +638,74 @@ describe('Composer inline slash menu', () => {
     expect(document.activeElement).toBe(sheetInput);
     expect(ed.getText()).toBe(expected);
     sheetInput!.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+  });
+});
+
+describe('mobile Add menu slash and mention sheets', () => {
+  it.each(['命令', '提及'])('does not auto-focus the search input when opened from %s in the Add menu', async (label) => {
+    app?.unmount();
+    mobileViewport = true;
+    mountComposer();
+    await nextTick();
+
+    host.querySelector<HTMLButtonElement>('.composer-attach')?.click();
+    await nextTick();
+    const entry = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.includes(label));
+    expect(entry).toBeDefined();
+    entry!.click();
+    await nextTick();
+    await nextTick();
+    for (let i = 0; i < 6; i++) await nextTick();
+    await nextTick();
+
+    const sheetInput = document.querySelector<HTMLInputElement>('.sheet-root input');
+    expect(sheetInput).not.toBeNull();
+    expect(document.activeElement).not.toBe(sheetInput);
+    expect(inputEl().contains(document.activeElement)).toBe(false);
+  });
+
+  it('does not restore focus to the editor when opening the file picker from the Add menu', async () => {
+    app?.unmount();
+    mobileViewport = true;
+    mountComposer();
+    await nextTick();
+
+    inputEl().focus();
+    await nextTick();
+    expect(inputEl().contains(document.activeElement)).toBe(true);
+
+    const inputClickSpy = vi.spyOn(HTMLInputElement.prototype, 'click');
+    host.querySelector<HTMLButtonElement>('.composer-attach')?.click();
+    await nextTick();
+
+    const fileEntry = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (el) => el.querySelector('.am-name')?.textContent?.trim() === '文件',
+    );
+    expect(fileEntry).toBeDefined();
+    fileEntry!.click();
+    await nextTick();
+    for (let i = 0; i < 6; i++) await nextTick();
+    await nextTick();
+
+    expect(inputClickSpy).toHaveBeenCalled();
+    expect(inputEl().contains(document.activeElement)).toBe(false);
+    inputClickSpy.mockRestore();
+  });
+
+  it('does not focus the editor when picked images are inserted after choosing files', async () => {
+    app?.unmount();
+    mobileViewport = true;
+    mountComposer();
+    await nextTick();
+
+    const fileInput = host.querySelector<HTMLInputElement>('input[type="file"]');
+    expect(fileInput).not.toBeNull();
+    const file = new File(['image-bytes'], 'sample.png', { type: 'image/png' });
+    Object.defineProperty(fileInput!, 'files', { configurable: true, value: [file] });
+    fileInput!.dispatchEvent(new Event('change', { bubbles: true }));
+    await nextTick();
+    await nextTick();
+
+    expect(inputEl().contains(document.activeElement)).toBe(false);
   });
 });
