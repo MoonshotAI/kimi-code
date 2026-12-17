@@ -290,24 +290,45 @@ export function forEachVisibleChild<T>(
 	visit: (child: Element, rect: Rect, clip: Rect, state: T, index: number) => void,
 	state: T,
 ): void {
-	const { children, style } = box[layoutSymbol];
+	const { children, style, extras } = box[layoutSymbol];
 	if (children.length === 0) return;
 	const content = contentFrame(box, rect, clip);
 	const visible = content.clip;
-	if (visible.width === 0 || visible.height === 0) return;
-	const column = style.flexDirection !== "row";
-	const top = visible.y - content.y;
-	const bottom = top + visible.height;
-	let index = column && children.length >= MANY_CHILDREN ? firstVisibleChild(children, top) : 0;
-	for (; index < children.length; index++) {
-		const child = children[index]!;
-		const childRect = child[layoutSymbol].rect;
-		if (childRect === EMPTY_RECT || child[layoutSymbol].topLayer) continue;
-		if (column && childRect.y >= bottom) break;
-		const childScreen = screenRect(content, childRect);
-		const childClip = intersect(visible, childScreen);
+	if (visible.width > 0 && visible.height > 0) {
+		const column = style.flexDirection !== "row";
+		const top = visible.y - content.y;
+		const bottom = top + visible.height;
+		let index = column && children.length >= MANY_CHILDREN ? firstVisibleChild(children, top) : 0;
+		for (; index < children.length; index++) {
+			const child = children[index]!;
+			const node = child[layoutSymbol];
+			if (node.rect === EMPTY_RECT || !node.inFlow) continue;
+			if (column && node.rect.y >= bottom) break;
+			const childScreen = screenRect(content, node.rect);
+			const childClip = intersect(visible, childScreen);
+			if (childClip.width > 0 && childClip.height > 0) visit(child, childScreen, childClip, state, index);
+		}
+	}
+	if ((extras?.absoluteChildren ?? 0) === 0) return;
+	const padding = intersect(clip, paddingBox(box, rect));
+	for (const [index, child] of children.entries()) {
+		const node = child[layoutSymbol];
+		if (!node.positioned || node.rect === EMPTY_RECT) continue;
+		const childScreen = screenRect(content, node.rect);
+		const childClip = intersect(padding, childScreen);
 		if (childClip.width > 0 && childClip.height > 0) visit(child, childScreen, childClip, state, index);
 	}
+}
+
+/** The box inside the border of a box placed at `rect`, which its absolutely positioned children are clipped to. */
+export function paddingBox(box: Box, rect: Rect): Rect {
+	const borders = bordersOf(box[layoutSymbol].style);
+	return {
+		x: rect.x + borders.left,
+		y: rect.y + borders.top,
+		width: Math.max(0, rect.width - borders.left - borders.right),
+		height: Math.max(0, rect.height - borders.top - borders.bottom),
+	};
 }
 
 /** The first child of a column that reaches past `top`, or an earlier one whose siblings are not all laid out. */
@@ -327,8 +348,8 @@ export function firstVisibleChild(children: readonly Element[], top: number): nu
 /** The bottom of the last child up to `index` that is laid out, looking back no further than `from`. */
 function bottomAt(children: readonly Element[], index: number, from: number): number | undefined {
 	for (let at = index; at >= from; at--) {
-		const { rect, topLayer } = children[at]![layoutSymbol];
-		if (rect !== EMPTY_RECT && !topLayer) return rect.y + rect.height;
+		const node = children[at]![layoutSymbol];
+		if (node.rect !== EMPTY_RECT && node.inFlow) return node.rect.y + node.rect.height;
 	}
 	return undefined;
 }

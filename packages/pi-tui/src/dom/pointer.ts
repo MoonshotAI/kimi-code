@@ -1,4 +1,4 @@
-import { firstVisibleChild, MANY_CHILDREN, type TuiDocument, topLayerRects } from "./document.ts";
+import { firstVisibleChild, MANY_CHILDREN, paddingBox, type TuiDocument, topLayerRects } from "./document.ts";
 import {
 	Box,
 	dispatchEvent,
@@ -54,9 +54,19 @@ export function hitTest(document: TuiDocument, x: number, y: number): Hit | unde
 
 function hitWithin(element: Element, rect: Rect, clip: Rect, x: number, y: number): Element {
 	if (!(element instanceof Box)) return element;
-	const { children, style } = element[layoutSymbol];
+	const { children, style, extras } = element[layoutSymbol];
 	if (children.length === 0) return element;
 	const content = contentFrame(element, rect, clip);
+	if ((extras?.absoluteChildren ?? 0) > 0) {
+		const padding = intersect(clip, paddingBox(element, rect));
+		for (let index = children.length - 1; index >= 0; index--) {
+			const node = children[index]![layoutSymbol];
+			if (!node.positioned || node.rect === EMPTY_RECT) continue;
+			const childRect = screenRect(content, node.rect);
+			const childClip = intersect(padding, childRect);
+			if (contains(childClip, x, y)) return hitWithin(children[index]!, childRect, childClip, x, y);
+		}
+	}
 	if (!contains(content.clip, x, y)) return element;
 	const column = style.flexDirection !== "row";
 	let index = column && children.length >= MANY_CHILDREN ? firstVisibleChild(children, y - content.y) : 0;

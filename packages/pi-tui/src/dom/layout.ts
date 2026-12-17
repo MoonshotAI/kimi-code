@@ -3,6 +3,7 @@ import type { TuiDocument } from "./document.ts";
 import {
 	Box,
 	type BoxStyle,
+	bordersOf,
 	type CanvasHooks,
 	type Element,
 	EMPTY_RECT,
@@ -152,11 +153,14 @@ function visibleChildren(box: Box): Element[] {
 	return box[layoutSymbol].children.filter((child) => child[layoutSymbol].inFlow);
 }
 
-/** Whether the parent leaves the child out: a hidden child loses its layout, and a top-layer one keeps its own. */
+/**
+ * Whether the parent leaves the child out of its flow: a hidden child loses its layout, a top-layer one keeps its own,
+ * and the parent places an absolutely positioned one after the others.
+ */
 function leftOut(child: Element): boolean {
 	const node = child[layoutSymbol];
 	if (node.inFlow) return false;
-	if (!node.topLayer) clearLayout(child);
+	if (!node.topLayer && !node.positioned) clearLayout(child);
 	return true;
 }
 
@@ -423,12 +427,48 @@ function placeContent(box: Box, from: number): void {
 		const height = Math.max(0, rect.height - insets.top - insets.bottom);
 		if (row) placeRow(box, width, height, insets.left, insets.top);
 		else placeColumn(box, from, width, height, insets.left, insets.top);
-		return;
+	} else {
+		const bottom = row
+			? insets.top + placeRow(box, width, undefined, insets.left, insets.top)
+			: placeColumn(box, from, width, undefined, insets.left, insets.top);
+		box[hooksSymbol].afterLayout(bottom + insets.bottom, rect.height);
 	}
-	const bottom = row
-		? insets.top + placeRow(box, width, undefined, insets.left, insets.top)
-		: placeColumn(box, from, width, undefined, insets.left, insets.top);
-	box[hooksSymbol].afterLayout(bottom + insets.bottom, rect.height);
+	if ((node.extras?.absoluteChildren ?? 0) > 0) placePositioned(box);
+}
+
+/** Places the children with position "absolute" by their insets from the box's padding box. */
+function placePositioned(box: Box): void {
+	const node = box[layoutSymbol];
+	const borders = bordersOf(node.style);
+	const width = Math.max(0, node.rect.width - borders.left - borders.right);
+	const height = Math.max(0, node.rect.height - borders.top - borders.bottom);
+	for (const [index, child] of node.children.entries()) {
+		const childNode = child[layoutSymbol];
+		if (!childNode.positioned) continue;
+		const { style } = childNode;
+		const { top, right, bottom, left } = style;
+		const ownWidth = limit(
+			style.width ??
+				(left !== undefined && right !== undefined
+					? width - left - right
+					: intrinsicWidth(child, Math.max(0, width - (left ?? 0) - (right ?? 0)))),
+			style.minWidth,
+			style.maxWidth,
+		);
+		const ownHeight = limit(
+			style.height ??
+				(top !== undefined && bottom !== undefined ? height - top - bottom : naturalHeight(child, ownWidth)),
+			style.minHeight,
+			style.maxHeight,
+		);
+		const x = borders.left + (left ?? (right !== undefined ? width - right - ownWidth : 0));
+		const y = borders.top + (top ?? (bottom !== undefined ? height - bottom - ownHeight : 0));
+		if (placeElement(child, x, y, ownWidth, ownHeight)) node.firstDirtyChild = Math.min(node.firstDirtyChild, index);
+	}
+}
+
+function limit(size: number, min: number | undefined, max: number | undefined): number {
+	return Math.max(0, min ?? 0, Math.min(max ?? Number.MAX_SAFE_INTEGER, size));
 }
 
 /** Places the children of a row and returns the height they share. */

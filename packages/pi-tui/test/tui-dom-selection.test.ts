@@ -410,6 +410,30 @@ describe("TuiDomScreen text selection", () => {
 		}
 	});
 
+	it("leaves the text of absolutely positioned elements out of what it highlights, as it leaves it out of the copy", async () => {
+		const screen = new Screen(20, 5);
+		try {
+			const title = block(" Title ");
+			Object.assign(title.style, { position: "absolute", top: 0, left: 2 });
+			const hint = block(" esc ");
+			Object.assign(hint.style, { position: "absolute", bottom: 0, right: 2 });
+			const frame = box({}, box({ borderStyle: "rounded" }, block("one"), block("two")), title, hint);
+			assert.deepStrictEqual(await screen.show(frame, block("after")), [
+				"╭─ Title ──────────╮",
+				"│one               │",
+				"│two               │",
+				"╰──────────── esc ─╯",
+				"after",
+			]);
+			await screen.input(press([1, 1]), drag([19, 3]));
+			assert.deepStrictEqual(screen.highlighted(), ["", "one", "two", "", ""]);
+			await screen.input(release([19, 3]));
+			assert.strictEqual(await screen.copy(), "one\ntwo");
+		} finally {
+			screen.stop();
+		}
+	});
+
 	it("keeps the marker of a list item whose first block holds another list", async () => {
 		const screen = new Screen(40, 4);
 		try {

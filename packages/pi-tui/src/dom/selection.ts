@@ -115,7 +115,10 @@ function selectableWithin(element: Element | null): boolean {
 	return true;
 }
 
-/** Whether the element has a place in its parent's flow, which an element in the top layer does not. */
+/**
+ * Whether the element has a place in its parent's flow, which an element in the top layer does not. Selections leave
+ * out absolutely positioned elements too, such as a title drawn on a border.
+ */
 function isPlaced(element: Element): boolean {
 	const node = element[layoutSymbol];
 	return node.rect !== EMPTY_RECT && node.inFlow;
@@ -381,7 +384,7 @@ function someVisibleLeaf(
 		rect,
 		clip,
 		(element, childScreen, childClip) => {
-			if (found) return;
+			if (found || !isPlaced(element)) return;
 			found =
 				element instanceof Box && !isContain(element)
 					? someVisibleLeaf(element, childScreen, childClip, inner, visit)
@@ -828,7 +831,7 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 				rect,
 				clip,
 				(child, childScreen, childClip, _state, index) => {
-					if (index < first || index > last) return;
+					if (index < first || index > last || !isPlaced(child)) return;
 					const childOnStart = onStart && index === first && depth < startCutDepth;
 					const childOnEnd = onEnd && index === last && depth < endCutDepth;
 					if (child instanceof Box) {

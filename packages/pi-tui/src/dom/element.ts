@@ -60,6 +60,17 @@ export interface FlexItemStyle {
 	maxWidth?: number;
 	minHeight?: number;
 	maxHeight?: number;
+	/**
+	 * "absolute" takes the element out of its parent's flow, as CSS position: absolute does in a positioned parent:
+	 * top, right, bottom and left place it in cells from the parent's padding box, it paints over the parent's other
+	 * children, and it takes no room among them. With neither inset of an axis set, it goes against the start of that
+	 * axis; with both set and no size, it stretches between them. Otherwise it takes its own size.
+	 */
+	position?: "static" | "absolute";
+	top?: number;
+	right?: number;
+	bottom?: number;
+	left?: number;
 }
 
 export interface BoxStyle extends FlexItemStyle {
@@ -174,6 +185,8 @@ export class LayoutExtras {
 	layoutChanges: "reported" | "polled" | "volatile" = "reported";
 	/** Whether a descendant may be polled; set when one is inserted, and cleared by the layout that finds none. */
 	containsPolled = false;
+	/** How many children have position "absolute", which the box places and paints after the others. */
+	absoluteChildren = 0;
 	intrinsicWidthAt = NOT_MEASURED;
 	intrinsicWidth = 0;
 	/**
@@ -192,6 +205,7 @@ const HIDDEN = 1;
 const INLINE = 2;
 const DIRTY = 4;
 const TOP_LAYER = 8;
+const ABSOLUTE = 16;
 
 export class LayoutNode {
 	parent: Element | null = null;
@@ -240,9 +254,23 @@ export class LayoutNode {
 		this.flags = topLayer ? this.flags | TOP_LAYER : this.flags & ~TOP_LAYER;
 	}
 
+	/** Whether style.position is "absolute", which the parent counts in its absoluteChildren. */
+	get absolute(): boolean {
+		return (this.flags & ABSOLUTE) !== 0;
+	}
+
+	set absolute(absolute: boolean) {
+		this.flags = absolute ? this.flags | ABSOLUTE : this.flags & ~ABSOLUTE;
+	}
+
 	/** Whether the parent lays the element out among its other children. */
 	get inFlow(): boolean {
-		return (this.flags & (HIDDEN | TOP_LAYER)) === 0;
+		return (this.flags & (HIDDEN | TOP_LAYER | ABSOLUTE)) === 0;
+	}
+
+	/** Whether the parent places the element by its insets and paints it after its other children. */
+	get positioned(): boolean {
+		return (this.flags & (HIDDEN | TOP_LAYER | ABSOLUTE)) === ABSOLUTE;
 	}
 
 	/** The element or a descendant changed since the element was last laid out. */
@@ -435,6 +463,7 @@ export function detach(element: Element): DocumentHost | undefined {
 	siblings.splice(index, 1);
 	node.parent = null;
 	node.rect = EMPTY_RECT;
+	if (node.absolute) parent[layoutSymbol].extras!.absoluteChildren--;
 	const host = childrenChanged(parent, index);
 	leaveTopLayerIfRemoved(rootOf(parent));
 	return host;
@@ -447,6 +476,7 @@ export function insertChild(box: Box, element: Element, index: number): Document
 	else ensureChildArray(box).splice(index, 0, element);
 	element[layoutSymbol].parent = box;
 	markContainsPolled(box, element);
+	countAbsolute(box, element);
 	return childrenChanged(box, index);
 }
 
@@ -466,8 +496,13 @@ export function appendChildren(box: Box, elements: readonly Element[]): Document
 	for (const element of elements) {
 		element[layoutSymbol].parent = box;
 		markContainsPolled(box, element);
+		countAbsolute(box, element);
 	}
 	return childrenChanged(box, index);
+}
+
+function countAbsolute(box: Box, element: Element): void {
+	if (element[layoutSymbol].absolute) ensureExtras(box[layoutSymbol]).absoluteChildren++;
 }
 
 export function ensureChildArray(element: Element): Element[] {
@@ -581,7 +616,12 @@ export abstract class Element {
 			hostOf(this)?.requestRender();
 			return;
 		}
-		this[layoutSymbol].firstDirtyChild = 0;
+		const node = this[layoutSymbol];
+		if (key === "position" && node.absolute !== (node.style.position === "absolute")) {
+			node.absolute = !node.absolute;
+			if (node.parent) ensureExtras(node.parent[layoutSymbol]).absoluteChildren += node.absolute ? 1 : -1;
+		}
+		node.firstDirtyChild = 0;
 		invalidateLayout(this)?.requestRender();
 	}
 
@@ -642,6 +682,7 @@ export class Box extends Element {
 			child[layoutSymbol].rect = EMPTY_RECT;
 		}
 		if (children.length > 0) ensureChildArray(this).length = 0;
+		if (this[layoutSymbol].extras) this[layoutSymbol].extras.absoluteChildren = 0;
 		this.append(...elements);
 		childrenChanged(this, 0)?.requestRender();
 		leaveTopLayerIfRemoved(rootOf(this));
