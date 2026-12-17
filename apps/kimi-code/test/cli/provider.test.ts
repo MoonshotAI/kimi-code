@@ -266,7 +266,7 @@ const CATALOG_BODY = {
 };
 
 describe('kimi provider add', () => {
-  it('imports providers and models from a custom registry, storing the key once on the provider registry', async () => {
+  it('imports providers and models from a custom registry, storing the key on the provider registry with a copy on each provider', async () => {
     serveCatalog();
     const { harness, current } = await makeRegistryHarness({ providers: {} } as KimiConfig);
     const { deps, stdout, stderr, exitCodes } = makeDeps(harness);
@@ -285,7 +285,7 @@ describe('kimi provider add', () => {
     const kohub = finalConfig.providers['kohub']!;
     expect(kohub.type).toBe('anthropic');
     expect(kohub.baseUrl).toBe('https://registry.example.test');
-    expect(kohub.apiKey).toBeUndefined();
+    expect(kohub.apiKey).toBe('sk-test-token');
     expect(kohub.registry).toBe('registry-example-test');
     expect(finalConfig.providerRegistries).toEqual({
       'registry-example-test': { url: REGISTRY_URL, apiKey: 'sk-test-token' },

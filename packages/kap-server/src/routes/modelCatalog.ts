@@ -13,6 +13,7 @@ import {
   type ProvidersSection,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
+import { syncProviderRegistryCredential } from '@moonshot-ai/kimi-code-account';
 import {
   apiKeyEnvMissingMessage,
   declaredProviderCredential,
@@ -1176,12 +1177,14 @@ async function replaceRegistryProvider(
       ? undefined
       : (owned.find(([, record]) => record.model === body.default_model)?.[0] ??
         `${providerId}/${body.default_model}`);
+  const nextRegistry = { ...registry, apiKey: credential.apiKey, apiKeyEnv: credential.apiKeyEnv };
   await config.replaceSections({
-    [PROVIDERS_SECTION]: { ...providers, [providerId]: provider },
-    [PROVIDER_REGISTRIES_SECTION]: {
-      ...registries,
-      [registryId]: { ...registry, apiKey: credential.apiKey, apiKeyEnv: credential.apiKeyEnv },
-    },
+    [PROVIDERS_SECTION]: syncProviderRegistryCredential(
+      { ...providers, [providerId]: provider },
+      registryId,
+      nextRegistry,
+    ),
+    [PROVIDER_REGISTRIES_SECTION]: { ...registries, [registryId]: nextRegistry },
   });
   return undefined;
 }

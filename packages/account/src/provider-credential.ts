@@ -57,18 +57,10 @@ function declaredRegistryCredential(
   registryId: string,
   registry: ProviderRegistryCredentialView | undefined,
 ): DeclaredProviderCredential {
-  const ownField =
-    nonEmptyString(provider.apiKey) !== undefined
-      ? 'apiKey'
-      : nonEmptyString(provider.apiKeyEnv) !== undefined
-        ? 'apiKeyEnv'
-        : provider.oauth !== undefined
-          ? 'oauth'
-          : undefined;
-  if (ownField !== undefined) {
+  if (provider.oauth !== undefined) {
     return {
       kind: 'conflict',
-      message: `Provider "${providerName}" belongs to provider registry "${registryId}" and must not set ${ownField} in config.toml. Set the credential on [provider_registries.${registryId}] instead.`,
+      message: `Provider "${providerName}" belongs to provider registry "${registryId}" and must not set oauth in config.toml. Set the credential on [provider_registries.${registryId}] instead.`,
     };
   }
   if (registry === undefined) {

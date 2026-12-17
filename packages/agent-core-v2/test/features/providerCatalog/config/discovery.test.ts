@@ -592,6 +592,7 @@ describe('refreshProviderModels write behavior', () => {
         type: 'openai',
         baseUrl: 'https://acme.example.test/v1',
         registry: 'registry-example-test',
+        apiKey: 'sk-rotated',
       });
       expect(config.get<Record<string, unknown>>(MODELS_SECTION)?.['acme/m1']).toMatchObject({ model: 'm1' });
     } finally {

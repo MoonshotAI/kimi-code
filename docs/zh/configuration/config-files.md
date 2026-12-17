@@ -140,7 +140,7 @@ timeout = 5
 | `oauth` | `table` | 否 | OAuth 凭据引用（`storage`、`key` 两个字段），由登录流程自动注入，通常无需手写 |
 | `env` | `table<string, string>` | 否 | 供应商凭证的备用来源，见 `env` 子表 |
 | `custom_headers` | `table<string, string>` | 否 | 每次请求附加的自定义 HTTP 头 |
-| `registry` | `string` | 否 | 该供应商导入自哪个 [`provider_registries`](#provider-registries) 条目，由 api.json 导入写入。设置后供应商从这个源读取凭证，自身不能再设置 `api_key`、`api_key_env` 或 `oauth` |
+| `registry` | `string` | 否 | 该供应商导入自哪个 [`provider_registries`](#provider-registries) 条目，由 api.json 导入写入。设置后供应商从这个源读取凭证，自身的 `api_key`、`api_key_env` 只是供旧版本读取的副本，会被忽略；不能设置 `oauth` |
 
 **`env` 子表**：可以把供应商惯用的键名（如 `KIMI_API_KEY`）写在 `[providers.<name>.env]` 里，作为 `api_key` / `base_url` 的备用来源。这个子表**只在配置文件里读取**，不会修改 shell 环境：
 
@@ -154,7 +154,7 @@ KIMI_BASE_URL = "https://api.moonshot.ai/v1"
 
 ## `provider_registries`
 
-每一项对应一个通过 `kimi provider add`、TUI 或桌面端设置导入的自定义 registry（列出多个供应商的 `api.json` 文档，下文称 api.json 源）。导入时创建这一项，并让它列出的每个供应商通过 `registry` 指向它。源的密钥只存在这里：轮换一次，源下所有供应商同时生效；刷新也不会把密钥写到供应商上。
+每一项对应一个通过 `kimi provider add`、TUI 或桌面端设置导入的自定义 registry（列出多个供应商的 `api.json` 文档，下文称 api.json 源）。导入时创建这一项，并让它列出的每个供应商通过 `registry` 指向它。源的密钥以这里为准：轮换一次，源下所有供应商同时生效。导入、刷新和在桌面端设置里改密钥时，还会把同一把密钥复制到每个供应商的 `api_key`（或 `api_key_env`），供尚未升级的旧版本读取；当前版本忽略这份副本，手动修改它不会生效。
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |

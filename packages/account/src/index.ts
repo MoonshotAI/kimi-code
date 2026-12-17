@@ -248,6 +248,8 @@ export {
   removeCustomRegistryEntries,
   removeCustomRegistryProvider,
   resolveProviderRegistryApiKey,
+  syncProviderRegistryCredential,
+  withProviderRegistryCredential,
 } from './custom-registry';
 export type {
   CustomRegistryModelEntry,

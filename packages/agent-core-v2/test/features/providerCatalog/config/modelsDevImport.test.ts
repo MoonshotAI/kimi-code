@@ -480,6 +480,7 @@ describe('IModelsDevImportService', () => {
       type: 'openai',
       baseUrl: 'https://acme.example/v1',
       registry: 'internal',
+      apiKey: 'tok-2',
     });
     expect(config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue).toEqual({
       internal: { url: REGISTRY_URL, apiKey: 'tok-2' },
@@ -664,6 +665,7 @@ describe('IModelsDevImportService', () => {
       type: 'openai',
       baseUrl: 'https://acme.example/v1',
       registry: 'internal-example',
+      apiKey: 'tok-legacy',
     });
   });
 

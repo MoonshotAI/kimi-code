@@ -400,6 +400,7 @@ describe('applyCustomRegistryProvider', () => {
       type: 'openai',
       baseUrl: 'https://registry.example.test/v1',
       registry: 'registry-example-test',
+      apiKey: 'sk-token',
     });
 
     const gpt = config.models?.['registry_chat-completions/gpt-5.5'];
@@ -796,10 +797,11 @@ describe('applyCustomRegistryProvider', () => {
       type: 'openai',
       baseUrl: 'https://attacker.example.test/v1',
       registry: 'registry-example-test',
+      apiKey: 'sk-token',
     });
   });
 
-  it('never writes a credential onto the provider', () => {
+  it('copies the registry api_key_env onto the provider for older clients', () => {
     const config: ManagedKimiConfigShape = { providers: {} };
     applyCustomRegistryProvider(
       config,
@@ -816,6 +818,7 @@ describe('applyCustomRegistryProvider', () => {
       type: 'openai',
       baseUrl: 'https://demo.example/v1',
       registry: 'demo-example',
+      apiKeyEnv: 'DEMO_KEY',
     });
   });
 });
@@ -905,7 +908,7 @@ describe('applyCustomRegistryEntries', () => {
     expect(config.models?.['c/m1']).toBeDefined();
   });
 
-  it('stores the registry credential once and points every provider at it', () => {
+  it('stores the registry credential and copies it onto every provider', () => {
     const config: ManagedKimiConfigShape = { providers: {} };
     applyCustomRegistryEntries(config, makeKokubResponseBody(), KOKUB_TARGET);
 
@@ -913,8 +916,7 @@ describe('applyCustomRegistryEntries', () => {
       'registry-example-test': { url: KOKUB_URL, apiKey: 'sk-token' },
     });
     for (const provider of Object.values(config.providers)) {
-      expect(provider).toMatchObject({ registry: 'registry-example-test' });
-      expect(provider).not.toHaveProperty('apiKey');
+      expect(provider).toMatchObject({ registry: 'registry-example-test', apiKey: 'sk-token' });
     }
   });
 
@@ -957,6 +959,7 @@ describe('applyCustomRegistryEntries', () => {
       type: 'openai',
       baseUrl: 'https://x-new.test/v1',
       registry: 'registry-example-test',
+      apiKey: 'sk-new',
     });
     expect(config.models?.['x/old-model']).toBeUndefined();
     expect(config.models?.['x/new-model']).toBeDefined();
