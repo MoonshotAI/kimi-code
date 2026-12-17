@@ -71,6 +71,8 @@ export * from './useDocumentBaseTitle';
 export * from './useSessionHost';
 export * from './useSessionProfile';
 export * from './useMainConversation';
+export * from './useOptimisticPrompts';
+export * from './useMainTranscript';
 export * from './useWorktreeManageDialogs';
 export * from './useCliSessionImportNotice';
 export * from './useCliSessionImportActions';
