@@ -162,6 +162,7 @@ Each entry describes one custom registry (an `api.json` document listing several
 | `url` | `string` | Yes | Registry URL. Importing the same URL again reuses this entry |
 | `api_key` | `string` | No | Key sent as a Bearer token when fetching the registry, and used by every provider of the registry for requests |
 | `api_key_env` | `string` | No | Name of a shell environment variable to read that key from instead. Mutually exclusive with `api_key` |
+| `exclude` | `string[]` | No | Ids of providers you deleted from this registry; refreshes skip them. Importing the same URL again clears the list |
 
 ```toml
 [provider_registries.llm-corp-example-com]
@@ -174,7 +175,7 @@ base_url = "https://llm.corp.example.com/openai/v1"
 registry = "llm-corp-example-com"
 ```
 
-The entry id is derived from the registry host. Configurations written by earlier versions, where each imported provider carried its own `api_key` and a `source` table, are migrated to this layout automatically on the next startup or refresh. Earlier versions cannot read the migrated layout; after downgrading, import the registry again.
+The entry id is derived from the registry host. Deleting one provider of a registry in the desktop settings adds it to `exclude`; deleting its last provider, or choosing **Remove api.json source**, removes the whole entry together with its providers. Configurations written by earlier versions, where each imported provider carried its own `api_key` and a `source` table, are migrated to this layout automatically on the next startup or refresh. Earlier versions cannot read the migrated layout; after downgrading, import the registry again.
 
 ## `models`
 

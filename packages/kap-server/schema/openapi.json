@@ -3413,6 +3413,31 @@
         },
         "type": "array"
       },
+      "GetProvidersResponseOkRegistry": {
+        "additionalProperties": false,
+        "properties": {
+          "excluded": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "url": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "url",
+          "excluded"
+        ],
+        "type": "object"
+      },
       "GetRemoteControlResponse": {
         "additionalProperties": false,
         "properties": {
@@ -5660,6 +5685,9 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "registry": {
+            "$ref": "#/components/schemas/GetProvidersResponseOkRegistry"
           },
           "status": {
             "enum": [
@@ -13936,6 +13964,58 @@
         ]
       }
     },
+    "/api/v1/provider_registries/{registry_id}": {
+      "delete": {
+        "description": "Delete a provider registry (an imported api.json source, `registry_id` as in `provider.registry.id`) together with every provider that belongs to it and their model aliases (204, no body). Like provider deletion, the global default_provider/default_model pointers are left untouched.",
+        "operationId": "deleteProviderRegistry",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "registry_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DeleteProvidersResponseOk"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProviderNotFound"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "204": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Provider registry deleted."
+                }
+              }
+            },
+            "description": "Provider registry deleted."
+          }
+        },
+        "tags": [
+          "providers"
+        ]
+      }
+    },
     "/api/v1/providers": {
       "get": {
         "description": "List configured providers",
@@ -14089,7 +14169,7 @@
     },
     "/api/v1/providers/{provider_id}": {
       "delete": {
-        "description": "Delete a provider and all of its model aliases (204, no body). The global default_provider/default_model pointers are left untouched — they are the user's settings, not this endpoint's to garbage-collect. OAuth-managed providers are rejected: log out via /oauth/logout instead.",
+        "description": "Delete a provider and all of its model aliases (204, no body). The global default_provider/default_model pointers are left untouched — they are the user's settings, not this endpoint's to garbage-collect. OAuth-managed providers are rejected: log out via /oauth/logout instead. Deleting a provider that belongs to a provider registry records its id in the registry's `exclude` list so refreshes do not bring it back (re-importing the registry URL clears the list); deleting the last provider of a registry removes the registry too.",
         "operationId": "deleteProvider",
         "parameters": [
           {
@@ -14203,6 +14283,9 @@
                                 "type": "string"
                               },
                               "type": "array"
+                            },
+                            "registry": {
+                              "$ref": "#/components/schemas/GetProvidersResponseOkRegistry"
                             },
                             "status": {
                               "enum": [

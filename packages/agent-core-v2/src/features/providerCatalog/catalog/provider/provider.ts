@@ -32,6 +32,7 @@ export interface ProviderRegistryConfig {
   url: string;
   apiKey?: string;
   apiKeyEnv?: string;
+  exclude?: string[];
 }
 
 export type ProviderRegistriesSection = Record<string, ProviderRegistryConfig>;

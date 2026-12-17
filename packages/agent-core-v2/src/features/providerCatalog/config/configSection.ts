@@ -186,7 +186,7 @@ type _AssertProviderRegistriesSection = AssertExact<
   Equal<z.infer<typeof ProviderRegistriesSectionSchema>, ProviderRegistriesSection>
 >;
 
-const PROVIDER_REGISTRY_OPTIONAL_FIELDS = ['apiKey', 'apiKeyEnv'] as const;
+const PROVIDER_REGISTRY_OPTIONAL_FIELDS = ['apiKey', 'apiKeyEnv', 'exclude'] as const;
 
 export const providerRegistriesFromToml = (rawSnake: unknown): unknown => {
   if (!isPlainObject(rawSnake)) return rawSnake;

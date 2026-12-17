@@ -101,8 +101,9 @@ export interface ProviderRemovalPlan {
 /**
  * Compute the v1 cascade for removing a provider: drop the provider entry,
  * drop every model whose `provider` points at it, and clear the default
- * pointers when they dangle. Removing the last provider of a provider
- * registry drops the registry too, so a refresh cannot bring it back. The v2 engine's own `providerService.delete`
+ * pointers when they dangle. Removing a provider of a provider registry
+ * records it in the registry's `exclude` list, and removing the last one
+ * drops the registry, so a refresh cannot bring either back. The v2 engine's own `providerService.delete`
  * only clears the default-provider pointer, so the SDK replays the full v1
  * cascade through the config facade. Inputs are the USER-layer values
  * (`inspect().userValue`), matching v1's disk-config write base.
@@ -136,9 +137,19 @@ export function planProviderRemoval(input: {
         (provider as Record<string, unknown>)['registry'] === registryId,
     );
   let providerRegistries: Record<string, unknown> | undefined;
-  if (orphanedRegistry && input.providerRegistries?.[registryId] !== undefined) {
+  const registry = typeof registryId === 'string' ? input.providerRegistries?.[registryId] : undefined;
+  if (typeof registryId === 'string' && typeof registry === 'object' && registry !== null) {
     providerRegistries = { ...input.providerRegistries };
-    delete providerRegistries[registryId];
+    if (orphanedRegistry) {
+      delete providerRegistries[registryId];
+    } else {
+      const exclude = (registry as { exclude?: unknown }).exclude;
+      const excluded = Array.isArray(exclude) ? exclude.filter((id) => typeof id === 'string') : [];
+      providerRegistries[registryId] = {
+        ...registry,
+        exclude: excluded.includes(input.providerId) ? excluded : [...excluded, input.providerId],
+      };
+    }
   }
 
   const models: Record<string, unknown> = {};

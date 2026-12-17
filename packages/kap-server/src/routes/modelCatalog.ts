@@ -73,6 +73,10 @@ const providerIdParamSchema = z.object({
   provider_id: z.string().min(1),
 });
 
+const providerRegistryIdParamSchema = z.object({
+  registry_id: z.string().min(1),
+});
+
 const modelActionTailParamSchema = z.object({
   tail: z.string().min(1),
 });
@@ -762,21 +766,47 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
         204: { description: 'Provider deleted.' },
       },
       description:
-        'Delete a provider and all of its model aliases (204, no body). The global default_provider/default_model pointers are left untouched — they are the user\'s settings, not this endpoint\'s to garbage-collect. OAuth-managed providers are rejected: log out via /oauth/logout instead.',
+        'Delete a provider and all of its model aliases (204, no body). The global default_provider/default_model pointers are left untouched — they are the user\'s settings, not this endpoint\'s to garbage-collect. OAuth-managed providers are rejected: log out via /oauth/logout instead. Deleting a provider that belongs to a provider registry records its id in the registry\'s `exclude` list so refreshes do not bring it back (re-importing the registry URL clears the list); deleting the last provider of a registry removes the registry too.',
       tags: ['providers'],
       operationId: 'deleteProvider',
     },
     async (req, reply) => {
       const { provider_id } = req.params;
-      await withWritableProvider(core, provider_id, reply, req.id, async ({ config, providers }) => {
+      await withWritableProvider(core, provider_id, reply, req.id, async ({ config, providers, target }) => {
 
         const models = config.inspect<ModelsSection>(MODELS_SECTION).userValue ?? {};
         const restProviders = { ...providers };
         delete restProviders[provider_id];
-        await config.replace(PROVIDERS_SECTION, restProviders);
         const restModels = Object.fromEntries(
           Object.entries(models).filter(([, record]) => record.provider !== provider_id),
         );
+        const registryId = target.registry;
+        const registries =
+          config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue ?? {};
+        const registry = registryId === undefined ? undefined : registries[registryId];
+        if (registryId !== undefined && registry !== undefined) {
+          const nextRegistries = { ...registries };
+          const lastOfRegistry = !Object.values(restProviders).some(
+            (provider) => provider.registry === registryId,
+          );
+          if (lastOfRegistry) {
+            delete nextRegistries[registryId];
+          } else {
+            const excluded = registry.exclude ?? [];
+            nextRegistries[registryId] = {
+              ...registry,
+              exclude: excluded.includes(provider_id) ? excluded : [...excluded, provider_id],
+            };
+          }
+          await config.replaceSections({
+            [PROVIDERS_SECTION]: restProviders,
+            [PROVIDER_REGISTRIES_SECTION]: nextRegistries,
+            [MODELS_SECTION]: restModels,
+          });
+          (reply as unknown as StatusReply).code(204).send();
+          return;
+        }
+        await config.replace(PROVIDERS_SECTION, restProviders);
         if (Object.keys(restModels).length !== Object.keys(models).length) {
           await config.replace(MODELS_SECTION, restModels);
         }
@@ -788,6 +818,67 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
     deleteProviderRoute.path,
     deleteProviderRoute.options,
     deleteProviderRoute.handler as Parameters<ModelCatalogRouteHost['delete']>[2],
+  );
+
+  const deleteProviderRegistryRoute = defineRoute(
+    {
+      method: 'DELETE',
+      path: '/provider_registries/{registry_id}',
+      params: providerRegistryIdParamSchema,
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: {},
+        [ErrorCode.PROVIDER_NOT_FOUND]: {},
+      },
+      rawResponse: {
+        204: { description: 'Provider registry deleted.' },
+      },
+      description:
+        'Delete a provider registry (an imported api.json source, `registry_id` as in `provider.registry.id`) together with every provider that belongs to it and their model aliases (204, no body). Like provider deletion, the global default_provider/default_model pointers are left untouched.',
+      tags: ['providers'],
+      operationId: 'deleteProviderRegistry',
+    },
+    async (req, reply) => {
+      await enqueueProviderWrite(async () => {
+        const config = await loadConfig(core);
+        const { registry_id } = req.params;
+        const registries =
+          config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue ?? {};
+        if (registries[registry_id] === undefined) {
+          reply.send(
+            errEnvelope(
+              ErrorCode.PROVIDER_NOT_FOUND,
+              `provider registry ${registry_id} does not exist`,
+              req.id,
+            ),
+          );
+          return;
+        }
+        const providers = config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue ?? {};
+        const removed = new Set(
+          Object.entries(providers)
+            .filter(([, provider]) => provider.registry === registry_id)
+            .map(([providerId]) => providerId),
+        );
+        const models = config.inspect<ModelsSection>(MODELS_SECTION).userValue ?? {};
+        const nextRegistries = { ...registries };
+        delete nextRegistries[registry_id];
+        await config.replaceSections({
+          [PROVIDERS_SECTION]: Object.fromEntries(
+            Object.entries(providers).filter(([providerId]) => !removed.has(providerId)),
+          ),
+          [PROVIDER_REGISTRIES_SECTION]: nextRegistries,
+          [MODELS_SECTION]: Object.fromEntries(
+            Object.entries(models).filter(([, record]) => !removed.has(record.provider ?? '')),
+          ),
+        });
+        (reply as unknown as StatusReply).code(204).send();
+      });
+    },
+  );
+  app.delete(
+    deleteProviderRegistryRoute.path,
+    deleteProviderRegistryRoute.options,
+    deleteProviderRegistryRoute.handler as Parameters<ModelCatalogRouteHost['delete']>[2],
   );
 
   const listCatalogProvidersRoute = defineRoute(

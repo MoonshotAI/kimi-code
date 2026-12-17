@@ -32,3 +32,11 @@ export function providerDisplayName(
   if (displayName !== undefined && displayName !== '') return displayName;
   return providerId === MANAGED_KIMI_CODE_PROVIDER_ID ? t('providers.kimiSubscription') : providerId;
 }
+
+export function providerRegistryHost(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}

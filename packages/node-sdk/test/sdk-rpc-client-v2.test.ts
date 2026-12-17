@@ -2780,7 +2780,7 @@ key = "${titleOAuthRef.key}"
     }
   });
 
-  it('drops a provider registry once removeProvider takes its last provider', async () => {
+  it('excludes a removed registry provider and drops the registry with its last provider', async () => {
     const { harness } = await makeHarness();
     try {
       await harness.setConfig({
@@ -2791,7 +2791,11 @@ key = "${titleOAuthRef.key}"
         },
       });
       const afterFirst = await harness.removeProvider('a');
-      expect(afterFirst.providerRegistries?.['corp']).toBeDefined();
+      expect(afterFirst.providerRegistries?.['corp']).toEqual({
+        url: 'https://corp.example.test/api.json',
+        apiKey: 'sk-corp',
+        exclude: ['a'],
+      });
 
       await harness.removeProvider('b');
       const reread = await harness.getConfig({ reload: true });
