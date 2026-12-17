@@ -327,3 +327,22 @@ export const pluginMcpToolCallResponseSchema = z.object({
   is_error: z.boolean(),
   structured_content: z.unknown().optional(),
 });
+
+export const pluginNetFetchRequestSchema = z
+  .object({
+    url: z.string().min(1),
+    method: z.string().min(1).optional(),
+    headers: z.record(z.string(), z.string()).optional(),
+    body: z.string().optional(),
+    timeout_ms: z.number().int().min(1).max(120_000).optional(),
+  })
+  .strict();
+export type PluginNetFetchRequest = z.infer<typeof pluginNetFetchRequestSchema>;
+
+export const pluginNetFetchResponseSchema = z.object({
+  status: z.number().int(),
+  status_text: z.string(),
+  headers: z.record(z.string(), z.string()),
+  body_text: z.string(),
+});
+export type PluginNetFetchResponse = z.infer<typeof pluginNetFetchResponseSchema>;

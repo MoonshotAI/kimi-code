@@ -371,3 +371,40 @@ function toWebSocketOrigin(origin: string): string | undefined {
   }
   return undefined;
 }
+
+export function isPluginNetworkFetchUrlAllowed(
+  targetUrl: string,
+  effectivePermissions?: PluginUiPermissions,
+): boolean {
+  let url: URL;
+  try {
+    url = new URL(targetUrl);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return false;
+  if (url.username !== '' || url.password !== '') return false;
+  const origins = normalizeUiPermissions(effectivePermissions).network ?? [];
+  if (origins.length === 0) return false;
+  const targetOrigin = url.origin.toLowerCase();
+  const targetHost = url.hostname.toLowerCase();
+  const targetPort = url.port || (url.protocol === 'https:' ? '443' : '80');
+  for (const allowed of origins) {
+    if (allowed.startsWith('https://*.')) {
+      if (url.protocol !== 'https:') continue;
+      const tail = allowed.slice('https://*.'.length);
+      const [domain, allowedPort = '443'] = tail.split(':');
+      if (
+        domain !== undefined &&
+        targetPort === allowedPort &&
+        targetHost.length > domain.length + 1 &&
+        targetHost.endsWith(`.${domain}`)
+      ) {
+        return true;
+      }
+      continue;
+    }
+    if (allowed.toLowerCase() === targetOrigin) return true;
+  }
+  return false;
+}

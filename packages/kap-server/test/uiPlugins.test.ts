@@ -1,3 +1,5 @@
+import { createServer as createHttpServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { MessageChannel, type MessagePort as WorkerMessagePort } from 'node:worker_threads';
 import { mkdir, mkdtemp, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -652,5 +654,120 @@ describe('KAP UI Plugins v1 (assets, CSP, bridge.js, sdk.md/schema.json, governa
     await closedDone.promise;
     expect(runtimeTools.listAll()).toEqual([]);
     expect(hooksRunner.hasHooksFor('UserPromptSubmit')).toBe(false);
+  });
+
+  it('proxies whitelisted plugin net:fetch requests, rejects unwhitelisted origins/redirects with 403, and returns 404 when ui_plugins is disabled', async () => {
+    await setUiPluginsFlag(true);
+
+    const upstreamServer = createHttpServer((req, res) => {
+      if (req.url === '/redirect-unallowed') {
+        res.writeHead(302, { location: 'https://forbidden.example.test/leak' });
+        res.end();
+        return;
+      }
+      const chunks: Buffer[] = [];
+      req.on('data', (chunk: Buffer) => chunks.push(chunk));
+      req.on('end', () => {
+        const body = Buffer.concat(chunks).toString('utf8');
+        res.writeHead(201, 'Created', {
+          'content-type': 'application/json',
+          'x-upstream-echo': String(req.headers['x-plugin-header'] ?? ''),
+          'x-had-origin': req.headers['origin'] ? 'yes' : 'no',
+        });
+        res.end(JSON.stringify({ method: req.method, url: req.url, body }));
+      });
+    });
+
+    await new Promise<void>((resolve) => upstreamServer.listen(0, '127.0.0.1', () => resolve()));
+    const upstreamPort = (upstreamServer.address() as AddressInfo).port;
+    const allowedOrigin = `http://127.0.0.1:${upstreamPort}`;
+
+    try {
+      const netPluginDir = await writePluginFixture(fixturesDir, 'net-proxy-plugin', {
+        name: 'net-proxy-plugin',
+        version: '0.1.0',
+        ui: {
+          main: './dist/index.js',
+          permissions: {
+            network: [allowedOrigin],
+          },
+        },
+      });
+
+      const installRes = await fetch(`${baseUrl}/api/v1/plugins`, {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ source: netPluginDir, grant_permissions: true }),
+      });
+      expect(installRes.status).toBe(200);
+
+      const allowedRes = await fetch(`${baseUrl}/api/v1/plugins/net-proxy-plugin/net:fetch`, {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({
+          url: `${allowedOrigin}/items?page=1`,
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'x-plugin-header': 'hello-proxy',
+            origin: 'null',
+          },
+          body: JSON.stringify({ task: 'sync' }),
+        }),
+      });
+      expect(allowedRes.status).toBe(200);
+      const allowedBody = (await allowedRes.json()) as Envelope<{
+        status: number;
+        status_text: string;
+        headers: Record<string, string>;
+        body_text: string;
+      }>;
+      expect(allowedBody.code).toBe(0);
+      expect(allowedBody.data.status).toBe(201);
+      expect(allowedBody.data.headers['x-upstream-echo']).toBe('hello-proxy');
+      expect(allowedBody.data.headers['x-had-origin']).toBe('no');
+      expect(JSON.parse(allowedBody.data.body_text)).toEqual({
+        method: 'POST',
+        url: '/items?page=1',
+        body: '{"task":"sync"}',
+      });
+
+      const deniedRes = await fetch(`${baseUrl}/api/v1/plugins/net-proxy-plugin/net:fetch`, {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({
+          url: 'https://unlisted.example.test/api/data',
+        }),
+      });
+      expect(deniedRes.status).toBe(403);
+
+      const redirectDeniedRes = await fetch(
+        `${baseUrl}/api/v1/plugins/net-proxy-plugin/net:fetch`,
+        {
+          method: 'POST',
+          headers: authHeaders(server, { 'content-type': 'application/json' }),
+          body: JSON.stringify({
+            url: `${allowedOrigin}/redirect-unallowed`,
+          }),
+        },
+      );
+      expect(redirectDeniedRes.status).toBe(403);
+
+      await setUiPluginsFlag(false);
+      const disabledFlagRes = await fetch(
+        `${baseUrl}/api/v1/plugins/net-proxy-plugin/net:fetch`,
+        {
+          method: 'POST',
+          headers: authHeaders(server, { 'content-type': 'application/json' }),
+          body: JSON.stringify({
+            url: `${allowedOrigin}/items`,
+          }),
+        },
+      );
+      expect(disabledFlagRes.status).toBe(404);
+    } finally {
+      await setUiPluginsFlag(true);
+      await new Promise<void>((resolve) => upstreamServer.close(() => resolve()));
+    }
   });
 });

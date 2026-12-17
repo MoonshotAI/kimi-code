@@ -1454,6 +1454,21 @@ export interface AppPluginMcpToolCallResult {
   structuredContent?: unknown;
 }
 
+export interface AppPluginNetFetchInput {
+  url: string;
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
+  timeoutMs?: number;
+}
+
+export interface AppPluginNetFetchResult {
+  status: number;
+  statusText: string;
+  headers: Record<string, string>;
+  bodyText: string;
+}
+
 export interface AppPluginSummary {
   id: string;
   displayName: string;
@@ -1771,6 +1786,10 @@ export interface KimiWebApi {
     toolName: string,
     args?: Record<string, unknown>,
   ): Promise<AppPluginMcpToolCallResult>;
+  pluginNetFetch(
+    pluginId: string,
+    input: AppPluginNetFetchInput,
+  ): Promise<AppPluginNetFetchResult>;
   getPluginAssetUrl(assetToken: string, assetPath: string): string;
   getMcpAuthStatuses(options?: { cwd?: string }): Promise<AppMcpAuthStatus[]>;
   inspectMcpAuthStatuses(locators: AppMcpServerLocator[], options?: { cwd?: string }): Promise<AppMcpAuthStatus[]>;

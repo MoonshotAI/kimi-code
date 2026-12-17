@@ -11,6 +11,8 @@ const props = defineProps<{
   panelHostSlotEl: HTMLElement | null;
   activeHostView: { pluginId: string; viewKind: 'page' | 'panel'; viewId: string } | null;
   occluded?: boolean;
+  layoutMoving?: boolean;
+  layoutSyncKey?: string;
 }>();
 
 const { hostFrames } = useUiPlugins();
@@ -21,9 +23,20 @@ let rafId = 0;
 
 const targetSlotEl = computed<HTMLElement | null>(() => {
   if (!props.activeHostView) return null;
-  return props.activeHostView.viewKind === 'page'
-    ? props.pageHostSlotEl
-    : props.panelHostSlotEl;
+  if (props.activeHostView.viewKind === 'page') {
+    return (
+      props.pageHostSlotEl ??
+      (typeof document !== 'undefined'
+        ? document.querySelector<HTMLElement>('.ppv-host-slot')
+        : null)
+    );
+  }
+  return (
+    props.panelHostSlotEl ??
+    (typeof document !== 'undefined'
+      ? document.querySelector<HTMLElement>('.pt-plugin-host-slot')
+      : null)
+  );
 });
 
 function measureSlot(): void {
@@ -37,11 +50,27 @@ function measureSlot(): void {
     bounds.value = null;
     return;
   }
+  const winWidth = typeof window !== 'undefined' ? window.innerWidth : Infinity;
+  const winHeight = typeof window !== 'undefined' ? window.innerHeight : Infinity;
+  if (rect.right <= 0 || rect.bottom <= 0 || rect.left >= winWidth || rect.top >= winHeight) {
+    bounds.value = null;
+    return;
+  }
+  const clippedLeft = Math.max(0, Math.round(rect.left));
+  const clippedTop = Math.max(0, Math.round(rect.top));
+  const clippedRight = Math.min(winWidth, Math.round(rect.right));
+  const clippedBottom = Math.min(winHeight, Math.round(rect.bottom));
+  const width = clippedRight - clippedLeft;
+  const height = clippedBottom - clippedTop;
+  if (width <= 0 || height <= 0) {
+    bounds.value = null;
+    return;
+  }
   bounds.value = {
-    top: Math.round(rect.top),
-    left: Math.round(rect.left),
-    width: Math.round(rect.width),
-    height: Math.round(rect.height),
+    top: clippedTop,
+    left: clippedLeft,
+    width,
+    height,
   };
 }
 
@@ -53,34 +82,74 @@ function scheduleMeasure(): void {
   });
 }
 
+function attachResizeTargets(el: HTMLElement | null): void {
+  observer?.disconnect();
+  observer = null;
+  if (!el || typeof ResizeObserver === 'undefined') return;
+  observer = new ResizeObserver(() => {
+    measureSlot();
+  });
+  observer.observe(el);
+  if (el.parentElement) {
+    observer.observe(el.parentElement);
+  }
+  const previewContainer = el.closest('.global-preview');
+  if (previewContainer instanceof HTMLElement) {
+    observer.observe(previewContainer);
+  }
+}
+
 watch(
   () => props.activeHostView,
   (target) => {
+    measureSlot();
     setActivePluginHostTarget(target);
-    void nextTick(measureSlot);
+    void nextTick(() => {
+      attachResizeTargets(targetSlotEl.value);
+      measureSlot();
+      scheduleMeasure();
+    });
   },
   { immediate: true },
 );
 
 watch(
-  [targetSlotEl, () => props.occluded],
+  [targetSlotEl, () => props.occluded, () => props.layoutSyncKey],
   ([el]) => {
-    observer?.disconnect();
-    observer = null;
-    if (el && typeof ResizeObserver !== 'undefined') {
-      observer = new ResizeObserver(() => {
-        measureSlot();
-      });
-      observer.observe(el);
-    }
-    void nextTick(measureSlot);
+    attachResizeTargets(el);
+    measureSlot();
+    void nextTick(() => {
+      measureSlot();
+      scheduleMeasure();
+    });
   },
   { immediate: true },
+);
+
+watch(
+  () => props.layoutMoving === true,
+  (moving, _wasMoving, onCleanup) => {
+    if (!moving) {
+      void nextTick(() => {
+        measureSlot();
+        scheduleMeasure();
+      });
+      return;
+    }
+    let followId = 0;
+    const follow = (): void => {
+      measureSlot();
+      followId = requestAnimationFrame(follow);
+    };
+    follow();
+    onCleanup(() => cancelAnimationFrame(followId));
+  },
 );
 
 onMounted(() => {
   window.addEventListener('resize', scheduleMeasure);
   window.addEventListener('scroll', scheduleMeasure, true);
+  window.addEventListener('transitionend', scheduleMeasure, true);
 });
 
 onUnmounted(() => {
@@ -89,6 +158,7 @@ onUnmounted(() => {
   if (rafId !== 0) cancelAnimationFrame(rafId);
   window.removeEventListener('resize', scheduleMeasure);
   window.removeEventListener('scroll', scheduleMeasure, true);
+  window.removeEventListener('transitionend', scheduleMeasure, true);
 });
 
 function bindIframe(pluginId: string, el: unknown): void {
@@ -144,7 +214,7 @@ const frameStyle = computed(() => {
   left: 0;
   width: 0;
   height: 0;
-  z-index: var(--z-raised);
+  z-index: calc(var(--z-sticky) + 1);
   pointer-events: none;
 }
 .plugin-sandbox-frame {

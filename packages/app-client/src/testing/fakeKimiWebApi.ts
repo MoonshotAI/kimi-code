@@ -111,6 +111,7 @@ function emptyDaemon(): KimiWebApi {
     setPluginKvValue: async () => ({ ok: true }),
     deletePluginKvValue: async () => ({ ok: true }),
     callPluginMcpTool: () => notScripted('callPluginMcpTool'),
+    pluginNetFetch: () => notScripted('pluginNetFetch'),
     getPluginAssetUrl: (assetToken, assetPath) =>
       `http://localhost/api/v1/plugin-assets/${encodeURIComponent(assetToken)}/${assetPath.replace(/^\/+/, '')}`,
     getMcpAuthStatuses: async () => [],

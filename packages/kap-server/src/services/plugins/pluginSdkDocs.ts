@@ -110,6 +110,7 @@ export function generatePluginSdkMarkdown(serverVersion: string): string {
     '- `kimi.settings`: `get()`, `set(key, value)`, `onChange(cb)` (decrypted `secret` values delivered only to the owning enabled plugin)',
     '- `kimi.runtime`: `onDeepLink(cb)`, `openExternal(url)` (`openExternal` requires `permissions.openExternal === true`)',
     '- `kimi.mcp`: `callTool(serverName, toolName, args?)` (strictly isolated to MCP servers declared in this plugin\'s own `mcpServers`; `process:node` stdio servers automatically receive `KIMI_PLUGIN_DATA_DIR`)',
+    '- `kimi.net`: `fetch(url, init?)` (proxies HTTP/HTTPS requests strictly against granted `permissions.network` origins without sandbox `Origin: null` CORS failures; `globalThis.fetch` inside `host.html` also falls back to `kimi.net.fetch` on CORS `TypeError`)',
     '',
     '### UI Containers (`ui:page`, `ui:panel`, `ui:session-card`)',
     '',

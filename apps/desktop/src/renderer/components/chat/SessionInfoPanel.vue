@@ -213,4 +213,7 @@ watch(
   height: var(--p-hairline);
   background: var(--color-line);
 }
+.session-info :deep(.sipc:not(:has(+ .sit .sit-section)) > .sipc-section:last-child) {
+  border-bottom: 0;
+}
 </style>

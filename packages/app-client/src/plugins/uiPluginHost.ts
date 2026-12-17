@@ -1,10 +1,11 @@
-import { computed, reactive, ref, shallowReactive, watch, type ComputedRef, type Ref } from 'vue';
+import { computed, reactive, ref, shallowReactive, toRaw, watch, type ComputedRef, type Ref } from 'vue';
 import type {
   AppPluginSummary,
   AppPluginUiGovernance,
   AppPluginUiKimiPermission,
   AppPluginUiManifest,
   AppPluginUiPermissions,
+  GitStatusEntry,
   HostRoutingControls,
   KimiEventConnection,
   KimiWebApi,
@@ -31,6 +32,7 @@ import { connectionStore, getEventConn } from '../stores/connection';
 import { filesStore } from '../stores/files';
 import { goalStore } from '../stores/goal';
 import { modelsStore } from '../stores/models';
+import { sessionInfoStore } from '../stores/sessionInfo';
 import { sessionShellStore } from '../stores/sessionShell';
 import { sessionsStore } from '../stores/sessions';
 import { workspacesStore } from '../stores/workspaces';
@@ -62,6 +64,7 @@ export type PluginSessionCardTone = 'neutral' | 'info' | 'success' | 'warning' |
 export interface PluginSessionCardData {
   badge?: string;
   tone?: PluginSessionCardTone;
+  defaultExpanded?: boolean;
   progress?: { ratio: number; tone?: 'normal' | 'warning' | 'danger' };
   rows?: Array<{
     label: string;
@@ -146,7 +149,7 @@ export interface UiPluginHostFrameDescriptor {
 }
 
 export interface UiPluginHostDelegates {
-  fillDraft?: (input: { text: string; mode: 'replace' | 'append' }) => void;
+  fillDraft?: (input: { text: string; mode: 'replace' | 'append' }) => void | Promise<void>;
   sendPrompt?: (input: { text: string; sessionId?: string }) => Promise<{ status: string }>;
   steerPrompt?: (input: { text: string; sessionId?: string }) => Promise<void>;
   selectSession?: (sessionId: string) => Promise<void>;
@@ -210,6 +213,7 @@ interface PluginSandboxInstance {
   iframeWindow: Window | null;
   remoteViewWindows: Set<Window>;
   mountedViewKey: string | null;
+  mountingViewKey: string | null;
   sessionSubscribed: boolean;
   pages: Map<string, UiPluginPageEntry>;
   panels: Map<string, UiPluginPanelEntry>;
@@ -399,12 +403,31 @@ function attachPortListener(
   return () => {};
 }
 
+function unwrapReactiveForClone(value: unknown): unknown {
+  if (value === null || value === undefined || typeof value !== 'object') {
+    return value;
+  }
+  const raw = toRaw(value);
+  if (Array.isArray(raw)) {
+    return raw.map((item) => unwrapReactiveForClone(item));
+  }
+  const proto: unknown = Object.getPrototypeOf(raw);
+  if (proto !== null && proto !== Object.prototype) {
+    return raw;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(raw as Record<string, unknown>)) {
+    out[key] = unwrapReactiveForClone(item);
+  }
+  return out;
+}
+
 function sendEventToInstance(
   instance: PluginSandboxInstance,
   channel: string,
   payload: unknown,
 ): void {
-  const frame = { type: 'event', channel, payload };
+  const frame = { type: 'event', channel, payload: unwrapReactiveForClone(payload) };
   instance.primaryPort?.port.postMessage(frame);
   for (const aux of instance.auxiliaryPorts) {
     aux.port.postMessage(frame);
@@ -521,6 +544,146 @@ function resolveRequestedPluginWorkspace(
   };
 }
 
+async function resolveOrCreateActiveWorkspaceSession(api: KimiWebApi): Promise<string | undefined> {
+  const { activeWorkspaceId, visibleWorkspace, mergedWorkspaces } = useWorkspaceViews();
+  const ws =
+    visibleWorkspace.value ??
+    mergedWorkspaces.value.find((item) => item.id === activeWorkspaceId.value) ??
+    mergedWorkspaces.value[0];
+  const wsId =
+    ws?.id ?? activeWorkspaceId.value ?? workspacesStore().storedActiveWorkspaceId ?? undefined;
+
+  const matchingLocal = sessionsStore()
+    .sessions.filter(
+      (s) =>
+        !s.archived &&
+        (wsId === undefined || workspacesStore().sessionBelongsToWorkspace(s, wsId)),
+    )
+    .toSorted((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+  if (matchingLocal[0]) {
+    return matchingLocal[0].id;
+  }
+
+  try {
+    const listed = await api.listSessions({
+      workspaceId: wsId,
+      pageSize: 10,
+      archived: false,
+    });
+    const recent = listed.items.find((s) => !s.archived);
+    if (recent) {
+      if (!sessionsStore().sessions.some((s) => s.id === recent.id)) {
+        sessionsStore().upsertSessionSorted(recent);
+      }
+      return recent.id;
+    }
+  } catch {}
+
+  try {
+    const created = await api.createSession({
+      workspaceId: wsId,
+      cwd: ws?.root,
+    });
+    if (!sessionsStore().sessions.some((s) => s.id === created.id)) {
+      sessionsStore().upsertSessionSorted(created);
+    }
+    return created.id;
+  } catch {
+    return undefined;
+  }
+}
+
+function lookupCachedGitForRoots(
+  sessionId: string,
+  roots: readonly string[],
+): GitStatusEntry | undefined {
+  const files = filesStore();
+  const info = sessionInfoStore();
+  for (const root of roots) {
+    const fromFiles = files.gitStatusForRoot(sessionId, root);
+    if (fromFiles) return fromFiles;
+    const folderState = info.folderState(sessionId, root);
+    if (folderState?.status === 'ready') return folderState.value;
+  }
+  return files.gitStatusBySession[sessionId];
+}
+
+type SessionWithOptionalGitFields = {
+  cwd?: string;
+  branch?: string;
+  pullRequest?: GitStatusEntry['pullRequest'];
+  worktree?: { path?: string; branch?: string };
+  git?: { branch?: string; pullRequest?: GitStatusEntry['pullRequest'] };
+};
+
+function extractSessionGitFallback(session: SessionWithOptionalGitFields | null | undefined): {
+  branch?: string;
+  pullRequest?: GitStatusEntry['pullRequest'];
+} {
+  if (!session) return {};
+  const branchCandidate =
+    session.worktree?.branch || session.branch || session.git?.branch || undefined;
+  const pullRequestCandidate = session.pullRequest ?? session.git?.pullRequest;
+  return {
+    ...(typeof branchCandidate === 'string' && branchCandidate.length > 0
+      ? { branch: branchCandidate }
+      : {}),
+    ...(pullRequestCandidate !== undefined ? { pullRequest: pullRequestCandidate } : {}),
+  };
+}
+
+async function resolveWorkspaceGitSnapshot(
+  api: KimiWebApi,
+  wsRoot: string,
+  activeSid: string | undefined,
+): Promise<{ branch?: string; pullRequest?: GitStatusEntry['pullRequest'] } | undefined> {
+  if (!activeSid) return undefined;
+  const localSession = sessionsStore().sessions.find((s) => s.id === activeSid) as
+    | SessionWithOptionalGitFields
+    | undefined;
+  const roots = [localSession?.cwd, localSession?.worktree?.path, wsRoot].filter(
+    (item): item is string => typeof item === 'string' && item.length > 0,
+  );
+  const cached = lookupCachedGitForRoots(activeSid, roots);
+  const localFallback = extractSessionGitFallback(localSession);
+  let branch = cached?.branch || localFallback.branch;
+  let pullRequest = cached?.pullRequest ?? localFallback.pullRequest;
+
+  if (!branch) {
+    const fetchedSession = (await api
+      .getSession(activeSid, { background: true })
+      .catch(() => null)) as SessionWithOptionalGitFields | null;
+    if (fetchedSession) {
+      const fetchedRoots = [fetchedSession.cwd, fetchedSession.worktree?.path, wsRoot].filter(
+        (item): item is string => typeof item === 'string' && item.length > 0,
+      );
+      const cachedAfterFetch = lookupCachedGitForRoots(activeSid, fetchedRoots);
+      const fetchedFallback = extractSessionGitFallback(fetchedSession);
+      branch = cachedAfterFetch?.branch || fetchedFallback.branch || branch;
+      pullRequest = pullRequest ?? cachedAfterFetch?.pullRequest ?? fetchedFallback.pullRequest;
+    }
+    const targetRoot = fetchedSession?.cwd || localSession?.cwd || wsRoot;
+    if (!branch && targetRoot) {
+      const liveGit = await api
+        .getGitStatus(activeSid, { root: targetRoot, includeUntracked: false }, { background: true })
+        .catch(() => null);
+      if (liveGit) {
+        filesStore().setSessionRootGitStatus(activeSid, targetRoot, liveGit);
+        branch = liveGit.branch || branch;
+        pullRequest = pullRequest ?? liveGit.pullRequest;
+      }
+    }
+  }
+
+  if (!branch && (pullRequest === null || pullRequest === undefined)) {
+    return undefined;
+  }
+  return {
+    ...(branch ? { branch } : {}),
+    ...(pullRequest !== null && pullRequest !== undefined ? { pullRequest } : {}),
+  };
+}
+
 async function handleRpcRequest(
   instance: PluginSandboxInstance,
   binding: PortBinding,
@@ -606,6 +769,56 @@ async function handleRpcRequest(
           : {};
       return api.callPluginMcpTool(pluginId, serverName, toolName, args);
     }
+    case 'net.fetch': {
+      const url = typeof params['url'] === 'string' ? params['url'].trim() : '';
+      let parsed: URL;
+      try {
+        parsed = new URL(url);
+      } catch {
+        throw new Error('net.fetch requires a valid http(s) URL');
+      }
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        throw new Error('net.fetch only permits http(s) URLs');
+      }
+      if (!isUrlAllowedByPluginNetwork(url, instance.effectivePermissions.network)) {
+        const err = new Error(
+          `URL "${url}" is not permitted by plugin "${pluginId}" network permissions`,
+        );
+        (err as Error & { code?: string }).code = 'NETWORK_ORIGIN_DENIED';
+        throw err;
+      }
+      const method =
+        typeof params['method'] === 'string' && params['method'].trim().length > 0
+          ? params['method'].trim()
+          : undefined;
+      const rawHeaders = params['headers'];
+      const headers: Record<string, string> = {};
+      if (typeof rawHeaders === 'object' && rawHeaders !== null && !Array.isArray(rawHeaders)) {
+        for (const [k, v] of Object.entries(rawHeaders as Record<string, unknown>)) {
+          if (typeof v === 'string') headers[k] = v;
+        }
+      }
+      const body = typeof params['body'] === 'string' ? params['body'] : undefined;
+      const timeoutMs =
+        typeof params['timeoutMs'] === 'number' && Number.isFinite(params['timeoutMs'])
+          ? params['timeoutMs']
+          : typeof params['timeout_ms'] === 'number' && Number.isFinite(params['timeout_ms'])
+            ? params['timeout_ms']
+            : undefined;
+      const result = await api.pluginNetFetch(pluginId, {
+        url,
+        ...(method !== undefined ? { method } : {}),
+        ...(Object.keys(headers).length > 0 ? { headers } : {}),
+        ...(body !== undefined ? { body } : {}),
+        ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+      });
+      return {
+        status: result.status,
+        status_text: result.statusText,
+        headers: result.headers,
+        body_text: result.bodyText,
+      };
+    }
     case 'ui.registerPage': {
       assertKimiPermission(instance, 'ui:page');
       const id = typeof params['id'] === 'string' ? params['id'].trim() : '';
@@ -628,7 +841,14 @@ async function handleRpcRequest(
         usesHostFrame: resolvedUrl === undefined,
       };
       instance.pages.set(id, entry);
+      if (instance.mountedViewKey === `page:${id}`) {
+        instance.mountedViewKey = null;
+      }
+      if (instance.mountingViewKey === `page:${id}`) {
+        instance.mountingViewKey = null;
+      }
       bumpRegistry();
+      syncActiveHostFrameMount(instance);
       return null;
     }
     case 'ui.unregisterPage': {
@@ -640,6 +860,9 @@ async function handleRpcRequest(
       }
       if (instance.mountedViewKey === `page:${id}`) {
         instance.mountedViewKey = null;
+      }
+      if (instance.mountingViewKey === `page:${id}`) {
+        instance.mountingViewKey = null;
       }
       bumpRegistry();
       return null;
@@ -667,7 +890,14 @@ async function handleRpcRequest(
         usesHostFrame: resolvedUrl === undefined,
       };
       instance.panels.set(id, entry);
+      if (instance.mountedViewKey === `panel:${id}`) {
+        instance.mountedViewKey = null;
+      }
+      if (instance.mountingViewKey === `panel:${id}`) {
+        instance.mountingViewKey = null;
+      }
       bumpRegistry();
+      syncActiveHostFrameMount(instance);
       return null;
     }
     case 'ui.unregisterPanel': {
@@ -676,6 +906,9 @@ async function handleRpcRequest(
       delegates.closePluginPanels?.(pluginId, id);
       if (instance.mountedViewKey === `panel:${id}`) {
         instance.mountedViewKey = null;
+      }
+      if (instance.mountingViewKey === `panel:${id}`) {
+        instance.mountingViewKey = null;
       }
       bumpRegistry();
       return null;
@@ -802,15 +1035,44 @@ async function handleRpcRequest(
     case 'session.sendPrompt': {
       assertKimiPermission(instance, 'session:write');
       const text = typeof params['text'] === 'string' ? params['text'] : '';
-      const sessionId =
-        typeof params['sessionId'] === 'string' && params['sessionId'].length > 0
-          ? params['sessionId']
+      const explicitSid =
+        typeof params['sessionId'] === 'string' && params['sessionId'].trim().length > 0
+          ? params['sessionId'].trim()
           : undefined;
+      const background = params['background'] === true;
       if (!text.trim()) throw new Error('session.sendPrompt requires non-empty text');
-      if (delegates.sendPrompt && (!sessionId || sessionId === sessionsStore().activeSessionId)) {
-        return delegates.sendPrompt({ text, sessionId });
+
+      const currentActiveSid = sessionsStore().activeSessionId;
+      const navigateToChat =
+        !background &&
+        (!explicitSid || explicitSid === currentActiveSid || !currentActiveSid);
+
+      let targetSid = explicitSid ?? currentActiveSid;
+      if (!targetSid) {
+        targetSid = await resolveOrCreateActiveWorkspaceSession(api);
+        if (targetSid) {
+          if (navigateToChat && delegates.selectSession) {
+            activePluginPageKey.value = null;
+            sessionShellStore().mainView = 'chat';
+            await delegates.selectSession(targetSid);
+          } else {
+            sessionsStore().setActiveSessionId(targetSid);
+          }
+        }
       }
-      const targetSid = sessionId ?? sessionsStore().activeSessionId;
+
+      if (navigateToChat) {
+        activePluginPageKey.value = null;
+        sessionShellStore().mainView = 'chat';
+      }
+
+      if (
+        !background &&
+        delegates.sendPrompt &&
+        (!explicitSid || explicitSid === sessionsStore().activeSessionId)
+      ) {
+        return delegates.sendPrompt({ text, sessionId: targetSid });
+      }
       if (!targetSid) throw new Error('No active session');
       const res = await api.submitPrompt(targetSid, {
         promptId: newPromptId(),
@@ -823,7 +1085,9 @@ async function handleRpcRequest(
       assertKimiPermission(instance, 'session:write');
       const text = typeof params['text'] === 'string' ? params['text'] : '';
       const mode = params['mode'] === 'append' ? 'append' : 'replace';
-      delegates.fillDraft?.({ text, mode });
+      activePluginPageKey.value = null;
+      sessionShellStore().mainView = 'chat';
+      await delegates.fillDraft?.({ text, mode });
       return null;
     }
     case 'session.steer': {
@@ -914,21 +1178,12 @@ async function handleRpcRequest(
       const ws = visibleWorkspace.value;
       if (!ws) return null;
       const activeSid = sessionsStore().activeSessionId;
-      const gitStatus = activeSid ? filesStore().gitStatusForRoot(activeSid, ws.root) : undefined;
+      const git = await resolveWorkspaceGitSnapshot(api, ws.root, activeSid);
       return {
         id: ws.id,
         name: ws.name,
         root: ws.root,
-        ...(gitStatus !== undefined
-          ? {
-              git: {
-                branch: gitStatus.branch,
-                ...(gitStatus.pullRequest !== null && gitStatus.pullRequest !== undefined
-                  ? { pullRequest: gitStatus.pullRequest }
-                  : {}),
-              },
-            }
-          : {}),
+        ...(git !== undefined ? { git } : {}),
       };
     }
     case 'workspace.listWorkspaces': {
@@ -1039,12 +1294,22 @@ async function handleRpcRequest(
     }
     case 'workspace.activateSession': {
       assertKimiPermission(instance, 'workspace:read');
-      const sessionId = typeof params['sessionId'] === 'string' ? params['sessionId'] : '';
+      const rawSessionId = params['sessionId'];
+      const sessionId =
+        typeof rawSessionId === 'string'
+          ? rawSessionId.trim()
+          : typeof rawSessionId === 'object' &&
+              rawSessionId !== null &&
+              typeof (rawSessionId as { sessionId?: unknown }).sessionId === 'string'
+            ? (rawSessionId as { sessionId: string }).sessionId.trim()
+            : '';
       if (!sessionId) throw new Error('workspace.activateSession requires sessionId');
       activePluginPageKey.value = null;
       sessionShellStore().mainView = 'chat';
       if (delegates.selectSession) {
         await delegates.selectSession(sessionId);
+      } else {
+        sessionsStore().setActiveSessionId(sessionId);
       }
       return null;
     }
@@ -1279,7 +1544,7 @@ function bindPortToInstance(
       if (!id || !method) return;
       void handleRpcRequest(instance, binding, method, params).then(
         (result) => {
-          port.postMessage({ type: 'rpc.response', id, ok: true, result });
+          port.postMessage({ type: 'rpc.response', id, ok: true, result: unwrapReactiveForClone(result) });
         },
         (error: unknown) => {
           const code = (error as { code?: unknown })?.code;
@@ -1399,6 +1664,7 @@ function createSandboxInstanceRecord(init: {
     iframeWindow: null,
     remoteViewWindows: new Set(),
     mountedViewKey: null,
+    mountingViewKey: null,
     sessionSubscribed: false,
     pages: new Map(),
     panels: new Map(),
@@ -1478,7 +1744,10 @@ export function attachUiPluginPort(
   }
   bindPortToInstance(instance, port, true);
   instance.activated = true;
+  instance.mountedViewKey = null;
+  instance.mountingViewKey = null;
   flushPendingDeepLinks(instance);
+  syncActiveHostFrameMount(instance);
   bumpRegistry();
   return instance;
 }
@@ -1514,6 +1783,9 @@ function handleWindowMessage(event: MessageEvent<unknown>): void {
       Object.values(instances).find((candidate) => candidate?.iframeWindow === sourceWindow) ??
       (queryPluginId !== undefined ? instances[queryPluginId] : undefined);
     if (!instance || typeof MessageChannel === 'undefined') return;
+    instance.activated = false;
+    instance.mountedViewKey = null;
+    instance.mountingViewKey = null;
     const channel = new MessageChannel();
     bindPortToInstance(instance, channel.port1, true);
     sourceWindow.postMessage(
@@ -1761,20 +2033,51 @@ function syncActiveHostFrameMount(targetInstance?: PluginSandboxInstance): void 
   if (!instance || instance.pluginId !== target.pluginId || !instance.activated || !instance.primaryPort) {
     return;
   }
+  const registered =
+    target.viewKind === 'panel'
+      ? instance.panels.get(target.viewId)
+      : instance.pages.get(target.viewId);
+  if (!registered || !registered.usesHostFrame) {
+    return;
+  }
   const viewKey = `${target.viewKind}:${target.viewId}`;
-  if (instance.mountedViewKey === viewKey) return;
+  if (instance.mountedViewKey === viewKey || instance.mountingViewKey === viewKey) return;
   if (instance.mountedViewKey !== null) {
     const colon = instance.mountedViewKey.indexOf(':');
     const prevKind = instance.mountedViewKey.slice(0, colon);
     const prevId = instance.mountedViewKey.slice(colon + 1);
+    instance.mountedViewKey = null;
     void invokePortCallback(instance.primaryPort, 'ui.unmount', prevId, {
       viewKind: prevKind,
     }).catch(() => {});
   }
-  instance.mountedViewKey = viewKey;
-  void invokePortCallback(instance.primaryPort, 'ui.mount', target.viewId, {
+  const portAtMount = instance.primaryPort;
+  instance.mountingViewKey = viewKey;
+  void invokePortCallback(portAtMount, 'ui.mount', target.viewId, {
     viewKind: target.viewKind,
-  }).catch(() => {});
+  })
+    .then((mounted) => {
+      if (instance.primaryPort !== portAtMount || instance.mountingViewKey !== viewKey) {
+        return;
+      }
+      instance.mountingViewKey = null;
+      if (mounted === true) {
+        instance.mountedViewKey = viewKey;
+      }
+      const latestTarget = activeHostTarget.value;
+      if (
+        latestTarget &&
+        latestTarget.pluginId === instance.pluginId &&
+        `${latestTarget.viewKind}:${latestTarget.viewId}` !== viewKey
+      ) {
+        syncActiveHostFrameMount(instance);
+      }
+    })
+    .catch(() => {
+      if (instance.primaryPort === portAtMount && instance.mountingViewKey === viewKey) {
+        instance.mountingViewKey = null;
+      }
+    });
 }
 
 export function setActivePluginHostTarget(
@@ -1784,19 +2087,23 @@ export function setActivePluginHostTarget(
   activeHostTarget.value = target;
   if (
     previous !== null &&
-    previous.viewKind === 'page' &&
     (target === null ||
       target.pluginId !== previous.pluginId ||
-      target.viewKind !== 'page' ||
+      target.viewKind !== previous.viewKind ||
       target.viewId !== previous.viewId)
   ) {
     const prevInstance = instances[previous.pluginId];
-    const pageKey = `page:${previous.viewId}`;
-    if (prevInstance?.mountedViewKey === pageKey && prevInstance.primaryPort) {
-      prevInstance.mountedViewKey = null;
-      void invokePortCallback(prevInstance.primaryPort, 'ui.unmount', previous.viewId, {
-        viewKind: 'page',
-      }).catch(() => {});
+    const prevKey = `${previous.viewKind}:${previous.viewId}`;
+    if (prevInstance) {
+      if (prevInstance.mountingViewKey === prevKey) {
+        prevInstance.mountingViewKey = null;
+      }
+      if (prevInstance.mountedViewKey === prevKey && prevInstance.primaryPort) {
+        prevInstance.mountedViewKey = null;
+        void invokePortCallback(prevInstance.primaryPort, 'ui.unmount', previous.viewId, {
+          viewKind: previous.viewKind,
+        }).catch(() => {});
+      }
     }
   }
   if (target) {

@@ -875,8 +875,11 @@ function focusComposer(): void {
   (dockedComposerRef.value ?? emptyComposerRef.value)?.focus();
 }
 
-function fillComposerDraft(value: string, mode: 'replace' | 'append' = 'replace'): void {
-  (dockedComposerRef.value ?? emptyComposerRef.value)?.fillDraft?.(value, mode);
+function fillComposerDraft(value: string, mode: 'replace' | 'append' = 'replace'): boolean {
+  const composer = dockedComposerRef.value ?? emptyComposerRef.value;
+  if (!composer?.fillDraft) return false;
+  composer.fillDraft(value, mode);
+  return true;
 }
 
 useComposerAutoFocus({

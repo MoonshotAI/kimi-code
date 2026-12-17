@@ -454,6 +454,14 @@ const activePluginHostEntry = computed<UiPluginPanelEntry | null>(() =>
   activePluginEntry.value?.usesHostFrame === true ? activePluginEntry.value : null,
 );
 
+const showPluginHostSlot = computed<boolean>(
+  () =>
+    activePluginHostEntry.value !== null ||
+    (props.panel.panelVisible.value &&
+      props.panel.activeTab.value?.type === 'plugin' &&
+      activePluginUrlKey.value === null),
+);
+
 watch(
   [() => props.panel.panelTabs.value, registeredPluginPanels],
   ([tabs, regPanels]) => {
@@ -666,7 +674,7 @@ watch(
           :data-plugin-panel-frame="entry.key"
         />
         <div
-          v-show="activePluginHostEntry !== null"
+          v-show="showPluginHostSlot"
           ref="pluginHostSlotEl"
           class="pt-plugin-host-slot"
         />
@@ -787,7 +795,9 @@ watch(
   border-left: none;
 }
 .pt-body {
+  position: relative;
   flex: 1;
+  min-width: 0;
   min-height: 0;
 }
 .pfc-host {
@@ -811,9 +821,15 @@ watch(
 }
 .pt-plugin-frame,
 .pt-plugin-host-slot {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
+  min-height: 0;
   border: none;
   display: block;
+}
+.pt-plugin-host-slot {
+  pointer-events: none;
 }
 </style>

@@ -115,6 +115,7 @@ describe('UI Plugin Governance, Settings Form, 360px Permission Dialog, and Posi
 
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
     fakes.sessionCards = [];
     fakes.shelfState = reactive<PluginsShelfState>({
       entries: [],
@@ -361,7 +362,7 @@ describe('UI Plugin Governance, Settings Form, 360px Permission Dialog, and Posi
     expect(fakes.updateDisabledCapabilities).toHaveBeenCalledWith('acme-board', ['ui:panel']);
   });
 
-  it('renders Position ③ native session info cards and dispatches action clicks', async () => {
+  it('renders Position ③ flat collapsible session info sections without sunken boxes and collapses multiple cards by default', async () => {
     fakes.sessionCards = [
       {
         key: 'acme-board:sprint',
@@ -375,8 +376,31 @@ describe('UI Plugin Governance, Settings Form, 360px Permission Dialog, and Posi
           progress: { ratio: 0.5, tone: 'normal' },
           rows: [{ label: 'Open', value: '4', tone: 'neutral' }],
           summary: 'Halfway complete',
-          actions: [{ id: 'sync', label: 'Sync Now', targetId: 'sprint:sync' }],
+          actions: [
+            { id: 'sync', label: 'Sync Now', targetId: 'sprint:sync' },
+            { id: 'open', label: 'Open Board', targetId: 'sprint:open' },
+            { id: 'check', label: 'Inspect', targetId: 'sprint:check' },
+            { id: 'extra', label: 'Overflow Hidden', targetId: 'sprint:extra' },
+          ],
         },
+      },
+      {
+        key: 'canvas-studio:preview',
+        pluginId: 'canvas-studio',
+        id: 'preview',
+        title: 'Canvas Preview',
+        order: 2,
+        data: {
+          rows: [{ label: 'Frames', value: '12', tone: 'success' }],
+        },
+      },
+      {
+        key: 'empty-plugin:hidden',
+        pluginId: 'empty-plugin',
+        id: 'hidden',
+        title: 'Hidden Empty Card',
+        order: 3,
+        data: null,
       },
     ];
     fakes.triggerSessionCardAction.mockResolvedValue(undefined);
@@ -384,16 +408,40 @@ describe('UI Plugin Governance, Settings Form, 360px Permission Dialog, and Posi
     mountComponent(SessionInfoPluginCards, {});
     await settle();
 
-    expect(host?.textContent).toContain('Sprint Progress');
-    expect(host?.textContent).toContain('Active');
-    expect(host?.textContent).toContain('Open');
-    expect(host?.textContent).toContain('Halfway complete');
+    expect(host?.querySelector('.sipc-card')).toBeNull();
+    const sections = [...(host?.querySelectorAll<HTMLElement>('.sipc-section') ?? [])];
+    expect(sections).toHaveLength(2);
+    expect(host?.textContent).not.toContain('Hidden Empty Card');
 
-    const actionBtn = host?.querySelector<HTMLButtonElement>('.sipc-actions button');
-    expect(actionBtn?.textContent).toContain('Sync Now');
-    actionBtn!.click();
+    const firstHeading = sections[0]!.querySelector<HTMLButtonElement>('.sipc-heading')!;
+    const secondHeading = sections[1]!.querySelector<HTMLButtonElement>('.sipc-heading')!;
+    expect(firstHeading.getAttribute('aria-expanded')).toBe('false');
+    expect(secondHeading.getAttribute('aria-expanded')).toBe('false');
+    expect(sections[0]!.querySelector('.sipc-body')).toBeNull();
+    expect(firstHeading.textContent).toContain('Sprint Progress');
+    expect(firstHeading.textContent).toContain('Active');
+    expect(secondHeading.textContent).toContain('12');
+
+    firstHeading.click();
     await settle();
 
+    expect(firstHeading.getAttribute('aria-expanded')).toBe('true');
+    expect(localStorage.getItem('kimi.pluginCardExpanded:acme-board:sprint')).toBe('true');
+    expect(sections[0]!.querySelector('.sipc-body')).not.toBeNull();
+    expect(sections[0]!.textContent).toContain('Open');
+    expect(sections[0]!.textContent).toContain('Halfway complete');
+
+    const actionBtns = [...sections[0]!.querySelectorAll<HTMLButtonElement>('.sipc-actions button')];
+    expect(actionBtns).toHaveLength(3);
+    expect(actionBtns[0]?.textContent).toContain('Sync Now');
+    actionBtns[0]!.click();
+    await settle();
     expect(fakes.triggerSessionCardAction).toHaveBeenCalledWith('acme-board', 'sprint:sync');
+
+    firstHeading.click();
+    await settle();
+    expect(firstHeading.getAttribute('aria-expanded')).toBe('false');
+    expect(localStorage.getItem('kimi.pluginCardExpanded:acme-board:sprint')).toBe('false');
+    expect(sections[0]!.querySelector('.sipc-body')).toBeNull();
   });
 });

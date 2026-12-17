@@ -8,6 +8,7 @@ import {
   IPluginService,
   IPluginUiGovernanceService,
   isError2,
+  isPluginNetworkFetchUrlAllowed,
   ManagedPolicyErrors,
   marketplaceEntryVisibleOnHost,
   normalizePluginId,
@@ -30,7 +31,7 @@ import {
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
-import { defineRoute } from '../middleware/defineRoute';
+import { defineRoute, httpErrorSchema } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
   installPluginRequestSchema,
@@ -47,6 +48,8 @@ import {
   pluginMcpToolCallParamSchema,
   pluginMcpToolCallRequestSchema,
   pluginMcpToolCallResponseSchema,
+  pluginNetFetchRequestSchema,
+  pluginNetFetchResponseSchema,
   pluginSummarySchema,
   pluginUiGovernanceWireSchema,
   previewPluginRequestSchema,
@@ -74,6 +77,7 @@ import { type ActionTable, dispatchAction } from './action-dispatch';
 import { parseActionSuffix } from './action-suffix';
 
 interface PluginsReply {
+  code?(statusCode: number): PluginsReply;
   type?(contentType: string): unknown;
   send(payload: unknown): unknown;
 }
@@ -879,6 +883,41 @@ export function registerPluginsRoutes(
     callPluginMcpToolRoute.handler as Parameters<PluginsRouteHost['post']>[2],
   );
 
+  const netFetchRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/plugins/{plugin_id}/net::fetch',
+      params: scopedPluginIdParamSchema,
+      body: pluginNetFetchRequestSchema,
+      success: { data: pluginNetFetchResponseSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: {},
+        [ErrorCode.HOST_NOT_ALLOWED]: {},
+        [ErrorCode.PLUGIN_NOT_FOUND]: {},
+        [ErrorCode.FILE_TOO_LARGE]: {},
+        [ErrorCode.INTERNAL_ERROR]: {},
+      },
+      rawResponse: {
+        400: httpErrorSchema(ErrorCode.VALIDATION_FAILED),
+        403: httpErrorSchema(ErrorCode.HOST_NOT_ALLOWED),
+        404: httpErrorSchema(ErrorCode.PLUGIN_NOT_FOUND),
+        413: httpErrorSchema(ErrorCode.FILE_TOO_LARGE),
+      },
+      description:
+        'Proxy an outbound HTTP/HTTPS fetch on behalf of an enabled UI plugin strictly limited to its granted permissions.network origins',
+      tags: ['plugins'],
+      operationId: 'pluginNetFetch',
+    },
+    async (req, reply) => {
+      await handlePluginNetFetch(core, req, reply);
+    },
+  );
+  app.post(
+    netFetchRoute.path,
+    netFetchRoute.options,
+    netFetchRoute.handler as Parameters<PluginsRouteHost['post']>[2],
+  );
+
   const infoRoute = defineRoute(
     {
       method: 'GET',
@@ -1038,6 +1077,285 @@ export function registerPluginsRoutes(
     actionRoute.options,
     actionRoute.handler as Parameters<PluginsRouteHost['post']>[2],
   );
+}
+
+const PLUGIN_NET_FETCH_DEFAULT_TIMEOUT_MS = 15_000;
+const PLUGIN_NET_FETCH_MAX_TIMEOUT_MS = 60_000;
+const PLUGIN_NET_FETCH_MAX_BYTES = 5 * 1024 * 1024;
+const PLUGIN_NET_FETCH_MAX_REDIRECTS = 5;
+
+const HOP_BY_HOP_REQUEST_HEADERS = new Set([
+  'connection',
+  'content-length',
+  'host',
+  'keep-alive',
+  'origin',
+  'proxy-authenticate',
+  'proxy-authorization',
+  'te',
+  'trailer',
+  'transfer-encoding',
+  'upgrade',
+]);
+
+const HOP_BY_HOP_RESPONSE_HEADERS = new Set([
+  'connection',
+  'content-encoding',
+  'content-length',
+  'keep-alive',
+  'proxy-authenticate',
+  'proxy-authorization',
+  'set-cookie',
+  'te',
+  'trailer',
+  'transfer-encoding',
+  'upgrade',
+]);
+
+function stripHopByHopHeaders(
+  rawHeaders: Readonly<Record<string, string>> | undefined,
+  blocked: ReadonlySet<string>,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!rawHeaders) return out;
+  const dynamicBlocked = new Set<string>();
+  for (const [name, val] of Object.entries(rawHeaders)) {
+    if (name.toLowerCase() === 'connection' && typeof val === 'string') {
+      for (const token of val.split(',')) {
+        const trimmed = token.trim().toLowerCase();
+        if (trimmed) dynamicBlocked.add(trimmed);
+      }
+    }
+  }
+  for (const [name, val] of Object.entries(rawHeaders)) {
+    const lower = name.toLowerCase();
+    if (blocked.has(lower) || dynamicBlocked.has(lower)) continue;
+    if (typeof val === 'string') out[name] = val;
+  }
+  return out;
+}
+
+async function readCappedBodyText(
+  response: Response,
+  maxBytes: number,
+): Promise<{ readonly kind: 'ok'; readonly text: string } | { readonly kind: 'too_large' }> {
+  if (!response.body) {
+    return { kind: 'ok', text: '' };
+  }
+  const reader = response.body.getReader() as ReadableStreamDefaultReader<Uint8Array>;
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        totalBytes += value.byteLength;
+        if (totalBytes > maxBytes) {
+          await reader.cancel().catch(() => {});
+          return { kind: 'too_large' };
+        }
+        chunks.push(value);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return { kind: 'ok', text: Buffer.concat(chunks).toString('utf8') };
+}
+
+async function handlePluginNetFetch(
+  core: Scope,
+  req: {
+    id: string;
+    params: { plugin_id: string };
+    body: {
+      url: string;
+      method?: string;
+      headers?: Record<string, string>;
+      body?: string;
+      timeout_ms?: number;
+    };
+  },
+  reply: PluginsReply,
+): Promise<void> {
+  if (!core.accessor.get(IFlagService).enabled(UI_PLUGINS_FLAG_ID)) {
+    reply.code?.(404);
+    reply.send(
+      errEnvelope(
+        ErrorCode.PLUGIN_NOT_FOUND,
+        'UI plugins experimental flag "ui_plugins" is disabled',
+        req.id,
+      ),
+    );
+    return;
+  }
+
+  let info: PluginInfo;
+  try {
+    info = await core.accessor
+      .get(IPluginService)
+      .getPluginInfo({ id: normalizePluginId(req.params.plugin_id) });
+  } catch (error) {
+    if (isError2(error) && error.code === PluginErrors.codes.PLUGIN_NOT_FOUND) {
+      reply.code?.(404);
+    }
+    reply.send(mapPluginError(error, req.id));
+    return;
+  }
+
+  if (!info.enabled || info.state !== 'ok') {
+    reply.code?.(403);
+    reply.send(
+      errEnvelope(ErrorCode.HOST_NOT_ALLOWED, `Plugin "${info.id}" is not enabled`, req.id),
+    );
+    return;
+  }
+
+  let currentUrl: URL;
+  try {
+    currentUrl = new URL(req.body.url);
+  } catch {
+    reply.code?.(400);
+    reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, 'Invalid http(s) URL', req.id));
+    return;
+  }
+  if (currentUrl.protocol !== 'https:' && currentUrl.protocol !== 'http:') {
+    reply.code?.(400);
+    reply.send(
+      errEnvelope(
+        ErrorCode.VALIDATION_FAILED,
+        'Plugin net:fetch only permits http(s) URLs',
+        req.id,
+      ),
+    );
+    return;
+  }
+
+  const effectivePermissions = await core.accessor
+    .get(IPluginUiGovernanceService)
+    .getEffectivePermissions(info.id, info.manifest?.ui);
+  if (!isPluginNetworkFetchUrlAllowed(currentUrl.href, effectivePermissions)) {
+    reply.code?.(403);
+    reply.send(
+      errEnvelope(
+        ErrorCode.HOST_NOT_ALLOWED,
+        `URL "${currentUrl.href}" is not permitted by plugin "${info.id}" network permissions`,
+        req.id,
+      ),
+    );
+    return;
+  }
+
+  const timeoutMs = Math.min(
+    PLUGIN_NET_FETCH_MAX_TIMEOUT_MS,
+    Math.max(1, req.body.timeout_ms ?? PLUGIN_NET_FETCH_DEFAULT_TIMEOUT_MS),
+  );
+  const signal = AbortSignal.timeout(timeoutMs);
+  let currentMethod = (req.body.method ?? 'GET').toUpperCase();
+  let currentBody =
+    currentMethod === 'GET' || currentMethod === 'HEAD' ? undefined : req.body.body;
+  const outgoingHeaders = stripHopByHopHeaders(req.body.headers, HOP_BY_HOP_REQUEST_HEADERS);
+
+  try {
+    let upstream: Response | undefined;
+    for (let hop = 0; hop <= PLUGIN_NET_FETCH_MAX_REDIRECTS; hop += 1) {
+      upstream = await fetch(currentUrl.href, {
+        method: currentMethod,
+        headers: outgoingHeaders,
+        body: currentBody,
+        redirect: 'manual',
+        signal,
+      });
+      if (
+        upstream.status >= 300 &&
+        upstream.status < 400 &&
+        hop < PLUGIN_NET_FETCH_MAX_REDIRECTS
+      ) {
+        const location = upstream.headers.get('location');
+        if (location) {
+          await upstream.body?.cancel().catch(() => {});
+          let nextUrl: URL;
+          try {
+            nextUrl = new URL(location, currentUrl.href);
+          } catch {
+            reply.code?.(400);
+            reply.send(
+              errEnvelope(ErrorCode.VALIDATION_FAILED, 'Invalid redirect target URL', req.id),
+            );
+            return;
+          }
+          if (!isPluginNetworkFetchUrlAllowed(nextUrl.href, effectivePermissions)) {
+            reply.code?.(403);
+            reply.send(
+              errEnvelope(
+                ErrorCode.HOST_NOT_ALLOWED,
+                `Redirect target "${nextUrl.href}" is not permitted by plugin "${info.id}" network permissions`,
+                req.id,
+              ),
+            );
+            return;
+          }
+          if (
+            upstream.status === 303 ||
+            ((upstream.status === 301 || upstream.status === 302) && currentMethod === 'POST')
+          ) {
+            currentMethod = 'GET';
+            currentBody = undefined;
+            delete outgoingHeaders['content-type'];
+            delete outgoingHeaders['Content-Type'];
+          }
+          currentUrl = nextUrl;
+          continue;
+        }
+      }
+      break;
+    }
+
+    if (!upstream) {
+      reply.send(errEnvelope(ErrorCode.INTERNAL_ERROR, 'Upstream fetch produced no response', req.id));
+      return;
+    }
+
+    const bodyRead = await readCappedBodyText(upstream, PLUGIN_NET_FETCH_MAX_BYTES);
+    if (bodyRead.kind === 'too_large') {
+      reply.code?.(413);
+      reply.send(
+        errEnvelope(
+          ErrorCode.FILE_TOO_LARGE,
+          'Plugin net:fetch response exceeded 5 MB limit',
+          req.id,
+        ),
+      );
+      return;
+    }
+
+    const rawResHeaders: Record<string, string> = {};
+    upstream.headers.forEach((val, key) => {
+      rawResHeaders[key] = val;
+    });
+    const responseHeaders = stripHopByHopHeaders(rawResHeaders, HOP_BY_HOP_RESPONSE_HEADERS);
+
+    reply.send(
+      okEnvelope(
+        {
+          status: upstream.status,
+          status_text: upstream.statusText,
+          headers: responseHeaders,
+          body_text: bodyRead.text,
+        },
+        req.id,
+      ),
+    );
+  } catch (error) {
+    reply.send(
+      errEnvelope(
+        ErrorCode.INTERNAL_ERROR,
+        error instanceof Error ? error.message : String(error),
+        req.id,
+      ),
+    );
+  }
 }
 
 async function assertUiPluginInstalledForStorage(core: Scope, rawPluginId: string): Promise<string> {

@@ -30,6 +30,131 @@ function nextId(prefix) {
   return prefix + '_' + Date.now().toString(36) + '_' + n.toString(36) + '_' + Math.random().toString(36).slice(2, 8);
 }
 
+function normalizeFetchHeaders(rawHeaders) {
+  const out = {};
+  if (!rawHeaders) return out;
+  if (typeof Headers !== 'undefined' && rawHeaders instanceof Headers) {
+    rawHeaders.forEach((value, key) => {
+      out[key] = value;
+    });
+    return out;
+  }
+  if (Array.isArray(rawHeaders)) {
+    for (const pair of rawHeaders) {
+      if (Array.isArray(pair) && pair.length >= 2) {
+        out[String(pair[0])] = String(pair[1]);
+      }
+    }
+    return out;
+  }
+  if (typeof rawHeaders === 'object') {
+    for (const [key, value] of Object.entries(rawHeaders)) {
+      if (value !== undefined && value !== null) {
+        out[key] = String(value);
+      }
+    }
+  }
+  return out;
+}
+
+async function normalizeNetFetchArgs(input, init = {}) {
+  let url = '';
+  let method = typeof init?.method === 'string' ? init.method : undefined;
+  let headers = {};
+  let body;
+  if (typeof Request !== 'undefined' && input instanceof Request) {
+    url = input.url;
+    if (!method) method = input.method;
+    headers = normalizeFetchHeaders(input.headers);
+    if (init?.headers) {
+      Object.assign(headers, normalizeFetchHeaders(init.headers));
+    }
+    if (init?.body === undefined && method !== 'GET' && method !== 'HEAD') {
+      try {
+        const text = await input.clone().text();
+        if (text.length > 0) body = text;
+      } catch {}
+    }
+  } else {
+    url = String(input ?? '');
+    headers = normalizeFetchHeaders(init?.headers);
+  }
+  if (url && !url.includes('://') && typeof window !== 'undefined' && window.location?.href) {
+    try {
+      url = new URL(url, window.location.href).href;
+    } catch {}
+  }
+  if (init?.body !== undefined && init?.body !== null) {
+    const rawBody = init.body;
+    if (typeof rawBody === 'string') {
+      body = rawBody;
+    } else if (typeof URLSearchParams !== 'undefined' && rawBody instanceof URLSearchParams) {
+      body = rawBody.toString();
+      const hasCt = Object.keys(headers).some((k) => k.toLowerCase() === 'content-type');
+      if (!hasCt) headers['content-type'] = 'application/x-www-form-urlencoded;charset=UTF-8';
+    } else if (typeof Blob !== 'undefined' && rawBody instanceof Blob) {
+      body = await rawBody.text();
+    } else if (typeof ArrayBuffer !== 'undefined' && (rawBody instanceof ArrayBuffer || ArrayBuffer.isView(rawBody))) {
+      body = new TextDecoder().decode(rawBody);
+    } else {
+      body = String(rawBody);
+    }
+  }
+  const timeoutMs = typeof init?.timeoutMs === 'number' && Number.isFinite(init.timeoutMs) ? init.timeoutMs : undefined;
+  return { url, method, headers, body, timeoutMs };
+}
+
+function isExternalHttpUrlForProxy(rawUrl) {
+  if (typeof rawUrl !== 'string' || rawUrl.length === 0) return false;
+  let resolved = rawUrl;
+  if (!resolved.includes('://') && typeof window !== 'undefined' && window.location?.href) {
+    try {
+      resolved = new URL(resolved, window.location.href).href;
+    } catch {
+      return false;
+    }
+  }
+  let parsed;
+  try {
+    parsed = new URL(resolved);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+  if (parsed.pathname.includes('/api/v1/plugin-assets/')) return false;
+  return true;
+}
+
+export function createPluginFetch(
+  kimi,
+  origFetch = typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : null,
+) {
+  return async function pluginFetch(input, init) {
+    const rawUrl = typeof Request !== 'undefined' && input instanceof Request ? input.url : String(input ?? '');
+    if (!isExternalHttpUrlForProxy(rawUrl)) {
+      if (typeof origFetch !== 'function') {
+        throw new TypeError('Failed to fetch');
+      }
+      return origFetch(input, init);
+    }
+    if (typeof origFetch !== 'function') {
+      return kimi.net.fetch(input, init);
+    }
+    const backupInput = typeof Request !== 'undefined' && input instanceof Request ? input.clone() : input;
+    try {
+      return await origFetch(input, init);
+    } catch (error) {
+      if (init?.signal?.aborted || (error && typeof error === 'object' && error.name === 'AbortError')) {
+        throw error;
+      }
+      if (error instanceof TypeError) {
+        return kimi.net.fetch(backupInput, init);
+      }
+      throw error;
+    }
+  };
+}
+
 export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
   const pendingRpc = new Map();
   const eventListeners = new Map();
@@ -310,6 +435,32 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
         return rpc('runtime.openExternal', { url }).then(() => undefined);
       },
     },
+    net: {
+      async fetch(input, init = {}) {
+        if (init?.signal?.aborted) {
+          throw init.signal.reason ?? new DOMException('The operation was aborted.', 'AbortError');
+        }
+        const normalized = await normalizeNetFetchArgs(input, init);
+        const res = await rpc('net.fetch', normalized);
+        const status = typeof res?.status === 'number' ? res.status : 200;
+        const nullBody = status === 101 || status === 204 || status === 205 || status === 304;
+        const bodyText = typeof res?.body_text === 'string'
+          ? res.body_text
+          : typeof res?.bodyText === 'string'
+            ? res.bodyText
+            : '';
+        const statusText = typeof res?.status_text === 'string'
+          ? res.status_text
+          : typeof res?.statusText === 'string'
+            ? res.statusText
+            : '';
+        return new Response(nullBody ? null : bodyText, {
+          status,
+          statusText,
+          headers: res?.headers ?? {},
+        });
+      },
+    },
     mcp: {
       callTool(serverName, toolName, args = {}) {
         return rpc('mcp.callTool', { serverName, toolName, args });
@@ -382,6 +533,7 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
               serialized = {
                 badge: data.badge,
                 tone: data.tone,
+                defaultExpanded: typeof data.defaultExpanded === 'boolean' ? data.defaultExpanded : undefined,
                 progress: data.progress,
                 rows: data.rows,
                 summary: data.summary,
@@ -431,13 +583,16 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
         };
       },
       sendPrompt(input) {
-        return rpc('session.sendPrompt', input);
+        const payload = typeof input === 'string' ? { text: input } : input;
+        return rpc('session.sendPrompt', payload);
       },
       fillDraft(input) {
-        return rpc('session.fillDraft', input).then(() => undefined);
+        const payload = typeof input === 'string' ? { text: input } : input;
+        return rpc('session.fillDraft', payload).then(() => undefined);
       },
       steer(input) {
-        return rpc('session.steer', input).then(() => undefined);
+        const payload = typeof input === 'string' ? { text: input } : input;
+        return rpc('session.steer', payload).then(() => undefined);
       },
       cancel(opts = {}) {
         return rpc('session.cancel', opts).then(() => undefined);
@@ -472,16 +627,19 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
         return rpc('workspace.listSessions', opts);
       },
       readFile(input) {
-        return rpc('workspace.readFile', input);
+        const payload = typeof input === 'string' ? { path: input } : input;
+        return rpc('workspace.readFile', payload);
       },
       createSession(input = {}) {
         return rpc('workspace.createSession', input);
       },
-      activateSession(sessionId) {
+      activateSession(input) {
+        const sessionId = typeof input === 'string' ? input : input?.sessionId;
         return rpc('workspace.activateSession', { sessionId }).then(() => undefined);
       },
       removeWorktree(input) {
-        return rpc('workspace.removeWorktree', input);
+        const sessionId = typeof input === 'string' ? input : input?.sessionId;
+        return rpc('workspace.removeWorktree', { sessionId });
       },
     },
     tools: {
@@ -630,6 +788,12 @@ function setupHostBootstrap() {
     initialized = true;
 
     const kimi = createKimiBridge(port, data, root);
+    if (typeof globalThis.fetch === 'function') {
+      const origFetch = globalThis.fetch.bind(globalThis);
+      globalThis.fetch = createPluginFetch(kimi, origFetch);
+    } else {
+      globalThis.fetch = createPluginFetch(kimi, null);
+    }
     try {
       const entryUrl = resolvePluginEntryUrl(data);
       const mod = await import(entryUrl);

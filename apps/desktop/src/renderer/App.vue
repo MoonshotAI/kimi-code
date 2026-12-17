@@ -52,7 +52,7 @@ import MobileSettingsSheet from './components/mobile/MobileSettingsSheet.vue';
 import OnboardingWizard from './components/onboarding/OnboardingWizard.vue';
 import { GlobalLoading } from '@moonshot-ai/app-components';
 import { getDeviceApi, useKimiWebClient, promptAttachmentToTurnAttachment, turnFileContentFetcher } from '@moonshot-ai/app-client/client';
-import { approvalsStore, sessionViewsStore, workspacesStore, modelsStore, notificationsStore, authStore, sessionsStore, warningsStore, filesStore, permissionsStore, enableSessionRating, modelSwitchConfirmStore, effortSwitchStore, hostsStore, uiPreferencesStore } from '@moonshot-ai/app-client/stores';
+import { approvalsStore, sessionShellStore, sessionViewsStore, workspacesStore, modelsStore, notificationsStore, authStore, sessionsStore, warningsStore, filesStore, permissionsStore, enableSessionRating, modelSwitchConfirmStore, effortSwitchStore, hostsStore, uiPreferencesStore } from '@moonshot-ai/app-client/stores';
 import { FetchTurnFileContentKey, InsertPathMentionKey, ModelDisplayKey, OpenWithDefaultAppKey, ResolveSwarmMembersKey, RevealInFolderKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
 import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenPluginLinkKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
 import {
@@ -74,7 +74,7 @@ import { usePageTitle } from '@moonshot-ai/app-client/composables';
 import { useSidebarLayout } from '@moonshot-ai/app-client/composables';
 import { useFilePreview } from '@moonshot-ai/app-client/composables';
 import { usePanelTabs } from '@moonshot-ai/app-client/composables';
-import { panelApiKey, type PanelApi, type BrowserTabPayload, type BtwTabPayload, type CompactionTabPayload, type FileTabPayload, type PanelLauncherType, type TermTabPayload, type TurnDiffTabPayload, DRAFT_CONTEXT_KEY_PREFIX } from '@moonshot-ai/app-client/panel';
+import { panelApiKey, type PanelApi, type BrowserTabPayload, type BtwTabPayload, type CompactionTabPayload, type FileTabPayload, type PanelLauncherType, type PluginTabPayload, type TermTabPayload, type TurnDiffTabPayload, DRAFT_CONTEXT_KEY_PREFIX } from '@moonshot-ai/app-client/panel';
 import { panelLauncherItems } from './lib/panelLauncher';
 import { useIsMobile } from '@moonshot-ai/app-client/composables';
 import { createAppViewportVarsWriter, openFileAttachment, restoreSendDraftAtOrigin } from '@moonshot-ai/app-client/lib';
@@ -563,7 +563,12 @@ const MENU_ACTION_TO_SHORTCUT: Record<string, AppActionId> = {
 const sidebarRef = ref<InstanceType<typeof Sidebar> | null>(null);
 const settingsDialogRef = ref<InstanceType<typeof SettingsDialog> | null>(null);
 const pluginPageViewRef = ref<InstanceType<typeof PluginPageView> | null>(null);
-const { activePluginPageKey, closePluginPage } = useUiPlugins();
+const {
+  pages: registeredPluginPages,
+  panels: registeredPluginPanels,
+  activePluginPageKey,
+  closePluginPage,
+} = useUiPlugins();
 const systemPrefersDark = ref(
   typeof window !== 'undefined' && typeof window.matchMedia === 'function'
     ? window.matchMedia('(prefers-color-scheme: dark)').matches
@@ -1355,15 +1360,27 @@ const activePluginHostView = computed<{
   viewKind: 'page' | 'panel';
   viewId: string;
 } | null>(() => {
-  const page = pluginPageViewRef.value?.activePage;
-  if (page?.usesHostFrame) {
-    return { pluginId: page.pluginId, viewKind: 'page', viewId: page.id };
-  }
-  if (activePluginPageKey.value === null) {
-    const panelEntry = panelTabsRef.value?.activePluginHostEntry;
-    if (panelEntry?.usesHostFrame) {
-      return { pluginId: panelEntry.pluginId, viewKind: 'panel', viewId: panelEntry.id };
+  if (activePluginPageKey.value !== null) {
+    const page = registeredPluginPages.value.find(
+      (entry) => entry.key === activePluginPageKey.value,
+    );
+    if (page?.usesHostFrame) {
+      return { pluginId: page.pluginId, viewKind: 'page', viewId: page.id };
     }
+    return null;
+  }
+  if (!panel.panelVisible.value || client.mainView.value !== 'chat') {
+    return null;
+  }
+  const tab = panel.activeTab.value;
+  if (!tab || tab.type !== 'plugin' || tab.payload === undefined) {
+    return null;
+  }
+  const payload = tab.payload as PluginTabPayload;
+  const key = `${payload.pluginId}:${payload.panelId}`;
+  const panelEntry = registeredPluginPanels.value.find((entry) => entry.key === key);
+  if (panelEntry?.usesHostFrame) {
+    return { pluginId: panelEntry.pluginId, viewKind: 'panel', viewId: panelEntry.id };
   }
   return null;
 });
@@ -1381,17 +1398,30 @@ onMounted(() => {
     theme: () => resolvedPluginTheme.value,
     locale: () => locale.value,
     delegates: {
-      fillDraft: ({ text, mode }) => {
+      fillDraft: async ({ text, mode }) => {
         closePluginPage();
-        conversationPaneRef.value?.fillComposerDraft(text, mode);
+        sessionShellStore().mainView = 'chat';
+        await nextTick();
+        if (conversationPaneRef.value?.fillComposerDraft(text, mode) !== true) {
+          await nextTick();
+          conversationPaneRef.value?.fillComposerDraft(text, mode);
+        }
+        await nextTick();
         conversationPaneRef.value?.focusComposer();
       },
       sendPrompt: async ({ text, sessionId }) => {
+        closePluginPage();
+        sessionShellStore().mainView = 'chat';
         if (sessionId && sessionId !== client.activeSessionId.value) {
           await client.selectSession(sessionId);
         }
+        await nextTick();
         const prompt = client.createPromptEnvelope({ text, attachments: [] });
-        const outcome = await client.sendPrompt(prompt);
+        if (!client.activeSessionId.value && activeWorkspaceId.value) {
+          const started = await client.startSessionAndSendPrompt(activeWorkspaceId.value, prompt);
+          return { status: started.promptRejected ? 'rejected' : 'sent' };
+        }
+        const outcome = await client.sendPrompt(prompt, undefined, { recoverConflicts: true });
         return { status: outcome };
       },
       steerPrompt: async ({ text, sessionId }) => {
@@ -1400,10 +1430,13 @@ onMounted(() => {
       },
       selectSession: async (sessionId) => {
         closePluginPage();
+        sessionShellStore().mainView = 'chat';
         await client.selectSession(sessionId);
+        await nextTick();
       },
       openPluginPanel: (entry) => {
         closePluginPage();
+        sessionShellStore().mainView = 'chat';
         closeDockWorkPanel();
         panel.openPluginPanel({
           pluginId: entry.pluginId,
@@ -3199,6 +3232,8 @@ function openPr(url: string): void {
       :panel-host-slot-el="panelTabsRef?.pluginHostSlotEl ?? null"
       :active-host-view="activePluginHostView"
       :occluded="anyOverlayOpen"
+      :layout-moving="layoutMotion.layoutMoving.value || panel.panelDragging.value"
+      :layout-sync-key="`${panel.panelVisible.value}:${panel.panelExpanded.value}:${panel.previewPanelWidth.value}:${sidebarCollapsed}:${sessionColWidth}`"
     />
   </div>
 </template>

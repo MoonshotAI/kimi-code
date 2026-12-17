@@ -45,6 +45,8 @@ import type {
   AppPluginListState,
   AppPluginMarketplaceEntry,
   AppPluginMcpToolCallResult,
+  AppPluginNetFetchInput,
+  AppPluginNetFetchResult,
   AppPluginSummary,
   AppPluginUiGovernance,
   PluginWsBridgeHandlers,
@@ -261,6 +263,7 @@ import type {
   WirePluginKvList,
   WirePluginMarketplaceEntry,
   WirePluginMcpToolCallResponse,
+  WirePluginNetFetchResponse,
   WirePluginSummary,
   WirePluginUiGovernance,
   WireResolvedPluginSettings,
@@ -1428,6 +1431,30 @@ export class DaemonKimiWebApi implements KimiWebApi {
       ...(data.structured_content !== undefined
         ? { structuredContent: data.structured_content }
         : {}),
+    };
+  }
+
+  async pluginNetFetch(
+    pluginId: string,
+    input: AppPluginNetFetchInput,
+  ): Promise<AppPluginNetFetchResult> {
+    const timeoutMs = input.timeoutMs ?? 15_000;
+    const data = await this.http.post<WirePluginNetFetchResponse>(
+      `/plugins/${encodeURIComponent(pluginId)}/net:fetch`,
+      {
+        url: input.url,
+        ...(input.method !== undefined ? { method: input.method } : {}),
+        ...(input.headers !== undefined ? { headers: input.headers } : {}),
+        ...(input.body !== undefined ? { body: input.body } : {}),
+        ...(input.timeoutMs !== undefined ? { timeout_ms: input.timeoutMs } : {}),
+      },
+      { timeoutMs: Math.max(30_000, timeoutMs + 5_000) },
+    );
+    return {
+      status: data.status,
+      statusText: data.status_text,
+      headers: { ...data.headers },
+      bodyText: data.body_text,
     };
   }
 

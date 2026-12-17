@@ -73,6 +73,7 @@ import type {
   pluginMarketplaceEntrySchema,
   pluginMcpServerInfoSchema,
   pluginMcpToolCallResponseSchema,
+  pluginNetFetchResponseSchema,
   pluginSkillInfoSchema,
   pluginSummarySchema,
   pluginUiGovernanceWireSchema,
@@ -412,6 +413,8 @@ export type WirePluginKvList = z.infer<typeof pluginKvListResponseSchema>;
 export type WirePluginKvGet = z.infer<typeof pluginKvGetResponseSchema>;
 
 export type WirePluginMcpToolCallResponse = z.infer<typeof pluginMcpToolCallResponseSchema>;
+
+export type WirePluginNetFetchResponse = z.infer<typeof pluginNetFetchResponseSchema>;
 
 export type WireMcpAuthStatus = z.infer<typeof mcpServerAuthStatusSchema>;
 

@@ -1,4 +1,4 @@
-import { MessageChannel } from 'node:worker_threads';
+import { MessageChannel, type MessagePort as WorkerMessagePort } from 'node:worker_threads';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   AppPluginSummary,
@@ -15,7 +15,11 @@ import {
   __resetUiPluginHostForTests,
   appendReferencedPluginItems,
   attachUiPluginPort,
+  bootstrapUiPlugin,
+  configureUiPluginHostDelegates,
   dispatchPluginDeepLink,
+  openPluginPage,
+  registerHostIframeWindow,
   resolvePluginToolPresentation,
   resolvePromptPluginReferences,
   runPluginSlashCommand,
@@ -28,6 +32,9 @@ import {
   type PluginMessagePortLike,
 } from '../src/plugins';
 import { connectionStore, setEventConn } from '../src/stores/connection';
+import { filesStore } from '../src/stores/files';
+import { sessionInfoStore } from '../src/stores/sessionInfo';
+import { sessionShellStore } from '../src/stores/sessionShell';
 import { sessionsStore } from '../src/stores/sessions';
 import { workspacesStore } from '../src/stores/workspaces';
 import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
@@ -38,6 +45,10 @@ interface LoadedBridgeModule {
     initialEnv?: Record<string, unknown>,
     rootContainer?: unknown,
   ) => Record<string, any>;
+  createPluginFetch: (
+    kimi: Record<string, any>,
+    origFetch?: ((input: unknown, init?: Record<string, unknown>) => Promise<Response>) | null,
+  ) => (input: unknown, init?: Record<string, unknown>) => Promise<Response>;
 }
 
 let cachedBridgeModule: Promise<LoadedBridgeModule> | null = null;
@@ -120,6 +131,12 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
   let registerKapSourceSpy: ReturnType<typeof vi.fn>;
   let disposeKapSourceSpy: ReturnType<typeof vi.fn>;
   let readFileSpy: ReturnType<typeof vi.fn>;
+  let pluginNetFetchSpy: ReturnType<typeof vi.fn>;
+  let createSessionSpy: ReturnType<typeof vi.fn>;
+  let submitPromptSpy: ReturnType<typeof vi.fn>;
+  let getSessionSpy: ReturnType<typeof vi.fn>;
+  let getGitStatusSpy: ReturnType<typeof vi.fn>;
+  let installedPluginSummary: AppPluginSummary;
 
   beforeEach(() => {
     kvStore.clear();
@@ -137,6 +154,64 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
       path: req.path,
       content: `content-of:${sid}:${req.path}`,
       truncated: false,
+    }));
+    pluginNetFetchSpy = vi.fn(async (_pluginId: string, input: { url: string; method?: string; headers?: Record<string, string>; body?: string }) => {
+      if (input.url.endsWith('/no-content')) {
+        return {
+          status: 204,
+          statusText: 'No Content',
+          headers: {},
+          bodyText: '',
+        };
+      }
+      return {
+        status: 200,
+        statusText: 'OK',
+        headers: { 'content-type': 'application/json', 'x-proxied': '1' },
+        bodyText: JSON.stringify({
+          proxiedUrl: input.url,
+          method: input.method ?? 'GET',
+          headers: input.headers ?? {},
+          body: input.body ?? null,
+        }),
+      };
+    });
+    createSessionSpy = vi.fn(async (input: { workspaceId?: string; cwd?: string; title?: string }) => ({
+      id: 'sess-created-auto',
+      title: input.title ?? 'New Session',
+      cwd: input.cwd ?? '/work/project-alpha',
+      workspaceId: input.workspaceId ?? 'ws-1',
+      busy: false,
+      archived: false,
+      createdAt: '2026-12-17T01:00:00.000Z',
+      updatedAt: '2026-12-17T01:00:00.000Z',
+      model: 'model-a',
+      messageCount: 0,
+      usage: {
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheCreationTokens: 0,
+        totalCostUsd: 0,
+        contextTokens: 0,
+        contextLimit: 128000,
+        turnCount: 0,
+      },
+    }));
+    submitPromptSpy = vi.fn(async () => ({
+      status: 'queued',
+      acceptedAs: 'queued',
+    }));
+    getSessionSpy = vi.fn(async (sid: string) => {
+      const found = sessionsStore().sessions.find((s) => s.id === sid);
+      if (found) return found as never;
+      throw new Error(`Session not found: ${sid}`);
+    });
+    getGitStatusSpy = vi.fn(async () => ({
+      branch: 'feat/from-git-rpc',
+      ahead: 0,
+      behind: 0,
+      files: [],
     }));
 
     const baseGovernance: AppPluginUiGovernance = {
@@ -177,6 +252,7 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
       },
       uiGovernance: baseGovernance,
     };
+    installedPluginSummary = installedPlugin;
 
     const fakeApi = createFakeKimiWebApi({
       listPluginsState: vi.fn(async () => ({
@@ -206,6 +282,12 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
         content: [{ type: 'text', text: `${server}.${tool}:${JSON.stringify(args)}` }],
         isError: false,
       })),
+      pluginNetFetch: pluginNetFetchSpy as never,
+      createSession: createSessionSpy as never,
+      listSessions: vi.fn(async () => ({ items: [] })) as never,
+      submitPrompt: submitPromptSpy as never,
+      getSession: getSessionSpy as never,
+      getGitStatus: getGitStatusSpy as never,
       readFile: readFileSpy as never,
     });
 
@@ -264,6 +346,11 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
       },
     ];
     sessionsStore().activeSessionId = 'sess-1';
+    filesStore().clearSessionGitStatus('sess-1');
+    filesStore().clearSessionGitStatus('sess-wt');
+    sessionInfoStore().$resetSession('sess-1');
+    sessionInfoStore().$resetSession('sess-wt');
+    sessionShellStore().mainView = 'chat';
 
     usePlugins().state.uiPluginsEnabled = true;
     usePlugins().state.assetToken = 'asset-tok-1';
@@ -668,5 +755,354 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
     );
     reinstalled.channel.port1.close();
     reinstalled.channel.port2.close();
+  });
+
+  it('mounts a Position ② panel reliably both when selected before kimi.plugin.ready and after ready', async () => {
+    const { createKimiBridge } = await loadPluginBridgeModule();
+    startUiPluginHost();
+    bootstrapUiPlugin(installedPluginSummary, 'asset-tok-1');
+
+    setActivePluginHostTarget({
+      pluginId: 'acme-board',
+      viewKind: 'panel',
+      viewId: 'pre-ready-panel',
+    });
+
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    const prevMessageChannel = (globalThis as { MessageChannel?: unknown }).MessageChannel;
+    const windowListeners = new Set<(ev: unknown) => void>();
+    let initEventReceived: { data: Record<string, unknown>; ports: WorkerMessagePort[] } | null =
+      null;
+    const fakeIframeWin = {
+      postMessage(data: Record<string, unknown>, _origin: string, transfer?: WorkerMessagePort[]) {
+        initEventReceived = { data, ports: transfer ?? [] };
+      },
+    };
+    const fakeWindow = {
+      location: { pathname: '/', search: '' },
+      addEventListener(type: string, fn: (ev: unknown) => void) {
+        if (type === 'message') windowListeners.add(fn);
+      },
+      removeEventListener(type: string, fn: (ev: unknown) => void) {
+        if (type === 'message') windowListeners.delete(fn);
+      },
+    };
+
+    class AdaptedChannel {
+      port1: PluginMessagePortLike;
+      port2: WorkerMessagePort;
+      raw: MessageChannel;
+      constructor() {
+        this.raw = new MessageChannel();
+        this.port1 = adaptNodePortForBrowserBridge(this.raw.port1);
+        this.port2 = this.raw.port2;
+      }
+    }
+
+    (globalThis as { window?: unknown }).window = fakeWindow;
+    (globalThis as { MessageChannel?: unknown }).MessageChannel = AdaptedChannel;
+    __resetUiPluginHostForTests();
+
+    try {
+      startUiPluginHost();
+      bootstrapUiPlugin(installedPluginSummary, 'asset-tok-1');
+      registerHostIframeWindow('acme-board', fakeIframeWin as unknown as Window);
+
+      setActivePluginHostTarget({
+        pluginId: 'acme-board',
+        viewKind: 'panel',
+        viewId: 'pre-ready-panel',
+      });
+
+      for (const listener of windowListeners) {
+        listener({
+          data: { type: 'kimi.plugin.ready', pluginId: 'acme-board' },
+          source: fakeIframeWin,
+        });
+      }
+
+      expect(initEventReceived).not.toBeNull();
+      expect(initEventReceived!.data['type']).toBe('kimi.plugin.init');
+      const rawPluginPort = initEventReceived!.ports[0]!;
+      const pluginSidePort = adaptNodePortForBrowserBridge(rawPluginPort);
+      const rootContainer = {
+        innerHTML: '',
+        replaceChildren: vi.fn(() => {
+          rootContainer.innerHTML = '';
+        }),
+      };
+
+      const kimi = createKimiBridge(
+        pluginSidePort,
+        initEventReceived!.data,
+        rootContainer,
+      );
+
+      let panelMounted = 0;
+      let panelCleaned = 0;
+      kimi.ui.registerPanel({
+        id: 'pre-ready-panel',
+        title: 'Pre-Ready Panel',
+        mount(el: { innerHTML: string }) {
+          panelMounted += 1;
+          el.innerHTML = '<div>Panel Mounted Before Ready</div>';
+          return () => {
+            panelCleaned += 1;
+          };
+        },
+      });
+
+      rawPluginPort.postMessage({ type: 'kimi.plugin.activated', pluginId: 'acme-board' });
+
+      await vi.waitFor(() => expect(panelMounted).toBe(1));
+      expect(rootContainer.innerHTML).toBe('<div>Panel Mounted Before Ready</div>');
+
+      setActivePluginHostTarget(null);
+      await vi.waitFor(() => expect(panelCleaned).toBe(1));
+
+      let lateMounted = 0;
+      setActivePluginHostTarget({
+        pluginId: 'acme-board',
+        viewKind: 'panel',
+        viewId: 'post-ready-panel',
+      });
+      kimi.ui.registerPanel({
+        id: 'post-ready-panel',
+        title: 'Post-Ready Panel',
+        mount(el: { innerHTML: string }) {
+          lateMounted += 1;
+          el.innerHTML = '<div>Panel Mounted After Ready</div>';
+        },
+      });
+
+      await vi.waitFor(() => expect(lateMounted).toBe(1));
+      expect(rootContainer.innerHTML).toBe('<div>Panel Mounted After Ready</div>');
+
+      rawPluginPort.close();
+    } finally {
+      __resetUiPluginHostForTests();
+      (globalThis as { window?: unknown }).window = prevWindow;
+      (globalThis as { MessageChannel?: unknown }).MessageChannel = prevMessageChannel;
+    }
+  });
+
+  it('exits Position ① full-page view back to chat and resolves/creates active session on fillDraft, sendPrompt, and activateSession', async () => {
+    const { kimi, draftedTexts, channel } = await bootConnectedBridge();
+    const uiPlugins = useUiPlugins();
+
+    const selectedSessions: string[] = [];
+    const sentPrompts: Array<{ text: string; sessionId?: string }> = [];
+    configureUiPluginHostDelegates({
+      selectSession: async (sid) => {
+        selectedSessions.push(sid);
+        sessionsStore().setActiveSessionId(sid);
+      },
+      sendPrompt: async (input) => {
+        sentPrompts.push(input);
+        return { status: 'sent' };
+      },
+    });
+
+    kimi.ui.registerPage({ id: 'board-full', title: 'Board Full', html: '<div>Full</div>' });
+    await vi.waitFor(() => expect(uiPlugins.pages.value).toHaveLength(1));
+
+    openPluginPage('acme-board:board-full');
+    sessionShellStore().mainView = 'sessionAdmin';
+    await kimi.session.fillDraft({ text: 'Check failing task #42', mode: 'replace' });
+    expect(uiPlugins.activePluginPageKey.value).toBeNull();
+    expect(sessionShellStore().mainView).toBe('chat');
+    expect(draftedTexts).toContainEqual({ text: 'Check failing task #42', mode: 'replace' });
+
+    openPluginPage('acme-board:board-full');
+    sessionShellStore().mainView = 'sessionAdmin';
+    sessionsStore().setActiveSessionId(undefined);
+    const sendRes1 = await kimi.session.sendPrompt({ text: 'Investigate build failure' });
+    expect(sendRes1).toEqual({ status: 'sent' });
+    expect(uiPlugins.activePluginPageKey.value).toBeNull();
+    expect(sessionShellStore().mainView).toBe('chat');
+    expect(selectedSessions).toContain('sess-1');
+    expect(sentPrompts).toContainEqual({
+      text: 'Investigate build failure',
+      sessionId: 'sess-1',
+    });
+
+    openPluginPage('acme-board:board-full');
+    sessionsStore().setSessions([]);
+    sessionsStore().setActiveSessionId(undefined);
+    const sendRes2 = await kimi.session.sendPrompt('Bootstrap fresh session prompt');
+    expect(sendRes2).toEqual({ status: 'sent' });
+    expect(createSessionSpy).toHaveBeenCalledWith({
+      workspaceId: 'ws-1',
+      cwd: '/work/project-alpha',
+    });
+    expect(uiPlugins.activePluginPageKey.value).toBeNull();
+    expect(sessionsStore().activeSessionId).toBe('sess-created-auto');
+    expect(sentPrompts).toContainEqual({
+      text: 'Bootstrap fresh session prompt',
+      sessionId: 'sess-created-auto',
+    });
+
+    openPluginPage('acme-board:board-full');
+    sessionShellStore().mainView = 'sessionAdmin';
+    await kimi.workspace.activateSession({ sessionId: 'sess-handoff-9' });
+    expect(uiPlugins.activePluginPageKey.value).toBeNull();
+    expect(sessionShellStore().mainView).toBe('chat');
+    expect(selectedSessions).toContain('sess-handoff-9');
+
+    channel.port1.close();
+    channel.port2.close();
+  });
+
+  it('supports kimi.net.fetch and falls back from CORS TypeError in wrapped global fetch', async () => {
+    const { kimi, channel } = await bootConnectedBridge();
+    const { createPluginFetch } = await loadPluginBridgeModule();
+
+    const directRes = await kimi.net.fetch('https://api.example.com/v1/tasks', {
+      method: 'POST',
+      headers: { 'x-api-token': 'tok-123' },
+      body: JSON.stringify({ filter: 'open' }),
+    });
+    expect(directRes).toBeInstanceOf(Response);
+    expect(directRes.status).toBe(200);
+    expect(directRes.headers.get('x-proxied')).toBe('1');
+    expect(await directRes.json()).toEqual({
+      proxiedUrl: 'https://api.example.com/v1/tasks',
+      method: 'POST',
+      headers: { 'x-api-token': 'tok-123' },
+      body: '{"filter":"open"}',
+    });
+
+    const emptyRes = await kimi.net.fetch('https://api.example.com/no-content');
+    expect(emptyRes.status).toBe(204);
+    expect(await emptyRes.text()).toBe('');
+
+    await expect(kimi.net.fetch('https://blocked.example.test/secret')).rejects.toThrow(
+      /not permitted/,
+    );
+
+    const corsBlockedOrigFetch = vi.fn(async (input: unknown) => {
+      const url = String(input);
+      if (url.includes('/api/v1/plugin-assets/')) {
+        return new Response('export const asset = 1;', { status: 200 });
+      }
+      throw new TypeError('Failed to fetch');
+    });
+    const wrappedFetch = createPluginFetch(kimi, corsBlockedOrigFetch);
+
+    const fallbackRes = await wrappedFetch('https://api.example.com/v1/ping', {
+      method: 'GET',
+      headers: { accept: 'application/json' },
+    });
+    expect(corsBlockedOrigFetch).toHaveBeenCalledTimes(1);
+    expect(fallbackRes.status).toBe(200);
+    expect(await fallbackRes.json()).toMatchObject({
+      proxiedUrl: 'https://api.example.com/v1/ping',
+      method: 'GET',
+    });
+
+    const assetRes = await wrappedFetch(
+      'http://localhost/api/v1/plugin-assets/asset-tok-1/acme-board/chunk.js',
+    );
+    expect(await assetRes.text()).toBe('export const asset = 1;');
+
+    channel.port1.close();
+    channel.port2.close();
+  });
+
+  it('resolves git branch and pullRequest in workspace.getCurrent for worktree sessions', async () => {
+    const { kimi, channel } = await bootConnectedBridge();
+
+    sessionsStore().setSessions([
+      {
+        id: 'sess-wt',
+        title: 'Worktree feature',
+        cwd: '/work/worktrees/project-alpha-wt',
+        workspaceId: 'ws-1',
+        busy: false,
+        archived: false,
+        createdAt: '2026-12-17T00:00:00.000Z',
+        updatedAt: '2026-12-17T00:00:00.000Z',
+        model: 'model-a',
+        messageCount: 1,
+        pullRequest: {
+          number: 6532,
+          state: 'open',
+          url: 'https://git.example.test/org/repo/pull/6532',
+        },
+        worktree: {
+          path: '/work/worktrees/project-alpha-wt',
+          branch: 'feat/worktree-meta',
+          setup: {
+            status: 'ready',
+            purpose: 'create',
+            request: { sourceBranch: 'main' },
+            steps: [],
+            commandsRan: 0,
+            startedAt: '2026-12-17T00:00:00.000Z',
+          },
+        },
+        usage: {
+          inputTokens: 0,
+          outputTokens: 0,
+          cacheReadTokens: 0,
+          cacheCreationTokens: 0,
+          totalCostUsd: 0,
+          contextTokens: 0,
+          contextLimit: 128000,
+          turnCount: 1,
+        },
+      },
+    ]);
+    sessionsStore().setActiveSessionId('sess-wt');
+
+    filesStore().setSessionRootGitStatus('sess-wt', '/work/worktrees/project-alpha-wt', {
+      branch: 'feat/worktree-live',
+      ahead: 1,
+      behind: 0,
+      files: [],
+      pullRequest: {
+        number: 6532,
+        state: 'open',
+        url: 'https://git.example.test/org/repo/pull/6532',
+      },
+    });
+
+    const wsFromFiles = await kimi.workspace.getCurrent();
+    expect(wsFromFiles).toEqual({
+      id: 'ws-1',
+      name: 'Project Alpha',
+      root: '/work/project-alpha',
+      git: {
+        branch: 'feat/worktree-live',
+        pullRequest: {
+          number: 6532,
+          state: 'open',
+          url: 'https://git.example.test/org/repo/pull/6532',
+        },
+      },
+    });
+
+    filesStore().clearSessionGitStatus('sess-wt');
+    const wsFromSessionWorktree = await kimi.workspace.getCurrent();
+    expect(wsFromSessionWorktree.git).toEqual({
+      branch: 'feat/worktree-meta',
+      pullRequest: {
+        number: 6532,
+        state: 'open',
+        url: 'https://git.example.test/org/repo/pull/6532',
+      },
+    });
+
+    sessionsStore().updateSession('sess-wt', (s) => ({ ...s, worktree: undefined }));
+    const wsFromGitRpcFallback = await kimi.workspace.getCurrent();
+    expect(getGitStatusSpy).toHaveBeenCalledWith(
+      'sess-wt',
+      { root: '/work/worktrees/project-alpha-wt', includeUntracked: false },
+      { background: true },
+    );
+    expect(wsFromGitRpcFallback.git?.branch).toBe('feat/from-git-rpc');
+
+    channel.port1.close();
+    channel.port2.close();
   });
 });

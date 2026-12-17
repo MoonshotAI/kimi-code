@@ -97,6 +97,7 @@ const ROUTES = {
   setPluginKvValue: 'local',
   deletePluginKvValue: 'local',
   callPluginMcpTool: 'local',
+  pluginNetFetch: 'local',
   getPluginAssetUrl: 'local',
   getMcpAuthStatuses: 'local',
   inspectMcpAuthStatuses: 'local',
