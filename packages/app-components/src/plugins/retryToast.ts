@@ -18,3 +18,13 @@ export function showRetryToast(title: string, retryLabel: string, retry: () => P
     ],
   });
 }
+
+export function showSuccessToast(title: string): void {
+  toast({
+    layout: 'bar',
+    mode: 'replace',
+    variant: 'success',
+    title,
+    duration: 3_000,
+  });
+}
