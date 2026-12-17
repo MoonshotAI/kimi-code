@@ -36,16 +36,16 @@ describe('logWindowsBashSelection', () => {
   });
 
   it.each([
-    { shell: gitBash, source: 'system', bundled: false },
-    { shell: gitBash, override: 'D:\\Missing\\bash.exe', source: 'system', bundled: false },
-    { shell: gitBash, override: gitBash, source: 'override', bundled: false },
-    { shell: win32.join(bundle, 'usr\\bin\\bash.exe'), source: 'override', bundled: true },
-    { shell: win32.join(bundle, 'bin\\bash.exe'), source: 'override', bundled: true },
-    { shell: win32.join(cache, 'usr\\bin\\bash.exe'), source: 'override', bundled: true },
-    { shell: win32.join(cache + '-other', 'usr\\bin\\bash.exe'), source: 'override', bundled: false },
-    { shell: win32.join(cache, 'usr\\bin\\bash.exe'), source: 'fallback', bundled: true },
-    { shell: win32.join(cache, 'usr\\bin\\bash.exe'), override: win32.join(bundle, 'bin\\bash.exe'), source: 'override', bundled: true },
-  ])('logs bundled=$bundled source=$source for $shell', async ({ shell, override, source, bundled }) => {
+    { variant: 'system default', shell: gitBash, source: 'system', bundled: false },
+    { variant: 'missing override', shell: gitBash, override: 'D:\\Missing\\bash.exe', source: 'system', bundled: false },
+    { variant: 'explicit system shell', shell: gitBash, override: gitBash, source: 'override', bundled: false },
+    { variant: 'bundled usr/bin', shell: win32.join(bundle, 'usr\\bin\\bash.exe'), source: 'override', bundled: true },
+    { variant: 'bundled bin', shell: win32.join(bundle, 'bin\\bash.exe'), source: 'override', bundled: true },
+    { variant: 'cached shell', shell: win32.join(cache, 'usr\\bin\\bash.exe'), source: 'override', bundled: true },
+    { variant: 'similarly named directory', shell: win32.join(cache + '-other', 'usr\\bin\\bash.exe'), source: 'override', bundled: false },
+    { variant: 'cached fallback', shell: win32.join(cache, 'usr\\bin\\bash.exe'), source: 'fallback', bundled: true },
+    { variant: 'override mapped to cache', shell: win32.join(cache, 'usr\\bin\\bash.exe'), override: win32.join(bundle, 'bin\\bash.exe'), source: 'override', bundled: true },
+  ])('logs bundled=$bundled source=$source for $variant', async ({ shell, override, source, bundled }) => {
     vi.mocked(app.getPath).mockReturnValue('D:\\User Data');
     vi.stubEnv('KIMI_SHELL_PATH', override ?? (source === 'override' ? shell : undefined));
     const info = vi.spyOn(log, 'info').mockImplementation(() => {});

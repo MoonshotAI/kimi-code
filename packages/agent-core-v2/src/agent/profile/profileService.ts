@@ -606,11 +606,19 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     const thinking = this.resolveThinkingState(model, snapshot);
     const thinkingConfig = this.config.get<ThinkingConfig>(THINKING_SECTION);
     const overrides = this.config.get<ModelOverrides>('modelOverrides');
+    const stream = overrides?.stream;
+    if (stream !== undefined && typeof stream !== 'boolean') {
+      throw new Error2(
+        ErrorCodes.CONFIG_INVALID,
+        `modelOverrides.stream must be a boolean, got ${JSON.stringify(stream)}.`,
+      );
+    }
     const sampling: LlmSampling = {
       temperature: overrides?.temperature,
       topP: overrides?.topP,
     };
     return {
+      ...(stream === undefined ? {} : { protocol: { stream } }),
       model: {
         cacheKey: this.sessionContext.sessionId,
         sampling:

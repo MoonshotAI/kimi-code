@@ -18,7 +18,12 @@ it('recognizes the tool identity rather than text in the approval message', () =
   expect(buildApprovalBlock({ ...request, toolName: 'mcp__other__run' })).toEqual({ kind: 'generic', summary: request.action });
 });
 
-it.each([null, 'invalid', [], undefined])('handles missing or malformed browser approval arguments: %j', detail => {
+it.each([
+  { variant: 'null', detail: null },
+  { variant: 'invalid string', detail: 'invalid' },
+  { variant: 'empty array', detail: [] },
+  { variant: 'undefined', detail: undefined },
+])('handles $variant browser approval arguments', ({ detail }) => {
   expect(buildApprovalBlock({ ...request, display: { kind: 'generic', detail } })).toEqual({ kind: 'browser', input: {} });
 });
 

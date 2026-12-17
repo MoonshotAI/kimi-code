@@ -164,6 +164,13 @@ const towerToggleEnabled = computed(
 const towerLockedByEnv = computed(() => towerFeature.value?.source === 'env');
 const towerLocked = computed(() => towerLockedByEnv.value || labProfilePending.value);
 
+const autoReviewFeature = computed(() => findExperimentalFeature('auto_review'));
+const autoReviewToggleEnabled = computed(
+  () => autoReviewFeature.value?.enabled ?? configStore().experimentalFlags['auto_review'] === true,
+);
+const autoReviewLockedByEnv = computed(() => autoReviewFeature.value?.source === 'env');
+const autoReviewLocked = computed(() => autoReviewLockedByEnv.value || labProfilePending.value);
+
 async function onBetaMasterChange(on: boolean): Promise<void> {
   if (on) {
     const confirmed = await confirm({
@@ -224,6 +231,21 @@ async function onSidebarTabsChange(on: boolean): Promise<void> {
 async function onTowerChange(on: boolean): Promise<void> {
   if (await configStore().setExperimentalFlag('tower', on)) {
     track('settings_changed', { key: 'tower', value: on ? 'on' : 'off', source_panel: 'settings' });
+  }
+}
+
+async function onAutoReviewChange(on: boolean): Promise<void> {
+  if (await configStore().setExperimentalFlag('auto_review', on)) {
+    track('settings_changed', { key: 'auto-review', value: on ? 'on' : 'off', source_panel: 'settings' });
+    if (on && showAutoReviewFallbackNotice.value) {
+      void confirm({
+        title: t('settings.lab.autoReviewFallbackNoticeTitle'),
+        message: t('settings.lab.autoReviewFallbackNoticeMessage'),
+        confirmLabel: t('settings.lab.autoReviewFallbackNoticeConfirm'),
+        variant: 'primary',
+        hideCancel: true,
+      });
+    }
   }
 }
 
@@ -659,6 +681,15 @@ const secondaryModelEffort = computed(
 
 const modelInfoById = computed(() =>
   Object.fromEntries((props.models ?? []).map((model) => [model.id, model])),
+);
+
+const effectiveConfig = computed(() => configStore().config ?? props.config ?? null);
+const hasConfiguredAutoReview = computed(() => {
+  const model = effectiveConfig.value?.autoReview?.model;
+  return typeof model === 'string' && model.trim().length > 0;
+});
+const showAutoReviewFallbackNotice = computed(
+  () => !signedIn.value && !hasConfiguredAutoReview.value,
 );
 
 async function setSecondaryModel(value: { model: string | null; effort?: string }): Promise<void> {
@@ -1575,6 +1606,21 @@ defineExpose({ confirmDiscard });
                 @update:model-value="onTowerChange"
               />
             </label>
+            <label class="row">
+              <span class="rlabel">
+                {{ t('settings.lab.autoReview') }}
+                <span class="hint">{{ t('settings.lab.autoReviewHint') }}</span>
+                <span v-if="autoReviewLockedByEnv && autoReviewFeature" class="hint">
+                  {{ t('settings.lab.lockedByEnv', { env: autoReviewFeature.env }) }}
+                </span>
+              </span>
+              <Switch
+                :model-value="autoReviewToggleEnabled"
+                :disabled="autoReviewLocked"
+                :label="t('settings.lab.autoReview')"
+                @update:model-value="onAutoReviewChange"
+              />
+            </label>
             </div>
           </section>
         </section>
@@ -1703,7 +1749,7 @@ defineExpose({ confirmDiscard });
   box-sizing: border-box;
 }
 .settings-region-header { justify-content: flex-end; padding-right: var(--space-5); }
-.settings-tabs-header { padding-inline: var(--space-3); }
+.settings-tabs-header { padding-inline: var(--space-3); flex: none; }
 .settings-dialog-title {
   margin: 0;
   font-family: var(--font-ui);
@@ -1719,17 +1765,24 @@ defineExpose({ confirmDiscard });
   width: 184px;
   padding: 0 var(--space-2) var(--space-2);
   gap: 2px;
-  overflow-y: auto;
+  min-height: 0;
+  overflow: hidden;
   border-right: var(--p-hairline) solid var(--color-line);
   grid-area: tabs;
 }
 .settings-tab-list {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 2px;
+  min-height: 0;
+  overflow-y: auto;
+  padding-block: var(--p-focus-ring-w);
+  margin-block: calc(-1 * var(--p-focus-ring-w));
 }
 .tab {
   display: flex;
+  flex: none;
   align-items: center;
   gap: var(--space-2);
   text-align: left;
@@ -1895,8 +1948,8 @@ defineExpose({ confirmDiscard });
   }
   .settings-tabs {
     width: auto;
+    min-width: 0;
     padding: 0;
-    overflow-x: visible;
     border-right: none;
     border-bottom: var(--p-hairline) solid var(--color-line);
   }
@@ -1904,14 +1957,16 @@ defineExpose({ confirmDiscard });
     padding: var(--space-3);
   }
   .settings-tab-list {
+    flex: none;
     flex-direction: row;
     gap: var(--space-1);
     overflow-x: auto;
     padding: 0 var(--space-3) var(--space-2);
+    margin-block: 0;
   }
   .settings-region-header { padding: var(--space-3); }
   .body { padding-inline: var(--space-3); }
-  .tab { white-space: nowrap; flex: none; }
+  .tab { white-space: nowrap; }
   .row {
     align-items: flex-start;
     flex-direction: column;

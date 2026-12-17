@@ -17,15 +17,12 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
     ...actual,
     useKimiWebClient: () => ({
       activeSessionId: clientState.activeSessionId!,
-      activeWorkspaceId: vue.ref('ws-1'),
-      visibleWorkspace: vue.ref(null),
       activeSessionEnvironment: vue.ref('local'),
       activity: vue.ref('idle'),
       working: vue.ref(false),
       isStartingFirstPrompt: vue.ref(false),
       inFlight: vue.ref(false),
       queued: vue.ref([]),
-      searchFiles: vi.fn(async () => []),
       uploadImage: vi.fn(),
       status: vue.ref({}),
       thinking: vue.ref('high'),
@@ -62,7 +59,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
 
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
-import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
+import { createFakeKimiWebApi, showOnlyWorkspace } from '@moonshot-ai/app-client/testing';
 import { useInlineSlashTrigger } from '@moonshot-ai/app-client/composables';
 import { liveComposerEditorFor, runComposerMenuEdit, type ComposerEditorApi } from '@moonshot-ai/app-composer/runtime';
 import Composer from '../src/composer/Composer.vue';
@@ -113,6 +110,7 @@ function pressKey(key: string): void {
 }
 
 beforeEach(() => {
+  showOnlyWorkspace('ws-1');
   mobileViewport = false;
   const createStorage = (): Storage => {
     const storage = new Map<string, string>();
@@ -281,9 +279,9 @@ describe('Composer inline slash menu', () => {
     ed.replaceTextRange({ start: 0, end: 0 }, trigger);
     await nextTick();
     const names = optionNames();
-    expect(names).toContain('clear');
+    expect(names).toContain('new');
     expect(names).toContain('plan');
-    expect(names).toContain('status');
+    expect(names).toContain('compact');
     expect(names).toContain('review');
     expect(names).toContain('release-notes');
   });
@@ -522,12 +520,12 @@ describe('Composer inline slash menu', () => {
 
     ed.replaceTextRange({ start: 0, end: ed.getText().length }, '/');
     await nextTick();
-    expect(optionNames()).toContain('clear');
+    expect(optionNames()).toContain('new');
     expect(optionNames()).toContain('review');
 
     ed.replaceTextRange({ start: 0, end: ed.getText().length }, '、');
     await nextTick();
-    expect(optionNames()).toContain('clear');
+    expect(optionNames()).toContain('new');
     expect(optionNames()).toContain('review');
   });
 

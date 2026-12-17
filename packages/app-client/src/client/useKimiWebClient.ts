@@ -2,9 +2,10 @@
 import { computed, h, ref, watch, watchEffect, type Component } from 'vue';
 import { formatDuration as formatTaskDuration } from '@moonshot-ai/app-core/lib';
 import { getClientApi } from './api';
+import { recoverConnection } from './connectionRecovery';
 import { t } from './deps';
 import { notifySessionDeleted, notifySessionDestroyed, notifyWorkspaceDestroyed } from './sessionLifecycle';
-import { traceClientEvent, traceKeyEvent } from '../lib/trace';
+import { traceKeyEvent } from '../lib/trace';
 import { dismissToastByKey, nextToastKey, onToast, toast, toastReplaceRevision } from './toast';
 import { planAdminBatchToast, undoBatchDirectionOf, type AdminBatchToastPlan } from './adminBatchToast';
 import type { ToastOptions } from '@moonshot-ai/app-ui';
@@ -92,6 +93,7 @@ import {
 } from '@moonshot-ai/app-core/conversation';
 import { useAppearance, useHostProfile, useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core/composables';
 import { shouldNotifyCompletion } from '../composables/useNotification';
+import { settleDraftInputHistory } from '../composables/useInputHistory';
 import { notificationsStore } from '../stores/notifications';
 import { promptAttachmentToTurnAttachment, queuedContentAttachment } from './attachmentsToContent';
 import { useModelProviderState, type PersistSessionProfilePatch } from './useModelProviderState';
@@ -108,18 +110,14 @@ import { sessionReadScope, workspaceReadScope } from './observationScope';
 import { createSessionActions } from './sessionActions';
 import { usePromptPipeline } from './usePromptPipeline';
 import { createChatMcpAutoOpen } from '../composables/chatMcpAuthorization';
-import { useApprovalActions } from '../composables/useApprovalActions';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
 import { useGoalActions } from '../composables/useGoalActions';
 import { usePinnedOrdering } from '../composables/usePinnedOrdering';
 import { useSessionInfo } from '../composables/useSessionInfo';
-import { useTaskActions } from '../composables/useTaskActions';
 import { useWarningActions } from '../composables/useWarningActions';
 import { useWorkspaceFiles } from '../composables/useWorkspaceFiles';
-import { useFileDiffs } from '../composables/useFileDiffs';
 import { useWorkspaceTrustActions } from '../composables/useWorkspaceTrustActions';
 import { useWorkspaceLoader } from '../composables/useWorkspaceLoader';
-import { useDeviceFs } from '../composables/useDeviceFs';
 import { useWorkspaceActions } from '../composables/useWorkspaceActions';
 import { useWorkspaceNavigation, type WorkspaceNavigation } from '../composables/useWorkspaceNavigation';
 import { useWorkspaceLifecycle } from '../composables/useWorkspaceLifecycle';
@@ -191,7 +189,6 @@ import type {
   AppTask,
   AppTurnError,
   AppTurnRetry,
-  AppWarning,
   ApprovalDecision,
   KimiEventHandlers,
   KimiEventMeta,
@@ -218,7 +215,6 @@ import type {
   ChatTurn,
   ConnectionState,
   ConversationStatus,
-  DiffViewLine,
   PermissionMode,
   QueuedPromptView,
   Session,
@@ -281,24 +277,10 @@ function onUnreadStorageChange(event: StorageEvent): void {
   }
 }
 
-function recoverStaleConnection(): void {
-  const conn = getEventConn();
-  if (conn !== null && conn.health().stale) {
-    traceKeyEvent('ws:stale-reconnect', {
-      sessionId: sessionsStore().activeSessionId,
-      status: 'stale',
-    });
-    traceClientEvent('ws: stale socket on focus, reconnecting', {
-      activeSessionId: sessionsStore().activeSessionId,
-    });
-    conn.reconnect();
-  }
-}
-
 function onDocumentVisibilityChange(): void {
   if (document.visibilityState !== 'visible') return;
   clearActiveUnread();
-  recoverStaleConnection();
+  recoverConnection();
 }
 
 function listenToPageEvents(): () => void {
@@ -306,15 +288,17 @@ function listenToPageEvents(): () => void {
   const hasDocument = typeof document !== 'undefined';
   if (hasWindow) {
     window.addEventListener('storage', onUnreadStorageChange);
-    window.addEventListener('focus', recoverStaleConnection);
-    window.addEventListener('online', recoverStaleConnection);
+    window.addEventListener('focus', recoverConnection);
+    window.addEventListener('online', recoverConnection);
+    window.addEventListener('pageshow', recoverConnection);
   }
   if (hasDocument) document.addEventListener('visibilitychange', onDocumentVisibilityChange);
   return () => {
     if (hasWindow) {
       window.removeEventListener('storage', onUnreadStorageChange);
-      window.removeEventListener('focus', recoverStaleConnection);
-      window.removeEventListener('online', recoverStaleConnection);
+      window.removeEventListener('focus', recoverConnection);
+      window.removeEventListener('online', recoverConnection);
+      window.removeEventListener('pageshow', recoverConnection);
     }
     if (hasDocument) document.removeEventListener('visibilitychange', onDocumentVisibilityChange);
   };
@@ -323,34 +307,22 @@ function listenToPageEvents(): () => void {
 function setActiveSessionId(id: string | undefined): void {
   sessionReadScope.activate(id);
   consumeDraftPromotionOnSessionChange(id);
+  settleDraftInputHistory(id, {
+    workspaceId: activeWorkspaceId.value ?? undefined,
+    starting: promptStore().isStartingFirstPrompt,
+  });
   if (id === undefined) permissionsStore().enterDraft();
   sessionsStore().setActiveSessionId(id);
 }
 
-const { respondApproval, respondQuestion, dismissQuestion } = useApprovalActions();
-const { cancelTask, detachTask } = useTaskActions();
 const { refresh: refreshSessionInfo } = useSessionInfo();
 const { pushOperationFailure, refreshSessionWarnings } = useWarningActions();
-const {
-  loadGitStatus,
-  refreshFileTree,
-  observeSessionMoves,
-  searchFiles,
-  readHostFileContent,
-  readWorkspaceFileBlob,
-  probeWorkspacePath,
-  getFileDownloadUrl,
-  openWorkspaceFile,
-  revealWorkspaceFile,
-  resolveImageUrl,
-} = useWorkspaceFiles();
-const { readFileContent, loadFileDiff } = useFileDiffs();
+const { loadGitStatus, refreshFileTree, observeSessionMoves, resolveImageUrl } = useWorkspaceFiles();
 const {
   ensureWorkspaceTrust: requestWorkspaceTrust,
   trustWorkspace: grantWorkspaceTrust,
 } = useWorkspaceTrustActions(t);
 const { loadWorkspaces, observeUnseenWorkspaces } = useWorkspaceLoader();
-const { getFsHome } = useDeviceFs();
 const {
   activeWorkspaceId,
   visibleWorkspace,
@@ -364,7 +336,6 @@ const {
   sessionsForView,
   flatSessionsAll,
   unpinnedFlatSessionsAll: sidebarFlatSessionsAll,
-  workspaceGroups,
   pendingBySession,
   isMainTurnActive,
   recentSessionsForWorkspace: recentSessionRows,
@@ -374,16 +345,7 @@ const {
   loadMoreFlatSessions: loadMoreFlatSessionPages,
   ensureSidebarFlatSessions: ensureSidebarFlatSessionPages,
 } = useFlatSessions();
-const {
-  pinSession,
-  unpinSession,
-  unpinSessions,
-  togglePinSession,
-  pinWorkspace,
-  unpinWorkspace,
-  togglePinWorkspace,
-  reorderPinned,
-} = usePinnedOrdering();
+const { unpinSession, unpinSessions, unpinWorkspace } = usePinnedOrdering();
 
 function forgetSession(sessionId: string): void {
   sessionReadScope.forget(sessionId);
@@ -2166,7 +2128,6 @@ const queued = computed<QueuedPromptView[]>(() => {
   return [...local, ...mirrored];
 });
 
-const warnings = computed<AppWarning[]>(() => warningsStore().warnings);
 
 const questions = computed<UIQuestion[]>(() => {
   const sid = sessionsStore().activeSessionId;
@@ -2261,13 +2222,6 @@ const status = computed<ConversationStatus>(() => {
     cwd: activeSession?.cwd ?? '',
     isGitRepo: gitInfo.value !== null,
   };
-});
-
-const fileDiff = computed<DiffViewLine[]>(() => filesStore().fileDiffLines);
-
-const sessionCost = computed<number>(() => {
-  const activeSession = sessionsStore().sessions.find((s) => s.id === sessionsStore().activeSessionId);
-  return activeSession?.usage.totalCostUsd ?? 0;
 });
 
 const presetCatalogProviders = computed<AppCatalogProvider[]>(() => modelsStore().catalogProviders);
@@ -3548,9 +3502,6 @@ export function useKimiWebClient() {
     sessions,
     activeSessionId,
 
-    workspacesView,
-    visibleWorkspace,
-    activeWorkspaceId,
     sessionMentionsAvailable,
     sessionMentionCandidates,
     searchSessionMentions,
@@ -3559,8 +3510,6 @@ export function useKimiWebClient() {
     activeWorkspaceTrust,
     activeWorkspaceTrustError,
     activeWorkspaceTrustLoading,
-    sessionsForView,
-    workspaceGroups,
     flatSessions,
     flatSessionsHasMore: flatListHasMore,
     flatSessionsLoadingMore: computed(() => sessionListStore().flatSessionsLoadingMore),
@@ -3574,7 +3523,6 @@ export function useKimiWebClient() {
     draftEntry: computed(() => promptStore().draftEntry),
     draftEntryNonce: computed(() => promptStore().draftEntryNonce),
     mainView: computed(() => sessionShellStore().mainView),
-    pendingBySession,
     unreadBySession,
 
     turns,
@@ -3593,16 +3541,6 @@ export function useKimiWebClient() {
     compaction,
     status,
     unavailableModelBySession: computed(() => sessionRuntimeStore().unavailableModelBySession),
-    sessionCost,
-    fileDiff,
-    selectedDiffPath: computed(() => filesStore().selectedDiffPath),
-    selectedDiffRoot: computed(() => filesStore().selectedDiffRoot),
-    fileDiffLoading: computed(() => filesStore().fileDiffLoading),
-    fileDiffLoadedSeq: computed(() => filesStore().fileDiffLoadedSeq),
-    fileDiffLoadStartedSeq: computed(() => filesStore().fileDiffLoadStartedSeq),
-    fileDiffRefreshing: computed(() => filesStore().fileDiffRefreshing),
-    fileDiffTexts: computed(() => filesStore().fileDiffTexts),
-    fileDiffEmptyFile: computed(() => filesStore().fileDiffEmptyFile),
     changes,
     gitInfo,
     pendingApprovals,
@@ -3670,7 +3608,6 @@ export function useKimiWebClient() {
     acceptPromptPrediction: (key: 'tab' | 'right') => promptPredictionController.accept(key),
     handlePromptPredictionInput: () => promptPredictionController.handleInput(),
     handlePromptPredictionSubmit: (text: string) => promptPredictionController.handleSubmit(text),
-    warnings,
     questions,
     activity,
     turnActive,
@@ -3777,7 +3714,6 @@ export function useKimiWebClient() {
     getDraftPromotion,
     addWorkspaceByPath,
     createWorkspace,
-    getFsHome,
 
     sendPrompt: promptPipeline.sendPrompt,
     wouldEnqueuePrompt: promptPipeline.wouldEnqueuePrompt,
@@ -3808,14 +3744,6 @@ export function useKimiWebClient() {
     recreateSessionWorktree: (sessionId: string) => promptPipeline.runSessionWorktreeAction(sessionId, 'recreate'),
     deleteSession: sessionListStore().deleteSessionWithOptions,
     continueSession: promptPipeline.continueSession,
-    respondApproval,
-    respondQuestion,
-    dismissQuestion,
-    pendingQuestionActions: approvalsStore().pendingQuestionActions,
-    pendingApprovalActions: approvalsStore().pendingApprovalActions,
-    cancelTask,
-    pendingTaskCancellations: tasksStore().pendingTaskCancellations,
-    detachTask,
     agentRunningOf: (sessionId: string, agentId: string) => agentStatesStore().running(sessionId, agentId),
     watchTaskOutput: taskOutputStream.watch,
     unwatchTaskOutput: taskOutputStream.unwatch,
@@ -3836,12 +3764,6 @@ export function useKimiWebClient() {
     deleteWorkspace,
     reorderWorkspaces,
     setWorkspaceSortMode,
-    pinWorkspace,
-    togglePinWorkspace,
-    reorderPinned,
-    pinSession,
-    unpinSession,
-    togglePinSession,
     archiveSession: sessionListStore().archiveSession,
     exportSession: sessionActions.exportSession,
     restoreSession: sessionListStore().restoreSession,
@@ -3861,18 +3783,6 @@ export function useKimiWebClient() {
 
     unqueue: promptPipeline.unqueue,
     reorderQueue: promptPipeline.reorderQueue,
-    searchFiles,
-    loadGitStatus,
-    loadFileDiff,
-    clearFileDiff: filesStore().clearFileDiff,
-
-    readFileContent,
-    readHostFileContent,
-    readWorkspaceFileBlob,
-    probeWorkspacePath,
-    getFileDownloadUrl,
-    openWorkspaceFile,
-    revealWorkspaceFile,
     resolveImageUrl,
 
     loadModels: modelProvider.loadModels,

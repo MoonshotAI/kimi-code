@@ -5,7 +5,9 @@ import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 import type { AgentToolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';
 import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 import type { ToolExecutionOrigin } from '#/tool/toolContract';
+import type { ApprovalReviewDetail } from '#/features/interaction/approval';
 
+export type { ApprovalReviewDetail };
 export type PermissionMode = 'manual' | 'yolo' | 'auto';
 
 export interface ApprovalRequest {
@@ -14,6 +16,7 @@ export interface ApprovalRequest {
   toolName: string;
   action: string;
   display: ToolInputDisplay;
+  approvalDetail?: ApprovalReviewDetail;
 }
 
 export interface ApprovalResponse {
@@ -52,11 +55,14 @@ export type PermissionPolicyResolution =
   | PermissionPolicyResult
   | { readonly kind: 'result'; readonly result: AgentToolResultData };
 
+export type AskReviewable = 'never' | 'auto' | 'always';
+
 export type PermissionPolicyResult =
   | {
       readonly kind: 'approve';
       readonly reason?: PermissionDecisionReason;
       readonly executionMetadata?: unknown;
+      readonly unconditional?: boolean;
     }
   | {
       readonly kind: 'deny';
@@ -65,11 +71,12 @@ export type PermissionPolicyResult =
     }
   | {
       readonly kind: 'ask';
+      readonly reviewable: AskReviewable;
       readonly reason?: PermissionDecisionReason;
+      readonly approvalDetail?: ApprovalReviewDetail;
       readonly resolveApproval?: (
         result: ApprovalResponse,
       ) => PermissionPolicyResolution | undefined;
-      readonly resolveError?: (error: unknown) => PermissionPolicyResolution | undefined;
       readonly resolveNonInteractive?: () => Exclude<
         PermissionPolicyResolution,
         { readonly kind: 'ask' }
@@ -85,6 +92,7 @@ export type PermissionPolicyDecision = PermissionPolicyResult | PermissionPolicy
 
 export interface PermissionPolicyEvaluationState {
   readonly fallbackReason?: PermissionDecisionReason;
+  readonly mode?: PermissionMode;
 }
 
 export interface PermissionPolicy {

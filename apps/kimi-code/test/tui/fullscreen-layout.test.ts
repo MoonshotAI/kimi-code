@@ -561,17 +561,19 @@ describe('fullscreen layout', () => {
     const { state, vt } = await mountFullscreen();
     const alt = state.ui as TuiAltScreen;
     const takeover = beginScreenTakeover(alt, new Text('temporary viewer', 0, 0));
-    const render = vi.spyOn(state.transcriptContainer, 'render');
-    state.transcriptContainer.addChild(new Text('body\n'.repeat(40), 0, 0));
+    const body = new Text('body\n'.repeat(40), 0, 0);
+    const renderBody = vi.spyOn(body, 'render');
+    state.transcriptContainer.addChild(body);
     alt.renderNow();
     await vt.flush();
-    expect(vt.getViewport()[0]).toContain('temporary viewer');
-    expect(render).not.toHaveBeenCalled();
+    expect(screenRows(vt)).toEqual(['temporary viewer', ...Array<string>(HEIGHT - 1).fill('')]);
+    expect(renderBody).not.toHaveBeenCalled();
     endScreenTakeover(alt, takeover);
     alt.renderNow();
     await vt.flush();
-    expect(render).toHaveBeenCalled();
+    expect(screenRows(vt).some((row) => row.trim() === 'body')).toBe(true);
     expect(vt.getViewport().some((line) => line.includes('temporary viewer'))).toBe(false);
+    expect(renderBody).toHaveBeenCalled();
     alt.stop();
   });
 
