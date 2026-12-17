@@ -1362,7 +1362,7 @@ body.m-duo-wide .global-preview.mobile.expanded {
 .app.mobile .tool-line .tl-head .tl-lead .tl-name {
   flex-shrink: 0;
   min-width: 0;
-  max-width: 50%;
+  max-width: 160px;
   overflow-x: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
