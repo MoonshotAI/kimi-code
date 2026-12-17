@@ -1,5 +1,5 @@
 import assert from "node:assert";
-import { describe, it } from "node:test";
+import { after, before, describe, it } from "node:test";
 import { indexedColor, rgbColor } from "../src/colors.ts";
 import { CellAttr, CellBuffer, cellColor } from "../src/dom/cell-buffer.ts";
 import { Dialog } from "../src/dom/dialog.ts";
@@ -9,6 +9,7 @@ import { layoutDocument } from "../src/dom/layout.ts";
 import { DocumentPointer, hitTest, type PointerInput } from "../src/dom/pointer.ts";
 import { Popover } from "../src/dom/popover.ts";
 import { Span, TextBlock } from "../src/dom/text.ts";
+import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
 
 function createDocument(columns: number, rows: number) {
 	const document = new TuiDocument({ requestRender: () => {} });
@@ -33,6 +34,9 @@ function dialogWith(...lines: string[]): Dialog {
 }
 
 describe("Dialog", () => {
+	before(() => setCapabilities({ images: null, trueColor: true, hyperlinks: true }));
+	after(() => resetCapabilitiesCache());
+
 	it("shows centered over the page, as large as its content, until it closes", () => {
 		const { document, render } = createDocument(12, 5);
 		const dialog = dialogWith("ab", "cd");

@@ -165,7 +165,7 @@ describe("TuiDomScreen colors", () => {
 	const colorQueries = (tui: TestTui) => tui.writes.join("").match(COLOR_QUERY)?.length ?? 0;
 
 	it("mixes colors with an opacity with the background the terminal reports, asked again when it turns light or dark", async () => {
-		const tui = new TestTui(4, 1);
+		const tui = new TestTui(4, 1, { colorMode: "truecolor" });
 		const block = new TextBlock("ab");
 		block.style.backgroundColor = withAlpha(rgbColor(200, 0, 0), 0.25);
 		tui.document.root.append(block);
