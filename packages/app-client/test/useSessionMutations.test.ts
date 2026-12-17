@@ -8,7 +8,21 @@ import { useSessionMutations } from '../src/composables/useSessionMutations';
 import { permissionsStore } from '../src/stores/permissions';
 import { sessionsStore } from '../src/stores/sessions';
 import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
+import { showOnlyWorkspace } from '../src/testing/workspaceViews';
 import { appSession } from '../src/testing/worktreeFixtures';
+
+const inputHistory = vi.hoisted(() => ({ settled: [] as Array<{ id: string | undefined; draft: unknown; promotion: unknown }> }));
+
+vi.mock('../src/composables/useInputHistory', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/composables/useInputHistory')>();
+  const { getDraftPromotion: promotionNow } = await import('../src/client/draftPromotion');
+  return {
+    ...actual,
+    settleDraftInputHistory: (id: string | undefined, draft?: unknown) => {
+      inputHistory.settled.push({ id, draft, promotion: promotionNow() });
+    },
+  };
+});
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -24,6 +38,8 @@ afterEach(() => {
   resetObservationScopes();
   sessionsStore().setSessions([]);
   sessionsStore().setActiveSessionId(undefined);
+  showOnlyWorkspace(null);
+  inputHistory.settled = [];
 });
 
 describe('useSessionMutations', () => {
@@ -46,6 +62,18 @@ describe('useSessionMutations', () => {
     expect(sessionsStore().activeSessionId).toBeUndefined();
     expect(getDraftPromotion()).toBeNull();
     expect(permissionsStore().draftPick).toBeUndefined();
+  });
+
+  it('settles the draft prompt history of the open project once the draft promotion is resolved', () => {
+    showOnlyWorkspace('ws');
+    markDraftPromotion({ workspaceId: 'ws', sessionId: 'other' });
+    const { setActiveSessionId } = useSessionMutations();
+
+    setActiveSessionId('created');
+
+    expect(inputHistory.settled).toEqual([
+      { id: 'created', draft: { workspaceId: 'ws', starting: false }, promotion: null },
+    ]);
   });
 
   it('refreshes a session row once while any caller has a refresh in flight and keeps a title renamed meanwhile', async () => {

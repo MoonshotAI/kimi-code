@@ -13,6 +13,7 @@ import { Emitter, Event, type IWaitUntil } from '#/_base/event';
 import type { LogContext, LogLevel } from '#/_base/log/log';
 import { ILogOptions } from '#/_base/log/logConfig';
 import { drainLogCloses } from '#/_base/log/logService';
+import { parseBooleanEnv } from '#/_base/utils/env';
 import type { Promisable, PromisifyMethods } from '#/_base/utils/types';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
 import { type AgentModelInstanceOf } from '#/agent/agentContext/agentSpace';
@@ -3112,6 +3113,7 @@ function configWithEnvOverrides(config: KimiConfig): KimiConfig {
   const topP = parseEnvFloat(process.env['KIMI_MODEL_TOP_P']);
   const forcedEffort = process.env['KIMI_MODEL_THINKING_EFFORT']?.trim();
   const thinkingKeep = process.env['KIMI_MODEL_THINKING_KEEP']?.trim();
+  const stream = parseBooleanEnv(process.env['KIMI_CODE_MODEL_STREAM']);
   const cron = cronEnvOverrides(asMutableRecord(config['cron']));
   if (
     maxCompletionTokens === undefined &&
@@ -3119,6 +3121,7 @@ function configWithEnvOverrides(config: KimiConfig): KimiConfig {
     topP === undefined &&
     (forcedEffort === undefined || forcedEffort.length === 0) &&
     (thinkingKeep === undefined || thinkingKeep.length === 0) &&
+    stream === undefined &&
     cron === undefined
   ) {
     return config;
@@ -3136,6 +3139,7 @@ function configWithEnvOverrides(config: KimiConfig): KimiConfig {
   if (maxCompletionTokens !== undefined) {
     modelOverrides['maxCompletionTokens'] = maxCompletionTokens;
   }
+  if (stream !== undefined) modelOverrides['stream'] = stream;
   return {
     ...config,
     cron: cron ?? config['cron'],
