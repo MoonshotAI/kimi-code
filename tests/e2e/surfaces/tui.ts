@@ -1324,10 +1324,18 @@ function noGroups(): boolean {
 
 const PLAIN_VIEW: ReadingView = { isGroup: noGroups, whole: (shown) => Promise.resolve(shown) };
 
-function markedHeads(screen: Screen): string[] {
+export function markedHeads(screen: Screen): string[] {
   return blocksOf(screen)
     .filter((block) => block.mark === DONE_MARK)
     .map((block) => block.head);
+}
+
+export function expandedGroup(marked: ReadonlySet<string>): IsGroup {
+  return block => block.mark === DONE_MARK && isGroupTitle(block.head) && !marked.has(block.head);
+}
+
+export function toolGroupsFolded(screen: Screen, isGroup: IsGroup): boolean {
+  return screen.input !== 'none' && screen.transcript.some(row => row.trim() !== '') && !blocksOf(screen).some(isGroup);
 }
 
 function shownGroups(blocks: readonly Block[], isGroup: IsGroup): ShownGroup[] {
@@ -3622,11 +3630,11 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     let markedWhole = false;
     let unfolded = false;
     const view: ReadingView = {
-      isGroup: (block) => block.mark === DONE_MARK && isGroupTitle(block.head) && !marked.has(block.head),
+      isGroup: expandedGroup(marked),
       whole: async (shown, reached) => {
         if (reached(shown) && settledBefore) return shown;
         if (!markedWhole) {
-          await this.toggleDetails('the tool calls to fold for a look at the whole transcript', shown);
+          await this.toggleDetails('the tool calls to fold for a look at the whole transcript', shown, view.isGroup);
           unfolded = false;
           for (const head of markedHeads(await this.readAcrossPages(await this.read(), reached))) marked.add(head);
           markedWhole = true;
@@ -3639,21 +3647,31 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     await this.toggleDetails('the folded tool calls to unfold', collapsed);
     unfolded = true;
     const folded = async (): Promise<void> => {
-      if (unfolded) await this.toggleDetails('the tool calls to fold again', await this.read());
+      if (unfolded) await this.toggleDetails('the tool calls to fold again', await this.read(), view.isGroup);
     };
     let result: T;
     try {
       result = await use(view);
     } catch (error) {
-      await folded().catch(() => undefined);
+      try {
+        await folded();
+      } catch (cleanup) {
+        throw new AggregateError([error, cleanup], 'The action failed and tool details could not be folded again.', { cause: cleanup });
+      }
       throw error;
     }
     await folded();
     return result;
   }
 
-  private async toggleDetails(label: string, shown: Screen): Promise<void> {
-    await this.pressAndSettle(KEYS.toggleDetails, label, shown, (screen) => rowsAfterLatestUserMessage(screen).join('\n'), this.turnOver(shown));
+  private async toggleDetails(label: string, shown: Screen, folding?: IsGroup): Promise<void> {
+    const idle = this.turnOver(shown);
+    if (folding && !idle && blocksOf(shown).some(folding)) {
+      this.write(KEYS.toggleDetails);
+      await this.wait(label, screen => toolGroupsFolded(screen, folding) ? true : undefined);
+      return;
+    }
+    await this.pressAndSettle(KEYS.toggleDetails, label, shown, (screen) => rowsAfterLatestUserMessage(screen).join('\n'), idle);
   }
 
   private async pressAndSettle(key: string, label: string, shown: Screen, rowsOf: (screen: Screen) => string, idle: boolean): Promise<Screen | undefined> {
