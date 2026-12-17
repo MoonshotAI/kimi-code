@@ -18,7 +18,9 @@ kimi <subcommand> [options]
 | `--session [id]` | `-S` | 恢复一个会话。带 ID 时直接打开指定会话；不带 ID 时进入交互式选择器 |
 | `--continue` | `-c` | 继续当前工作目录下最近一次的会话，无需手动指定 ID |
 | `--model <model>` | `-m` | 为本次启动指定模型别名。省略时新会话使用配置文件中的 `default_model` |
-| `--prompt <prompt>` | `-p` | 非交互执行单次 prompt，并把 Assistant 输出流式写到 stdout。该模式不会打开 TUI |
+| `--prompt [prompt]` | `-p` | 非交互执行单次 prompt，并把 Assistant 输出流式写到 stdout。可直接传入文本，或配合 `--stdin`、`--file` 读取。该模式不会打开 TUI |
+| `--stdin` | | 从 `stdin`（标准输入，程序读取管道或键盘输入的通道）读取 prompt 直到输入结束。仅可与 `--prompt` 一起使用 |
+| `--file <file-path>` | | 从 UTF-8 文本文件读取 prompt。相对路径按当前工作目录解析。仅可与 `--prompt` 一起使用 |
 | `--output-format <format>` | | 设置非交互输出格式，支持 `text` 与 `stream-json`。仅可与 `--prompt` 一起使用，默认 `text` |
 | `--yolo` | `-y` | 以 "Ask When Needed" 模式启动：常规修改和命令自动完成；高危操作、提问和计划仍会问你 |
 | `--auto` | | 以 "Never Ask" 模式启动：所有操作和判断自动完成，只有 Plan 模式下的计划会等你审阅 |
@@ -44,6 +46,8 @@ kimi <subcommand> [options]
 - `--yolo` 和 `--auto` 互斥——两种权限模式互斥
 - `--prompt` 不能与 `--yolo`、`--auto` 或 `--plan` 同时使用——非交互模式固定使用 `auto` 权限
 - `--output-format` 只能与 `--prompt` 一起使用
+- `--stdin` 和 `--file` 只能与 `--prompt` 一起使用
+- 行内 prompt 文本、`--stdin`、`--file` 三者互斥——每次只能指定一种 prompt 来源
 - `--environment` 不能与 `--session`/`--continue` 组合——环境在会话创建时绑定，恢复会话时会自动还原已绑定的环境
 - `--environment-cwd` 必须与 `--environment` 一起使用；两者都只在创建会话时生效，不能与 `--session`/`--continue` 组合
 - `--worktree` 不能与 `--session`、`--continue` 或 `--environment` 组合
@@ -136,6 +140,20 @@ kimi -m kimi-code/kimi-for-coding -p "解释最近一次提交的 diff"
 ::: warning 无人值守自动放行
 `-p` 模式不弹出交互式审批确认，常规文件读写与命令执行默认自动放行；配置文件中的 `deny` 规则仍会照常拦截。
 :::
+
+### 从标准输入或文件读取 prompt
+
+prompt 较长或由其他命令生成时，可以只传 `-p` 而不写行内文本，改用 `--stdin` 或 `--file` 读取。Kimi 会把读取到的内容（包括换行）原样传给模型。
+
+```sh
+# 把其他命令的输出通过管道作为 prompt
+git diff --staged | kimi -p --stdin
+
+# 从文件读取 prompt
+kimi -p --file ./prompts/review.md
+```
+
+行内文本、`--stdin` 和 `--file` 每次只能选一种。如果内容为空或只有空白字符，或者文件读取失败，Kimi 会向 `stderr` 输出错误并以非零退出码（程序结束时返回的状态码，`0` 表示成功）退出，不会向模型发起请求。
 
 ### 结构化输出
 

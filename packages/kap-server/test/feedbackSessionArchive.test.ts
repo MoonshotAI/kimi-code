@@ -62,11 +62,11 @@ describe('SSH feedback session archives', () => {
   });
 
   it.each([
-    { status: 200, headers: { 'content-range': 'bytes 0-2/3' }, body: Buffer.from('abc') },
-    { status: 206, headers: { 'content-range': 'bytes 1-3/4' }, body: Buffer.from('abc') },
-    { status: 206, headers: { 'content-range': 'bytes 0-2/3' }, body: Buffer.from('ab') },
-    { status: 206, headers: { 'content-range': 'bytes 0-2/3', 'content-length': '9' }, body: Buffer.from('abc') },
-  ])('rejects an inconsistent range and removes the remote file', async response => {
+    { reason: 'full response', response: { status: 200, headers: { 'content-range': 'bytes 0-2/3' }, body: Buffer.from('abc') } },
+    { reason: 'wrong range start', response: { status: 206, headers: { 'content-range': 'bytes 1-3/4' }, body: Buffer.from('abc') } },
+    { reason: 'short body', response: { status: 206, headers: { 'content-range': 'bytes 0-2/3' }, body: Buffer.from('ab') } },
+    { reason: 'wrong content length', response: { status: 206, headers: { 'content-range': 'bytes 0-2/3', 'content-length': '9' }, body: Buffer.from('abc') } },
+  ])('rejects an inconsistent range ($reason) and removes the remote file', async ({ response }) => {
     const request = vi.fn<HostSession['request']>()
       .mockResolvedValueOnce(jsonResponse(okEnvelope({ file_id: fileId, size: 3 }, 'example-request')))
       .mockResolvedValueOnce(response)

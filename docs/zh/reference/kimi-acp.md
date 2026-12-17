@@ -40,13 +40,13 @@ Kimi 自己发起回合时（汇报已完成的后台任务、`Stop` hook 拦截
 
 在 `@agentclientprotocol/sdk@1.x` 中，ACP 方法按命名空间组织：`core` 与 `session` 覆盖主 agent 流程，`providers`、`nes`（inline-edit 预测）与 `document`（缓冲区同步）是可选扩展面；客户端侧的 reverse-RPC 方法则分组在 `session`、`fs`、`terminal` 与 `elicitation` 下。
 
-**概览：ACP server 实现了全部 core（3/3）与 session（11/11）agent 侧方法、10/11 客户端 reverse-RPC 方法，以及 `session/set_model` 扩展方法。未实现：`providers/*`、`nes/*`、`document/*` 与 `elicitation/complete`——对这些方法的请求一律返回 `methodNotFound`。**
+**概览：ACP server 实现了全部 core（3/3）与 session（11/11）agent 侧方法、10/11 客户端 reverse-RPC 方法，以及 `session/set_model`、`_session/steering` 扩展方法。未实现：`providers/*`、`nes/*`、`document/*` 与 `elicitation/complete`——对这些方法的请求一律返回 `methodNotFound`。**
 
 ### core agent 侧 — IDE → agent（3 / 3）
 
 | 方法 | 状态 | 说明 |
 | --- | --- | --- |
-| `initialize` | 是 | 版本协商；返回 `agentInfo: { name: 'Kimi Code CLI', version }`、能力矩阵、`authMethods`（一等 `type:'terminal'` 加旧式 `_meta['terminal-auth']` 回退） |
+| `initialize` | 是 | 版本协商；返回 `agentInfo: { name: 'Kimi Code CLI', version }`、能力矩阵、顶层 `_meta.steering.supported: true`、`authMethods`（一等 `type:'terminal'` 加旧式 `_meta['terminal-auth']` 回退） |
 | `authenticate` | 是 | 校验 `method_id='login'`；token 缺失返回 `authRequired (-32000)`，未知 id 返回 `invalidParams (-32602)` |
 | `logout` | 是 | 丢弃托管供应商的 token；后续受限调用会再次返回 `auth_required` |
 
@@ -87,6 +87,7 @@ Kimi 自己发起回合时（汇报已完成的后台任务、`Stop` hook 拦截
 | 方法 | 状态 | 说明 |
 | --- | --- | --- |
 | `session/set_model` | 是 | 从 ACP 0.23 不稳定面保留下来的扩展方法，等价于 `set_config_option({configId:'model'})` |
+| `_session/steering` | 是 | 向正在运行的轮次注入补充消息（对应 TUI 的 `Ctrl-S` steering）。接受 `{ sessionId, prompt }`，运行中返回 `{ outcome: 'injected' }`，原 `session/prompt` 继续保持挂起直到包含该补充的整个轮次结束；无运行中轮次时返回 `{ outcome: 'promptRequired', reason: 'noRunningTurn' }`，不消费输入，由客户端改用 `session/prompt` 发起新轮次 |
 
 上述未列出的方法一律返回 `methodNotFound`。
 

@@ -320,6 +320,13 @@ export interface OverlayBounds {
 	height: number;
 }
 
+export interface ScreenPatch {
+	readonly row: number;
+	readonly col: number;
+	readonly width: number;
+	readonly lines: readonly string[];
+}
+
 /**
  * Handle returned by showOverlay for controlling the overlay
  */
@@ -528,7 +535,7 @@ export function compositeTuiLine(
  * Images beside the overlay stay; on the row holding such an image's sequence the overlay is not
  * drawn, because `compositeTuiLine` passes image lines through.
  */
-function hideImagesUnderOverlay(lines: string[], overlay: OverlayBounds, viewportStart: number): void {
+export function hideImagesUnderOverlay(lines: string[], overlay: OverlayBounds, viewportStart: number): void {
 	if (overlay.height === 0) return;
 	// Kitty images extend downward, so an image line above the viewport can still reach into it.
 	for (let index = Math.max(0, viewportStart - getMaxKittyImageRows()); index < lines.length; index++) {
@@ -546,6 +553,37 @@ function hideImagesUnderOverlay(lines: string[], overlay: OverlayBounds, viewpor
 			lines[index] = stripImageSequences(line);
 		}
 	}
+}
+
+export function overlayViewportStart(lineCount: number, overlays: readonly ScreenPatch[], termHeight: number): number {
+	// Pad to at least terminal height so overlays have screen-relative positions.
+	// Excludes maxLinesRendered: the historical high-water mark caused self-reinforcing
+	// inflation that pushed content into scrollback on terminal widen.
+	let workingHeight = Math.max(lineCount, termHeight);
+	for (const overlay of overlays) workingHeight = Math.max(workingHeight, overlay.row + overlay.lines.length);
+	return workingHeight - termHeight;
+}
+
+export function compositeOverlayPatches(
+	lines: readonly string[],
+	overlays: readonly ScreenPatch[],
+	termWidth: number,
+	termHeight: number,
+): string[] {
+	const viewportStart = overlayViewportStart(lines.length, overlays, termHeight);
+	const result = [...lines];
+	while (result.length < viewportStart + termHeight) result.push("");
+	// Composite each overlay, back to front. Hiding images per overlay also hides images drawn by overlays below it.
+	for (const { row, col, width, lines: overlayLines } of overlays) {
+		hideImagesUnderOverlay(result, { row, col, width, height: overlayLines.length }, viewportStart);
+		for (let i = 0; i < overlayLines.length; i++) {
+			const index = viewportStart + row + i;
+			if (index >= 0 && index < result.length) {
+				result[index] = compositeTuiLine(result[index]!, overlayLines[i]!, col, width, termWidth);
+			}
+		}
+	}
+	return result;
 }
 
 export type TuiMode = "regular" | "fullscreen";
@@ -1570,14 +1608,14 @@ export abstract class TuiBase extends Container implements TUI {
 			this.renderedOverlayLayouts = [];
 			return lines;
 		}
-		const result = [...lines];
+		return compositeOverlayPatches(lines, this.layoutOverlays(termWidth, termHeight), termWidth, termHeight);
+	}
 
+	protected layoutOverlays(termWidth: number, termHeight: number): ScreenPatch[] {
 		for (const entry of this.overlayStack) entry.bounds = undefined;
 
-		// Pre-render all visible overlays and calculate positions
-		const rendered: { entry: OverlayStackEntry; overlayLines: string[]; row: number; col: number; w: number }[] = [];
-		let minLinesNeeded = result.length;
-
+		const patches: ScreenPatch[] = [];
+		const layouts: RenderedOverlayLayout[] = [];
 		const visibleEntries = this.overlayStack.filter((e) => this.isOverlayVisible(e));
 		visibleEntries.sort((a, b) => a.focusOrder - b.focusOrder);
 		for (const entry of visibleEntries) {
@@ -1598,46 +1636,16 @@ export abstract class TuiBase extends Container implements TUI {
 			// Get final row/col with actual overlay height
 			const { row, col } = this.resolveOverlayLayout(options, overlayLines.length, termWidth, termHeight);
 			entry.bounds = { row, col, width, height: overlayLines.length };
-
-			rendered.push({ entry, overlayLines, row, col, w: width });
-			minLinesNeeded = Math.max(minLinesNeeded, row + overlayLines.length);
+			layouts.push({ entry, row, col, width, height: overlayLines.length });
+			// Defensive: truncate overlay line to declared width before compositing
+			// (components should already respect width, but this ensures it)
+			const lines = overlayLines.map((line) =>
+				visibleWidth(line) > width ? sliceByColumn(line, 0, width, true) : line,
+			);
+			patches.push({ row, col, width, lines });
 		}
-		this.renderedOverlayLayouts = rendered.map(({ entry, row, col, w, overlayLines }) => ({
-			entry,
-			row,
-			col,
-			width: w,
-			height: overlayLines.length,
-		}));
-
-		// Pad to at least terminal height so overlays have screen-relative positions.
-		// Excludes maxLinesRendered: the historical high-water mark caused self-reinforcing
-		// inflation that pushed content into scrollback on terminal widen.
-		const workingHeight = Math.max(result.length, termHeight, minLinesNeeded);
-
-		// Extend result with empty lines if content is too short for overlay placement or working area
-		while (result.length < workingHeight) {
-			result.push("");
-		}
-
-		const viewportStart = Math.max(0, workingHeight - termHeight);
-
-		// Composite each overlay, back to front. Hiding images per overlay also hides images drawn by overlays below it.
-		for (const { overlayLines, row, col, w } of rendered) {
-			hideImagesUnderOverlay(result, { row, col, width: w, height: overlayLines.length }, viewportStart);
-			for (let i = 0; i < overlayLines.length; i++) {
-				const idx = viewportStart + row + i;
-				if (idx >= 0 && idx < result.length) {
-					// Defensive: truncate overlay line to declared width before compositing
-					// (components should already respect width, but this ensures it)
-					const truncatedOverlayLine =
-						visibleWidth(overlayLines[i]!) > w ? sliceByColumn(overlayLines[i]!, 0, w, true) : overlayLines[i]!;
-					result[idx] = this.compositeLineAt(result[idx]!, truncatedOverlayLine, col, w, termWidth);
-				}
-			}
-		}
-
-		return result;
+		this.renderedOverlayLayouts = layouts;
+		return patches;
 	}
 
 	protected applyLineResets(lines: string[]): string[] {
@@ -1647,16 +1655,6 @@ export abstract class TuiBase extends Container implements TUI {
 			if (!isImageLine(line)) lines[i] = withLineReset(line);
 		}
 		return lines;
-	}
-
-	private compositeLineAt(
-		baseLine: string,
-		overlayLine: string,
-		startCol: number,
-		overlayWidth: number,
-		totalWidth: number,
-	): string {
-		return compositeTuiLine(baseLine, overlayLine, startCol, overlayWidth, totalWidth);
 	}
 
 	/**
