@@ -16,6 +16,7 @@ import {
   type DomainUpdate,
   planConfigWriteback,
 } from '@moonshot-ai/agent-core-v2/app/config/tomlWriteback';
+import { secondaryModelToToml } from '@moonshot-ai/agent-core-v2/features/subagent/session/secondaryModelSchema';
 import { hooksFromToml, hooksToToml } from '@moonshot-ai/agent-core-v2/features/externalHooks/hookConfig';
 import { parse as parseToml, stringify as stringifyToml, TomlError } from 'smol-toml';
 
@@ -39,7 +40,6 @@ import {
   type OAuthRef,
   type ProviderConfig,
   type ProviderRegistryConfig,
-  type SecondaryModelConfig,
   type ServicesConfig,
   type SubagentConfig,
   type ThinkingConfig,
@@ -439,7 +439,9 @@ export function configToTomlData(config: KimiConfig): Record<string, unknown> {
   );
   setSection(out, 'background', config.background, backgroundToToml);
   setSection(out, 'subagent', config.subagent, subagentToToml);
-  setSection(out, 'secondary_model', config.secondaryModel, secondaryModelToToml);
+  setSection(out, 'secondary_model', config.secondaryModel, (value, raw) =>
+    secondaryModelToToml(value, raw) as Record<string, unknown>,
+  );
   setSection(out, 'auto_review', config.autoReview, autoReviewToToml);
   setSection(out, 'mcp', config.mcp, mcpToToml);
   setSection(out, 'image', config.image, imageToToml);
@@ -631,17 +633,6 @@ function subagentToToml(subagent: SubagentConfig, rawSubagent: unknown): Record<
   return out;
 }
 
-function secondaryModelToToml(
-  secondaryModel: SecondaryModelConfig,
-  rawSecondaryModel: unknown,
-): Record<string, unknown> {
-  const out = cloneRecord(rawSecondaryModel);
-  for (const [key, value] of Object.entries(secondaryModel)) {
-    setDefined(out, camelToSnake(key), value);
-  }
-  return out;
-}
-
 function autoReviewToToml(
   autoReview: AutoReviewConfig,
   rawAutoReview: unknown,
@@ -652,7 +643,6 @@ function autoReviewToToml(
   }
   return out;
 }
-
 function mcpToToml(mcp: McpConfig, rawMcp: unknown): Record<string, unknown> {
   const out = cloneRecord(rawMcp);
   for (const [key, value] of Object.entries(mcp)) {
