@@ -1354,4 +1354,8 @@ body.m-duo-wide .global-preview.mobile.expanded {
 .app.mobile .u-turn .u-bub {
   font-size: var(--md-b1);
 }
+.app.mobile .u-bub .attachment-pill {
+  max-width: 100%;
+  min-width: 0;
+}
 </style>
