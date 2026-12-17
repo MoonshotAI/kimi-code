@@ -12,6 +12,7 @@ import {
   type TuiMouseDispatchResult,
   type TuiMouseEvent,
 } from '@moonshot-ai/pi-tui';
+import { setLegacyUserSelect } from '@moonshot-ai/pi-tui/dom';
 
 import { CHROME_GUTTER, THINKING_PREVIEW_LINES } from '#/tui/constant/rendering';
 import { currentTheme } from '#/tui/theme';
@@ -79,6 +80,7 @@ class BtwFrameBox extends Box {
       borderColor: paintBorder,
       padding: { left: 1 },
     });
+    setLegacyUserSelect(this, 'contain');
   }
 
   updateHeader(title: string, closeStart: number, closeEnd: number): void {

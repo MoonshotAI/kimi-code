@@ -224,6 +224,65 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
     expect(gateway['wire_type']).toBe('openai');
   });
 
+  it('lists thinking levels, off effort, always-thinking and max output for catalog models that declare them', async () => {
+    resetModelsDevUpstreamForTest();
+    modelsDev = createModelCatalog();
+    modelsDev.providers({
+      thinker: {
+        id: 'thinker',
+        name: 'Thinker',
+        api: 'https://thinker.example/v1',
+        npm: '@ai-sdk/openai',
+        models: {
+          'think-1': {
+            id: 'think-1',
+            limit: { context: 262144, output: 32768 },
+            tool_call: true,
+            reasoning: true,
+            reasoning_options: [{ type: 'effort', values: ['none', 'low', 'high', 'max'] }],
+            modalities: { input: ['text', 'image', 'video'], output: ['text'] },
+          },
+          'always-1': {
+            id: 'always-1',
+            limit: { context: 200000 },
+            tool_call: true,
+            reasoning: true,
+            reasoning_options: [{ type: 'effort', values: ['low', 'high'] }],
+            modalities: { input: ['text'], output: ['text'] },
+          },
+          'plain-1': {
+            id: 'plain-1',
+            limit: { context: 128000 },
+            tool_call: true,
+            modalities: { input: ['text'], output: ['text'] },
+          },
+        },
+      },
+    });
+    setModelsDevUpstreamForTest({ fetchImpl: modelsDev.fetch });
+    await boot();
+    const { status, body } = await getJson<{ items: Array<Record<string, unknown>> }>(
+      '/api/v1/catalog/providers',
+    );
+    expect(status).toBe(200);
+    const thinker = body.data.items.find((item) => item['id'] === 'thinker') as Record<string, unknown>;
+    const models = thinker['models'] as Array<Record<string, unknown>>;
+    const think = models.find((model) => model['id'] === 'think-1');
+    expect(think).toMatchObject({
+      max_output_size: 32768,
+      support_efforts: ['low', 'high', 'max'],
+      off_effort: 'none',
+    });
+    expect(think?.['capabilities']).toEqual(['image_in', 'video_in', 'thinking', 'tool_use']);
+    const always = models.find((model) => model['id'] === 'always-1');
+    expect(always?.['capabilities']).toEqual(['always_thinking', 'tool_use']);
+    expect(always).not.toHaveProperty('off_effort');
+    const plain = models.find((model) => model['id'] === 'plain-1');
+    expect(plain).not.toHaveProperty('max_output_size');
+    expect(plain).not.toHaveProperty('support_efforts');
+    expect(plain).not.toHaveProperty('off_effort');
+  });
+
   it('serves the second request from the in-memory cache', async () => {
     await boot();
     const first = await getJson('/api/v1/catalog/providers');

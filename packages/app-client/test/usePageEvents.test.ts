@@ -22,7 +22,7 @@ afterEach(() => {
 });
 
 describe('usePageEvents', () => {
-  it('reconnects a stale socket when the window regains focus or comes back online until stopped', () => {
+  it('reconnects a stale socket when the page regains focus, comes back online or is shown again until stopped', () => {
     const connection = staleConnection();
     setEventConn(connection);
     const { listenToPageEvents } = usePageEvents();
@@ -30,11 +30,13 @@ describe('usePageEvents', () => {
 
     window.dispatchEvent(new Event('focus'));
     window.dispatchEvent(new Event('online'));
-    expect(connection.reconnect).toHaveBeenCalledTimes(2);
+    window.dispatchEvent(new Event('pageshow'));
+    expect(connection.reconnect).toHaveBeenCalledTimes(3);
 
     stop();
     window.dispatchEvent(new Event('focus'));
-    expect(connection.reconnect).toHaveBeenCalledTimes(2);
+    window.dispatchEvent(new Event('pageshow'));
+    expect(connection.reconnect).toHaveBeenCalledTimes(3);
   });
 
   it('picks up unread marks written by another window and clears the one on the session in view', () => {
