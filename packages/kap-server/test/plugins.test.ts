@@ -24,6 +24,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { WebSocket } from 'ws';
 
 import { type RunningServer, startServer } from '../src/start';
+import { isVisibleMarketplaceCapability } from '../src/routes/plugins';
 import { authHeaders, bearerToken } from './helpers/auth';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 
@@ -1827,5 +1828,35 @@ describe('server-v2 /api/v1 plugins', () => {
       }),
     ]);
     await call('POST', '/api/v1/plugins/legacy-plugin:remove');
+  });
+});
+
+describe('isVisibleMarketplaceCapability', () => {
+  const descriptor = (
+    overrides: Partial<Parameters<typeof isVisibleMarketplaceCapability>[0]>,
+  ): Parameters<typeof isVisibleMarketplaceCapability>[0] => ({
+    id: 'kimi-cu',
+    pluginId: 'kimi-cu',
+    displayName: 'Kimi Computer Use',
+    description: 'macOS GUI automation',
+    supported: true,
+    ...overrides,
+  });
+
+  it('lists supported capabilities and macOS CU below the minimum version, but hides other unsupported platforms', () => {
+    expect(isVisibleMarketplaceCapability(descriptor({}), 'kimi-cu', 'kimi-cu')).toBe(true);
+    expect(
+      isVisibleMarketplaceCapability(
+        descriptor({ supported: false, unsupportedReason: { code: 'macos-version', minVersion: '14.0' } }),
+        'kimi-cu',
+        'kimi-cu',
+      ),
+    ).toBe(true);
+    for (const unsupportedReason of [{ code: 'macos' }, { code: 'windows-x64' }, { code: 'platform' }] as const) {
+      expect(
+        isVisibleMarketplaceCapability(descriptor({ supported: false, unsupportedReason }), 'kimi-cu', 'kimi-cu'),
+      ).toBe(false);
+    }
+    expect(isVisibleMarketplaceCapability(descriptor({}), 'kimi-cu', 'kimi-cu-win')).toBe(false);
   });
 });

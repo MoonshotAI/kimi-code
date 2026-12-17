@@ -78,6 +78,20 @@ const CAPABILITY_ROW_IDS: Readonly<Record<string, string>> = {
   'kimi-browser-extension': 'kimi-webbridge',
 };
 
+type MarketplaceCapabilityDescriptor = ReturnType<ICapabilityService['describeCapabilities']>[number];
+
+export function isVisibleMarketplaceCapability(
+  descriptor: MarketplaceCapabilityDescriptor,
+  capabilityId: string | undefined,
+  pluginId: string,
+): boolean {
+  return (
+    descriptor.id === capabilityId &&
+    descriptor.pluginId === pluginId &&
+    (descriptor.supported || descriptor.unsupportedReason?.code === 'macos-version')
+  );
+}
+
 function toPluginSummaryWire(summary: PluginSummary): PluginSummaryWire {
   return {
     id: summary.id,
@@ -245,10 +259,8 @@ export function registerPluginsRoutes(
         if (!marketplaceEntryVisibleOnHost(entry, client, bootstrap.platform)) continue;
         const capabilityId =
           marketplaceIsDefault ? CAPABILITY_ROW_IDS[entry.id] : undefined;
-        const capability = capabilities.find(
-          (descriptor) =>
-            descriptor.id === capabilityId &&
-            descriptor.pluginId === entry.id,
+        const capability = capabilities.find((descriptor) =>
+          isVisibleMarketplaceCapability(descriptor, capabilityId, entry.id),
         );
         if (capabilityId !== undefined && capability === undefined) continue;
 

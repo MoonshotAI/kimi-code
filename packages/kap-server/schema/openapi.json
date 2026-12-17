@@ -2590,25 +2590,72 @@
             "type": "boolean"
           },
           "unsupported_reason": {
-            "additionalProperties": false,
-            "properties": {
-              "code": {
-                "enum": [
-                  "macos",
-                  "macos-version",
-                  "windows-x64",
-                  "platform"
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "enum": [
+                      "macos"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code"
                 ],
-                "type": "string"
+                "type": "object"
               },
-              "min_version": {
-                "type": "string"
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "enum": [
+                      "macos-version"
+                    ],
+                    "type": "string"
+                  },
+                  "min_version": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code",
+                  "min_version"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "enum": [
+                      "windows-x64"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "enum": [
+                      "platform"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code"
+                ],
+                "type": "object"
               }
-            },
-            "required": [
-              "code"
-            ],
-            "type": "object"
+            ]
           },
           "version": {
             "type": "string"
