@@ -1,4 +1,4 @@
-import { toast } from '@moonshot-ai/app-client/client';
+import { toast } from '../../client/toast';
 
 export function showRetryToast(title: string, retryLabel: string, retry: () => Promise<void>): void {
   toast({

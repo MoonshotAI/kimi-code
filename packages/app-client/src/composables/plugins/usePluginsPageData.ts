@@ -1,7 +1,8 @@
 import { computed, ref, watch, type ComputedRef, type Ref } from 'vue';
-import { useI18n } from 'vue-i18n';
-import { connectEventsIfNeeded } from '@moonshot-ai/app-client/client';
-import type { useMcpEntries, usePlugins, useSkills } from '@moonshot-ai/app-client/composables';
+import { useKimiI18n } from '@moonshot-ai/app-i18n';
+import type { usePlugins } from './usePlugins';
+import type { useSkills } from '../skills/useSkills';
+import type { useMcpEntries } from '../mcp/useMcpEntries';
 import type { PluginSourceView } from './usePluginDetails';
 import { trackPluginManageScopeFiltered, trackPluginManageTabSwitched } from './pluginsTelemetry';
 import { showRetryToast, showSuccessToast } from './retryToast';
@@ -20,10 +21,11 @@ export function usePluginsPageData(options: {
   mcp: ReturnType<typeof useMcpEntries>;
   localProjects: ComputedRef<readonly LocalProjectOption[]>;
   refreshAuthorizations: () => Promise<void>;
+  connectEvents: () => void;
 }) {
-  const { active, plugins, skills, mcp, localProjects, refreshAuthorizations } = options;
+  const { active, plugins, skills, mcp, localProjects, refreshAuthorizations, connectEvents } = options;
   const { state, refresh, clearRowErrors } = plugins;
-  const { t } = useI18n();
+  const { t } = useKimiI18n();
 
   const topTab = ref<PluginSourceView>('marketplace');
   const installedTab = ref<InstalledKindTab>('plugins');
@@ -113,7 +115,7 @@ export function usePluginsPageData(options: {
       if (!loadedOnce) {
         loadedOnce = true;
         clearRowErrors();
-        connectEventsIfNeeded();
+        connectEvents();
         void refresh(true).then(() => {
           void refreshAuthorizations();
           if (topTab.value !== 'installed') return;

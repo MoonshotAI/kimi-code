@@ -2,17 +2,18 @@
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Dialog, Input } from '@moonshot-ai/app-ui';
-import { CUSTOM_INSTALL_ROW_ID, usePlugins } from '@moonshot-ai/app-client/composables';
-import { canDropWorkspaceFolders, partitionDroppedItems, resolveFilePath } from '@moonshot-ai/app-core/lib';
-import ConfirmDialog from '../dialogs/ConfirmDialog.vue';
-import { describeCustomPluginInstallError } from './pluginErrorMessage';
 import {
+  CUSTOM_INSTALL_ROW_ID,
+  usePlugins,
   classifyPluginFailure,
   classifyPluginSourceType,
   trackPluginManageCustomAddFinished,
   trackPluginManageCustomAddSubmit,
   type PluginSourceType,
-} from './pluginsTelemetry';
+} from '@moonshot-ai/app-client/composables';
+import { canDropWorkspaceFolders, partitionDroppedItems, resolveFilePath } from '@moonshot-ai/app-core/lib';
+import ConfirmDialog from '../dialogs/ConfirmDialog.vue';
+import { describeCustomPluginInstallError } from './pluginErrorMessage';
 
 const props = defineProps<{ open: boolean }>();
 

@@ -1,12 +1,12 @@
 import { computed, onBeforeUnmount, ref, type ComputedRef, type Ref } from 'vue';
-import { useI18n } from 'vue-i18n';
+import { useKimiI18n } from '@moonshot-ai/app-i18n';
 import {
   isMembershipCreditPlugin,
-  useCodeMembership,
-  useMcpAuthorization,
-  usePlugins,
   type PluginViewModel,
-} from '@moonshot-ai/app-client/composables';
+  type useCodeMembership,
+  type usePlugins,
+} from './usePlugins';
+import type { useMcpAuthorization } from '../mcp/useMcpAuthorization';
 import { openUpgrade } from '@moonshot-ai/app-core/lib';
 import {
   pluginTargetId,
@@ -24,13 +24,15 @@ export function usePluginInstallFlow(options: {
   installDisabled: ComputedRef<boolean>;
   installBusy: ComputedRef<boolean>;
   running: ComputedRef<boolean>;
+  plugins: Pick<ReturnType<typeof usePlugins>, 'state' | 'installRow' | 'lastErrorFor'>;
+  authorizePlugin: ReturnType<typeof useMcpAuthorization>['authorizePlugin'];
+  membership: ReturnType<typeof useCodeMembership>;
   onInstalled: (row: PluginViewModel) => void;
 }) {
-  const { row, installDisabled, installBusy, running, onInstalled } = options;
-  const { t } = useI18n();
-  const { state, installRow, lastErrorFor } = usePlugins();
-  const { authorizePlugin } = useMcpAuthorization();
-  const { signedIn, hasCodeMembership, refreshMembership, openLogin } = useCodeMembership();
+  const { row, installDisabled, installBusy, running, authorizePlugin, membership, onInstalled } = options;
+  const { t } = useKimiI18n();
+  const { state, installRow, lastErrorFor } = options.plugins;
+  const { signedIn, hasCodeMembership, refreshMembership, openLogin } = membership;
 
   const creditConfirmOpen = ref(false);
   const creditProbePending = ref(false);

@@ -1,15 +1,15 @@
 import { computed, onBeforeUnmount, ref, watch, type ComputedRef } from 'vue';
-import { useI18n } from 'vue-i18n';
-import { toast } from '@moonshot-ai/app-client/client';
-import { track } from '@moonshot-ai/app-client/contracts';
+import { useKimiI18n } from '@moonshot-ai/app-i18n';
+import { toast } from '../../client/toast';
+import { track } from '../../contracts';
 import {
   isKimiCuMacCapability,
   isKimiCuPermissionMissing,
   isWebBridgeExtensionDisconnected,
   readKimiCuPermissions,
-  usePlugins,
   type PluginViewModel,
-} from '@moonshot-ai/app-client/composables';
+  type usePlugins,
+} from './usePlugins';
 import { WEBBRIDGE_EXTENSION_LINKS, type WebBridgeBrowser } from './webBridgeExtension';
 
 const GUIDE_POLL_INTERVAL_MS = 2_000;
@@ -19,9 +19,12 @@ const CU_PERMISSION_TIMEOUT_MS = 240_000;
 
 export type PluginGuideEntry = 'install' | 'detail' | 'status_badge';
 
-export function usePluginCapabilityGuides(rows: ComputedRef<readonly PluginViewModel[]>) {
-  const { t } = useI18n();
-  const { refreshCapability, requestCapabilityPermissions } = usePlugins();
+export function usePluginCapabilityGuides(
+  rows: ComputedRef<readonly PluginViewModel[]>,
+  plugins: Pick<ReturnType<typeof usePlugins>, 'refreshCapability' | 'requestCapabilityPermissions'>,
+) {
+  const { t } = useKimiI18n();
+  const { refreshCapability, requestCapabilityPermissions } = plugins;
   const webBridgeGuideOpen = ref(false);
   const webBridgeChecking = ref(false);
   const cuPermissionWaiting = ref(false);

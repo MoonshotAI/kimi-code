@@ -3,19 +3,11 @@ import { computed, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, Menu, MenuItem } from '@moonshot-ai/app-ui';
 import type { IconName } from '@moonshot-ai/app-ui/icons';
+import type { SearchSuggestion } from '@moonshot-ai/app-client/composables';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import ItemIcon from './ItemIcon.vue';
 import { splitHighlightParts } from './highlightMatch';
 import './pluginsMenu.css';
-
-export interface SearchSuggestion {
-  key: string;
-  title: string;
-  subtitle: string;
-  icon: IconName;
-  iconUrl?: string;
-  installed?: boolean;
-}
 
 const props = withDefaults(defineProps<{
   modelValue: string;

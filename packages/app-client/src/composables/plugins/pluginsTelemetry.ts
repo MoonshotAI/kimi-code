@@ -1,5 +1,5 @@
-import { track } from '@moonshot-ai/app-client/contracts';
-import type { PluginViewModel } from '@moonshot-ai/app-client/composables';
+import { track } from '../../contracts';
+import type { PluginViewModel } from './usePlugins';
 import { isDaemonApiError, isDaemonNetworkError } from '@moonshot-ai/app-core/api';
 
 export type PluginManageObjectType = 'plugin' | 'skill' | 'mcp';

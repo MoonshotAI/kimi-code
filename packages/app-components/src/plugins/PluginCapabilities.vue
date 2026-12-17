@@ -3,14 +3,15 @@ import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Icon } from '@moonshot-ai/app-ui';
 import type { AppPluginCapabilities } from '@moonshot-ai/app-core/api';
-import type {
-  McpAuthorizationTarget,
-  McpAuthorizationViewState,
+import {
+  type McpAuthorizationTarget,
+  type McpAuthorizationViewState,
+  isMcpAuthAuthorized,
+  isMcpAuthVisible,
 } from '@moonshot-ai/app-client/composables';
 import ConfirmDialog from '../dialogs/ConfirmDialog.vue';
 import RowMenu, { type RowMenuItem } from './RowMenu.vue';
 import McpAuthStatusBadge from './McpAuthStatusBadge.vue';
-import { isMcpAuthAuthorized, isMcpAuthVisible } from './mcpAuthPresentation';
 import './pluginsRow.css';
 
 type McpServer = AppPluginCapabilities['mcpServers'][number];

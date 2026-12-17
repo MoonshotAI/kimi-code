@@ -10,6 +10,12 @@ import {
   usePlugins,
   useMcpAuthorization,
   type PluginViewModel,
+  formatPluginVersion,
+  pluginOriginOf,
+  pluginTargetId,
+  trackPluginManageOAuthFinished,
+  showMcpAuthFailedToast,
+  showMcpResetFailedToast,
 } from '@moonshot-ai/app-client/composables';
 import type { AppPluginCapabilities } from '@moonshot-ai/app-core/api';
 import { toast } from '@moonshot-ai/app-client/client';
@@ -18,9 +24,6 @@ import PluginActions from './PluginActions.vue';
 import PluginCapabilities from './PluginCapabilities.vue';
 import PluginMembershipBadge from './PluginMembershipBadge.vue';
 import PluginStatus from './PluginStatus.vue';
-import { formatPluginVersion } from './pluginPresentation';
-import { pluginOriginOf, pluginTargetId, trackPluginManageOAuthFinished } from './pluginsTelemetry';
-import { showMcpAuthFailedToast, showMcpResetFailedToast } from './mcpAuthPresentation';
 import './pluginsRow.css';
 
 const props = withDefaults(defineProps<{

@@ -1,14 +1,14 @@
 import { computed, ref, watch, type ComputedRef } from 'vue';
-import { useI18n } from 'vue-i18n';
+import { useKimiI18n } from '@moonshot-ai/app-i18n';
 import {
   isKimiCuPermissionMissing,
   isWebBridgeExtensionDisconnected,
-  useMcpAuthorization,
   type PluginViewModel,
-} from '@moonshot-ai/app-client/composables';
-import { toast } from '@moonshot-ai/app-client/client';
+} from './usePlugins';
+import type { useMcpAuthorization } from '../mcp/useMcpAuthorization';
+import { toast } from '../../client/toast';
 import { pluginOriginOf, pluginTargetId, trackPluginManageOAuthFinished } from './pluginsTelemetry';
-import { showMcpAuthFailedToast } from './mcpAuthPresentation';
+import { showMcpAuthFailedToast } from '../mcp/mcpAuthPresentation';
 
 export interface PluginRowStatusBadge {
   text: string;
@@ -32,9 +32,10 @@ export function usePluginRowStates(
     openWebBridgeGuide: (entry: 'status_badge') => void;
     requestCuPermissionsFromList: () => Promise<void>;
   },
+  authorization: Pick<ReturnType<typeof useMcpAuthorization>, 'states' | 'refresh' | 'authorizePlugin' | 'cancel'>,
 ) {
-  const { t } = useI18n();
-  const { states, refresh, authorizePlugin, cancel } = useMcpAuthorization();
+  const { t } = useKimiI18n();
+  const { states, refresh, authorizePlugin, cancel } = authorization;
   const pendingAuthRow = ref<PluginViewModel | null>(null);
 
   function runtimePrefix(row: PluginViewModel): string | undefined {

@@ -5,7 +5,8 @@ import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
 import { getIcon, type IconName } from '@moonshot-ai/app-ui/icons';
 import { DaemonApiError, type AppMcpEntriesQuery, AppMcpEntry, type AppPluginSummary } from '@moonshot-ai/app-core/api';
-import { initClientApi, resetClientApi, setKimiClientDeps } from '@moonshot-ai/app-client/client';
+import { initClientApi, onToast, resetClientApi, setKimiClientDeps } from '@moonshot-ai/app-client/client';
+import { setProductTracker } from '@moonshot-ai/app-client/contracts';
 import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 import { __resetMcpAuthorizationForTests, __resetPluginsForTests, usePlugins } from '@moonshot-ai/app-client/composables';
 
@@ -35,20 +36,11 @@ vi.mock('@moonshot-ai/app-client/stores', async (importOriginal) => {
   };
 });
 
-vi.mock('@moonshot-ai/app-client/contracts', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/contracts')>();
-  return {
-    ...actual,
-    track: (event: string, payload?: Record<string, unknown>) => fakes.track(event, payload),
-  };
-});
-
 vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@moonshot-ai/app-client/client')>();
   return {
     ...actual,
     connectEventsIfNeeded: vi.fn(),
-    toast: (options: unknown) => fakes.toast(options),
   };
 });
 
@@ -209,7 +201,16 @@ async function typeJson(value: string): Promise<void> {
   await settle();
 }
 
+let stopToastListener: (() => void) | undefined;
+
 beforeEach(() => {
+  setProductTracker({ track: (event, payload) => fakes.track(event, payload) });
+  stopToastListener = onToast((event) => {
+    if (event.type === 'show' && event.options !== undefined) {
+      if (event.key === undefined) fakes.toast(event.options);
+      else fakes.toast(event.options, event.key);
+    }
+  });
   vi.clearAllMocks();
   vi.stubGlobal('ResizeObserver', class {
     observe(): void {}
@@ -290,6 +291,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  stopToastListener?.();
+  setProductTracker({ track: () => {} });
   vi.useRealTimers();
   vi.restoreAllMocks();
   app?.unmount();

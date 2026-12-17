@@ -1,4 +1,4 @@
-import type { PluginViewModel } from '@moonshot-ai/app-client/composables';
+import type { PluginViewModel } from './usePlugins';
 
 export function matchesPluginSearch(row: PluginViewModel, search: string): boolean {
   const query = search.trim().toLocaleLowerCase();

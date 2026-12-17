@@ -7,9 +7,9 @@ import type {
   AppSkillFileEntry,
   AppSkillFileTarget,
 } from '@moonshot-ai/app-core/api';
-import { getClientApi } from '../client/api';
-import { extensionListErrorMessage, useExtensionList } from './useExtensionList';
-import { useEnabledPluginEntries, usePlugins } from './usePlugins';
+import { getClientApi } from '../../client/api';
+import { extensionListErrorMessage, useExtensionList } from '../plugins/useExtensionList';
+import { useEnabledPluginEntries, usePlugins } from '../plugins/usePlugins';
 
 function sameSkill(a: AppSkillEntry, b: AppSkillEntry): boolean {
   if (a.source === 'plugin') return b.source === 'plugin' && a.plugin?.id === b.plugin?.id && a.name === b.name;

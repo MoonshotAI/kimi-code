@@ -1,4 +1,4 @@
-import { getClientApi } from '../client/api';
+import { getClientApi } from '../../client/api';
 import { reactive } from 'vue';
 import type {
   AppMcpAuthState,

@@ -3,7 +3,12 @@ import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Switch, Tooltip } from '@moonshot-ai/app-ui';
 import type { AppSkillEntry } from '@moonshot-ai/app-core/api';
-import { itemProjectLabel, isItemConfigError, matchesItemQuery, skillEntryKey } from '../itemUtils';
+import {
+  itemProjectLabel,
+  isItemConfigError,
+  matchesItemQuery,
+  skillEntryKey,
+} from '@moonshot-ai/app-client/composables';
 import ItemRow from '../ItemRow.vue';
 import ListState from '../ListState.vue';
 import RowMenu, { type RowMenuItem } from '../RowMenu.vue';

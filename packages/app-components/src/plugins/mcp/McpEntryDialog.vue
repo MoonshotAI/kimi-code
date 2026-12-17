@@ -5,16 +5,17 @@ import { Button, Dialog, Icon, IconButton, Link, Spinner, Textarea } from '@moon
 import type { AppMcpEntry } from '@moonshot-ai/app-core/api';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
 import { toast } from '@moonshot-ai/app-client/client';
-import { useMcpEntryEditor, type McpEditorFailure } from '@moonshot-ai/app-client/composables';
-import ConfirmDialog from '../../dialogs/ConfirmDialog.vue';
 import {
+  useMcpEntryEditor,
+  type McpEditorFailure,
   classifyMcpAddFailure,
   classifyMcpSourceType,
   trackPluginManageCustomAddFinished,
   trackPluginManageCustomAddSubmit,
   type McpSourceType,
-} from '../pluginsTelemetry';
-import { useDeleteConfirm } from '../useDeleteConfirm';
+  useDeleteConfirm,
+} from '@moonshot-ai/app-client/composables';
+import ConfirmDialog from '../../dialogs/ConfirmDialog.vue';
 import McpDeleteDialog from './McpDeleteDialog.vue';
 import { describeMcpConflicts, describeMcpParseError } from './mcpErrorText';
 

@@ -3,10 +3,10 @@ import { computed, createApp, h, nextTick, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
-import { RevealInFolderKey } from '@moonshot-ai/app-client/contracts';
+import { RevealInFolderKey, setProductTracker } from '@moonshot-ai/app-client/contracts';
 import { getIcon, type IconName } from '@moonshot-ai/app-ui/icons';
 import type { AppPluginSummary, AppSkillEntriesQuery, AppSkillEntry } from '@moonshot-ai/app-core/api';
-import { initClientApi, resetClientApi, setKimiClientDeps } from '@moonshot-ai/app-client/client';
+import { initClientApi, onToast, resetClientApi, setKimiClientDeps } from '@moonshot-ai/app-client/client';
 import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 import { usePlugins, __resetPluginsForTests } from '@moonshot-ai/app-client/composables';
 
@@ -48,20 +48,11 @@ vi.mock('@moonshot-ai/app-client/stores', async (importOriginal) => {
   };
 });
 
-vi.mock('@moonshot-ai/app-client/contracts', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/contracts')>();
-  return {
-    ...actual,
-    track: (event: string, payload?: Record<string, unknown>) => fakes.track(event, payload),
-  };
-});
-
 vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@moonshot-ai/app-client/client')>();
   return {
     ...actual,
     connectEventsIfNeeded: vi.fn(),
-    toast: (options: unknown) => fakes.toast(options),
   };
 });
 
@@ -147,7 +138,16 @@ function rowByTitle(title: string): HTMLElement {
   return row!;
 }
 
+let stopToastListener: (() => void) | undefined;
+
 beforeEach(() => {
+  setProductTracker({ track: (event, payload) => fakes.track(event, payload) });
+  stopToastListener = onToast((event) => {
+    if (event.type === 'show' && event.options !== undefined) {
+      if (event.key === undefined) fakes.toast(event.options);
+      else fakes.toast(event.options, event.key);
+    }
+  });
   vi.clearAllMocks();
   fakes.macos = false;
   initClientApi(createFakeKimiWebApi(apiMock as never));
@@ -214,6 +214,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  stopToastListener?.();
+  setProductTracker({ track: () => {} });
   app?.unmount();
   app = null;
   resetClientApi();

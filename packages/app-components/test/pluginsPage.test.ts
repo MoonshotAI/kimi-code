@@ -17,6 +17,8 @@ import {
   type PluginsShelfState,
   type PluginViewModel,
 } from '@moonshot-ai/app-client/composables';
+import { onToast } from '@moonshot-ai/app-client/client';
+import { setProductTracker } from '@moonshot-ai/app-client/contracts';
 
 const fakes = vi.hoisted(() => ({
   current: null as unknown as ReturnType<typeof usePlugins>,
@@ -77,14 +79,6 @@ vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
   };
 });
 
-vi.mock('@moonshot-ai/app-client/contracts', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/contracts')>();
-  return {
-    ...actual,
-    track: (event: string, payload?: Record<string, unknown>) => fakes.track(event, payload),
-  };
-});
-
 vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@moonshot-ai/app-core/lib')>();
   return {
@@ -102,7 +96,6 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
   return {
     ...actual,
     connectEventsIfNeeded: vi.fn(),
-    toast: (options: unknown, key?: number) => fakes.toast(options, key),
   };
 });
 
@@ -287,7 +280,13 @@ function makePlugins(rows: PluginViewModel[]): ReturnType<typeof usePlugins> {
   };
 }
 
+let stopToastListener: (() => void) | undefined;
+
 beforeEach(() => {
+  setProductTracker({ track: (event, payload) => fakes.track(event, payload) });
+  stopToastListener = onToast((event) => {
+    if (event.type === 'show' && event.options !== undefined) fakes.toast(event.options, event.key);
+  });
   host = document.createElement('div');
   document.body.append(host);
   rowData = reactive<PluginViewModel[]>([]);
@@ -306,6 +305,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  stopToastListener?.();
+  setProductTracker({ track: () => {} });
   app?.unmount();
   app = null;
   host.remove();

@@ -1,5 +1,5 @@
-import { toast } from '@moonshot-ai/app-client/client';
-import type { McpAuthorizationViewState } from '@moonshot-ai/app-client/composables';
+import { toast } from '../../client/toast';
+import type { McpAuthorizationViewState } from './useMcpAuthorization';
 
 type Translate = (key: string, params?: Record<string, unknown>) => string;
 

@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import type { PluginViewModel } from '@moonshot-ai/app-client/composables';
+import type { PluginViewModel, PluginRowAttention } from '@moonshot-ai/app-client/composables';
 import GroupHeader from './GroupHeader.vue';
 import PluginRow from './PluginRow.vue';
-import type { PluginRowAttention } from './usePluginRowStates';
 
 export interface PluginListSection {
   key: string;

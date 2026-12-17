@@ -1,12 +1,22 @@
 import { computed, ref, type ComputedRef, type Ref } from 'vue';
-import { useI18n } from 'vue-i18n';
+import { useKimiI18n } from '@moonshot-ai/app-i18n';
+import type { IconName } from '@moonshot-ai/app-ui/icons';
 import type { AppMcpEntry, AppSkillEntry } from '@moonshot-ai/app-core/api';
-import { mcpEntryKey, type PluginViewModel } from '@moonshot-ai/app-client/composables';
-import type { SearchSuggestion } from './SearchField.vue';
+import { mcpEntryKey } from '../mcp/useMcpEntries';
+import type { PluginViewModel } from './usePlugins';
 import type { PluginSourceView } from './usePluginDetails';
 import type { InstalledKindTab } from './usePluginsPageData';
 import { matchesItemQuery, skillEntryKey } from './itemUtils';
 import { matchesPluginSearch } from './pluginPresentation';
+
+export interface SearchSuggestion {
+  key: string;
+  title: string;
+  subtitle: string;
+  icon: IconName;
+  iconUrl?: string;
+  installed?: boolean;
+}
 
 export function usePluginsSearch(options: {
   topTab: Ref<PluginSourceView>;
@@ -21,7 +31,7 @@ export function usePluginsSearch(options: {
   onOpenPluginById: (pluginId: string) => void;
 }) {
   const { topTab, installedTab, marketplaceRows, installedRows, skillEntries, mcpEntries } = options;
-  const { t } = useI18n();
+  const { t } = useKimiI18n();
 
   const marketplaceSearch = ref('');
   const pluginsSearch = ref('');

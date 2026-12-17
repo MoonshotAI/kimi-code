@@ -2,13 +2,16 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Spinner } from '@moonshot-ai/app-ui';
-import { isMembershipCreditPlugin, type PluginViewModel } from '@moonshot-ai/app-client/composables';
+import {
+  isMembershipCreditPlugin,
+  type PluginViewModel,
+  type PluginRowStatusBadge,
+} from '@moonshot-ai/app-client/composables';
 import ItemIcon from './ItemIcon.vue';
 import { splitHighlightParts } from './highlightMatch';
 import PluginActions from './PluginActions.vue';
 import PluginMembershipBadge from './PluginMembershipBadge.vue';
 import PluginStatus from './PluginStatus.vue';
-import type { PluginRowStatusBadge } from './usePluginRowStates';
 import './pluginsRow.css';
 
 const props = defineProps<{

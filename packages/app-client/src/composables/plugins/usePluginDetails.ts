@@ -1,15 +1,16 @@
-import { computed, nextTick, ref, watch, type MaybeRefOrGetter, type Ref } from 'vue';
-import { usePlugins, type PluginViewModel } from '@moonshot-ai/app-client/composables';
+import { computed, nextTick, ref, watch, type ComputedRef, type Ref } from 'vue';
+import type { PluginViewModel } from './usePlugins';
 
 export type PluginSourceView = 'marketplace' | 'installed';
 
 export function usePluginDetails(options: {
   activeView: Ref<PluginSourceView>;
   containerRef: Ref<HTMLElement | null>;
-  locale: MaybeRefOrGetter<string>;
+  installedRows: ComputedRef<readonly PluginViewModel[]>;
+  marketplaceRows: ComputedRef<readonly PluginViewModel[]>;
   onBeforeOpen?: () => void;
 }) {
-  const { installedRows, marketplaceRows } = usePlugins({ locale: options.locale });
+  const { installedRows, marketplaceRows } = options;
   const selectedRowId = ref<string | null>(null);
   let detailsReturnRowId: string | null = null;
 

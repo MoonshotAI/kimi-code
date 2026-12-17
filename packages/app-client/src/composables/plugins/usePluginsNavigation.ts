@@ -1,5 +1,5 @@
-import { getStandaloneMainViewRoute } from '../client/sessionRoute';
-import { sessionShellStore } from '../stores/sessionShell';
+import { getStandaloneMainViewRoute } from '../../client/sessionRoute';
+import { sessionShellStore } from '../../stores/sessionShell';
 
 export function usePluginsNavigation() {
   function openPlugins(): void {

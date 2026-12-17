@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
 import { Button, Dialog, Icon, Link } from '@moonshot-ai/app-ui';
-import { WEBBRIDGE_EXTENSION_LINKS, type WebBridgeBrowser } from './webBridgeExtension';
+import {
+  WEBBRIDGE_EXTENSION_LINKS,
+  type WebBridgeBrowser,
+} from '@moonshot-ai/app-client/composables';
 
 withDefaults(defineProps<{
   open: boolean;

@@ -7,10 +7,10 @@ import {
   type AppMcpServerConflict,
   type AppMcpServerLocator,
 } from '@moonshot-ai/app-core/api';
-import { getClientApi } from '../client/api';
-import { extensionListErrorMessage, useExtensionList } from './useExtensionList';
+import { getClientApi } from '../../client/api';
+import { extensionListErrorMessage, useExtensionList } from '../plugins/useExtensionList';
 import { customMcpAuthStateKey, useMcpAuthorization } from './useMcpAuthorization';
-import { useEnabledPluginEntries } from './usePlugins';
+import { useEnabledPluginEntries } from '../plugins/usePlugins';
 
 export const MCP_SERVER_CONFLICT_CODE = 40944;
 

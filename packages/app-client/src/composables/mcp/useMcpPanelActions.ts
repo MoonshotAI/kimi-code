@@ -1,17 +1,17 @@
 import { ref, type Ref } from 'vue';
-import { useI18n } from 'vue-i18n';
+import { useKimiI18n } from '@moonshot-ai/app-i18n';
 import type { AppMcpEntry } from '@moonshot-ai/app-core/api';
-import { mcpEntryKey, type useMcpEntries } from '@moonshot-ai/app-client/composables';
+import { mcpEntryKey, type useMcpEntries } from './useMcpEntries';
 import { showMcpAuthFailedToast } from './mcpAuthPresentation';
-import { trackPluginManageItemAction, trackPluginManageOAuthFinished } from './pluginsTelemetry';
-import { showRetryToast, showSuccessToast } from './retryToast';
+import { trackPluginManageItemAction, trackPluginManageOAuthFinished } from '../plugins/pluginsTelemetry';
+import { showRetryToast, showSuccessToast } from '../plugins/retryToast';
 
 export function useMcpPanelActions(options: {
   mcp: ReturnType<typeof useMcpEntries>;
   mcpProjectId: Ref<string | null>;
 }) {
   const { mcp, mcpProjectId } = options;
-  const { t } = useI18n();
+  const { t } = useKimiI18n();
 
   const dialogOpen = ref(false);
   const editingEntry = ref<AppMcpEntry | null>(null);

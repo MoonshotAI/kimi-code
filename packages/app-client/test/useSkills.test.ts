@@ -2,8 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppPluginSummary, AppSkillEntriesQuery, AppSkillEntry } from '@moonshot-ai/app-core/api';
 import { initClientApi } from '../src/client/api';
 import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
-import { usePlugins, __resetPluginsForTests } from '../src/composables/usePlugins';
-import { useSkills } from '../src/composables/useSkills';
+import { usePlugins, useSkills, __resetPluginsForTests } from '../src/composables';
 
 const apiMock = {
   listSkillEntries: vi.fn(),

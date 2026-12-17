@@ -1,21 +1,20 @@
 import { computed, type ComputedRef, type Ref } from 'vue';
-import { useI18n } from 'vue-i18n';
+import { useKimiI18n } from '@moonshot-ai/app-i18n';
 import type { AppSkillEntry } from '@moonshot-ai/app-core/api';
-import type { useSkills } from '@moonshot-ai/app-client/composables';
-import { workspacesStore } from '@moonshot-ai/app-client/stores';
-import { shortenHomePath } from '../worktree/sessionDirectoryDisplay';
-import { skillEntryKey } from './itemUtils';
-import { trackPluginManageItemAction } from './pluginsTelemetry';
-import { showRetryToast, showSuccessToast } from './retryToast';
-import { useDeleteConfirm } from './useDeleteConfirm';
+import type { useSkills } from './useSkills';
+import { skillEntryKey } from '../plugins/itemUtils';
+import { trackPluginManageItemAction } from '../plugins/pluginsTelemetry';
+import { showRetryToast, showSuccessToast } from '../plugins/retryToast';
+import { useDeleteConfirm } from '../plugins/useDeleteConfirm';
 
 export function useSkillActions(options: {
   skills: ReturnType<typeof useSkills>;
   selectedSkillKey: Ref<string | null>;
   projectNameById: ComputedRef<ReadonlyMap<string, string>>;
+  formatPath: (path: string) => string;
 }) {
-  const { skills, selectedSkillKey, projectNameById } = options;
-  const { t } = useI18n();
+  const { skills, selectedSkillKey, projectNameById, formatPath } = options;
+  const { t } = useKimiI18n();
 
   const {
     target: deleteTarget,
@@ -42,7 +41,7 @@ export function useSkillActions(options: {
     return t('plugins.skills.deleteConfirmMessage', {
       scope,
       name: entry.name,
-      dir: shortenHomePath(dir, workspacesStore().fsHome),
+      dir: formatPath(dir),
     });
   });
 

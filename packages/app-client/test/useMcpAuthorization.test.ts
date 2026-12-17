@@ -21,7 +21,7 @@ import {
   __resetMcpAuthorizationForTests,
   useMcpAuthorization,
   type McpAuthorizationTarget,
-} from '../src/composables/useMcpAuthorization';
+} from '../src/composables';
 
 const authorizationUrl = 'https://auth.example.test/authorize';
 const target: McpAuthorizationTarget = {

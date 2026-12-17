@@ -14,17 +14,21 @@ import {
 import {
   pluginRowShowsInstall,
   usePlugins,
+  useMcpAuthorization,
+  useCodeMembership,
   type PluginRowAction,
   type PluginViewModel,
+  pluginOriginOf,
+  trackPluginManageItemAction,
+  showRetryToast as showActionRetryToast,
+  showSuccessToast,
+  pluginUnsupportedTooltip,
+  usePluginInstallFlow,
 } from '@moonshot-ai/app-client/composables';
 import { toast } from '@moonshot-ai/app-client/client';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import ConfirmDialog from '../dialogs/ConfirmDialog.vue';
 import ItemIcon from './ItemIcon.vue';
-import { pluginOriginOf, trackPluginManageItemAction } from './pluginsTelemetry';
-import { showRetryToast as showActionRetryToast, showSuccessToast } from './retryToast';
-import { pluginUnsupportedTooltip } from './pluginPresentation';
-import { usePluginInstallFlow } from './usePluginInstallFlow';
 import './pluginsMenu.css';
 import './pluginsRow.css';
 
@@ -38,7 +42,10 @@ const props = withDefaults(defineProps<{
 });
 const emit = defineEmits<{ installed: [row: PluginViewModel]; details: [] }>();
 const { t } = useI18n();
-const { state, rows, remove, setEnabled, refresh, busyKey } = usePlugins();
+const plugins = usePlugins();
+const { state, rows, remove, setEnabled, refresh, busyKey } = plugins;
+const { authorizePlugin } = useMcpAuthorization();
+const membership = useCodeMembership();
 
 const menuRef = ref<InstanceType<typeof Menu> | null>(null);
 const { open, menuStyle, toggleMenu, onMenuKeydown, restoreFocus, close } = useAnchoredMenu(menuRef);
@@ -122,6 +129,9 @@ const {
   installDisabled,
   installBusy,
   running,
+  plugins,
+  authorizePlugin,
+  membership,
   onInstalled: (installedRow) => emit('installed', installedRow),
 });
 

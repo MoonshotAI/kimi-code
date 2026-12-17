@@ -36,7 +36,7 @@ import {
   useCodeMembership,
   handlePluginsShelfEvent,
   type PluginViewModel,
-} from '../src/composables/usePlugins';
+} from '../src/composables';
 import { authStore } from '../src/stores/auth';
 
 function emitCapabilitySettled(id: string, install: Record<string, unknown> = { running: false }): void {

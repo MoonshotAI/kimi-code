@@ -11,34 +11,38 @@ import {
   useSkills,
   useWorkspaceViews,
   type PluginViewModel,
-} from '@moonshot-ai/app-client/composables';
-import ConfirmDialog from '../dialogs/ConfirmDialog.vue';
-import AddMenu from './AddMenu.vue';
-import ListState from './ListState.vue';
-import SearchField from './SearchField.vue';
-import PluginsScopeMenu from './PluginsScopeMenu.vue';
-import {
   pluginOriginOf,
   pluginTargetId,
   trackPluginManageCustomAddView,
   trackPluginManageDetailViewed,
-} from './pluginsTelemetry';
+  isItemConfigError,
+  skillEntryKey,
+  usePluginCapabilityGuides,
+  usePluginDetails,
+  usePluginRowStates,
+  showSuccessToast,
+  usePluginsPageData,
+  type InstalledKindTab,
+  usePluginsSearch,
+  useSkillActions,
+  useMcpPanelActions,
+  useMcpAuthorization,
+} from '@moonshot-ai/app-client/composables';
+import { connectEventsIfNeeded } from '@moonshot-ai/app-client/client';
+import { workspacesStore } from '@moonshot-ai/app-client/stores';
+import ConfirmDialog from '../dialogs/ConfirmDialog.vue';
+import { shortenHomePath } from '../worktree/sessionDirectoryDisplay';
+import AddMenu from './AddMenu.vue';
+import ListState from './ListState.vue';
+import SearchField from './SearchField.vue';
+import PluginsScopeMenu from './PluginsScopeMenu.vue';
 import McpEntryDialog from './mcp/McpEntryDialog.vue';
 import McpPanel from './mcp/McpPanel.vue';
 import AddPluginDialog from './AddPluginDialog.vue';
 import InstalledPlugins from './InstalledPlugins.vue';
 import PluginDetails from './PluginDetails.vue';
 import PluginMarketplace from './PluginMarketplace.vue';
-import { isItemConfigError, skillEntryKey } from './itemUtils';
 import WebBridgeGuideDialog from './WebBridgeGuideDialog.vue';
-import { usePluginCapabilityGuides } from './usePluginCapabilityGuides';
-import { usePluginDetails } from './usePluginDetails';
-import { usePluginRowStates } from './usePluginRowStates';
-import { showSuccessToast } from './retryToast';
-import { usePluginsPageData, type InstalledKindTab } from './usePluginsPageData';
-import { usePluginsSearch } from './usePluginsSearch';
-import { useSkillActions } from './useSkillActions';
-import { useMcpPanelActions } from './useMcpPanelActions';
 import SkillDetailsView from './skills/SkillDetailsView.vue';
 import SkillsPanel from './skills/SkillsPanel.vue';
 
@@ -48,7 +52,7 @@ const { t, locale } = useI18n();
 const plugins = usePlugins({ locale });
 const { state, installedRows, marketplaceRows } = plugins;
 
-const guides = usePluginCapabilityGuides(plugins.rows);
+const guides = usePluginCapabilityGuides(plugins.rows, plugins);
 const {
   webBridgeGuideOpen,
   webBridgeChecking,
@@ -60,7 +64,8 @@ const {
   selectWebBridgeBrowser,
 } = guides;
 
-const { refreshAuthorizations, attentionFor } = usePluginRowStates(installedRows, guides);
+const authorization = useMcpAuthorization();
+const { refreshAuthorizations, attentionFor } = usePluginRowStates(installedRows, guides, authorization);
 
 const skills = useSkills({ locale });
 const mcp = useMcpEntries();
@@ -110,6 +115,7 @@ const {
   mcp,
   localProjects,
   refreshAuthorizations,
+  connectEvents: connectEventsIfNeeded,
 });
 
 const {
@@ -127,7 +133,8 @@ const {
 const { selectedRow, openDetails, closeDetails, clearDetails } = usePluginDetails({
   activeView: topTab,
   containerRef: pageRef,
-  locale,
+  installedRows,
+  marketplaceRows,
   onBeforeOpen: () => {
     addPluginOpen.value = false;
     closeMcpDialog();
@@ -189,7 +196,12 @@ const {
   closeDelete: closeSkillDelete,
   onToggle: onSkillToggle,
   onDelete: onSkillDelete,
-} = useSkillActions({ skills, selectedSkillKey, projectNameById });
+} = useSkillActions({
+  skills,
+  selectedSkillKey,
+  projectNameById,
+  formatPath: (path) => shortenHomePath(path, workspacesStore().fsHome),
+});
 
 const {
   marketplaceSearch,

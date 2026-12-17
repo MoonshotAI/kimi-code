@@ -2,11 +2,14 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { EmptyState } from '@moonshot-ai/app-ui';
-import { usePlugins, type PluginViewModel } from '@moonshot-ai/app-client/composables';
+import {
+  usePlugins,
+  type PluginViewModel,
+  matchesPluginSearch,
+  type PluginRowAttention,
+} from '@moonshot-ai/app-client/composables';
 import SearchEmpty from './SearchEmpty.vue';
 import PluginSectionList from './PluginSectionList.vue';
-import { matchesPluginSearch } from './pluginPresentation';
-import type { PluginRowAttention } from './usePluginRowStates';
 
 const props = withDefaults(defineProps<{
   search?: string;

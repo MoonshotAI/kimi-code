@@ -1,10 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { __resetPluginsForTests, usePlugins } from '../src/composables/usePlugins';
+import {
+  __resetMcpAuthorizationForTests,
+  __resetPluginsForTests,
+  mcpConflictDetails,
+  mcpTargetOf,
+  useMcpAuthorization,
+  useMcpEntries,
+  usePlugins,
+} from '../src/composables';
 import { DaemonApiError, type AppMcpEntriesQuery, type AppMcpEntry } from '@moonshot-ai/app-core/api';
 import { initClientApi } from '../src/client/api';
 import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
-import { __resetMcpAuthorizationForTests, useMcpAuthorization } from '../src/composables/useMcpAuthorization';
-import { mcpConflictDetails, mcpTargetOf, useMcpEntries } from '../src/composables/useMcpEntries';
 
 const apiMock = {
   listMcpEntries: vi.fn(),

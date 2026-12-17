@@ -7,7 +7,7 @@ import type {
   AppMcpParsedServer,
   AppMcpServerConflict,
 } from '@moonshot-ai/app-core/api';
-import { getClientApi } from '../client/api';
+import { getClientApi } from '../../client/api';
 import { mcpConflictDetails, mcpErrorMessage, mcpTargetOf } from './useMcpEntries';
 
 export interface McpEditorSubmitError {

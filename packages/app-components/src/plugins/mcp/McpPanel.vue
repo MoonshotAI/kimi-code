@@ -10,17 +10,21 @@ import {
   useMcpAuthorization,
   type McpAuthorizationTarget,
   type McpAuthorizationViewState,
+  itemProjectLabel,
+  isItemConfigError,
+  matchesItemQuery,
+  isMcpAuthAuthorized,
+  isMcpAuthVisible,
+  showMcpResetFailedToast,
+  useDeleteConfirm,
 } from '@moonshot-ai/app-client/composables';
 import ConfirmDialog from '../../dialogs/ConfirmDialog.vue';
-import { itemProjectLabel, isItemConfigError, matchesItemQuery } from '../itemUtils';
 import ItemRow from '../ItemRow.vue';
 import ListState from '../ListState.vue';
 import RowMenu, { type RowMenuItem } from '../RowMenu.vue';
 import SectionList, { type Section } from '../SectionList.vue';
 import SourceTag from '../SourceTag.vue';
 import McpAuthStatusBadge from '../McpAuthStatusBadge.vue';
-import { isMcpAuthAuthorized, isMcpAuthVisible, showMcpResetFailedToast } from '../mcpAuthPresentation';
-import { useDeleteConfirm } from '../useDeleteConfirm';
 import McpDeleteDialog from './McpDeleteDialog.vue';
 
 const props = withDefaults(defineProps<{
