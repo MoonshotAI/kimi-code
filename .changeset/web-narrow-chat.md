@@ -2,4 +2,4 @@
 "@moonshot-ai/kimi-code": patch
 ---
 
-Fix flickering messages and blocked tool details in narrow `kimi web` windows.
+Fix flickering messages and overlapping controls in narrow `kimi web` windows.

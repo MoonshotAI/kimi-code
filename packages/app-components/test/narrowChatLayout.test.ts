@@ -3,11 +3,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import chatPane from '../src/chat/ChatPane.vue?raw';
 import disclosure from '../src/chat/tool-calls/ToolDisclosure.vue?raw';
+import composer from '../src/composer/Composer.vue?raw';
 
 const styles = document.createElement('style');
 
 beforeAll(() => {
-  styles.textContent = [chatPane, disclosure]
+  styles.textContent = [chatPane, disclosure, composer]
     .flatMap(source => Array.from(source.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g), match => match[1]))
     .join('\n');
   document.head.append(styles);
@@ -59,6 +60,23 @@ describe('narrow conversation layout', () => {
       expect(getComputedStyle(tail).display).toBe('none');
     } finally {
       header.remove();
+    }
+  });
+
+  it('allows the composer controls to wrap only after the model picker has yielded its space', () => {
+    const toolbar = document.createElement('div');
+    toolbar.className = 'toolbar';
+    toolbar.innerHTML = '<div class="toolbar-left"></div><div class="toolbar-right"><button class="model-pill icon-only"></button></div>';
+    document.body.append(toolbar);
+    try {
+      const picker = toolbar.querySelector('.model-pill')!;
+      expect(getComputedStyle(toolbar).flexWrap).not.toBe('wrap');
+      picker.classList.add('model-gone');
+      expect(getComputedStyle(toolbar).flexWrap).toBe('wrap');
+      picker.classList.remove('model-gone');
+      expect(getComputedStyle(toolbar).flexWrap).not.toBe('wrap');
+    } finally {
+      toolbar.remove();
     }
   });
 });

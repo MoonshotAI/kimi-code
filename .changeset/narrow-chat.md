@@ -2,4 +2,4 @@
 "kimi-code-app": patch
 ---
 
-Keep messages steady and tool details accessible in narrow conversation panes.
+Fix flickering messages and overlapping controls in narrow conversation panes.
