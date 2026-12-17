@@ -9,12 +9,16 @@ import { parseAnsiLine } from "../src/dom/ansi-line.ts";
 import { AnsiComponentElement, DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-element.ts";
 import { renderElementToAnsiLines } from "../src/dom/document.ts";
 import { Box as ElementBox, CellCanvas, type PaintContext } from "../src/dom/element.ts";
+import { Image as ImageElement } from "../src/dom/image.ts";
+import { Popover } from "../src/dom/popover.ts";
 import { TextBlock } from "../src/dom/text.ts";
 import {
 	encodeKitty,
+	getCellDimensions,
 	registerKittyImageMetadata,
 	resetCapabilitiesCache,
 	setCapabilities,
+	setCellDimensions,
 	type TerminalCapabilities,
 } from "../src/terminal-image.ts";
 import type { Component } from "../src/tui.ts";
@@ -423,5 +427,90 @@ describe("TuiDomScreen images", () => {
 		await pair.step("scroll the raw image back", (side) => side.fixture.transcript.scrollBy(-1));
 		await pair.step("resize", (side) => side.terminal.resize(COLUMNS + 4, ROWS + 2));
 		await pair.stop();
+	});
+});
+
+class MountedBox implements DomComponent {
+	readonly box = new ElementBox();
+
+	render(): readonly string[] {
+		return [];
+	}
+
+	invalidate(): void {}
+
+	[DOM_ELEMENT](): ElementBox {
+		return this.box;
+	}
+}
+
+function pictureElement(): ImageElement {
+	const header = Buffer.alloc(24);
+	Buffer.from("89504e470d0a1a0a0000000d49484452", "hex").copy(header);
+	header.writeUInt32BE(80, 16);
+	header.writeUInt32BE(60, 20);
+	const picture = new ImageElement();
+	picture.src = `data:image/png;base64,${header.toString("base64")}`;
+	return picture;
+}
+
+describe("TuiDomScreen image elements", () => {
+	const cellDimensions = getCellDimensions();
+	before(() => {
+		setCapabilities(KITTY);
+		setCellDimensions({ widthPx: 10, heightPx: 20 });
+	});
+	after(() => {
+		setCellDimensions(cellDimensions);
+		resetCapabilitiesCache();
+	});
+
+	it("places an image in a bordered popover inside its border", async () => {
+		const mounted = new MountedBox();
+		const input = new TextBlock("input");
+		const popover = new Popover();
+		popover.style.borderStyle = "rounded";
+		popover.append(pictureElement());
+		popover.anchor = input;
+		popover.placement = "top-start";
+		mounted.box.append(input, popover);
+		const tui = new TestTui(20, 6);
+		await tui.start();
+		tui.host.setLayoutRoot(
+			new VStack([
+				{ component: new Lines([]), basis: 5, shrink: 0 },
+				{ component: mounted, basis: 1, shrink: 0 },
+			]),
+		);
+		await tui.draw();
+		popover.show();
+		const screen = await tui.draw();
+		assert.deepStrictEqual(screen.slice(0, 5), ["╭────────╮", "│        │", "│        │", "│        │", "╰────────╯"]);
+		assert.match(tui.writes.at(-1)!, /\x1b\[2;2H\x1b_Ga=T,f=100,q=2,C=1,c=8,r=3,i=\d+;/);
+		tui.stop();
+	});
+
+	it("leaves out an image a popover covers part of, and places it again when the popover closes", async () => {
+		const mounted = new MountedBox();
+		const input = new TextBlock("input");
+		const popover = new Popover();
+		popover.append(new TextBlock("menu"));
+		popover.anchor = input;
+		popover.placement = "top-start";
+		mounted.box.append(pictureElement(), input, popover);
+		const tui = new TestTui(20, 4);
+		await tui.start();
+		tui.host.setLayoutRoot(new VStack([{ component: mounted, basis: 4, shrink: 0 }]));
+		await tui.draw();
+		assert.match(tui.writes.at(-1)!, /\x1b\[1;1H\x1b_Ga=T,f=100,q=2,C=1,c=8,r=3,i=\d+;/);
+
+		popover.show();
+		await tui.draw();
+		assert.deepStrictEqual(imageCommands(tui.writes.at(-1)!), ["row none, 4 rows erased after: \x1b_Ga=d,d=a,q=2\x1b\\"]);
+
+		popover.close();
+		await tui.draw();
+		assert.match(tui.writes.at(-1)!, /\x1b\[1;1H\x1b_Ga=p,q=2,C=1,c=8,r=3,i=\d+\x1b\\/);
+		tui.stop();
 	});
 });

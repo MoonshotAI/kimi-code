@@ -316,6 +316,8 @@ export function encodeKitty(
 		imageId?: number;
 		/** Whether Kitty should apply its default cursor movement after placement. Default: true. */
 		moveCursor?: boolean;
+		/** The part of the image to show, in its pixels. Default: all of it. */
+		source?: { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
 	} = {},
 ): string {
 	const CHUNK_SIZE = 4096;
@@ -326,6 +328,8 @@ export function encodeKitty(
 	if (options.columns) params.push(`c=${options.columns}`);
 	if (options.rows) params.push(`r=${options.rows}`);
 	if (options.imageId) params.push(`i=${options.imageId}`);
+	const { source } = options;
+	if (source) params.push(`x=${source.x}`, `y=${source.y}`, `w=${source.width}`, `h=${source.height}`);
 
 	if (base64Data.length <= CHUNK_SIZE) {
 		return `\x1b_G${params.join(",")};${base64Data}\x1b\\`;
@@ -743,6 +747,35 @@ export function getWebpDimensions(base64Data: string): ImageDimensions | null {
 	} catch {
 		return null;
 	}
+}
+
+/**
+ * Converts base64 image data to base64 PNG data, or returns null if it cannot.
+ * Called synchronously during rendering.
+ */
+export type ImageTranscoder = (base64Data: string, mimeType: string) => string | null;
+
+let imageTranscoder: ImageTranscoder | undefined;
+// Backstop for callers that recreate images. Keyed by source data, least recently used first.
+const pngCache = new Map<string, string | null>();
+
+/**
+ * Register the converter used for non-PNG images on Kitty-protocol terminals, which only accept PNG.
+ * Without one, such images render as text fallbacks.
+ */
+export function setImageTranscoder(transcoder: ImageTranscoder | undefined): void {
+	imageTranscoder = transcoder;
+	pngCache.clear();
+}
+
+export function transcodeToPng(base64Data: string, mimeType: string): string | null {
+	if (!imageTranscoder) return null;
+	const cached = pngCache.get(base64Data);
+	const png = cached === undefined ? imageTranscoder(base64Data, mimeType) : cached;
+	pngCache.delete(base64Data);
+	pngCache.set(base64Data, png);
+	if (pngCache.size > 32) pngCache.delete(pngCache.keys().next().value!);
+	return png;
 }
 
 export function getImageDimensions(base64Data: string, mimeType: string): ImageDimensions | null {

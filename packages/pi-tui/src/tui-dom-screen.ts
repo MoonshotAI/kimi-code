@@ -205,7 +205,14 @@ export class TuiDomScreen extends AltScreenTuiBase {
 				unstyleCutGrapheme(buffer, cells, row);
 			}
 		}
-		const documentCursor = paintTree(this.document, buffer);
+		const treeImages: ImagePlacement[] = [];
+		const documentCursor = paintTree(this.document, buffer, treeImages);
+		for (const image of treeImages) {
+			if (image.row < contentOffset) continue;
+			const { covers } = image;
+			const row = image.row - contentOffset;
+			contentImages.push({ ...image, row, covers: { ...covers, y: covers.y - contentOffset } });
+		}
 		for (const paint of scrollbars) this.paintScrollbar(buffer, paint, frame.content);
 
 		moveRowsUp(buffer, contentOffset);
@@ -216,8 +223,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		if (frame.scrollToEndIndicator) this.drawPatch(buffer, frame.scrollToEndIndicator);
 		for (const overlay of frame.overlays) layers.push(this.drawPatch(buffer, overlay));
 		const popovers = topLayerRects(this.document, contentOffset).map(({ rect }) => rect);
-		for (const rect of popovers) layers.push({ images: [], boxes: [rect] });
-		const topLayerCursor = paintTopLayer(this.document, buffer, contentOffset);
+		const topLayerCursor = paintTopLayer(this.document, buffer, contentOffset, layers);
 		endDocumentFrame(this.document);
 		for (const flash of frame.flashes) this.drawPatch(buffer, flash);
 		const images = uncoveredImages(layers);

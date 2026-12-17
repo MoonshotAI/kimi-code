@@ -145,6 +145,7 @@ export interface PaintContext {
 	readonly visible: Rect;
 	writeLine(line: ParsedLine, x: number, y: number): void;
 	setHardwareCursor(x: number, y: number): void;
+	placeImage(area: Rect, sequence: (shown: Rect) => string): void;
 }
 
 export const layoutSymbol = Symbol("pi-tui.dom.layout");
