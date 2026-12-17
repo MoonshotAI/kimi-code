@@ -83,6 +83,7 @@ export class CompletionMenu {
       paddingRight: 1,
       maxHeight: COMPLETION_MENU_ROWS + 2,
     });
+    this.view.style.overscrollBehavior = 'contain';
     this.popover.append(this.view);
     this.popover.addEventListener('cancel', () => editor.closeAutocomplete());
     this.popover.addEventListener('wheel', () => {

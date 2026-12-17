@@ -664,6 +664,12 @@ export interface ScrollStyle extends BoxStyle {
 	 * and draws the bar there while the content is taller than the view. "none" keeps no column and draws no bar.
 	 */
 	scrollbarWidth?: "auto" | "none";
+	/**
+	 * "auto", the default, lets the wheel scroll the document's scrolling element when it is over a popover in which
+	 * nothing scrolls that way, as scroll chaining does in a browser. "contain" keeps the wheel over the view in it, as
+	 * overscroll-behavior: contain does, even when the view has nothing to scroll.
+	 */
+	overscrollBehavior?: "auto" | "contain";
 }
 
 /**
