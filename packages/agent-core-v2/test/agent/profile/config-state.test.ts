@@ -266,9 +266,12 @@ describe('ConfigState model capabilities', () => {
       expect(contentsOf(firstBase).model?.sampling).toMatchObject({ temperature: 0.4 });
 
       await config.set('modelOverrides', { temperature: 0.9 });
+      expect(contentsOf(coreLoop.baseRequester!).protocol?.stream).toBe(true);
+      await config.set('modelOverrides', { stream: false });
+      expect(contentsOf(coreLoop.baseRequester!).protocol).toMatchObject({ stream: false });
       await config.set('thinking', { keep: 'all' });
       await config.set('loopControl', { reservedContextSize: 128 });
-      expect(setRequester).toHaveBeenCalledTimes(4);
+      expect(setRequester).toHaveBeenCalledTimes(5);
 
       await config.set('models', {
         'kimi-code/kimi-for-coding': {
@@ -281,16 +284,16 @@ describe('ConfigState model capabilities', () => {
         },
       });
       resumed.get(IProviderCatalogService).resync();
-      expect(setRequester).toHaveBeenCalledTimes(5);
+      expect(setRequester).toHaveBeenCalledTimes(6);
 
       const resumedProfile = resumed.get(IAgentLoopService);
       resumedProfile.setThinking('low');
-      expect(setRequester).toHaveBeenCalledTimes(6);
+      expect(setRequester).toHaveBeenCalledTimes(7);
       await resumedProfile.setProfile({
         ...resumedProfile.bindingSnapshot(),
         thinkingLevel: 'high',
       });
-      expect(setRequester).toHaveBeenCalledTimes(7);
+      expect(setRequester).toHaveBeenCalledTimes(8);
       expect(contentsOf(firstBase).model?.sampling).toMatchObject({ temperature: 0.4 });
       expect(coreLoop.baseRequester).not.toBe(firstBase);
     } finally {
@@ -628,6 +631,7 @@ describe('ConfigState.provider applies global KIMI_MODEL_* request config', () =
           protocol: 'anthropic',
           model: 'kimi-code-anthropic',
           maxContextSize: 128_000,
+          maxOutputSize: 8_192,
           capabilities: ['thinking'],
           supportEfforts: ['low', 'high'],
         } as TestProtocolModelConfig,
@@ -663,6 +667,56 @@ describe('ConfigState.provider applies global KIMI_MODEL_* request config', () =
 
     expect(model().requests()).toHaveLength(1);
     expect(model().requests()[0]!.body).toMatchObject({ temperature: 0.3 });
+  });
+
+  it('sends non-streaming wire requests for [modelOverrides].stream = false and lets request-level protocol.stream win', async () => {
+    kimiConfig = {
+      ...kimiConfig,
+      modelOverrides: { stream: false },
+    };
+    await createAgentWithEnv();
+    profile.update({ modelAlias: 'kimi-code' });
+    model().script(say('first'), say('second'), say('third'));
+    const signal = new AbortController().signal;
+
+    await generateOperation(requester, signal);
+    await requester.ready();
+    const overridden = await requester.requester
+      .with({ protocol: { stream: true } })
+      .generate(
+        { content: {}, profile: {}, policy: { retry: { maxAttemptsPerStep: 1 } } },
+        { signal },
+      );
+    expect(overridden.type).toBe('done');
+    await generateOperation(requester, signal);
+
+    const requests = model().requests();
+    expect(requests).toHaveLength(3);
+    expect(requests.map((request) => request.view.stream)).toEqual([false, true, false]);
+    expect(requests[0]!.body).toMatchObject({ stream: false });
+    expect(requests[0]!.body).not.toHaveProperty('stream_options');
+    expect(requests[1]!.body).toMatchObject({ stream: true });
+  });
+
+  it.each([
+    ['0', 'kimi-code', false, true],
+    ['true', 'kimi-code', true, false],
+    ['false', 'kimi-code-anthropic', false, true],
+    ['1', 'kimi-code-anthropic', true, false],
+  ] as const)('applies KIMI_CODE_MODEL_STREAM=%s over the file value on %s', async (raw, alias, expected, fileStream) => {
+    vi.stubEnv('KIMI_CODE_MODEL_STREAM', raw);
+    kimiConfig = {
+      ...kimiConfig,
+      modelOverrides: { stream: fileStream },
+    };
+    await createAgentWithEnv();
+
+    profile.update({ modelAlias: alias, thinkingLevel: 'off' });
+    model().script(say('ok'));
+    await generateOperation(requester, new AbortController().signal);
+
+    expect(model().requests()).toHaveLength(1);
+    expect(model().requests()[0]!.view.stream).toBe(expected);
   });
 
   it('injects KIMI_MODEL_THINKING_KEEP into the per-turn thinking intent when thinking is on (so compaction keeps it)', async () => {

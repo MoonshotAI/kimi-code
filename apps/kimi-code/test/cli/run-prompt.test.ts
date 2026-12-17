@@ -1,6 +1,16 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Readable } from 'node:stream';
+
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { installPromptTerminationCleanup, runPrompt } from '#/cli/run-prompt';
+import {
+  installPromptTerminationCleanup,
+  readStdinText,
+  resolvePromptInput,
+  runPrompt,
+} from '#/cli/run-prompt';
 
 const mocks = vi.hoisted(() => ({
   runV2Print: vi.fn(
@@ -105,6 +115,90 @@ describe('runPrompt', () => {
       '{"role":"meta","type":"system.version","version":"1.2.3-test"}',
     );
     expect(stderr.text()).toBe('');
+  });
+});
+
+describe('prompt input resolution', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('preserves whitespace, newlines, and multi-byte UTF-8 split across stdin chunks', async () => {
+    const text = '  你好, kimi 🚀\n第二行\n\n';
+    const bytes = Buffer.from(text, 'utf8');
+    const emojiStart = bytes.indexOf(Buffer.from('🚀', 'utf8'));
+    const stream = Readable.from([
+      bytes.subarray(0, emojiStart + 2),
+      bytes.subarray(emojiStart + 2),
+    ]);
+
+    await expect(readStdinText(stream)).resolves.toBe(text);
+  });
+
+  it('returns inline prompt options unchanged', async () => {
+    const inline = opts();
+    await expect(resolvePromptInput(inline)).resolves.toEqual(inline);
+  });
+
+  it('resolves --stdin into opts.prompt without trimming', async () => {
+    const stream = Readable.from([Buffer.from('stdin prompt\n\n', 'utf8')]) as unknown as typeof process.stdin;
+    vi.spyOn(process, 'stdin', 'get').mockReturnValue(stream);
+
+    const resolved = await resolvePromptInput(
+      opts({ print: true, prompt: undefined, promptStdin: true }),
+    );
+
+    expect(resolved.prompt).toBe('stdin prompt\n\n');
+    expect(resolved.promptStdin).toBe(false);
+  });
+
+  it('wraps stdin stream errors with prompt context', async () => {
+    const stream = new Readable({
+      read() {
+        this.destroy(new Error('stdin broken'));
+      },
+    }) as unknown as typeof process.stdin;
+    vi.spyOn(process, 'stdin', 'get').mockReturnValue(stream);
+
+    await expect(
+      resolvePromptInput(opts({ print: true, prompt: undefined, promptStdin: true })),
+    ).rejects.toThrow('Failed to read prompt from stdin: stdin broken');
+  });
+
+  it('resolves --file into opts.prompt without trimming and passes it to runPrompt', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'kimi-prompt-'));
+    try {
+      const path = join(dir, 'prompt.txt');
+      await writeFile(path, 'file prompt\n第二行\n', 'utf8');
+
+      const resolved = await resolvePromptInput(
+        opts({ print: true, prompt: undefined, promptFile: path }),
+      );
+
+      expect(resolved.prompt).toBe('file prompt\n第二行\n');
+      expect(resolved.promptFile).toBeUndefined();
+
+      await runPrompt(resolved, '1.2.3-test', { stdout: writer(), stderr: writer() });
+      expect(mocks.runV2Print).toHaveBeenCalledWith(
+        expect.objectContaining({ prompt: 'file prompt\n第二行\n' }),
+        '1.2.3-test',
+        expect.any(Object),
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('wraps file read failures with the file path', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'kimi-prompt-'));
+    try {
+      const missing = join(dir, 'missing.txt');
+      await expect(
+        resolvePromptInput(opts({ print: true, prompt: undefined, promptFile: missing })),
+      ).rejects.toThrow(`Failed to read prompt file "${missing}":`);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
 

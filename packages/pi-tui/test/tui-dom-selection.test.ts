@@ -1,0 +1,1160 @@
+import assert from "node:assert";
+import { after, before, describe, it } from "node:test";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
+import { ScrollView as LegacyScrollView, type ScrollViewOptions } from "../src/components/scroll-view.ts";
+import { Markdown } from "../src/components/markdown.ts";
+import { VStack } from "../src/components/v-stack.ts";
+import { AnsiComponentElement, DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-element.ts";
+import { Box, type BoxStyle, type Element, ensureExtras, layoutSymbol, type UserSelect } from "../src/dom/element.ts";
+import { setLegacyUserSelect } from "../src/dom/legacy-bridge.ts";
+import { Span, TextBlock } from "../src/dom/text.ts";
+import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
+import type { Component } from "../src/tui.ts";
+import { visibleWidth } from "../src/utils.ts";
+import { defaultMarkdownTheme } from "./test-themes.ts";
+import { TestTui } from "./test-tui.ts";
+
+type Cell = readonly [x: number, y: number];
+
+const press = ([x, y]: Cell) => `\x1b[<0;${x + 1};${y + 1}M`;
+const drag = ([x, y]: Cell) => `\x1b[<32;${x + 1};${y + 1}M`;
+const release = ([x, y]: Cell) => `\x1b[<0;${x + 1};${y + 1}m`;
+const wheel = (direction: "up" | "down", [x, y]: Cell) => `\x1b[<${direction === "up" ? 64 : 65};${x + 1};${y + 1}M`;
+
+function block(...content: (string | Span)[]): TextBlock {
+	const element = new TextBlock();
+	element.append(...content);
+	return element;
+}
+
+function link(text: string, href: string): Span {
+	const span = new Span(text);
+	span.href = href;
+	return span;
+}
+
+function unselectable(text: string): Span {
+	const span = new Span(text);
+	span.style.userSelect = "none";
+	return span;
+}
+
+function box(style: BoxStyle, ...children: Element[]): Box {
+	const element = new Box();
+	Object.assign(element.style, style);
+	element.append(...children);
+	return element;
+}
+
+function grow<T extends Element>(element: T): T {
+	Object.assign(element.style, { flexGrow: 1, flexShrink: 1, flexBasis: 0 });
+	return element;
+}
+
+function decoration(text: string, width = Math.max(...text.split("\n").map((line) => visibleWidth(line)))): TextBlock {
+	const element = new TextBlock(text);
+	Object.assign(element.style, { width, flexShrink: 0, userSelect: "none" });
+	return element;
+}
+
+function userMessage(text: string): Box {
+	return box({ flexDirection: "row", paddingLeft: 1 }, decoration("❯ "), grow(block(text)));
+}
+
+function assistantMessage(...content: Element[]): Box {
+	return box({ flexDirection: "row", paddingLeft: 1, paddingTop: 1 }, decoration("● "), grow(box({}, ...content)));
+}
+
+function list(...items: (readonly [marker: string, ...content: Element[]])[]): Box {
+	return box(
+		{},
+		...items.map(([marker, ...content]) => box({ flexDirection: "row" }, decoration(marker), grow(box({}, ...content)))),
+	);
+}
+
+function codeBlock(language: string, lines: readonly string[]): Box {
+	const code = new TextBlock();
+	lines.forEach((line, index) => code.append(...(index > 0 ? ["\n"] : []), unselectable("  "), line));
+	return box({}, decoration(`\`\`\`${language}`), code, decoration("```"));
+}
+
+function table(widths: readonly number[], rows: readonly (readonly string[])[], heights: readonly number[]): Box {
+	const border = (left: string, middle: string, right: string) =>
+		decoration(left + widths.map((width) => "─".repeat(width + 2)).join(middle) + right);
+	const edge = (text: string, height: number) => decoration(Array.from({ length: height }, () => text).join("\n"));
+	const children: Element[] = [border("┌", "┬", "┐")];
+	rows.forEach((cells, index) => {
+		if (index > 0) children.push(border("├", "┼", "┤"));
+		const row = box({ flexDirection: "row" });
+		cells.forEach((cell, column) => {
+			row.append(edge(column === 0 ? "│ " : " │ ", heights[index]!));
+			const text = block(cell);
+			Object.assign(text.style, { width: widths[column], flexShrink: 0 });
+			row.append(text);
+		});
+		row.append(edge(" │", heights[index]!));
+		children.push(row);
+	});
+	children.push(border("└", "┴", "┘"));
+	return box({}, ...children);
+}
+
+function quote(...content: Element[]): Box {
+	return box({ borderLeftStyle: "solid", paddingLeft: 1 }, ...content);
+}
+
+function legacy(lines: readonly string[]): AnsiComponentElement {
+	return new AnsiComponentElement({ render: () => lines, invalidate: () => {} });
+}
+
+function spacer(): Box {
+	return box({ height: 1 });
+}
+
+function contained(...children: Element[]): Box {
+	return box({ userSelect: "contain" }, ...children);
+}
+
+function lineTexts(from: number, to: number): string[] {
+	return Array.from({ length: to - from + 1 }, (_, index) => `line ${from + index}`);
+}
+
+function mounted(root: Box): DomComponent {
+	return { [DOM_ELEMENT]: () => root, render: () => [], invalidate: () => {} };
+}
+
+class Screen {
+	readonly tui: TestTui;
+	readonly copied: string[] = [];
+	readonly opened: string[] = [];
+	readonly root = new Box();
+
+	constructor(columns: number, rows: number) {
+		this.tui = new TestTui(columns, rows, {
+			copySelection: async (text) => {
+				this.copied.push(text);
+				return true;
+			},
+			openUrl: (url) => this.opened.push(url),
+		});
+	}
+
+	async show(...elements: Element[]): Promise<string[]> {
+		this.root.append(...elements);
+		this.tui.host.setLayoutRoot(new LegacyScrollView(mounted(this.root), { primary: true, scrollbar: "hidden" }));
+		await this.tui.start();
+		return this.tui.draw();
+	}
+
+	async input(...sequences: string[]): Promise<void> {
+		for (const data of sequences) this.tui.terminal.sendInput(data);
+		await this.tui.draw();
+	}
+
+	async select(from: Cell, to: Cell): Promise<string | undefined> {
+		const copies = this.copied.length;
+		await this.input(press(from), drag(to), release(to));
+		return this.copied.length > copies ? this.copied.at(-1) : undefined;
+	}
+
+	async click(cell: Cell, times = 1): Promise<string | undefined> {
+		const copies = this.copied.length;
+		for (let click = 0; click < times; click++) await this.input(press(cell), release(cell));
+		return this.copied.length > copies ? this.copied.at(-1) : undefined;
+	}
+
+	async copy(): Promise<string | undefined> {
+		const copies = this.copied.length;
+		await this.tui.host.copyActiveSelectionToClipboard();
+		return this.copied.length > copies ? this.copied.at(-1) : undefined;
+	}
+
+	highlighted(): string[] {
+		const { columns, rows } = this.tui.terminal;
+		return Array.from({ length: rows }, (_, y) =>
+			Array.from({ length: columns }, (_, x) => this.tui.cell(x, y))
+				.filter((cell) => cell.inverse)
+				.map((cell) => cell.chars)
+				.join("")
+				.replace(/ Copied! $/, ""),
+		);
+	}
+
+	stop(): void {
+		this.tui.stop();
+	}
+}
+
+async function showScrollView(
+	screen: Screen,
+	options: ScrollViewOptions,
+	userSelect?: UserSelect,
+): Promise<LegacyScrollView> {
+	const view = new LegacyScrollView(mounted(box({}, ...lineTexts(1, 20).map((text) => block(text)))), options);
+	if (userSelect !== undefined) setLegacyUserSelect(view, userSelect);
+	screen.tui.host.setLayoutRoot(
+		new VStack([
+			{ component: mounted(box({}, block("question"))), shrink: 0 },
+			{ component: view, basis: 0, grow: 1 },
+			{ component: mounted(box({}, block("footer"))), shrink: 0 },
+		]),
+	);
+	await screen.tui.start();
+	await screen.tui.draw();
+	return view;
+}
+
+const MERMAID = [
+	"┌─ Mermaid ──────────────────────┐",
+	"│  [Box] --> [TextBlock]         │",
+	"└────────────────────────────────┘",
+];
+
+describe("TuiDomScreen text selection", () => {
+	before(() => setCapabilities({ images: null, trueColor: true, hyperlinks: true }));
+	after(() => resetCapabilitiesCache());
+
+	it("copies messages without their markers, joining soft-wrapped lines and keeping a blank line between them", async () => {
+		const screen = new Screen(40, 8);
+		try {
+			const answer = block(
+				"检查完毕。当剩余 1 列放不下宽字符时，引擎会提前折行，详情见 ",
+				link("Moonshot 文档", "https://example.com/docs"),
+				"中的边界说明。",
+			);
+			assert.deepStrictEqual((await screen.show(
+				userMessage("请帮我检查 parseAnsiLine 在遇到超宽中日韩字符与 👨‍👩‍👧‍👦 链接时的折行行为"),
+				assistantMessage(answer),
+			)).slice(0, 6), [
+				" ❯ 请帮我检查 parseAnsiLine 在遇到超宽中",
+				"   日韩字符与 👨‍👩‍👧‍👦 链接时的折行行为",
+				"",
+				" ● 检查完毕。当剩余 1 列放不下宽字符时，",
+				"   引擎会提前折行，详情见 Moonshot 文档",
+				"   中的边界说明。",
+			]);
+
+			assert.strictEqual(
+				await screen.select([0, 0], [39, 5]),
+				"请帮我检查 parseAnsiLine 在遇到超宽中日韩字符与 👨‍👩‍👧‍👦 链接时的折行行为\n\n" +
+					"检查完毕。当剩余 1 列放不下宽字符时，引擎会提前折行，详情见 Moonshot 文档中的边界说明。",
+			);
+			assert.deepStrictEqual(screen.highlighted().slice(0, 6), [
+				"请帮我检查 parseAnsiLine 在遇到超宽中",
+				"日韩字符与 👨‍👩‍👧‍👦 链接时的折行行为",
+				"",
+				"检查完毕。当剩余 1 列放不下宽字符时，",
+				"引擎会提前折行，详情见 Moonshot 文档",
+				"中的边界说明。",
+			]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("copies Markdown lists across items with normalized prefixes and indentation, while keeping single-item selections plain", async () => {
+		const screen = new Screen(40, 10);
+		try {
+			const markdown = new Markdown(
+				[
+					"* 第一项很长所以在四十列宽度下发生了软折行",
+					"+ [x] 已完成的子任务",
+					"  1. 嵌套编号第一条",
+					"  2. 嵌套编号第二条",
+					"  - [ ] 待办子任务",
+					"",
+					"3. 第三步执行 `pnpm test`",
+					"4. 第四步检查结果",
+				].join("\n"),
+				0,
+				0,
+				{
+					...defaultMarkdownTheme,
+					listBullet: (bullet) => bullet.replace(/^- /, "• "),
+				},
+			);
+			assert.deepStrictEqual(await screen.show(assistantMessage(markdown[DOM_ELEMENT]())), [
+				"",
+				" ● • 第一项很长所以在四十列宽度下发生了",
+				"     软折行",
+				"   • [x] 已完成的子任务",
+				"       1. 嵌套编号第一条",
+				"       2. 嵌套编号第二条",
+				"       • [ ] 待办子任务",
+				"",
+				"   3. 第三步执行 pnpm test",
+				"   4. 第四步检查结果",
+			]);
+
+			assert.strictEqual(
+				await screen.select([0, 0], [39, 9]),
+				[
+					"- 第一项很长所以在四十列宽度下发生了软折行",
+					"- [x] 已完成的子任务",
+					"  1. 嵌套编号第一条",
+					"  2. 嵌套编号第二条",
+					"  - [ ] 待办子任务",
+					"",
+					"3. 第三步执行 pnpm test",
+					"4. 第四步检查结果",
+				].join("\n"),
+			);
+			assert.deepStrictEqual(screen.highlighted(), [
+				"",
+				"第一项很长所以在四十列宽度下发生了",
+				"软折行",
+				"已完成的子任务",
+				"嵌套编号第一条",
+				"嵌套编号第二条",
+				"待办子任务",
+				"",
+				"第三步执行 pnpm test",
+				"第四步检查结果",
+			]);
+
+			assert.strictEqual(await screen.select([17, 8], [25, 8]), "pnpm test");
+			assert.strictEqual(await screen.click([19, 8], 2), "pnpm");
+			assert.strictEqual(await screen.click([24, 8], 3), "第三步执行 pnpm test");
+			assert.strictEqual(await screen.select([6, 8], [4, 9]), "第三步执行 pnpm test");
+			assert.strictEqual(await screen.select([9, 6], [0, 7]), "待办子任务");
+
+			assert.strictEqual(
+				await screen.select([5, 2], [39, 3]),
+				"软折行\n- [x] 已完成的子任务",
+			);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("preserves prefixes on tight task lists, aligns nested indentation under ordered parents, and skips prefixes within one item", async () => {
+		const screen = new Screen(40, 18);
+		try {
+			const tasks = new Markdown(["- [x] Tight task one", "- [ ] Tight task two"].join("\n"), 0, 0, defaultMarkdownTheme);
+			const ordered = new Markdown(
+				[
+					"9. Step nine",
+					"   - Nested under nine",
+					"10. Step ten",
+					"    - [x] Nested under ten",
+					"",
+					"- > Quoted first",
+					"  >",
+					"  > Quoted second",
+					"- Final item",
+				].join("\n"),
+				0,
+				0,
+				defaultMarkdownTheme,
+			);
+			const containFooter = new Box();
+			containFooter.style.userSelect = "contain";
+			containFooter.append(new TextBlock("Contained footer"));
+
+			const spacer = new Box();
+			spacer.style.height = 1;
+			const root = new Box();
+			root.append(tasks[DOM_ELEMENT](), spacer, ordered[DOM_ELEMENT](), containFooter);
+			assert.deepStrictEqual((await screen.show(root)).slice(0, 13), [
+				"- [x] Tight task one",
+				"- [ ] Tight task two",
+				"",
+				"9. Step nine",
+				"    - Nested under nine",
+				"10. Step ten",
+				"    - [x] Nested under ten",
+				"",
+				"- │ Quoted first",
+				"  │",
+				"  │ Quoted second",
+				"- Final item",
+				"Contained footer",
+			]);
+
+			assert.strictEqual(await screen.select([0, 0], [39, 1]), "- [x] Tight task one\n- [ ] Tight task two");
+			assert.strictEqual(
+				await screen.select([0, 3], [39, 6]),
+				["9. Step nine", "   - Nested under nine", "10. Step ten", "    - [x] Nested under ten"].join("\n"),
+			);
+			assert.strictEqual(await screen.select([4, 8], [39, 10]), "Quoted first\n\nQuoted second");
+			assert.strictEqual(await screen.select([4, 10], [39, 11]), "Quoted second\n- Final item");
+			assert.strictEqual(await screen.select([16, 8], [39, 11]), "Quoted second\n- Final item");
+			assert.strictEqual(await screen.select([2, 11], [10, 12]), "Final item");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("puts a box's copy prefix only before text from that box", async () => {
+		const screen = new Screen(20, 4);
+		try {
+			const quoted = new Box();
+			ensureExtras(quoted[layoutSymbol]).copyPrefix = "> ";
+			quoted.append(block("Quoted"));
+			const blank = new Box();
+			ensureExtras(blank[layoutSymbol]).copyPrefix = "> ";
+			blank.append(block(unselectable("•")));
+			assert.deepStrictEqual(await screen.show(block("Before"), quoted, blank, block("After")), [
+				"Before",
+				"Quoted",
+				"•",
+				"After",
+			]);
+			assert.strictEqual(await screen.select([0, 0], [19, 3]), "Before\n> Quoted\nAfter");
+			assert.strictEqual(await screen.select([0, 1], [19, 3]), "> Quoted\nAfter");
+			assert.strictEqual(await screen.select([0, 1], [19, 1]), "Quoted");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("keeps the marker of a list item whose first block holds another list", async () => {
+		const screen = new Screen(40, 4);
+		try {
+			const markdown = new Markdown(
+				["9. > - quoted one", "   > - quoted two", "10. next"].join("\n"),
+				0,
+				0,
+				defaultMarkdownTheme,
+			);
+			assert.deepStrictEqual(await screen.show(markdown[DOM_ELEMENT]()), [
+				"9. │ - quoted one",
+				"   │ - quoted two",
+				"10. next",
+				"",
+			]);
+			assert.strictEqual(await screen.select([0, 0], [39, 2]), "9. - quoted one\n- quoted two\n10. next");
+			assert.strictEqual(await screen.select([0, 0], [39, 1]), "- quoted one\n- quoted two");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("copies a code block without its fences or the margin of its lines, keeping its own indentation", async () => {
+		const screen = new Screen(40, 8);
+		try {
+			const code = codeBlock("ts", ["export function add(a: number, b: number): number {", "  return a + b;", "}"]);
+			assert.deepStrictEqual(await screen.show(assistantMessage(code)), [
+				"",
+				" ● ```ts",
+				"     export function add(a: number, b:",
+				"   number): number {",
+				"       return a + b;",
+				"     }",
+				"   ```",
+				"",
+			]);
+
+			assert.strictEqual(
+				await screen.select([5, 1], [5, 6]),
+				"export function add(a: number, b: number): number {\n  return a + b;\n}",
+			);
+			assert.deepStrictEqual(screen.highlighted().slice(1, 7), [
+				"",
+				"export function add(a: number, b:",
+				"number): number {",
+				"  return a + b;",
+				"}",
+				"",
+			]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("copies a table with tabs between cells and line breaks between rows, across a cell that wraps", async () => {
+		const screen = new Screen(40, 10);
+		try {
+			const rows = [
+				["版本", "核心交付内容"],
+				["1.0", "基础 Component 与跨平台终端适配"],
+				["2.0", "插件 Sidebar 布局"],
+			];
+			assert.deepStrictEqual((await screen.show(assistantMessage(table([8, 20], rows, [1, 2, 1])))).slice(1, 9), [
+				" ● ┌──────────┬──────────────────────┐",
+				"   │ 版本     │ 核心交付内容         │",
+				"   ├──────────┼──────────────────────┤",
+				"   │ 1.0      │ 基础 Component 与跨  │",
+				"   │          │ 平台终端适配         │",
+				"   ├──────────┼──────────────────────┤",
+				"   │ 2.0      │ 插件 Sidebar 布局    │",
+				"   └──────────┴──────────────────────┘",
+			]);
+
+			assert.strictEqual(
+				await screen.select([3, 1], [38, 8]),
+				"版本\t核心交付内容\n1.0\t基础 Component 与跨平台终端适配\n2.0\t插件 Sidebar 布局",
+			);
+			assert.deepStrictEqual(screen.highlighted().slice(1, 9), [
+				"",
+				"版本核心交付内容",
+				"",
+				"1.0基础 Component 与跨",
+				"平台终端适配",
+				"",
+				"2.0插件 Sidebar 布局",
+				"",
+			]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("copies an empty table cell as an empty column, at the start, middle or end of its row", async () => {
+		const screen = new Screen(40, 10);
+		try {
+			const rows = [
+				["Name", "Note", "Value"],
+				["foo", "", "42"],
+				["", "bar", ""],
+				["baz", "qux", "7"],
+			];
+			assert.deepStrictEqual((await screen.show(table([4, 4, 5], rows, [1, 1, 1, 1]))).slice(0, 9), [
+				"┌──────┬──────┬───────┐",
+				"│ Name │ Note │ Value │",
+				"├──────┼──────┼───────┤",
+				"│ foo  │      │ 42    │",
+				"├──────┼──────┼───────┤",
+				"│      │ bar  │       │",
+				"├──────┼──────┼───────┤",
+				"│ baz  │ qux  │ 7     │",
+				"└──────┴──────┴───────┘",
+			]);
+
+			assert.strictEqual(
+				await screen.select([0, 1], [39, 7]),
+				"Name\tNote\tValue\nfoo\t\t42\n\tbar\t\nbaz\tqux\t7",
+			);
+			assert.strictEqual(await screen.select([2, 3], [39, 5]), "foo\t\t42\n\tbar");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("copies a quote, a legacy component and a paragraph, with blank lines between them", async () => {
+		const screen = new Screen(40, 10);
+		try {
+			const content = [
+				quote(block("这是一段跨行折开的引用结论，左侧竖线不会进入剪贴板。")),
+				spacer(),
+				legacy(MERMAID),
+				spacer(),
+				block("流程图下方的总结说明。"),
+			];
+			assert.deepStrictEqual((await screen.show(assistantMessage(...content))).slice(1, 9), [
+				" ● │ 这是一段跨行折开的引用结论，左侧竖",
+				"   │ 线不会进入剪贴板。",
+				"",
+				`   ${MERMAID[0]}`,
+				`   ${MERMAID[1]}`,
+				`   ${MERMAID[2]}`,
+				"",
+				"   流程图下方的总结说明。",
+			]);
+
+			assert.strictEqual(
+				await screen.select([5, 1], [39, 8]),
+				`这是一段跨行折开的引用结论，左侧竖线不会进入剪贴板。\n\n${MERMAID.join("\n")}\n\n流程图下方的总结说明。`,
+			);
+			assert.deepStrictEqual(screen.highlighted().slice(1, 9), [
+				"这是一段跨行折开的引用结论，左侧竖",
+				"线不会进入剪贴板。",
+				"",
+				...MERMAID,
+				"",
+				"流程图下方的总结说明。",
+			]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("selects from the nearest text when the pointer is on a marker, a margin, a border or a blank row", async () => {
+		const screen = new Screen(40, 12);
+		try {
+			const code = codeBlock("", ["first();", "second();"]);
+			await screen.show(
+				userMessage("short question"),
+				assistantMessage(block("one answer"), spacer(), code, spacer(), table([3, 3], [["a", "b"]], [1])),
+			);
+			assert.deepStrictEqual(screen.tui.screen(), [
+				" ❯ short question",
+				"",
+				" ● one answer",
+				"",
+				"   ```",
+				"     first();",
+				"     second();",
+				"   ```",
+				"",
+				"   ┌─────┬─────┐",
+				"   │ a   │ b   │",
+				"   └─────┴─────┘",
+			]);
+			const matrix: [string, Cell, Cell, string][] = [
+				["from the gutter to past the end of a line", [0, 0], [30, 0], "short question"],
+				["from a message marker", [1, 2], [8, 2], "one an"],
+				["from past the end of a line, backwards", [30, 2], [7, 2], "answer"],
+				["from a blank row between messages", [10, 1], [8, 2], "one an"],
+				["to a blank row, which ends where the next text starts", [3, 2], [20, 3], "one answer"],
+				["from a fence", [3, 4], [11, 6], "first();\nsecond("],
+				["from the margin of a code line", [3, 6], [13, 6], "second();"],
+				["to a fence below the code", [5, 5], [10, 7], "first();\nsecond();"],
+				["from a border between two cells", [9, 10], [11, 10], "b"],
+				["from the row past the last text", [20, 11], [9, 10], "b"],
+			];
+			for (const [name, from, to, expected] of matrix) {
+				assert.strictEqual(await screen.select(from, to), expected, name);
+			}
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("copies the same text when dragging backwards", async () => {
+		const screen = new Screen(40, 8);
+		try {
+			await screen.show(userMessage("first message here"), assistantMessage(block("second message there")));
+			const forwards = await screen.select([9, 0], [8, 2]);
+			assert.strictEqual(forwards, "message here\n\nsecond");
+			assert.strictEqual(await screen.select([8, 2], [9, 0]), forwards);
+			assert.deepStrictEqual(screen.highlighted().slice(0, 3), ["message here", "", "second"]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("keeps a selection on its text while the view scrolls, text streams in, content above changes and the width changes", async () => {
+		const screen = new Screen(40, 6);
+		try {
+			const paragraphs = Array.from({ length: 12 }, (_, index) => block(`paragraph ${index} alpha beta gamma`));
+			const collapsible = box({}, block("details that collapse"));
+			const streamed = block("streaming");
+			await screen.show(collapsible, ...paragraphs, streamed);
+			screen.tui.host.scrollBy(-100);
+			await screen.tui.draw();
+			assert.deepStrictEqual(screen.tui.screen().slice(0, 4), [
+				"details that collapse",
+				"paragraph 0 alpha beta gamma",
+				"paragraph 1 alpha beta gamma",
+				"paragraph 2 alpha beta gamma",
+			]);
+			const expected = "beta gamma\nparagraph 1 alpha beta gamma\nparagraph 2 alpha";
+			assert.strictEqual(await screen.select([18, 1], [16, 3]), expected);
+
+			await screen.input(wheel("down", [5, 2]));
+			assert.strictEqual(screen.tui.host.viewportTop, 1);
+			assert.deepStrictEqual(screen.highlighted().slice(0, 3), ["beta gamma", "paragraph 1 alpha beta gamma", "paragraph 2 alpha"]);
+			assert.strictEqual(await screen.copy(), expected);
+
+			streamed.append(" more text\nand a new line");
+			paragraphs[11]!.append(" grows");
+			await screen.tui.draw();
+			assert.strictEqual(await screen.copy(), expected);
+
+			collapsible.hidden = true;
+			await screen.tui.draw();
+			assert.strictEqual(await screen.copy(), expected);
+			assert.deepStrictEqual(screen.highlighted().slice(0, 2), ["paragraph 1 alpha beta gamma", "paragraph 2 alpha"]);
+			collapsible.hidden = false;
+			screen.root.insertBefore(block("a new first row"), collapsible);
+			await screen.tui.draw();
+			assert.strictEqual(await screen.copy(), expected);
+
+			await screen.tui.resize(14, 6);
+			await screen.tui.draw();
+			assert.strictEqual(await screen.copy(), expected);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("scrolls and extends a selection held past the edge of its scroll view", async () => {
+		const screen = new Screen(20, 4);
+		try {
+			await screen.show(...Array.from({ length: 12 }, (_, index) => block(`line ${index + 1}`)));
+			assert.strictEqual(screen.tui.host.viewportTop, 0);
+			await screen.input(press([0, 1]), drag([0, 3]));
+			for (let frame = 0; frame < 50 && screen.tui.host.viewportTop < 3; frame++) await screen.tui.flush();
+			const top = screen.tui.host.viewportTop;
+			assert.ok(top >= 3, `expected the view to scroll down, it is at ${top}`);
+			await screen.input(release([0, 3]));
+			const lines = Array.from({ length: top + 2 }, (_, index) => `line ${index + 2}`);
+			assert.strictEqual(screen.copied.at(-1), [...lines, "l"].join("\n"));
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("keeps a drag's selection in a list, a table or a quote while more of it streams in", async () => {
+		const cases = [
+			["Intro.\n\n- first item\n- second item", "\n- [ ] third item", "second", "Intro.\n\n- first item\n- second"],
+			["Intro.\n\n| a | b |\n|---|---|\n| one | two |", "\n| a wider cell | four |", "one", "Intro.\n\na\tb\none"],
+			["Intro.\n\n> first line\n> second line", "\n> third line", "second", "Intro.\n\nfirst line\nsecond"],
+		] as const;
+		for (const [text, more, word, copied] of cases) {
+			const screen = new Screen(40, 12);
+			try {
+				const markdown = new Markdown(text, 0, 0, defaultMarkdownTheme);
+				const lines = await screen.show(markdown[DOM_ELEMENT]());
+				const row = lines.findIndex((line) => line.includes(word));
+				const end: Cell = [visibleWidth(lines[row]!.slice(0, lines[row]!.indexOf(word))) + word.length - 1, row];
+				await screen.input(press([0, 0]), drag(end));
+				const highlighted = screen.highlighted();
+				for (let length = 1; length <= more.length; length++) {
+					markdown.setText(text + more.slice(0, length));
+					markdown[DOM_ELEMENT]();
+					await screen.tui.draw();
+					assert.deepStrictEqual(screen.highlighted(), highlighted, `after ${JSON.stringify(more.slice(0, length))}`);
+				}
+				await screen.input(release(end));
+				assert.strictEqual(screen.copied.at(-1), copied);
+			} finally {
+				screen.stop();
+			}
+		}
+	});
+
+	it("keeps a word selected in a list that becomes loose, or in a table that a block after it ends, as more streams in", async () => {
+		const cases = [
+			["- first item\n- second item\n- third item", "\n\n- fourth item", "third"],
+			["| a | b |\n|---|---|\n| one | two |", "\n```js\nconst x = 1;\n```", "one"],
+			["| a | b |\n|---|---|\n| one | two |", "\n---\n\nTail.", "one"],
+		] as const;
+		for (const [text, more, word] of cases) {
+			const screen = new Screen(40, 12);
+			try {
+				const markdown = new Markdown(text, 0, 0, defaultMarkdownTheme);
+				const lines = await screen.show(markdown[DOM_ELEMENT]());
+				const row = lines.findIndex((line) => line.includes(word));
+				const start = visibleWidth(lines[row]!.slice(0, lines[row]!.indexOf(word)));
+				assert.strictEqual(await screen.select([start, row], [start + word.length - 1, row]), word);
+				for (let length = 1; length <= more.length; length++) {
+					markdown.setText(text + more.slice(0, length));
+					markdown[DOM_ELEMENT]();
+					await screen.tui.draw();
+					const highlighted = screen.highlighted().filter((line) => line !== "");
+					assert.deepStrictEqual(highlighted, [word], `after ${JSON.stringify(more.slice(0, length))}`);
+				}
+				assert.strictEqual(await screen.copy(), word);
+			} finally {
+				screen.stop();
+			}
+		}
+	});
+
+	it("copies a list item that becomes a task while it streams in with its checkbox", async () => {
+		const screen = new Screen(40, 6);
+		try {
+			const text = "Intro.\n\n- first item\n- [ ] task item";
+			const markdown = new Markdown("Intro.\n\n- first item\n-", 0, 0, defaultMarkdownTheme);
+			await screen.show(markdown[DOM_ELEMENT]());
+			for (let length = "Intro.\n\n- first item\n-".length + 1; length <= text.length; length++) {
+				markdown.setText(text.slice(0, length));
+				markdown[DOM_ELEMENT]();
+				await screen.tui.draw();
+			}
+			assert.strictEqual(await screen.select([0, 0], [39, 3]), "Intro.\n\n- first item\n- [ ] task item");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("keeps a selection in a Markdown document when its theme changes", async () => {
+		const screen = new Screen(40, 8);
+		try {
+			const markdown = new Markdown("A paragraph of text.\n\n```js\nconst x = 1;\n```", 0, 0, defaultMarkdownTheme);
+			const lines = await screen.show(markdown[DOM_ELEMENT]());
+			const code = lines.findIndex((line) => line.includes("const x"));
+			const copied = await screen.select([2, 0], [lines[code]!.indexOf("x"), code]);
+			assert.strictEqual(copied, "paragraph of text.\n\nconst x");
+			const highlighted = screen.highlighted();
+			const one = lines[code]!.indexOf("1");
+			const unstyled = screen.tui.cell(one, code);
+			markdown.setTheme({
+				...defaultMarkdownTheme,
+				highlightCode: (source) => source.split("\n").map((line) => `\x1b[31m${line}\x1b[39m`),
+			});
+			markdown[DOM_ELEMENT]();
+			await screen.tui.draw();
+			assert.notDeepStrictEqual(screen.tui.cell(one, code), unstyled);
+			assert.deepStrictEqual(screen.highlighted(), highlighted);
+			assert.strictEqual(await screen.copy(), "paragraph of text.\n\nconst x");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("drops the selection when the text it ends in leaves the document", async () => {
+		const screen = new Screen(40, 6);
+		try {
+			const removed = block("second paragraph");
+			await screen.show(block("first paragraph"), removed, block("third paragraph"));
+			assert.strictEqual(await screen.select([6, 0], [6, 1]), "paragraph\nsecond ");
+			removed.remove();
+			await screen.tui.draw();
+			assert.strictEqual(screen.tui.host.hasActiveSelection(), false);
+			assert.deepStrictEqual(screen.highlighted(), ["", "", "", "", "", ""]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("lets go of the text it was last clicked in once that text leaves the document", async () => {
+		setFlagsFromString("--expose-gc");
+		const gc = runInNewContext("gc") as (options: { execution: "async" }) => Promise<void>;
+		const screen = new Screen(40, 4);
+		try {
+			const removed = new WeakRef(box({}, block("hello world")));
+			await screen.show(removed.deref()!, block("next message"));
+			assert.strictEqual(await screen.click([2, 0]), undefined);
+			removed.deref()!.remove();
+			await screen.tui.draw();
+			// A WeakRef keeps its target alive until the current job ends; async GC runs after it.
+			await gc({ execution: "async" });
+			assert.strictEqual(removed.deref(), undefined);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("lets go of a selected legacy leaf once it leaves the document while a layout effect is registered", async () => {
+		setFlagsFromString("--expose-gc");
+		const gc = runInNewContext("gc") as (options: { execution: "async" }) => Promise<void>;
+		const screen = new Screen(40, 4);
+		try {
+			screen.tui.host.addLayoutEffect(() => {});
+			const removed = new WeakRef(legacy(["legacy row"]));
+			await screen.show(removed.deref()!, block("next message"));
+			assert.strictEqual(await screen.select([0, 0], [5, 0]), "legacy");
+			removed.deref()!.remove();
+			await screen.tui.draw();
+			await gc({ execution: "async" });
+			assert.strictEqual(removed.deref(), undefined);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("selects whole wide characters and emoji at narrow widths", async () => {
+		const screen = new Screen(5, 6);
+		try {
+			assert.deepStrictEqual(await screen.show(block("中文字符串👨‍👩‍👧‍👦测试")), ["中文", "字符", "串👨‍👩‍👧‍👦", "测试", "", ""]);
+			assert.strictEqual(await screen.select([3, 0], [0, 2]), "文字符串");
+			assert.deepStrictEqual(screen.highlighted().slice(0, 4), ["文", "字符", "串", ""]);
+			assert.strictEqual(await screen.select([3, 2], [4, 2]), "👨‍👩‍👧‍👦");
+			assert.strictEqual(await screen.select([2, 2], [0, 3]), "👨‍👩‍👧‍👦测");
+			assert.strictEqual(await screen.select([4, 1], [0, 3]), "串👨‍👩‍👧‍👦测");
+			assert.strictEqual(await screen.select([4, 0], [1, 1]), "字");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("selects a word on its line with a double click, keeps a path that wraps whole, and extends by words", async () => {
+		const screen = new Screen(20, 6);
+		try {
+			await screen.show(block("open /usr/local/share/pi/themes.json now"), block("alpha beta gamma delta"));
+			assert.deepStrictEqual(screen.tui.screen().slice(0, 4), [
+				"open",
+				"/usr/local/share/pi/",
+				"themes.json now",
+				"alpha beta gamma",
+			]);
+			assert.strictEqual(await screen.click([3, 2], 2), "/usr/local/share/pi/themes.json");
+			assert.deepStrictEqual(screen.highlighted().slice(0, 3), ["", "/usr/local/share/pi/", "themes.json"]);
+			await screen.input(press([7, 3]), release([7, 3]), press([7, 3]), drag([12, 3]));
+			assert.strictEqual(screen.tui.host.hasActiveSelection(), true);
+			await screen.input(release([12, 3]));
+			assert.strictEqual(screen.copied.at(-1), "beta gamma");
+			await screen.input(press([7, 3]), release([7, 3]), press([7, 3]), drag([1, 3]), release([1, 3]));
+			assert.strictEqual(screen.copied.at(-1), "alpha beta");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("keeps the double-clicked word when the drag moves onto a marker or a margin beside the word", async () => {
+		const screen = new Screen(22, 6);
+		try {
+			assert.deepStrictEqual((await screen.show(
+				list(["- ", block("hello world")]),
+				userMessage("again here"),
+				box({ paddingLeft: 2 }, block("see /usr/local/share/pi/themes.json")),
+			)).slice(0, 5), ["- hello world", " ❯ again here", "  see", "  /usr/local/share/pi/", "  themes.json"]);
+
+			await screen.input(press([3, 0]), release([3, 0]), press([3, 0]), drag([0, 0]), release([0, 0]));
+			assert.strictEqual(screen.copied.at(-1), "hello");
+			await screen.input(press([5, 1]), release([5, 1]), press([5, 1]), drag([1, 1]), release([1, 1]));
+			assert.strictEqual(screen.copied.at(-1), "again");
+			await screen.input(press([4, 3]), release([4, 3]), press([4, 3]), drag([0, 4]), release([0, 4]));
+			assert.strictEqual(screen.copied.at(-1), "/usr/local/share/pi/themes.json");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("selects a logical line with a triple click, without its markers, and extends by lines", async () => {
+		const screen = new Screen(24, 8);
+		try {
+			await screen.show(
+				block("a long paragraph that wraps over several rows"),
+				codeBlock("", ["if (ok) {", "  return a + b;", "}"]),
+				legacy(["legacy first row", "legacy second row"]),
+			);
+			assert.deepStrictEqual(screen.tui.screen(), [
+				"a long paragraph that",
+				"wraps over several rows",
+				"```",
+				"  if (ok) {",
+				"    return a + b;",
+				"  }",
+				"```",
+				"legacy first row",
+			]);
+			assert.strictEqual(await screen.click([3, 1], 3), "a long paragraph that wraps over several rows");
+			assert.strictEqual(await screen.click([6, 4], 3), "  return a + b;");
+			assert.deepStrictEqual(screen.highlighted()[4], "  return a + b;");
+			await screen.input(press([6, 4]), release([6, 4]), press([6, 4]), release([6, 4]), press([6, 4]), drag([2, 5]));
+			await screen.input(release([2, 5]));
+			assert.strictEqual(screen.copied.at(-1), "  return a + b;\n}");
+			assert.strictEqual(await screen.click([8, 7], 3), "legacy first row");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("takes quick clicks on empty space or an unselectable component one at a time", async () => {
+		const screen = new Screen(30, 6);
+		try {
+			const clicks: number[] = [];
+			const button = new AnsiComponentElement({
+				render: () => ["[ fold ]"],
+				invalidate: () => {},
+				handleMouse: (event) => {
+					if (event.type !== "click") return undefined;
+					clicks.push(event.clickCount ?? 1);
+					return { handled: true };
+				},
+			});
+			assert.deepStrictEqual(await screen.show(block("hello world"), spacer(), box({ userSelect: "none" }, button)), [
+				"hello world",
+				"",
+				"[ fold ]",
+				"",
+				"",
+				"",
+			]);
+			assert.strictEqual(await screen.click([3, 2], 3), undefined);
+			assert.deepStrictEqual(clicks, [1, 1, 1]);
+			assert.strictEqual(await screen.click([5, 1], 3), undefined);
+			assert.strictEqual(screen.tui.host.hasActiveSelection(), false);
+			await screen.input(press([25, 0]), release([25, 0]), press([25, 0]), drag([8, 0]), release([8, 0]));
+			assert.strictEqual(screen.copied.at(-1), "rld");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("opens the link under a click on native text and in a legacy component, but not after a drag", async () => {
+		const screen = new Screen(40, 4);
+		try {
+			await screen.show(
+				block("read the ", link("docs", "https://example.com/docs"), " first"),
+				legacy(["see \x1b]8;;https://example.com/legacy\x07the legacy link\x1b]8;;\x07 too"]),
+			);
+			assert.strictEqual(await screen.click([10, 0]), undefined);
+			assert.strictEqual(await screen.click([8, 1]), undefined);
+			assert.deepStrictEqual(screen.opened, ["https://example.com/docs", "https://example.com/legacy"]);
+			assert.strictEqual(await screen.select([9, 0], [11, 0]), "doc");
+			assert.deepStrictEqual(screen.opened, ["https://example.com/docs", "https://example.com/legacy"]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("keeps a selection on a legacy component's words when an effect adds or removes empty rows above them", async () => {
+		const screen = new Screen(30, 6);
+		try {
+			const unpinned = ["", "alpha", "beta"];
+			const pinned = ["alpha", "beta"];
+			let lines = unpinned;
+			const body: Component = { render: () => lines, invalidate: () => {} };
+			const header: Component = { render: () => (lines === pinned ? ["heading"] : []), invalidate: () => {} };
+			let requested = unpinned;
+			screen.tui.host.addLayoutEffect(() => {
+				if (lines === requested) return;
+				lines = requested;
+				screen.tui.host.requestRender();
+			});
+			screen.tui.host.setLayoutRoot(
+				new VStack([
+					{ component: header, shrink: 0 },
+					{ component: new LegacyScrollView(body), basis: 0, grow: 1 },
+				]),
+			);
+			await screen.tui.start();
+			assert.strictEqual(await screen.click([1, 1], 2), "alpha");
+			requested = pinned;
+			await screen.tui.draw();
+			assert.strictEqual(await screen.copy(), "alpha");
+			assert.deepStrictEqual(screen.highlighted().slice(0, 3), ["", "alpha", ""]);
+			requested = unpinned;
+			await screen.tui.draw();
+			assert.strictEqual(await screen.copy(), "alpha");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("keeps a selection started in a box set to contain in it, ending on the box where the pointer leaves it", async () => {
+		const screen = new Screen(20, 6);
+		try {
+			await screen.show(
+				block("before the box"),
+				contained(block("inside one"), block("inside two")),
+				block("after the box"),
+			);
+			assert.strictEqual(await screen.select([2, 1], [5, 3]), "side one\ninside");
+			assert.deepStrictEqual(screen.highlighted().slice(0, 4), ["", "side one", "inside", ""]);
+			assert.strictEqual(await screen.select([2, 1], [5, 0]), "side");
+			assert.strictEqual(await screen.select([2, 2], [19, 5]), "side two");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("ends a selection from outside a box set to contain at its edge, and takes all of it when extending across", async () => {
+		const screen = new Screen(30, 6);
+		try {
+			await screen.show(
+				contained(block("before the box"), contained(block("inside one"), block("inside two")), block("after the box")),
+				block("outside"),
+			);
+			assert.strictEqual(await screen.select([7, 0], [4, 1]), "the box");
+			assert.deepStrictEqual(screen.highlighted().slice(0, 3), ["the box", "", ""]);
+			assert.strictEqual(await screen.select([7, 0], [4, 2]), "the box");
+			assert.strictEqual(await screen.select([4, 3], [4, 2]), "after");
+			assert.strictEqual(await screen.select([7, 0], [4, 4]), "the box\ninside one\ninside two\nafter");
+			assert.deepStrictEqual(screen.highlighted().slice(0, 5), ["the box", "inside one", "inside two", "after", ""]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("keeps a drag past a scroll view set to contain on the rows that show, and scrolls to extend it", async () => {
+		const screen = new Screen(20, 10);
+		try {
+			const view = await showScrollView(screen, { follow: "end" }, "contain");
+			assert.deepStrictEqual(screen.tui.screen(), ["question", ...lineTexts(13, 20), "footer"]);
+			assert.strictEqual(await screen.select([2, 2], [2, 0]), "ne 13\nlin");
+			assert.deepStrictEqual(screen.highlighted().slice(0, 3), ["", "ne 13", "lin"]);
+			assert.strictEqual(await screen.select([2, 2], [3, 9]), ["ne 14", ...lineTexts(15, 19), "line"].join("\n"));
+
+			await screen.input(press([2, 1]), drag([2, 0]));
+			for (let frame = 0; frame < 50 && view.scrollTop > 10; frame++) await screen.tui.flush();
+			await screen.input(release([2, 0]));
+			const top = view.scrollTop;
+			assert.ok(top <= 10 && top >= 5, `expected the view to scroll up a little, it is at ${top}`);
+			const copied = screen.copied.at(-1);
+			assert.strictEqual(copied, [`ne ${top + 1}`, ...lineTexts(top + 2, 12), "lin"].join("\n"));
+			assert.strictEqual(screen.highlighted().slice(1, 14 - top).join("\n"), copied);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("lets a selection leave a scroll view that is not set to contain, taking the rows scrolled out of view", async () => {
+		const screen = new Screen(20, 10);
+		try {
+			await showScrollView(screen, { follow: "end" });
+			assert.strictEqual(await screen.select([2, 2], [3, 9]), ["ne 14", ...lineTexts(15, 20), "foot"].join("\n"));
+			assert.strictEqual(await screen.select([2, 1], [3, 0]), ["stion", ...lineTexts(1, 12), "lin"].join("\n"));
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("starts no selection from a press in a box set to none, and ends the selection there is", async () => {
+		const screen = new Screen(30, 4);
+		try {
+			await screen.show(userMessage("short question"), box({ paddingLeft: 1, userSelect: "none" }, block("status line")));
+			assert.strictEqual(await screen.select([4, 1], [12, 0]), undefined);
+			assert.strictEqual(await screen.select([1, 0], [7, 0]), "short");
+			assert.strictEqual(await screen.click([0, 1]), undefined);
+			assert.deepStrictEqual(screen.highlighted().slice(0, 2), ["", ""]);
+			assert.strictEqual(await screen.copy(), undefined);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("starts a press beside a box set to contain in that box, at the nearest text", async () => {
+		const screen = new Screen(40, 3);
+		try {
+			await screen.show(
+				contained(
+					box(
+						{ flexDirection: "row" },
+						box({ width: 2, flexShrink: 0 }),
+						contained(block("first line"), block("second line")),
+						box({ width: 2, flexShrink: 0 }),
+					),
+				),
+			);
+			assert.strictEqual(await screen.select([0, 1], [7, 1]), "second");
+			assert.strictEqual(await screen.select([0, 0], [39, 0]), "first line");
+			assert.deepStrictEqual(screen.highlighted().slice(0, 2), ["first line", ""]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("selects in a box set to contain under one that is not selectable, and does not pass contain on", async () => {
+		const screen = new Screen(20, 4);
+		try {
+			await screen.show(
+				box({ userSelect: "none" }, block("a marker"), contained(block("first inner"), box({}, block("second inner")))),
+			);
+			assert.strictEqual(await screen.select([0, 0], [5, 2]), undefined);
+			assert.strictEqual(await screen.select([0, 1], [5, 2]), "first inner\nsecond");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("keeps a double or triple click in a box set to contain, and the drag that extends it, in the box", async () => {
+		const screen = new Screen(20, 4);
+		try {
+			await screen.show(
+				block("outside above"),
+				contained(block("first line"), block("second line")),
+				block("outside below"),
+			);
+			assert.strictEqual(await screen.click([2, 1], 3), "first line");
+			await screen.input(press([2, 1]), release([2, 1]), press([2, 1]), release([2, 1]), press([2, 1]), drag([2, 3]));
+			await screen.input(release([2, 3]));
+			assert.strictEqual(screen.copied.at(-1), "first line\nsecond line");
+			await screen.input(press([2, 2]), release([2, 2]), press([2, 2]), drag([3, 0]), release([3, 0]));
+			assert.strictEqual(screen.copied.at(-1), "first line\nsecond");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("leaves the cells of an overlay over selected text as the overlay draws them", async () => {
+		const screen = new Screen(40, 4);
+		try {
+			await screen.show(block("selected text under"), block("an overlay box"));
+			screen.tui.host.setCopyOnSelect(false);
+			await screen.select([0, 0], [13, 1]);
+			screen.tui.host.showOverlay({ render: () => ["OVERLAY"], invalidate: () => {} }, { row: 0, col: 4, width: 7 });
+			await screen.tui.draw();
+			assert.deepStrictEqual(screen.tui.screen().slice(0, 2), ["seleOVERLAYxt under", "an overlay box"]);
+			assert.deepStrictEqual(screen.highlighted().slice(0, 2), ["selext under", "an overlay box"]);
+		} finally {
+			screen.stop();
+		}
+	});
+});

@@ -672,15 +672,15 @@ export class ConfigService extends Disposable implements IConfigService {
     rawSnake: ResolvedConfig,
   ): unknown {
     let result = value;
+    const getEnv = (name: string): string | undefined => this.bootstrap.getEnv(name);
     const section = this.registry.getSection(domain);
     if (section?.stripEnv !== undefined) {
-      const getEnv = (name: string): string | undefined => this.bootstrap.getEnv(name);
       result = section.stripEnv(result, raw[domain], getEnv);
     }
     if (result === undefined) return result;
     for (const overlay of this.registry.listEffectiveOverlays()) {
       if (overlay.strip === undefined) continue;
-      result = overlay.strip(domain, result, rawSnake);
+      result = overlay.strip(domain, result, rawSnake, getEnv);
       if (result === undefined) return result;
     }
     return result;

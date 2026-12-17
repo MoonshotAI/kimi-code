@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { ELECTRON_BROWSER_PRELOAD, killProcessTree, NETWORK_GUARD_PRELOAD, networkGuardEnv, readNetworkViolations, repoPath, systemBrowserEnv, TIMEOUTS, until, WaitTimeoutError, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import { _electron, errors, type ElectronApplication, type Frame, type Page } from '@playwright/test';
 
+import { ShutdownObserver } from '../support/desktop-shutdown';
 import { recordMode } from '../support/replay';
 import { StartupFailure, type BrowserControl, type Diagnostic, type KimiAccount, type PageDialogAnswerer, type ReopenState, type SitePermissionSetting, type SurfaceDriver, type SurfaceLaunch, type TerminalCloseAnswer } from '../support/verbs';
 import type { DesktopServer } from './web';
@@ -37,6 +38,7 @@ class DesktopDriver extends PageDriver {
   private readonly workspace: string;
   private readonly networkLog: string;
   private readonly desktopLog: string;
+  private readonly launchNumber: number;
   private readonly reopening: boolean;
   private readonly lastPrompt: string | undefined;
   private readonly workspaceTrust: SurfaceLaunch['workspaceTrust'];
@@ -45,12 +47,14 @@ class DesktopDriver extends PageDriver {
   private readonly external: DesktopServer | undefined;
   private failurePage: Page | undefined;
   private output = '';
+  private shutdown: ShutdownObserver | undefined;
   private exit: { readonly code: number | null; readonly signal: string | null } | undefined;
 
   constructor(app: ElectronApplication, home: TestHome, networkLog: string, { launch, lastPrompt, workspaceTrust, account, serverFolderTaken, external }: DesktopLaunch) {
     super(app.context(), home.root, 'desktop', launch, account);
     this.browserLog = browserLogOf(home.root);
     this.desktopLog = join(external ? join(home.root, 'desktop-home') : home.dataDir, 'logs', 'kimi-code-desktop.log');
+    this.launchNumber = launch;
     this.reopening = launch > 1;
     this.lastPrompt = lastPrompt;
     this.workspaceTrust = workspaceTrust;
@@ -67,7 +71,9 @@ class DesktopDriver extends PageDriver {
     this.child.stderr?.on('data', collect);
     this.child.once('exit', (code, signal) => {
       this.exit = { code, signal };
+      this.shutdown?.exited(code, signal);
     });
+    this.child.once('close', () => this.shutdown?.processClosed());
   }
 
   async ready(): Promise<void> {
@@ -304,29 +310,25 @@ class DesktopDriver extends PageDriver {
   }
 
   private async quit(): Promise<void> {
-    let closed: { readonly refused: string | undefined } | undefined;
-    void this.app.close().then(
-      () => {
-        closed = { refused: undefined };
-      },
-      (error: unknown) => {
-        closed = { refused: reasonOf(error) };
-      },
-    );
+    const shutdown = new ShutdownObserver(this.launchNumber, () => this.app.close());
+    this.shutdown = shutdown;
     let exit;
     try {
       exit = await until('the Desktop app to exit', () => this.exit, { timeoutMs: TIMEOUTS.server });
     } catch (cause) {
       throw new Error(`The Desktop app did not exit after it was asked to quit.\n${this.describe()}`, { cause });
     }
-    const stuck = await this.finishClosing(() => closed);
+    const stuck = await this.finishClosing(shutdown);
     const problems = [
       ...(exit.code === 0 ? [] : [`The Desktop app exited with code ${String(exit.code)} and signal ${String(exit.signal)}.`]),
       ...(stuck === undefined ? [] : [stuck]),
-      ...(closed?.refused === undefined ? [] : [`Closing the Desktop app reported: ${closed.refused}`]),
       ...this.pageProblems(),
     ];
     if (problems.length > 0) throw new Error(`${problems.join('\n')}\n${this.describe()}`);
+  }
+
+  async finishShutdown() {
+    return this.shutdown?.finish();
   }
 
   async kill(): Promise<void> {
@@ -358,11 +360,13 @@ class DesktopDriver extends PageDriver {
     }
   }
 
-  private async finishClosing(closed: () => object | undefined): Promise<string | undefined> {
-    if (await this.within('closing the Desktop app to finish', closed)) return undefined;
+  private async finishClosing(shutdown: ShutdownObserver): Promise<string | undefined> {
+    if (await this.within('closing the Desktop app to finish', () => shutdown.settled)) return undefined;
     const gone = await this.within("the Desktop app's own processes to exit", () => (this.ownProcessesAlive() ? undefined : true));
     if (!gone) return 'The Desktop app exited, but processes of its own were still running.';
-    this.output = `${this.output}\nThe app and its own processes had exited, but something outside its process group still held its pipes or its debugging connection, so closing it was left unfinished.`;
+    if (shutdown.settled) return undefined;
+    this.output = `${this.output}\nThe app and its own processes exited before Playwright finished closing. Releasing inherited pipes.`;
+    shutdown.releasingPipes();
     this.dropPipes();
     return undefined;
   }

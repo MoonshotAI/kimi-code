@@ -2629,11 +2629,25 @@
                   "minimum": 1,
                   "type": "integer"
                 },
+                "max_output_size": {
+                  "maximum": 9007199254740991,
+                  "minimum": 1,
+                  "type": "integer"
+                },
                 "name": {
+                  "type": "string"
+                },
+                "off_effort": {
                   "type": "string"
                 },
                 "reasoning": {
                   "type": "boolean"
+                },
+                "support_efforts": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 }
               },
               "required": [
@@ -3775,6 +3789,34 @@
                   "properties": {
                     "action": {
                       "type": "string"
+                    },
+                    "approval_detail": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "outcome": {
+                          "enum": [
+                            "escalated",
+                            "failed"
+                          ],
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string"
+                        },
+                        "risk": {
+                          "enum": [
+                            "low",
+                            "medium",
+                            "high"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "outcome",
+                        "reason"
+                      ],
+                      "type": "object"
                     },
                     "expires_at": {},
                     "tool_input_display": {},
@@ -5543,6 +5585,10 @@
               "type": "integer"
             },
             "model": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "off_effort": {
               "minLength": 1,
               "type": "string"
             },

@@ -31,6 +31,7 @@ import {
   KimiConfigSchema,
   formatConfigValidationError,
   getDefaultConfig,
+  type AutoReviewConfig,
   type BackgroundConfig,
   type ExperimentalConfig,
   type HookDefConfig,
@@ -303,6 +304,8 @@ export function transformTomlData(data: Record<string, unknown>): Record<string,
       result[targetKey] = transformPlainObject(value);
     } else if (targetKey === 'secondaryModel' && isPlainObject(value)) {
       result[targetKey] = secondaryModelFromToml(value);
+    } else if (targetKey === 'autoReview' && isPlainObject(value)) {
+      result[targetKey] = transformPlainObject(value);
     } else if (targetKey === 'mcp' && isPlainObject(value)) {
       result[targetKey] = transformPlainObject(value);
     } else if (targetKey === 'hooks' && Array.isArray(value)) {
@@ -438,6 +441,7 @@ export function configToTomlData(config: KimiConfig): Record<string, unknown> {
   setSection(out, 'secondary_model', config.secondaryModel, (value, raw) =>
     secondaryModelToToml(value, raw) as Record<string, unknown>,
   );
+  setSection(out, 'auto_review', config.autoReview, autoReviewToToml);
   setSection(out, 'mcp', config.mcp, mcpToToml);
   setSection(out, 'image', config.image, imageToToml);
   setSection(out, 'experimental', config.experimental, experimentalToToml);
@@ -611,6 +615,16 @@ function subagentToToml(subagent: SubagentConfig, rawSubagent: unknown): Record<
   return out;
 }
 
+function autoReviewToToml(
+  autoReview: AutoReviewConfig,
+  rawAutoReview: unknown,
+): Record<string, unknown> {
+  const out = cloneRecord(rawAutoReview);
+  for (const [key, value] of Object.entries(autoReview)) {
+    setDefined(out, camelToSnake(key), value);
+  }
+  return out;
+}
 function mcpToToml(mcp: McpConfig, rawMcp: unknown): Record<string, unknown> {
   const out = cloneRecord(rawMcp);
   for (const [key, value] of Object.entries(mcp)) {

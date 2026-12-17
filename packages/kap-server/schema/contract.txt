@@ -101,8 +101,12 @@ GET /api/v1/catalog/providers response 200<code=0>.data.items[].models[].capabil
 GET /api/v1/catalog/providers response 200<code=0>.data.items[].models[].capabilities[]: string
 GET /api/v1/catalog/providers response 200<code=0>.data.items[].models[].id: string minLength=1
 GET /api/v1/catalog/providers response 200<code=0>.data.items[].models[].max_context_size: integer minimum=1 maximum=9007199254740991
+GET /api/v1/catalog/providers response 200<code=0>.data.items[].models[].max_output_size: integer minimum=1 maximum=9007199254740991 optional
 GET /api/v1/catalog/providers response 200<code=0>.data.items[].models[].name: string optional
+GET /api/v1/catalog/providers response 200<code=0>.data.items[].models[].off_effort: string optional
 GET /api/v1/catalog/providers response 200<code=0>.data.items[].models[].reasoning: boolean
+GET /api/v1/catalog/providers response 200<code=0>.data.items[].models[].support_efforts: array optional
+GET /api/v1/catalog/providers response 200<code=0>.data.items[].models[].support_efforts[]: string
 GET /api/v1/catalog/providers response 200<code=0>.data.items[].models[]: object closed
 GET /api/v1/catalog/providers response 200<code=0>.data.items[].name: string minLength=1
 GET /api/v1/catalog/providers response 200<code=0>.data.items[].needs_base_url: boolean
@@ -128,8 +132,12 @@ GET /api/v1/catalog/providers/{catalog_id} response 200<code=0>.data.models[].ca
 GET /api/v1/catalog/providers/{catalog_id} response 200<code=0>.data.models[].capabilities[]: string
 GET /api/v1/catalog/providers/{catalog_id} response 200<code=0>.data.models[].id: string minLength=1
 GET /api/v1/catalog/providers/{catalog_id} response 200<code=0>.data.models[].max_context_size: integer minimum=1 maximum=9007199254740991
+GET /api/v1/catalog/providers/{catalog_id} response 200<code=0>.data.models[].max_output_size: integer minimum=1 maximum=9007199254740991 optional
 GET /api/v1/catalog/providers/{catalog_id} response 200<code=0>.data.models[].name: string optional
+GET /api/v1/catalog/providers/{catalog_id} response 200<code=0>.data.models[].off_effort: string optional
 GET /api/v1/catalog/providers/{catalog_id} response 200<code=0>.data.models[].reasoning: boolean
+GET /api/v1/catalog/providers/{catalog_id} response 200<code=0>.data.models[].support_efforts: array optional
+GET /api/v1/catalog/providers/{catalog_id} response 200<code=0>.data.models[].support_efforts[]: string
 GET /api/v1/catalog/providers/{catalog_id} response 200<code=0>.data.models[]: object closed
 GET /api/v1/catalog/providers/{catalog_id} response 200<code=0>.data.name: string minLength=1
 GET /api/v1/catalog/providers/{catalog_id} response 200<code=0>.data.needs_base_url: boolean
@@ -1279,6 +1287,10 @@ GET /api/v1/sessions/{session_id}/interactions response 200<code=0>.data.items[]
 GET /api/v1/sessions/{session_id}/interactions response 200<code=0>.data.items[]<#0>.interaction_id: string minLength=1
 GET /api/v1/sessions/{session_id}/interactions response 200<code=0>.data.items[]<#0>.kind: enum "approval"
 GET /api/v1/sessions/{session_id}/interactions response 200<code=0>.data.items[]<#0>.request.action: string
+GET /api/v1/sessions/{session_id}/interactions response 200<code=0>.data.items[]<#0>.request.approval_detail.outcome: enum "escalated"|"failed"
+GET /api/v1/sessions/{session_id}/interactions response 200<code=0>.data.items[]<#0>.request.approval_detail.reason: string
+GET /api/v1/sessions/{session_id}/interactions response 200<code=0>.data.items[]<#0>.request.approval_detail.risk: enum "high"|"low"|"medium" optional
+GET /api/v1/sessions/{session_id}/interactions response 200<code=0>.data.items[]<#0>.request.approval_detail: object closed optional
 GET /api/v1/sessions/{session_id}/interactions response 200<code=0>.data.items[]<#0>.request.expires_at: any
 GET /api/v1/sessions/{session_id}/interactions response 200<code=0>.data.items[]<#0>.request.tool_input_display: any optional
 GET /api/v1/sessions/{session_id}/interactions response 200<code=0>.data.items[]<#0>.request.tool_name: string minLength=1
@@ -2633,6 +2645,7 @@ POST /api/v1/providers request.models[].display_name: string minLength=1 optiona
 POST /api/v1/providers request.models[].max_context_size: integer minimum=1 maximum=9007199254740991
 POST /api/v1/providers request.models[].max_output_size: integer minimum=1 maximum=9007199254740991 optional
 POST /api/v1/providers request.models[].model: string minLength=1
+POST /api/v1/providers request.models[].off_effort: string minLength=1 optional
 POST /api/v1/providers request.models[].protocol: enum "anthropic"|"openai"|"openai_responses" optional
 POST /api/v1/providers request.models[].support_efforts: array optional
 POST /api/v1/providers request.models[].support_efforts[]: string minLength=1
@@ -3889,6 +3902,10 @@ POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.pending_intera
 POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.pending_interactions[]<#0>.interaction_id: string minLength=1
 POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.pending_interactions[]<#0>.kind: enum "approval"
 POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.pending_interactions[]<#0>.request.action: string
+POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.pending_interactions[]<#0>.request.approval_detail.outcome: enum "escalated"|"failed"
+POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.pending_interactions[]<#0>.request.approval_detail.reason: string
+POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.pending_interactions[]<#0>.request.approval_detail.risk: enum "high"|"low"|"medium" optional
+POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.pending_interactions[]<#0>.request.approval_detail: object closed optional
 POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.pending_interactions[]<#0>.request.expires_at: any
 POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.pending_interactions[]<#0>.request.tool_input_display: any optional
 POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.pending_interactions[]<#0>.request.tool_name: string minLength=1
@@ -4364,6 +4381,7 @@ PUT /api/v1/providers/{provider_id} request.models[].display_name: string minLen
 PUT /api/v1/providers/{provider_id} request.models[].max_context_size: integer minimum=1 maximum=9007199254740991
 PUT /api/v1/providers/{provider_id} request.models[].max_output_size: integer minimum=1 maximum=9007199254740991 optional
 PUT /api/v1/providers/{provider_id} request.models[].model: string minLength=1
+PUT /api/v1/providers/{provider_id} request.models[].off_effort: string minLength=1 optional
 PUT /api/v1/providers/{provider_id} request.models[].protocol: enum "anthropic"|"openai"|"openai_responses" optional
 PUT /api/v1/providers/{provider_id} request.models[].support_efforts: array optional
 PUT /api/v1/providers/{provider_id} request.models[].support_efforts[]: string minLength=1
@@ -4545,6 +4563,10 @@ ws server message interaction<interaction#0>.interaction_id: string minLength=1
 ws server message interaction<interaction#0>.kind: const "approval"
 ws server message interaction<interaction#0>.outcome: enum "answered"|"approved"|"cancelled"|"dismissed"|"rejected" optional
 ws server message interaction<interaction#0>.request.action: string
+ws server message interaction<interaction#0>.request.approval_detail.outcome: enum "escalated"|"failed"
+ws server message interaction<interaction#0>.request.approval_detail.reason: string
+ws server message interaction<interaction#0>.request.approval_detail.risk: enum "high"|"low"|"medium" optional
+ws server message interaction<interaction#0>.request.approval_detail: object optional
 ws server message interaction<interaction#0>.request.expires_at: string
 ws server message interaction<interaction#0>.request.tool_input_display: any optional
 ws server message interaction<interaction#0>.request.tool_name: string minLength=1

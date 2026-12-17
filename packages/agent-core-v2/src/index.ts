@@ -476,6 +476,7 @@ export * from '#/session/sessionContext/sessionContext';
 
 export * from '#/features/interaction/question';
 export {
+  formatApprovalReviewTitle,
   type ApprovalDecision,
   type ApprovalRequest as SessionApprovalRequest,
   type ApprovalResponse as SessionApprovalResponse,
@@ -705,6 +706,9 @@ export * from '#/features/todo/todoItem';
 export * from '#/features/todo/todoListReminder';
 export * from '#/features/todo/todoService';
 export * from '#/features/todo/tools/todo-list/todo-list';
+export * from '#/features/autoReview/flag';
+export * from '#/features/autoReview/configSection';
+export * from '#/features/autoReview/autoReviewEvents';
 export * from '#/features/notify/flag';
 export * from '#/features/notify/notifyUserAvailability';
 export * from '#/features/notify/tools/notify-user/notify-user';

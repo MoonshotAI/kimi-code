@@ -9,14 +9,12 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
     ...actual,
     useKimiWebClient: () => ({
       activeSessionId: vue.ref<string | null>(null),
-      activeWorkspaceId: vue.ref('ws-1'),
       activity: vue.ref('idle'),
       working: vue.ref(false),
       isStartingFirstPrompt: vue.ref(false),
       inFlight: vue.ref(false),
       activeSessionEnvironment: vue.ref('local'),
       queued: vue.ref([]),
-      searchFiles: vi.fn(async () => []),
       uploadImage: vi.fn(),
       status: vue.ref({ model: 'k2', permission: 'manual' }),
       thinking: vue.ref('high'),
@@ -55,7 +53,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
 
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
-import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
+import { createFakeKimiWebApi, showOnlyWorkspace } from '@moonshot-ai/app-client/testing';
 import { createComposerSnapshot, textToDoc } from '@moonshot-ai/app-composer/model';
 import Composer from '../src/composer/Composer.vue';
 
@@ -63,6 +61,7 @@ let app: App | undefined;
 let host: HTMLDivElement;
 
 beforeEach(() => {
+  showOnlyWorkspace('ws-1');
   const storage = new Map<string, string>();
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => storage.get(key) ?? null,

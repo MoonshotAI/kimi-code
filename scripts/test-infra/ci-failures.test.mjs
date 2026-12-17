@@ -104,6 +104,22 @@ await test('unavailable counters stay null and duplicate or skipped identities c
     { passed: [], failed: [], timings: {}, ambiguous: 1 });
 });
 
+await test('colliding case titles drop timings as well as outcomes and identify the affected file once', () => {
+  const task = state => ({ fullName: 'same', result: () => ({ state }), diagnostic: () => ({ startTime: 100, duration: 4 }) });
+  const module = (relativeModuleId, ...states) => ({
+    project: { name: 'p' }, relativeModuleId, children: { allTests: () => states.map(task) },
+  });
+  const files = [];
+  const single = caseId('[p] single.test.ts > same');
+  const results = outcomes([
+    module('first.test.ts', 'failed', 'passed', 'failed'),
+    module('second.test.ts', 'skipped', 'failed'),
+    module('single.test.ts', 'failed'),
+  ], file => files.push(file));
+  assert.deepEqual(results, { passed: [], failed: [single], timings: { [single]: [100, 4] }, ambiguous: 2 });
+  assert.deepEqual(files, ['first.test.ts', 'second.test.ts']);
+});
+
 await test('a real Vitest run matches Actions titles, omits test data and preserves exit codes', t => {
   assert.ok(select(['scripts/vitest-ci-evidence.mjs']).drivers);
   const root = mkdtempSync(join(tmpdir(), 'ci-evidence-'));
@@ -157,4 +173,34 @@ await test('a green rerun does not hide failed attempts, missing annotations or 
   assert.deepEqual(rows.map(row => [row.jobId, row.attempt, row.title, row.line]), [[101, 1, title, 12], [102, 1, null, null]]);
   assert.equal(classify(rows).summary.withLaterRunAttempt, 2);
   assert.throws(() => annotations('8', () => [{ ...run, status: 'in_progress' }]), /completed CI run/);
+});
+
+await test('a failed job cannot be diagnosed as passed from an old empty result', () => {
+  const empty = { ...failure, results: { passed: [], failed: [], reason: 'passed', unhandled: 0 } };
+  const { summary, jobs: [job] } = classify([{ ...first, title: null, message: null }], [empty, success]);
+  assert.equal(job.diagnostics, 'conflict');
+  assert.equal(job.reportedReason, 'passed');
+  assert.equal(job.category, 'unknown');
+  assert.equal(job.comparableReports, 0);
+  assert.equal(summary.conflictingDiagnostics, 1);
+  assert.equal(summary.withCaseComparison, 0);
+  assert.equal(summary.withCaseFlip, 0);
+});
+
+await test('missing and empty rerun data cannot stand in for a comparable report', () => {
+  for (const results of [undefined, { passed: [], failed: [], reason: 'passed' }]) {
+    const { jobs: [job] } = classify([first], [failure, { ...success, results }]);
+    assert.equal(job.rerunReports, 1);
+    assert.equal(job.comparableReports, 0);
+    assert.equal(job.failures[0].observed, true);
+    assert.deepEqual(job.failures[0].comparedOn, []);
+  }
+});
+
+await test('a later process failure cannot erase the observed pass of a specific case', () => {
+  const late = { ...success, results: { ...success.results, reason: 'failed', vitestReason: 'passed', exitCode: 7 } };
+  const { summary, jobs: [job] } = classify([first], [failure, late]);
+  assert.equal(summary.withCaseFlip, 1);
+  assert.equal(job.comparableReports, 1);
+  assert.deepEqual(job.failures[0].passedOn, [2]);
 });

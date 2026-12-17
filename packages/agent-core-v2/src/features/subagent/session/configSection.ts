@@ -309,6 +309,43 @@ function assertModelSupportsEntryEffort(configured: string, alias: string, model
   );
 }
 
+export interface ConfiguredEffortSetting {
+  readonly section: string;
+  readonly field: string;
+  readonly key: string;
+}
+
+export function assertModelSupportsConfiguredEffort(
+  setting: ConfiguredEffortSetting,
+  configured: string,
+  alias: string,
+  model: Model,
+): void {
+  const effort = normalizeRequestedThinkingEffort(configured);
+  if (effort === undefined) return;
+  const details = { section: setting.section, field: setting.field, model: alias, effort };
+  if (effort === 'off' && model.spec.thinking?.alwaysThinking === true) {
+    throw new Error2(
+      ErrorCodes.CONFIG_INVALID,
+      `${setting.key} "off" cannot disable thinking for model "${alias}", which always reasons. Choose a concrete thinking effort instead of "off".`,
+      { details },
+    );
+  }
+  if (modelSupportsThinkingEffort(effort, model.spec, true)) return;
+  if (!modelSupportsThinking(model.spec)) {
+    throw new Error2(
+      ErrorCodes.CONFIG_INVALID,
+      `${setting.key} "${effort}" is set but model "${alias}" does not support thinking.`,
+      { details },
+    );
+  }
+  throw new Error2(
+    ErrorCodes.CONFIG_INVALID,
+    `${setting.key} "${effort}" is not supported by model "${alias}". Supported efforts: ${model.spec.thinking?.supportEfforts?.join(', ')}.`,
+    { details },
+  );
+}
+
 export type SubagentModelSource = 'inherited' | 'secondary_pool';
 
 type SubagentBinding = { model: string; thinking: string; modelSource: SubagentModelSource };
