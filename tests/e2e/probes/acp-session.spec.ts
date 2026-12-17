@@ -58,7 +58,8 @@ function editorPeer() {
       method?: string; params: { sessionId: string }; id: number; result?: unknown;
     };
     const respond = (result: object) => send({ id, result });
-    if (!method && id === 100) {
+    if (method === undefined) {
+      if (id !== 100) throw new Error(`unexpected response: ${id}`);
       script.answers.push(result);
       return;
     }
