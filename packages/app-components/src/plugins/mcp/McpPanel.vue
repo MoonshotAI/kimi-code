@@ -1,29 +1,20 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { AppMcpEntry, AppMcpEntryTransport } from '@moonshot-ai/app-core/api';
+import type { AppMcpEntry } from '@moonshot-ai/app-core/api';
 import {
-  customMcpAuthStateKey,
-  mcpEntryKey,
-  mcpTargetOf,
-  useMcpAuthorization,
-  type McpAuthorizationTarget,
-  type McpAuthorizationViewState,
-  itemProjectLabel,
   isItemConfigError,
-  matchesItemQuery,
-  isMcpAuthAuthorized,
-  isMcpAuthVisible,
-  showMcpResetFailedToast,
-  useDeleteConfirm,
+  mcpEntryKey,
+  useMcpAuthorization,
+  useMcpPanel,
+  type McpPanelGroups,
 } from '@moonshot-ai/app-client/composables';
 import ConfirmDialog from '../../dialogs/ConfirmDialog.vue';
 import EnableSwitch from '../EnableSwitch.vue';
 import ExtensionRow from '../ExtensionRow.vue';
 import ListState from '../ListState.vue';
 import McpAuthActions from '../McpAuthActions.vue';
-import RowMenu, { type RowMenuItem } from '../RowMenu.vue';
-import SectionList, { type Section } from '../SectionList.vue';
+import RowMenu from '../RowMenu.vue';
+import SectionList from '../SectionList.vue';
 import SourceTag from '../SourceTag.vue';
 import McpAuthStatusBadge from '../McpAuthStatusBadge.vue';
 import StatusBadge from '../StatusBadge.vue';
@@ -31,11 +22,7 @@ import McpDeleteDialog from './McpDeleteDialog.vue';
 
 const props = withDefaults(defineProps<{
   search?: string;
-  groups: {
-    custom: AppMcpEntry[];
-    plugin: AppMcpEntry[];
-    managed: AppMcpEntry[];
-  };
+  groups: McpPanelGroups;
   loading?: boolean;
   loaded?: boolean;
   error?: string | null;
@@ -60,167 +47,38 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
-const { states, authorize, cancel, reset } = useMcpAuthorization();
-
-const normalizedQuery = computed(() => props.search.trim().toLocaleLowerCase());
-const searching = computed(() => normalizedQuery.value !== '');
-
-const sections = computed<Section<AppMcpEntry>[]>(() => {
-  const query = normalizedQuery.value;
-  const filterBy = (entry: AppMcpEntry) => matchesItemQuery(query, [entry.name, displayName(entry), entry.description, entry.summary, entry.plugin?.name]);
-  return [
-    { key: 'custom', title: t('plugins.mcp.customServers'), rows: props.groups.custom.filter(filterBy), showEmpty: true },
-    { key: 'managed', title: t('settings.plugins.managed'), rows: props.groups.managed.filter(filterBy) },
-    { key: 'plugin', title: t('plugins.mcp.fromPlugins'), rows: props.groups.plugin.filter(filterBy) },
-  ];
-});
-
-function displayName(entry: AppMcpEntry): string {
-  if (entry.source === 'plugin' && entry.plugin !== undefined) {
-    const prefix = `plugin-${entry.plugin.id}:`;
-    if (entry.name.startsWith(prefix)) return entry.name.slice(prefix.length);
-  }
-  return entry.name;
-}
-
-function transportLabel(transport: AppMcpEntryTransport): string {
-  if (transport === 'stdio') return t('plugins.mcp.transportStdio');
-  if (transport === 'sse') return t('plugins.mcp.transportSse');
-  return t('plugins.mcp.transportHttp');
-}
-
-function authStateKeyOf(entry: AppMcpEntry): string {
-  return entry.source === 'custom' ? customMcpAuthStateKey(entry) : entry.name;
-}
-
-function authState(entry: AppMcpEntry): McpAuthorizationViewState | undefined {
-  if (!entry.enabled || entry.transport === 'stdio' || entry.source === 'managed' || entry.overriddenBy !== undefined) {
-    return undefined;
-  }
-  return states[authStateKeyOf(entry)];
-}
-
-function authVisible(entry: AppMcpEntry): boolean {
-  return isMcpAuthVisible(authState(entry));
-}
-
-function authTargetOf(entry: AppMcpEntry): McpAuthorizationTarget {
-  if (entry.source === 'plugin' && entry.plugin !== undefined) {
-    return {
-      pluginId: entry.plugin.id,
-      serverName: displayName(entry),
-      runtimeName: authStateKeyOf(entry),
-    };
-  }
-  const target = mcpTargetOf(entry);
-  return {
-    source: 'global',
-    name: entry.name,
-    runtimeName: authStateKeyOf(entry),
-    ...(target.scope === 'project' && entry.projectDir !== undefined ? { cwd: entry.projectDir } : {}),
-  };
-}
-
-function menuItems(entry: AppMcpEntry): RowMenuItem[] {
-  const items: RowMenuItem[] = [];
-  const custom = entry.source === 'custom' && entry.editable;
-  if (custom) {
-    items.push({ key: 'edit', label: t('plugins.mcp.edit'), icon: 'pencil' });
-  } else if (entry.source === 'plugin' && entry.plugin !== undefined) {
-    items.push({ key: 'manage-plugin', label: t('plugins.mcp.managePlugin'), icon: 'plugin' });
-  }
-  if (isMcpAuthAuthorized(authState(entry)) && authState(entry)?.phase === 'idle') {
-    items.push({ key: 'reset-auth', label: t('plugins.cancelAuthorization'), icon: 'log-out' });
-  }
-  if (custom) {
-    items.push({ key: 'delete', label: t('plugins.delete'), icon: 'trash', danger: true });
-  }
-  return items;
-}
-
-function hasActions(entry: AppMcpEntry): boolean {
-  return entry.editable || menuItems(entry).length > 0 || authVisible(entry);
-}
-
-function openAuthorizationUrl(url: string): void {
-  window.open(url, '_blank', 'noopener,noreferrer');
-}
-
-function onRowSelect(entry: AppMcpEntry): void {
-  if (entry.source === 'custom' && entry.editable) emit('edit', entry);
-}
-
-function onMenuSelect(entry: AppMcpEntry, key: string): void {
-  if (key === 'edit') emit('edit', entry);
-  if (key === 'delete') openDelete(entry);
-  if (key === 'reset-auth') resetTarget.value = entry;
-  if (key === 'manage-plugin' && entry.plugin !== undefined) emit('managePlugin', entry.plugin.id);
-}
-
-const pendingAuthEntry = ref<AppMcpEntry | null>(null);
-const resetTarget = ref<AppMcpEntry>();
 const {
-  target: deleteTarget,
-  busy: deleteBusy,
-  open: openDelete,
-  close: closeDelete,
-} = useDeleteConfirm<AppMcpEntry>((entry) => props.busy?.[mcpEntryKey(entry)] === true);
-
-function settlePendingAuth(): void {
-  const entry = pendingAuthEntry.value;
-  if (entry === null) return;
-  const current = authState(entry);
-  if (current === undefined) return;
-  if (current.status === 'oauth-authorized' && current.phase === 'idle' && !current.error) {
-    pendingAuthEntry.value = null;
-    emit('authorized', entry, 'success');
-    return;
-  }
-  if (current.error !== undefined) {
-    pendingAuthEntry.value = null;
-    emit('authorized', entry, 'failed');
-    return;
-  }
-  if (current.cancelled === true) {
-    pendingAuthEntry.value = null;
-    emit('authorized', entry, 'cancelled');
-  }
-}
-
-watch(
-  () => {
-    const entry = pendingAuthEntry.value;
-    if (entry === null) return '';
-    const state = authState(entry);
-    if (state === undefined) return '';
-    return `${state.status ?? ''}:${state.phase}:${state.error ?? ''}:${state.cancelled === true}`;
-  },
-  settlePendingAuth,
-);
-
-async function startAuthorize(entry: AppMcpEntry): Promise<void> {
-  const before = authState(entry);
-  if (before?.openBlocked && before.authorizationUrl !== undefined) {
-    openAuthorizationUrl(before.authorizationUrl);
-    return;
-  }
-  if (before?.phase === 'waiting' || before?.phase === 'starting') return;
-  pendingAuthEntry.value = entry;
-  await authorize(authTargetOf(entry));
-  settlePendingAuth();
-}
-
-async function confirmReset(): Promise<void> {
-  const entry = resetTarget.value;
-  if (entry === undefined) return;
-  resetTarget.value = undefined;
-  const target = authTargetOf(entry);
-  await reset(target);
-  const error = states[target.runtimeName]?.error;
-  if (error !== undefined) showMcpResetFailedToast(t, error);
-}
+  sections,
+  searching,
+  displayName,
+  transportLabel,
+  projectLabel,
+  authState,
+  authVisible,
+  isMcpAuthAuthorized,
+  menuItems,
+  hasActions,
+  onRowSelect,
+  onMenuSelect,
+  startAuthorize,
+  cancelAuth,
+  deleteTarget,
+  deleteBusy,
+  closeDelete,
+  resetTarget,
+  confirmReset,
+} = useMcpPanel({
+  search: () => props.search,
+  groups: () => props.groups,
+  busy: () => props.busy,
+  projectNameOf: () => props.projectNameOf,
+  authorization: useMcpAuthorization(),
+  onEdit: (entry) => emit('edit', entry),
+  onDelete: (entry) => emit('delete', entry),
+  onManagePlugin: (pluginId) => emit('managePlugin', pluginId),
+  onAuthorized: (entry, result) => emit('authorized', entry, result),
+});
 </script>
-
 <template>
   <ListState
     :loading="loading"
@@ -258,7 +116,7 @@ async function confirmReset(): Promise<void> {
             />
             <McpAuthStatusBadge v-if="authVisible(entry)" :state="authState(entry)!" />
             <SourceTag
-              :project-name="entry.scope === 'project' ? itemProjectLabel(entry, projectNameOf) : undefined"
+              :project-name="entry.scope === 'project' ? projectLabel(entry) : undefined"
               :project-dir="entry.scope === 'project' ? entry.projectDir : undefined"
               :plugin-name="entry.source === 'plugin' ? entry.plugin?.name : undefined"
             />
@@ -281,7 +139,7 @@ async function confirmReset(): Promise<void> {
               :authorization-url="authState(entry)?.phase === 'waiting' ? authState(entry)?.authorizationUrl : undefined"
               :show-cancel="authState(entry)?.phase === 'waiting'"
               @action="startAuthorize(entry)"
-              @cancel="cancel(authStateKeyOf(entry))"
+              @cancel="cancelAuth(entry)"
             />
             <EnableSwitch
               v-if="entry.editable && !entry.overriddenBy"

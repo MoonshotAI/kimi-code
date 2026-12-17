@@ -1,24 +1,23 @@
 <script setup lang="ts">
-import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppSkillEntry } from '@moonshot-ai/app-core/api';
-import { itemProjectLabel, isItemConfigError, matchesItemQuery, skillEntryKey } from '@moonshot-ai/app-client/composables';
+import {
+  isItemConfigError,
+  skillEntryKey,
+  useSkillsPanel,
+  type SkillsPanelGroups,
+} from '@moonshot-ai/app-client/composables';
 import EnableSwitch from '../EnableSwitch.vue';
 import ExtensionRow from '../ExtensionRow.vue';
 import ListState from '../ListState.vue';
-import RowMenu, { type RowMenuItem } from '../RowMenu.vue';
-import SectionList, { type Section } from '../SectionList.vue';
+import RowMenu from '../RowMenu.vue';
+import SectionList from '../SectionList.vue';
 import SourceTag from '../SourceTag.vue';
 import StatusBadge from '../StatusBadge.vue';
 
 const props = withDefaults(defineProps<{
   search?: string;
-  groups: {
-    custom: AppSkillEntry[];
-    managed: AppSkillEntry[];
-    plugin: AppSkillEntry[];
-    builtin: AppSkillEntry[];
-  };
+  groups: SkillsPanelGroups;
   loading?: boolean;
   loaded?: boolean;
   error?: string | null;
@@ -45,66 +44,24 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
-
-const normalizedQuery = computed(() => props.search.trim().toLocaleLowerCase());
-const searching = computed(() => normalizedQuery.value !== '');
-
-const sections = computed<Section<AppSkillEntry>[]>(() => {
-  const query = normalizedQuery.value;
-  const filterBy = (entry: AppSkillEntry) => matchesItemQuery(query, [entry.name, entry.description, entry.plugin?.name]);
-  return [
-    { key: 'custom', title: props.customTitle ?? t('settings.plugins.custom'), rows: props.groups.custom.filter(filterBy) },
-    { key: 'managed', title: t('settings.plugins.managed'), rows: props.groups.managed.filter(filterBy) },
-    { key: 'plugin', title: t('plugins.skills.fromPlugins'), rows: props.groups.plugin.filter(filterBy) },
-    { key: 'builtin', title: t('plugins.skills.builtin'), rows: props.groups.builtin.filter(filterBy) },
-  ];
+const {
+  sections,
+  searching,
+  projectLabel,
+  overriddenTooltip,
+  menuItems,
+  onMenuSelect,
+} = useSkillsPanel({
+  search: () => props.search,
+  groups: () => props.groups,
+  customTitle: () => props.customTitle,
+  projectNameOf: () => props.projectNameOf,
+  canManagePlugin: () => props.canManagePlugin,
+  onOpenDetails: (entry) => emit('openDetails', entry),
+  onManagePlugin: (pluginId) => emit('managePlugin', pluginId),
+  onDelete: (entry) => emit('delete', entry),
 });
-
-function projectLabel(entry: AppSkillEntry): string {
-  return itemProjectLabel(entry, props.projectNameOf);
-}
-
-function overriddenTooltip(entry: AppSkillEntry): string {
-  const override = entry.overriddenBy;
-  if (override === undefined) return '';
-  if (override.source === 'plugin') {
-    return t('plugins.skills.overriddenByPlugin', { name: override.plugin?.name ?? '' });
-  }
-  if (override.source === 'builtin') return t('plugins.skills.overriddenByBuiltin');
-  if (override.scope === 'project') {
-    const name = props.projectNameOf?.(override.projectId) ?? override.projectId ?? '';
-    return t('plugins.skills.overriddenByProject', { name });
-  }
-  return t('plugins.skills.overriddenByGlobal');
-}
-
-function menuItems(entry: AppSkillEntry): RowMenuItem[] {
-  if (entry.source === 'builtin') return [];
-  const items: RowMenuItem[] = [
-    { key: 'details', label: t('plugins.viewDetails'), icon: 'info' },
-  ];
-  if (entry.source === 'custom' && entry.path !== undefined) {
-    items.push({ key: 'delete', label: t('plugins.delete'), icon: 'trash', danger: true, separatorBefore: true });
-  }
-  if (entry.source === 'plugin' && entry.plugin !== undefined && props.canManagePlugin?.(entry) !== false) {
-    items.push({ key: 'manage-plugin', label: t('plugins.skills.managePlugin') });
-  }
-  return items;
-}
-
-function onMenuSelect(entry: AppSkillEntry, key: string): void {
-  if (key === 'details') {
-    emit('openDetails', entry);
-    return;
-  }
-  if (key === 'manage-plugin' && entry.plugin !== undefined) {
-    emit('managePlugin', entry.plugin.id);
-    return;
-  }
-  if (key === 'delete') emit('delete', entry);
-}
 </script>
-
 <template>
   <ListState
     :loading="loading"

@@ -6,9 +6,8 @@ import {
   type PluginViewModel,
 } from './usePlugins';
 import type { useMcpAuthorization } from '../mcp/useMcpAuthorization';
-import { toast } from '../../client/toast';
+import { classifyMcpAuthOutcome, notifyMcpAuthOutcome } from '../mcp/useMcpAuthFlow';
 import { pluginOriginOf, pluginTargetId, trackPluginManageOAuthFinished } from './pluginsTelemetry';
-import { showMcpAuthFailedToast } from '../mcp/mcpAuthPresentation';
 
 export interface PluginRowStatusBadge {
   text: string;
@@ -79,36 +78,19 @@ export function usePluginRowStates(
   function settlePendingAuth(row: PluginViewModel): void {
     if (pendingAuthRow.value !== row) return;
     const current = authStatesFor(row);
-    const report = (outcome: 'ok' | 'error' | 'cancelled'): void => {
-      trackPluginManageOAuthFinished({
-        objectType: 'plugin',
-        entry: 'status_badge',
-        targetId: pluginTargetId(row),
-        origin: pluginOriginOf(row),
-        outcome,
-      });
-      pendingAuthRow.value = null;
-    };
-    if (current.some((item) => item.status === 'oauth-authorized' && item.phase === 'idle' && !item.error)) {
-      report('ok');
-      toast({
-        layout: 'bar',
-        mode: 'replace',
-        variant: 'success',
-        title: t('plugins.authorizedToast', { name: row.displayName }),
-        duration: 3_000,
-      });
-      return;
-    }
-    if (current.some((item) => item.error !== undefined)) {
-      report('error');
-      showMcpAuthFailedToast(t);
-      return;
-    }
-    if (current.some((item) => item.cancelled === true)) {
-      report('cancelled');
-      showMcpAuthFailedToast(t);
-    }
+    const outcome = (['ok', 'error', 'cancelled'] as const).find((candidate) =>
+      current.some((item) => classifyMcpAuthOutcome(item, false) === candidate),
+    );
+    if (outcome === undefined) return;
+    trackPluginManageOAuthFinished({
+      objectType: 'plugin',
+      entry: 'status_badge',
+      targetId: pluginTargetId(row),
+      origin: pluginOriginOf(row),
+      outcome,
+    });
+    pendingAuthRow.value = null;
+    notifyMcpAuthOutcome(t, outcome, row.displayName);
   }
 
   const pendingAuthSnapshot = computed(() => {

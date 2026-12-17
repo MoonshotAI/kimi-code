@@ -2,7 +2,7 @@ import { ref, type Ref } from 'vue';
 import { useKimiI18n } from '@moonshot-ai/app-i18n';
 import type { AppMcpEntry } from '@moonshot-ai/app-core/api';
 import { mcpEntryKey, type useMcpEntries } from './useMcpEntries';
-import { showMcpAuthFailedToast } from './mcpAuthPresentation';
+import { notifyMcpAuthOutcome } from './useMcpAuthFlow';
 import { trackPluginManageItemAction, trackPluginManageOAuthFinished } from '../plugins/pluginsTelemetry';
 import { showRetryToast, showSuccessToast } from '../plugins/retryToast';
 
@@ -57,18 +57,15 @@ export function useMcpPanelActions(options: {
   function onAuthorized(entry: AppMcpEntry, result: 'success' | 'cancelled' | 'failed'): void {
     const prefix = entry.plugin === undefined ? undefined : `plugin-${entry.plugin.id}:`;
     const name = prefix !== undefined && entry.name.startsWith(prefix) ? entry.name.slice(prefix.length) : entry.name;
+    const outcome = result === 'success' ? 'ok' : result === 'cancelled' ? 'cancelled' : 'error';
     trackPluginManageOAuthFinished({
       objectType: 'mcp',
       entry: 'status_badge',
       targetId: entry.source === 'plugin' ? (entry.plugin?.id ?? name) : name,
       origin: entry.source === 'plugin' ? 'marketplace' : 'custom',
-      outcome: result === 'success' ? 'ok' : result === 'cancelled' ? 'cancelled' : 'error',
+      outcome,
     });
-    if (result === 'success') {
-      showSuccessToast(t('plugins.authorizedToast', { name }));
-      return;
-    }
-    showMcpAuthFailedToast(t);
+    notifyMcpAuthOutcome(t, outcome, name);
   }
 
   async function onSaved(mode: 'create' | 'update'): Promise<void> {

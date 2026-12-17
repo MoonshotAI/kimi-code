@@ -13,3 +13,4 @@ export * from './retryToast';
 export * from './webBridgeExtension';
 export * from './itemUtils';
 export * from './pluginPresentation';
+export * from './usePluginDetailsView';
