@@ -65,6 +65,7 @@ export interface PluginInstallOptions {
   readonly migrateFrom?: string;
   readonly requiredSkill?: string;
   readonly fetchImpl?: typeof fetch;
+  readonly onConflict?: 'replace' | 'reject';
 }
 
 export interface PluginInspectionOptions {
@@ -342,10 +343,22 @@ export class PluginManager {
         );
       }
       this.assertMutablePlugin(id);
+      const existing = this.userRecords.get(id);
+      if (existing !== undefined && options.onConflict === 'reject') {
+        throw new Error2(
+          PluginErrors.codes.PLUGIN_ALREADY_INSTALLED,
+          `Plugin "${id}" is already installed`,
+          {
+            details: {
+              pluginId: id,
+              displayName: existing.manifest?.interface?.displayName ?? existing.id,
+            },
+          },
+        );
+      }
       managedCopy = await copyPluginToManagedRoot(this.kimiHomeDir, id, sourceRoot);
       const normalizedRoot = managedCopy.root;
       const managedParsed = await parseManifest(normalizedRoot);
-      const existing = this.userRecords.get(id);
       const now = new Date().toISOString();
       const record = await recordFrom({
         id,
@@ -1094,6 +1107,7 @@ function recordToSummary(record: PluginRecord): PluginSummary {
     hookCount: record.manifest?.hooks?.length ?? 0,
     commandCount: record.manifest?.commands?.length ?? 0,
     hasErrors: record.diagnostics.some((d) => d.severity === 'error'),
+    diagnostics: record.diagnostics,
     source: record.source,
     origin: record.origin,
     catalogId: record.catalogId,

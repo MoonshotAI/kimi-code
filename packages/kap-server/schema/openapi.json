@@ -1,6 +1,46 @@
 {
   "components": {
     "schemas": {
+      "DeleteHostsResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              0
+            ],
+            "type": "number"
+          },
+          "data": {
+            "additionalProperties": false,
+            "properties": {
+              "ok": {
+                "enum": [
+                  true
+                ],
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "ok"
+            ],
+            "type": "object"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
       "DeleteProvidersResponseOk": {
         "additionalProperties": false,
         "properties": {
@@ -2549,6 +2589,74 @@
           "supported": {
             "type": "boolean"
           },
+          "unsupported_reason": {
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "enum": [
+                      "macos"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "enum": [
+                      "macos-version"
+                    ],
+                    "type": "string"
+                  },
+                  "min_version": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code",
+                  "min_version"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "enum": [
+                      "windows-x64"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "enum": [
+                      "platform"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code"
+                ],
+                "type": "object"
+              }
+            ]
+          },
           "version": {
             "type": "string"
           }
@@ -3179,6 +3287,30 @@
         ],
         "type": "object"
       },
+      "GetPluginsResponseOkDiagnostics": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "severity": {
+              "enum": [
+                "error",
+                "warn",
+                "info"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "severity",
+            "message"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
       "GetPluginsResponseOkGithub": {
         "additionalProperties": false,
         "properties": {
@@ -3320,6 +3452,9 @@
           },
           "description": {
             "type": "string"
+          },
+          "diagnostics": {
+            "$ref": "#/components/schemas/GetPluginsResponseOkDiagnostics"
           },
           "display_name": {
             "type": "string"
@@ -4745,7 +4880,7 @@
       "PatchRemoteControlDevicesResponse": {
         "oneOf": [
           {
-            "$ref": "#/components/schemas/PutHostsResponseOk"
+            "$ref": "#/components/schemas/DeleteHostsResponse"
           },
           {
             "$ref": "#/components/schemas/ErrorValidationFailed"
@@ -6814,45 +6949,15 @@
         ],
         "type": "object"
       },
-      "PutHostsResponseOk": {
-        "additionalProperties": false,
-        "properties": {
-          "code": {
-            "enum": [
-              0
-            ],
-            "type": "number"
+      "PutHostsResponse": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/DeleteHostsResponse"
           },
-          "data": {
-            "additionalProperties": false,
-            "properties": {
-              "ok": {
-                "enum": [
-                  true
-                ],
-                "type": "boolean"
-              }
-            },
-            "required": [
-              "ok"
-            ],
-            "type": "object"
-          },
-          "details": {},
-          "msg": {
-            "type": "string"
-          },
-          "request_id": {
-            "type": "string"
+          {
+            "$ref": "#/components/schemas/ErrorValidationFailed"
           }
-        },
-        "required": [
-          "code",
-          "msg",
-          "data",
-          "request_id"
-        ],
-        "type": "object"
+        ]
       },
       "PutMcpServersResponse": {
         "oneOf": [
@@ -9265,7 +9370,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PutHostsResponseOk"
+                  "$ref": "#/components/schemas/DeleteHostsResponse"
                 }
               }
             },
@@ -9304,14 +9409,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/PutHostsResponseOk"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorValidationFailed"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/PutHostsResponse"
                 }
               }
             },
@@ -10357,7 +10455,7 @@
                 "schema": {
                   "oneOf": [
                     {
-                      "$ref": "#/components/schemas/PutHostsResponseOk"
+                      "$ref": "#/components/schemas/DeleteHostsResponse"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
@@ -13382,7 +13480,7 @@
         ]
       },
       "post": {
-        "description": "Install a custom plugin or a marketplace entry at an expected version",
+        "description": "Install a custom plugin or a marketplace entry at an expected version. Custom `source` installs fail with `40947` (details name the installed plugin) when a plugin with the same ID is already installed, unless `overwrite` is true.",
         "operationId": "installPlugin",
         "requestBody": {
           "content": {
@@ -13392,6 +13490,9 @@
                   {
                     "additionalProperties": false,
                     "properties": {
+                      "overwrite": {
+                        "type": "boolean"
+                      },
                       "source": {
                         "minLength": 1,
                         "type": "string"
@@ -13474,6 +13575,54 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorPluginCatalogChanged"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            40947
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "enum": [
+                            null
+                          ],
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "details": {
+                          "additionalProperties": false,
+                          "nullable": true,
+                          "properties": {
+                            "display_name": {
+                              "type": "string"
+                            },
+                            "plugin_id": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "plugin_id",
+                            "display_name"
+                          ],
+                          "type": "object"
+                        },
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
                     }
                   ]
                 }
@@ -13859,28 +14008,7 @@
                               "type": "string"
                             },
                             "diagnostics": {
-                              "items": {
-                                "additionalProperties": false,
-                                "properties": {
-                                  "message": {
-                                    "type": "string"
-                                  },
-                                  "severity": {
-                                    "enum": [
-                                      "error",
-                                      "warn",
-                                      "info"
-                                    ],
-                                    "type": "string"
-                                  }
-                                },
-                                "required": [
-                                  "severity",
-                                  "message"
-                                ],
-                                "type": "object"
-                              },
-                              "type": "array"
+                              "$ref": "#/components/schemas/GetPluginsResponseOkDiagnostics"
                             },
                             "display_name": {
                               "type": "string"
@@ -13987,13 +14115,13 @@
                             "hook_count",
                             "command_count",
                             "has_errors",
+                            "diagnostics",
                             "source",
                             "origin",
                             "installed_at",
                             "root",
                             "skills",
-                            "mcp_servers",
-                            "diagnostics"
+                            "mcp_servers"
                           ],
                           "type": "object"
                         },
@@ -14048,7 +14176,7 @@
                 "schema": {
                   "oneOf": [
                     {
-                      "$ref": "#/components/schemas/PutHostsResponseOk"
+                      "$ref": "#/components/schemas/DeleteHostsResponse"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorValidationFailed"
@@ -14057,6 +14185,37 @@
                       "$ref": "#/components/schemas/ErrorPluginNotFound"
                     }
                   ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins{reload}": {
+      "post": {
+        "description": "Reload installed plugins from disk",
+        "operationId": "reloadPlugins",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "reload",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PutHostsResponse"
                 }
               }
             },
@@ -23257,7 +23416,7 @@
                 "schema": {
                   "oneOf": [
                     {
-                      "$ref": "#/components/schemas/PutHostsResponseOk"
+                      "$ref": "#/components/schemas/DeleteHostsResponse"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorValidationFailed"

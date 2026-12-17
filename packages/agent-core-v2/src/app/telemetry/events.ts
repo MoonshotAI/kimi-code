@@ -149,6 +149,10 @@ export interface ToolCallEvent {
   dup_type: 'normal' | 'same_step' | 'cross_step';
   error_type?: 'cancelled' | 'error';
   request_id?: string;
+  mcp_name?: string;
+  plugin_id?: string;
+  origin?: 'marketplace' | 'custom';
+  error_code?: number;
 }
 
 export interface ApiErrorEvent {
@@ -170,6 +174,9 @@ export interface ApiErrorEvent {
 export interface SkillInvokedEvent {
   skill_name: string;
   trigger: 'user-slash' | 'model-tool';
+  plugin_id?: string;
+  origin?: 'marketplace' | 'custom' | 'builtin';
+  outcome?: 'ok' | 'error';
 }
 
 export interface FlowInvokedEvent {
@@ -310,6 +317,7 @@ export interface PluginToggleEvent {
   plugin_id: string;
   enabled: boolean;
   enabled_plugins?: string;
+  origin?: 'marketplace' | 'custom';
 }
 
 export interface PredictionRequestedEvent {
@@ -1091,6 +1099,10 @@ export const telemetryEventDefinitions = {
       error_type: 'Error category when the call failed',
       request_id:
         'Trace id of the LLM request that produced this tool call; absent for non-Kimi protocols',
+      mcp_name: 'MCP server name; only set for MCP tool calls',
+      plugin_id: 'Id or name of the plugin providing the MCP server; only set for plugin MCP tool calls',
+      origin: 'marketplace for plugin-bundled MCP servers, custom for custom-plugin or user-configured MCP servers; only set for MCP tool calls',
+      error_code: 'Numeric backend error code when the call failed with one',
     },
   }),
   api_error: defineAgentTelemetryEvent<ApiErrorEvent>({
@@ -1119,6 +1131,9 @@ export const telemetryEventDefinitions = {
     properties: {
       skill_name: 'Skill name',
       trigger: 'How the skill was triggered',
+      plugin_id: 'Id or name of the plugin providing the skill; absent for standalone skills',
+      origin: 'marketplace for marketplace plugin skills, custom for custom plugin or standalone custom skills, builtin for built-in skills',
+      outcome: 'Whether the skill activation succeeded',
     },
   }),
   flow_invoked: defineAgentTelemetryEvent<FlowInvokedEvent>({
@@ -1305,6 +1320,7 @@ export const telemetryEventDefinitions = {
       enabled: 'Whether the plugin is enabled after the toggle',
       enabled_plugins:
         'Comma-separated sorted ids of enabled, loaded plugins after the toggle commits; empty string for a known empty set',
+      origin: 'marketplace for marketplace plugins, custom for custom plugins',
     },
   }),
   prediction_requested: defineAgentTelemetryEvent<PredictionRequestedEvent>({
