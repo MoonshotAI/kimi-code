@@ -2253,8 +2253,10 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 .u-text-wrap-args {
   margin-top: var(--space-1);
 }
-.u-text-wrap.is-clamped {
-  min-width: 120px;
+.u-text-wrap.is-clamped::before {
+  content: '';
+  width: 120px;
+  max-width: 100%;
 }
 .u-text-wrap.is-clamped > .u-text,
 .u-text-wrap.is-clamped > .skill-act-args {
@@ -3022,6 +3024,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 .q-clamp {
   flex: 1;
   min-width: 0;
+  max-width: 100%;
 }
 .q-body {
   flex: 1;
