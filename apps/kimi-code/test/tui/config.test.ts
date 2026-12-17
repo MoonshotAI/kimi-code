@@ -221,7 +221,7 @@ copy_on_select = false
     [[99999999999999999999n], '["99999999999999999999"]'],
     [{ lines: 99999999999999999999n }, '{"lines":"99999999999999999999"}'],
   ])(
-    'formats BigInt and nested BigInt wheel_scroll_lines values without throwing during normalization',
+    'formats wheel_scroll_lines as $1 without throwing during BigInt normalization',
     (rawValue, shown) => {
       const warnings: string[] = [];
 

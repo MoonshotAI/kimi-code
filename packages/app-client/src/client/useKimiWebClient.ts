@@ -2,9 +2,10 @@
 import { computed, h, ref, watch, watchEffect, type Component } from 'vue';
 import { formatDuration as formatTaskDuration } from '@moonshot-ai/app-core/lib';
 import { getClientApi } from './api';
+import { recoverConnection } from './connectionRecovery';
 import { t } from './deps';
 import { notifySessionDeleted, notifySessionDestroyed, notifyWorkspaceDestroyed } from './sessionLifecycle';
-import { traceClientEvent, traceKeyEvent } from '../lib/trace';
+import { traceKeyEvent } from '../lib/trace';
 import { dismissToastByKey, nextToastKey, onToast, toast, toastReplaceRevision } from './toast';
 import { planAdminBatchToast, undoBatchDirectionOf, type AdminBatchToastPlan } from './adminBatchToast';
 import type { ToastOptions } from '@moonshot-ai/app-ui';
@@ -270,24 +271,10 @@ function onUnreadStorageChange(event: StorageEvent): void {
   }
 }
 
-function recoverStaleConnection(): void {
-  const conn = getEventConn();
-  if (conn !== null && conn.health().stale) {
-    traceKeyEvent('ws:stale-reconnect', {
-      sessionId: sessionsStore().activeSessionId,
-      status: 'stale',
-    });
-    traceClientEvent('ws: stale socket on focus, reconnecting', {
-      activeSessionId: sessionsStore().activeSessionId,
-    });
-    conn.reconnect();
-  }
-}
-
 function onDocumentVisibilityChange(): void {
   if (document.visibilityState !== 'visible') return;
   clearActiveUnread();
-  recoverStaleConnection();
+  recoverConnection();
 }
 
 function listenToPageEvents(): () => void {
@@ -295,15 +282,17 @@ function listenToPageEvents(): () => void {
   const hasDocument = typeof document !== 'undefined';
   if (hasWindow) {
     window.addEventListener('storage', onUnreadStorageChange);
-    window.addEventListener('focus', recoverStaleConnection);
-    window.addEventListener('online', recoverStaleConnection);
+    window.addEventListener('focus', recoverConnection);
+    window.addEventListener('online', recoverConnection);
+    window.addEventListener('pageshow', recoverConnection);
   }
   if (hasDocument) document.addEventListener('visibilitychange', onDocumentVisibilityChange);
   return () => {
     if (hasWindow) {
       window.removeEventListener('storage', onUnreadStorageChange);
-      window.removeEventListener('focus', recoverStaleConnection);
-      window.removeEventListener('online', recoverStaleConnection);
+      window.removeEventListener('focus', recoverConnection);
+      window.removeEventListener('online', recoverConnection);
+      window.removeEventListener('pageshow', recoverConnection);
     }
     if (hasDocument) document.removeEventListener('visibilitychange', onDocumentVisibilityChange);
   };
