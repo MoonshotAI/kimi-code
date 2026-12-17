@@ -51,6 +51,7 @@ interface MountOpts {
   height: number;
   top: number;
   loadingMore?: Ref<boolean>;
+  sessionIdRef?: Ref<string>;
   onLoad: (sid: string) => Promise<unknown>;
 }
 
@@ -73,7 +74,7 @@ function mountBinding(opts: MountOpts) {
       setup() {
         const viewMode = ref(opts.mobile);
         handle = useTranscriptScrollBinding({
-          sessionId: () => 's1',
+          sessionId: () => opts.sessionIdRef?.value ?? 's1',
           mobile: () => viewMode.value,
           turns: ref([]),
           hasMoreMessages: ref(true),
@@ -150,5 +151,27 @@ describe('handleLoadOlderMessages', () => {
 
     expect(onLoad).toHaveBeenCalledTimes(1);
     expect(ctx.el.scrollTop).toBe(10 + (5000 - 800));
+  });
+
+  it('keeps the current session scroll position when a session switch happens before older messages load', async () => {
+    const sessionIdRef = ref('s1');
+    let resolveLoad!: () => void;
+    const pendingLoad = new Promise<void>((resolve) => {
+      resolveLoad = resolve;
+    });
+    const onLoad = vi.fn(async () => {
+      await pendingLoad;
+      ctx.setHeight(5000);
+    });
+    const ctx = mountBinding({ mobile: true, height: 1000, top: 20, sessionIdRef, onLoad });
+
+    const pending = ctx.binding.handleLoadOlderMessages();
+    sessionIdRef.value = 's2';
+    ctx.el.scrollTop = 600;
+    resolveLoad();
+    await pending;
+
+    expect(ctx.el.scrollTop).toBe(600);
+    expect(fakeScrollState.onScroll).toHaveBeenCalledTimes(0);
   });
 });

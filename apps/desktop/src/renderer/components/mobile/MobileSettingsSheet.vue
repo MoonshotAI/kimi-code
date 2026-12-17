@@ -322,6 +322,13 @@ function onLogout(): void {
               <Icon class="pref-chev" name="chevron-right" size="sm" aria-hidden="true" />
             </button>
           </template>
+          <template v-if="client.hasBusinessWorkspace.value">
+            <div class="pref-inset-sep" />
+            <button type="button" class="pref-row pref-line-btn pref-workspace-entry" @click="view = 'account'">
+              <span class="pref-row-main row-inline">{{ t('account.workspaceSection') }}</span>
+              <Icon class="pref-chev" name="chevron-right" size="sm" aria-hidden="true" />
+            </button>
+          </template>
         </div>
 
         <div class="pref-card pref-prefs">

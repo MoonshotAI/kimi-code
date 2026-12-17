@@ -99,6 +99,7 @@ export function useTranscriptScrollBinding(options: TranscriptScrollBindingOptio
       await loadOlderMessages(sid);
       if (preserveScroller && preserveScroller === scroll.scroller.value) {
         await nextTick();
+        if (sessionId() !== sid) return;
         const addedHeight = preserveScroller.scrollHeight - heightBefore;
         if (addedHeight > 0) {
           preserveScroller.scrollTop = topBefore + addedHeight;

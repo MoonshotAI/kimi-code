@@ -622,3 +622,38 @@ describe('mobile settings static profile header', () => {
     expect(home.style.display).not.toBe('none');
   });
 });
+
+describe('MobileSettingsSheet workspace switcher entry', () => {
+  it('opens the workspace switcher from the settings home entry when the user belongs to a business workspace', async () => {
+    mockManagedWorkspaces.value = [personalWorkspace, businessWorkspace];
+    mockSwitchManagedWorkspace.mockResolvedValueOnce({ ok: true });
+
+    const { el } = mountMobileSettingsSheet('zh');
+    await nextTick();
+    await nextTick();
+
+    const home = el.querySelector<HTMLElement>('.pref-home')!;
+    expect(home.style.display).toBe('');
+
+    const entry = home.querySelector<HTMLButtonElement>('.pref-workspace-entry');
+    if (!entry) throw new Error('Expected a reachable workspace entry on the settings home page for business workspaces');
+    expect(entry.textContent?.trim()).toContain('工作空间');
+
+    entry.click();
+    await nextTick();
+
+    expect(home.style.display).toBe('none');
+
+    const workspaceRows = [...el.querySelectorAll<HTMLButtonElement>('.mobile-ws-row')];
+    const businessRow = workspaceRows.find((row) => row.textContent?.includes('Acme Studio'));
+    if (!businessRow) throw new Error('Expected business workspace row in the opened workspace subpage');
+    businessRow.click();
+    await Promise.resolve();
+    await nextTick();
+
+    expect(mockSwitchManagedWorkspace).toHaveBeenCalledExactlyOnceWith(
+      { kind: 'business', businessId: 'biz_acme_991' },
+      'Acme Studio',
+    );
+  });
+});
