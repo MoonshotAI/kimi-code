@@ -21,6 +21,9 @@ import {
   type TaskChannel,
 } from './stubs';
 
+const loopStub = { history: () => [] };
+const reminderStub = { register: () => ({ dispose: () => {} }) };
+
 function projectionHandler(
   fields: AgentTaskFields,
   status: ToolExecutionStatus = 'success',
@@ -60,7 +63,7 @@ function restoredTaskService(
   };
   return {
     history,
-    manager: new AgentTaskRequestService(channel.toolExecutor, history, channel.outputs),
+    manager: new AgentTaskRequestService(channel.toolExecutor, history, channel.outputs, loopStub as never, reminderStub as never),
   };
 }
 
@@ -509,3 +512,4 @@ describe('Agent task notification XML', () => {
     expect(text).not.toContain('should stay out of the XML');
   });
 });
+

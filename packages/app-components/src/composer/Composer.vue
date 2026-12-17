@@ -4813,6 +4813,11 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
   padding: var(--space-1) var(--composer-control-inset) var(--composer-control-inset);
   position: relative;
 }
+@container (width < 220px) {
+  .toolbar {
+    flex-wrap: wrap;
+  }
+}
 
 .menu-measure {
   position: absolute;
