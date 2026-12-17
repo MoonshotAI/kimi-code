@@ -1,3 +1,5 @@
+import { release as osRelease } from 'node:os';
+
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -41,12 +43,15 @@ describe('server-v2 /api/v1 capabilities', () => {
       expect(capability.install.running).toBe(false);
     }
     const kimiCu = parsed.capabilities.find((c) => c.id === 'kimi-cu');
-    if (process.platform === 'darwin' || (process.platform === 'win32' && process.arch === 'x64')) {
-      expect(kimiCu?.supported).toBe(true);
-    } else {
-      expect(kimiCu?.supported).toBe(false);
-      expect(kimiCu?.state).toBe('unsupported');
-    }
+    const darwinMajor = Number.parseInt(osRelease().split('.')[0] ?? '', 10);
+    const cuSupported =
+      (process.platform === 'darwin' && darwinMajor >= 23) ||
+      (process.platform === 'win32' && process.arch === 'x64');
+    const expectedReason =
+      process.platform === 'darwin' ? 'macos-version' : process.platform === 'win32' ? 'windows-x64' : 'macos';
+    expect(kimiCu?.supported).toBe(cuSupported);
+    expect(kimiCu?.unsupported_reason?.code).toBe(cuSupported ? undefined : expectedReason);
+    expect(cuSupported || kimiCu?.state === 'unsupported').toBe(true);
     const webbridge = parsed.capabilities.find((c) => c.id === 'kimi-webbridge');
     expect(webbridge?.supported).toBe(true);
     expect(webbridge?.steps.find((s) => s.id === 'skill')?.state).toBe('missing');

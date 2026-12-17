@@ -21,7 +21,7 @@ import type {
 } from './types';
 
 export type InstallPluginInput =
-  | { readonly source: string }
+  | { readonly source: string; readonly rejectIfInstalled?: boolean }
   | {
       readonly marketplaceId: string;
       readonly expectedVersion?: string;
@@ -61,6 +61,7 @@ export interface IPluginService {
   readonly _serviceBrand: undefined;
 
   listPlugins(): Promise<readonly PluginSummary[]>;
+  pluginOrigin(id: string): 'marketplace' | 'custom' | undefined;
   installPlugin(input: InstallPluginInput): Promise<PluginSummary>;
   setPluginEnabled(input: SetPluginEnabledInput): Promise<void>;
   setPluginMcpServerEnabled(input: SetPluginMcpServerEnabledInput): Promise<void>;

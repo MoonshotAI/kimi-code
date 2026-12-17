@@ -403,6 +403,7 @@ export function createKimiWebbridgeEntry(ctx: CapabilityEntryContext): Capabilit
     description:
       'Control your real browser (with your login sessions) — navigate, click, type, read pages, and screenshot any website.',
     supported,
+    ...(supported ? {} : { unsupportedReason: { code: 'platform' as const } }),
     detect,
     install,
   };
