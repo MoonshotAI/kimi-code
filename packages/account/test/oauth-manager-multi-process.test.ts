@@ -189,8 +189,8 @@ describe.skipIf(skipOnWindows)('OAuthManager cross-process refresh lock', () => 
     const { utimes } = await import('node:fs/promises');
     const lockDir = join(dir.path, 'oauth', 'test-provider.lock');
     await mkdir(lockDir, { recursive: true });
-    const tenSecondsAgo = (Date.now() - 10_000) / 1000;
-    await utimes(lockDir, tenSecondsAgo, tenSecondsAgo);
+    const fortySecondsAgo = (Date.now() - 40_000) / 1000;
+    await utimes(lockDir, fortySecondsAgo, fortySecondsAgo);
 
     const workers = await spawnInlineWorkers({
       count: 1,

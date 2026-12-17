@@ -65,6 +65,7 @@ interface MarketplaceContext {
 export class PluginMarketplaceService implements IPluginMarketplaceService {
   declare readonly _serviceBrand: undefined;
   private readonly availability: PluginAvailabilityStore;
+  private oauthToolkit: KimiOAuthToolkit | undefined;
 
   constructor(
     @IBootstrapService private readonly bootstrap: IBootstrapService,
@@ -189,7 +190,8 @@ export class PluginMarketplaceService implements IPluginMarketplaceService {
       },
     });
     const baseUrl = (auth.baseUrl ?? kimiCodeBaseUrl()).trim().replace(/\/+$/, '');
-    const tokenProvider = new KimiOAuthToolkit({ homeDir: this.bootstrap.homeDir }).tokenProvider(
+    this.oauthToolkit ??= new KimiOAuthToolkit({ homeDir: this.bootstrap.homeDir });
+    const tokenProvider = this.oauthToolkit.tokenProvider(
       KIMI_CODE_PROVIDER_NAME,
       auth.oauthRef,
     );

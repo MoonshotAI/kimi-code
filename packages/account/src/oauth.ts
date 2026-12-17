@@ -193,6 +193,7 @@ export interface RefreshOptions {
   readonly maxRetries?: number | undefined;
   readonly backoffMs?: ((attempt: number) => number) | undefined;
   readonly sleep?: ((ms: number) => Promise<void>) | undefined;
+  readonly signal?: AbortSignal | undefined;
 }
 
 async function postTokenGrantWithRetry(
@@ -217,14 +218,21 @@ async function postTokenGrantWithRetry(
 
   let lastError: Error | undefined;
   for (let attempt = 0; attempt < maxRetries; attempt += 1) {
+    throwIfAborted(options.signal);
     let status: number;
     let data: Record<string, unknown>;
     try {
-      ({ status, data } = await postForm(url, params, options.deviceHeaders));
+      ({ status, data } = await postForm(
+        url,
+        params,
+        options.deviceHeaders,
+        options.signal !== undefined ? { signal: options.signal } : undefined,
+      ));
     } catch (error) {
+      throwIfAborted(options.signal);
       lastError = error instanceof Error ? error : new OAuthError(String(error));
       if (attempt < maxRetries - 1) {
-        await sleep(backoff(attempt));
+        await sleepWithSignal(sleep, backoff(attempt), options.signal);
         continue;
       }
       throw lastError;
@@ -240,12 +248,54 @@ async function postTokenGrantWithRetry(
     }
     lastError = classified.error;
     if (attempt < maxRetries - 1) {
-      await sleep(backoff(attempt));
+      await sleepWithSignal(sleep, backoff(attempt), options.signal);
       continue;
     }
   }
 
   throw lastError ?? exhaustedError();
+}
+
+function throwIfAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) {
+    throw signal.reason instanceof Error ? signal.reason : new OAuthError('Token request aborted.');
+  }
+}
+
+async function sleepWithSignal(
+  sleep: (ms: number) => Promise<void>,
+  ms: number,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  if (signal === undefined) {
+    await sleep(ms);
+    return;
+  }
+  throwIfAborted(signal);
+  await new Promise<void>((resolve, reject) => {
+    const onAbort = (): void => {
+      cleanup();
+      reject(
+        signal.reason instanceof Error
+          ? signal.reason
+          : new OAuthError('Token request aborted.'),
+      );
+    };
+    const cleanup = (): void => {
+      signal.removeEventListener('abort', onAbort);
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    sleep(ms).then(
+      () => {
+        cleanup();
+        resolve();
+      },
+      (error: unknown) => {
+        cleanup();
+        reject(error instanceof Error ? error : new OAuthError(String(error)));
+      },
+    );
+  });
 }
 
 export async function refreshAccessToken(

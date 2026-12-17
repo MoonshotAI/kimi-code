@@ -30,6 +30,7 @@ import type { DeviceAuthorization, OAuthFlowConfig, OAuthRequestHeaders, TokenIn
 const MIN_REFRESH_THRESHOLD_SECONDS = 300;
 const REFRESH_THRESHOLD_RATIO = 0.5;
 const DEFAULT_DEVICE_CODE_TIMEOUT_MS = 15 * 60 * 1000;
+const OAUTH_REFRESH_LOCK_STALE_MS = 30_000;
 
 export function defaultRefreshThreshold(expiresIn: number): number {
   if (expiresIn > 0) {
@@ -44,6 +45,44 @@ const defaultSleep: Sleep = (ms) =>
     setTimeout(resolve, ms);
   });
 type ManagerRefreshOptions = Omit<RefreshOptions, 'deviceHeaders'>;
+
+interface RefreshLockHandle {
+  readonly release: () => Promise<void>;
+  readonly signal: AbortSignal;
+}
+
+function withLockSignal<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    void work.catch(() => {});
+    return Promise.reject(lockAbortReason(signal));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => {
+      reject(lockAbortReason(signal));
+    };
+    const cleanup = (): void => {
+      signal.removeEventListener('abort', onAbort);
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    work.then(
+      (value) => {
+        cleanup();
+        if (signal.aborted) reject(lockAbortReason(signal));
+        else resolve(value);
+      },
+      (error: unknown) => {
+        cleanup();
+        reject(error instanceof Error ? error : new OAuthError(String(error)));
+      },
+    );
+  });
+}
+
+function lockAbortReason(signal: AbortSignal): Error {
+  return signal.reason instanceof Error
+    ? signal.reason
+    : new OAuthError('OAuth refresh lock was aborted.');
+}
 
 export type OAuthRefreshOutcome =
   | { readonly success: true }
@@ -94,8 +133,8 @@ export class OAuthManager {
   private readonly deviceCodeTimeoutMs: number;
   private readonly now: () => number;
   private readonly sleep: Sleep;
-  private readonly refreshImpl: NonNullable<OAuthManagerOptions['refreshTokenImpl']>;
-  private readonly switchImpl: NonNullable<OAuthManagerOptions['switchWorkspaceImpl']>;
+  private readonly customRefreshImpl: NonNullable<OAuthManagerOptions['refreshTokenImpl']> | undefined;
+  private readonly customSwitchImpl: NonNullable<OAuthManagerOptions['switchWorkspaceImpl']> | undefined;
   private readonly requestImpl: NonNullable<OAuthManagerOptions['requestDeviceImpl']>;
   private readonly pollImpl: NonNullable<OAuthManagerOptions['pollDeviceImpl']>;
   private readonly deviceHeaders: (() => OAuthRequestHeaders | undefined) | undefined;
@@ -115,20 +154,8 @@ export class OAuthManager {
     this.sleep = options.sleep ?? defaultSleep;
     this.deviceHeaders = options.deviceHeaders;
     this.onRefresh = options.onRefresh;
-    this.refreshImpl =
-      options.refreshTokenImpl ??
-      ((config, refreshToken, refreshOptions) =>
-        refreshAccessToken(config, refreshToken, {
-          ...refreshOptions,
-          deviceHeaders: this.resolveDeviceHeaders(),
-        }));
-    this.switchImpl =
-      options.switchWorkspaceImpl ??
-      ((config, refreshToken, target, refreshOptions) =>
-        switchWorkspaceToken(config, refreshToken, target, {
-          ...refreshOptions,
-          deviceHeaders: this.resolveDeviceHeaders(),
-        }));
+    this.customRefreshImpl = options.refreshTokenImpl;
+    this.customSwitchImpl = options.switchWorkspaceImpl;
     this.requestImpl =
       options.requestDeviceImpl ??
       ((config) =>
@@ -148,6 +175,30 @@ export class OAuthManager {
 
   private resolveDeviceHeaders(): OAuthRequestHeaders | undefined {
     return this.deviceHeaders?.();
+  }
+
+  private invokeRefreshImpl(refreshToken: string, signal: AbortSignal): Promise<TokenInfo> {
+    if (this.customRefreshImpl !== undefined) {
+      return this.customRefreshImpl(this.config, refreshToken);
+    }
+    return refreshAccessToken(this.config, refreshToken, {
+      deviceHeaders: this.resolveDeviceHeaders(),
+      signal,
+    });
+  }
+
+  private invokeSwitchImpl(
+    refreshToken: string,
+    target: WorkspaceTarget,
+    signal: AbortSignal,
+  ): Promise<TokenInfo> {
+    if (this.customSwitchImpl !== undefined) {
+      return this.customSwitchImpl(this.config, refreshToken, target);
+    }
+    return switchWorkspaceToken(this.config, refreshToken, target, {
+      deviceHeaders: this.resolveDeviceHeaders(),
+      signal,
+    });
   }
 
   private async loadState(): Promise<TokenState> {
@@ -171,9 +222,11 @@ export class OAuthManager {
     return `${this.configDir}/oauth/${this.config.name}`;
   }
 
-  private async acquireRefreshLock(): Promise<() => Promise<void>> {
+  private async acquireRefreshLock(): Promise<RefreshLockHandle> {
     const target = this.resolveLockTarget();
-    if (target === undefined) return async () => {};
+    if (target === undefined) {
+      return { release: async () => {}, signal: new AbortController().signal };
+    }
 
     try {
       await mkdir(dirname(target), { recursive: true });
@@ -186,16 +239,30 @@ export class OAuthManager {
       );
     }
 
+    const controller = new AbortController();
     try {
       const release = await lockfile.lock(target, {
         retries: { retries: 120, factor: 1, minTimeout: 500, maxTimeout: 1_000 },
-        stale: 5_000,
+        stale: OAUTH_REFRESH_LOCK_STALE_MS,
         realpath: false,
+        onCompromised: (error: unknown) => {
+          if (controller.signal.aborted) return;
+          const detail = error instanceof Error ? error.message : String(error);
+          controller.abort(
+            new OAuthError(
+              `OAuth refresh lock for "${this.config.name}" was compromised: ${detail}`,
+              { cause: error },
+            ),
+          );
+        },
       });
-      return async () => {
-        try {
-          await release();
-        } catch {}
+      return {
+        signal: controller.signal,
+        release: async () => {
+          try {
+            await release();
+          } catch {}
+        },
       };
     } catch (error) {
       throw new OAuthError(
@@ -220,7 +287,7 @@ export class OAuthManager {
   }
 
   private async doLogout(): Promise<void> {
-    const release = await this.acquireRefreshLock();
+    const { release } = await this.acquireRefreshLock();
     try {
       this.volatileToken = undefined;
       await this.storage.remove(this.config.name);
@@ -276,7 +343,8 @@ export class OAuthManager {
   }
 
   private async doSwitchWorkspace(target: WorkspaceTarget): Promise<TokenInfo> {
-    const release = await this.acquireRefreshLock();
+    const lock = await this.acquireRefreshLock();
+    const release = lock.release;
     try {
       const state = await this.loadState();
       switch (state.kind) {
@@ -294,7 +362,10 @@ export class OAuthManager {
           `Token for "${this.config.name}" has no refresh_token; re-login required.`,
         );
       }
-      const switched = await this.switchImpl(this.config, state.token.refreshToken, target);
+      const switched = await withLockSignal(
+        this.invokeSwitchImpl(state.token.refreshToken, target, lock.signal),
+        lock.signal,
+      );
       try {
         await this.storage.save(this.config.name, switched);
         this.volatileToken = undefined;
@@ -334,7 +405,7 @@ export class OAuthManager {
       return token.accessToken;
     }
 
-    const release = await this.acquireRefreshLock();
+    const lock = await this.acquireRefreshLock();
     try {
       const afterLock = await this.loadState();
       let activeToken: TokenInfo;
@@ -371,7 +442,10 @@ export class OAuthManager {
       }
 
       try {
-        const refreshed = await this.refreshImpl(this.config, activeToken.refreshToken);
+        const refreshed = await withLockSignal(
+          this.invokeRefreshImpl(activeToken.refreshToken, lock.signal),
+          lock.signal,
+        );
         await this.storage.save(this.config.name, refreshed);
         this.volatileToken = undefined;
         this.notifyRefresh({ success: true });
@@ -397,7 +471,7 @@ export class OAuthManager {
         throw error;
       }
     } finally {
-      await release();
+      await lock.release();
     }
   }
 
@@ -422,7 +496,7 @@ export class OAuthManager {
         const result = await this.pollImpl(this.config, auth.deviceCode);
         if (result.kind === 'success') {
           return this.runExclusive(async () => {
-            const release = await this.acquireRefreshLock();
+            const { release } = await this.acquireRefreshLock();
             try {
               await this.storage.save(this.config.name, result.token);
               this.volatileToken = undefined;
