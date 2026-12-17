@@ -33,11 +33,9 @@ import {
   type SessionEnvironmentKind,
 } from '@moonshot-ai/app-core/lib';
 import { buildApprovalBlock } from '@moonshot-ai/app-core/client';
-import { ackThinkingPending, thinkingLevelToConfig, thinkingLevelToPersist } from '@moonshot-ai/app-core/lib';
+import { thinkingLevelToConfig, thinkingLevelToPersist } from '@moonshot-ai/app-core/lib';
 import { permissionModeFromConfig } from '@moonshot-ai/app-core/lib';
 import { clearTurnFileHistorySession } from './turnFileHistory';
-import { ackSwarmPending } from '@moonshot-ai/app-core/lib';
-import { ackTowerPending } from '@moonshot-ai/app-core/lib';
 import {
   effectiveThinkingLevel,
   matchEffortSwitchRule,
@@ -51,7 +49,6 @@ import {
 import { detect as detectKimiLocale } from '@moonshot-ai/app-i18n';
 import { modelSwitchConfirmStore } from '../stores/modelSwitchConfirm';
 import { effortSwitchStore } from '../stores/effortSwitch';
-import { ackPlanPending } from '@moonshot-ai/app-core/lib';
 import {
   composerSessionScope,
   draftSnapshotStorageKey,
@@ -88,7 +85,7 @@ import { useAppearance, useSidebarTabs } from '@moonshot-ai/app-core/composables
 import { shouldNotifyCompletion } from '../composables/useNotification';
 import { notificationsStore } from '../stores/notifications';
 import { promptAttachmentToTurnAttachment, queuedContentAttachment } from './attachmentsToContent';
-import { useModelProviderState, type PersistSessionProfilePatch } from './useModelProviderState';
+import { useModelProviderState } from './useModelProviderState';
 import { useSideChat } from './useSideChat';
 import { useTaskClock } from './useTaskClock';
 import { useTaskOutputStream } from './useTaskOutputStream';
@@ -124,6 +121,8 @@ import { useSessionMentionSearch } from '../composables/useSessionMentionSearch'
 import { usePageEvents } from '../composables/usePageEvents';
 import { useOnboarding } from '../composables/useOnboarding';
 import { useDocumentBaseTitle } from '../composables/useDocumentBaseTitle';
+import { useSessionHost } from '../composables/useSessionHost';
+import { useSessionProfile } from '../composables/useSessionProfile';
 import { toastWithManage, useWorktreeManageDialogs } from '../composables/useWorktreeManageDialogs';
 import { persistComposerDraftSnapshot } from '../lib/composerDraftLifecycle';
 import { configureWorkspaceHooks } from '../lib/workspaceHooks';
@@ -242,10 +241,11 @@ const {
   markSessionStatusSettled,
   whenSessionStatusSettled,
   applyMainAgentState,
-  resyncMainAgentState,
   applyMainAgentUsage,
   observeNewSessionAgentState,
 } = useMainAgentState();
+const { chatHostId, isLocalManagedSession } = useSessionHost();
+const { persistSessionProfile, whenSessionProfileSettled } = useSessionProfile();
 
 const { listenToPageEvents } = usePageEvents();
 const { onboarded, setOnboarded, followOnboarding } = useOnboarding();
@@ -263,7 +263,6 @@ const {
   activeWorkspaceId,
   visibleWorkspace,
   mergedWorkspaces,
-  workspaceById,
 } = useWorkspaceViews();
 const { reconcileOrder, observeWorkspaceRecency } = useWorkspaceRecency();
 const { sessionsForView, isMainTurnActive } = useSessionViews();
@@ -317,87 +316,6 @@ function forgetSession(sessionId: string): void {
 }
 
 const connectIssue = computed<ConnectIssue | null>(() => authStore().connectIssue);
-
-interface ProfileWriteTokens {
-  model: number | undefined;
-  thinking: number | undefined;
-  swarm: number | undefined;
-  tower: number | undefined;
-  plan: number | undefined;
-  permission: number | undefined;
-}
-
-function persistSessionProfile(
-  patch: PersistSessionProfilePatch,
-  sessionId?: string,
-  preserveDraftThinking = false,
-): Promise<boolean> {
-  const sid = sessionId ?? sessionsStore().activeSessionId;
-  if (!sid) return Promise.resolve(false);
-  const tokens: ProfileWriteTokens = {
-    model: patch.model !== undefined ? sessionRuntimeStore().peekRuntime(sid)?.pendingModel : undefined,
-    thinking: patch.thinking !== undefined ? modeStore().pendingThinkingBySession[sid] : undefined,
-    swarm: patch.swarmMode !== undefined ? modeStore().pendingSwarmBySession[sid] : undefined,
-    tower: patch.towerMode !== undefined ? modeStore().pendingTowerBySession[sid] : undefined,
-    plan: patch.planMode !== undefined ? modeStore().pendingPlanBySession[sid] : undefined,
-    permission:
-      patch.permissionMode !== undefined && permissionsStore().explicit[sid] === patch.permissionMode
-        ? permissionsStore().explicitSeqFor(sid)
-        : undefined,
-  };
-  const chainMap = sessionRuntimeStore().profileWriteChainBySid;
-  const prev = chainMap.get(sid) ?? Promise.resolve(true);
-  const teardownGen = permissionsStore().sessionTeardownGenFor(sid);
-  permissionsStore().noteSubmitPrepStart(sid);
-  const run = prev.then(async (prevOk) => {
-    if (permissionsStore().sessionTeardownGenFor(sid) !== teardownGen) return false;
-    return (await writeSessionProfile(sid, patch, tokens, preserveDraftThinking)) && prevOk;
-  });
-  chainMap.set(sid, run);
-  return run.then((ok) => {
-    if (chainMap.get(sid) === run) chainMap.delete(sid);
-    permissionsStore().noteSubmitPrepEnd(sid);
-    return ok;
-  });
-}
-
-async function writeSessionProfile(
-  sid: string,
-  patch: PersistSessionProfilePatch,
-  tokens: ProfileWriteTokens,
-  preserveDraftThinking: boolean,
-): Promise<boolean> {
-  let ok = true;
-  try {
-    const updated = await getClientApi().updateSession(sid, patch);
-    if (updated.agent !== undefined) agentStatesStore().applySettings(sid, MAIN_AGENT_ID, updated.agent);
-  } catch (err) {
-    ok = false;
-    pushOperationFailure('persistSessionProfile', err, { sessionId: sid });
-  }
-  sessionRuntimeStore().ackModelPending(sid, tokens.model);
-  ackThinkingPending(modeStore(), sid, tokens.thinking);
-  ackSwarmPending(modeStore(), sid, tokens.swarm);
-  ackTowerPending(modeStore(), sid, tokens.tower);
-  ackPlanPending(modeStore(), sid, tokens.plan);
-  permissionsStore().settleExplicit(sid, tokens.permission, ok);
-  if (!ok || !preserveDraftThinking) resyncMainAgentState(sid);
-  return ok;
-}
-
-async function whenSessionProfileSettled(sid: string): Promise<boolean> {
-  if (chatHostId(sid) === undefined && authStore().switchingWorkspaceKey !== null) {
-    await authStore().waitForWorkspaceSwitch();
-    if (authStore().businessMembershipRevokedOpen) return false;
-  }
-  let ok = true;
-  for (;;) {
-    const tail = sessionRuntimeStore().profileWriteChainBySid.get(sid);
-    if (tail === undefined) return ok;
-    ok = (await tail) && ok;
-    if (sessionRuntimeStore().profileWriteChainBySid.get(sid) === tail) return ok;
-  }
-}
 
 function hasPendingLocalWork(sessionId: string): boolean {
   return (
@@ -1720,16 +1638,6 @@ function settleMainTurnEnd(entry: ConversationEntry, turn: ConversationTurn): vo
   });
 }
 
-function isLocalManagedSession(sessionId: string): boolean {
-  if (!authStore().signedIn || chatHostId(sessionId) !== undefined) return false;
-  const session = sessionsStore().sessions.find((row) => row.id === sessionId);
-  const store = modelsStore();
-  const modelId = session?.model ?? store.defaultModel;
-  if (!modelId) return false;
-  const entry = store.models.find((m) => m.id === modelId || m.model === modelId);
-  return entry?.provider === MANAGED_KIMI_CODE_PROVIDER_ID;
-}
-
 function hasActiveLocalManagedWork(): boolean {
   if (!authStore().signedIn) return false;
   if (promptStore().isStartingFirstPrompt) {
@@ -2050,13 +1958,6 @@ function resolveGateChatModel(
       ? undefined
       : store.activeModels.find((m) => m.id === chatModel || m.model === chatModel);
   return { chatModel, chatModelManaged: entry?.provider === MANAGED_KIMI_CODE_PROVIDER_ID };
-}
-
-function chatHostId(sessionId = sessionsStore().activeSessionId): string | undefined {
-  const session = sessionsStore().sessions.find((row) => row.id === sessionId);
-  const workspaces = workspacesStore();
-  const workspaceId = session === undefined ? activeWorkspaceId.value : workspaces.workspaceIdForSession(session);
-  return session?.hostId ?? (workspaceId === null ? undefined : workspaceById.value.get(workspaceId)?.hostId);
 }
 
 function gateVerdictInput(): ChatGateInput {
