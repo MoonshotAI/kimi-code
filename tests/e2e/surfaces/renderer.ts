@@ -22,6 +22,7 @@ import {
   describeChanges,
   missingChanges,
   type ApprovalExpectation,
+  type Control,
   type ChangedLines,
   type SessionBadge,
   type SubagentConversation,
@@ -60,6 +61,7 @@ import {
   type ReplyRating,
   type TurnChanges,
 } from '../support/verbs';
+import { mismatch, observe, ObservedMismatch, sameRows } from './observation';
 import { MissingPlugin, MY_PLUGINS, PLUGIN_ROW, PLUGIN_ROW_NAME, readPlugins, type PluginView } from './plugin-list';
 import { terminalPrompt, waitForTerminalEcho } from './terminal-echo';
 import { waitForSessionBadge, waitForSidebarSessions } from './session-list';
@@ -188,8 +190,6 @@ const CHANGES_BADGE = '.badge';
 const CHANGES_PATH = '.fpath';
 const CHANGES_CLEAN = 'Working tree clean, no changes';
 const CHANGES_BACK = 'Back';
-const DIFF_SIGNS = '.hl-row .hl-sign';
-const DIFF_TEXTS = '.hl-row .hl-text';
 const GIT_BADGES: { readonly [S in GitFileStatus]: string } = { added: '+', modified: 'M', deleted: '−' };
 const ARCHIVED_TITLE = 'Archived sessions';
 const ARCHIVED_ROW = '.archive-row';
@@ -512,11 +512,19 @@ function endingInPath(path: string): RegExp {
   return new RegExp(`(?:^|[\\\\/])${path.split('/').map((part) => containing(part).source).join(String.raw`[\\/]`)}$`);
 }
 
-async function diffChanges(scope: Locator): Promise<ChangedLines> {
-  const signs = await scope.locator(DIFF_SIGNS).allTextContents();
-  const texts = await scope.locator(DIFF_TEXTS).allTextContents();
-  const signed = (sign: string): string[] => texts.filter((_, index) => signs[index] === sign);
-  return { added: signed('+'), removed: signed('-') };
+export async function diffChanges(scope: Locator): Promise<ChangedLines | undefined> {
+  return scope.locator(`[data-panel-content]${SHOWN}:not(.dim) .hl-row`).evaluateAll(rows => {
+    const added: string[] = [];
+    const removed: string[] = [];
+    for (const row of rows) {
+      const sign = row.querySelector('.hl-sign')?.textContent;
+      const text = row.querySelector('.hl-text')?.textContent;
+      if (typeof sign !== 'string' || typeof text !== 'string') return undefined;
+      if (sign === '+') added.push(text);
+      if (sign === '-') removed.push(text);
+    }
+    return added.length || removed.length ? { added, removed } : undefined;
+  });
 }
 
 function occurrences(texts: readonly string[], text: string): number {
@@ -881,18 +889,21 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     }
     await this.focusComposer('recallPrevious()');
     await this.page.keyboard.press('ArrowUp');
+    let unchanged = false;
     try {
       this.recalled = await until(
         'an earlier prompt to appear in the message input',
         async () => {
+          unchanged = false;
           const now = await this.composerText();
+          unchanged = now === before;
           return now !== '' && now !== before ? now : undefined;
         },
         { timeoutMs: TIMEOUTS.wait },
       );
     } catch (cause) {
-      if (!(cause instanceof WaitTimeoutError)) throw cause;
-      throw new Error(`recallPrevious() found no earlier prompt: the message input did not change.\n${await this.describe()}`, { cause });
+      if (!(cause instanceof WaitTimeoutError) || !unchanged || cause.cause !== undefined || (await this.composerText()) !== before) throw cause;
+      throw new ObservedMismatch(`recallPrevious() found no earlier prompt: the message input did not change.\n${await this.describe()}`, { cause });
     }
   }
 
@@ -1058,23 +1069,16 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (problem !== null) throw new Error(problem);
   }
 
-  async expectTurnChanges(files: TurnChanges): Promise<void> {
+  async expectTurnChanges(files: TurnChanges, control?: Control<TurnChanges>): Promise<void> {
     const verb = 'expectTurnChanges()';
     const wanted = wantedTurnCard(files);
-    let shown: TurnCardReading | null = null;
-    try {
-      await until(
-        `the newest file change card to show ${describeTurnCard(wanted)}`,
-        async () => {
-          shown = await this.turnCardReading();
-          return JSON.stringify(shown) === JSON.stringify(wanted) ? true : undefined;
-        },
-        { timeoutMs: TIMEOUTS.wait },
-      );
-    } catch (cause) {
-      if (!(cause instanceof WaitTimeoutError)) throw cause;
-      throw new Error(`${verb} wanted ${describeTurnCard(wanted)}, but the conversation shows ${describeTurnCard(shown)}.\n${await this.describe()}`, { cause });
-    }
+    const alternative = control && wantedTurnCard(control.against);
+    await observe<TurnCardReading | null>(`the newest file change card to show ${describeTurnCard(wanted)}`, {
+      read: () => this.turnCardReading(),
+      matches: card => JSON.stringify(card) === JSON.stringify(wanted),
+      alternative: control && (card => JSON.stringify(card) === JSON.stringify(alternative)),
+      difference: async card => `${verb} wanted ${describeTurnCard(wanted)}, but the conversation shows ${describeTurnCard(card)}.\n${await this.describe()}`,
+    });
     if (wanted === null) return;
     const card = this.conversation().locator(TURN_FILES).last();
     const panel = this.page.getByRole('complementary', { name: DETAIL_PANEL });
@@ -1082,14 +1086,14 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     try {
       for (const [path, change] of Object.entries(files)) {
         await this.press(verb, path, card.getByRole('button', { name: path, exact: true }));
-        await this.expectDiff(verb, `the Turn Diff of ${JSON.stringify(path)}`, panel, path, change);
+        await this.expectDiff(verb, `the Turn Diff of ${JSON.stringify(path)}`, panel, path, change, control?.against[path], false);
       }
     } finally {
       if ((await tab.count()) > 0) await this.press(verb, CLOSE_TAB, this.panelTabClose(tab.first()));
     }
   }
 
-  async expectGitChanges(files: GitChanges): Promise<void> {
+  async expectGitChanges(files: GitChanges, control?: Control<GitChanges>): Promise<void> {
     const verb = 'expectGitChanges()';
     const panel = this.page.getByRole('complementary', { name: DETAIL_PANEL });
     const tab = panel.getByRole('tab', { name: CHANGES_TAB, exact: true });
@@ -1103,24 +1107,17 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       const listMode = panel.getByRole('tab', { name: CHANGES_LIST_MODE, exact: true });
       if ((await listMode.getAttribute('aria-selected', { timeout: TIMEOUTS.wait })) !== 'true') await this.press(verb, CHANGES_LIST_MODE, listMode);
       const wanted = wantedGitList(files);
-      let shown: GitListReading | undefined;
-      try {
-        await until(
-          `the Changes view to show ${describeGitList(wanted)}`,
-          async () => {
-            shown = await this.gitListReading(panel);
-            return JSON.stringify(shown) === JSON.stringify(wanted) ? true : undefined;
-          },
-          { timeoutMs: TIMEOUTS.wait },
-        );
-      } catch (cause) {
-        if (!(cause instanceof WaitTimeoutError)) throw cause;
-        const reading = shown === undefined ? 'nothing' : describeGitList(shown);
-        throw new Error(`${verb} wanted the Changes view to show ${describeGitList(wanted)}, but it shows ${reading}.\n${await this.describe()}`, { cause });
-      }
+      const alternative = control && wantedGitList(control.against);
+      await observe(`the Changes view to show ${describeGitList(wanted)}`, {
+        read: () => this.gitListReading(panel),
+        matches: list => JSON.stringify(list) === JSON.stringify(wanted),
+        alternative: control && (list => JSON.stringify(list) === JSON.stringify(alternative)),
+        waitForRefresh: true,
+        difference: async list => `${verb} wanted the Changes view to show ${describeGitList(wanted)}, but it shows ${describeGitList(list)}.\n${await this.describe()}`,
+      });
       for (const [path, change] of Object.entries(files)) {
         await this.press(verb, path, panel.locator(CHANGES_ROW).filter({ has: this.page.getByText(path, { exact: true }) }));
-        await this.expectDiff(verb, `the Changes diff of ${JSON.stringify(path)}`, panel, path, change);
+        await this.expectDiff(verb, `the Changes diff of ${JSON.stringify(path)}`, panel, path, change, control?.against[path], true);
         await this.press(verb, CHANGES_BACK, panel.getByRole('button', { name: CHANGES_BACK, exact: true }));
         await this.wait('the Changes list to come back', async () => ((await panel.locator(CHANGES_ROW).count()) > 0 ? true : undefined));
       }
@@ -1157,23 +1154,21 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     };
   }
 
-  private async expectDiff(verb: string, label: string, panel: Locator, path: string, change: FileChange): Promise<void> {
+  private async expectDiff(
+    verb: string, label: string, panel: Locator, path: string, change: FileChange, alternative: FileChange | undefined, waitForRefresh: boolean,
+  ): Promise<void> {
     const wanted = changedLinesOf(change);
-    let shown: ChangedLines = { added: [], removed: [] };
-    try {
-      await until(
-        `${label} to show its changed lines`,
-        async () => {
-          if ((await panel.getByText(endingInPath(path)).count()) === 0) return undefined;
-          shown = await diffChanges(panel);
-          return JSON.stringify(shown) === JSON.stringify(wanted) ? true : undefined;
-        },
-        { timeoutMs: TIMEOUTS.wait },
-      );
-    } catch (cause) {
-      if (!(cause instanceof WaitTimeoutError)) throw cause;
-      throw new Error(`${verb} opened ${label}, which shows:\n${describeChanges(shown)}\nbut wanted:\n${describeChanges(wanted)}\n${await this.describe()}`, { cause });
-    }
+    const matches = (lines: ChangedLines, expected: ChangedLines) => sameRows(lines.added, expected.added) && sameRows(lines.removed, expected.removed);
+    await observe(`${label} to show its changed lines`, {
+      read: async () => {
+        if ((await panel.getByText(endingInPath(path)).count()) === 0) return undefined;
+        return diffChanges(panel);
+      },
+      matches: lines => matches(lines, wanted),
+      alternative: alternative && (lines => matches(lines, changedLinesOf(alternative))),
+      waitForRefresh,
+      difference: async lines => `${verb} opened ${label}, which shows:\n${describeChanges(lines)}\nbut wanted:\n${describeChanges(wanted)}\n${await this.describe()}`,
+    });
   }
 
   async background(): Promise<void> {
@@ -1186,7 +1181,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.wait('the command to move to the background', async () => ((await button.count()) === 0 ? true : undefined));
   }
 
-  async expectTask({ description, status, output }: TaskExpectation): Promise<void> {
+  async expectTask({ description, status, output }: TaskExpectation, control?: Control<readonly string[]>): Promise<void> {
     const pill = this.page.getByRole('button', { name: TASKS_PILL }).first();
     if ((await pill.count()) === 0) throw new Error(`expectTask() found no background tasks: the conversation shows no tasks button.\n${await this.describe()}`);
     const opened = (await pill.getAttribute('aria-pressed')) === 'true';
@@ -1201,7 +1196,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       if (shown !== RENDERER_TASK_STATUS[status]) {
         throw new Error(`expectTask() found ${JSON.stringify(description)} ${String(shown)}, not ${RENDERER_TASK_STATUS[status]}.\n${await this.describe()}`);
       }
-      if (output !== undefined) await this.expectTaskOutput(description, entry, output);
+      if (output !== undefined) await this.expectTaskOutput(description, entry, output, control);
     } finally {
       if (!opened && (await pill.getAttribute('aria-pressed')) === 'true') await this.press('expectTask()', 'the background tasks, to close them', pill);
     }
@@ -1226,7 +1221,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.wait(`the tab of ${JSON.stringify(description)} to open in the detail panel`, async () => ((await tab.getAttribute('aria-selected')) === 'true' ? true : undefined));
   }
 
-  async expectTaskPanel({ description, output }: TaskPanelExpectation): Promise<void> {
+  async expectTaskPanel({ description, output }: TaskPanelExpectation, control?: Control<readonly string[]>): Promise<void> {
     const verb = `expectTaskPanel(${JSON.stringify(description)})`;
     const panel = this.page.getByRole('complementary', { name: DETAIL_PANEL });
     const tab = panel.getByRole('tab', { name: description, exact: true });
@@ -1235,27 +1230,25 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       const tabs = await panel.getByRole('tab').allTextContents();
       throw new Error(`${verb} found no open tab of the task in the detail panel; its tabs are ${JSON.stringify(tabs.map((name) => name.trim()))}.\n${await this.describe()}`);
     }
-    const content = panel.locator(`[data-panel-content]${SHOWN} ${TASK_OUTPUT}`);
-    const wanted = output.map((line) => line.trim());
-    let shown: readonly string[] = [];
-    let placeholder: readonly string[] = [];
-    try {
-      await until(
-        `the open tab of ${JSON.stringify(description)} to show its whole output`,
-        async () => {
-          shown = (await content.locator(`> :not(${TASK_OUTPUT_PLACEHOLDER})`).allTextContents()).map((line) => line.trim());
-          placeholder = (await content.locator(TASK_OUTPUT_PLACEHOLDER).allTextContents()).map((text) => text.trim());
-          return placeholder.length === 0 && JSON.stringify(shown) === JSON.stringify(wanted) ? true : undefined;
-        },
-        { timeoutMs: TIMEOUTS.wait },
-      );
-    } catch (cause) {
-      if (!(cause instanceof WaitTimeoutError)) throw cause;
-      throw new Error(`${verb} wanted the output ${JSON.stringify(wanted)}, but the open tab shows ${JSON.stringify(shown)}${placeholder.length === 0 ? '' : ` and ${JSON.stringify(placeholder)}`}.\n${await this.describe()}`, { cause });
-    }
+    await observe(`the open tab of ${JSON.stringify(description)} to show its whole output`, {
+      read: () => this.taskLines(panel, tab),
+      matches: lines => sameRows(lines, output.map(line => line.trim())),
+      alternative: control && (lines => sameRows(lines, control.against)),
+      difference: async lines => `${verb} wanted the output ${JSON.stringify(output)}, but the open tab shows ${JSON.stringify(lines)}.\n${await this.describe()}`,
+    });
   }
 
-  async expectSubagents(agents: readonly SubagentExpectation[]): Promise<void> {
+  private async taskLines(panel: Locator, tab: Locator): Promise<string[] | undefined> {
+    if ((await tab.count()) !== 1 || (await tab.getAttribute('aria-selected')) !== 'true') return undefined;
+    const content = panel.locator(`[data-panel-content]${SHOWN} ${TASK_OUTPUT}`);
+    return content.evaluateAll((areas, placeholder) => {
+      const area = areas.length === 1 ? areas[0] : undefined;
+      if (!area || area.querySelector(placeholder)) return undefined;
+      return [...area.children].map(row => row.textContent?.trim() ?? '');
+    }, TASK_OUTPUT_PLACEHOLDER);
+  }
+
+  async expectSubagents(agents: readonly SubagentExpectation[], control?: Control<readonly SubagentExpectation[]>): Promise<void> {
     const verb = 'expectSubagents()';
     const pill = this.page.locator(`.dock-workbar${SHOWN}`).getByRole('button', { name: SUBAGENT_PILL }).first();
     const running = agents.filter(({ status }) => status === 'running').length;
@@ -1266,32 +1259,25 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       throw new Error(`${verb} wanted ${button(wanted)}, but the conversation shows ${button(await label())}.\n${await this.describe()}`);
     }
     if (wanted === null) return;
-    const listed = agents.map(({ description, status }) => `${description}: ${RENDERER_TASK_STATUS[status]}`).toSorted();
+    const rows = (items: readonly SubagentExpectation[]) => items.map(({ description, status }) => `${description}: ${RENDERER_TASK_STATUS[status]}`).toSorted();
+    const listed = rows(agents);
     const opened = (await pill.getAttribute('aria-pressed')) === 'true';
     if (!opened) await this.press(verb, wanted, pill);
-    let shown: readonly string[] = [];
     try {
-      await until(
-        `the background agents to be ${listed.join(', ')}`,
-        async () => {
-          shown = (
-            await this.page.locator(`.dock-work-panel${SHOWN} ${SUBAGENT_CARDS}`).evaluateAll((cards) =>
-              cards.map((card) => `${card.querySelector('.sg-name')?.textContent?.trim() ?? ''}: ${card.querySelector('.sg-state')?.textContent?.trim() ?? ''}`),
-            )
-          ).toSorted();
-          return JSON.stringify(shown) === JSON.stringify(listed) ? true : undefined;
-        },
-        { timeoutMs: TIMEOUTS.wait },
-      );
-    } catch (cause) {
-      if (!(cause instanceof WaitTimeoutError)) throw cause;
-      throw new Error(`${verb} wanted the background agents ${JSON.stringify(listed)}, but the list shows ${JSON.stringify(shown)}.\n${await this.describe()}`, { cause });
+      await observe(`the background agents to be ${listed.join(', ')}`, {
+        read: () => this.page.locator(`.dock-work-panel${SHOWN} ${SUBAGENT_CARDS}`).evaluateAll((cards) =>
+          cards.map((card) => `${card.querySelector('.sg-name')?.textContent?.trim() ?? ''}: ${card.querySelector('.sg-state')?.textContent?.trim() ?? ''}`).toSorted(),
+        ),
+        matches: shown => sameRows(shown, listed),
+        alternative: control && (shown => sameRows(shown, rows(control.against))),
+        difference: async shown => `${verb} wanted the background agents ${JSON.stringify(listed)}, but the list shows ${JSON.stringify(shown)}.\n${await this.describe()}`,
+      });
     } finally {
       if (!opened && (await pill.getAttribute('aria-pressed')) === 'true') await this.press(verb, `${wanted}, to close it`, pill);
     }
   }
 
-  async expectSubagentConversation(description: string, { from, replies }: SubagentConversation): Promise<void> {
+  async expectSubagentConversation(description: string, { from, replies }: SubagentConversation, control?: Control<readonly string[]>): Promise<void> {
     const verb = `expectSubagentConversation(${JSON.stringify(description)})`;
     if (from === 'dock') {
       const pill = this.page.locator(`.dock-workbar${SHOWN}`).getByRole('button', { name: SUBAGENT_PILL }).first();
@@ -1319,28 +1305,24 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const tab = panel.getByRole('tab', { name: description, exact: true });
     const flat = (text: string): string => text.replaceAll(/\s+/g, ' ').trim();
     const wanted = replies.map(flat);
-    let shown: readonly string[] = [];
     try {
       await this.wait(`the tab of ${JSON.stringify(description)} to open in the detail panel`, async () => ((await tab.getAttribute('aria-selected')) === 'true' ? true : undefined));
-      await until(
-        `the conversation of ${JSON.stringify(description)} to show its replies`,
-        async () => {
-          shown = (
-            await panel.locator(`[data-panel-content] :is(${MARKDOWN})`).evaluateAll(
-              (blocks, { markdown, skipped, row, disclosure }) =>
-                blocks
-                  .filter((block) => block.parentElement?.closest(markdown) === null && block.closest(skipped) === null && (block.closest(row)?.querySelector(disclosure) ?? null) === null)
-                  .map((block) => block.textContent ?? ''),
-              { markdown: MARKDOWN, skipped: SUBAGENT_PROMPT, row: ROW, disclosure: DISCLOSURE },
-            )
-          ).map(flat);
-          return JSON.stringify(shown) === JSON.stringify(wanted) ? true : undefined;
+      await observe(`the conversation of ${JSON.stringify(description)} to show its replies`, {
+        read: async () => {
+          if ((await tab.getAttribute('aria-selected')) !== 'true') return undefined;
+          const texts = await panel.locator(`[data-panel-content]${SHOWN} :is(${MARKDOWN})`).evaluateAll(
+            (blocks, { markdown, skipped, row, disclosure }) =>
+              blocks
+                .filter((block) => block.parentElement?.closest(markdown) === null && block.closest(skipped) === null && (block.closest(row)?.querySelector(disclosure) ?? null) === null)
+                .map((block) => block.textContent ?? ''),
+            { markdown: MARKDOWN, skipped: SUBAGENT_PROMPT, row: ROW, disclosure: DISCLOSURE },
+          );
+          return texts.map(flat);
         },
-        { timeoutMs: TIMEOUTS.wait },
-      );
-    } catch (cause) {
-      if (!(cause instanceof WaitTimeoutError)) throw cause;
-      throw new Error(`${verb} opened the conversation from the ${from === 'dock' ? 'background agent list' : 'sub agent card'}, but its replies are ${JSON.stringify(shown)}, not ${JSON.stringify(wanted)}.\n${await this.describe()}`, { cause });
+        matches: shown => sameRows(shown, wanted),
+        alternative: control && (shown => sameRows(shown, control.against.map(flat))),
+        difference: async shown => `${verb} opened the conversation from the ${from === 'dock' ? 'background agent list' : 'sub agent card'}, but its replies are ${JSON.stringify(shown)}, not ${JSON.stringify(wanted)}.\n${await this.describe()}`,
+      });
     } finally {
       if ((await tab.count()) === 1) await this.press(verb, CLOSE_TAB, this.panelTabClose(tab));
     }
@@ -1366,7 +1348,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     }
   }
 
-  async expectTodos(todos: readonly TodoItem[]): Promise<void> {
+  async expectTodos(todos: readonly TodoItem[], control?: Control<readonly TodoItem[]>): Promise<void> {
     const verb = 'expectTodos()';
     const wanted = todos.length === 0 ? null : `Progress ${todos.filter(({ status }) => status === 'done').length}/${todos.length}`;
     const pill = this.page.locator(`.dock-workbar${SHOWN}`).getByRole('button', { name: TODO_PILL }).first();
@@ -1379,32 +1361,33 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const titles = todos.map(({ title }) => title);
     const opened = (await pill.getAttribute('aria-pressed')) === 'true';
     if (!opened) await this.press(verb, wanted, pill);
-    let shown: readonly string[] = [];
     try {
-      await until(
-        `the to-do list to show ${titles.map((title) => JSON.stringify(title)).join(', ')}`,
-        async () => {
-          shown = (await this.page.locator(TODO_TITLES).allTextContents()).map((text) => text.trim());
-          return JSON.stringify(shown) === JSON.stringify(titles) ? true : undefined;
-        },
-        { timeoutMs: TIMEOUTS.wait },
-      );
-    } catch (cause) {
-      if (!(cause instanceof WaitTimeoutError)) throw cause;
-      throw new Error(`${verb} wanted ${describeTodos(todos)}, but the list ${JSON.stringify(wanted)} opens shows ${shown.length === 0 ? 'no items' : shown.map((title) => JSON.stringify(title)).join(', ')}.\n${await this.describe()}`, { cause });
+      await observe(`the to-do list to show ${titles.join(', ')}`, {
+        read: () => this.page.locator(TODO_TITLES).allTextContents().then(lines => lines.map(line => line.trim())),
+        matches: shown => sameRows(shown, titles),
+        alternative: control && (shown => sameRows(shown, control.against.map(item => item.title))),
+        difference: async shown => `${verb} wanted ${describeTodos(todos)}, but the list ${JSON.stringify(wanted)} opens shows ${shown.length === 0 ? 'no items' : shown.map(title => JSON.stringify(title)).join(', ')}.\n${await this.describe()}`,
+      });
     } finally {
       if (!opened && (await pill.getAttribute('aria-pressed')) === 'true') await this.press(verb, `${wanted}, to close it`, pill);
     }
   }
 
-  private async expectTaskOutput(description: string, entry: Locator, output: string): Promise<void> {
+  private async expectTaskOutput(description: string, entry: Locator, output: string, control?: Control<readonly string[]>): Promise<void> {
     await this.press('expectTask()', description, entry);
     const panel = this.page.getByRole('complementary', { name: DETAIL_PANEL });
-    const line = panel.getByText(output, { exact: true });
-    const found = await this.wait(`the output of ${JSON.stringify(description)} to show ${JSON.stringify(output)}`, async () => ((await line.count()) > 0 ? true : undefined)).catch(() => false);
-    const lines = (await panel.innerText({ timeout: TIMEOUTS.wait })).split('\n').map((text) => text.trim());
-    await this.press('expectTask()', 'Close tab', panel.getByRole('button', { name: 'Close tab', exact: true }).first());
-    if (!found) throw new Error(`expectTask() found ${JSON.stringify(description)}, but its output has no line ${JSON.stringify(output)}; it shows:\n${lines.join('\n')}\n${await this.describe()}`);
+    const tab = panel.getByRole('tab', { name: description, exact: true });
+    try {
+      await observe(`the output of ${JSON.stringify(description)} to show ${JSON.stringify(output)}`, {
+        read: () => this.taskLines(panel, tab),
+        matches: lines => lines.includes(output),
+        alternative: control && (lines => sameRows(lines, control.against)),
+        timeoutMs: TIMEOUTS.server,
+        difference: async lines => `expectTask() found ${JSON.stringify(description)}, but its output has no line ${JSON.stringify(output)}; it shows:\n${lines.join('\n')}\n${await this.describe()}`,
+      });
+    } finally {
+      if ((await tab.count()) === 1) await this.press('expectTask()', CLOSE_TAB, this.panelTabClose(tab));
+    }
   }
 
   async steerQueued(): Promise<void> {
@@ -1504,25 +1487,14 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.answerPlanReview('rejectPlanAndExit()', card.getByRole('button', { name: REJECT_AND_EXIT, exact: true }));
   }
 
-  async expectPlanReview(text: string): Promise<void> {
+  async expectPlanReview(text: string, control?: Control<readonly string[]>): Promise<void> {
     const card = await this.pendingPlanReview('expectPlanReview()');
-    let shown: string[] = [];
-    try {
-      await until(
-        `the plan review to show ${JSON.stringify(text)}`,
-        async () => {
-          shown = (await card.innerText({ timeout: TIMEOUTS.wait }))
-            .split('\n')
-            .map((line) => line.trim())
-            .filter((line) => line !== '');
-          return squashed(shown.join(' ')).includes(squashed(text)) ? true : undefined;
-        },
-        { timeoutMs: TIMEOUTS.wait },
-      );
-    } catch (cause) {
-      if (!(cause instanceof WaitTimeoutError)) throw cause;
-      throw new Error(`expectPlanReview() found the plan review, but it does not show ${JSON.stringify(text)}. The plan review shows:\n${shown.join('\n')}\n${await this.describe()}`, { cause });
-    }
+    await observe(`the plan review to show ${JSON.stringify(text)}`, {
+      read: () => card.innerText({ timeout: TIMEOUTS.wait }),
+      matches: shown => squashed(shown).includes(squashed(text)),
+      alternative: control && (shown => control.against.every(line => squashed(shown).includes(squashed(line)))),
+      difference: async shown => `expectPlanReview() found the plan review, but it does not show ${JSON.stringify(text)}. The plan review shows:\n${shown}\n${await this.describe()}`,
+    });
   }
 
   async answer(option: string): Promise<void> {
@@ -2561,14 +2533,14 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     }
   }
 
-  async expectSessions(titles: readonly string[]): Promise<void> {
+  async expectSessions(titles: readonly string[], control?: Control<readonly string[]>): Promise<void> {
     try {
       await waitForSidebarSessions(titles, async () => {
         if (this.page.isClosed()) return 'closed';
         return (await readSidebar(this.sidebar()))?.map((row) => row.title);
-      }, TIMEOUTS.server);
+      }, TIMEOUTS.server, control?.against);
     } catch (cause) {
-      throw new Error(`${reasonOf(cause)}\n${await this.describe()}`, { cause });
+      throw mismatch(`${reasonOf(cause)}\n${await this.describe()}`, cause instanceof ObservedMismatch, cause);
     }
   }
 
@@ -2862,8 +2834,11 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
         return terminalPrompt(lines) ? lines : undefined;
       }, { timeoutMs: TIMEOUTS.server });
     } catch (cause) {
-      if (!(cause instanceof WaitTimeoutError)) throw cause;
-      throw new Error(`${verb} found no shell prompt in the terminal panel, so a program may still be running there. The terminal shows:\n${(await this.terminalLines()).join('\n')}\n${await this.describe()}`, { cause });
+      if (!(cause instanceof WaitTimeoutError) || cause.cause !== undefined) throw cause;
+      const lines = await this.terminalLines();
+      if (terminalPrompt(lines) || !lines.some(Boolean)) throw cause;
+      const message = `${verb} found no shell prompt in the terminal panel, so a program may still be running there. The terminal shows:\n${lines.join('\n')}\n${await this.describe()}`;
+      throw Object.assign(new Error(message, { cause }), { lines });
     }
     await this.press(verb, 'the terminal screen', this.terminalPanel().locator(TERMINAL_SCREEN));
     await this.page.keyboard.type(command);
@@ -2881,8 +2856,11 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     try {
       await until(`the terminal panel to show the line ${JSON.stringify(line)}`, async () => ((await this.terminalLines()).includes(line) ? true : undefined), { timeoutMs: TIMEOUTS.wait });
     } catch (cause) {
-      if (!(cause instanceof WaitTimeoutError)) throw cause;
-      throw new Error(`expectTerminal() found no line ${JSON.stringify(line)} in the terminal panel. It shows:\n${(await this.terminalLines()).join('\n')}\n${await this.describe()}`, { cause });
+      if (!(cause instanceof WaitTimeoutError) || cause.cause !== undefined) throw cause;
+      const lines = await this.terminalLines();
+      if (lines.includes(line) || !lines.some(Boolean)) throw cause;
+      const message = `expectTerminal() found no line ${JSON.stringify(line)} in the terminal panel. It shows:\n${lines.join('\n')}\n${await this.describe()}`;
+      throw Object.assign(new Error(message, { cause }), { lines });
     }
   }
 
@@ -2996,10 +2974,11 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
         return dialog !== undefined && (await dialog.getByRole('note', { name: AGENT_MARK }).count()) > 0 === marked ? true : undefined;
       });
     } catch (cause) {
-      if (!(cause instanceof WaitTimeoutError)) throw cause;
+      if (!(cause instanceof WaitTimeoutError) || cause.cause !== undefined) throw cause;
       const dialog = await this.pageDialog(pages, message);
+      if (dialog && (await dialog.getByRole('note', { name: AGENT_MARK }).count()) > 0 === marked) throw cause;
       const problem = dialog === undefined ? 'found no page dialog that says it' : marked ? 'found it without the agent mark' : 'found it still marked as answered by the agent';
-      throw new Error(`${verb} ${problem}. The built-in browser shows:\n${await this.pageDialogs(pages)}\n${await this.describe()}`, { cause });
+      throw await this.dialogMismatch(pages, `${verb} ${problem}`, cause);
     }
   }
 
@@ -3009,8 +2988,8 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     try {
       dialog = await until(`the page dialog ${JSON.stringify(message)}`, () => this.pageDialog(pages, message));
     } catch (cause) {
-      if (!(cause instanceof WaitTimeoutError)) throw cause;
-      throw new Error(`${verb} found no page dialog that says it. The built-in browser shows:\n${await this.pageDialogs(pages)}\n${await this.describe()}`, { cause });
+      if (!(cause instanceof WaitTimeoutError) || cause.cause !== undefined || await this.pageDialog(pages, message)) throw cause;
+      throw await this.dialogMismatch(pages, `${verb} found no page dialog that says it`, cause);
     }
     const control = dialog.getByRole('button', { name: button, exact: true });
     if ((await control.count()) !== 1) {
@@ -3095,13 +3074,19 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     return undefined;
   }
 
-  private async pageDialogs(pages: () => readonly Page[]): Promise<string> {
-    const shown: string[] = [];
+  private async dialogMismatch(pages: () => readonly Page[], problem: string, cause: WaitTimeoutError): Promise<Error> {
+    if (this.page.isClosed()) throw cause;
+    const dialogs: { text: string; agent: boolean }[] = [];
     for (const page of pages()) {
       if (page.isClosed() || !page.url().startsWith(BROWSER_OVERLAY)) continue;
-      shown.push(...(await page.getByRole('dialog').allInnerTexts()).map((text) => text.replace(/\s+/g, ' ').trim()));
+      for (const dialog of await page.getByRole('dialog').all()) {
+        const text = (await dialog.innerText({ timeout: TIMEOUTS.wait })).replace(/\s+/g, ' ').trim();
+        dialogs.push({ text, agent: (await dialog.getByRole('note', { name: AGENT_MARK }).count()) > 0 });
+      }
     }
-    return shown.length === 0 ? '(no dialog)' : shown.map((text) => `- ${text}`).join('\n');
+    const shown = dialogs.length === 0 ? '(no dialog)' : dialogs.map(dialog => `- ${dialog.text}`).join('\n');
+    const message = `${problem}. The built-in browser shows:\n${shown}\n${await this.describe()}`;
+    return Object.assign(new Error(message, { cause }), { dialogs });
   }
 
   private async browserPrompt(pages: () => readonly Page[], surface: 'browser-control' | 'browser-overlay', role: 'toolbar' | 'dialog', name: string, missing: string): Promise<Locator> {

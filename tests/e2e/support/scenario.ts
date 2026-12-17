@@ -654,6 +654,10 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   startGoal: assertObjective,
 };
 
+export function observedMismatch(message: string) {
+  return { name: 'ObservedMismatch', message: expect.stringContaining(message) };
+}
+
 export function checkActionArguments(verb: Verb, args: readonly unknown[]): void {
   (PRECHECKS[verb] as ((...values: readonly unknown[]) => void) | undefined)?.(...args);
 }

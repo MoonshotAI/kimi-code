@@ -611,6 +611,10 @@ export const PERMISSION_MODE_NAMES: Readonly<Record<PermissionMode, string>> = {
   auto: 'Never Ask',
 };
 
+export interface Control<T> {
+  readonly against: T;
+}
+
 interface VerbSignatures {
   quoteReply(word: string, text: string): Promise<void>;
   cancelBusySend(): Promise<void>;
@@ -629,16 +633,16 @@ interface VerbSignatures {
   steer(text: string): Promise<void>;
   steerQueued(): Promise<void>;
   background(): Promise<void>;
-  expectTask(expectation: TaskExpectation): Promise<void>;
+  expectTask(expectation: TaskExpectation, control?: Control<readonly string[]>): Promise<void>;
   openTask(description: string): Promise<void>;
-  expectTaskPanel(expectation: TaskPanelExpectation): Promise<void>;
-  expectSubagents(agents: readonly SubagentExpectation[]): Promise<void>;
+  expectTaskPanel(expectation: TaskPanelExpectation, control?: Control<readonly string[]>): Promise<void>;
+  expectSubagents(agents: readonly SubagentExpectation[], control?: Control<readonly SubagentExpectation[]>): Promise<void>;
   setSwarmMode(state: SwarmModeState): Promise<void>;
   expectSwarm(description: string, members: readonly SwarmMemberStatus[]): Promise<void>;
-  expectSubagentConversation(description: string, conversation: SubagentConversation): Promise<void>;
+  expectSubagentConversation(description: string, conversation: SubagentConversation, control?: Control<readonly string[]>): Promise<void>;
   expectComposerLayout(): Promise<void>;
-  expectTurnChanges(files: TurnChanges): Promise<void>;
-  expectGitChanges(files: GitChanges): Promise<void>;
+  expectTurnChanges(files: TurnChanges, control?: Control<TurnChanges>): Promise<void>;
+  expectGitChanges(files: GitChanges, control?: Control<GitChanges>): Promise<void>;
   stopTask(description: string): Promise<void>;
   approve(options?: ApproveOptions): Promise<void>;
   reject(): Promise<void>;
@@ -647,7 +651,7 @@ interface VerbSignatures {
   approvePlan(approach?: string): Promise<void>;
   revisePlan(feedback: string): Promise<void>;
   rejectPlanAndExit(): Promise<void>;
-  expectPlanReview(text: string): Promise<void>;
+  expectPlanReview(text: string, control?: Control<readonly string[]>): Promise<void>;
   answer(option: string): Promise<void>;
   answerOther(text: string): Promise<void>;
   dismissQuestion(): Promise<void>;
@@ -680,7 +684,7 @@ interface VerbSignatures {
   deleteSession(title: string): Promise<void>;
   archiveSession(title: string): Promise<void>;
   restoreSession(title: string): Promise<void>;
-  expectSessions(titles: readonly string[]): Promise<void>;
+  expectSessions(titles: readonly string[], control?: Control<readonly string[]>): Promise<void>;
   expectSessionTarget(reply: string, sessionId: string, replyId?: string): Promise<void>;
   expectSessionBadge(title: string, badge: SessionBadge): Promise<void>;
   removeWorkspace(): Promise<void>;
@@ -726,7 +730,7 @@ interface VerbSignatures {
   startGoal(objective: string): Promise<void>;
   controlGoal(action: GoalAction): Promise<void>;
   expectGoal(state: GoalState): Promise<void>;
-  expectTodos(todos: readonly TodoItem[]): Promise<void>;
+  expectTodos(todos: readonly TodoItem[], control?: Control<readonly TodoItem[]>): Promise<void>;
   addProvider(provider: CustomProvider): Promise<void>;
   editProvider(name: string, change: ProviderEdit): Promise<void>;
   deleteProvider(name: string): Promise<void>;

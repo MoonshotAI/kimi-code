@@ -52,6 +52,7 @@ import {
   describeChanges,
   missingChanges,
   type ApprovalExpectation,
+  type Control,
   type ChangedLines,
   type ApproveOptions,
   type Diagnostic,
@@ -72,6 +73,7 @@ import {
   type ToolStatus,
   type WaitOutcome,
 } from '../support/verbs';
+import { mismatch, ObservedMismatch, sameRows } from './observation';
 import { editorServedFile, type WireEvent } from './acp-evidence';
 import { productEnv } from './environment';
 import { offlineStubs } from './offline';
@@ -648,11 +650,12 @@ class AcpDriver implements SurfaceDriver<'acp'> {
     await this.answerPlanReview(await this.pendingPlanReview('rejectPlanAndExit()'), PLAN_REJECT_AND_EXIT);
   }
 
-  async expectPlanReview(text: string): Promise<void> {
+  async expectPlanReview(text: string, control?: Control<readonly string[]>): Promise<void> {
     const pending = await this.pendingPlanReview('expectPlanReview()');
     const shown = toolCallText(pending);
     if (!squashed(shown).includes(squashed(text))) {
-      throw new Error(`expectPlanReview() found the plan review, but its request does not show ${JSON.stringify(text)}. The request shows:\n${shown}\n${this.describe()}`);
+      const verified = control?.against.every(line => squashed(shown).includes(squashed(line))) === true;
+      throw mismatch(`expectPlanReview() found the plan review, but its request does not show ${JSON.stringify(text)}. The request shows:\n${shown}\n${this.describe()}`, verified);
     }
   }
 
@@ -782,13 +785,15 @@ class AcpDriver implements SurfaceDriver<'acp'> {
     }
   }
 
-  async expectSessions(titles: readonly string[]): Promise<void> {
+  async expectSessions(titles: readonly string[], control?: Control<readonly string[]>): Promise<void> {
     await this.settledForSessions('expectSessions()');
     const sessions = await this.listedSessions('expectSessions()');
     const mismatch = sessionMismatch(titles, sessions.map((session) => session.title ?? ''));
     if (mismatch !== undefined) {
       const { wanted, listed } = mismatch;
-      throw new Error(`expectSessions() wanted session/list to return ${JSON.stringify(wanted)}, but it returns ${JSON.stringify(listed)}.\n${this.describe()}`);
+      const message = `expectSessions() wanted session/list to return ${JSON.stringify(wanted)}, but it returns ${JSON.stringify(listed)}.\n${this.describe()}`;
+      if (control && !sessionMismatch(control.against, listed)) throw new ObservedMismatch(message);
+      throw new Error(message);
     }
   }
 
@@ -1095,7 +1100,7 @@ class AcpDriver implements SurfaceDriver<'acp'> {
     }
   }
 
-  async expectTodos(todos: readonly TodoItem[]): Promise<void> {
+  async expectTodos(todos: readonly TodoItem[], control?: Control<readonly TodoItem[]>): Promise<void> {
     const wanted = todos.map(({ title, status }) => `${ACP_TODO_STATUS[status]} ${title}`);
     const shown = (): readonly string[] | undefined => {
       const plan = this.sessionUpdates().findLast((update) => update.sessionUpdate === 'plan');
@@ -1108,7 +1113,8 @@ class AcpDriver implements SurfaceDriver<'acp'> {
     if (state === 'shown') return;
     const plan = shown();
     const got = plan === undefined ? 'the editor got no plan in this session' : `the latest plan the editor got lists ${plan.length === 0 ? 'nothing' : plan.join(', ')}`;
-    throw new Error(`expectTodos() wanted ${describeTodos(todos)}, but ${got}.\n${this.describe()}`);
+    const expected = control?.against.map(({ title, status }) => `${ACP_TODO_STATUS[status]} ${title}`);
+    throw mismatch(`expectTodos() wanted ${describeTodos(todos)}, but ${got}.\n${this.describe()}`, !!expected && !!plan && sameRows(plan, expected));
   }
 
   async expectReply(text: string): Promise<void> {
