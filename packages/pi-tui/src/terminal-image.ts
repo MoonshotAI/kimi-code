@@ -793,8 +793,8 @@ export function renderImage(
 	return null;
 }
 
-/** Longest URL that {@link hyperlink} wraps in an OSC 8 sequence. Real links are far shorter. */
-const MAX_HYPERLINK_URL_LENGTH = 8192;
+/** Longest URL that is made an OSC 8 link. Real links are far shorter. */
+export const MAX_HYPERLINK_URL_LENGTH = 8192;
 
 /**
  * Wrap text in an OSC 8 hyperlink sequence.

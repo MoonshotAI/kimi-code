@@ -8,6 +8,7 @@ import type { useFilePreview, usePanelTabs } from '@moonshot-ai/app-client/compo
 import type { FilePreviewRequest } from '@moonshot-ai/app-core/client';
 import { hasDesktopBridge } from '@moonshot-ai/app-core/lib';
 import { ResizeHandle, useFileStaleness } from '@moonshot-ai/app-components';
+import { useTerminalArea } from '../../composables/terminalStartup';
 import { useNativeTerminal } from '../../composables/useNativeTerminal';
 import { createTerminalCloseGuard } from '../../lib/terminalCloseGuard';
 import { focusAfterTabClose } from './tabCloseFocus';
@@ -425,6 +426,8 @@ async function browserShortcut(action: 'reload' | 'new-tab' | 'focus-address'): 
 const pfcHostEl = ref<HTMLElement | null>(null);
 defineExpose({ focusSideChatInput, openBrowserUrl, browserShortcut, requestClose, openLauncherTab: onAddTab, syncActiveBrowserBounds, rootEl, pfcHostEl });
 const pfcHostH = ref(0);
+const terminalArea = ref<HTMLElement | null>(null);
+useTerminalArea('panelTabs', terminalArea, () => !props.panel.panelVisible.value || props.layoutMoving, pfcHostH);
 let pfcHostRO: ResizeObserver | null = null;
 watch(pfcHostEl, (el, prev) => {
   pfcHostRO?.disconnect();
@@ -524,7 +527,7 @@ watch(
         @toggle-expanded="panel.toggleExpanded()"
         @hide="panel.hidePanel()"
       />
-      <div class="pt-body">
+      <div ref="terminalArea" class="pt-body">
         <PanelBrowserTab
           v-for="binding in browserBindings"
           @state-change="state => onBrowserStateChange(binding.tabId, state)"

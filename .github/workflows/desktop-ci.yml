@@ -20,6 +20,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/desktop-ci.yml'
+      - '.github/actions/setup-windows-test-bash/**'
       - 'apps/desktop/**'
       - 'packages/app-*/**'
       - 'patches/**'
@@ -46,6 +47,8 @@ jobs:
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
+      - uses: ./.github/actions/setup-windows-test-bash
+        timeout-minutes: 5
       - run: pnpm --filter kimi-code-app run build:native:screenshot
       - run: pnpm --filter kimi-code-app exec electron tests/main/fixtures/screenshot-windows-native.cjs
       # PR 上只跑 Windows 专项用例。Windows runner 更慢，默认 5s 的测试超时容易抖动，放宽到 30s。

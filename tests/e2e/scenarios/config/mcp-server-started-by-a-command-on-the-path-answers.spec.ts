@@ -6,7 +6,7 @@ const PING = { name: 'ping', description: 'Check the local tool server.', inputS
 
 scenario(
   'starts a stdio MCP server the config names by a bare command on the PATH, like npx, and hands its answer to the model',
-  { mcp: { local: { transport: 'stdio', tools: [PING] } }, config: { defaultPermissionMode: 'auto' } },
+  { mcp: { local: { transport: 'stdio', tools: [PING] } }, config: { defaultPermissionMode: 'auto', extra: { mcp: { startup_wait_ms: 10_000 } } } },
   async ({ product, model }) => {
     model.script(call('mcp__local__ping', {}), say('The local tool server answered.'));
 

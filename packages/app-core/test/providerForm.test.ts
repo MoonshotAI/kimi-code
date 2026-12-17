@@ -1,13 +1,20 @@
 import { describe, expect, it } from 'vitest';
+import type { AppCatalogModel, AppCatalogProvider } from '../src/api/types';
 import {
+  applyCatalogDefaults,
   buildAddProviderInput,
   buildUpdateProviderInput,
+  catalogModelToRow,
   emptyModelRow,
+  findCatalogModel,
+  flattenCatalogModels,
   importedProviderDisplayName,
   isManagedOAuthProvider,
+  normalizeEfforts,
   PROVIDER_TYPES,
   providerIdFromName,
   providerModelRows,
+  setManagedCapabilities,
   validateProviderForm,
   type ModelRow,
   type ProviderFormState,
@@ -339,5 +346,217 @@ describe('emptyModelRow', () => {
       supportEfforts: [],
       adaptiveThinking: true,
     });
+  });
+});
+
+function catalogModel(overrides: Partial<AppCatalogModel> = {}): AppCatalogModel {
+  return {
+    id: 'kimi-k3',
+    maxContextSize: 262144,
+    reasoning: true,
+    capabilities: ['image_in', 'video_in', 'thinking', 'tool_use', 'dynamically_loaded_tools'],
+    maxOutputSize: 32768,
+    supportEfforts: ['low', 'high', 'max'],
+    ...overrides,
+  };
+}
+
+function catalogProvider(id: string, models: AppCatalogModel[]): AppCatalogProvider {
+  return {
+    id,
+    name: id,
+    wireType: 'openai',
+    baseUrl: null,
+    guessed: false,
+    needsBaseUrl: false,
+    rejected: false,
+    rejectReason: null,
+    envKey: null,
+    models,
+  };
+}
+
+describe('catalogModelToRow', () => {
+  it('carries thinking levels and max output so a later save does not clear them', () => {
+    expect(catalogModelToRow(catalogModel())).toEqual({
+      model: 'kimi-k3',
+      maxContextSize: '262144',
+      displayName: '',
+      capabilities: ['image_in', 'video_in', 'thinking', 'tool_use', 'dynamically_loaded_tools'],
+      supportEfforts: ['low', 'high', 'max'],
+      adaptiveThinking: true,
+      maxOutputSize: 32768,
+    });
+  });
+
+  it('leaves both empty when the catalog has no data', () => {
+    const row = catalogModelToRow(catalogModel({ maxOutputSize: undefined, supportEfforts: undefined }));
+    expect(row.supportEfforts).toEqual([]);
+    expect(row).not.toHaveProperty('maxOutputSize');
+  });
+});
+
+describe('setManagedCapabilities', () => {
+  it('only toggles image, video and dynamic tool tags and keeps every other tag', () => {
+    expect(
+      setManagedCapabilities(
+        ['tool_use', 'image_in', 'always_thinking', 'audio_in'],
+        new Set(['video_in', 'dynamically_loaded_tools']),
+      ),
+    ).toEqual(['tool_use', 'always_thinking', 'audio_in', 'video_in', 'dynamically_loaded_tools']);
+  });
+
+  it('keeps the position of tags that stay on', () => {
+    expect(setManagedCapabilities(['image_in', 'tool_use'], new Set(['image_in']))).toEqual([
+      'image_in',
+      'tool_use',
+    ]);
+  });
+});
+
+describe('normalizeEfforts', () => {
+  it('splits on ascii and full-width commas, trims, lowercases and dedupes in order', () => {
+    expect(normalizeEfforts([' Low ', 'high,MAX', '，low', 'xhigh，', ''])).toEqual([
+      'low',
+      'high',
+      'max',
+      'xhigh',
+    ]);
+  });
+});
+
+describe('buildModels thinking levels', () => {
+  it('adds thinking when levels are set and the row has neither thinking tag', () => {
+    const input = buildAddProviderInput(
+      validForm({ models: [modelRow({ capabilities: ['image_in'], supportEfforts: ['low', 'high'] })] }),
+    );
+    expect(input.models[0]?.capabilities).toEqual(['image_in', 'thinking']);
+    expect(input.models[0]?.supportEfforts).toEqual(['low', 'high']);
+  });
+
+  it('does not add thinking to an always-thinking model', () => {
+    const input = buildAddProviderInput(
+      validForm({ models: [modelRow({ capabilities: ['always_thinking'], supportEfforts: ['high'] })] }),
+    );
+    expect(input.models[0]?.capabilities).toEqual(['always_thinking']);
+  });
+
+  it('omits cleared levels and max output so PUT removes them', () => {
+    const input = buildUpdateProviderInput(
+      validForm({ models: [modelRow({ supportEfforts: [], maxOutputSize: undefined })] }),
+    );
+    expect(input.models[0]).not.toHaveProperty('supportEfforts');
+    expect(input.models[0]).not.toHaveProperty('maxOutputSize');
+  });
+});
+
+describe('flattenCatalogModels', () => {
+  it('puts the preferred provider first', () => {
+    const models = flattenCatalogModels(
+      [
+        catalogProvider('openrouter', [catalogModel({ id: 'moonshotai/kimi-k3', maxOutputSize: 1 })]),
+        catalogProvider('moonshotai', [catalogModel({ id: 'kimi-k3' })]),
+      ],
+      'moonshotai',
+    );
+    expect(models.map((model) => model.id)).toEqual(['kimi-k3', 'moonshotai/kimi-k3']);
+  });
+});
+
+describe('findCatalogModel', () => {
+  const models = [
+    catalogModel({ id: 'moonshotai/kimi-k3', maxOutputSize: 1 }),
+    catalogModel({ id: 'kimi-k3' }),
+    catalogModel({ id: 'gpt-5' }),
+  ];
+
+  it('prefers an exact case-insensitive id match', () => {
+    expect(findCatalogModel(models, ' Kimi-K3 ')?.id).toBe('kimi-k3');
+  });
+
+  it('falls back to the segment after the last slash', () => {
+    expect(findCatalogModel(models, 'openai/gpt-5')?.id).toBe('gpt-5');
+  });
+
+  it('returns undefined for blank or unknown ids', () => {
+    expect(findCatalogModel(models, '  ')).toBeUndefined();
+    expect(findCatalogModel(models, 'my-local-model')).toBeUndefined();
+  });
+});
+
+describe('applyCatalogDefaults', () => {
+  it('fills blank context, max output, levels and the three capability tags', () => {
+    const row = applyCatalogDefaults(
+      { ...emptyModelRow(), model: 'kimi-k3' },
+      catalogModel(),
+      { capabilities: true },
+    );
+    expect(row).toMatchObject({
+      maxContextSize: '262144',
+      maxOutputSize: 32768,
+      supportEfforts: ['low', 'high', 'max'],
+      capabilities: ['tool_use', 'thinking', 'image_in', 'video_in', 'dynamically_loaded_tools'],
+    });
+  });
+
+  it('keeps values the user already entered and leaves tags alone when asked', () => {
+    const before = modelRow({
+      maxContextSize: '1000',
+      maxOutputSize: 2000,
+      supportEfforts: ['medium'],
+      capabilities: ['tool_use'],
+    });
+    const row = applyCatalogDefaults(before, catalogModel(), { capabilities: false });
+    expect(row).toEqual(before);
+    expect(row).not.toBe(before);
+  });
+});
+
+describe('off effort and always-thinking', () => {
+  it('carries the catalog off effort into the row and the saved model', () => {
+    const row = catalogModelToRow(catalogModel({ offEffort: 'none' }));
+    expect(row.offEffort).toBe('none');
+    const input = buildAddProviderInput(validForm({ models: [row] }));
+    expect(input.models[0]).toMatchObject({ supportEfforts: ['low', 'high', 'max'], offEffort: 'none' });
+  });
+
+  it('reads the stored off effort back from config', () => {
+    const provider = { id: 'p', type: 'openai', models: [] } as unknown as Parameters<typeof providerModelRows>[0];
+    const rows = providerModelRows(provider, {
+      'p/m': { provider: 'p', model: 'm', maxContextSize: 1000, supportEfforts: ['low'], offEffort: 'none' },
+    });
+    expect(rows[0]?.offEffort).toBe('none');
+  });
+
+  it('fills the off effort with the levels and follows the catalog thinking tag on new rows', () => {
+    const toggle = applyCatalogDefaults(
+      { ...emptyModelRow(), model: 'kimi-k3' },
+      catalogModel({ offEffort: 'none' }),
+      { capabilities: true },
+    );
+    expect(toggle.offEffort).toBe('none');
+    expect(toggle.capabilities).toContain('thinking');
+
+    const always = applyCatalogDefaults(
+      { ...emptyModelRow(), model: 'kimi-k3' },
+      catalogModel({ capabilities: ['always_thinking', 'tool_use'] }),
+      { capabilities: true },
+    );
+    expect(always.capabilities).toEqual(['tool_use', 'always_thinking']);
+    expect(buildAddProviderInput(validForm({ models: [always] })).models[0]?.capabilities).toEqual([
+      'tool_use',
+      'always_thinking',
+    ]);
+  });
+
+  it('keeps an existing off effort and thinking tag on rows it must not retag', () => {
+    const before = modelRow({ supportEfforts: [], offEffort: 'minimal' });
+    const row = applyCatalogDefaults(
+      before,
+      catalogModel({ offEffort: 'none', capabilities: ['always_thinking'] }),
+      { capabilities: false },
+    );
+    expect(row.offEffort).toBe('minimal');
+    expect(row.capabilities).toEqual(['tool_use', 'thinking']);
   });
 });
