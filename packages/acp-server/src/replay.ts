@@ -50,11 +50,13 @@ export function projectHistoryToSessionUpdates(
 
   for (const message of messages) {
     switch (message.role) {
-      case 'user':
-        for (const text of typedTexts(message, skillCommandMap)) {
-          out.push(userMessageChunk(sessionId, text));
+      case 'user': {
+        const texts = typedTexts(message, skillCommandMap);
+        if (texts.length > 0) {
+          out.push(userMessageChunk(sessionId, joinTextParts(texts)));
         }
         break;
+      }
       case 'assistant': {
         turnId += 1;
         for (const part of message.content) {
@@ -146,6 +148,16 @@ function slashSkillText(content: readonly ContentPart[], command: string): strin
 function slashCommandText(name: string, args: string | undefined): string {
   const trimmed = args?.trim() ?? '';
   return trimmed.length > 0 ? `/${name} ${trimmed}` : `/${name}`;
+}
+
+function joinTextParts(texts: readonly string[]): string {
+  let joined = '';
+  for (const [index, text] of texts.entries()) {
+    const boundaryHasBreak = /[\r\n]$/.test(joined) || /^[\r\n]/.test(text);
+    if (index > 0 && !boundaryHasBreak) joined += '\n';
+    joined += text;
+  }
+  return joined;
 }
 
 function userMessageChunk(sessionId: string, text: string): SessionNotification {
