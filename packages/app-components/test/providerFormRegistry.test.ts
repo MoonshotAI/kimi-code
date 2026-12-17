@@ -51,6 +51,7 @@ function makeClient(providers: AppProvider[]) {
     presetCatalogProviders: ref([]),
     presetCatalogState: ref('idle'),
     loadPresetCatalog: vi.fn(),
+    loadCatalogProviders: vi.fn(async () => ({ kind: 'ok', items: [] })),
     getProvider: vi.fn(async (id: string) => ({ ...providers.find((p) => p.id === id)!, apiKey: 'sk-old' })),
     fetchProviderModels: vi.fn(),
     updateProvider: vi.fn(async () => null),
