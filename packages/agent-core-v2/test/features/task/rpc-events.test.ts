@@ -414,7 +414,9 @@ describe('AgentTaskService — notification delivery', () => {
     completion.resolve({ result: 'final agent output' });
     await handler.wait();
     await drain(ctx, handler.taskId);
-    expect(JSON.stringify(taskNotifications(ctx, handler.taskId))).toContain('<output-file');
+    const agentNotice = JSON.stringify(taskNotifications(ctx, handler.taskId));
+    expect(agentNotice).toContain('<output-preview');
+    expect(agentNotice).not.toContain('<output-file');
     expect(await ctx.get(IAgentTaskService).readOutput(handler.taskId)).toContain('final agent output');
   });
 
@@ -480,7 +482,9 @@ describe('AgentTaskService — notification delivery', () => {
     sh.finish(0);
     await handler.wait();
     await drain(ctx, handler.taskId);
-    expect(JSON.stringify(taskNotifications(ctx, handler.taskId))).toContain('<output-file');
+    const processNotice = JSON.stringify(taskNotifications(ctx, handler.taskId));
+    expect(processNotice).toContain('<output-preview');
+    expect(processNotice).not.toContain('<output-file');
     expect(await ctx.get(IAgentTaskService).readOutput(handler.taskId)).toContain('process output');
   });
 
@@ -740,7 +744,7 @@ describe('AgentTaskService — notification delivery', () => {
       'bash-done0000',
       'output.log',
     );
-    await ctx.get(IAgentTaskOutputService).appendTaskOutput('bash-done0000', 'restored shell output');
+    await ctx.get(IAgentTaskOutputService).appendTaskOutput('bash-done0000', 'x'.repeat(3_000));
     await restoreTaskHistory(ctx, [processInfo()]);
     await ctx.get(IAgentLoopService).settled();
     expect(modelOf(ctx).requests()).toEqual([]);
@@ -752,15 +756,15 @@ describe('AgentTaskService — notification delivery', () => {
     expect(text).not.toContain('restored shell output');
   });
 
-  it('references persisted output without inlining a restored process output tail', async () => {
+  it('references persisted output larger than 2 KiB via output-file instead of inlining it', async () => {
     const ctx = await trackedAgent(taskServices());
-    await ctx.get(IAgentTaskOutputService).appendTaskOutput('bash-done0000', 'secret full output');
+    await ctx.get(IAgentTaskOutputService).appendTaskOutput('bash-done0000', 'x'.repeat(2_049));
     await restoreTaskHistory(ctx, [processInfo()]);
     await ctx.get(IAgentLoopService).settled();
     expect(modelOf(ctx).requests()).toEqual([]);
     const text = JSON.stringify(taskNotifications(ctx, 'bash-done0000'));
-    expect(text).toContain('output-file');
-    expect(text).not.toContain('secret full output');
+    expect(text).toContain('<output-file');
+    expect(text).not.toContain('x'.repeat(64));
   });
 
   it('does not replay restored notifications already present in history', async () => {
