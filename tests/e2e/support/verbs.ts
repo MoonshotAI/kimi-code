@@ -5,6 +5,7 @@ import type { TestHome } from '@moonshot-ai/testkit/fixtures';
 import type { FakeModel, TodoItem } from '@moonshot-ai/testkit/model';
 
 import type { Recording } from './replay';
+import type { ShutdownResult } from './desktop-shutdown';
 
 export const SURFACES = ['tui', 'acp', 'desktop', 'web'] as const;
 
@@ -823,6 +824,7 @@ export interface SurfaceControls {
   frame(): Promise<Frame>;
   close(): Promise<void>;
   quitDuringTurn(): Promise<void>;
+  finishShutdown?(): Promise<ShutdownResult | undefined>;
   kill(): Promise<void>;
   processId(): number | undefined;
   networkViolations(): Promise<readonly string[]>;

@@ -24,6 +24,7 @@ import {
   type GoalSnapshot,
   type Session,
 } from '@moonshot-ai/kimi-code-sdk';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { call, held, say, startFakeModel } from '@moonshot-ai/testkit/model';
 import { useKimiServices } from '@moonshot-ai/testkit/vitest';
 import chalk from 'chalk';
@@ -633,7 +634,7 @@ afterEach(async () => {
   resetModelSwitchConfirmConfigCache();
   resetEffortSwitchConfigCache();
   for (const dir of tempDirs.splice(0)) {
-    await rm(dir, { recursive: true, force: true });
+    await removeDirectory(dir);
   }
 });
 
