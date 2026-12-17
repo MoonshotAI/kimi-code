@@ -52,6 +52,8 @@ kimi --session
 
 When a session is being restored, the TUI shows progress while it attempts the session's recorded environment connection.
 
+If the session you resume with `kimi -r <id>` or `kimi --session <id>` is already open in another running Kimi Code CLI process, a prompt defaults to choosing another session so you do not open it twice. To resume it in the current terminal anyway, select "Resume here anyway".
+
 ::: warning
 `--continue` and `--session` are mutually exclusive.
 :::

@@ -52,6 +52,8 @@ kimi --session
 
 恢复会话时，TUI 会在尝试连接会话记录的环境期间显示进度。
 
+如果通过 `kimi -r <id>` 或 `kimi --session <id>` 恢复的会话已经在另一个正在运行的 Kimi Code CLI 进程中打开，弹出的提示默认让你改选其他会话，避免重复打开同一个会话。如果仍要在当前终端中恢复，请选择 "Resume here anyway"。
+
 ::: warning 注意
 `--continue` 与 `--session` 互斥。
 :::
