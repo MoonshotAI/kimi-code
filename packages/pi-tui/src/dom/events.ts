@@ -125,16 +125,13 @@ export class TuiWheelEvent<out TCurrent = Element> extends TuiPointerEvent<TCurr
 	}
 }
 
-export type CancelReason = "escape" | "backdrop" | "outside";
+export type CancelReason = "outside";
 
-/** Sent before a popover or dialog closes because of the user; cancelling it keeps it open. */
-export class TuiCancelEvent<out TCurrent = Element, TReason extends CancelReason = CancelReason> extends TuiEvent<
-	TCurrent,
-	TCurrent
-> {
-	readonly reason: TReason;
+/** Sent before a popover closes because of a click outside it; cancelling it keeps it open. */
+export class TuiCancelEvent<out TCurrent = Element> extends TuiEvent<TCurrent, TCurrent> {
+	readonly reason: CancelReason;
 
-	constructor(reason: TReason) {
+	constructor(reason: CancelReason) {
 		super("cancel", { cancelable: true });
 		this.reason = reason;
 	}

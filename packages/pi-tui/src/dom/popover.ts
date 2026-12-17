@@ -51,7 +51,7 @@ export interface PopoverStyle extends BoxStyle {
 
 export interface PopoverEventMap<TSelf = Popover> extends ElementEventMap<TSelf> {
 	/** Sent when a click outside is about to close the popover; preventDefault() keeps it open. Does not bubble. */
-	cancel: TuiCancelEvent<TSelf, "outside">;
+	cancel: TuiCancelEvent<TSelf>;
 	/** Sent after the popover closed, whatever closed it except leaving its document. Does not bubble. */
 	close: TuiEvent<TSelf, TSelf>;
 }
