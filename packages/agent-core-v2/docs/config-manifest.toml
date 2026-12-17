@@ -400,7 +400,7 @@ merge_all_available_skills = true
 # secondaryModel (config.toml: secondary_model)
 #   owner: src/features/subagent/session/configSection.ts
 #   scope: core
-#   hooks: custom merge · custom toToml
+#   hooks: custom merge · custom fromToml · custom toToml
 # ##########################################################################
 
 [secondary_model]

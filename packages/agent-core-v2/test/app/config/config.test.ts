@@ -89,11 +89,8 @@ import {
   resolveSubagentBinding,
   resolveSubagentModelPool,
   resolveSubagentTimeoutMs,
-  SECONDARY_MODEL_DEFAULT_EFFORT_REMOVED_MESSAGE,
-  SECONDARY_MODEL_FORCE_REMOVED_MESSAGE,
   SECONDARY_MODEL_SECTION,
   secondaryModelRemovedKeysMessage,
-  secondaryModelRemovedPinKeyMessage,
   SUBAGENT_SECTION,
   SUBAGENT_TIMEOUT_ENV,
   type SecondaryModelConfig,
@@ -2509,28 +2506,39 @@ describe('subagent config section', () => {
   });
 
   it.each(['default_model', 'model'])(
-    'ignores the removed %s key with a warning, drops it when saving [secondary_model], and no longer selects the subagent model',
+    'migrates a lone %s key without warning, ignores it alongside [secondary_model.models], and drops it when saving [secondary_model]',
     async (key) => {
       const own = { modelAlias: 'provider/main', thinkingLevel: 'medium' };
-      const lone = await createConfig({}, `[secondary_model]\n${key} = "provider/fast"\n`);
+      const lone = await createConfig(
+        {},
+        `[secondary_model]\n${key} = "provider/fast"\ndefault_effort = "max"\n`,
+      );
 
-      expect(lone.config.diagnostics()).toContainEqual({
-        domain: SECONDARY_MODEL_SECTION,
-        severity: 'warning',
-        message: secondaryModelRemovedPinKeyMessage(key),
+      expect(lone.config.diagnostics()).toEqual([]);
+      expect(lone.config.get<SecondaryModelConfig>(SECONDARY_MODEL_SECTION)).toEqual({
+        models: { 'provider/fast': '' },
       });
-      expect(resolveSubagentModelPool(lone.config, EMPTY_CATALOG)).toBeUndefined();
+      expect(resolveSubagentModelPool(lone.config, EMPTY_CATALOG)).toEqual({
+        models: { 'provider/fast': { description: '' } },
+      });
       expect(resolveSubagentBinding(lone.config, EMPTY_CATALOG, own)).toEqual({
-        model: 'provider/main',
-        thinking: 'medium',
-        modelSource: 'inherited',
+        model: 'provider/fast',
+        thinking: 'on',
+        modelSource: 'secondary_pool',
       });
+      await lone.config.set(SECONDARY_MODEL_SECTION, { rule: 'Cost first.' });
+      const loneOnDisk = new TextDecoder().decode(await lone.storage.read('', 'config.toml'));
+      expect(loneOnDisk).not.toContain(`${key} =`);
+      expect(loneOnDisk).not.toContain('default_effort');
+      expect(loneOnDisk).toContain('[secondary_model.models]');
+      expect(loneOnDisk).toContain('"provider/fast" = ""');
       lone.disposables.dispose();
 
       const table = await createConfig(
         {},
         `[secondary_model]\n${key} = "provider/slow"\n\n[secondary_model.models]\n"provider/fast" = "fast and cheap"\n`,
       );
+      expect(table.config.diagnostics()).toEqual([]);
       expect(table.config.get<SecondaryModelConfig>(SECONDARY_MODEL_SECTION)).toEqual({
         models: { 'provider/fast': 'fast and cheap' },
       });
@@ -2573,7 +2581,7 @@ describe('subagent config section', () => {
     disposables.dispose();
   });
 
-  it('ignores the removed default_effort key with a warning and drops it when saving [secondary_model]', async () => {
+  it('ignores the removed default_effort key without warning and drops it when saving [secondary_model]', async () => {
     const own = { modelAlias: 'provider/main', thinkingLevel: 'medium' };
     const { config, storage, disposables } = await createConfig(
       {},
@@ -2583,11 +2591,7 @@ describe('subagent config section', () => {
     expect(config.get<SecondaryModelConfig>(SECONDARY_MODEL_SECTION)).toEqual({
       models: { 'provider/fast': '' },
     });
-    expect(config.diagnostics()).toContainEqual({
-      domain: SECONDARY_MODEL_SECTION,
-      severity: 'warning',
-      message: SECONDARY_MODEL_DEFAULT_EFFORT_REMOVED_MESSAGE,
-    });
+    expect(config.diagnostics()).toEqual([]);
     expect(resolveSubagentBinding(config, EMPTY_CATALOG, own, 'provider/fast')).toEqual({
       model: 'provider/fast',
       thinking: 'on',
@@ -2602,7 +2606,7 @@ describe('subagent config section', () => {
     disposables.dispose();
   });
 
-  it('ignores the removed force key with a warning, keeping the pool semantics', async () => {
+  it('ignores the removed force key without warning, keeping the pool semantics', async () => {
     const own = { modelAlias: 'provider/main', thinkingLevel: 'medium' };
     const lone = await createConfig(
       {},
@@ -2612,11 +2616,7 @@ describe('subagent config section', () => {
     expect(lone.config.get<SecondaryModelConfig>(SECONDARY_MODEL_SECTION)).toEqual({
       models: { 'provider/fast': '' },
     });
-    expect(lone.config.diagnostics()).toContainEqual({
-      domain: SECONDARY_MODEL_SECTION,
-      severity: 'warning',
-      message: SECONDARY_MODEL_FORCE_REMOVED_MESSAGE,
-    });
+    expect(lone.config.diagnostics()).toEqual([]);
     expect(resolveSubagentBinding(lone.config, EMPTY_CATALOG, own, 'provider/fast')).toEqual({
       model: 'provider/fast',
       thinking: 'on',
@@ -2632,6 +2632,7 @@ describe('subagent config section', () => {
       {},
       '[secondary_model]\nforce = true\n\n[secondary_model.models]\n"provider/fast" = "fast and cheap"\n"provider/smart" = ""\n',
     );
+    expect(table.config.diagnostics()).toEqual([]);
     expect(resolveSubagentBinding(table.config, EMPTY_CATALOG, own, 'provider/smart')).toEqual({
       model: 'provider/smart',
       thinking: 'on',

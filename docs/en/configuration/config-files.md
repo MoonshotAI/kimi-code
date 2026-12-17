@@ -268,12 +268,6 @@ Rules for the `model` parameter:
 - Binding a pool alias uses the entry's `effort` as the thinking effort. When it is not set, the bound model's own default applies (its declared `default_effort` when listed in `support_efforts`, else the middle of `support_efforts`). The global `[thinking]` section, both `enabled` and `effort`, applies only to the main agent and does not affect pool models; to turn Thinking off for a pool model, set `effort = "off"` on its entry.
 - Any value outside the available subagent models fails the spawn with an error listing the available choices. Passing `model` when resuming an existing subagent or calling `AgentSwarm` without `items` also fails with an error.
 
-The former `force` key has been removed: configuring a single candidate model already pins Agent and AgentSwarm subagents and tower workers to that model. A configuration that still sets `force` loads with a warning and the key is ignored.
-
-The section-level `default_effort` key has been removed as well: set `effort` on the `[secondary_model.models]` entries instead, for example `"<alias>" = { effort = "high" }`; entries without an `effort` use the bound model's own default effort. A configuration that still sets `default_effort` loads with a warning and the key is ignored.
-
-The former `default_model` key (and the older `model` key) has been removed too. Previously, `default_model` on its own pinned every subagent to that model, and next to `models` it was the model used when the `model` parameter was omitted. Both keys are now ignored: a configuration that only sets them makes subagents inherit the caller's model, and next to `models` the candidates come only from `models` and `providers`, so `model` is required once there are two or more candidates. To migrate, list the alias under `[secondary_model.models]`, for example `"<alias>" = ""`; with that single entry the result is the same pinned model as before. A configuration that still sets either key loads with a warning, and saving `[secondary_model]` removes the obsolete key.
-
 ### Different thinking efforts per pool entry
 
 Write a pool entry as a `{ description, effort }` inline table to pin a thinking effort on a single model. Entries without `effort` use the bound model's own default effort:

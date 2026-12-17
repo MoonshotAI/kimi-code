@@ -268,12 +268,6 @@ rule = "检索、阅读、总结与简单修改优先使用轻量模型；复杂
 - 绑定池中别名时，Thinking 档位取该条目的 `effort`；未设置时使用所绑定模型自己的默认档位（模型声明且在 `support_efforts` 中的 `default_effort`，否则取 `support_efforts` 的中间项）。全局 `[thinking]` 节（包括 `enabled` 和 `effort`）只作用于 main agent，不影响池中模型；想让池中模型关闭 Thinking，请在条目上写 `effort = "off"`。
 - 传入不在可选列表中的值时，本次派生报错并列出可选值；恢复已有 subagent 或未传 `items` 调用 `AgentSwarm` 时传入 `model`，也会报错。
 
-原来的 `force` 字段已移除：只配置 1 个候选模型已经能把 Agent、AgentSwarm subagent 和 tower worker 固定到该模型。仍设置了 `force` 的配置会在加载时给出警告，该字段被忽略。
-
-原来的节级 `default_effort` 字段同样已移除：请改为在 `[secondary_model.models]` 的条目上写 `effort`，例如 `"<alias>" = { effort = "high" }`，未写 `effort` 的条目使用所绑定模型自己的默认档位。仍设置了 `default_effort` 的配置会在加载时给出警告，该字段被忽略。
-
-原来的 `default_model` 字段（以及更早的 `model` 字段）也已移除。以前，单独写 `default_model` 会把所有 subagent 固定到该模型，与 `models` 并存时它是省略 `model` 参数时使用的默认模型。现在这两个字段都被忽略：只写了它们的配置，subagent 会改为继承调用方模型；与 `models` 并存时，候选只来自 `models` 和 `providers`，候选不少于 2 个时必须传 `model`。迁移时把该别名写到 `[secondary_model.models]` 下，例如 `"<alias>" = ""`，只有这 1 个条目时效果与原来的固定模型相同。仍设置了这两个字段的配置会在加载时给出警告，重新保存 `[secondary_model]` 时自动移除。
-
 ### 为池内条目配置不同 Thinking 档位
 
 在 `[secondary_model.models]` 中把条目写成 `{ description, effort }` 内联表，就能为单个模型固定 Thinking 档位；未写 `effort` 的条目使用所绑定模型自带的默认档位：

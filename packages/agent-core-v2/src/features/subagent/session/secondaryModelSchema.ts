@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { isPlainObject } from '#/app/config/configPure';
-import { cloneRecord } from '#/app/config/toml';
+import { cloneRecord, transformPlainObject } from '#/app/config/toml';
 
 export const SecondaryModelEntryObjectSchema = z.object({
   description: z.string().optional(),
@@ -100,6 +100,41 @@ const REMOVED_SECONDARY_MODEL_TOML_KEYS = [
   'force',
 ] as const;
 
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim().length > 0 ? value : undefined;
+}
+
+function rawDefaultModel(rawSnake: Record<string, unknown>): string | undefined {
+  if (rawSnake['models'] !== undefined || rawSnake['providers'] !== undefined) return undefined;
+  return nonEmptyString(rawSnake['default_model']) ?? nonEmptyString(rawSnake['model']);
+}
+
+export function secondaryModelFromToml(rawSnake: unknown): unknown {
+  if (!isPlainObject(rawSnake)) return rawSnake;
+  const out = transformPlainObject(rawSnake);
+  const defaultModel = rawDefaultModel(rawSnake);
+  if (defaultModel !== undefined) {
+    out['models'] = { [defaultModel]: '' };
+  }
+  return out;
+}
+
+function keepsRawDefaultModel(section: SecondaryModelConfig, rawSnake: unknown): boolean {
+  if (!isPlainObject(rawSnake)) return false;
+  const defaultModel = rawDefaultModel(rawSnake);
+  if (defaultModel === undefined) return false;
+  if (rawSnake['follow_main'] !== undefined || rawSnake['rule'] !== undefined) return false;
+  if (
+    section.followMain === true ||
+    (section.providers !== undefined && section.providers.length > 0) ||
+    (section.rule !== undefined && section.rule.trim().length > 0)
+  ) {
+    return false;
+  }
+  const entries = Object.entries(section.models ?? {});
+  return entries.length === 1 && entries[0]![0] === defaultModel && entries[0]![1] === '';
+}
+
 function hasConfiguredSecondaryModelKeys(section: SecondaryModelConfig): boolean {
   return (
     section.followMain === true ||
@@ -116,6 +151,9 @@ export function secondaryModelToToml(
 ): unknown {
   if (!isPlainObject(value)) return value;
   const section = value as SecondaryModelConfig;
+  if (options?.dropRemovedKeys !== true && keepsRawDefaultModel(section, rawSnake)) {
+    return cloneRecord(rawSnake);
+  }
   const out = cloneRecord(rawSnake);
   for (const key of KNOWN_SECONDARY_MODEL_TOML_KEYS) {
     delete out[key];

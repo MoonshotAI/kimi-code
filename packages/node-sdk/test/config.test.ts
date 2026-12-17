@@ -337,6 +337,7 @@ base_url = "https://api.example.test/v1"
     ].join('\n');
     await writeFile(filePath, seed, 'utf-8');
     const config = parseConfigString(seed);
+    expect(config.secondaryModel).toEqual({ models: { 'acme/old': '' } });
     config.defaultModel = 'acme/new';
     config.models = {
       'acme/new': { provider: 'acme', model: 'new', maxContextSize: 262144 },
@@ -354,7 +355,7 @@ base_url = "https://api.example.test/v1"
     ).toBe(true);
   });
 
-  it('adds table-valued and plain secondary model entries after the existing lines and drops removed pin keys', async () => {
+  it('adds table-valued and plain secondary model entries after the existing lines and drops removed keys', async () => {
     const dir = await makeTempDir();
     const filePath = join(dir, 'config.toml');
     const seed =
