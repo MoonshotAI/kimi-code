@@ -63,18 +63,26 @@ describe('narrow conversation layout', () => {
     }
   });
 
-  it('allows the composer controls to wrap only after the model picker has yielded its space', () => {
+  it('lets narrow composer controls wrap without waiting for the model picker to disappear', () => {
     const toolbar = document.createElement('div');
     toolbar.className = 'toolbar';
     toolbar.innerHTML = '<div class="toolbar-left"></div><div class="toolbar-right"><button class="model-pill icon-only"></button></div>';
     document.body.append(toolbar);
     try {
       const picker = toolbar.querySelector('.model-pill')!;
-      expect(getComputedStyle(toolbar).flexWrap).not.toBe('wrap');
+      const initial = getComputedStyle(toolbar).flexWrap;
       picker.classList.add('model-gone');
+      expect(getComputedStyle(toolbar).flexWrap).toBe(initial);
+      const narrow = Array.from(styles.sheet!.cssRules)
+        .filter((rule): rule is CSSContainerRule => rule.cssText.startsWith('@container'))
+        .flatMap(rule => Array.from(rule.cssRules))
+        .filter((rule): rule is CSSStyleRule => rule instanceof CSSStyleRule && rule.selectorText === '.toolbar');
+      const active = document.createElement('style');
+      active.textContent = narrow.map(rule => rule.cssText).join('\n');
+      toolbar.append(active);
       expect(getComputedStyle(toolbar).flexWrap).toBe('wrap');
       picker.classList.remove('model-gone');
-      expect(getComputedStyle(toolbar).flexWrap).not.toBe('wrap');
+      expect(getComputedStyle(toolbar).flexWrap).toBe('wrap');
     } finally {
       toolbar.remove();
     }

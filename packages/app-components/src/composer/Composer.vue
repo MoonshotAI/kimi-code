@@ -4813,8 +4813,10 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
   padding: var(--space-1) var(--composer-control-inset) var(--composer-control-inset);
   position: relative;
 }
-.toolbar:has(.model-pill.model-gone) {
-  flex-wrap: wrap;
+@container (width < 220px) {
+  .toolbar {
+    flex-wrap: wrap;
+  }
 }
 
 .menu-measure {
