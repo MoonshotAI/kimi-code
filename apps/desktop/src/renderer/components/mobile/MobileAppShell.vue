@@ -1354,8 +1354,87 @@ body.m-duo-wide .global-preview.mobile.expanded {
 .app.mobile .u-turn .u-bub {
   font-size: var(--md-b1);
 }
-.app.mobile .u-bub .attachment-pill {
+.app.mobile .u-bub .attachment-pill,
+.app.mobile .u-bub .mention-pill:not(.link-pill) {
   max-width: 100%;
   min-width: 0;
+}
+.app.mobile .tool-line .tl-head .tl-lead .tl-name {
+  flex-shrink: 0;
+  min-width: 0;
+  max-width: 50%;
+  overflow-x: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app.mobile .context-cue-row .tl-lead .ui-badge {
+  display: block;
+  flex-shrink: 1;
+  min-width: 0;
+  overflow-x: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 16px;
+}
+.app.mobile .q-bub .q-imgs {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.app.mobile .q-bub .q-file {
+  max-width: 100%;
+  min-width: 0;
+}
+.app.mobile .q-bub .q-file > svg {
+  flex-shrink: 0;
+}
+.app.mobile .q-bub .q-file .q-file-name {
+  min-width: 0;
+  overflow-x: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app.mobile .tp-head .tp-titles .tp-title {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow-x: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app.mobile .tp-head .ed-path {
+  display: flex;
+  flex-grow: 1;
+  flex-shrink: 1;
+  min-width: 0;
+  align-items: center;
+}
+.app.mobile .tp-head .ed-path .ed-dir {
+  display: inline-flex;
+  flex-shrink: 1;
+  min-width: 0;
+  align-items: center;
+}
+.app.mobile .tp-head .ed-path .ed-dir-text {
+  min-width: 0;
+  overflow-x: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app.mobile .tp-head .ed-path .ed-dir-sep {
+  flex-shrink: 0;
+}
+.app.mobile .tp-head .ed-path .ed-file {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  flex-grow: 0;
+  max-width: 60%;
+  min-width: 0;
+  overflow-x: hidden;
+}
+.app.mobile .tp-head .ed-path .ed-file-name {
+  min-width: 0;
+  overflow-x: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>
