@@ -1,3 +1,7 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import {
   CURSOR_MARKER,
   FAKE_CURSOR_END,
@@ -896,6 +900,209 @@ describe('CustomEditor bash mode file completion', () => {
 
     expect(calls.length).toBeGreaterThan(0);
     expect(calls.every((call) => call.force === true)).toBe(true);
+  });
+
+  function setupBashEditor(
+    createProvider: (editor: CustomEditor) => AutocompleteProvider,
+  ): { editor: CustomEditor; submits: string[] } {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const editor = makeEditor();
+    editor.setAutocompleteProvider(createProvider(editor));
+    editor.setInputMode('bash');
+    const submits: string[] = [];
+    editor.onSubmit = (text) => submits.push(text);
+    return { editor, submits };
+  }
+
+  function setupBashWorkspace(): { editor: CustomEditor; submits: string[]; workDir: string } {
+    const workDir = mkdtempSync(join(tmpdir(), 'custom-editor-bash-'));
+    onTestFinished(() => {
+      rmSync(workDir, { recursive: true, force: true });
+    });
+    mkdirSync(join(workDir, 'src', 'components'), { recursive: true });
+    writeFileSync(join(workDir, 'src', 'index.ts'), 'export {};\n');
+    writeFileSync(join(workDir, 'README.md'), '# readme\n');
+    const { editor, submits } = setupBashEditor(
+      (instance) => new FileMentionProvider([], workDir, null, [], () => instance.inputMode),
+    );
+    return { editor, submits, workDir };
+  }
+
+  async function flushBashAutocomplete(): Promise<void> {
+    for (let i = 0; i < 8; i++) await Promise.resolve();
+  }
+
+  async function typeInBash(editor: CustomEditor, text: string): Promise<void> {
+    for (const char of text) {
+      editor.handleInput(char);
+      vi.setSystemTime(Date.now() + 20);
+    }
+    await flushBashAutocomplete();
+  }
+
+  it('submits a fully typed relative file path on the first Enter', async () => {
+    const { editor, submits } = setupBashWorkspace();
+    await typeInBash(editor, 'cat ./README.md');
+    expect(editor.isShowingAutocomplete()).toBe(true);
+
+    editor.handleInput('\r');
+    await flushBashAutocomplete();
+
+    expect(submits).toEqual(['cat ./README.md']);
+    expect(editor.isShowingAutocomplete()).toBe(false);
+  });
+
+  it('submits on the first Ctrl+Enter when a path menu auto-opened', async () => {
+    const { editor, submits } = setupBashWorkspace();
+    await typeInBash(editor, 'cat ./README.md');
+    expect(editor.isShowingAutocomplete()).toBe(true);
+
+    editor.handleInput('\u001B[13;5u');
+    await flushBashAutocomplete();
+
+    expect(submits).toEqual(['cat ./README.md']);
+    expect(editor.isShowingAutocomplete()).toBe(false);
+  });
+
+  it('submits a trailing-slash directory path on Enter instead of drilling into its first child', async () => {
+    const { editor, submits } = setupBashWorkspace();
+    await typeInBash(editor, 'cd ./src/');
+    expect(editor.isShowingAutocomplete()).toBe(true);
+
+    editor.handleInput('\r');
+    await flushBashAutocomplete();
+
+    expect(submits).toEqual(['cd ./src/']);
+  });
+
+  it('submits on Enter when path completion resolves before the editor ever renders the menu', async () => {
+    const { editor, submits } = setupBashWorkspace();
+    await typeInBash(editor, 'ls ./');
+    expect(editor.isShowingAutocomplete()).toBe(true);
+
+    editor.handleInput('\r');
+    await flushBashAutocomplete();
+
+    expect(submits).toEqual(['ls ./']);
+  });
+
+  function absolutePathProvider(editor: CustomEditor): AutocompleteProvider {
+    const inner = new FileMentionProvider([], process.cwd(), null, [], () => editor.inputMode);
+    return {
+      getSuggestions: async () => ({
+        prefix: '/e',
+        items: [{ value: '/etc/', label: 'etc/' }],
+      }),
+      applyCompletion: (lines, cursorLine, cursorCol, item, prefix) =>
+        inner.applyCompletion(lines, cursorLine, cursorCol, item, prefix),
+    };
+  }
+
+  it('submits a leading absolute path as typed on Enter instead of executing the first completion', async () => {
+    const { editor, submits } = setupBashEditor(absolutePathProvider);
+    await typeInBash(editor, '/e');
+    expect(editor.isShowingAutocomplete()).toBe(true);
+
+    editor.handleInput('\r');
+    await flushBashAutocomplete();
+
+    expect(submits).toEqual(['/e']);
+  });
+
+  it('accepts a navigated path completion with Enter without reopening or submitting, then submits on the next Enter', async () => {
+    const { editor, submits } = setupBashWorkspace();
+    await typeInBash(editor, 'cd ./sr');
+    expect(editor.isShowingAutocomplete()).toBe(true);
+
+    editor.handleInput('\u001B[B');
+    editor.handleInput('\r');
+    await flushBashAutocomplete();
+
+    expect(submits).toEqual([]);
+    expect(editor.getText()).toBe('cd ./src/');
+    expect(editor.isShowingAutocomplete()).toBe(false);
+
+    editor.handleInput('\r');
+    await flushBashAutocomplete();
+
+    expect(submits).toEqual(['cd ./src/']);
+  });
+
+  it('resets Enter-to-accept once the user edits the path after navigating the menu', async () => {
+    const { editor, submits } = setupBashWorkspace();
+    await typeInBash(editor, 'cd ./sr');
+    editor.handleInput('\u001B[B');
+    editor.handleInput('c');
+    await flushBashAutocomplete();
+    expect(editor.isShowingAutocomplete()).toBe(true);
+
+    editor.handleInput('\r');
+    await flushBashAutocomplete();
+
+    expect(submits).toEqual(['cd ./src']);
+  });
+
+  it('does not auto-submit a leading absolute path when accepting it after arrow navigation', async () => {
+    const { editor, submits } = setupBashEditor(absolutePathProvider);
+    await typeInBash(editor, '/e');
+    expect(editor.isShowingAutocomplete()).toBe(true);
+
+    editor.handleInput('\u001B[B');
+    editor.handleInput('\r');
+    await flushBashAutocomplete();
+
+    expect(submits).toEqual([]);
+    expect(editor.getText()).toBe('/etc/');
+    expect(editor.isShowingAutocomplete()).toBe(false);
+  });
+
+  it('accepts a mouse-wheel-selected path completion with Enter instead of submitting the typed command', async () => {
+    const { editor, submits, workDir } = setupBashWorkspace();
+    mkdirSync(join(workDir, 'scripts'));
+    await typeInBash(editor, 'rm ./s');
+    expect(editor.isShowingAutocomplete()).toBe(true);
+    editor.render(80);
+
+    editor.handleMouse({
+      type: 'wheel',
+      button: 'none',
+      x: 6,
+      y: 3,
+      screenX: 6,
+      screenY: 3,
+      width: 80,
+      height: 10,
+      shift: false,
+      alt: false,
+      ctrl: false,
+      wheelDelta: 1,
+    });
+    editor.handleInput('\r');
+    await flushBashAutocomplete();
+
+    expect(submits).toEqual([]);
+    expect(editor.getText()).toBe('rm ./src/');
+    expect(editor.isShowingAutocomplete()).toBe(false);
+
+    editor.handleInput('\r');
+    await flushBashAutocomplete();
+
+    expect(submits).toEqual(['rm ./src/']);
+  });
+
+  it('triggers explicit path completion with Tab when typing a bare token in bash mode', async () => {
+    const { editor, submits } = setupBashWorkspace();
+    await typeInBash(editor, 'cd sr');
+    expect(editor.isShowingAutocomplete()).toBe(false);
+
+    editor.handleInput('\t');
+    await flushBashAutocomplete();
+
+    expect(submits).toEqual([]);
+    expect(editor.getText()).toBe('cd src/');
   });
 });
 
