@@ -32,6 +32,7 @@ import { Error2, ErrorCodes, isError2 } from '#/errors';
 import { HostEnvironmentService } from '#/os/backends/node-local/hostEnvironmentService';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import { AUTO_REVIEW_FLAG_ID } from '#/features/autoReview/flag';
 import { mirrorAgentRun, SubagentCancelled } from '#/features/subagent/session/mirrorAgentRun';
 import { runAgentTurn } from '#/features/subagent/session/runAgentTurn';
 import { ISessionSubagentService } from '#/features/subagent/session/subagent';
@@ -938,7 +939,7 @@ describe('runAgentTurn engine lifecycle', () => {
   ): Promise<void> {
     const host = new HostEnvironmentService();
     await host.ready;
-    const fixtures = testkitAgentFixtures(appService(IFlagService, stubFlag(true)), appService(IHostEnvironment, host));
+    const fixtures = testkitAgentFixtures(appService(IFlagService, stubFlag((id) => id !== AUTO_REVIEW_FLAG_ID)), appService(IHostEnvironment, host));
     await fixtures.model(context, async (model) => {
       await fixtures.agent({ model }, async (agent) => {
         agent.configure({ tools: ['Bash', 'TaskList', 'TaskOutput', 'TaskStop'] });
