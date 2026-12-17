@@ -649,6 +649,12 @@ afterEach(async () => {
 const kimiServices = useKimiServices();
 
 describe('KimiTUI message flow', () => {
+  beforeEach(() => {
+    vi.mocked(promptFeedbackInput).mockReset();
+    vi.mocked(promptFeedbackAttachment).mockReset();
+    vi.mocked(openUrl).mockReset();
+  });
+
   it('tracks editor shortcut and paste hooks', async () => {
     const { driver, harness } = await makeDriver();
     harness.track.mockClear();
@@ -3317,7 +3323,6 @@ command = "vim"
     harness.feedbackAvailability.mockResolvedValueOnce({ kind: 'needs-login' });
     const feedbackDriver = driver as unknown as FeedbackDriver;
     vi.mocked(promptFeedbackInput).mockImplementation(async () => ({ value: 'useful feedback' }));
-    vi.mocked(openUrl).mockClear();
 
     await handleFeedbackCommand(feedbackDriver as any);
 
@@ -3334,8 +3339,6 @@ command = "vim"
     const { driver, harness } = await makeDriver(makeSession());
     harness.feedbackAvailability.mockRejectedValueOnce(new Error('token storage unavailable'));
     const feedbackDriver = driver as unknown as FeedbackDriver;
-    vi.mocked(promptFeedbackInput).mockClear();
-    vi.mocked(openUrl).mockClear();
 
     await handleFeedbackCommand(feedbackDriver as any);
 
@@ -3450,7 +3453,6 @@ command = "vim"
       feedbackId: 3,
       attachmentFailed: true,
     });
-    vi.mocked(openUrl).mockClear();
 
     await handleFeedbackCommand(feedbackDriver as any);
 
@@ -3496,7 +3498,6 @@ command = "vim"
     vi.mocked(promptFeedbackInput).mockImplementation(async () => ({ value: 'useful feedback' }));
     vi.mocked(promptFeedbackAttachment).mockImplementation(async () => 'logs');
     harness.submitFeedback.mockRejectedValueOnce(new Error('socket hangup'));
-    vi.mocked(openUrl).mockClear();
 
     await expect(handleFeedbackCommand(feedbackDriver as any)).rejects.toThrow('socket hangup');
 
