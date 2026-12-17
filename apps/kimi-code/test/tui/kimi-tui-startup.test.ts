@@ -17,7 +17,13 @@ import {
 } from '@moonshot-ai/kimi-code-sdk/lite';
 import { fetchOpenPlatformModels } from '@moonshot-ai/kimi-code-account';
 import type { MigrationPlan } from '@moonshot-ai/migration-legacy';
-import type { Component, Focusable, ProgramStatus } from '@moonshot-ai/pi-tui';
+import type {
+  Component,
+  Focusable,
+  ProgramStatus,
+  TerminalColors,
+  TerminalColorScheme,
+} from '@moonshot-ai/pi-tui';
 import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { useKimiServices } from '@moonshot-ai/testkit/vitest';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -52,13 +58,7 @@ import { appendInputHistory, loadInputHistory } from '#/utils/history/input-hist
 import { getInputHistoryFile } from '#/utils/paths';
 import { mountFooter } from '#/tui/tui-state';
 import { quoteShellArg } from '#/utils/shell-quote';
-import {
-  DISABLE_TERMINAL_THEME_REPORTING,
-  ENABLE_TERMINAL_THEME_REPORTING,
-  OSC11_QUERY,
-  QUERY_TERMINAL_THEME,
-  TERMINAL_THEME_LIGHT,
-} from '#/tui/utils/terminal-theme';
+import { getBuiltInPalette } from '#/tui/theme';
 
 import { decodeOsc7577Writes } from '../helpers/osc7577';
 
@@ -341,22 +341,22 @@ function makeDriver(harness: ReturnType<typeof makeHarness>, input: KimiTUIStart
   return driver;
 }
 
-type InputListener = Parameters<TUIState['ui']['addInputListener']>[0];
-const DARK_OSC11_REPORT = '\u001B]11;rgb:2828/2c2c/3434\u0007';
-const LIGHT_OSC11_REPORT = '\u001B]11;rgb:fafa/fbfb/fcfc\u0007';
 
-function captureInputListeners(driver: StartupDriver) {
-  const listeners: InputListener[] = [];
-  const removeInputListener = vi.fn<() => void>();
-  const write = vi.spyOn(driver.state.terminal, 'write').mockImplementation(() => {});
-  const addInputListener = vi
-    .spyOn(driver.state.ui, 'addInputListener')
-    .mockImplementation((listener: InputListener) => {
-      listeners.push(listener);
-      return removeInputListener;
-    });
-
-  return { listeners, removeInputListener, write, addInputListener };
+function captureColorTracking(driver: StartupDriver) {
+  const queries: Array<(colors: TerminalColors) => void> = [];
+  const schemeListeners: Array<(scheme: TerminalColorScheme) => void> = [];
+  const stopListening = vi.fn<() => void>();
+  vi.spyOn(driver.state.ui, 'queryTerminalColors').mockImplementation(
+    () => new Promise<TerminalColors>((resolve) => queries.push(resolve)),
+  );
+  vi.spyOn(driver.state.ui, 'onTerminalColorSchemeChange').mockImplementation((listener) => {
+    schemeListeners.push(listener);
+    return stopListening;
+  });
+  const setNotifications = vi
+    .spyOn(driver.state.ui, 'setTerminalColorSchemeNotifications')
+    .mockImplementation(() => {});
+  return { queries, schemeListeners, stopListening, setNotifications };
 }
 
 useKimiServices();
@@ -2775,44 +2775,36 @@ describe('KimiTUI startup', () => {
     expect(stop).not.toHaveBeenCalled();
   });
 
-  it('tracks terminal theme reports while auto theme is active', () => {
+  it('follows the terminal background and its light and dark reports while auto theme is active', async () => {
     const harness = makeHarness();
     const driver = makeDriver(
       harness,
       makeStartupInput({}, { theme: 'auto' }),
     ) as unknown as ThemeTrackingDriver;
-    const { listeners, write, addInputListener } = captureInputListeners(driver);
+    const tracking = captureColorTracking(driver);
     onTestFinished(() => {
       driver.state.theme.setTerminalBackground(undefined);
     });
 
     driver.refreshTerminalThemeTracking();
 
-    expect(addInputListener).toHaveBeenCalledOnce();
-    expect(write).toHaveBeenCalledWith(ENABLE_TERMINAL_THEME_REPORTING);
-    expect(write).toHaveBeenCalledWith(OSC11_QUERY);
-    expect(write).toHaveBeenCalledWith(QUERY_TERMINAL_THEME);
-    expect(listeners).toHaveLength(1);
+    expect(tracking.setNotifications).toHaveBeenLastCalledWith(true);
+    expect(tracking.queries).toHaveLength(1);
+    tracking.queries[0]?.({ background: { r: 0x28, g: 0x2c, b: 0x34 } });
+    await vi.waitFor(() => expect(driver.state.ui.requestRender).toHaveBeenCalled());
+    expect(driver.state.theme.palette).toBe(getBuiltInPalette('dark'));
 
-    write.mockClear();
-    expect(listeners[0]?.(TERMINAL_THEME_LIGHT)).toEqual({ consume: true });
-    expect(write).toHaveBeenCalledWith(OSC11_QUERY);
+    tracking.schemeListeners[0]?.('light');
+    expect(tracking.queries).toHaveLength(2);
+    tracking.queries[1]?.({ background: { r: 0xfa, g: 0xfb, b: 0xfc } });
+    await vi.waitFor(() => expect(driver.state.theme.palette).toBe(getBuiltInPalette('light')));
     expect(driver.state.appState.theme).toBe('auto');
-    expect(driver.state.ui.requestRender).not.toHaveBeenCalled();
-
-    expect(listeners[0]?.(DARK_OSC11_REPORT)).toEqual({ consume: true });
-    expect(driver.state.appState.theme).toBe('auto');
-    expect(driver.state.ui.requestRender).toHaveBeenCalledOnce();
-
-    expect(listeners[0]?.(LIGHT_OSC11_REPORT)).toEqual({ consume: true });
-    expect(driver.state.appState.theme).toBe('auto');
-    expect(driver.state.ui.requestRender).toHaveBeenCalled();
   });
 
-  it('tracks terminal background for explicit themes without changing their palette', () => {
+  it('tracks terminal background for explicit themes without changing their palette', async () => {
     const harness = makeHarness();
     const driver = makeDriver(harness, makeStartupInput()) as unknown as ThemeTrackingDriver;
-    const { listeners, write, addInputListener } = captureInputListeners(driver);
+    const tracking = captureColorTracking(driver);
     onTestFinished(() => {
       driver.state.theme.setTerminalBackground(undefined);
     });
@@ -2820,27 +2812,25 @@ describe('KimiTUI startup', () => {
 
     driver.refreshTerminalThemeTracking();
 
-    expect(addInputListener).toHaveBeenCalledOnce();
-    expect(write).toHaveBeenCalledWith(OSC11_QUERY);
-    expect(listeners[0]?.(LIGHT_OSC11_REPORT)).toEqual({ consume: true });
+    tracking.queries[0]?.({ background: { r: 0xfa, g: 0xfb, b: 0xfc } });
+    await vi.waitFor(() => expect(driver.state.ui.requestRender).toHaveBeenCalledOnce());
     expect(driver.state.theme.palette).toBe(palette);
-    expect(driver.state.ui.requestRender).toHaveBeenCalledOnce();
   });
 
-  it('disables terminal theme reports after leaving auto theme', () => {
+  it('stops the previous tracking when tracking starts again', () => {
     const harness = makeHarness();
     const driver = makeDriver(
       harness,
       makeStartupInput({}, { theme: 'auto' }),
     ) as unknown as ThemeTrackingDriver;
-    const { write, removeInputListener } = captureInputListeners(driver);
+    const tracking = captureColorTracking(driver);
 
     driver.refreshTerminalThemeTracking();
     driver.state.appState.theme = 'dark';
     driver.refreshTerminalThemeTracking();
 
-    expect(removeInputListener).toHaveBeenCalledOnce();
-    expect(write).toHaveBeenCalledWith(DISABLE_TERMINAL_THEME_REPORTING);
+    expect(tracking.stopListening).toHaveBeenCalledOnce();
+    expect(tracking.setNotifications.mock.calls).toEqual([[true], [false], [true]]);
   });
 
   it("only shows provider refresh status for added models", async () => {
