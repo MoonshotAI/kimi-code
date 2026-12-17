@@ -16,7 +16,6 @@ import {
   type BashParseResult,
   type BashSyntaxNode,
 } from '#/app/bashParser/bashParser';
-import { IConfigService } from '#/app/config/config';
 import { IFlagService } from '#/app/flag/flag';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { Error2, ErrorCodes } from '#/errors';
@@ -35,7 +34,6 @@ import {
   type AutoReviewAncestry,
 } from './autoReviewEvents';
 import { createAutoReviewReviewer } from './autoReviewGate';
-import { AUTO_REVIEW_SECTION, type AutoReviewConfig } from './configSection';
 import { AUTO_REVIEW_FLAG_ID } from './flag';
 import {
   buildReviewMessages,
@@ -91,7 +89,6 @@ export class AutoReviewService extends Service implements IAutoReviewService {
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @IAgentLoopService private readonly loop: IAgentLoopService,
     @ISessionAutoReviewService private readonly sessionReview: ISessionAutoReviewService,
-    @IConfigService private readonly configService: IConfigService,
     @ISessionWorkspaceContext private readonly workspace: ISessionWorkspaceContext,
     @IAgentLifecycleService agentLifecycle: IAgentLifecycleService,
     @ref(ISessionWorkdir) private readonly workdir: LiveRef<ISessionWorkdir>,
@@ -141,24 +138,23 @@ export class AutoReviewService extends Service implements IAutoReviewService {
     trigger: string,
   ): Promise<AutoReviewOutcome> {
     const startedAt = Date.now();
-    const timeoutMs = this.configService.get<AutoReviewConfig>(AUTO_REVIEW_SECTION)?.timeoutMs ?? 30000;
     let modelAlias = '';
     let outcome: AutoReviewOutcome;
     try {
       this.sessionReview.assertConfigValid();
       modelAlias = this.loop.resolveModelContext().modelAlias;
+      const binding = await this.sessionReview.resolveBinding(modelAlias, context.signal);
+      context.signal.throwIfAborted();
+      modelAlias = binding.modelAlias;
       const messages = await this.buildMessages(context, context.signal);
-      const result = await this.sessionReview.execute({
+      outcome = await this.sessionReview.execute({
         agentContext: this.scopeContext.agentContext,
         turnId: context.turnId,
-        mainModelAlias: modelAlias,
+        binding,
         signal: context.signal,
-        timeoutMs,
         messages,
       });
       context.signal.throwIfAborted();
-      modelAlias = result.modelAlias;
-      outcome = result.outcome;
     } catch (error) {
       context.signal.throwIfAborted();
       outcome = {
