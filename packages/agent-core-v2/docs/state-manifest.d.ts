@@ -1134,6 +1134,7 @@ export interface AgentStateSnapshot {
     type: 'think';
     think: string;
     encrypted?: string;
+    redacted?: boolean;
     detailsIndex?: number;
     hidden?: boolean;
     reasoningKey?: string;

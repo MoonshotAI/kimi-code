@@ -173,7 +173,9 @@ export function lowerMessage(
   } else {
     for (const part of message.content) {
       if (part.type === 'think') {
-        if (part.encrypted !== undefined) {
+        if (part.redacted === true && part.encrypted !== undefined) {
+          content.push({ type: 'redacted_thinking', data: part.encrypted });
+        } else if (part.encrypted !== undefined) {
           content.push({ type: 'thinking', thinking: part.think, signature: part.encrypted });
         } else {
           content.push({ type: 'thinking', thinking: part.think });

@@ -201,7 +201,7 @@ export function createDecoder(sink: DecodeSink): Decoder<RawChunk> {
         return;
       }
       if (block.type === 'redacted_thinking' && typeof block.data === 'string' && block.data) {
-        sink.onDelta({ type: 'think', think: '', encrypted: block.data });
+        sink.onDelta({ type: 'think', think: '', encrypted: block.data, redacted: true });
         return;
       }
       if (block.type === 'text' && typeof block.text === 'string' && block.text) {
