@@ -186,7 +186,6 @@ export class AcpSession {
   private currentModeId: AcpModeId = DEFAULT_MODE_ID;
   private readMode: (() => AcpModeId | undefined) | undefined;
   private modeChangesInFlight = 0;
-  private profileChangesInFlight = 0;
   private activeCompactionId: string | undefined;
   private lastCancelledCompactionId: string | undefined;
   private skills: readonly SkillSummary[] = [];
@@ -274,18 +273,6 @@ export class AcpSession {
     const events = this.agent.events;
     this.subscriptions.push(
       events.on('agent.status.updated', (event) => {
-        if (this.profileChangesInFlight === 0) {
-          const model = event['model'];
-          const thinking = event['thinkingEffort'];
-          const modelChanged = typeof model === 'string' && model.length > 0 && model !== this.currentModelId;
-          const thinkingChanged =
-            typeof thinking === 'string' && thinking.length > 0 && thinking !== this.currentThinkingLevel;
-          if (modelChanged || thinkingChanged) {
-            if (modelChanged) this.currentModelId = model;
-            if (thinkingChanged) this.currentThinkingLevel = thinking;
-            void this.emitConfigOptionUpdate();
-          }
-        }
         if (this.modeChangesInFlight > 0) return;
         if (typeof event['planMode'] !== 'boolean' && typeof event['permission'] !== 'string') return;
         const mode = this.readMode?.();
@@ -1228,19 +1215,14 @@ export class AcpSession {
     const suffix = ',thinking';
     const hasSuffix = id.endsWith(suffix);
     const baseId = hasSuffix ? id.slice(0, -suffix.length) : id;
-    this.profileChangesInFlight += 1;
-    try {
-      await this.agent.setModel(baseId);
-      this.currentModelId = baseId;
-      if (hasSuffix) {
-        const models = projectModelCatalog(await this.klient.global.kosong.listModels());
-        const level = models.find((model) => model.id === baseId)?.defaultThinkingEffort ?? 'on';
-        await this.agent.setThinking(level);
-      }
-      this.currentThinkingLevel = await this.agent.getThinking();
-    } finally {
-      this.profileChangesInFlight -= 1;
+    await this.agent.setModel(baseId);
+    this.currentModelId = baseId;
+    if (hasSuffix) {
+      const models = projectModelCatalog(await this.klient.global.kosong.listModels());
+      const level = models.find((model) => model.id === baseId)?.defaultThinkingEffort ?? 'on';
+      await this.agent.setThinking(level);
     }
+    this.currentThinkingLevel = await this.agent.getThinking();
     await this.emitConfigOptionUpdate();
   }
 
@@ -1265,13 +1247,8 @@ export class AcpSession {
     } else {
       return false;
     }
-    this.profileChangesInFlight += 1;
-    try {
-      await this.agent.setThinking(level);
-      this.currentThinkingLevel = await this.agent.getThinking();
-    } finally {
-      this.profileChangesInFlight -= 1;
-    }
+    await this.agent.setThinking(level);
+    this.currentThinkingLevel = await this.agent.getThinking();
     await this.emitConfigOptionUpdate();
     return true;
   }
