@@ -186,7 +186,7 @@ export class AutoReviewService extends Service implements IAutoReviewService {
         kind: outcome.kind,
         reason: outcome.reason,
       });
-      if (outcome.kind === 'unavailable' && !this.warnedUnavailable) {
+      if (outcome.kind === 'unavailable' && outcome.timedOut !== true && !this.warnedUnavailable) {
         this.warnedUnavailable = true;
         void this.dispatcher.dispatch(new WarningIssued({
           agentId: this.scopeContext.agentId,

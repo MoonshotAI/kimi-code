@@ -6,7 +6,7 @@ export const AUTO_REVIEW_FLAG_ENV = 'KIMI_CODE_EXPERIMENTAL_AUTO_REVIEW';
 export const autoReviewFlag: FlagDefinitionInput = {
   id: AUTO_REVIEW_FLAG_ID,
   title: 'Tool approval review',
-  description: 'Review Bash and MCP tool calls that Always Ask mode would ask about with a separate model in Ask When Needed and Never Ask modes.',
+  description: 'In Ask When Needed and Never Ask modes, use a model to review agent tool calls. May use your Kimi Code subscription quota.',
   env: AUTO_REVIEW_FLAG_ENV,
   stages: {
     tui: 'experimental',

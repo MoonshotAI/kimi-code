@@ -144,12 +144,12 @@ export class SessionAutoReviewService extends Service implements ISessionAutoRev
     const config = this.configService.get<AutoReviewConfig | undefined>(AUTO_REVIEW_SECTION);
     const mainModel = this.tryGetModel(mainModelAlias);
     const needsCloud = config?.model === undefined || config.timeoutMs === undefined;
-    const cloud = mainModel !== undefined && isManagedKimiModel(mainModel) && needsCloud
+    const cloud = needsCloud && this.hasManagedKimiModel(mainModel)
       ? await this.cloudConfig.load(signal)
       : undefined;
     const selection = config?.model !== undefined
       ? { modelAlias: config.model, effort: config.effort }
-      : (cloud === undefined || mainModel === undefined
+      : (cloud === undefined
           ? undefined
           : this.cloudModelBinding(cloud, mainModelAlias, mainModel, config?.effort))
         ?? { modelAlias: mainModelAlias, effort: config?.effort };
@@ -162,14 +162,23 @@ export class SessionAutoReviewService extends Service implements ISessionAutoRev
     if (configured !== undefined) this.assertReviewModelValid(configured);
   }
 
+  private hasManagedKimiModel(mainModel: Model | undefined): boolean {
+    if (mainModel !== undefined && isManagedKimiModel(mainModel)) return true;
+    for (const alias of this.providerCatalog.aliases()) {
+      const model = this.tryGetModel(alias);
+      if (model !== undefined && isManagedKimiModel(model)) return true;
+    }
+    return false;
+  }
+
   private cloudModelBinding(
     cloud: AutoReviewCloudConfig,
     mainModelAlias: string,
-    mainModel: Model,
+    mainModel: Model | undefined,
     localEffort: string | undefined,
   ): Omit<ReviewBinding, 'timeoutMs'> | undefined {
     const target = cloud.model === undefined
-      ? { alias: mainModelAlias, model: mainModel }
+      ? (mainModel !== undefined && isManagedKimiModel(mainModel) ? { alias: mainModelAlias, model: mainModel } : undefined)
       : this.resolveManagedModelAlias(cloud.model, mainModel);
     if (target === undefined || this.managedViolation(target.alias, target.model) !== undefined) return undefined;
     if (localEffort === undefined) {
@@ -188,7 +197,7 @@ export class SessionAutoReviewService extends Service implements ISessionAutoRev
 
   private resolveManagedModelAlias(
     target: string,
-    mainModel: Model,
+    mainModel: Model | undefined,
   ): { readonly alias: string; readonly model: Model } | undefined {
     const byName = this.providerCatalog.findByName(target);
     const candidates = new Set<string>([
@@ -200,7 +209,7 @@ export class SessionAutoReviewService extends Service implements ISessionAutoRev
     for (const alias of candidates) {
       const model = this.tryGetModel(alias);
       if (model === undefined || !isManagedKimiModel(model)) continue;
-      if (model.providerName === mainModel.providerName) {
+      if (mainModel !== undefined && model.providerName === mainModel.providerName) {
         return { alias, model };
       }
       fallback ??= { alias, model };
@@ -440,10 +449,12 @@ function deadlineFailure(deadline: DeadlineAbortSignal): AutoReviewOutcome {
   if (deadline.signal.aborted && !deadline.timedOut()) {
     throw deadline.signal.reason;
   }
+  const timedOut = deadline.timedOut();
   return {
     decision: 'failed',
     kind: 'unavailable',
-    reason: deadline.timedOut() ? 'Review timed out.' : 'Review cancelled.',
+    reason: timedOut ? 'Review timed out.' : 'Review cancelled.',
+    ...(timedOut ? { timedOut: true } : {}),
   };
 }
 
