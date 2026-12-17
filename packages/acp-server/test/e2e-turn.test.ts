@@ -13,6 +13,7 @@ import {
   FAKE_PROVIDER_DEFAULTS,
   fakeModelConfig,
   held,
+  httpError,
   reply,
   say,
   write,
@@ -1327,13 +1328,13 @@ describe('acp-server builtin slash commands (local execution, no LLM turn)', () 
     }
   });
 
-  async function boot(): Promise<TestClient> {
+  async function boot(clientCapabilities: Record<string, unknown> = {}): Promise<TestClient> {
     homeDir = await mkdtemp(join(tmpdir(), 'acp-builtin-'));
     model = createFakeModel();
     await model.listen();
     await writeKimiConfig(homeDir, fakeModelConfig(model, { type: 'openai' }));
     client = await createTestClient({ homeDir });
-    await client.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
+    await client.send('initialize', { protocolVersion: 1, clientCapabilities });
     return client;
   }
 
@@ -1480,6 +1481,115 @@ describe('acp-server builtin slash commands (local execution, no LLM turn)', () 
     expect(completion).toContain('Messages compacted:');
     expect(completion).toContain('Tokens before:');
     expect(completion).toContain('Tokens after:');
+  }, 30_000);
+
+  it('/compact emits standard compaction_update lifecycle when the client advertises session.compaction', async () => {
+    const c = await boot({ session: { compaction: {} } });
+    const sessionId = await newSession(c);
+
+    model!.script(say('turn reply'));
+    expect(
+      await c.send('session/prompt', { sessionId, prompt: [{ type: 'text', text: 'say something' }] }),
+    ).toEqual({ stopReason: 'end_turn' });
+    model!.script(say('retained compaction summary'));
+
+    const { stopReason } = await runSlash(c, sessionId, '/compact keep it short');
+    expect(stopReason).toBe('end_turn');
+
+    type CompactionWire = {
+      sessionUpdate?: string;
+      compactionId?: string;
+      status?: string;
+      summary?: Array<{ type: string; text?: string }> | null;
+    };
+    const compactionUpdates = () =>
+      c
+        .sessionUpdates()
+        .map((m) => (m.params as { update?: CompactionWire }).update)
+        .filter((u): u is CompactionWire => u?.sessionUpdate === 'compaction_update');
+
+    await expect.poll(() => compactionUpdates().some((u) => u.status === 'completed')).toBe(true);
+    const firstId = compactionUpdates()[0]?.compactionId;
+    expect(firstId).toMatch(/^compaction-/);
+    expect(compactionUpdates().at(-1)).toMatchObject({
+      compactionId: firstId,
+      status: 'completed',
+      summary: [{ type: 'text', text: expect.stringContaining('retained compaction summary') }],
+    });
+    const legacyChunks = c
+      .sessionUpdates()
+      .map((m) => (m.params as { update?: { sessionUpdate?: string; content?: { text?: string } } }).update)
+      .filter((u) => u?.sessionUpdate === 'agent_message_chunk')
+      .map((u) => u?.content?.text ?? '');
+    expect(legacyChunks.some((t) => t.includes('Compaction completed.'))).toBe(false);
+
+    await c.send('session/close', { sessionId });
+    await c.send('session/resume', { sessionId, cwd: homeDir, mcpServers: [] });
+    model!.expectCacheBreak('compaction');
+    model!.script(say('resumed compaction summary'));
+    await runSlash(c, sessionId, '/compact');
+
+    await expect
+      .poll(() => compactionUpdates().filter((u) => u.status === 'completed').length)
+      .toBe(2);
+    const startedIds = compactionUpdates().filter((u) => u.status === 'in_progress').map((u) => u.compactionId);
+    expect(startedIds).toHaveLength(2);
+    expect(startedIds[1]).toMatch(/^compaction-/);
+    expect(startedIds[1]).not.toBe(firstId);
+    expect(compactionUpdates().at(-1)).toMatchObject({
+      compactionId: startedIds[1],
+      status: 'completed',
+      summary: [{ type: 'text', text: expect.stringContaining('resumed compaction summary') }],
+    });
+  }, 30_000);
+
+  it('/compact patches compaction_update to failed when the compaction request fails', async () => {
+    const c = await boot({ session: { compaction: {} } });
+    const sessionId = await newSession(c);
+
+    model!.script(say('turn reply'));
+    expect(
+      await c.send('session/prompt', { sessionId, prompt: [{ type: 'text', text: 'say something' }] }),
+    ).toEqual({ stopReason: 'end_turn' });
+    model!.script(httpError(400, { message: 'bad compaction request' }));
+
+    await runSlash(c, sessionId, '/compact');
+    type CompactionWire = { sessionUpdate?: string; compactionId?: string; status?: string; error?: string | null };
+    const updates = () =>
+      c
+        .sessionUpdates()
+        .map((m) => (m.params as { update?: CompactionWire }).update)
+        .filter((u): u is CompactionWire => u?.sessionUpdate === 'compaction_update');
+    await expect.poll(() => updates().find((u) => u.status === 'failed')).toMatchObject({
+      compactionId: updates()[0]?.compactionId,
+      status: 'failed',
+      error: expect.stringContaining('bad compaction request'),
+    });
+    expect(updates()[0]?.compactionId).toMatch(/^compaction-/);
+  }, 30_000);
+
+  it('/compact patches compaction_update to failed when the compaction request fails with an auth error', async () => {
+    const c = await boot({ session: { compaction: {} } });
+    const sessionId = await newSession(c);
+
+    model!.script(say('turn reply'));
+    expect(
+      await c.send('session/prompt', { sessionId, prompt: [{ type: 'text', text: 'say something' }] }),
+    ).toEqual({ stopReason: 'end_turn' });
+    model!.script(httpError(401, { message: 'token expired' }));
+
+    await runSlash(c, sessionId, '/compact');
+    type CompactionWire = { sessionUpdate?: string; compactionId?: string; status?: string; error?: string | null };
+    const updates = () =>
+      c
+        .sessionUpdates()
+        .map((m) => (m.params as { update?: CompactionWire }).update)
+        .filter((u): u is CompactionWire => u?.sessionUpdate === 'compaction_update');
+    await expect.poll(() => updates().at(-1)).toMatchObject({
+      compactionId: updates()[0]?.compactionId,
+      status: 'failed',
+      error: expect.stringContaining('token expired'),
+    });
   }, 30_000);
 
   async function waitForChunk(c: TestClient, needle: string, timeoutMs = 10_000): Promise<string> {

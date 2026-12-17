@@ -51,6 +51,7 @@ describe('acp-server config surface', () => {
     defaultEffort?: string;
     defaultPlanMode?: boolean;
     altThinking?: boolean;
+    altAlwaysThinking?: boolean;
     altSupportEfforts?: readonly string[];
     altDefaultEffort?: string;
   }): Promise<TestClient> {
@@ -67,7 +68,12 @@ describe('acp-server config surface', () => {
         alias: ALT_MODEL_ID,
         providerAlias: FAKE_PROVIDER_DEFAULTS.alias,
         modelName: 'testkit-model-alt',
-        capabilities: opts?.altThinking === true ? ['thinking'] : undefined,
+        capabilities:
+          opts?.altThinking === true
+            ? opts?.altAlwaysThinking === true
+              ? ['thinking', 'always_thinking']
+              : ['thinking']
+            : undefined,
         supportEfforts: opts?.altSupportEfforts,
         defaultEffort: opts?.altDefaultEffort,
       });
@@ -560,6 +566,90 @@ maxContextSize = 200000
       expect(thinking).toBeDefined();
       expect(thinking?.options?.length).toBeGreaterThan(2);
       expect(thinking?.options?.some((o) => o.value === 'off')).toBe(true);
+    },
+    30_000,
+  );
+
+  it(
+    'pushes config_option_update when the model or thinking changes outside ACP without duplicating ACP-initiated echoes',
+    async () => {
+      await boot({
+        fakeModel: true,
+        thinking: true,
+        supportEfforts: ['low', 'high'],
+        defaultEffort: 'low',
+        altThinking: true,
+        altSupportEfforts: ['medium', 'high'],
+        altDefaultEffort: 'medium',
+      });
+      const { sessionId } = await newSession();
+      const agent = client!.server.klient.session(sessionId).agent('main');
+      const initialModel = await agent.getModel();
+      const configUpdates = () =>
+        client!
+          .sessionUpdates()
+          .map((m) => (m.params as { update?: { sessionUpdate?: string; configOptions?: readonly ConfigOption[] } }).update)
+          .filter((u) => u?.sessionUpdate === 'config_option_update');
+
+      await client!.send('session/set_config_option', {
+        sessionId,
+        configId: 'model',
+        value: ALT_MODEL_ID,
+      });
+      expect(configUpdates()).toHaveLength(1);
+      expect(configUpdates()[0]?.configOptions?.find((o) => o.id === 'model')?.currentValue).toBe(ALT_MODEL_ID);
+
+      await agent.setThinking('high');
+      await expect.poll(() => configUpdates().length).toBe(2);
+      expect(configUpdates().at(-1)?.configOptions?.find((o) => o.id === 'thinking')?.currentValue).toBe('high');
+
+      await agent.setModel(initialModel);
+      await expect.poll(() => configUpdates().length).toBe(3);
+      const latest = configUpdates().at(-1)?.configOptions;
+      expect(latest?.find((o) => o.id === 'model')?.currentValue).toBe(initialModel);
+      expect(latest?.find((o) => o.id === 'thinking')?.currentValue).toBe('high');
+    },
+    30_000,
+  );
+
+  it(
+    'reports engine-normalized thinking when ACP switches to an always-thinking model',
+    async () => {
+      await boot({
+        fakeModel: true,
+        thinking: true,
+        supportEfforts: ['low', 'high'],
+        defaultEffort: 'low',
+        altThinking: true,
+        altAlwaysThinking: true,
+        altSupportEfforts: ['medium', 'high'],
+        altDefaultEffort: 'medium',
+      });
+      const { sessionId } = await newSession();
+      const agent = client!.server.klient.session(sessionId).agent('main');
+      await client!.send('session/set_config_option', {
+        sessionId,
+        configId: 'thinking',
+        value: 'off',
+      });
+      expect(await agent.getThinking()).toBe('off');
+      const before = client!.sessionUpdates().length;
+
+      await client!.send('session/set_config_option', {
+        sessionId,
+        configId: 'model',
+        value: ALT_MODEL_ID,
+      });
+
+      expect(await agent.getThinking()).toBe('medium');
+      const updates = client!
+        .sessionUpdates()
+        .slice(before)
+        .map((m) => (m.params as { update?: { sessionUpdate?: string; configOptions?: readonly ConfigOption[] } }).update)
+        .filter((u) => u?.sessionUpdate === 'config_option_update');
+      expect(updates).toHaveLength(1);
+      expect(updates[0]?.configOptions?.find((o) => o.id === 'model')?.currentValue).toBe(ALT_MODEL_ID);
+      expect(updates[0]?.configOptions?.find((o) => o.id === 'thinking')?.currentValue).toBe('medium');
     },
     30_000,
   );

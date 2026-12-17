@@ -23,7 +23,7 @@ import {
 import { describe, expect, test as base, vi } from 'vitest';
 
 import { retryingToSessionUpdate } from '../src/events-map';
-import { AcpSession } from '../src/session';
+import { AcpSession, type AcpSessionOptions } from '../src/session';
 import { createTestClient, type TestClient } from './_helpers/acpClient';
 
 useNetworkGuard();
@@ -534,14 +534,15 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
       { session: () => handle, global: { kosong: { listModels: async () => [] } } } as unknown as SessionArgs[1],
       'session-test',
       { onTerminalCreated: () => () => {} } as unknown as SessionArgs[3],
-      false,
-      undefined,
-      () => ({
-        subscribe: (_event: unknown, listener: (envelope: { event: unknown }) => void) => {
-          busListeners.push(listener);
-          return unsubscribed;
-        },
-      }) as unknown as ReturnType<SessionArgs[6]>,
+      {
+        elicitationForm: false,
+        resolveMainAgentBus: () => ({
+          subscribe: (_event: unknown, listener: (envelope: { event: unknown }) => void) => {
+            busListeners.push(listener);
+            return unsubscribed;
+          },
+        }) as unknown as ReturnType<AcpSessionOptions['resolveMainAgentBus']>,
+      },
     );
     await session.init();
     const agentEvent = (name: string, event: unknown) => {
@@ -617,6 +618,67 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
     expect(editor.agentText()).toContain('finished.');
   });
 
+  test('does not patch a previously cancelled compaction to failed when a later turn hits an auth error', async () => {
+    const updates: SessionNotification[] = [];
+    const agentListeners = new Map<string, (event: unknown) => void>();
+    const unsubscribed = { dispose: () => {} };
+    const agent = {
+      events: {
+        on: (name: string, listener: (event: unknown) => void) => {
+          agentListeners.set(name, listener);
+          return unsubscribed;
+        },
+      },
+      prompt: async () => ({ turn_id: 1 }),
+      cancel: async () => {},
+      getModel: async () => 'k2',
+      getThinking: async () => 'off',
+    };
+    const handle = {
+      agent: () => agent,
+      events: { on: () => unsubscribed },
+      interactions: { list: async () => [] },
+      skills: { list: async () => [] },
+    };
+    const session = new AcpSession(
+      { sessionUpdate: async (notification: SessionNotification) => { updates.push(notification); } } as unknown as SessionArgs[0],
+      { session: () => handle, global: { kosong: { listModels: async () => [] } } } as unknown as SessionArgs[1],
+      'session-test',
+      { onTerminalCreated: () => () => {} } as unknown as SessionArgs[3],
+      {
+        compactionUpdates: true,
+        resolveMainAgentBus: () => ({
+          subscribe: () => unsubscribed,
+        }) as unknown as ReturnType<AcpSessionOptions['resolveMainAgentBus']>,
+      },
+    );
+    await session.init();
+
+    const emit = (name: string, event: unknown) => agentListeners.get(name)?.(event);
+    const compactionUpdates = () =>
+      updates
+        .map((n) => n.update)
+        .filter((u) => u.sessionUpdate === 'compaction_update');
+
+    emit('compaction.started', { trigger: 'manual' });
+    emit('compaction.cancelled', {});
+    expect(compactionUpdates()).toHaveLength(2);
+    expect(compactionUpdates()[1]).toMatchObject({ status: 'cancelled' });
+
+    emit('turn.started', { turnId: 2, origin: { kind: 'user' } });
+    emit('error', { code: 'provider.auth_error', message: 'token expired' });
+    expect(compactionUpdates()).toHaveLength(2);
+
+    emit('compaction.started', { trigger: 'manual' });
+    emit('compaction.cancelled', {});
+    emit('error', { code: 'provider.auth_error', message: 'compaction auth expired' });
+    expect(compactionUpdates()).toHaveLength(5);
+    expect(compactionUpdates().at(-1)).toMatchObject({
+      status: 'failed',
+      error: 'compaction auth expired',
+    });
+  });
+
   test('returns promptRequired on steer when only an agent-started turn is active and buffers early steered continuation events in FIFO order', async () => {
     const updates: SessionNotification[] = [];
     const agentListeners = new Map<string, (event: unknown) => void>();
@@ -656,14 +718,15 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
       { session: () => handle, global: { kosong: { listModels: async () => [] } } } as unknown as SessionArgs[1],
       'session-test',
       { onTerminalCreated: () => () => {} } as unknown as SessionArgs[3],
-      false,
-      undefined,
-      () => ({
-        subscribe: (_event: unknown, listener: (envelope: { event: unknown }) => void) => {
-          busListeners.push(listener);
-          return unsubscribed;
-        },
-      }) as unknown as ReturnType<SessionArgs[6]>,
+      {
+        elicitationForm: false,
+        resolveMainAgentBus: () => ({
+          subscribe: (_event: unknown, listener: (envelope: { event: unknown }) => void) => {
+            busListeners.push(listener);
+            return unsubscribed;
+          },
+        }) as unknown as ReturnType<AcpSessionOptions['resolveMainAgentBus']>,
+      },
     );
     await session.init();
     const agentEvent = (name: string, event: unknown) => {
@@ -764,9 +827,11 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
         { session: () => handle, global: { kosong: { listModels: async () => [] } } } as unknown as SessionArgs[1],
         'session-test',
         { onTerminalCreated: () => () => {} } as unknown as SessionArgs[3],
-        false,
-        undefined,
-        () => ({ subscribe: () => unsubscribed }) as unknown as ReturnType<SessionArgs[6]>,
+        {
+          elicitationForm: false,
+          resolveMainAgentBus: () =>
+            ({ subscribe: () => unsubscribed }) as unknown as ReturnType<AcpSessionOptions['resolveMainAgentBus']>,
+        },
       );
       await session.init();
       return {
@@ -883,14 +948,15 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
         { session: () => handle, global: { kosong: { listModels: async () => [] } } } as unknown as SessionArgs[1],
         'session-test',
         { onTerminalCreated: () => () => {} } as unknown as SessionArgs[3],
-        false,
-        undefined,
-        () => ({
-          subscribe: (_event: unknown, listener: (envelope: { event: unknown }) => void) => {
-            busListeners.push(listener);
-            return unsubscribed;
-          },
-        }) as unknown as ReturnType<SessionArgs[6]>,
+        {
+          elicitationForm: false,
+          resolveMainAgentBus: () => ({
+            subscribe: (_event: unknown, listener: (envelope: { event: unknown }) => void) => {
+              busListeners.push(listener);
+              return unsubscribed;
+            },
+          }) as unknown as ReturnType<AcpSessionOptions['resolveMainAgentBus']>,
+        },
       );
       await session.init();
       return {
