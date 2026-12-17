@@ -74,6 +74,8 @@ const ROUTES = {
   listSkillEntries: 'local',
   setSkillEntryEnabled: 'local',
   deleteSkillEntry: 'local',
+  listSkillFiles: 'local',
+  readSkillFile: 'local',
   activateSkill: 'session',
   listCapabilities: 'local',
   getCapability: 'local',

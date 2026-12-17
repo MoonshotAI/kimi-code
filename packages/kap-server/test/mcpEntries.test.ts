@@ -144,7 +144,7 @@ describe('server-v2 /api/v1/mcp/entries', () => {
     expect(servers.find((entry) => entry.name === 'plugin-acme-tools:plain')?.description).toBeUndefined();
   });
 
-  it('reports a broken project file as a validation failure', async () => {
+  it('reports a broken project file when listing it without blocking global creates', async () => {
     const project = await makeProject();
     await writeProjectFile(project.root, '{ broken');
 
@@ -155,9 +155,9 @@ describe('server-v2 /api/v1/mcp/entries', () => {
     const saved = await postJson<null>('/api/v1/mcp/entries:save', {
       target: { scope: 'global' },
       mode: 'create',
-      servers: [{ name: 'blocked-by-broken-project', entry: { command: 'x' } }],
+      servers: [{ name: 'not-blocked-by-broken-project', entry: { command: 'x' } }],
     });
-    expect(saved.code).toBe(40001);
+    expect(saved.code).toBe(0);
     await writeProjectFile(project.root, '{}');
   });
 
@@ -172,20 +172,37 @@ describe('server-v2 /api/v1/mcp/entries', () => {
     });
   });
 
-  it('refuses a create that collides with a project server and lists the conflict', async () => {
+  it('returns 40944 for a global name collision, replaces it with overwrite, and allows project name reuse', async () => {
     const project = await makeProject();
-    const path = await writeProjectFile(project.root, JSON.stringify({ mcpServers: { 'pg-conflict': { command: 'pg' } } }));
+    await writeProjectFile(project.root, JSON.stringify({ mcpServers: { 'pg-conflict': { command: 'pg' } } }));
 
-    const saved = await postJson<null>('/api/v1/mcp/entries:save', {
+    const created = await postJson<unknown>('/api/v1/mcp/entries:save', {
+      target: { scope: 'global' },
+      mode: 'create',
+      servers: [{ name: 'pg-conflict', entry: { command: 'global-pg' } }],
+    });
+    expect(created.code).toBe(0);
+
+    const conflict = await postJson<null>('/api/v1/mcp/entries:save', {
       target: { scope: 'global' },
       mode: 'create',
       servers: [{ name: 'pg-conflict', entry: { command: 'pg2' } }],
     });
-
-    expect(saved.code).toBe(40944);
-    expect(saved.details).toEqual({
-      conflicts: [{ name: 'pg-conflict', source: 'custom', scope: 'project', config_path: path.replaceAll('\\', '/'), project_id: project.id }],
+    expect(conflict.code).toBe(40944);
+    expect(conflict.details).toEqual({
+      conflicts: [expect.objectContaining({ name: 'pg-conflict', source: 'custom', scope: 'global' })],
     });
+
+    const overwritten = await postJson<unknown>('/api/v1/mcp/entries:save', {
+      target: { scope: 'global' },
+      mode: 'create',
+      servers: [{ name: 'pg-conflict', entry: { command: 'pg2' } }],
+      overwrite: true,
+    });
+    expect(overwritten.code).toBe(0);
+    expect(saveMcpEntriesResponseSchema.parse(overwritten.data).servers).toEqual([
+      expect.objectContaining({ name: 'pg-conflict', source: 'custom', scope: 'global', summary: 'pg2' }),
+    ]);
   });
 
   it('reads, updates and toggles a project entry in place', async () => {

@@ -2589,6 +2589,27 @@
           "supported": {
             "type": "boolean"
           },
+          "unsupported_reason": {
+            "additionalProperties": false,
+            "properties": {
+              "code": {
+                "enum": [
+                  "macos",
+                  "macos-version",
+                  "windows-x64",
+                  "platform"
+                ],
+                "type": "string"
+              },
+              "min_version": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code"
+            ],
+            "type": "object"
+          },
           "version": {
             "type": "string"
           }
@@ -4190,6 +4211,36 @@
             "minLength": 1,
             "type": "string"
           },
+          "overridden_by": {
+            "additionalProperties": false,
+            "properties": {
+              "plugin": {
+                "$ref": "#/components/schemas/GetSkillsResponseOkSkillPlugin"
+              },
+              "project_id": {
+                "type": "string"
+              },
+              "scope": {
+                "enum": [
+                  "global",
+                  "project"
+                ],
+                "type": "string"
+              },
+              "source": {
+                "enum": [
+                  "custom",
+                  "plugin",
+                  "builtin"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "source"
+            ],
+            "type": "object"
+          },
           "path": {
             "type": "string"
           },
@@ -4949,6 +5000,21 @@
           "name": {
             "minLength": 1,
             "type": "string"
+          },
+          "overridden_by": {
+            "additionalProperties": false,
+            "properties": {
+              "source": {
+                "enum": [
+                  "managed"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "source"
+            ],
+            "type": "object"
           },
           "plugin": {
             "$ref": "#/components/schemas/GetSkillsResponseOkSkillPlugin"
@@ -10145,7 +10211,7 @@
     },
     "/api/v1/mcp/entries": {
       "get": {
-        "description": "List MCP server entries as written in configuration files. `source` (custom | plugin | managed) is where an entry comes from; `scope` (global | project) is where it applies: custom + global is the user `mcp.json`, custom + project is a trusted project's `.mcp.json` and `.kimi-code/mcp.json` merged as sessions do, plugin and managed entries are global. Both are repeatable filters (OR within a field, AND across fields); omitting both returns everything, including every trusted local project. `project_id` narrows project-scope entries to one project and does not filter global ones. Unlike `/mcp/servers`, same-named servers from different scopes are all listed. Secrets are not included; use `/mcp/entries:read` to edit one entry.",
+        "description": "List MCP server entries as written in configuration files. `source` (custom | plugin | managed) is where an entry comes from; `scope` (global | project) is where it applies: custom + global is the user `mcp.json`, custom + project is a trusted project's `.mcp.json` and `.kimi-code/mcp.json` merged as sessions do, plugin and managed entries are global. Both are repeatable filters (OR within a field, AND across fields); omitting both returns everything, including every trusted local project. `project_id` narrows project-scope entries to one project and does not filter global ones. Unlike `/mcp/servers`, same-named servers from different scopes are all listed; a custom entry shadowed by a same-named managed server carries `overridden_by`. Secrets are not included; use `/mcp/entries:read` to edit one entry.",
         "operationId": "listMcpEntries",
         "parameters": [
           {
@@ -10527,7 +10593,7 @@
     },
     "/api/v1/mcp/entries:save": {
       "post": {
-        "description": "Create (one or more, all-or-nothing) or update (exactly one, no rename) MCP server entries in the target file, written exactly as given. Creating checks names across global, managed, plugin and every trusted project (`40944` lists the conflicts). This does not probe the servers.",
+        "description": "Create (one or more, all-or-nothing) or update (exactly one, no rename) MCP server entries in the target file, written exactly as given. Creating rejects names that already exist in the target scope's own config files (`40944` lists the conflicts) unless `overwrite` is true, which replaces those entries in place; same-named plugin, managed or other-scope servers do not block creation. This does not probe the servers.",
         "operationId": "saveMcpEntries",
         "requestBody": {
           "content": {
@@ -10540,6 +10606,9 @@
                       "update"
                     ],
                     "type": "string"
+                  },
+                  "overwrite": {
+                    "type": "boolean"
                   },
                   "servers": {
                     "items": {
@@ -13274,7 +13343,7 @@
         ]
       },
       "post": {
-        "description": "Install a custom plugin or a marketplace entry at an expected version",
+        "description": "Install a custom plugin or a marketplace entry at an expected version. Custom `source` installs fail with `40947` (details name the installed plugin) when a plugin with the same ID is already installed, unless `overwrite` is true.",
         "operationId": "installPlugin",
         "requestBody": {
           "content": {
@@ -13284,6 +13353,9 @@
                   {
                     "additionalProperties": false,
                     "properties": {
+                      "overwrite": {
+                        "type": "boolean"
+                      },
                       "source": {
                         "minLength": 1,
                         "type": "string"
@@ -13366,6 +13438,54 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorPluginCatalogChanged"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            40947
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "enum": [
+                            null
+                          ],
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "details": {
+                          "additionalProperties": false,
+                          "nullable": true,
+                          "properties": {
+                            "display_name": {
+                              "type": "string"
+                            },
+                            "plugin_id": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "plugin_id",
+                            "display_name"
+                          ],
+                          "type": "object"
+                        },
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
                     }
                   ]
                 }
@@ -22564,7 +22684,7 @@
     },
     "/api/v1/skills": {
       "get": {
-        "description": "List skills on this machine for skill management. `source` (custom | plugin | builtin) is where a skill comes from; `scope` (global | project) is where it applies. Both are repeatable filters (OR within a field, AND across fields); omitting both returns everything, including the project skills of every local project. `project_id` (ids from `GET /workspaces`) narrows project-scope entries to one project and does not filter global ones. Unlike `/workspaces/{workspace_id}/skills`, same-named skills are all listed, a skill directory read by several projects appears once per project, and disabled skills are included with `enabled: false`. `custom` + `global` covers the user skill directories and `extra_skill_dirs`.",
+        "description": "List skills on this machine for skill management. `source` (custom | plugin | builtin) is where a skill comes from; `scope` (global | project) is where it applies. Both are repeatable filters (OR within a field, AND across fields); omitting both returns everything, including the project skills of every local project. `project_id` (ids from `GET /workspaces`) narrows project-scope entries to one project, does not filter global ones, and makes that project the context for `overridden_by` on global entries. Unlike `/workspaces/{workspace_id}/skills`, same-named skills are all listed, a skill directory read by several projects appears once per project, and disabled skills are included with `enabled: false`. Entries shadowed by an enabled higher-priority same-named skill in the current view carry `overridden_by`. `custom` + `global` covers the user skill directories and `extra_skill_dirs`.",
         "operationId": "listSkillEntries",
         "parameters": [
           {
@@ -22700,6 +22820,229 @@
                   "oneOf": [
                     {
                       "$ref": "#/components/schemas/DeleteHostsResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSkillNotFound"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "skills"
+        ]
+      }
+    },
+    "/api/v1/skills:file": {
+      "get": {
+        "description": "Read one file inside a skill directory by its relative `file` path (from `GET /skills:files`), plus `path` or `builtin`. Paths escaping the skill directory are rejected with `40001`; files larger than 2 MiB are rejected; binary files return base64 with `is_binary: true`.",
+        "operationId": "readSkillFile",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "builtin",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "file",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "content": {
+                              "type": "string"
+                            },
+                            "encoding": {
+                              "enum": [
+                                "utf-8",
+                                "base64"
+                              ],
+                              "type": "string"
+                            },
+                            "is_binary": {
+                              "type": "boolean"
+                            },
+                            "path": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "size": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "path",
+                            "content",
+                            "encoding",
+                            "is_binary",
+                            "size"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSkillNotFound"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "skills"
+        ]
+      }
+    },
+    "/api/v1/skills:files": {
+      "get": {
+        "description": "List files inside one skill directory as paths relative to that directory (`SKILL.md` first, then directories and files per level; `.git`, `node_modules`, `__pycache__`, `.DS_Store` and symlinks are skipped). Pass `path` (absolute `SKILL.md` path of a custom or plugin skill) or `builtin` (built-in skill name, which lists a single `SKILL.md`).",
+        "operationId": "listSkillFiles",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "builtin",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "files": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "kind": {
+                                    "enum": [
+                                      "file",
+                                      "directory"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "path": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "path",
+                                  "kind"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "files"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorValidationFailed"

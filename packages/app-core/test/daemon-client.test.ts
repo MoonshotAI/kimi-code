@@ -959,7 +959,8 @@ describe('DaemonKimiWebApi MCP entries', () => {
       .mockResolvedValueOnce(envelope({ servers: [{ name: 'pg', transport: 'stdio', entry: config }], errors: [{ server: 'pg', code: 'unsupported-type', field: 'type', message: 'no sse' }] }))
       .mockResolvedValueOnce(envelope({ status: 'needs-auth', message: 'OAuth required', tool_count: 3 }))
       .mockResolvedValueOnce(envelope({ servers: [wireEntry] }))
-      .mockResolvedValueOnce(envelope({ ...wireEntry, enabled: false }));
+      .mockResolvedValueOnce(envelope({ ...wireEntry, enabled: false }))
+      .mockResolvedValueOnce(envelope({ servers: [wireEntry] }));
     vi.stubGlobal('fetch', request);
     const firstTrace = tracedRequests.length;
     const api = createApi();
@@ -971,6 +972,7 @@ describe('DaemonKimiWebApi MCP entries', () => {
     const tested = await api.testMcpEntry({ name: 'pg', entry: config, projectId: 'p-1' }, { signal: controller.signal });
     const saved = await api.saveMcpEntries(target, 'update', [{ name: 'pg', entry: config }]);
     const toggled = await api.setMcpEntryEnabled(target, 'pg', false);
+    await api.saveMcpEntries({ scope: 'global' }, 'create', [{ name: 'pg', entry: config }], { overwrite: true });
 
     const calls = request.mock.calls.map(([url, init]) => ({ url, body: JSON.parse(init.body) }));
     expect(calls).toEqual([
@@ -979,6 +981,7 @@ describe('DaemonKimiWebApi MCP entries', () => {
       { url: 'http://daemon.test/api/v1/mcp/entries:test', body: { name: 'pg', entry: config, project_id: 'p-1' } },
       { url: 'http://daemon.test/api/v1/mcp/entries:save', body: { target: { scope: 'project', project_id: 'p-1' }, mode: 'update', servers: [{ name: 'pg', entry: config }] } },
       { url: 'http://daemon.test/api/v1/mcp/entries:set-enabled', body: { target: { scope: 'project', project_id: 'p-1' }, name: 'pg', enabled: false } },
+      { url: 'http://daemon.test/api/v1/mcp/entries:save', body: { target: { scope: 'global' }, mode: 'create', servers: [{ name: 'pg', entry: config }], overwrite: true } },
     ]);
     expect(content).toEqual({ name: 'pg', scope: 'project', configPath: '/repo/.mcp.json', entry: config });
     expect(parsed.errors[0]?.code).toBe('unsupported-type');

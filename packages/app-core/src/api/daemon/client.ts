@@ -63,6 +63,9 @@ import type {
   AppSkillActivationOptions,
   AppSkillEntriesQuery,
   AppSkillEntry,
+  AppSkillFileContent,
+  AppSkillFileEntry,
+  AppSkillFileTarget,
   AppSshConfigHosts,
   AppProviderCopyResult,
   AppWorkspace,
@@ -275,6 +278,8 @@ import type {
   WireSessionsPage,
   WireBatchSessionResponse,
   WireSkillEntry,
+  WireSkillFileContent,
+  WireSkillFileEntry,
   WireWorkspace,
   WireLogoutResult,
   WireSessionRatingResult,
@@ -1169,6 +1174,29 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return this.http.post<{ ok: true }>('/skills:delete', { path });
   }
 
+  async listSkillFiles(target: AppSkillFileTarget): Promise<AppSkillFileEntry[]> {
+    const data = await this.http.get<{ files: WireSkillFileEntry[] }>('/skills:files', {
+      path: target.path,
+      builtin: target.builtin,
+    });
+    return data.files;
+  }
+
+  async readSkillFile(target: AppSkillFileTarget, file: string): Promise<AppSkillFileContent> {
+    const data = await this.http.get<WireSkillFileContent>('/skills:file', {
+      path: target.path,
+      builtin: target.builtin,
+      file,
+    });
+    return {
+      path: data.path,
+      content: data.content,
+      encoding: data.encoding,
+      isBinary: data.is_binary,
+      size: data.size,
+    };
+  }
+
   private toAppSkills(skills: WireSkillDescriptor[] | undefined): AppSkill[] {
     const uiMode = this.opts.identity.clientUiMode;
     return (skills ?? [])
@@ -1268,10 +1296,13 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return (data.entries ?? []).map(toAppPluginMarketplaceEntry);
   }
 
-  async installPlugin(input: string | { marketplaceId: string; expectedVersion?: string; expectedSha256?: string }): Promise<AppPluginSummary> {
+  async installPlugin(
+    input: string | { marketplaceId: string; expectedVersion?: string; expectedSha256?: string },
+    options?: { overwrite?: boolean },
+  ): Promise<AppPluginSummary> {
     const body: Record<string, unknown> =
       typeof input === 'string'
-        ? { source: input }
+        ? { source: input, ...(options?.overwrite === true ? { overwrite: true } : {}) }
         : {
             marketplace_id: input.marketplaceId,
             ...(input.expectedVersion === undefined ? {} : { expected_version: input.expectedVersion }),
@@ -1402,11 +1433,13 @@ export class DaemonKimiWebApi implements KimiWebApi {
     target: AppMcpEditTarget,
     mode: 'create' | 'update',
     servers: readonly { name: string; entry: AppMcpEntryConfig }[],
+    options?: { overwrite?: boolean },
   ): Promise<AppMcpEntry[]> {
     const data = await this.http.post<{ servers: WireMcpEntry[] }>('/mcp/entries:save', {
       target: toWireMcpEditTarget(target),
       mode,
       servers,
+      ...(options?.overwrite === true ? { overwrite: true } : {}),
     }, { sensitive: true });
     return (data.servers ?? []).map(toAppMcpEntry);
   }

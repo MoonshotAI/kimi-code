@@ -728,6 +728,13 @@ export function toAppCapabilityStatus(wire: WireCapabilityStatus): AppCapability
     displayName: wire.display_name,
     description: wire.description,
     supported: wire.supported,
+    ...(wire.unsupported_reason === undefined
+      ? {}
+      : {
+          unsupportedReason: wire.unsupported_reason.code === 'macos-version'
+            ? { code: 'macos-version', minVersion: wire.unsupported_reason.min_version ?? '' }
+            : { code: wire.unsupported_reason.code },
+        }),
     state: wire.state,
     version: wire.version,
     steps: wire.steps,
@@ -748,6 +755,18 @@ export function toAppSkillEntry(wire: WireSkillEntry): AppSkillEntry {
     enabled: wire.enabled,
     toggleable: wire.toggleable,
     ...(wire.type === undefined ? {} : { type: wire.type }),
+    ...(wire.overridden_by === undefined
+      ? {}
+      : {
+          overriddenBy: {
+            source: wire.overridden_by.source,
+            ...(wire.overridden_by.scope === undefined ? {} : { scope: wire.overridden_by.scope }),
+            ...(wire.overridden_by.project_id === undefined ? {} : { projectId: wire.overridden_by.project_id }),
+            ...(wire.overridden_by.plugin === undefined
+              ? {}
+              : { plugin: { id: wire.overridden_by.plugin.id, name: wire.overridden_by.plugin.name } }),
+          },
+        }),
   };
 }
 
@@ -912,6 +931,7 @@ export function toAppMcpEntry(wire: WireMcpEntry): AppMcpEntry {
     enabled: wire.enabled,
     editable: wire.editable,
     managed: wire.managed,
+    ...(wire.overridden_by === undefined ? {} : { overriddenBy: { source: wire.overridden_by.source } }),
   };
 }
 

@@ -1171,6 +1171,13 @@ export type AppSkillEntrySource = 'custom' | 'plugin' | 'builtin';
 
 export type AppSkillEntryScope = 'global' | 'project';
 
+export interface AppSkillOverride {
+  source: AppSkillEntrySource;
+  scope?: AppSkillEntryScope;
+  projectId?: string;
+  plugin?: { id: string; name: string };
+}
+
 export interface AppSkillEntry {
   name: string;
   description: string;
@@ -1183,12 +1190,30 @@ export interface AppSkillEntry {
   enabled: boolean;
   toggleable: boolean;
   type?: string;
+  overriddenBy?: AppSkillOverride;
 }
 
 export interface AppSkillEntriesQuery {
   sources?: readonly AppSkillEntrySource[];
   scopes?: readonly AppSkillEntryScope[];
   projectId?: string;
+}
+
+export type AppSkillFileTarget =
+  | { path: string; builtin?: never }
+  | { builtin: string; path?: never };
+
+export interface AppSkillFileEntry {
+  path: string;
+  kind: 'file' | 'directory';
+}
+
+export interface AppSkillFileContent {
+  path: string;
+  content: string;
+  encoding: 'utf-8' | 'base64';
+  isBinary: boolean;
+  size: number;
 }
 
 export type AppCapabilityId = 'kimi-cu' | 'kimi-webbridge';
@@ -1215,12 +1240,19 @@ export interface AppCapabilityInstallOptions {
   stopRunningProcesses?: boolean;
 }
 
+export type AppCapabilityUnsupportedReason =
+  | { code: 'macos' }
+  | { code: 'macos-version'; minVersion: string }
+  | { code: 'windows-x64' }
+  | { code: 'platform' };
+
 export interface AppCapabilityStatus {
   id: string;
   pluginId?: string;
   displayName: string;
   description: string;
   supported: boolean;
+  unsupportedReason?: AppCapabilityUnsupportedReason;
   state: AppCapabilityReadiness;
   version?: string;
   steps: AppCapabilityStep[];
@@ -1312,6 +1344,10 @@ export type AppMcpEntryTransport = 'stdio' | 'http' | 'sse';
 
 export type AppMcpEntryConfig = Readonly<Record<string, unknown>>;
 
+export interface AppMcpOverride {
+  source: 'managed';
+}
+
 export interface AppMcpEntry {
   name: string;
   source: AppMcpEntrySource;
@@ -1326,6 +1362,7 @@ export interface AppMcpEntry {
   enabled: boolean;
   editable: boolean;
   managed: boolean;
+  overriddenBy?: AppMcpOverride;
 }
 
 export interface AppMcpEntriesQuery {
@@ -1606,6 +1643,8 @@ export interface KimiWebApi {
   listSkillEntries(query?: AppSkillEntriesQuery, options?: ReadRequestOptions): Promise<AppSkillEntry[]>;
   setSkillEntryEnabled(path: string, enabled: boolean): Promise<AppSkillEntry>;
   deleteSkillEntry(path: string): Promise<{ ok: true }>;
+  listSkillFiles(target: AppSkillFileTarget): Promise<AppSkillFileEntry[]>;
+  readSkillFile(target: AppSkillFileTarget, file: string): Promise<AppSkillFileContent>;
   activateSkill(sessionId: string, skillName: string, args?: string, attachments?: AppSkillAttachment[], options?: AppSkillActivationOptions): Promise<{ activated: true; skillName: string }>;
   listCapabilities(): Promise<AppCapabilityStatus[]>;
   getCapability(capabilityId: string): Promise<AppCapabilityStatus>;
@@ -1615,7 +1654,10 @@ export interface KimiWebApi {
   getPluginInfo(pluginId: string, locale?: string): Promise<AppPluginCapabilities>;
   previewPlugin(input: { marketplaceId: string; expectedVersion?: string; expectedSha256?: string; locale?: string }): Promise<AppPluginCapabilities>;
   listPluginMarketplace(): Promise<AppPluginMarketplaceEntry[]>;
-  installPlugin(input: string | { marketplaceId: string; expectedVersion?: string; expectedSha256?: string }): Promise<AppPluginSummary>;
+  installPlugin(
+    input: string | { marketplaceId: string; expectedVersion?: string; expectedSha256?: string },
+    options?: { overwrite?: boolean },
+  ): Promise<AppPluginSummary>;
   setPluginEnabled(pluginId: string, enabled: boolean): Promise<{ ok: true }>;
   removePlugin(pluginId: string): Promise<{ ok: true }>;
   reloadPlugins(): Promise<{ ok: true }>;
@@ -1636,6 +1678,7 @@ export interface KimiWebApi {
     target: AppMcpEditTarget,
     mode: 'create' | 'update',
     servers: readonly { name: string; entry: AppMcpEntryConfig }[],
+    options?: { overwrite?: boolean },
   ): Promise<AppMcpEntry[]>;
   setMcpEntryEnabled(target: AppMcpEditTarget, name: string, enabled: boolean): Promise<AppMcpEntry>;
   deleteMcpEntry(target: AppMcpEditTarget, name: string): Promise<{ ok: true }>;

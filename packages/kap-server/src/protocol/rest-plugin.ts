@@ -103,7 +103,7 @@ export const listPluginsResponseSchema = z.object({
 export type ListPluginsResponse = z.infer<typeof listPluginsResponseSchema>;
 
 export const installPluginRequestSchema = z.union([
-  z.object({ source: z.string().min(1) }).strict(),
+  z.object({ source: z.string().min(1), overwrite: z.boolean().optional() }).strict(),
   z
     .object({
       marketplace_id: z.string().min(1),
@@ -113,6 +113,11 @@ export const installPluginRequestSchema = z.union([
     .strict(),
 ]);
 export type InstallPluginRequest = z.infer<typeof installPluginRequestSchema>;
+
+export const pluginAlreadyInstalledDetailsSchema = z.object({
+  plugin_id: z.string(),
+  display_name: z.string(),
+});
 
 export const pluginMarketplaceLocalizedTextSchema = z.object({
   display_name: z.string().optional(),

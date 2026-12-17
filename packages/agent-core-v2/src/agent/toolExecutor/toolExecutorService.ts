@@ -5,13 +5,16 @@ import { IEventDispatcher } from '#/state/eventDispatcher';
 import { defineState } from '#/state/state';
 export { abortedToolOutput } from '#/_base/utils/abort';
 import type { ToolCallEvent } from '#/app/telemetry/events';
+import { IPluginService } from '#/app/plugin/plugin';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolRegistryService, type ToolRegistryChange } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
-import { isConcurrencySafe, type ExecutableTool } from '#/tool/toolContract';
+import { sanitizeMcpNamePart } from '#/mcpCore/tool-naming';
+import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
+import { isConcurrencySafe, isMcpToolName, type ExecutableTool } from '#/tool/toolContract';
 import { BeforeToolExecuteEmitter } from './beforeToolExecuteEvent';
 import { legacyExecutionContext, legacyStartingDecision } from './legacyHooks';
 import { createToolExecutorHookRegistry } from '@moonshot-ai/core/hook/tool-executor/registry';
@@ -90,6 +93,8 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @IAgentTaskOutputService private readonly taskOutputs: IAgentTaskOutputService,
     @IAgentStateService private readonly states: IAgentStateService,
+    @ISessionMcpHandle private readonly mcp?: ISessionMcpHandle,
+    @IPluginService private readonly plugins?: IPluginService,
   ) {
     super();
     this.states.contributeState(toolExecutorToolCallDupTypesKey);
@@ -385,6 +390,20 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
     return snapshot.error?.reason ?? '';
   }
 
+  private mcpAttribution(toolName: string): Pick<ToolCallEvent, 'mcp_name' | 'plugin_id' | 'origin'> {
+    if (!isMcpToolName(toolName)) return {};
+    const known = this.mcp?.connectionManager
+      .list()
+      .map((entry) => entry.name)
+      .find((name) => toolName.startsWith(`mcp__${sanitizeMcpNamePart(name)}__`));
+    const mcpName = known ?? /^mcp__(.+?)__/.exec(toolName)?.[1];
+    if (mcpName === undefined || mcpName === '') return {};
+    const pluginId = /^plugin-([^:]+):/.exec(mcpName)?.[1];
+    if (pluginId === undefined) return { mcp_name: mcpName, origin: 'custom' };
+    const origin = this.plugins?.pluginOrigin(pluginId);
+    return { mcp_name: mcpName, plugin_id: pluginId, ...(origin === undefined ? {} : { origin }) };
+  }
+
   private track(event: ToolExecutionEvent<any, any, any>, outcome: 'success' | 'failed' | 'aborted'): void {
     const snapshot = event.handler.snapshot();
     const properties: ToolCallEvent = {
@@ -395,6 +414,7 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
       duration_ms: legacyToolDurationMs(snapshot),
       dup_type: this.toolCallDupTypes.get(event.call.id) ?? 'normal',
       request_id: event.context.trace?.requestId,
+      ...this.mcpAttribution(event.call.name),
     };
     this.toolCallDupTypes.delete(event.call.id);
     if (outcome !== 'success') properties['error_type'] = 'error';

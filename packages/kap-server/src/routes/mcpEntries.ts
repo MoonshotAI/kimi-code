@@ -77,7 +77,7 @@ export function registerMcpEntriesRoutes(app: McpEntriesRouteHost, core: Scope):
       success: { data: listMcpEntriesResponseSchema },
       errors: readErrors,
       description:
-        'List MCP server entries as written in configuration files. `source` (custom | plugin | managed) is where an entry comes from; `scope` (global | project) is where it applies: custom + global is the user `mcp.json`, custom + project is a trusted project\'s `.mcp.json` and `.kimi-code/mcp.json` merged as sessions do, plugin and managed entries are global. Both are repeatable filters (OR within a field, AND across fields); omitting both returns everything, including every trusted local project. `project_id` narrows project-scope entries to one project and does not filter global ones. Unlike `/mcp/servers`, same-named servers from different scopes are all listed. Secrets are not included; use `/mcp/entries:read` to edit one entry.',
+        'List MCP server entries as written in configuration files. `source` (custom | plugin | managed) is where an entry comes from; `scope` (global | project) is where it applies: custom + global is the user `mcp.json`, custom + project is a trusted project\'s `.mcp.json` and `.kimi-code/mcp.json` merged as sessions do, plugin and managed entries are global. Both are repeatable filters (OR within a field, AND across fields); omitting both returns everything, including every trusted local project. `project_id` narrows project-scope entries to one project and does not filter global ones. Unlike `/mcp/servers`, same-named servers from different scopes are all listed; a custom entry shadowed by a same-named managed server carries `overridden_by`. Secrets are not included; use `/mcp/entries:read` to edit one entry.',
       tags: ['mcp'],
       operationId: 'listMcpEntries',
     },
@@ -204,7 +204,7 @@ export function registerMcpEntriesRoutes(app: McpEntriesRouteHost, core: Scope):
       success: { data: saveMcpEntriesResponseSchema },
       errors: writeErrors,
       description:
-        'Create (one or more, all-or-nothing) or update (exactly one, no rename) MCP server entries in the target file, written exactly as given. Creating checks names across global, managed, plugin and every trusted project (`40944` lists the conflicts). This does not probe the servers.',
+        'Create (one or more, all-or-nothing) or update (exactly one, no rename) MCP server entries in the target file, written exactly as given. Creating rejects names that already exist in the target scope\'s own config files (`40944` lists the conflicts) unless `overwrite` is true, which replaces those entries in place; same-named plugin, managed or other-scope servers do not block creation. This does not probe the servers.',
       tags: ['mcp'],
       operationId: 'saveMcpEntries',
     },
@@ -214,6 +214,7 @@ export function registerMcpEntriesRoutes(app: McpEntriesRouteHost, core: Scope):
           await resolveTarget(req.body.target),
           req.body.mode,
           req.body.servers.map((server) => ({ name: server.name, entry: server.entry })),
+          { overwrite: req.body.overwrite === true },
         );
         reply.send(okEnvelope({ servers: saved.map(toEntryWire) }, req.id));
       } catch (error) {
@@ -293,6 +294,7 @@ function toEntryWire(entry: McpEntry): McpEntryWire {
     enabled: entry.enabled,
     editable: entry.editable,
     managed: entry.managed,
+    ...(entry.overriddenBy === undefined ? {} : { overridden_by: { source: entry.overriddenBy.source } }),
   };
 }
 

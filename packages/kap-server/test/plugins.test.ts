@@ -602,7 +602,7 @@ describe('server-v2 /api/v1 plugins', () => {
         if (frame.type !== undefined) types.push(frame.type);
       });
       const source = await makePluginDir('demo-plugin', '1.0.0');
-      await call('POST', '/api/v1/plugins', { source });
+      await call('POST', '/api/v1/plugins', { source, overwrite: true });
       await vi.waitFor(() => expect(types).toContain('invalidated'));
       await call('POST', '/api/v1/plugins/demo-plugin:remove');
       await vi.waitFor(() => {
@@ -1109,6 +1109,29 @@ describe('server-v2 /api/v1 plugins', () => {
     expect(archiveRequests()).toEqual([]);
   });
 
+  it('rejects a custom install with a duplicate plugin id unless overwrite is true', async () => {
+    const first = await makePluginDir('dup-plugin', '1.0.0');
+    const second = await makePluginDir('dup-plugin', '2.0.0');
+
+    const installed = await call<{ id: string; version?: string }>('POST', '/api/v1/plugins', { source: first });
+    expect(installed.body.code).toBe(0);
+
+    const conflict = await call<null>('POST', '/api/v1/plugins', { source: second });
+    expect(conflict.body.code).toBe(40947);
+    expect((conflict.body as { details?: unknown }).details).toEqual({
+      plugin_id: 'dup-plugin',
+      display_name: 'dup-plugin',
+    });
+
+    const overwritten = await call<{ id: string; version?: string }>('POST', '/api/v1/plugins', {
+      source: second,
+      overwrite: true,
+    });
+    expect(overwritten.body.code).toBe(0);
+    expect(overwritten.body.data).toMatchObject({ id: 'dup-plugin', version: '2.0.0' });
+    expect((await call('POST', '/api/v1/plugins/dup-plugin:remove')).body.code).toBe(0);
+  });
+
   it('installs a marketplace snapshot and converts origins across reinstalls', async () => {
     const archive = useDemoArtifact();
     const installed = await call<{
@@ -1138,7 +1161,7 @@ describe('server-v2 /api/v1 plugins', () => {
     const customInstall = await call<{ origin: string; catalog_id?: string; installed_at: string }>(
       'POST',
       '/api/v1/plugins',
-      { source: customSource },
+      { source: customSource, overwrite: true },
     );
     expect(customInstall.body.data).toMatchObject({
       origin: 'custom',

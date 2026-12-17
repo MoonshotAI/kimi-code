@@ -98,6 +98,8 @@ import type {
   sessionWorkspaceGroupSchema,
   sessionWorktreeSchema,
   skillEntrySchema,
+  skillFileContentSchema,
+  skillFileEntrySchema,
   sshConfigHostsResponseSchema,
   taskEventMessageSchema,
   taskListMessageSchema,
@@ -365,6 +367,8 @@ export type WireCapabilityInstallProgress = z.infer<typeof capabilityInstallProg
 export type WireCapabilityStatus = z.infer<typeof capabilityStatusSchema>;
 
 export type WireSkillEntry = z.infer<typeof skillEntrySchema>;
+export type WireSkillFileEntry = z.infer<typeof skillFileEntrySchema>;
+export type WireSkillFileContent = z.infer<typeof skillFileContentSchema>;
 
 export type WirePluginSummary = z.infer<typeof pluginSummarySchema>;
 
@@ -398,6 +402,7 @@ export interface WireMcpEntry {
   enabled: boolean;
   editable: boolean;
   managed: boolean;
+  overridden_by?: { source: 'managed' };
 }
 
 export type WireMcpEditTarget =

@@ -28,6 +28,7 @@ import { ErrorCode } from '../protocol/error-codes';
 import {
   installPluginRequestSchema,
   listPluginsResponseSchema,
+  pluginAlreadyInstalledDetailsSchema,
   pluginCapabilitiesSchema,
   pluginInfoSchema,
   pluginMarketplaceResponseSchema,
@@ -263,7 +264,6 @@ export function registerPluginsRoutes(
           marketplaceIsDefault ? CAPABILITY_ROW_IDS[entry.id] : undefined;
         const capability = capabilities.find(
           (descriptor) =>
-            descriptor.supported &&
             descriptor.id === capabilityId &&
             descriptor.pluginId === entry.id,
         );
@@ -416,8 +416,10 @@ export function registerPluginsRoutes(
         [ErrorCode.FS_PATH_NOT_FOUND]: {},
         [ErrorCode.PLUGIN_NOT_FOUND]: {},
         [ErrorCode.PLUGIN_CATALOG_CHANGED]: {},
+        [ErrorCode.PLUGIN_ALREADY_INSTALLED]: { detailsSchema: pluginAlreadyInstalledDetailsSchema },
       },
-      description: 'Install a custom plugin or a marketplace entry at an expected version',
+      description:
+        'Install a custom plugin or a marketplace entry at an expected version. Custom `source` installs fail with `40947` (details name the installed plugin) when a plugin with the same ID is already installed, unless `overwrite` is true.',
       tags: ['plugins'],
       operationId: 'installPlugin',
     },
@@ -425,7 +427,7 @@ export function registerPluginsRoutes(
       try {
         const input =
           'source' in req.body
-            ? { source: req.body.source }
+            ? { source: req.body.source, rejectIfInstalled: req.body.overwrite !== true }
             : {
                 marketplaceId: req.body.marketplace_id,
                 expectedVersion: req.body.expected_version,
@@ -514,14 +516,25 @@ const PLUGIN_ERROR_MAP: Readonly<Record<string, ErrorCode>> = {
   [PluginErrors.codes.PLUGIN_NOT_FOUND]: ErrorCode.PLUGIN_NOT_FOUND,
   [PluginErrors.codes.PLUGIN_LOAD_FAILED]: ErrorCode.VALIDATION_FAILED,
   [PluginErrors.codes.PLUGIN_CATALOG_CHANGED]: ErrorCode.PLUGIN_CATALOG_CHANGED,
+  [PluginErrors.codes.PLUGIN_ALREADY_INSTALLED]: ErrorCode.PLUGIN_ALREADY_INSTALLED,
   [ManagedPolicyErrors.codes.MANAGED_POLICY_BLOCKED]: ErrorCode.VALIDATION_FAILED,
   [DomainErrorCodes.VALIDATION_FAILED]: ErrorCode.VALIDATION_FAILED,
   [DomainErrorCodes.FS_PATH_NOT_FOUND]: ErrorCode.FS_PATH_NOT_FOUND,
 };
 
+function alreadyInstalledDetails(details: unknown): { plugin_id: string; display_name: string } | undefined {
+  if (typeof details !== 'object' || details === null) return undefined;
+  const { pluginId, displayName } = details as { pluginId?: unknown; displayName?: unknown };
+  if (typeof pluginId !== 'string') return undefined;
+  return { plugin_id: pluginId, display_name: typeof displayName === 'string' ? displayName : pluginId };
+}
+
 function mapPluginError(error: unknown, requestId: string) {
   const mapped = isError2(error) ? PLUGIN_ERROR_MAP[error.code] : undefined;
   if (mapped !== undefined && isError2(error)) {
+    if (mapped === ErrorCode.PLUGIN_ALREADY_INSTALLED) {
+      return errEnvelope(mapped, error.message, requestId, alreadyInstalledDetails(error.details));
+    }
     return errEnvelope(mapped, error.message, requestId);
   }
   return errEnvelope(

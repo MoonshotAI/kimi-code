@@ -723,6 +723,48 @@ describe('server-v2 /api/v1 skills', () => {
       const rejected = await postJson<null>('/api/v1/skills:delete', { path: builtin.path ?? 'builtin' });
       expect([40001, 40415]).toContain(rejected.body.code);
     });
+
+    it('lists and reads files inside a skill directory and rejects invalid targets or escapes', async () => {
+      const path = await seedGlobalSkill('e2e-entry-files');
+      await mkdir(join(home as string, 'skills', 'e2e-entry-files', 'references'), { recursive: true });
+      await writeFile(join(home as string, 'skills', 'e2e-entry-files', 'references', 'checklist.md'), '# Checklist\n');
+
+      const listed = await getJson<{ files: { path: string; kind: string }[] }>(
+        `/api/v1/skills:files?path=${encodeURIComponent(path)}`,
+      );
+      expect(listed.body.code).toBe(0);
+      expect(listed.body.data.files).toEqual([
+        { path: 'SKILL.md', kind: 'file' },
+        { path: 'references', kind: 'directory' },
+        { path: 'references/checklist.md', kind: 'file' },
+      ]);
+
+      const read = await getJson<{ content: string; encoding: string; is_binary: boolean }>(
+        `/api/v1/skills:file?path=${encodeURIComponent(path)}&file=references%2Fchecklist.md`,
+      );
+      expect(read.body).toMatchObject({
+        code: 0,
+        data: { path: 'references/checklist.md', content: '# Checklist\n', encoding: 'utf-8', is_binary: false },
+      });
+
+      const escaped = await getJson<null>(
+        `/api/v1/skills:file?path=${encodeURIComponent(path)}&file=..%2F..%2Fconfig.toml`,
+      );
+      expect(escaped.body.code).toBe(40001);
+      const missingTarget = await getJson<null>('/api/v1/skills:files');
+      expect(missingTarget.body.code).toBe(40001);
+    });
+
+    it('lists and reads a built-in skill as a single SKILL.md', async () => {
+      const listed = await getJson<{ files: { path: string; kind: string }[] }>(
+        '/api/v1/skills:files?builtin=write-goal',
+      );
+      expect(listed.body).toMatchObject({ code: 0, data: { files: [{ path: 'SKILL.md', kind: 'file' }] } });
+
+      const read = await getJson<{ content: string }>('/api/v1/skills:file?builtin=write-goal&file=SKILL.md');
+      expect(read.body.code).toBe(0);
+      expect(read.body.data.content.startsWith('---\nname: write-goal\n')).toBe(true);
+    });
   });
 
   describe('GET /api/v1/workspaces/{wid}/skills', () => {
