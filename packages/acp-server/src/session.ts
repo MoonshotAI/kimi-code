@@ -176,6 +176,7 @@ export class AcpSession {
   private readonly agentStartedTurnIds = new Set<number>();
   private readonly pendingPromptAborts = new Set<{ aborted: boolean }>();
   private readonly subscriptions: IDisposable[] = [];
+  private readonly streamAttempts = new Map<string, number>();
   private readonly toolCallStreamArgs = new Map<string, { args: string }>();
   private readonly toolStatuses = new Map<string, string>();
   private readonly toolLocations = new Map<string, ToolCallLocation[]>();
@@ -271,6 +272,22 @@ export class AcpSession {
           'Compaction is blocked by the current turn; retry when the turn is idle.',
         );
       }),
+      events.on('warning', (event) => {
+        if (event.code !== 'auto_review_unavailable') return;
+        if (this.notices) {
+          this.emit({
+            sessionId: this.sessionId,
+            update: {
+              sessionUpdate: 'notice',
+              severity: 'warning',
+              title: 'Tool approval review unavailable',
+              description: event.message,
+            },
+          });
+          return;
+        }
+        this.emitLocalChunk(`\n\nWarning: ${event.message}\n\n`);
+      }),
     );
     const bus = this.resolveMainAgentBus(this.sessionId);
     if (bus === undefined) {
@@ -280,6 +297,24 @@ export class AcpSession {
       onCoreLoopEvent(bus, 'llm.delta.part', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
           this.onStreamPart(event);
+        });
+      }),
+      onCoreLoopEvent(bus, 'llm.retry', (event) => {
+        this.dispatchTurnEvent(event.turnId, () => {
+          const key = `${event.turnId}:${event.step}`;
+          this.streamAttempts.set(key, (this.streamAttempts.get(key) ?? 0) + 1);
+        });
+      }),
+      onCoreLoopEvent(bus, 'step.ended', (event) => {
+        this.dispatchTurnEvent(event.turnId, () => {
+          this.streamAttempts.delete(`${event.turnId}:${event.step}`);
+        });
+      }),
+      onCoreLoopEvent(bus, 'turn.ended', (event) => {
+        this.dispatchTurnEvent(event.turnId, () => {
+          for (const key of this.streamAttempts.keys()) {
+            if (key.startsWith(`${event.turnId}:`)) this.streamAttempts.delete(key);
+          }
         });
       }),
     );
@@ -332,6 +367,7 @@ export class AcpSession {
     }
     this.interactionBridge.dispose();
     this.liveOutput.dispose();
+    this.streamAttempts.clear();
     for (const subscription of this.subscriptions.splice(0)) {
       subscription.dispose();
     }
@@ -724,14 +760,16 @@ export class AcpSession {
   }
 
   private onStreamPart(event: Extract<LoopEmitted, { type: 'llm.delta.part' }>): void {
-    const { turnId, block, part } = event;
+    const { turnId, step, block, part } = event;
+    const attempt = this.streamAttempts.get(`${turnId}:${step}`) ?? 0;
+    const suffix = attempt === 0 ? '' : `_${attempt}`;
     if (part.type === 'text') {
       this.emit(assistantDeltaToSessionUpdate(this.sessionId, {
         type: 'assistant.delta',
         turnId,
         delta: part.text,
         block,
-      }));
+      }, `msg_${turnId}_${step}${suffix}`));
       return;
     }
     if (part.type === 'think') {
@@ -741,7 +779,7 @@ export class AcpSession {
         turnId,
         delta: part.think,
         block,
-      }));
+      }, `thought_${turnId}_${step}${suffix}_${block ?? 0}`));
       return;
     }
     const toolCall = this.streamToolCallDelta(event);

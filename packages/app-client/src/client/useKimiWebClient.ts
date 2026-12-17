@@ -1802,11 +1802,6 @@ const status = computed<ConversationStatus>(() => {
   };
 });
 
-const sessionCost = computed<number>(() => {
-  const activeSession = sessionsStore().sessions.find((s) => s.id === sessionsStore().activeSessionId);
-  return activeSession?.usage.totalCostUsd ?? 0;
-});
-
 const presetCatalogProviders = computed<AppCatalogProvider[]>(() => modelsStore().catalogProviders);
 const presetCatalogState = computed(() => modelsStore().catalogState);
 const managedProviderStatus = computed<string | null>(() => authStore().managedProviderStatus);
@@ -2933,7 +2928,6 @@ export function useKimiWebClient() {
     compaction,
     status,
     unavailableModelBySession: computed(() => sessionRuntimeStore().unavailableModelBySession),
-    sessionCost,
     changes,
     gitInfo,
     pendingApprovals,
