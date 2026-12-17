@@ -10,9 +10,9 @@ import {
   IManagedPolicyService,
   isPluginAllowedByPolicy,
 } from '#/app/managedPolicy/managedPolicy';
-import { IPluginService } from '#/app/plugin/plugin';
-import { IPluginMarketplaceService } from '#/app/plugin/marketplaceService';
-import { normalizePluginId } from '#/app/plugin/types';
+import { IPluginService } from '#/features/plugin/app/plugin';
+import { IPluginMarketplaceService } from '#/features/plugin/app/marketplaceService';
+import { normalizePluginId } from '#/features/plugin/app/types';
 import { IRegionService } from '#/app/region/region';
 import { IHostProcessService } from '#/os/interface/hostProcess';
 

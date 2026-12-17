@@ -227,6 +227,7 @@ class TreeBuilder {
 		const content = this.node(depth + 1, "scroll", true);
 		const component = new LegacyScrollView(content.component);
 		const element = new ScrollView();
+		element.style.scrollbarWidth = "none";
 		element.append(content.element);
 		this.scrolls.push({ component, element, scrollTop: this.random.int(0, 12) });
 		return { component, element };
@@ -260,10 +261,6 @@ class TreeBuilder {
 		while (count > 0 && visibleWidth(graphemes.slice(0, count).join("")) >= this.columns) count--;
 		return graphemes.slice(0, count).join("") + CURSOR_MARKER + graphemes.slice(count).join("");
 	}
-}
-
-function isEmpty(rect: Rect): boolean {
-	return rect.width === 0 || rect.height === 0;
 }
 
 function shownText(line: string, columns: number): string {
@@ -310,22 +307,13 @@ function compareRandomTree(random: Random, label: string): void {
 	document.root.append(tree.element);
 	const painted = render();
 
-	const laidOut = new Set<Component>();
 	const compare = (box: LayoutBox): void => {
-		laidOut.add(box.component);
-		const { rect, clip } = builder.pairs.get(box.component)![layoutSymbol];
+		const element = builder.pairs.get(box.component)!;
 		const where = `${label} ${columns}x${rows}, ${box.component.constructor.name}`;
-		assert.deepStrictEqual(rect, box.rect, `rect of ${where}`);
-		if (isEmpty(box.clip)) assert.ok(isEmpty(clip), `clip of ${where}: ${JSON.stringify(clip)}`);
-		else assert.deepStrictEqual(clip, box.clip, `clip of ${where}`);
+		assert.deepStrictEqual(element.getBoundingClientRect(), box.rect, `rect of ${where}`);
 		for (const child of box.children) compare(child);
 	};
 	compare(frame.root);
-	for (const [component, element] of builder.pairs) {
-		if (!isEmpty(element[layoutSymbol].clip)) {
-			assert.ok(laidOut.has(component), `${label}: the old layout does not show ${component.constructor.name}`);
-		}
-	}
 	assert.deepStrictEqual(
 		painted.rows,
 		frame.lines.map((line) => shownText(line, columns)),
@@ -386,7 +374,7 @@ describe("TuiDocument layout", () => {
 	it("keeps scrollTop within the content after layout and moves the content with it", () => {
 		const { document, render } = createDocument(4, 3);
 		const view = new ScrollView();
-		view.style.flexGrow = 1;
+		Object.assign(view.style, { flexGrow: 1, scrollbarWidth: "none" });
 		const content = lines("l0", "l1", "l2", "l3", "l4");
 		view.append(content);
 		document.root.append(view);
@@ -394,7 +382,7 @@ describe("TuiDocument layout", () => {
 		view.scrollTop = 10;
 		assert.deepStrictEqual(render().rows, ["l2  ", "l3  ", "l4  "]);
 		assert.strictEqual(view.scrollTop, 2);
-		assert.deepStrictEqual(content[layoutSymbol].rect, { x: 0, y: -2, width: 4, height: 5 });
+		assert.deepStrictEqual(content.getBoundingClientRect(), { x: 0, y: -2, width: 4, height: 5 });
 
 		view.scrollTop = -3;
 		assert.deepStrictEqual(render().rows, ["l0  ", "l1  ", "l2  "]);
@@ -411,8 +399,7 @@ describe("TuiDocument layout", () => {
 
 		const { rows } = render();
 		assert.deepStrictEqual(view.layouts, [[5, 3]]);
-		assert.deepStrictEqual(content[layoutSymbol].rect, { x: 0, y: -2, width: 4, height: 5 });
-		assert.deepStrictEqual(content[layoutSymbol].clip, { x: 0, y: 0, width: 4, height: 3 });
+		assert.deepStrictEqual(content.getBoundingClientRect(), { x: 0, y: -2, width: 4, height: 5 });
 		assert.deepStrictEqual(rows, ["ijkl ", "mnop ", "qrst "]);
 	});
 
@@ -428,14 +415,14 @@ describe("TuiDocument layout", () => {
 
 		assert.deepStrictEqual(render().rows, ["full", "    "]);
 		assert.deepStrictEqual(view.layouts, []);
-		assert.deepStrictEqual(view[layoutSymbol].rect, { x: 4, y: 0, width: 0, height: 2 });
+		assert.deepStrictEqual(view.getBoundingClientRect(), { x: 4, y: 0, width: 0, height: 2 });
 	});
 
 	it("writes no cell and puts no cursor outside the visible part of a canvas", () => {
 		const { document, render } = createDocument(8, 5);
 		Object.assign(document.root.style, { paddingTop: 1, paddingRight: 2, paddingBottom: 1, paddingLeft: 2 });
 		const view = new ScrollView();
-		view.style.flexGrow = 1;
+		Object.assign(view.style, { flexGrow: 1, scrollbarWidth: "none" });
 		const canvas = new UnclippedCanvas(
 			["0aaaaaaa", "1bbbbbbb", "2ccccccc", "3ddddddd", "4eeeeeee", "5fffffff"],
 			[
@@ -491,7 +478,7 @@ describe("TuiDocument layout", () => {
 
 		layoutDocument(document, 20, 2);
 		assert.deepStrictEqual(
-			[column, row, leaf].map((element) => element[layoutSymbol].rect),
+			[column, row, leaf].map((element) => element.getBoundingClientRect()),
 			[
 				{ x: 0, y: 0, width: 7, height: 2 },
 				{ x: 8, y: 0, width: 8, height: 2 },

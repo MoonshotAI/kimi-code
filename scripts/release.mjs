@@ -29,9 +29,7 @@ if (command === 'check-cli-retry') {
   const tag = process.env.RELEASE_TAG;
   if (!cli || tag !== `${cli.name}@${cli.version}`) throw new Error('CLI tag does not match the release plan');
   if (!verifyTag(tag)) throw new Error(`Missing tag for ${tag}`);
-  const registryVersion = JSON.parse(execFileSync('npm', ['view', tag, 'version', '--json', '--registry=https://registry.npmjs.org', '--prefer-online'], { encoding: 'utf8' }));
-  if (registryVersion !== cli.version) throw new Error(`npm did not confirm ${tag}`);
-  const release = api(`releases/tags/${encodeURIComponent(tag)}`);
+  const release = JSON.parse(execFileSync('gh', ['release', 'view', tag, '--repo', repo, '--json', 'assets'], { encoding: 'utf8' }));
   const uploaded = new Set(release.assets.filter(asset => asset.state === 'uploaded' && asset.size > 0).map(asset => asset.name));
   const files = readdirSync('dist-native-release').filter(name => name.startsWith('kimi-code-'));
   if (files.length === 0) throw new Error('No native release files to upload');
@@ -48,6 +46,19 @@ if (command === 'plan-cli') {
     else if (ref.status !== 0) throw new Error(`Could not resolve ${name}`);
   }
   appendFileSync(process.env.GITHUB_OUTPUT, `tag=${tag}\ntargets=${JSON.stringify(SUPPORTED_TARGETS)}\n`);
+  process.exit(0);
+}
+if (command === 'prepare-cli') {
+  const tag = process.env.RELEASE_TAG;
+  if (!cli || tag !== `${cli.name}@${cli.version}`) throw new Error('CLI tag does not match the release plan');
+  if (!verifyTag(tag)) api('git/refs', ['-f', `ref=refs/tags/${tag}`, '-f', `sha=${sha}`]);
+  if (!findRelease(tag)) {
+    const changelog = readFileSync(`${cli.path}/CHANGELOG.md`, 'utf8');
+    const heading = `## ${cli.version}`;
+    const notes = changelog.split(/(?=^## )/m).find((section) => section.split(/\r?\n/, 1)[0] === heading);
+    if (!notes) throw new Error(`Missing changelog entry for ${tag}`);
+    execFileSync('gh', ['release', 'create', tag, '--repo', repo, '--verify-tag', '--draft', '--title', `Kimi Code CLI ${cli.version}`, '--notes-file', '-', ...(cli.version.includes('-') ? ['--prerelease'] : [])], { input: `${notes.trimEnd()}\n`, stdio: ['pipe', 'inherit', 'inherit'] });
+  }
   process.exit(0);
 }
 const packages = plan.packages.filter((pkg) => pkg.name === 'kimi-code-app');

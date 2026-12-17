@@ -30,7 +30,7 @@ import { useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core/compos
 import { resolvedBindingKeys, shortcutTooltip } from '../composables/useShortcuts';
 import { canOpenDirectoryInNative, openDirectoryInNative } from '../lib/nativeOpenIn';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { useSessionViews, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { usePluginsNavigation, useSessionViews, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import { sessionViewsStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { track } from '@moonshot-ai/app-client/contracts';
 import type { SessionCreatedSource } from '../../shared/track-events';
@@ -139,13 +139,15 @@ function onSearchButtonClick(): void {
   openSearch();
 }
 
+const { openPlugins, closePlugins } = usePluginsNavigation();
+
 function onPluginsClick(): void {
   if (client.mainView.value === 'plugins') {
-    client.closeMainView();
+    closePlugins();
     return;
   }
   track('plugin_manage_viewed', { source: 'sidebar' });
-  client.openMainView('plugins');
+  openPlugins();
 }
 
 const searchWorkspaces = computed(() => workspaceGroups.value.map((g) => g.workspace));

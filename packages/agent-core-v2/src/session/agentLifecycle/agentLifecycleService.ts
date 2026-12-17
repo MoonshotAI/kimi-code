@@ -46,7 +46,7 @@ import { closeTrailingOpenToolExchange } from '#/agent/contextMemory/openToolExc
 import { IAgentEnvironmentBindingSeed, IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import { EnvironmentSetBinding } from '#/agent/environmentBinding/environmentBindingOps';
 import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
-import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
+import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 import { IWireService } from '#/wire/wire';
 import { WireService } from '#/wire/wireService';
@@ -552,7 +552,9 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
     this.onWillCloseEmitter.fire(agent);
     const handle = managed.handle;
     const loop = handle.accessor.get(IAgentLoopService);
-    const compaction = handle.accessor.get(IAgentFullCompactionService).compacting;
+    const compactionService = handle.accessor.get(IAgentFullCompactionService);
+    compactionService.cancel();
+    const compaction = compactionService.compacting;
     const compactionSettled = compaction?.promise.catch(() => undefined) ?? Promise.resolve();
     const reason = abortError('Agent removed');
     if (compaction !== null && !compaction.abortController.signal.aborted) {

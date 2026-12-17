@@ -10,7 +10,6 @@ import { configModule } from './modules/config';
 import { environmentModule } from './modules/environment';
 import { featureModule } from './modules/features';
 import { loopModule } from './modules/loop';
-import { mcpModule } from './modules/mcp';
 import { mediaModule } from './modules/media';
 import { observabilityModule } from './modules/observability';
 import { permissionModule } from './modules/permission';
@@ -31,7 +30,6 @@ export function defaultComposition(options: IBootstrapOptions): CompositionPlan 
     modules: [
       environmentModule(),
       configModule(),
-      mcpModule(),
       mediaModule(),
       observabilityModule(),
       loopModule(),

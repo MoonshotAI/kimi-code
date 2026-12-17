@@ -1,11 +1,11 @@
 import { z } from 'zod';
 
 import { createDecorator } from '#/_base/di/instantiation';
-import { type AgentTool } from '#/tool/toolContract';
+import { type NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
+import type { BashPrepared } from './bashTool';
 
 export const DEFAULT_TIMEOUT_S = 60;
 export const MAX_TIMEOUT_S = 5 * 60;
-export const DEFAULT_BACKGROUND_TIMEOUT_S = 10 * 60;
 export const MAX_BACKGROUND_TIMEOUT_S = 24 * 60 * 60;
 
 function timeoutCapS(isBackground: boolean): number {
@@ -31,7 +31,7 @@ export const BashInputSchema = z
       .positive()
       .default(DEFAULT_TIMEOUT_S)
       .describe(
-        `Optional timeout in seconds for the command to execute. Foreground default ${String(DEFAULT_TIMEOUT_S)}s, max ${String(MAX_TIMEOUT_S)}s. Background default ${String(DEFAULT_BACKGROUND_TIMEOUT_S)}s, max ${String(MAX_BACKGROUND_TIMEOUT_S)}s. Ignored for background commands when disable_timeout=true.`,
+        `Optional timeout in seconds for the command to execute. Foreground default ${String(DEFAULT_TIMEOUT_S)}s, max ${String(MAX_TIMEOUT_S)}s. Background commands have no timeout by default; pass timeout on a run_in_background command to set a custom background limit (max ${String(MAX_BACKGROUND_TIMEOUT_S)}s).`,
       )
       .optional(),
     description: z
@@ -48,7 +48,7 @@ export const BashInputSchema = z
       .boolean()
       .optional()
       .describe(
-        'If true, do not apply a timeout to the command. Only applies when run_in_background is true.',
+        'If true, do not apply a timeout to a background command. Background commands already have no timeout by default, so this is only needed to override a configured timeout.',
       ),
   })
   .superRefine((val, ctx) => {
@@ -73,5 +73,5 @@ export const BashOutputSchema = z.object({
 export type BashInput = z.infer<typeof BashInputSchema>;
 export type BashOutput = z.infer<typeof BashOutputSchema>;
 
-export interface IBashTool extends AgentTool<BashInput> { readonly _serviceBrand: undefined }
+export interface IBashTool extends NativeAgentTool<BashInput, BashPrepared> { readonly _serviceBrand: undefined }
 export const IBashTool = createDecorator<IBashTool>('bashTool');

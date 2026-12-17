@@ -48,6 +48,8 @@ const overlayStyle = computed(() => ({
   zIndex: `calc(var(--z-modal) + ${Math.max(0, dialogStackIndex(dialogId)) * 10})`,
 }));
 
+defineExpose({ isTop });
+
 const FOCUSABLE =
   'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 

@@ -820,6 +820,18 @@ describe('useIsolatedTestProcess', () => {
     }
   });
 
+  it('reports undeclared failures, including those emitted during teardown', async () => {
+    const { code, report, stderr } = await runFixtureFile('reported-failures.test.ts');
+    expect(code, stderr).toBe(1);
+    const mismatch = { status: 'failed', failureMessages: [expect.stringContaining('Unexpected or missing operation failures')] };
+    expect(report.testResults[0]?.assertionResults).toMatchObject([
+      mismatch, mismatch, mismatch, mismatch,
+      { status: 'failed', failureMessages: [expect.stringContaining('different error')] },
+      { status: 'passed' },
+      { status: 'passed' },
+    ]);
+  });
+
   it('fails a test that passes only on a retry and keeps a first-attempt pass green', async () => {
     const { code, report, stderr } = await runFixtureFile('retry-guard.test.ts');
     expect(code, stderr).toBe(1);

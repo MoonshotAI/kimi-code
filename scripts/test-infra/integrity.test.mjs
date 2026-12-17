@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
+import { filePattern, repeatFiles, variantParts } from '../e2e-nightly-sample.mjs';
 import { notify } from '../e2e-nightly-notify.mjs';
 import { scorecard, scorecardMarkdown } from '../nightly-scorecard.mjs';
 import { checkExecution } from './integrity.mjs';
@@ -130,4 +131,55 @@ await test('a passed rerun cannot erase the first failure or round a 2042/2043 r
   assert.equal(card.execution.groups.scenario.failed, 1);
   assert.match(card.headline, /Windows <100%（2042\/2043）/);
   assert.equal(card.nights[0].green, false);
+});
+
+await test('a missing third attempt cannot be replaced by two records for the second', () => {
+  const { catalog, record } = fixture(2);
+  catalog.cases[1].platforms.linux = 'Windows only';
+  const original = record.results[0].cases[0];
+  const day = Array.from({ length: 7 }, (_, i) => i).find(i => repeatFiles([original.file], i).length);
+  const source = 'e2e-results-repeat-web';
+  catalog.repeat = { day, reports: [{ source, projects: ['web'] }] };
+  const read = () => scorecard({ record, history: [], catalog });
+  assert.match(read().problems.join(' '), /额外重复.*缺报/);
+  const report = { ...record.results[0], source, platform: 'linux', repeatEach: 3, shard: null, cases: [0, 1, 2].map(repeat => ({ ...original, repeat })) };
+  record.results.push(report);
+  assert.deepEqual(read().repeatExecution, { expected: 3, ran: 3, problems: [] });
+  report.cases[2].repeat = 1;
+  assert.match(scorecardMarkdown(read()), /缺 1 次，多出或重复 1 次/);
+  assert.equal(read().execution.complete, true);
+  report.cases[2].repeat = 2;
+  report.cases[0].status = 'skipped';
+  assert.equal(read().repeatExecution.ran, 2);
+  report.commit = 'old';
+  assert.match(read().problems.join(' '), /元数据无效/);
+  record.results.push({ ...report, source: 'e2e-results-repeat-extra' });
+  assert.match(read().problems.join(' '), /计划外报告/);
+  catalog.repeat.reports.push(null);
+  assert.match(read().problems.join(' '), /计划无效/);
+});
+
+await test('each stable path gets one weekday even as earlier paths appear and disappear', () => {
+  const files = ['scenarios/a[1].spec.ts', 'scenarios/b+(2).spec.ts', 'scenarios/子 目录/c.spec.ts'];
+  const week = Array.from({ length: 7 }, (_, i) => 21000 + i);
+  const actual = week.flatMap((day, i) => {
+    const changing = ['scenarios/0.spec.ts', ...files].slice(i % 2);
+    const selected = repeatFiles(changing, day).filter(file => files.includes(file));
+    assert.deepEqual(selected, repeatFiles(files, day + 7));
+    return selected;
+  });
+  assert.deepEqual(actual.toSorted((a, b) => a.localeCompare(b)), files.toSorted((a, b) => a.localeCompare(b)));
+  for (const file of files) {
+    const pattern = new RegExp(filePattern(file));
+    assert.ok(pattern.test('/root/' + file));
+    assert.equal(pattern.test('/root/' + file + '.bak'), false);
+  }
+  assert.throws(() => repeatFiles(files, NaN), /UTC/);
+});
+
+await test('one tenth per night visits each native variant partition exactly once in ten days', () => {
+  const parts = Array.from({ length: 10 }, (_, i) => variantParts(20999 + i));
+  assert.ok(parts.every(pair => pair.length === 2));
+  assert.deepEqual(parts.flat().toSorted((a, b) => a - b), Array.from({ length: 20 }, (_, i) => i + 1));
+  assert.throws(() => variantParts(-1), /UTC/);
 });

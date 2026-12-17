@@ -97,6 +97,7 @@ import KimiQuestion from '~icons/kimi/question';
 import KimiRefresh from '~icons/kimi/refresh';
 import KimiBrowserPointer from '~icons/kimi/browser-pointer';
 import KimiRobot from '~icons/kimi/robot';
+import KimiMark from '~icons/kimi/kimi';
 import KimiScreenshot from '~icons/kimi/screenshot';
 import KimiSearch from '~icons/kimi/search';
 import KimiSend from '~icons/kimi/send';
@@ -126,6 +127,7 @@ import TablerCamera from '~icons/tabler/camera';
 import TablerMicrophone from '~icons/tabler/microphone';
 import TablerBell from '~icons/tabler/bell';
 import TablerSquareX from '~icons/tabler/square-x';
+import TablerLinkOff from '~icons/tabler/link-off';
 import TablerCopyX from '~icons/tabler/copy-x';
 import TablerFileSymlink from '~icons/tabler/file-symlink';
 import TablerFileDiff from '~icons/tabler/file-diff';
@@ -259,6 +261,7 @@ import FtVitest from '~icons/material-icon-theme/vitest';
 import FtWebpack from '~icons/material-icon-theme/webpack';
 
 import RawTablerSquareX from '~icons/tabler/square-x?raw';
+import RawTablerLinkOff from '~icons/tabler/link-off?raw';
 import RawTablerCopyX from '~icons/tabler/copy-x?raw';
 import RawTablerFileSymlink from '~icons/tabler/file-symlink?raw';
 import RawTablerFileDiff from '~icons/tabler/file-diff?raw';
@@ -348,6 +351,7 @@ import RawKimiQuestion from '~icons/kimi/question?raw';
 import RawKimiRefresh from '~icons/kimi/refresh?raw';
 import RawKimiBrowserPointer from '~icons/kimi/browser-pointer?raw';
 import RawKimiRobot from '~icons/kimi/robot?raw';
+import RawKimiMark from '~icons/kimi/kimi?raw';
 import RawKimiScreenshot from '~icons/kimi/screenshot?raw';
 import RawKimiSearch from '~icons/kimi/search?raw';
 import RawKimiSend from '~icons/kimi/send?raw';
@@ -560,6 +564,7 @@ export type IconName =
   | 'refresh'
   | 'link'
   | 'external-link'
+  | 'link-off'
   | 'pip'
   | 'download'
   | 'map-pin'
@@ -662,6 +667,7 @@ export type IconName =
   | 'tab-new-right'
   | 'browser-pointer'
   | 'robot'
+  | 'kimi'
   | 'sparkles'
   | 'sparkling'
   | 'tower'
@@ -821,6 +827,7 @@ export const ICONS: Record<IconName, IconEntry> = {
   'refresh': entry(KimiRefresh, RawKimiRefresh),
   link: entry(KimiLink, RawKimiLink),
   'external-link': entry(RiExternalLinkLine, RawExternalLinkLine),
+  'link-off': entry(TablerLinkOff, RawTablerLinkOff),
   pip: entry(TablerPictureInPicture, RawTablerPictureInPicture),
   download: entry(KimiDownload, RawKimiDownload),
   'map-pin': entry(TablerMapPin, RawTablerMapPin),
@@ -923,6 +930,7 @@ export const ICONS: Record<IconName, IconEntry> = {
   clock: entry(KimiClock, RawKimiClock),
   'browser-pointer': entry(KimiBrowserPointer, RawKimiBrowserPointer),
   robot: entry(KimiRobot, RawKimiRobot),
+  kimi: entry(KimiMark, RawKimiMark),
   sparkles: entry(KimiTask, RawKimiTask),
   tower: entry(TablerTower, RawTablerTower),
   'gen-title': entry(KimiGenTitle, RawKimiGenTitle),

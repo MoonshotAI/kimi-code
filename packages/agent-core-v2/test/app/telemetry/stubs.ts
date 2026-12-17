@@ -40,6 +40,7 @@ export function recordingTelemetry(
       currentContext = { ...currentContext, ...patch };
     },
     getContext: () => currentContext,
+    setIdentity: () => {},
     addAppender: () => ({ dispose: () => {} }),
     removeAppender: () => {},
     setEnabled(next) {

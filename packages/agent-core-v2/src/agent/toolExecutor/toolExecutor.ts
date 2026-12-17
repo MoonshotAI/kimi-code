@@ -1,30 +1,87 @@
 import { createDecorator } from '#/_base/di/instantiation';
 import type { IDisposable } from '#/_base/di/lifecycle';
-import type { BeforeToolExecuteEvent } from '#/agent/toolExecutor/toolHooks';
-import type { AgentTaskFields } from '#/agent/task/handler';
+import type { SystemMessage, UserMessage } from '@moonshot-ai/core/llm/message';
+import type { ToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
 import type {
-  LegacyToolAgentContext,
-  LegacyToolFields,
-  LegacyToolPreparation,
+  AfterExecuteHookContext,
+  ExecutableTool as CoreExecutableTool,
+  ToolArgsRewriteHook,
+  ToolCallRejection,
+  ToolDecisionContext,
   ToolExecutionHandler,
-  ToolExecutor,
   ToolExecutorHook,
-} from '#/tool/executor';
+  ToolPermitHook,
+  ToolPrepareContext,
+  ToolResultSettleHook,
+} from '@moonshot-ai/core/tool/types';
+import type { LLMRequestTrace } from '#/agent/loop/requestObservation';
+import type { AgentTaskFields } from '#/features/task/agent/handler';
+import type { ToolExecutionOrigin } from '#/tool/toolContract';
 
-export interface AgentToolFields extends LegacyToolFields {
+import type { AgentToolPrepared, AgentToolPreparation, AgentToolResultFields } from './toolPrepared';
+
+export type { AgentToolPrepared, AgentToolPreparation, AgentToolResultFields } from './toolPrepared';
+
+export interface AgentToolContext {
+  readonly origin: ToolExecutionOrigin;
+  readonly turnId: number;
+  readonly step?: number | undefined;
+  readonly trace?: LLMRequestTrace | undefined;
+  readonly metadata?: unknown;
+  readonly steerSignal?: AbortSignal | undefined;
+  readonly remind?: ((message: SystemMessage | UserMessage) => void) | undefined;
+}
+
+export interface AgentToolFields extends AgentToolResultFields {
+  [key: string]: unknown;
+  readonly status?: string;
+  readonly statusReplace?: boolean;
+  readonly progress?: {
+    readonly text?: string;
+    readonly percent?: number;
+    readonly replace?: boolean;
+  };
   readonly task?: AgentTaskFields;
 }
 
-export type AgentToolHook = ToolExecutorHook<LegacyToolAgentContext, LegacyToolPreparation>;
-export type AgentToolExecutionHandler = ToolExecutionHandler<AgentToolFields, LegacyToolPreparation>;
-export type AgentToolExecutor = ToolExecutor<LegacyToolAgentContext>;
+export type AgentToolDecisionContext = ToolDecisionContext<unknown, AgentToolContext, AgentToolPreparation>;
+export type AgentToolAfterContext = AfterExecuteHookContext<unknown, AgentToolContext, AgentToolPreparation>;
+
+export type AgentCoreTool<Input = unknown, TPrepared = AgentToolPrepared> = CoreExecutableTool<
+  Input,
+  AgentToolContext,
+  AgentToolFields,
+  TPrepared
+>;
+
+export type NativeAgentTool<Input = unknown, TPrepared = AgentToolPrepared> = AgentCoreTool<Input, TPrepared> & {
+  readonly _serviceBrand: undefined;
+};
+
+export interface AgentToolHook
+  extends Omit<
+    ToolExecutorHook<AgentToolContext, AgentToolPreparation>,
+    'validating' | 'permitting' | 'afterExecute'
+  > {
+  validating?(
+    context: Readonly<ToolPrepareContext<unknown, AgentToolContext>>,
+  ): ToolCallRejection | void | Promise<ToolCallRejection | void>;
+}
+
+export type AgentToolArgsRewriteHook = ToolArgsRewriteHook<AgentToolContext>;
+export type AgentToolPermitHook = ToolPermitHook<AgentToolContext, AgentToolPreparation>;
+export type AgentToolResultSettleHook = ToolResultSettleHook<AgentToolContext, AgentToolPreparation>;
+export type AgentToolExecutionHandler = ToolExecutionHandler<AgentToolFields, AgentToolPreparation>;
+export type AgentToolExecutor = ToolExecutor<AgentToolContext>;
 export type ToolCallDupType = 'cross_step';
 
 export interface IAgentToolExecutorService {
   readonly _serviceBrand: undefined;
   readonly executor: AgentToolExecutor;
   registerHook(hook: AgentToolHook): IDisposable;
-  registerLegacyStarting(listener: (event: BeforeToolExecuteEvent) => void | Promise<void>): IDisposable;
+  registerArgumentRewriter(hook: AgentToolArgsRewriteHook): IDisposable;
+  registerPermitting(hook: AgentToolPermitHook): IDisposable;
+  registerResultSettler(hook: AgentToolResultSettleHook): IDisposable;
   handlers(): readonly AgentToolExecutionHandler[];
   handler(taskId: string): AgentToolExecutionHandler | undefined;
   handlerForCall(toolCallId: string): AgentToolExecutionHandler | undefined;

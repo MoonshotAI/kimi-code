@@ -588,8 +588,8 @@ describe('goal command resolution', () => {
     });
   });
 
-  it('does not block status/pause/cancel/bare goal while streaming', () => {
-    for (const sub of ['status', 'pause', 'cancel']) {
+  it('does not block status/pause/resume/cancel/bare goal while streaming', () => {
+    for (const sub of ['status', 'pause', 'resume', 'cancel']) {
       expect(resolve(`/goal ${sub}`, { isStreaming: true })).toMatchObject({
         kind: 'builtin',
         name: 'goal',

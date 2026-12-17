@@ -21,7 +21,13 @@ export default defineConfig<SurfaceOptions>({
   retries: 0,
   forbidOnly: true,
   timeout: TIMEOUTS.server * 4,
-  reporter: [['./support/run-records.ts'], ['list'], ['html', { outputFolder: 'playwright-report', open: 'never' }], ['./support/run-summary.ts']],
+  reporter: [
+    ['./support/run-records.ts'],
+    ['list'],
+    ['html', { outputFolder: 'playwright-report', open: 'never' }],
+    ['./support/run-summary.ts'],
+    ...(process.env['E2E_PROGRESS_SOURCE'] ? [['../../scripts/test-infra/shard-progress.mjs'] as [string]] : []),
+  ],
   projects: [
     { name: 'tui', testMatch: [...SCENARIOS, 'surfaces/tui-*.spec.ts'], testIgnore: process.platform === 'win32' ? POSIX_DESCRIPTOR_CHECKS : [], use: { surface: 'tui' } },
     { name: 'tui-kitty', use: { surface: 'tui', variant: 'kitty-keyboard' } },

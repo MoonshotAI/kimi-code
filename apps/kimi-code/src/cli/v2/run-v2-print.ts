@@ -13,6 +13,7 @@ import {
   IConfigService,
   IEventBus,
   IEventDispatcher,
+  IOAuthService,
   IOAuthToolkit,
   IProjectAliases,
   IProjectService,
@@ -64,6 +65,7 @@ import {
 } from '@moonshot-ai/kimi-telemetry';
 import type { GoalUpdated } from '@moonshot-ai/agent-core-v2/features/goal/goalOps';
 import type { PermissionMode } from '@moonshot-ai/agent-core-v2/agent/permissionPolicy/types';
+import type { WarningIssued } from '@moonshot-ai/agent-core-v2/agent/profile/profileOps';
 import type { HookResult } from '@moonshot-ai/agent-core-v2/features/externalHooks/agent/agentExternalHooksService';
 import type {
   ToolCallStarted,
@@ -203,15 +205,18 @@ export async function runV2Print(
   try {
     telemetryService = services.get(ITelemetryService);
     if (telemetryEnabled) {
-      telemetryService.addAppender(
-        createCloudAppender(services, {
-          deviceId,
-          appName: CLI_USER_AGENT_PRODUCT,
-          uiMode: PROMPT_UI_MODE,
-          model: opts.model ?? defaultModel,
-          getAccessToken: async () => (await auth.getCachedAccessToken()) ?? null,
-        }),
-      );
+      const oauth = services.get(IOAuthService);
+      const getIdentity = () => oauth.getTelemetryIdentity();
+      const appender = createCloudAppender(services, {
+        deviceId,
+        appName: CLI_USER_AGENT_PRODUCT,
+        uiMode: PROMPT_UI_MODE,
+        model: opts.model ?? defaultModel,
+        getAccessToken: async () => (await auth.getCachedAccessToken()) ?? null,
+        getIdentity,
+      });
+      telemetryService.addAppender(appender);
+      void appender.refreshIdentity();
       const regionResolution = currentKimiRegionResolution();
       initializeTelemetry({
         homeDir,
@@ -226,6 +231,7 @@ export async function runV2Print(
         endpoint: () => currentKimiProfile().telemetryEndpoint,
         getAccessToken: async () =>
           (await auth.getCachedAccessToken(KIMI_CODE_PROVIDER_NAME)) ?? null,
+        getIdentity,
         onUnexpectedError: (error) => console.error('[unexpected]', error),
       });
     }
@@ -842,6 +848,15 @@ function dispatchNativeEvent(
       ) {
         toolStatuses.set(updated.toolCallId, status);
         stderr.write(status.endsWith('\n') ? status : `${status}\n`);
+      }
+      return;
+    }
+    case 'auto_review.decision':
+      return;
+    case 'warning': {
+      const warning = event as unknown as WarningIssued;
+      if (warning.code === 'auto_review_unavailable') {
+        stderr.write(`Warning: ${warning.message}\n`);
       }
       return;
     }

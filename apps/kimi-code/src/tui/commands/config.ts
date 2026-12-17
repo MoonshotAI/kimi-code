@@ -4,6 +4,7 @@ import {
   isKimiError,
   type BetaMasterSwitchState,
   type ExperimentalFeatureState,
+  type KimiConfig,
   type ModelAlias,
   type PermissionMode,
   type Session,
@@ -186,9 +187,16 @@ export async function handleCompactCommand(host: SlashCommandHost, args: string)
   }
   const customInstruction = args.trim() || undefined;
   try {
-    await session.compact({ instruction: customInstruction });
+    const result = await session.compact({ instruction: customInstruction });
+    if (result.acceptedAs === 'queue') {
+      host.showNotice('Scheduled /compact after current turn.');
+    }
   } catch (error) {
     const message = formatErrorMessage(error);
+    if (host.state.appState.streamingPhase !== 'idle') {
+      host.showError(message);
+      return;
+    }
     host.setAppState({ isCompacting: false });
     host.failSessionRequest(message);
   }
@@ -233,10 +241,69 @@ export async function handleModelCommand(host: SlashCommandHost, args: string): 
   await showModelPicker(host, alias);
 }
 
+const SECONDARY_MODEL_FOLLOW_ARGS = new Set(['follow', 'reset', 'clear', 'off']);
+
+type SecondaryModelSaveTelemetryHost = {
+  track?: (event: string, props?: Record<string, unknown>) => void;
+};
+
+function trackSecondaryModelSaved(
+  host: SecondaryModelSaveTelemetryHost,
+  props: {
+    readonly follow_main: boolean;
+    readonly models: string;
+    readonly candidate_count: number;
+    readonly described_model_count: number;
+    readonly has_rule: boolean;
+    readonly mode: 'follow' | 'single';
+  },
+  error?: unknown,
+): void {
+  host.track?.('secondary_model_config_saved', {
+    ...props,
+    providers: '',
+    outcome: error === undefined ? 'ok' : 'error',
+    ...(error !== undefined && isKimiError(error) ? { error_code: error.code } : {}),
+  });
+}
+
+function currentSecondarySelection(secondary: KimiConfig['secondaryModel']): {
+  isPool: boolean;
+  alias: string;
+} {
+  const aliases = Object.keys(secondary?.models ?? {});
+  const isPool =
+    (secondary?.providers?.length ?? 0) > 0 ||
+    aliases.length > 1 ||
+    (secondary?.followMain === true && aliases.length > 0);
+  return { isPool, alias: isPool ? '' : (aliases[0] ?? '') };
+}
+
 export async function handleSecondaryModelCommand(host: SlashCommandHost, args: string): Promise<void> {
   const alias = args.trim();
+  const normalized = alias.toLowerCase();
   await refreshModelsForPicker(host);
   const models = pickerModelsForHost(host);
+  if (SECONDARY_MODEL_FOLLOW_ARGS.has(normalized) && models[alias] === undefined) {
+    const props = {
+      follow_main: true,
+      models: '',
+      candidate_count: 0,
+      described_model_count: 0,
+      has_rule: false,
+      mode: 'follow' as const,
+    };
+    try {
+      await host.harness.setConfig({ secondaryModel: null });
+    } catch (error) {
+      trackSecondaryModelSaved(host, props, error);
+      host.showError(`Failed to reset secondary model: ${formatErrorMessage(error)}`);
+      return;
+    }
+    trackSecondaryModelSaved(host, props);
+    host.showStatus('Subagents now follow the primary model.', 'success');
+    return;
+  }
   if (Object.keys(models).length === 0) {
     host.showNotice(
       'No models configured',
@@ -248,9 +315,13 @@ export async function handleSecondaryModelCommand(host: SlashCommandHost, args: 
     host.showError(`Unknown model alias: ${alias}`);
     return;
   }
-  const secondary = (await host.harness.getConfig()).secondaryModel;
-  const current = secondary?.defaultModel ?? secondary?.model ?? '';
-  showSecondaryModelPicker(host, models, current, alias.length > 0 ? alias : undefined);
+  const { isPool, alias: current } = currentSecondarySelection(
+    (await host.harness.getConfig()).secondaryModel,
+  );
+  const title = isPool
+    ? ' Select a subagent model (replaces current pool)'
+    : ' Select a secondary model (subagents)';
+  showSecondaryModelPicker(host, models, current, alias.length > 0 ? alias : undefined, title);
 }
 
 export async function handleEffortCommand(host: SlashCommandHost, args: string): Promise<void> {
@@ -693,6 +764,7 @@ function showSecondaryModelPicker(
   models: Record<string, ModelAlias>,
   currentValue: string,
   selectedValue?: string,
+  title = ' Select a secondary model (subagents)',
 ): void {
   host.mountEditorReplacement(
     new TabbedModelSelectorComponent({
@@ -702,7 +774,7 @@ function showSecondaryModelPicker(
       selectedValue,
       currentThinkingEffort: 'off',
       thinkingControl: false,
-      title: ' Select a secondary model (subagents)',
+      title,
       layout:
         host.state.dockContainer === undefined
           ? undefined
@@ -720,22 +792,47 @@ function showSecondaryModelPicker(
 
 async function performSecondaryModelSave(host: SlashCommandHost, alias: string): Promise<void> {
   const displayName = modelDisplayName(alias, host.state.appState.availableModels[alias]);
+  let replacedPool = false;
+  const props = {
+    follow_main: false,
+    models: alias,
+    candidate_count: 1,
+    described_model_count: 0,
+    has_rule: false,
+    mode: 'single' as const,
+  };
   try {
     const config = await host.harness.getConfig({ reload: true });
-    const existing = config.secondaryModel?.models;
-    const patch: { defaultModel: string; models?: Record<string, string> } = {
-      defaultModel: alias,
+    const secondary = config.secondaryModel;
+    const existing = secondary?.models ?? {};
+    const existingKeys = Object.keys(existing);
+    const models: Record<string, (typeof existing)[string] | null> = {
+      [alias]: existing[alias] ?? '',
     };
-    if (existing !== undefined) {
-      patch.models = { ...existing, [alias]: existing[alias] ?? '' };
+    for (const key of existingKeys) {
+      if (key !== alias) models[key] = null;
     }
-    await host.harness.setConfig({ secondaryModel: patch });
+    replacedPool = currentSecondarySelection(secondary).isPool;
+    const entry = existing[alias];
+    const description = typeof entry === 'string' ? entry : (entry?.description ?? '');
+    props.described_model_count = description.trim().length > 0 ? 1 : 0;
+    props.has_rule = (secondary?.rule?.trim().length ?? 0) > 0;
+    await host.harness.setConfig({
+      secondaryModel: {
+        followMain: null,
+        providers: null,
+        models,
+      },
+    });
   } catch (error) {
+    trackSecondaryModelSaved(host, props, error);
     host.showError(`Failed to save secondary model: ${formatErrorMessage(error)}`);
     return;
   }
+  trackSecondaryModelSaved(host, props);
+  const replacedNote = replacedPool ? ' Replaced the previous candidate pool.' : '';
   host.showStatus(
-    `Secondary model set to ${displayName}. Newly spawned subagents will use it by default.`,
+    `Subagents now run only on ${displayName}.${replacedNote} Run /secondary-model follow to reset.`,
     'success',
   );
 }
@@ -839,6 +936,29 @@ export async function showExperimentsPanel(host: SlashCommandHost): Promise<void
   mountExperimentsPanel(host, features, betaState);
 }
 
+const AUTO_REVIEW_FALLBACK_NOTICE_TITLE = 'Tool approval review will use your main model';
+const AUTO_REVIEW_FALLBACK_NOTICE_DETAIL =
+  'Run /login to use the default Kimi Code review setup, or customize `[auto_review]` in config.toml.';
+
+async function shouldShowAutoReviewFallbackNotice(
+  host: SlashCommandHost,
+  config: KimiConfig | undefined,
+): Promise<boolean> {
+  const configuredModel = config?.autoReview?.model;
+  if (typeof configuredModel === 'string' && configuredModel.trim().length > 0) {
+    return false;
+  }
+  if (typeof host.harness.auth?.status === 'function') {
+    const status = await host.harness.auth.status(DEFAULT_OAUTH_PROVIDER_NAME).catch(() => undefined);
+    const hasToken =
+      status?.providers.some(
+        (entry) => entry.providerName === DEFAULT_OAUTH_PROVIDER_NAME && entry.hasToken,
+      ) ?? false;
+    return !hasToken;
+  }
+  return config?.providers?.[DEFAULT_OAUTH_PROVIDER_NAME]?.oauth === undefined;
+}
+
 export async function applyExperimentalFeatureChanges(
   host: SlashCommandHost,
   changes: readonly ExperimentalFeatureDraftChange[],
@@ -857,7 +977,9 @@ export async function applyExperimentalFeatureChanges(
   }
 
   try {
-    await host.harness.setConfig({ experimental: { cli: experimentalBucket } });
+    const updatedConfig = await host.harness.setConfig({
+      experimental: { cli: experimentalBucket },
+    });
     const [features, betaState] = await Promise.all([
       host.harness.getExperimentalFeatures(),
       host.harness.getExperimentalBetaState?.(),
@@ -913,6 +1035,17 @@ export async function applyExperimentalFeatureChanges(
           );
         }
       }
+    }
+
+    const enabledAutoReview = changes.some(
+      (change) => change.id === 'auto_review' && change.enabled,
+    );
+    if (
+      enabledAutoReview &&
+      featureById.get('auto_review')?.enabled !== false &&
+      (await shouldShowAutoReviewFallbackNotice(host, updatedConfig))
+    ) {
+      host.showNotice(AUTO_REVIEW_FALLBACK_NOTICE_TITLE, AUTO_REVIEW_FALLBACK_NOTICE_DETAIL);
     }
 
     const betaChange = changes.find((change) => change.id === BETA_MASTER_CONFIG_KEY);

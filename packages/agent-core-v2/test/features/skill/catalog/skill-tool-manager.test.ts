@@ -283,7 +283,7 @@ describe('SkillTool nested variants', () => {
       'call_missing',
     );
 
-    expect(result.isError).toBe(true);
+    expect(result.outcome).toBe('failed');
     expect(skillService.recordInvocationFailure).toHaveBeenCalledWith('missing', 'model-tool');
     expect(skillService.recordModelToolActivation).not.toHaveBeenCalled();
   });

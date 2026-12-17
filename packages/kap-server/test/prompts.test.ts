@@ -644,13 +644,15 @@ describe('server-v2 /api/v1 prompts', () => {
     const started = new Promise<void>((resolve) => { markStarted = resolve; });
     const gate = new Promise<void>((resolve) => { releaseGate = resolve; });
     let armed = true;
-    const hook = loop.hooks.onWillBeginStep.register('prompts-test-steer', async (_ctx, next) => {
-      if (armed) {
+    const hook = loop.addLoopHook({
+      id: 'prompts-test-steer',
+      point: 'step.starting',
+      hook: async () => {
+        if (!armed) return;
         armed = false;
         markStarted();
         await gate;
-      }
-      await next();
+      },
     });
     try {
       await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {

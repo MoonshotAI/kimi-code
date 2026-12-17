@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, readFileSync, rmSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, relative, resolve } from 'node:path';
 
@@ -36,6 +36,14 @@ export function compareFailures(original, control) {
   return { passed, failed, unknown };
 }
 
+export function controlDocument(counts, success, commit) {
+  const metrics = Object.entries(counts).map(([result, value]) => ({
+    name: `unit.coverage.control_${result}`, value, unit: 'tests', kind: 'count', baseline: null, labels: {},
+  }));
+  metrics.push({ name: 'unit.coverage.control_success', value: Number(success), unit: 'runs', kind: 'count', baseline: null, labels: {} });
+  return { schema: 1, source: 'unit-coverage-control', commit, platform: 'linux', metrics };
+}
+
 function report(line) {
   console.log(`::warning::${line}`);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\n### 覆盖率失败对照\n\n${line}\n`);
@@ -61,8 +69,12 @@ if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
         report('同机未插桩对照未完成，保留原覆盖率和首错。');
       } else {
         const control = JSON.parse(readFileSync(out, 'utf8'));
-        const { passed, failed, unknown } = compareFailures(original, control);
-        const conclusion = result.status === 0 && control.success ? '通过' : '失败或存在套件错误';
+        const counts = compareFailures(original, control);
+        const { passed, failed, unknown } = counts;
+        const success = result.status === 0 && control.success === true;
+        const metrics = process.env.UNIT_COVERAGE_CONTROL_METRICS;
+        if (metrics) writeFileSync(metrics, JSON.stringify(controlDocument(counts, success, process.env.GITHUB_SHA)));
+        const conclusion = success ? '通过' : '失败或存在套件错误';
         report(`同机未插桩对照${conclusion}。首错中 ${passed} 条对照通过，${failed} 条仍失败，${unknown} 条证据不足。仅重跑失败文件，不覆盖首次结果。`);
       }
     }

@@ -46,6 +46,66 @@ describe('declaredProviderCredential', () => {
     expect(declared.message).toContain(first);
     expect(declared.message).toContain(second);
   });
+
+  describe('for a provider that belongs to a provider registry', () => {
+    it('reads the inline key from the registry', () => {
+      expect(
+        declaredProviderCredential({ registry: 'corp' }, 'acme', { apiKey: 'sk-reg' }),
+      ).toEqual({ kind: 'inline', apiKey: 'sk-reg' });
+    });
+
+    it('reads the env binding from the registry', () => {
+      expect(
+        declaredProviderCredential({ registry: 'corp' }, 'acme', { apiKeyEnv: 'CORP_KEY' }),
+      ).toEqual({ kind: 'env', apiKeyEnv: 'CORP_KEY' });
+    });
+
+    it('returns none when the registry declares no credential', () => {
+      expect(declaredProviderCredential({ registry: 'corp' }, 'acme', {})).toEqual({
+        kind: 'none',
+      });
+    });
+
+    it('rejects a registry that is not configured', () => {
+      const declared = declaredProviderCredential({ registry: 'corp' }, 'acme');
+      expect(declared.kind).toBe('conflict');
+      if (declared.kind !== 'conflict') return;
+      expect(declared.message).toContain('"corp"');
+      expect(declared.message).toContain('not configured');
+    });
+
+    it.each([
+      { registry: 'corp', apiKey: 'sk-stale-copy' },
+      { registry: 'corp', apiKeyEnv: 'STALE_COPY' },
+    ])('ignores the credential copy on %o and reads the registry', (provider) => {
+      expect(declaredProviderCredential(provider, 'acme', { apiKey: 'sk-reg' })).toEqual({
+        kind: 'inline',
+        apiKey: 'sk-reg',
+      });
+    });
+
+    it('rejects a provider that sets its own oauth', () => {
+      const declared = declaredProviderCredential(
+        { registry: 'corp', oauth: { storage: 'file', key: 'k' } },
+        'acme',
+        { apiKey: 'sk-reg' },
+      );
+      expect(declared.kind).toBe('conflict');
+      if (declared.kind !== 'conflict') return;
+      expect(declared.message).toContain('oauth');
+      expect(declared.message).toContain('[provider_registries.corp]');
+    });
+
+    it('rejects a registry that sets both apiKey and apiKeyEnv', () => {
+      const declared = declaredProviderCredential({ registry: 'corp' }, 'acme', {
+        apiKey: 'sk-reg',
+        apiKeyEnv: 'CORP_KEY',
+      });
+      expect(declared.kind).toBe('conflict');
+      if (declared.kind !== 'conflict') return;
+      expect(declared.message).toContain('corp');
+    });
+  });
 });
 
 describe('reconcileProviderCredentialUpdate', () => {

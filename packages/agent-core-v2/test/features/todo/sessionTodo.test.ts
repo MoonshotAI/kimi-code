@@ -1,4 +1,6 @@
 import type { TurnOutcome } from '@moonshot-ai/core/loop/index';
+import type { LoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
+import { runStepStarting } from '@moonshot-ai/core/hook/loop/run';
 import { held, say, todoList } from '@moonshot-ai/testkit/model';
 import { afterEach, beforeEach, describe, expect, it, test as base, vi } from 'vitest';
 
@@ -40,12 +42,12 @@ function appendAssistantTurns(memory: IAgentLoopService, count: number): void {
 }
 
 async function runReminderStep(memory: IAgentLoopService): Promise<void> {
-  await memory.hooks.onWillBeginStep.run({
-    turnId: 0,
-    step: 0,
-    firstStepOfTurn: false,
-    signal: new AbortController().signal,
-  });
+  const registry = Reflect.get(memory, 'loopHooks') as LoopHookRegistry;
+  await runStepStarting(
+    registry.hook,
+    { turnId: 0, step: 2, messages: memory.rawHistory(), profile: {} },
+    new AbortController().signal,
+  );
   memory.flushReminders();
 }
 

@@ -98,7 +98,7 @@ function onDocClick(e: MouseEvent): void {
 }
 
 function onViewportResize(): void {
-  if (mode.value === 'comment') {
+  if (isMobile.value || mode.value === 'comment') {
     void updatePosition();
     return;
   }
@@ -157,6 +157,25 @@ async function updatePosition(fresh = false): Promise<void> {
   await nextTick();
   const menuW = menu.offsetWidth;
   const menuH = menu.offsetHeight;
+  if (isMobile.value) {
+    const composer = Array.from(document.querySelectorAll<HTMLElement>('.composer')).find((el) => {
+      const r = el.getBoundingClientRect();
+      return el.getClientRects().length > 0 && r.width > 0 && r.height > 0 && r.top >= offsetTop - 40 && r.top < offsetTop + viewportH;
+    }) ?? null;
+    const cr = composer?.getBoundingClientRect() ?? null;
+    const horizontalCenter = cr ? cr.left + cr.width / 2 : offsetLeft + viewportW / 2;
+    const left = Math.round(clampOverlayAxis(horizontalCenter - menuW / 2, menuW, viewportW, margin, offsetLeft));
+    const desiredTop = cr ? cr.top - menuH - 8 : offsetTop + viewportH - menuH - 24;
+    const top = Math.round(clampOverlayAxis(desiredTop, menuH, viewportH, margin, offsetTop));
+    menuStyle.value = {
+      left: `${left}px`,
+      top: `${top}px`,
+      bottom: 'auto',
+      maxWidth: `${Math.max(0, Math.round(viewportW - 2 * margin))}px`,
+      maxHeight: `${Math.max(0, Math.round(viewportH - 2 * margin))}px`,
+    };
+    return;
+  }
   const inputH = mode.value === 'comment' ? (inputRef.value?.getBoundingClientRect().height ?? 0) : 0;
   const fitH =
     mode.value === 'comment'
@@ -280,6 +299,7 @@ function confirmComment(): void {
 
 function onCommentInput(): void {
   autosizeComment();
+  if (isMobile.value) void updatePosition();
 }
 
 function onInputKeydown(e: KeyboardEvent): void {
@@ -326,6 +346,10 @@ const enterHintKeys = computed<string[] | null>(() => {
       v-if="visible"
       ref="menuRef"
       class="sab"
+      :class="{
+        'sab-mobile-bar': isMobile && mode === 'menu',
+        'sab-mobile-comment': isMobile && mode === 'comment',
+      }"
       :style="menuStyle"
       :role="mode === 'menu' ? 'menu' : 'dialog'"
       :aria-label="mode === 'comment' ? t('selection.comment') : undefined"
@@ -384,6 +408,34 @@ const enterHintKeys = computed<string[] | null>(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.sab.sab-mobile-bar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  padding: 4px;
+  gap: 4px;
+  border-radius: 999px;
+  box-sizing: border-box;
+}
+.sab.sab-mobile-bar :deep(.ui-menu-item) {
+  flex: 0 0 auto;
+  width: auto;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 14px;
+}
+.sab.sab-mobile-bar :deep(.ui-menu-item span) {
+  white-space: nowrap;
+}
+.sab.sab-mobile-comment {
+  width: min(340px, calc(100vw - 24px));
+  border-radius: var(--radius-xl);
 }
 .sab-comment {
   display: flex;

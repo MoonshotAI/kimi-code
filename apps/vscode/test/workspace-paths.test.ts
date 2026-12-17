@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Event, Session } from "@moonshot-ai/kimi-code-sdk";
+import { checkReportedFailures } from "@moonshot-ai/testkit/vitest/failures";
 import type * as vscode from "vscode";
 import { Methods } from "../shared/bridge";
 import { BridgeHandler } from "../src/bridge-handler";
@@ -131,6 +132,8 @@ vi.mock("@moonshot-ai/kimi-code-sdk", async (importOriginal) => {
     ...original,
     createKimiHarness: () => ({
       homeDir: "/tmp/kimi-code-test-home",
+      getConfig: async () => ({ modelCatalog: { refreshIntervalMs: 0 } }),
+      refreshProviderModels: async () => ({ changed: [], unchanged: [], failed: [] }),
       close: vi.fn(),
     }),
   };
@@ -237,7 +240,7 @@ describe("Webview workspace paths (selected-directory containment)", () => {
     await mkdir(workDir);
     await writeFile(outside, "secret");
     await symlink(outside, linkedFile);
-    const bridge = createBridge();
+    const bridge = createBridge("Unable to capture a file baseline: Error: File is outside the session working directory");
     let emit!: (event: Event) => void;
     const session = {
       id: "session-1",
@@ -282,7 +285,7 @@ describe("Webview workspace paths (selected-directory containment)", () => {
     await mkdir(join(workDir, "src"), { recursive: true });
     await writeFile(inside, "inside");
     const bridge = createBridge();
-    await bridge.handle({ id: "set", method: Methods.SetWorkDir, params: { workDir } }, "view-1");
+    await selectWorkDir(bridge, workDir);
 
     const mention = await bridge.getEditorMention(
       "view-1",
@@ -299,7 +302,7 @@ describe("Webview workspace paths (selected-directory containment)", () => {
     await mkdir(workDir, { recursive: true });
     await writeFile(sibling, "sibling");
     const bridge = createBridge();
-    await bridge.handle({ id: "set", method: Methods.SetWorkDir, params: { workDir } }, "view-1");
+    await selectWorkDir(bridge, workDir);
 
     const mention = await bridge.getEditorMention(
       "view-1",
@@ -348,7 +351,7 @@ describe("Webview workspace paths (selected-directory containment)", () => {
     await mkdir(join(workDir, "some dir"), { recursive: true });
     await writeFile(inside, "inside");
     const bridge = createBridge();
-    await bridge.handle({ id: "set", method: Methods.SetWorkDir, params: { workDir } }, "view-1");
+    await selectWorkDir(bridge, workDir);
 
     const mention = await bridge.getEditorMention(
       "view-1",
@@ -430,14 +433,23 @@ function createContext(workDirUri: InstanceType<typeof vscodeHost.Uri>): Handler
   } as unknown as HandlerContext;
 }
 
-function createBridge(): BridgeHandler {
+async function selectWorkDir(bridge: BridgeHandler, workDir: string): Promise<void> {
+  const result = await bridge.handle({ id: "set", method: Methods.SetWorkDir, params: { workDir } }, "view-1");
+  expect(result).toMatchObject({ id: "set", result: { ok: true, workDir } });
+}
+
+function createBridge(expectedError?: string): BridgeHandler {
+  const { report, expectFailure } = checkReportedFailures();
+  if (expectedError !== undefined) expectFailure("workspace bridge", expectedError);
   const bridge = new BridgeHandler(
     vi.fn(),
     { get: vi.fn(), update: vi.fn() } as unknown as vscode.Memento,
     join(root, "global-storage"),
     vi.fn(),
     vi.fn(),
-    vi.fn(),
+    (line) => {
+      if (!line.startsWith("[bridge] ")) report("workspace bridge", line);
+    },
   );
   bridges.push(bridge);
   return bridge;

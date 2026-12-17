@@ -9,6 +9,7 @@ import { createFakeModel, type FakeModel, type FakeModelOptions } from '#/model/
 import { startKimiServices, type KimiServices, type KimiServicesOptions } from '#/services/kimi-services';
 
 export * from '#/vitest/preset';
+export * from '#/vitest/failures';
 export * from '#/vitest/timers';
 
 export type Use<T> = (value: T) => Promise<void>;
@@ -48,6 +49,18 @@ export interface KapFixtureOptions<O extends KapLaunchOptions, S extends KapRunn
 const verifiedModels = new WeakSet<FakeModel>();
 const kapDiagnostics = new WeakMap<FakeModel, () => string>();
 
+async function closeFixture(
+  context: TestContext & Partial<KapFixtures<KapRunningServer>>,
+  key: 'model' | 'kap',
+  fixture: FakeModel | KapHarness,
+): Promise<void> {
+  try {
+    await fixture.close();
+  } finally {
+    if (context[key] === fixture) delete context[key];
+  }
+}
+
 export function verifyModelOnce(model: FakeModel): void {
   if (verifiedModels.has(model)) return;
   verifiedModels.add(model);
@@ -66,7 +79,7 @@ export function modelFixtures(options: FakeModelOptions = {}): ModelFixtureDefin
         await use(model);
         verifyModelOnce(model);
       } finally {
-        await model.close();
+        await closeFixture(task.context, 'model', model);
       }
     },
   };
@@ -124,7 +137,7 @@ export function kapFixtures<O extends KapLaunchOptions, S extends KapRunningServ
         }
       } finally {
         modelBeforeShutdown = describeModel(model);
-        await kap.close();
+        await closeFixture(task.context, 'kap', kap);
       }
     },
   };

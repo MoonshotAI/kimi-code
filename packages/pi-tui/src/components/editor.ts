@@ -24,7 +24,7 @@ import {
 	visibleWidth,
 } from "../utils.ts";
 import { findWordBackward, findWordForward } from "../word-navigation.ts";
-import { SelectList, type SelectListLayoutOptions, type SelectListTheme } from "./select-list.ts";
+import { type SelectItem, SelectList, type SelectListLayoutOptions, type SelectListTheme } from "./select-list.ts";
 
 const graphemeSegmenter = getGraphemeSegmenter();
 const wordSegmenter = getWordSegmenter();
@@ -359,6 +359,7 @@ export class Editor implements Component, Focusable {
 	private autocompleteStartToken: number = 0;
 	private autocompleteRequestId: number = 0;
 	private autocompleteAuthoritative?: { context: AutocompleteContext; suggestions: AutocompleteSuggestions };
+	private autocompleteNavigated: boolean = false;
 
 	// Paste tracking for large pastes
 	private pastes: Map<number, string> = new Map();
@@ -892,28 +893,14 @@ export class Editor implements Component, Focusable {
 				kb.matches(data, "tui.select.pageUp") ||
 				kb.matches(data, "tui.select.pageDown")
 			) {
+				this.autocompleteNavigated = true;
 				this.autocompleteList.handleInput(data);
 				return;
 			}
 
 			if (kb.matches(data, "tui.input.tab")) {
 				const selected = this.autocompleteList.getSelectedItem();
-				if (selected && this.autocompleteProvider) {
-					this.pushUndoSnapshot();
-					this.lastAction = null;
-					const result = this.autocompleteProvider.applyCompletion(
-						this.state.lines,
-						this.state.cursorLine,
-						this.state.cursorCol,
-						selected,
-						this.autocompletePrefix,
-					);
-					this.state.lines = result.lines;
-					this.state.cursorLine = result.cursorLine;
-					this.setCursorCol(result.cursorCol);
-					this.cancelAutocomplete();
-					if (this.onChange) this.onChange(this.getText());
-				}
+				if (selected) this.acceptAutocompleteItem(selected);
 				return;
 			}
 
@@ -2437,25 +2424,26 @@ export class Editor implements Component, Focusable {
 		items: Array<{ value: string; label: string; description?: string }>,
 	): SelectList {
 		const layout = prefix.startsWith("/") ? SLASH_COMMAND_SELECT_LIST_LAYOUT : undefined;
-		const list = new SelectList(items, this.autocompleteMaxVisible, this.theme.selectList, layout);
-		list.onSelect = (selected) => {
-			if (!this.autocompleteProvider) return;
-			this.pushUndoSnapshot();
-			this.lastAction = null;
-			const result = this.autocompleteProvider.applyCompletion(
-				this.state.lines,
-				this.state.cursorLine,
-				this.state.cursorCol,
-				selected,
-				this.autocompletePrefix,
-			);
-			this.state.lines = result.lines;
-			this.state.cursorLine = result.cursorLine;
-			this.setCursorCol(result.cursorCol);
-			this.cancelAutocomplete();
-			this.onChange?.(this.getText());
-		};
-		return list;
+		return new SelectList(items, this.autocompleteMaxVisible, this.theme.selectList, layout);
+	}
+
+	/** Inserts the item and closes the list, for Tab or a click on the item. */
+	protected acceptAutocompleteItem(selected: SelectItem): void {
+		if (!this.autocompleteProvider) return;
+		this.pushUndoSnapshot();
+		this.lastAction = null;
+		const result = this.autocompleteProvider.applyCompletion(
+			this.state.lines,
+			this.state.cursorLine,
+			this.state.cursorCol,
+			selected,
+			this.autocompletePrefix,
+		);
+		this.state.lines = result.lines;
+		this.state.cursorLine = result.cursorLine;
+		this.setCursorCol(result.cursorCol);
+		this.cancelAutocomplete();
+		this.onChange?.(this.getText());
 	}
 
 	private tryTriggerAutocomplete(explicitTab: boolean = false): void {
@@ -2601,7 +2589,18 @@ export class Editor implements Component, Focusable {
 			this.state.lines,
 			this.state.cursorLine,
 			this.state.cursorCol,
-			{ signal: controller.signal, force: options.force },
+			{
+				signal: controller.signal,
+				force: options.force,
+				onUpdate: (partial) => {
+					if (!this.isAutocompleteRequestCurrent(requestId, controller, snapshotText, snapshotLine, snapshotCol)) {
+						return;
+					}
+					if (!partial || !Array.isArray(partial.items) || partial.items.length === 0) return;
+					this.applyCurrentAutocompleteSuggestions(partial, this.autocompleteState ?? (options.force ? "force" : "regular"));
+					this.tui.requestRender();
+				},
+			},
 		);
 
 		if (!this.isAutocompleteRequestCurrent(requestId, controller, snapshotText, snapshotLine, snapshotCol)) {
@@ -2631,6 +2630,7 @@ export class Editor implements Component, Focusable {
 			this.state.cursorLine = result.cursorLine;
 			this.setCursorCol(result.cursorCol);
 			if (this.onChange) this.onChange(this.getText());
+			this.cancelAutocomplete();
 			this.tui.requestRender();
 			return;
 		}
@@ -2643,8 +2643,19 @@ export class Editor implements Component, Focusable {
 			},
 			suggestions,
 		};
-		this.applyAutocompleteSuggestions(suggestions, options.force ? "force" : "regular");
+		this.applyCurrentAutocompleteSuggestions(suggestions, options.force ? "force" : "regular");
 		this.tui.requestRender();
+	}
+
+	private applyCurrentAutocompleteSuggestions(suggestions: AutocompleteSuggestions, state: "regular" | "force"): void {
+		const wasNavigated = this.autocompleteNavigated;
+		const selectedValue = wasNavigated ? this.autocompleteList?.getSelectedItem()?.value : undefined;
+		this.applyAutocompleteSuggestions(suggestions, state);
+		if (selectedValue === undefined || !this.autocompleteList) return;
+		const index = suggestions.items.findIndex((item) => item.value === selectedValue);
+		if (index < 0) return;
+		this.autocompleteList.setSelectedIndex(index);
+		this.autocompleteNavigated = true;
 	}
 
 	private isAutocompleteRequestCurrent(
@@ -2664,8 +2675,13 @@ export class Editor implements Component, Focusable {
 	}
 
 	private applyAutocompleteSuggestions(suggestions: AutocompleteSuggestions, state: "regular" | "force"): void {
+		this.autocompleteNavigated = false;
 		this.autocompletePrefix = suggestions.prefix;
 		this.autocompleteList = this.createAutocompleteList(suggestions.prefix, suggestions.items);
+		this.autocompleteList.onSelect = (selected) => this.acceptAutocompleteItem(selected);
+		this.autocompleteList.onSelectionChange = () => {
+			this.autocompleteNavigated = true;
+		};
 
 		const bestMatchIndex = this.getBestAutocompleteMatchIndex(suggestions.items, suggestions.prefix);
 		if (bestMatchIndex >= 0) {

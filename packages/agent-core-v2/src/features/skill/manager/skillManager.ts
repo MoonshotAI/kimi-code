@@ -4,7 +4,7 @@ import { createDecorator, IInstantiationService, type ServiceIdentifier } from '
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService, ConfigTarget } from '#/app/config/config';
 import { IFlagService } from '#/app/flag/flag';
-import { IPluginService } from '#/app/plugin/plugin';
+import { IPluginService } from '#/features/plugin/app/plugin';
 import { IProjectService } from '#/app/project/project';
 import { ErrorCodes, Error2 } from '#/errors';
 import { visibleBuiltinSkills } from '#/features/skill/catalog/builtin/builtin';
