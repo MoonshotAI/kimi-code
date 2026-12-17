@@ -576,7 +576,6 @@ async function installCapabilityFromPanel(
         `${label} installation did not complete. Check the logs and install again from /plugins.`,
       );
     }
-    host.showStatus(CAPABILITY_RECONNECT_HINT, 'warning');
     return;
   }
   if (capabilityId === 'kimi-webbridge') {
@@ -592,7 +591,6 @@ async function installCapabilityFromPanel(
     return;
   }
   host.showStatus(`${label} is installed.`);
-  host.showStatus(CAPABILITY_RECONNECT_HINT, 'warning');
 }
 
 async function installFromPanel(
@@ -854,17 +852,12 @@ async function installPluginFromMarketplace(
   showPluginInstallResult(host, beforeList, summary, isMembershipCreditPluginEntry(entry));
 }
 
-const CAPABILITY_RECONNECT_HINT = 'Run /reload or /new to connect the newly installed service.';
-
 const WEBBRIDGE_POST_INSTALL_MARKDOWN = [
-  '*Two steps left to use Kimi Browser Extension:*',
-  '1. Install the browser extension',
+  '*One step left to use Kimi Browser Extension: install the browser extension.*',
   '',
-  '   - [Chrome Web Store](https://chromewebstore.google.com/detail/kimi-webbridge/fldmhceldgbpfpkbgopacenieobmligc)',
-  '   - [Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/kimi-webbridge/bnlffdbcfnanfbknnlaflhlhkocccckg)',
-  '   - [Manual installation guide](https://www.kimi.com/code/docs/kimi-code-cli/customization/plugins.html#install-the-browser-extension)',
-  '',
-  '2. Run `/reload` or `/new` to apply it.',
+  '- [Chrome Web Store](https://chromewebstore.google.com/detail/kimi-webbridge/fldmhceldgbpfpkbgopacenieobmligc)',
+  '- [Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/kimi-webbridge/bnlffdbcfnanfbknnlaflhlhkocccckg)',
+  '- [Manual installation guide](https://www.kimi.com/code/docs/kimi-code-cli/customization/plugins.html#install-the-browser-extension)',
 ].join('\n');
 
 const PLUGIN_QUOTA_NOTE = 'Note: This plugin consumes membership credits based on usage.';

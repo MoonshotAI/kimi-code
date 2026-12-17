@@ -7,8 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vite
 
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices } from '#/_base/di/test';
-import { AsyncEmitter, Emitter } from '#/_base/event';
+import { AsyncEmitter, Emitter, Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
+import { ICapabilityService } from '#/app/capability/capability';
 import { IConfigService } from '#/app/config/config';
 import { IEnvironmentService } from '#/app/environment/environment';
 import {
@@ -19,6 +20,7 @@ import {
   type ManagedPolicy,
 } from '#/app/managedPolicy/managedPolicy';
 import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
+import { IPluginService } from '#/features/plugin/app/plugin';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
@@ -165,6 +167,13 @@ describe('SessionMcpService', () => {
           onDidChangeTunables: tunablesChanges.event,
         });
         reg.definePartialInstance(IMcpOAuthService, oauthService);
+        reg.definePartialInstance(IPluginService, {
+          mcpServerEntries: async () => [],
+        });
+        reg.definePartialInstance(ICapabilityService, {
+          onDidChangeInstall: Event.None as ICapabilityService['onDidChangeInstall'],
+          describeCapabilities: () => [],
+        });
         reg.defineInstance(ILogService, stubLog());
         reg.defineInstance(ITelemetryService, noopTelemetryService);
         reg.defineInstance(IEnvironmentService, environmentServices);

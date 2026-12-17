@@ -67,7 +67,7 @@ Git 检出全程以非交互模式运行（`GIT_TERMINAL_PROMPT=0` 且 SSH 开�
 
 ### 注意事项
 
-- 普通 plugin 安装、启用/禁用、移除或切换 MCP server 后，其 Hooks、MCP servers、Skills 和 Agent 在当前会话自动生效，无需 `/reload` 或 `/new`；仅 `sessionStart` 钩子在新会话运行。官方能力插件（Kimi Computer Use、Kimi Browser Extension）在本地服务或浏览器扩展就绪后，仍需运行 `/reload` 或 `/new` 连接。
+- 普通 plugin 安装、启用/禁用、移除或切换 MCP server 后，其 Hooks、MCP servers、Skills 和 Agent 在当前会话自动生效，无需 `/reload` 或 `/new`；仅 `sessionStart` 钩子在新会话运行。官方能力插件（Kimi Computer Use、Kimi Browser Extension）在本地服务安装就绪后也会自动重连此前失败的 MCP server，无需手动重载。
 - 本地安装会被拷贝到 `$KIMI_CODE_HOME/plugins/managed/<id>/`，CLI 始终从这份托管副本运行。安装后编辑原始源目录不会生效，需重新安装。在 Windows 上，如果更新时有会话正在使用该 plugin，新版本会放在旁边的 `<id>~…` 目录，旧目录在之后的更新或移除时清理。
 - 移除 plugin 只会删除安装记录，托管副本和原始源文件仍保留在磁盘上。
 - Plugin 目前按用户安装，对所有项目生效，暂不支持项目级安装范围。
@@ -107,7 +107,7 @@ Marketplace 条目还可以通过 `clients`（`desktop`、`cli` 或两者）和 
 
 1. 运行 `/plugins`，按 `Tab` 键选中 **Official** tab
 2. 找到要安装的插件，按 `Enter` 安装
-3. 安装完成后运行 `/reload` 或 `/new` 激活
+3. 安装完成后自动连接并在当前会话生效
 
 ::: info 说明
 Kimi Browser Extension 分两步安装：完成上述步骤后，还需要[安装浏览器扩展](#install-the-browser-extension)才能使用。
@@ -473,14 +473,11 @@ HTTP server（远程服务）：
 
 对于 stdio servers，`command` 可以是 `PATH` 上的命令，也可以是 plugin 根目录内以 `./` 开头的路径。`cwd` 同理，必须以 `./` 开头并位于 plugin 根目录内，否则该 server 会被忽略。
 
-Plugin MCP servers 会在 `/reload` 后或新会话中启动。启用或禁用某个 server：
+启用或禁用某个 plugin MCP server 后会在当前会话自动生效，无需 `/reload`：
 
 ```sh
 /plugins mcp disable kimi-finance finance
-/reload
-
 /plugins mcp enable kimi-finance finance
-/reload
 ```
 
 ## 插件中的 Hooks
@@ -514,7 +511,7 @@ Plugin 的加载范围有限，安装和运行时的安全边界如下：
 
 - 不会执行命令型 plugin tools 或旧式工具运行时
 - 所有路径在解析符号链接后仍必须位于 plugin 根目录内
-- 已启用 plugin 的 MCP servers 在 `/reload` 后或新会话中启动，可随时从 `/plugins` 禁用
+- 已启用 plugin 的 MCP servers 在当前会话自动连接（新会话同样生效），可随时从 `/plugins` 禁用
 - 损坏的 manifest 或不安全路径显示在 `/plugins info <id>` 的 diagnostics 中，不影响其他会话
 
 企业管理员还可以通过操作系统级受管目录下的 `plugins/<dir>/` 下发只读的组织受管插件：同名时遮蔽用户自装插件，用户无法禁用、卸载或覆盖其 MCP server，且可通过 `policy.toml [plugins]` 限制仅允许受管插件。详见[组织受管策略](../configuration/managed-policy.md#受管插件plugins)。
