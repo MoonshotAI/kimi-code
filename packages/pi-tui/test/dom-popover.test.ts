@@ -172,16 +172,63 @@ describe("Popover", () => {
 		}
 	});
 
-	it("can only be shown in a document, and only without insets when it has an anchor", () => {
+	it("measures its insets from the area beside its anchor, as Chrome does with position-area", () => {
+		const { document, render } = createDocument(40, 12);
+		const popover = sized(6, 2);
+		popover.anchor = { getBoundingClientRect: () => ({ x: 10, y: 6, width: 8, height: 1 }) };
+		document.root.append(popover);
+		popover.show();
+		const cases: [Placement, Partial<Record<"top" | "right" | "bottom" | "left", number>>, Rect][] = [
+			["top-start", {}, { x: 10, y: 4, width: 6, height: 2 }],
+			["top-start", { bottom: 1 }, { x: 10, y: 3, width: 6, height: 2 }],
+			["top-start", { top: 1 }, { x: 10, y: 1, width: 6, height: 2 }],
+			["top-start", { top: 1, bottom: 1 }, { x: 10, y: 3, width: 6, height: 2 }],
+			["top-start", { left: 2 }, { x: 12, y: 4, width: 6, height: 2 }],
+			["top-start", { right: 2 }, { x: 32, y: 4, width: 6, height: 2 }],
+			["top-start", { left: 2, right: 2 }, { x: 12, y: 4, width: 6, height: 2 }],
+			["top", {}, { x: 11, y: 4, width: 6, height: 2 }],
+			["top", { left: 2 }, { x: 2, y: 4, width: 6, height: 2 }],
+			["top", { right: 2 }, { x: 32, y: 4, width: 6, height: 2 }],
+			["top", { left: 2, right: 2 }, { x: 11, y: 4, width: 6, height: 2 }],
+			["right-start", { left: 1 }, { x: 19, y: 6, width: 6, height: 2 }],
+		];
+		for (const [placement, insets, rect] of cases) {
+			for (const side of ["top", "right", "bottom", "left"] as const) delete popover.style[side];
+			Object.assign(popover.style, insets);
+			popover.placement = placement;
+			render();
+			assert.deepStrictEqual(at(popover.getBoundingClientRect()), rect, `${placement} ${JSON.stringify(insets)}`);
+		}
+	});
+
+	it("flips its insets with its placement, and shrinks to the room between them", () => {
+		const { document, render } = createDocument(40, 12);
+		const popover = sized(6, 2);
+		let anchor: Rect = { x: 10, y: 1, width: 8, height: 1 };
+		popover.anchor = { getBoundingClientRect: () => anchor };
+		popover.placement = "top-start";
+		popover.style.bottom = 1;
+		document.root.append(popover);
+		popover.show();
+		render();
+		assert.deepStrictEqual(at(popover.getBoundingClientRect()), { x: 10, y: 3, width: 6, height: 2 });
+
+		delete popover.style.bottom;
+		popover.style.left = 2;
+		anchor = { x: 34, y: 6, width: 4, height: 1 };
+		render();
+		assert.deepStrictEqual(at(popover.getBoundingClientRect()), { x: 30, y: 4, width: 6, height: 2 });
+
+		delete popover.style.left;
+		Object.assign(popover.style, { height: 10, top: 1, bottom: 1 });
+		anchor = { x: 10, y: 10, width: 8, height: 1 };
+		render();
+		assert.deepStrictEqual(at(popover.getBoundingClientRect()), { x: 10, y: 1, width: 6, height: 8 });
+	});
+
+	it("can only be shown in a document", () => {
 		const popover = new Popover();
 		assert.throws(() => popover.show(), /has to be in a document/);
-		assert.strictEqual(popover.open, false);
-
-		const { document } = createDocument(10, 3);
-		document.root.append(popover);
-		popover.anchor = document.root;
-		popover.style.top = 0;
-		assert.throws(() => popover.show(), /top, right, bottom and left place one without an anchor/);
 		assert.strictEqual(popover.open, false);
 	});
 

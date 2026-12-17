@@ -38,14 +38,18 @@ export type Placement =
 	| "right-start"
 	| "right-end";
 
+/**
+ * Box styles, plus insets measured from the containing block: the screen, or with an anchor the area beside it that
+ * the placement picks.
+ */
 export interface PopoverStyle extends BoxStyle {
-	/**
-	 * Without an anchor, how far the box is from the top edge of the screen, in cells. An axis with neither of its two
-	 * sides set centers the box on it; an axis with both set and no size stretches the box between them.
-	 */
+	/** How far the box is from the top edge of its containing block, in rows. */
 	top?: number;
+	/** How far the box is from the right edge of its containing block, in columns. */
 	right?: number;
+	/** How far the box is from the bottom edge of its containing block, in rows. */
 	bottom?: number;
+	/** How far the box is from the left edge of its containing block, in columns. */
 	left?: number;
 }
 
@@ -56,8 +60,6 @@ export interface PopoverEventMap<TSelf = Popover> extends ElementEventMap<TSelf>
 	close: TuiEvent<TSelf, TSelf>;
 }
 
-const INSETS = ["top", "right", "bottom", "left"] as const;
-
 /**
  * A box shown over everything else, in the document's top layer, as a browser shows a popover: it takes no room in its
  * parent, and show() puts it above whatever is already shown there. It does not move the focus.
@@ -66,7 +68,12 @@ const INSETS = ["top", "right", "bottom", "left"] as const;
  * does not fit, it flips to the other alignment or the opposite side as Floating UI's flip() does. Along the side it
  * takes it shifts to stay on screen, and toward the anchor it shrinks to the room between the anchor and the screen
  * edge rather than cover the anchor. When even its minimum size or its border and one row fit on neither side, it does
- * not show that frame. Without an anchor, style.top, right, bottom and left place it on the screen.
+ * not show that frame.
+ *
+ * style.top, right, bottom and left measure from the screen, or with an anchor from the area beside it that the
+ * placement picks, as CSS position-area does, and flip with the placement. On an axis with only one of the two set, the
+ * box goes against it. Otherwise, without an anchor it is centered, or stretched between the two when both are set and
+ * it has no size; with an anchor it goes next to the anchor, lined up as the placement says.
  */
 export class Popover extends Box {
 	declare readonly style: PopoverStyle;
@@ -121,19 +128,13 @@ export class Popover extends Box {
 	}
 
 	/**
-	 * Shows the popover on top of the top layer. It has to be in a document, and an anchored one cannot set
-	 * style.top, right, bottom or left. Showing an open popover does nothing, and does not move it to the top.
+	 * Shows the popover on top of the top layer. It has to be in a document. Showing an open popover does nothing, and
+	 * does not move it to the top.
 	 */
 	show(): void {
 		if (this.shown) return;
 		const root = rootOf(this);
 		if (!root[layoutSymbol].extras?.host) throw new Error("A Popover has to be in a document to be shown");
-		if (this.currentAnchor !== null && INSETS.some((side) => this.style[side] !== undefined)) {
-			throw new Error(
-				"A Popover with an anchor goes where its placement puts it; " +
-					"style.top, right, bottom and left place one without an anchor",
-			);
-		}
 		this.shown = true;
 		topLayerOf(root).push(this);
 		invalidateLayout(this)?.requestRender();
@@ -212,7 +213,7 @@ export class Popover extends Box {
 			width: Math.min(width, Math.max(style.minWidth ?? 0, insets.left + insets.right + 1)),
 			height: Math.min(height, Math.max(style.minHeight ?? 0, insets.top + insets.bottom + 1)),
 		};
-		return placeAtAnchor(this.currentPlacement, anchor, { width, height }, least, columns, rows);
+		return placeAtAnchor(this.currentPlacement, anchor, { width, height }, least, style, columns, rows);
 	}
 }
 
@@ -233,15 +234,27 @@ interface Size {
 	readonly width: number;
 	readonly height: number;
 }
+/** The insets at the two ends of one axis: top and bottom, or left and right. */
+type AxisInsets = readonly [start: number | undefined, end: number | undefined];
+/** The anchor's span on one axis of the screen, and the screen's length on it. */
+interface Axis {
+	readonly start: number;
+	readonly size: number;
+	readonly length: number;
+}
 
-/** How a box fits at one placement: the room toward the screen edge, and how far it runs past the screen. */
+/** One place tried next to the anchor, with the insets flipped along with it as CSS position-try-fallbacks does. */
 interface Fit {
 	readonly side: Side;
-	readonly align: Align | undefined;
-	readonly room: number;
-	/** Cells the box needs beyond the room between the anchor and the screen edge. */
+	readonly outwardInsets: AxisInsets;
+	/** The span the box may take between the anchor and the screen edge, inside the insets on that axis. */
+	readonly from: number;
+	readonly to: number;
+	/** Where the box starts along the anchor, before it shifts to stay on screen. */
+	readonly start: number;
+	/** Cells the box needs beyond its span toward the screen edge. */
 	readonly main: number;
-	/** Cells the box, lined up with the anchor, runs past the screen along the anchor, before it shifts. */
+	/** Cells the box runs past the screen along the anchor, before it shifts. */
 	readonly cross: number;
 }
 
@@ -258,40 +271,100 @@ function placeAtAnchor(
 	anchor: Rect,
 	size: Size,
 	least: Size,
+	style: PopoverStyle,
 	columns: number,
 	rows: number,
 ): Rect | undefined {
 	const [side, align] = placement.split("-") as [Side, Align | undefined];
 	const aligns = align ? [align, otherAlign(align)] : [undefined];
+	const ys: AxisInsets = [style.top, style.bottom];
+	const xs: AxisInsets = [style.left, style.right];
 	const fits = [side, OPPOSITE[side]]
-		.flatMap((trySide) => aligns.map((tryAlign) => fitAt(trySide, tryAlign, anchor, size, columns, rows)))
-		.filter((fit) => fit.room >= (vertical(fit.side) ? least.height : least.width));
+		.flatMap((trySide) =>
+			aligns.map((tryAlign) => {
+				const [outward, along] = vertical(trySide) ? [ys, xs] : [xs, ys];
+				return fitAt(
+					trySide,
+					tryAlign,
+					trySide === side ? outward : flipped(outward),
+					tryAlign === align ? along : flipped(along),
+					anchor,
+					size,
+					columns,
+					rows,
+				);
+			}),
+		)
+		.filter((fit) => fit.to - fit.from >= (vertical(fit.side) ? least.height : least.width));
 	const best =
 		fits.filter((fit) => fit.main === 0).sort((a, b) => a.cross - b.cross)[0] ??
 		fits.sort((a, b) => a.main + a.cross - (b.main + b.cross))[0];
 	if (!best) return undefined;
-	const { width, height } = size;
-	if (vertical(best.side)) {
-		const shown = Math.min(height, best.room);
-		const y = best.side === "top" ? anchor.y - shown : anchor.y + anchor.height;
-		return { x: alongAnchor(best.align, anchor.x, anchor.width, width, columns), y, width, height: shown };
-	}
-	const shown = Math.min(width, best.room);
-	const x = best.side === "left" ? anchor.x - shown : anchor.x + anchor.width;
-	return { x, y: alongAnchor(best.align, anchor.y, anchor.height, height, rows), width: shown, height };
+	const [outwardSize, alongSize, alongLength] = vertical(best.side)
+		? [size.height, size.width, columns]
+		: [size.width, size.height, rows];
+	const shown = Math.min(outwardSize, best.to - best.from);
+	const nextToAnchor = best.side === "top" || best.side === "left" ? best.to - shown : best.from;
+	const outward = againstInset(best.from, best.to, best.outwardInsets, shown) ?? nextToAnchor;
+	const along = Math.max(0, Math.min(alongLength - alongSize, best.start));
+	return vertical(best.side)
+		? { x: along, y: outward, width: size.width, height: shown }
+		: { x: outward, y: along, width: shown, height: size.height };
 }
 
-function fitAt(side: Side, align: Align | undefined, anchor: Rect, size: Size, columns: number, rows: number): Fit {
-	if (vertical(side)) {
-		const room = side === "top" ? anchor.y : rows - anchor.y - anchor.height;
-		const x = lineUp(align, anchor.x, anchor.width, size.width);
-		const cross = Math.max(0, -x) + Math.max(0, x + size.width - columns);
-		return { side, align, room, main: Math.max(0, size.height - room), cross };
-	}
-	const room = side === "left" ? anchor.x : columns - anchor.x - anchor.width;
-	const y = lineUp(align, anchor.y, anchor.height, size.height);
-	const cross = Math.max(0, -y) + Math.max(0, y + size.height - rows);
-	return { side, align, room, main: Math.max(0, size.width - room), cross };
+/** Measures a box of `size` at one place, in the area CSS position-area gives that place beside the anchor. */
+function fitAt(
+	side: Side,
+	align: Align | undefined,
+	outwardInsets: AxisInsets,
+	alongInsets: AxisInsets,
+	anchor: Rect,
+	size: Size,
+	columns: number,
+	rows: number,
+): Fit {
+	const x: Axis = { start: anchor.x, size: anchor.width, length: columns };
+	const y: Axis = { start: anchor.y, size: anchor.height, length: rows };
+	const [outward, along, outwardSize, alongSize] = vertical(side)
+		? [y, x, size.height, size.width]
+		: [x, y, size.width, size.height];
+	const before = side === "top" || side === "left";
+	const from = (before ? 0 : outward.start + outward.size) + (outwardInsets[0] ?? 0);
+	const to = (before ? outward.start : outward.length) - (outwardInsets[1] ?? 0);
+	const start = alongAnchor(align, along, alongInsets, alongSize);
+	return {
+		side,
+		outwardInsets,
+		from,
+		to,
+		start,
+		main: Math.max(0, outwardSize - (to - from)),
+		cross: Math.max(0, -start) + Math.max(0, start + alongSize - along.length),
+	};
+}
+
+/**
+ * Where a box `size` cells long starts along the anchor, before it shifts, as CSS places it in its position area: the
+ * area runs from the anchor's start edge for "start", to its end edge for "end", and else over the whole screen with
+ * the box centered on the anchor.
+ */
+function alongAnchor(align: Align | undefined, axis: Axis, insets: AxisInsets, size: number): number {
+	const from = (align === "start" ? axis.start : 0) + (insets[0] ?? 0);
+	const to = (align === "end" ? axis.start + axis.size : axis.length) - (insets[1] ?? 0);
+	const lined =
+		align === "start" ? from : align === "end" ? to - size : axis.start + Math.floor((axis.size - size) / 2);
+	return againstInset(from, to, insets, size) ?? lined;
+}
+
+/** Where a box `size` cells long starts between `from` and `to` when only one of the two insets is set: against it. */
+function againstInset(from: number, to: number, [start, end]: AxisInsets, size: number): number | undefined {
+	if (start !== undefined && end === undefined) return from;
+	if (end !== undefined && start === undefined) return to - size;
+	return undefined;
+}
+
+function flipped([start, end]: AxisInsets): AxisInsets {
+	return [end, start];
 }
 
 function vertical(side: Side): boolean {
@@ -300,16 +373,6 @@ function vertical(side: Side): boolean {
 
 function otherAlign(align: Align): Align {
 	return align === "start" ? "end" : "start";
-}
-
-/** Where a box `size` cells long starts when it lines up with a side of the anchor `extent` cells long. */
-function lineUp(align: Align | undefined, start: number, extent: number, size: number): number {
-	return align === "start" ? start : align === "end" ? start + extent - size : start + Math.floor((extent - size) / 2);
-}
-
-/** Lines a box `size` cells long up with a side of the anchor, then shifts it to stay within `length` cells. */
-function alongAnchor(align: Align | undefined, start: number, extent: number, size: number, length: number): number {
-	return Math.max(0, Math.min(length - size, lineUp(align, start, extent, size)));
 }
 
 /** The anchor's box on screen, or undefined while it does not show. A Span's box covers the rows its text takes. */
