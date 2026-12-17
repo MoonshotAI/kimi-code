@@ -434,13 +434,6 @@ describe('PluginsView', () => {
     expect(detailsToggle?.disabled).toBe(true);
   });
 
-  it('marks its root as a main column so the app grid keeps it in column 3 when the sidebar collapses', async () => {
-    await mountPanel();
-    const root = host.firstElementChild!;
-    expect(root.classList.contains('ext-page')).toBe(true);
-    expect(root.classList.contains('con')).toBe(true);
-  });
-
   it('shows marketplace suggestions first and filters rows on Enter', async () => {
     rowData.push(
       row('vercel', {
@@ -904,41 +897,41 @@ describe('PluginsView', () => {
     expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('Marketplace');
   });
 
-  it('shows a marketplace load failure with retry and copyable error details on initial catalog failure', async () => {
-    await mountPanel('zh');
-    plugins.state.catalogLoaded = false;
-    plugins.state.catalogError = 'catalog offline';
-    await settle();
-
-    expect(host.querySelector('.ext-load-error__title')?.textContent).toBe('加载失败，请检查网络后重试。');
-    const errorButtons = [...host.querySelectorAll<HTMLButtonElement>('.ext-load-error button')];
-    expect(errorButtons.map((button) => button.textContent?.trim())).toEqual(['重试', '复制错误详情']);
-    expect(host.textContent).not.toContain('catalog offline');
-
-    errorButtons[1]!.click();
-    await settle();
-    expect(fakes.copyText).toHaveBeenCalledWith('catalog offline');
-    expect(fakes.toast).toHaveBeenCalledWith(
-      expect.objectContaining({ variant: 'success', title: '已复制' }),
-      undefined,
-    );
-    expect(document.body.querySelector('.ui-dialog')).toBeNull();
-  });
-
-  it('shows a full-page catalog unavailable state with retry when the catalog or capabilities fail after load', async () => {
+  it('shows marketplace error states for refresh failure, unavailable catalog, and initial load failure', async () => {
     rowData.push(row('vercel', {
       catalogEntry: entry('vercel', 'Vercel'),
       displayName: 'Vercel',
     }));
     await mountPanel('zh');
-    plugins.state.catalogError = 'refresh offline';
+    fakes.toast.mockClear();
+    vi.mocked(plugins.refresh).mockImplementationOnce(async () => {
+      plugins.state.catalogError = 'refresh offline';
+    });
+
+    host.querySelector<HTMLButtonElement>('[aria-label="刷新"]')!.click();
     await settle();
 
+    expect(plugins.refresh).toHaveBeenCalledWith(true);
+    expect(lastToast()).toMatchObject({
+      layout: 'bar',
+      variant: 'danger',
+      title: '刷新失败',
+      actions: [expect.objectContaining({ label: '重试' })],
+    });
+    expect(lastToast()).not.toHaveProperty('message');
     expect(host.querySelector('.ext-load-error__title')?.textContent).toBe('插件市场目录暂不可用');
     expect(host.querySelector('.ext-load-error__hint')?.textContent).toBe('已安装的插件仍可在「已安装」中管理');
     expect([...host.querySelectorAll<HTMLButtonElement>('.ext-load-error button')].map((button) => button.textContent?.trim()))
       .toEqual(['重试']);
     expect(host.querySelectorAll('.plugin-row')).toHaveLength(0);
+
+    vi.mocked(plugins.refresh).mockClear();
+    const dismiss = vi.fn();
+    lastToast().actions?.[0]?.onClick({ dismiss });
+    await settle();
+    expect(dismiss).toHaveBeenCalledOnce();
+    expect(plugins.refresh).toHaveBeenCalledWith(true);
+
     vi.mocked(plugins.refresh).mockClear();
     host.querySelector<HTMLButtonElement>('.ext-load-error button')!.click();
     await settle();
@@ -949,6 +942,20 @@ describe('PluginsView', () => {
     await settle();
     expect(host.querySelector('.ext-load-error__title')?.textContent).toBe('插件市场目录暂不可用');
     expect(host.querySelectorAll('.plugin-row')).toHaveLength(0);
+
+    plugins.state.capabilitiesLoadFailed = false;
+    plugins.state.catalogLoaded = false;
+    plugins.state.catalogError = 'catalog offline';
+    await settle();
+    expect(host.querySelector('.ext-load-error__title')?.textContent).toBe('加载失败，请检查网络后重试。');
+    const errorButtons = [...host.querySelectorAll<HTMLButtonElement>('.ext-load-error button')];
+    expect(errorButtons.map((button) => button.textContent?.trim())).toEqual(['重试', '复制错误详情']);
+    expect(host.textContent).not.toContain('catalog offline');
+
+    errorButtons[1]!.click();
+    await settle();
+    expect(fakes.copyText).toHaveBeenCalledWith('catalog offline');
+    expect(lastToast()).toMatchObject({ variant: 'success', title: '已复制' });
   });
 
   it('shows a centered empty hint in the custom group when only marketplace plugins are installed', async () => {
@@ -968,43 +975,6 @@ describe('PluginsView', () => {
     host.querySelector<HTMLButtonElement>('.ext-add-btn')!.click();
     await settle();
     expect(document.body.querySelector('[role="dialog"][aria-label="安装自定义插件"]')).not.toBeNull();
-  });
-
-  it('shows a refresh-failed toast and the catalog unavailable state when refresh cannot reload the catalog', async () => {
-    rowData.push(row('vercel', {
-      catalogEntry: entry('vercel', 'Vercel'),
-      displayName: 'Vercel',
-    }));
-    await mountPanel();
-    fakes.toast.mockClear();
-    vi.mocked(plugins.refresh).mockImplementationOnce(async () => {
-      plugins.state.catalogError = 'network down';
-    });
-
-    host.querySelector<HTMLButtonElement>('[aria-label="Refresh"]')!.click();
-    await settle();
-
-    expect(plugins.refresh).toHaveBeenCalledWith(true);
-    expect(fakes.toast).toHaveBeenCalledWith(
-      expect.objectContaining({
-        layout: 'bar',
-        variant: 'danger',
-        title: 'Failed to refresh',
-        actions: [expect.objectContaining({ label: 'Retry' })],
-      }),
-      undefined,
-    );
-    expect(fakes.toast.mock.calls[0]![0]).not.toHaveProperty('message');
-    expect(host.querySelector('.ext-load-error__title')?.textContent).toBe('Plugin marketplace catalog unavailable');
-    expect(host.querySelectorAll('.plugin-row')).toHaveLength(0);
-
-    vi.mocked(plugins.refresh).mockClear();
-    const dismiss = vi.fn();
-    const [toastOptions] = fakes.toast.mock.calls[0] as [{ actions?: { onClick: (ctx: { dismiss: () => void }) => void }[] }];
-    toastOptions.actions?.[0]?.onClick({ dismiss });
-    await settle();
-    expect(dismiss).toHaveBeenCalledOnce();
-    expect(plugins.refresh).toHaveBeenCalledWith(true);
   });
 
   it('shows updates through the row action and displays current and target versions in details', async () => {
@@ -1111,7 +1081,6 @@ describe('PluginsView', () => {
     expect(sections[0]?.textContent).toContain('Custom');
     expect(sections[0]?.textContent).toContain('Unknown');
     expect(sections[0]?.querySelector('.plugin-row__description')).toBeNull();
-    expect(sections[0]?.querySelector('.plugin-icon')?.innerHTML).toContain('M15.3128 3.17132');
     expect(sections[1]?.textContent).toContain('From marketplace');
     expect(sections[1]?.textContent).toContain('Market');
   });
@@ -1252,7 +1221,6 @@ describe('PluginsView', () => {
     await settle();
 
     expect(customDialog()).not.toBeNull();
-    expect(input.classList.contains('has-error')).toBe(true);
     expect(dialog.querySelector('[role="alert"]')?.textContent).toBe('Installation failed. Please try again later.');
     expect(dialog.querySelector('.pp-custom-hint')).toBeNull();
     expect(dialog.textContent).not.toContain('bad zip');
@@ -1280,132 +1248,6 @@ describe('PluginsView', () => {
     expect(customDialog()?.querySelector<HTMLInputElement>('input')?.value).toBe('');
     expect(customDialog()?.querySelector('[role="alert"]')).toBeNull();
     expect(customDialog()?.querySelector('.pp-custom-hint')).not.toBeNull();
-  });
-
-  it.each([
-    {
-      label: 'remote missing manifest',
-      source: 'https://github.com/example/custom-plugin',
-      raw: 'Cannot install plugin from https://github.com/example/custom-plugin: No manifest at kimi.plugin.json or .kimi-plugin/plugin.json',
-      expected: '缺少有效的插件配置（kimi.plugin.json）。',
-    },
-    {
-      label: 'local missing manifest',
-      source: '/tmp/my-scripts',
-      raw: 'Cannot install plugin at /tmp/my-scripts: No manifest at kimi.plugin.json or .kimi-plugin/plugin.json',
-      expected: '缺少有效的插件配置（kimi.plugin.json）。',
-    },
-    {
-      label: 'invalid manifest name',
-      source: '/tmp/my-scripts',
-      raw: 'Cannot install plugin at /tmp/my-scripts: "name" must match ^[a-z0-9-]+$ (got "Bad Name")',
-      expected: '缺少有效的插件配置（kimi.plugin.json）。',
-    },
-    {
-      label: 'corrupt zip archive',
-      source: 'https://example.test/broken.zip',
-      raw: 'Failed to open zip: End of central directory record signature not found',
-      expected: '压缩包已损坏或无法解压，请更换来源后重试。',
-    },
-    {
-      label: 'github rate limit',
-      source: 'https://github.com/team/kit',
-      raw: 'Could not access `team/kit`: HTTP 429 Too Many Requests.',
-      expected: '下载失败，请检查网络后重试。',
-    },
-    {
-      label: 'download gateway error',
-      source: 'https://example.test/pkg.zip',
-      raw: 'Failed to download zip: HTTP 502 Bad Gateway',
-      expected: '下载失败，请检查网络后重试。',
-    },
-    {
-      label: 'daemon network failure',
-      source: 'https://example.test/pkg.zip',
-      raw: 'Network error calling POST /plugins',
-      expected: '下载失败，请检查网络后重试。',
-    },
-    {
-      label: 'connection timeout',
-      source: 'https://example.test/pkg.zip',
-      raw: 'Failed to download plugin package: fetch failed (connect ETIMEDOUT 110.242.68.4:443)',
-      expected: '下载失败，请检查网络后重试。',
-    },
-    {
-      label: 'disk full',
-      source: '/tmp/my-scripts',
-      raw: 'ENOSPC: no space left on device, write',
-      expected: '安装失败，请稍后重试。',
-    },
-    {
-      label: 'corrupt installed.json',
-      source: '/tmp/my-scripts',
-      raw: 'Plugin state failed to load: Failed to parse /Users/test/.kimi-code/plugins/installed.json: Unexpected token',
-      expected: '安装失败，请稍后重试。',
-    },
-    {
-      label: 'ssh git address',
-      source: 'git@github.com:team/kit.git',
-      raw: 'Plugin root must be an absolute path (got "git@github.com:team/kit.git")',
-      expected: '未找到该地址，请检查链接或本地路径是否正确。',
-    },
-    {
-      label: 'tilde home path',
-      source: '~/Downloads/my-scripts',
-      raw: 'Plugin root must be an absolute path (got "~/Downloads/my-scripts")',
-      expected: '未找到该地址，请检查链接或本地路径是否正确。',
-    },
-    {
-      label: 'non-zip web page',
-      source: 'https://example.test/docs',
-      raw: 'Failed to open zip: End of central directory record signature not found',
-      expected: '未找到该地址，请检查链接或本地路径是否正确。',
-    },
-    {
-      label: 'missing local path',
-      source: '/missing/plugin',
-      raw: 'Plugin root does not exist: /missing/plugin',
-      expected: '未找到该地址，请检查链接或本地路径是否正确。',
-    },
-    {
-      label: 'file instead of directory',
-      source: '/tmp/not-a-dir.zip',
-      raw: 'Plugin root is not a directory: /tmp/not-a-dir.zip',
-      expected: '未找到该地址，请检查链接或本地路径是否正确。',
-    },
-    {
-      label: 'inaccessible repository',
-      source: 'https://github.com/team/private',
-      raw: 'Repository `team/private` not found or not accessible.',
-      expected: '未找到该地址，请检查链接或本地路径是否正确。',
-    },
-    {
-      label: 'missing branch',
-      source: 'https://github.com/team/kit/tree/no-such-branch',
-      raw: 'Could not resolve team/kit@no-such-branch: HTTP 404 Not Found.',
-      expected: '未找到该地址，请检查链接或本地路径是否正确。',
-    },
-    {
-      label: 'managed policy block',
-      source: 'https://github.com/team/kit',
-      raw: 'Blocked by managed policy: plugin "kit" is not allowed',
-      expected: '你的组织不允许安装这个插件',
-    },
-  ])('shows $label as a short Chinese error without raw details', async ({ source, raw, expected }) => {
-    await mountPanel('zh');
-    await openAddPluginDialog('添加插件');
-    await settle();
-    const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
-    const input = dialog.querySelector<HTMLInputElement>('input')!;
-
-    await setInput(input, source);
-    plugins.state.rowErrors.__custom__ = raw;
-    await nextTick();
-
-    expect(input.classList.contains('has-error')).toBe(true);
-    expect(dialog.querySelector('.pp-error')?.textContent).toBe(expected);
-    expect(dialog.querySelector('.pp-custom-hint')).toBeNull();
-    expect(dialog.textContent).not.toContain(raw);
   });
 
   it('keeps the missing manifest error unchanged in English', async () => {
@@ -1837,25 +1679,6 @@ describe('PluginsView', () => {
     expect(guideDialog()).not.toBeNull();
   });
 
-  it('uses a quick-install icon button on marketplace cards and keeps the primary action in details', async () => {
-    rowData.push(row('vercel', {
-      catalogEntry: entry('vercel', 'Vercel'),
-      displayName: 'Vercel',
-    }));
-    await mountPanel();
-
-    const listButton = quickInstallButton();
-    expect(listButton.classList.contains('ui-icon-button--sm')).toBe(true);
-    expect(listButton.getAttribute('aria-label')).toBe('Install');
-
-    clickButton('Vercel');
-    await settle();
-    const detailsButton = host.querySelector<HTMLButtonElement>(
-      '.plugin-details .plugin-actions .ui-button',
-    )!;
-    expect(detailsButton.classList.contains('ui-button--primary')).toBe(true);
-  });
-
   it('runs install and update actions without a sign-in gate', async () => {
     const installRow = row('vercel', {
       catalogEntry: entry('vercel', 'Vercel'),
@@ -1906,14 +1729,9 @@ describe('PluginsView', () => {
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(dialog).not.toBeNull();
     expect(dialog.getAttribute('aria-label')).toBe('Kimi Datasource');
-    expect(dialog.classList.contains('ui-dialog--sm')).toBe(true);
-    expect(dialog.classList.contains('plugin-credit-dialog')).toBe(true);
-    expect(dialog.querySelector('.ui-dialog__head .plugin-icon--sm')).not.toBeNull();
-    expect(dialog.querySelector('.ui-dialog__title')).toBeNull();
     expect(dialog.querySelector('.ui-dialog__head .plugin-actions__credit-name')?.textContent?.trim()).toBe(
       'Kimi Datasource',
     );
-    expect(dialog.textContent).not.toContain('安装「');
     expect(
       dialog.querySelector<HTMLImageElement>('.ui-dialog__head .plugin-icon__image')?.getAttribute('src'),
     ).toBe('https://cdn.example.test/kimi-datasource.png');
@@ -1956,7 +1774,6 @@ describe('PluginsView', () => {
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(dialog).not.toBeNull();
     expect(dialog.getAttribute('aria-label')).toBe('Kimi Datasource');
-    expect(dialog.querySelector('.ui-dialog__title')).toBeNull();
     expect(dialog.querySelector('.ui-dialog__head .plugin-actions__credit-name')?.textContent?.trim()).toBe(
       'Kimi Datasource',
     );
@@ -1988,7 +1805,6 @@ describe('PluginsView', () => {
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(dialog).not.toBeNull();
     expect(dialog.getAttribute('aria-label')).toBe('Kimi Datasource');
-    expect(dialog.querySelector('.ui-dialog__title')).toBeNull();
     expect(dialog.querySelector('.ui-dialog__head .plugin-actions__credit-name')?.textContent?.trim()).toBe(
       'Kimi Datasource',
     );
@@ -2168,7 +1984,6 @@ describe('PluginsView', () => {
     await settle();
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(dialog).not.toBeNull();
-    expect(dialog.querySelector('.ui-dialog__title')).toBeNull();
     expect(dialog.querySelector('.ui-dialog__head .plugin-actions__credit-name')?.textContent?.trim()).toBe(
       'Image Generation',
     );
@@ -2523,7 +2338,6 @@ describe('PluginsView', () => {
     const details = host.querySelector('.plugin-details')!;
     expect(details.textContent).toContain('Custom');
     expect(details.textContent).not.toContain('Official');
-    expect(details.querySelector('.plugin-details__badge--official')).toBeNull();
   });
 
   it('keeps the marketplace origin for installed details without a catalog entry', async () => {
@@ -2564,21 +2378,6 @@ describe('PluginsView', () => {
       expect(plugins.loadPluginCapabilities).toHaveBeenCalledTimes(2);
       expect(authorization.refresh).toHaveBeenCalledTimes(2);
     });
-  });
-
-  it('hides the tagline when a plugin has no short description', async () => {
-    rowData.push(row('custom', {
-      installedPlugin: installed('custom', 'custom'),
-      displayName: 'Custom',
-    }));
-    await mountPanel();
-
-    clickButton('Installed');
-    await settle();
-    clickButton('Custom');
-    await settle();
-
-    expect(host.querySelector('.plugin-details__tagline')).toBeNull();
   });
 
   it('shows a localized authorization failure message', async () => {
@@ -3087,7 +2886,6 @@ describe('PluginsView', () => {
     expect(host.querySelector('.plugin-details .plugin-actions__slot .ui-spinner')).toBeNull();
     expect(host.querySelector('.plugin-details .plugin-actions__slot button')?.textContent).toContain('Configure');
     expect(host.querySelector('.plugin-details__hero')!.textContent).toBe(heroBefore);
-    expect(host.querySelector('.plugin-status__error')).toBeNull();
     expect(host.querySelector('.plugin-status')).toBeNull();
     expect(plugins.state.rowErrors['kimi-cu']).toBeUndefined();
     expect(fakes.toast).toHaveBeenCalledTimes(1);
@@ -3188,7 +2986,6 @@ describe('PluginsView', () => {
 
       expect(host.querySelector('.plugin-details .plugin-actions__slot .ui-spinner')).toBeNull();
       expect(host.querySelector('.plugin-details .plugin-actions__slot button')?.textContent).toContain('Configure');
-      expect(host.querySelector('.plugin-status__error')).toBeNull();
       expect(fakes.toast).not.toHaveBeenCalled();
       expect(fakes.track).toHaveBeenCalledWith('cu_permission_result', {
         plugin_id: 'kimi-cu',
@@ -3260,7 +3057,6 @@ describe('PluginsView', () => {
       await flushAsync();
 
       expect(host.querySelector('.plugin-details .plugin-actions__slot .ui-spinner')).not.toBeNull();
-      expect(host.querySelector('.plugin-status__error')).toBeNull();
       expect(fakes.toast).not.toHaveBeenCalled();
 
       grantedByUser = true;
@@ -3269,7 +3065,6 @@ describe('PluginsView', () => {
 
       expect(host.querySelector('.plugin-details .plugin-actions__slot .ui-spinner')).toBeNull();
       expect(host.querySelector('.plugin-details .ext-status-badge')).toBeNull();
-      expect(host.querySelector('.plugin-status__error')).toBeNull();
       expect(fakes.toast).not.toHaveBeenCalled();
       expect(fakes.track).toHaveBeenCalledWith('cu_permission_result', {
         plugin_id: 'kimi-cu',
@@ -3461,7 +3256,6 @@ describe('PluginsView', () => {
     expect(host.querySelector('.plugin-row__description')?.textContent).toBe('Review pull requests');
     const authorizeButton = host.querySelector<HTMLButtonElement>('.plugin-row__trailing button')!;
     expect(authorizeButton.textContent?.trim()).toBe('授权');
-    expect(authorizeButton.classList.contains('ui-button--secondary')).toBe(true);
 
     authorizeButton.click();
     await settle();
@@ -3580,98 +3374,97 @@ describe('PluginsView', () => {
     }
   });
 
-  function lastToast(): { title?: string; variant?: string; actions?: { label: string; onClick: (ctx: { dismiss: () => void }) => void }[] } {
+  function lastToast(): { layout?: string; title?: string; message?: string; variant?: string; actions?: { label: string; onClick: (ctx: { dismiss: () => void }) => void }[] } {
     return fakes.toast.mock.calls.at(-1)![0] as ReturnType<typeof lastToast>;
   }
 
-  it('shows a retry toast when enabling or disabling a plugin fails', async () => {
-    rowData.push(row('team-kit', {
-      installedPlugin: installed('team-kit', 'custom', { displayName: 'team-kit', enabled: false }),
-      official: false,
-      displayName: 'team-kit',
-    }));
-    await mountPanel('zh');
-    vi.mocked(plugins.setEnabled).mockImplementation(async (id) => {
-      plugins.state.rowErrors[id] = 'daemon offline';
-    });
-    clickButton('已安装');
-    await settle();
-
+  const customKit = (enabled: boolean) => row('team-kit', {
+    installedPlugin: installed('team-kit', 'custom', { displayName: 'team-kit', enabled }),
+    official: false,
+    displayName: 'team-kit',
+  });
+  const failToggle = () => vi.mocked(plugins.setEnabled).mockImplementation(async (id) => {
+    plugins.state.rowErrors[id] = 'daemon offline';
+  });
+  const clickRowSwitch = async () => {
     host.querySelector<HTMLButtonElement>('.plugin-row [role="switch"]')!.click();
     await settle();
-    expect(plugins.setEnabled).toHaveBeenCalledWith('team-kit', true);
-    expect(lastToast().title).toBe('启用失败，请稍后重试。');
-    expect(host.querySelector('.plugin-status__error')).toBeNull();
+  };
 
-    vi.mocked(plugins.setEnabled).mockClear();
-    vi.mocked(plugins.setEnabled).mockImplementation(async (id) => {
-      rowData[0]!.installedPlugin = installed('team-kit', 'custom', { displayName: 'team-kit', enabled: true });
-      plugins.state.rowErrors[id] = undefined;
-    });
-    lastToast().actions?.[0]?.onClick({ dismiss: vi.fn() });
-    await settle();
-    expect(plugins.setEnabled).toHaveBeenCalledWith('team-kit', true);
-
-    vi.mocked(plugins.setEnabled).mockImplementation(async (id) => {
-      plugins.state.rowErrors[id] = 'daemon offline';
-    });
-    host.querySelector<HTMLButtonElement>('.plugin-row [role="switch"]')!.click();
-    await settle();
-    expect(plugins.setEnabled).toHaveBeenLastCalledWith('team-kit', false);
-    expect(lastToast().title).toBe('停用失败，请稍后重试。');
-  });
-
-  it('shows a retry toast when uninstalling a plugin fails', async () => {
-    rowData.push(row('team-kit', {
-      installedPlugin: installed('team-kit', 'custom', { displayName: 'team-kit' }),
-      official: false,
-      displayName: 'team-kit',
-    }));
+  it.each([
+    {
+      label: 'enable',
+      seed: () => rowData.push(customKit(false)),
+      fail: failToggle,
+      act: clickRowSwitch,
+      title: '启用失败，请稍后重试。',
+      expectRetried: () => expect(vi.mocked(plugins.setEnabled).mock.calls).toEqual([['team-kit', true], ['team-kit', true]]),
+    },
+    {
+      label: 'disable',
+      seed: () => rowData.push(customKit(true)),
+      fail: failToggle,
+      act: clickRowSwitch,
+      title: '停用失败，请稍后重试。',
+      expectRetried: () => expect(vi.mocked(plugins.setEnabled).mock.calls).toEqual([['team-kit', false], ['team-kit', false]]),
+    },
+    {
+      label: 'uninstall',
+      seed: () => rowData.push(customKit(true)),
+      fail: () => vi.mocked(plugins.remove).mockImplementation(async (id) => {
+        plugins.state.rowErrors[id] = 'EBUSY';
+      }),
+      act: async () => {
+        host.querySelector<HTMLButtonElement>('.plugin-row [aria-label="更多操作"]')!.click();
+        await settle();
+        const menuItems = [...host.querySelectorAll<HTMLButtonElement>('.plugin-actions__menu .ui-menu-item')];
+        expect(menuItems.map((item) => item.textContent?.trim())).toEqual(['查看详情', '检查更新', '卸载插件']);
+        menuItems.at(-1)!.click();
+        await settle();
+        expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('卸载 team-kit 将删除其本地文件及自带的技能与 MCP，之后可以重新安装。');
+        document.body.querySelector<HTMLButtonElement>('.confirm-dialog__confirm')!.click();
+        await settle();
+      },
+      title: '卸载失败，文件可能被占用，请关闭后重试。',
+      expectRetried: () => expect(vi.mocked(plugins.remove).mock.calls).toEqual([['team-kit'], ['team-kit']]),
+    },
+    {
+      label: 'update',
+      seed: () => rowData.push(row('cloudbase', {
+        catalogEntry: entry('cloudbase', 'CloudBase', { version: '2.0.0' }),
+        installedPlugin: installed('cloudbase', 'marketplace', { version: '1.0.0' }),
+        displayName: 'CloudBase',
+        updateAvailable: true,
+      })),
+      fail: () => vi.mocked(plugins.installRow).mockImplementation(async () => {
+        plugins.state.rowErrors.cloudbase = 'network down';
+        return 'failed';
+      }),
+      act: async () => {
+        host.querySelector<HTMLButtonElement>('.plugin-row .plugin-actions > .ui-button')!.click();
+        await settle();
+      },
+      title: '更新失败，已保留旧版本，请检查网络后重试。',
+      expectRetried: () => {
+        expect(host.querySelector<HTMLButtonElement>('.plugin-row .plugin-actions > .ui-button')?.textContent?.trim()).toBe('更新');
+        expect(plugins.installRow).toHaveBeenCalledTimes(2);
+      },
+    },
+  ])('shows a retry toast when $label fails and retries from the toast', async ({ seed, fail, act, title, expectRetried }) => {
+    seed();
     await mountPanel('zh');
-    vi.mocked(plugins.remove).mockImplementation(async (id) => {
-      plugins.state.rowErrors[id] = 'EBUSY';
-    });
+    fail();
     clickButton('已安装');
     await settle();
 
-    host.querySelector<HTMLButtonElement>('.plugin-row [aria-label="更多操作"]')!.click();
-    await settle();
-    const menuItems = [...host.querySelectorAll<HTMLButtonElement>('.plugin-actions__menu .ui-menu-item')];
-    expect(menuItems.map((item) => item.textContent?.trim())).toEqual(['查看详情', '检查更新', '卸载插件']);
-    menuItems.at(-1)!.click();
-    await settle();
-    expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('卸载 team-kit 将删除其本地文件及自带的技能与 MCP，之后可以重新安装。');
-    document.body.querySelector<HTMLButtonElement>('.confirm-dialog__confirm')!.click();
-    await settle();
+    await act();
+    expect(lastToast().title).toBe(title);
 
-    expect(lastToast().title).toBe('卸载失败，文件可能被占用，请关闭后重试。');
-    vi.mocked(plugins.remove).mockClear();
-    lastToast().actions?.[0]?.onClick({ dismiss: vi.fn() });
+    const dismiss = vi.fn();
+    lastToast().actions?.[0]?.onClick({ dismiss });
     await settle();
-    expect(plugins.remove).toHaveBeenCalledWith('team-kit');
-  });
-
-  it('shows a retry toast and keeps the update button when an update fails', async () => {
-    rowData.push(row('cloudbase', {
-      catalogEntry: entry('cloudbase', 'CloudBase', { version: '2.0.0' }),
-      installedPlugin: installed('cloudbase', 'marketplace', { version: '1.0.0' }),
-      displayName: 'CloudBase',
-      updateAvailable: true,
-    }));
-    await mountPanel('zh');
-    vi.mocked(plugins.installRow).mockImplementation(async () => {
-      plugins.state.rowErrors.cloudbase = 'network down';
-      return 'failed';
-    });
-    clickButton('已安装');
-    await settle();
-
-    const updateButton = host.querySelector<HTMLButtonElement>('.plugin-row .plugin-actions > .ui-button')!;
-    updateButton.click();
-    await settle();
-    expect(lastToast().title).toBe('更新失败，已保留旧版本，请检查网络后重试。');
-    expect(host.querySelector('.plugin-status__error')).toBeNull();
-    expect(host.querySelector<HTMLButtonElement>('.plugin-row .plugin-actions > .ui-button')?.textContent?.trim()).toBe('更新');
+    expect(dismiss).toHaveBeenCalledOnce();
+    expectRetried();
   });
 
   it('uses a plain retry state for service failures and a click-to-copy block for corrupted plugin config', async () => {

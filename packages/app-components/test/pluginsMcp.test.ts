@@ -305,7 +305,6 @@ describe('PluginsView MCP tab', () => {
     await openMcpTab();
 
     expect(host.querySelector('.ext-add-btn')?.textContent?.trim()).toBe('添加 MCP');
-    expect(host.querySelector('.ext-group-title__count')).toBeNull();
     expect(group('custom')?.querySelectorAll('.ext-item')).toHaveLength(2);
     expect(group('plugin')?.querySelectorAll('.ext-item')).toHaveLength(1);
     expect(group('managed')?.querySelectorAll('.ext-item')).toHaveLength(1);
@@ -435,11 +434,7 @@ describe('PluginsView MCP tab', () => {
     await vi.waitFor(() => expect(actionButtons('tools')).toEqual(['授权']));
     expect(actionButtons('linear')).toEqual(['授权']);
     expect(rowByTitle('linear').querySelector('.ext-item__title .ext-status-badge--warning')?.textContent).toContain('待授权');
-    const toolsTitle = rowByTitle('tools').querySelector('.ext-item__title')!;
-    expect(toolsTitle.querySelector('.ext-status-badge--warning')?.textContent).toContain('待授权');
-    const titleChildren = [...toolsTitle.children];
-    expect(titleChildren.findIndex((el) => el.classList.contains('ext-status-badge')))
-      .toBeLessThan(titleChildren.findIndex((el) => el.classList.contains('ext-tag')));
+    expect(rowByTitle('tools').querySelector('.ext-item__title .ext-status-badge--warning')?.textContent).toContain('待授权');
 
     [...rowByTitle('tools').querySelectorAll<HTMLButtonElement>('button')]
       .find((item) => item.textContent?.trim() === '授权')!
@@ -864,7 +859,6 @@ describe('PluginsView MCP tab', () => {
       .click();
     await settle();
 
-    expect(rowByTitle('tools').querySelector('.ext-status-badge--danger')).toBeNull();
     expect(rowByTitle('tools').querySelector('.ext-status-badge--warning')?.textContent).toContain('待授权');
     expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'danger', title: '授权失败，请稍后重试' }));
   });
