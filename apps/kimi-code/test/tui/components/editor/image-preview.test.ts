@@ -15,6 +15,8 @@ import { createTUIState } from '#/tui/kimi-tui';
 import { mountFooter, type TUIState } from '#/tui/tui-state';
 import type { AppState } from '#/tui/types';
 
+import { kittyPlacements, pngHeader } from '../../../helpers/kitty-images';
+
 const WIDTH = 60;
 const HEIGHT = 20;
 const COMMANDS = [{ name: 'compact', description: 'Compact the conversation' }];
@@ -51,14 +53,6 @@ function appState(): AppState {
     mcpServersSummary: null,
     tuiMode: 'fullscreen',
   };
-}
-
-function pngHeader(width: number, height: number): Uint8Array {
-  const bytes = Buffer.alloc(24);
-  Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex').copy(bytes);
-  bytes.writeUInt32BE(width, 16);
-  bytes.writeUInt32BE(height, 20);
-  return bytes;
 }
 
 interface Harness {
@@ -111,14 +105,6 @@ async function settle(vt: VirtualTerminal, until: (screen: string[]) => boolean)
 
 const previewShown = (screen: readonly string[]): boolean => screen.some((row) => row.includes('╭────────╮'));
 const previewHidden = (screen: readonly string[]): boolean => !previewShown(screen);
-
-function cellOfFirstImage(writes: readonly string[]): { row: number; column: number } | undefined {
-  const output = writes.join('');
-  const command = output.indexOf('\u001B_Ga=T');
-  const moves = [...output.slice(0, command).matchAll(/\u001B\[(\d+);(\d+)H/g)];
-  const last = moves.at(-1);
-  return command < 0 || last === undefined ? undefined : { row: Number(last[1]) - 1, column: Number(last[2]) - 1 };
-}
 
 function press(vt: VirtualTerminal, key: string, times = 1): void {
   for (let count = 0; count < times; count++) vt.sendInput(key);
@@ -187,8 +173,7 @@ describe('image preview on the DOM host', () => {
       '│        │',
       '╰────────╯',
     ]);
-    expect(writes.join('')).toMatch(/\u001B_Ga=T,f=100,q=2,C=1,c=8,r=3,i=\d+;/);
-    expect(cellOfFirstImage(writes)).toEqual({ row: input - 5, column: column + 1 });
+    expect(kittyPlacements(writes.join(''))[0]).toEqual({ row: input - 5, column: column + 1, columns: 8, rows: 3 });
 
     press(vt, RIGHT);
     await settle(vt, previewHidden);

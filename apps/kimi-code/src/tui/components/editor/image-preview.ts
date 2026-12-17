@@ -1,8 +1,8 @@
 import type { Component, TuiDomScreen } from '@moonshot-ai/pi-tui';
-import { Image, Popover, spansFromAnsi } from '@moonshot-ai/pi-tui/dom';
+import { Image, Popover } from '@moonshot-ai/pi-tui/dom';
 
-import { currentTheme } from '#/tui/theme';
-import type { ImageAttachmentStore } from '#/tui/utils/image-attachment-store';
+import { themeColor } from '#/tui/theme/dom-color';
+import { imageSource, type ImageAttachmentStore } from '#/tui/utils/image-attachment-store';
 import { findMediaPlaceholders } from '#/tui/utils/image-placeholder';
 
 import type { CustomEditor } from './custom-editor';
@@ -51,7 +51,6 @@ export class ImagePreview {
   private readonly attachments: ImageAttachmentStore;
   private readonly popover = new Popover();
   private readonly image = new Image();
-  private readonly sources = new WeakMap<Uint8Array, `data:${string}`>();
   private readonly disposeEffect: () => void;
   private shown: ImageMarker | undefined;
   private dismissed: number | undefined;
@@ -113,12 +112,12 @@ export class ImagePreview {
     ) {
       return this.hide();
     }
-    this.image.src = this.sourceOf(attachment.bytes, attachment.mime);
+    this.image.src = imageSource(attachment);
     if (this.image.naturalWidth === 0) return this.hide();
     Object.assign(this.image.style, { maxWidth: MAX_COLUMNS, maxHeight: Math.min(MAX_ROWS, frame.y - 2) });
     Object.assign(this.popover.style, {
       left: editor.cellAt(marker.line, marker.start)?.x ?? 0,
-      borderColor: borderColor(),
+      borderColor: themeColor('border'),
     });
     this.shown = marker;
     if (this.popover.open) return false;
@@ -132,18 +131,4 @@ export class ImagePreview {
     this.popover.close();
     return true;
   }
-
-  private sourceOf(bytes: Uint8Array, mime: string): `data:${string}` {
-    let source = this.sources.get(bytes);
-    if (source === undefined) {
-      source = `data:${mime};base64,${Buffer.from(bytes).toString('base64')}`;
-      this.sources.set(bytes, source);
-    }
-    return source;
-  }
-}
-
-function borderColor() {
-  const [node] = spansFromAnsi(currentTheme.fg('border', 'x'));
-  return node === undefined || typeof node === 'string' ? undefined : node.style.color;
 }
