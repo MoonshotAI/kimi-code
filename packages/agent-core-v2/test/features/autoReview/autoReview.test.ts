@@ -713,7 +713,11 @@ describe('SessionAutoReviewService', () => {
     try {
       const svc = makeSessionService({
         respond: (requestSignal) => new Promise((_resolve, reject) => {
-          requestSignal.addEventListener('abort', () => reject(requestSignal.reason), { once: true });
+          requestSignal.addEventListener(
+            'abort',
+            () => reject(requestSignal.reason instanceof Error ? requestSignal.reason : new Error(String(requestSignal.reason))),
+            { once: true },
+          );
         }),
       });
       const pending = execute(svc, signal, 50);
