@@ -31,7 +31,7 @@ The table below lists the capabilities declared by the ACP server. The `agentCap
 | `sessionCapabilities.close` | `{}` | Supports `session/close` to tear down a live session |
 | `sessionCapabilities.delete` | `{}` | Supports `session/delete` to permanently remove a session |
 | `sessionCapabilities.fork` | `{}` | Supports `session/fork` to branch an existing session |
-| `sessionCapabilities.additionalDirectories` | `{}` | Extra working directories; honored on `session/new` only |
+| `sessionCapabilities.additionalDirectories` | `{}` | Extra working directories; honored on `session/new` and cold `session/load` / `session/resume` |
 | `mcpCapabilities.http` | `true` | Forwards HTTP MCP services configured by the IDE |
 | `mcpCapabilities.sse` | `true` | Forwards legacy SSE MCP services configured by the IDE |
 | `auth.logout` | `{}` | Supports ACP `logout` to drop the managed provider's token |
@@ -55,8 +55,8 @@ With `@agentclientprotocol/sdk@1.x`, the ACP method set is organized by namespac
 | Method | Implemented | Description |
 | --- | --- | --- |
 | `session/new` | Yes | Accepts `cwd` / `mcpServers` / `additionalDirectories`; returns `sessionId` + `configOptions[]` + `modes` |
-| `session/load` | Yes | Restores a session from disk and replays history via `session/update` before the response settles |
-| `session/resume` | Yes | Lightweight sibling of `session/load`; skips history replay |
+| `session/load` | Yes | Restores a session from disk, merges `additionalDirectories`, and replays history via `session/update` before the response settles |
+| `session/resume` | Yes | Lightweight sibling of `session/load`; merges `additionalDirectories` and skips history replay |
 | `session/list` | Yes | Enumerates sessions on disk, filterable by `cwd` |
 | `session/fork` | Yes | Branches a source session; `cwd` / `additionalDirectories` / `mcpServers` on the request are ignored with a warning |
 | `session/close` | Yes | Best-effort teardown: cancels any in-flight turn, disposes per-session resources, and closes the live session; an unknown id is not an error |
@@ -74,7 +74,7 @@ Sessions created or restored with Plan mode active report Plan in both mode pick
 
 | Method | Implemented | Description |
 | --- | --- | --- |
-| `session/update` | Yes | Streams `agent_message_chunk` / `tool_call*` / `plan` / `config_option_update` / `available_commands_update`. Retry progress is sent as a warning `notice` when the client advertises `clientCapabilities.session.notices`; other clients receive the same status in an `agent_message_chunk`. Synthetic retry updates are not added to model history |
+| `session/update` | Yes | Streams `agent_message_chunk` / `tool_call*` / `plan` / `config_option_update` / `available_commands_update`; `user_message_chunk` / `agent_message_chunk` / `agent_thought_chunk` carry stable `messageId` values. Retry progress is sent as a warning `notice` when the client advertises `clientCapabilities.session.notices`; other clients receive the same status in an `agent_message_chunk`. Synthetic retry updates are not added to model history |
 | `session/request_permission` | Yes | Shared channel for tool approvals and questions. Bash approvals include the complete command and working directory. Resolved absolute file targets appear in `toolCall.locations` |
 | `fs/read_text_file` | Yes | Engine file reads are routed to the client when it advertises `fsCapabilities` |
 | `fs/write_text_file` | Yes | Engine file writes are routed to the client |

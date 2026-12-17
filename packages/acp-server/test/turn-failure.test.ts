@@ -12,7 +12,7 @@ import {
   type PromptWaitOptions,
 } from '@moonshot-ai/agent-core-v2';
 import { deferred, gate, mergeKimiConfig, writeKimiConfig, type KimiConfig } from '@moonshot-ai/testkit/fixtures';
-import { agent, fakeModelConfig, finishWith, held, httpError, read, say } from '@moonshot-ai/testkit/model';
+import { agent, call, fakeModelConfig, finishWith, held, httpError, read, say } from '@moonshot-ai/testkit/model';
 import {
   homeFixtures,
   modelFixtures,
@@ -151,6 +151,35 @@ describe('how session/prompt answers a turn that ended', () => {
         result: { stopReason: 'refusal' },
       });
     });
+  });
+
+  test('sends a warning notice when Auto Review is unavailable and falls back', { timeout: 30_000 }, async ({ model, testHome }) => {
+    model.script(
+      call('Bash', { command: 'mkdir -p .tmp/acp-review' }),
+      say('Done.'),
+    );
+    model.lane('side').script(
+      httpError(400, { message: 'prompt is too long', type: 'context_length_exceeded' }),
+    );
+    await inAcpSession(
+      { model, testHome },
+      {
+        defaultPermissionMode: 'auto',
+        extra: { experimental: { cli: { auto_review: true } } },
+      },
+      async (client, sessionId) => {
+        expect(await promptAnswer(client, sessionId, 'Create the directory.')).toEqual({
+          result: { stopReason: 'end_turn' },
+        });
+        expect(updatesOf(client, sessionId, 'notice')).toContainEqual(expect.objectContaining({
+          severity: 'warning',
+          title: 'Tool approval review unavailable',
+          description: expect.stringContaining('Tool approval review is unavailable'),
+        }));
+        expect(agentText(client, sessionId)).toBe('Done.');
+      },
+      { session: { notices: {} } },
+    );
   });
 });
 

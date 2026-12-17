@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import type { DiffViewLine } from '@moonshot-ai/app-core/client/types';
 import type { DiffFullTexts } from '@moonshot-ai/app-core/client';
 import { loadDiffViewMode, saveDiffViewMode, type DiffViewMode } from '@moonshot-ai/app-core/lib';
+import { useIsMobile } from '@moonshot-ai/app-client/composables';
 import HighlightedCode from '../HighlightedCode.vue';
 import FileTreeRootSelect from '../FileTreeRootSelect.vue';
 import { openFileContextMenu } from './fileContextMenu';
@@ -93,8 +94,9 @@ const renderDetail = computed(
 const diffLines = computed<DiffViewLine[]>(() => props.fileDiff ?? []);
 const loading = computed(() => props.fileDiffLoading === true);
 
-const codeWrap = ref(false);
-watch(() => props.selectedDiffPath, () => { codeWrap.value = false; });
+const isMobile = useIsMobile();
+const codeWrap = ref(isMobile.value);
+watch(() => props.selectedDiffPath, () => { codeWrap.value = isMobile.value; });
 
 function onOpen(path: string): void {
   emit('open', path);

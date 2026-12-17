@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { IConfigService } from '@moonshot-ai/agent-core-v2';
 import { createModelCatalog, type ModelCatalog } from '@moonshot-ai/testkit/services';
 import { parse as parseToml } from 'smol-toml';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   resetModelsDevUpstreamForTest,
@@ -178,6 +178,15 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
         body === undefined ? {} : { 'content-type': 'application/json' },
       ),
       body: body === undefined ? undefined : JSON.stringify(body),
+    } as never);
+    return { status: res.status, body: (await res.json()) as Envelope<T> };
+  }
+
+  async function putJson<T>(path: string, body: unknown): Promise<{ status: number; body: Envelope<T> }> {
+    const res = await fetch(`${base}${path}`, {
+      method: 'PUT',
+      headers: authHeaders(server as RunningServer, { 'content-type': 'application/json' }),
+      body: JSON.stringify(body),
     } as never);
     return { status: res.status, body: (await res.json()) as Envelope<T> };
   }
@@ -597,7 +606,7 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
     return registry;
   }
 
-  it('imports every valid registry entry with a source blob and full model metadata', async () => {
+  it('imports every valid registry entry into one provider registry with full model metadata', async () => {
     const registry = serveRegistry(REGISTRY_DOC);
     await boot();
     const { status, body } = await postJson<{
@@ -614,11 +623,14 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
     const config = await readConfigToml();
     const providers = config['providers'] as Record<string, Record<string, unknown>>;
     expect(providers['bad-entry']).toBeUndefined();
-    expect(providers['acme-claude']).toMatchObject({
+    expect(providers['acme-claude']).toEqual({
       type: 'anthropic',
       base_url: 'https://acme.example/anthropic',
+      registry: 'internal-example',
       api_key: 'tok-1',
-      source: { kind: 'apiJson', url: REGISTRY_URL, apiKey: 'tok-1' },
+    });
+    expect(config['provider_registries']).toEqual({
+      'internal-example': { url: REGISTRY_URL, api_key: 'tok-1' },
     });
     const models = config['models'] as Record<string, Record<string, unknown>>;
     expect(models['acme-claude/claude-opus']).toMatchObject({
@@ -696,7 +708,15 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
     const after = await readConfigToml();
     const providers = after['providers'] as Record<string, Record<string, unknown>>;
     expect(providers['acme-claude']).toBeUndefined();
-    expect(providers['acme-gpt']?.['api_key']).toBe('tok-2');
+    expect(providers['acme-gpt']).toEqual({
+      type: 'openai',
+      base_url: 'https://acme.example/v1',
+      registry: 'internal-example',
+      api_key: 'tok-2',
+    });
+    expect(after['provider_registries']).toEqual({
+      'internal-example': { url: REGISTRY_URL, api_key: 'tok-2' },
+    });
     const models = after['models'] as Record<string, Record<string, unknown>>;
     expect(models['acme-claude/claude-opus']).toBeUndefined();
     expect(models['acme-gpt/gpt-x']).toEqual({
@@ -707,6 +727,46 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
       display_name: 'gpt-x',
     });
     expect(after['default_model']).toBe('k2');
+  });
+
+  it('keeps a key rotated in settings across refreshes and fetches the registry with it', async () => {
+    const slimDoc = { 'acme-gpt': REGISTRY_DOC['acme-gpt'] };
+    const registry = serveRegistry(slimDoc);
+    await boot();
+    const imported = await postJson('/api/v1/providers:import_registry', {
+      url: REGISTRY_URL,
+      api_key: 'tok-1',
+    });
+    expect(imported.status).toBe(201);
+
+    const edited = await putJson<{ provider: unknown }>('/api/v1/providers/acme-gpt', {
+      type: 'openai',
+      base_url: 'https://acme.example/v1',
+      api_key: 'tok-2',
+      models: [{ model: 'gpt-x', max_context_size: 128000 }],
+    });
+    expect(edited.body.code).toBe(0);
+
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal('fetch', (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      const url = input instanceof Request ? input.url : String(input);
+      return url === REGISTRY_URL ? registry.fetch(input, init) : realFetch(input, init);
+    });
+    let refreshed: Awaited<ReturnType<typeof postJson<{ failed: unknown[] }>>>;
+    try {
+      refreshed = await postJson<{ failed: unknown[] }>('/api/v1/providers:refresh');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(refreshed.body.code).toBe(0);
+    expect(refreshed.body.data.failed).toEqual([]);
+
+    const after = await getJson<{ api_key?: string }>('/api/v1/providers/acme-gpt');
+    expect(after.body.data.api_key).toBe('tok-2');
+    expect(registry.requests('catalog').map((request) => request.authorization)).toEqual([
+      'Bearer tok-1',
+      'Bearer tok-2',
+    ]);
   });
 
   it('answers 40003 when a registry entry id is OAuth-managed', async () => {
