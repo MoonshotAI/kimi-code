@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   toAppAgentState,
+  toAppConfig,
   toAppEvent,
   toAppGoal,
   toAppInteractionEvent,
@@ -267,5 +268,19 @@ describe('agent feed frames', () => {
 
   it('treats a goal frame without a goal as no goal', () => {
     expect(toAppGoal(undefined)).toBeNull();
+  });
+
+  it('maps auto_review fields on WireConfig into AppConfig.autoReview', () => {
+    expect(
+      toAppConfig({
+        providers: {},
+        auto_review: { model: 'custom/fast', effort: 'low', timeoutMs: 25000 },
+      } as never).autoReview,
+    ).toEqual({
+      model: 'custom/fast',
+      effort: 'low',
+      timeoutMs: 25000,
+    });
+    expect(toAppConfig({ providers: {} } as never).autoReview).toBeUndefined();
   });
 });

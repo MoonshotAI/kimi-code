@@ -161,6 +161,7 @@ function emptyDaemon(): KimiWebApi {
     addProvider: () => notScripted('addProvider'),
     updateProvider: () => notScripted('updateProvider'),
     deleteProvider: () => notScripted('deleteProvider'),
+    deleteProviderRegistry: () => notScripted('deleteProviderRegistry'),
     refreshProvider: () => notScripted('refreshProvider'),
     refreshAllProviders: () => notScripted('refreshAllProviders'),
     refreshOAuthProviderModels: () => notScripted('refreshOAuthProviderModels'),

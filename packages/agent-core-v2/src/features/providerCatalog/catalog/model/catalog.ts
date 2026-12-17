@@ -46,6 +46,13 @@ export interface ProviderCatalogItem {
   has_api_key: boolean;
   status: ProviderCatalogStatus;
   models?: string[];
+  registry?: ProviderRegistryRef;
+}
+
+export interface ProviderRegistryRef {
+  id: string;
+  url: string;
+  excluded: string[];
 }
 
 export interface SetDefaultModelResponse {
@@ -113,6 +120,7 @@ export function toProtocolProvider(
   models: Readonly<Record<string, ModelRecord>>,
   globalDefaultModel: string | undefined,
   credential: ProviderCredentialState,
+  registry?: ProviderRegistryRef,
 ): ProviderCatalogItem {
   const providerModels = modelIdsForProvider(models, providerId);
   const defaultModel =
@@ -131,6 +139,7 @@ export function toProtocolProvider(
         ? 'connected'
         : 'unconfigured',
     models: providerModels,
+    ...(registry === undefined ? {} : { registry }),
   };
 }
 

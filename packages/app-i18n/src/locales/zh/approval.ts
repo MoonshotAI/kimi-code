@@ -30,6 +30,7 @@ export default {
   },
   subagentBadge: '子 agent · {name}',
   danger: '危险: {detail}',
+  reviewFailed: '工具审批复核未完成',
   searchQueryLabel: '查询',
   searchScope: '范围：{scope}',
   feedbackPlaceholder: '说明拒绝原因…',
