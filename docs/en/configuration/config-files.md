@@ -141,6 +141,7 @@ Each entry in the `providers` table defines an API provider, keyed by a unique n
 | `oauth` | `table` | No | OAuth credential reference (`storage` and `key` fields); injected automatically by the login flow, so you normally never write this by hand |
 | `env` | `table<string, string>` | No | Fallback source for provider credentials; see the `env` sub-table |
 | `custom_headers` | `table<string, string>` | No | Custom HTTP headers attached to each request |
+| `registry` | `string` | No | Id of the [`provider_registries`](#provider-registries) entry this provider was imported from. Written by the api.json import; the provider then reads its credential from that registry. Its own `api_key` and `api_key_env` are only a copy for older versions and are ignored; it must not set `oauth` |
 
 **`env` sub-table**: You can write provider-conventional key names (such as `KIMI_API_KEY`) inside `[providers.<name>.env]` as a fallback source for `api_key` / `base_url`. This sub-table is **read only from the config file** and does not modify the shell environment:
 
@@ -151,6 +152,29 @@ KIMI_BASE_URL = "https://api.moonshot.ai/v1"
 ```
 
 Priority: `api_key` or `api_key_env` (mutually exclusive alternatives — set exactly one) > `env` sub-table key (only when neither is present) > if all are absent, startup fails with an error. During a `/models` refresh, a provider whose declared variable is unset or empty is reported as failed without affecting other providers.
+
+## `provider_registries`
+
+Each entry describes one custom registry (an `api.json` document listing several providers) imported with `kimi provider add`, the TUI or the desktop settings. The import creates the entry and points every provider it lists at it through `registry`. The registry key here is the one that counts, so rotating it once updates every provider of the registry. Importing, refreshing and changing the key in the desktop settings also copy the same key onto each provider's `api_key` (or `api_key_env`) for older versions that have not been upgraded; the current version ignores that copy, so editing it by hand has no effect.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `url` | `string` | Yes | Registry URL. Importing the same URL again reuses this entry |
+| `api_key` | `string` | No | Key sent as a Bearer token when fetching the registry, and used by every provider of the registry for requests |
+| `api_key_env` | `string` | No | Name of a shell environment variable to read that key from instead. Mutually exclusive with `api_key` |
+
+```toml
+[provider_registries.llm-corp-example-com]
+url = "https://llm.corp.example.com/api.json"
+api_key = "sk-xxx"
+
+[providers.corp-openai]
+type = "openai"
+base_url = "https://llm.corp.example.com/openai/v1"
+registry = "llm-corp-example-com"
+```
+
+The entry id is derived from the registry host. Configurations written by earlier versions, where each imported provider carried its own `api_key` and a `source` table, are migrated to this layout automatically on the next startup or refresh. Earlier versions cannot read the migrated layout; after downgrading, import the registry again.
 
 ## `models`
 

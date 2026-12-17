@@ -22,6 +22,7 @@ import type { ConfigDiagnostics, KimiConfig } from '#/types';
  */
 const KIMI_CONFIG_DOMAINS = [
   'providers',
+  'providerRegistries',
   'defaultProvider',
   'defaultModel',
   'models',
@@ -91,6 +92,7 @@ export function diagnosticsToConfigDiagnostics(
 /** The writes needed to reproduce v1 `removeKimiProvider` semantics. */
 export interface ProviderRemovalPlan {
   readonly providers: Record<string, unknown>;
+  readonly providerRegistries?: Record<string, unknown>;
   readonly models: Record<string, unknown>;
   readonly clearDefaultModel: boolean;
   readonly clearDefaultProvider: boolean;
@@ -99,7 +101,8 @@ export interface ProviderRemovalPlan {
 /**
  * Compute the v1 cascade for removing a provider: drop the provider entry,
  * drop every model whose `provider` points at it, and clear the default
- * pointers when they dangle. The v2 engine's own `providerService.delete`
+ * pointers when they dangle. Removing the last provider of a provider
+ * registry drops the registry too, so a refresh cannot bring it back. The v2 engine's own `providerService.delete`
  * only clears the default-provider pointer, so the SDK replays the full v1
  * cascade through the config facade. Inputs are the USER-layer values
  * (`inspect().userValue`), matching v1's disk-config write base.
@@ -111,13 +114,32 @@ export interface ProviderRemovalPlan {
  */
 export function planProviderRemoval(input: {
   readonly providers: Record<string, unknown> | undefined;
+  readonly providerRegistries?: Record<string, unknown> | undefined;
   readonly models: Record<string, Record<string, unknown>> | undefined;
   readonly defaultModel: string | undefined;
   readonly defaultProvider: string | undefined;
   readonly providerId: string;
 }): ProviderRemovalPlan {
   const providers = { ...input.providers };
+  const removed = providers[input.providerId];
   delete providers[input.providerId];
+  const registryId =
+    typeof removed === 'object' && removed !== null
+      ? (removed as Record<string, unknown>)['registry']
+      : undefined;
+  const orphanedRegistry =
+    typeof registryId === 'string' &&
+    !Object.values(providers).some(
+      (provider) =>
+        typeof provider === 'object' &&
+        provider !== null &&
+        (provider as Record<string, unknown>)['registry'] === registryId,
+    );
+  let providerRegistries: Record<string, unknown> | undefined;
+  if (orphanedRegistry && input.providerRegistries?.[registryId] !== undefined) {
+    providerRegistries = { ...input.providerRegistries };
+    delete providerRegistries[registryId];
+  }
 
   const models: Record<string, unknown> = {};
   let removedDefault = false;
@@ -131,6 +153,7 @@ export function planProviderRemoval(input: {
 
   return {
     providers,
+    ...(providerRegistries === undefined ? {} : { providerRegistries }),
     models,
     clearDefaultModel: removedDefault,
     clearDefaultProvider: input.defaultProvider === input.providerId,

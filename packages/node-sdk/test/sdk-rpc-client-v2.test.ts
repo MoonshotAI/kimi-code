@@ -2780,6 +2780,28 @@ key = "${titleOAuthRef.key}"
     }
   });
 
+  it('drops a provider registry once removeProvider takes its last provider', async () => {
+    const { harness } = await makeHarness();
+    try {
+      await harness.setConfig({
+        providerRegistries: { corp: { url: 'https://corp.example.test/api.json', apiKey: 'sk-corp' } },
+        providers: {
+          a: { type: 'openai', baseUrl: 'https://a.example.test/v1', registry: 'corp' },
+          b: { type: 'openai', baseUrl: 'https://b.example.test/v1', registry: 'corp' },
+        },
+      });
+      const afterFirst = await harness.removeProvider('a');
+      expect(afterFirst.providerRegistries?.['corp']).toBeDefined();
+
+      await harness.removeProvider('b');
+      const reread = await harness.getConfig({ reload: true });
+      expect(reread.providers).toEqual({});
+      expect(reread.providerRegistries?.['corp']).toBeUndefined();
+    } finally {
+      await harness.close();
+    }
+  });
+
   it('leaves the secondary_model pool untouched on removeProvider', async () => {
     const { harness } = await makeHarness();
     try {
@@ -2842,7 +2864,14 @@ key = "${titleOAuthRef.key}"
       });
       expect(result.modelsImported).toBe(1);
       const config = await harness.getConfig({ reload: true });
-      expect(config.providers['example']).toMatchObject({ type: 'openai', apiKey: '' });
+      expect(config.providers['example']).toEqual({
+        type: 'openai',
+        baseUrl: 'https://api.example.test/v1',
+        registry: 'registry-example-test',
+      });
+      expect(config.providerRegistries).toEqual({
+        'registry-example-test': { url: 'https://registry.example.test/api.json' },
+      });
       expect(config.models?.['example/m1']).toMatchObject({ provider: 'example', model: 'm1' });
       expect(config.defaultModel).toBeUndefined();
       expect(registry.requests('catalog').map((request) => request.path)).toEqual(['/api.json']);
@@ -2866,12 +2895,9 @@ key = "${titleOAuthRef.key}"
     const { harness } = await makeHarness();
     try {
       await harness.setConfig({
+        providerRegistries: { acme: { url: catalog.url, apiKey: 'sk-registry' } },
         providers: {
-          acme: {
-            type: 'openai',
-            apiKey: 'sk-acme',
-            source: { kind: 'apiJson', url: catalog.url, apiKey: 'sk-registry' },
-          },
+          acme: { type: 'openai', registry: 'acme' },
         },
         models: {
           'acme/current': {

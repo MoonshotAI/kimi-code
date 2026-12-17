@@ -13,6 +13,7 @@ import {
 import { AutoReviewConfigSchema as CoreAutoReviewConfigSchema } from '@moonshot-ai/agent-core-v2/features/autoReview/autoReviewConfig';
 import { HookDefSchema } from '@moonshot-ai/agent-core-v2/features/externalHooks/hookConfig';
 import { ProtocolSchema } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/protocol/protocol';
+import { ProviderRegistryConfigSchema } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/providerRegistryConfig';
 import { EnvironmentsSectionSchema } from '@moonshot-ai/agent-core-v2/remote/declaration/remoteEnvironmentDeclaration';
 import { z } from 'zod';
 
@@ -52,10 +53,12 @@ export const ProviderConfigSchema = z.object({
   oauth: OAuthRefSchema.optional(),
   env: StringRecordSchema.optional(),
   customHeaders: StringRecordSchema.optional(),
-  source: z.record(z.string(), z.unknown()).optional(),
+  registry: z.string().optional(),
 });
 
 export type ProviderConfig = z.infer<typeof ProviderConfigSchema>;
+
+export type ProviderRegistryConfig = z.infer<typeof ProviderRegistryConfigSchema>;
 
 const ModelUpgradeSchema = z.object({
   model: z.string().min(1),
@@ -279,6 +282,7 @@ const sessionModeFields = {
 
 export const KimiConfigSchema = z.object({
   providers: z.record(z.string(), ProviderConfigSchema).default({}),
+  providerRegistries: z.record(z.string(), ProviderRegistryConfigSchema).optional(),
   defaultProvider: z.string().optional(),
   defaultModel: z.string().optional(),
   models: z.record(z.string(), ModelAliasSchema).optional(),
@@ -330,6 +334,7 @@ const ServicesConfigPatchSchema = z.object({
 export const KimiConfigPatchSchema = z
   .object({
     providers: z.record(z.string(), ProviderConfigPatchSchema).optional(),
+    providerRegistries: z.record(z.string(), ProviderRegistryConfigSchema.partial()).optional(),
     defaultProvider: z.string().optional(),
     defaultModel: z.string().optional(),
     models: z.record(z.string(), ModelAliasPatchSchema).optional(),

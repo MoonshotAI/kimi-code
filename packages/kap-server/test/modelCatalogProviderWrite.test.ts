@@ -697,6 +697,106 @@ describe('server-v2 /api/v1 provider write endpoints', () => {
     expect(onDisk['providers']).toMatchObject({ openai: { api_key: 'sk-openai' } });
   });
 
+  describe('for a provider that belongs to a provider registry', () => {
+    const REGISTRY_TOML = [
+      '[provider_registries.corp]',
+      'url = "https://corp.example.test/api.json"',
+      'api_key = "sk-old"',
+      '',
+      '[providers.corp-openai]',
+      'type = "openai"',
+      'base_url = "https://corp.example.test/v1"',
+      'registry = "corp"',
+      'api_key = "sk-old"',
+      '',
+      '[providers.corp-claude]',
+      'type = "anthropic"',
+      'base_url = "https://corp.example.test/anthropic"',
+      'registry = "corp"',
+      'api_key = "sk-old"',
+      '',
+      '[models."corp-openai/gpt"]',
+      'provider = "corp-openai"',
+      'model = "gpt"',
+      'max_context_size = 1000',
+      '',
+    ].join('\n');
+    const REGISTRY_REPLACE_BODY = {
+      type: 'openai',
+      base_url: 'https://corp.example.test/v1',
+      models: [{ model: 'gpt', max_context_size: 1000 }],
+    };
+
+    it('returns the registry key so the edit form can prefill it', async () => {
+      await boot(REGISTRY_TOML);
+      const { body } = await getJson<{ api_key?: string; has_api_key: boolean }>(
+        '/api/v1/providers/corp-openai',
+      );
+      expect(body.data).toMatchObject({ api_key: 'sk-old', has_api_key: true });
+    });
+
+    it('writes a new key onto the registry and copies it onto every provider of the registry', async () => {
+      await boot(REGISTRY_TOML);
+      const { status, body } = await putJson<{ provider: { has_api_key: boolean } }>(
+        '/api/v1/providers/corp-openai',
+        { ...REGISTRY_REPLACE_BODY, api_key: 'sk-new', display_name: 'Corp GPT' },
+      );
+      expect(status).toBe(200);
+      expect(body.code).toBe(0);
+
+      const onDisk = await readConfigToml();
+      expect(onDisk['provider_registries']).toEqual({
+        corp: { url: 'https://corp.example.test/api.json', api_key: 'sk-new' },
+      });
+      expect((onDisk['providers'] as Record<string, unknown>)['corp-openai']).toEqual({
+        type: 'openai',
+        base_url: 'https://corp.example.test/v1',
+        registry: 'corp',
+        api_key: 'sk-new',
+        display_name: 'Corp GPT',
+      });
+      expect((onDisk['providers'] as Record<string, unknown>)['corp-claude']).toMatchObject({
+        registry: 'corp',
+        api_key: 'sk-new',
+      });
+      const sibling = await getJson<{ api_key?: string }>('/api/v1/providers/corp-claude');
+      expect(sibling.body.data.api_key).toBe('sk-new');
+    });
+
+    it('switches the registry to api_key_env when only api_key_env is sent', async () => {
+      await boot(REGISTRY_TOML);
+      await putJson('/api/v1/providers/corp-openai', {
+        ...REGISTRY_REPLACE_BODY,
+        api_key_env: 'KIMI_TEST_CORP_REGISTRY_KEY',
+      });
+      const onDisk = await readConfigToml();
+      expect(onDisk['provider_registries']).toEqual({
+        corp: { url: 'https://corp.example.test/api.json', api_key_env: 'KIMI_TEST_CORP_REGISTRY_KEY' },
+      });
+      for (const provider of Object.values(onDisk['providers'] as Record<string, Record<string, unknown>>)) {
+        expect(provider).toMatchObject({ api_key_env: 'KIMI_TEST_CORP_REGISTRY_KEY' });
+        expect(provider).not.toHaveProperty('api_key');
+      }
+    });
+
+    it.each([
+      ['base_url', { base_url: 'https://elsewhere.example.test/v1' }],
+      ['type', { type: 'anthropic' }],
+      ['models', { models: [{ model: 'gpt', max_context_size: 1000 }, { model: 'extra', max_context_size: 1 }] }],
+    ])('rejects a change to %s, which comes from the registry', async (field, change) => {
+      await boot(REGISTRY_TOML);
+      const before = await readConfigToml();
+      const { body } = await putJson<unknown>('/api/v1/providers/corp-openai', {
+        ...REGISTRY_REPLACE_BODY,
+        ...change,
+        api_key: 'sk-new',
+      });
+      expect(body.code).toBe(40001);
+      expect(body.msg).toContain(`${field} comes from the registry`);
+      expect(await readConfigToml()).toEqual(before);
+    });
+  });
+
   it('creates a provider with api_key_env', async () => {
     await boot('');
     const created = await postJson<unknown>('/api/v1/providers', {
