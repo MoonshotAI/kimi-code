@@ -1,6 +1,5 @@
 import { existsSync } from 'node:fs';
 import { basename, isAbsolute, join } from 'node:path';
-import { stripVTControlCharacters } from 'node:util';
 
 import { usingClipboard } from './clipboard';
 import { TIMEOUTS, until, WaitTimeoutError } from '@moonshot-ai/testkit/fixtures';
@@ -417,7 +416,7 @@ export async function withToolDiagnostics<T>(stuck: readonly string[], observati
   } catch (error) {
     const latest = stuck.at(-1);
     if (latest === undefined || !(error instanceof Error && error.cause instanceof WaitTimeoutError)) throw error;
-    const [operation, ...log] = stripVTControlCharacters(latest).split('\n');
+    const [operation, ...log] = latest.replaceAll(/\u001b\[[0-9;]*m/g, '').split('\n');
     const hint = log.find((line) => /element is not |intercepts pointer events/.test(line))?.trim().replace(/^- /, '');
     const headline = `Tool wait timed out. Failed interactions: ${stuck.length}. Last failure: ${operation}${hint ? ' (' + hint + ')' : ''}`;
     throw new Error([headline, log.join('\n').slice(0, 1000), error.message].join('\n'), { cause: error });

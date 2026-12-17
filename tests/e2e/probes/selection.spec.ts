@@ -51,7 +51,7 @@ test('the TUI recognizes the current single-model confirmation and a failed save
   expect(switchNotices(screenOf(rows, rows))).toEqual([saved, error]);
 });
 
-async function settings(page: Page, selected: readonly string[]): Promise<RendererSurface> {
+async function settings(page: Page, selected: readonly string[], extraOption = ''): Promise<RendererSurface> {
   const options = ['Follow current session', 'Helper Model', 'Other Model'].map(name =>
     '<button role="option" aria-selected="' + selected.includes(name) + '">' + name + '</button>',
   );
@@ -64,7 +64,7 @@ async function settings(page: Page, selected: readonly string[]): Promise<Render
         onclick="pool.hidden = !pool.hidden">Follow current session</button>
       <button onclick="this.parentElement.close()">Close (Esc)</button>
     </dialog>
-    <div role="listbox" id="pool" aria-label="Available models" aria-multiselectable="true" hidden>${options.join('')}</div>
+    <div role="listbox" id="pool" aria-label="Available models" aria-multiselectable="true" hidden>${options.join('')}${extraOption}</div>
     <script>
       pool.onclick = ({target}) => {
         target.ariaSelected = String(target.ariaSelected !== 'true');
@@ -97,10 +97,7 @@ test('unknown and already exclusive choices leave the model pool untouched', asy
 });
 
 test('the follow control and a provider-wide switch are not models', async ({ page }) => {
-  const driver = await settings(page, ['Helper Model']);
-  await page.locator('#pool').evaluate((list) => {
-    list.insertAdjacentHTML('beforeend', '<button role="option" class="sm-picker__option--all" aria-selected="false">All models</button>');
-  });
+  const driver = await settings(page, ['Helper Model'], '<button role="option" class="sm-picker__option--all" aria-selected="false">All models</button>');
   for (const name of ['Follow current session', 'All models']) {
     await expect(driver.setSubagentModel(name)).rejects.toThrow('offers only');
   }
@@ -108,10 +105,7 @@ test('the follow control and a provider-wide switch are not models', async ({ pa
 });
 
 test('duplicate display names cannot silently choose a different provider', async ({ page }) => {
-  const driver = await settings(page, ['Follow current session']);
-  await page.locator('#pool').evaluate((list) => {
-    list.insertAdjacentHTML('beforeend', '<button role="option" aria-selected="false">Helper Model</button>');
-  });
+  const driver = await settings(page, ['Follow current session'], '<button role="option" aria-selected="false">Helper Model</button>');
   await expect(driver.setSubagentModel('Helper Model')).rejects.toThrow('multiple models');
   await expect(page.locator('[aria-selected=true]')).toHaveText(['Follow current session']);
 });
