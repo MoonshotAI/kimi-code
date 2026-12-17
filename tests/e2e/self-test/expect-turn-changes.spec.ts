@@ -1,6 +1,6 @@
 import { edit, say, write } from '@moonshot-ai/testkit/model';
 
-import { expect, selfTest } from '../support/scenario';
+import { expect, observedMismatch, selfTest } from '../support/scenario';
 
 const README = '# Demo\n\nOld intro line.\nKeep me.\n';
 const NEW_README = '# Demo\n\nNew intro line.\nSecond intro line.\nKeep me.\n';
@@ -44,11 +44,15 @@ selfTest('expectTurnChanges', {
         await product.setPermissionMode('yolo');
         await product.send('Add a greeter and refresh the intro.');
         await product.waitIdle();
-        await expect(product.expectTurnChanges({ 'README.md': CHANGED['README.md'] })).rejects.toThrow('but the conversation shows a card titled "2 files changed"');
-        await expect(product.expectTurnChanges({})).rejects.toThrow('wanted no file change card, but the conversation shows a card titled "2 files changed"');
         await expect(
-          product.expectTurnChanges({ ...CHANGED, 'README.md': { added: ['New intro line.', 'Third intro line.'], removed: ['Old intro line.'] } }),
-        ).rejects.toThrow('opened the Turn Diff of "README.md", which shows:');
+          product.expectTurnChanges({ 'README.md': CHANGED['README.md'] }, { against: CHANGED }),
+        ).rejects.toMatchObject(observedMismatch('but the conversation shows a card titled "2 files changed"'));
+        await expect(
+          product.expectTurnChanges({}, { against: CHANGED }),
+        ).rejects.toMatchObject(observedMismatch('wanted no file change card, but the conversation shows a card titled "2 files changed"'));
+        await expect(
+          product.expectTurnChanges({ ...CHANGED, 'README.md': { added: ['New intro line.', 'Third intro line.'], removed: ['Old intro line.'] } }, { against: CHANGED }),
+        ).rejects.toMatchObject(observedMismatch('opened the Turn Diff of "README.md", which shows:'));
         await product.expectTurnChanges(CHANGED);
         await workspace.expectFile('README.md', NEW_README);
         await workspace.expectFile('src/greet.ts', GREET);

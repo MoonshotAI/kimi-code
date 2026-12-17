@@ -19,7 +19,10 @@ selfTest('runInTerminal', {
       run: async ({ product }) => {
         await product.runInTerminal(BUSY);
         await product.expectTerminal('busy-in-the-terminal');
-        await expect(product.runInTerminal('echo too-early')).rejects.toThrow('runInTerminal() found no shell prompt in the terminal panel');
+        await expect(product.runInTerminal('echo too-early')).rejects.toMatchObject({
+          message: expect.stringContaining('runInTerminal() found no shell prompt in the terminal panel'),
+          lines: expect.arrayContaining(['busy-in-the-terminal']),
+        });
         await product.closeTerminal('terminate');
       },
     },

@@ -1,6 +1,6 @@
 import { exitPlanMode, say, writePlan } from '@moonshot-ai/testkit/model';
 
-import { expect, selfTest } from '../support/scenario';
+import { expect, observedMismatch, selfTest } from '../support/scenario';
 
 const PLAN = '# Greeting plan\n\n- Add greeting.txt with a hello line\n';
 
@@ -24,7 +24,9 @@ selfTest('expectPlanReview', {
         model.script(writePlan(PLAN), exitPlanMode(), say('Building it.'));
         await product.setPlanMode('on');
         await product.send('Plan a greeting file.');
-        await expect(product.expectPlanReview('Delete the history folder')).rejects.toThrow('does not show "Delete the history folder"');
+        await expect(
+          product.expectPlanReview('Delete the history folder', { against: ['Greeting plan', 'Add greeting.txt with a hello line'] }),
+        ).rejects.toMatchObject(observedMismatch('does not show "Delete the history folder"'));
         await product.approvePlan();
         await product.waitIdle();
         await product.expectReply('Building it.');

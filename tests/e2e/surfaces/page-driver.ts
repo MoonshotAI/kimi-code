@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import type { BrowserContext, Page } from '@playwright/test';
 
-import type { ApprovalExpectation, ApproveOptions, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ProviderEdit, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges } from '../support/verbs';
+import type { ApprovalExpectation, ApproveOptions, Control, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ProviderEdit, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges } from '../support/verbs';
 import { REPLAY_TYPES, TRACE, type Recording } from '../support/replay';
 import { RendererSurface, WELCOME_DIALOG, type MenuPage } from './renderer';
 
@@ -193,8 +193,8 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().rejectPlanAndExit();
   }
 
-  expectPlanReview(text: string): Promise<void> {
-    return this.window().expectPlanReview(text);
+  expectPlanReview(text: string, control?: Control<readonly string[]>): Promise<void> {
+    return this.window().expectPlanReview(text, control);
   }
 
   answer(option: string): Promise<void> {
@@ -297,28 +297,28 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().background();
   }
 
-  expectTask(expectation: TaskExpectation): Promise<void> {
-    return this.window().expectTask(expectation);
+  expectTask(expectation: TaskExpectation, control?: Control<readonly string[]>): Promise<void> {
+    return this.window().expectTask(expectation, control);
   }
 
   openTask(description: string): Promise<void> {
     return this.window().openTask(description);
   }
 
-  expectTaskPanel(expectation: TaskPanelExpectation): Promise<void> {
-    return this.window().expectTaskPanel(expectation);
+  expectTaskPanel(expectation: TaskPanelExpectation, control?: Control<readonly string[]>): Promise<void> {
+    return this.window().expectTaskPanel(expectation, control);
   }
 
-  expectSubagents(agents: readonly SubagentExpectation[]): Promise<void> {
-    return this.window().expectSubagents(agents);
+  expectSubagents(agents: readonly SubagentExpectation[], control?: Control<readonly SubagentExpectation[]>): Promise<void> {
+    return this.window().expectSubagents(agents, control);
   }
 
-  expectSubagentConversation(description: string, conversation: SubagentConversation): Promise<void> {
-    return this.window().expectSubagentConversation(description, conversation);
+  expectSubagentConversation(description: string, conversation: SubagentConversation, control?: Control<readonly string[]>): Promise<void> {
+    return this.window().expectSubagentConversation(description, conversation, control);
   }
 
-  expectTodos(todos: readonly TodoItem[]): Promise<void> {
-    return this.window().expectTodos(todos);
+  expectTodos(todos: readonly TodoItem[], control?: Control<readonly TodoItem[]>): Promise<void> {
+    return this.window().expectTodos(todos, control);
   }
 
   stopTask(description: string): Promise<void> {
@@ -369,8 +369,8 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().restoreSession(title);
   }
 
-  expectSessions(titles: readonly string[]): Promise<void> {
-    return this.window().expectSessions(titles);
+  expectSessions(titles: readonly string[], control?: Control<readonly string[]>): Promise<void> {
+    return this.window().expectSessions(titles, control);
   }
 
   expectSessionTarget(reply: string, sessionId: string, replyId?: string): Promise<void> {
@@ -401,12 +401,12 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().expectComposerLayout();
   }
 
-  expectTurnChanges(files: TurnChanges): Promise<void> {
-    return this.window().expectTurnChanges(files);
+  expectTurnChanges(files: TurnChanges, control?: Control<TurnChanges>): Promise<void> {
+    return this.window().expectTurnChanges(files, control);
   }
 
-  expectGitChanges(files: GitChanges): Promise<void> {
-    return this.window().expectGitChanges(files);
+  expectGitChanges(files: GitChanges, control?: Control<GitChanges>): Promise<void> {
+    return this.window().expectGitChanges(files, control);
   }
 
   compact(): Promise<void> {

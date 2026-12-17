@@ -1,6 +1,7 @@
 import { until, WaitTimeoutError } from '@moonshot-ai/testkit/fixtures';
 
 import type { SessionBadge } from '../support/verbs';
+import { ObservedMismatch } from './observation';
 
 export function sessionMismatch(titles: readonly string[], actual: readonly string[]) {
   const wanted = titles.toSorted();
@@ -11,7 +12,7 @@ export function sessionMismatch(titles: readonly string[], actual: readonly stri
 
 type SidebarReading = readonly string[] | 'closed' | undefined;
 
-export async function waitForSidebarSessions(titles: readonly string[], read: () => Promise<SidebarReading>, timeoutMs: number): Promise<void> {
+export async function waitForSidebarSessions(titles: readonly string[], read: () => Promise<SidebarReading>, timeoutMs: number, against?: readonly string[]): Promise<void> {
   const label = `the sidebar to list the sessions ${JSON.stringify(titles)}`;
   let last: ReturnType<typeof sessionMismatch>;
   try {
@@ -21,9 +22,13 @@ export async function waitForSidebarSessions(titles: readonly string[], read: ()
       if (shown === 'closed') return 'closed';
       if (shown === undefined) return undefined;
       last = sessionMismatch(titles, shown);
-      return last === undefined ? 'matched' : undefined;
+      if (!last) return 'matched';
+      return against && !sessionMismatch(against, shown) ? 'alternative' : undefined;
     }, { timeoutMs });
     if (result === 'closed') throw new Error(`The page closed while the test waited for ${label}.`);
+    if (result === 'alternative' && last) {
+      throw new ObservedMismatch(`expectSessions() wanted the sidebar to list ${JSON.stringify(last.wanted)}, but it lists ${JSON.stringify(last.listed)}.`);
+    }
   } catch (cause) {
     if (!(cause instanceof WaitTimeoutError) || last === undefined) throw cause;
     throw new Error(`expectSessions() wanted the sidebar to list ${JSON.stringify(last.wanted)}, but it lists ${JSON.stringify(last.listed)}.\n${cause.message}`, { cause });

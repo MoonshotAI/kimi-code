@@ -33,6 +33,7 @@ import {
   describeChanges,
   missingChanges,
   type ApprovalExpectation,
+  type Control,
   type ChangedLines,
   type TargetedToolExpectation,
   type TaskExpectation,
@@ -61,6 +62,7 @@ import {
   type ToolStatus,
   type WindowSize,
 } from '../support/verbs';
+import { mismatch, observe, ObservedMismatch, sameRows } from './observation';
 import { CastRecorder, recordMode, REPLAY_TYPES, SECOND_TERMINAL_CAST, type Recording } from '../support/replay';
 import { productEnv } from './environment';
 import { hasTaskAbove, lastEntryStopsTheTurn, mayRead, pinnedProvesSent, rowsSince, squash, taskDetails, TURN_STOPPED, WORKTREE_FORM_HINT, WORKTREE_FORM_TITLE, worktreeForm, worktreeLayer, worktreePanel, type WorktreeRow } from './tui-evidence';
@@ -1322,10 +1324,18 @@ function noGroups(): boolean {
 
 const PLAIN_VIEW: ReadingView = { isGroup: noGroups, whole: (shown) => Promise.resolve(shown) };
 
-function markedHeads(screen: Screen): string[] {
+export function markedHeads(screen: Screen): string[] {
   return blocksOf(screen)
     .filter((block) => block.mark === DONE_MARK)
     .map((block) => block.head);
+}
+
+export function expandedGroup(marked: ReadonlySet<string>): IsGroup {
+  return block => block.mark === DONE_MARK && isGroupTitle(block.head) && !marked.has(block.head);
+}
+
+export function toolGroupsFolded(screen: Screen, isGroup: IsGroup): boolean {
+  return screen.input !== 'none' && screen.transcript.some(row => row.trim() !== '') && !blocksOf(screen).some(isGroup);
 }
 
 function shownGroups(blocks: readonly Block[], isGroup: IsGroup): ShownGroup[] {
@@ -1812,7 +1822,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     await this.closeSessionPicker();
   }
 
-  async expectSessions(titles: readonly string[]): Promise<void> {
+  async expectSessions(titles: readonly string[], control?: Control<readonly string[]>): Promise<void> {
     const deadline = Date.now() + TIMEOUTS.server;
     for (;;) {
       const cards = await this.openSessionPicker('expectSessions()');
@@ -1827,6 +1837,9 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       }
       const mismatch = sessionMismatch(titles, cards.map((card) => card.title));
       if (mismatch === undefined) return;
+      if (control && !sessionMismatch(control.against, mismatch.listed)) {
+        throw new ObservedMismatch(this.failure(`expectSessions() wanted /sessions to list ${JSON.stringify(mismatch.wanted)}, but it listed ${JSON.stringify(mismatch.listed)}.`, shown).message);
+      }
       if (Date.now() >= deadline) {
         const { wanted, listed } = mismatch;
         throw this.failure(`expectSessions() wanted /sessions to list ${JSON.stringify(wanted)}, but it still listed ${JSON.stringify(listed)} after ${TIMEOUTS.server} ms.`, shown);
@@ -2536,18 +2549,23 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       );
     }
     this.write(KEYS.up);
+    let readable = false;
     try {
       this.recalled = await until(
         'an earlier prompt to appear in the input box',
         async () => {
+          readable = false;
           const now = composerText(await this.read());
+          readable = now === before;
           return now !== undefined && now !== '' && now !== before ? now : undefined;
         },
         { timeoutMs: TIMEOUTS.wait },
       );
     } catch (cause) {
-      if (!(cause instanceof WaitTimeoutError)) throw cause;
-      throw this.failure('recallPrevious() found no earlier prompt: the input box did not change.', await this.read());
+      if (!(cause instanceof WaitTimeoutError) || cause.cause !== undefined) throw cause;
+      const screen = await this.read();
+      if (!readable || this.exitCode() !== undefined || composerText(screen) !== before) throw cause;
+      throw new ObservedMismatch(this.failure('recallPrevious() found no earlier prompt: the input box did not change.', screen).message, { cause });
     }
   }
 
@@ -2653,24 +2671,25 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     if (settled.found === 'refused') throw this.failure('background() found no running command to move to the background.', await this.read());
   }
 
-  async expectTodos(todos: readonly TodoItem[]): Promise<void> {
+  async expectTodos(todos: readonly TodoItem[], control?: Control<readonly TodoItem[]>): Promise<void> {
     if (this.fullscreen) {
-      await this.inExpandedView(() => this.checkTodos(todos));
+      await this.inExpandedView(() => this.checkTodos(todos, control));
       return;
     }
-    await this.checkTodos(todos);
+    await this.checkTodos(todos, control);
   }
 
-  private async checkTodos(todos: readonly TodoItem[]): Promise<void> {
+  private async checkTodos(todos: readonly TodoItem[], control?: Control<readonly TodoItem[]>): Promise<void> {
     const wanted = JSON.stringify(todos.map(({ title, status }) => `${TUI_TODO_MARK[status]} ${title}`));
     const settled = await this.settleConversation(describeTodos(todos), (screen) => (JSON.stringify(todosShown(screen)) === wanted ? true : undefined));
     if ('found' in settled) return;
     const shown = todosShown(settled.over);
     const got = shown === null ? 'the latest to-do card shows no items' : shown.length === 0 ? 'the conversation shows no to-do list' : `the latest to-do card shows:\n${shown.join('\n')}`;
-    throw this.failure(`expectTodos() wanted ${describeTodos(todos)}, but ${got}`, settled.over);
+    const expected = control?.against.map(({ title, status }) => `${TUI_TODO_MARK[status]} ${title}`);
+    throw mismatch(this.failure(`expectTodos() wanted ${describeTodos(todos)}, but ${got}`, settled.over).message, !!expected && !!shown && sameRows(shown, expected));
   }
 
-  async expectTask({ description, status, output }: TaskExpectation): Promise<void> {
+  async expectTask({ description, status, output }: TaskExpectation, control?: Control<readonly string[]>): Promise<void> {
     const screen = await this.read();
     if (showsQuestion(screen)) throw this.failure(`expectTask() cannot open the task browser: ${QUESTION_PENDING}.`, screen);
     if (showsApproval(screen)) throw this.failure('expectTask() cannot open the task browser while an approval is pending; answer it with approve() or reject() first.', screen);
@@ -2691,7 +2710,8 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       throw this.failure(`expectTask() found ${JSON.stringify(description)} ${browser.status ?? 'without a status'}, not ${TUI_TASK_STATUS[status]}.`, shown);
     }
     if (output !== undefined && !browser.output.includes(output)) {
-      throw this.failure(`expectTask() found ${JSON.stringify(description)}, but its output has no line ${JSON.stringify(output)}; it shows:\n${browser.output.join('\n')}`, shown);
+      const error = this.failure(`expectTask() found ${JSON.stringify(description)}, but its output has no line ${JSON.stringify(output)}; it shows:\n${browser.output.join('\n')}`, shown);
+      throw mismatch(error.message, !!control && sameRows(browser.output, control.against));
     }
   }
 
@@ -2853,26 +2873,20 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     );
   }
 
-  async expectPlanReview(text: string): Promise<void> {
+  async expectPlanReview(text: string, control?: Control<readonly string[]>): Promise<void> {
     await this.pendingPlanReview('expectPlanReview()');
-    let plan: string[] = [];
-    try {
-      await until(
-        `the plan review to show ${JSON.stringify(text)}`,
-        async () => {
-          const screen = await this.read();
-          plan = shownPlan(screen);
-          return showsPlanReview(screen) && squash(plan.join(' ')).includes(squash(text)) ? true : undefined;
-        },
-        { timeoutMs: TIMEOUTS.wait },
-      );
-    } catch (cause) {
-      if (!(cause instanceof WaitTimeoutError)) throw cause;
-      throw this.failure(
+    await observe(`the plan review to show ${JSON.stringify(text)}`, {
+      read: async () => {
+        const screen = await this.read();
+        return showsPlanReview(screen) ? shownPlan(screen) : undefined;
+      },
+      matches: plan => squash(plan.join(' ')).includes(squash(text)),
+      alternative: control && (plan => control.against.every(line => squash(plan.join(' ')).includes(squash(line)))),
+      difference: async plan => this.failure(
         `expectPlanReview() found the plan review, but the plan above it does not show ${JSON.stringify(text)}. The plan shows:\n${plan.length === 0 ? '(no plan box on screen)' : plan.join('\n')}`,
         await this.read(),
-      );
-    }
+      ).message,
+    });
   }
 
   async answer(option: string): Promise<void> {
@@ -3616,11 +3630,11 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     let markedWhole = false;
     let unfolded = false;
     const view: ReadingView = {
-      isGroup: (block) => block.mark === DONE_MARK && isGroupTitle(block.head) && !marked.has(block.head),
+      isGroup: expandedGroup(marked),
       whole: async (shown, reached) => {
         if (reached(shown) && settledBefore) return shown;
         if (!markedWhole) {
-          await this.toggleDetails('the tool calls to fold for a look at the whole transcript', shown);
+          await this.toggleDetails('the tool calls to fold for a look at the whole transcript', shown, view.isGroup);
           unfolded = false;
           for (const head of markedHeads(await this.readAcrossPages(await this.read(), reached))) marked.add(head);
           markedWhole = true;
@@ -3633,21 +3647,31 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     await this.toggleDetails('the folded tool calls to unfold', collapsed);
     unfolded = true;
     const folded = async (): Promise<void> => {
-      if (unfolded) await this.toggleDetails('the tool calls to fold again', await this.read());
+      if (unfolded) await this.toggleDetails('the tool calls to fold again', await this.read(), view.isGroup);
     };
     let result: T;
     try {
       result = await use(view);
     } catch (error) {
-      await folded().catch(() => undefined);
+      try {
+        await folded();
+      } catch (cleanup) {
+        throw new AggregateError([error, cleanup], 'The action failed and tool details could not be folded again.', { cause: cleanup });
+      }
       throw error;
     }
     await folded();
     return result;
   }
 
-  private async toggleDetails(label: string, shown: Screen): Promise<void> {
-    await this.pressAndSettle(KEYS.toggleDetails, label, shown, (screen) => rowsAfterLatestUserMessage(screen).join('\n'), this.turnOver(shown));
+  private async toggleDetails(label: string, shown: Screen, folding?: IsGroup): Promise<void> {
+    const idle = this.turnOver(shown);
+    if (folding && !idle && blocksOf(shown).some(folding)) {
+      this.write(KEYS.toggleDetails);
+      await this.wait(label, screen => toolGroupsFolded(screen, folding) ? true : undefined);
+      return;
+    }
+    await this.pressAndSettle(KEYS.toggleDetails, label, shown, (screen) => rowsAfterLatestUserMessage(screen).join('\n'), idle);
   }
 
   private async pressAndSettle(key: string, label: string, shown: Screen, rowsOf: (screen: Screen) => string, idle: boolean): Promise<Screen | undefined> {
