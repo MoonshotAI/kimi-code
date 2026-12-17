@@ -1,27 +1,27 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Spinner } from '@moonshot-ai/app-ui';
 import type { McpAuthorizationViewState } from '@moonshot-ai/app-client/composables';
-import './pluginsRow.css';
+import StatusBadge from './StatusBadge.vue';
 
-defineProps<{ state: McpAuthorizationViewState }>();
-
+const props = defineProps<{ state: McpAuthorizationViewState }>();
 const { t } = useI18n();
+
+const badge = computed(() => {
+  if (props.state.phase !== 'idle') {
+    return {
+      tone: 'muted' as const,
+      loading: true,
+      text: props.state.phase === 'resetting' ? t('plugins.resettingAuthorization') : t('plugins.authorizing'),
+    };
+  }
+  if (props.state.status === 'oauth-authorized') {
+    return { tone: 'success' as const, loading: false, text: t('plugins.authorized') };
+  }
+  return { tone: 'warning' as const, loading: false, text: t('plugins.pendingAuth') };
+});
 </script>
 
 <template>
-  <span v-if="state.phase !== 'idle'" class="ext-status-badge ext-status-badge--muted">
-    <Spinner size="sm" />
-    {{ state.phase === 'resetting'
-      ? t('plugins.resettingAuthorization')
-      : t('plugins.authorizing') }}
-  </span>
-  <span v-else-if="state.status === 'oauth-authorized'" class="ext-status-badge ext-status-badge--success">
-    <span class="ext-status-badge__dot" aria-hidden="true" />
-    {{ t('plugins.authorized') }}
-  </span>
-  <span v-else class="ext-status-badge ext-status-badge--warning">
-    <span class="ext-status-badge__dot" aria-hidden="true" />
-    {{ t('plugins.pendingAuth') }}
-  </span>
+  <StatusBadge :tone="badge.tone" :text="badge.text" :loading="badge.loading" />
 </template>

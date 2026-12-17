@@ -456,14 +456,14 @@ describe('PluginsView', () => {
       }),
     );
     await mountPanel();
-    expect(host.querySelectorAll('.plugin-row')).toHaveLength(3);
+    expect(host.querySelectorAll('.ext-item')).toHaveLength(3);
     expect(host.querySelector('.ext-fixed .ext-toolbar')).not.toBeNull();
-    expect(host.querySelector('.ext-scroll--list .plugin-row')).not.toBeNull();
+    expect(host.querySelector('.ext-scroll--list .ext-item')).not.toBeNull();
 
     const search = host.querySelector<HTMLInputElement>('.ext-search input')!;
     await setInput(search, 'ver');
     await settle();
-    expect(host.querySelectorAll('.plugin-row')).toHaveLength(3);
+    expect(host.querySelectorAll('.ext-item')).toHaveLength(3);
     expect(host.querySelector('.ext-search__suggestion-title')?.textContent).toBe('Vercel');
     expect(host.querySelector('.ext-search__suggestion')?.getAttribute('aria-selected')).toBe('true');
     expect(host.querySelector('.ext-search__match')?.textContent).toBe('Ver');
@@ -482,19 +482,19 @@ describe('PluginsView', () => {
     expect(host.querySelector('.ext-search__empty')?.textContent).toBe('No matching results');
 
     await submitSearch(searchAfterBack, 'missing');
-    expect(host.querySelectorAll('.plugin-row')).toHaveLength(0);
+    expect(host.querySelectorAll('.ext-item')).toHaveLength(0);
     expect(host.querySelector('.ext-search-empty__title')?.textContent).toBe('No matching plugins');
 
     await viewAllResults(searchAfterBack, 'ver');
     expect(host.querySelector('.pp-view--results .pp-plain-list')).not.toBeNull();
-    expect([...host.querySelectorAll('.plugin-row__name')].map((el) => el.textContent)).toEqual(['Vercel']);
-    expect(host.querySelector('.plugin-row__match')?.textContent).toBe('Ver');
+    expect([...host.querySelectorAll('.ext-item__name')].map((el) => el.textContent)).toEqual(['Vercel']);
+    expect(host.querySelector('.ext-item__match')?.textContent).toBe('Ver');
 
     await viewAllResults(searchAfterBack, 'deploy');
-    expect([...host.querySelectorAll('.plugin-row__name')].map((el) => el.textContent)).toEqual(['Vercel']);
+    expect([...host.querySelectorAll('.ext-item__name')].map((el) => el.textContent)).toEqual(['Vercel']);
 
     await viewAllResults(searchAfterBack, 'super');
-    expect([...host.querySelectorAll('.plugin-row__name')].map((el) => el.textContent)).toEqual(['Superpowers']);
+    expect([...host.querySelectorAll('.ext-item__name')].map((el) => el.textContent)).toEqual(['Superpowers']);
   });
 
   it('uses the active UI locale for marketplace, installed, and detail rows', async () => {
@@ -508,11 +508,11 @@ describe('PluginsView', () => {
     }));
     await mountPanel('zh');
 
-    expect(host.querySelector('.plugin-row__main')?.textContent).toContain('部署前端应用');
+    expect(host.querySelector('.ext-item__main')?.textContent).toContain('部署前端应用');
 
     const search = host.querySelector<HTMLInputElement>('.ext-search input')!;
     await viewAllResults(search, '部署');
-    expect(host.querySelectorAll('.plugin-row')).toHaveLength(1);
+    expect(host.querySelectorAll('.ext-item')).toHaveLength(1);
     await setInput(search, '');
 
     clickButton('Vercel');
@@ -523,7 +523,7 @@ describe('PluginsView', () => {
 
     clickButton('已安装');
     await settle();
-    expect(host.querySelector('.plugin-row__main')?.textContent).toContain('部署前端应用');
+    expect(host.querySelector('.ext-item__main')?.textContent).toContain('部署前端应用');
   });
 
   it('keeps separate search queries for marketplace and installed views and filters both', async () => {
@@ -547,20 +547,20 @@ describe('PluginsView', () => {
     const input = host.querySelector<HTMLInputElement>('.ext-search input')!;
 
     await viewAllResults(input, 'vercel');
-    expect(host.querySelectorAll('.plugin-row')).toHaveLength(1);
+    expect(host.querySelectorAll('.ext-item')).toHaveLength(1);
 
     clickButton('Installed');
     await settle();
     expect(input.value).toBe('');
-    expect(host.querySelectorAll('.plugin-row')).toHaveLength(2);
+    expect(host.querySelectorAll('.ext-item')).toHaveLength(2);
 
     await submitSearch(input, 'cloud');
-    expect([...host.querySelectorAll('.plugin-row__name')].map((el) => el.textContent)).toEqual(['CloudBase']);
+    expect([...host.querySelectorAll('.ext-item__name')].map((el) => el.textContent)).toEqual(['CloudBase']);
 
     clickButton('Marketplace');
     await settle();
     expect(input.value).toBe('vercel');
-    expect([...host.querySelectorAll('.plugin-row__name')].map((el) => el.textContent)).toEqual(['Vercel']);
+    expect([...host.querySelectorAll('.ext-item__name')].map((el) => el.textContent)).toEqual(['Vercel']);
 
     clickButton('Installed');
     await settle();
@@ -580,15 +580,15 @@ describe('PluginsView', () => {
     }));
     await mountPanel();
 
-    expect(host.querySelector('.plugin-row__main')?.textContent).toContain('Short text');
-    expect(host.querySelector('.plugin-row__main')?.textContent).not.toContain('Long plugin introduction');
+    expect(host.querySelector('.ext-item__main')?.textContent).toContain('Short text');
+    expect(host.querySelector('.ext-item__main')?.textContent).not.toContain('Long plugin introduction');
     const image = host.querySelector<HTMLImageElement>('.plugin-icon__image')!;
     expect(image).not.toBeNull();
     image.dispatchEvent(new Event('error'));
     await nextTick();
     expect(host.querySelector('.plugin-icon__image')).toBeNull();
 
-    const rowButton = host.querySelector<HTMLButtonElement>('.plugin-row__main')!;
+    const rowButton = host.querySelector<HTMLButtonElement>('.ext-item__main')!;
     rowButton.focus();
     rowButton.click();
     await settle();
@@ -604,8 +604,8 @@ describe('PluginsView', () => {
     backButton.click();
     await settle();
     expect(host.querySelector('.plugin-details')).toBeNull();
-    expect(host.querySelector('.plugin-row')).not.toBeNull();
-    expect(document.activeElement).toBe(host.querySelector('.plugin-row__main'));
+    expect(host.querySelector('.ext-item')).not.toBeNull();
+    expect(document.activeElement).toBe(host.querySelector('.ext-item__main'));
     expect((document.activeElement as HTMLElement).dataset.pluginRow).toBe('vercel');
   });
 
@@ -691,12 +691,12 @@ describe('PluginsView', () => {
     expect(details?.textContent).toContain('Background GUI operations');
     expect(details?.textContent).toContain('Skills');
     expect(details?.textContent).toContain('Short GUI usage guide');
-    const capabilityItems = details?.querySelectorAll('.plugin-capabilities__item');
+    const capabilityItems = details?.querySelectorAll('.ext-item');
     expect(capabilityItems?.[1]?.innerHTML).toContain('M16.5001 8.2002');
-    expect(capabilityItems?.[0]?.querySelector('.plugin-capabilities__name')?.textContent).toBe('Kimi Computer Use');
-    expect(capabilityItems?.[0]?.querySelector('.plugin-capabilities__description')?.textContent).toBe('Background GUI operations');
-    expect(capabilityItems?.[1]?.querySelector('.plugin-capabilities__name')?.textContent).toBe('Kimi Computer Use');
-    expect(capabilityItems?.[1]?.querySelector('.plugin-capabilities__description')?.textContent).toBe('Short GUI usage guide');
+    expect(capabilityItems?.[0]?.querySelector('.ext-item__name')?.textContent).toBe('Kimi Computer Use');
+    expect(capabilityItems?.[0]?.querySelector('.ext-item__desc')?.textContent).toBe('Background GUI operations');
+    expect(capabilityItems?.[1]?.querySelector('.ext-item__name')?.textContent).toBe('Kimi Computer Use');
+    expect(capabilityItems?.[1]?.querySelector('.ext-item__desc')?.textContent).toBe('Short GUI usage guide');
     const image = capabilityItems?.[0]?.querySelector<HTMLImageElement>('img');
     expect(image?.src).toBe('https://cdn.example.test/kimi-cu.png');
     image?.dispatchEvent(new Event('error'));
@@ -760,8 +760,8 @@ describe('PluginsView', () => {
     clickButton('Kimi Computer Use');
     await settle();
 
-    const item = host.querySelector('.plugin-capabilities__item');
-    expect(item?.querySelector('.plugin-capabilities__description')).toBeNull();
+    const item = host.querySelector('.ext-item');
+    expect(item?.querySelector('.ext-item__desc')).toBeNull();
     expect(item?.textContent).not.toContain('stdio');
   });
 
@@ -924,7 +924,7 @@ describe('PluginsView', () => {
     expect(host.querySelector('.ext-load-error__hint')?.textContent).toBe('已安装的插件仍可在「已安装」中管理');
     expect([...host.querySelectorAll<HTMLButtonElement>('.ext-load-error button')].map((button) => button.textContent?.trim()))
       .toEqual(['重试']);
-    expect(host.querySelectorAll('.plugin-row')).toHaveLength(0);
+    expect(host.querySelectorAll('.ext-item')).toHaveLength(0);
 
     vi.mocked(plugins.refresh).mockClear();
     const dismiss = vi.fn();
@@ -942,7 +942,7 @@ describe('PluginsView', () => {
     plugins.state.capabilitiesLoadFailed = true;
     await settle();
     expect(host.querySelector('.ext-load-error__title')?.textContent).toBe('插件市场目录暂不可用');
-    expect(host.querySelectorAll('.plugin-row')).toHaveLength(0);
+    expect(host.querySelectorAll('.ext-item')).toHaveLength(0);
 
     plugins.state.capabilitiesLoadFailed = false;
     plugins.state.catalogLoaded = false;
@@ -990,8 +990,8 @@ describe('PluginsView', () => {
     clickButton('Installed');
     await settle();
     expect(host.querySelector('.plugin-row__meta')).toBeNull();
-    expect(host.querySelector('.plugin-row .plugin-actions .ui-button')?.textContent).toContain('Update');
-    expect(host.querySelector('.plugin-row')?.textContent).not.toContain('2.0.0');
+    expect(host.querySelector('.ext-item .plugin-actions .ui-button')?.textContent).toContain('Update');
+    expect(host.querySelector('.ext-item')?.textContent).not.toContain('2.0.0');
     clickButton('CloudBase');
     await settle();
 
@@ -1046,7 +1046,7 @@ describe('PluginsView', () => {
     clickButton('已安装');
     await settle();
 
-    const brokenRow = host.querySelector<HTMLElement>('[data-plugin-row="broken-scripts"]')!.closest('.plugin-row')!;
+    const brokenRow = host.querySelector<HTMLElement>('[data-plugin-row="broken-scripts"]')!.closest('.ext-item')!;
     const brokenIcon = brokenRow.querySelector<HTMLElement>('.plugin-actions__broken-icon')!;
     expect(brokenIcon.getAttribute('aria-label')).toBe('插件文件已损坏，无法使用。需要重新安装或修复插件');
     const rowSwitch = brokenRow.querySelector<HTMLButtonElement>('[role="switch"]')!;
@@ -1081,7 +1081,7 @@ describe('PluginsView', () => {
     expect(sections.map((section) => section.dataset.origin)).toEqual(['custom', 'marketplace']);
     expect(sections[0]?.textContent).toContain('Custom');
     expect(sections[0]?.textContent).toContain('Unknown');
-    expect(sections[0]?.querySelector('.plugin-row__description')).toBeNull();
+    expect(sections[0]?.querySelector('.ext-item__desc')).toBeNull();
     expect(sections[1]?.textContent).toContain('From marketplace');
     expect(sections[1]?.textContent).toContain('Market');
   });
@@ -1286,9 +1286,9 @@ describe('PluginsView', () => {
     await mountPanel('zh');
 
     const reason = '当前设备不支持安装：Kimi Computer Use 需要 macOS 14.0 及以上';
-    const ban = host.querySelector<HTMLElement>('.plugin-row .plugin-actions__unsupported')!;
+    const ban = host.querySelector<HTMLElement>('.ext-item .plugin-actions__unsupported')!;
     expect(ban.getAttribute('aria-label')).toBe(reason);
-    expect(host.querySelector('.plugin-row .plugin-status')).toBeNull();
+    expect(host.querySelector('.ext-item .plugin-status')).toBeNull();
     ban.click();
     await settle();
     expect(plugins.setupCapability).not.toHaveBeenCalled();
@@ -1325,9 +1325,9 @@ describe('PluginsView', () => {
     }));
     await mountPanel();
 
-    expect(host.querySelector('.plugin-row .plugin-actions .ui-button')).toBeNull();
-    expect(host.querySelector('.plugin-row .plugin-actions [role="switch"]')).not.toBeNull();
-    expect(host.querySelector('.plugin-row .plugin-actions [aria-label="More actions"]')).not.toBeNull();
+    expect(host.querySelector('.ext-item .plugin-actions .ui-button')).toBeNull();
+    expect(host.querySelector('.ext-item .plugin-actions [role="switch"]')).not.toBeNull();
+    expect(host.querySelector('.ext-item .plugin-actions [aria-label="More actions"]')).not.toBeNull();
     expect(host.textContent).not.toContain('Repair');
     expect(host.textContent).not.toContain('Incomplete steps');
     expect(host.textContent).not.toContain('Accessibility permission');
@@ -1336,9 +1336,9 @@ describe('PluginsView', () => {
 
     rowData[0]!.capability!.install = { running: true, step: 'daemon', percent: 42 };
     await nextTick();
-    expect(host.querySelector('.plugin-row .plugin-actions__installing')?.getAttribute('aria-label')).toContain('Installing');
-    expect(host.querySelector('.plugin-row .plugin-actions [role="switch"]')).toBeNull();
-    expect(host.querySelector('.plugin-row .plugin-actions [aria-label="More actions"]')).toBeNull();
+    expect(host.querySelector('.ext-item .plugin-actions__installing')?.getAttribute('aria-label')).toContain('Installing');
+    expect(host.querySelector('.ext-item .plugin-actions [role="switch"]')).toBeNull();
+    expect(host.querySelector('.ext-item .plugin-actions [aria-label="More actions"]')).toBeNull();
     expect(host.querySelector('[role="progressbar"]')).toBeNull();
     expect(host.textContent).not.toContain('Background service');
     expect(host.textContent).not.toContain('42%');
@@ -1367,7 +1367,7 @@ describe('PluginsView', () => {
     }));
     await mountPanel();
 
-    const rowActions = '.plugin-row .plugin-actions';
+    const rowActions = '.ext-item .plugin-actions';
     expect(host.querySelector(`${rowActions} .plugin-actions__installing`)?.getAttribute('aria-label')).toContain('Installing');
     expect(host.querySelector(`${rowActions} [role="switch"]`)).toBeNull();
     expect(host.querySelector(`${rowActions} [aria-label="More actions"]`)).toBeNull();
@@ -1415,7 +1415,7 @@ describe('PluginsView', () => {
     plugins.state.busy['vercel:install'] = true;
     await nextTick();
 
-    const rowActions = '.plugin-row .plugin-actions';
+    const rowActions = '.ext-item .plugin-actions';
     expect(host.querySelector(`${rowActions} .plugin-actions__installing`)?.getAttribute('aria-label')).toContain('Installing');
     expect(host.querySelector(`${rowActions} [role="switch"]`)).toBeNull();
     expect(host.querySelector(`${rowActions} [aria-label="More actions"]`)).toBeNull();
@@ -1478,13 +1478,13 @@ describe('PluginsView', () => {
     const removeWindowListener = vi.spyOn(window, 'removeEventListener');
     try {
       const trigger = host.querySelector<HTMLButtonElement>(
-        '.plugin-row .plugin-actions [aria-label="More actions"]',
+        '.ext-item .plugin-actions [aria-label="More actions"]',
       )!;
       trigger.click();
       await settle();
 
       expect(trigger.getAttribute('aria-expanded')).toBe('true');
-      expect(host.querySelectorAll('.plugin-row .plugin-actions__menu .ui-menu-item').length).toBe(3);
+      expect(host.querySelectorAll('.ext-item .plugin-actions__menu .ui-menu-item').length).toBe(3);
       const docMouseDown = addDocumentListener.mock.calls.findLast(([type]) => type === 'mousedown')?.[1];
       const docKeyDown = addDocumentListener.mock.calls.findLast(([type]) => type === 'keydown')?.[1];
       const winResize = addWindowListener.mock.calls.findLast(([type]) => type === 'resize')?.[1];
@@ -1497,7 +1497,7 @@ describe('PluginsView', () => {
       plugins.state.busy['vercel:install'] = true;
       await settle();
 
-      expect(host.querySelector('.plugin-row .plugin-actions [aria-label="More actions"]')).toBeNull();
+      expect(host.querySelector('.ext-item .plugin-actions [aria-label="More actions"]')).toBeNull();
       expect(host.querySelector('.plugin-actions__menu')).toBeNull();
       expect(removeDocumentListener).toHaveBeenCalledWith('mousedown', docMouseDown);
       expect(removeDocumentListener).toHaveBeenCalledWith('keydown', docKeyDown);
@@ -1508,7 +1508,7 @@ describe('PluginsView', () => {
       await settle();
 
       const restoredTrigger = host.querySelector<HTMLButtonElement>(
-        '.plugin-row .plugin-actions [aria-label="More actions"]',
+        '.ext-item .plugin-actions [aria-label="More actions"]',
       );
       expect(restoredTrigger).not.toBeNull();
       expect(restoredTrigger!.getAttribute('aria-expanded')).toBe('false');
@@ -1527,9 +1527,9 @@ describe('PluginsView', () => {
 
     plugins.state.busy['vercel:install'] = true;
     await nextTick();
-    expect(host.querySelector('.plugin-row .plugin-actions__installing')?.getAttribute('aria-label')).toContain('Installing');
-    expect(host.querySelector('.plugin-row .plugin-actions [role="switch"]')).toBeNull();
-    expect(host.querySelector('.plugin-row .plugin-actions [aria-label="More actions"]')).toBeNull();
+    expect(host.querySelector('.ext-item .plugin-actions__installing')?.getAttribute('aria-label')).toContain('Installing');
+    expect(host.querySelector('.ext-item .plugin-actions [role="switch"]')).toBeNull();
+    expect(host.querySelector('.ext-item .plugin-actions [aria-label="More actions"]')).toBeNull();
 
     plugins.state.busy['vercel:install'] = undefined;
     plugins.state.rowErrors['vercel'] = 'download failed';
@@ -1537,7 +1537,7 @@ describe('PluginsView', () => {
 
     expect(quickInstallButton().getAttribute('aria-label')).toBe('Install');
     expect(quickInstallButton().disabled).toBe(false);
-    expect(host.querySelector('.plugin-row .plugin-status__error')?.textContent).toBe('download failed');
+    expect(host.querySelector('.ext-item .plugin-status__error')?.textContent).toBe('download failed');
   });
 
   it('keeps the switch and more actions disabled in place during toggle and remove', async () => {
@@ -1550,15 +1550,15 @@ describe('PluginsView', () => {
 
     plugins.state.busy['vercel:toggle'] = true;
     await nextTick();
-    expect(host.querySelector('.plugin-row .plugin-actions [role="switch"]')).not.toBeNull();
-    expect(host.querySelector<HTMLButtonElement>('.plugin-row .plugin-actions [role="switch"]')?.disabled).toBe(true);
-    expect(host.querySelector<HTMLButtonElement>('.plugin-row .plugin-actions [aria-label="More actions"]')?.disabled).toBe(true);
+    expect(host.querySelector('.ext-item .plugin-actions [role="switch"]')).not.toBeNull();
+    expect(host.querySelector<HTMLButtonElement>('.ext-item .plugin-actions [role="switch"]')?.disabled).toBe(true);
+    expect(host.querySelector<HTMLButtonElement>('.ext-item .plugin-actions [aria-label="More actions"]')?.disabled).toBe(true);
 
     plugins.state.busy['vercel:toggle'] = undefined;
     plugins.state.busy['vercel:remove'] = true;
     await nextTick();
-    expect(host.querySelector('.plugin-row .plugin-actions [role="switch"]')).not.toBeNull();
-    expect(host.querySelector<HTMLButtonElement>('.plugin-row .plugin-actions [aria-label="More actions"]')?.disabled).toBe(true);
+    expect(host.querySelector('.ext-item .plugin-actions [role="switch"]')).not.toBeNull();
+    expect(host.querySelector<HTMLButtonElement>('.ext-item .plugin-actions [aria-label="More actions"]')?.disabled).toBe(true);
   });
 
   it('disables installation for a cloud-only row and explains the boundary', async () => {
@@ -1570,7 +1570,7 @@ describe('PluginsView', () => {
     await mountPanel();
 
     expect(host.textContent).toContain('Cloud installation isn’t supported yet');
-    expect(host.querySelector('.plugin-row .plugin-actions .ui-button')).toBeNull();
+    expect(host.querySelector('.ext-item .plugin-actions .ui-button')).toBeNull();
   });
 
   it('keeps the local install action for a cloud plus local row', async () => {
@@ -1602,8 +1602,8 @@ describe('PluginsView', () => {
     }));
     await mountPanel();
 
-    expect(host.querySelector('.plugin-row .plugin-actions .ui-button')).toBeNull();
-    expect(host.querySelector('.plugin-row .plugin-actions')?.textContent).not.toContain('Update');
+    expect(host.querySelector('.ext-item .plugin-actions .ui-button')).toBeNull();
+    expect(host.querySelector('.ext-item .plugin-actions')?.textContent).not.toContain('Update');
   });
 
   it('focuses the first menu item on open and restores the trigger on Escape', async () => {
@@ -1694,7 +1694,7 @@ describe('PluginsView', () => {
     rowData.push(installRow, updateRow);
     await mountPanel();
 
-    const actions = [...host.querySelectorAll<HTMLElement>('.plugin-row')]
+    const actions = [...host.querySelectorAll<HTMLElement>('.ext-item')]
       .map((item) => rowActionButton(item));
     expect(actions.map((action) => action.getAttribute('aria-label') ?? action.textContent?.trim())).toEqual(['Install', 'Update']);
     expect(host.textContent).not.toContain('Sign in to install');
@@ -1719,7 +1719,7 @@ describe('PluginsView', () => {
     rowData.push(datasourceRow);
     await mountPanel('zh');
 
-    const badge = host.querySelector<HTMLElement>('.plugin-row .plugin-membership-badge')!;
+    const badge = host.querySelector<HTMLElement>('.ext-item .plugin-membership-badge')!;
     expect(badge.textContent?.trim()).toBe('会员');
     expect(badge.getAttribute('title')).toBe('仅会员可用');
 
@@ -1938,7 +1938,7 @@ describe('PluginsView', () => {
     rowData.push(updateRow);
     await mountPanel('en');
 
-    const badge = host.querySelector<HTMLElement>('.plugin-row .plugin-membership-badge')!;
+    const badge = host.querySelector<HTMLElement>('.ext-item .plugin-membership-badge')!;
     expect(badge.textContent?.trim()).toBe('Member');
     expect(badge.getAttribute('title')).toBe('Available to members only.');
 
@@ -1972,7 +1972,7 @@ describe('PluginsView', () => {
     rowData.push(imageRow, freeRow, meteredRow);
     await mountPanel('zh');
 
-    const rows = [...host.querySelectorAll<HTMLElement>('.plugin-row')];
+    const rows = [...host.querySelectorAll<HTMLElement>('.ext-item')];
     expect(rows[0]?.querySelector('.plugin-membership-badge')?.textContent?.trim()).toBe('会员');
     expect(rows[1]?.querySelector('.plugin-membership-badge')).toBeNull();
     expect(rows[2]?.querySelector('.plugin-membership-badge')?.textContent?.trim()).toBe('会员');
@@ -2100,7 +2100,7 @@ describe('PluginsView', () => {
 
     host.querySelector<HTMLButtonElement>(
       '[data-plugin-row="vercel-catalog"]',
-    )!.closest('.plugin-row')!.querySelector<HTMLButtonElement>('.plugin-actions__quick-install')!.click();
+    )!.closest('.ext-item')!.querySelector<HTMLButtonElement>('.plugin-actions__quick-install')!.click();
     await settle();
 
     expect(authorization.authorizePlugin).toHaveBeenCalledWith('vercel-package');
@@ -2131,7 +2131,7 @@ describe('PluginsView', () => {
     });
     const clickAction = (id: string): void => {
       rowActionButton(
-        host.querySelector<HTMLButtonElement>(`[data-plugin-row="${id}"]`)!.closest('.plugin-row')!,
+        host.querySelector<HTMLButtonElement>(`[data-plugin-row="${id}"]`)!.closest('.ext-item')!,
       ).click();
     };
 
@@ -2170,7 +2170,7 @@ describe('PluginsView', () => {
 
     expect(authorization.refresh).toHaveBeenCalledWith('vercel');
     expect(authorization.authorize).not.toHaveBeenCalled();
-    const button = host.querySelector<HTMLButtonElement>('.plugin-capabilities__actions button');
+    const button = host.querySelector<HTMLButtonElement>('.ext-item__actions button');
     expect(button?.textContent?.trim()).toBe('Authorize');
     button!.click();
     expect(authorization.authorize).toHaveBeenCalledWith({
@@ -2210,12 +2210,11 @@ describe('PluginsView', () => {
     await settle();
 
     const details = host.querySelector('.plugin-details')!;
-    expect(details.querySelector('.plugin-capabilities__identity .ext-status-badge--muted')?.textContent).toContain('Waiting for authorization…');
+    expect(details.querySelector('.ext-item__title .ext-status-badge--muted')?.textContent).toContain('Waiting for authorization…');
     expect(details.querySelector('.plugin-capabilities__authorization-note')).toBeNull();
     expect(details.textContent).not.toContain('The browser did not open the page');
-    const authorizationLink = details.querySelector<HTMLButtonElement>(
-      '.plugin-capabilities__authorization-link',
-    )!;
+    const authorizationLink = [...details.querySelectorAll<HTMLButtonElement>('.ext-item__actions button')]
+      .find((button) => button.textContent?.includes('Open authorization link'))!;
     expect(authorizationLink.textContent).toContain('Open authorization link');
     const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
     try {
@@ -2234,7 +2233,7 @@ describe('PluginsView', () => {
     };
     await nextTick();
     expect(details.textContent).not.toContain('Authorization cancelled');
-    expect(details.querySelector('.plugin-capabilities__actions button')?.textContent).toBe('Authorize');
+    expect(details.querySelector('.ext-item__actions button')?.textContent).toBe('Authorize');
 
     authorization.states['plugin-vercel:vercel'] = {
       status: 'oauth-required',
@@ -2242,23 +2241,22 @@ describe('PluginsView', () => {
       error: 'failed to start OAuth flow: software statement is invalid',
     };
     await nextTick();
-    expect(details.querySelector('.plugin-capabilities__identity .ext-status-badge--danger')).toBeNull();
-    expect(details.querySelector('.plugin-capabilities__identity .ext-status-badge--warning')?.textContent).toContain('Pending authorization');
-    expect(details.querySelector('.plugin-capabilities__actions button')?.textContent).toBe('Authorize');
+    expect(details.querySelector('.ext-item__title .ext-status-badge--danger')).toBeNull();
+    expect(details.querySelector('.ext-item__title .ext-status-badge--warning')?.textContent).toContain('Pending authorization');
+    expect(details.querySelector('.ext-item__actions button')?.textContent).toBe('Authorize');
 
     authorization.states['plugin-vercel:vercel'] = {
       status: 'oauth-authorized',
       phase: 'idle',
     };
     await nextTick();
-    expect(details.querySelector('.plugin-capabilities__identity .ext-status-badge--success')?.textContent?.trim()).toBe('Authorized');
-    expect(details.querySelector('.plugin-capabilities__detail')).not.toBeNull();
+    expect(details.querySelector('.ext-item__title .ext-status-badge--success')?.textContent?.trim()).toBe('Authorized');
     expect(details.textContent).not.toContain('OAuth completed. MCP connected.');
     expect(details.querySelector('.plugin-capabilities__authorization-note')).toBeNull();
-    expect(details.querySelectorAll('.plugin-capabilities__actions button')).toHaveLength(1);
+    expect(details.querySelectorAll('.ext-item__actions button')).toHaveLength(1);
 
     const openResetMenu = async () => {
-      details.querySelector<HTMLButtonElement>('.plugin-capabilities__actions [aria-label="More actions"]')!.click();
+      details.querySelector<HTMLButtonElement>('.ext-item__actions [aria-label="More actions"]')!.click();
       await nextTick();
       const item = [...document.body.querySelectorAll<HTMLButtonElement>('.ext-row-menu__menu [role="menuitem"]')]
         .find((menuItem) => menuItem.textContent?.trim() === 'Cancel authorization')!;
@@ -2298,7 +2296,7 @@ describe('PluginsView', () => {
     };
     await nextTick();
     expect(details.textContent).toContain('Cancelling authorization…');
-    expect(details.querySelectorAll('.plugin-capabilities__actions button')).toHaveLength(0);
+    expect(details.querySelectorAll('.ext-item__actions button')).toHaveLength(0);
   });
 
   it('retries loading authorization status after a refresh failure', async () => {
@@ -2408,10 +2406,10 @@ describe('PluginsView', () => {
     clickButton('Jira');
     await settle();
 
-    const pending = host.querySelector('.plugin-capabilities__identity .ext-status-badge--warning');
+    const pending = host.querySelector('.ext-item__title .ext-status-badge--warning');
     expect(pending?.textContent?.trim()).toBe('待授权');
-    expect(host.querySelector('.plugin-capabilities__identity .ext-status-badge--danger')).toBeNull();
-    expect(host.querySelector('.plugin-capabilities__actions button')?.textContent?.trim()).toBe('授权');
+    expect(host.querySelector('.ext-item__title .ext-status-badge--danger')).toBeNull();
+    expect(host.querySelector('.ext-item__actions button')?.textContent?.trim()).toBe('授权');
   });
 
   it('keeps the authorized badge and reset menu when a previous reset failed', async () => {
@@ -2441,8 +2439,8 @@ describe('PluginsView', () => {
     clickButton('Vercel');
     await settle();
 
-    expect(host.querySelector('.plugin-capabilities__identity .ext-status-badge--success')?.textContent?.trim()).toBe('Authorized');
-    expect(host.querySelector('.plugin-capabilities__actions [aria-label="More actions"]')).not.toBeNull();
+    expect(host.querySelector('.ext-item__title .ext-status-badge--success')?.textContent?.trim()).toBe('Authorized');
+    expect(host.querySelector('.ext-item__actions [aria-label="More actions"]')).not.toBeNull();
   });
 
   it('toasts and returns to pending authorization when authorizing from plugin details fails', async () => {
@@ -2466,15 +2464,15 @@ describe('PluginsView', () => {
     clickButton('Vercel');
     await settle();
     fakes.toast.mockClear();
-    host.querySelector<HTMLButtonElement>('.plugin-capabilities__actions button')!.click();
+    host.querySelector<HTMLButtonElement>('.ext-item__actions button')!.click();
     await settle();
 
     expect(fakes.toast).toHaveBeenCalledWith(
       expect.objectContaining({ variant: 'danger', title: '授权失败，请稍后重试', duration: 4_000 }),
       undefined,
     );
-    expect(host.querySelector('.plugin-capabilities__identity .ext-status-badge--warning')?.textContent?.trim()).toBe('待授权');
-    expect(host.querySelector('.plugin-capabilities__actions button')?.textContent?.trim()).toBe('授权');
+    expect(host.querySelector('.ext-item__title .ext-status-badge--warning')?.textContent?.trim()).toBe('待授权');
+    expect(host.querySelector('.ext-item__actions button')?.textContent?.trim()).toBe('授权');
   });
 
   it('does not show OAuth actions in an uninstalled marketplace preview', async () => {
@@ -2497,7 +2495,7 @@ describe('PluginsView', () => {
     clickButton('Vercel');
     await settle();
 
-    expect(host.querySelector('.plugin-capabilities__actions')).toBeNull();
+    expect(host.querySelector('.ext-item__actions')).toBeNull();
     expect(authorization.refresh).not.toHaveBeenCalled();
   });
 
@@ -2522,8 +2520,8 @@ describe('PluginsView', () => {
     clickButton('Vercel');
     await settle();
 
-    expect(host.querySelector('.plugin-capabilities__actions')).toBeNull();
-    expect(host.querySelector('.plugin-capabilities__identity')?.textContent).not.toContain('Authorized');
+    expect(host.querySelector('.ext-item__actions')).toBeNull();
+    expect(host.querySelector('.ext-item__title')?.textContent).not.toContain('Authorized');
     expect(authorization.refresh).not.toHaveBeenCalled();
   });
 
@@ -2548,7 +2546,7 @@ describe('PluginsView', () => {
     clickButton('Vercel');
     await settle();
 
-    const button = host.querySelector<HTMLButtonElement>('.plugin-capabilities__actions button');
+    const button = host.querySelector<HTMLButtonElement>('.ext-item__actions button');
     expect(button?.textContent).toBe('Authorize');
     button!.click();
     expect(authorization.authorize).toHaveBeenCalledWith({
@@ -2679,7 +2677,7 @@ describe('PluginsView', () => {
     await mountPanel();
     clickButton('Installed');
     await settle();
-    expect(host.querySelector('.plugin-row .ext-status-badge--warning')?.textContent?.trim()).toBe('Pending setup');
+    expect(host.querySelector('.ext-item .ext-status-badge--warning')?.textContent?.trim()).toBe('Pending setup');
     expect(host.querySelector('.plugin-row__trailing button')?.textContent).toBe('Configure');
     clickButton('Kimi Browser Extension');
     await settle();
@@ -3203,23 +3201,23 @@ describe('PluginsView', () => {
     clickButton('已安装');
     await settle();
 
-    expect(host.querySelector('.plugin-row .ext-status-badge--warning')?.textContent?.trim()).toBe('待授权');
-    expect(host.querySelector('.plugin-row__description')?.textContent).toBe('GitHub tools');
+    expect(host.querySelector('.ext-item .ext-status-badge--warning')?.textContent?.trim()).toBe('待授权');
+    expect(host.querySelector('.ext-item__desc')?.textContent).toBe('GitHub tools');
     expect(host.querySelector('.plugin-row__trailing button')?.textContent).toBe('授权');
 
     host.querySelector<HTMLButtonElement>('.plugin-row__trailing button')!.click();
     await settle();
     expect(authorization.authorizePlugin).toHaveBeenCalledWith('github');
-    expect(host.querySelector('.plugin-row .ext-status-badge--muted')?.textContent).toBe('等待授权…');
+    expect(host.querySelector('.ext-item .ext-status-badge--muted')?.textContent).toBe('等待授权…');
     const waitingButtons = [...host.querySelectorAll<HTMLButtonElement>('.plugin-row__trailing button')]
       .map((button) => button.textContent?.trim());
     expect(waitingButtons).toEqual(['打开授权链接', '取消授权']);
 
     authorization.states['plugin-github:github'] = { status: 'oauth-authorized', phase: 'idle' };
     await settle();
-    expect(host.querySelector('.plugin-row .ext-status-badge--warning')?.textContent?.trim()).toBe('待配置');
+    expect(host.querySelector('.ext-item .ext-status-badge--warning')?.textContent?.trim()).toBe('待配置');
     expect(host.querySelector('.plugin-row__trailing button')?.textContent).toBe('配置');
-    expect(host.querySelector('.plugin-row__description')?.textContent).toContain('GitHub tools');
+    expect(host.querySelector('.ext-item__desc')?.textContent).toContain('GitHub tools');
     expect(fakes.track).toHaveBeenCalledWith('plugin_manage_oauth_finished', {
       object_type: 'plugin',
       entry: 'status_badge',
@@ -3253,15 +3251,15 @@ describe('PluginsView', () => {
     });
     await settle();
 
-    expect(host.querySelector('.plugin-row .ext-status-badge--warning')?.textContent?.trim()).toBe('待授权');
-    expect(host.querySelector('.plugin-row__description')?.textContent).toBe('Review pull requests');
+    expect(host.querySelector('.ext-item .ext-status-badge--warning')?.textContent?.trim()).toBe('待授权');
+    expect(host.querySelector('.ext-item__desc')?.textContent).toBe('Review pull requests');
     const authorizeButton = host.querySelector<HTMLButtonElement>('.plugin-row__trailing button')!;
     expect(authorizeButton.textContent?.trim()).toBe('授权');
 
     authorizeButton.click();
     await settle();
     expect(authorization.authorizePlugin).toHaveBeenCalledWith('github');
-    expect(host.querySelector('.plugin-row .ext-status-badge--muted')?.textContent?.trim()).toBe('等待授权…');
+    expect(host.querySelector('.ext-item .ext-status-badge--muted')?.textContent?.trim()).toBe('等待授权…');
 
     authorization.states['plugin-github:github'] = { status: 'oauth-authorized', phase: 'idle' };
     await settle();
@@ -3388,7 +3386,7 @@ describe('PluginsView', () => {
     plugins.state.rowErrors[id] = 'daemon offline';
   });
   const clickRowSwitch = async () => {
-    host.querySelector<HTMLButtonElement>('.plugin-row [role="switch"]')!.click();
+    host.querySelector<HTMLButtonElement>('.ext-item [role="switch"]')!.click();
     await settle();
   };
 
@@ -3416,7 +3414,7 @@ describe('PluginsView', () => {
         plugins.state.rowErrors[id] = 'EBUSY';
       }),
       act: async () => {
-        host.querySelector<HTMLButtonElement>('.plugin-row [aria-label="更多操作"]')!.click();
+        host.querySelector<HTMLButtonElement>('.ext-item [aria-label="更多操作"]')!.click();
         await settle();
         const menuItems = [...host.querySelectorAll<HTMLButtonElement>('.plugin-actions__menu .ui-menu-item')];
         expect(menuItems.map((item) => item.textContent?.trim())).toEqual(['查看详情', '检查更新', '卸载插件']);
@@ -3442,12 +3440,12 @@ describe('PluginsView', () => {
         return 'failed';
       }),
       act: async () => {
-        host.querySelector<HTMLButtonElement>('.plugin-row .plugin-actions > .ui-button')!.click();
+        host.querySelector<HTMLButtonElement>('.ext-item .plugin-actions > .ui-button')!.click();
         await settle();
       },
       title: '更新失败，已保留旧版本，请检查网络后重试。',
       expectRetried: () => {
-        expect(host.querySelector<HTMLButtonElement>('.plugin-row .plugin-actions > .ui-button')?.textContent?.trim()).toBe('更新');
+        expect(host.querySelector<HTMLButtonElement>('.ext-item .plugin-actions > .ui-button')?.textContent?.trim()).toBe('更新');
         expect(plugins.installRow).toHaveBeenCalledTimes(2);
       },
     },
@@ -3503,7 +3501,7 @@ describe('PluginsView', () => {
     clickButton('已安装');
     await settle();
 
-    expect(await hoverTooltipText(host.querySelector('.plugin-row [role="switch"]'))).toBe(expected);
+    expect(await hoverTooltipText(host.querySelector('.ext-item [role="switch"]'))).toBe(expected);
   });
 
   it('offers only uninstall in the details more-actions menu', async () => {

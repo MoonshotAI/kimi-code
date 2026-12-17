@@ -8,7 +8,6 @@ import {
   Menu,
   MenuItem,
   Spinner,
-  Switch,
   Tooltip,
 } from '@moonshot-ai/app-ui';
 import {
@@ -28,6 +27,7 @@ import {
 import { toast } from '@moonshot-ai/app-client/client';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import ConfirmDialog from '../dialogs/ConfirmDialog.vue';
+import EnableSwitch from './EnableSwitch.vue';
 import ItemIcon from './ItemIcon.vue';
 import './pluginsMenu.css';
 import './pluginsRow.css';
@@ -282,14 +282,13 @@ async function removePlugin(): Promise<void> {
           ? ['ext-reveal', { 'ext-reveal--gap-start': !managed || hasTrailingControls }]
           : 'plugin-actions__item plugin-actions__switch'"
       >
-        <Tooltip :text="switchTooltip" placement="bottom" arrow>
-          <Switch
-            :model-value="broken ? false : row.installedPlugin.enabled"
-            :disabled="switchDisabled"
-            :label="t('settings.plugins.enabled')"
-            @update:model-value="onToggle"
-          />
-        </Tooltip>
+        <EnableSwitch
+          :model-value="broken ? false : row.installedPlugin.enabled"
+          :disabled="switchDisabled"
+          :label="t('settings.plugins.enabled')"
+          :tooltip="switchTooltip"
+          @update:model-value="onToggle"
+        />
       </span>
       <span
         v-if="surface === 'detail' && managed"

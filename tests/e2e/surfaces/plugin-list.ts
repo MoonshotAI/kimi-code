@@ -8,8 +8,8 @@ export class MissingPlugin extends Error {
   }
 }
 
-export const PLUGIN_ROW = 'article.plugin-row';
-export const PLUGIN_ROW_NAME = '.plugin-row__name';
+export const PLUGIN_ROW = 'article.ext-item';
+export const PLUGIN_ROW_NAME = '.ext-item__name';
 export const INSTALLED_TAB = 'Installed';
 
 export async function readPlugins(settings: Locator, view: PluginView): Promise<{ names: string[] } | { error: string } | undefined> {

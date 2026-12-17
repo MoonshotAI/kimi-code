@@ -1,18 +1,19 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon } from '@moonshot-ai/app-ui';
+import { Button } from '@moonshot-ai/app-ui';
 import type { AppPluginCapabilities } from '@moonshot-ai/app-core/api';
 import {
-  type McpAuthorizationTarget,
-  type McpAuthorizationViewState,
   isMcpAuthAuthorized,
   isMcpAuthVisible,
+  type McpAuthorizationTarget,
+  type McpAuthorizationViewState,
 } from '@moonshot-ai/app-client/composables';
 import ConfirmDialog from '../dialogs/ConfirmDialog.vue';
-import RowMenu, { type RowMenuItem } from './RowMenu.vue';
+import ExtensionRow from './ExtensionRow.vue';
+import McpAuthActions from './McpAuthActions.vue';
 import McpAuthStatusBadge from './McpAuthStatusBadge.vue';
-import './pluginsRow.css';
+import RowMenu, { type RowMenuItem } from './RowMenu.vue';
 
 type McpServer = AppPluginCapabilities['mcpServers'][number];
 
@@ -50,22 +51,6 @@ const visible = computed(() =>
   hasMcpServers.value ||
   hasSkills.value,
 );
-const failedMcpIconUrls = ref(new Set<string>());
-
-watch(() => props.capabilities, () => {
-  failedMcpIconUrls.value = new Set();
-});
-
-function showMcpIcon(server: McpServer): boolean {
-  return server.iconUrl !== undefined && !failedMcpIconUrls.value.has(server.iconUrl);
-}
-
-function markMcpIconFailed(server: McpServer): void {
-  if (server.iconUrl === undefined) return;
-  const next = new Set(failedMcpIconUrls.value);
-  next.add(server.iconUrl);
-  failedMcpIconUrls.value = next;
-}
 
 function authState(server: McpServer): McpAuthorizationViewState | undefined {
   if (props.pluginId === undefined) return undefined;
@@ -90,15 +75,7 @@ function authorize(server: McpServer): void {
   });
 }
 
-function openAuthorizationUrl(url: string): void {
-  window.open(url, '_blank', 'noopener,noreferrer');
-}
-
 const resetTarget = ref<McpServer>();
-
-function reset(server: McpServer): void {
-  resetTarget.value = server;
-}
 
 function confirmReset(): void {
   const server = resetTarget.value;
@@ -131,76 +108,55 @@ function confirmReset(): void {
       <section v-if="hasMcpServers" class="plugin-capabilities__group">
         <h5 class="plugin-capabilities__group-title">{{ t('settings.plugins.mcp') }}</h5>
         <ul class="plugin-capabilities__list">
-          <li v-for="server in capabilities?.mcpServers" :key="server.runtimeName" class="plugin-capabilities__item">
-            <img
-              v-if="showMcpIcon(server)"
-              class="plugin-capabilities__icon"
-              :src="server.iconUrl"
-              alt=""
-              aria-hidden="true"
-              @error="markMcpIconFailed(server)"
-            >
-            <div v-else class="plugin-capabilities__icon plugin-capabilities__icon--default">
-              <Icon name="mcp" size="sm" />
-            </div>
-            <div class="plugin-capabilities__text">
-              <div class="plugin-capabilities__identity">
-                <strong class="plugin-capabilities__name">{{ server.displayName ?? server.name }}</strong>
-                <McpAuthStatusBadge v-if="authVisible(server)" :state="authState(server)!" />
-              </div>
-              <div class="plugin-capabilities__detail">
-                <span v-if="server.description" class="plugin-capabilities__description">{{ server.description }}</span>
-              </div>
-            </div>
-            <div v-if="authVisible(server)" class="plugin-capabilities__actions">
+          <ExtensionRow
+            v-for="server in capabilities?.mcpServers"
+            :key="server.runtimeName"
+            as="li"
+            variant="static"
+            icon="mcp"
+            :icon-url="server.iconUrl"
+            :title="server.displayName ?? server.name"
+            :description="server.description ?? ''"
+            :clickable="false"
+            :hoverable="false"
+            wrap-title
+          >
+            <template #badge>
+              <McpAuthStatusBadge v-if="authVisible(server)" :state="authState(server)!" />
+            </template>
+            <template v-if="authVisible(server)" #actions>
               <RowMenu
                 v-if="isMcpAuthAuthorized(authState(server)) && authState(server)?.phase === 'idle'"
                 :items="authorizedMenuItems"
-                @select="reset(server)"
+                @select="resetTarget = server"
               />
-              <template v-else-if="!isMcpAuthAuthorized(authState(server))">
-                <Button
-                  v-if="authState(server)?.phase === 'waiting' && authState(server)?.authorizationUrl !== undefined"
-                  size="xs"
-                  variant="secondary"
-                  class="plugin-capabilities__authorization-link"
-                  @click="openAuthorizationUrl(authState(server)!.authorizationUrl!)"
-                >
-                  {{ t('plugins.openAuthorizationLink') }}
-                </Button>
-                <Button
-                  v-if="authState(server)?.phase === 'waiting'"
-                  size="xs"
-                  variant="secondary"
-                  @click="emit('cancel', server.runtimeName)"
-                >
-                  {{ t('plugins.cancelAuthorization') }}
-                </Button>
-                <Button
-                  v-else-if="authState(server)?.phase === 'idle'"
-                  size="xs"
-                  variant="secondary"
-                  @click="authorize(server)"
-                >
-                  {{ t('plugins.authorize') }}
-                </Button>
-              </template>
-            </div>
-          </li>
+              <McpAuthActions
+                v-else-if="!isMcpAuthAuthorized(authState(server))"
+                :action-label="authState(server)?.phase === 'idle' ? t('plugins.authorize') : undefined"
+                :authorization-url="authState(server)?.phase === 'waiting' ? authState(server)?.authorizationUrl : undefined"
+                :show-cancel="authState(server)?.phase === 'waiting'"
+                @action="authorize(server)"
+                @cancel="emit('cancel', server.runtimeName)"
+              />
+            </template>
+          </ExtensionRow>
         </ul>
       </section>
       <section v-if="hasSkills" class="plugin-capabilities__group">
         <h5 class="plugin-capabilities__group-title">{{ t('settings.plugins.skills') }}</h5>
         <ul class="plugin-capabilities__list">
-          <li v-for="skill in capabilities?.skills" :key="skill.name" class="plugin-capabilities__item">
-            <div class="plugin-capabilities__icon plugin-capabilities__icon--default">
-              <Icon name="skill" size="sm" />
-            </div>
-            <div class="plugin-capabilities__text">
-              <strong class="plugin-capabilities__name">{{ skill.displayName ?? skill.name }}</strong>
-              <span class="plugin-capabilities__description">{{ skill.description || t('settings.plugins.skillGuide') }}</span>
-            </div>
-          </li>
+          <ExtensionRow
+            v-for="skill in capabilities?.skills"
+            :key="skill.name"
+            as="li"
+            variant="static"
+            icon="skill"
+            :title="skill.displayName ?? skill.name"
+            :description="skill.description || t('settings.plugins.skillGuide')"
+            :clickable="false"
+            :hoverable="false"
+            wrap-title
+          />
         </ul>
       </section>
     </template>
@@ -260,87 +216,6 @@ function confirmReset(): void {
 
 .plugin-capabilities__list > * + * {
   border-top: var(--p-hairline) solid var(--color-line);
-}
-
-.plugin-capabilities__item {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  min-height: 64px;
-  padding: 12px 0;
-  box-sizing: border-box;
-  background: transparent;
-}
-
-.plugin-capabilities__icon {
-  flex: none;
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-md);
-  object-fit: contain;
-  box-sizing: border-box;
-}
-
-.plugin-capabilities__icon--default {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: var(--p-hairline) solid var(--color-line);
-  background: transparent;
-  color: var(--color-text-muted);
-}
-
-.plugin-capabilities__text {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.plugin-capabilities__identity {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-  line-height: 20px;
-}
-
-.plugin-capabilities__name {
-  min-width: 0;
-  color: var(--color-text);
-  font-size: var(--text-base);
-  font-weight: var(--weight-medium);
-  line-height: 20px;
-  overflow-wrap: anywhere;
-}
-
-.plugin-capabilities__detail {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  min-width: 0;
-}
-
-.plugin-capabilities__description {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  line-height: 18px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.plugin-capabilities__actions {
-  display: flex;
-  flex: none;
-  align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  padding-left: 12px;
 }
 
 .plugin-capabilities__loading,

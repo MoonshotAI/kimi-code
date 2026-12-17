@@ -7,13 +7,13 @@ import { answeredMessage, screenOf } from '../surfaces/tui';
 const installed = '<button role="tab" aria-selected="true">Installed</button>';
 const marketplace = '<button role="tab" aria-selected="true">Marketplace</button>';
 const empty = '<div class="pp-view">No plugins installed</div>';
-const listed = '<div class="pp-view"><article class="plugin-row"><span class="plugin-row__name">Release Kit</span></article></div>';
+const listed = '<div class="pp-view"><article class="ext-item"><span class="ext-item__name">Release Kit</span></article></div>';
 
 test('plugin absence needs the right loaded view and a readable list or explicit empty state', async ({ page }) => {
   const panel = page.locator('main');
   for (const html of [
     installed, installed + '<div class="pp-view">Loading</div>', installed + '<div class="ext-state">Loading</div>' + empty,
-    marketplace + empty, installed + '<div class="pp-view"><article class="plugin-row">Unknown</article></div>',
+    marketplace + empty, installed + '<div class="pp-view"><article class="ext-item">Unknown</article></div>',
   ]) {
     await page.setContent(`<main>${html}</main>`);
     expect(await readPlugins(panel, 'installed')).toBeUndefined();

@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Switch, Tooltip } from '@moonshot-ai/app-ui';
 import type { AppMcpEntry, AppMcpEntryTransport } from '@moonshot-ai/app-core/api';
 import {
   customMcpAuthStateKey,
@@ -19,12 +18,15 @@ import {
   useDeleteConfirm,
 } from '@moonshot-ai/app-client/composables';
 import ConfirmDialog from '../../dialogs/ConfirmDialog.vue';
-import ItemRow from '../ItemRow.vue';
+import EnableSwitch from '../EnableSwitch.vue';
+import ExtensionRow from '../ExtensionRow.vue';
 import ListState from '../ListState.vue';
+import McpAuthActions from '../McpAuthActions.vue';
 import RowMenu, { type RowMenuItem } from '../RowMenu.vue';
 import SectionList, { type Section } from '../SectionList.vue';
 import SourceTag from '../SourceTag.vue';
 import McpAuthStatusBadge from '../McpAuthStatusBadge.vue';
+import StatusBadge from '../StatusBadge.vue';
 import McpDeleteDialog from './McpDeleteDialog.vue';
 
 const props = withDefaults(defineProps<{
@@ -240,7 +242,7 @@ async function confirmReset(): Promise<void> {
       group-attr="data-mcp-group"
     >
       <template #row="{ row: entry }">
-        <ItemRow
+        <ExtensionRow
           icon="mcp"
           :title="displayName(entry)"
           :description="entry.description ?? ''"
@@ -248,17 +250,12 @@ async function confirmReset(): Promise<void> {
           @select="onRowSelect(entry)"
         >
           <template #badge>
-            <Tooltip
+            <StatusBadge
               v-if="entry.overriddenBy"
-              :text="t('plugins.mcp.overriddenByManaged')"
-              placement="bottom"
-              arrow
-            >
-              <span class="ext-status-badge ext-status-badge--muted" tabindex="0">
-                <span class="ext-status-badge__dot" aria-hidden="true" />
-                <span>{{ t('plugins.mcp.overridden') }}</span>
-              </span>
-            </Tooltip>
+              tone="muted"
+              :text="t('plugins.mcp.overridden')"
+              :tooltip="t('plugins.mcp.overriddenByManaged')"
+            />
             <McpAuthStatusBadge v-if="authVisible(entry)" :state="authState(entry)!" />
             <SourceTag
               :project-name="entry.scope === 'project' ? itemProjectLabel(entry, projectNameOf) : undefined"
@@ -278,53 +275,30 @@ async function confirmReset(): Promise<void> {
               reveal-on-hover
               @select="onMenuSelect(entry, $event)"
             />
-            <template v-if="authVisible(entry) && !isMcpAuthAuthorized(authState(entry))">
-              <Button
-                v-if="authState(entry)?.phase === 'waiting' && authState(entry)?.authorizationUrl !== undefined"
-                size="xs"
-                variant="secondary"
-                @click="openAuthorizationUrl(authState(entry)!.authorizationUrl!)"
-              >
-                {{ t('plugins.openAuthorizationLink') }}
-              </Button>
-              <Button
-                v-if="authState(entry)?.phase === 'waiting'"
-                size="xs"
-                variant="secondary"
-                @click="cancel(authStateKeyOf(entry))"
-              >
-                {{ t('plugins.cancelAuthorization') }}
-              </Button>
-              <Button
-                v-else-if="authState(entry)?.phase === 'idle'"
-                size="xs"
-                variant="secondary"
-                @click="startAuthorize(entry)"
-              >
-                {{ t('plugins.authorize') }}
-              </Button>
-            </template>
-            <Tooltip
+            <McpAuthActions
+              v-if="authVisible(entry) && !isMcpAuthAuthorized(authState(entry))"
+              :action-label="authState(entry)?.phase === 'idle' ? t('plugins.authorize') : undefined"
+              :authorization-url="authState(entry)?.phase === 'waiting' ? authState(entry)?.authorizationUrl : undefined"
+              :show-cancel="authState(entry)?.phase === 'waiting'"
+              @action="startAuthorize(entry)"
+              @cancel="cancel(authStateKeyOf(entry))"
+            />
+            <EnableSwitch
               v-if="entry.editable && !entry.overriddenBy"
-              :text="t(entry.enabled ? 'plugins.clickToDisable' : 'plugins.clickToEnable')"
-              placement="bottom"
-              arrow
-            >
-              <Switch
-                :model-value="entry.enabled"
-                :disabled="busy?.[mcpEntryKey(entry)] === true"
-                :label="t('plugins.mcp.enableServer')"
-                @update:model-value="emit('toggle', entry, $event)"
-              />
-            </Tooltip>
-            <Switch
+              :model-value="entry.enabled"
+              :disabled="busy?.[mcpEntryKey(entry)] === true"
+              :label="t('plugins.mcp.enableServer')"
+              :tooltip="t(entry.enabled ? 'plugins.clickToDisable' : 'plugins.clickToEnable')"
+              @update:model-value="emit('toggle', entry, $event)"
+            />
+            <EnableSwitch
               v-else-if="entry.editable"
               :model-value="false"
               disabled
               :label="t('plugins.mcp.enableServer')"
             />
           </template>
-        </ItemRow>
+        </ExtensionRow>
       </template>
     </SectionList>
   </ListState>

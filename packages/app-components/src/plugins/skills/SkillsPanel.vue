@@ -1,19 +1,15 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Switch, Tooltip } from '@moonshot-ai/app-ui';
 import type { AppSkillEntry } from '@moonshot-ai/app-core/api';
-import {
-  itemProjectLabel,
-  isItemConfigError,
-  matchesItemQuery,
-  skillEntryKey,
-} from '@moonshot-ai/app-client/composables';
-import ItemRow from '../ItemRow.vue';
+import { itemProjectLabel, isItemConfigError, matchesItemQuery, skillEntryKey } from '@moonshot-ai/app-client/composables';
+import EnableSwitch from '../EnableSwitch.vue';
+import ExtensionRow from '../ExtensionRow.vue';
 import ListState from '../ListState.vue';
 import RowMenu, { type RowMenuItem } from '../RowMenu.vue';
 import SectionList, { type Section } from '../SectionList.vue';
 import SourceTag from '../SourceTag.vue';
+import StatusBadge from '../StatusBadge.vue';
 
 const props = withDefaults(defineProps<{
   search?: string;
@@ -128,7 +124,7 @@ function onMenuSelect(entry: AppSkillEntry, key: string): void {
       group-attr="data-skill-group"
     >
       <template #row="{ row: entry }">
-        <ItemRow
+        <ExtensionRow
           icon="skill"
           :title="entry.name"
           :description="entry.description"
@@ -140,17 +136,12 @@ function onMenuSelect(entry: AppSkillEntry, key: string): void {
               :project-dir="entry.scope === 'project' ? entry.projectDir : undefined"
               :plugin-name="entry.source === 'plugin' ? entry.plugin?.name : undefined"
             />
-            <Tooltip
+            <StatusBadge
               v-if="entry.overriddenBy"
-              :text="overriddenTooltip(entry)"
-              placement="bottom"
-              arrow
-            >
-              <span class="ext-status-badge ext-status-badge--muted" tabindex="0">
-                <span class="ext-status-badge__dot" aria-hidden="true" />
-                <span>{{ t('plugins.skills.overridden') }}</span>
-              </span>
-            </Tooltip>
+              tone="muted"
+              :text="t('plugins.skills.overridden')"
+              :tooltip="overriddenTooltip(entry)"
+            />
           </template>
           <template #actions>
             <RowMenu
@@ -158,27 +149,22 @@ function onMenuSelect(entry: AppSkillEntry, key: string): void {
               reveal-on-hover
               @select="onMenuSelect(entry, $event)"
             />
-            <Tooltip
+            <EnableSwitch
               v-if="entry.toggleable && !entry.overriddenBy"
-              :text="t(entry.enabled ? 'plugins.clickToDisable' : 'plugins.clickToEnable')"
-              placement="bottom"
-              arrow
-            >
-              <Switch
-                :model-value="entry.enabled"
-                :disabled="entry.path !== undefined && busy?.[entry.path] === true"
-                :label="t('plugins.skills.enableSkill')"
-                @update:model-value="emit('toggle', entry, $event)"
-              />
-            </Tooltip>
-            <Switch
+              :model-value="entry.enabled"
+              :disabled="entry.path !== undefined && busy?.[entry.path] === true"
+              :label="t('plugins.skills.enableSkill')"
+              :tooltip="t(entry.enabled ? 'plugins.clickToDisable' : 'plugins.clickToEnable')"
+              @update:model-value="emit('toggle', entry, $event)"
+            />
+            <EnableSwitch
               v-else-if="entry.toggleable"
               :model-value="false"
               disabled
               :label="t('plugins.skills.enableSkill')"
             />
           </template>
-        </ItemRow>
+        </ExtensionRow>
       </template>
     </SectionList>
   </ListState>
