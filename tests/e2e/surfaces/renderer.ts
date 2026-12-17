@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { basename, isAbsolute, join } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 
 import { usingClipboard } from './clipboard';
 import { TIMEOUTS, until, WaitTimeoutError } from '@moonshot-ai/testkit/fixtures';
@@ -155,9 +156,7 @@ const ALSO_DELETE_BRANCH = /^Also delete (?:the )?local branch/;
 const DELETION_FAILED = 'Deletion failed';
 const ARCHIVED_SETTINGS = 'Archived Sessions';
 const AGENT_SETTINGS = 'Agent & Sessions';
-const SUBAGENT_MODEL = 'Subagent model';
-const SUBAGENT_EFFORT = 'Thinking effort';
-const MODEL_DEFAULT_EFFORT = 'Model default';
+const SUBAGENT_MODELS = 'Available models';
 const PLUGINS_SETTINGS = 'Plugins';
 const INSTALL_PLUGIN = 'Install';
 const PLUGIN_ENABLED = 'Enabled';
@@ -410,6 +409,19 @@ type Ask = 'approval' | 'question' | 'plan';
 
 function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+export async function withToolDiagnostics<T>(stuck: readonly string[], observation: Promise<T>): Promise<T> {
+  try {
+    return await observation;
+  } catch (error) {
+    const latest = stuck.at(-1);
+    if (latest === undefined || !(error instanceof Error && error.cause instanceof WaitTimeoutError)) throw error;
+    const [operation, ...log] = stripVTControlCharacters(latest).split('\n');
+    const hint = log.find((line) => /element is not |intercepts pointer events/.test(line))?.trim().replace(/^- /, '');
+    const headline = `Tool wait timed out. Failed interactions: ${stuck.length}. Last failure: ${operation}${hint ? ' (' + hint + ')' : ''}`;
+    throw new Error([headline, log.join('\n').slice(0, 1000), error.message].join('\n'), { cause: error });
+  }
 }
 
 function containing(text: string): RegExp {
@@ -1582,25 +1594,37 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   }
 
   async setSubagentModel(name: string): Promise<void> {
-    const settings = await this.openSettings('setSubagentModel()', AGENT_SETTINGS);
-    const picker = settings.getByRole('combobox', { name: SUBAGENT_MODEL, exact: true });
-    await this.press('setSubagentModel()', `the ${JSON.stringify(SUBAGENT_MODEL)} picker`, picker);
-    const models = this.page.getByRole('dialog', { name: SUBAGENT_MODEL, exact: true }).getByRole('listbox', { name: SUBAGENT_MODEL, exact: true });
-    const choice = models.getByRole('option', { name, exact: true });
-    await this.wait(`the ${JSON.stringify(SUBAGENT_MODEL)} picker to list the models`, async () => ((await models.getByRole('option').count()) > 0 ? true : undefined));
-    const offered = (await models.getByRole('option').allTextContents()).map(squashed);
-    const chosen = (await choice.count()) === 1 && (await choice.getAttribute('aria-selected')) === 'true';
-    if ((await choice.count()) !== 1 || chosen) {
-      await this.page.keyboard.press('Escape');
-      await this.closeSettings('setSubagentModel()', settings);
-      const problem = chosen ? 'that is already the subagent model' : `the picker offers only ${JSON.stringify(offered)}`;
-      throw new Error(`setSubagentModel() asked for ${JSON.stringify(name)}, but ${problem}.\n${await this.describe()}`);
+    const verb = 'setSubagentModel()';
+    const settings = await this.openSettings(verb, AGENT_SETTINGS);
+    const picker = settings.getByRole('combobox', { name: SUBAGENT_MODELS, exact: true });
+    await this.press(verb, 'the subagent model picker', picker);
+    const models = this.page.getByRole('listbox', { name: SUBAGENT_MODELS, exact: true });
+    const options = models.getByRole('option');
+    const selected = models.getByRole('option', { selected: true });
+    const candidates = options.and(this.page.locator(':not(.sm-picker__option--all)')).filter({ hasNotText: /^Follow current session$/ });
+    const choice = candidates.and(models.getByRole('option', { name, exact: true }));
+    await this.wait('the subagent model picker to list candidates', async () => (await candidates.count()) > 0 || undefined);
+
+    const offered = (await candidates.allTextContents()).map(squashed);
+    const matches = await choice.count();
+    const exclusive = async () => (await selected.count()) === 1 && (await selected.and(choice).count()) === 1;
+    if (matches !== 1 || (await exclusive())) {
+      await this.press(verb, 'the open subagent model picker', picker);
+      await this.closeSettings(verb, settings);
+      const problem = matches === 1 ? 'that is already the subagent model' : matches === 0 ? `the picker offers only ${JSON.stringify(offered)}` : 'the name matches multiple models';
+      throw new Error(`${verb} asked for ${JSON.stringify(name)}, but ${problem}.\n${await this.describe()}`);
     }
-    await this.press('setSubagentModel()', `${name} in the ${JSON.stringify(SUBAGENT_MODEL)} picker`, choice);
-    const effort = this.page.getByRole('listbox', { name: SUBAGENT_EFFORT, exact: true }).getByRole('option', { name: MODEL_DEFAULT_EFFORT, exact: true });
-    await this.press('setSubagentModel()', `${JSON.stringify(MODEL_DEFAULT_EFFORT)} in the ${JSON.stringify(SUBAGENT_EFFORT)} list`, effort);
-    await this.wait(`the ${JSON.stringify(SUBAGENT_MODEL)} picker to show ${name}`, async () => (squashed((await picker.textContent()) ?? '').includes(name) ? true : undefined));
-    await this.closeSettings('setSubagentModel()', settings);
+
+    for (const option of await options.all()) {
+      if ((await option.and(choice).count()) !== 0 || (await option.and(selected).count()) === 0) continue;
+      await this.press(verb, 'a previous subagent model selection', option);
+      await this.wait('the previous candidate to be deselected', async () => (await option.getAttribute('aria-selected')) === 'false' || undefined);
+    }
+    if ((await choice.and(selected).count()) === 0) await this.press(verb, JSON.stringify(name), choice);
+    await this.wait(`only ${JSON.stringify(name)} to be selected`, async () => (await exclusive()) || undefined);
+    await this.press(verb, 'the open subagent model picker', picker);
+    await this.wait('the picker to close with the chosen model', async () => (!(await models.isVisible()) && squashed(await picker.textContent()) === name) || undefined);
+    await this.closeSettings(verb, settings);
   }
 
   async installPlugin(name: string): Promise<void> {
@@ -1862,13 +1886,14 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const wanted = describeTool(expectation);
     const stuck: string[] = [];
     let waitingForApproval = false;
-    const settled = await this.settleConversation(`the tool ${wanted}`, async () => {
+    const observation = this.settleConversation(`the tool ${wanted}`, async () => {
       if (expectation.status === 'running' && (await this.idle()) && !(await this.approvalShown())) return false;
       stuck.push(...(await this.unfoldGroups(expectation.name === 'WaitFor' ? this.turnWithSteered() : this.turnItems())));
       if (await this.showsTool(expectation, stuck)) return true;
       waitingForApproval = expectation.status === 'running' && (await this.approvalShown());
       return waitingForApproval;
     });
+    const settled = await withToolDiagnostics(stuck, observation);
     if (waitingForApproval) {
       throw new Error(`expectTool() cannot find a running command while an approval is pending; answer it with approve() or reject() first.\n${await this.describe()}`);
     }
@@ -4107,7 +4132,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       await this.setDetails(details, true);
       printed = await this.outputPanelLines(shown);
     } catch (error) {
-      stuck.push(reasonOf(error));
+      stuck.push(`opening command details: ${reasonOf(error)}`);
     }
     try {
       await this.setDetails(details, false);
@@ -4144,7 +4169,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       try {
         await head.click({ timeout: TIMEOUTS.wait });
       } catch (error) {
-        failures.push(reasonOf(error));
+        failures.push(`expanding a tool group: ${reasonOf(error)}`);
       }
     }
     return failures;
