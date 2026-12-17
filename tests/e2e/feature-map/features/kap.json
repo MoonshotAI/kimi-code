@@ -164,6 +164,7 @@
     {"id": "K164", "feature": "保存前测试一条未保存的 MCP 配置，可随请求断开取消", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/mcp/entries:test"], "tests": ["packages/kap-server/test/mcpEntries.test.ts"]},
     {"id": "K165", "feature": "新建或编辑全局、项目 MCP 配置条目并按原样落盘", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/mcp/entries:save"], "tests": ["packages/kap-server/test/mcpEntries.test.ts"]},
     {"id": "K166", "feature": "在定义 MCP 服务的配置文件里启用或停用它", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/mcp/entries:set-enabled"], "tests": ["packages/kap-server/test/mcpEntries.test.ts"]},
-    {"id": "K167", "feature": "读取网页标题，供输入框把粘贴的链接显示为标题", "surfaces": ["kap"], "risk": "P2", "sources": ["kap:GET /api/v1/url-metadata"], "tests": ["packages/kap-server/test/urlMetadata.test.ts"]}
+    {"id": "K167", "feature": "读取网页标题，供输入框把粘贴的链接显示为标题", "surfaces": ["kap"], "risk": "P2", "sources": ["kap:GET /api/v1/url-metadata"], "tests": ["packages/kap-server/test/urlMetadata.test.ts"]},
+    {"id": "K168", "feature": "移除整个 api.json 源及其服务商和模型", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:DELETE /api/v1/provider_registries/{registry_id}"], "tests": ["packages/kap-server/test/modelCatalogProviderWrite.test.ts"]}
   ]
 }
