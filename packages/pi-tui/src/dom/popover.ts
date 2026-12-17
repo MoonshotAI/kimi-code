@@ -72,8 +72,9 @@ export interface PopoverEventMap<TSelf = Popover> extends ElementEventMap<TSelf>
  *
  * style.top, right, bottom and left measure from the screen, or with an anchor from the area beside it that the
  * placement picks, as CSS position-area does, and flip with the placement. On an axis with only one of the two set, the
- * box goes against it. Otherwise, without an anchor it is centered, or stretched between the two when both are set and
- * it has no size; with an anchor it goes next to the anchor, lined up as the placement says.
+ * box goes against it. Otherwise, with an anchor it goes next to the anchor, lined up as the placement says. Without
+ * an anchor it is centered when neither is set, and when both are set it stretches between them, or goes against the
+ * top or left one when it has a size.
  */
 export class Popover extends Box {
 	declare readonly style: PopoverStyle;

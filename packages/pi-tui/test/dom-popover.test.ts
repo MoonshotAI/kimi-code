@@ -157,15 +157,17 @@ describe("Popover", () => {
 		popover.append(new TextBlock("abcdef\nghijkl"));
 		document.root.append(popover);
 		popover.show();
-		const cases: [Partial<Record<"top" | "right" | "bottom" | "left", number>>, Rect][] = [
+		const cases: [Partial<Record<"top" | "right" | "bottom" | "left" | "width" | "height", number>>, Rect][] = [
 			[{ top: 1, left: 2 }, { x: 2, y: 1, width: 6, height: 2 }],
 			[{ bottom: 0, right: 0 }, { x: 14, y: 7, width: 6, height: 2 }],
 			[{}, { x: 7, y: 3, width: 6, height: 2 }],
 			[{ left: 1, right: 1, top: 0 }, { x: 1, y: 0, width: 18, height: 2 }],
 			[{ top: 1, bottom: 1, left: 0 }, { x: 0, y: 1, width: 6, height: 7 }],
+			[{ left: 1, right: 1, width: 8, top: 0 }, { x: 1, y: 0, width: 8, height: 2 }],
+			[{ top: 1, bottom: 1, height: 3, left: 0 }, { x: 0, y: 1, width: 6, height: 3 }],
 		];
 		for (const [insets, rect] of cases) {
-			for (const side of ["top", "right", "bottom", "left"] as const) delete popover.style[side];
+			for (const key of ["top", "right", "bottom", "left", "width", "height"] as const) delete popover.style[key];
 			Object.assign(popover.style, insets);
 			render();
 			assert.deepStrictEqual(at(popover.getBoundingClientRect()), rect, JSON.stringify(insets));
