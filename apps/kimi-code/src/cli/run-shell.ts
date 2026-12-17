@@ -46,6 +46,12 @@ export async function runShell(
   version: string,
   runOptions: { readonly migrateOnly?: boolean; readonly programResumeToken?: string } = {},
 ): Promise<void> {
+  const { isCliKapEnabled } = await import('./kap/client');
+  if (isCliKapEnabled() && runOptions.migrateOnly !== true) {
+    const { runKapShell } = await import('./kap/run-kap-shell');
+    await runKapShell(opts, version);
+    return;
+  }
   const startedAt = Date.now();
   const configStartedAt = startedAt;
   const configWarnings: string[] = [];

@@ -76,7 +76,7 @@ export interface RegisterApiV1RoutesOptions {
   readonly conversations: ConversationService;
   readonly worktrees: SessionWorktreeService;
   readonly sessionRating: SessionRatingHost;
-  readonly remoteControl: RemoteControlRouteOptions;
+  readonly remoteControl?: RemoteControlRouteOptions;
   readonly uiPreferences: UiPreferencesStore;
   readonly dangerousBypassAuth?: boolean;
   readonly managedHost?: boolean;
@@ -146,13 +146,15 @@ export async function registerApiV1Routes(
       });
 
       registerAuthRoute(apiV1 as unknown as Parameters<typeof registerAuthRoute>[0], core);
-      registerOAuthRoutes(
-        apiV1 as unknown as Parameters<typeof registerOAuthRoutes>[0],
-        core,
-        opts.remoteControl.service,
-        opts.remoteControl.devices,
-        opts.remoteControl.homeDir,
-      );
+      if (opts.remoteControl !== undefined) {
+        registerOAuthRoutes(
+          apiV1 as unknown as Parameters<typeof registerOAuthRoutes>[0],
+          core,
+          opts.remoteControl.service,
+          opts.remoteControl.devices,
+          opts.remoteControl.homeDir,
+        );
+      }
       registerConfigRoutes(apiV1 as unknown as Parameters<typeof registerConfigRoutes>[0], core);
       registerClientConfigsRoutes(
         apiV1 as unknown as Parameters<typeof registerClientConfigsRoutes>[0],
@@ -213,10 +215,12 @@ export async function registerApiV1Routes(
         core,
         opts.conversations,
       );
-      registerRemoteControlRoutes(
-        apiV1 as unknown as Parameters<typeof registerRemoteControlRoutes>[0],
-        { ...opts.remoteControl, telemetry: core.accessor.get(ITelemetryService) },
-      );
+      if (opts.remoteControl !== undefined) {
+        registerRemoteControlRoutes(
+          apiV1 as unknown as Parameters<typeof registerRemoteControlRoutes>[0],
+          { ...opts.remoteControl, telemetry: core.accessor.get(ITelemetryService) },
+        );
+      }
       registerWorkspacesRoutes(
         apiV1 as unknown as Parameters<typeof registerWorkspacesRoutes>[0],
         core,

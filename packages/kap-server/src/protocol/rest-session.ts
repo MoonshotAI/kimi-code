@@ -96,6 +96,7 @@ function isIdsProjection(fields: readonly string[]): boolean {
 export const listSessionsQuerySchema = z
   .object({
     workspace_id: repeatedParam(z.string().min(1)),
+    cwd: z.string().min(1).optional(),
     archived: sessionsArchivedFilterSchema.optional(),
     has_prompt: booleanQueryParam,
     busy: booleanQueryParam,

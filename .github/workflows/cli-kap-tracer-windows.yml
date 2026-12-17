@@ -1,0 +1,53 @@
+name: CLI KAP Tracer (Windows)
+
+on:
+  push:
+    branches:
+      - cli-kap-tracer
+
+permissions:
+  contents: read
+
+jobs:
+  windows-tracer:
+    name: Windows (ConPTY + kimi -p + startup benchmark)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      # node-pty ships a prebuilt Windows module for Node in tests/e2e; skip
+      # Electron native rebuilds so ConPTY loads the Node prebuild directly.
+      - name: Install dependencies (skip Electron node-pty rebuild)
+        run: pnpm install --frozen-lockfile
+        env:
+          KIMI_SKIP_DESKTOP_PTY_REBUILD: '1'
+
+      - name: Build workspace packages
+        run: pnpm run build:packages
+
+      - name: Bundle CLI entrypoint
+        run: pnpm -C apps/kimi-code exec tsdown
+
+      # Keep TEMP/TMP on the runner's local NVMe disk (D:) to avoid cloud-disk
+      # stalls on C: during SQLite index creation and 1,050-session seeding.
+      - name: Keep temporary files on local runner disk
+        shell: pwsh
+        run: |
+          $tmp = Join-Path $env:RUNNER_TEMP 'tmp'
+          New-Item -ItemType Directory -Force $tmp | Out-Null
+          Add-Content -Path $env:GITHUB_ENV -Value "TEMP=$tmp", "TMP=$tmp"
+
+      - name: Verify kimi -p parity (old vs KIMI_CLI_KAP=1)
+        run: node scripts/tracer/verify-print.mjs
+
+      - name: Verify TUI ConPTY scenarios (old vs KIMI_CLI_KAP=1)
+        run: node scripts/tracer/verify-tui.mjs
+
+      - name: Benchmark TUI startup with 1,050 sessions (old vs KIMI_CLI_KAP=1)
+        run: node scripts/tracer/benchmark-startup.mjs --sessions 1050 --iterations 7

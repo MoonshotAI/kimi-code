@@ -15,6 +15,7 @@ import {
   type VisibilityClientKind,
 } from '@moonshot-ai/agent-core-v2';
 import { normalizeDir, workspaceRootKey } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
+import { IWorktreeService } from '@moonshot-ai/agent-core-v2/features/worktree/app/worktree';
 import { isAbsolute, join, normalize, resolve } from 'node:path';
 
 import { z } from 'zod';
@@ -400,6 +401,102 @@ export function registerWorkspacesRoutes(app: WorkspaceRouteHost, core: Scope, h
     projectConfigDirsRoute.path,
     projectConfigDirsRoute.options,
     projectConfigDirsRoute.handler as Parameters<WorkspaceRouteHost['get']>[2],
+  );
+
+  const resolveLocationRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/workspaces::resolve-location',
+      body: z.object({ cwd: z.string().min(1) }),
+      success: {
+        data: z.object({
+          cwd: z.string(),
+          project_root: z.string(),
+          is_git_repo: z.boolean(),
+          worktree: z
+            .object({
+              root: z.string(),
+              name: z.string(),
+              repo_root: z.string(),
+            })
+            .optional(),
+        }),
+      },
+      description: 'Resolve git repository and worktree location for a directory',
+      tags: ['workspaces'],
+    },
+    async (req, reply) => {
+      const location = await core.accessor.get(IWorktreeService).locate(normalizeDir(resolve(req.body.cwd)));
+      reply.send(
+        okEnvelope(
+          {
+            cwd: location.cwd,
+            project_root: location.projectRoot,
+            is_git_repo: location.isGitRepo,
+            ...(location.worktree === undefined
+              ? {}
+              : {
+                  worktree: {
+                    root: location.worktree.root,
+                    name: location.worktree.name,
+                    repo_root: location.worktree.repoRoot,
+                  },
+                }),
+          },
+          req.id,
+        ),
+      );
+    },
+  );
+  app.post(
+    resolveLocationRoute.path,
+    resolveLocationRoute.options,
+    resolveLocationRoute.handler as Parameters<WorkspaceRouteHost['post']>[2],
+  );
+
+  const trustInfoRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/workspaces::trust-info',
+      body: z.object({ cwd: z.string().min(1) }),
+      success: {
+        data: z.object({
+          trusted: z.boolean(),
+          workspace_id: z.string(),
+          project_root: z.string(),
+        }),
+      },
+      description: 'Inspect trust state for a working directory without creating a session',
+      tags: ['workspaces'],
+    },
+    async (req, reply) => {
+      const cwd = normalizeDir(resolve(req.body.cwd));
+      const projects = core.accessor.get(IProjectService);
+      const implicit = await projects.peekImplicit(cwd);
+      const existing = await projects.get(implicit.id);
+      const trusted = await core.accessor
+        .get(IProjectTrustStore)
+        .forProject({
+          root: existing?.root ?? implicit.root,
+          additionalDirs: existing?.additionalDirs ?? [],
+        })
+        .get();
+      reply.send(
+        okEnvelope(
+          {
+            trusted,
+            workspace_id: implicit.id,
+            project_root: existing?.root ?? implicit.root,
+          },
+          req.id,
+        ),
+      );
+    },
+  );
+  app.post(
+    trustInfoRoute.path,
+    trustInfoRoute.options,
+    trustInfoRoute.handler as Parameters<WorkspaceRouteHost['post']>[2],
   );
 }
 

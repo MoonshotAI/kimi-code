@@ -304,6 +304,9 @@ export function registerSessionsRoutes(
         const handle = await core.accessor.get(ISessionManager).create({
           workspaceId: planned?.workspaceId ?? workspaceId,
           workDir,
+          ...(body.additional_dirs !== undefined && body.additional_dirs.length > 0
+            ? { additionalDirs: body.additional_dirs }
+            : {}),
           environmentId: LOCAL_ENVIRONMENT_ID,
           mainAgentBinding,
           clientKind,

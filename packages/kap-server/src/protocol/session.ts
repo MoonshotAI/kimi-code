@@ -69,6 +69,7 @@ export const sessionCreateSchema = z
       .optional(),
     workspace_id: workspaceIdSchema.optional(),
     workspace_root: z.string().min(1).optional(),
+    additional_dirs: z.array(z.string().min(1)).optional(),
     worktree: worktreeSetupRequestSchema.optional(),
   })
   .superRefine((value, ctx) => {

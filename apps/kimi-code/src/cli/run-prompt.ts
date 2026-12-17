@@ -78,6 +78,12 @@ export async function runPrompt(
   version: string,
   io: PromptRunIO = {},
 ): Promise<void> {
+  const { isCliKapEnabled } = await import('./kap/client');
+  if (isCliKapEnabled()) {
+    const { runKapPrint } = await import('./kap/run-kap-print');
+    await runKapPrint(opts, version, io);
+    return;
+  }
   const { runV2Print } = await import('./v2/run-v2-print');
   await runV2Print(opts, version, io);
 }

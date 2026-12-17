@@ -21,6 +21,7 @@ import { IGitService, type FsPullRequest } from '@moonshot-ai/agent-core-v2/app/
 import { GitService } from '@moonshot-ai/agent-core-v2/app/git/gitService';
 import type { SessionWorktreeService } from '../services/worktrees/sessionWorktreeService';
 import { sessionWorkDir } from '@moonshot-ai/agent-core-v2/session/workspaceContext/workspaceRoots';
+import { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
@@ -72,6 +73,7 @@ function asArray<T>(value: T | T[] | undefined): T[] | undefined {
 
 interface NormalizedQuery {
   readonly workspaceFilter?: readonly string[];
+  readonly cwd?: string;
   readonly busy?: boolean;
   readonly activities?: readonly SessionActivity[];
   readonly updatedAfter?: number;
@@ -123,6 +125,7 @@ function makeComparator(sort: SessionsSort): (a: SessionSummary, b: SessionSumma
 function queryFingerprint(query: NormalizedQuery): string {
   const canonical = [
     query.workspaceFilter === undefined ? null : [...query.workspaceFilter].toSorted(),
+    query.cwd ?? null,
     query.busy ?? null,
     query.activities === undefined ? null : [...query.activities].toSorted(),
     query.updatedAfter ?? null,
@@ -317,6 +320,7 @@ async function listSessionsHere(
       const text = raw.query?.trim().toLowerCase();
       const query: NormalizedQuery = {
         workspaceFilter: asArray(raw.workspace_id),
+        cwd: raw.cwd,
         busy: raw.busy,
         activities: asArray(raw.activity),
         updatedAfter: raw.updated_after === undefined ? undefined : Date.parse(raw.updated_after),
@@ -382,7 +386,9 @@ async function listSessionsHere(
       };
 
       const filtered = page.items.filter((summary) => {
-        if (cwdOf(summary) === undefined) return false;
+        const sessionCwd = cwdOf(summary);
+        if (sessionCwd === undefined) return false;
+        if (query.cwd !== undefined && !sameDir(sessionCwd, query.cwd)) return false;
         if (query.archived === 'true' && !summary.archived) return false;
         if (
           query.hasPrompt !== undefined &&

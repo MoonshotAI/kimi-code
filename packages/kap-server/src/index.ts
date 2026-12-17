@@ -1,5 +1,12 @@
 export { startServer } from './start';
 export type { ServerHostIdentity, ServerStartOptions, RunningServer } from './start';
+export { startInProcessServer } from './inProcess';
+export type {
+  InProcessHttpMethod,
+  InProcessKapServer,
+  InProcessServerOptions,
+} from './inProcess';
+export type { InMemoryKapClientSocket } from './transport/inMemoryWs';
 export { okEnvelope, errEnvelope } from './envelope';
 export type { Envelope } from './envelope';
 export { classify } from './security/bindClassify';

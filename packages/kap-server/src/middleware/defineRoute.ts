@@ -76,7 +76,20 @@ function buildUnifiedResponseSchema(
   return { oneOf: variants };
 }
 
+let openApiSchemasEnabled = true;
+
+export async function withOpenApiSchemasDisabled<T>(fn: () => Promise<T>): Promise<T> {
+  const prev = openApiSchemasEnabled;
+  openApiSchemasEnabled = false;
+  try {
+    return await fn();
+  } finally {
+    openApiSchemasEnabled = prev;
+  }
+}
+
 export function httpErrorSchema(code: number): Record<string, unknown> {
+  if (!openApiSchemasEnabled) return {};
   return openApiDocumentJsonSchema(buildErrorEnvelopeSchema(code), 'output');
 }
 
@@ -179,60 +192,62 @@ export function defineRoute<
 
   const schema: Record<string, unknown> = {};
 
-  if (options.body) {
-    schema['body'] = jsonSchema(options.body);
-  }
-  if (options.params) {
-    schema['params'] = jsonSchema(options.params);
-  }
-  if (options.querystring) {
-    schema['querystring'] = jsonSchema(options.querystring);
-  }
-
-  const hasResponse =
-    options.success !== undefined ||
-    (options.errors !== undefined && Object.keys(options.errors).length > 0) ||
-    options.rawResponse !== undefined;
-
-  if (hasResponse) {
-    const responses: Record<string, unknown> = {};
-
-    if (options.success || options.errors) {
-      responses['200'] = buildUnifiedResponseSchema(
-        options.success?.data ?? z.null(),
-        options.errors ?? {},
-      );
+  if (openApiSchemasEnabled) {
+    if (options.body) {
+      schema['body'] = jsonSchema(options.body);
+    }
+    if (options.params) {
+      schema['params'] = jsonSchema(options.params);
+    }
+    if (options.querystring) {
+      schema['querystring'] = jsonSchema(options.querystring);
     }
 
-    if (options.rawResponse) {
-      for (const [code, rawSchema] of Object.entries(options.rawResponse)) {
-        responses[String(code)] = rawSchema;
+    const hasResponse =
+      options.success !== undefined ||
+      (options.errors !== undefined && Object.keys(options.errors).length > 0) ||
+      options.rawResponse !== undefined;
+
+    if (hasResponse) {
+      const responses: Record<string, unknown> = {};
+
+      if (options.success || options.errors) {
+        responses['200'] = buildUnifiedResponseSchema(
+          options.success?.data ?? z.null(),
+          options.errors ?? {},
+        );
       }
+
+      if (options.rawResponse) {
+        for (const [code, rawSchema] of Object.entries(options.rawResponse)) {
+          responses[String(code)] = rawSchema;
+        }
+      }
+
+      schema['response'] = responses;
     }
 
-    schema['response'] = responses;
-  }
-
-  if (options.description) {
-    schema['description'] = options.description;
-  }
-  if (options.summary) {
-    schema['summary'] = options.summary;
-  }
-  if (options.tags) {
-    schema['tags'] = options.tags;
-  }
-  if (options.operationId) {
-    schema['operationId'] = options.operationId;
-  }
-  if (options.consumes) {
-    schema['consumes'] = options.consumes;
-  }
-  if (options.hide === true) {
-    schema['hide'] = true;
-  }
-  if (options.deprecated === true) {
-    schema['deprecated'] = true;
+    if (options.description) {
+      schema['description'] = options.description;
+    }
+    if (options.summary) {
+      schema['summary'] = options.summary;
+    }
+    if (options.tags) {
+      schema['tags'] = options.tags;
+    }
+    if (options.operationId) {
+      schema['operationId'] = options.operationId;
+    }
+    if (options.consumes) {
+      schema['consumes'] = options.consumes;
+    }
+    if (options.hide === true) {
+      schema['hide'] = true;
+    }
+    if (options.deprecated === true) {
+      schema['deprecated'] = true;
+    }
   }
 
   return {
