@@ -17,6 +17,22 @@ import type {
 
 const PLACEHOLDER_REGEX = /\[(image|video) #(\d+) (?:(\(\d+×\d+\))|([^\]]+))\]/g;
 
+export interface MediaPlaceholder {
+  readonly kind: 'image' | 'video';
+  readonly id: number;
+  readonly start: number;
+  readonly end: number;
+}
+
+export function findMediaPlaceholders(text: string): MediaPlaceholder[] {
+  return Array.from(text.matchAll(new RegExp(PLACEHOLDER_REGEX)), (match) => ({
+    kind: match[1] === 'video' ? 'video' : 'image',
+    id: Number(match[2]),
+    start: match.index,
+    end: match.index + match[0].length,
+  }));
+}
+
 export interface ExtractionResult {
   parts: PromptPart[];
   hasMedia: boolean;
