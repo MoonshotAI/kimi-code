@@ -123,6 +123,7 @@ import {
   createLoop,
   createMaxStepsHook,
   pairedRequestMessages,
+  type ContextCheckpoint,
   type Loop,
   type LoopEmitted,
   type LoopGate,
@@ -634,9 +635,14 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     return this.loop.historyRevision;
   }
 
-  replaceHistory(messages: readonly Message[], reason?: string, onAccepted?: () => void): boolean {
+  replaceHistory(
+    messages: readonly Message[],
+    reason?: string,
+    onAccepted?: () => void,
+    checkpoint?: ContextCheckpoint,
+  ): boolean {
     const previous = this.history();
-    const ack = this.loop.setContext([...messages], reason);
+    const ack = this.loop.setContext([...messages], reason, checkpoint);
     if (ack?.type !== 'context.settled') return false;
     onAccepted?.();
     void this.dispatcher.dispatch(new ContextSpliced({

@@ -23,6 +23,7 @@ import { LoopErrors } from './errors';
 import type { ToolCompletionFactory } from '@moonshot-ai/core/loop/tool/outcome';
 import type { ToolCallOutcome } from '@moonshot-ai/core/loop/contract/outcome';
 import type { LoopHooks } from '@moonshot-ai/core/loop/contract/hook';
+import type { ContextCheckpoint } from '@moonshot-ai/core/loop/contract/emitted';
 import type { LoopGate, LoopHold, LoopHoldKind, QuiesceAndCloseOptions } from '@moonshot-ai/core/loop/contract/hold';
 import type { Loop } from '@moonshot-ai/core/loop/create-loop';
 export interface AgentActivityRetrySnapshot {
@@ -276,7 +277,12 @@ export interface IAgentLoopService extends EffectiveProfileReader {
 
   historyRevision(): number;
 
-  replaceHistory(messages: readonly Message[], reason?: string, onAccepted?: () => void): boolean;
+  replaceHistory(
+    messages: readonly Message[],
+    reason?: string,
+    onAccepted?: () => void,
+    checkpoint?: ContextCheckpoint,
+  ): boolean;
 
   initializeHistory(messages: readonly Message[]): Promise<void>;
 

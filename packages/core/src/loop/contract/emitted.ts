@@ -21,6 +21,11 @@ export interface LlmMessageTiming {
 
 export type TurnContinuation = 'turn' | 'background' | 'none';
 
+export interface ContextCheckpoint {
+  readonly keepFrom?: number;
+  readonly fields?: Readonly<Record<string, unknown>>;
+}
+
 export type ScopedLlmRunEvent = LlmRunEvent & { readonly turnId: number; readonly step: number };
 
 export type ToolEvent =
@@ -136,8 +141,8 @@ export type LoopEmitted =
       requestId?: string;
       continuation?: TurnContinuation;
     }
-  | { type: 'context.settled'; messages: Message[]; reason?: string }
-  | { type: 'context.rejected'; messages: Message[]; reason?: string }
+  | ({ type: 'context.settled'; messages: Message[]; reason?: string } & ContextCheckpoint)
+  | ({ type: 'context.rejected'; messages: Message[]; reason?: string } & ContextCheckpoint)
   | { type: 'system_prompt.settled'; systemPrompt: string }
   | { type: 'tools.settled'; tools: ToolDescription[] };
 

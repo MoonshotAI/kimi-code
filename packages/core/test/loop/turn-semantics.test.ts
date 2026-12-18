@@ -1159,3 +1159,83 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
     await recovered.close();
   });
 });
+
+describe('single input cursor', () => {
+  it('returns an in-flight step input and the inputs queued behind it to the inbox once when the turn aborts', async () => {
+    const appendEntered = deferred();
+    const releaseAppend = deferred();
+    const loop = createLoop({
+      requester: fullRequester(() => done('unreached')),
+      executor: new ToolExecutor([]),
+      hook: {
+        'step.starting': (event) => {
+          if (event.step === 1) loop.remind(createUserMessage('in-flight reminder'), createUserMessage('queued reminder'));
+        },
+        'message.appending': async (event) => {
+          if (event.item.kind !== 'remind' || extractText(event.item.message) !== 'in-flight reminder') return undefined;
+          appendEntered.resolve();
+          await releaseAppend.promise;
+          return undefined;
+        },
+      },
+    });
+    const events: LoopEmitted[] = [];
+    loop.subscribe((event) => events.push(event));
+
+    const running = loop.runTurn(createUserMessage('question'));
+    await appendEntered.promise;
+    loop.abort('stop during append');
+    releaseAppend.resolve();
+
+    await expect(running).resolves.toEqual({ type: 'aborted', reason: 'stop during append' });
+    await loop.waitForIdle();
+
+    expect(labels(events)).toEqual([
+      'turn.started:normal',
+      'message.appended:normal:turn',
+      'step.started:1',
+      'step.ended:1:aborted',
+      'turn.ended:aborted',
+    ]);
+    expect(loop.state.messages.map((message) => extractText(message))).toEqual(['question']);
+    expect(loop.state.inbox.remind.map((message) => extractText(message))).toEqual([
+      'in-flight reminder',
+      'queued reminder',
+    ]);
+    await loop.close();
+  });
+});
+
+describe('requester and profile snapshot frozen at construction', () => {
+  it('uses the requester and profile captured when the turn is constructed even when both change on prompt.submitted', async () => {
+    const seenA: (string | undefined)[] = [];
+    const seenB: number[] = [];
+    const baseA = fullRequester((request) => {
+      seenA.push(request.profile?.systemPrompt);
+      return done('reply from A');
+    });
+    const baseB = fullRequester(() => {
+      seenB.push(1);
+      return done('reply from B');
+    });
+    const loop = createLoop({
+      requester: baseA,
+      executor: new ToolExecutor([]),
+      input: { profile: { systemPrompt: 'initial sys' } },
+    });
+    let swapped = false;
+    loop.subscribe((event) => {
+      if (event.type !== 'prompt.submitted' || swapped) return;
+      swapped = true;
+      loop.setRequester(baseB);
+      loop.setSystemPrompt('changed sys');
+    });
+
+    const outcome = await loop.runTurn(createUserMessage('snapshot check'));
+    expect(outcome.type).toBe('done');
+    expect(swapped).toBe(true);
+    expect(seenA).toEqual(['initial sys']);
+    expect(seenB).toEqual([]);
+    await loop.close();
+  });
+});
