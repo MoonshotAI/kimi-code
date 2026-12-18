@@ -2619,12 +2619,11 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   /**
    * Facade (`agentLoopService.submit`). The launch result (`{turn_id}`, or
    * `undefined` when the prompt queued behind a running turn) is dropped —
-   * v1's RPC returns void. The pre-provider surface matches v1: the metadata
-   * update (title/lastPrompt) runs through the same shared helpers before the
-   * turn launches, and a model-less turn fails asynchronously exactly like
-   * v1's. One enqueue-semantics gap vs v1, pinned in the migration tracker:
-   * v1 drops a prompt submitted while a turn is active (error event only)
-   * where v2 queues it FIFO.
+   * v1's RPC returns void. The pre-provider surface matches v1: title/lastPrompt
+   * follow the prompt once the engine consumes it, and a model-less turn fails
+   * asynchronously exactly like v1's. One enqueue-semantics gap vs v1, pinned
+   * in the migration tracker: v1 drops a prompt submitted while a turn is
+   * active (error event only) where v2 queues it FIFO.
    */
   override async prompt(input: SessionPromptRpcInput): Promise<void> {
     await this.withStaleReload(input.sessionId, async () => {

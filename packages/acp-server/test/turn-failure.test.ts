@@ -294,6 +294,9 @@ test('emits usage updates for every queued autonomous turn behind a slow prompt 
     try {
       const pending = promptAnswer(client, sessionId, 'Describe the parser.');
       await launchReached.promise;
+      await vi.waitFor(() => {
+        expect(loop.snapshot()).toMatchObject({ state: 'idle', hasPendingRequests: false });
+      });
       for (const text of ['Run the first goal step.', 'Run the second goal step.']) {
         loop.notify({
           message: {
