@@ -3,7 +3,7 @@ import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { GitCommitSummary } from '@moonshot-ai/app-core/api';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
-import { Icon, IconButton, Tooltip } from '@moonshot-ai/app-ui';
+import { Badge, Icon, IconButton } from '@moonshot-ai/app-ui';
 
 const props = defineProps<{
   commit: GitCommitSummary;
@@ -57,7 +57,7 @@ function openCommit(): void {
     >
       <span class="ccm-chev"><Icon name="chevron-right" size="sm" /></span>
       <span class="ccm-subj">{{ commit.subject }}</span>
-      <span v-if="commit.local" class="ccm-tag">{{ t('diff.notPushed') }}</span>
+      <Badge v-if="commit.local" size="sm" variant="info">{{ t('diff.notPushed') }}</Badge>
     </button>
     <div v-if="expanded && body" class="ccm-body">{{ body }}</div>
     <div class="ccm-sub">
@@ -65,16 +65,12 @@ function openCommit(): void {
       <span class="ccm-dot">·</span>
       <span class="ccm-sha">
         <span class="ccm-hx">{{ expanded ? commit.sha : commit.shortSha }}</span>
-        <Tooltip v-if="expanded" :text="t('diff.copySha')">
-          <IconButton size="sm" :label="t('diff.copySha')" @click="copySha">
-            <Icon name="copy" size="sm" />
-          </IconButton>
-        </Tooltip>
-        <Tooltip v-if="expanded && commitUrl" :text="t('diff.openCommit')">
-          <IconButton size="sm" :label="t('diff.openCommit')" @click="openCommit">
-            <Icon name="arrow-up-right" size="sm" />
-          </IconButton>
-        </Tooltip>
+        <IconButton v-if="expanded" size="xs" :label="t('diff.copySha')" :tooltip="t('diff.copySha')" @click="copySha">
+          <Icon name="copy" size="sm" />
+        </IconButton>
+        <IconButton v-if="expanded && commitUrl" size="xs" :label="t('diff.openCommit')" :tooltip="t('diff.openCommit')" @click="openCommit">
+          <Icon name="arrow-up-right" size="sm" />
+        </IconButton>
       </span>
       <span class="ccm-dot">·</span>
       <span>{{ dateText }}</span>
@@ -134,14 +130,6 @@ function openCommit(): void {
 }
 .ccm.is-open .ccm-subj {
   white-space: normal;
-}
-.ccm-tag {
-  font-size: 10px;
-  color: var(--color-link);
-  background: var(--color-accent-soft);
-  padding: 0 5px;
-  border-radius: var(--radius-xs);
-  flex: none;
 }
 .ccm-body {
   margin: 6px 0 6px 22px;

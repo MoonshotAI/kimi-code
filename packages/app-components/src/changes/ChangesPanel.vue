@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, IconButton, Menu, MenuItem, Spinner } from '@moonshot-ai/app-ui';
+import { EmptyState, focusMenuContainerItem, Icon, IconButton, Menu, MenuItem, Spinner } from '@moonshot-ai/app-ui';
 import { copyTextToClipboard, isWindowsPath, normalizeRelativePath, pathRelativeTo, resolveLocalPath } from '@moonshot-ai/app-core/lib';
 import { OpenInServiceKey, type OpenInAppEntry } from '@moonshot-ai/app-client/contracts';
 import { useChanges, type ChangeFileSummary } from '@moonshot-ai/app-client/composables';
 import {
+  changesScopeId,
   changesScopeToken,
   changesStore,
   changesViewKey,
@@ -20,6 +21,8 @@ import ChangesFileCard from './ChangesFileCard.vue';
 import ChangesCommitMeta from './ChangesCommitMeta.vue';
 import type { DiffCommentTarget } from './ChangesDiffLines.vue';
 import { baseOfPath, groupChangeFiles, orderChangeFiles } from './changesNavigation';
+import FileTreeSidebarFrame from '../FileTreeSidebarFrame.vue';
+import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import { openFileContextMenu } from '../chat/fileContextMenu';
 
 const props = withDefaults(
@@ -47,7 +50,6 @@ const {
   changeFilesOf,
   loadChanges,
   loadChangeDiff,
-  selectScope,
   refreshChanges,
 } = useChanges();
 const openInService = inject(OpenInServiceKey, undefined);
@@ -56,7 +58,6 @@ const panelEl = ref<HTMLElement>();
 const listEl = ref<HTMLElement>();
 const toolbarRef = ref<InstanceType<typeof ChangesToolbar>>();
 const currentPath = ref<string | null>(null);
-const panelWidth = ref(760);
 const pointerInside = ref(false);
 
 const viewKey = computed(() => changesViewKey(props.sessionId ?? '', props.root));
@@ -64,14 +65,6 @@ const view = computed(() => (props.sessionId ? store.viewOf(viewKey.value) : nul
 const scope = computed<ChangesPanelScope>(() => view.value?.scope ?? 'uncommitted');
 const prefs = computed(() => store.prefs);
 const gitStatus = computed(() => view.value?.status ?? null);
-const isNarrow = computed(() => panelWidth.value < 660);
-const isCompact = computed(() => panelWidth.value < 520);
-const boundaryRect = computed(() => {
-  const el = panelEl.value;
-  if (!el) return { left: 0, top: 0, width: panelWidth.value, height: 600 };
-  const rect = el.getBoundingClientRect();
-  return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
-});
 
 function absPathOf(path: string): string {
   const base = props.root ?? props.cwd;
@@ -89,7 +82,6 @@ const files = computed(() =>
   props.sessionId ? orderChangeFiles(changeFilesOf(viewKey.value, props.cwd), prefs.value) : [],
 );
 const sections = computed(() => groupChangeFiles(files.value, prefs.value.groupByFolder, t('diff.rootFolder')));
-const largeDiff = computed(() => files.value.length > 60);
 const anyExpanded = computed(() => files.value.some((f) => !store.isFileCollapsed(viewKey.value, f.path)));
 
 const scopeCounts = computed(() => {
@@ -97,7 +89,7 @@ const scopeCounts = computed(() => {
   const gitFiles = gitStatus.value?.files ?? [];
   const countFor = (s: ChangesPanelScope): number => {
     if (s === 'turn') return Array.isArray(view.value?.turnChanges) ? view.value.turnChanges.length : 0;
-    if (s === 'branch') return scope.value === 'branch' ? raw.length : 0;
+    if (s === 'branch') return scope.value === 'branch' ? raw.length : localCommitsCount.value;
     if (s === 'staged') return gitFiles.filter((f) => f.indexStatus !== 'unchanged' && f.indexStatus !== 'untracked').length;
     if (s === 'unstaged') return gitFiles.filter((f) => f.worktreeStatus !== 'unchanged').length;
     return gitFiles.length || (scope.value === 'uncommitted' ? raw.length : 0);
@@ -111,58 +103,49 @@ const scopeCounts = computed(() => {
   };
 });
 
-const bannerMessage = computed(() => {
-  if (bannerDismissed.value) return null;
-  if (largeDiff.value) return t('diff.largeDiffHint');
-  if (scope.value === 'commit' && files.value.length > 60) return t('diff.commitLazyHint');
-  return null;
-});
-const bannerDismissed = ref(false);
-watch(scope, () => {
-  bannerDismissed.value = false;
-});
-
-watch(
-  () => [props.sessionId, props.root] as const,
-  ([sessionId, root]) => {
-    if (!sessionId) return;
-    void loadChanges(sessionId, { root, turnNumber: props.turnNumber ?? undefined });
-  },
-  { immediate: true },
-);
-
 watch(
   () => props.turnNumber,
   (turnNumber) => {
     if (!props.sessionId || turnNumber === null || turnNumber === undefined) return;
     const current = view.value;
-    if (!current) return;
-    if (current.turnNumber === null) {
+    if (current && current.turnNumber === null) {
       store.setScope(viewKey.value, current.scope, { turnNumber });
-      if (current.scope === 'turn') void loadChanges(props.sessionId, { root: props.root, turnNumber });
-    } else if (scope.value === 'turn' && current.turnNumber !== turnNumber) {
-      store.setScope(viewKey.value, 'turn', { turnNumber });
-      void loadChanges(props.sessionId, { root: props.root, turnNumber });
     }
   },
+  { immediate: true },
+);
+
+watch(
+  () => [
+    props.sessionId,
+    props.root,
+    view.value?.scope,
+    view.value?.commitSha,
+    view.value?.baseRef,
+    view.value?.turnNumber,
+    view.value?.turnNumbers.join(','),
+  ] as const,
+  ([sessionId, root]) => {
+    if (!sessionId) return;
+    void loadChanges(sessionId, { root });
+  },
+  { immediate: true },
 );
 
 watch(
   () => (view.value ? changesScopeToken(view.value) : ''),
   (token, prev) => {
-    if (!props.sessionId || !token || prev === undefined || token === prev) return;
+    if (!props.sessionId || !token || token === prev) return;
     for (const file of files.value) {
-      if (!store.isFileCollapsed(viewKey.value, file.path)) requestFileDiff(file, true);
+      if (!store.isFileCollapsed(viewKey.value, file.path)) requestFileDiff(file, false);
     }
   },
+  { immediate: true },
 );
 
-function scopeToken(): string {
-  return view.value ? changesScopeToken(view.value) : 'uncommitted:v0';
-}
-
 function diffFor(path: string) {
-  return store.diffOf(store.diffCacheKey(viewKey.value, scopeToken(), path));
+  const id = view.value ? changesScopeId(view.value) : 'uncommitted';
+  return store.diffOf(store.diffCacheKey(viewKey.value, id, path));
 }
 
 function requestFileDiff(file: ChangeFileSummary, force = false, contextLines?: number): void {
@@ -173,6 +156,7 @@ function requestFileDiff(file: ChangeFileSummary, force = false, contextLines?: 
     cwd: props.cwd,
     sourcePath: file.sourcePath,
     originalPath: file.originalPath,
+    turnNumber: file.turnNumber,
     binary: file.binary,
     oversize: file.oversize,
     partlyStaged: scope.value === 'uncommitted' && file.stagedState === 'part',
@@ -221,6 +205,7 @@ function onListScroll(): void {
     scrollRaf = 0;
     const list = listEl.value;
     if (!list) return;
+    store.setScrollTop(viewKey.value, list.scrollTop);
     const cards = list.querySelectorAll<HTMLElement>('.cfc[data-path]');
     let active: string | null = null;
     for (const card of cards) {
@@ -240,71 +225,89 @@ function moveFile(delta: number): void {
   if (file) scrollToFile(file.path);
 }
 
-const menuState = ref<{
-  kind: 'scope' | 'base';
-  anchorRect: { left: number; top: number; bottom: number; right: number };
-} | null>(null);
+const scopeMenuRef = ref<InstanceType<typeof ChangesScopeMenu> | null>(null);
+const baseMenuRef = ref<InstanceType<typeof ChangesScopeMenu> | null>(null);
+const fileMenuRef = ref<InstanceType<typeof Menu> | null>(null);
+const scopeMenu = useAnchoredMenu(scopeMenuRef);
+const baseMenu = useAnchoredMenu(baseMenuRef);
+const fileMenu = useAnchoredMenu(fileMenuRef);
 
-function openScopeMenu(anchor: HTMLElement): void {
-  const r = anchor.getBoundingClientRect();
-  menuState.value = menuState.value?.kind === 'scope' ? null : { kind: 'scope', anchorRect: { left: r.left, top: r.top, bottom: r.bottom, right: r.right } };
+function closeMenus(): void {
+  scopeMenu.close();
+  baseMenu.close();
+  fileMenu.close();
 }
 
-function openBaseMenu(anchor: HTMLElement): void {
-  const r = anchor.getBoundingClientRect();
-  menuState.value = menuState.value?.kind === 'base' ? null : { kind: 'base', anchorRect: { left: r.left, top: r.top, bottom: r.bottom, right: r.right } };
+function openScopeMenu(event: MouseEvent): void {
+  baseMenu.close();
+  fileMenu.close();
+  void scopeMenu.toggle(event);
+}
+
+function openBaseMenu(event: MouseEvent): void {
+  scopeMenu.close();
+  fileMenu.close();
+  void baseMenu.toggle(event);
 }
 
 function onSelectScope(next: ChangesPanelScope): void {
-  menuState.value = null;
+  scopeMenu.close();
   currentPath.value = null;
   if (!props.sessionId) return;
+  const key = viewKey.value;
   if (next === 'commit') {
-    menuState.value = null;
-    const commits = gitStatus.value?.commits;
-    const first = commits?.[0]?.sha ?? null;
-    void selectScope(props.sessionId, 'commit', { root: props.root, commitSha: first });
+    const first = view.value?.commitSha ?? gitStatus.value?.commits?.[0]?.sha ?? null;
+    store.setScope(key, 'commit', { commitSha: first });
     return;
   }
-  void selectScope(props.sessionId, next, { root: props.root, turnNumber: props.turnNumber ?? null });
+  if (next === 'turn') {
+    store.setScope(key, 'turn', { turnNumber: props.turnNumber ?? null, turnNumbers: [] });
+    return;
+  }
+  store.setScope(key, next);
 }
 
 function onSelectCommit(sha: string): void {
-  menuState.value = null;
+  scopeMenu.close();
   currentPath.value = null;
   if (!props.sessionId) return;
-  void selectScope(props.sessionId, 'commit', { root: props.root, commitSha: sha });
+  store.setScope(viewKey.value, 'commit', { commitSha: sha });
 }
 
 function onSelectBase(ref: string): void {
-  menuState.value = null;
+  baseMenu.close();
   if (!props.sessionId) return;
-  void selectScope(props.sessionId, 'branch', { root: props.root, baseRef: ref });
+  store.setScope(viewKey.value, 'branch', { baseRef: ref });
 }
 
-const fileMenu = ref<{ file: ChangeFileSummary; left: number; top: number } | null>(null);
+const fileMenuTarget = ref<ChangeFileSummary | null>(null);
 const editorCatalog = ref<OpenInAppEntry[]>([]);
 
 async function openFileMenu(file: ChangeFileSummary, event: MouseEvent): Promise<void> {
-  const anchor = (event.currentTarget as HTMLElement).getBoundingClientRect();
-  const bounds = boundaryRect.value;
-  fileMenu.value = {
-    file,
-    left: Math.max(8, Math.min(anchor.right - bounds.left - 200, bounds.width - 216)),
-    top: Math.min(anchor.bottom - bounds.top + 4, Math.max(8, bounds.height - 220)),
-  };
+  scopeMenu.close();
+  baseMenu.close();
+  fileMenuTarget.value = file;
+  editorCatalog.value = [];
+  await fileMenu.toggleAnchored(event, 'right');
+  if (!fileMenu.open.value) return;
   editorCatalog.value = openInService ? await openInService.catalog('file', absPathOf(file.sourcePath ?? file.path)) : [];
 }
 
 async function copyFilePath(file: ChangeFileSummary): Promise<void> {
-  fileMenu.value = null;
+  fileMenu.close();
   await copyTextToClipboard(file.path);
   notify(t('diff.copiedPath'));
 }
 
 function openInApp(file: ChangeFileSummary, appId: string): void {
-  fileMenu.value = null;
+  fileMenu.close();
   void openInService?.open(appId, { path: absPathOf(file.sourcePath ?? file.path) });
+}
+
+function onFileMenuKeydown(event: KeyboardEvent): void {
+  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+  event.preventDefault();
+  focusMenuContainerItem(fileMenuRef.value?.el, event.key, event.shiftKey);
 }
 
 const commentTarget = ref<(DiffCommentTarget & { path: string; code: string }) | null>(null);
@@ -352,7 +355,7 @@ function notify(text: string): void {
 }
 
 function onRefresh(): void {
-  menuState.value = null;
+  closeMenus();
   if (!props.sessionId) return;
   void refreshChanges(props.sessionId, { root: props.root }).then(() => notify(t('diff.upToDateToast')));
 }
@@ -363,9 +366,7 @@ function updatePrefs(patch: Partial<ChangesDisplayPrefs>): void {
 
 function onKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape') {
-    if (menuState.value || fileMenu.value || commentTarget.value) {
-      menuState.value = null;
-      fileMenu.value = null;
+    if (commentTarget.value) {
       commentTarget.value = null;
       event.preventDefault();
       event.stopPropagation();
@@ -407,16 +408,6 @@ function onWindowKeydown(event: KeyboardEvent): void {
   }
 }
 
-function onDocPointerdown(event: MouseEvent): void {
-  const target = event.target as Node;
-  if (menuState.value && !(target as Element).closest?.('.csm') && !(target as Element).closest?.('.chdr-scope') && !(target as Element).closest?.('.chdr-base')) {
-    menuState.value = null;
-  }
-  if (fileMenu.value && !(target as Element).closest?.('.cp-file-menu')) {
-    fileMenu.value = null;
-  }
-}
-
 const emptyCopy = computed(() => {
   const base = effectiveBaseRef(viewKey.value) ?? 'main';
   switch (scope.value) {
@@ -439,6 +430,10 @@ const stagedFilesCount = computed(() =>
   (gitStatus.value?.files ?? []).filter((f) => f.indexStatus !== 'unchanged' && f.indexStatus !== 'untracked').length,
 );
 const localCommitsCount = computed(() => (gitStatus.value?.commits ?? []).filter((c) => c.local).length);
+const showDock = computed(() =>
+  files.value.length > 0 &&
+  (scope.value === 'uncommitted' || scope.value === 'unstaged' || scope.value === 'turn' || scope.value === 'branch'),
+);
 const selectedCommit = computed(() => {
   const sha = view.value?.commitSha;
   if (!sha) return undefined;
@@ -450,22 +445,18 @@ const repoWebUrl = computed(() => {
   return url.replace(/\/pull\/\d+.*$/, '');
 });
 
-let resizeObserver: ResizeObserver | null = null;
 onMounted(() => {
-  if (panelEl.value && typeof ResizeObserver !== 'undefined') {
-    resizeObserver = new ResizeObserver((entries) => {
-      const width = entries[0]?.contentRect.width;
-      if (width) panelWidth.value = width;
-    });
-    resizeObserver.observe(panelEl.value);
-  }
   if (typeof window !== 'undefined') window.addEventListener('keydown', onWindowKeydown, true);
-  if (typeof document !== 'undefined') document.addEventListener('mousedown', onDocPointerdown);
+  const savedTop = props.sessionId ? store.scrollTopOf(viewKey.value) : 0;
+  if (savedTop > 0) {
+    void nextTick(() => {
+      if (listEl.value) listEl.value.scrollTop = savedTop;
+    });
+  }
 });
 onBeforeUnmount(() => {
-  resizeObserver?.disconnect();
+  if (props.sessionId && listEl.value) store.setScrollTop(viewKey.value, listEl.value.scrollTop);
   if (typeof window !== 'undefined') window.removeEventListener('keydown', onWindowKeydown, true);
-  if (typeof document !== 'undefined') document.removeEventListener('mousedown', onDocPointerdown);
   if (toastTimer) clearTimeout(toastTimer);
   if (scrollRaf) cancelAnimationFrame(scrollRaf);
 });
@@ -475,7 +466,6 @@ onBeforeUnmount(() => {
   <div
     ref="panelEl"
     class="cp"
-    :class="{ 'is-narrow': isNarrow, 'is-compact': isCompact }"
     tabindex="-1"
     @keydown="onKeydown"
     @mouseenter="pointerInside = true"
@@ -504,9 +494,6 @@ onBeforeUnmount(() => {
       :prefs="prefs"
       :refreshing="view?.refreshing === true"
       :any-expanded="anyExpanded"
-      :large-diff="largeDiff"
-      :narrow="isNarrow"
-      :boundary-rect="boundaryRect"
       @jump-to="scrollToFile"
       @refresh="onRefresh"
       @update-prefs="updatePrefs"
@@ -518,25 +505,19 @@ onBeforeUnmount(() => {
       <span class="cp-banner-text">{{ view.error }}</span>
       <button type="button" class="cp-banner-retry" @click="onRefresh">{{ t('diff.retry') }}</button>
     </div>
-    <div v-else-if="bannerMessage" class="cp-banner">
-      <Icon name="info" size="sm" />
-      <span class="cp-banner-text">{{ bannerMessage }}</span>
-      <IconButton size="sm" :label="t('diff.dismiss')" @click="bannerDismissed = true">
-        <Icon name="close" size="sm" />
-      </IconButton>
-    </div>
 
     <div class="cp-body" data-panel-content>
-      <div v-if="view?.error && !gitStatus" class="cp-empty">
-        <b>{{ gitStatus ? t('diff.loadFailed') : t('diff.notGitRepo') }}</b>
-        <span>{{ view.error }}</span>
-      </div>
-      <div v-else-if="view?.loading && !gitStatus" class="cp-empty">
-        <Spinner size="md" />
-        <span>{{ t('diff.loading') }}</span>
-      </div>
+      <EmptyState
+        v-if="view?.error && !gitStatus"
+        class="cp-empty"
+        :title="gitStatus ? t('diff.loadFailed') : t('diff.notGitRepo')"
+        :hint="view.error"
+      />
+      <EmptyState v-else-if="view?.loading && !gitStatus" class="cp-empty" :title="t('diff.loading')">
+        <template #icon><Spinner size="md" /></template>
+      </EmptyState>
       <template v-else>
-        <div ref="listEl" class="cp-list" :class="{ 'cp-dim': view?.refreshing }" @scroll.passive="onListScroll">
+        <div ref="listEl" class="cp-list" @scroll.passive="onListScroll">
           <ChangesCommitMeta
             v-if="scope === 'commit' && selectedCommit"
             :commit="selectedCommit"
@@ -544,10 +525,7 @@ onBeforeUnmount(() => {
             @select-commit="onSelectCommit"
             @notify="notify"
           />
-          <div v-if="files.length === 0" class="cp-empty">
-            <b>{{ emptyCopy[0] }}</b>
-            <span>{{ emptyCopy[1] }}</span>
-          </div>
+          <EmptyState v-if="files.length === 0" class="cp-empty" :title="emptyCopy[0]" :hint="emptyCopy[1]" />
           <template v-else>
             <template v-for="section in sections" :key="section.key">
               <div v-if="section.label" class="cp-group">{{ section.label }}</div>
@@ -578,16 +556,17 @@ onBeforeUnmount(() => {
             </template>
           </template>
         </div>
-        <ChangesFileTree
-          v-if="prefs.showTree && !isNarrow && files.length > 0"
-          :files="files"
-          :current-path="currentPath"
-          @select="scrollToFile"
-        />
+        <FileTreeSidebarFrame v-if="prefs.showTree && files.length > 0" class="cp-tree-frame" position="right">
+          <ChangesFileTree
+            :files="files"
+            :current-path="currentPath"
+            @select="scrollToFile"
+          />
+        </FileTreeSidebarFrame>
       </template>
     </div>
 
-    <div v-if="files.length > 0" class="cp-dock">
+    <div v-if="showDock" class="cp-dock">
       <template v-if="scope === 'uncommitted' || scope === 'unstaged'">
         <b>{{ t(files.length === 1 ? 'diff.fileCountOne' : 'diff.fileCountOther', { number: files.length }) }}</b>
         <span v-if="stagedFilesCount > 0"> · {{ t('diff.stagedCountSuffix', { number: stagedFilesCount }) }}</span>
@@ -601,54 +580,77 @@ onBeforeUnmount(() => {
       </template>
     </div>
 
-    <ChangesScopeMenu
-      v-if="menuState"
-      :mode="menuState.kind"
-      :scope="scope"
-      :commit-sha="view?.commitSha ?? null"
-      :base-ref="effectiveBaseRef(viewKey) ?? null"
-      :branch-name="gitStatus?.branch ?? ''"
-      :default-branch="gitStatus?.defaultBranch"
-      :counts="scopeCounts"
-      :commits="gitStatus?.commits ?? []"
-      :refs="gitStatus?.refs ?? []"
-      :anchor-rect="menuState.anchorRect"
-      :boundary-rect="boundaryRect"
-      @select-scope="onSelectScope"
-      @select-commit="onSelectCommit"
-      @select-base="onSelectBase"
-      @close="menuState = null"
-    />
+    <Transition name="ui-menu-pop">
+      <ChangesScopeMenu
+        v-if="scopeMenu.open.value"
+        ref="scopeMenuRef"
+        mode="scope"
+        class="ui-menu-floating"
+        :style="scopeMenu.menuStyle.value"
+        :scope="scope"
+        :commit-sha="view?.commitSha ?? null"
+        :base-ref="effectiveBaseRef(viewKey) ?? null"
+        :default-branch="gitStatus?.defaultBranch"
+        :counts="scopeCounts"
+        :commits="gitStatus?.commits ?? []"
+        :refs="gitStatus?.refs ?? []"
+        :ahead="gitStatus?.ahead ?? 0"
+        @select-scope="onSelectScope"
+        @select-commit="onSelectCommit"
+      />
+    </Transition>
+    <Transition name="ui-menu-pop">
+      <ChangesScopeMenu
+        v-if="baseMenu.open.value"
+        ref="baseMenuRef"
+        mode="base"
+        class="ui-menu-floating"
+        :style="baseMenu.menuStyle.value"
+        :scope="scope"
+        :commit-sha="view?.commitSha ?? null"
+        :base-ref="effectiveBaseRef(viewKey) ?? null"
+        :default-branch="gitStatus?.defaultBranch"
+        :counts="scopeCounts"
+        :commits="gitStatus?.commits ?? []"
+        :refs="gitStatus?.refs ?? []"
+        :ahead="gitStatus?.ahead ?? 0"
+        @select-base="onSelectBase"
+      />
+    </Transition>
 
-    <Menu
-      v-if="fileMenu"
-      class="cp-file-menu"
-      :style="{ left: `${fileMenu.left}px`, top: `${fileMenu.top}px`, minWidth: '200px' }"
-      @click.stop
-    >
-      <MenuItem @click="copyFilePath(fileMenu.file)">
-        <Icon name="copy" size="sm" />
-        {{ t('diff.copyPath') }}
-      </MenuItem>
-      <template v-if="editorCatalog.length > 0">
-        <MenuItem separator />
-        <div class="cp-mh">{{ t('diff.openIn') }}</div>
-        <MenuItem v-for="app in editorCatalog" :key="app.id" @click="openInApp(fileMenu.file, app.id)">
-          {{ app.label }}
+    <Transition name="ui-menu-pop">
+      <Menu
+        v-if="fileMenu.open.value && fileMenuTarget"
+        ref="fileMenuRef"
+        class="ui-menu-floating cp-file-menu"
+        :style="fileMenu.menuStyle.value"
+        @click.stop
+        @keydown="onFileMenuKeydown"
+      >
+        <MenuItem @click="copyFilePath(fileMenuTarget)">
+          <Icon name="copy" size="sm" />
+          {{ t('diff.copyPath') }}
         </MenuItem>
-      </template>
-    </Menu>
+        <template v-if="editorCatalog.length > 0">
+          <MenuItem separator />
+          <div class="cp-mh">{{ t('diff.openIn') }}</div>
+          <MenuItem v-for="app in editorCatalog" :key="app.id" @click="openInApp(fileMenuTarget, app.id)">
+            <img v-if="openInService?.icon(app.id)" class="cp-app-icon" :src="openInService?.icon(app.id)" alt="" />
+            <Icon v-else name="external-link" size="sm" />
+            <span class="cp-app-label">{{ app.label }}</span>
+          </MenuItem>
+        </template>
+      </Menu>
+    </Transition>
 
     <div v-if="toastText" class="cp-toast" role="status">
       <span>{{ toastText }}</span>
-      <button type="button" :aria-label="t('diff.dismiss')" @click="toastText = ''">
+      <IconButton size="xs" :label="t('diff.dismiss')" @click="toastText = ''">
         <Icon name="close" size="sm" />
-      </button>
+      </IconButton>
     </div>
   </div>
 </template>
-
-<style src="./changesMenu.css"></style>
 
 <style scoped>
 .cp {
@@ -699,9 +701,30 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 .cp-body {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
+  container-type: inline-size;
+}
+.cp-tree-frame {
+  flex: none;
+  max-width: 45%;
+}
+.cp-tree-frame > :deep(.fts-frame-resize) {
+  left: 0;
+}
+@container (max-width: 639px) {
+  .cp-tree-frame {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 12;
+    width: min(260px, 82%) !important;
+    max-width: none;
+    box-shadow: var(--shadow-menu);
+  }
 }
 .cp-list {
   position: relative;
@@ -710,9 +733,6 @@ onBeforeUnmount(() => {
   overflow: auto;
   padding-top: 2px;
   padding-bottom: max(12px, var(--pfc-host-h, 0px));
-}
-.cp-dim {
-  opacity: 0.75;
 }
 .cp-group {
   display: flex;
@@ -736,11 +756,7 @@ onBeforeUnmount(() => {
   text-align: center;
   color: var(--color-text-muted);
 }
-.cp-empty b {
-  color: var(--color-text);
-  font-size: var(--text-base);
-  font-weight: var(--weight-medium);
-}
+
 .cp-dock {
   border-top: var(--p-hairline) solid var(--color-line);
   background: var(--color-surface);
@@ -754,8 +770,27 @@ onBeforeUnmount(() => {
   font-weight: var(--weight-medium);
 }
 .cp-file-menu {
-  position: absolute;
-  z-index: 40;
+  min-width: 200px;
+}
+.cp-mh {
+  padding: var(--space-2) var(--menu-item-padding-inline) var(--space-1);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-section-label);
+  user-select: none;
+}
+.cp-app-icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  border-radius: var(--radius-xs);
+}
+.cp-app-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .cp-toast {
   position: absolute;
@@ -775,20 +810,6 @@ onBeforeUnmount(() => {
   font-size: var(--text-xs);
   max-width: calc(100% - 24px);
 }
-.cp-toast button {
-  display: grid;
-  place-items: center;
-  border: none;
-  background: transparent;
-  color: var(--color-text-muted);
-  cursor: pointer;
-  padding: 2px;
-}
-.cp.is-compact :deep(.cfc) {
-  margin-inline: 6px;
-}
-.cp.is-compact :deep(.cfc-from),
-.cp.is-compact :deep(.cfc-pill) {
-  display: none;
-}
+
+
 </style>
