@@ -9,7 +9,7 @@ import {
   buildHunks,
   buildSplitRows,
   buildUnifiedRows,
-  computeWordMarks,
+  computeLineWordMarks,
   filterHunkLines,
 } from '../src/changes/diffModel';
 import { buildLineSegments } from '../src/changes/diffSegments';
@@ -88,9 +88,9 @@ describe('changes diffModel', () => {
     const hunk = buildHunks(parseDiff('@@ -1,2 +1,2 @@\n-const timeoutMs = 300;\n+const timeoutMs = 500;\n keep();\n'))[0]!;
     const unified = buildUnifiedRows(hunk, { wordHighlight: true, hideWhitespace: false });
     expect(unified.map((r) => r.kind)).toEqual(['del', 'add', 'context']);
-    expect(unified[0]!.mark).toBeDefined();
-    expect(unified[0]!.text.slice(...unified[0]!.mark!)).toBe('300');
-    expect(unified[1]!.text.slice(...unified[1]!.mark!)).toBe('500');
+    expect(unified[0]!.marks).toBeDefined();
+    expect(unified[0]!.text.slice(...unified[0]!.marks![0]!)).toBe('300');
+    expect(unified[1]!.text.slice(...unified[1]!.marks![0]!)).toBe('500');
 
     const split = buildSplitRows(hunk, { wordHighlight: true, hideWhitespace: false });
     expect(split).toHaveLength(2);
@@ -99,11 +99,20 @@ describe('changes diffModel', () => {
     expect(split[1]!.left).toBe(split[1]!.right);
   });
 
-  it('skips word marks when most of the line changed and trims to word boundaries', () => {
-    expect(computeWordMarks('abc', 'xyz')).toBeNull();
-    const marks = computeWordMarks('foo.bar(1)', 'foo.baz(1)');
-    expect(marks?.oldMark).toEqual([4, 7]);
-    expect(marks?.newMark).toEqual([4, 7]);
+  it('marks word-level edits including full-line rewrites and multiple edited words', () => {
+    expect(computeLineWordMarks('abc', 'xyz')).toEqual({ oldMarks: [[0, 3]], newMarks: [[0, 3]] });
+    const marks = computeLineWordMarks('const a = 1, b = 2;', 'const a = 3, b = 4;');
+    expect(marks?.oldMarks).toEqual([[10, 11], [17, 18]]);
+    expect(marks?.newMarks).toEqual([[10, 11], [16, 17]]);
+  });
+
+  it('does not mark an unchanged word when only a trailing phrase is removed', () => {
+    const oldText = 'Pick a scope at the top of the Changes panel to inspect diffs inline.';
+    const newText = 'Pick a scope at the top of the Changes panel.';
+    const marks = computeLineWordMarks(oldText, newText);
+    expect(marks?.newMarks).toBeUndefined();
+    expect(marks?.oldMarks?.map(([start, end]) => oldText.slice(start, end)).join('')).not.toContain('panel');
+    expect(marks?.oldMarks?.map(([start, end]) => oldText.slice(start, end)).join('')).toContain('inspect diffs inline');
   });
 
   it('filters whitespace-only edit pairs when requested', () => {
@@ -116,7 +125,7 @@ describe('changes diffModel', () => {
     const segments = buildLineSegments(
       'abcdef',
       [{ content: 'abc', color: 'red' }, { content: 'def', color: 'blue' }],
-      [2, 4],
+      [[2, 4]],
     );
     expect(segments).toEqual([
       { text: 'ab', color: 'red', marked: false },
@@ -212,7 +221,7 @@ describe('ChangesDiffLines and ChangesFileCard', () => {
     expect(expandButtons.length).toBe(2);
     expect(expandButtons[1]!.textContent).toContain('39');
     expandButtons[1]!.click();
-    expect(expandContext).toHaveBeenCalledWith(2000);
+    expect(expandContext).toHaveBeenCalledWith(39);
 
     const binHost = mount(ChangesFileCard, {
       file: { path: 'dist/bun.lockb', status: 'modified', stagedState: 'none', additions: null, deletions: null, binary: true, generated: true },
@@ -240,7 +249,7 @@ describe('ChangesDiffLines and ChangesFileCard', () => {
     expect(timeoutHost.textContent).toContain('Diff unavailable');
   });
 
-  it('lazily loads expanded files and keeps generated files behind a Show diff prompt', async () => {
+  it('loads expanded generated files directly without an extra reveal step', async () => {
     const file: ChangeFileSummary = {
       path: 'packages/app/pnpm-lock.yaml',
       status: 'modified',
@@ -261,12 +270,10 @@ describe('ChangesDiffLines and ChangesFileCard', () => {
       onLoadDiff: loadDiff,
     });
     await nextTick();
-    expect(loadDiff).not.toHaveBeenCalled();
+    expect(loadDiff).toHaveBeenCalledTimes(1);
     expect(el.textContent).toContain('Partly staged');
     expect(el.textContent).toContain('+12');
     expect(el.querySelector('.cfc-dir')?.textContent).toBe('packages/app/');
-    el.querySelector<HTMLButtonElement>('.cfc-link')!.click();
-    await nextTick();
-    expect(loadDiff).toHaveBeenCalledTimes(1);
+    expect(el.querySelector('.cfc-link')).toBeNull();
   });
 });

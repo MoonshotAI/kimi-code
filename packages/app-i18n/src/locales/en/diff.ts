@@ -87,8 +87,6 @@ export default {
   partlyStaged: 'Partly staged',
   staged: 'Staged',
   generated: 'Generated',
-  generatedHidden: 'Generated file. Its diff is hidden by default.',
-  showDiff: 'Show diff',
   openInTab: 'Open in a tab',
   moreActions: 'More',
   copyPath: 'Copy path',

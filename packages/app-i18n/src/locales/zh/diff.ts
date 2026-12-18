@@ -87,8 +87,6 @@ export default {
   partlyStaged: '部分暂存',
   staged: '已暂存',
   generated: '生成',
-  generatedHidden: '生成的文件，默认不显示差异。',
-  showDiff: '显示差异',
   openInTab: '在标签页中打开',
   moreActions: '更多',
   copyPath: '复制路径',
