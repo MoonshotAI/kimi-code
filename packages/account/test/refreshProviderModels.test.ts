@@ -511,6 +511,7 @@ describe('refreshProviderModels', () => {
           baseUrl: 'https://a.example.test/v1',
           registry: 'example',
           apiKey: 'sk-test-token',
+          displayName: 'Provider A',
         },
       },
       models: {
@@ -576,6 +577,7 @@ describe('refreshProviderModels', () => {
       baseUrl: 'https://b.example.test/v1',
       registry: 'example',
       apiKey: 'sk-test-token',
+      displayName: 'Provider B',
     });
     expect(host.current().models?.['b/m1']).toEqual({
       provider: 'b',
@@ -730,12 +732,14 @@ describe('refreshProviderModels', () => {
       baseUrl: 'https://a.example.test/v1',
       registry: 'example',
       apiKey: 'sk-new-token',
+      displayName: 'Provider A',
     });
     expect(host.current().providers['b']).toEqual({
       type: 'openai',
       baseUrl: 'https://b.example.test/v1',
       registry: 'example',
       apiKey: 'sk-new-token',
+      displayName: 'Provider B',
     });
     expect(host.current().providerRegistries).toEqual({
       example: { url: registryUrl, apiKey: 'sk-new-token' },
@@ -923,6 +927,7 @@ describe('refreshProviderModels', () => {
           baseUrl: 'https://api.example.test/v1',
           registry: 'example',
           apiKey: 'sk-test-token',
+          displayName: 'Example Chat Completions',
         },
       },
       models: {
@@ -998,6 +1003,7 @@ describe('refreshProviderModels', () => {
           apiKey: 'sk-test-token',
           baseUrl: 'https://api.example.test/v1',
           type: 'openai',
+          displayName: 'Example Chat Completions',
         },
       },
       models: {
@@ -1545,6 +1551,7 @@ describe('refreshProviderModels', () => {
           baseUrl,
           registry: 'example',
           apiKey: 'sk-test-token',
+          displayName: 'Custom',
         },
       },
       models: {

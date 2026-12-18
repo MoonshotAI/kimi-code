@@ -503,8 +503,14 @@ export function applyCustomRegistryProvider(
   );
   if (entry.search_url !== undefined) providerRecord['searchUrl'] = entry.search_url;
   if (entry.feedback_url !== undefined) providerRecord['feedbackUrl'] = entry.feedback_url;
-  if (isRecord(existing) && typeof existing['displayName'] === 'string') {
+  if (
+    isRecord(existing) &&
+    typeof existing['displayName'] === 'string' &&
+    existing['displayName'].length > 0
+  ) {
     providerRecord['displayName'] = existing['displayName'];
+  } else if (typeof entry.name === 'string' && entry.name.length > 0) {
+    providerRecord['displayName'] = entry.name;
   }
   config.providers[providerKey] = providerRecord as ManagedKimiConfigShape['providers'][string];
 
