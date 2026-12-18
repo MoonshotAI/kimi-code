@@ -20,6 +20,24 @@ export const FONT_SIZE_MIN = 9;
 export const FONT_SIZE_MAX = 32;
 export const FONT_FAMILIES_MAX = 16;
 
+export const FONT_TARGET_SIZE_LIMITS: Record<FontTarget, { min: number; max: number }> = {
+  ui: { min: 12, max: 18 },
+  transcript: { min: 12, max: 18 },
+  code: { min: 10, max: 16 },
+  terminal: { min: FONT_SIZE_MIN, max: FONT_SIZE_MAX },
+};
+
+export const FONT_SIZE_DEFAULTS: Record<FontTarget, number> = {
+  ui: 14,
+  transcript: 14,
+  code: 12,
+  terminal: 13,
+};
+
+export function effectiveFontSize(prefs: FontPrefs, target: FontTarget): number {
+  return prefs.size ?? FONT_SIZE_DEFAULTS[target];
+}
+
 export const DEFAULT_FONT_MODE: FontMode = 'kimi';
 
 export function fontModes(target: FontTarget): FontMode[] {
@@ -96,9 +114,10 @@ function sanitizeFamilies(input: unknown, legacy: unknown): string[] {
   return out;
 }
 
-function sanitizeSize(input: unknown): number | null {
+function sanitizeSize(input: unknown, target: FontTarget): number | null {
   if (typeof input !== 'number' || !Number.isFinite(input)) return null;
-  return Math.min(FONT_SIZE_MAX, Math.max(FONT_SIZE_MIN, Math.round(input)));
+  const { min, max } = FONT_TARGET_SIZE_LIMITS[target];
+  return Math.min(max, Math.max(min, Math.round(input)));
 }
 
 function sanitizeMode(raw: Record<string, unknown>, families: readonly string[], target?: FontTarget): FontMode {
@@ -116,7 +135,7 @@ export function sanitizeFontPrefs(input: unknown, target?: FontTarget): FontPref
   return {
     mode: sanitizeMode(raw, families, target),
     families,
-    size: target === undefined || target === 'terminal' ? sanitizeSize(raw['size']) : null,
+    size: sanitizeSize(raw['size'], target ?? 'terminal'),
   };
 }
 
@@ -155,8 +174,26 @@ export function fontCssVars(target: FontTarget, prefs: FontPrefs): [string, stri
   const v = TARGET_VARS[target];
   return [
     [v.family, prefs.families.length === 0 ? '' : prefs.families.map(quoteFontFamily).join(', ')],
-    [v.size, target === 'terminal' && prefs.size !== null ? `${prefs.size}px` : ''],
+    [v.size, prefs.size !== null ? `${prefs.size}px` : ''],
   ];
+}
+
+const LEGACY_FONT_SCALE_KEY = 'kimi-web.font-scale';
+const LEGACY_UI_FONT_SIZE_KEY = 'kimi-web.ui-font-size';
+const LEGACY_SCALE_PX: Record<string, number> = { small: 12, medium: 14, large: 16, xlarge: 18, xxlarge: 18 };
+
+function readLegacyFontSizePx(): number | null {
+  const scale = storageGet(LEGACY_FONT_SCALE_KEY);
+  if (scale !== null && LEGACY_SCALE_PX[scale] !== undefined) return LEGACY_SCALE_PX[scale];
+  if (scale !== null) return null;
+  const legacyPx = storageGet(LEGACY_UI_FONT_SIZE_KEY);
+  if (legacyPx === null) return null;
+  const px = Number(legacyPx);
+  if (!Number.isFinite(px)) return null;
+  if (px <= 13) return 12;
+  if (px <= 15) return 14;
+  if (px <= 17) return 16;
+  return 18;
 }
 
 function loadFontPrefs(): FontPrefsMap {
@@ -172,12 +209,23 @@ function loadFontPrefs(): FontPrefsMap {
   const obj = (stored && typeof stored === 'object' ? stored : {}) as Record<string, unknown>;
   const map = {} as FontPrefsMap;
   for (const target of FONT_TARGETS) map[target] = sanitizeFontPrefs(obj[target], target);
+  const legacyPx = readLegacyFontSizePx();
+  if (legacyPx !== null) {
+    for (const target of ['ui', 'transcript'] as const) {
+      const rawTarget = obj[target];
+      const rawSize =
+        rawTarget !== null && typeof rawTarget === 'object' ? (rawTarget as Record<string, unknown>)['size'] : undefined;
+      const hasExplicitSize = typeof rawSize === 'number' && Number.isFinite(rawSize);
+      if (!hasExplicitSize) map[target] = { ...map[target], size: legacyPx };
+    }
+  }
   return map;
 }
 
 function applyFontPrefs(map: FontPrefsMap): void {
   if (typeof document === 'undefined' || !document.documentElement) return;
-  const style = document.documentElement.style;
+  const root = document.documentElement;
+  const style = root.style;
   for (const target of FONT_TARGETS) {
     const prefs = effectiveFontPrefs(map, target);
     loadBundledFonts(prefs.families);
@@ -186,6 +234,7 @@ function applyFontPrefs(map: FontPrefsMap): void {
       else style.setProperty(name, value);
     }
   }
+  root.dataset['fontSizes'] = `${effectiveFontSize(map.ui, 'ui')}/${effectiveFontSize(map.transcript, 'transcript')}/${effectiveFontSize(map.code, 'code')}`;
 }
 
 const fontPrefs = ref<FontPrefsMap>(loadFontPrefs());

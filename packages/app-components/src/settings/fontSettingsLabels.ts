@@ -10,6 +10,13 @@ export const FONT_TITLE_KEYS: Record<FontTarget, string> = {
   terminal: 'settings.terminalFont',
 };
 
+export const FONT_ROW_TITLE_KEYS: Record<FontTarget, string> = {
+  ui: 'settings.uiFontSizeRow',
+  transcript: 'settings.transcriptFontSizeRow',
+  code: 'settings.codeFontSizeRow',
+  terminal: 'settings.terminalFontSizeRow',
+};
+
 export const FONT_HINT_KEYS: Record<FontTarget, string> = {
   ui: 'settings.uiFontHint',
   transcript: 'settings.transcriptFontHint',

@@ -4,8 +4,8 @@ import { useI18n } from 'vue-i18n';
 import {
   effectiveFontPrefs,
   FONT_FOLLOWS,
-  FONT_SIZE_MAX,
-  FONT_SIZE_MIN,
+  FONT_SIZE_DEFAULTS,
+  FONT_TARGET_SIZE_LIMITS,
   ensureLocalFontsIfPermitted,
   fontFamilyKind,
   fontModes,
@@ -67,6 +67,8 @@ const MODE_LABEL_KEYS: Record<Exclude<FontMode, 'same'>, string> = {
   custom: 'settings.fontModeCustom',
 };
 const isMonoTarget = MONO_TARGETS.includes(props.target);
+const sizeLimits = computed(() => FONT_TARGET_SIZE_LIMITS[props.target]);
+const defaultSize = computed(() => FONT_SIZE_DEFAULTS[props.target]);
 const MODE_DESCRIPTION_KEYS: Record<FontMode, string> = {
   same: followSource === 'code' ? 'settings.fontModeSameCodeDesc' : 'settings.fontModeSameUiDesc',
   system: isMonoTarget ? 'settings.fontModeSystemCodeDesc' : 'settings.fontModeSystemDesc',
@@ -416,14 +418,14 @@ function onSize(value: number | null): void {
   >
     <div class="fs-fields">
       <FontSettingsPreview :target="target" />
-      <div v-if="target === 'terminal'" class="fs-field">
+      <div class="fs-field">
         <span class="fs-flabel">{{ t('settings.fontBaseSize') }}</span>
         <span class="fs-control fs-control--narrow">
           <NumberInput
             :model-value="prefs.size"
-            :min="FONT_SIZE_MIN"
-            :max="FONT_SIZE_MAX"
-            :placeholder="13"
+            :min="sizeLimits.min"
+            :max="sizeLimits.max"
+            :placeholder="defaultSize"
             :aria-label="t('settings.fontBaseSize')"
             @update:model-value="onSize"
           />

@@ -25,10 +25,11 @@ async function flush(): Promise<void> {
   for (let i = 0; i < 4; i++) await nextTick();
 }
 
-it('grows the real Settings dialog to fit a font page and handles Escape from its focused back button', async () => {
+it('edits font sizes inline on the General tab without font-family subpage entries', async () => {
   const { IconResolverKey } = await import('@moonshot-ai/app-ui');
   const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
   const { initClientApi, setKimiClientDeps, startKimiClient } = await import('@moonshot-ai/app-client/client');
+  const { useFontPrefs } = await import('@moonshot-ai/app-core/composables');
   const { clientPinia } = await import('@moonshot-ai/app-client/stores');
   const { default: i18n } = await import('../../src/renderer/i18n');
   const { default: SettingsDialog } = await import('../../src/renderer/components/settings/SettingsDialog.vue');
@@ -54,31 +55,18 @@ it('grows the real Settings dialog to fit a font page and handles Escape from it
   app.mount(host);
   await flush();
   const dialog = () => document.querySelector<HTMLElement>('.ui-dialog')!;
-  const body = dialog().querySelector<HTMLElement>('.body')!;
-  dialog().getBoundingClientRect = () => ({ height: 680 }) as DOMRect;
-  Object.defineProperty(body, 'clientHeight', { configurable: true, get: () => 620 });
-  Object.defineProperty(body, 'scrollHeight', {
-    configurable: true,
-    get: () => (document.querySelector('.settings-subpage') ? 900 : 620),
-  });
   expect(dialog().classList.contains('settings-dialog')).toBe(true);
   expect(dialog().style.height).toBe('');
-  document.querySelector<HTMLButtonElement>('[data-settings-subpage-origin="transcript"]')!.click();
+  expect(document.querySelectorAll('[data-settings-subpage-origin="transcript"]')).toHaveLength(0);
+  expect(document.querySelectorAll('[data-settings-subpage-origin="code"]')).toHaveLength(0);
+  const chatInput = document.querySelector<HTMLInputElement>('input[aria-label^="Chat font size"]')!;
+  expect(chatInput).not.toBeNull();
+  chatInput.value = '16';
+  chatInput.dispatchEvent(new Event('input'));
+  chatInput.dispatchEvent(new FocusEvent('blur'));
   await flush();
-  expect(document.querySelector('.settings-subpage')).not.toBeNull();
-  const back = document.querySelector<HTMLButtonElement>('.settings-subpage-back')!;
-  expect(back.closest('.settings-region-header')).not.toBeNull();
-  expect(document.querySelector('.settings-subpage')?.contains(back)).toBe(false);
-  expect(document.querySelectorAll('.settings-subpage-back')).toHaveLength(1);
-  expect(back.textContent).toContain('Typefaces and Fonts');
-  await vi.waitFor(() => expect(dialog().style.height).toBe('960px'));
-  expect(document.activeElement).toBe(back);
-  const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
-  back.dispatchEvent(event);
-  await flush();
-  expect(event.defaultPrevented).toBe(true);
+  expect(useFontPrefs().fontPrefs.value.transcript.size).toBe(16);
   expect(document.querySelector('.settings-subpage')).toBeNull();
-  expect(dialog().style.height).toBe('');
 }, 60_000);
 
 it('opens Agent & Sessions on initialTab="agent", scrolls to and highlights running send mode, and switches between Steer and Queue', async () => {

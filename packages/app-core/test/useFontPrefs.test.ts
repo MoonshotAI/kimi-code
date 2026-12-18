@@ -138,7 +138,7 @@ describe('fontCssVars', () => {
       }),
     ).toEqual([
       ['--user-font-transcript', '"LXGW WenKai", "Inter"'],
-      ['--user-transcript-size', ''],
+      ['--user-transcript-size', '16px'],
     ]);
   });
 
@@ -163,14 +163,16 @@ describe('fontCssVars', () => {
     expect(quoteFontFamily(`King's Caslon`)).toBe(`"King's Caslon"`);
   });
 
-  it('only honors size for the terminal target', () => {
-    expect(fontCssVars('ui', { mode: 'kimi', families: [], size: 15 })).toContainEqual(['--base-font', '']);
-    expect(fontCssVars('code', { mode: 'kimi', families: [], size: 15 })).toContainEqual(['--user-code-size', '']);
+  it('honors size for every target', () => {
+    expect(fontCssVars('ui', { mode: 'kimi', families: [], size: 15 })).toContainEqual(['--base-font', '15px']);
+    expect(fontCssVars('code', { mode: 'kimi', families: [], size: 15 })).toContainEqual(['--user-code-size', '15px']);
     expect(fontCssVars('terminal', { mode: 'same', families: [], size: 15 })).toContainEqual(['--user-terminal-size', '15px']);
   });
 
-  it('drops a stored non-terminal size on sanitize', () => {
-    expect(sanitizeFontPrefs({ size: 16 }, 'code').size).toBeNull();
+  it('clamps a stored size into each target range on sanitize', () => {
+    expect(sanitizeFontPrefs({ size: 18 }, 'code').size).toBe(16);
+    expect(sanitizeFontPrefs({ size: 9 }, 'code').size).toBe(10);
+    expect(sanitizeFontPrefs({ size: 10 }, 'ui').size).toBe(12);
     expect(sanitizeFontPrefs({ size: 16 }, 'terminal').size).toBe(16);
   });
 

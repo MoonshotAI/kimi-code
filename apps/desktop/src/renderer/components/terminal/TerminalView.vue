@@ -173,7 +173,7 @@ function bindInstance(instance: TerminalInstance): void {
     });
     fontScaleObserver.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ['data-font-scale'],
+      attributeFilter: ['style', 'data-font-scale', 'data-font-sizes'],
     });
   }
 }

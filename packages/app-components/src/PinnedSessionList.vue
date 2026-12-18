@@ -29,7 +29,7 @@ import {
   STORAGE_KEYS,
   UI_PREFERENCE_KEYS,
 } from '@moonshot-ai/app-core/lib';
-import { useAppearance } from '@moonshot-ai/app-core/composables';
+import { useFontPrefs } from '@moonshot-ai/app-core/composables';
 import { useResizable } from '@moonshot-ai/app-client/composables';
 import SessionRow from './SessionRow.vue';
 import SidebarSectionHeader from './sidebar/SidebarSectionHeader.vue';
@@ -485,8 +485,8 @@ watch(pinnedRowsEl, (el, prev) => {
 });
 onBeforeUnmount(() => rowsObserver?.disconnect());
 
-const { fontScale } = useAppearance();
-watch(fontScale, () => {
+const { fontPrefs } = useFontPrefs();
+watch(() => fontPrefs.value.ui.size, () => {
   void nextTick(() => {
     updateRowsScrollState();
     measureSessionList();

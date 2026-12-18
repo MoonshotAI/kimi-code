@@ -2,6 +2,7 @@
 import { inject, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button } from '@moonshot-ai/app-ui';
+import { effectiveFontSize, useFontPrefs } from '@moonshot-ai/app-core/composables';
 import { TranscriptScrollKey, type TranscriptListHandle, type TranscriptRefreshSource } from '@moonshot-ai/app-core/contracts';
 import type { AnchorPath } from '@moonshot-ai/app-core/lib';
 import HistoryRow from './HistoryRow.vue';
@@ -292,6 +293,19 @@ watch([view, modelRevision], () => {
   }
   host?.sync();
 }, { flush: 'post' });
+
+const { fontPrefs } = useFontPrefs();
+watch(
+  () => [fontPrefs.value.ui.size, fontPrefs.value.transcript.size, fontPrefs.value.code.size],
+  () => {
+    if (!host) return;
+    const signature = `${effectiveFontSize(fontPrefs.value.ui, 'ui')}/${effectiveFontSize(fontPrefs.value.transcript, 'transcript')}/${effectiveFontSize(fontPrefs.value.code, 'code')}`;
+    host.model.setEnvironment({ fontScale: signature });
+    host.sync();
+    refresh('scroll');
+  },
+  { flush: 'post' },
+);
 
 function protectInteraction(): void {
   const next = new Set<string>();

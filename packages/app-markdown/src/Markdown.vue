@@ -1120,6 +1120,9 @@ watch([() => numberedDiffs.size, segments], async () => {
 .md :deep(.markdown-renderer > .node-slot:has(> .node-content > :is(h1, h2, h3, h4, h5, h6)) + .node-slot) {
   padding-top: var(--markdown-heading-space-after);
 }
+.md :deep(.markdown-renderer > .node-slot:has(> .node-content > :is(h1, h2, h3, h4, h5, h6)) + .node-slot:has(> .node-content > :is(h1, h2, h3, h4, h5, h6))) {
+  padding-top: var(--markdown-block-space-before);
+}
 .md :deep(.markdown-renderer > .node-slot:has(> .node-content > :is(ul, ol, .table-node-wrapper, .md-table-scroll-host)) + .node-slot) {
   padding-top: var(--markdown-group-space-after);
 }

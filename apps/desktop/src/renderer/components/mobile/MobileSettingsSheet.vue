@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import type { ConversationStatus, PermissionMode } from '../../types';
 import type { ManagedUserInfo, ManagedWorkspace, ThinkingLevel } from '../../api/types';
 import { showWorkspaceSwitchFailureToast } from '../../lib/workspaceSwitchToast';
-import type { ColorScheme, FontScale } from '@moonshot-ai/app-client/client';
+import type { ColorScheme } from '@moonshot-ai/app-client/client';
 import { toast, useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { effortSwitchStore } from '@moonshot-ai/app-client/stores';
 import { runningSendModeOptions, useActivityRunFolding, useBrowserTabTitle, useConfirmDialog, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client/composables';
@@ -55,7 +55,6 @@ const props = withDefaults(
     towerMode?: boolean;
     towerEnabled?: boolean;
     colorScheme?: ColorScheme;
-    fontScale?: FontScale;
     managedProviderStatus?: string | null;
     managedUserInfo?: ManagedUserInfo | null;
     serverVersion?: string;
@@ -65,7 +64,6 @@ const props = withDefaults(
   }>(),
   {
     colorScheme: 'system',
-    fontScale: 'medium',
     managedProviderStatus: null,
     managedUserInfo: null,
     serverVersion: '',
@@ -108,7 +106,6 @@ const emit = defineEmits<{
   toggleTower: [];
   setPermission: [mode: PermissionMode];
   setColorScheme: [colorScheme: ColorScheme];
-  setFontScale: [scale: FontScale];
   login: [];
   logout: [];
   setNotify: [enabled: boolean];
