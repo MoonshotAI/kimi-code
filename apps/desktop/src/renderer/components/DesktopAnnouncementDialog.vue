@@ -24,9 +24,10 @@ const panelStyle = computed(() => ({ width: props.announcement.size === 'large' 
     :aria-label="title"
     :panel-class="`desktop-announcement desktop-announcement--${announcement.size}`"
     :panel-style="panelStyle"
+    initial-focus=".desktop-announcement__text"
     @update:open="emit('dismiss')"
   >
-    <div class="desktop-announcement__media">
+    <div class="desktop-announcement__media" :class="`desktop-announcement__media--${announcement.size}`">
       <img
         v-if="announcement.media.type === 'image'"
         class="desktop-announcement__asset"
@@ -53,7 +54,7 @@ const panelStyle = computed(() => ({ width: props.announcement.size === 'large' 
         </button>
       </template>
     </div>
-    <div class="desktop-announcement__text">
+    <div class="desktop-announcement__text" tabindex="-1">
       <h2 class="desktop-announcement__title">{{ title }}</h2>
       <p class="desktop-announcement__body">{{ body }}</p>
     </div>
@@ -87,11 +88,13 @@ const panelStyle = computed(() => ({ width: props.announcement.size === 'large' 
 }
 .desktop-announcement__media {
   position: relative;
-  aspect-ratio: 360 / 200;
   overflow: hidden;
   background: var(--color-fill-1);
 }
-:global(.desktop-announcement--large) .desktop-announcement__media {
+.desktop-announcement__media--small {
+  aspect-ratio: 360 / 200;
+}
+.desktop-announcement__media--large {
   aspect-ratio: 560 / 300;
 }
 .desktop-announcement__asset {
@@ -117,10 +120,11 @@ const panelStyle = computed(() => ({ width: props.announcement.size === 'large' 
   cursor: pointer;
 }
 .desktop-announcement__text {
+  outline: none;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  padding: var(--desktop-announcement-pad);
+  padding: var(--desktop-announcement-pad) var(--desktop-announcement-pad) var(--space-4);
 }
 .desktop-announcement__title {
   margin: 0;
