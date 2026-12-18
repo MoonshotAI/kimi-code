@@ -4,7 +4,7 @@ import * as win32Path from 'node:path/win32';
 import { IHostEnvironment, type PathClass } from '#/os/interface/hostEnvironment';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { isTaskOutputFilePath } from '#/agent/task/persist';
+import { isTaskOutputFilePath } from '#/features/task/agent/persist';
 import { type HostFileHead, IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { isHostFsNotDirectory, isHostFsNotFound } from '#/os/interface/hostFsErrors';
 import { acquireOrWhenReady, IAgentEnvironmentService, pinnedGeneration, withPinnedGenerationFs } from '#/agent/environmentBinding/agentEnvironment';

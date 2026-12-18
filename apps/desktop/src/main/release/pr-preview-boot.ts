@@ -70,6 +70,11 @@ function injectHostNodeModulesPath(hostAppPath: string): void {
 }
 
 function exitPrPreviewFromHostMenu(userDataDir: string): void {
+  const requestExit = getPrPreviewRuntimeContext()?.requestExit;
+  if (requestExit !== undefined) {
+    void requestExit();
+    return;
+  }
   const current = readPersistedPrPreviewState(userDataDir);
   writePersistedPrPreviewState(userDataDir, {
     ...current,

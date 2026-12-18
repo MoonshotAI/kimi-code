@@ -43,7 +43,7 @@ export const REMOTE_CONTROL_CLIENT_PROTOCOL_TESTS = new Map([
 ]);
 
 export const PLUGIN_MARKETPLACE_CLIENT_PROTOCOL_TESTS = new Map([
-  ['packages/agent-core-v2/test/app/plugin/', 'the marketplace, archive and plugin manager clients test their own requests, redirects and download failures'],
+  ['packages/agent-core-v2/test/features/plugin/app/', 'the marketplace, archive and plugin manager clients test their own requests, redirects and download failures'],
   ['apps/kimi-code/test/utils/plugin-marketplace.test.ts', 'the CLI marketplace loader tests the token and headers it adds to its own requests'],
 ]);
 

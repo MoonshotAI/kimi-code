@@ -15,7 +15,7 @@ import { CoreLoopEvent, lastUserMessage, onCoreLoopEvent } from '#/agent/loop/co
 import { LoopJournal, restoreLoopJournal } from '#/agent/loop/journal';
 import { IConfigService } from '#/app/config/config';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
-import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
+import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -23,7 +23,7 @@ import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
-import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
+import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { IWireService } from '#/wire/wire';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { subscribeLegacyTurnEvents } from '#/agent/loop/legacyTurnEventProjector';
@@ -41,7 +41,7 @@ import { PromptAborted, PromptCompleted, PromptStarted, PromptSubmitted } from '
 import type { AgentCoreTool } from '#/agent/toolExecutor/toolExecutor';
 import { failedToolReturn } from '#/agent/toolExecutor/toolPrepared';
 import { stubNativeTool } from '../../tools/fixtures/execute-tool';
-import type { ProcessTaskInfo } from '#/agent/task/types';
+import type { ProcessTaskInfo } from '#/features/task/agent/types';
 
 import {
   configServices,
@@ -1022,14 +1022,14 @@ describe('core LoopService integration', () => {
           expect(recordsText).toContain(`type=\\"task.${status}\\"`);
           expect(recordsText).toContain('source_kind=\\"background_task\\"');
           expect(recordsText).toContain('Wall time:');
-          expect(recordsText).toContain('<output-file');
+          expect(recordsText).toContain('<output-preview');
           expect(recordsText).not.toContain('[async tool');
           expect(records.some((record) =>
             record.type === 'turn.prompt' &&
             (record['origin'] as { kind?: string; taskId?: string }).kind === 'task' &&
             (record['origin'] as { taskId?: string }).taskId === taskId
           )).toBe(true);
-          expect(JSON.stringify(modelInputs(subjectModel))).toContain('<output-file');
+          expect(JSON.stringify(modelInputs(subjectModel))).toContain('<output-preview');
           expect(JSON.stringify(records)).toContain('async finished');
           if (completionError !== undefined) {
             expect(JSON.stringify(records)).toContain(`task:${taskId}:failed`);

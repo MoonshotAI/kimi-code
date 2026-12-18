@@ -154,6 +154,16 @@ function withoutDialogBorder(line: string): string {
   return line.replace(/^│/, '').replace(/│\s*$/, '').trimEnd();
 }
 
+export function taskDetails(rows: readonly string[]) {
+  const details = rows.map((line) => line.split('││')[1]?.replace(/│\s*$/, '').trim() ?? '');
+  const start = details.findLastIndex((line) => line.startsWith('Task ID:'));
+  const field = (offset: number, name: string): string | undefined => {
+    const line = start < 0 ? undefined : details[start + offset];
+    return line?.startsWith(`${name}:`) ? line.slice(name.length + 1).trim() || undefined : undefined;
+  };
+  return { id: field(0, 'Task ID'), status: field(1, 'Status'), description: field(2, 'Description') };
+}
+
 export function hasTaskAbove(rows: readonly string[]): boolean {
   const selected = rows.findIndex(line => line.trimStart().startsWith('│❯ '));
   return selected > 0 && rows.slice(0, selected).some(line => /^\s*│ {2}[^\s│]/.test(line));

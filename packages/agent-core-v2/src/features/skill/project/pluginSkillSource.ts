@@ -8,7 +8,7 @@ import {
   type ISkillSource,
   type SkillContribution,
 } from '#/features/skill/catalog/skillSource';
-import { IPluginService } from '#/app/plugin/plugin';
+import { IPluginService } from '#/features/plugin/app/plugin';
 
 export interface IPluginSkillSource extends ISkillSource {
   readonly _serviceBrand: undefined;

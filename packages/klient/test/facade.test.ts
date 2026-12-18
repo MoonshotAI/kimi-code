@@ -111,6 +111,25 @@ describe('facade routing', () => {
     ]);
   });
 
+  it('lists pending approvals escalated by Auto Review', async () => {
+    const channel = new FakeChannel();
+    const klient = createKlientFromChannel(channel);
+    const approval = {
+      id: 'approval-escalated',
+      toolName: 'Bash',
+      action: 'Run command',
+      display: { kind: 'command', command: 'git clean -fdx' },
+      approvalDetail: {
+        outcome: 'escalated',
+        risk: 'medium',
+        reason: 'Command deletes untracked files while the cleanup scope was unspecified.',
+      },
+    };
+    channel.results.set('sessionApprovalService.listPending', [approval]);
+
+    await expect(klient.session('s1').approvals.list()).resolves.toEqual([approval]);
+  });
+
   it('forwards the login region option through the wire contract', async () => {
     const channel = new FakeChannel();
     const klient = createKlientFromChannel(channel);

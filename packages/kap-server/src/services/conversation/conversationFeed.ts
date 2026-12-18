@@ -30,9 +30,9 @@ import {
 } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
 import { LlmToolsSnapshot } from '@moonshot-ai/agent-core-v2/agent/loop/llmRequestOps';
 import { TurnCancel, TurnEnded, TurnPrompt, TurnSteer } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
-import { AgentErrorEvent } from '@moonshot-ai/agent-core-v2/agent/mcp/mcpEvents';
+import { AgentErrorEvent } from '@moonshot-ai/agent-core-v2/features/mcp/agent/mcpEvents';
 import { ConfigUpdate, ProfileBind, WarningIssued } from '@moonshot-ai/agent-core-v2/agent/profile/profileOps';
-import { TaskStarted } from '@moonshot-ai/agent-core-v2/agent/task/taskOps';
+import { TaskStarted } from '@moonshot-ai/agent-core-v2/features/task/agent/taskOps';
 import { ToolUpdated } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
 import { isMediaPart, type StreamedMessagePart } from '@moonshot-ai/core/llm/message';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
@@ -165,7 +165,6 @@ export class ConversationFeed implements IDisposable {
   private firstReplay: ((ok: boolean) => void) | undefined;
   private readonly live = new Map<string, LiveItem>();
   private readonly tools = new Map<string, LiveTool>();
-  private readonly streamToolIds = new Map<string, Map<number | string | undefined, string>>();
   private readonly listeners = new Set<FeedSubscriber>();
   private readonly disposables: IDisposable[] = [];
   private undoQueue: Promise<unknown> = Promise.resolve();
@@ -304,14 +303,13 @@ export class ConversationFeed implements IDisposable {
     this.listeners.clear();
     this.live.clear();
     this.tools.clear();
-    this.streamToolIds.clear();
   }
 
   private async start(): Promise<void> {
     const bus = this.handle.accessor.get(IEventBus);
     this.disposables.push(
       onCoreLoopEvent(bus, 'llm.delta.part', (event) => {
-        this.onStreamPart(event.turnId, event.step, event.block, event.part);
+        this.onStreamPart(event.turnId, event.block, event.part);
       }),
       bus.subscribe(ToolUpdated, (event) => {
         this.onToolUpdated(event);
@@ -323,15 +321,6 @@ export class ConversationFeed implements IDisposable {
         if (this.beforeReplay !== undefined || !this.started) return;
         const cleared = clearConversationRetry(this.state, event.turnId);
         if (cleared !== this.state) this.commit(cleared);
-      }),
-      onCoreLoopEvent(bus, 'step.ended', (event) => {
-        this.streamToolIds.delete(stepKey(event.turnId, event.step));
-      }),
-      onCoreLoopEvent(bus, 'turn.ended', (event) => {
-        const prefix = `${event.turnId}:`;
-        for (const key of this.streamToolIds.keys()) {
-          if (key.startsWith(prefix)) this.streamToolIds.delete(key);
-        }
       }),
       bus.subscribe(WarningIssued, (event) => {
         this.notify({ level: 'warning', title: event.message, code: event.code });
@@ -388,7 +377,6 @@ export class ConversationFeed implements IDisposable {
     this.beforeReplay ??= this.state;
     this.dropLive(() => true);
     this.tools.clear();
-    this.streamToolIds.clear();
   }
 
   private didReplay(replayed: ConversationState, ok: boolean): void {
@@ -547,7 +535,6 @@ export class ConversationFeed implements IDisposable {
 
   private onStreamPart(
     turnNumber: number,
-    step: number,
     block: number | undefined,
     part: StreamedMessagePart,
   ): void {
@@ -561,17 +548,12 @@ export class ConversationFeed implements IDisposable {
         this.onTextDelta('reasoning', turnNumber, block, part.think);
         return;
       case 'function': {
-        const key = stepKey(turnNumber, step);
-        const ids = this.streamToolIds.get(key) ?? new Map<number | string | undefined, string>();
-        ids.set(part._streamIndex, part.id);
-        this.streamToolIds.set(key, ids);
         this.onToolCallDelta(turnNumber, part.id, part.name, part.arguments ?? undefined);
         return;
       }
       case 'tool_call_part': {
-        const toolCallId = this.streamToolIds.get(stepKey(turnNumber, step))?.get(part.index);
-        if (toolCallId === undefined) return;
-        this.onToolCallDelta(turnNumber, toolCallId, undefined, part.argumentsPart ?? undefined);
+        if (part.toolCallId === undefined) return;
+        this.onToolCallDelta(turnNumber, part.toolCallId, undefined, part.argumentsPart ?? undefined);
         return;
       }
       case 'image_url':
@@ -583,7 +565,6 @@ export class ConversationFeed implements IDisposable {
 
   private onLlmRetry(event: Extract<LoopEmitted, { type: 'llm.retry' }>): void {
     const { turnId, step } = event;
-    this.streamToolIds.delete(stepKey(turnId, step));
     if (this.beforeReplay !== undefined || !this.started) return;
     this.flushPending();
     const target = this.liveTarget(turnId);
@@ -784,10 +765,6 @@ export class ConversationFeed implements IDisposable {
 
 function isModelContextEvent(event: FeedEvent): event is ModelContextEvent {
   return event.type === 'model_context.snapshot' || (event.type === 'item.ended' && event.item.type === 'model_context');
-}
-
-function stepKey(turnId: number, step: number): string {
-  return `${turnId}:${step}`;
 }
 
 function opensWithUserInput(turn: ConversationTurn): boolean {

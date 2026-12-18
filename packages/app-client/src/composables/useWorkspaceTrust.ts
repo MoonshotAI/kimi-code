@@ -1,5 +1,6 @@
 import { computed, getCurrentScope, onScopeDispose, ref, watch } from 'vue';
 import { useKimiWebClient } from '../client/useKimiWebClient';
+import { useWorkspaceViews } from './useWorkspaceViews';
 
 const rejectedIds = ref<string[]>([]);
 const trustGateOpen = ref(false);
@@ -8,11 +9,12 @@ let sharedWatchInstalled = false;
 
 export function useWorkspaceTrust() {
   const client = useKimiWebClient();
+  const { activeWorkspaceId } = useWorkspaceViews();
 
   if (!sharedWatchInstalled) {
     sharedWatchInstalled = true;
     const stop = watch(
-      () => client.activeWorkspaceId.value,
+      () => activeWorkspaceId.value,
       () => {
         trustGateOpen.value = false;
       },
@@ -27,11 +29,11 @@ export function useWorkspaceTrust() {
 
   const trustError = computed(() => client.activeWorkspaceTrustError.value);
   const busy = computed(() => {
-    const id = client.activeWorkspaceId.value;
+    const id = activeWorkspaceId.value;
     return id !== null && (client.activeWorkspaceTrustLoading.value || busyByWorkspaceId.value[id] === true);
   });
   const showTrustCard = computed(() =>
-    client.activeWorkspaceId.value !== null &&
+    activeWorkspaceId.value !== null &&
     (client.activeWorkspaceTrust.value !== true || trustError.value !== undefined),
   );
   const trustDenied = computed(() =>
@@ -39,7 +41,7 @@ export function useWorkspaceTrust() {
   );
   const trustReadPending = computed(() => showTrustCard.value && !trustDenied.value);
   const trustRejected = computed(() => {
-    const id = client.activeWorkspaceId.value;
+    const id = activeWorkspaceId.value;
     return id !== null && rejectedIds.value.includes(id);
   });
 
@@ -48,12 +50,12 @@ export function useWorkspaceTrust() {
   }
 
   async function trustWorkspace(): Promise<boolean> {
-    const id = client.activeWorkspaceId.value;
+    const id = activeWorkspaceId.value;
     if (!id || (client.activeWorkspaceTrustLoading.value || busyByWorkspaceId.value[id] === true)) return false;
     setBusy(id, true);
     try {
       const result = await client.trustWorkspace(id);
-      if (client.activeWorkspaceId.value !== id) return false;
+      if (activeWorkspaceId.value !== id) return false;
       if (result.status !== 'success' || !result.trusted) {
         trustGateOpen.value = true;
         return false;
@@ -66,18 +68,18 @@ export function useWorkspaceTrust() {
   }
 
   function rejectTrust(): void {
-    const id = client.activeWorkspaceId.value;
+    const id = activeWorkspaceId.value;
     if (!id || rejectedIds.value.includes(id)) return;
     rejectedIds.value = [...rejectedIds.value, id];
   }
 
   async function retryTrustRead(): Promise<void> {
-    const id = client.activeWorkspaceId.value;
+    const id = activeWorkspaceId.value;
     if (!id || (client.activeWorkspaceTrustLoading.value || busyByWorkspaceId.value[id] === true)) return;
     setBusy(id, true);
     try {
       const result = await client.ensureWorkspaceTrust(id, { background: false });
-      if (client.activeWorkspaceId.value !== id) return;
+      if (activeWorkspaceId.value !== id) return;
       if (result.status === 'error' || (result.status === 'success' && !result.trusted)) {
         trustGateOpen.value = true;
       } else if (result.status === 'success') {

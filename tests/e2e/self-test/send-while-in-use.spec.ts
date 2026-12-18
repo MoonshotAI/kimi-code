@@ -68,7 +68,9 @@ selfTest('sendWhileInUse', {
       ...TERMINAL_AND_WEB,
       run: async ({ product, model }) => {
         model.script(say('Nobody else is here.'));
-        await expect(product.sendWhileInUse('Are you there?', 'Kimi Code CLI')).rejects.toThrow('the session is in use by another Kimi Code CLI');
+        await expect(product.sendWhileInUse('Are you there?', 'Kimi Code CLI')).rejects.toThrow(
+          /^sendWhileInUse\(\) sent "Are you there\?" and the product answered it: it did not say the session is in use by another Kimi Code CLI\./,
+        );
         await product.waitIdle();
         await product.expectReply('Nobody else is here.');
       },

@@ -15,8 +15,14 @@ selfTest('expectTerminal', {
         await expect(product.expectTerminal('shown-in-the-terminal')).rejects.toThrow('expectTerminal() needs an open terminal panel');
         await product.runInTerminal('echo shown-in-the-terminal');
         await product.expectTerminal('shown-in-the-terminal');
-        await expect(product.expectTerminal('never-printed')).rejects.toThrow('expectTerminal() found no line "never-printed" in the terminal panel');
-        await expect(product.expectTerminal('echo shown-in-the-terminal')).rejects.toThrow('expectTerminal() found no line "echo shown-in-the-terminal"');
+        await expect(product.expectTerminal('never-printed')).rejects.toMatchObject({
+          message: expect.stringContaining('expectTerminal() found no line "never-printed" in the terminal panel'),
+          lines: expect.arrayContaining(['shown-in-the-terminal']),
+        });
+        await expect(product.expectTerminal('echo shown-in-the-terminal')).rejects.toMatchObject({
+          message: expect.stringContaining('expectTerminal() found no line "echo shown-in-the-terminal"'),
+          lines: expect.arrayContaining(['shown-in-the-terminal']),
+        });
       },
     },
   },

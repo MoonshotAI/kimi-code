@@ -51,6 +51,7 @@ function mountDialog(opts: {
   searchFs?: (root: string, query: string, signal: AbortSignal) => Promise<{ path: string; label: string }[]>;
   getFsHome?: () => Promise<{ home: string; recentRoots: string[] }>;
   mkdirFs?: (path: string) => Promise<{ path: string }>;
+  embedded?: boolean;
 } = {}) {
   const add = vi.fn();
   const addMany = vi.fn();
@@ -65,6 +66,7 @@ function mountDialog(opts: {
         defaultPath: opts.defaultPath,
         hostId: opts.hostId,
         multiple: opts.multiple,
+        embedded: opts.embedded,
         onAdd: add,
         onAddMany: addMany,
         onClose: close,
@@ -752,5 +754,35 @@ describe('AddWorkspaceDialog new folder creation', () => {
     expect(document.querySelector('.createbar')).toBeNull();
     expect(document.querySelector<HTMLInputElement>('.pathbar input')?.value).toBe('/home');
     expect(rows().map((r) => r.textContent?.trim())).toContain('unreadable');
+  });
+});
+
+describe('AddWorkspaceDialog embedded mode (mobile project picker page)', () => {
+  it('renders the folder browser inline without a modal dialog and keeps checkbox selection separate from directory navigation', async () => {
+    const browseFs = vi.fn(async (path?: string): Promise<FsBrowseResult> => browse(path));
+    const { add, addMany } = mountDialog({ embedded: true, multiple: true, browseFs });
+    await settled();
+
+    expect(document.querySelector('.ui-dialog')).toBeNull();
+    expect(document.querySelector('.aw-embedded')).not.toBeNull();
+
+    const footerButtons = [...document.querySelectorAll<HTMLButtonElement>('.actions .ui-button')];
+    expect(footerButtons).toHaveLength(1);
+    expect(primaryAction().textContent).toBe('Add current folder');
+
+    const callsAfterInitialLoad = browseFs.mock.calls.length;
+    checkboxes()[0]!.click();
+    await nextTick();
+
+    expect(primaryAction().textContent).toBe('Add folder (1)');
+    expect(add).not.toHaveBeenCalled();
+    expect(addMany).not.toHaveBeenCalled();
+    expect(browseFs.mock.calls.length).toBe(callsAfterInitialLoad);
+
+    document.querySelectorAll<HTMLButtonElement>('.folder-row .folder-open')[1]!.click();
+    await settled();
+
+    expect(browseFs.mock.calls.some(([p]) => p === '/home/beta')).toBe(true);
+    expect(addMany).not.toHaveBeenCalled();
   });
 });

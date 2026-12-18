@@ -1,14 +1,14 @@
 import type { IAgentCommandService } from '@moonshot-ai/agent-core-v2/agent/command/agentCommand';
-import type { IAgentMcpService } from '@moonshot-ai/agent-core-v2/agent/mcp/mcp';
+import type { IAgentMcpService } from '@moonshot-ai/agent-core-v2/features/mcp/agent/mcp';
 import type { IAgentEnvironmentBindingService } from '@moonshot-ai/agent-core-v2/agent/environmentBinding/environmentBinding';
-import type { IAgentFullCompactionService } from '@moonshot-ai/agent-core-v2/agent/fullCompaction/fullCompaction';
+import type { IAgentFullCompactionService } from '@moonshot-ai/agent-core-v2/features/compaction/fullCompaction';
 
 import type { ISessionTokenCountingService } from '@moonshot-ai/agent-core-v2/features/tokenCounting/session/sessionTokenCounting';
 import type { IAgentPlanService } from '@moonshot-ai/agent-core-v2/features/plan/plan';
 import type { IAgentLoopService } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
 import type { IAgentShellCommandService } from '@moonshot-ai/agent-core-v2/agent/shellCommand/shellCommand';
 import type { IAgentSkillService } from '@moonshot-ai/agent-core-v2/features/skill/skillService';
-import type { IAgentTaskService } from '@moonshot-ai/agent-core-v2/agent/task/task';
+import type { IAgentTaskService } from '@moonshot-ai/agent-core-v2/features/task/agent/task';
 import type { ISessionUsageService } from '@moonshot-ai/agent-core-v2/features/usage/session/sessionUsage';
 import {
   fromCoreMessage,

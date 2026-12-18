@@ -61,6 +61,7 @@ import { checkBrowserToolResults } from './browser';
 import { Diagnostics } from './diagnostics';
 import { attachMetric } from './metrics';
 import { checkPastedImage } from './pasted-image';
+import type { DesktopShutdown } from './desktop-shutdown';
 import { CLOSING_TITLE, DEFINED_AT, EXCLUSIONS, fullRequests, plainValue, RECORD_DATA, requestSummaries, scenarioLocation, type ClosingChecks, type DiskChange, type RecordData, type SourceLocation, type StepRequests } from './record-data';
 import { keepsRecordings, PRODUCT_LOG, recordMode, type Recording, type RecordingStart } from './replay';
 import { REBUILD_COVERAGE, rebuildCoverage, uncomparedRebuilds, type Rebuild } from './rebuilds';
@@ -191,6 +192,7 @@ export interface Workspace {
   path(path: string): string;
   read(path: string): Promise<string>;
   write(path: string, content: string): Promise<void>;
+  holdUntilShutdown(path: string): Promise<void>;
   expectFile(path: string, content: string): Promise<void>;
   expectMissing(path: string): Promise<void>;
   git(args: readonly string[]): Promise<void>;
@@ -652,6 +654,10 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   startGoal: assertObjective,
 };
 
+export function observedMismatch(message: string) {
+  return { name: 'ObservedMismatch', message: expect.stringContaining(message) };
+}
+
 export function checkActionArguments(verb: Verb, args: readonly unknown[]): void {
   (PRECHECKS[verb] as ((...values: readonly unknown[]) => void) | undefined)?.(...args);
 }
@@ -688,6 +694,8 @@ class ScenarioSession {
   private readonly diagnostics = new Diagnostics();
   private readonly surface: Surface;
   private readonly variant: Variant | undefined;
+  private readonly desktopShutdown: DesktopShutdown[] = [];
+  private readonly holds = new Set<string>();
   private readonly declared = new Map<string, string | undefined>();
   private home: TestHome | undefined;
   private model: FakeModel | undefined;
@@ -1090,7 +1098,8 @@ class ScenarioSession {
           this.stepRequests.push({ step: number, before, after: this.requestCount() });
         }
         if (REBUILDS.has(verb)) this.rebuilds.push({ step: `${number} ${title}`, before, after: this.requestCount() });
-        if (verbSpec(verb).checksInterface) this.interfaceChecks += 1;
+        const checksAbsence = verb === 'expectTranscript' && args[1] === 0;
+        if (verbSpec(verb).checksInterface && !checksAbsence) this.interfaceChecks += 1;
         if (this.frames === 'every-step') await this.show(`${number} ${title}之后`, client);
       },
       stepOptions({ action: client === undefined ? verb : `${OTHER_CLIENTS[client.kind].action}.${verb}`, step: number, args: plainValue(args) }, location),
@@ -1315,6 +1324,7 @@ class ScenarioSession {
     } catch (error) {
       problems.push(`The product did not shut down cleanly:\n${problemOf(error)}`);
     }
+    if (driver === this.driver) problems.push(...(await this.releaseHolds()));
     if (driver.processId() === undefined) {
       try {
         const left = await stopLeftoverProcesses(running);
@@ -1322,6 +1332,11 @@ class ScenarioSession {
       } catch (error) {
         problems.push(`The processes the product had started could not be checked after it exited:\n${problemOf(error)}`);
       }
+    }
+    const shutdown = await driver.finishShutdown?.();
+    if (shutdown) {
+      this.desktopShutdown.push(shutdown.evidence);
+      if (shutdown.problem) problems.push(shutdown.problem);
     }
     try {
       const violations = await driver.networkViolations();
@@ -1336,6 +1351,23 @@ class ScenarioSession {
     return problems;
   }
 
+  private async releaseHolds(): Promise<string[]> {
+    const problems: string[] = [];
+    if (!this.home) return problems;
+    for (const key of this.holds) {
+      const path = join(this.home.workspace, key);
+      try {
+        if ((await readIfPresent(path)) !== '') problems.push(`The background command's hold file ${key} was changed or removed before shutdown.`);
+        await rm(path, { force: true });
+        this.declared.set(key, undefined);
+        this.holds.delete(key);
+      } catch (error) {
+        problems.push(`Could not release the background command's hold file ${key}: ${problemOf(error)}`);
+      }
+    }
+    return problems;
+  }
+
   private async killProduct(driver: SurfaceDriver<Surface>): Promise<string[]> {
     const problems: string[] = [];
     let running: readonly ProcessEntry[] = [];
@@ -1345,6 +1377,7 @@ class ScenarioSession {
       problems.push(`The product's processes could not be listed before it was killed:\n${problemOf(error)}`);
     }
     await driver.kill();
+    if (driver === this.driver) problems.push(...(await this.releaseHolds()));
     try {
       const left = await stopLeftoverProcesses(running, { timeoutMs: LEFTOVER_AFTER_KILL_MS });
       if (left !== undefined) problems.push(`Processes the product had started were still running after it was killed: ${left}`);
@@ -1387,6 +1420,12 @@ class ScenarioSession {
           },
           stepOptions({ action: 'workspace.write', args: [path, content] }, callerLocation()),
         ),
+      holdUntilShutdown: async (path) => {
+        const key = workspaceKey(path);
+        await writeFile(join(root, key), '', { flag: 'wx' });
+        this.holds.add(key);
+        this.declared.set(key, contentDigest(''));
+      },
       expectFile: (path, content) =>
         base.step(
           DISK_TITLES.file(path, content),
@@ -1483,6 +1522,12 @@ class ScenarioSession {
       disk = null;
     }
     const options = this.options;
+    for (const shutdown of this.desktopShutdown) {
+      if (shutdown.context !== 'pending') continue;
+      const description = `Playwright close still pending after ${shutdown.observedMs} ms on Desktop launch ${shutdown.launch}.`;
+      testInfo.annotations.push({ type: 'unfinished close', description });
+      console.warn(`[Desktop] ${testInfo.title} — ${description}`);
+    }
     const data: RecordData = {
       timeOrigin: Date.now() - performance.now(),
       launches: this.launches,
@@ -1508,6 +1553,7 @@ class ScenarioSession {
       },
       disk,
       closing: this.closing,
+      ...(this.desktopShutdown.length ? { desktopShutdown: this.desktopShutdown } : {}),
       recordings: this.kept,
     };
     await this.diagnostics.attach(testInfo, RECORD_DATA, { body: JSON.stringify(data), contentType: 'application/json' });

@@ -478,21 +478,21 @@ export function defineKlientConformance(
       }
     });
 
-    it('keeps a credential binding edited while the registry response is in flight', async () => {
+    it('keeps a registry credential edited while the registry response is in flight', async () => {
       const { config, kosong } = target.klient.global;
-      const domains = ['providers', 'models', 'defaultModel', 'defaultProvider', 'thinking'];
+      const domains = ['providers', 'providerRegistries', 'models', 'defaultModel', 'defaultProvider', 'thinking'];
       const before = Object.fromEntries(
         await Promise.all(domains.map(async (domain) => [
           domain, (await config.inspect(domain)).userValue,
         ])),
       );
       const url = 'https://registry.example.test/api.json';
-      const source = { kind: 'apiJson', url, apiKey: '' };
-      const provider = { type: 'openai', baseUrl: 'https://owned.example.test/v1', source };
+      const baseUrl = 'https://owned.example.test/v1';
       try {
         await config.replaceSections({
           sections: {
-            providers: { owned: { ...provider, apiKeyEnv: 'FIRST_EXAMPLE_KEY' } },
+            providerRegistries: { owned: { url, apiKey: 'first-example-key' } },
+            providers: { owned: { type: 'openai', baseUrl, registry: 'owned' } },
             models: {},
             defaultModel: undefined,
             defaultProvider: undefined,
@@ -502,15 +502,15 @@ export function defineKlientConformance(
         setModelsDevUpstreamForTest({
           fetchImpl: async () => {
             await config.set({
-              domain: 'providers',
-              patch: { owned: { apiKeyEnv: 'SECOND_EXAMPLE_KEY' } },
+              domain: 'providerRegistries',
+              patch: { owned: { apiKey: 'second-example-key' } },
             });
             return Response.json({
               owned: {
                 id: 'owned',
                 name: 'Owned',
                 type: 'openai',
-                api: provider.baseUrl,
+                api: baseUrl,
                 models: { m1: { id: 'm1' } },
               },
             });
@@ -518,8 +518,8 @@ export function defineKlientConformance(
         });
         await kosong.importCustomRegistry({ url, setDefaultWhenUnset: false });
         await config.reload();
-        const providers = await config.inspect<Record<string, { apiKeyEnv?: string }>>('providers');
-        expect(providers.userValue?.['owned']?.apiKeyEnv).toBe('SECOND_EXAMPLE_KEY');
+        const registries = await config.inspect<Record<string, { apiKey?: string }>>('providerRegistries');
+        expect(registries.userValue?.['owned']?.apiKey).toBe('second-example-key');
       } finally {
         resetModelsDevUpstreamForTest();
         await config.replaceSections({ sections: before });

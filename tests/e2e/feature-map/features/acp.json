@@ -31,8 +31,9 @@
     {"id": "A29", "feature": "账户令牌失效后自动刷新并继续对话", "surfaces": ["acp"], "risk": "P0", "sources": ["setup:kimiAccount"], "tests": ["packages/agent-core-v2/test/features/providerCatalog/catalog/model/credential-recovery.test.ts"]},
     {"id": "A30", "feature": "上下文增长时自动压缩并继续当前回合", "surfaces": ["acp"], "risk": "P1", "sources": ["lane:compaction"], "tests": ["tests/scenarios/auto-compaction.test.ts"]},
     {"id": "A31", "feature": "持续对话时复用缓存前缀，日期、文件和分支变化不重写历史", "surfaces": ["acp"], "risk": "P1", "tests": ["tests/scenarios/prompt-cache.test.ts"]},
-    {"id": "A32", "feature": "MCP 断线后重连，工具变化按需提示且保留已有工具清单", "surfaces": ["acp"], "risk": "P1", "sources": ["setup:mcp"], "tests": ["packages/agent-core-v2/test/session/mcp/sessionMcpService.test.ts", "packages/agent-core-v2/test/mcpCore/connection-manager.test.ts"]},
-    {"id": "A33", "feature": "按配置等待 MCP 启动，使首条消息即可使用已就绪工具", "surfaces": ["acp"], "risk": "P1", "sources": ["setup:mcp"], "tests": ["packages/agent-core-v2/test/session/mcp/sessionMcpService.test.ts"]},
-    {"id": "A34", "feature": "按配置关闭子 agent 超时后等待它正常完成", "surfaces": ["acp"], "risk": "P1", "sources": ["lane:subagent"], "tests": ["packages/agent-core-v2/test/session/subagent/runAgentTurn.test.ts"]}
+    {"id": "A32", "feature": "MCP 断线后重连，工具变化按需提示且保留已有工具清单", "surfaces": ["acp"], "risk": "P1", "sources": ["setup:mcp"], "tests": ["packages/agent-core-v2/test/features/mcp/session/sessionMcpService.test.ts", "packages/agent-core-v2/test/mcpCore/connection-manager.test.ts"]},
+    {"id": "A33", "feature": "按配置等待 MCP 启动，使首条消息即可使用已就绪工具", "surfaces": ["acp"], "risk": "P1", "sources": ["setup:mcp"], "tests": ["packages/agent-core-v2/test/features/mcp/session/sessionMcpService.test.ts"]},
+    {"id": "A34", "feature": "按配置关闭子 agent 超时后等待它正常完成", "surfaces": ["acp"], "risk": "P1", "sources": ["lane:subagent"], "tests": ["packages/agent-core-v2/test/features/subagent/session/runAgentTurn.test.ts"]},
+    {"id": "A35", "feature": "回合运行中通过 _session/steering 插话，空闲时交还客户端发起新回合", "surfaces": ["acp"], "risk": "P1", "sources": ["acp-method:_session/steering"], "tests": ["packages/acp-server/test/e2e-turn.test.ts", "packages/acp-server/test/initialize.test.ts"]}
   ]
 }

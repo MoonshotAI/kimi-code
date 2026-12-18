@@ -10,7 +10,7 @@ import { IInstantiationService } from '#/_base/di/instantiation';
 import type { ToolCall } from '@moonshot-ai/core/llm/message';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { AgentTaskLifecycleBridge } from '#/agent/task/taskLifecycle';
+import { AgentTaskLifecycleBridge } from '#/features/task/agent/taskLifecycle';
 import {
   type AgentToolContext,
   type AgentToolExecutionHandler,
@@ -74,9 +74,9 @@ import {
 } from './ops/support';
 import DESCRIPTION from './exec.md?raw';
 import WORKER_DESCRIPTION from './worker-exec.md?raw';
+import { TOWER_EXEC_TOOL_NAME } from '../tower';
 import {
   ITowerExecTool,
-  TOWER_EXEC_TOOL_NAME,
   TowerExecToolInputSchema,
   type TowerExecToolInput,
 } from './exec';

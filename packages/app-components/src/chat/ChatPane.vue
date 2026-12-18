@@ -49,7 +49,7 @@ import { retryDelayLabel, retryRawReason, retryTooltipText, type ChatTurnRetry }
 import SelectionActionBubble from './SelectionActionBubble.vue';
 import TableSelectionContextMenu from './TableSelectionContextMenu.vue';
 import { Icon, IconButton, Spinner, Button, Tooltip } from '@moonshot-ai/app-ui';
-import { useActivityRunFolding, useConfirmDialog, useDebugContextOverlay, useIsMobile, useTurnFolding } from '@moonshot-ai/app-client/composables';
+import { useActivityRunFolding, useConfirmDialog, useDebugContextOverlay, useIsMobile, useTaskActions, useTurnFolding } from '@moonshot-ai/app-client/composables';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import { copyTextToClipboard, formatMessageTime, formatTokens, sessionWorktreeHoldsPrompts } from '@moonshot-ai/app-core/lib';
 import { editRefillAttachments } from '@moonshot-ai/app-client/lib';
@@ -94,6 +94,7 @@ const isMobile = useIsMobile();
 const queueSteerLabel = computed(() => t(isMobile.value ? 'composer.queueSteerMobile' : 'composer.queueSteer'));
 
 const client = useKimiWebClient();
+const { detachTask } = useTaskActions();
 const browserReferenceHost = useComposerBrowserReferenceHost();
 
 const { confirm } = useConfirmDialog();
@@ -213,8 +214,9 @@ function historyScrollRoot(el: HTMLElement): HTMLElement | null {
 }
 
 function observeTopSentinel(): void {
-  if (!topSentinelRef.value || typeof IntersectionObserver === 'undefined') return;
   topSentinelObserver?.disconnect();
+  topSentinelObserver = null;
+  if (isMobile.value || !topSentinelRef.value || typeof IntersectionObserver === 'undefined') return;
   const root = historyScrollRoot(topSentinelRef.value);
   topSentinelObserver = new IntersectionObserver(
     (entries) => {
@@ -257,10 +259,14 @@ watch(
   },
 );
 
+function turnStateSettled(state: ChatTurn['daemonTurnState']): boolean {
+  return state === 'completed' || state === 'failed' || state === 'cancelled';
+}
+
 const streamingTurnId = computed<string | null>(() => {
   if (!props.turnActive || props.turns.length === 0) return null;
   const last = props.turns.at(-1)!;
-  return last.role === 'assistant' ? last.id : null;
+  return last.role === 'assistant' && !turnStateSettled(last.daemonTurnState) ? last.id : null;
 });
 
 const assistantTurnGroups = computed(() => {
@@ -283,9 +289,7 @@ const lastAssistantGroup = computed<ChatTurn[] | undefined>(() => {
 
 function groupSettled(group: readonly ChatTurn[]): boolean {
   const state = group[group.length - 1]?.daemonTurnState;
-  if (state !== undefined) {
-    return state === 'completed' || state === 'failed' || state === 'cancelled';
-  }
+  if (state !== undefined) return turnStateSettled(state);
   if (group.some((turn) => turn.id === streamingTurnId.value)) return false;
   if (!props.working) return true;
   return lastAssistantGroup.value !== group;
@@ -623,7 +627,7 @@ const panelApi = inject(panelApiKey, undefined);
 
 const onOpenMedia = (payload: OpenMediaRequest) =>
   emit('openMedia', { ...payload, images: payload.images ?? collectTurnImages(props.turns) });
-const onDetach = (toolCallId: string) => void client.detachTask(toolCallId);
+const onDetach = (toolCallId: string) => void detachTask(toolCallId);
 
 const selectionContextMenu = inject(SelectionContextMenuKey, undefined);
 const tableSelectionMenuRef = ref<InstanceType<typeof TableSelectionContextMenu> | null>(null);
@@ -2022,7 +2026,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
               <template v-for="(att, ai) in queueFileAttachments(item)" :key="ai">
                 <span class="q-file">
                   <Icon name="file" size="sm" />
-                  {{ att.name ?? att.fileId }}
+                  <span class="q-file-name">{{ att.name ?? att.fileId }}</span>
                 </span>
               </template>
             </div>
@@ -2249,8 +2253,10 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 .u-text-wrap-args {
   margin-top: var(--space-1);
 }
-.u-text-wrap.is-clamped {
-  min-width: 120px;
+.u-text-wrap.is-clamped::before {
+  content: '';
+  width: 120px;
+  max-width: 100%;
 }
 .u-text-wrap.is-clamped > .u-text,
 .u-text-wrap.is-clamped > .skill-act-args {
@@ -2697,13 +2703,6 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   }
 
   .a-msg .msg :deep(.table-node-wrapper.md-table-wide) {
-    --md-table-wide-full: calc(
-      100cqi - var(--space-5) - var(--space-5) - var(--markdown-code-action-size) - var(--markdown-code-action-gap)
-    );
-    --md-table-wide-width: min(var(--md-table-wide-full), var(--p-table-wide-max));
-    width: var(--md-table-wide-width);
-    min-width: min(100%, var(--md-table-wide-width));
-    max-width: var(--md-table-wide-width) !important;
     margin-left: calc(-0.5 * max(0px, (var(--markdown-code-action-size) + var(--markdown-code-action-gap)) - (var(--md-table-wide-full) - var(--md-table-wide-width))));
   }
 
@@ -3025,6 +3024,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 .q-clamp {
   flex: 1;
   min-width: 0;
+  max-width: 100%;
 }
 .q-body {
   flex: 1;
@@ -3136,3 +3136,4 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 </style>
 
 <style scoped src="./clamp-toggle.css"></style>
+<style scoped src="./markdown-wide-table.css"></style>

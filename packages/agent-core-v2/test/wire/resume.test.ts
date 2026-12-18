@@ -30,7 +30,7 @@ import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStor
 import {
   createAgentTaskPersistence,
   taskHistoryRecords,
-} from '../agent/task/stubs';
+} from '../features/task/stubs';
 import { createFakeHostFs, createFakeProcessRunner } from '../tools/fixtures/fake-exec';
 import { shapeTool, toolResultCombinations } from '../harness/toolResultShapes';
 import { recordingTelemetry, type TelemetryRecord } from '../app/telemetry/stubs';

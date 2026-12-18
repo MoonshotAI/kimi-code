@@ -1,6 +1,36 @@
 import { expect, test } from '@playwright/test';
 
-import { lastEntryStopsTheTurn, pinnedProvesSent, rowsSince, worktreeForm, worktreeLayer, worktreePanel } from './tui-evidence';
+import { lastEntryStopsTheTurn, pinnedProvesSent, rowsSince, taskDetails, worktreeForm, worktreeLayer, worktreePanel } from './tui-evidence';
+
+test('starts a new detail block when a terminal redraw repeats the task ID', () => {
+  const rows = [
+    '│❯ bash-1  running Watch … ││Task ID:      bash-1',
+    '│  bash-2  running Compil… ││Task ID:      bash-1',
+    '│❯ bash-1  killed Watch t… ││Status:       killed',
+    '│                          ││Command:      watch',
+  ];
+  expect(taskDetails(rows)).toEqual({ id: 'bash-1', status: 'killed', description: undefined });
+});
+
+test('does not reuse another task’s status while the new detail block is incomplete', () => {
+  const rows = [
+    '│  bash-1  killed Watch t… ││Task ID:      bash-1',
+    '│❯ bash-2  running Compil… ││Status:       killed',
+    '│                          ││Task ID:      bash-2',
+  ];
+  expect(taskDetails(rows)).toEqual({ id: 'bash-2', status: undefined, description: undefined });
+});
+
+test('reads the status attached to the selected task ID after a partial terminal redraw', () => {
+  const rows = [
+    '│  bash-2  running Compil… ││Status:      running',
+    '│  bash-2  running Compil… ││Task ID:     bash-1',
+    '│❯ bash-1  killed Watch t… ││Status:      killed',
+    '│                          ││Time:        finished just now',
+  ];
+  expect(taskDetails(rows)).toEqual({ id: 'bash-1', status: 'killed', description: undefined });
+  expect(taskDetails(rows.slice(0, 2)).status).toBeUndefined();
+});
 
 const LONG_PROMPT = `Answer me, and ${'take your time over every part of it, '.repeat(5)}then answer.`;
 const PINNED_LONG_PROMPT = 'Answer me, and take your time over every part of it, take your time over every part of it, take…';

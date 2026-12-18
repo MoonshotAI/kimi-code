@@ -19,9 +19,9 @@ import { toolSelectKey } from '#/features/toolSelect/toolSelectOps';
 import { IAgentUserToolService } from '#/agent/userTool/userTool';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
 import { McpOAuthService } from '#/mcpCore/oauth/service';
-import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
+import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
 import { IConfigService } from '#/app/config/config';
-import { MCP_SECTION } from '#/app/mcpConfig/configSection';
+import { MCP_SECTION } from '#/features/mcp/app/mcpConfig/configSection';
 import '#/features/toolSelect/tools/select-tools/selectToolsTool';
 
 import {

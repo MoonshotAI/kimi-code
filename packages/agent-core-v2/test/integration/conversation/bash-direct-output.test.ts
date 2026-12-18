@@ -7,7 +7,7 @@ import { verifyModelOnce } from '@moonshot-ai/testkit/vitest';
 import { expect, test as base, vi } from 'vitest';
 
 import { ISessionEventBus } from '#/app/event/eventBus';
-import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
+import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { ToolResultEvent, ToolUpdated } from '#/agent/toolExecutor/toolExecutorEvents';
 import { HostEnvironmentService } from '#/os/backends/node-local/hostEnvironmentService';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';

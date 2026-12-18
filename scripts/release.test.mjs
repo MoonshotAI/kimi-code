@@ -63,10 +63,14 @@ if (args[0] === 'api') {
     done(state.releases[tag]);
   } else throw new Error('Unexpected API: ' + endpoint);
 } else if (args[0] === 'release' && args[1] === 'create') {
-  state.releases[args[2]] = { draft: true, title: args[args.indexOf('--title') + 1], notes: fs.readFileSync(0, 'utf8') };
+  state.releases[args[2]] = { draft: true, title: args[args.indexOf('--title') + 1], notes: fs.readFileSync(0, 'utf8'), assets: [] };
   done({});
+} else if (args[0] === 'release' && args[1] === 'view') {
+  if (!state.releases[args[2]]) missing();
+  done({ assets: state.releases[args[2]].assets || [] });
 } else if (args[0] === 'release' && args[1] === 'edit') {
-  state.releases[args[2]].draft = false;
+  if (args.includes('--draft=false')) state.releases[args[2]].draft = false;
+  if (args.includes('--title')) state.releases[args[2]].title = args[args.indexOf('--title') + 1];
   done({});
 } else throw new Error('Unexpected command: ' + args);
 `, { mode: 0o755 });
@@ -155,6 +159,7 @@ function addCliToPlan(f) {
   const cli = { name: '@moonshot-ai/kimi-code', path: 'apps/kimi-code', version: '2.0.0', private: false };
   mkdirSync(join(f.dir, cli.path), { recursive: true });
   writeFileSync(join(f.dir, cli.path, 'package.json'), JSON.stringify(cli));
+  writeFileSync(join(f.dir, cli.path, 'CHANGELOG.md'), '# Changelog\n\n## 2.0.0\n\nCLI notes.\n\n## 1.9.0\n\nOlder CLI notes.\n');
   const planFile = join(f.dir, '.changeset/release-plan.json');
   const plan = JSON.parse(readFileSync(planFile, 'utf8'));
   plan.packages.push(cli);
@@ -162,10 +167,31 @@ function addCliToPlan(f) {
   return { cli, plan, planFile };
 }
 
-void test('native asset recovery requires the exact npm version and remote tag, and leaves complete downloads alone', () => {
+void test('CLI draft release is prepared from the release tag and changelog without duplicating runs', () => {
   const f = fixture();
-  const { cli, planFile } = addCliToPlan(f);
-  writeFileSync(planFile, JSON.stringify({ branch, packages: [cli] }));
+  assert.match(run(f, 'prepare-cli', { RELEASE_TAG: 'wrong' }).stderr, /does not match the release plan/);
+  const { cli } = addCliToPlan(f);
+  const releaseTag = `${cli.name}@${cli.version}`;
+  assert.match(run(f, 'prepare-cli', { RELEASE_TAG: '' }).stderr, /does not match the release plan/);
+  assert.match(run(f, 'prepare-cli', { RELEASE_TAG: `${cli.name}@2.0.1` }).stderr, /does not match the release plan/);
+  assert.equal(run(f, 'prepare-cli', { RELEASE_TAG: releaseTag }).status, 0);
+  assert.equal(f.state().tags[releaseTag], sha);
+  const release = f.state().releases[releaseTag];
+  assert.equal(release.draft, true);
+  assert.equal(release.title, 'Kimi Code CLI 2.0.0');
+  assert.match(release.notes, /CLI notes/);
+  assert.doesNotMatch(release.notes, /Older CLI notes/);
+  assert.equal(run(f, 'prepare-cli', { RELEASE_TAG: releaseTag }).status, 0);
+  assert.equal(f.state().calls.filter(x => x[0] === 'release' && x[1] === 'create').length, 1);
+
+  const moved = fixture({ tags: { [releaseTag]: otherSha } });
+  addCliToPlan(moved);
+  assert.match(run(moved, 'prepare-cli', { RELEASE_TAG: releaseTag }).stderr, /another commit/);
+});
+
+void test('native asset recovery checks the draft release assets on the release tag without requiring npm first', () => {
+  const f = fixture();
+  const { cli } = addCliToPlan(f);
   const releaseTag = `${cli.name}@${cli.version}`;
   const files = ['kimi-code-linux-x64.zip', 'manifest.json'];
   const dist = join(f.dir, 'dist-native-release');
@@ -174,22 +200,21 @@ void test('native asset recovery requires the exact npm version and remote tag, 
   const assets = files.map(name => ({ name, state: 'uploaded', size: 100 }));
   const state = f.state();
   state.tags[releaseTag] = sha;
-  state.releases[releaseTag] = { assets };
+  state.releases[releaseTag] = { draft: true, assets };
   writeFileSync(join(f.dir, 'bin/npm'), `#!/usr/bin/env node
-const args = process.argv.slice(2);
-if (args[0] !== 'view' || args[1] !== process.env.RELEASE_TAG || args[2] !== 'version' || !args.includes('--json')) process.exit(2);
-if (!process.env.TEST_NPM_VERSION) process.exit(1);
-console.log(JSON.stringify(process.env.TEST_NPM_VERSION));
+process.stderr.write('npm must not be consulted before native upload');
+process.exit(9);
 `, { mode: 0o755 });
   const check = (extra = {}) => {
     writeFileSync(f.env.RELEASE_TEST_STATE, JSON.stringify(state));
     writeFileSync(f.env.GITHUB_OUTPUT, '');
-    return run(f, 'check-cli-retry', { RELEASE_TAG: releaseTag, GITHUB_RUN_ATTEMPT: '1', TEST_NPM_VERSION: cli.version, ...extra });
+    return run(f, 'check-cli-retry', { RELEASE_TAG: releaseTag, GITHUB_RUN_ATTEMPT: '1', ...extra });
   };
   for (const { remote, complete } of [
     { remote: [], complete: false },
     { remote: assets.slice(0, 1), complete: false },
     { remote: [assets[0], { ...assets[1], state: 'starter' }], complete: false },
+    { remote: [assets[0], { ...assets[1], size: 0 }], complete: false },
     { remote: assets, complete: true },
   ]) {
     state.releases[releaseTag].assets = remote;
@@ -197,16 +222,12 @@ console.log(JSON.stringify(process.env.TEST_NPM_VERSION));
     assert.equal(result.status, 0, result.stderr);
     assert.equal(readFileSync(f.env.GITHUB_OUTPUT, 'utf8'), `complete=${complete}\n`);
   }
-  for (const [extra, reason] of [
-    [{ TEST_NPM_VERSION: '2.0.1' }, /npm did not confirm/],
-    [{ TEST_NPM_VERSION: '' }, /npm view/],
-    [{ RELEASE_TAG: `${cli.name}@2.0.1` }, /does not match the release plan/],
-  ]) {
-    const result = check(extra);
-    assert.notEqual(result.status, 0);
-    assert.match(result.stderr, reason);
-    assert.equal(readFileSync(f.env.GITHUB_OUTPUT, 'utf8'), '');
-  }
+  state.releases[releaseTag].draft = false;
+  state.releases[releaseTag].assets = assets;
+  assert.equal(check().status, 0);
+  assert.equal(readFileSync(f.env.GITHUB_OUTPUT, 'utf8'), 'complete=true\n');
+  assert.notEqual(check({ RELEASE_TAG: `${cli.name}@2.0.1` }).status, 0);
+  assert.match(check({ RELEASE_TAG: `${cli.name}@2.0.1` }).stderr, /does not match the release plan/);
   state.tags[releaseTag] = otherSha;
   assert.match(check().stderr, /another commit/);
   delete state.tags[releaseTag];
@@ -365,7 +386,6 @@ void test('release workflow runs candidate tests directly and supports manual SH
   assert.doesNotMatch(source, /gh workflow run ci\.yml/);
   assert.doesNotMatch(source, /gh run watch/);
   assert.doesNotMatch(source, /ci-run-id/);
-  assert.match(source, /github\.run_attempt > 1/);
   const ci = readFileSync(fileURLToPath(new URL('../.github/workflows/ci.yml', import.meta.url)), 'utf8');
   const ciOn = parse(ci).on;
   assert.deepEqual(ciOn.push.branches, ['main', 'release/*']);
@@ -394,6 +414,47 @@ void test('release plan verification passes a GitHub token for tag lookups', () 
   const verify = workflow.jobs.candidate.steps.find((step) => step.run === 'node scripts/release.mjs check');
   assert.ok(verify);
   assert.equal(verify.env.GH_TOKEN, '${{ github.token }}');
+});
+
+void test('native assets reach the CLI release draft before npm publish, and docs deploy last', () => {
+  const { jobs } = parse(readFileSync(fileURLToPath(new URL('../.github/workflows/release.yml', import.meta.url)), 'utf8'));
+  const needsOf = (name) => [jobs[name].needs ?? []].flat();
+  assert.ok(!needsOf('publish-native-assets').includes('release'));
+  assert.ok(needsOf('release').includes('publish-native-assets'));
+  assert.ok(!String(jobs['publish-native-assets'].if).includes('needs.release'));
+  assert.deepEqual(needsOf('deploy-docs'), ['publish-native-assets', 'release']);
+
+  const nativeSteps = jobs['publish-native-assets'].steps;
+  const prepIndex = nativeSteps.findIndex((step) => step.run === 'node scripts/release.mjs prepare-cli');
+  const uploadIndex = nativeSteps.findIndex((step) => step.run?.includes('gh release upload "$RELEASE_TAG"'));
+  assert.ok(prepIndex >= 0 && uploadIndex > prepIndex);
+  assert.equal(nativeSteps[uploadIndex].if, "steps.retry.outputs.complete == 'false'");
+
+  const releaseSteps = jobs.release.steps;
+  const changesetsIndex = releaseSteps.findIndex((step) => step.id === 'changesets');
+  const publishReleaseIndex = releaseSteps.findIndex((step) => step.run === 'gh release edit "$RELEASE_TAG" --draft=false');
+  assert.ok(changesetsIndex >= 0 && publishReleaseIndex > changesetsIndex);
+  assert.equal(releaseSteps[changesetsIndex].with.createGithubReleases, 'false');
+});
+
+void test('CLI draft release uses the selected release commit when dispatch specifies a sha', () => {
+  const { jobs } = parse(readFileSync(fileURLToPath(new URL('../.github/workflows/release.yml', import.meta.url)), 'utf8'));
+  const step = jobs['publish-native-assets'].steps.find((item) => item.run === 'node scripts/release.mjs prepare-cli');
+  assert.ok(step);
+  assert.equal(step.env.RELEASE_SHA, '${{ needs.candidate.outputs.sha }}');
+});
+
+void test('canary uploads native assets into a draft prerelease, publishes npm, then promotes it', () => {
+  const workflow = parse(readFileSync(fileURLToPath(new URL('../.github/workflows/canary-release.yml', import.meta.url)), 'utf8'));
+  const steps = workflow.jobs.publish.steps;
+  const names = steps.map((step) => step.name);
+  const guardIndex = names.indexOf('Reject stale publish');
+  const draftIndex = names.indexOf('Prepare draft prerelease');
+  const npmIndex = names.indexOf('Publish to npm (canary dist-tag)');
+  const publicIndex = names.indexOf('Publish GitHub prerelease');
+  assert.ok(guardIndex >= 0 && draftIndex > guardIndex && npmIndex > draftIndex && publicIndex > npmIndex);
+  assert.ok(steps[draftIndex].run.includes('gh release upload "$CANARY_TAG"'));
+  assert.ok(steps[publicIndex].run.includes('--draft=false'));
 });
 
 void test('VS Code publish supports manual dispatch only for commits on a release branch', () => {

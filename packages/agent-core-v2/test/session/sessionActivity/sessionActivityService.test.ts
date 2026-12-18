@@ -11,14 +11,14 @@ import { createScopedTestHost, stubPair, type ScopedTestHost, type ScopedTestSer
 import { Emitter } from '#/_base/event';
 import { abortError, userCancellationReason } from '#/_base/utils/abort';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
-import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
+import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { turnKey } from '#/agent/loop/turnOps';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
-import { IAgentTaskService } from '#/agent/task/task';
-import { TaskStarted, TaskTerminatedNotice } from '#/agent/task/taskOps';
+import { IAgentTaskService } from '#/features/task/agent/task';
+import { TaskStarted, TaskTerminatedNotice } from '#/features/task/agent/taskOps';
 import type { Event2, Event2Class } from '#/app/event/event2';
 import { IEventBus } from '#/app/event/eventBus';
 import { LifecycleScope } from '#/app/scopes';

@@ -211,7 +211,7 @@ describe("TuiDomScreen layout effects", () => {
 		const header = new LinesCanvas(() => (heading ? [heading] : []));
 		header.style.flexShrink = 0;
 		const scroll = new ScrollView();
-		Object.assign(scroll.style, { flexBasis: 0, flexGrow: 1 });
+		Object.assign(scroll.style, { flexBasis: 0, flexGrow: 1, scrollbarWidth: "none" });
 		scroll.append(new LinesCanvas(() => ["one", "two", "three", "four", "five", "six"]));
 		scroll.scrollTop = 99;
 		tui.document.root.append(header, scroll);

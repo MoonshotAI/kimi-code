@@ -13,7 +13,7 @@ import { MarkdownRender, enableKatex, enableMermaid, languageMap } from 'markstr
 import { ensureMarkdownWorkers } from './lib/markdownWorkers';
 import { useIsDark } from '@moonshot-ai/app-core/composables';
 import { HistoryStateKey, OpenFileLinkKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, PinScrollKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
-import { fileUrlPath, isAbsoluteLocalPath } from '@moonshot-ai/app-core/lib';
+import { fileUrlPath, hasDesktopBridge, isAbsoluteLocalPath } from '@moonshot-ai/app-core/lib';
 import { classifyMentionHref, decodeSessionMention, decodeSkillMention, mentionActionLine, mentionActionPath, mentionActionSuffix, unescapeLinkDest, unescapeRenderedLinkText } from '@moonshot-ai/app-composer/model';
 import { mentionHrefToPath, mentionIconSvg, truncateMentionName } from '@moonshot-ai/app-composer/features/mention';
 import { collectFilePathAliases, findFilePathLinks, isRelativeLinkCandidate, type FilePathResolution } from './lib/filePathLinks';
@@ -600,10 +600,24 @@ function codeBlockToggleLabels(): CodeBlockToggleLabels {
   };
 }
 
+const isMobileDevice = (() => {
+  if (typeof navigator === 'undefined' || hasDesktopBridge()) return false;
+  const ua = navigator.userAgent ?? '';
+  if (/iPad/i.test(ua)) return false;
+  if (/Macintosh/i.test(ua) && (navigator.maxTouchPoints ?? 0) > 1) return false;
+  if (/iPhone|iPod/i.test(ua)) return true;
+  return /Android/i.test(ua) && /Mobile/i.test(ua);
+})();
+const defaultWrapApplied = new WeakSet<Element>();
+
 function processCodeBlockToggles(): void {
   if (!mdRef.value || props.streaming) return;
   const labels = codeBlockToggleLabels();
   for (const container of mdRef.value.querySelectorAll<HTMLElement>('.code-block-container')) {
+    if (isMobileDevice && !defaultWrapApplied.has(container) && !restoredElements.has(container)) {
+      defaultWrapApplied.add(container);
+      container.classList.add('md-code-wrap');
+    }
     ensureCodeBlockToggles(container, labels);
   }
 }
@@ -854,10 +868,15 @@ const numberedDiffs = reactive(new Set<string>(retained?.numbers));
 const diffKeys = computed(() =>
   diffWrapKeys(segments.value.map((seg) => (seg.kind === 'diff' ? seg.code : ''))),
 );
-watch(diffKeys, (keys) => {
+watch(diffKeys, (keys, prevKeys) => {
+  if (isMobileDevice && !retained) {
+    for (const key of keys) {
+      if (!prevKeys?.includes(key)) wrappedDiffs.add(key);
+    }
+  }
   pruneWrapKeys(wrappedDiffs, keys);
   pruneWrapKeys(numberedDiffs, keys);
-});
+}, { immediate: true });
 function isDiffWrapped(i: number): boolean {
   const key = diffKeys.value[i];
   return key !== undefined && wrappedDiffs.has(key);

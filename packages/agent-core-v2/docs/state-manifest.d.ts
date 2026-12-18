@@ -27,7 +27,7 @@
 // references become '(circular)', and class instances collapse to a '(ClassName)'
 // marker — the wire shape of an entry is the JSON projection of the type here.
 //
-// Index (App: 0 keys · Workspace: 8 keys · Session: 9 keys · Agent: 62 keys)
+// Index (App: 0 keys · Workspace: 8 keys · Session: 9 keys · Agent: 64 keys)
 //   App
 //   Workspace
 //     workspaceDirs.ephemeralDirs          src/project/projectDirs/projectDirsService.ts
@@ -49,21 +49,23 @@
 //     workspaceContext.additionalDirs    src/session/workspaceContext/workspaceContextService.ts
 //     workspaceContext.workDir           src/session/workspaceContext/workspaceContextService.ts
 //   Agent
-//     agentPlugin.sessionStartRefreshPending          src/agent/plugin/agentPluginService.ts
+//     agentPlugin.sessionStartRefreshPending          src/features/plugin/agent/agentPluginService.ts
 //     agentsMdReminder.cwd                            src/agent/agentsMdReminder/agentsMdReminderService.ts
 //     agentsMdReminder.known                          src/agent/agentsMdReminder/agentsMdReminderService.ts
 //     agentsMdReminder.seeded                         src/agent/agentsMdReminder/agentsMdReminderService.ts
+//     autoReview.ancestry                             src/features/autoReview/autoReviewEvents.ts
+//     autoReview.callDecisions                        src/features/autoReview/autoReviewEvents.ts
 //     changeNotifier.snapshot                         src/agent/changeNotifier/changeNotifierOps.ts
 //     contextProjector.lastRepairSignature            src/agent/loop/requestObservation.ts
 //     environmentBinding                              src/agent/environmentBinding/environmentBindingOps.ts
 //     fileHistory                                     src/features/fileHistory/fileHistoryOps.ts
-//     fullCompaction                                  src/agent/fullCompaction/compactionOps.ts
-//     fullCompaction.activeTurnId                     src/agent/fullCompaction/fullCompactionService.ts
-//     fullCompaction.compactionCountInTurn            src/agent/fullCompaction/fullCompactionService.ts
-//     fullCompaction.consecutiveOverflowCompactions   src/agent/fullCompaction/fullCompactionService.ts
-//     fullCompaction.lastCompactedTokenCount          src/agent/fullCompaction/fullCompactionService.ts
-//     fullCompaction.observedMaxContextTokensByModel  src/agent/fullCompaction/fullCompactionService.ts
-//     fullCompaction.wireRanges                       src/agent/fullCompaction/compactionOps.ts
+//     fullCompaction                                  src/features/compaction/compactionOps.ts
+//     fullCompaction.activeTurnId                     src/features/compaction/fullCompactionService.ts
+//     fullCompaction.compactionCountInTurn            src/features/compaction/fullCompactionService.ts
+//     fullCompaction.consecutiveOverflowCompactions   src/features/compaction/fullCompactionService.ts
+//     fullCompaction.lastCompactedTokenCount          src/features/compaction/fullCompactionService.ts
+//     fullCompaction.observedMaxContextTokensByModel  src/features/compaction/fullCompactionService.ts
+//     fullCompaction.wireRanges                       src/features/compaction/compactionOps.ts
 //     interruptionReminder                            src/features/interruptionReminder/interruptionReminderOps.ts
 //     llm.requestTrace                                src/agent/loop/llmRequestOps.ts
 //     llmRequester.emittedThinkingEffortWarnings      src/agent/loop/requestObservation.ts
@@ -71,10 +73,10 @@
 //     llmRequester.lastMeasuredRequest                src/agent/loop/requestObservation.ts
 //     loop.disposing                                  src/agent/loop/loopService.ts
 //     loop.lastRequestId                              src/agent/loop/turnProjection.ts
-//     mcp.discovery                                   src/agent/mcp/mcpDiscoveryOps.ts
-//     mcp.discoveryWritesReady                        src/agent/mcp/mcpService.ts
-//     mcp.failures                                    src/agent/mcp/mcpFailureOps.ts
-//     mcp.mcpToolsByServer                            src/agent/mcp/mcpService.ts
+//     mcp.discovery                                   src/features/mcp/agent/mcpDiscoveryOps.ts
+//     mcp.discoveryWritesReady                        src/features/mcp/agent/mcpService.ts
+//     mcp.failures                                    src/features/mcp/agent/mcpFailureOps.ts
+//     mcp.mcpToolsByServer                            src/features/mcp/agent/mcpService.ts
 //     media.budgetDropped                             src/agent/media/mediaResolverService.ts
 //     media.registeredKey                             src/agent/media/mediaToolsRegistrar.ts
 //     media.resolved                                  src/agent/media/mediaResolverService.ts
@@ -84,7 +86,7 @@
 //     permissionRules                                 src/agent/permissionRules/permissionRulesOps.ts
 //     plan                                            src/features/plan/planOps.ts
 //     plan.wasActive                                  src/features/plan/injection/planModeInjection.ts
-//     pluginSessionStartSnapshot                      src/agent/plugin/agentPluginOps.ts
+//     pluginSessionStartSnapshot                      src/features/plugin/agent/agentPluginOps.ts
 //     profile.agentsMdWarning                         src/agent/profile/profileService.ts
 //     profile.emittedPluginBudgetWarnings             src/agent/profile/profileService.ts
 //     profile.emittedThinkingEffortWarnings           src/agent/profile/profileService.ts
@@ -92,7 +94,7 @@
 //     profile.managedFallbackWarnings                 src/agent/profile/profileOps.ts
 //     shellCommand.tasks                              src/agent/shellCommand/shellCommandService.ts
 //     swarm                                           src/features/swarm/swarmOps.ts
-//     task                                            src/agent/task/taskOps.ts
+//     task                                            src/features/task/agent/taskOps.ts
 //     toolDedupe.activeStep                           src/agent/toolDedupe/toolDedupeService.ts
 //     toolDedupe.activeTurnId                         src/agent/toolDedupe/toolDedupeService.ts
 //     toolDedupe.callKeyByCallId                      src/agent/toolDedupe/toolDedupeService.ts
@@ -1065,22 +1067,6 @@ export interface AgentStateSnapshot {
     readonly environmentId: string;
     readonly cwd?: string;
   } | undefined;
-  // src/agent/fullCompaction/compactionOps.ts
-  // replayable · durable — folds: FullCompactionBegin, FullCompactionCancel, FullCompactionComplete
-  'fullCompaction': /* CompactionState — packages/agent-core-v2/src/agent/fullCompaction/compactionOps.ts */ {
-    readonly phase: /* CompactionPhase — packages/agent-core-v2/src/agent/fullCompaction/compactionOps.ts */ 'completed' | 'cancelled' | 'idle' | 'running';
-  };
-  // replayable · durable — folds: ContextApplyCompaction, ContextClear
-  'fullCompaction.wireRanges': readonly /* WireLineRange — packages/agent-core-v2/src/wire/record.ts */ {
-    readonly start: number;
-    readonly end: number;
-  }[];
-  // src/agent/fullCompaction/fullCompactionService.ts
-  'fullCompaction.activeTurnId': number | undefined;
-  'fullCompaction.compactionCountInTurn': number;
-  'fullCompaction.consecutiveOverflowCompactions': number;
-  'fullCompaction.lastCompactedTokenCount': number | null;
-  'fullCompaction.observedMaxContextTokensByModel': Map<string, number>;
   // src/agent/loop/llmRequestOps.ts
   // replayable · durable — folds: LlmToolsSnapshot, LlmRequest
   'llm.requestTrace': /* LlmRequestTraceState — packages/agent-core-v2/src/agent/loop/llmRequestOps.ts */ {
@@ -1131,19 +1117,6 @@ export interface AgentStateSnapshot {
   };
   // src/agent/loop/turnProjection.ts
   'loop.lastRequestId': string | undefined;
-  // src/agent/mcp/mcpDiscoveryOps.ts
-  // replayable · durable — folds: McpToolsDiscovered
-  'mcp.discovery': /* McpDiscoveryState — packages/agent-core-v2/src/agent/mcp/mcpDiscoveryOps.ts */ {
-    readonly seen: readonly string[];
-  };
-  // src/agent/mcp/mcpFailureOps.ts
-  // replayable · durable — folds: McpServerFailed, McpServerFailureResolved
-  'mcp.failures': /* McpFailureState — packages/agent-core-v2/src/agent/mcp/mcpFailureOps.ts */ {
-    readonly open: readonly string[];
-  };
-  // src/agent/mcp/mcpService.ts
-  'mcp.discoveryWritesReady': boolean;
-  'mcp.mcpToolsByServer': Map<string, string[]>;
   // src/agent/media/mediaResolverService.ts
   'media.budgetDropped': Set<string>;
   'media.resolved': Map<string, /* ContentPart — packages/core/src/llm/message.ts */ /* TextPart — packages/core/src/llm/message.ts */ {
@@ -1220,10 +1193,10 @@ export interface AgentStateSnapshot {
   // src/agent/media/mediaToolsRegistrar.ts
   'media.registeredKey': string | undefined;
   // src/agent/permissionMode/injection/permissionModeInjection.ts
-  'permissionMode.lastMode': 'manual' | 'auto' | 'yolo' | undefined;
+  'permissionMode.lastMode': 'manual' | 'yolo' | 'auto' | undefined;
   // src/agent/permissionMode/permissionModeOps.ts
   // replayable · durable — folds: PermissionSetMode
-  'permissionMode': /* PermissionMode — packages/agent-core-v2/src/agent/permissionPolicy/types.ts */ 'manual' | 'auto' | 'yolo';
+  'permissionMode': /* PermissionMode — packages/agent-core-v2/src/agent/permissionPolicy/types.ts */ 'manual' | 'yolo' | 'auto';
   // replayable · durable — folds: PermissionSetMode
   'permissionMode.configured': boolean;
   // src/agent/permissionRules/permissionRulesOps.ts
@@ -1237,14 +1210,6 @@ export interface AgentStateSnapshot {
     }[];
     readonly sessionApprovalRulePatterns: readonly string[];
   };
-  // src/agent/plugin/agentPluginOps.ts
-  // replayable · durable — folds: PluginSessionStartEvent
-  'pluginSessionStartSnapshot': /* PluginSessionStartSnapshotState — packages/agent-core-v2/src/agent/plugin/agentPluginOps.ts */ {
-    readonly initialized: boolean;
-    readonly content?: string;
-  };
-  // src/agent/plugin/agentPluginService.ts
-  'agentPlugin.sessionStartRefreshPending': boolean;
   // src/agent/profile/profileOps.ts
   'profile.managedFallbackWarnings': Set<string>;
   // src/agent/profile/profileService.ts
@@ -1254,61 +1219,6 @@ export interface AgentStateSnapshot {
   'profile.emittedToolPatternWarnings': Set<string>;
   // src/agent/shellCommand/shellCommandService.ts
   'shellCommand.tasks': Map<string, string>;
-  // src/agent/task/taskOps.ts
-  // replayable · durable — folds: TaskStarted, TaskTerminated
-  'task': /* TaskModelState — packages/agent-core-v2/src/agent/task/taskOps.ts */ Map<string, /* AgentTaskInfo — packages/agent-core-v2/src/agent/task/types.ts */ /* QuestionTaskInfo — packages/agent-core-v2/src/agent/task/types.ts */ {
-    readonly kind: 'question';
-    readonly questionCount: number;
-    readonly toolCallId?: string;
-    readonly taskId: string;
-    readonly description: string;
-    readonly status: /* AgentTaskStatus — packages/agent-core-v2/src/agent/task/types.ts */ 'completed' | 'failed' | 'running' | 'timed_out' | 'killed' | 'lost';
-    readonly detached?: boolean;
-    readonly startedAt: number;
-    readonly endedAt: number | null;
-    readonly stopReason?: string;
-    readonly terminalNotificationSuppressed?: boolean;
-    readonly resumeReminded?: boolean;
-    readonly timeoutMs?: number;
-  } | /* ProcessTaskInfo — packages/agent-core-v2/src/agent/task/types.ts */ {
-    readonly kind: 'process';
-    readonly command: string;
-    readonly pid: number;
-    readonly exitCode: number | null;
-    readonly stopCode?: string;
-    readonly parentToolCallId?: string;
-    readonly taskId: string;
-    readonly description: string;
-    readonly status: /* AgentTaskStatus — packages/agent-core-v2/src/agent/task/types.ts */ 'completed' | 'failed' | 'running' | 'timed_out' | 'killed' | 'lost';
-    readonly detached?: boolean;
-    readonly startedAt: number;
-    readonly endedAt: number | null;
-    readonly stopReason?: string;
-    readonly terminalNotificationSuppressed?: boolean;
-    readonly resumeReminded?: boolean;
-    readonly timeoutMs?: number;
-  } | /* SubagentTaskInfo — packages/agent-core-v2/src/agent/task/types.ts */ {
-    readonly kind: 'agent';
-    readonly agentId?: string;
-    readonly subagentType?: string;
-    readonly parentToolCallId?: string;
-    readonly model?: string;
-    readonly thinkingEffort?: string;
-    readonly stopCode?: string;
-    readonly swarmIndex?: number;
-    readonly stateReason?: string;
-    readonly resultSummary?: string;
-    readonly taskId: string;
-    readonly description: string;
-    readonly status: /* AgentTaskStatus — packages/agent-core-v2/src/agent/task/types.ts */ 'completed' | 'failed' | 'running' | 'timed_out' | 'killed' | 'lost';
-    readonly detached?: boolean;
-    readonly startedAt: number;
-    readonly endedAt: number | null;
-    readonly stopReason?: string;
-    readonly terminalNotificationSuppressed?: boolean;
-    readonly resumeReminded?: boolean;
-    readonly timeoutMs?: number;
-  }>;
   // src/agent/toolDedupe/toolDedupeService.ts
   'toolDedupe.activeStep': number;
   'toolDedupe.activeTurnId': number | undefined;
@@ -1334,6 +1244,53 @@ export interface AgentStateSnapshot {
     readonly parameters: Record<string, unknown>;
     readonly disclosure?: 'deferred' | 'inline';
   }>;
+  // src/features/autoReview/autoReviewEvents.ts
+  // replayable · durable — folds: AutoReviewAncestryRecorded
+  'autoReview.ancestry': /* AutoReviewAncestry — packages/agent-core-v2/src/features/autoReview/autoReviewEvents.ts */ {
+    readonly authorization: readonly /* ReviewText — packages/agent-core-v2/src/features/autoReview/context.ts */ {
+      readonly role: 'human-instruction' | 'direct-parent-instruction' | 'constraint' | 'fact';
+      readonly replyTo?: string;
+      readonly content: readonly /* TextPart — packages/core/src/llm/message.ts */ {
+        type: 'text';
+        text: string;
+        contentType?: string;
+        meta?: /* ContentPartMeta — packages/core/src/llm/message.ts */ {
+          readonly kind?: string;
+          [key: string]: unknown;
+        };
+        passthrough?: /* PassthroughFields — packages/core/src/llm/message.ts */ {
+          [key: string]: Record<string, unknown>;
+        };
+      }[];
+    }[];
+    readonly callDecisions: Readonly<Record<string, /* ReviewCallDecision — packages/agent-core-v2/src/features/autoReview/context.ts */ {
+      readonly decision: 'approved' | 'rejected' | 'review-denied' | 'review-escalated';
+      readonly scope?: 'session';
+      readonly feedback?: string;
+    }>>;
+  } | undefined;
+  // replayable · durable · undoable — folds: ContextClear, PermissionRecordApprovalResult, AutoReviewCompleted
+  'autoReview.callDecisions': Record<string, /* ReviewCallDecision — packages/agent-core-v2/src/features/autoReview/context.ts */ {
+    readonly decision: 'approved' | 'rejected' | 'review-denied' | 'review-escalated';
+    readonly scope?: 'session';
+    readonly feedback?: string;
+  }>;
+  // src/features/compaction/compactionOps.ts
+  // replayable · durable — folds: FullCompactionBegin, FullCompactionCancel, FullCompactionComplete
+  'fullCompaction': /* CompactionState — packages/agent-core-v2/src/features/compaction/compactionOps.ts */ {
+    readonly phase: /* CompactionPhase — packages/agent-core-v2/src/features/compaction/compactionOps.ts */ 'completed' | 'cancelled' | 'idle' | 'running';
+  };
+  // replayable · durable — folds: ContextApplyCompaction, ContextClear
+  'fullCompaction.wireRanges': readonly /* WireLineRange — packages/agent-core-v2/src/wire/record.ts */ {
+    readonly start: number;
+    readonly end: number;
+  }[];
+  // src/features/compaction/fullCompactionService.ts
+  'fullCompaction.activeTurnId': number | undefined;
+  'fullCompaction.compactionCountInTurn': number;
+  'fullCompaction.consecutiveOverflowCompactions': number;
+  'fullCompaction.lastCompactedTokenCount': number | null;
+  'fullCompaction.observedMaxContextTokensByModel': Map<string, number>;
   // src/features/fileHistory/fileHistoryOps.ts
   // replayable · durable — folds: FileHistoryCheckpointed, FileHistoryTracked
   'fileHistory': /* FileHistoryState — packages/agent-core-v2/src/features/fileHistory/fileHistory.ts */ {
@@ -1361,6 +1318,19 @@ export interface AgentStateSnapshot {
     } | undefined;
     readonly consumedTurnIds: readonly number[];
   };
+  // src/features/mcp/agent/mcpDiscoveryOps.ts
+  // replayable · durable — folds: McpToolsDiscovered
+  'mcp.discovery': /* McpDiscoveryState — packages/agent-core-v2/src/features/mcp/agent/mcpDiscoveryOps.ts */ {
+    readonly seen: readonly string[];
+  };
+  // src/features/mcp/agent/mcpFailureOps.ts
+  // replayable · durable — folds: McpServerFailed, McpServerFailureResolved
+  'mcp.failures': /* McpFailureState — packages/agent-core-v2/src/features/mcp/agent/mcpFailureOps.ts */ {
+    readonly open: readonly string[];
+  };
+  // src/features/mcp/agent/mcpService.ts
+  'mcp.discoveryWritesReady': boolean;
+  'mcp.mcpToolsByServer': Map<string, string[]>;
   // src/features/plan/injection/planModeInjection.ts
   'plan.wasActive': boolean;
   // src/features/plan/planOps.ts
@@ -1370,9 +1340,72 @@ export interface AgentStateSnapshot {
     readonly id?: string;
     readonly revisionCount?: Readonly<Record<string, number>>;
   };
+  // src/features/plugin/agent/agentPluginOps.ts
+  // replayable · durable — folds: PluginSessionStartEvent
+  'pluginSessionStartSnapshot': /* PluginSessionStartSnapshotState — packages/agent-core-v2/src/features/plugin/agent/agentPluginOps.ts */ {
+    readonly initialized: boolean;
+    readonly content?: string;
+  };
+  // src/features/plugin/agent/agentPluginService.ts
+  'agentPlugin.sessionStartRefreshPending': boolean;
   // src/features/swarm/swarmOps.ts
   // replayable · durable — folds: SwarmModeEnter, SwarmModeExit
   'swarm': 'manual' | 'task' | 'tool' | null;
+  // src/features/task/agent/taskOps.ts
+  // replayable · durable — folds: TaskStarted, TaskTerminated
+  'task': /* TaskModelState — packages/agent-core-v2/src/features/task/agent/taskOps.ts */ Map<string, /* AgentTaskInfo — packages/agent-core-v2/src/features/task/agent/types.ts */ /* QuestionTaskInfo — packages/agent-core-v2/src/features/task/agent/types.ts */ {
+    readonly kind: 'question';
+    readonly questionCount: number;
+    readonly toolCallId?: string;
+    readonly taskId: string;
+    readonly description: string;
+    readonly status: /* AgentTaskStatus — packages/agent-core-v2/src/features/task/agent/types.ts */ 'completed' | 'failed' | 'running' | 'timed_out' | 'killed' | 'lost';
+    readonly detached?: boolean;
+    readonly startedAt: number;
+    readonly endedAt: number | null;
+    readonly stopReason?: string;
+    readonly terminalNotificationSuppressed?: boolean;
+    readonly resumeReminded?: boolean;
+    readonly timeoutMs?: number;
+  } | /* ProcessTaskInfo — packages/agent-core-v2/src/features/task/agent/types.ts */ {
+    readonly kind: 'process';
+    readonly command: string;
+    readonly pid: number;
+    readonly exitCode: number | null;
+    readonly stopCode?: string;
+    readonly parentToolCallId?: string;
+    readonly taskId: string;
+    readonly description: string;
+    readonly status: /* AgentTaskStatus — packages/agent-core-v2/src/features/task/agent/types.ts */ 'completed' | 'failed' | 'running' | 'timed_out' | 'killed' | 'lost';
+    readonly detached?: boolean;
+    readonly startedAt: number;
+    readonly endedAt: number | null;
+    readonly stopReason?: string;
+    readonly terminalNotificationSuppressed?: boolean;
+    readonly resumeReminded?: boolean;
+    readonly timeoutMs?: number;
+  } | /* SubagentTaskInfo — packages/agent-core-v2/src/features/task/agent/types.ts */ {
+    readonly kind: 'agent';
+    readonly agentId?: string;
+    readonly subagentType?: string;
+    readonly parentToolCallId?: string;
+    readonly model?: string;
+    readonly thinkingEffort?: string;
+    readonly stopCode?: string;
+    readonly swarmIndex?: number;
+    readonly stateReason?: string;
+    readonly resultSummary?: string;
+    readonly taskId: string;
+    readonly description: string;
+    readonly status: /* AgentTaskStatus — packages/agent-core-v2/src/features/task/agent/types.ts */ 'completed' | 'failed' | 'running' | 'timed_out' | 'killed' | 'lost';
+    readonly detached?: boolean;
+    readonly startedAt: number;
+    readonly endedAt: number | null;
+    readonly stopReason?: string;
+    readonly terminalNotificationSuppressed?: boolean;
+    readonly resumeReminded?: boolean;
+    readonly timeoutMs?: number;
+  }>;
   // src/features/toolSelect/toolSelectOps.ts
   // replayable · durable — folds: ToolSelectInitialized, ToolSelectToolsChanged
   'toolSelect': /* ToolSelectModelState — packages/agent-core-v2/src/features/toolSelect/toolSelectOps.ts */ {

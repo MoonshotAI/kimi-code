@@ -3,6 +3,7 @@ import type { IAgentLoopService, LoopNotify, LoopNotifyMessage, PromptPayload, P
 import { PromptSubmitHookSlot } from '#/agent/loop/promptSubmitHooks';
 import { createLoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
 import { runStepStarting } from '@moonshot-ai/core/hook/loop/run';
+import type { LoopState } from '@moonshot-ai/core/loop/index';
 import type { LoopHooks } from '@moonshot-ai/core/loop/contract/hook';
 import { createPolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
 import { ToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
@@ -81,7 +82,14 @@ export function makeTurn(id: number): StubTurn {
   turnControllers.set(turn, controller);
   return turn;
 }
-interface PendingEntry { readonly kind: string; readonly message?: ContextMessage; readonly onConsume?: () => void }
+interface PendingEntry {
+  readonly kind: string;
+  readonly message?: ContextMessage;
+  readonly onConsume?: () => void;
+  readonly normal?: UserMessage;
+  readonly notify?: UserMessage;
+  readonly remind?: Message;
+}
 export class StubEffectiveProfileReader {
   async applyProfile(): Promise<void> {}
   useProfile(): void {}
@@ -115,7 +123,7 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
   const batchStartingHooks: Array<LoopHooks['tool.batch-starting']> = [];
   const snapshots = new Map<string, PromptSnapshot>();
   const launchedTurns = new Map<string, Turn>();
-  let active: Turn | undefined; let nextId = typeof options.currentId === 'number' ? options.currentId : 0;
+  let active: StubTurn | undefined; let nextId = typeof options.currentId === 'number' ? options.currentId : 0;
   let releaseActiveResult: ((result: TurnResult) => void) | undefined;
   const startTurn = () => {
     const turn = makeTurn(nextId++);
@@ -127,6 +135,27 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
   };
   const hasPending = () => pending.length > 0;
   const messages: ContextMessage[] = [];
+  const admit = (input: UserMessage | PromptPayload, lane: 'normal' | 'notify') => {
+    if ('input' in input) throw new Error('client submit is not supported by this stub');
+    const turn = startTurn();
+    const id = input.attributes?.promptId ?? 'p';
+    const { attributes: _attributes, ...coreMessage } = input;
+    const message: ContextMessage = {
+      ...coreMessage,
+      origin: input.attributes?.origin as PromptOrigin | undefined,
+    };
+    pending.push({ kind: 'prompt', [lane]: input, message });
+    snapshots.set(id, {
+      id,
+      userMessageId: id,
+      createdAt: '',
+      state: 'running',
+      message,
+      turnId: turn.id,
+    });
+    launchedTurns.set(id, turn);
+    return { id };
+  };
   const stub: StubLoop = {
     _serviceBrand: undefined, hooks, launches, cancels, startTurn, batchStartingHooks,
     requester: {} as IAgentLoopService['requester'],
@@ -200,32 +229,17 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
     },
     initializeHistory: async (next) => { stub.replaceHistory(next); },
     queue: { hasPendingRequests: hasPending },
-    settleActive(result = { type: 'completed', steps: 0, truncated: false }) { releaseActiveResult?.(result); },
-    submit: ((input: UserMessage | PromptPayload) => {
-      if ('input' in input) throw new Error('client submit is not supported by this stub');
-      const turn = startTurn();
-      const id = input.attributes?.promptId ?? 'p';
-      const { attributes: _attributes, ...coreMessage } = input;
-      const message: ContextMessage = {
-        ...coreMessage,
-        origin: input.attributes?.origin as PromptOrigin | undefined,
-      };
-      pending.push({ kind: 'prompt', message });
-      snapshots.set(id, {
-        id,
-        userMessageId: id,
-        createdAt: '',
-        state: 'running',
-        message,
-        turnId: turn.id,
-      });
-      launchedTurns.set(id, turn);
-      return { id };
-    }) as StubLoop['submit'],
+    settleActive(result = { type: 'completed', steps: 0, truncated: false }) {
+      active = undefined;
+      const release = releaseActiveResult;
+      releaseActiveResult = undefined;
+      release?.(result);
+    },
+    submit: ((input: UserMessage | PromptPayload) => admit(input, 'normal')) as StubLoop['submit'],
     steer: async () => {},
     remind(...entries: readonly Message[]): void {
       for (const entry of entries) {
-        pending.push({ kind: 'message', message: contextFromHistoryEntry(entry) });
+        pending.push({ kind: 'message', message: contextFromHistoryEntry(entry), remind: entry });
       }
     },
     notifyClient: async (input: LoopNotifyMessage) => {
@@ -251,12 +265,13 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
     },
     notify: ((note: LoopNotify | LoopNotifyMessage = {}) => {
       if ('role' in note) {
-        const { id } = stub.submit(note);
+        const { id } = admit(note, 'notify');
         return { id, dropped: false, drop: () => {} };
       }
       const entry: PendingEntry = {
         kind: note.bypassMaxSteps === true ? 'handoff' : note.message !== undefined ? 'message' : 'continuation',
         message: note.message,
+        notify: { role: 'user', content: [...(note.message?.content ?? [])] },
         onConsume: note.onConsume,
       };
       pending.push(entry);
@@ -303,7 +318,22 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
     detachTool: () => {},
     suppressTaskNotifications: () => {},
     abortTool: () => {},
-    loop: { policy: createPolicyRegistry(), tryAcquireHold: () => toDisposable(() => {}) } as unknown as StubLoop['loop'],
+    loop: {
+      policy: createPolicyRegistry(),
+      tryAcquireHold: () => toDisposable(() => {}),
+      get state(): Pick<LoopState, 'status' | 'turn' | 'inbox' | 'hasPendingWork'> {
+        return {
+          status: active ? 'running' : 'idle',
+          turn: active && { id: active.id, trigger: 'normal', step: 1, bypassMaxSteps: false },
+          inbox: {
+            normal: pending.flatMap((entry) => entry.normal ? [entry.normal] : []),
+            notify: pending.flatMap((entry) => entry.notify ? [entry.notify] : []),
+            remind: pending.flatMap((entry) => entry.remind ? [entry.remind] : []),
+          },
+          hasPendingWork: active !== undefined || hasPending(),
+        };
+      },
+    } as unknown as StubLoop['loop'],
     tryAcquireHold: () => ({ kind: 'quiescence', dispose: () => {} }),
     beginPromptAdmission: () => ({ dispose: () => {} }),
     quiesceAndClose: () => Promise.resolve(),

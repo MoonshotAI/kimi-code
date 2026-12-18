@@ -3,6 +3,7 @@ import { createApp, h, nextTick, ref, type App, type Ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const clipboard = vi.hoisted(() => ({ copy: vi.fn<(text: string) => Promise<boolean>>() }));
+const unqueue = vi.hoisted(() => vi.fn<(id: string) => Promise<boolean>>(async () => true));
 const cancelScheduledCompaction = vi.hoisted(() => vi.fn<() => Promise<boolean>>(() => Promise.resolve(true)));
 
 vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => ({
@@ -45,8 +46,7 @@ vi.mock('@moonshot-ai/app-client/client', async () => {
       resolveImageUrl: (src: string) => src,
       skills: vue.ref([{ name: 'review', path: '/work/A/review/SKILL.md' }]),
       notify: vi.fn(),
-      detachTask: vi.fn(),
-      unqueue: vi.fn(),
+      unqueue,
       cancelScheduledCompaction,
     }),
     getClientApi: () => ({}),
@@ -66,7 +66,7 @@ import { useConfirmDialog, useTranscriptScroll, useTurnFolding, type TranscriptS
 import ChatPane from '../src/chat/ChatPane.vue';
 import { resetInMemorySettledSteerTurnIds } from '../src/chat/steerContinuationState';
 import { forgetCreateRuns } from '../src/worktree/createBlockMemory';
-import { getByRole, getByText, iconStub, msg, queryByRole } from './helpers/dom';
+import { getAllByRole, getByRole, getByText, iconStub, msg, queryByRole } from './helpers/dom';
 
 function turn(over: Partial<ChatTurn>): ChatTurn {
   return { id: 't1', role: 'user', no: 1, text: '', ...over } as ChatTurn;
@@ -786,21 +786,47 @@ describe('ChatPane continuous turn chrome', () => {
   });
 });
 
+async function mountPane(props: Record<string, unknown> | (() => Record<string, unknown>)): Promise<void> {
+  const read = typeof props === 'function' ? props : () => props;
+  app = createApp({ render: () => h(ChatPane, { sessionId: 's1', ...read() }) });
+  app.use(createKimiI18n({ locale: 'en' }));
+  app.provide(IconResolverKey, iconStub);
+  app.mount(host);
+  await nextTick();
+}
+
+describe('ChatPane queue actions', () => {
+  it('edits and removes the selected entries after the queue changes order', async () => {
+    const first = { id: 'first', text: 'repeat', attachmentCount: 0 };
+    const second = { ...first, id: 'second' };
+    const locked = { id: 'locked', text: 'read only', attachmentCount: 0, editable: false };
+    const queued = ref([first, locked, second]);
+    const onEditQueued = vi.fn();
+    await mountPane(() => ({ turns: [], queued: queued.value, onEditQueued }));
+    queued.value = [locked, second, first];
+    await nextTick();
+
+    getByRole(host, 'button', { name: 'read only' }).click();
+    expect(onEditQueued).not.toHaveBeenCalled();
+    const edit = getAllByRole(host, 'button', { name: msg('composer.editQueued') });
+    expect(edit).toHaveLength(2);
+    edit[1]!.click();
+    expect(onEditQueued).toHaveBeenCalledExactlyOnceWith('first');
+    expect(unqueue).not.toHaveBeenCalled();
+
+    const remove = getAllByRole(host, 'button', { name: msg('composer.remove') });
+    remove[1]!.click();
+    expect(unqueue).toHaveBeenCalledExactlyOnceWith('second');
+    expect(onEditQueued).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('ChatPane worktree creation block', () => {
   const firstPrompt = turn({ id: 'u1', text: 'Hello' });
   const reply = turn({ id: 'a1', role: 'assistant', no: 2, text: 'Hi', daemonTurnId: 1, daemonTurnState: 'completed' });
   const secondPrompt = turn({ id: 'u2', no: 3, text: 'Again' });
   const blocks = () => [...host.querySelectorAll<HTMLElement>('[data-worktree-create-block]')];
   const steerButton = () => queryByRole(host, 'button', { name: msg('composer.queueSteer') });
-
-  async function mountPane(props: Record<string, unknown> | (() => Record<string, unknown>)): Promise<void> {
-    const read = typeof props === 'function' ? props : () => props;
-    app = createApp({ render: () => h(ChatPane, { sessionId: 's1', ...read() }) });
-    app.use(createKimiI18n({ locale: 'en' }));
-    app.provide(IconResolverKey, iconStub);
-    app.mount(host);
-    await nextTick();
-  }
 
   beforeEach(() => {
     forgetCreateRuns();

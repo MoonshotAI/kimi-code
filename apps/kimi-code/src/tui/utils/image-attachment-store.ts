@@ -211,6 +211,17 @@ export class ImageAttachmentStore {
   }
 }
 
+const imageSources = new WeakMap<ImageAttachment, `data:${string}`>();
+
+export function imageSource(attachment: ImageAttachment): `data:${string}` {
+  let source = imageSources.get(attachment);
+  if (source === undefined) {
+    source = `data:${attachment.mime};base64,${Buffer.from(attachment.bytes).toString('base64')}`;
+    imageSources.set(attachment, source);
+  }
+  return source;
+}
+
 export function formatPlaceholder(id: number, width: number, height: number): string {
   return `[image #${String(id)} (${String(width)}×${String(height)})]`;
 }

@@ -8,8 +8,8 @@ import {
   PLUGIN_SYSTEM_PROMPT_MAX_BYTES,
   PluginManifestFileSchema,
   type PluginManifestFile,
-} from '#/app/plugin/manifest';
-import { normalizePluginId } from '#/app/plugin/types';
+} from '#/features/plugin/app/manifest';
+import { normalizePluginId } from '#/features/plugin/app/types';
 import { Error2 } from '#/errors';
 
 import { ManagedPolicyErrors } from './errors';

@@ -22,7 +22,7 @@ import { permissionsStore } from '../stores/permissions';
 import { agentStatesStore } from '../stores/agentStates';
 import { buildPromptContent, buildPromptMetadata } from '../lib/browserReferenceSubmission';
 import { hasUnresolvedSessionReferences, resolveSessionReferences } from '../lib/sessionReferences';
-import type { ExtendedState, PromptEnvelopeContent, SideChatTurnError } from './types';
+import type { PromptEnvelopeContent, SideChatTurnError } from './types';
 import type { ChatGateVerdict } from '../lib/chatGate';
 import { sideChatDrafts } from './sideChatDrafts';
 import { createSendFailureNotifier, PromptFailedError } from './sendFailure';
@@ -35,6 +35,8 @@ import { persistComposerDraftSnapshot } from '../lib/composerDraftLifecycle';
 import { forgetInputHistory } from '../composables/useInputHistory';
 import { defaultPanelStorage, destroyPanelBtwTab } from '../panel/panelPersistence';
 import type { ConversationPool } from '../composables/useConversations';
+import { modeStore } from '../stores/mode';
+import { sessionsStore } from '../stores/sessions';
 
 const PENDING_SIDE_CHAT_CLOSES_STORAGE_KEY = 'kimi-web.side-chat.pending-closes.v1';
 
@@ -104,7 +106,7 @@ export interface UseSideChatDeps {
   onSideChatClosed?: (sessionId: string, agentId: string) => void;
 }
 
-export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
+export function useSideChat(deps: UseSideChatDeps) {
   const {
     api,
     conversations,
@@ -174,7 +176,7 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
   }
 
   function sideChatParentOf(agentId: string): string | undefined {
-    const active = rawState.activeSessionId;
+    const active = sessionsStore().activeSessionId;
     if (active && hasSideChatTarget(active, agentId)) return active;
     for (const [sid, targets] of Object.entries(sideChatTargetBySession.value).reverse()) {
       if (targets.some((target) => target.agentId === agentId)) return sid;
@@ -219,7 +221,7 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
   }
 
   const activeSideChatTarget = computed<{ parentId: string; agentId: string } | null>(() => {
-    const sid = rawState.activeSessionId;
+    const sid = sessionsStore().activeSessionId;
     if (!sid) return null;
     const target = sideChatTargetsOfSession(sid).at(-1);
     return target ? { parentId: sid, agentId: target.agentId } : null;
@@ -288,7 +290,7 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
   });
 
   async function openSideChat(initialPrompt?: string): Promise<boolean> {
-    const parent = rawState.activeSessionId;
+    const parent = sessionsStore().activeSessionId;
     if (!parent) return false;
     const permissionMode = permissionsStore().forSession(parent);
     const existing = sideChatTargetsOfSession(parent).at(-1);
@@ -333,7 +335,7 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
   }
 
   function refusedWhileWorktreeHeld(parent: string, operation: string): boolean {
-    const session = rawState.sessions.find((candidate) => candidate.id === parent);
+    const session = sessionsStore().sessions.find((candidate) => candidate.id === parent);
     if (!sessionWorktreeHoldsPrompts(session) && !sessionWorktreeBlocksSend(session)) return false;
     const message = t('sideChat.waitsForWorktree');
     pushOperationFailure(operation, new Error(message), { sessionId: parent, message });
@@ -412,7 +414,7 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
     ]);
     adjustSubmitting(sid, agentId, 1);
     try {
-      const promptSession = rawState.sessions.find((s) => s.id === sid);
+      const promptSession = sessionsStore().sessions.find((s) => s.id === sid);
       const model = modelsStore().resolveSendModel(promptSession?.model) ?? undefined;
       const thinking = resolveThinkingForPrompt(sid, model);
       const result = await submitWithNetworkRetry(() => api().submitPrompt(sid, {
@@ -423,8 +425,8 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
         model,
         thinking,
         permissionMode,
-        planMode: rawState.planModeBySession[sid] ?? false,
-        swarmMode: rawState.swarmModeBySession[sid] ?? false,
+        planMode: modeStore().planModeBySession[sid] ?? false,
+        swarmMode: modeStore().swarmModeBySession[sid] ?? false,
       }));
       if (result.status === 'failed') throw new PromptFailedError(promptId);
       return true;
@@ -568,7 +570,7 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
       };
       return;
     }
-    const sid = rawState.activeSessionId;
+    const sid = sessionsStore().activeSessionId;
     if (!sid) return;
     for (const target of sideChatTargetsOfSession(sid)) {
       evictSideChatAgent(sid, target.agentId);

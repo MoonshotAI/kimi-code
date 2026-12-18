@@ -36,6 +36,13 @@ export const providerCatalogItemSchema = z.object({
   has_api_key: z.boolean(),
   status: providerCatalogStatusSchema,
   models: z.array(z.string()).optional(),
+  registry: z
+    .object({
+      id: z.string(),
+      url: z.string(),
+      excluded: z.array(z.string()),
+    })
+    .optional(),
 }) satisfies z.ZodType<KapProviderCatalogItem>;
 
 export const setDefaultModelResponseSchema = z.object({

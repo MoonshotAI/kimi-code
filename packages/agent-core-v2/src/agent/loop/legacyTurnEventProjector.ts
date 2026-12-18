@@ -79,7 +79,6 @@ export function subscribeLegacyTurnEvents(
   let current: StepStreamState | undefined;
   let retryPending = false;
   let lastStep: { readonly number: number; readonly outcome: StepOutcome } | undefined;
-  const streamToolIds = new Map<number | string | undefined, string>();
 
   const initialTurn = options.snapshot?.()?.turn;
   if (initialTurn !== undefined) {
@@ -266,7 +265,6 @@ export function subscribeLegacyTurnEvents(
             });
             return;
           case 'function':
-            streamToolIds.set(part._streamIndex, part.id);
             options.onEvent({
               type: 'tool.call.delta',
               time: envelope.time,
@@ -278,7 +276,7 @@ export function subscribeLegacyTurnEvents(
             });
             return;
           case 'tool_call_part': {
-            const toolCallId = streamToolIds.get(part.index);
+            const toolCallId = part.toolCallId;
             if (toolCallId === undefined) return;
             options.onEvent({
               type: 'tool.call.delta',
@@ -317,7 +315,6 @@ export function subscribeLegacyTurnEvents(
         return;
       }
       case 'llm.retry': {
-        streamToolIds.clear();
         if (activeTurnId !== event.turnId) return;
         if (current?.uuid !== undefined) {
           options.onEvent({
@@ -358,7 +355,6 @@ export function subscribeLegacyTurnEvents(
         return;
       }
       case 'step.ended': {
-        streamToolIds.clear();
         retryPending = false;
         if (activeTurnId !== event.turnId) return;
         current = undefined;
@@ -379,7 +375,6 @@ export function subscribeLegacyTurnEvents(
       case 'turn.ended': {
         turnMessage = undefined;
         turnTrigger = undefined;
-        streamToolIds.clear();
         retryPending = false;
         current = undefined;
         stepIds.clear();

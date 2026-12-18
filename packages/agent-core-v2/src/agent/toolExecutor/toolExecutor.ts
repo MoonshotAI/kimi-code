@@ -15,7 +15,7 @@ import type {
   ToolResultSettleHook,
 } from '@moonshot-ai/core/tool/types';
 import type { LLMRequestTrace } from '#/agent/loop/requestObservation';
-import type { AgentTaskFields } from '#/agent/task/handler';
+import type { AgentTaskFields } from '#/features/task/agent/handler';
 import type { ToolExecutionOrigin } from '#/tool/toolContract';
 
 import type { AgentToolPrepared, AgentToolPreparation, AgentToolResultFields } from './toolPrepared';

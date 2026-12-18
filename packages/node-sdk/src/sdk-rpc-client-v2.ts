@@ -139,12 +139,12 @@ import { workDirToPin } from '@moonshot-ai/agent-core-v2/session/workspaceContex
 import { ContextClear } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
 import { IEventDispatcher } from '@moonshot-ai/agent-core-v2/state/eventDispatcher';
 import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
-import { agentTaskInfo } from '@moonshot-ai/agent-core-v2/agent/task/handler';
+import { agentTaskInfo } from '@moonshot-ai/agent-core-v2/features/task/agent/handler';
 import type { PromptPredictionCancelReason } from '@moonshot-ai/agent-core-v2/features/promptPrediction/promptPrediction';
 import { AgentStatusUpdated } from '@moonshot-ai/agent-core-v2/features/usage/agent/usageEvents';
 import { ITowerRateLimitService } from '@moonshot-ai/agent-core-v2/features/tower/towerRateLimit';
 import { readTowerStatusSummary } from '@moonshot-ai/agent-core-v2/features/tower/sandbox/ops/statusReader';
-import { loadMcpServers } from '@moonshot-ai/agent-core-v2/app/mcpConfig/configLoader';
+import { loadMcpServers } from '@moonshot-ai/agent-core-v2/features/mcp/app/mcpConfig/configLoader';
 import { IGitService } from '@moonshot-ai/agent-core-v2/app/git/git';
 import { IWorktreeService } from '@moonshot-ai/agent-core-v2/features/worktree/app/worktree';
 import type { FsSuggestRequest, FsSuggestResponse, FsSuggestStreamEvent } from '@moonshot-ai/agent-core-v2/project/projectFs/fs';
@@ -343,6 +343,7 @@ import type {
   ListSessionsOptions,
   McpManagedServerInfo,
   McpServerConfig,
+  ResumeGoalInput,
   McpServerInfo,
   McpServerLocator,
   McpStartupMetrics,
@@ -1201,14 +1202,16 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    */
   override async removeProvider(providerId: string): Promise<KimiConfig> {
     await this.configReady;
-    const [providers, models, defaultModel, defaultProvider] = await Promise.all([
+    const [providers, providerRegistries, models, defaultModel, defaultProvider] = await Promise.all([
       this.klient.global.config.inspect<Record<string, unknown>>('providers'),
+      this.klient.global.config.inspect<Record<string, unknown>>('providerRegistries'),
       this.klient.global.config.inspect<Record<string, Record<string, unknown>>>('models'),
       this.klient.global.config.inspect<string>('defaultModel'),
       this.klient.global.config.inspect<string>('defaultProvider'),
     ]);
     const plan = planProviderRemoval({
       providers: providers.userValue,
+      providerRegistries: providerRegistries.userValue,
       models: models.userValue,
       defaultModel: defaultModel.userValue,
       defaultProvider: defaultProvider.userValue,
@@ -1218,6 +1221,9 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       providers: plan.providers,
       models: plan.models,
     };
+    if (plan.providerRegistries !== undefined) {
+      sections['providerRegistries'] = plan.providerRegistries;
+    }
     if (plan.clearDefaultModel) {
       sections['defaultModel'] = undefined;
     }
@@ -2613,12 +2619,11 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   /**
    * Facade (`agentLoopService.submit`). The launch result (`{turn_id}`, or
    * `undefined` when the prompt queued behind a running turn) is dropped —
-   * v1's RPC returns void. The pre-provider surface matches v1: the metadata
-   * update (title/lastPrompt) runs through the same shared helpers before the
-   * turn launches, and a model-less turn fails asynchronously exactly like
-   * v1's. One enqueue-semantics gap vs v1, pinned in the migration tracker:
-   * v1 drops a prompt submitted while a turn is active (error event only)
-   * where v2 queues it FIFO.
+   * v1's RPC returns void. The pre-provider surface matches v1: title/lastPrompt
+   * follow the prompt once the engine consumes it, and a model-less turn fails
+   * asynchronously exactly like v1's. One enqueue-semantics gap vs v1, pinned
+   * in the migration tracker: v1 drops a prompt submitted while a turn is
+   * active (error event only) where v2 queues it FIFO.
    */
   override async prompt(input: SessionPromptRpcInput): Promise<void> {
     await this.withStaleReload(input.sessionId, async () => {
@@ -2908,9 +2913,13 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     return agent.accessor.get(IAgentGoalService).pauseGoal();
   }
 
-  override async resumeGoal(input: SessionIdRpcInput): Promise<GoalSnapshot> {
+  override async resumeGoal(input: SessionIdRpcInput & ResumeGoalInput): Promise<GoalSnapshot> {
     const agent = await this.agentScope(input.sessionId);
-    return agent.accessor.get(IAgentGoalService).resumeGoal();
+    return agent.accessor.get(IAgentGoalService).resumeGoal({
+      reason: input.reason,
+      continueIfPaused: input.continueIfPaused,
+      continueIfBlocked: input.continueIfBlocked,
+    });
   }
 
   override async cancelGoal(input: SessionIdRpcInput): Promise<GoalSnapshot> {

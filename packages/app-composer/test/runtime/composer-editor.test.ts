@@ -111,7 +111,7 @@ describe('leading slash command decorations', () => {
   });
 
   it('highlights a command the submit path reaches past a leading newline', () => {
-    expect(highlightedSource('\n/clear')).toBe('/clear');
+    expect(highlightedSource('\n/undo')).toBe('/undo');
     expect(highlightedSource('\n\n  /compact')).toBe('/compact');
   });
 
@@ -120,7 +120,7 @@ describe('leading slash command decorations', () => {
   });
 
   it('highlights a no-argument command whose only trailing token is an attachment pill', () => {
-    expect(highlightedSource(`/clear ${fileLink('aaaaaaaa')}`, true)).toBe('/clear');
+    expect(highlightedSource(`/undo ${fileLink('aaaaaaaa')}`, true)).toBe('/undo');
     expect(highlightedSource(`/new ${fileLink('aaaaaaaa')}`, true)).toBe('/new');
   });
 

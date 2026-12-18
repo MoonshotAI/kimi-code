@@ -8,6 +8,7 @@ import { expect, test as base } from 'vitest';
 
 import { READ_IMAGE_BYTE_BUDGET } from '#/agent/media/image-compress';
 import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
+import { mp4WithDuration } from '../../agent/media/stubs';
 import {
   configServices,
   permissionModeServices,
@@ -406,6 +407,47 @@ test('uploads a full_resolution image above the baseline inline ceiling untouche
       { id: 'file-0', filename: 'large.png', fileContentType: 'image/png', state: 'stored' },
     ]);
     expect(afterRead.rawBody).toContain('"url":"ms://file-0"');
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test('omits the older video from the wire request when two read videos exceed 500 seconds in total', async ({ agent, model }) => {
+  agent.configure({ modelCapabilities: visionCapabilities });
+  const tempDir = mkdtempSync(join(tmpdir(), 'read-media-video-duration-'));
+  try {
+    const firstPath = join(tempDir, 'first.mp4');
+    const secondPath = join(tempDir, 'second.mp4');
+    writeFileSync(firstPath, mp4WithDuration(300, 1));
+    writeFileSync(secondPath, mp4WithDuration(300, 2));
+
+    model.script(call('ReadMediaFile', { path: firstPath }), say('saw first'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'read the first clip' }] });
+    expect(await agent.untilTurnEnd()).toContainEqual(completed);
+    expect(model.requests('main')[1]!.rawBody).toContain('"url":"ms://file-0"');
+
+    model.expectCacheBreak('video duration budget omits the older clip once total duration exceeds 500 seconds', { at: 'history' });
+    model.script(call('ReadMediaFile', { path: secondPath }), say('saw second'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'read the second clip' }] });
+    expect(await agent.untilTurnEnd()).toContainEqual(completed);
+
+    const afterSecond = model.requests('main')[3]!;
+    expect(afterSecond.rawBody).not.toContain('"url":"ms://file-0"');
+    expect(afterSecond.rawBody).toContain('"url":"ms://file-1"');
+    expect(afterSecond.texts('tool').join('\n')).toContain(
+      '[video omitted: total video duration per request exceeds the 500s limit.',
+    );
+    expect(model.uploads()).toMatchObject([
+      { id: 'file-0', filename: 'first.mp4', fileContentType: 'video/mp4', state: 'stored' },
+      { id: 'file-1', filename: 'second.mp4', fileContentType: 'video/mp4', state: 'stored' },
+    ]);
+
+    model.script(say('still have second'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'summarize the clips' }] });
+    expect(await agent.untilTurnEnd()).toContainEqual(completed);
+    const followUp = model.requests('main')[4]!;
+    expect(followUp.rawBody).not.toContain('"url":"ms://file-0"');
+    expect(followUp.rawBody).toContain('"url":"ms://file-1"');
   } finally {
     rmSync(tempDir, { recursive: true, force: true });
   }

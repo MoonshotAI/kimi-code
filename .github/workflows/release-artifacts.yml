@@ -129,9 +129,7 @@ jobs:
           pnpm exec vitest run --config tests/scenarios/vitest.nightly.config.ts --reporter=default --reporter=./scripts/vitest-nightly-results.mjs
       - name: Install a virtual display and the libraries Electron and VS Code need
         if: ${{ !cancelled() && runner.os == 'Linux' && (inputs.vscode || inputs.desktop) }}
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-upgrade xvfb libgtk-3-0 libgbm1 libasound2t64
+        run: bash scripts/test-infra/install-desktop-deps.sh
       # VS Code stable runs on Linux only. What the extension host offers does
       # not depend on the system, and elsewhere stable fails for reasons outside
       # the extension: on macOS @vscode/test-electron 2.5.2 starts

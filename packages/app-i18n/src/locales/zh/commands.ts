@@ -1,7 +1,5 @@
 export default {
   new: { desc: '创建新会话' },
-  clear: { desc: '清空并新建会话' },
-  login: { desc: '在浏览器中登录 Kimi' },
   plan: { desc: '切换计划模式 开/关' },
   swarm: { desc: '切换 swarm 模式；/swarm <任务> 直接在 swarm 下执行' },
   tower: { desc: '切换 tower 模式；/tower <base 分支> 以指定 base 分支开启' },
@@ -27,6 +25,5 @@ export default {
     done: '会话导出完成。',
     tooLarge: '会话数据超过导出大小限制,可在终端用 CLI 导出:kimi export {sessionId} -o session.zip',
   },
-  status: { desc: '查看会话状态' },
   undo: { desc: '撤销上一条消息' },
 };

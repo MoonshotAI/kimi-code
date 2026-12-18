@@ -75,13 +75,9 @@ function conversations(entry: (sessionId: string, agentId: string) => Conversati
 function panelClient(extra: Record<string, unknown>) {
   return {
     activeSessionId: ref<string | null>('session-1'),
-    activeWorkspaceId: ref<string | null>(null),
     findBashCommandForTask: () => undefined,
     getFileUrl: (id: string) => `file://${id}`,
     getSessionMediaUrl: (sid: string, id: string) => `media://${sid}/${id}`,
-    loadGitStatus: vi.fn(async () => {}),
-    loadFileDiff: vi.fn(async () => {}),
-    clearFileDiff: vi.fn(),
     startSessionAndOpenSideChat: vi.fn(async () => null),
     openSideChatOn: vi.fn(async () => ({ target: null, sent: false })),
     closeSideChat: vi.fn(),

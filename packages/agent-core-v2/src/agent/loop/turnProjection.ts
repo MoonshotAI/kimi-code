@@ -13,7 +13,7 @@ import type {
   TurnInterruptedEvent,
   TurnStartedEvent as TurnStartedTelemetryEvent,
 } from '#/app/telemetry/events';
-import type { IPluginService } from '#/app/plugin/plugin';
+import type { IPluginService } from '#/features/plugin/app/plugin';
 import type { ILogService } from '#/_base/log/log';
 import type { IAgentStateService } from '#/agent/state/agentState';
 import type { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -45,7 +45,7 @@ import type { AssistantMessage, Message, UserMessage } from '@moonshot-ai/core/l
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { ContextSpliced } from '#/agent/contextMemory/contextEvents';
 import { contextFromHistoryEntry, EMPTY_LOOP_PROMPT } from './history';
-import { AgentErrorEvent } from '#/agent/mcp/mcpEvents';
+import { AgentErrorEvent } from '#/features/mcp/agent/mcpEvents';
 import type { TurnEndedCommit } from './journal';
 import { turnInterruptReason, type TurnReplyModel } from './turnOps';
 import { ErrorCodes, Error2, fromErrorPayload, isCodedError, isError2, toKimiErrorPayload } from '#/errors';

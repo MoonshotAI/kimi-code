@@ -16,6 +16,7 @@ import type {
   AddProviderModelInput,
   AppCatalogProvider,
   AppConfig,
+  AppConfigPatch,
   AppUiPreferences,
   EditableTextFile,
   AppHost,
@@ -1953,6 +1954,10 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return { deleted: id };
   }
 
+  async deleteProviderRegistry(id: string): Promise<void> {
+    await this.http.delete<null>(`/provider_registries/${encodeURIComponent(id)}`);
+  }
+
   async listCatalogProviders(): Promise<AppCatalogProvider[]> {
     const data = await this.http.get<{ items: WireCatalogProvider[] }>('/catalog/providers');
     return data.items.map(toAppCatalogProvider);
@@ -2038,7 +2043,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return toAppConfig(data);
   }
 
-  async setConfig(patch: Partial<AppConfig>): Promise<AppConfig> {
+  async setConfig(patch: AppConfigPatch): Promise<AppConfig> {
     const wirePatch: Record<string, unknown> = {};
     const keyMap: Partial<Record<keyof AppConfig, string>> = {
       providers: 'providers',
@@ -2495,6 +2500,7 @@ function toWireProviderModel(model: AddProviderModelInput): WireCreateProviderMo
   if (model.protocol !== undefined) wire.protocol = model.protocol;
   if (model.maxOutputSize !== undefined) wire.max_output_size = model.maxOutputSize;
   if (model.supportEfforts !== undefined) wire.support_efforts = model.supportEfforts;
+  if (model.offEffort !== undefined) wire.off_effort = model.offEffort;
   if (model.adaptiveThinking !== undefined) wire.adaptive_thinking = model.adaptiveThinking;
   return wire;
 }

@@ -34,6 +34,10 @@ const sessionInfoHeadingSource = readFileSync(
   resolve(__dirname, '../../src/renderer/components/chat/session-info-heading.css'),
   'utf8',
 );
+const markdownWideTableStyle = readFileSync(
+  resolve(__dirname, '../../../../packages/app-components/src/chat/markdown-wide-table.css'),
+  'utf8',
+);
 
 const store = vi.hoisted(() => ({
   rows: vi.fn(),
@@ -1129,8 +1133,10 @@ describe('Wide table session info layout', () => {
     { name: 'ChatPane', source: chatPaneSource },
     { name: 'TurnFold', source: turnFoldSource },
   ])('keeps the expanded minimum width within its maximum in $name', ({ source }) => {
-    expect(source).toContain('min-width: min(100%, var(--md-table-wide-width));');
+    expect(source).toContain('<style scoped src="./markdown-wide-table.css"></style>');
     expect(source).not.toContain('--chat-table-inline-reserve');
+    expect(markdownWideTableStyle).toContain('min-width: min(100%, var(--md-table-wide-width));');
+    expect(markdownWideTableStyle).not.toContain('--chat-table-inline-reserve');
   });
 
   it('lets expanded tables and their actions escape the open fold clip boundary', () => {

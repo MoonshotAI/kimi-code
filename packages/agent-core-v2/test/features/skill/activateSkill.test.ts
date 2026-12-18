@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { deferred } from '@moonshot-ai/testkit/fixtures';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -7,6 +7,7 @@ import { IEventBus } from '#/app/event/eventBus';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { PromptCompleted, PromptStarted, PromptSubmitted } from '#/agent/prompt/promptEvents';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
+import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 
 import { call, reply, say } from '@moonshot-ai/testkit/model';
@@ -544,17 +545,21 @@ describe('skill session title metadata', () => {
 
 describe('promptWithSkills admission cancellation', () => {
   for (const directed of [false, true]) {
-    testWithSkills(`cancels an admitted skill prompt during metadata update (directed=${directed})`, async ({ agent, model }) => {
+    testWithSkills(`cancels an admitted skill prompt while the skill catalog is loading (directed=${directed})`, async ({ agent, model }) => {
       await agent.restorePersisted();
       const loop = agent.get(IAgentLoopService);
-      const metadata = agent.get(ISessionMetadata);
+      const catalog = agent.get(ISessionSkillCatalog);
+      await catalog.ready;
+      const loaded = catalog.ready;
       const entered = deferred();
       const release = deferred();
       const promptId = directed ? 'skill-directed' : 'skill-admitting';
-      const update = vi.spyOn(metadata, 'applyPromptMetadata').mockImplementation(async () => {
-        entered.resolve();
-        await release.promise;
-        return false;
+      Object.defineProperty(catalog, 'ready', {
+        get: () => {
+          entered.resolve();
+          return release.promise;
+        },
+        configurable: true,
       });
       try {
         const launching = agent.rpc.promptWithSkills({
@@ -579,7 +584,7 @@ describe('promptWithSkills admission cancellation', () => {
         await agent.expectResumeMatches();
       } finally {
         release.resolve();
-        update.mockRestore();
+        Object.defineProperty(catalog, 'ready', { value: loaded, configurable: true, writable: true });
       }
     });
   }

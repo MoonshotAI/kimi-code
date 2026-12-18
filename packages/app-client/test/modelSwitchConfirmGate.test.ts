@@ -123,7 +123,8 @@ async function freshGate(options: { config?: unknown; effortConfig?: unknown } =
   const { initClientApi: initFreshClientApi } = await import('../src/client/api');
   initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
   stubEventConnection();
-  const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+  const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+  startKimiClient();
   const { modelsStore } = await import('../src/stores/models');
   const { sessionsStore } = await import('../src/stores/sessions');
   const { configStore } = await import('../src/stores/config');

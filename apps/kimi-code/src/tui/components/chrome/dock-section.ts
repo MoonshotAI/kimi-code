@@ -7,6 +7,7 @@ import {
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
+import { setLegacyUserSelect } from '@moonshot-ai/pi-tui/dom';
 
 import { CHROME_GUTTER } from '#/tui/constant/rendering';
 import { currentTheme } from '#/tui/theme';
@@ -148,6 +149,7 @@ export abstract class DockSection extends VStack {
         this.scrollRangeIntoView(range.start, range.end);
       },
     });
+    setLegacyUserSelect(this.bodyScroll, 'contain');
     this.addChild(padded(view('head')), { shrink: 0 });
     this.addChild(this.bodyScroll, { shrink: 1, minSize: 0, maxSize: layout.maxBodyRows });
     this.addChild(padded(view('foot')), { shrink: 0 });

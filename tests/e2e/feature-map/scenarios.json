@@ -82,6 +82,7 @@
     {"file": "conversation/multi-line-prompt-reaches-the-model-as-typed.spec.ts", "features": ["19", "38", "A02", "A12", "C12", "K032", "K046", "K107", "T61"]},
     {"file": "conversation/quit-during-turn-keeps-the-prompt.spec.ts", "features": ["38", "A02", "C12", "K032", "K046"]},
     {"file": "conversation/recalls-earlier-prompts-after-restart.spec.ts", "features": ["26"]},
+    {"file": "conversation/recalls-the-prompt-that-started-the-conversation.spec.ts", "features": ["26"]},
     {"file": "conversation/reopening-with-an-unfinished-background-task-waits-for-the-user.spec.ts", "features": ["38", "A02", "C12", "K032", "K046", "L18"]},
     {"file": "conversation/side-question-stays-out-of-the-conversation.spec.ts", "features": ["38", "41", "C12", "K032", "K046", "K119", "T12"]},
     {"file": "conversation/tools-work-after-two-restarts.spec.ts", "features": ["32", "38", "44", "A02", "A14", "A18", "A19", "C12", "K032", "K046", "K104", "L03", "L06", "T56", "T57"]},

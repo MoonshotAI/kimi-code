@@ -16,8 +16,8 @@ import type { Environment, EnvironmentCapability, EnvironmentStatus } from '#/en
 import { ENVIRONMENT_PATHS } from '#/environment/environmentDefaults';
 import { stubAgentEnvironment } from '../../environment/stubs';
 import { normalizeAgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
-import { IPluginService } from '#/app/plugin/plugin';
-import type { EnabledPluginSystemPrompt } from '#/app/plugin/types';
+import { IPluginService } from '#/features/plugin/app/plugin';
+import type { EnabledPluginSystemPrompt } from '#/features/plugin/app/types';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
 import type { SkillCatalog } from '#/features/skill/catalog/types';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';

@@ -1,5 +1,6 @@
 import { IInstantiationService } from '#/_base/di/instantiation';
 import { Service } from '#/_base/di/service';
+import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { AutoModeApprovePermissionPolicyService } from '#/agent/permissionPolicy/policies/auto-mode-approve';
 import { AutoModeAskUserQuestionDenyPermissionPolicyService } from '#/agent/permissionPolicy/policies/auto-mode-ask-user-question-deny';
@@ -18,6 +19,7 @@ import { UserConfiguredDenyPermissionPolicyService } from '#/agent/permissionPol
 import { YoloModeApprovePermissionPolicyService } from '#/agent/permissionPolicy/policies/yolo-mode-approve';
 import {
   IAgentPermissionPolicyService,
+  type PermissionPolicyEvaluateOptions,
   type PermissionPolicyEvaluation,
 } from './permissionPolicy';
 import type {
@@ -36,20 +38,19 @@ export class AgentPermissionPolicyService
 
   constructor(
     @IInstantiationService private readonly instantiation: IInstantiationService,
-    @IBootstrapService bootstrap: IBootstrapService,
+    @IAgentPermissionModeService private readonly modeService: IAgentPermissionModeService,
+    @IBootstrapService private readonly bootstrap: IBootstrapService,
   ) {
     super();
     this.policies = [
       this.instantiation.createInstance(ManagedRulePermissionPolicyService),
       this.instantiation.createInstance(AutoModeAskUserQuestionDenyPermissionPolicyService),
       this.instantiation.createInstance(UserConfiguredDenyPermissionPolicyService),
-      ...(bootstrap.args.nonInteractive
-        ? []
-        : [this.instantiation.createInstance(DangerousCommandAskPermissionPolicyService)]),
-      this.instantiation.createInstance(AutoModeApprovePermissionPolicyService),
       this.instantiation.createInstance(SessionApprovalHistoryPermissionPolicyService),
+      this.instantiation.createInstance(AutoModeApprovePermissionPolicyService),
       this.instantiation.createInstance(UserConfiguredAskPermissionPolicyService),
       this.instantiation.createInstance(UserConfiguredAllowPermissionPolicyService),
+      this.instantiation.createInstance(DangerousCommandAskPermissionPolicyService),
       this.instantiation.createInstance(SensitiveFileAccessAskPermissionPolicyService),
       this.instantiation.createInstance(GitControlPathAccessAskPermissionPolicyService),
       this.instantiation.createInstance(YoloModeApprovePermissionPolicyService),
@@ -62,11 +63,22 @@ export class AgentPermissionPolicyService
 
   async evaluate(
     context: PermissionPolicyContext,
+    options?: PermissionPolicyEvaluateOptions,
   ): Promise<PermissionPolicyEvaluation | undefined> {
     let fallbackReason: PermissionPolicyEvaluationState['fallbackReason'];
     for (const policy of this.policies) {
-      const state: PermissionPolicyEvaluationState | undefined =
-        fallbackReason === undefined ? undefined : { fallbackReason };
+      const mode = options?.mode ?? this.modeService.mode;
+      if (
+        policy.name === 'dangerous-command-ask' &&
+        this.bootstrap.args.nonInteractive === true &&
+        mode === 'yolo'
+      ) {
+        continue;
+      }
+      const state: PermissionPolicyEvaluationState = {
+        mode,
+        ...(fallbackReason === undefined ? {} : { fallbackReason }),
+      };
       const decision = await policy.evaluate(context, state);
       if (decision === undefined) continue;
       if (decision.kind === 'pass') {

@@ -40,6 +40,7 @@ import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMo
 import { toPermissionPolicyContext } from '#/agent/permissionPolicy/context';
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { IAgentShellCommandService } from '#/agent/shellCommand/shellCommand';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService, type AgentToolDecisionContext } from '#/agent/toolExecutor/toolExecutor';
 import { rejectToolCall, type AgentToolResultData } from '#/agent/toolExecutor/toolResult';
@@ -47,7 +48,7 @@ import { toolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';
 import { parseToolCallArguments } from '#/tool/tool-args-parse';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import { WAIT_FOR_FLAG_ID } from '#/agent/tools/task/task-wait/flag';
+import { WAIT_FOR_FLAG_ID } from '#/features/task/tools/task-wait/flag';
 import { type UsageRecordedContext } from '#/features/usage/agent/usage';
 import { IConfigService } from '#/app/config/config';
 import { IEventBus } from '#/app/event/eventBus';
@@ -217,8 +218,10 @@ interface GoalEffectState {
   readonly turnObjectiveRevisions: Map<number, number>;
   objectiveRevision: number;
   readonly exhaustedTurnBudgetGoals: Map<number, string>;
+  readonly pausedGoalTurns: Set<number>;
   liveWallClockStartedAt?: number;
   resumeContinuation?: ResumeContinuation;
+  resumeAfterShell?: string;
 }
 
 interface GoalActorContext {
@@ -417,7 +420,13 @@ async function resumeGoal(context: GoalOperationContext, input: ResumeGoalInput 
   if (!shouldContinue) return snapshot;
   const budgetBlocked = blockIfBudgetReached(context, requireState(context));
   if (budgetBlocked !== null) return budgetBlocked;
-  if (canLaunchContinuation(context)) {
+  if (
+    context.effects.liveTurnId === undefined &&
+    context.effects.pendingContinuation === undefined &&
+    context.runtime.get(IAgentShellCommandService).hasForegroundCommand()
+  ) {
+    context.effects.resumeAfterShell = state.goalId;
+  } else if (canLaunchContinuation(context)) {
     try {
       await context.runtime.get(IAgentLoopService).ready();
       launchContinuationTurn(context, state.goalId);
@@ -425,10 +434,33 @@ async function resumeGoal(context: GoalOperationContext, input: ResumeGoalInput 
       await settleGoalAfterContinuationFailure(context, error, state.goalId);
       throw error;
     }
-  } else if (continuePaused && context.effects.liveTurnId !== undefined) {
+  } else if (
+    continuePaused &&
+    context.effects.liveTurnId !== undefined &&
+    context.effects.pausedGoalTurns.has(context.effects.liveTurnId)
+  ) {
     context.effects.resumeContinuation = { turnId: context.effects.liveTurnId, goalId: state.goalId };
   }
   return snapshot;
+}
+
+async function continueAfterShell(context: GoalOperationContext): Promise<void> {
+  const goalId = context.effects.resumeAfterShell;
+  if (goalId === undefined) return;
+  if (context.runtime.get(IAgentShellCommandService).hasForegroundCommand()) return;
+  if (!isActiveGoal(context, goalId)) {
+    context.effects.resumeAfterShell = undefined;
+    return;
+  }
+  if (!canLaunchContinuation(context)) return;
+  context.effects.resumeAfterShell = undefined;
+  if (blockIfBudgetReached(context, requireState(context)) !== null) return;
+  try {
+    await context.runtime.get(IAgentLoopService).ready();
+    launchContinuationTurn(context, goalId);
+  } catch (error) {
+    await settleGoalAfterContinuationFailure(context, error, goalId);
+  }
 }
 
 async function setBudgetLimits(context: GoalOperationContext,
@@ -555,6 +587,7 @@ function incrementGoalTurn(context: GoalOperationContext, goalId?: string): Goal
 
 function handleTurnLaunched(context: GoalOperationContext, turnId: number, origin: PromptOrigin): void {
   context.effects.liveTurnId = turnId;
+  context.effects.resumeAfterShell = undefined;
   context.effects.goalTurnTargets.delete(turnId);
   context.effects.exhaustedTurnBudgetGoals.delete(turnId);
   const pending = context.effects.pendingContinuation;
@@ -729,6 +762,7 @@ function clearTurnTracking(
   context.effects.goalTurnTargets.delete(turnId);
   context.effects.turnObjectiveRevisions.delete(turnId);
   context.effects.exhaustedTurnBudgetGoals.delete(turnId);
+  context.effects.pausedGoalTurns.delete(turnId);
   return { goalId, lifecycleGoalId, starterTurn };
 }
 
@@ -883,6 +917,7 @@ function clearInternal(context: GoalOperationContext,
 ): void {
   if (context.runtime.getState().goal === null) return;
   context.effects.resumeContinuation = undefined;
+  context.effects.resumeAfterShell = undefined;
   cancelPendingContinuation(context, opts.preserveLiveContinuation === true);
   context.runtime.send({ type: 'goal.deadline.clear' });
   context.effects.liveWallClockStartedAt = undefined;
@@ -908,6 +943,16 @@ function applyLifecycle(context: GoalOperationContext,
     context.effects.liveWallClockStartedAt = context.runtime.get(IGoalDeadlineScheduler).now();
   } else if (state.status === 'active') {
     context.effects.resumeContinuation = undefined;
+    context.effects.resumeAfterShell = undefined;
+    const liveTurnId = context.effects.liveTurnId;
+    if (
+      status === 'paused' &&
+      liveTurnId !== undefined &&
+      (context.effects.goalDrivenTurns.has(liveTurnId) ||
+        context.effects.pendingContinuation?.turnId === liveTurnId)
+    ) {
+      context.effects.pausedGoalTurns.add(liveTurnId);
+    }
     cancelPendingContinuation(context,
       opts.preserveLiveContinuation === true,
       opts.cancellationReason,
@@ -1203,6 +1248,10 @@ function createGoalEffectHandlers(runtime: AgentActorContext<GoalRuntimeState>) 
       applyLifecycle(context, state, 'paused', 'Paused after agent closed', 'runtime');
     },
     turnStarted: (turnId: number, origin: PromptOrigin) => { handleTurnLaunched(context, turnId, origin); },
+    foregroundCommandFinished: () => {
+      if (context.effects.resumeAfterShell === undefined) return;
+      void continueAfterShell(context);
+    },
     usageRecorded: (usage: UsageRecordedContext) => {
       if (usage.agent === runtime.agent) handleUsageRecorded(context, usage);
     },
@@ -1225,6 +1274,7 @@ function createGoalEffectHandlers(runtime: AgentActorContext<GoalRuntimeState>) 
         toPermissionPolicyContext(decisionContext),
         {
           kind: 'ask',
+          reviewable: 'never',
           resolveApproval: (approval) => {
             if (approval.decision !== 'approved') return undefined;
             const mode = toGoalStartReviewPermissionMode(approval.selectedLabel);
@@ -1284,6 +1334,7 @@ const goalEffects = fromCallback(({
       reminderOf(input.runtime),
       input.runtime.get(IAgentLoopService),
     ));
+    disposables.push(input.runtime.get(IAgentShellCommandService).onDidFinishForegroundCommand(handlers.foregroundCommandFinished));
     disposables.push(input.runtime.get(ISessionUsageService).onDidRecord(handlers.usageRecorded));
     const loop = input.runtime.get(IAgentLoopService);
     disposables.push(
@@ -1352,6 +1403,7 @@ const goalActorLogic = setup({
       turnObjectiveRevisions: new Map(),
       objectiveRevision: 0,
       exhaustedTurnBudgetGoals: new Map(),
+      pausedGoalTurns: new Set(),
     },
     runtime: input,
   }),

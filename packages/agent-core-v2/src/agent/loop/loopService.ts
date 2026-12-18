@@ -32,12 +32,12 @@ import {
 } from '#/app/managedPolicy/managedPolicy';
 import { credentialRecovery } from '@moonshot-ai/core/llm/policy/credentials';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { agentTaskInfo } from '#/agent/task/handler';
-import { IAgentTaskHistoryService } from '#/agent/task/taskService';
-import { IAgentTaskLifecycleBridge, type AgentTaskLifecycleBridge } from '#/agent/task/taskLifecycle';
-import { TERMINAL_STATUSES } from '#/agent/task/types';
-import { IAgentTaskOutputService, taskNotificationId } from '#/agent/task/taskOutput';
-import { restoreTaskCompletions } from '#/agent/task/completionRestore';
+import { agentTaskInfo } from '#/features/task/agent/handler';
+import { IAgentTaskHistoryService } from '#/features/task/agent/taskService';
+import { IAgentTaskLifecycleBridge, type AgentTaskLifecycleBridge } from '#/features/task/agent/taskLifecycle';
+import { TERMINAL_STATUSES } from '#/features/task/agent/types';
+import { IAgentTaskOutputService, taskNotificationId } from '#/features/task/agent/taskOutput';
+import { restoreTaskCompletions } from '#/features/task/agent/completionRestore';
 import { completionMessage as coreCompletionMessage, type ToolCompletionInput } from '@moonshot-ai/core/loop/tool/outcome';
 import { IConfigService } from '#/app/config/config';
 import {
@@ -93,13 +93,12 @@ import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IFileService } from '#/app/file/fileService';
 import { IEventService } from '#/app/event/event';
-import { IPluginService } from '#/app/plugin/plugin';
+import { IPluginService } from '#/features/plugin/app/plugin';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
-import { applyPromptMetadataUpdate } from '#/session/sessionMetadata/promptMetadata';
-import { promptMetadataTextFromContentParts } from '#/agent/prompt/promptMetadataText';
+import { recordPromptVisibility } from '#/session/sessionMetadata/promptMetadata';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
@@ -971,39 +970,24 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   }
 
   private async submitClient(payload: PromptPayload): Promise<PromptLaunchResult | undefined> {
-    const text = promptMetadataTextFromContentParts(payload.input);
-    const rejectIfBusy = payload.rejectIfBusy === true;
-    const admission = this.beginPromptAdmission(payload.promptId);
-    let id: string;
-    let acceptedAs: LoopSubmitResult['acceptedAs'];
-    try {
-      if (!rejectIfBusy) await this.updatePromptMetadata(text);
-      if (rejectIfBusy && !this.canDispatchImmediately()) {
-        throw new Error2(ErrorCodes.TURN_AGENT_BUSY, 'another turn is already in progress');
-      }
-      ({ id, acceptedAs } = this.submit({
-        role: 'user',
-        content: [...payload.input],
-        attributes: { promptId: payload.promptId, origin: { kind: 'user' } },
-      }));
-    } finally {
-      admission.dispose();
+    if (payload.rejectIfBusy === true && !this.canDispatchImmediately()) {
+      throw new Error2(ErrorCodes.TURN_AGENT_BUSY, 'another turn is already in progress');
     }
-    if (admission.cancellation !== undefined) this.cancel({ promptId: id }, admission.cancellation);
-    if (rejectIfBusy) {
-      await this.updatePromptMetadata(text).catch((error: unknown) => {
-        this.logger.warn('failed to update metadata for an accepted prompt', { error });
-      });
-    }
+    const { id, acceptedAs } = this.submit({
+      role: 'user',
+      content: [...payload.input],
+      attributes: { promptId: payload.promptId, origin: { kind: 'user' } },
+    });
+    this.recordPromptVisibility();
     if (acceptedAs === 'queue') return undefined;
     return this.launchResult(id);
   }
 
   async notifyClient(input: LoopNotifyMessage): Promise<SteerResult> {
     this.telemetry.track2('input_steer', { parts: input.content.length });
-    await this.updatePromptMetadata(promptMetadataTextFromContentParts(input.content));
     const steerable = this.loop.state.status === 'running';
     const { id, acceptedAs } = steerable ? this.sendNow(input) : this.submit(input);
+    this.recordPromptVisibility();
     const initial = this.promptSnapshot(id)!;
     if (acceptedAs === 'queue') {
       return { prompt_id: id, created_at: initial.createdAt, state: 'queued', steered: false };
@@ -1028,14 +1012,14 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     };
   }
 
-  private async updatePromptMetadata(text: string | undefined): Promise<void> {
+  private recordPromptVisibility(): void {
     if (this.scopeContext.agentId !== MAIN_AGENT_ID) return;
-    await applyPromptMetadataUpdate({
+    void recordPromptVisibility({
       metadata: this.metadata,
       eventService: this.eventService,
       sessionId: this.sessionContext.sessionId,
       clientKind: visibilityClientKind(this.bootstrap.clientKind),
-    }, text);
+    });
   }
 
   private async launchResult(id: string): Promise<PromptLaunchResult | undefined> {

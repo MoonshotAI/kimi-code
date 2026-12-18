@@ -28,7 +28,7 @@
     {
       "run": "node scripts/checks/app-boundaries.mjs",
       "in": "package.json#scripts.lint",
-      "why": "Desktop and Web UI must compose business hooks instead of calling API or IPC directly, Pinia stores must stay isolated, and app-* packages must not self-import barrels or create new runtime cycles; this check freezes existing violations per file so refactoring only ratchets them down."
+      "why": "Desktop and Web UI must compose business hooks instead of calling API or IPC directly, Pinia stores must stay isolated, app-* packages must not self-import barrels or create new runtime cycles, and the legacy useKimiWebClient facade may only lose lines and fields; this check freezes existing violations per file so refactoring only ratchets them down."
     },
     {
       "run": "node scripts/checks/contract-boundaries.mjs",

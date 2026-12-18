@@ -20,7 +20,6 @@ import {
   ISessionMetadata,
   ISessionSkillCatalog,
   isUserActivatableSkillType,
-  promptMetadataTextFromContentParts,
   ProfileError,
   type ContextMessage,
   type PromptOrigin,
@@ -30,7 +29,7 @@ import {
   ISessionContext,
   reloadOnStale,
   resumeSessionById,
-  applyPromptMetadataUpdate,
+  recordPromptVisibility,
   Error2,
   ErrorCodes,
   isError2,
@@ -598,13 +597,6 @@ export async function runPromptSubmission(
       const parts = contentToCoreParts(resolvedContent);
       const clientMetadata = body.metadata === undefined ? undefined : [structuredClone(body.metadata)];
       if (body.skills !== undefined) {
-        if (body.agent_id !== undefined && body.agent_id !== MAIN_AGENT_ID) {
-          await applyPromptMetadataUpdate({
-            metadata: session.accessor.get(ISessionMetadata),
-            eventService: core.accessor.get(IEventService),
-            sessionId: session_id,
-          }, promptMetadataTextFromContentParts(parts, clientMetadata));
-        }
         const settlement = watchPromptSettlements(resolved.events);
         let result: PromptWithSkillsResult;
         try {
@@ -646,15 +638,14 @@ export async function runPromptSubmission(
           ...(turnId === undefined ? {} : { turn_id: turnId }),
         };
       }
-      await applyPromptMetadataUpdate({
-        metadata: session.accessor.get(ISessionMetadata),
-        eventService: core.accessor.get(IEventService),
-        sessionId: session_id,
-        clientKind:
-          body.agent_id === undefined || body.agent_id === MAIN_AGENT_ID
-            ? visibilityClientKind(clientKind ?? core.accessor.get(IBootstrapService).clientKind)
-            : undefined,
-      }, promptMetadataTextFromContentParts(parts, clientMetadata));
+      if (body.agent_id === undefined || body.agent_id === MAIN_AGENT_ID) {
+        void recordPromptVisibility({
+          metadata: session.accessor.get(ISessionMetadata),
+          eventService: core.accessor.get(IEventService),
+          sessionId: session_id,
+          clientKind: visibilityClientKind(clientKind ?? core.accessor.get(IBootstrapService).clientKind),
+        });
+      }
       const entry = {
         role: 'user' as const,
         content: parts,

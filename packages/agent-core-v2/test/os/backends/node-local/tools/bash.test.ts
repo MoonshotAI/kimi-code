@@ -9,7 +9,7 @@ import {
   type AgentTaskOutputSnapshot,
   type AgentTaskStatus,
   AgentTaskPersistence,
-} from '#/agent/task/task';
+} from '#/features/task/agent/task';
 import { userCancellationReason } from '#/_base/utils/abort';
 import { Event } from '#/_base/event';
 import type { IConfigService } from '#/app/config/config';
@@ -18,7 +18,6 @@ import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import { getShellPathBridge } from '#/_base/execEnv/shellPathBridge';
 import { stubWorkspaceContext } from '../../../../session/workspaceContext/stub-workspace-context';
 import { stubAgentEnvironment } from '../../../../environment/stubs';
-import type { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { type ISessionContext, makeSessionContext } from '#/session/sessionContext/sessionContext';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
@@ -37,7 +36,7 @@ import {
   channelsByService,
   channelsByTool,
   createTaskChannel,
-} from '../../../../agent/task/stubs';
+} from '../../../../features/task/stubs';
 import { memoryOutputStore } from '@moonshot-ai/core/tool/output-store';
 import {
   isToolDetachAck,
@@ -48,8 +47,8 @@ import { splitSettledToolContent } from '#/agent/toolExecutor/toolResult';
 import { settledToolNote, toolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';
 import { prepareNativeTool } from '../../../../tools/fixtures/execute-tool';
 import type { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { AgentTaskRequestService, AgentTaskService } from '#/agent/task/taskService';
-import { createTaskCompletionEntry, IAgentTaskOutputService } from '#/agent/task/taskOutput';
+import { AgentTaskRequestService, AgentTaskService } from '#/features/task/agent/taskService';
+import { createTaskCompletionEntry, IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 
 const posixEnv: IHostEnvironment = {
   _serviceBrand: undefined,
@@ -388,15 +387,6 @@ async function executeTool(
   }
 }
 
-function stubToolPolicy(
-  isToolActive: (name: string) => boolean = () => true,
-): IAgentToolPolicyService {
-  return {
-    _serviceBrand: undefined,
-    isToolActive,
-  } as unknown as IAgentToolPolicyService;
-}
-
 function stubConfig(values: Record<string, unknown> = {}): IConfigService {
   return {
     _serviceBrand: undefined,
@@ -409,7 +399,6 @@ function bashTool(
   env: IHostEnvironment = createTestEnv(),
   ctx: ISessionContext = createTestCtx(),
   background: IAgentTaskService = createTaskChannel().service,
-  toolPolicy: IAgentToolPolicyService = stubToolPolicy(),
   config: IConfigService = stubConfig(),
 ): BashTool {
   const channel = channelsByService.get(background)!;
@@ -429,7 +418,7 @@ function bashTool(
     },
   );
   const environment = stubAgentEnvironment(backend, { workDir: ctx.cwd });
-  const tool = new BashTool(environment, ctx, stubWorkspaceContext(ctx.cwd), channel.toolExecutor, channel.outputs, toolPolicy, config);
+  const tool = new BashTool(environment, ctx, stubWorkspaceContext(ctx.cwd), channel.toolExecutor, channel.outputs, config);
   channel.raw.addExecute(tool);
   channelsByTool.set(tool, channel);
   return tool;
@@ -470,7 +459,6 @@ describe('BashTool', () => {
         stubWorkspaceContext(ctx.cwd),
         channel.toolExecutor,
         channel.outputs,
-        stubToolPolicy(),
         stubConfig(),
         new BashParserService(),
       );
@@ -695,7 +683,6 @@ describe('BashTool', () => {
       shadow,
       channel.toolExecutor,
       channel.outputs,
-      stubToolPolicy(),
       stubConfig(),
     );
     channel.raw.addExecute(tool);
@@ -865,7 +852,6 @@ describe('BashTool', () => {
         createTestEnv(),
         createTestCtx(),
         createTaskChannel().service,
-        stubToolPolicy(),
         stubConfig({ task: { bashAutoBackgroundOnTimeout: false } }),
       );
 
@@ -890,7 +876,6 @@ describe('BashTool', () => {
       createTestEnv(),
       createTestCtx(),
       createTaskChannel().service,
-      stubToolPolicy(),
       stubConfig({ task: { bashAutoBackgroundOnTimeout: false } }),
     );
 
@@ -1104,17 +1089,17 @@ describe('BashTool', () => {
     expect(result.spill?.suffix).toContain('Command failed with exit code: 1.');
   });
 
-  it('omits the TaskOutput hint from the spill suffix when background tools are disabled', async () => {
+  it('includes the TaskOutput hint in the spill suffix when output is persisted', async () => {
     const fullOutput = 'short line\n'.repeat(6_000);
     const { runner } = createTestRunner(processWithOutput({ stdout: fullOutput }));
     const { service } = createTaskChannel();
-    const tool = bashTool(runner, createTestEnv(), createTestCtx(), service, stubToolPolicy(() => false));
+    const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
 
     const result = await executeTool(tool, context({ command: 'flood', timeout: 60 }));
 
     expect(result.spill?.outputPath).toContain('/tasks/');
     expect(result.spill?.suffix).toContain('task_id:');
-    expect(result.spill?.suffix).not.toContain('TaskOutput');
+    expect(result.spill?.suffix).toContain('TaskOutput(task_id=');
   });
 
   it('rejects empty-string commands at the schema layer', () => {
@@ -1152,24 +1137,21 @@ describe('BashTool', () => {
     expect(args[1]).toBe("cd '/workspace' && ls 2>nul");
   });
 
-  it('disables background execution when TaskList is inactive even if TaskOutput/TaskStop are active', async () => {
-    const { runner, exec } = createTestRunner(processWithOutput());
-    const tool = bashTool(
+  it('documents foreground and background execution and aligns timeout guidance with config', () => {
+    const { runner } = createTestRunner(processWithOutput());
+    const defaultTool = bashTool(runner);
+    expect(defaultTool.description).toContain('run_in_background=true');
+    expect(defaultTool.description).toContain('moved to the background instead of being killed');
+
+    const killOnTimeout = bashTool(
       runner,
       createTestEnv(),
       createTestCtx(),
       createTaskChannel().service,
-      stubToolPolicy((name) => name !== 'TaskList'),
+      stubConfig({ task: { bashAutoBackgroundOnTimeout: false } }),
     );
-
-    const result = await executeTool(
-      tool,
-      context({ command: 'sleep 10', run_in_background: true, description: 'watch' }),
-    );
-
-    expect(result).toMatchObject({ isError: true });
-    expect(result.output).toContain('Background execution is not available');
-    expect(exec).not.toHaveBeenCalled();
+    expect(killOnTimeout.description).toContain('run_in_background=true');
+    expect(killOnTimeout.description).toContain('A foreground command that hits its timeout is killed.');
   });
 
   it('resolves the detach timeout from the bashTaskTimeoutS config', async () => {
@@ -1183,7 +1165,6 @@ describe('BashTool', () => {
         createTestEnv(),
         createTestCtx(),
         service,
-        stubToolPolicy(),
         stubConfig(configValues),
       );
 
@@ -1200,7 +1181,7 @@ describe('BashTool', () => {
       return fields?.task?.timeoutMs;
     }
 
-    await expect(detachTimeoutMsFor({})).resolves.toBe(600_000);
+    await expect(detachTimeoutMsFor({})).resolves.toBe(0);
     await expect(detachTimeoutMsFor({ task: { bashTaskTimeoutS: 30 } })).resolves.toBe(30_000);
     await expect(detachTimeoutMsFor({ background: { bashTaskTimeoutS: 45 } })).resolves.toBe(
       45_000,
@@ -1221,7 +1202,6 @@ describe('BashTool display cwd', () => {
       stubWorkspaceContext(workDir),
       createTaskChannel().toolExecutor,
       {} as never,
-      {} as unknown as IAgentToolPolicyService,
       {} as unknown as IConfigService,
     );
   }
@@ -1265,7 +1245,6 @@ describe('BashTool spawn cwd', () => {
       stubWorkspaceContext(workDir),
       channel.toolExecutor,
       channel.outputs,
-      stubToolPolicy(),
       stubConfig(),
     );
     channel.raw.addExecute(tool);
@@ -1372,7 +1351,7 @@ describe('BashTool background mode', () => {
     await running;
   });
 
-  it('applies the background timeout when a foreground command is detached', async () => {
+  it('does not apply a default timeout when a foreground command is detached', async () => {
     vi.useFakeTimers();
     try {
       const { proc } = pendingProcess();
@@ -1393,7 +1372,8 @@ describe('BashTool background mode', () => {
       expect(service.getTask(task.taskId)?.status).toBe('running');
 
       await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
-      expect(service.getTask(task.taskId)?.status).toBe('timed_out');
+      expect(service.getTask(task.taskId)?.status).toBe('running');
+      expect(proc.kill).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
     }
@@ -1424,6 +1404,10 @@ describe('BashTool background mode', () => {
       expect(taskId).toBeDefined();
       expect(service.getTask(taskId!)).toMatchObject({ status: 'running', detached: true });
 
+      await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+      expect(proc.kill).not.toHaveBeenCalled();
+      expect(service.getTask(taskId!)?.status).toBe('running');
+
       (proc.stdout as PassThrough).write('after timeout\n');
       finish(0);
       const completed = service.wait(taskId!);
@@ -1435,11 +1419,11 @@ describe('BashTool background mode', () => {
     }
   });
 
-  it('does not recommend disabled task tools when a foreground command is detached', async () => {
+  it('guides the model not to poll when a foreground command is detached', async () => {
     const { proc, finish } = pendingProcess();
     const { runner } = createTestRunner(proc);
     const { service } = createTaskChannel();
-    const tool = bashTool(runner, createTestEnv(), createTestCtx(), service, stubToolPolicy(() => false));
+    const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
 
     const running = executeTool(tool, context({ command: 'sleep 10', timeout: 60 }));
     await vi.waitFor(() => {
@@ -1451,10 +1435,9 @@ describe('BashTool background mode', () => {
     const result = await running;
 
     expect(result.output).toContain(`task_id: ${task.taskId}`);
+    expect(result.output).toContain('detached_by_user: true');
     expect(result.output).toContain('You will be automatically notified when it completes');
-    expect(result.output).toContain('do NOT wait or poll');
-    expect(result.output).not.toContain('TaskOutput');
-    expect(result.output).not.toContain('TaskStop');
+    expect(result.output).toContain('do NOT wait, poll, or call TaskOutput on it');
 
     finish();
     await expect(service.wait(task.taskId)).resolves.toMatchObject({
@@ -1628,11 +1611,11 @@ describe('BashTool background mode', () => {
     await expect(service.wait(task.taskId)).resolves.toMatchObject({ status: 'completed' });
   });
 
-  it('omits the TaskOutput hint from the truncation notice when task tools are disabled', async () => {
+  it('includes the TaskOutput hint in the truncation notice when detached output is truncated', async () => {
     const { proc, finish } = pendingProcess();
     const { runner } = createTestRunner(proc);
     const { service } = createTaskChannel();
-    const tool = bashTool(runner, createTestEnv(), createTestCtx(), service, stubToolPolicy(() => false));
+    const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
 
     const running = executeTool(tool, context({ command: 'flood', timeout: 60 }));
     await vi.waitFor(() => {
@@ -1651,41 +1634,10 @@ describe('BashTool background mode', () => {
     const output = result.output as string;
     expect(output).toContain('foreground output truncated: 60000 characters');
     expect(output).toContain('only the first 50000 are shown');
-    expect(output).toContain('you will be automatically notified when it completes');
-    expect(output).not.toContain('TaskOutput');
+    expect(output).toContain(`use TaskOutput(task_id="${task.taskId}") to read the full output`);
 
     finish();
     await expect(service.wait(task.taskId)).resolves.toMatchObject({ status: 'completed' });
-  });
-
-  it('requires background tools to be enabled and description for background commands', async () => {
-    const proc = processWithOutput();
-    const { runner, exec } = createTestRunner(proc);
-    const backgroundDisabled = bashTool(
-      runner,
-      createTestEnv(), createTestCtx(),
-      createTaskChannel().service,
-      stubToolPolicy(() => false),
-    );
-
-    const unavailable = await executeTool(
-      backgroundDisabled,
-      context({ command: 'sleep 10', run_in_background: true, description: 'watch' }),
-    );
-    expect(unavailable).toMatchObject({ isError: true });
-    expect(unavailable.output).toContain('Background execution is not available');
-    expect(exec).not.toHaveBeenCalled();
-
-    const { service } = createTaskChannel();
-    const withService = bashTool(runner, createTestEnv(), createTestCtx(), service);
-    const missingDescription = await executeTool(
-      withService,
-      context({ command: 'sleep 10', run_in_background: true }),
-    );
-
-    expect(missingDescription).toMatchObject({ isError: true });
-    expect(missingDescription.output).toContain('description is required');
-    expect(exec).not.toHaveBeenCalled();
   });
 
   it('registers background commands and returns a task id', async () => {
@@ -1824,7 +1776,7 @@ describe('BashTool background mode', () => {
     }
   });
 
-  it('timeout-stops a background task after the default 10 minute deadline', async () => {
+  it('does not timeout-stop a background task after the default 10 minute mark', async () => {
     vi.useFakeTimers();
     try {
       const proc = processThatNeverExits();
@@ -1837,12 +1789,39 @@ describe('BashTool background mode', () => {
         context({
           command: 'sleep 999',
           run_in_background: true,
-          description: 'default deadline',
+          description: 'no default deadline',
         }),
       );
       expect(result).toMatchObject({ isError: false });
 
-      await vi.advanceTimersByTimeAsync(600_000);
+      await vi.advanceTimersByTimeAsync(3_600_000);
+
+      expect(proc.kill).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('timeout-stops a background task when an explicit timeout is passed', async () => {
+    vi.useFakeTimers();
+    try {
+      const proc = processThatNeverExits();
+      const { runner } = createTestRunner(proc);
+      const { service } = createTaskChannel();
+      const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
+
+      const result = await executeTool(
+        tool,
+        context({
+          command: 'sleep 999',
+          run_in_background: true,
+          description: 'explicit deadline',
+          timeout: 30,
+        }),
+      );
+      expect(result).toMatchObject({ isError: false });
+
+      await vi.advanceTimersByTimeAsync(30_000);
 
       expect(proc.kill).toHaveBeenCalledWith('SIGTERM');
     } finally {
@@ -1850,20 +1829,59 @@ describe('BashTool background mode', () => {
     }
   });
 
-  it('does not timeout-stop a background task when disable_timeout is true', async () => {
+  it('timeout-stops a background task by default when bashTaskTimeoutS is configured', async () => {
     vi.useFakeTimers();
     try {
       const proc = processThatNeverExits();
       const { runner } = createTestRunner(proc);
       const { service } = createTaskChannel();
-      const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
+      const tool = bashTool(
+        runner,
+        createTestEnv(),
+        createTestCtx(),
+        service,
+        stubConfig({ task: { bashTaskTimeoutS: 30 } }),
+      );
 
       const result = await executeTool(
         tool,
         context({
           command: 'sleep 999',
           run_in_background: true,
-          description: 'no deadline',
+          description: 'configured deadline',
+        }),
+      );
+      expect(result).toMatchObject({ isError: false });
+
+      await vi.advanceTimersByTimeAsync(30_000);
+
+      expect(proc.kill).toHaveBeenCalledWith('SIGTERM');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps a background task running past its timeout when disable_timeout is true', async () => {
+    vi.useFakeTimers();
+    try {
+      const proc = processThatNeverExits();
+      const { runner } = createTestRunner(proc);
+      const { service } = createTaskChannel();
+      const tool = bashTool(
+        runner,
+        createTestEnv(),
+        createTestCtx(),
+        service,
+        stubConfig({ task: { bashTaskTimeoutS: 60 } }),
+      );
+
+      const result = await executeTool(
+        tool,
+        context({
+          command: 'sleep 999',
+          run_in_background: true,
+          description: 'disable timeout override',
+          timeout: 30,
           disable_timeout: true,
         }),
       );
@@ -1916,29 +1934,31 @@ describe('BashTool background mode', () => {
 });
 
 describe('BashTool prompt / environment consistency', () => {
-  it('reports unavailable background using only tools the prompt documents', async () => {
+  it('references only documented task tools in the background acknowledgement', async () => {
+    const { service } = createTaskChannel();
     const { runner } = createTestRunner(processWithOutput());
-
-    const enabledTool = bashTool(runner);
+    const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
     const promptToolNames = new Set(
-      [...enabledTool.description.matchAll(/`(Task[A-Za-z]+)`/g)].map((match) => match[1]),
+      [...tool.description.matchAll(/`(Task[A-Za-z]+)`/g)].map((match) => match[1]),
     );
 
-    const tool = bashTool(runner, createTestEnv(), createTestCtx(), createTaskChannel().service, stubToolPolicy(() => false));
     const result = await executeTool(
       tool,
-      context({ command: 'sleep 10', run_in_background: true, description: 'watch' }),
+      context({ command: 'printf done', run_in_background: true, description: 'watch' }),
     );
 
-    expect(result).toMatchObject({ isError: true });
+    expect(result).toMatchObject({ isError: false });
     expect(typeof result.output).toBe('string');
-    const errorToolNames = [...(result.output as string).matchAll(/\b(Task[A-Za-z]+)\b/g)].map(
+    const outputToolNames = [...(result.output as string).matchAll(/\b(Task[A-Za-z]+)\b/g)].map(
       (match) => match[1],
     );
 
-    for (const name of errorToolNames) {
+    for (const name of outputToolNames) {
       expect(promptToolNames).toContain(name);
     }
-    expect(errorToolNames.length).toBeGreaterThan(0);
+    expect(outputToolNames.length).toBeGreaterThan(0);
+    await expect(service.wait(service.list(false)[0]!.taskId)).resolves.toMatchObject({
+      status: 'completed',
+    });
   });
 });

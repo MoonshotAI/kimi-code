@@ -17,8 +17,6 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       status: ref({ cwd: '/workspace' }),
       controlGoal: vi.fn(),
       togglePlanMode: vi.fn(),
-      cancelTask: vi.fn(),
-      dismissQuestion: vi.fn(),
     }),
   };
 });

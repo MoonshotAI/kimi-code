@@ -415,4 +415,3 @@ export function splitCompletePaths(stdoutText: string, truncatedOutput: boolean)
   }
   return text.split('\n').filter((p) => p.length > 0);
 }
-

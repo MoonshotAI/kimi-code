@@ -131,8 +131,8 @@ describe('ContextPanel live refresh', () => {
   });
 
   it.each([
-    { change: 'reloads the open item when its slot holds a different tool', edit: (item: SessionContextItemSummary) => ({ ...item, name: 'Read' }), reads: 2 },
-    { change: 'reloads the open item when its slot holds edited content', edit: (item: SessionContextItemSummary) => ({ ...item, preview: `${item.preview} edited` }), reads: 2 },
+    { change: 'reloads a changed tool in the open slot', edit: (item: SessionContextItemSummary) => ({ ...item, name: 'Read' }), reads: 2 },
+    { change: 'reloads edits in the open slot', edit: (item: SessionContextItemSummary) => ({ ...item, preview: `${item.preview} edited` }), reads: 2 },
     { change: 'keeps the open item when only its share of the measured total moves', edit: (item: SessionContextItemSummary) => ({ ...item, tokens: item.tokens + 5 }), reads: 1 },
   ])('$change', async ({ edit, reads }) => {
     const root = await mountPanel();

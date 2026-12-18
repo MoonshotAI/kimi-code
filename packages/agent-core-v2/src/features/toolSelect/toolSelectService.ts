@@ -24,9 +24,9 @@ import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { IEventBus } from '#/app/event/eventBus';
 import { IConfigService } from '#/app/config/config';
-import { DEFAULT_MCP_STARTUP_WAIT_MS, MCP_SECTION, type McpSection } from '#/app/mcpConfig/configSection';
-import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
-import { mcpToolRemovedMessage } from '#/agent/mcp/tools/mcp';
+import { DEFAULT_MCP_STARTUP_WAIT_MS, MCP_SECTION, type McpSection } from '#/features/mcp/app/mcpConfig/configSection';
+import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
+import { mcpToolRemovedMessage } from '#/features/mcp/agent/tools/mcp';
 import { sanitizeMcpNamePart } from '#/mcpCore/tool-naming';
 import { timeoutOutcome } from '#/_base/utils/promise';
 

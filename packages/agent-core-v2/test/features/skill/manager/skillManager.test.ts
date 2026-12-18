@@ -13,7 +13,7 @@ import { ILogService } from '#/_base/log/log';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { ConfigRegistry } from '#/app/config/configService';
 import { IFlagService } from '#/app/flag/flag';
-import { IPluginService } from '#/app/plugin/plugin';
+import { IPluginService } from '#/features/plugin/app/plugin';
 import { IProjectService } from '#/app/project/project';
 import { ErrorCodes } from '#/errors';
 import { FileSkillDiscovery } from '#/features/skill/catalog/fileSkillDiscovery';

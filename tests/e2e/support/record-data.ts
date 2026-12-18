@@ -2,6 +2,7 @@ import type { DirectoryChange } from '@moonshot-ai/testkit/fixtures';
 import type { FakeModel, ModelRequest, ScriptedStep } from '@moonshot-ai/testkit/model';
 import { fileURLToPath } from 'node:url';
 
+import type { DesktopShutdown } from './desktop-shutdown';
 import type { RecordingStart } from './replay';
 
 export const RECORD_DATA = 'e2e-record-data';
@@ -71,6 +72,7 @@ export interface ClosingChecks {
 }
 
 export interface RecordData {
+  readonly desktopShutdown?: readonly DesktopShutdown[];
   readonly timeOrigin: number;
   readonly launches: number;
   readonly steps: readonly StepRequests[];
