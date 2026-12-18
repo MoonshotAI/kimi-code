@@ -62,8 +62,19 @@ import type { ISessionWorkdir } from '#/session/workdir/workdir';
 import type { IEventDispatcher } from '#/state/eventDispatcher';
 import type { Message, ToolCall } from '@moonshot-ai/core/llm/message';
 import type { ThinkingEffort } from '@moonshot-ai/core/llm/request';
+import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { ClientConfigClient } from '@moonshot-ai/kimi-code-account';
-import { call, createFakeModel, httpError, say, withUsage, type FakeModel, type ScriptedStep } from '@moonshot-ai/testkit/model';
+import {
+  call,
+  createFakeModel,
+  httpError,
+  networkError,
+  say,
+  streamError,
+  withUsage,
+  type FakeModel,
+  type ScriptedStep,
+} from '@moonshot-ai/testkit/model';
 import { serviceError, startKimiServices } from '@moonshot-ai/testkit/services';
 
 import { stubLog } from '../../_base/log/stubs';
@@ -274,11 +285,13 @@ describe('SessionAutoReviewService', () => {
   let disposables: DisposableStore;
   let fakeModel: FakeModel;
   let requestedEfforts: Array<ThinkingEffort | undefined>;
+  let recordedUsages: Array<{ readonly model: string; readonly usage: TokenUsage | undefined }>;
 
   beforeEach(() => {
     disposables = new DisposableStore();
     fakeModel = createFakeModel({ checkCalls: false });
     requestedEfforts = [];
+    recordedUsages = [];
   });
 
   afterEach(async () => {
@@ -352,7 +365,11 @@ describe('SessionAutoReviewService', () => {
           return registry.createRequester(target, { ...params, endpoint: { ...params?.endpoint, fetch: fakeModel.fetch } }, execution);
         },
       } as unknown as IProviderCatalogService,
-      { record: async () => {} } as unknown as ISessionUsageService,
+      {
+        record: (async (_agent, model, usage) => {
+          recordedUsages.push({ model, usage });
+        }) satisfies ISessionUsageService['record'],
+      } as unknown as ISessionUsageService,
       { sessionId: 'session-1' } as ISessionContext,
       {
         ready: Promise.resolve(),
@@ -653,10 +670,14 @@ describe('SessionAutoReviewService', () => {
   });
 
   it('rejects a reviewer tool call', async () => {
-    const { outcome } = await execute(makeSessionService({
-      respond: () => call('Bash', { command: 'id' }),
+    const { outcome, usage } = await execute(makeSessionService({
+      respond: () => withUsage({ input: 30, output: 8, cacheRead: 12, cacheWrite: 0 }, call('Bash', { command: 'id' })),
     }));
     expect(outcome).toMatchObject({ decision: 'failed', failureReason: 'tool_call' });
+    expect(usage).toEqual({ inputOther: 30, output: 8, inputCacheRead: 12, inputCacheCreation: 0 });
+    expect(recordedUsages).toEqual([
+      { model: 'main-model', usage: { inputOther: 30, output: 8, inputCacheRead: 12, inputCacheCreation: 0 } },
+    ]);
   });
 
   it('sums usage across retried attempts and keeps the last request id', async () => {
@@ -670,7 +691,92 @@ describe('SessionAutoReviewService', () => {
     const { outcome, usage, requestId } = await execute(makeSessionService({ respond: () => replies.shift()! }));
     expect(outcome).toEqual({ decision: 'allow', risk: 'low' });
     expect(requestId).toBe('req-ok');
-    expect(usage).toMatchObject({ inputOther: 110, output: 22, inputCacheRead: 400, inputCacheCreation: 5 });
+    expect(usage).toEqual({ inputOther: 110, output: 22, inputCacheRead: 400, inputCacheCreation: 5 });
+    expect(recordedUsages).toEqual([
+      { model: 'main-model', usage: { inputOther: 10, output: 2, inputCacheRead: 0, inputCacheCreation: 0 } },
+      { model: 'main-model', usage: { inputOther: 100, output: 20, inputCacheRead: 400, inputCacheCreation: 5 } },
+    ]);
+  });
+
+  it('records partial stream usage and credential-recovery retry usage in both telemetry and session usage', async () => {
+    const midStreamReplies: ScriptedStep[] = [
+      streamError(
+        withUsage(
+          { input: 20, output: 5, cacheRead: 40, cacheWrite: 3 },
+          { ...say('{"risk":'), headers: { 'request-id': 'req-stream-fail' } },
+        ),
+        { status: 500 },
+      ),
+      httpError(400),
+    ];
+    const midStreamFailed = await execute(makeSessionService({
+      respond: () => midStreamReplies.shift()!,
+    }));
+    expect(midStreamFailed.outcome).toMatchObject({ decision: 'failed', failureReason: '4xx_client' });
+    expect(midStreamFailed.requestId).toBe('req-stream-fail');
+    expect(midStreamFailed.usage).toEqual({ inputOther: 20, output: 0, inputCacheRead: 40, inputCacheCreation: 3 });
+    expect(recordedUsages).toEqual([
+      { model: 'main-model', usage: expect.objectContaining({ inputOther: 20, output: 0, inputCacheRead: 40, inputCacheCreation: 3 }) },
+    ]);
+
+    recordedUsages = [];
+    let invalidated = 0;
+    const makeRecoverableModel = (canRecover: (error: unknown) => boolean): Model => ({
+      ...baseModel,
+      endpoint: {
+        ...baseModel.endpoint,
+        credentials: {
+          resolve: async () => ({ apiKey: invalidated === 0 ? 'expired-token' : 'refreshed-token' }),
+          canRecover,
+          invalidate: () => {
+            invalidated += 1;
+          },
+        },
+      },
+    });
+    const recoveredReplies: ScriptedStep[] = [
+      streamError(
+        withUsage(
+          { input: 15, output: 4, cacheRead: 30, cacheWrite: 2 },
+          { ...say('{"risk":'), headers: { 'request-id': 'req-expired' } },
+        ),
+        { status: 401 },
+      ),
+      withUsage(
+        { input: 100, output: 20, cacheRead: 400, cacheWrite: 5 },
+        { ...say('{"risk":"low","decision":"allow","reason":null}'), headers: { 'request-id': 'req-refreshed' } },
+      ),
+    ];
+    const recovered = await execute(makeSessionService({
+      catalogModel: makeRecoverableModel(() => invalidated === 0),
+      respond: () => recoveredReplies.shift()!,
+    }));
+    expect(invalidated).toBe(1);
+    expect(recovered.outcome).toEqual({ decision: 'allow', risk: 'low' });
+    expect(recovered.requestId).toBe('req-refreshed');
+    expect(recovered.usage).toEqual({ inputOther: 115, output: 20, inputCacheRead: 430, inputCacheCreation: 7 });
+    expect(recordedUsages).toEqual([
+      { model: 'main-model', usage: expect.objectContaining({ inputOther: 15, output: 0, inputCacheRead: 30, inputCacheCreation: 2 }) },
+      { model: 'main-model', usage: { inputOther: 100, output: 20, inputCacheRead: 400, inputCacheCreation: 5 } },
+    ]);
+
+    recordedUsages = [];
+    invalidated = 0;
+    const failedAfterRecovery: ScriptedStep[] = [
+      httpError(401, { headers: { 'request-id': 'req-401-before-network' } }),
+      networkError(),
+      networkError(),
+      networkError(),
+    ];
+    const lostNetwork = await execute(makeSessionService({
+      catalogModel: makeRecoverableModel((error) => (error as { readonly statusCode?: unknown })?.statusCode === 401),
+      respond: () => failedAfterRecovery.shift()!,
+    }));
+    expect(invalidated).toBe(1);
+    expect(lostNetwork.outcome).toMatchObject({ decision: 'failed', failureReason: 'network' });
+    expect(lostNetwork.requestId).toBe('req-401-before-network');
+    expect(lostNetwork.usage).toBeUndefined();
+    expect(recordedUsages).toEqual([]);
   });
 
   it.each([

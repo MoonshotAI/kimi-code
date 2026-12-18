@@ -33,14 +33,14 @@ import { createLlmRequesterExecution } from '@moonshot-ai/core/llm/policy/policy
 import { isRetryableError, readRetryAfterMs, retryBackoffDelay } from '@moonshot-ai/core/llm/policy/retry';
 import type { LlmModelSpec, ThinkingEffort } from '@moonshot-ai/core/llm/request';
 import type { InitializedLlmRequestPart } from '@moonshot-ai/core/llm/requester';
-import { llmErrorRequestId, type LlmOutcome } from '@moonshot-ai/core/llm/response';
+import { llmErrorRequestId, type LlmOutcome, type LlmRunEvent } from '@moonshot-ai/core/llm/response';
 import {
   modelSupportsThinking,
   modelSupportsThinkingEffort,
   normalizeRequestedThinkingEffort,
   resolveThinkingEffortForModel,
 } from '@moonshot-ai/core/llm/thinking';
-import { addUsage, usageSourceOf, type TokenUsage } from '@moonshot-ai/core/llm/usage';
+import { addUsage, toPublicUsage, usageSourceOf, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 
 import REVIEW_POLICY from './auto-review-policy.md?raw';
 import {
@@ -321,9 +321,20 @@ export class SessionAutoReviewService extends Service implements ISessionAutoRev
     deadline: DeadlineAbortSignal,
     trace: ReviewTrace,
   ): Promise<AttemptResult> {
+    let lastAttemptRecorded = false;
     let outcome: LlmOutcome;
     try {
-      outcome = await this.sendRequest(input, deadline.signal);
+      outcome = await this.sendRequest(input, deadline.signal, (event) => {
+        if (event.type === 'llm.requested') {
+          lastAttemptRecorded = false;
+          return;
+        }
+        if (event.type !== 'llm.retry') return;
+        const retryRequestId = llmErrorRequestId(event.error) ?? event.requestId;
+        trace.requestId = retryRequestId ?? trace.requestId;
+        this.recordAttemptUsage(input, trace, event.usage);
+        lastAttemptRecorded = true;
+      });
     } catch (error) {
       if (deadline.signal.aborted) return deadlineFailure(deadline);
       const mapped = llmMessageFromError(error);
@@ -331,19 +342,15 @@ export class SessionAutoReviewService extends Service implements ISessionAutoRev
       trace.requestId = llmErrorRequestId(mapped) ?? trace.requestId;
       return classifyLlmError(mapped);
     }
-    const requestId = outcome.type === 'failed'
-      ? llmErrorRequestId(outcome.error) ?? outcome.requestId
-      : outcome.requestId;
-    trace.requestId = requestId ?? trace.requestId;
-    if (outcome.usage !== undefined && usageSourceOf(outcome.usage) === 'remote') {
-      trace.usage = trace.usage === undefined ? outcome.usage : addUsage(trace.usage, outcome.usage);
+    if (!lastAttemptRecorded) {
+      const requestId = outcome.type === 'failed'
+        ? llmErrorRequestId(outcome.error) ?? outcome.requestId
+        : outcome.requestId;
+      trace.requestId = requestId ?? trace.requestId;
+      this.recordAttemptUsage(input, trace, outcome.usage);
     }
     if (outcome.type === 'aborted') return deadlineFailure(deadline);
     if (outcome.type === 'failed') return classifyFailedOutcome(outcome, deadline);
-    void this.usage.record(input.agentContext, input.binding.modelAlias, outcome.usage, {
-      type: 'operation',
-      turnId: input.turnId,
-    });
     if (outcome.message.toolCalls.length > 0) {
       return unavailable('tool_call', 'The reviewer attempted a tool call.');
     }
@@ -355,9 +362,26 @@ export class SessionAutoReviewService extends Service implements ISessionAutoRev
     return parsed.data;
   }
 
+  private recordAttemptUsage(
+    input: SessionReviewInput,
+    trace: ReviewTrace,
+    usage: TokenUsage | undefined,
+  ): void {
+    if (usage === undefined) return;
+    if (usageSourceOf(usage) === 'remote') {
+      const remote = toPublicUsage(usage);
+      trace.usage = trace.usage === undefined ? remote : addUsage(trace.usage, remote);
+    }
+    void this.usage.record(input.agentContext, input.binding.modelAlias, usage, {
+      type: 'operation',
+      turnId: input.turnId,
+    });
+  }
+
   private sendRequest(
     input: SessionReviewInput,
     signal: AbortSignal,
+    onEvent?: (event: LlmRunEvent) => void,
   ): Promise<LlmOutcome> {
     const { binding } = input;
     const model = this.providerCatalog.get(binding.modelAlias);
@@ -383,7 +407,7 @@ export class SessionAutoReviewService extends Service implements ISessionAutoRev
         retry: { maxAttemptsPerStep: 1 },
         recoveries: [credentialRecovery],
       },
-    }).generate({}, { signal });
+    }).generate({}, { signal, onEvent });
   }
 
   private acquireSlot(signal: AbortSignal): Promise<void> {
