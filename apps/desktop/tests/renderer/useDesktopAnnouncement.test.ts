@@ -1,4 +1,4 @@
-import { effectScope, nextTick, ref } from 'vue';
+import { effectScope } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DesktopAnnouncement } from '@moonshot-ai/app-core/api';
 import { useDesktopAnnouncement, type DesktopAnnouncementDeps } from '../../src/renderer/composables/useDesktopAnnouncement';
@@ -32,27 +32,21 @@ const announcement: DesktopAnnouncement = {
 let scope = effectScope();
 
 function setup(overrides: Partial<DesktopAnnouncementDeps> = {}) {
-  const startupSettled = ref(false);
-  const startupDialogSeen = ref(false);
-  const overlayOpen = ref(false);
   const openExternal = vi.fn();
-  const announcementState = scope.run(() => useDesktopAnnouncement({
+  const state = scope.run(() => useDesktopAnnouncement({
     enabled: true,
     clientVersion: '1.7.1',
-    startupSettled,
-    startupDialogSeen,
-    otherOverlayOpen: () => overlayOpen.value,
     openExternal,
     ...overrides,
   }))!;
-  return { ...announcementState, startupSettled, startupDialogSeen, overlayOpen, openExternal };
+  return { ...state, openExternal };
 }
 
-async function flush(): Promise<void> {
-  for (let i = 0; i < 5; i += 1) {
-    await nextTick();
-    await Promise.resolve();
-  }
+async function shown() {
+  const state = setup();
+  await expect(state.evaluate()).resolves.toBe(true);
+  state.show();
+  return state;
 }
 
 beforeEach(() => {
@@ -68,103 +62,45 @@ afterEach(() => {
 });
 
 describe('useDesktopAnnouncement', () => {
-  it('asks for the announcement with the desktop version once startup settles, then shows and records it', async () => {
+  it('is a candidate when the desktop version gets an announcement whose media loads', async () => {
     const state = setup();
-    await flush();
-    expect(api.getResourceConfigItem).not.toHaveBeenCalled();
 
-    state.startupSettled.value = true;
-    await flush();
+    await expect(state.evaluate()).resolves.toBe(true);
 
     expect(api.getResourceConfigItem).toHaveBeenCalledWith('desktop_announcement', '1.7.1');
     expect(preload).toHaveBeenCalledWith(announcement.media);
+    expect(state.current.value).toBeNull();
+  });
+
+  it('shows the evaluated announcement, records it and reports the impression', async () => {
+    const state = await shown();
+
     expect(state.current.value).toEqual(announcement);
     expect(api.markResourceConfigItemShown).toHaveBeenCalledWith('desktop_announcement', 'popup-1');
     expect(track).toHaveBeenCalledWith('desktop_announcement', { action: 'shown', announcement_id: 'popup-1' });
   });
 
-  it('decides only once per launch', async () => {
-    const state = setup();
-    state.startupSettled.value = true;
-    await flush();
-    state.startupSettled.value = false;
-    await flush();
-    state.startupSettled.value = true;
-    await flush();
-
-    expect(api.getResourceConfigItem).toHaveBeenCalledTimes(1);
-  });
-
-  it('stays hidden for the launch when a startup dialog appeared first', async () => {
-    const state = setup();
-    state.startupDialogSeen.value = true;
-    state.startupSettled.value = true;
-    await flush();
-
-    expect(state.current.value).toBeNull();
-    expect(api.markResourceConfigItemShown).not.toHaveBeenCalled();
-  });
-
-  it('stays hidden when a startup dialog appears while the announcement loads', async () => {
-    let finishPreload: (loaded: boolean) => void = () => {};
-    preload.mockReturnValue(new Promise<boolean>((resolve) => { finishPreload = resolve; }));
-    const state = setup();
-    state.startupSettled.value = true;
-    await flush();
-
-    state.startupDialogSeen.value = true;
-    finishPreload(true);
-    await flush();
-
-    expect(state.current.value).toBeNull();
-    expect(api.markResourceConfigItemShown).not.toHaveBeenCalled();
-  });
-
-  it('stays hidden when another dialog is open at the moment it would appear', async () => {
-    const state = setup();
-    state.overlayOpen.value = true;
-    state.startupSettled.value = true;
-    await flush();
-
-    expect(state.current.value).toBeNull();
-  });
-
-  it('stays hidden and unrecorded when the media fails to load', async () => {
-    preload.mockResolvedValue(false);
-    const state = setup();
-    state.startupSettled.value = true;
-    await flush();
-
-    expect(state.current.value).toBeNull();
-    expect(api.markResourceConfigItemShown).not.toHaveBeenCalled();
-  });
-
-  it('stays hidden when nothing is configured or the request fails', async () => {
+  it('is not a candidate when nothing is configured, the request fails or the media fails', async () => {
     api.getResourceConfigItem.mockResolvedValueOnce(null);
-    const empty = setup();
-    empty.startupSettled.value = true;
-    await flush();
-    expect(empty.current.value).toBeNull();
+    await expect(setup().evaluate()).resolves.toBe(false);
 
     api.getResourceConfigItem.mockRejectedValueOnce(new Error('offline'));
-    const failed = setup();
-    failed.startupSettled.value = true;
-    await flush();
-    expect(failed.current.value).toBeNull();
+    await expect(setup().evaluate()).resolves.toBe(false);
+
+    preload.mockResolvedValueOnce(false);
+    const mediaFailed = setup();
+    await expect(mediaFailed.evaluate()).resolves.toBe(false);
+    mediaFailed.show();
+    expect(mediaFailed.current.value).toBeNull();
   });
 
-  it('stays off outside the desktop app', async () => {
-    const state = setup({ enabled: false });
-    state.startupSettled.value = true;
-    await flush();
-
+  it('is never a candidate outside the desktop app', async () => {
+    await expect(setup({ enabled: false }).evaluate()).resolves.toBe(false);
     expect(api.getResourceConfigItem).not.toHaveBeenCalled();
   });
 
   it('opens a link button in the browser and closes', async () => {
-    const state = setup();
-    state.startupSettled.value = true;
-    await flush();
+    const state = await shown();
 
     state.clickButton(announcement.buttons[0]!);
 
@@ -179,15 +115,11 @@ describe('useDesktopAnnouncement', () => {
   });
 
   it('closes on a close button and on Esc or overlay dismiss', async () => {
-    const byButton = setup();
-    byButton.startupSettled.value = true;
-    await flush();
+    const byButton = await shown();
     byButton.clickButton(announcement.buttons[1]!);
     expect(byButton.current.value).toBeNull();
 
-    const dismissed = setup();
-    dismissed.startupSettled.value = true;
-    await flush();
+    const dismissed = await shown();
     dismissed.dismiss();
     expect(dismissed.current.value).toBeNull();
     expect(track).toHaveBeenCalledWith('desktop_announcement', {
@@ -196,9 +128,7 @@ describe('useDesktopAnnouncement', () => {
   });
 
   it('sends telemetry that matches the renderer event schema', async () => {
-    const state = setup();
-    state.startupSettled.value = true;
-    await flush();
+    const state = await shown();
     state.clickButton(announcement.buttons[0]!);
 
     for (const [event, properties] of track.mock.calls) {

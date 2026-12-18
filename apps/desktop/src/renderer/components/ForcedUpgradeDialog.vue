@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, watch } from 'vue';
+import { computed, onUnmounted, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Dialog } from '@moonshot-ai/app-ui';
 import { Markdown } from '@moonshot-ai/app-markdown';
@@ -8,7 +8,7 @@ import { configStore } from '@moonshot-ai/app-client/stores';
 import { createForcedUpgradeController, resolveForcedUpgradeChannel } from '../lib/forcedUpgrade';
 import { getKimiWebApi } from '../api';
 
-const emit = defineEmits<{ 'update:visible': [value: boolean]; 'update:settled': [value: boolean] }>();
+const emit = defineEmits<{ 'update:visible': [value: boolean] }>();
 const { t, locale } = useI18n();
 const update = useUpdateStatus();
 const config = configStore();
@@ -33,12 +33,12 @@ const controller = createForcedUpgradeController({
 const {
   phase,
   visible,
-  settled,
   minimumVersion,
   targetVersion,
   remainingSeconds,
   errorMessage,
-  start,
+  evaluate,
+  prompt,
   skip,
   upgrade,
   retry,
@@ -65,8 +65,7 @@ const skipText = computed(() => remainingSeconds.value > 0
   : t('sidebar.updateSkip'));
 
 watch(visible, (value) => emit('update:visible', value), { immediate: true });
-watch(settled, (value) => emit('update:settled', value), { immediate: true });
-onMounted(() => { void start(); });
+defineExpose({ evaluate, prompt });
 onUnmounted(dispose);
 </script>
 

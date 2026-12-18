@@ -21,6 +21,7 @@ const panelStyle = computed(() => ({ width: props.announcement.size === 'large' 
     :open="true"
     :padded="false"
     hide-close
+    topmost
     :aria-label="title"
     :panel-class="`desktop-announcement desktop-announcement--${announcement.size}`"
     :panel-style="panelStyle"

@@ -32,6 +32,7 @@ import { ModelSwitchConfirmDialog } from '@moonshot-ai/app-components';
 import LoginDialog from './components/dialogs/LoginDialog.vue';
 import GlobalFeedbackDialog from './components/feedback/GlobalFeedbackDialog.vue';
 import { useDesktopAnnouncement } from './composables/useDesktopAnnouncement';
+import { useStartupPopup } from './composables/useStartupPopup';
 import { DesktopFeedbackKey, useDesktopFeedback, type GlobalFeedbackTarget } from './composables/useDesktopFeedback';
 import ScreenshotGuidanceDialog from './components/dialogs/ScreenshotGuidanceDialog.vue';
 import ForcedUpgradeDialog from './components/ForcedUpgradeDialog.vue';
@@ -82,7 +83,7 @@ import { stripSkillPrefix, skillCommandArgs } from '@moonshot-ai/app-core/lib';
 import { TOWER_STATUS_PROMPT, TOWER_TEARDOWN_PROMPT } from '@moonshot-ai/app-core/lib';
 import { useContextInspector, useSessionMentions } from '@moonshot-ai/app-core/composables';
 import { sessionDisplayStatus, type SessionDisplayStatus } from '@moonshot-ai/app-core/lib';
-import { Icon, IconButton, StatusDot, openDialogCount } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, StatusDot } from '@moonshot-ai/app-ui';
 import { hasCustomTitleBar, hasDesktopBridge, isMacosDesktop, isWindowsDesktop } from '@moonshot-ai/app-core/lib';
 import CustomTitleBar from './components/window/CustomTitleBar.vue';
 import HistoryNavButtons from './components/window/HistoryNavButtons.vue';
@@ -1528,8 +1529,7 @@ const {
   openQuickModelMenu: (targetSid?: string) => conversationPaneRef.value?.openModelMenu(targetSid),
 });
 
-useCliSessionImportNotice({
-  enabled: computed(() => initialized.value && !showOnboarding.value),
+const cliSessionImportNotice = useCliSessionImportNotice({
   onEvent: (event) => {
     if (event === 'shown') track('cli_session_import_notice_shown', {});
     else track('cli_session_import_notice_action', { action: event });
@@ -1594,7 +1594,7 @@ type SubmitPayload = {
   forceQueue?: boolean;
 };
 const forcedUpgradeVisible = ref(false);
-const forcedUpgradeSettled = ref(false);
+const forcedUpgradeDialogRef = ref<InstanceType<typeof ForcedUpgradeDialog> | null>(null);
 const globalFeedbackTarget = ref<GlobalFeedbackTarget | null>(null);
 function feedbackSessionHost(sessionId: string): string | undefined {
   const session = sessionsStore().sessions.find(entry => entry.id === sessionId);
@@ -1639,20 +1639,24 @@ function openGlobalFeedback(source: GlobalFeedbackTarget['source']): void {
   };
 }
 
-const startupDialogSeen = ref(false);
-watch([forcedUpgradeVisible, showOnboarding, showLogin], (open) => {
-  if (open.some(Boolean)) startupDialogSeen.value = true;
-}, { immediate: true });
 const announcement = useDesktopAnnouncement({
   enabled: desktopBridge,
   clientVersion: typeof __KIMI_CLIENT_VERSION__ === 'string' ? __KIMI_CLIENT_VERSION__ : '',
-  startupSettled: computed(() =>
-    initialized.value && uiPreferencesSynced.value && forcedUpgradeSettled.value && authChecked.value),
-  startupDialogSeen,
-  otherOverlayOpen: () =>
-    interruptiveOverlayOpen.value || isConfirmOpen.value || forcedUpgradeVisible.value ||
-    globalFeedbackTarget.value !== null || openDialogCount.value > 0,
   openExternal: (url) => window.open(url, '_blank', 'noopener'),
+});
+useStartupPopup({
+  ready: computed(() => initialized.value && uiPreferencesSynced.value && authChecked.value),
+  onboarding: showOnboarding,
+  candidates: [
+    {
+      kind: 'forced-upgrade',
+      evaluate: async () => (await forcedUpgradeDialogRef.value?.evaluate()) === true,
+      show: () => forcedUpgradeDialogRef.value?.prompt(),
+      showDuringOnboarding: true,
+    },
+    { kind: 'desktop-announcement', evaluate: announcement.evaluate, show: announcement.show },
+    { kind: 'cli-session-import-notice', evaluate: cliSessionImportNotice.evaluate, show: cliSessionImportNotice.show },
+  ],
 });
 
 const anyOverlayOpen = computed<boolean>(
@@ -3120,7 +3124,7 @@ function openPr(url: string): void {
       "
     />
     <FileContextMenuHost />
-    <ForcedUpgradeDialog @update:visible="forcedUpgradeVisible = $event" @update:settled="forcedUpgradeSettled = $event" />
+    <ForcedUpgradeDialog ref="forcedUpgradeDialogRef" @update:visible="forcedUpgradeVisible = $event" />
     <DesktopAnnouncementDialog
       v-if="announcement.current.value"
       :announcement="announcement.current.value"

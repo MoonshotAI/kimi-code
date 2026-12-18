@@ -1,4 +1,4 @@
-import { shallowRef, watch, type Ref } from 'vue';
+import { shallowRef } from 'vue';
 import type { DesktopAnnouncement, DesktopAnnouncementButton } from '@moonshot-ai/app-core/api';
 import { getKimiWebApi } from '../api';
 import { preloadAnnouncementMedia } from '../lib/desktopAnnouncement';
@@ -9,42 +9,32 @@ const RESOURCE_CONFIG_NAME = 'desktop_announcement';
 export interface DesktopAnnouncementDeps {
   enabled: boolean;
   clientVersion: string;
-  startupSettled: Ref<boolean>;
-  startupDialogSeen: Ref<boolean>;
-  otherOverlayOpen: () => boolean;
   openExternal: (url: string) => void;
 }
 
 export function useDesktopAnnouncement(deps: DesktopAnnouncementDeps) {
   const current = shallowRef<DesktopAnnouncement | null>(null);
-  let decided = false;
+  let ready: { id: string; announcement: DesktopAnnouncement } | null = null;
 
-  function blocked(): boolean {
-    return deps.startupDialogSeen.value || deps.otherOverlayOpen();
-  }
-
-  async function decide(): Promise<void> {
-    if (blocked()) return;
+  async function evaluate(): Promise<boolean> {
+    if (!deps.enabled) return false;
     const item = await getKimiWebApi()
       .getResourceConfigItem(RESOURCE_CONFIG_NAME, deps.clientVersion)
       .catch(() => null);
-    if (item === null || blocked()) return;
+    if (item === null) return false;
     const announcement = item.content as unknown as DesktopAnnouncement;
-    if (!(await preloadAnnouncementMedia(announcement.media)) || blocked()) return;
-    current.value = announcement;
-    void getKimiWebApi().markResourceConfigItemShown(RESOURCE_CONFIG_NAME, item.id).catch(() => {});
-    track('desktop_announcement', { action: 'shown', announcement_id: item.id });
+    if (!(await preloadAnnouncementMedia(announcement.media))) return false;
+    ready = { id: item.id, announcement };
+    return true;
   }
 
-  watch(
-    deps.startupSettled,
-    (settled) => {
-      if (!deps.enabled || decided || !settled) return;
-      decided = true;
-      void decide();
-    },
-    { immediate: true },
-  );
+  function show(): void {
+    if (ready === null || current.value !== null) return;
+    const { id, announcement } = ready;
+    current.value = announcement;
+    void getKimiWebApi().markResourceConfigItemShown(RESOURCE_CONFIG_NAME, id).catch(() => {});
+    track('desktop_announcement', { action: 'shown', announcement_id: id });
+  }
 
   function close(closeMethod: 'button' | 'dismiss'): void {
     const announcement = current.value;
@@ -69,5 +59,5 @@ export function useDesktopAnnouncement(deps: DesktopAnnouncementDeps) {
     close('dismiss');
   }
 
-  return { current, clickButton, dismiss };
+  return { current, evaluate, show, clickButton, dismiss };
 }

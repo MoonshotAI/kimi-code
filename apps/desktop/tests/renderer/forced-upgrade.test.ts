@@ -34,6 +34,13 @@ function setup(overrides: { checkVersion?: string; minimum?: string } = {}) {
   };
 }
 
+async function settle(): Promise<void> {
+  for (let i = 0; i < 5; i += 1) {
+    await nextTick();
+    await Promise.resolve();
+  }
+}
+
 describe('forced upgrade controller', () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.clearAllMocks(); vi.useRealTimers(); });
@@ -94,33 +101,33 @@ describe('forced upgrade controller', () => {
     controller.dispose();
   });
 
-  it('settles once the policy check finishes, whether or not it prompts', async () => {
-    const prompting = setup({ minimum: '1.2.0' });
-    expect(prompting.controller.settled.value).toBe(false);
-    await prompting.controller.start();
-    expect(prompting.controller.phase.value).toBe('prompt');
-    expect(prompting.controller.settled.value).toBe(true);
-    prompting.controller.dispose();
+  it('evaluates the policy without prompting until asked', async () => {
+    const required = setup({ minimum: '1.2.0' });
+    await expect(required.controller.evaluate()).resolves.toBe(true);
+    expect(required.controller.phase.value).toBe('idle');
+    required.controller.prompt();
+    expect(required.controller.phase.value).toBe('prompt');
+    required.controller.dispose();
 
     const current = setup({ minimum: '1.0.0' });
-    await current.controller.start();
-    expect(current.controller.phase.value).toBe('idle');
-    expect(current.controller.settled.value).toBe(true);
+    await expect(current.controller.evaluate()).resolves.toBe(false);
     current.controller.dispose();
   });
 
-  it('counts as settled from the start when forced upgrades are unsupported', () => {
+  it('is never required when forced upgrades are unsupported', async () => {
+    const fetchPolicy = vi.fn(async () => ({ desktopMinVersion: '9.0.0' }));
     const controller = createForcedUpgradeController({
       currentVersion: '1.1.0',
       supported: false,
       ready: ref(true),
       status: ref<UpdateStatus>({ state: 'idle' }),
-      fetchPolicy: async () => null,
+      fetchPolicy,
       check: async () => ({ outcome: 'latest' }),
       download: vi.fn(),
       install: vi.fn(),
     });
-    expect(controller.settled.value).toBe(true);
+    await expect(controller.evaluate()).resolves.toBe(false);
+    expect(fetchPolicy).not.toHaveBeenCalled();
     controller.dispose();
   });
 
@@ -144,17 +151,15 @@ describe('forced upgrade controller', () => {
       install: vi.fn(),
     });
 
-    await controller.start();
+    const required = controller.evaluate();
+    await Promise.resolve();
     expect(fetchPolicy).not.toHaveBeenCalled();
-    expect(controller.phase.value).toBe('idle');
 
     channel.value = 'stable';
     ready.value = true;
-    await nextTick();
-    await Promise.resolve();
 
+    await expect(required).resolves.toBe(true);
     expect(fetchPolicy).toHaveBeenCalledOnce();
-    expect(controller.phase.value).toBe('prompt');
     expect(controller.minimumVersion.value).toBe('1.2.0');
     controller.dispose();
   });
@@ -183,14 +188,12 @@ describe('forced upgrade controller', () => {
     expect(controller.phase.value).toBe('idle');
 
     channel.value = 'stable';
-    await nextTick();
-    await Promise.resolve();
+    await settle();
     expect(controller.phase.value).toBe('prompt');
     expect(controller.minimumVersion.value).toBe('1.2.0');
 
     channel.value = 'latest';
-    await nextTick();
-    await Promise.resolve();
+    await settle();
     expect(controller.phase.value).toBe('idle');
     expect(controller.minimumVersion.value).toBe('1.0.0');
     expect(fetchPolicy).toHaveBeenCalledTimes(3);
