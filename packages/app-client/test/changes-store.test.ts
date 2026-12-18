@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GitStatusEntry, KimiWebApi } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
 import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
-import { changesScopeToken, changesStore, changesViewKey } from '../src/stores/changes';
+import { changesScopeId, changesStore, changesViewKey } from '../src/stores/changes';
 import { useChanges } from '../src/composables/useChanges';
 
 const apiMock = {
@@ -225,7 +225,7 @@ describe('changesStore and useChanges', () => {
     await loadChanges('s1', { root: '/repo' });
 
     await loadChangeDiff('s1', 'src/a.ts', { root: '/repo', partlyStaged: true });
-    const token = changesScopeToken(changesStore().viewOf(key));
+    const token = changesScopeId(changesStore().viewOf(key));
     const diff = changesStore().diffOf(changesStore().diffCacheKey(key, token, 'src/a.ts'))!;
     expect(diff.lines.filter((l) => l.type === 'add')).toHaveLength(3);
     expect(diff.stagedLines?.filter((l) => l.type === 'add')).toHaveLength(1);
@@ -260,7 +260,7 @@ describe('changesStore and useChanges', () => {
 
     await loadChangeDiff('s1', 'src/turn.ts', { root: '/repo', sourcePath: '/repo/src/turn.ts' });
     await loadChangeDiff('s1', 'logo.png', { root: '/repo', sourcePath: '/repo/logo.png', binary: true });
-    const token = changesScopeToken(changesStore().viewOf(key));
+    const token = changesScopeId(changesStore().viewOf(key));
     const textDiff = changesStore().diffOf(changesStore().diffCacheKey(key, token, 'src/turn.ts'))!;
     const binDiff = changesStore().diffOf(changesStore().diffCacheKey(key, token, 'logo.png'))!;
     expect(textDiff.lines).toEqual([
@@ -271,7 +271,7 @@ describe('changesStore and useChanges', () => {
     expect(apiMock.getTurnFileContent).not.toHaveBeenCalledWith('s1', 7, '/repo/logo.png', 'start');
   });
 
-  it('collapses generated files and large scopes by default and persists display preferences', async () => {
+  it('keeps large scopes expanded by default, collapses lockfiles, and persists display preferences', async () => {
     const many = Array.from({ length: 65 }, (_, i) => ({
       path: `src/file-${i}.ts`,
       indexStatus: 'modified' as const,
@@ -288,8 +288,8 @@ describe('changesStore and useChanges', () => {
     apiMock.getGitStatus.mockResolvedValue(baseStatus({ files: many }));
     const largeKey = changesViewKey('s2', '/repo');
     await loadChanges('s2', { root: '/repo' });
-    expect(changesStore().isFileCollapsed(largeKey, 'src/file-0.ts')).toBe(true);
-    expect(changesStore().isFileCollapsed(largeKey, 'src/file-64.ts')).toBe(true);
+    expect(changesStore().isFileCollapsed(largeKey, 'src/file-0.ts')).toBe(false);
+    expect(changesStore().isFileCollapsed(largeKey, 'src/file-64.ts')).toBe(false);
 
     changesStore().updatePrefs({ layout: 'split', wrap: true });
     expect(JSON.parse(localStorage.getItem('kimi.changes-panel.prefs.v1')!)).toMatchObject({ layout: 'split', wrap: true });
@@ -358,8 +358,7 @@ describe('changesStore and useChanges', () => {
     const { loadChanges, selectScope, loadChangeDiff } = useChanges();
     const key = changesViewKey('s1', '/repo');
     await loadChanges('s1', { root: '/repo' });
-    expect(changesStore().isFileCollapsed(key, 'src/file-0.ts')).toBe(true);
-    changesStore().setFileCollapsed(key, 'src/file-0.ts', false);
+    expect(changesStore().isFileCollapsed(key, 'src/file-0.ts')).toBe(false);
     await loadChangeDiff('s1', 'src/file-0.ts', { root: '/repo' });
 
     await selectScope('s1', 'commit', { root: '/repo', commitSha: 'c'.repeat(40) });
@@ -367,13 +366,44 @@ describe('changesStore and useChanges', () => {
 
     await selectScope('s1', 'uncommitted', { root: '/repo' });
     expect(changesStore().isFileCollapsed(key, 'src/file-0.ts')).toBe(false);
-    expect(changesStore().isFileCollapsed(key, 'src/file-1.ts')).toBe(true);
+    expect(changesStore().isFileCollapsed(key, 'src/file-1.ts')).toBe(false);
 
     await loadChangeDiff('s1', 'src/file-0.ts', { root: '/repo' });
-    const token = changesScopeToken(changesStore().viewOf(key));
+    const token = changesScopeId(changesStore().viewOf(key));
     const diff = changesStore().diffOf(changesStore().diffCacheKey(key, token, 'src/file-0.ts'));
     expect(diff?.lines.some((line) => line.text === 'v2')).toBe(true);
     expect(apiMock.getFileDiff).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps stale diff lines and scroll position while revalidating in the background', async () => {
+    apiMock.getGitStatus.mockResolvedValue(baseStatus());
+    apiMock.getFileDiff.mockResolvedValueOnce({ path: 'src/a.ts', diff: '@@ -1 +1 @@\n-old\n+v1\n', truncated: false });
+    const { loadChanges, loadChangeDiff, refreshChanges } = useChanges();
+    const key = changesViewKey('s1', '/repo');
+    await loadChanges('s1', { root: '/repo' });
+    await loadChangeDiff('s1', 'src/a.ts', { root: '/repo' });
+
+    const id = changesScopeId(changesStore().viewOf(key));
+    const cacheKey = changesStore().diffCacheKey(key, id, 'src/a.ts');
+    expect(changesStore().diffOf(cacheKey)?.lines.some((line) => line.text === 'v1')).toBe(true);
+    changesStore().setScrollTop(key, 420);
+
+    const pendingDiff = deferred<{ path: string; diff: string; truncated: boolean }>();
+    apiMock.getFileDiff.mockImplementationOnce(() => pendingDiff.promise);
+    await refreshChanges('s1', { root: '/repo' });
+
+    const pendingLoad = loadChangeDiff('s1', 'src/a.ts', { root: '/repo' });
+    const during = changesStore().diffOf(cacheKey)!;
+    expect(during.refreshing).toBe(true);
+    expect(during.loading).toBe(false);
+    expect(during.lines.some((line) => line.text === 'v1')).toBe(true);
+    expect(changesStore().scrollTopOf(key)).toBe(420);
+
+    pendingDiff.resolve({ path: 'src/a.ts', diff: '@@ -1 +1 @@\n-old\n+v2\n', truncated: false });
+    await pendingLoad;
+    const after = changesStore().diffOf(cacheKey)!;
+    expect(after.refreshing).toBe(false);
+    expect(after.lines.some((line) => line.text === 'v2')).toBe(true);
   });
 
   it('keeps request generations unique across session disposal from another instance', async () => {
