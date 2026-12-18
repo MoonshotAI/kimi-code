@@ -1117,17 +1117,21 @@ watch([() => numberedDiffs.size, segments], async () => {
 .md :deep(.node-slot:has(> .node-content > p) + .node-slot:has(> .node-content > p)) {
   padding-top: var(--markdown-paragraph-gap);
 }
-.md :deep(.node-slot:has(> .node-content > hr)) {
-  padding-top: var(--markdown-divider-space-before);
-}
 .md :deep(.markdown-renderer > .node-slot:has(> .node-content > :is(h1, h2, h3, h4, h5, h6)) + .node-slot) {
   padding-top: var(--markdown-heading-space-after);
+}
+.md :deep(.markdown-renderer > .node-slot:has(> .node-content > :is(h1, h2, h3, h4, h5, h6)) + .node-slot:has(> .node-content > :is(h1, h2, h3, h4, h5, h6))) {
+  padding-top: var(--markdown-block-space-before);
 }
 .md :deep(.markdown-renderer > .node-slot:has(> .node-content > :is(ul, ol, .table-node-wrapper, .md-table-scroll-host)) + .node-slot) {
   padding-top: var(--markdown-group-space-after);
 }
 .md :deep(.markdown-renderer > .node-slot:has(> .node-content > :is(ul, ol, .table-node-wrapper, .md-table-scroll-host)) + .node-slot:has(> .node-content > :is(h1, h2, h3, h4, h5, h6))) {
   padding-top: var(--markdown-heading-space-before);
+}
+.md :deep(.markdown-renderer > .node-slot:has(> .node-content > hr)),
+.md :deep(.markdown-renderer > .node-slot:has(> .node-content > :is(h1, h2, h3, h4, h5, h6, ul, ol, .table-node-wrapper, .md-table-scroll-host)) + .node-slot:has(> .node-content > hr)) {
+  padding-top: var(--markdown-divider-space-before);
 }
 .md :deep(:is(li, blockquote, td, th) .markdown-renderer > .node-slot:first-child),
 .md :deep(li .markdown-renderer > .node-slot:has(> .node-content > :is(ul, ol))) {
@@ -1173,7 +1177,7 @@ watch([() => numberedDiffs.size, segments], async () => {
 }
 .md :deep(:not(pre) > code),
 .md :deep(.inline-code) {
-  font: var(--markdown-font-weight-regular) var(--markdown-code-font-size)/var(--markdown-code-line-height) var(--markdown-code-font-family);
+  font: var(--markdown-font-weight-regular) var(--markdown-inline-code-font-size)/var(--markdown-inline-code-line-height) var(--markdown-code-font-family);
   font-size-adjust: var(--markdown-inline-code-font-size-adjust);
   background: var(--markdown-inline-code-background);
   color: var(--markdown-text-color);

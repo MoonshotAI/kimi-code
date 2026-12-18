@@ -1,86 +1,51 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { FONT_FOLLOWS, useFontPrefs, type FontTarget } from '@moonshot-ai/app-core/composables';
-import { Icon } from '@moonshot-ai/app-ui';
-import { FONT_HINT_KEYS, FONT_TITLE_KEYS, useFontFamilyLabel } from './fontSettingsLabels';
+import {
+  FONT_SIZE_DEFAULTS,
+  FONT_TARGET_SIZE_LIMITS,
+  useFontPrefs,
+  type FontTarget,
+} from '@moonshot-ai/app-core/composables';
+import { NumberInput } from '@moonshot-ai/app-ui';
+import { FONT_HINT_KEYS, FONT_ROW_TITLE_KEYS, updateFontSizePref } from './fontSettingsLabels';
 
-const props = defineProps<{ target: FontTarget }>();
-const emit = defineEmits<{ open: [target: FontTarget, origin: HTMLElement] }>();
+const props = withDefaults(
+  defineProps<{ target: FontTarget; sourcePanel?: 'settings' | 'mobile_settings' }>(),
+  { sourcePanel: 'settings' },
+);
 
 const { t } = useI18n();
 const { fontPrefs } = useFontPrefs();
-const displayFamily = useFontFamilyLabel();
 
 const prefs = computed(() => fontPrefs.value[props.target]);
-const followLabel = computed(() =>
-  t(FONT_FOLLOWS[props.target] === 'code' ? 'settings.fontFollowCode' : 'settings.fontFollowUi'),
-);
+const limits = computed(() => FONT_TARGET_SIZE_LIMITS[props.target]);
+const defaultSize = computed(() => FONT_SIZE_DEFAULTS[props.target]);
+const title = computed(() => t(FONT_ROW_TITLE_KEYS[props.target]));
 
-const rowRef = ref<HTMLButtonElement>();
-const summaryRef = ref<HTMLElement>();
-const summaryWidth = ref(0);
-let summaryObserver: ResizeObserver | undefined;
-let measureContext: CanvasRenderingContext2D | null | undefined;
-
-function summaryTextWidth(text: string, el: HTMLElement): number {
-  if (measureContext === undefined) {
-    try {
-      measureContext = document.createElement('canvas').getContext('2d');
-    } catch {
-      measureContext = null;
-    }
-  }
-  if (measureContext === null) return 0;
-  const style = getComputedStyle(el);
-  measureContext.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-  return measureContext.measureText(text).width;
+function onSize(value: number | null): void {
+  updateFontSizePref(props.target, value, props.sourcePanel);
 }
 
-const summaryText = computed(() => {
-  const suffix = prefs.value.size !== null ? ` · ${prefs.value.size}px` : '';
-  const mode = prefs.value.mode;
-  if (mode === 'same') return followLabel.value + suffix;
-  const names = prefs.value.families.map(displayFamily);
-  if (mode !== 'custom' || names.length === 0) {
-    return t(mode === 'kimi' ? 'settings.fontKimiDefault' : 'settings.fontSystemDefault') + suffix;
-  }
-  const width = summaryWidth.value;
-  const el = summaryRef.value;
-  if (names.length <= 1 || width <= 0 || el === undefined) return names.join(', ') + suffix;
-  for (let shown = names.length; shown >= 1; shown--) {
-    const hidden = names.length - shown;
-    const text = names.slice(0, shown).join(', ') + (hidden > 0 ? ` +${hidden}` : '') + suffix;
-    if (summaryTextWidth(text, el) <= width) return text;
-  }
-  return `+${names.length}${suffix}`;
-});
-
-onMounted(() => {
-  if (typeof ResizeObserver === 'undefined' || !summaryRef.value) return;
-  summaryObserver = new ResizeObserver((entries) => {
-    summaryWidth.value = entries[0]?.contentRect.width ?? 0;
-  });
-  summaryObserver.observe(summaryRef.value);
-});
-onUnmounted(() => summaryObserver?.disconnect());
-
-function onClick(): void {
-  if (rowRef.value) emit('open', props.target, rowRef.value);
-}
 </script>
 
 <template>
-  <button ref="rowRef" type="button" class="fs-row" :data-settings-subpage-origin="target" @click="onClick">
+  <div class="fs-row">
     <span class="fs-label">
-      {{ t(FONT_TITLE_KEYS[target]) }}
+      {{ t(FONT_ROW_TITLE_KEYS[target]) }}
       <span class="fs-hint">{{ t(FONT_HINT_KEYS[target]) }}</span>
     </span>
-    <span ref="summaryRef" class="fs-summary">
-      <span class="fs-summary-fonts">{{ summaryText }}</span>
-    </span>
-    <span class="fs-chev"><Icon name="chevron-right" size="sm" /></span>
-  </button>
+    <NumberInput
+      class="fs-size"
+      :model-value="prefs.size ?? defaultSize"
+      :min="limits.min"
+      :max="limits.max"
+      :step="1"
+      :placeholder="defaultSize"
+      :aria-label="`${title} · ${t('settings.fontBaseSize')}`"
+      @update:model-value="onSize"
+    />
+  </div>
 </template>
 
 <style scoped>
@@ -88,26 +53,20 @@ function onClick(): void {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
+  gap: var(--space-4);
   width: 100%;
-  min-height: 52px;
-  padding: var(--space-4);
-  border: none;
+  min-height: 56px;
+  padding: var(--space-3) var(--space-4);
   border-top: 0.5px solid var(--color-line);
   background: transparent;
-  text-align: left;
-  cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-out);
 }
 .fs-row:first-child { border-top: none; }
-.fs-row:hover { background: var(--color-hover); }
-.fs-row:focus-visible {
-  outline: none;
-  box-shadow: inset var(--p-focus-ring);
-}
 .fs-label {
   display: flex;
   flex-direction: column;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
   font-family: var(--font-ui);
   font-size: var(--text-sm);
   font-weight: var(--weight-option-label);
@@ -116,29 +75,17 @@ function onClick(): void {
 .fs-hint {
   font-size: var(--text-xs);
   font-weight: var(--weight-regular);
-  line-height: var(--leading-tight);
+  line-height: 1.4;
   color: var(--color-text-faint);
 }
-.fs-summary {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  align-items: flex-end;
-  justify-content: center;
-  min-width: 0;
-  text-align: right;
-  font-size: var(--text-xs);
-  line-height: var(--leading-tight);
-  color: var(--color-text-muted);
-}
-.fs-summary-fonts {
-  max-width: 100%;
-  overflow: hidden;
-  white-space: nowrap;
-}
-.fs-chev {
-  display: inline-flex;
+.fs-size {
+  width: 96px;
   flex: none;
-  color: var(--color-text-faint);
+}
+@media (max-width: 560px) {
+  .fs-row {
+    flex-wrap: wrap;
+    row-gap: var(--space-2);
+  }
 }
 </style>

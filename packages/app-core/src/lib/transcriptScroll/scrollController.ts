@@ -168,7 +168,10 @@ function defaultOptions(): ScrollOptions {
     cancelFrame: handle => cancelAnimationFrame(handle),
     now: () => performance.now(),
     reducedMotion: () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches,
-    fontScale: () => (typeof document === 'undefined' ? undefined : document.documentElement.dataset['fontScale']) ?? 'medium',
+    fontScale: () =>
+      (typeof document === 'undefined'
+        ? undefined
+        : document.documentElement.dataset['fontSizes'] ?? document.documentElement.dataset['fontScale']) ?? 'medium',
     supportsScrollEnd: typeof window !== 'undefined' && 'onscrollend' in window,
   };
 }

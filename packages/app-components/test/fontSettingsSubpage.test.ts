@@ -14,7 +14,6 @@ vi.mock('../src/settings/FontSettingsPreview.vue', () => ({
 }));
 
 import FontSettingsPage from '../src/settings/FontSettingsPage.vue';
-import FontSettingsRow from '../src/settings/FontSettingsRow.vue';
 import SettingsSubpage from '../src/settings/SettingsSubpage.vue';
 import { useSettingsSubpage } from '../src/settings/useSettingsSubpage';
 
@@ -46,7 +45,18 @@ function mount(locale: 'en' | 'zh' = 'en') {
           h(
             'div',
             { class: 'overview', style: subpage.page.value ? 'display: none' : undefined },
-            TARGETS.map((target) => h(FontSettingsRow, { key: target, target, onOpen: subpage.open })),
+            TARGETS.map((target) =>
+              h(
+                'button',
+                {
+                  key: target,
+                  type: 'button',
+                  'data-settings-subpage-origin': target,
+                  onClick: (event: MouseEvent) => subpage.open(target, event.currentTarget as HTMLElement),
+                },
+                target,
+              ),
+            ),
           ),
         ]);
     },
@@ -72,13 +82,9 @@ async function flush(): Promise<void> {
 }
 
 describe('font settings child page', () => {
-  it('lists the four fonts with a summary and a chevron', () => {
+  it('lists the four font targets', () => {
     const { row } = mount();
     for (const target of TARGETS) expect(row(target)).not.toBeNull();
-    expect(row('ui').textContent).toContain('UI font');
-    expect(row('ui').textContent).toContain('Kimi Code default');
-    expect(row('transcript').textContent).toContain('Same as UI font');
-    expect(row('ui').querySelector('[data-icon="chevron-right"]')).not.toBeNull();
   });
 
   it('opens the child page from a row and focuses its back link', async () => {
@@ -88,7 +94,7 @@ describe('font settings child page', () => {
     await flush();
     expect(overviewHidden()).toBe(true);
     expect(page()?.querySelector('.settings-subpage-title')?.textContent).toBe('Code font');
-    expect(page()?.textContent).toContain('Code blocks, diffs, and file previews');
+    expect(page()?.textContent).toContain('Code blocks, diffs, and tool panel text');
     expect(back()?.textContent).toContain('Typefaces and Fonts');
     expect(back()?.getAttribute('aria-label')).toBe('Back to Typefaces and Fonts');
     expect(document.activeElement).toBe(back());
@@ -126,7 +132,6 @@ describe('font settings child page', () => {
   ])('shows the $locale Noto Sans SC display label without changing its identity', async ({ locale, label }) => {
     useFontPrefs().setFontPref('ui', { mode: 'custom', families: ['Noto Sans SC Variable'] });
     const { row, page } = mount(locale);
-    expect(row('ui').textContent).toContain(label);
     row('ui').click();
     await flush();
     expect(page()?.querySelector('.fs-chip .nm')?.textContent).toBe(label);

@@ -1,13 +1,38 @@
 import { useI18n } from 'vue-i18n';
-import { fontFamilyKind, type FontTarget, type LocalFontsState } from '@moonshot-ai/app-core/composables';
+import { fontFamilyKind, useFontPrefs, type FontTarget, type LocalFontsState } from '@moonshot-ai/app-core/composables';
 import { fontMetadataText, getBundledFont } from '@moonshot-ai/app-core/lib';
 import { useFontMetadata } from '@moonshot-ai/app-client/composables';
+import { track } from '@moonshot-ai/app-client/contracts';
+
+export function updateFontSizePref(
+  target: FontTarget,
+  value: number | null,
+  sourcePanel: 'settings' | 'mobile_settings',
+): void {
+  const { fontPrefs, setFontPref } = useFontPrefs();
+  const previous = fontPrefs.value[target].size;
+  setFontPref(target, { size: value });
+  const size = fontPrefs.value[target].size;
+  if (size === previous) return;
+  track('settings_changed', {
+    key: `font-${target}-size`,
+    value: size === null ? 'default' : String(size),
+    source_panel: sourcePanel,
+  });
+}
 
 export const FONT_TITLE_KEYS: Record<FontTarget, string> = {
   ui: 'settings.uiFont',
   transcript: 'settings.transcriptFont',
   code: 'settings.codeFont',
   terminal: 'settings.terminalFont',
+};
+
+export const FONT_ROW_TITLE_KEYS: Record<FontTarget, string> = {
+  ui: 'settings.uiFontSizeRow',
+  transcript: 'settings.transcriptFontSizeRow',
+  code: 'settings.codeFontSizeRow',
+  terminal: 'settings.terminalFontSizeRow',
 };
 
 export const FONT_HINT_KEYS: Record<FontTarget, string> = {

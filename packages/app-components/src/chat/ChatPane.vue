@@ -2162,11 +2162,11 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 .chat {
   text-autospace: normal;
   --markdown-image-max-height: 22.5rem;
-  --chat-turn-gap: calc(24px + var(--ui-shift));
-  --chat-assistant-gap: calc(12px + var(--ui-shift));
+  --chat-turn-gap: calc(24px + var(--md-shift));
+  --chat-assistant-gap: calc(12px + var(--md-shift));
   --chat-block-gap: var(--markdown-block-space-before);
   --chat-strip-gap: var(--markdown-block-space-before);
-  --chat-group-gap: calc(6px + var(--ui-shift) * 0.5);
+  --chat-group-gap: calc(6px + var(--md-shift) * 0.5);
   --chat-strip-tight: var(--tool-row-item-gap);
   --chat-group-space-after: var(--markdown-group-space-after);
   display: flex;
@@ -2655,7 +2655,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   font-weight: var(--weight-regular);
 }
 .a-msg .msg :deep(p) { margin: 0; }
-.a-msg .msg :deep(p + p) { margin-top: 8px; }
+.a-msg .msg :deep(p + p) { margin-top: var(--markdown-paragraph-gap); }
 .a-msg > :deep(.think),
 .a-msg > :deep(.block-list > .history-row > .think),
 .a-msg > :deep(.tool-group),

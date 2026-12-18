@@ -1,5 +1,6 @@
 :root {
-  --markdown-font-scale: 1;
+  --chat-scale: calc(var(--user-transcript-size, 14px) / 16);
+  --markdown-font-scale: var(--chat-scale);
   --markdown-z-gutter: 2;
   --markdown-z-controls: 2;
   --markdown-z-scrollbar: 4;
@@ -8,23 +9,25 @@
   --markdown-font-weight-regular: 400;
   --markdown-font-weight-emphasis: 600;
   --markdown-letter-spacing: 0;
-  --markdown-h1-font-size: min(calc(20px + var(--ui-shift)), 24px);
-  --markdown-h1-line-height: round(calc(var(--markdown-h1-font-size) * 1.6), 1px);
-  --markdown-h2-font-size: min(calc(18px + var(--ui-shift)), 22px);
-  --markdown-h2-line-height: round(calc(var(--markdown-h2-font-size) * 1.5556), 1px);
-  --markdown-h3-font-size: calc(16px + var(--ui-shift));
-  --markdown-h3-line-height: calc(26px + var(--ui-shift) * 1.5);
-  --markdown-body-font-size: calc(14px + var(--ui-shift));
-  --markdown-body-line-height: round(calc(var(--markdown-body-font-size) * 1.5714), 1px);
+  --markdown-h1-font-size: round(calc(1.375 * var(--user-transcript-size, 14px)), 1px);
+  --markdown-h1-line-height: round(calc(2.25 * var(--user-transcript-size, 14px)), 1px);
+  --markdown-h2-font-size: round(calc(1.25 * var(--user-transcript-size, 14px)), 1px);
+  --markdown-h2-line-height: round(calc(2 * var(--user-transcript-size, 14px)), 1px);
+  --markdown-h3-font-size: round(calc(1.125 * var(--user-transcript-size, 14px)), 1px);
+  --markdown-h3-line-height: round(calc(1.75 * var(--user-transcript-size, 14px)), 1px);
+  --markdown-body-font-size: var(--user-transcript-size, 14px);
+  --markdown-body-line-height: round(calc(var(--markdown-body-font-size) * 1.6), 1px);
   --markdown-quote-font-size: var(--markdown-body-font-size);
   --markdown-quote-line-height: var(--markdown-body-line-height);
   --markdown-table-font-size: var(--markdown-body-font-size);
   --markdown-table-line-height: var(--markdown-body-line-height);
-  --markdown-code-font-size: var(--markdown-body-font-size);
-  --markdown-code-line-height: var(--markdown-body-line-height);
+  --markdown-code-font-size: var(--user-code-size, 12px);
+  --markdown-code-line-height: round(calc(var(--markdown-code-font-size) * 1.5), 1px);
+  --markdown-inline-code-font-size: 0.9em;
+  --markdown-inline-code-line-height: 1;
   --markdown-code-header-font-size: var(--markdown-body-font-size);
-  --markdown-code-header-line-height: calc(20px + var(--ui-shift));
-  --markdown-image-caption-font-size: calc(12px + var(--ui-shift) * 0.5);
+  --markdown-code-header-line-height: calc(20px + var(--md-shift) * 0.5);
+  --markdown-image-caption-font-size: calc(12px + var(--md-shift) * 0.5);
   --markdown-image-caption-line-height: round(calc(var(--markdown-image-caption-font-size) * 1.5), 1px);
 
   --markdown-text-color: light-dark(rgb(0 0 0 / 90%), rgb(255 255 255 / 84%));
@@ -52,15 +55,15 @@
   --markdown-syntax-number-color: light-dark(#8b6b00, #d5a700);
   --markdown-syntax-comment-color: light-dark(#737373, #909090);
 
-  --markdown-block-space-before: min(round(calc(0.75rem * var(--markdown-font-scale)), 1px), 20px);
-  --markdown-heading-space-before: min(round(calc(1.25rem * var(--markdown-font-scale)), 1px), 20px);
-  --markdown-heading-space-after: min(round(calc(0.5rem * var(--markdown-font-scale)), 1px), 20px);
-  --markdown-group-space-after: min(round(calc(1rem * var(--markdown-font-scale)), 1px), 20px);
+  --markdown-block-space-before: var(--markdown-body-font-size);
+  --markdown-heading-space-before: round(calc(var(--markdown-body-font-size) * 1.75), 1px);
+  --markdown-heading-space-after: var(--markdown-body-font-size);
+  --markdown-group-space-after: var(--markdown-body-font-size);
   --markdown-paragraph-gap: var(--markdown-block-space-before);
-  --markdown-divider-space-before: round(calc(1.75rem * var(--markdown-font-scale)), 1px);
+  --markdown-divider-space-before: calc(var(--markdown-body-font-size) * 2);
   --markdown-divider-width: var(--p-hairline);
   --markdown-list-indent: 1.5rem;
-  --markdown-list-item-gap: min(round(calc(0.25rem * var(--markdown-font-scale)), 1px), 20px);
+  --markdown-list-item-gap: max(2px, round(calc(var(--markdown-body-font-size) * 0.25), 1px));
   --markdown-list-group-gap: var(--markdown-heading-space-after);
   --markdown-task-size: 1.5rem;
   --markdown-task-label-gap: 0.5rem;
@@ -114,7 +117,7 @@
   --markdown-table-border-width: 1px;
   --markdown-table-column-border-width: 0;
   --markdown-table-radius: 0.75rem;
-  --markdown-table-cell-padding-block: calc(10px + var(--ui-shift) * 0.5);
+  --markdown-table-cell-padding-block: calc(10px + var(--md-shift) * 0.5);
   --markdown-table-cell-padding-start: 0.75rem;
   --markdown-table-cell-padding-end: 0.75rem;
   --markdown-table-edge-padding-inline: 1rem;
@@ -133,8 +136,3 @@
   --markdown-image-caption-padding-block: 0.5rem;
   --markdown-image-caption-shadow: 0.0625rem 0.0625rem 0.125rem rgb(0 0 0 / 20%);
 }
-
-html[data-font-scale="small"] { --markdown-font-scale: calc(12 / 14); }
-html[data-font-scale="medium"] { --markdown-font-scale: 1; }
-html[data-font-scale="large"] { --markdown-font-scale: calc(16 / 14); }
-html[data-font-scale="xlarge"] { --markdown-font-scale: calc(18 / 14); }

@@ -3,7 +3,7 @@ import { computed, inject, nextTick, onActivated, onDeactivated, onMounted, onUn
 import { useI18n } from 'vue-i18n';
 import type { ApprovalBlock } from '../../types';
 import type { ApprovalDecision } from '../../api/types';
-import { useAppearance } from '@moonshot-ai/app-core/composables';
+import { useFontPrefs } from '@moonshot-ai/app-core/composables';
 import { Markdown } from '@moonshot-ai/app-markdown';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import { Badge, Button, Icon, IconButton, isImeKeyEvent, Link, openDialogCount, Spinner, Textarea, Tooltip } from '@moonshot-ai/app-ui';
@@ -216,8 +216,8 @@ watch(minimized, (m) => {
   if (!m) void nextTick(fitFeedback);
 });
 
-const { fontScale } = useAppearance();
-watch(fontScale, () => void nextTick(fitFeedback));
+const { fontPrefs } = useFontPrefs();
+watch(() => fontPrefs.value.ui.size, () => void nextTick(fitFeedback));
 
 let feedbackWidthObserver: ResizeObserver | null = null;
 let lastCardWidth = 0;
