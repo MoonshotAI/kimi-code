@@ -1,20 +1,33 @@
 import type { ProviderConfig } from '@moonshot-ai/kimi-code-sdk';
 import { getOpenPlatformById, isOpenPlatformId } from '@moonshot-ai/kimi-code-account';
 import {
-  Container,
   Key,
   matchesKey,
   truncateToWidth,
   visibleWidth,
   type Focusable,
+  type TuiMouseEvent,
+  type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
+import { Box, DOM_ELEMENT, Span, TextBlock, themeColor, type DomComponent } from '@moonshot-ai/pi-tui/dom';
 
 import { DEFAULT_OAUTH_PROVIDER_NAME } from '#/constant/app';
 import { CURRENT_MARK, SELECT_POINTER } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
+import { focusOnUnfocusedMouse, handleSelectableListMouse } from '#/tui/utils/mouse-hit-test';
 import { printableChar } from '#/tui/utils/printable-key';
 import { pageView, type PageView } from '#/tui/utils/paging';
 
+import {
+  blankRow,
+  indented,
+  pointerSpan,
+  rowRegions,
+  ruledFrame,
+  showPointer,
+  showText,
+  singleLine,
+} from './dialog-elements';
 import { providerDisplayName } from './model-selector';
 
 interface ConfirmState {
@@ -50,6 +63,7 @@ type Row = SourceRow | AddRow;
 const ADD_ROW_LABEL = '[ Add New Platform ]';
 const PAGE_SIZE = 8;
 const HEADER_HINT = '↑↓ navigate · D delete · Esc cancel';
+const NO_PROVIDERS = 'No providers configured.';
 
 function buildRows(opts: ProviderManagerOptions): readonly Row[] {
   const sources: SourceRow[] = [];
@@ -120,15 +134,33 @@ function buildRows(opts: ProviderManagerOptions): readonly Row[] {
   return [...sources, { kind: 'add', id: '__add__', label: ADD_ROW_LABEL }];
 }
 
-export class ProviderManagerComponent extends Container implements Focusable {
+interface RowElements {
+  readonly row: Row;
+  readonly element: Box;
+  readonly pointer: Span;
+  readonly label: Span;
+}
+
+interface ManagerElements {
+  readonly root: Box;
+  readonly rows: Box;
+  readonly confirmRow: Box;
+  readonly confirm: TextBlock;
+  readonly pageRow: Box;
+  readonly pageNote: TextBlock;
+  shown: RowElements[];
+}
+
+export class ProviderManagerComponent implements DomComponent, Focusable {
   focused = false;
   private opts: ProviderManagerOptions;
   private rows: readonly Row[];
   private selectedIndex: number;
   private confirm: ConfirmState | undefined;
+  private readonly shownAt = Date.now();
+  private elements: ManagerElements | undefined;
 
   constructor(opts: ProviderManagerOptions) {
-    super();
     this.opts = opts;
     this.rows = buildRows(opts);
     const activeIdx = opts.activeProviderId
@@ -164,13 +196,43 @@ export class ProviderManagerComponent extends Container implements Focusable {
     }
     this.selectedIndex = newIdx;
     this.invalidate();
+    this.updateElements();
   }
+
+  invalidate(): void {}
 
   private page(): PageView {
     return pageView(this.rows.length, this.selectedIndex, PAGE_SIZE);
   }
 
   handleInput(data: string): void {
+    this.applyInput(data);
+    this.updateElements();
+  }
+
+  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    const elements = this.elements;
+    if (elements?.root.isConnected !== true || event.type === 'drag' || event.type === 'release') return undefined;
+    if (this.confirm !== undefined) return this.focused ? undefined : focusOnUnfocusedMouse(event);
+    const result = handleSelectableListMouse({
+      event,
+      focused: this.focused,
+      shownAt: this.shownAt,
+      regions: rowRegions(elements.shown.map((row) => row.element), elements.root, this.page().start),
+      select: (index) => {
+        const changed = this.selectedIndex !== index;
+        this.selectedIndex = index;
+        return changed;
+      },
+      activate: (index) => {
+        if (this.rows[index]?.kind === 'add') this.opts.onAdd();
+      },
+    });
+    this.updateElements();
+    return result;
+  }
+
+  private applyInput(data: string): void {
     if (this.confirm !== undefined) {
       this.handleConfirmInput(data);
       return;
@@ -255,7 +317,7 @@ export class ProviderManagerComponent extends Container implements Focusable {
     }
   }
 
-  override render(width: number): string[] {
+  render(width: number): string[] {
     const lines: string[] = [];
 
     const border = currentTheme.fg('primary', '─'.repeat(width));
@@ -266,7 +328,7 @@ export class ProviderManagerComponent extends Container implements Focusable {
 
     const rows = this.rows;
     if (rows.length === 0) {
-      lines.push(currentTheme.fg('textMuted', '  No providers configured.'));
+      lines.push(currentTheme.fg('textMuted', `  ${NO_PROVIDERS}`));
     } else {
       const view = this.page();
       for (let i = view.start; i < view.end; i++) {
@@ -283,14 +345,9 @@ export class ProviderManagerComponent extends Container implements Focusable {
     if (this.confirm !== undefined) {
       lines.push(this.renderConfirmLine(width));
     } else {
-      const view = this.page();
-      if (view.pageCount > 1) {
-        lines.push(
-          currentTheme.fg(
-            'textMuted',
-            ` Page ${String(view.page + 1)}/${String(view.pageCount)}`,
-          ),
-        );
+      const pageNote = this.pageNote();
+      if (pageNote !== undefined) {
+        lines.push(currentTheme.fg('textMuted', ` ${pageNote}`));
       }
     }
 
@@ -299,11 +356,94 @@ export class ProviderManagerComponent extends Container implements Focusable {
   }
 
   private renderConfirmLine(width: number): string {
-    const confirm = this.confirm;
-    const prompt = confirm?.label ?? '';
-    const styled = currentTheme.boldFg('warning', `  ${prompt} [y/N]`);
+    const styled = currentTheme.boldFg('warning', `  ${this.confirmText()}`);
     return truncateToWidth(styled, width, '…');
   }
+
+  [DOM_ELEMENT](): Box {
+    this.elements ??= this.createElements();
+    return this.elements.root;
+  }
+
+  private confirmText(): string {
+    return `${this.confirm?.label ?? ''} [y/N]`;
+  }
+
+  private pageNote(): string | undefined {
+    const view = this.page();
+    return view.pageCount > 1 ? `Page ${String(view.page + 1)}/${String(view.pageCount)}` : undefined;
+  }
+
+  private createElements(): ManagerElements {
+    const confirm = singleLine('', { color: themeColor('warning'), bold: true });
+    const pageNote = singleLine('', { color: themeColor('textMuted') });
+    const elements: ManagerElements = {
+      root: ruledFrame(),
+      rows: new Box(),
+      confirmRow: indented(2, confirm),
+      confirm,
+      pageRow: indented(1, pageNote),
+      pageNote,
+      shown: [],
+    };
+    elements.root.append(
+      indented(1, singleLine('Providers', { color: themeColor('primary'), bold: true })),
+      indented(1, singleLine(HEADER_HINT, { color: themeColor('textMuted') })),
+      blankRow(),
+      elements.rows,
+      blankRow(),
+      elements.confirmRow,
+      elements.pageRow,
+    );
+    this.elements = elements;
+    this.updateElements();
+    return elements;
+  }
+
+  private updateElements(): void {
+    const elements = this.elements;
+    if (elements === undefined) return;
+    const view = this.page();
+    const shown = this.rows.slice(view.start, view.end);
+    if (elements.shown.length !== shown.length || elements.shown.some((row, offset) => row.row !== shown[offset])) {
+      elements.shown = shown.map(rowElements);
+      elements.rows.replaceChildren(
+        ...(shown.length === 0
+          ? [indented(2, singleLine(NO_PROVIDERS, { color: themeColor('textMuted') }))]
+          : elements.shown.map((row) => row.element)),
+      );
+    }
+    elements.shown.forEach(({ row, pointer, label }, offset) => {
+      const selected = view.start + offset === this.selectedIndex;
+      showPointer(pointer, selected);
+      const tone = selected || row.kind === 'add' ? 'primary' : 'text';
+      Object.assign(label.style, { color: themeColor(tone), bold: selected });
+    });
+    elements.confirmRow.hidden = this.confirm === undefined;
+    showText(elements.confirm, this.confirm === undefined ? '' : this.confirmText());
+    const pageNote = this.pageNote();
+    elements.pageRow.hidden = this.confirm !== undefined || pageNote === undefined;
+    showText(elements.pageNote, pageNote ?? '');
+  }
+}
+
+function rowElements(row: Row): RowElements {
+  const pointer = pointerSpan();
+  const label = new Span(row.label);
+  const labelCell = singleLine('');
+  labelCell.append(pointer, label);
+  const head = new Box();
+  head.style.flexDirection = 'row';
+  head.append(labelCell);
+  if (row.kind === 'source' && row.hasActive) {
+    head.append(singleLine(` ${CURRENT_MARK}`, { color: themeColor('success'), flexShrink: 0, userSelect: 'none' }));
+  }
+  const element = new Box();
+  element.append(head);
+  if (row.kind === 'source' && row.baseUrl !== undefined && row.baseUrl.length > 0) {
+    element.append(indented(6, singleLine(row.baseUrl, { color: themeColor('textMuted') })));
+  }
+  return { row, element, pointer, label };
 }
 
 
