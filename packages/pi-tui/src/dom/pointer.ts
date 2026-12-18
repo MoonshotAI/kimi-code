@@ -149,7 +149,7 @@ export class DocumentPointer {
 			case "wheel": {
 				const delta = input.wheelDelta ?? 0;
 				const wheel = new TuiWheelEvent({ ...init, deltaY: delta });
-				if (dispatchEvent(target, wheel, true)) scrollBy(target, layer, delta);
+				if (dispatchEvent(target, wheel, true)) scrollBy(this.document, target, layer, delta);
 				break;
 			}
 		}
@@ -306,8 +306,7 @@ function commonAncestor(a: Element, b: Element): Element | undefined {
 	return undefined;
 }
 
-/** Scrolls the closest ScrollView around the target, inside its top-layer element, that can scroll that way. */
-function scrollBy(target: Element, layer: Element, delta: number): void {
+function scrollBy(document: TuiDocument, target: Element, layer: Element, delta: number): void {
 	for (let element: Element | null = target; element; element = element.parent) {
 		if (element instanceof ScrollView) {
 			const { contentHeight, viewportHeight } = element[scrollMetricsSymbol];
@@ -317,7 +316,10 @@ function scrollBy(target: Element, layer: Element, delta: number): void {
 				element.scrollTop = next;
 				return;
 			}
+			if (element.style.overscrollBehavior === "contain") return;
 		}
-		if (element === layer) return;
+		if (element === layer) break;
 	}
+	const page = document.scrollingElement;
+	if (page) page.scrollTop += delta;
 }

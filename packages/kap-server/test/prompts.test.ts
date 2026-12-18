@@ -55,6 +55,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 
 import { type RunningServer, startServer } from '../src/start';
 import { projectPromptSnapshot, watchPromptSettlements } from '../src/routes/prompts';
+import { ErrorCode } from '../src/protocol/error-codes';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 import { authHeaders } from './helpers/auth';
 
@@ -271,7 +272,7 @@ describe('server-v2 /api/v1 prompts', () => {
   });
 
   async function call<T>(
-    method: 'GET' | 'POST',
+    method: 'GET' | 'POST' | 'PUT',
     path: string,
     arg?: unknown,
   ): Promise<{ status: number; body: Envelope<T> }> {
@@ -856,7 +857,7 @@ describe('server-v2 /api/v1 prompts', () => {
     expect(opener).toMatchObject({ type: 'user_message', origin: { kind: 'user' }, metadata });
   });
 
-  it('updates session metadata for a bundled prompt routed to a non-main agent', async () => {
+  it('keeps session metadata unchanged for a bundled prompt routed to a non-main agent', async () => {
     const id = await createSession(home as string);
     await createMainAgent(id);
 
@@ -870,13 +871,17 @@ describe('server-v2 /api/v1 prompts', () => {
     const submitted = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
       content: [{ type: 'text', text: 'bundled side question' }],
       agent_id: child.agentId,
+      prompt_id: 'side-question',
       skills: [{ name: 'update-config' }],
     });
     expect(submitted.body.code).toBe(0);
+    const childLoop = lifecycle.handleOf(child.agentId)!.accessor.get(IAgentLoopService);
+    await childLoop.waitPrompt('side-question', 'settled');
+    expect(childLoop.history().some((message) => JSON.stringify(message.content).includes('bundled side question'))).toBe(true);
 
-    expect((await session.accessor.get(ISessionMetadata).read()).lastPrompt).toBe(
-      'bundled side question',
-    );
+    const meta = await session.accessor.get(ISessionMetadata).read();
+    expect(meta.lastPrompt).toBeUndefined();
+    expect(meta.title).toBeUndefined();
   });
 
   it('rejects a reused prompt_id live and after cold resume without changing metadata', async () => {
@@ -908,6 +913,38 @@ describe('server-v2 /api/v1 prompts', () => {
     expect(afterResume.body.code).toBe(40927);
     const resumed = await resumeSessionById(server!.core.accessor, id);
     expect((await resumed!.accessor.get(ISessionMetadata).read()).lastPrompt).toBe('first prompt');
+  });
+
+  it('accepts a prompt body larger than the default 1 MiB request limit', async () => {
+    const id = await createSession(home as string);
+    await createMainAgent(id);
+    await setSessionModel(id, 'stub');
+
+    const submitted = await call<{ prompt_id: string }>('PUT', `/api/v1/sessions/${id}/prompts/large-body`, {
+      content: [{ type: 'text', text: '长文本'.repeat(250_000) }],
+    });
+
+    expect(submitted.body.code).toBe(0);
+    expect(submitted.body.data.prompt_id).toBe('large-body');
+  });
+
+  it.each([
+    ['a declared Content-Length', (body: string) => body],
+    ['a chunked upload', (body: string) => new Blob([body]).stream()],
+  ])('answers an oversized prompt sent with %s with a readable error instead of a reset', async (_label, toBody) => {
+    const id = await createSession(home as string);
+    const body = JSON.stringify({ content: [{ type: 'text', text: '长'.repeat(3 * 1024 * 1024) }] });
+
+    const res = await fetch(`${base}/api/v1/sessions/${id}/prompts/too-large`, {
+      method: 'PUT',
+      headers: authHeaders(server as RunningServer, { 'content-type': 'application/json' }),
+      body: toBody(body),
+      duplex: 'half',
+    } as never);
+    const envelope = (await res.json()) as Envelope<null>;
+
+    expect(envelope.code).toBe(ErrorCode.REQUEST_BODY_TOO_LARGE);
+    expect(envelope.details).toEqual({ limit_bytes: 8 * 1024 * 1024 });
   });
 
   it('answers a resubmission with the same prompt_id and request with the first result', async () => {

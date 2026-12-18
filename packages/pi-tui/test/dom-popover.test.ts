@@ -638,6 +638,38 @@ describe("DocumentPointer", () => {
 		assert.strictEqual(view.scrollTop, 6);
 	});
 
+	it("scrolls the document's scrolling element when nothing in the popover scrolls that way, as Chrome does", () => {
+		const { document, render, view, pointer } = scrollingMenu();
+		const page = new ScrollView();
+		Object.assign(page.style, { flexGrow: 1, flexBasis: 0 });
+		page.append(...Array.from({ length: 20 }, (_, index) => new TextBlock(`row${index}`)));
+		document.root.append(page);
+		document.scrollingElement = page;
+		render();
+		const wheel = (delta: number): void => {
+			pointer.handle(input("wheel", 1, 1, { button: "none", wheelDelta: delta }), false);
+			render();
+		};
+
+		wheel(-2);
+		assert.deepStrictEqual([view.scrollTop, page.scrollTop], [0, 0]);
+		wheel(9);
+		wheel(3);
+		assert.deepStrictEqual([view.scrollTop, page.scrollTop], [6, 3]);
+
+		view.addEventListener("wheel", (event) => event.preventDefault(), { once: true });
+		wheel(3);
+		assert.strictEqual(page.scrollTop, 3);
+
+		view.style.overscrollBehavior = "contain";
+		wheel(3);
+		assert.deepStrictEqual([view.scrollTop, page.scrollTop], [6, 3]);
+		view.replaceChildren(new TextBlock("item"));
+		render();
+		wheel(3);
+		assert.deepStrictEqual([view.scrollTop, page.scrollTop], [0, 3]);
+	});
+
 	it("drags the scroll bar, and draws the thumb solid while it is dragged", () => {
 		const { render, view, pointer } = scrollingMenu();
 		assert.deepStrictEqual(render(), ["item0┃", "item1┃", "item2│", ""]);

@@ -81,6 +81,8 @@ Each time a hook triggers, the CLI passes the following base information to the 
 
 Specific events will also include additional fields (such as tool name and command content); see the [event reference](#event-reference). All field names use snake_case.
 
+Events triggered by an agent (such as `PreToolUse`, `PostToolUse`, `TurnStarted`, and `Stop`) also include `agent_id`: `"main"` for the main agent, or the subagent's own ID when triggered inside a subagent. Each agent counts `turn_id` and `step` independently, so use `agent_id` to tell concurrent agents apart within the same `session_id`. Session-level events (`SessionStart`, `SessionEnd`, `SessionHeartbeat`, `SubagentStart`, `SubagentStop`) do not include `agent_id`.
+
 ## Return Values
 
 After the script exits, the CLI determines the hook's intent based on the exit code:

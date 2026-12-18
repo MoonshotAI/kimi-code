@@ -16,6 +16,7 @@ import {
 	ScrollView,
 	scrollMetricsSymbol,
 } from "./element.ts";
+import type { FrameLayer, ImagePlacement } from "./image-placement.ts";
 import { canvasHooksOf, contentFrame, intersect, screenRect, withStandaloneLayout } from "./layout.ts";
 import { cellLine, paintScrollbar } from "./scrollbar.ts";
 import { inDocumentFrame, TextSweep, textSweepSymbol, withTemporaryText } from "./text.ts";
@@ -32,6 +33,7 @@ export interface CursorPosition {
 interface Frame {
 	readonly buffer: CellBuffer;
 	cursor: CursorPosition | null;
+	images: ImagePlacement[];
 }
 
 interface ComponentLine {
@@ -62,15 +64,15 @@ export class TuiDocument {
 
 /** Paints the document, its top layer over the rest, and ends its frame. */
 export function paintDocument(document: TuiDocument, buffer: CellBuffer): CursorPosition | null {
-	const cursor = paintTree(document, buffer);
-	const topCursor = paintTopLayer(document, buffer, 0);
+	const cursor = paintTree(document, buffer, []);
+	const topCursor = paintTopLayer(document, buffer, 0, []);
 	endDocumentFrame(document);
 	return topCursor ?? cursor;
 }
 
 /** Paints the document without its top layer, for a host that paints more between the two. */
-export function paintTree(document: TuiDocument, buffer: CellBuffer): CursorPosition | null {
-	const frame: Frame = { buffer, cursor: null };
+export function paintTree(document: TuiDocument, buffer: CellBuffer, images: ImagePlacement[]): CursorPosition | null {
+	const frame: Frame = { buffer, cursor: null, images };
 	const { root } = document;
 	const { rect } = root[layoutSymbol];
 	inDocumentFrame(document[textSweepSymbol], () => paintElement(root, rect, rect, frame));
@@ -81,8 +83,13 @@ export function paintTree(document: TuiDocument, buffer: CellBuffer): CursorPosi
  * Paints the elements of the top layer, the last shown on top, `rowOffset` rows higher than they are laid out. Each
  * one first blanks the cells under its box, so nothing under it shows through.
  */
-export function paintTopLayer(document: TuiDocument, buffer: CellBuffer, rowOffset: number): CursorPosition | null {
-	const frame: Frame = { buffer, cursor: null };
+export function paintTopLayer(
+	document: TuiDocument,
+	buffer: CellBuffer,
+	rowOffset: number,
+	layers: FrameLayer[],
+): CursorPosition | null {
+	const frame: Frame = { buffer, cursor: null, images: [] };
 	const viewport = { x: 0, y: 0, width: buffer.width, height: buffer.height };
 	inDocumentFrame(document[textSweepSymbol], () => {
 		for (const rect of topLayerRects(document, rowOffset)) {
@@ -92,7 +99,10 @@ export function paintTopLayer(document: TuiDocument, buffer: CellBuffer, rowOffs
 			for (let y = clip.y; y < clip.y + clip.height; y++) {
 				buffer.writeLine(blank, clip.x, y, clip.x, clip.x + clip.width);
 			}
+			const images: ImagePlacement[] = [];
+			frame.images = images;
 			paintElement(rect.element, rect.rect, clip, frame);
+			layers.push({ images, boxes: [rect.rect] });
 		}
 	});
 	return frame.cursor;
@@ -122,7 +132,8 @@ export function endDocumentFrame(document: TuiDocument): void {
  * Lays the element out as the only child of a column `width` columns wide (rounded down, and at least one) with no
  * height limit, paints it, and returns its rows as text with the escape codes that style it. A row ends at its last
  * cell that shows something. Lines of legacy components in it are passed on as the components rendered them, cut to
- * their boxes. The layout of the document the element is in stays as it was.
+ * their boxes, and the command of each image it shows stands on the row of its top left cell, at that cell. The
+ * layout of the document the element is in stays as it was.
  */
 export function renderElementToAnsiLines(element: Element, width: number): string[] {
 	if (element.hidden) return [];
@@ -132,8 +143,14 @@ export function renderElementToAnsiLines(element: Element, width: number): strin
 			const buffer = new CellBuffer(columns, rect.height);
 			const clip = intersect(rect, { x: 0, y: 0, width: columns, height: rect.height });
 			const componentLines: ComponentLine[][] = [];
-			paintElement(element, rect, clip, { buffer, cursor: null });
+			const images: ImagePlacement[] = [];
+			paintElement(element, rect, clip, { buffer, cursor: null, images });
 			collectComponentLines(element, rect, clip, componentLines);
+			for (const { row, column, sequence } of images) {
+				const line = { line: sequence, lineWidth: 0, boxStart: column, boxEnd: column };
+				const lines = (componentLines[row] ??= []);
+				lines.splice(lines.findLastIndex((other) => other.boxStart <= column) + 1, 0, line);
+			}
 			return Array.from({ length: rect.height }, (_, y) => serializeRow(buffer, y, componentLines[y]));
 		}),
 	);
@@ -284,10 +301,11 @@ function bottomAt(children: readonly Element[], index: number, from: number): nu
 
 function paintContext(rect: Rect, clip: Rect, frame: Frame): PaintContext {
 	const { buffer } = frame;
+	const visible = { x: clip.x - rect.x, y: clip.y - rect.y, width: clip.width, height: clip.height };
 	return {
 		width: rect.width,
 		height: rect.height,
-		visible: { x: clip.x - rect.x, y: clip.y - rect.y, width: clip.width, height: clip.height },
+		visible,
 		writeLine(line, x, y) {
 			const row = rect.y + y;
 			if (row < clip.y || row >= clip.y + clip.height) return;
@@ -301,6 +319,12 @@ function paintContext(rect: Rect, clip: Rect, frame: Frame): PaintContext {
 			if (current === null || row > current.row || (row === current.row && col < current.col)) {
 				frame.cursor = { row, col };
 			}
+		},
+		placeImage(area, sequence) {
+			const shown = intersect(area, visible);
+			if (shown.width === 0 || shown.height === 0) return;
+			const covers = { x: rect.x + shown.x, y: rect.y + shown.y, width: shown.width, height: shown.height };
+			frame.images.push({ row: covers.y, column: covers.x, sequence: sequence(shown), covers });
 		},
 	};
 }

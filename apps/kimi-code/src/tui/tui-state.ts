@@ -22,6 +22,7 @@ import { QueuePaneComponent } from './components/panes/queue-pane';
 import type { SessionRow, SessionsScope } from './components/dialogs/session-picker';
 import { CompletionMenu } from './components/editor/completion-menu';
 import { CustomEditor } from './components/editor/custom-editor';
+import { ImagePreview } from './components/editor/image-preview';
 import { DEFAULT_MARKDOWN_CONFIG, DEFAULT_TUI_CONFIG, resolveWheelScrollLines } from './config';
 import { CHROME_GUTTER, DOCK_QUEUE_ROWS, DOCK_UPDATES_ROWS } from './constant/rendering';
 import type { TasksBrowserState } from './controllers/tasks-browser';
@@ -37,6 +38,7 @@ import {
   type TranscriptEntry,
   type TUIStartupState,
 } from './types';
+import { ImageAttachmentStore } from './utils/image-attachment-store';
 import {
   setMarkdownAltScreenActive,
   setMarkdownMermaidMode,
@@ -70,6 +72,7 @@ export class TuiLayoutShell {
   private footerMounted = false;
   private disposeLayoutEffect: (() => void) | undefined;
   private completionMenu: CompletionMenu | undefined;
+  private imagePreview: ImagePreview | undefined;
 
   constructor(footer: FooterComponent, dockSlots: readonly DockSlotContainer[] = []) {
     this.footerWrap = new UserSelectGutter(CHROME_GUTTER, CHROME_GUTTER, 'none');
@@ -82,6 +85,8 @@ export class TuiLayoutShell {
     this.disposeLayoutEffect = undefined;
     this.completionMenu?.dispose();
     this.completionMenu = undefined;
+    this.imagePreview?.dispose();
+    this.imagePreview = undefined;
 
     const slotted = editorSlotComponent(state);
     const fullscreen = isViewportTUI(state.ui);
@@ -135,6 +140,7 @@ export class TuiLayoutShell {
       ui.setLayoutRoot(root);
       if (ui instanceof TuiDomScreen) {
         this.completionMenu = new CompletionMenu(ui, state.editor, state.editorContainer);
+        this.imagePreview = new ImagePreview(ui, state.editor, state.editorContainer, state.imageStore);
       }
       this.disposeLayoutEffect = ui.addLayoutEffect(() => {
         if (ui.getLayoutRoot() !== root) return;
@@ -204,6 +210,7 @@ export interface TUIState {
   editorSlot: VStack | undefined;
   footer: FooterComponent;
   editor: CustomEditor;
+  readonly imageStore: ImageAttachmentStore;
   theme: Theme;
   appState: AppState;
   startupState: TUIStartupState;
@@ -302,6 +309,7 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
     dockContainer: undefined,
     editorSlot: undefined,
     editor,
+    imageStore: new ImageAttachmentStore(),
     footer,
     theme,
     appState: { ...initialAppState },

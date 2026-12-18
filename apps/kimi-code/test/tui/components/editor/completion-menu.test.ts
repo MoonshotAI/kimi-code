@@ -356,6 +356,22 @@ describe('completion menu on the DOM host', () => {
     state.ui.stop();
   });
 
+  it('keeps a wheel over its rows in the menu, and passes one over its border to the transcript', async () => {
+    const { state, vt } = await start(true);
+    vt.sendInput('/');
+    const screen = await settle(vt, shows('→ /command-00'));
+    const top = screen.findIndex((row) => row.includes('/command-00'));
+    vt.sendInput(`\u001B[<64;11;${top + 1}M`);
+    move(vt, 10, top + 1);
+    const hovered = await settle(vt, shows('→ /command-01'));
+    expect(hovered[0]).toBe(screen[0]);
+
+    vt.sendInput(`\u001B[<64;11;${top}M`);
+    const scrolled = await settle(vt, (rows) => rows[0] !== screen[0]);
+    expect(scrolled).toContainEqual(expect.stringContaining('→ /command-01'));
+    state.ui.stop();
+  });
+
   it('keeps the rows the scroll bar was dragged to when more files stream in', async () => {
     const { state, vt, screen, release } = await startStreaming();
     const top = screen.findIndex((line) => line.includes('file-00.ts'));

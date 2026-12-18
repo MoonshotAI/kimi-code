@@ -14,7 +14,7 @@ import { ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
 import { ISessionContext, makeSessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionMetadata, type SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
 import { drainSessionMetadataWrites, SessionMetadata } from '#/session/sessionMetadata/sessionMetadataService';
-import { applyPromptMetadataUpdate } from '#/session/sessionMetadata/promptMetadata';
+import { recordPromptVisibility } from '#/session/sessionMetadata/promptMetadata';
 import { SessionMetaUpdated } from '#/session/sessionMetadata/sessionMetaEvents';
 import { ISessionStateService } from '#/session/state/sessionState';
 import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
@@ -300,28 +300,19 @@ describe('SessionMetadata', () => {
     expect(projects.calls).toHaveLength(0);
   });
 
-  it('applyPromptMetadataUpdate widens visibility for the prompting client including attachment-only prompts', async () => {
+  it('recordPromptVisibility widens visibility for the prompting client', async () => {
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', {}, { clientKind: 'cli' }));
     stubProjects(['cli']);
     const meta = ix.get(ISessionMetadata);
     await meta.ready;
     const { eventService, published } = recordSessionMetaUpdates();
 
-    await applyPromptMetadataUpdate(
-      { metadata: meta, eventService, sessionId: 's1', clientKind: 'desktop' },
-      undefined,
-    );
+    await recordPromptVisibility({ metadata: meta, eventService, sessionId: 's1', clientKind: 'desktop' });
     expect((await meta.read()).visibility).toEqual(['cli', 'desktop']);
-    expect(published.at(-1)?.payload.patch.visibility).toEqual(['cli', 'desktop']);
+    expect(published.map((event) => event.payload.patch)).toEqual([{ visibility: ['cli', 'desktop'] }]);
 
-    await applyPromptMetadataUpdate(
-      { metadata: meta, eventService, sessionId: 's1', clientKind: 'desktop' },
-      'follow up',
-    );
-    expect(published.at(-1)?.payload.patch).toMatchObject({
-      lastPrompt: 'follow up',
-      visibility: undefined,
-    });
+    await recordPromptVisibility({ metadata: meta, eventService, sessionId: 's1', clientKind: 'desktop' });
+    expect(published).toHaveLength(1);
   });
 
   it('loads the local directories of a document written with Windows backslashes in forward-slash form', async () => {
@@ -1082,23 +1073,28 @@ describe('SessionMetadata', () => {
     expect((await meta.read()).title).toBe('held');
   });
 
-  describe('applyPromptMetadataUpdate', () => {
+  describe('applyPromptMetadata', () => {
     it('derives a title and preserves a later custom title from another client', async () => {
       const meta = ix.get(ISessionMetadata);
       const locks = ix.get(ISessionLockService);
       const store = ix.get(IAtomicDocumentStore);
       await meta.ready;
 
-      const { eventService, published } = recordSessionMetaUpdates();
-      await applyPromptMetadataUpdate(
-        { metadata: meta, eventService, sessionId: 's1' },
-        'first prompt',
-      );
+      expect(meta.applyPromptMetadata('first prompt')).toEqual({
+        lastPrompt: 'first prompt',
+        title: 'first prompt',
+        titleKind: 'replaceable',
+      });
+      await drainSessionMetadataWrites();
       expect(await store.get<SessionMeta>(META_SCOPE, 'state.json')).toMatchObject({
         title: 'first prompt',
         titleKind: 'replaceable',
         lastPrompt: 'first prompt',
       });
+
+      expect(meta.applyPromptMetadata('second prompt')).toEqual({ lastPrompt: 'second prompt' });
+      await drainSessionMetadataWrites();
+      expect((await meta.read()).title).toBe('first prompt');
 
       locks.release('s1');
       const current = await store.get<SessionMeta>(META_SCOPE, 'state.json');
@@ -1109,28 +1105,79 @@ describe('SessionMetadata', () => {
         isCustomTitle: true,
         updatedAt: Date.now(),
       });
-      await applyPromptMetadataUpdate(
-        { metadata: meta, eventService, sessionId: 's1' },
-        'second prompt',
-      );
+      meta.applyPromptMetadata('third prompt');
+      await drainSessionMetadataWrites();
 
       expect(await store.get<SessionMeta>(META_SCOPE, 'state.json')).toMatchObject({
         title: 'renamed elsewhere',
         titleKind: 'custom',
+        lastPrompt: 'third prompt',
+      });
+      expect(await meta.read()).toMatchObject({ title: 'renamed elsewhere', lastPrompt: 'third prompt' });
+    });
+
+    it('updates the in-memory state and the read model before the document write settles', async () => {
+      const meta = ix.get(ISessionMetadata);
+      const store = ix.get(IAtomicDocumentStore);
+      await meta.ready;
+      const set = store.set.bind(store);
+      const reached = deferred();
+      const release = deferred();
+      vi.spyOn(store, 'set').mockImplementation(async (...args: Parameters<typeof store.set>) => {
+        reached.resolve();
+        await release.promise;
+        return set(...args);
+      });
+      const changed: string[][] = [];
+      disposables.add(meta.onDidChangeMetadata((event) => changed.push([...event.changed])));
+
+      meta.applyPromptMetadata('Quick question');
+
+      expect(mirror.recorded.at(-1)).toMatchObject({ title: 'Quick question', lastPrompt: 'Quick question' });
+      expect(await meta.read()).toMatchObject({ title: 'Quick question', lastPrompt: 'Quick question' });
+      expect(changed).toEqual([['lastPrompt', 'title', 'titleKind']]);
+      await reached.promise;
+      expect((await store.get<SessionMeta>(META_SCOPE, 'state.json'))?.lastPrompt).toBeUndefined();
+      release.resolve();
+      await drainSessionMetadataWrites();
+      expect(await store.get<SessionMeta>(META_SCOPE, 'state.json')).toMatchObject({
+        title: 'Quick question',
+        lastPrompt: 'Quick question',
+      });
+    });
+
+    it('keeps the newest prompt when two updates land before the disk refresh settles', async () => {
+      const meta = ix.get(ISessionMetadata);
+      const locks = ix.get(ISessionLockService);
+      const store = ix.get(IAtomicDocumentStore);
+      await meta.ready;
+      meta.applyPromptMetadata('initial prompt');
+      await drainSessionMetadataWrites();
+
+      locks.release('s1');
+      const get = store.get.bind(store);
+      const refreshStarted = deferred();
+      const releaseRefresh = deferred();
+      let holdNextRead = true;
+      vi.spyOn(store, 'get').mockImplementation(async (...args: Parameters<typeof store.get>) => {
+        if (holdNextRead && args[0] === META_SCOPE && args[1] === 'state.json') {
+          holdNextRead = false;
+          refreshStarted.resolve();
+          await releaseRefresh.promise;
+        }
+        return get(...args);
+      });
+
+      meta.applyPromptMetadata('first prompt');
+      await refreshStarted.promise;
+      meta.applyPromptMetadata('second prompt');
+      releaseRefresh.resolve();
+      await drainSessionMetadataWrites();
+
+      expect(await meta.read()).toMatchObject({ lastPrompt: 'second prompt' });
+      expect(await store.get<SessionMeta>(META_SCOPE, 'state.json')).toMatchObject({
         lastPrompt: 'second prompt',
       });
-      expect(
-        published.map((event) => ({ title: event.payload.title, patch: event.payload.patch })),
-      ).toEqual([
-        {
-          title: 'first prompt',
-          patch: { title: 'first prompt', isCustomTitle: false, lastPrompt: 'first prompt' },
-        },
-        {
-          title: undefined,
-          patch: { title: undefined, isCustomTitle: undefined, lastPrompt: 'second prompt' },
-        },
-      ]);
     });
   });
 });
