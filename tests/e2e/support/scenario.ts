@@ -692,6 +692,8 @@ interface RunningProduct {
 }
 
 class ScenarioSession {
+  private browserSignal?: AbortSignal;
+
   private readonly diagnostics = new Diagnostics();
   private readonly surface: Surface;
   private readonly variant: Variant | undefined;
@@ -751,6 +753,13 @@ class ScenarioSession {
   constructor(surface: Surface, variant: Variant | undefined) {
     this.surface = surface;
     this.variant = variant;
+  }
+
+  async runBrowser(context: RunningContext, body: RunningBody, timeout: number): Promise<void> {
+    await checkBrowserToolResults(context.model, timeout, async scope => {
+      this.browserSignal = scope.signal;
+      await body(scope.context(context));
+    });
   }
 
   async start(options: ScenarioOptions, frames: FramePolicy, kind: CaseKind, testInfo: TestInfo): Promise<RunningContext> {
@@ -1104,6 +1113,7 @@ class ScenarioSession {
           if ((verb === 'signIn' || verb === 'signOut') && this.kimi === undefined) {
             throw new Error(`${verb}() signs in to or out of the fake Kimi account; give the scenario the kimiAccount option.`);
           }
+          this.browserSignal?.throwIfAborted();
           await this.dispatch(verb, args, client);
         } catch (error) {
           this.diagnostics.error(error);
@@ -1882,7 +1892,7 @@ function register(title: string, options: ScenarioOptions, body: RunningBody, fr
     const needsExternalServer = surface === 'desktop' && (selfTestVerb === 'stopServer' || selfTestVerb === 'startServer' || selfTestVerb === 'sendWithoutServer');
     const context = await session.start(needsExternalServer ? { ...options, serverToken: 'typed' } : options, frames, kind, testInfo);
     if (options.browserSite === true) {
-      await checkBrowserToolResults(context.model, testInfo.timeout, () => body(context));
+      await session.runBrowser(context, body, testInfo.timeout);
     } else {
       await body(context);
     }
