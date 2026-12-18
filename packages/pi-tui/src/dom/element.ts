@@ -843,9 +843,9 @@ export interface ScrollMetrics {
 export interface ScrollStyle extends BoxStyle {
 	/**
 	 * "auto", the default, keeps the last column inside the border for a scroll bar, as scrollbar-gutter: stable does,
-	 * and draws the bar there while the content is taller than the view. "thin" keeps no column and draws the thumb
-	 * on the right border, in the border color, so a view without a right border shows no bar. "none" keeps no column
-	 * and draws no bar.
+	 * and draws the bar there while the content is taller than the view. "thin" keeps no column and draws only the
+	 * thumb, in the border color, on the right border or, without one, over the view's last column. "none" keeps no
+	 * column and draws no bar.
 	 */
 	scrollbarWidth?: "auto" | "thin" | "none";
 	/**

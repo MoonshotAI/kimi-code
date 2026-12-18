@@ -25,7 +25,6 @@ export function scrollbarGeometry(view: ScrollView, rect: Rect): ScrollbarGeomet
 	if (contentHeight <= viewportHeight || style.scrollbarWidth === "none") return undefined;
 	const borders = bordersOf(style);
 	const thin = style.scrollbarWidth === "thin";
-	if (thin && borders.right === 0) return undefined;
 	const trackHeight = rect.height - borders.top - borders.bottom;
 	if (trackHeight <= 0) return undefined;
 	const thumbHeight = Math.max(
@@ -54,8 +53,8 @@ export function scrollTopForThumb(geometry: ScrollbarGeometry, pointerY: number,
 }
 
 /**
- * Paints the bar of a view placed at `rect`. A thin bar leaves the border as its track and draws a bold ┃ thumb in the
- * border color, or in the default color while dragged.
+ * Paints the bar of a view placed at `rect`. A thin bar draws only a bold ┃ thumb, in the border color or, while
+ * dragged, in the default color, on the right border or, without one, over the view's last column.
  */
 export function paintScrollbar(view: ScrollView, rect: Rect, clip: Rect, buffer: CellBuffer, dragged: boolean): void {
 	const geometry = scrollbarGeometry(view, rect);

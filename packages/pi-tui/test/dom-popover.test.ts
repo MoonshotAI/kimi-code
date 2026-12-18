@@ -386,8 +386,23 @@ describe("ScrollView scroll bar", () => {
 
 		view.scrollTop = 6;
 		assert.deepStrictEqual(render().slice(1, 4), ["│row 6+│", "│row 7+┃", "│row 8+┃"]);
-		view.style.borderStyle = "none";
-		assert.deepStrictEqual(render().slice(0, 3), ["row 4+", "row 5+", "row 6+"]);
+	});
+
+	it("draws a thin bar's thumb on the view's last column when it has no right border, over the content", () => {
+		const { document, render, buffer } = createDocument(8, 4);
+		const view = new ScrollView();
+		Object.assign(view.style, { height: 4, borderColor: indexedColor(4), scrollbarWidth: "thin" });
+		const rows = Array.from({ length: 8 }, (_, index) => new TextBlock(`row ${index}abc`));
+		for (const row of rows) row.style.textWrap = "nowrap";
+		view.append(...rows);
+		document.root.append(view);
+		assert.deepStrictEqual(render(), ["row 0ab┃", "row 1ab┃", "row 2abc", "row 3abc"]);
+		assert.deepStrictEqual([buffer().fg[7], buffer().attrs[7]], [cellColor(indexedColor(4)), CellAttr.Bold]);
+
+		view.scrollTop = 4;
+		assert.deepStrictEqual(render(), ["row 4abc", "row 5abc", "row 6ab┃", "row 7ab┃"]);
+		view.style.paddingRight = 1;
+		assert.deepStrictEqual(render(), ["row 4ab", "row 5ab", "row 6ab┃", "row 7ab┃"]);
 	});
 
 	it("scrolls to show an element, now or after the layout it waits for", () => {
