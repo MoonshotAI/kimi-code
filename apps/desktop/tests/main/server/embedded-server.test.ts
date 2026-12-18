@@ -174,7 +174,7 @@ describe('startDesktopServer', () => {
       version: '1.2.3',
       platform: 'kimi_code_desktop',
       displayName: 'Kimi Code',
-      replyStyleGuide: expect.stringContaining('desktop app'),
+      replyRendering: expect.stringContaining('desktop app'),
     });
     const bashSelections = process.platform === 'win32' ? [['C:\\Git\\bin\\bash.exe']] : [];
     expect(vi.mocked(logWindowsBashSelection).mock.calls).toEqual(bashSelections);

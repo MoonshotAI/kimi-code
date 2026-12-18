@@ -148,7 +148,7 @@ export interface IAgentProfileService extends EffectiveProfileReader {
   resolveModel(model: string): ProfileSetModelResult;
   resolveModelSwitchPrompt(
     model: string,
-    previous: ProfileBindingSnapshot,
+    current: ProfileBindingSnapshot,
   ): Promise<ProfileUpdateData | undefined>;
   alignRestoredModel(alias: string): { readonly modelAlias: string; readonly violation?: string };
   resolveThinkingLevel(level: string, current?: ProfileBindingSnapshot): string;

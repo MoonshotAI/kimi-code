@@ -12,7 +12,7 @@ import {
   registerAgentProfile,
 } from '#/app/agentProfileCatalog/contribution';
 import {
-  DEFAULT_REPLY_STYLE_GUIDE,
+  DEFAULT_REPLY_RENDERING,
   renderAgentProfilePrompt,
   profileCanDelegate,
   renderPromptTemplateResult,
@@ -118,17 +118,19 @@ describe('systemPromptVars', () => {
     const vars = systemPromptVars({}, { skillActive: true });
 
     expect(vars['product_name']).toBe('Kimi Code CLI');
-    expect(vars['reply_style_guide']).toBe(DEFAULT_REPLY_STYLE_GUIDE);
+    expect(vars['reply_rendering']).toBe(DEFAULT_REPLY_RENDERING);
+    expect(vars['reply_style_guide']).toBe(DEFAULT_REPLY_RENDERING);
   });
 
   it('lets the context override host-identity variables', () => {
     const vars = systemPromptVars(
-      { productName: 'Kimi Desktop', replyStyleGuide: 'GUI_STYLE' },
+      { productName: 'Kimi Desktop', replyRendering: 'GUI_RENDERING' },
       { skillActive: true },
     );
 
     expect(vars['product_name']).toBe('Kimi Desktop');
-    expect(vars['reply_style_guide']).toBe('GUI_STYLE');
+    expect(vars['reply_rendering']).toBe('GUI_RENDERING');
+    expect(vars['reply_style_guide']).toBe('GUI_RENDERING');
   });
 });
 
@@ -310,15 +312,15 @@ describe('renderSystemPromptResult', () => {
   it('renders the host identity from the context, defaulting to the CLI text', () => {
     const fallback = renderSystemPromptResult('', {}, { skillActive: true }).text;
     expect(fallback).toContain('Kimi Code CLI');
-    expect(fallback).toContain(DEFAULT_REPLY_STYLE_GUIDE);
+    expect(fallback).toContain(DEFAULT_REPLY_RENDERING);
 
     const overridden = renderSystemPromptResult(
       '',
-      { productName: 'Kimi Desktop', replyStyleGuide: 'GUI_STYLE' },
+      { productName: 'Kimi Desktop', replyRendering: 'GUI_RENDERING' },
       { skillActive: true },
     ).text;
     expect(overridden).toContain('Kimi Desktop');
-    expect(overridden).toContain('GUI_STYLE');
+    expect(overridden).toContain('GUI_RENDERING');
     expect(overridden).not.toContain('Kimi Code CLI');
   });
 
@@ -624,12 +626,38 @@ describe('built-in instructions and runtime context', () => {
     const local = renderSystemPromptResult('', context, { skillActive: false }).text;
     const runtimeContext = local.slice(local.indexOf('# Environment\n'));
 
-    const text = renderSystemPromptResult('', context, {
+    const rendered = renderSystemPromptResult('', context, {
       skillActive: false,
       builtinInstructions: 'You are ${product_name} at ${cwd}.\n\n',
-    }).text;
+    });
 
-    expect(text).toBe(`You are \${product_name} at \${cwd}.\n\n${runtimeContext}`);
+    expect(rendered.text).toBe(`You are \${product_name} at \${cwd}.\n\n${runtimeContext}`);
+    expect(rendered.builtinInstructions).toBe('You are ${product_name} at ${cwd}.');
+  });
+
+  it('keeps the host reply rendering in the runtime context and the writing style in the built-in instructions', () => {
+    const rendered = renderSystemPromptResult(
+      '',
+      { ...context, replyRendering: 'GUI_RENDERING' },
+      { skillActive: false },
+    );
+    const runtimeContext = rendered.text.slice(rendered.builtinInstructions!.length);
+
+    expect(runtimeContext).toContain(
+      'executes commands using **',
+    );
+    expect(runtimeContext).toContain('GUI_RENDERING\n\nThe current date');
+    expect(rendered.builtinInstructions).not.toContain('GUI_RENDERING');
+    expect(rendered.builtinInstructions).toContain(
+      'Do not use emoji unless the user does first or asks for it.',
+    );
+
+    const cloud = renderSystemPromptResult(
+      '',
+      { ...context, replyRendering: 'GUI_RENDERING' },
+      { skillActive: false, builtinInstructions: 'cloud' },
+    );
+    expect(cloud.text).toContain('GUI_RENDERING');
   });
 });
 
