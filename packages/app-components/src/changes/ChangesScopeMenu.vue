@@ -3,7 +3,16 @@ import { computed, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { GitCommitSummary, GitRefSummary } from '@moonshot-ai/app-core/api';
 import type { ChangesPanelScope } from '@moonshot-ai/app-client/stores';
-import { Icon, Menu, MenuItem } from '@moonshot-ai/app-ui';
+import {
+  Badge,
+  focusMenuContainerItem,
+  Icon,
+  isImeKeyEvent,
+  Menu,
+  MenuItem,
+  menuNavigationIndex,
+  MenuSearch,
+} from '@moonshot-ai/app-ui';
 
 export interface ScopeMenuCounts {
   turn: number;
@@ -18,32 +27,36 @@ const props = defineProps<{
   scope: ChangesPanelScope;
   commitSha: string | null;
   baseRef: string | null;
-  branchName: string;
   defaultBranch?: string;
   counts: ScopeMenuCounts;
   commits: readonly GitCommitSummary[];
   refs: readonly GitRefSummary[];
-  anchorRect: { left: number; top: number; bottom: number; right: number };
-  boundaryRect: { left: number; top: number; width: number; height: number };
+  ahead?: number;
 }>();
 
 const emit = defineEmits<{
   selectScope: [scope: ChangesPanelScope];
   selectCommit: [sha: string];
   selectBase: [ref: string];
-  close: [];
 }>();
 
 const { t } = useI18n();
+const menuRef = ref<InstanceType<typeof Menu> | null>(null);
+const listRef = ref<HTMLElement | null>(null);
+const searchInput = ref<InstanceType<typeof MenuSearch> | null>(null);
 const subView = ref<'root' | 'commits'>('root');
 const query = ref('');
-const searchInput = ref<HTMLInputElement>();
+const activeIndex = ref(0);
+
+defineExpose({ el: computed(() => menuRef.value?.el ?? null) });
 
 watch(
   () => props.mode,
-  () => {
+  (mode) => {
     subView.value = 'root';
     query.value = '';
+    activeIndex.value = 0;
+    if (mode === 'base') void nextTick(() => searchInput.value?.focus());
   },
   { immediate: true },
 );
@@ -51,8 +64,16 @@ watch(
 async function openCommits(): Promise<void> {
   subView.value = 'commits';
   query.value = '';
+  activeIndex.value = Math.max(0, filteredCommits.value.findIndex((c) => c.sha === props.commitSha));
   await nextTick();
   searchInput.value?.focus();
+}
+
+async function backToRoot(): Promise<void> {
+  subView.value = 'root';
+  query.value = '';
+  await nextTick();
+  menuRef.value?.el?.querySelector<HTMLElement>('.ui-menu-item[aria-checked="true"]')?.focus();
 }
 
 const filteredCommits = computed(() => {
@@ -79,106 +100,198 @@ const typedRef = computed(() => {
   return q;
 });
 
+const optionCount = computed(() => {
+  if (subView.value === 'commits') return filteredCommits.value.length;
+  return baseOptions.value.length + (typedRef.value ? 1 : 0);
+});
+
+watch(query, () => {
+  activeIndex.value = 0;
+});
+
+watch(optionCount, (count) => {
+  if (activeIndex.value >= count) activeIndex.value = Math.max(0, count - 1);
+});
+
+function revealActive(): void {
+  listRef.value?.querySelector<HTMLElement>('.ui-menu-item.is-active')?.scrollIntoView({ block: 'nearest' });
+}
+
+function onNavigate(key: 'ArrowDown' | 'ArrowUp'): void {
+  const next = menuNavigationIndex(key, false, activeIndex.value, optionCount.value);
+  if (next === null || next < 0) return;
+  activeIndex.value = next;
+  void nextTick(revealActive);
+}
+
+function onMenuKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape') {
+    if (props.mode === 'base' && query.value) {
+      event.preventDefault();
+      event.stopPropagation();
+      query.value = '';
+      return;
+    }
+    if (subView.value === 'commits') {
+      event.preventDefault();
+      event.stopPropagation();
+      void backToRoot();
+      return;
+    }
+  }
+  if (event.defaultPrevented) return;
+  if (event.key === 'Backspace' && subView.value === 'commits' && !query.value && document.activeElement?.tagName !== 'INPUT') {
+    event.preventDefault();
+    void backToRoot();
+    return;
+  }
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault();
+    if (props.mode === 'scope' && subView.value === 'root') {
+      focusMenuContainerItem(menuRef.value?.el, event.key, event.shiftKey);
+    } else {
+      onNavigate(event.key);
+      searchInput.value?.focus();
+    }
+  }
+}
+
+function onSearchKeydown(event: KeyboardEvent): void {
+  if (event.key !== 'Enter' || isImeKeyEvent(event)) return;
+  event.preventDefault();
+  if (subView.value === 'commits') {
+    const hit = filteredCommits.value[activeIndex.value];
+    if (hit) emit('selectCommit', hit.sha);
+    return;
+  }
+  if (activeIndex.value < baseOptions.value.length) {
+    const name = baseOptions.value[activeIndex.value];
+    if (name) emit('selectBase', name);
+  } else if (typedRef.value) {
+    emit('selectBase', typedRef.value);
+  }
+}
+
 function formatCount(n: number): string {
   return n > 0 ? t(n === 1 ? 'diff.fileCountOne' : 'diff.fileCountOther', { number: n }) : t('diff.none');
 }
 
-function onSearchKeydown(event: KeyboardEvent): void {
-  if (event.key !== 'Enter') return;
-  event.preventDefault();
-  if (subView.value === 'commits') {
-    const first = filteredCommits.value[0];
-    if (first) emit('selectCommit', first.sha);
-  } else {
-    const first = baseOptions.value[0] ?? typedRef.value;
-    if (first) emit('selectBase', first);
-  }
+function formatBranchCount(): string {
+  if (props.scope === 'branch') return formatCount(props.counts.branch);
+  const ahead = props.ahead ?? 0;
+  return ahead > 0 ? t(ahead === 1 ? 'diff.commitsCountOne' : 'diff.commitsCountOther', { number: ahead }) : t('diff.none');
 }
 
-const menuStyle = computed(() => {
-  const left = Math.max(8, Math.min(props.anchorRect.left - props.boundaryRect.left, props.boundaryRect.width - 280));
-  const top = props.anchorRect.bottom - props.boundaryRect.top + 4;
-  return { left: `${left}px`, top: `${top}px`, width: 'min(320px, calc(100% - 16px))' };
-});
+const scopeRows = computed(() => [
+  { scope: 'turn' as const, label: t('diff.scopeTurn'), desc: t('diff.scopeTurnDesc'), count: formatCount(props.counts.turn), dividerAfter: true },
+  { scope: 'uncommitted' as const, label: t('diff.scopeUncommitted'), desc: t('diff.scopeUncommittedDesc'), count: formatCount(props.counts.uncommitted), dividerAfter: false },
+  { scope: 'staged' as const, label: t('diff.scopeStaged'), desc: t('diff.scopeStagedDesc'), count: formatCount(props.counts.staged), dividerAfter: false },
+  { scope: 'unstaged' as const, label: t('diff.scopeUnstaged'), desc: t('diff.scopeUnstagedDesc'), count: formatCount(props.counts.unstaged), dividerAfter: true },
+]);
 </script>
 
 <template>
-  <Menu class="csm" :style="menuStyle" @click.stop>
+  <Menu ref="menuRef" class="csm" role="dialog" @click.stop @keydown="onMenuKeydown">
     <template v-if="mode === 'scope' && subView === 'root'">
-      <MenuItem :active="scope === 'turn'" @click="emit('selectScope', 'turn')">
-        <span class="csm-label">{{ t('diff.scopeTurn') }}<small>{{ t('diff.scopeTurnDesc') }}</small></span>
-        <span class="csm-right">{{ formatCount(counts.turn) }}</span>
+      <template v-for="row in scopeRows" :key="row.scope">
+        <MenuItem
+          role="menuitemradio"
+          :aria-checked="scope === row.scope"
+          :description="row.desc"
+          @click="emit('selectScope', row.scope)"
+        >
+          {{ row.label }}
+          <span class="csm-right">{{ row.count }}</span>
+          <span class="csm-check-slot"><Icon v-if="scope === row.scope" name="check" size="sm" /></span>
+        </MenuItem>
+        <MenuItem v-if="row.dividerAfter" separator />
+      </template>
+      <MenuItem
+        role="menuitemradio"
+        :aria-checked="scope === 'commit'"
+        :description="t('diff.showOneCommit')"
+        has-popup="menu"
+        @click="openCommits"
+      >
+        {{ t('diff.scopeCommit') }}…
+        <span class="csm-right csm-chevron"><Icon name="chevron-right" size="sm" /></span>
       </MenuItem>
-      <div class="csm-sep" />
-      <MenuItem :active="scope === 'uncommitted'" @click="emit('selectScope', 'uncommitted')">
-        <span class="csm-label">{{ t('diff.scopeUncommitted') }}<small>{{ t('diff.scopeUncommittedDesc') }}</small></span>
-        <span class="csm-right">{{ formatCount(counts.uncommitted) }}</span>
-      </MenuItem>
-      <MenuItem :active="scope === 'staged'" @click="emit('selectScope', 'staged')">
-        <span class="csm-label">{{ t('diff.scopeStaged') }}<small>{{ t('diff.scopeStagedDesc') }}</small></span>
-        <span class="csm-right">{{ formatCount(counts.staged) }}</span>
-      </MenuItem>
-      <MenuItem :active="scope === 'unstaged'" @click="emit('selectScope', 'unstaged')">
-        <span class="csm-label">{{ t('diff.scopeUnstaged') }}<small>{{ t('diff.scopeUnstagedDesc') }}</small></span>
-        <span class="csm-right">{{ formatCount(counts.unstaged) }}</span>
-      </MenuItem>
-      <div class="csm-sep" />
-      <MenuItem :active="scope === 'commit'" @click="openCommits">
-        <span class="csm-label">{{ t('diff.scopeCommit') }}…<small>{{ t('diff.showOneCommit') }}</small></span>
-        <span class="csm-right">›</span>
-      </MenuItem>
-      <MenuItem :active="scope === 'branch'" @click="emit('selectScope', 'branch')">
-        <span class="csm-label">{{ t('diff.scopeBranch') }}<small>{{ t('diff.scopeBranchDesc') }}</small></span>
-        <span class="csm-right">{{ formatCount(counts.branch) }}</span>
+      <MenuItem
+        role="menuitemradio"
+        :aria-checked="scope === 'branch'"
+        :description="t('diff.scopeBranchDesc')"
+        @click="emit('selectScope', 'branch')"
+      >
+        {{ t('diff.scopeBranch') }}
+        <span class="csm-right">{{ formatBranchCount() }}</span>
+        <span class="csm-check-slot"><Icon v-if="scope === 'branch'" name="check" size="sm" /></span>
       </MenuItem>
     </template>
 
     <template v-else-if="mode === 'scope'">
-      <MenuItem @click="subView = 'root'">
+      <MenuItem @click="backToRoot">
         <Icon name="chevron-left" size="sm" />
-        <span class="csm-label"><b>{{ t('diff.pickCommit') }}</b></span>
+        <b>{{ t('diff.pickCommit') }}</b>
       </MenuItem>
-      <input
+      <MenuSearch
         ref="searchInput"
         v-model="query"
         class="csm-search"
         :placeholder="t('diff.searchCommits')"
         :aria-label="t('diff.searchCommits')"
-        autocomplete="off"
         @keydown="onSearchKeydown"
+        @navigate="onNavigate"
       />
-      <div class="csm-list">
+      <div ref="listRef" class="csm-list">
         <div v-if="filteredCommits.length === 0" class="csm-empty">{{ t('diff.noCommits') }}</div>
-        <MenuItem v-for="commit in filteredCommits" :key="commit.sha" :active="scope === 'commit' && commitSha === commit.sha" @click="emit('selectCommit', commit.sha)">
-          <span class="csm-label">
-            <span class="csm-sha">{{ commit.shortSha }}</span>
-            <span v-if="commit.local" class="csm-tag">{{ t('diff.thisBranch') }}</span>
-            <small>{{ commit.subject }}</small>
-          </span>
+        <MenuItem
+          v-for="(commit, index) in filteredCommits"
+          :key="commit.sha"
+          role="option"
+          :selected="scope === 'commit' && commitSha === commit.sha"
+          :active="activeIndex === index"
+          :description="commit.subject"
+          @mousemove="activeIndex = index"
+          @click="emit('selectCommit', commit.sha)"
+        >
+          <span class="csm-sha">{{ commit.shortSha }}</span>
+          <Badge v-if="commit.local" size="sm" variant="info">{{ t('diff.thisBranch') }}</Badge>
         </MenuItem>
       </div>
     </template>
 
     <template v-else>
-      <input
+      <MenuSearch
         ref="searchInput"
         v-model="query"
         class="csm-search"
         :placeholder="t('diff.searchBase')"
         :aria-label="t('diff.searchBase')"
-        autocomplete="off"
         @keydown="onSearchKeydown"
+        @navigate="onNavigate"
       />
-      <div class="csm-list">
-        <MenuItem v-for="name in baseOptions" :key="name" :active="baseRef === name" @click="emit('selectBase', name)">
-          <span class="csm-label">
-            {{ name }}
-            <span v-if="name === defaultBranch" class="csm-tag">{{ t('diff.defaultBranch') }}</span>
-          </span>
+      <div ref="listRef" class="csm-list">
+        <MenuItem
+          v-for="(name, index) in baseOptions"
+          :key="name"
+          role="option"
+          :selected="baseRef === name"
+          :active="activeIndex === index"
+          @mousemove="activeIndex = index"
+          @click="emit('selectBase', name)"
+        >
+          {{ name }}
+          <Badge v-if="name === defaultBranch" size="sm" variant="info">{{ t('diff.defaultBranch') }}</Badge>
         </MenuItem>
-        <MenuItem v-if="typedRef" @click="emit('selectBase', typedRef)">
+        <MenuItem
+          v-if="typedRef"
+          role="option"
+          :active="activeIndex === baseOptions.length"
+          @mousemove="activeIndex = baseOptions.length"
+          @click="emit('selectBase', typedRef!)"
+        >
           <Icon name="git-branch-cloud" size="sm" />
-          <span class="csm-label">{{ t('diff.compareWith', { ref: typedRef }) }}</span>
+          {{ t('diff.compareWith', { ref: typedRef }) }}
         </MenuItem>
       </div>
     </template>
@@ -187,54 +300,43 @@ const menuStyle = computed(() => {
 
 <style scoped>
 .csm {
-  position: absolute;
-  z-index: 40;
-  max-height: 70%;
+  width: 320px;
+  max-width: calc(100vw - 16px);
+  max-height: min(460px, calc(100vh - 16px));
   overflow: hidden;
 }
-.csm-label {
-  flex: 1;
-  min-width: 0;
-}
-.csm-label small {
-  display: block;
-  color: var(--color-text-muted);
-  font-size: 11.5px;
-  line-height: 1.35;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.csm :deep(.ui-menu-item__label) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 .csm-right {
-  font-size: 11.5px;
+  margin-left: auto;
+  font-size: var(--text-xs);
   color: var(--color-text-faint);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  flex: none;
 }
-.csm-sep {
-  height: 1px;
-  background: var(--color-line);
-  margin: 5px 4px;
+.csm-check-slot {
+  width: 16px;
+  display: inline-flex;
+  justify-content: center;
+  flex: none;
+}
+.csm-check-slot :deep(svg) {
+  color: var(--color-text);
+}
+.csm-chevron {
+  display: inline-flex;
 }
 .csm-search {
-  width: 100%;
-  height: 30px;
-  border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-sm);
-  padding: 0 8px;
-  background: var(--color-bg);
-  color: var(--color-text);
-  font: inherit;
-  font-size: var(--text-sm);
-  outline: none;
-  margin: 4px 0 6px;
-}
-.csm-search:focus {
-  border-color: var(--color-accent);
+  flex: none;
 }
 .csm-list {
   max-height: 280px;
-  overflow: auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .csm-empty {
   padding: 12px 8px;
@@ -243,15 +345,7 @@ const menuStyle = computed(() => {
 }
 .csm-sha {
   font-family: var(--font-mono);
-  font-weight: var(--weight-medium);
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
-}
-.csm-tag {
-  font-size: 10px;
-  color: var(--color-link);
-  background: var(--color-accent-soft);
-  padding: 0 5px;
-  border-radius: var(--radius-xs);
-  margin-left: 6px;
 }
 </style>

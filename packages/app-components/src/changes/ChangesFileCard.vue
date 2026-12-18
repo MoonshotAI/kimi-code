@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, IconButton, Skeleton, Spinner, Tooltip } from '@moonshot-ai/app-ui';
+import { Badge, Icon, IconButton, Skeleton, Spinner } from '@moonshot-ai/app-ui';
 import type { ChangeFileSummary } from '@moonshot-ai/app-client/composables';
 import type { ChangesFileDiffState } from '@moonshot-ai/app-client/stores';
 import { buildHunks, fileStatsFromDiff, type ChangeHunk, type DiffLayout } from './diffModel';
@@ -63,22 +63,17 @@ const renamedFromBase = computed(() => {
   return idx >= 0 ? from.slice(idx + 1) : from;
 });
 
-const revealGenerated = ref(false);
 watch(
   () => [props.expanded, props.file.path] as const,
   ([expanded]) => {
-    if (!expanded) return;
-    if (props.file.generated && !props.file.binary && !revealGenerated.value) return;
-    if (props.diff === undefined) emit('loadDiff');
+    if (expanded && props.diff === undefined) emit('loadDiff');
   },
   { immediate: true },
 );
 
 function onToggle(): void {
   emit('toggle');
-  if (!props.expanded && (!props.file.generated || props.file.binary || revealGenerated.value) && props.diff === undefined) {
-    emit('loadDiff');
-  }
+  if (!props.expanded && props.diff === undefined) emit('loadDiff');
 }
 
 const rawLines = computed(() => props.diff?.lines ?? []);
@@ -103,14 +98,13 @@ const stats = computed(() => {
 });
 
 const isNewFile = computed(() => props.file.status === 'added' && hunks.value[0]?.oldStart === 0);
-const fullContextLoaded = computed(() => props.diff?.contextLines === 2000);
 
 function omittedBefore(index: number): number {
   const hunk = hunks.value[index];
   if (!hunk) return 0;
   if (hunk.gapBefore) return hunk.gapBefore.expanded ? 0 : hunk.gapBefore.count;
-  if (fullContextLoaded.value || hunk.oldStart <= 0) return 0;
-  if (index === 0) return Math.max(0, hunk.oldStart - 1);
+  if (hunk.oldStart <= 1) return 0;
+  if (index === 0) return hunk.oldStart - 1;
   const prev = hunks.value[index - 1]!;
   let prevEnd = prev.oldStart;
   for (const line of prev.lines) {
@@ -119,12 +113,13 @@ function omittedBefore(index: number): number {
   return Math.max(0, hunk.oldStart - prevEnd - 1);
 }
 
-function expandGap(hunk: ChangeHunk): void {
+function expandGap(hunk: ChangeHunk, index: number): void {
   if (hunk.gapBefore) {
     expandedGaps.value = { ...expandedGaps.value, [hunk.id]: true };
     return;
   }
-  emit('expandContext', 2000);
+  const omitted = omittedBefore(index);
+  if (omitted > 0) emit('expandContext', omitted);
 }
 
 function gapLabel(count: number): string {
@@ -149,36 +144,29 @@ function gapLabel(count: number): string {
         <span v-if="dirName" class="cfc-dir"><bdi>{{ dirName }}</bdi></span>
         <span class="cfc-name">{{ baseName }}</span>
       </button>
-      <span v-if="renamedFromBase" class="cfc-from" :title="t('diff.renamedFrom', { path: file.originalPath })">← {{ renamedFromBase }}</span>
+      <span v-if="renamedFromBase" class="cfc-from" :title="t('diff.renamedFrom', { path: file.originalPath })"><Icon class="cfc-from-icon" name="arrow-left" size="sm" /><span class="cfc-from-name">{{ renamedFromBase }}</span></span>
       <span v-if="stats" class="cfc-cnt">
         <span v-if="stats.additions > 0" class="cfc-add">+{{ stats.additions }}</span>
         <span v-if="stats.deletions > 0" class="cfc-del">−{{ stats.deletions }}</span>
       </span>
       <span v-else-if="expanded && diff?.loading" class="cfc-wait">{{ t('diff.counting') }}</span>
-      <span v-if="showStagedBadges && file.stagedState === 'part'" class="cfc-pill is-part">{{ t('diff.partlyStaged') }}</span>
-      <span v-else-if="showStagedBadges && file.stagedState === 'all'" class="cfc-pill is-staged">{{ t('diff.staged') }}</span>
-      <span v-if="file.generated && !file.binary" class="cfc-pill is-gen">{{ t('diff.generated') }}</span>
+      <Badge v-if="showStagedBadges && file.stagedState === 'part'" size="sm" variant="warning" class="cfc-pill">{{ t('diff.partlyStaged') }}</Badge>
+      <Badge v-else-if="showStagedBadges && file.stagedState === 'all'" size="sm" variant="success" class="cfc-pill">{{ t('diff.staged') }}</Badge>
+      <Badge v-if="file.generated && !file.binary" size="sm" variant="neutral" class="cfc-pill">{{ t('diff.generated') }}</Badge>
       <span class="cfc-sp" />
       <span class="cfc-actions">
-        <Tooltip :text="t('diff.openInTab')">
-          <IconButton size="sm" :label="t('diff.openInTab')" @click.stop="emit('openTab')">
-            <Icon name="arrow-up-right" size="sm" />
-          </IconButton>
-        </Tooltip>
-        <Tooltip :text="t('diff.moreActions')">
-          <IconButton size="sm" :label="t('diff.moreActions')" @click.stop="emit('more', $event)">
-            <Icon name="dots-horizontal" size="sm" />
-          </IconButton>
-        </Tooltip>
+        <Spinner v-if="diff?.refreshing" size="sm" class="cfc-refresh-spinner" />
+        <IconButton size="sm" :label="t('diff.openInTab')" :tooltip="t('diff.openInTab')" @click.stop="emit('openTab')">
+          <Icon name="arrow-up-right" size="sm" />
+        </IconButton>
+        <IconButton size="sm" :label="t('diff.moreActions')" :tooltip="t('diff.moreActions')" @click.stop="emit('more', $event)">
+          <Icon name="dots-horizontal" size="sm" />
+        </IconButton>
       </span>
     </div>
 
     <div v-if="expanded" class="cfc-body">
-      <div v-if="file.generated && !revealGenerated && !file.binary" class="cfc-placeholder">
-        <span>{{ t('diff.generatedHidden') }}</span>
-        <button type="button" class="cfc-link" @click="revealGenerated = true; emit('loadDiff')">{{ t('diff.showDiff') }}</button>
-      </div>
-      <div v-else-if="!diff || (diff.loading && rawLines.length === 0 && !diff.unavailable)" class="cfc-loading">
+      <div v-if="!diff || (diff.loading && rawLines.length === 0 && !diff.unavailable)" class="cfc-loading">
         <Spinner v-if="diff?.loading" size="sm" />
         <Skeleton width="62%" height="12px" />
         <Skeleton width="78%" height="12px" />
@@ -204,7 +192,7 @@ function gapLabel(count: number): string {
               v-if="omittedBefore(hi) > 0"
               type="button"
               class="cfc-exp"
-              @click="expandGap(hunk)"
+              @click="expandGap(hunk, hi)"
             >
               <Icon name="expand" size="sm" />
               <span>{{ gapLabel(omittedBefore(hi)) }}</span>
@@ -240,6 +228,7 @@ function gapLabel(count: number): string {
 
 <style scoped>
 .cfc {
+  container-type: inline-size;
   border: var(--p-hairline) solid var(--color-line);
   border-radius: var(--radius-lg);
   margin: 0 12px 10px;
@@ -254,6 +243,7 @@ function gapLabel(count: number): string {
   top: 0;
   z-index: 4;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   min-height: 38px;
@@ -332,12 +322,21 @@ function gapLabel(count: number): string {
   white-space: nowrap;
 }
 .cfc-from {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-size: var(--text-xs);
   color: var(--color-text-faint);
-  white-space: nowrap;
+  min-width: 0;
+  flex: 0 2 auto;
+}
+.cfc-from-icon {
+  flex: none;
+}
+.cfc-from-name {
   overflow: hidden;
   text-overflow: ellipsis;
-  flex: 0 2 auto;
+  white-space: nowrap;
 }
 .cfc-cnt {
   display: inline-flex;
@@ -354,20 +353,18 @@ function gapLabel(count: number): string {
   font-size: var(--text-xs);
 }
 .cfc-pill {
-  font-size: 11px;
-  padding: 1px 6px;
-  border-radius: var(--radius-sm);
-  white-space: nowrap;
   flex: none;
 }
-.cfc-pill.is-part { color: var(--color-warning); background: var(--color-warning-soft); }
-.cfc-pill.is-staged { color: var(--color-success); background: var(--color-success-soft); }
-.cfc-pill.is-gen { color: var(--color-text-muted); background: var(--color-surface); }
-.cfc-sp { flex: 1; }
+.cfc-sp { flex: 1 0 0; }
 .cfc-actions {
   display: inline-flex;
+  align-items: center;
   gap: 2px;
   flex: none;
+}
+.cfc-refresh-spinner {
+  margin-right: 4px;
+  color: var(--color-text-faint);
 }
 .cfc-body {
   min-width: 0;

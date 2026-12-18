@@ -3,7 +3,18 @@ import { computed, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { ChangeFileSummary } from '@moonshot-ai/app-client/composables';
 import type { ChangesDisplayPrefs, ChangesDiffLayout } from '@moonshot-ai/app-client/stores';
-import { Icon, IconButton, Kbd, Menu, MenuItem, Tooltip } from '@moonshot-ai/app-ui';
+import {
+  focusMenuContainerItem,
+  Icon,
+  IconButton,
+  isImeKeyEvent,
+  Kbd,
+  Menu,
+  MenuItem,
+  menuNavigationIndex,
+  SegmentedControl,
+} from '@moonshot-ai/app-ui';
+import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import { fuzzyFilterFiles } from './changesNavigation';
 
 const props = defineProps<{
@@ -11,9 +22,6 @@ const props = defineProps<{
   prefs: ChangesDisplayPrefs;
   refreshing: boolean;
   anyExpanded: boolean;
-  largeDiff: boolean;
-  narrow: boolean;
-  boundaryRect: { left: number; top: number; width: number; height: number };
 }>();
 
 const emit = defineEmits<{
@@ -29,8 +37,19 @@ const query = ref('');
 const selectedIndex = ref(0);
 const inputRef = ref<HTMLInputElement>();
 const wrapRef = ref<HTMLElement>();
-const displayOpen = ref(false);
-const moreBtn = ref<HTMLElement>();
+
+const displayMenuRef = ref<InstanceType<typeof Menu> | null>(null);
+const {
+  open: displayOpen,
+  menuStyle: displayMenuStyle,
+  toggleAnchored: toggleDisplayMenu,
+  close: closeDisplayMenu,
+} = useAnchoredMenu(displayMenuRef);
+
+const layoutOptions = computed(() => [
+  { value: 'unified', label: t('diff.unified'), icon: 'list' },
+  { value: 'split', label: t('diff.split'), icon: 'view-switch' },
+]);
 
 const matches = computed(() => (jumpOpen.value ? fuzzyFilterFiles(props.files, query.value, 8) : []));
 watch(
@@ -41,7 +60,7 @@ watch(
 );
 
 async function openJump(selectAll = false): Promise<void> {
-  displayOpen.value = false;
+  closeDisplayMenu();
   if (!jumpOpen.value) {
     jumpOpen.value = true;
     selectedIndex.value = 0;
@@ -56,16 +75,24 @@ function closeJump(): void {
   query.value = '';
 }
 
-defineExpose({ openJump, closeOverlays: () => { closeJump(); displayOpen.value = false; }, isOverlayOpen: () => jumpOpen.value || displayOpen.value });
+function onDisplayMenuKeydown(event: KeyboardEvent): void {
+  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+  event.preventDefault();
+  focusMenuContainerItem(displayMenuRef.value?.el, event.key, event.shiftKey);
+}
+
+defineExpose({
+  openJump,
+  closeOverlays: () => { closeJump(); closeDisplayMenu(); },
+  isOverlayOpen: () => jumpOpen.value || displayOpen.value,
+});
 
 function onInputKeydown(event: KeyboardEvent): void {
+  if (isImeKeyEvent(event)) return;
   if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
     event.preventDefault();
-    const len = matches.value.length;
-    if (len === 0) return;
-    selectedIndex.value = event.key === 'ArrowDown'
-      ? Math.min(len - 1, selectedIndex.value + 1)
-      : Math.max(0, selectedIndex.value - 1);
+    const next = menuNavigationIndex(event.key, event.shiftKey, selectedIndex.value, matches.value.length);
+    if (next !== null && next >= 0) selectedIndex.value = next;
   } else if (event.key === 'Enter') {
     event.preventDefault();
     const hit = matches.value[selectedIndex.value];
@@ -82,17 +109,13 @@ function onInputKeydown(event: KeyboardEvent): void {
 }
 
 function onDocPointerdown(event: MouseEvent): void {
-  const target = event.target as Node;
-  if (jumpOpen.value && !wrapRef.value?.contains(target)) closeJump();
-  if (displayOpen.value && !moreBtn.value?.contains(target) && !(event.target as Element).closest?.('.ctb-display-menu')) {
-    displayOpen.value = false;
-  }
+  if (jumpOpen.value && !wrapRef.value?.contains(event.target as Node)) closeJump();
 }
 
-watch([jumpOpen, displayOpen], ([j, d]) => {
+watch(jumpOpen, (open) => {
   if (typeof document === 'undefined') return;
   document.removeEventListener('mousedown', onDocPointerdown);
-  if (j || d) document.addEventListener('mousedown', onDocPointerdown);
+  if (open) document.addEventListener('mousedown', onDocPointerdown);
 });
 
 function setLayout(layout: string): void {
@@ -106,16 +129,8 @@ function highlightSlices(text: string, indices: number[], offset: number): Array
 
 function pathParts(path: string): { base: string; dir: string } {
   const idx = path.lastIndexOf('/');
-  return { base: idx >= 0 ? path.slice(idx + 1) : path, dir: idx >= 0 ? path.slice(0, idx + 1) : '' };
+  return { base: path.slice(idx + 1), dir: idx >= 0 ? path.slice(0, idx + 1) : '' };
 }
-
-const displayMenuStyle = computed(() => {
-  const rect = moreBtn.value?.getBoundingClientRect();
-  if (!rect) return {};
-  const right = Math.max(8, props.boundaryRect.left + props.boundaryRect.width - rect.right);
-  const top = rect.bottom - props.boundaryRect.top + 4;
-  return { right: `${right}px`, top: `${top}px`, minWidth: '240px' };
-});
 </script>
 
 <template>
@@ -140,9 +155,15 @@ const displayMenuStyle = computed(() => {
             @input="selectedIndex = 0; jumpOpen = true"
             @keydown="onInputKeydown"
           />
-          <button v-if="jumpOpen && query" type="button" class="ctb-clear" tabindex="-1" :aria-label="t('diff.dismiss')" @click="query = ''; inputRef?.focus()">
+          <IconButton
+            v-if="jumpOpen && query"
+            size="xs"
+            tabindex="-1"
+            :label="t('diff.dismiss')"
+            @click="query = ''; inputRef?.focus()"
+          >
             <Icon name="close" size="sm" />
-          </button>
+          </IconButton>
           <Kbd v-else keys="mod+f" />
         </div>
         <div v-if="jumpOpen" id="changes-jump-list" class="ctb-qo" role="listbox" :aria-label="t('diff.changedFiles')">
@@ -169,87 +190,105 @@ const displayMenuStyle = computed(() => {
           </button>
         </div>
       </div>
-      <span v-if="largeDiff" class="ctb-chip">{{ t('diff.largeDiff') }}</span>
     </div>
 
     <div class="ctb-actions">
-      <Tooltip :text="t('diff.refresh')">
-        <IconButton size="sm" :label="t('diff.refresh')" @click="emit('refresh')">
-          <Icon name="refresh" size="md" :class="{ 'ctb-spin': refreshing }" />
-        </IconButton>
-      </Tooltip>
-      <Tooltip :text="prefs.wrap ? t('diff.unwrap') : t('diff.wordWrap')">
-        <IconButton size="sm" :label="t('diff.wordWrap')" :aria-pressed="prefs.wrap" @click="emit('updatePrefs', { wrap: !prefs.wrap })">
-          <Icon :name="prefs.wrap ? 'text-wrap-disabled' : 'text-wrap'" size="md" />
-        </IconButton>
-      </Tooltip>
-      <span class="ctb-seg" role="group" :aria-label="t('diff.diffLayout')">
-        <Tooltip :text="t('diff.unified')">
-          <button type="button" :aria-pressed="prefs.layout === 'unified'" :aria-label="t('diff.unified')" @click="setLayout('unified')">
-            <Icon name="list" size="sm" />
-          </button>
-        </Tooltip>
-        <Tooltip :text="t('diff.split')">
-          <button type="button" :aria-pressed="prefs.layout === 'split'" :aria-label="t('diff.split')" @click="setLayout('split')">
-            <Icon name="view-switch" size="sm" />
-          </button>
-        </Tooltip>
-      </span>
-      <Tooltip :text="anyExpanded ? t('diff.collapseAll') : largeDiff ? t('diff.tooManyFilesToExpand') : t('diff.expandAll')">
-        <IconButton
-          size="sm"
-          :label="anyExpanded ? t('diff.collapseAll') : t('diff.expandAll')"
-          :disabled="!anyExpanded && largeDiff"
-          @click="emit('toggleCollapseAll')"
-        >
-          <Icon :name="anyExpanded ? 'collapse' : 'expand'" size="md" />
-        </IconButton>
-      </Tooltip>
-      <Tooltip :text="narrow ? t('diff.needsWiderPanel') : t('diff.fileTree')">
-        <IconButton
-          size="sm"
-          :label="t('diff.fileTree')"
-          :aria-pressed="prefs.showTree && !narrow"
-          :disabled="narrow"
-          @click="emit('updatePrefs', { showTree: !prefs.showTree })"
-        >
-          <Icon name="tree-view" size="md" />
-        </IconButton>
-      </Tooltip>
+      <IconButton size="sm" :label="t('diff.refresh')" :tooltip="t('diff.refresh')" @click="emit('refresh')">
+        <Icon name="refresh" size="md" :class="{ 'ctb-spin': refreshing }" />
+      </IconButton>
+      <IconButton
+        size="sm"
+        :label="t('diff.wordWrap')"
+        :tooltip="prefs.wrap ? t('diff.unwrap') : t('diff.wordWrap')"
+        :pressed="prefs.wrap"
+        @click="emit('updatePrefs', { wrap: !prefs.wrap })"
+      >
+        <Icon :name="prefs.wrap ? 'text-wrap-disabled' : 'text-wrap'" size="md" />
+      </IconButton>
+      <SegmentedControl
+        class="ctb-seg"
+        size="xs"
+        :model-value="prefs.layout"
+        :options="layoutOptions"
+        :aria-label="t('diff.diffLayout')"
+        @update:model-value="setLayout"
+      />
+      <IconButton
+        size="sm"
+        :label="anyExpanded ? t('diff.collapseAll') : t('diff.expandAll')"
+        :tooltip="anyExpanded ? t('diff.collapseAll') : t('diff.expandAll')"
+        @click="emit('toggleCollapseAll')"
+      >
+        <Icon :name="anyExpanded ? 'collapse' : 'expand'" size="md" />
+      </IconButton>
+      <IconButton
+        size="sm"
+        :label="t('diff.fileTree')"
+        :tooltip="t('diff.fileTree')"
+        :pressed="prefs.showTree"
+        @click="emit('updatePrefs', { showTree: !prefs.showTree })"
+      >
+        <Icon name="tree-view" size="md" />
+      </IconButton>
       <span class="ctb-vsep" />
-      <Tooltip :text="t('diff.displayOptions')">
-        <span ref="moreBtn" class="ctb-more">
-          <IconButton size="sm" :label="t('diff.displayOptions')" aria-haspopup="menu" @click="displayOpen = !displayOpen">
-            <Icon name="dots-horizontal" size="md" />
-          </IconButton>
-        </span>
-      </Tooltip>
+      <IconButton
+        class="ctb-more"
+        size="sm"
+        :label="t('diff.displayOptions')"
+        :tooltip="t('diff.displayOptions')"
+        aria-haspopup="menu"
+        :aria-expanded="displayOpen"
+        @click="toggleDisplayMenu($event, 'right')"
+      >
+        <Icon name="dots-horizontal" size="md" />
+      </IconButton>
     </div>
 
-    <Menu v-if="displayOpen" class="ctb-display-menu" :style="displayMenuStyle" @click.stop>
-      <div class="cp-mh">{{ t('diff.diffLayout') }}</div>
-      <MenuItem role="menuitemradio" :selected="prefs.layout === 'unified'" @click="setLayout('unified')">{{ t('diff.unified') }}</MenuItem>
-      <MenuItem role="menuitemradio" :selected="prefs.layout === 'split'" @click="setLayout('split')">{{ t('diff.split') }}</MenuItem>
-      <MenuItem role="menuitemradio" :selected="prefs.wrap" @click="emit('updatePrefs', { wrap: !prefs.wrap })">{{ t('diff.wordWrap') }}</MenuItem>
-      <MenuItem role="menuitemradio" :selected="prefs.wordHighlight" @click="emit('updatePrefs', { wordHighlight: !prefs.wordHighlight })">{{ t('diff.highlightWords') }}</MenuItem>
-      <MenuItem role="menuitemradio" :selected="prefs.hideWhitespace" @click="emit('updatePrefs', { hideWhitespace: !prefs.hideWhitespace })">{{ t('diff.hideWhitespace') }}</MenuItem>
-      <MenuItem separator />
-      <div class="cp-mh">{{ t('diff.filesGroup') }}</div>
-      <MenuItem role="menuitemradio" :selected="prefs.groupByFolder" @click="emit('updatePrefs', { groupByFolder: !prefs.groupByFolder })">{{ t('diff.groupByFolder') }}</MenuItem>
-      <MenuItem role="menuitemradio" :selected="prefs.testsLast" @click="emit('updatePrefs', { testsLast: !prefs.testsLast })">{{ t('diff.testsLast') }}</MenuItem>
-      <MenuItem role="menuitemradio" :selected="prefs.showTree && !narrow" :disabled="narrow" @click="!narrow && emit('updatePrefs', { showTree: !prefs.showTree })">
-        {{ t('diff.showFileTree') }}
-      </MenuItem>
-      <MenuItem separator />
-      <MenuItem @click="displayOpen = false; emit('refresh')">
-        <Icon name="refresh" size="sm" />
-        {{ t('diff.refresh') }}
-      </MenuItem>
-    </Menu>
+    <Transition name="ui-menu-pop">
+      <Menu
+        v-if="displayOpen"
+        ref="displayMenuRef"
+        class="ui-menu-floating ctb-display-menu"
+        :style="displayMenuStyle"
+        @click.stop
+        @keydown="onDisplayMenuKeydown"
+      >
+        <div class="ctb-mh">{{ t('diff.diffLayout') }}</div>
+        <MenuItem role="menuitemradio" :aria-checked="prefs.layout === 'unified'" @click="setLayout('unified')">
+          {{ t('diff.unified') }}<Icon v-if="prefs.layout === 'unified'" class="ctb-check" name="check" size="sm" />
+        </MenuItem>
+        <MenuItem role="menuitemradio" :aria-checked="prefs.layout === 'split'" @click="setLayout('split')">
+          {{ t('diff.split') }}<Icon v-if="prefs.layout === 'split'" class="ctb-check" name="check" size="sm" />
+        </MenuItem>
+        <MenuItem role="menuitemradio" :aria-checked="prefs.wrap" @click="emit('updatePrefs', { wrap: !prefs.wrap })">
+          {{ t('diff.wordWrap') }}<Icon v-if="prefs.wrap" class="ctb-check" name="check" size="sm" />
+        </MenuItem>
+        <MenuItem role="menuitemradio" :aria-checked="prefs.wordHighlight" @click="emit('updatePrefs', { wordHighlight: !prefs.wordHighlight })">
+          {{ t('diff.highlightWords') }}<Icon v-if="prefs.wordHighlight" class="ctb-check" name="check" size="sm" />
+        </MenuItem>
+        <MenuItem role="menuitemradio" :aria-checked="prefs.hideWhitespace" @click="emit('updatePrefs', { hideWhitespace: !prefs.hideWhitespace })">
+          {{ t('diff.hideWhitespace') }}<Icon v-if="prefs.hideWhitespace" class="ctb-check" name="check" size="sm" />
+        </MenuItem>
+        <MenuItem separator />
+        <div class="ctb-mh">{{ t('diff.filesGroup') }}</div>
+        <MenuItem role="menuitemradio" :aria-checked="prefs.groupByFolder" @click="emit('updatePrefs', { groupByFolder: !prefs.groupByFolder })">
+          {{ t('diff.groupByFolder') }}<Icon v-if="prefs.groupByFolder" class="ctb-check" name="check" size="sm" />
+        </MenuItem>
+        <MenuItem role="menuitemradio" :aria-checked="prefs.testsLast" @click="emit('updatePrefs', { testsLast: !prefs.testsLast })">
+          {{ t('diff.testsLast') }}<Icon v-if="prefs.testsLast" class="ctb-check" name="check" size="sm" />
+        </MenuItem>
+        <MenuItem role="menuitemradio" :aria-checked="prefs.showTree" @click="emit('updatePrefs', { showTree: !prefs.showTree })">
+          {{ t('diff.showFileTree') }}<Icon v-if="prefs.showTree" class="ctb-check" name="check" size="sm" />
+        </MenuItem>
+        <MenuItem separator />
+        <MenuItem @click="closeDisplayMenu(); emit('refresh')">
+          <Icon name="refresh" size="sm" />
+          {{ t('diff.refresh') }}
+        </MenuItem>
+      </Menu>
+    </Transition>
   </div>
 </template>
-
-<style src="./changesMenu.css"></style>
 
 <style scoped>
 .ctb {
@@ -281,7 +320,7 @@ const displayMenuStyle = computed(() => {
   gap: 7px;
   width: 100%;
   height: 30px;
-  padding: 0 8px 0 10px;
+  padding: 0 6px 0 10px;
   border-radius: var(--radius-md);
   background: var(--color-surface);
   border: var(--p-hairline) solid transparent;
@@ -309,31 +348,18 @@ const displayMenuStyle = computed(() => {
 .ctb-jump input::placeholder {
   color: var(--color-text-muted);
 }
-.ctb-clear {
-  width: 18px;
-  height: 18px;
-  border: none;
-  border-radius: var(--radius-xs);
-  display: grid;
-  place-items: center;
-  background: transparent;
-  color: var(--color-text-faint);
-  cursor: pointer;
-  padding: 0;
-}
 .ctb-qo {
   position: absolute;
   top: calc(100% + 6px);
   left: 0;
   width: max(100%, min(360px, calc(100cqw - 24px)));
   max-width: calc(100vw - 24px);
-  z-index: 40;
-  background: var(--color-surface-raised);
-  border: var(--p-hairline) solid var(--color-line-strong);
-  border-radius: var(--radius-md);
+  z-index: var(--z-dropdown);
+  background: var(--color-menu-bg);
+  border: var(--p-hairline) solid var(--color-line);
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-menu);
-  overflow: hidden;
-  padding: 4px;
+  padding: var(--menu-pad);
   max-height: 280px;
   overflow-y: auto;
 }
@@ -349,9 +375,9 @@ const displayMenuStyle = computed(() => {
   gap: 8px;
   width: 100%;
   text-align: left;
-  padding: 6px 10px;
+  padding: var(--menu-item-padding-block) var(--menu-item-padding-inline);
   border: none;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-menu-item);
   background: transparent;
   color: var(--color-text);
   font: inherit;
@@ -361,7 +387,7 @@ const displayMenuStyle = computed(() => {
 }
 .ctb-qi.is-sel,
 .ctb-qi:hover {
-  background: var(--color-fill-2, var(--color-surface));
+  background: var(--color-hover);
 }
 .ctb-qn {
   font-weight: var(--weight-medium);
@@ -391,50 +417,15 @@ const displayMenuStyle = computed(() => {
 .ctb-dot.is-deleted,
 .ctb-dot.is-conflicted { background: var(--color-danger); }
 .ctb-dot.is-renamed { background: var(--color-accent); }
-.ctb-chip {
-  font-size: 11px;
-  font-weight: var(--weight-medium);
-  color: var(--color-warning);
-  background: var(--color-warning-soft);
-  border: var(--p-hairline) solid var(--color-warning-bd);
-  border-radius: var(--radius-sm);
-  padding: 1px 6px;
-  white-space: nowrap;
-  flex: none;
-}
 .ctb-actions {
   display: flex;
   align-items: center;
   gap: 2px;
   flex: none;
 }
-.ctb-actions :deep(.ui-icon-button[aria-pressed='true']) {
-  background: var(--color-fill-2, var(--color-surface));
-  color: var(--color-text);
-}
 .ctb-seg {
-  display: inline-flex;
-  border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-md);
-  padding: 1px;
-  gap: 1px;
   margin: 0 4px;
-}
-.ctb-seg button {
-  width: 28px;
-  height: 24px;
-  border: none;
-  border-radius: var(--radius-sm);
-  display: grid;
-  place-items: center;
-  background: transparent;
-  color: var(--color-text-muted);
-  cursor: pointer;
-  padding: 0;
-}
-.ctb-seg button[aria-pressed='true'] {
-  background: var(--color-fill-2, var(--color-surface));
-  color: var(--color-text);
+  flex: none;
 }
 .ctb-vsep {
   width: 1px;
@@ -442,14 +433,21 @@ const displayMenuStyle = computed(() => {
   background: var(--color-line);
   margin: 0 4px;
 }
-.ctb-more {
-  display: inline-flex;
-}
 .ctb-display-menu {
-  position: absolute;
-  z-index: 40;
+  min-width: 250px;
   max-height: min(420px, 70vh);
   overflow-y: auto;
+}
+.ctb-mh {
+  padding: var(--space-2) var(--menu-item-padding-inline) var(--space-1);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-section-label);
+  user-select: none;
+}
+.ctb-display-menu :deep(.ctb-check) {
+  margin-left: auto;
+  color: var(--color-text);
 }
 .ctb-spin {
   animation: ctb-rotate 0.8s linear infinite;
