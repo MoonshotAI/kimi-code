@@ -80,8 +80,8 @@ export interface FlexItemStyle {
 	 * Unlike CSS:
 	 * - A Box clips its children in flow, wherever their insets move them, to its content box.
 	 * - A ScrollView shows its content only inside its padding, where CSS scrolls content into the padding.
-	 * - Absolutely positioned descendants do not count toward a ScrollView's scrollHeight, so the parts of them past the
-	 *   end of its content cannot be scrolled to.
+	 * - Neither absolutely positioned descendants nor the offsets of relatively positioned ones count toward a
+	 *   ScrollView's scrollHeight, so what they put past the end of its content cannot be scrolled to.
 	 * - An absolutely positioned element without a width or both horizontal insets is as wide as its widest line, where
 	 *   CSS wraps its text to the room the parent leaves it.
 	 */
