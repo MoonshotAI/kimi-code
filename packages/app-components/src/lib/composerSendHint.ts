@@ -1,5 +1,5 @@
 import { isApplePlatform } from '@moonshot-ai/app-core/lib';
-import { resolveComposerBinding } from '../contracts';
+import { resolveComposerBinding } from '@moonshot-ai/app-client/contracts';
 
 export function composerSendHintKeys(): string[] | null {
   if (typeof KeyboardEvent === 'undefined') return ['enter'];

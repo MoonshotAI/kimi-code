@@ -25,4 +25,3 @@ export * from './dockMetrics';
 export * from './dockPills';
 export * from './appViewportVars';
 export * from './worktreeManage';
-export * from './composerSendHint';
