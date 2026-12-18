@@ -4969,7 +4969,9 @@ describe('POST /api/v1/sessions/{id}:wait and live turns buffer flush', () => {
       expect(JSON.stringify(forkedLoop.history())).not.toContain('second question');
 
       model.hold('fork-second-gate').release();
-      await expect(loop.waitPrompt(queuedPromptId, 'settled')).resolves.toMatchObject({ state: 'completed' });
+      await vi.waitFor(() => {
+        expect(loop.promptSnapshot(queuedPromptId)?.state).toBe('completed');
+      });
       expect(
         loop.history()
           .filter((message) => message.role === 'assistant')
@@ -5144,6 +5146,112 @@ kapTest(':wait reports a finished turn only after the session wrote it to disk, 
   const sessionDir = sessionDirOf(kap.server.core.accessor.get(IBootstrapService).homeDir, `sessions/${session.workspace_id}`, session.id);
   const wire = await readFile(join(sessionDir, 'agents', MAIN_AGENT_ID, 'wire.jsonl'), 'utf8');
   expect(wire.split('\n').filter((line) => line !== '').map((line) => (JSON.parse(line) as { type: string }).type)).toContain('turn.ended');
+});
+
+kapTest(':wait keeps waiting for received prompts that have not started, wakes on a pending approval, while the legacy POST still answers running only once it starts', { timeout: 30_000 }, async ({ kap, model }) => {
+  model.script(say('Answer after the hook.'), say('Answer for the other client.'), say('Answer for the queued prompt.'), say('Legacy answer.'));
+  const session = await kap.createSession();
+  const agent = await ensureMainAgent((await resumeSessionById(kap.server.core.accessor, session.id))!);
+  const loop = agent.accessor.get(IAgentLoopService);
+  await loop.ready();
+  const entries: Array<() => void> = [];
+  const hook = loop.addLoopHook({
+    id: 'test-hold-turn-start',
+    point: 'turn.starting',
+    hook: () => new Promise<undefined>((resolve) => {
+      entries.push(() => resolve(undefined));
+    }),
+  });
+  try {
+    const ack = await kap.prompt(session.id, 'Received but not started.', { promptId: 'wait-pending' });
+    expect(ack).toMatchObject({ prompt_id: 'wait-pending', submitted: true, accepted_as: 'turn' });
+    await vi.waitFor(() => expect(entries).toHaveLength(1));
+    const pending = await kap.wait(session.id, 200);
+    expect(pending.timed_out).toBe(true);
+    expect(pending.pending_interactions).toEqual([]);
+
+    const waiting = kap.wait(session.id, 10_000);
+    entries[0]!();
+    const settled = await waiting;
+    expect(settled.timed_out).toBe(false);
+    expect(settled.session.activity).toBe('idle');
+    expect(model.requests('main')).toHaveLength(1);
+
+    loop.submit({
+      role: 'user',
+      content: [{ type: 'text', text: 'From another client.' }],
+      attributes: { promptId: 'other-client', origin: { kind: 'user' } },
+    });
+    await vi.waitFor(() => expect(entries).toHaveLength(2));
+    loop.submit({
+      role: 'user',
+      content: [{ type: 'text', text: 'Queued behind it.' }],
+      attributes: { promptId: 'queued-behind', origin: { kind: 'user' } },
+    });
+    expect((await kap.wait(session.id, 200)).timed_out).toBe(true);
+    let pendingWaitSettled = false;
+    const pendingWait = kap.wait(session.id, 10_000).then((result) => {
+      pendingWaitSettled = true;
+      return result;
+    });
+    entries[1]!();
+    await vi.waitFor(() => expect(entries).toHaveLength(3));
+    expect(model.requests('main')).toHaveLength(2);
+    expect(pendingWaitSettled).toBe(false);
+    const parked = interactions.enqueue({
+      id: 'approval_wait_pending_input',
+      kind: 'approval',
+      payload: { toolCallId: 'tc_wait_pending_input', toolName: 'Bash', action: 'run', display: { command: 'echo ok' } },
+      tags: { agentId: MAIN_AGENT_ID, sessionId: session.id, toolCallId: 'tc_wait_pending_input' },
+    });
+    const woke = await pendingWait;
+    expect(woke.timed_out).toBe(false);
+    expect(woke.pending_interactions.map((item) => item.interaction_id)).toEqual([parked.id]);
+    await kap.rest.post(`/api/v1/sessions/${session.id}/interactions/${parked.id}`, { kind: 'approval', decision: 'approved' });
+    const queuedWait = kap.wait(session.id, 10_000);
+    entries[2]!();
+    expect((await queuedWait).timed_out).toBe(false);
+    expect(model.requests('main')).toHaveLength(3);
+
+    let releaseSettings!: () => void;
+    const settingsGate = new Promise<void>((resolve) => { releaseSettings = resolve; });
+    const setModel = vi.spyOn(loop, 'setModel').mockImplementationOnce(async () => {
+      await settingsGate;
+      throw new Error2(ErrorCodes.REQUEST_INVALID, 'model is not available');
+    });
+    const rejected = kap.rest.put(`/api/v1/sessions/${session.id}/prompts/other-client-preparing`, {
+      content: [{ type: 'text', text: 'Still being prepared by another client.' }],
+      model: 'example-model',
+    }).catch((error: unknown) => error);
+    await vi.waitFor(() => expect(setModel).toHaveBeenCalledOnce());
+    expect((await kap.wait(session.id, 200)).timed_out).toBe(true);
+    const preparingWait = kap.wait(session.id, 10_000);
+    releaseSettings();
+    await expect(rejected).resolves.toMatchObject({ code: 40001 });
+    const afterRejection = await preparingWait;
+    expect(afterRejection.timed_out).toBe(false);
+    expect(afterRejection.session.activity).toBe('idle');
+    expect(entries).toHaveLength(3);
+    setModel.mockRestore();
+
+    let legacySettled = false;
+    const legacy = kap.rest.post<{ readonly status: string }>(`/api/v1/sessions/${session.id}/prompts`, {
+      prompt_id: 'legacy-pending',
+      content: [{ type: 'text', text: 'Legacy prompt.' }],
+    }).then((item) => {
+      legacySettled = true;
+      return item;
+    });
+    await vi.waitFor(() => expect(entries).toHaveLength(4));
+    expect(legacySettled).toBe(false);
+    entries[3]!();
+    await expect(legacy).resolves.toMatchObject({ prompt_id: 'legacy-pending', status: 'running' });
+    expect((await kap.wait(session.id, 10_000)).session.activity).toBe('idle');
+    expect(model.requests('main')).toHaveLength(4);
+  } finally {
+    hook.dispose();
+    for (const release of entries) release();
+  }
 });
 
 kapTest('continues a failed turn woken by an injection prompt', { timeout: 30_000 }, async ({ kap, model }) => {

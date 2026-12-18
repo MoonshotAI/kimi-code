@@ -26,10 +26,12 @@ import type {
   StepStoppingVerdict,
 } from '@moonshot-ai/core/loop/index';
 import {
+  CoreLoopEvent,
   onCoreTurnLifecycle,
   type CoreTurnEndResult,
 } from '#/agent/loop/coreLoopEvent';
 import { TurnEnded } from '#/agent/loop/turnOps';
+import { PromptAborted } from '#/agent/prompt/promptEvents';
 import type { ToolCallRejection } from '@moonshot-ai/core/tool/types';
 import {
   IAgentPermissionGate,
@@ -591,8 +593,8 @@ function handleTurnLaunched(context: GoalOperationContext, turnId: number, origi
   const pending = context.effects.pendingContinuation;
   const matchedPending =
     pending !== undefined &&
-    pending.turnId === undefined &&
-    (promptId !== undefined ? pending.promptId === promptId : isGoalContinuationOrigin(origin))
+    (pending.turnId === undefined || pending.turnId === turnId) &&
+    (promptId !== undefined ? pending.promptId === promptId : pending.turnId === turnId || isGoalContinuationOrigin(origin))
       ? pending
       : undefined;
   if (matchedPending !== undefined) matchedPending.turnId = turnId;
@@ -829,12 +831,6 @@ function launchContinuationTurn(context: GoalOperationContext, goalId: string, s
   });
   const pending: PendingContinuation = { promptId: id, goalId };
   context.effects.pendingContinuation = pending;
-  void loop.waitPrompt(id, 'launched').then((launchedTurn) => {
-    pending.turnId = launchedTurn?.id;
-  }).catch(() => undefined);
-  void loop.waitPrompt(id, 'completed').finally(() => {
-    if (context.effects.pendingContinuation === pending) context.effects.pendingContinuation = undefined;
-  });
 }
 
 function canLaunchContinuation(context: GoalOperationContext): boolean {
@@ -1298,6 +1294,17 @@ function createGoalEffectHandlers(runtime: AgentActorContext<GoalRuntimeState>) 
         (error) => settleGoalAfterContinuationFailure(context, error, goalId),
       );
     },
+    turnAnnounced: (turnId: number, promptIds: readonly string[]) => {
+      const pending = context.effects.pendingContinuation;
+      if (pending !== undefined && pending.turnId === undefined && promptIds.includes(pending.promptId)) {
+        pending.turnId = turnId;
+      }
+    },
+    pendingCanceled: (promptId: string) => {
+      if (context.effects.pendingContinuation?.promptId === promptId) {
+        context.effects.pendingContinuation = undefined;
+      }
+    },
   };
 }
 
@@ -1333,9 +1340,10 @@ const goalEffects = fromCallback(({
     disposables.push(input.runtime.get(IAgentShellCommandService).onDidFinishForegroundCommand(handlers.foregroundCommandFinished));
     disposables.push(input.runtime.get(ISessionUsageService).onDidRecord(handlers.usageRecorded));
     const loop = input.runtime.get(IAgentLoopService);
+    const bus = input.runtime.get(IEventBus);
     disposables.push(
       onCoreTurnLifecycle(
-        input.runtime.get(IEventBus),
+        bus,
         {
           onStarted: (turnId, _envelope, started) => {
             handlers.turnStarted(turnId, started.origin, started.promptId);
@@ -1351,6 +1359,23 @@ const goalEffects = fromCallback(({
         });
       }),
     );
+    disposables.push(bus.subscribe(CoreLoopEvent, (envelope) => {
+      const event = envelope.event;
+      if (event.type === 'turn.started') {
+        handlers.turnAnnounced(event.turnId, event.promptIds);
+        return;
+      }
+      if (event.type === 'prompt.canceled') {
+        if (event.canceled) handlers.pendingCanceled(event.promptId);
+        return;
+      }
+      if (event.type !== 'turn.ended') return;
+      if (event.outcome.type !== 'blocked' && event.outcome.type !== 'failed') return;
+      for (const id of event.promptIds) handlers.pendingCanceled(id);
+    }));
+    disposables.push(bus.subscribe(PromptAborted, (event) => {
+      handlers.pendingCanceled(event.promptId);
+    }));
     disposables.push(loop.addLoopHook({
       id: 'goal-count-turn',
       point: 'step.starting',

@@ -25,7 +25,7 @@ import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnviro
 import { IAgentEnvironmentBindingSeed, IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import type {
     LoopNotifyMessage,
-    PromptLaunchResult,
+    LoopSubmitResult,
     PromptPayload,
     SteerResult,
 } from '#/agent/loop/loop';
@@ -382,14 +382,14 @@ type RpcPromise<T> = Promise<T> & {
 };
 
 interface AgentRpcPassthroughAPI {
-  prompt: (payload: PromptPayload) => Promisable<PromptLaunchResult | undefined>;
+  prompt: (payload: PromptPayload) => LoopSubmitResult;
   promptWithSkills: (payload: PromptWithSkillsInput) => Promisable<PromptWithSkillsResult>;
   steer: (payload: { readonly input: PromptPayload['input'] }) => Promisable<SteerResult>;
   cancel: (payload: CancelPayload) => void;
   undoHistory: (payload: UndoHistoryPayload) => Promisable<number>;
   setPermission: (payload: SetPermissionPayload) => void;
   cancelCompaction: (payload: EmptyPayload) => void;
-  activateSkill: (payload: SkillActivationInput) => Promisable<PromptLaunchResult>;
+  activateSkill: (payload: SkillActivationInput) => Promisable<PromptWithSkillsResult>;
   activatePluginCommand: (payload: ActivatePluginCommandPayload) => Promisable<void>;
   listCommands: (payload: EmptyPayload) => readonly AgentCommandInfo[];
   runCommand: (payload: RunCommandPayload) => Promisable<void>;
@@ -2674,7 +2674,12 @@ export class AgentTestContext {
 
   private createRpcPassthroughAdapters(): AgentRpcPassthroughAPI {
     return {
-      prompt: (payload) => this.get(IAgentLoopService).submit(payload),
+      prompt: (payload) =>
+        this.get(IAgentLoopService).submit({
+          role: 'user',
+          content: [...payload.input],
+          attributes: { promptId: payload.promptId, origin: { kind: 'user' } },
+        }),
       promptWithSkills: (payload) => this.get(IAgentSkillService).promptWithSkills(payload),
       steer: (payload) => this.get(IAgentLoopService).notifyClient({
         role: 'user',

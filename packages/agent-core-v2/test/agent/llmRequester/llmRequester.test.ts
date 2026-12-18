@@ -24,6 +24,7 @@ import {
   type TestAgentContext,
 } from '../../harness';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
+import { waitForPrompt } from '../loop/stubs';
 
 interface CapturedLogEntry {
   readonly level: 'error' | 'warn' | 'info' | 'debug';
@@ -283,7 +284,7 @@ describe('LLMRequester service migration coverage', () => {
           content: [{ type: 'text', text }],
           attributes: { origin: { kind: 'user' } },
         });
-        expect((await childLoop.waitPrompt(id, 'settled')).state).toBe('completed');
+        expect((await waitForPrompt(childLoop, id, 'settled')).state).toBe('completed');
       };
       await runChildTurn('child first turn');
       await runChildTurn('child second turn');

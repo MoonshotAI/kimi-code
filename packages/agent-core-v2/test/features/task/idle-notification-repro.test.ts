@@ -19,7 +19,6 @@ import {
 import { IEventBus } from '#/app/event/eventBus';
 import {
   ISessionSubagentService,
-  type AgentRunHandle,
 } from '#/features/subagent/session/subagent';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -51,7 +50,6 @@ function mockSubagentRuns(
     if (completion === undefined) throw new Error(`Unexpected subagent prompt: ${prompt}`);
     return {
       agentId: agent.agentId,
-      turn: {} as AgentRunHandle['turn'],
       completion: completion.then(({ result }) => ({ summary: result })),
       partialOutput: () => '',
     };

@@ -47,6 +47,7 @@ import {
 } from '@moonshot-ai/kimi-code-sdk/lite';
 
 import {
+  ERROR_STATUS_PREFIX,
   OAUTH_LOGIN_REQUIRED_CODE,
   OAUTH_LOGIN_REQUIRED_STARTUP_NOTICE,
   PROMPT_HOOK_BLOCKED_TURN_STOPPED_NOTICE,
@@ -474,6 +475,12 @@ export class SessionEventHandler {
   private settleUnrecordedPrompts(event: TurnEndedEvent): void {
     const promptIds = event.promptIds;
     for (const promptId of promptIds ?? []) this.host.withdrawBlockedPrompt?.(promptId);
+    if (event.reason === 'failed' && promptIds !== undefined && promptIds.length > 0) {
+      const message = event.error?.message ?? 'Prompt hook failed';
+      this.host.programStatus?.failRequest(message);
+      this.host.showStatus(`${ERROR_STATUS_PREFIX}${message}`, 'error');
+      return;
+    }
     if (event.reason !== 'blocked' || promptIds?.length === 0) return;
     this.host.programStatus?.failRequest(event.error?.message ?? 'Turn blocked by a prompt hook');
     this.host.showStatus(PROMPT_HOOK_BLOCKED_TURN_STOPPED_NOTICE, 'error');

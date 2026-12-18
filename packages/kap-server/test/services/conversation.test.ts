@@ -1797,6 +1797,35 @@ describe('conversation feed', () => {
     expect(state.anchors).toHaveLength(2);
   });
 
+  it('shows a prompt whose hook gate failed before its turn as an ended failed turn carrying the hook error and its prompt ids', () => {
+    const state = fold([
+      turnPrompt(0, 'p1'),
+      userMessage('p1', 'work'),
+      turnEnded(0, 'completed'),
+      record('turn.ended', {
+        turnId: 1,
+        reason: 'failed',
+        error: { code: 'internal', message: 'gate exploded', name: 'Error2', retryable: false },
+        continuation: 'none',
+        promptIds: ['p2'],
+      }),
+      record('prompt.completed', { promptId: 'p2', reason: 'failed' }),
+    ]);
+
+    expect(state.turns.map((turn) => [turn.turn_number, turn.outcome, turn.end_reason])).toEqual([
+      [0, 'completed', undefined],
+      [1, 'failed', 'error'],
+    ]);
+    expect(state.turns[1]).toMatchObject({
+      status: 'ended',
+      prompt_ids: ['p2'],
+      error: { message: 'gate exploded' },
+      items: [],
+    });
+    expect(state.trailingRejectedPrompt).toBe(true);
+    expect(state.anchors).toHaveLength(1);
+  });
+
   it('keeps a blocked turn that carried no prompt out of the conversation', () => {
     const state = fold([
       turnPrompt(0, 'p1'),

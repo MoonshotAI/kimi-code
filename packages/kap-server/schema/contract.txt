@@ -366,6 +366,7 @@ GET /api/v1/meta response 200.data.capabilities.file_upload: enum true
 GET /api/v1/meta response 200.data.capabilities.fs_query: enum true
 GET /api/v1/meta response 200.data.capabilities.interactions_list: enum true
 GET /api/v1/meta response 200.data.capabilities.mcp: enum true
+GET /api/v1/meta response 200.data.capabilities.prompt_submit_ack: enum true
 GET /api/v1/meta response 200.data.capabilities.session_continue: enum true
 GET /api/v1/meta response 200.data.capabilities.session_wait: enum true
 GET /api/v1/meta response 200.data.capabilities.tasks: enum true
@@ -3243,6 +3244,7 @@ POST /api/v1/sessions/{session_id}/skills/{tail} response 200: oneOf
 POST /api/v1/sessions/{session_id}/skills/{tail} response 200<code=0>.code: enum 0
 POST /api/v1/sessions/{session_id}/skills/{tail} response 200<code=0>.data.activated: enum true
 POST /api/v1/sessions/{session_id}/skills/{tail} response 200<code=0>.data.held: enum true optional
+POST /api/v1/sessions/{session_id}/skills/{tail} response 200<code=0>.data.prompt_id: string minLength=1 optional
 POST /api/v1/sessions/{session_id}/skills/{tail} response 200<code=0>.data.skill_name: string minLength=1
 POST /api/v1/sessions/{session_id}/skills/{tail} response 200<code=0>.data: object closed
 POST /api/v1/sessions/{session_id}/skills/{tail} response 200<code=0>.details: any optional
@@ -4452,7 +4454,8 @@ PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} request.thinking: string m
 PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} request: object
 PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200: oneOf
 PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.code: enum 0
-PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.accepted_as: enum "queue"|"steer"|"turn"
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.aborted: enum true optional
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.accepted_as: enum "queue"|"steer"|"turn" optional
 PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.content: array
 PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.content[]: oneOf
 PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.content[]<file>: shape 89bafe20
@@ -4468,8 +4471,8 @@ PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.
 PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.metadata: object optional
 PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.metadata{*}: any optional
 PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.prompt_id: string minLength=1
-PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.status: enum "blocked"|"failed"|"queued"|"running"
-PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.turn_id: string optional
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.status: enum "queued" optional
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.submitted: boolean
 PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.user_message_id: string minLength=1
 PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data: object closed
 PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.details: any optional

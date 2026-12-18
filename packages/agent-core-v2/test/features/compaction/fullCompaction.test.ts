@@ -4448,7 +4448,7 @@ describe('prompt deferral during full compaction', () => {
     const launch = await ctx.rpc.prompt({
       input: [{ type: 'text', text: 'deferred prompt' }],
     });
-    expect(launch).toBeUndefined();
+    expect(launch.acceptedAs).toBe('queue');
 
     model().hold('deferred-compaction').release();
     await completed;
@@ -4486,7 +4486,7 @@ describe('prompt deferral during full compaction', () => {
     const launch = await ctx.rpc.prompt({
       input: [{ type: 'text', text: 'deferred prompt' }],
     });
-    expect(launch).toBeUndefined();
+    expect(launch.acceptedAs).toBe('queue');
 
     model().hold('deferred-compaction').release();
     await cancelled;
@@ -4825,7 +4825,7 @@ describe('goal reminder re-injection after full compaction', () => {
     const launch = await ctx.rpc.prompt({
       input: [{ type: 'text', text: 'deferred prompt' }],
     });
-    expect(launch).toBeUndefined();
+    expect(launch.acceptedAs).toBe('queue');
 
     compaction.release();
     await completed;

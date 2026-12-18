@@ -23,7 +23,6 @@ import {
   createMaxStepsExceededError,
   IAgentLoopService,
   type LoopSnapshot,
-  type Turn,
   type TurnResult,
 } from '#/agent/loop/loop';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
@@ -39,11 +38,19 @@ import { ISessionSubagentService } from '#/features/subagent/session/subagent';
 import { stubFlag } from '../../../app/flag/stubs';
 import { appService, testkitAgentFixtures, type TestAgentContext } from '../../../harness';
 
-const turnResults = new WeakMap<Turn, TurnResult>();
+interface MockTurn {
+  id: number;
+  signal: AbortSignal;
+  cancel(reason?: unknown): boolean;
+  ready: Promise<void>;
+  result: Promise<TurnResult>;
+}
 
-function makeTurn(result: TurnResult): Turn {
+const turnResults = new WeakMap<MockTurn, TurnResult>();
+
+function makeTurn(result: TurnResult): MockTurn {
   const controller = new AbortController();
-  const turn: Turn = {
+  const turn: MockTurn = {
     id: 1,
     signal: controller.signal,
     ready: Promise.resolve(),
@@ -60,10 +67,10 @@ function makeTurn(result: TurnResult): Turn {
 function pendingTurn(
   id: number,
   events?: EventBusStub,
-): { readonly turn: Turn; finish(result: TurnResult): void } {
+): { readonly turn: MockTurn; finish(result: TurnResult): void } {
   const controller = new AbortController();
   const result = createControlledPromise<TurnResult>();
-  const turn: Turn = {
+  const turn: MockTurn = {
     id,
     signal: controller.signal,
     ready: Promise.resolve(),
@@ -213,6 +220,13 @@ interface TaskFixture {
   readonly stop?: Promise<AgentTaskInfo | undefined>;
 }
 
+function promptTurnStarted(turnId: number): CoreLoopEvent {
+  return new CoreLoopEvent({
+    agentId: 'agent-child',
+    event: { type: 'turn.started', turnId, trigger: 'normal', promptId: 'p', promptIds: ['p'] },
+  });
+}
+
 function turnStarted(turnId: number): CoreLoopEvent {
   return new CoreLoopEvent({
     agentId: 'agent-child',
@@ -290,7 +304,7 @@ class TaskServiceStub {
 }
 
 function handleWith(
-  turn: Turn | Promise<Turn>,
+  turn: MockTurn | Promise<MockTurn>,
   messages: readonly ContextMessage[],
   events = new EventBusStub(),
   retry?: () => Promise<TurnResult>,
@@ -306,18 +320,17 @@ function handleWith(
   const prompts: unknown[] = [];
   const cancellations: Array<{ readonly target: unknown; readonly reason: unknown; readonly options: unknown }> = [];
   const suppressions: string[][] = [];
-  let launchedTurn: Turn | undefined;
+  let launchedTurn: MockTurn | undefined;
   const services = new Map<unknown, unknown>([
     [
       IAgentLoopService,
       {
         submit: (input: unknown) => {
           prompts.push(input);
-          return { id: 'p' };
-        },
-        waitPrompt: async () => {
-          launchedTurn = await turn;
-          return launchedTurn;
+          void Promise.resolve(turn).then((t) => {
+            launchedTurn = t;
+          });
+          return { id: 'p', acceptedAs: 'turn' };
         },
         promptSnapshot: (id: string) => {
           if (launchedTurn === undefined) return undefined;
@@ -495,7 +508,6 @@ describe('runAgentTurn', () => {
     expect(error).toBe(failure);
     expect(error).toMatchObject({ statusCode: 429 });
     expect(prompts).toHaveLength(0);
-    expect(run.turn).toBeUndefined();
     expect(ready).toBe(true);
     expect(run.partialOutput()).toBe('partial work');
   });
@@ -513,6 +525,7 @@ describe('runAgentTurn', () => {
       () => { didSettle = true; },
     );
 
+    events.emit(promptTurnStarted(1));
     events.emit(stepStarted(1, 'step-1'));
     events.emit(turnEnded(1, 'turn'));
     events.emit(promptNotified('p-follow-up'));
@@ -549,6 +562,7 @@ describe('runAgentTurn', () => {
       () => { didSettle = true; },
     );
 
+    events.emit(promptTurnStarted(1));
     events.emit(stepStarted(1, 'step-1'));
     events.emit(turnEnded(1, 'background'));
     first.finish({ type: 'completed', steps: 1, truncated: false });
@@ -588,6 +602,7 @@ describe('runAgentTurn', () => {
       tasks,
     );
     const run = await runAgentTurn(handle, { kind: 'prompt', prompt: 'find it' }, { signal: controller.signal });
+    events.emit(promptTurnStarted(1));
     events.emit(stepStarted(1, 'step-1'));
     let didSettle = false;
     void run.completion.then(
@@ -629,6 +644,7 @@ describe('runAgentTurn', () => {
       tasks,
     );
     const run = await runAgentTurn(handle, { kind: 'prompt', prompt: 'find it' }, { signal: controller.signal });
+    events.emit(promptTurnStarted(1));
     events.emit(stepStarted(1, 'step-1'));
     events.emit(turnEnded(1, 'background'));
     first.finish({ type: 'completed', steps: 1, truncated: false });
@@ -653,6 +669,7 @@ describe('runAgentTurn', () => {
     tasks.bind(events);
     tasks.add('bg-task');
     events.emit(turnStarted(1));
+    events.emit(promptTurnStarted(1));
     events.emit(stepStarted(1, 'step-1'));
     events.emit(turnEnded(1, 'background'));
     tasks.finish('bg-task');
@@ -709,6 +726,7 @@ describe('runAgentTurn', () => {
       tasks,
     );
     const run = await runAgentTurn(handle, { kind: 'prompt', prompt: 'find it' }, { signal: controller.signal });
+    events.emit(promptTurnStarted(1));
     events.emit(stepStarted(1, 'step-1'));
 
     spawnOnSettle = true;
@@ -726,6 +744,7 @@ describe('runAgentTurn', () => {
     const first = pendingTurn(1);
     const { handle } = handleWith(first.turn, [assistant('done')], events);
     const run = await runAgentTurn(handle, { kind: 'prompt', prompt: 'find it' }, { signal });
+    events.emit(promptTurnStarted(1));
     events.emit(stepStarted(1, 'step-1'));
     events.emit(promptNotified('p-retracted'));
     events.emit(turnEnded(1, 'turn'));
@@ -746,12 +765,13 @@ describe('runAgentTurn partial output', () => {
   it('collects only the public text its own turn streamed, without reading the compactable context', async () => {
     const events = new EventBusStub();
     const { turn, finish } = pendingTurn(7, events);
-    const launched = createControlledPromise<Turn>();
+    const launched = createControlledPromise<MockTurn>();
     const runPromise = runAgentTurn(
       handleWith(launched, [], events).handle,
       { kind: 'prompt', prompt: 'find it' },
       { signal },
     );
+    events.emit(promptTurnStarted(7));
     events.emit(delta(6, 'text from another turn'));
     launched.resolve(turn);
     const run = await runPromise;
@@ -779,6 +799,7 @@ describe('runAgentTurn partial output', () => {
       { signal },
     );
 
+    events.emit(promptTurnStarted(1));
     events.emit(stepStarted(1, 'step-1'));
     events.emit(delta(1, 'Checked the parser.'));
     events.emit(stepStarted(1, 'step-2', 2));
@@ -801,6 +822,7 @@ describe('runAgentTurn partial output', () => {
       { signal },
     );
 
+    events.emit(promptTurnStarted(1));
     events.emit(stepStarted(1, 'step-1'));
     events.emit(delta(1, 'Dropped on backoff.'));
     events.emit(retrying(1, 'backoff'));
@@ -828,6 +850,7 @@ describe('runAgentTurn partial output', () => {
     );
     const run = await runAgentTurn(handle, { kind: 'retry' }, { signal });
 
+    events.emit(promptTurnStarted(1));
     events.emit(stepStarted(1, 'step-1'));
     events.emit(delta(1, 'Dropped.'));
     events.emit(retrying(1, 'backoff'));
@@ -849,6 +872,7 @@ describe('runAgentTurn partial output', () => {
       { kind: 'prompt', prompt: 'find it' },
       { signal },
     );
+    events.emit(promptTurnStarted(1));
     events.emit(stepStarted(1, 'step-1'));
     events.emit(delta(1, 'Earlier answer.'));
     first.finish({ type: 'completed', steps: 1, truncated: false });
@@ -860,6 +884,7 @@ describe('runAgentTurn partial output', () => {
       { kind: 'prompt', prompt: 'continue' },
       { signal },
     );
+    events.emit(promptTurnStarted(2));
     events.emit(delta(1, 'late text from the earlier turn'));
     second.finish(cancelled);
     await rejection(secondRun.completion);
@@ -877,6 +902,7 @@ describe('runAgentTurn partial output', () => {
       { signal },
     );
 
+    events.emit(promptTurnStarted(1));
     events.emit(stepStarted(1, 'step-1'));
     events.emit(delta(1, 'oldest finding '));
     for (let index = 0; index < 50; index += 1) {
@@ -1125,6 +1151,41 @@ describe('runAgentTurn engine lifecycle', () => {
         expect(model.requests('subagent')).toHaveLength(2);
       } finally {
         subscription.dispose();
+      }
+    });
+  });
+
+  it('rejects a reused subagent prompt that is blocked before launch', async (context) => {
+    await withEngine(context, async ({ model, main }) => {
+      const child = await createChild(main);
+      const loop = child.accessor.get(IAgentLoopService);
+      model.lane('subagent').script(say('first subagent answer'));
+      const first = await runAgentTurn(child, { kind: 'prompt', prompt: 'first question' }, {
+        signal: new AbortController().signal,
+      });
+      await expect(first.completion).resolves.toMatchObject({ summary: 'first subagent answer' });
+      expect(model.requests('subagent')).toHaveLength(1);
+
+      const hook = loop.addLoopHook({
+        id: 'block-reused-subagent-second-prompt',
+        point: 'turn.starting',
+        hook: (event) => {
+          const hit = event.pending.some(
+            (item) =>
+              item.kind === 'normal' &&
+              item.message.content.some((part) => part.type === 'text' && part.text.includes('second question')),
+          );
+          return hit ? { type: 'blocked' as const, cause: { by: 'prompt', reason: 'blocked' } } : undefined;
+        },
+      });
+      try {
+        const second = await runAgentTurn(child, { kind: 'prompt', prompt: 'second question' }, {
+          signal: new AbortController().signal,
+        });
+        await expect(second.completion).rejects.toThrow('Agent turn could not be started');
+        expect(model.requests('subagent')).toHaveLength(1);
+      } finally {
+        hook.dispose();
       }
     });
   });

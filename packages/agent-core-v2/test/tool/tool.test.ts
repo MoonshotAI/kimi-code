@@ -443,7 +443,6 @@ function createAgentLifecycleStub(options: AgentLifecycleStubOptions = {}): Agen
         Promise.resolve({ summary: 'child result' });
       return {
         agentId: agent.agentId,
-        turn: {} as AgentRunHandle['turn'],
         completion,
         partialOutput: () => options.partialOutput?.(agent.agentId) ?? '',
       };
@@ -2854,7 +2853,6 @@ describe('Agent tool execution contract', () => {
       requester,
       {
         agentId: 'agent-child',
-        turn: {} as AgentRunHandle['turn'],
         completion: Promise.resolve({
           summary: 'child result',
           usage: { inputOther: 100, inputCacheRead: 40, inputCacheCreation: 10, output: 25 },

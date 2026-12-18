@@ -1,7 +1,7 @@
 import { getMaxListeners } from 'node:events';
 import { Readable } from 'node:stream';
 
-import { createUserMessage } from '@moonshot-ai/core/llm/message';
+import { createUserMessage, type UserMessage } from '@moonshot-ai/core/llm/message';
 import type { LlmRequest } from '@moonshot-ai/core/llm/request';
 import type { LlmOutcome, LlmRunEvent } from '@moonshot-ai/core/llm/response';
 import { contentsOf } from '@moonshot-ai/core/llm/requester';
@@ -37,7 +37,7 @@ import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import type { LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
 import { IAgentGoalService } from '#/features/goal/goalService';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
-import { IAgentLoopService, type Turn } from '#/agent/loop/loop';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext, agentContextOf } from '#/agent/scopeContext/scopeContext';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
 import {
@@ -89,7 +89,7 @@ import {
 import { stubPluginService } from '../../features/plugin/app/stubs';
 import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
-import { submitPromptTurn } from './stubs';
+import { submitPromptTurn, waitForPrompt } from './stubs';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const testWithProvider = it.extend<TestkitAgentFixtures>(testkitAgentFixtures());
@@ -1572,14 +1572,14 @@ describe('Agent loop', () => {
         attributes: { promptId: 'starting-prompt', origin: { kind: 'user' } },
       }).turn;
       await entered.promise;
-      const launched = agentLoop.waitPrompt('starting-prompt', 'launched');
+      const launched = waitForPrompt(agentLoop, 'starting-prompt', 'launched');
 
       expect(agentLoop.cancel()).toBe(true);
       expect(hookSignal?.aborted).toBe(true);
       release.resolve();
       await expect(launched).resolves.toBeUndefined();
       await expect(starting.result).resolves.toMatchObject({ type: 'cancelled' });
-      await expect(agentLoop.waitPrompt('starting-prompt', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
+      await expect(waitForPrompt(agentLoop, 'starting-prompt', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
 
       const next = submitTurn(agentLoop, nextPrompt).turn;
       await expect(next.result).resolves.toMatchObject({ type: 'completed' });
@@ -1609,13 +1609,13 @@ describe('Agent loop', () => {
         content: [{ type: 'text', text: firstPrompt }],
         attributes: { promptId: 'queued-first', origin: { kind: 'user' } },
       }).turn;
-      const launched = agentLoop.waitPrompt('queued-first', 'launched');
+      const launched = waitForPrompt(agentLoop, 'queued-first', 'launched');
       expect(agentLoop.loop.state.inbox.normal).toHaveLength(1);
 
       expect(agentLoop.cancel()).toBe(true);
       await expect(launched).resolves.toBeUndefined();
       await expect(queued.result).resolves.toMatchObject({ type: 'cancelled' });
-      await expect(agentLoop.waitPrompt('queued-first', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
+      await expect(waitForPrompt(agentLoop, 'queued-first', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
 
       const next = submitTurn(agentLoop, nextPrompt).turn;
       hold?.dispose();
@@ -1640,12 +1640,12 @@ describe('Agent loop', () => {
     });
     expect(agentLoop.loop.state.gated).toBe(true);
     expect(agentLoop.cancel()).toBe(true);
-    await expect(agentLoop.waitPrompt(id, 'launched')).resolves.toBeUndefined();
-    await expect(agentLoop.waitPrompt(id, 'settled')).resolves.toMatchObject({ state: 'cancelled' });
+    await expect(waitForPrompt(agentLoop, id, 'launched')).resolves.toBeUndefined();
+    await expect(waitForPrompt(agentLoop, id, 'settled')).resolves.toMatchObject({ state: 'cancelled' });
 
-    const next = await agentLoop.submit({ input: [{ type: 'text', text: nextPrompt }], promptId: 'after-startup' });
-    expect(next).toMatchObject({ turn_id: 0 });
-    await expect(agentLoop.waitPrompt('after-startup', 'settled')).resolves.toMatchObject({ state: 'completed' });
+    const next = agentLoop.submit({ role: 'user', content: [{ type: 'text', text: nextPrompt }], attributes: { promptId: 'after-startup', origin: { kind: 'user' } } });
+    expect(next).toMatchObject({ id: 'after-startup', acceptedAs: 'turn' });
+    await expect(waitForPrompt(agentLoop, 'after-startup', 'settled')).resolves.toMatchObject({ state: 'completed' });
     expect(model.requests('main').map((request) => request.firstUserText)).toEqual([nextPrompt]);
     await agent.expectResumeMatches();
   });
@@ -1655,7 +1655,7 @@ describe('Agent loop', () => {
     const agentLoop = agent.get(IAgentLoopService);
     const metadata = agent.get(ISessionMetadata);
     model.script(held('first', say('Original answer.')), say('Fresh answer.'));
-    const first = agentLoop.submit({ input: [{ type: 'text', text: 'Original question.' }], promptId: 'active' });
+    agentLoop.submit(userPrompt('Original question.', 'active'));
     await model.hold('first').reached();
     const stall = stallSessionMetadataWrites(agent);
     try {
@@ -1667,12 +1667,12 @@ describe('Agent loop', () => {
       expect(agentLoop.cancel({ promptId: 'withdrawn' })).toBe(true);
       model.hold('first').release();
 
-      await expect(first).resolves.toMatchObject({ turn_id: 0 });
       await steer;
-      await expect(agentLoop.waitPrompt('active', 'settled')).resolves.toMatchObject({ state: 'completed' });
-      await expect(agentLoop.waitPrompt('withdrawn', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
-      await agentLoop.submit({ input: [{ type: 'text', text: 'Fresh question.' }], promptId: 'fresh' });
-      await expect(agentLoop.waitPrompt('fresh', 'settled')).resolves.toMatchObject({ state: 'completed' });
+      await expect(waitForPrompt(agentLoop, 'active', 'settled')).resolves.toMatchObject({ state: 'completed' });
+      expect(agentLoop.promptSnapshot('active')?.turnId).toBe(0);
+      await expect(waitForPrompt(agentLoop, 'withdrawn', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
+      agentLoop.submit(userPrompt('Fresh question.', 'fresh'));
+      await expect(waitForPrompt(agentLoop, 'fresh', 'settled')).resolves.toMatchObject({ state: 'completed' });
 
       expect(model.requests('main')).toHaveLength(2);
       expect(model.requests('main')[1]?.texts('user')).toContain('Fresh question.');
@@ -1689,18 +1689,16 @@ describe('Agent loop', () => {
     const agentLoop = agent.get(IAgentLoopService);
     const metadata = agent.get(ISessionMetadata);
     model.script(held('first', say('First answer.')));
-    const first = agentLoop.submit({ input: [{ type: 'text', text: 'First question.' }], promptId: 'first' });
+    agentLoop.submit(userPrompt('First question.', 'first'));
     await model.hold('first').reached();
     const stall = stallSessionMetadataWrites(agent);
     try {
-      const queued = agentLoop.submit({ input: [{ type: 'text', text: 'Withdrawn queued prompt.' }], promptId: 'queued' });
+      expect(agentLoop.submit(userPrompt('Withdrawn queued prompt.', 'queued'))).toMatchObject({ acceptedAs: 'queue' });
       expect(agentLoop.cancel({ promptId: 'queued' })).toBe(true);
       stall.release();
-      await expect(queued).resolves.toBeUndefined();
       model.hold('first').release();
-      await first;
-      await expect(agentLoop.waitPrompt('first', 'settled')).resolves.toMatchObject({ state: 'completed' });
-      await expect(agentLoop.waitPrompt('queued', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
+      await expect(waitForPrompt(agentLoop, 'first', 'settled')).resolves.toMatchObject({ state: 'completed' });
+      await expect(waitForPrompt(agentLoop, 'queued', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
       await drainSessionMetadataWrites();
 
       await expect(metadata.read()).resolves.toMatchObject({ lastPrompt: 'First question.', title: 'First question.' });
@@ -1716,8 +1714,8 @@ describe('Agent loop', () => {
     const agentLoop = agent.get(IAgentLoopService);
     const metadata = agent.get(ISessionMetadata);
     model.script(say('Allowed answer.'));
-    await agentLoop.submit({ input: [{ type: 'text', text: 'Allowed prompt.' }], promptId: 'allowed' });
-    await expect(agentLoop.waitPrompt('allowed', 'settled')).resolves.toMatchObject({ state: 'completed' });
+    agentLoop.submit(userPrompt('Allowed prompt.', 'allowed'));
+    await expect(waitForPrompt(agentLoop, 'allowed', 'settled')).resolves.toMatchObject({ state: 'completed' });
     const gate = agentLoop.addLoopHook({
       id: 'block-the-next-prompt',
       point: 'turn.starting',
@@ -1728,8 +1726,8 @@ describe('Agent loop', () => {
         : undefined,
     });
     try {
-      await agentLoop.submit({ input: [{ type: 'text', text: 'Blocked prompt.' }], promptId: 'blocked' });
-      await expect(agentLoop.waitPrompt('blocked', 'settled')).resolves.toMatchObject({ state: 'blocked' });
+      agentLoop.submit(userPrompt('Blocked prompt.', 'blocked'));
+      await expect(waitForPrompt(agentLoop, 'blocked', 'settled')).resolves.toMatchObject({ state: 'blocked' });
       await drainSessionMetadataWrites();
 
       await expect(metadata.read()).resolves.toMatchObject({ lastPrompt: 'Allowed prompt.', title: 'Allowed prompt.' });
@@ -1737,6 +1735,34 @@ describe('Agent loop', () => {
     } finally {
       gate.dispose();
     }
+  });
+
+  testWithProvider('runs a forced continue turn without a ledger prompt or synthetic prompt events, and still steers queued input into it', async ({ agent, model }) => {
+    await agent.restorePersisted();
+    const agentLoop = agent.get(IAgentLoopService);
+    model.script(say('First answer.'), held('continued', say('Continued answer.')), say('Steered answer.'));
+    agentLoop.submit(userPrompt('First question.', 'first'));
+    await expect(waitForPrompt(agentLoop, 'first', 'settled')).resolves.toMatchObject({ state: 'completed' });
+    const before = agent.allEvents.length;
+
+    const retried = agentLoop.retry();
+    await model.hold('continued').reached();
+    expect(agentLoop.snapshot().activePromptId).toBeUndefined();
+    expect(agentLoop.submit(userPrompt('Steer into the continuation.', 'steered'))).toMatchObject({ acceptedAs: 'queue' });
+    await agentLoop.steer(['steered']);
+    model.hold('continued').release();
+    await retried;
+    await expect(waitForPrompt(agentLoop, 'steered', 'settled')).resolves.toMatchObject({ state: 'completed' });
+
+    const promptRecords = agent.allEvents
+      .slice(before)
+      .filter((event) => event.type === '[wire]' && event.event.startsWith('prompt.'))
+      .map((event) => ({ type: event.event, ...(event.args as { promptId?: string; activePromptId?: string; promptIds?: string[] }) }));
+    expect(promptRecords.filter((record) => record.type === 'prompt.completed').map((record) => record.promptId)).toEqual(['steered']);
+    const steeredRecord = promptRecords.find((record) => record.type === 'prompt.steered');
+    expect(steeredRecord).toMatchObject({ promptIds: ['steered'] });
+    expect(steeredRecord).not.toHaveProperty('activePromptId');
+    expect(model.requests('main').at(-1)?.texts('user')).toContain('Steer into the continuation.');
   });
 
   testWithProvider('stops only the active turn on targetless cancel and keeps queued prompts', async ({ agent, model }) => {
@@ -1749,13 +1775,13 @@ describe('Agent loop', () => {
     try {
       const active = submitTurn(agentLoop, activePrompt).turn;
       await model.hold('active').reached();
-      await agentLoop.submit({ input: [{ type: 'text', text: queuedPrompt }], promptId: 'queued-prompt' });
+      agentLoop.submit({ role: 'user', content: [{ type: 'text', text: queuedPrompt }], attributes: { promptId: 'queued-prompt', origin: { kind: 'user' } } });
 
       expect(agentLoop.cancel()).toBe(true);
       model.hold('active').release();
 
       await expect(active.result).resolves.toMatchObject({ type: 'cancelled' });
-      await expect(agentLoop.waitPrompt('queued-prompt', 'settled')).resolves.toMatchObject({ state: 'completed' });
+      await expect(waitForPrompt(agentLoop, 'queued-prompt', 'settled')).resolves.toMatchObject({ state: 'completed' });
       expect(model.requests('main')).toHaveLength(2);
       expect(model.requests('main')[1]?.userTextsSinceReply.at(-1)).toBe(queuedPrompt);
       await agent.expectResumeMatches();
@@ -1782,7 +1808,7 @@ describe('Agent loop', () => {
     try {
       submitTurn(agentLoop, 'Start the turn.');
       await model.hold('first').reached();
-      await agentLoop.submit({ input: [{ type: 'text', text: 'Steer this in.' }], promptId: 'steer-prompt' });
+      agentLoop.submit({ role: 'user', content: [{ type: 'text', text: 'Steer this in.' }], attributes: { promptId: 'steer-prompt', origin: { kind: 'user' } } });
       await agentLoop.steer(['steer-prompt']);
       model.hold('first').release();
       await model.hold('steered').reached();
@@ -1792,7 +1818,7 @@ describe('Agent loop', () => {
       expect(agentLoop.cancel({ promptId: 'steer-prompt' })).toBe(true);
 
       await expect(agentLoop.settled()).resolves.toMatchObject({ type: 'cancelled' });
-      await expect(agentLoop.waitPrompt('steer-prompt', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
+      await expect(waitForPrompt(agentLoop, 'steer-prompt', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
       expect(() => agentLoop.cancel({ promptId: 'steer-prompt' })).toThrow(expect.objectContaining({ code: 'prompt.not_found' }));
       expect(() => agentLoop.cancel({ promptId: 'unknown-prompt' })).toThrow(expect.objectContaining({ code: 'prompt.not_found' }));
       expect(model.requests('main')).toHaveLength(2);
@@ -1802,31 +1828,27 @@ describe('Agent loop', () => {
     }
   });
 
-  testWithProvider('rejects a prompt before admission when a client opts out of queueing', async ({ agent, model }) => {
+  testWithProvider('queues a prompt submitted while busy and runs it after the active turn', async ({ agent, model }) => {
+    await agent.restorePersisted();
     const agentLoop = agent.get(IAgentLoopService);
-    const metadata = agent.get(ISessionMetadata);
     const first = 'Start the first turn.';
     const queued = 'Run the queued turn.';
     model.script(held('first', say('The first turn finished.')), say('The queued turn finished.'));
 
-    await expect(agentLoop.submit({ input: [{ type: 'text', text: first }], rejectIfBusy: true })).resolves.toMatchObject({ turn_id: 0 });
+    const firstSub = agentLoop.submit({ role: 'user', content: [{ type: 'text', text: first }], attributes: { origin: { kind: 'user' } } });
+    expect(firstSub.acceptedAs).toBe('turn');
     await model.hold('first').reached();
-    await expect(agentLoop.submit({
-      input: [{ type: 'text', text: 'Reject this prompt.' }],
-      rejectIfBusy: true,
-    })).rejects.toMatchObject({ code: 'turn.agent_busy' });
-    await expect(metadata.read()).resolves.toMatchObject({ lastPrompt: first });
-    expect(agentLoop.snapshot().queue).toEqual([]);
 
-    await expect(agentLoop.submit({
-      input: [{ type: 'text', text: queued }],
-      promptId: 'queued-prompt',
-    })).resolves.toBeUndefined();
+    const queuedSub = agentLoop.submit({ role: 'user', content: [{ type: 'text', text: queued }], attributes: { promptId: 'queued-prompt', origin: { kind: 'user' } } });
+    expect(queuedSub).toMatchObject({ id: 'queued-prompt', acceptedAs: 'queue' });
     expect(agentLoop.promptSnapshot('queued-prompt')).toBeDefined();
+    expect(model.requests('main')).toHaveLength(1);
+
     model.hold('first').release();
-    await expect(agentLoop.waitPrompt('queued-prompt', 'settled')).resolves.toMatchObject({ state: 'completed' });
+    await expect(waitForPrompt(agentLoop, 'queued-prompt', 'settled')).resolves.toMatchObject({ state: 'completed' });
+    expect(model.requests('main')).toHaveLength(2);
     expect(model.requests('main')[1]?.texts('user')).toContain(queued);
-    await expect(metadata.read()).resolves.toMatchObject({ lastPrompt: queued });
+    await agent.expectResumeMatches();
   });
 
   it('fails with the error handler error when recovery throws', async () => {
@@ -2351,12 +2373,23 @@ describe('Agent loop', () => {
     profile.update({ activeToolNames: [] });
     model().script(say('answer'));
 
-    const { id } = loop.submit({ role: 'user', content: [{ type: 'text', text: 'hello' }] });
-    const launched = loop.waitPrompt(id, 'launched');
-    await ctx.untilTurnEnd();
-    const turn = await launched;
-
-    expect(getMaxListeners(turn!.signal)).toBe(64);
+    let turnSignal: AbortSignal | undefined;
+    const capture = loop.addLoopHook({
+      id: 'test-capture-turn-controller-signal',
+      point: 'step.starting',
+      hook: () => {
+        turnSignal = (loop as unknown as { turns: { active?: { controller: { signal: AbortSignal } } } }).turns.active?.controller.signal;
+        return undefined;
+      },
+    });
+    try {
+      loop.submit({ role: 'user', content: [{ type: 'text', text: 'hello' }] });
+      await ctx.untilTurnEnd();
+      expect(turnSignal).toBeDefined();
+      expect(getMaxListeners(turnSignal!)).toBe(64);
+    } finally {
+      capture.dispose();
+    }
   });
 
   it('ends the turn when a step.stopping hook returns done even though the model requested tool calls', async () => {
@@ -2449,11 +2482,6 @@ describe('Agent loop', () => {
       'none',
     ]);
     await expect(loop.settled()).resolves.toEqual({
-      type: 'completed',
-      steps: 1,
-      truncated: false,
-    });
-    await expect(run.turn!.result).resolves.toEqual({
       type: 'completed',
       steps: 1,
       truncated: false,
@@ -3004,7 +3032,7 @@ describe('Agent loop', () => {
     await vi.waitFor(() => {
       expect(loop.promptSnapshot('seed-1')).toBeDefined();
     });
-    await expect(loop.waitPrompt('seed-1', 'settled')).resolves.toMatchObject({
+    await expect(waitForPrompt(loop, 'seed-1', 'settled')).resolves.toMatchObject({
       state: 'completed',
     });
     await loop.settled();
@@ -4111,12 +4139,16 @@ describe('request metadata session_mode', () => {
   }
 });
 
-function submitTurn(loop: IAgentLoopService, text: string): { readonly turn: Turn } {
+function submitTurn(loop: IAgentLoopService, text: string): ReturnType<typeof submitPromptTurn> {
   return submitPromptTurn(loop, {
     role: 'user',
     content: [{ type: 'text', text }],
     attributes: { origin: { kind: 'user' } },
   });
+}
+
+function userPrompt(text: string, promptId: string): UserMessage {
+  return { role: 'user', content: [{ type: 'text', text }], attributes: { promptId, origin: { kind: 'user' } } };
 }
 
 function parkedLifecycleStub(): IAgentLifecycleService {
@@ -4247,11 +4279,8 @@ describe('legacy turn event projector integration', () => {
         say('continued done'),
       );
       try {
-        const launched = await agentLoop.submit({
-          input: [{ type: 'text', text: 'describe image' }, imagePart],
-          promptId: 'p-normal',
-        });
-        expect(launched?.turn_id).toBe(0);
+        const launched = agentLoop.submit({ role: 'user', content: [{ type: 'text', text: 'describe image' }, imagePart], attributes: { promptId: 'p-normal', origin: { kind: 'user' } } });
+        expect(launched?.acceptedAs).toBe('turn');
         await model.hold('turn0').reached();
         expect(events.slice(0, 3).map((event) => event.type)).toEqual([
           'turn.prompt',
@@ -4275,8 +4304,8 @@ describe('legacy turn event projector integration', () => {
           prompt: 'describe image',
         });
 
-        await agentLoop.submit({ input: [{ type: 'text', text: 'queued one' }], promptId: 'p-queued-1' });
-        await agentLoop.submit({ input: [{ type: 'text', text: 'queued two' }], promptId: 'p-queued-2' });
+        agentLoop.submit({ role: 'user', content: [{ type: 'text', text: 'queued one' }], attributes: { promptId: 'p-queued-1', origin: { kind: 'user' } } });
+        agentLoop.submit({ role: 'user', content: [{ type: 'text', text: 'queued two' }], attributes: { promptId: 'p-queued-2', origin: { kind: 'user' } } });
         agentLoop.notify({
           role: 'user',
           content: [{ type: 'text', text: 'steered note' }],
@@ -4373,11 +4402,8 @@ describe('legacy turn event projector integration', () => {
         ),
         say('second step reply'),
       );
-      const launched = await agentLoop.submit({
-        input: [{ type: 'text', text: 'start turn' }],
-        promptId: 'p-mid',
-      });
-      expect(launched?.turn_id).toBe(0);
+      const launched = agentLoop.submit({ role: 'user', content: [{ type: 'text', text: 'start turn' }], attributes: { promptId: 'p-mid', origin: { kind: 'user' } } });
+      expect(launched?.acceptedAs).toBe('turn');
       await model.hold('step1').reached();
 
       const lateEvents = collectAllProjected(agent);
@@ -4415,11 +4441,8 @@ describe('legacy turn event projector integration', () => {
         httpError(429, { message: 'slow down', retryAfterMs: 500 }),
         say('after retry'),
       );
-      const launched = await agentLoop.submit({
-        input: [{ type: 'text', text: 'retry turn' }],
-        promptId: 'p-mid-retry',
-      });
-      expect(launched?.turn_id).toBe(0);
+      const launched = agentLoop.submit({ role: 'user', content: [{ type: 'text', text: 'retry turn' }], attributes: { promptId: 'p-mid-retry', origin: { kind: 'user' } } });
+      expect(launched?.acceptedAs).toBe('turn');
       await vi.waitFor(() => expect(agentLoop.snapshot().turn?.phase).toBe('retrying'), {
         timeout: 2_000,
         interval: 5,
@@ -4471,11 +4494,8 @@ describe('legacy turn event projector integration', () => {
         say('final reply'),
       );
       try {
-        const launched = await agentLoop.submit({
-          input: [{ type: 'text', text: 'start turn' }],
-          promptId: 'p-mid-tool',
-        });
-        expect(launched?.turn_id).toBe(0);
+        const launched = agentLoop.submit({ role: 'user', content: [{ type: 'text', text: 'start turn' }], attributes: { promptId: 'p-mid-tool', origin: { kind: 'user' } } });
+        expect(launched?.acceptedAs).toBe('turn');
         await toolBatchEntered.promise;
         expect(agentLoop.snapshot().turn?.phase).toBe('tool_call');
 

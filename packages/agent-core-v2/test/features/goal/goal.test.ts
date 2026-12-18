@@ -581,7 +581,8 @@ describe('AgentGoalService', () => {
       await loop.settled();
       await vi.waitFor(() => expect(promptLifecycle).toContain(`completed:${activePromptId}`));
 
-      expect(result).toMatchObject({ turn_id: 1, state: 'running', steered: true });
+      expect(result).toMatchObject({ state: 'running', steered: true });
+      expect(result).not.toHaveProperty('turn_id');
       expect(model().requests()).toHaveLength(1);
       expect(JSON.stringify(model().requests()[0])).toContain('steer during goal');
       expect(continuationTurnIds).toEqual([0]);
@@ -1040,10 +1041,6 @@ describe('AgentGoalService core workflow hooks', () => {
   async function startLiveContinuation(): Promise<ReturnType<typeof vi.fn<IAgentLoopService['cancel']>>> {
     const turn: StubTurn = { ...makeTurn(41), result: new Promise<never>(() => {}) };
     vi.spyOn(loopService, 'submit').mockReturnValue({ id: 'p', acceptedAs: 'turn' });
-    vi.spyOn(loopService, 'waitPrompt').mockImplementation(async (_id, mode) => {
-      if (mode === 'launched') return turn;
-      return new Promise<never>(() => {});
-    });
     const cancel = vi.spyOn(loopService, 'cancel').mockReturnValue(true);
 
     await goals.createGoal({ objective: 'finish the task' });
@@ -1309,7 +1306,6 @@ describe('AgentGoalService core workflow hooks', () => {
     publishCoreTurnStarted(eventBus, editedTurn.id, USER_PROMPT_ORIGIN);
     await goals.editGoalObjective({ objective: 'new task' });
     vi.spyOn(loopService, 'submit').mockReturnValue({ id: 'p', acceptedAs: 'turn' });
-    vi.spyOn(loopService, 'waitPrompt').mockImplementation(() => new Promise<never>(() => {}));
     endTurn(eventBus, editedTurn);
 
     const nextTurn = makeTurn(73);

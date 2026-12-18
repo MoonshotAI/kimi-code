@@ -24,7 +24,6 @@ import {
   type LoopRequestContent,
   type LoopSnapshot,
   type LoopStepTool,
-  type Turn,
 } from '#/agent/loop/loop';
 import { createToolSelectResolver } from '#/features/toolSelect/toolSelectPolicy';
 import { toActiveToolDescriptions } from '#/agent/toolActivation/toolActivationService';
@@ -382,10 +381,6 @@ class FakeLoopService extends StubEffectiveProfileReader implements IAgentLoopSe
     throw new Error('unused in this suite');
   }
 
-  waitPrompt(): never {
-    throw new Error('unused in this suite');
-  }
-
   notifyClient(): never {
     throw new Error('unused in this suite');
   }
@@ -411,7 +406,7 @@ class FakeLoopService extends StubEffectiveProfileReader implements IAgentLoopSe
 
   readonly tryAcquireHold = () => ({ kind: 'quiescence' as const, dispose: () => {} });
 
-  readonly beginPromptAdmission = () => ({ dispose: () => {} });
+
 
   async settled(): Promise<undefined> {}
 

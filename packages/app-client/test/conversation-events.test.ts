@@ -135,7 +135,7 @@ async function boot(
     close: vi.fn(),
   };
   const submitPrompt = vi.fn<(sid: string, input: PromptSubmission) => Promise<PromptSubmitResult>>(
-    async (_sid, input) => ({ promptId: input.promptId!, userMessageId: input.promptId!, status: 'running' }),
+    async (_sid, input) => ({ promptId: input.promptId!, userMessageId: input.promptId!, acceptedAs: 'turn' }),
   );
   const getGitStatus = vi.fn(async () => ({ branch: '', ahead: 0, behind: 0, entries: {}, additions: 0, deletions: 0, pullRequest: null }));
   const getSessionWarnings = vi.fn(async () => []);
@@ -280,7 +280,7 @@ describe('conversation events in the client', () => {
     const noteTurnEnded = vi.spyOn(sessionRatingStore(), 'noteMainTurnEnded');
     let answer!: () => void;
     h.submitPrompt.mockImplementationOnce((_sid, input) => new Promise((resolve) => {
-      answer = () => resolve({ promptId: input.promptId!, userMessageId: input.promptId!, status: 'running', acceptedAs: 'turn' });
+      answer = () => resolve({ promptId: input.promptId!, userMessageId: input.promptId!, acceptedAs: 'turn' });
     }));
     const sent = h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'quick work' }));
     await vi.waitFor(() => expect(h.submitPrompt).toHaveBeenCalledTimes(1));
@@ -304,7 +304,12 @@ describe('conversation events in the client', () => {
     await expect(sent).resolves.toBe('ok');
   });
 
-  it.each(['before', 'after'] as const)('drops the optimistic bubble of a prompt whose turn ended blocked when the turn arrives %s the submit response', async (order) => {
+  it.each([
+    ['blocked', 'before'],
+    ['blocked', 'after'],
+    ['error', 'before'],
+    ['error', 'after'],
+  ] as const)('drops the optimistic bubble of a prompt whose turn ended %s before it started when the turn arrives %s the submit response', async (endReason, order) => {
     const h = await boot();
     let answer!: () => void;
     h.submitPrompt.mockImplementationOnce((_sid, input) => new Promise((resolve) => {
@@ -318,7 +323,7 @@ describe('conversation events in the client', () => {
       h.frame('s1', {
         type: 'turns',
         has_more: false,
-        turns: [endedTurn(0, { outcome: 'failed', end_reason: 'blocked', prompt_ids: [h.sentPromptId(0)], items: [] })],
+        turns: [endedTurn(0, { outcome: 'failed', end_reason: endReason, prompt_ids: [h.sentPromptId(0)], items: [] })],
       });
     };
 
@@ -330,6 +335,23 @@ describe('conversation events in the client', () => {
     await vi.waitFor(() => expect(h.client.working.value).toBe(false));
     expect(h.client.turns.value.filter((turn) => turn.role === 'user')).toEqual([]);
     expect(h.client.inFlight.value).toBe(false);
+  });
+
+  it('hands a prompt the server aborted before it entered the queue back as a stopped send', async () => {
+    const h = await boot();
+    h.warningsStore().resetWarnings();
+    h.submitPrompt.mockImplementationOnce(async (_sid, input) => ({
+      promptId: input.promptId!,
+      userMessageId: input.promptId!,
+      submitted: false,
+      aborted: true,
+    }));
+    const sent = h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'aborted while preparing' }));
+    expect(await sent).toBe('stopped');
+    await vi.waitFor(() => expect(h.client.turns.value.filter((turn) => turn.role === 'user')).toEqual([]));
+    expect(h.client.inFlight.value).toBe(false);
+    expect(h.client.working.value).toBe(false);
+    expect(h.warningsStore().warnings).toEqual([]);
   });
 
   it('runs the turn-end effects of a local prompt whose turn already ended on the first page', async () => {
@@ -399,18 +421,14 @@ describe('conversation events in the client', () => {
 
   it('rolls back a prompt the server failed before it started a turn', async () => {
     const h = await boot();
-    h.submitPrompt.mockImplementationOnce(async (_sid, input) => ({
-      promptId: input.promptId!,
-      userMessageId: input.promptId!,
-      status: 'failed',
-    }));
+    h.submitPrompt.mockRejectedValueOnce(new Error('prompt rejected before its turn'));
     await expect(h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'gated' }))).resolves.toBe('rejected');
     expect(h.client.turns.value).toEqual([]);
     expect(h.client.inFlight.value).toBe(false);
     expect(h.warningsStore().warnings).toContainEqual(expect.objectContaining({
       severity: 'error',
-      title: 'warnings.sendFailedTitle',
-      message: 'warnings.promptFailedMessage',
+      title: 'warnings.operationFailedTitle',
+      message: 'warnings.operationFailedMessage',
     }));
 
     await expect(h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'next' }))).resolves.toBe('ok');

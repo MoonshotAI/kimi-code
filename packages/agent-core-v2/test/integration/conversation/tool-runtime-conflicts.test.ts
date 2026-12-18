@@ -35,6 +35,7 @@ import {
 } from '../../harness/agent';
 import { testkitAgentFixtures, type TestkitAgentFixtures } from '../../harness/testkit';
 import { createFakeProcessRunner } from '../../tools/fixtures/fake-exec';
+import { waitForPrompt } from '../../agent/loop/stubs';
 
 interface ConflictFixtures extends TestkitAgentFixtures {
   agent: AgentTestContext & { readonly workDir: string; readonly spawned: readonly string[] };
@@ -230,7 +231,7 @@ describe('btw read-only veto x ! shell-command approval and writes', () => {
       role: 'user',
       content: [{ type: 'text', text: 'answer a side question by writing a file' }],
     });
-    expect((await btwLoop.waitPrompt(prompt.id, 'settled')).state).toBe('completed');
+    expect((await waitForPrompt(btwLoop, prompt.id, 'settled')).state).toBe('completed');
     expect(existsSync(target)).toBe(false);
     expect(toolTextsAt(model, 1, 'subagent').some((text) => text.includes(TOOL_CALL_DISABLED_MESSAGE))).toBe(true);
   });

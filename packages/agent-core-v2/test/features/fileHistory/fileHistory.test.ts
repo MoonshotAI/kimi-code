@@ -64,6 +64,7 @@ import {
   type TestkitAgentFixtures,
 } from '../../harness';
 import { hostPathClass } from '../../mcpCore/stubs';
+import { waitForPrompt } from '../../agent/loop/stubs';
 
 const SCOPE = 'wire';
 const KEY = 'file-history-test';
@@ -857,10 +858,8 @@ describe('AgentFileHistoryService turn lifecycle (testkit engine)', () => {
           hook: () => ({ type: 'blocked' as const, cause: { by: 'prompt', reason: 'blocked' } }),
         });
         try {
-          await expect(
-            loop.submit({ input: [{ type: 'text', text: 'blocked' }], promptId: 'blocked-fh' }),
-          ).resolves.toBeUndefined();
-          await expect(loop.waitPrompt('blocked-fh', 'settled')).resolves.toMatchObject({ state: 'blocked' });
+          loop.submit({ role: 'user', content: [{ type: 'text', text: 'blocked' }], attributes: { promptId: 'blocked-fh', origin: { kind: 'user' } } });
+          await expect(waitForPrompt(loop, 'blocked-fh', 'settled')).resolves.toMatchObject({ state: 'blocked' });
         } finally {
           gate.dispose();
         }

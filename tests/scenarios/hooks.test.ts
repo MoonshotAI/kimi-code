@@ -57,7 +57,7 @@ describe('hooks over KAP', () => {
     const session = await kap.createSession();
     await socket.subscribe(session.id);
 
-    expect(await kap.prompt(session.id, 'say the forbidden word')).toMatchObject({ status: 'blocked' });
+    expect(await kap.prompt(session.id, 'say the forbidden word')).toMatchObject({ submitted: true, accepted_as: 'turn' });
     await kap.waitIdle(session.id);
     expect(model.requests()).toEqual([]);
     const [blocked] = await kap.turns(session.id);
@@ -75,7 +75,7 @@ describe('hooks over KAP', () => {
     model.script(say('answer after block'));
     const session = await kap.createSession();
 
-    expect(await kap.prompt(session.id, 'say the forbidden word')).toMatchObject({ status: 'blocked' });
+    expect(await kap.prompt(session.id, 'say the forbidden word')).toMatchObject({ submitted: true, accepted_as: 'turn' });
     await kap.waitIdle(session.id);
     expect(model.requests('main')).toEqual([]);
 
@@ -95,7 +95,7 @@ describe('hooks over KAP', () => {
 
     await kap.prompt(session.id, 'say something allowed first');
     await kap.waitIdle(session.id);
-    expect(await kap.prompt(session.id, 'say the forbidden word')).toMatchObject({ status: 'blocked' });
+    expect(await kap.prompt(session.id, 'say the forbidden word')).toMatchObject({ submitted: true, accepted_as: 'turn' });
     await kap.waitIdle(session.id);
 
     await kap.compact(session.id);
