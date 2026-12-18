@@ -1,7 +1,7 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 
-import { join } from 'pathe';
+import { dirname, join } from 'pathe';
 import { parse as parseToml } from 'smol-toml';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -86,7 +86,10 @@ async function readConfig(): Promise<Record<string, unknown>> {
   return parseToml(new TextDecoder().decode(bytes ?? new Uint8Array())) as Record<string, unknown>;
 }
 
-function createManager(pluginRoots: readonly SkillRoot[] = []): ISkillManager {
+function createManager(
+  pluginRoots: readonly SkillRoot[] = [],
+  managedRoots: readonly SkillRoot[] = [],
+): ISkillManager {
   const ix = disposables.add(new TestInstantiationService());
   ix.stub(ILogService, stubLog());
   ix.stub(IBootstrapService, stubBootstrap(homeDir, {}, {}, osHomeDir));
@@ -99,8 +102,11 @@ function createManager(pluginRoots: readonly SkillRoot[] = []): ISkillManager {
   ix.set(ISkillDiscovery, new SyncDescriptor(FileSkillDiscovery));
   ix.stub(IPluginService, {
     pluginSkillRoots: async () => pluginRoots,
-    managedPluginSkillRoots: async () => [],
-    listPlugins: async () => [{ id: 'acme', displayName: 'Acme Tools' }],
+    managedPluginSkillRoots: async () => managedRoots,
+    listPlugins: async () => [
+      { id: 'acme', displayName: 'Acme Tools' },
+      { id: 'corp', displayName: 'Corp Kit' },
+    ],
   } as unknown as IPluginService);
   ix.stub(IProjectService, {
     list: async () => projects,
@@ -208,10 +214,128 @@ describe('SkillManager.list', () => {
     expect(globalCustom(await manager.list({ projectId: 'p_2' }))).toEqual([['team', true]]);
   });
 
+  it('marks a plugin skill as overridden by an enabled global custom skill across source filters', async () => {
+    const pluginDir = join(root, 'plugins', 'acme', 'skills');
+    await writeSkill(pluginDir, 'deploy');
+    const customPath = await writeSkill(join(homeDir, 'skills'), 'deploy');
+    const manager = createManager([{ path: pluginDir, source: 'extra', plugin: { id: 'acme' } }]);
+
+    const pluginEntry = (await manager.list({ sources: ['plugin', 'builtin'] }))
+      .find((entry) => entry.name === 'deploy');
+    expect(pluginEntry?.overriddenBy).toEqual({ source: 'custom', scope: 'global' });
+    const customEntry = (await manager.list({ sources: ['custom'], scopes: ['global'] }))
+      .find((entry) => entry.name === 'deploy');
+    expect(customEntry?.overriddenBy).toBeUndefined();
+
+    await manager.setEnabled(customPath, false);
+    const fallback = (await manager.list({ sources: ['plugin'] })).find((entry) => entry.name === 'deploy');
+    expect(fallback?.overriddenBy).toBeUndefined();
+  });
+
+  it('marks plugin skills as overridden by a project skill only when that project is in view', async () => {
+    const project = await makeProject('p_1');
+    const pluginDir = join(root, 'plugins', 'acme', 'skills');
+    await writeSkill(pluginDir, 'deploy');
+    await writeSkill(join(project.root, '.kimi-code', 'skills'), 'deploy');
+    const manager = createManager([{ path: pluginDir, source: 'extra', plugin: { id: 'acme' } }]);
+
+    const inProject = (await manager.list({ sources: ['plugin', 'builtin'], projectId: 'p_1' }))
+      .find((entry) => entry.name === 'deploy');
+    expect(inProject?.overriddenBy).toEqual({ source: 'custom', scope: 'project', projectId: 'p_1' });
+
+    const inGlobal = (await manager.list({ sources: ['plugin', 'builtin'] }))
+      .find((entry) => entry.name === 'deploy');
+    expect(inGlobal?.overriddenBy).toBeUndefined();
+  });
+
+  it('marks a global custom skill as overridden by a managed plugin skill', async () => {
+    const managedDir = join(root, 'plugins', 'corp', 'skills');
+    await writeSkill(managedDir, 'deploy');
+    await writeSkill(join(homeDir, 'skills'), 'deploy');
+    const manager = createManager([], [{ path: managedDir, source: 'extra', plugin: { id: 'corp' } }]);
+
+    const customEntry = (await manager.list({ sources: ['custom'], scopes: ['global'] }))
+      .find((entry) => entry.name === 'deploy');
+    expect(customEntry?.overriddenBy).toEqual({
+      source: 'plugin',
+      plugin: { id: 'corp', name: 'Corp Kit' },
+    });
+  });
+
   it('rejects an unknown project id', async () => {
     await expect(createManager().list({ projectId: 'missing' })).rejects.toMatchObject({
       code: ErrorCodes.WORKSPACE_NOT_FOUND,
     });
+  });
+});
+
+describe('SkillManager files', () => {
+  it('lists files inside a skill directory with SKILL.md first, ignoring VCS and dependency folders', async () => {
+    const skillPath = await writeSkill(join(homeDir, 'skills'), 'review');
+    const skillDir = dirname(skillPath);
+    await mkdir(join(skillDir, 'references', 'deep'), { recursive: true });
+    await writeFile(join(skillDir, 'references', 'checklist.md'), '# Checklist\n');
+    await writeFile(join(skillDir, 'references', 'deep', 'extra.md'), 'extra\n');
+    await mkdir(join(skillDir, '.git'), { recursive: true });
+    await writeFile(join(skillDir, '.git', 'HEAD'), 'ref\n');
+    await mkdir(join(skillDir, 'node_modules', 'pkg'), { recursive: true });
+    await writeFile(join(root, 'outside.md'), 'outside\n');
+    await symlink(join(root, 'outside.md'), join(skillDir, 'escape.md'));
+
+    const files = await createManager().listFiles({ path: skillPath });
+
+    expect(files).toEqual([
+      { path: 'SKILL.md', kind: 'file' },
+      { path: 'references', kind: 'directory' },
+      { path: 'references/deep', kind: 'directory' },
+      { path: 'references/checklist.md', kind: 'file' },
+      { path: 'references/deep/extra.md', kind: 'file' },
+    ]);
+  });
+
+  it('reads text and binary files inside the skill directory and blocks escapes', async () => {
+    const skillPath = await writeSkill(join(homeDir, 'skills'), 'review');
+    const skillDir = dirname(skillPath);
+    await mkdir(join(skillDir, 'references'), { recursive: true });
+    await writeFile(join(skillDir, 'references', 'checklist.md'), '# Checklist\n');
+    await writeFile(join(skillDir, 'logo.bin'), new Uint8Array([0x89, 0x00, 0x01]));
+    await writeFile(join(root, 'secret.md'), 'secret\n');
+    await symlink(join(root, 'secret.md'), join(skillDir, 'link.md'));
+    const manager = createManager();
+
+    await expect(manager.readFile({ path: skillPath }, 'references/checklist.md')).resolves.toMatchObject({
+      path: 'references/checklist.md',
+      content: '# Checklist\n',
+      encoding: 'utf-8',
+      isBinary: false,
+      size: 12,
+    });
+    await expect(manager.readFile({ path: skillPath }, 'logo.bin')).resolves.toMatchObject({
+      encoding: 'base64',
+      isBinary: true,
+      content: Buffer.from([0x89, 0x00, 0x01]).toString('base64'),
+      size: 3,
+    });
+    await expect(manager.readFile({ path: skillPath }, '../secret.md')).rejects.toMatchObject({
+      code: ErrorCodes.REQUEST_INVALID,
+    });
+    await expect(manager.readFile({ path: skillPath }, 'link.md')).rejects.toMatchObject({
+      code: ErrorCodes.REQUEST_INVALID,
+    });
+    await expect(manager.readFile({ path: skillPath }, 'references/missing.md')).rejects.toMatchObject({
+      code: ErrorCodes.SKILL_NOT_FOUND,
+    });
+  });
+
+  it('exposes a built-in skill as a single SKILL.md with frontmatter', async () => {
+    const manager = createManager();
+
+    await expect(manager.listFiles({ builtin: 'write-goal' })).resolves.toEqual([
+      { path: 'SKILL.md', kind: 'file' },
+    ]);
+    const file = await manager.readFile({ builtin: 'write-goal' }, 'SKILL.md');
+    expect(file.content.startsWith('---\nname: write-goal\n')).toBe(true);
+    expect(file.isBinary).toBe(false);
   });
 });
 
@@ -278,5 +402,52 @@ describe('SkillManager.setEnabled', () => {
       code: ErrorCodes.SKILL_NOT_FOUND,
     });
     expect(await readConfig()).toEqual({ default_model: 'example-model' });
+  });
+});
+
+describe('SkillManager.delete', () => {
+  it('deletes a custom skill directory and removes its path rules while keeping other rules', async () => {
+    const project = await makeProject('p_1');
+    const globalPath = await writeSkill(join(homeDir, 'skills'), 'notes');
+    await writeFile(join(homeDir, 'skills', 'notes', 'helper.py'), 'print("hi")\n');
+    await writeSkill(join(project.root, '.kimi-code', 'skills'), 'notes');
+    await seedConfig(
+      `[[skills.config]]\nname = "other"\nenabled = false\n\n[[skills.config]]\npath = ${JSON.stringify(globalPath)}\nenabled = false\n`,
+    );
+    const manager = createManager();
+
+    await manager.delete(globalPath);
+
+    await expect(readdir(join(homeDir, 'skills'))).resolves.toEqual([]);
+    expect(await readConfig()).toEqual({ skills: { config: [{ name: 'other', enabled: false }] } });
+    const remaining = await manager.list({ sources: ['custom'] });
+    expect(remaining.map((entry) => entry.scope)).toEqual(['project']);
+  });
+
+  it.skipIf(process.platform === 'win32')('removes only the symlink when a skill directory is linked from elsewhere', async () => {
+    const targetDir = join(root, 'shared-skills', 'linked');
+    const targetPath = await writeSkill(join(root, 'shared-skills'), 'linked');
+    const linkPath = join(homeDir, 'skills', 'linked');
+    await mkdir(join(homeDir, 'skills'), { recursive: true });
+    await symlink(targetDir, linkPath, 'dir');
+
+    await createManager().delete(join(linkPath, 'SKILL.md'));
+
+    await expect(readdir(join(homeDir, 'skills'))).resolves.toEqual([]);
+    await expect(readdir(targetDir)).resolves.toContain('SKILL.md');
+    expect(targetPath).toContain('SKILL.md');
+  });
+
+  it('rejects plugin skills, unknown paths, and files outside a skill subdirectory', async () => {
+    const pluginDir = join(root, 'plugins', 'acme', 'skills');
+    const pluginPath = await writeSkill(pluginDir, 'lint');
+    const homeSkillMd = join(osHomeDir, 'SKILL.md');
+    await writeFile(homeSkillMd, '---\nname: home\ndescription: home\n---\n');
+    const manager = createManager([{ path: pluginDir, source: 'extra', plugin: { id: 'acme' } }]);
+
+    await expect(manager.delete(pluginPath)).rejects.toMatchObject({ code: ErrorCodes.REQUEST_INVALID });
+    await expect(manager.delete(join(root, 'missing', 'SKILL.md'))).rejects.toMatchObject({ code: ErrorCodes.SKILL_NOT_FOUND });
+    await expect(manager.delete(homeSkillMd)).rejects.toMatchObject({ code: ErrorCodes.SKILL_NOT_FOUND });
+    await expect(readdir(pluginDir)).resolves.toEqual(['lint']);
   });
 });
