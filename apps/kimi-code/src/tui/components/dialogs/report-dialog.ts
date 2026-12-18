@@ -136,26 +136,39 @@ export class ReportDialog implements Component, Focusable {
       left: TITLE_LEFT,
       color: themeColor('primary'),
       bold: true,
+      userSelect: 'none',
     });
     if (typeof title === 'string') this.setTitle(title);
     let left = TITLE_LEFT;
     for (const tab of this.tabs) {
-      Object.assign(tab.style, { position: 'absolute', top: 0, left });
+      Object.assign(tab.style, { position: 'absolute', top: 0, left, userSelect: 'none' });
       left += visibleWidth(tab.textContent) + TAB_GAP;
     }
     this.styleTabs();
-    Object.assign(this.closeButton.style, { position: 'absolute', top: 0, right: 2, ...CONTROL });
+    Object.assign(this.closeButton.style, {
+      position: 'absolute',
+      top: 0,
+      right: 2,
+      userSelect: 'none',
+      ...CONTROL,
+    });
     Object.assign(this.footer.style, {
       position: 'absolute',
       bottom: 0,
       left: 2,
       color: themeColor('textMuted'),
+      userSelect: 'none',
     });
     const key = new Span('R');
     Object.assign(key.style, { color: themeColor('primary'), bold: true });
     this.actionLabel.style.color = themeColor('text');
     this.actionButton.append(' ', key, this.actionLabel);
-    Object.assign(this.actionButton.style, { position: 'absolute', bottom: 0, right: 2 });
+    Object.assign(this.actionButton.style, {
+      position: 'absolute',
+      bottom: 0,
+      right: 2,
+      userSelect: 'none',
+    });
     this.actionButton.hidden = true;
     const titles = this.tabs.length > 0 ? this.tabs : [this.heading];
     this.dialog.append(this.view, ...titles, this.closeButton, this.footer, this.actionButton);

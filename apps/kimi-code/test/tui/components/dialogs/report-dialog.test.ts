@@ -270,6 +270,27 @@ describe('ReportDialog', () => {
     state.ui.stop();
   });
 
+  it('copies and highlights only the report from a drag across the title, Esc, the scroll hint and the action', async () => {
+    const { state, vt } = await start(true, { copyOnSelect: true });
+    const dialog = open(state, 30);
+    dialog.setAction({ label: 'retry', run: () => {} });
+    const screen = await settle(vt, shows(' R retry '));
+    const top = find(screen, '╭─ Report ');
+    const bottom = find(screen, '╰─ ▼ 16 more');
+    const right = screen[top.y]!.lastIndexOf('╮');
+    pointer(vt, 0, top.x, top.y, 'M');
+    pointer(vt, 32, right, bottom.y, 'M');
+    pointer(vt, 0, right, bottom.y, 'm');
+    await settle(vt, () => copies.length > 0);
+    const shown = Array.from({ length: 14 }, (_, index) => `report line ${index}`);
+    expect(copies).toEqual([shown.join('\n')]);
+    const highlighted = [top.y, bottom.y].map((y) =>
+      Array.from({ length: WIDTH }, (_, x) => vt.getCell(x, y)).some((cell) => cell.inverse),
+    );
+    expect(highlighted).toEqual([false, false]);
+    state.ui.stop();
+  });
+
   it('selects no text from a press on Esc that drags off it, and stays open', async () => {
     const { state, vt } = await start();
     open(state, 3);
@@ -452,6 +473,18 @@ describe('ReportDialog tabs', () => {
     const second = await settle(vt, shows('report line 11'));
     expect(frame(second)).toEqual(frame(first));
     expect([frame(first).right - frame(first).left + 1, frame(first).bottom - frame(first).top + 1]).toEqual([64, 19]);
+    state.ui.stop();
+  });
+
+  it('copies only the report from a drag across the tabs', async () => {
+    const { state, vt } = await start(true, { copyOnSelect: true });
+    openTabs(state, [2, 2]);
+    const { top, bottom, left, right } = frame(await settle(vt, shows('╭─ One ─ Two ')));
+    pointer(vt, 0, left, top, 'M');
+    pointer(vt, 32, right, bottom, 'M');
+    pointer(vt, 0, right, bottom, 'm');
+    await settle(vt, () => copies.length > 0);
+    expect(copies).toEqual(['report line 0\nreport line 1']);
     state.ui.stop();
   });
 
