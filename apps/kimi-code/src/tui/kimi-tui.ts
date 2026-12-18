@@ -4612,6 +4612,9 @@ export class KimiTUI {
       ...stepIndices.slice(0, stepMergeCount),
       ...assistantIndices.slice(0, assistantMergeCount),
     ];
+    const foldedAssistants = assistantIndices
+      .slice(0, assistantMergeCount)
+      .map((idx) => children[idx] as AssistantMessageComponent);
 
     let thinkingCount = 0;
     let toolCount = 0;
@@ -4630,6 +4633,7 @@ export class KimiTUI {
       summary = new StepSummaryComponent();
       summary.addCounts(thinkingCount, toolCount, assistantMergeCount);
     }
+    summary.addFoldedMessages(foldedAssistants);
     markTranscriptComponentTurnId(
       summary,
       this.streamingUI.getTurnContext().turnId ?? getTranscriptComponentTurnId(children[turnStart]!),
@@ -4697,6 +4701,9 @@ export class KimiTUI {
           ...stepIndices.slice(0, stepMergeCount),
           ...assistantIndices.slice(0, assistantMergeCount),
         ];
+        const foldedAssistants = assistantIndices
+          .slice(0, assistantMergeCount)
+          .map((idx) => children[idx] as AssistantMessageComponent);
         let thinkingCount = 0;
         let toolCount = 0;
         for (const idx of toMergeIndices) {
@@ -4712,6 +4719,7 @@ export class KimiTUI {
           summary = new StepSummaryComponent();
           summary.addCounts(thinkingCount, toolCount, assistantMergeCount);
         }
+        summary.addFoldedMessages(foldedAssistants);
         markTranscriptComponentTurnId(summary, getTranscriptComponentTurnId(children[turnStart]!));
         newChildren.push(summary);
         for (const idx of toMergeIndices) toDispose.push(children[idx]!);
