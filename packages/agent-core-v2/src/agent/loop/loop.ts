@@ -321,6 +321,8 @@ export interface IAgentLoopService extends EffectiveProfileReader {
 
   moveQueued(promptId: string, beforePromptId?: string): boolean;
 
+  queuedPrompts(): readonly UserMessage[];
+
   canDispatchImmediately(): boolean;
 
   registerSuspensionBarrier(barrier: LoopSuspensionBarrier): IDisposable;

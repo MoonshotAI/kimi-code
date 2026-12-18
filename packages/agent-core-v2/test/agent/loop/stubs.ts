@@ -186,6 +186,7 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
     beforeStart: () => toDisposable(() => {}),
     canDispatchImmediately: () => !hasPending() && active === undefined,
     moveQueued: () => false,
+    queuedPrompts: () => [],
     registerSuspensionBarrier: () => toDisposable(() => {}),
     acquireGate: () => ({ dispose: () => {} }),
     hasPersistedState: false,

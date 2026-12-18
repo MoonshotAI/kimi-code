@@ -2822,6 +2822,43 @@ describe('AgentLoopService beforeStart barrier and single construction', () => {
     }
   });
 
+  it('keeps a prompt accepted as a turn out of the queue while the loop starts and queues the prompts behind it', async () => {
+    const ctx = createTestAgent({ model: model(), autoStart: false });
+    await ctx.open();
+    const gate = createControlledPromise<void>();
+    try {
+      const loop = ctx.get(IAgentLoopService);
+      loop.beforeStart('hold', () => gate);
+      model().script(say('first'), say('second'));
+
+      const first = loop.submit({
+        role: 'user',
+        content: [{ type: 'text', text: 'first' }],
+        attributes: { promptId: 'p1', origin: { kind: 'user' } },
+      });
+      const second = loop.submit({
+        role: 'user',
+        content: [{ type: 'text', text: 'second' }],
+        attributes: { promptId: 'p2', origin: { kind: 'user' } },
+      });
+      const starting = loop.ready();
+
+      expect(first.acceptedAs).toBe('turn');
+      expect(second.acceptedAs).toBe('queue');
+      expect(loop.loop.state.inbox.normal.map((entry) => entry.attributes?.promptId)).toEqual(['p1', 'p2']);
+      expect(loop.queuedPrompts().map((entry) => entry.attributes?.promptId)).toEqual(['p2']);
+
+      gate.resolve();
+      await starting;
+      await loop.waitPrompt('p2', 'settled');
+      expect(model().requests('main').map((request) => request.userTextsSinceReply)).toEqual([['first'], ['second']]);
+      expect(loop.queuedPrompts()).toEqual([]);
+    } finally {
+      gate.resolve();
+      await ctx.dispose();
+    }
+  });
+
   it('rejects duplicate ids and registrations after start enters the barrier', async () => {
     const ctx = createTestAgent({ model: model(), autoStart: false });
     await ctx.open();

@@ -271,6 +271,10 @@ class FakeLoopService extends StubEffectiveProfileReader implements IAgentLoopSe
     return false;
   }
 
+  queuedPrompts(): readonly [] {
+    return [];
+  }
+
   registerSuspensionBarrier(): IDisposable {
     return toDisposable(() => {});
   }
