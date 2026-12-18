@@ -1,5 +1,5 @@
-import { Text, type Component, type Focusable, type Terminal } from '@moonshot-ai/pi-tui';
-import { DOM_ELEMENT } from '@moonshot-ai/pi-tui/dom';
+import { Text, TuiDomScreen, type Component, type Focusable, type Terminal } from '@moonshot-ai/pi-tui';
+import { DOM_ELEMENT, TextBlock, type Element } from '@moonshot-ai/pi-tui/dom';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import { expect, vi } from 'vitest';
 
@@ -77,6 +77,26 @@ export async function showOnDomHost(shown: Shown, options: ParityOptions = {}): 
   state.ui.start();
   await vt.waitForRender();
   return { state, vt };
+}
+
+export function elementTexts(screen: Screen): string[] {
+  const texts: string[] = [];
+  const visit = (element: Element): void => {
+    if (element instanceof TextBlock) texts.push(element.textContent);
+    else for (const child of element.children) visit(child);
+  };
+  if (screen.state.ui instanceof TuiDomScreen) visit(screen.state.ui.document.root);
+  return texts;
+}
+
+export async function expectDrawnByElements(shown: Shown, texts: readonly string[], options: ParityOptions = {}): Promise<void> {
+  const screen = await showOnDomHost(shown, options);
+  try {
+    const drawn = elementTexts(screen);
+    for (const text of texts) expect(drawn.some((block) => block.includes(text)), `no element draws "${text}"`).toBe(true);
+  } finally {
+    screen.state.ui.stop();
+  }
 }
 
 export function asLines<T extends Shown>(component: T): Shown {
