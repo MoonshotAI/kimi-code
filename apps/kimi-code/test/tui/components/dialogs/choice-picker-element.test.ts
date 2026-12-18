@@ -21,6 +21,16 @@ import type { AppState } from '#/tui/types';
 const WIDTH = 60;
 const HEIGHT = 34;
 
+const copies = vi.hoisted(() => [] as string[]);
+
+vi.mock('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('#/utils/clipboard/clipboard-text')>()),
+  copyTextToClipboard: async (text: string) => {
+    copies.push(text);
+    return 'native' as const;
+  },
+}));
+
 function appState(): AppState {
   return {
     model: 'test-model',
@@ -198,6 +208,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  copies.length = 0;
   vi.useRealTimers();
   chalk.level = chalkLevel;
   currentTheme.setPalette(darkColors);
@@ -290,6 +301,30 @@ describe('ChoicePickerComponent on the new host', () => {
       ]);
     } finally {
       for (const screen of shown) screen.state.ui.stop();
+    }
+  });
+
+  it('copies its rows without the pointer, the current mark or the indentation', async () => {
+    const picker = new ChoicePickerComponent({
+      title: 'Fruit',
+      options: FRUITS.slice(0, 3),
+      currentValue: 'banana',
+      onSelect: vi.fn(),
+      onCancel: vi.fn(),
+    });
+    const screen = await show(picker, WIDTH);
+    try {
+      const rows = screen.vt.getViewport();
+      const top = rows.findIndex((row) => row.includes('Fruit'));
+      const below = rows.findIndex((row) => row.includes('Cherry')) + 1;
+      const from = rows[top]!.indexOf('Fruit') + 1;
+      screen.vt.sendInput(`\u001B[<0;${String(from)};${String(top + 1)}M`);
+      screen.vt.sendInput(`\u001B[<32;1;${String(below + 1)}M`);
+      screen.vt.sendInput(`\u001B[<0;1;${String(below + 1)}m`);
+      for (let frame = 0; frame < 20 && copies.length === 0; frame++) await screen.vt.waitForRender();
+      expect(copies).toEqual(['Fruit\n↑↓ navigate · Enter select · Esc cancel\n\nApple\nBanana\nCherry']);
+    } finally {
+      screen.state.ui.stop();
     }
   });
 

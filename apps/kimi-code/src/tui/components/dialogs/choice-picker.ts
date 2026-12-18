@@ -348,10 +348,10 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
     if (this.elements !== undefined) return this.elements;
     const searchHint = span('  (type to search)', { color: themeColor('textMuted') });
     const title = singleLine('');
-    title.append(span(` ${this.opts.title}`, { color: themeColor('primary'), bold: true }), searchHint);
+    title.append(span(this.opts.title, { color: themeColor('primary'), bold: true }), searchHint);
     const query = span('', { color: themeColor('text') });
     const search = singleLine('');
-    search.append(span(' Search: ', { color: themeColor('primary') }), query);
+    search.append(span('Search: ', { color: themeColor('primary') }), query);
     const elements: PickerElements = {
       head: new Box(),
       foot: new Box(),
@@ -361,7 +361,7 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
       searchHint,
       search,
       query,
-      noMatches: singleLine('   No matches', { color: themeColor('textMuted') }),
+      noMatches: singleLine('No matches', { color: themeColor('textMuted') }),
       page: singleLine('', { color: themeColor('textMuted') }),
       options: [],
       root: undefined,
@@ -372,16 +372,16 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
     };
     elements.notice.append(...this.noticeElements());
     elements.head.append(
-      title,
+      indented(1, title),
       elements.hints,
       elements.notice,
       blankRow(),
-      search,
-      elements.noMatches,
+      indented(1, search),
+      indented(3, elements.noMatches),
       elements.rows,
       blankRow(),
     );
-    elements.foot.append(elements.page);
+    elements.foot.append(indented(1, elements.page));
     this.elements = elements;
     this.updateElements();
     return elements;
@@ -409,17 +409,17 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
     elements.options.forEach((row, offset) => showSelected(row, page.start + offset === selectedIndex));
     elements.firstRow = page.start;
     elements.page.hidden = page.pageCount <= 1;
-    elements.page.textContent = ` Page ${String(page.page + 1)}/${String(page.pageCount)}`;
+    elements.page.textContent = `Page ${String(page.page + 1)}/${String(page.pageCount)}`;
     if (elements.root !== undefined) elements.root.style.opacity = this.isFocused ? undefined : UNFOCUSED_OPACITY;
   }
 
-  private hintElements(hint: string): TextBlock[] {
+  private hintElements(hint: string): Box[] {
     const format = this.opts.formatHint;
     return hint.split(/\r?\n/).map((line) => {
-      if (format === undefined) return singleLine(` ${line}`, { color: themeColor('textMuted') });
+      if (format === undefined) return indented(1, singleLine(line, { color: themeColor('textMuted') }));
       const block = singleLine('');
-      block.append(...spansFromAnsi(format(` ${line}`)));
-      return block;
+      block.append(...spansFromAnsi(format(line)));
+      return indented(1, block);
     });
   }
 
@@ -448,12 +448,12 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
   }
 
   private optionRow(option: ChoiceOption): OptionRow {
-    const pointer = new Span();
+    const pointer = span('', { userSelect: 'none' });
     const label = new Span(option.label);
     const line = singleLine('');
     line.append(pointer, label);
     if (option.value === this.opts.currentValue) {
-      line.append(' ', span(CURRENT_MARK, { color: themeColor('success') }));
+      line.append(span(` ${CURRENT_MARK}`, { color: themeColor('success'), userSelect: 'none' }));
     }
     const element = new Box();
     element.append(line);
@@ -488,6 +488,11 @@ interface PickerElements {
   hint: string | undefined;
   hintSuffix: string;
   firstRow: number;
+}
+
+function previewLabelElement(text: string): Box {
+  const label = text.trimStart();
+  return indented(text.length - label.length, singleLine(label, { color: themeColor('textMuted') }));
 }
 
 function span(text: string, style: SpanStyle): Span {
@@ -656,7 +661,7 @@ export class PreviewChoicePickerComponent extends DockSection implements Focusab
     Object.assign(part.style, { borderTopStyle: 'solid', borderColor: themeColor('primary') });
     part.append(
       this.picker.headElement(part),
-      singleLine(this.opts.previewLabel ?? PREVIEW_LABEL[0], { color: themeColor('textMuted') }),
+      previewLabelElement(this.opts.previewLabel ?? PREVIEW_LABEL[0]),
       blankRow(),
     );
     this.headPart = part;
