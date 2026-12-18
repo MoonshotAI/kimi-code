@@ -169,6 +169,8 @@ const ROUTES = {
   switchManagedWorkspace: 'local',
   getOAuthRegion: 'local',
   getClientConfig: 'local',
+  getResourceConfigItem: 'local',
+  markResourceConfigItemShown: 'local',
   getUiPreferences: 'local',
   getUrlMetadata: 'local',
   patchUiPreferences: 'local',
