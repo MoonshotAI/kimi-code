@@ -524,6 +524,32 @@ describe('report content', () => {
     state.ui.stop();
   });
 
+  it('puts the name of each model of the session usage on one row and its tokens on the next', async () => {
+    const tokens = (input: number, output: number) => ({ inputOther: input, inputCacheRead: 0, inputCacheCreation: 0, output });
+    const { state, screen } = await show('Usage', () =>
+      usageReportContent({
+        contextUsage: 0,
+        contextTokens: 0,
+        maxContextTokens: 0,
+        sessionUsage: ready({
+          byModel: { 'kimi-code/kimi-for-coding': tokens(15_360, 54), 'kimi-k3': tokens(2048, 250) },
+        }) as never,
+      }),
+    );
+    expect(inside(screen)).toEqual([
+      '',
+      'Session usage',
+      'kimi-code/kimi-for-coding',
+      'input 15k  output 54  total 15.1k',
+      'kimi-k3',
+      'input 2k  output 250  total 2.2k',
+      'total',
+      'input 17k  output 304  total 17.3k',
+      '',
+    ]);
+    state.ui.stop();
+  });
+
   it('puts each plan limit on rows of its own: the name, the bar with the share, then the reset time', async () => {
     const { state, screen } = await show('Usage', () =>
       usageReportContent({

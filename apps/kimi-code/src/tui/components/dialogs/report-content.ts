@@ -235,17 +235,17 @@ function sessionUsage(fetched: Fetched<SessionUsage> | undefined): Box {
   }
   return section(
     'Session usage',
-    rows.map(({ label, input, output }) =>
+    rows.flatMap(({ label, input, output }) => [
+      line(span(label, 'textDim')),
       line(
-        span(label, 'textDim'),
-        '  input ',
+        'input ',
         span(formatTokenCount(input), 'text'),
         '  output ',
         span(formatTokenCount(output), 'text'),
         '  total ',
         span(formatTokenCount(input + output), 'text'),
       ),
-    ),
+    ]),
   );
 }
 
