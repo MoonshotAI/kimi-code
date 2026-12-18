@@ -4,6 +4,7 @@ import { join } from 'node:path';
 
 import { RequestError, type NewSessionResponse, type RequestPermissionRequest } from '@agentclientprotocol/sdk';
 import { CoreLoopEvent, getLiveSessionById, IAgentLifecycleService, IAgentLoopService, IEventBus, type Interaction } from '@moonshot-ai/agent-core-v2';
+import { PromptSubmitted } from '@moonshot-ai/agent-core-v2/agent/prompt/promptEvents';
 import { ToolUpdated } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
 import {
   askUserQuestion,
@@ -217,6 +218,17 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     });
     await permissionSeen;
 
+    const session = getLiveSessionById(c.server.core.accessor, created.sessionId)!;
+    const bus = session.accessor.get(IAgentLifecycleService).handleOf('main')!.accessor.get(IEventBus);
+    let steerSubmitted!: () => void;
+    const steerAdmitted = new Promise<void>((resolve) => {
+      steerSubmitted = resolve;
+    });
+    const submitted = bus.subscribe(PromptSubmitted, (event) => {
+      if (event.content.some((part) => part.type === 'text' && part.text === 'do something else after tool')) {
+        steerSubmitted();
+      }
+    });
     let steerSettled = false;
     const steerPromise = c
       .send('_session/steering', {
@@ -227,9 +239,8 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
         steerSettled = true;
         return res;
       });
-    await expect
-      .poll(async () => (await c.server.klient.session(created.sessionId).get()).lastPrompt)
-      .toBe('do something else after tool');
+    await steerAdmitted;
+    submitted.dispose();
     expect(steerSettled).toBe(false);
 
     c.notify('session/cancel', { sessionId: created.sessionId });
