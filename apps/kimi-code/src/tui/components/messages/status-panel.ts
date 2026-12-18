@@ -24,7 +24,7 @@ import {
   type ManagedUsageReport,
 } from './usage-panel';
 
-interface FieldRow {
+export interface FieldRow {
   readonly label: string;
   readonly value: string;
   readonly severity?: 'error';
@@ -83,7 +83,7 @@ function addFieldRows(
   }
 }
 
-function contextValues(options: StatusReportOptions): {
+export function statusContextValues(options: StatusReportOptions): {
   ratio: number;
   tokens: number;
   maxTokens: number;
@@ -95,14 +95,7 @@ function contextValues(options: StatusReportOptions): {
   };
 }
 
-export function buildStatusReportLines(options: StatusReportOptions): string[] {
-  const accent = (text: string) => currentTheme.boldFg('primary', text);
-  const value = (text: string) => currentTheme.fg('text', text);
-  const muted = (text: string) => currentTheme.fg('textDim', text);
-  const errorStyle = (text: string) => currentTheme.fg('error', text);
-  const severityToken = (sev: 'ok' | 'warn' | 'danger'): 'error' | 'warning' | 'success' =>
-    sev === 'danger' ? 'error' : sev === 'warn' ? 'warning' : 'success';
-
+export function statusFieldRows(options: StatusReportOptions): FieldRow[] {
   const permission = options.status?.permission ?? options.permissionMode;
   const planMode = options.status?.planMode ?? options.planMode;
   const towerMode = options.status?.towerMode ?? options.towerMode;
@@ -140,14 +133,24 @@ export function buildStatusReportLines(options: StatusReportOptions): string[] {
   if (options.statusError !== undefined) {
     rows.push({ label: 'Warning', value: options.statusError, severity: 'error' });
   }
+  return rows;
+}
+
+export function buildStatusReportLines(options: StatusReportOptions): string[] {
+  const accent = (text: string) => currentTheme.boldFg('primary', text);
+  const value = (text: string) => currentTheme.fg('text', text);
+  const muted = (text: string) => currentTheme.fg('textDim', text);
+  const errorStyle = (text: string) => currentTheme.fg('error', text);
+  const severityToken = (sev: 'ok' | 'warn' | 'danger'): 'error' | 'warning' | 'success' =>
+    sev === 'danger' ? 'error' : sev === 'warn' ? 'warning' : 'success';
 
   const lines: string[] = [
     `${accent(`>_ ${PRODUCT_NAME}`)} ${muted(`(v${options.version})`)}`,
     '',
   ];
-  addFieldRows(lines, rows, muted, value, errorStyle);
+  addFieldRows(lines, statusFieldRows(options), muted, value, errorStyle);
 
-  const { ratio, tokens, maxTokens } = contextValues(options);
+  const { ratio, tokens, maxTokens } = statusContextValues(options);
   lines.push('');
   lines.push(accent('Context window'));
   if (maxTokens > 0) {
