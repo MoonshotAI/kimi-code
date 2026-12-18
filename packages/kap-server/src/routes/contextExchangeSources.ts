@@ -11,6 +11,7 @@ import {
   type LoopRequestSnapshot,
   type PromptOrigin,
   type ToolSource,
+  type WireRecord,
 } from '@moonshot-ai/agent-core-v2';
 import type { ContentPart, Message, ToolCall, ToolDescription } from '@moonshot-ai/core/llm/message';
 import type { LlmTiming } from '@moonshot-ai/core/llm/response';
@@ -54,6 +55,13 @@ export interface ExchangeResponse {
   readonly requestId?: string;
   readonly messageId?: string;
   readonly error?: ExchangeResponseError;
+}
+
+export interface ExchangeSourceContext {
+  readonly records: readonly WireRecord[];
+  readonly toolSources: ReadonlyMap<string, ToolSource>;
+  readonly toolSourcesKey: string;
+  readonly managedInstructions: string;
 }
 
 export interface ExchangeSource {
@@ -113,7 +121,19 @@ function normalizeTool(tool: ToolDescription, sources: ReadonlyMap<string, ToolS
   };
 }
 
+const normalizedMessageCache = new WeakMap<Message, ExchangeMessageEntry>();
+
 function normalizeMessage(message: Message, sources: ReadonlyMap<string, ToolSource>): ExchangeMessageEntry {
+  const usesToolSources = message.role === 'system' && message.tools !== undefined && message.tools.length > 0;
+  if (usesToolSources) return normalizedMessageOf(message, sources);
+  const cached = normalizedMessageCache.get(message);
+  if (cached !== undefined) return cached;
+  const entry = normalizedMessageOf(message, sources);
+  normalizedMessageCache.set(message, entry);
+  return entry;
+}
+
+function normalizedMessageOf(message: Message, sources: ReadonlyMap<string, ToolSource>): ExchangeMessageEntry {
   const attrs = message.attributes as Record<string, unknown> | undefined;
   const origin = attrs?.['origin'] as PromptOrigin | undefined;
   const note = typeof attrs?.['note'] === 'string' ? attrs['note'] : undefined;
@@ -194,13 +214,37 @@ function responseOf(
   return Object.keys(response).length === 0 ? undefined : response;
 }
 
+interface SourceMemo {
+  readonly prompts: Map<string, { readonly systemPrompt: string; readonly systemPromptHash: string }>;
+  readonly tools: Map<readonly ToolDescription[], { readonly tools: readonly ExchangeToolEntry[]; readonly toolsHash: string }>;
+}
+
+function promptOf(memo: SourceMemo, rawPrompt: string, managedInstructions: string) {
+  const cached = memo.prompts.get(rawPrompt);
+  if (cached !== undefined) return cached;
+  const systemPrompt = withManagedInstructions(rawPrompt, managedInstructions);
+  const entry = { systemPrompt, systemPromptHash: sha256Text(systemPrompt) };
+  memo.prompts.set(rawPrompt, entry);
+  return entry;
+}
+
+function toolsOf(memo: SourceMemo, rawTools: readonly ToolDescription[], sources: ReadonlyMap<string, ToolSource>) {
+  const cached = memo.tools.get(rawTools);
+  if (cached !== undefined) return cached;
+  const tools = rawTools.filter((tool) => tool.deferred !== true).map((tool) => normalizeTool(tool, sources));
+  const entry = { tools, toolsHash: sha256Json(tools) };
+  memo.tools.set(rawTools, entry);
+  return entry;
+}
+
 function sourceOf(
   snapshot: LoopRequestSnapshot,
-  sources: ReadonlyMap<string, ToolSource>,
-  managedInstructions: string,
+  context: ExchangeSourceContext,
+  memo: SourceMemo,
 ): ExchangeSource {
-  const systemPrompt = withManagedInstructions(snapshot.profile?.systemPrompt ?? '', managedInstructions);
-  const tools = snapshot.tools.filter((tool) => tool.deferred !== true).map((tool) => normalizeTool(tool, sources));
+  const sources = context.toolSources;
+  const { systemPrompt, systemPromptHash } = promptOf(memo, snapshot.profile?.systemPrompt ?? '', context.managedInstructions);
+  const { tools, toolsHash } = toolsOf(memo, snapshot.tools, sources);
   const response = responseOf(snapshot, sources);
   const protocol = snapshot.end?.provider;
   const modelAlias = snapshot.modelAlias ?? snapshot.profile?.modelAlias;
@@ -218,27 +262,34 @@ function sourceOf(
     ...(modelAlias === undefined ? {} : { modelAlias }),
     ...(snapshot.profile?.thinkingLevel === undefined ? {} : { thinkingEffort: snapshot.profile.thinkingLevel }),
     systemPrompt,
-    systemPromptHash: sha256Text(systemPrompt),
+    systemPromptHash,
     tools,
-    toolsHash: sha256Json(tools),
+    toolsHash,
     toolsFromRequest: snapshot.toolsFromRequest,
     messages: snapshot.messages.map((message) => normalizeMessage(message, sources)),
     ...(response === undefined ? {} : { response }),
   };
 }
 
-export async function readRecordedExchangeSources(agent: IAgentScopeHandle): Promise<readonly ExchangeSource[]> {
+export async function readExchangeSourceContext(agent: IAgentScopeHandle): Promise<ExchangeSourceContext> {
   const wire = agent.accessor.get(IWireService);
   await wire.ensureOpened();
-  const snapshots = collectLoopRequestSnapshots(wire.readRestorableChain());
-  const sources = toolSourceMap(agent);
-  const managedInstructions = managedInstructionsOf(agent);
-  return snapshots.map((snapshot) => sourceOf(snapshot, sources, managedInstructions));
+  const toolSources = toolSourceMap(agent);
+  return {
+    records: wire.readRestorableChain(),
+    toolSources,
+    toolSourcesKey: [...toolSources].map(([name, source]) => `${name}=${source}`).toSorted().join('\n'),
+    managedInstructions: managedInstructionsOf(agent),
+  };
 }
 
-export function readNextExchangeSource(agent: IAgentScopeHandle): ExchangeSource {
+export function recordedExchangeSources(context: ExchangeSourceContext): readonly ExchangeSource[] {
+  const memo: SourceMemo = { prompts: new Map(), tools: new Map() };
+  return collectLoopRequestSnapshots(context.records).map((snapshot) => sourceOf(snapshot, context, memo));
+}
+
+export function readNextExchangeSource(agent: IAgentScopeHandle, sources: ReadonlyMap<string, ToolSource>): ExchangeSource {
   const loop = agent.accessor.get(IAgentLoopService);
-  const sources = toolSourceMap(agent);
   const request = loop.previewRequestContent();
   const tools = request.tools.filter((tool) => tool.deferred !== true).map((tool) => normalizeTool(tool, sources));
   const data = loop.data();

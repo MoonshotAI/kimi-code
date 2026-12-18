@@ -99,6 +99,23 @@ describe('collectLoopRequestSnapshots', () => {
     ]);
   });
 
+  itWithTestkit('reuses one message object for a message that later requests send again', async ({ agent, model }) => {
+    await agent.restorePersisted();
+    model.script(say('first answer'), say('second answer'));
+
+    await runTurn(agent, 'first');
+    await runTurn(agent, 'second');
+
+    const [first, second] = collectLoopRequestSnapshots(wireRecords(agent));
+    expect(second?.messages.map(shapeOfMessage)).toEqual([
+      { role: 'user', text: 'first', calls: [] },
+      { role: 'assistant', text: 'first answer', calls: [] },
+      { role: 'user', text: 'second', calls: [] },
+    ]);
+    expect(second?.messages[0]).toBe(first?.messages[0]);
+    expect(second?.messages[1]).toBe(first?.reply);
+  });
+
   itWithTestkit('drops the requests of a cleared conversation', async ({ agent, model }) => {
     await agent.restorePersisted();
     model.script(say('before clear'), say('after clear'));

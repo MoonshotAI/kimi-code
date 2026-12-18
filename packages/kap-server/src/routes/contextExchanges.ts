@@ -3,6 +3,7 @@ import {
   COMPACTION_ELISION_VARIANT,
   ISessionTokenCountingService,
   type IAgentScopeHandle,
+  type WireRecord,
 } from '@moonshot-ai/agent-core-v2';
 import type { ContentPart, Message } from '@moonshot-ai/core/llm/message';
 import { inputTotal } from '@moonshot-ai/core/llm/usage';
@@ -30,11 +31,14 @@ import type {
 import { userMessageOriginOf } from '../services/conversation/conversationItems';
 import { readLegacyStatus } from '../services/legacyStatus/legacyStatus';
 import {
+  readExchangeSourceContext,
   readNextExchangeSource,
-  readRecordedExchangeSources,
+  recordedExchangeSources,
   sha256Json,
   type ExchangeMessageEntry,
   type ExchangeSource,
+  type ExchangeSourceContext,
+  type ExchangeToolEntry,
 } from './contextExchangeSources';
 import { reminderNameOf, splitSystemPromptParts } from './contextShared';
 
@@ -61,6 +65,19 @@ interface CalibratedExchange {
 }
 
 type ExchangeNodeDraft = Omit<UnifiedExchangeNode, 'epoch'>;
+
+interface RecordedExchanges {
+  readonly tokenCounting: ISessionTokenCountingService;
+  readonly managedInstructions: string;
+  readonly toolSourcesKey: string;
+  readonly fallbackMaxTokens: number | undefined;
+  readonly calibrated: readonly CalibratedExchange[];
+}
+
+const recordedExchangesCache = new WeakMap<readonly WireRecord[], RecordedExchanges>();
+const messageHashCache = new WeakMap<ExchangeMessageEntry, string>();
+const messageEstimateCache = new WeakMap<ExchangeMessageEntry, number>();
+const toolEstimateCache = new WeakMap<ExchangeToolEntry, number>();
 
 interface HashStamp {
   readonly exchangeId: string;
@@ -293,6 +310,14 @@ function normalizeContentPartsForHash(parts: readonly ContentPart[]): readonly C
 }
 
 function canonicalMessageHash(msg: ExchangeMessageEntry): string {
+  const cached = messageHashCache.get(msg);
+  if (cached !== undefined) return cached;
+  const hash = computeMessageHash(msg);
+  messageHashCache.set(msg, hash);
+  return hash;
+}
+
+function computeMessageHash(msg: ExchangeMessageEntry): string {
   const sortedToolCalls =
     msg.toolCalls !== undefined && msg.toolCalls.length > 1
       ? msg.toolCalls.toSorted((a, b) => a.id.localeCompare(b.id))
@@ -500,30 +525,49 @@ function collectToolCallsFromMessages(messages: readonly ExchangeMessageEntry[])
   return map;
 }
 
+function estimateToolTokens(tool: ExchangeToolEntry, tokenCounting: ISessionTokenCountingService): number {
+  const cached = toolEstimateCache.get(tool);
+  if (cached !== undefined) return cached;
+  const tokens = tokenCounting.estimateTools([{ name: tool.name, description: tool.description, parameters: tool.parameters }]);
+  toolEstimateCache.set(tool, tokens);
+  return tokens;
+}
+
+function estimateMessageEntryTokens(msg: ExchangeMessageEntry, tokenCounting: ISessionTokenCountingService): number {
+  const cached = messageEstimateCache.get(msg);
+  if (cached !== undefined) return cached;
+  const baseEst = tokenCounting.estimateMessage(toCoreMessageForEstimation(msg));
+  const dynToolsEst =
+    msg.role === 'system' && msg.tools !== undefined && msg.tools.length > 0
+      ? tokenCounting.estimateTools(
+          msg.tools.map((t) => ({ name: t.name, description: t.description, parameters: t.parameters })),
+        )
+      : 0;
+  const tokens = baseEst + dynToolsEst;
+  messageEstimateCache.set(msg, tokens);
+  return tokens;
+}
+
 function calibrateNodes(
   nodes: readonly UnifiedExchangeNode[],
   tokenCounting: ISessionTokenCountingService,
   fallbackMaxTokens?: number,
+  calibratedBefore: readonly CalibratedExchange[] = [],
 ): CalibratedExchange[] {
-  const results: CalibratedExchange[] = [];
-  let lastMainCompletedIdx: number | undefined;
+  const results: CalibratedExchange[] = [...calibratedBefore];
+  const lastMainBefore = results.findLastIndex((entry) => entry.node.status === 'completed' && entry.node.kind === 'turn');
+  let lastMainCompletedIdx: number | undefined = lastMainBefore === -1 ? undefined : lastMainBefore;
+  const systemEstimates = new Map<string, number>();
 
-  for (let idx = 0; idx < nodes.length; idx++) {
-    const node = nodes[idx]!;
-    const rawSysEst = node.systemPrompt.length > 0 ? tokenCounting.estimateText(node.systemPrompt) : 0;
-    const rawToolEsts = node.tools.map((tool) =>
-      tokenCounting.estimateTools([{ name: tool.name, description: tool.description, parameters: tool.parameters }]),
-    );
-    const rawMsgEsts = node.messages.map((msg) => {
-      const baseEst = tokenCounting.estimateMessage(toCoreMessageForEstimation(msg));
-      const dynToolsEst =
-        msg.role === 'system' && msg.tools !== undefined && msg.tools.length > 0
-          ? tokenCounting.estimateTools(
-              msg.tools.map((t) => ({ name: t.name, description: t.description, parameters: t.parameters })),
-            )
-          : 0;
-      return baseEst + dynToolsEst;
-    });
+  for (const node of nodes) {
+    const idx = results.length;
+    let rawSysEst = systemEstimates.get(node.systemPrompt);
+    if (rawSysEst === undefined) {
+      rawSysEst = node.systemPrompt.length > 0 ? tokenCounting.estimateText(node.systemPrompt) : 0;
+      systemEstimates.set(node.systemPrompt, rawSysEst);
+    }
+    const rawToolEsts = node.tools.map((tool) => estimateToolTokens(tool, tokenCounting));
+    const rawMsgEsts = node.messages.map((msg) => estimateMessageEntryTokens(msg, tokenCounting));
 
     const usage = node.response?.usage;
     const measuredTotal = usage === undefined ? undefined : inputTotal(usage);
@@ -1253,27 +1297,52 @@ function buildSuggestions(
   return suggestions;
 }
 
-async function collectAgentNodes(agent: IAgentScopeHandle): Promise<{
-  readonly nodes: readonly UnifiedExchangeNode[];
+function recordedExchangesOf(
+  context: ExchangeSourceContext,
+  tokenCounting: ISessionTokenCountingService,
+  fallbackMaxTokens: number | undefined,
+): readonly CalibratedExchange[] {
+  const cached = recordedExchangesCache.get(context.records);
+  if (
+    cached !== undefined &&
+    cached.tokenCounting === tokenCounting &&
+    cached.managedInstructions === context.managedInstructions &&
+    cached.toolSourcesKey === context.toolSourcesKey &&
+    cached.fallbackMaxTokens === fallbackMaxTokens
+  ) {
+    return cached.calibrated;
+  }
+  const drafts: ExchangeNodeDraft[] = recordedExchangeSources(context).map((source, idx) => ({
+    ...source,
+    seq: idx + 1,
+    messageHashes: source.messages.map(canonicalMessageHash),
+  }));
+  const calibrated = calibrateNodes(assignEpochs(drafts), tokenCounting, fallbackMaxTokens);
+  recordedExchangesCache.set(context.records, {
+    tokenCounting,
+    managedInstructions: context.managedInstructions,
+    toolSourcesKey: context.toolSourcesKey,
+    fallbackMaxTokens,
+    calibrated,
+  });
+  return calibrated;
+}
+
+async function collectCalibratedExchanges(agent: IAgentScopeHandle): Promise<{
+  readonly calibrated: readonly CalibratedExchange[];
   readonly tokenCounting: ISessionTokenCountingService;
-  readonly fallbackMaxTokens?: number;
 }> {
   const tokenCounting = agent.accessor.get(ISessionTokenCountingService);
-  const recorded = await readRecordedExchangeSources(agent);
-  const next = readNextExchangeSource(agent);
-  const drafts: ExchangeNodeDraft[] = [
-    ...recorded.map((source, idx) => ({
-      ...source,
-      seq: idx + 1,
-      messageHashes: source.messages.map(canonicalMessageHash),
-    })),
-    { ...next, messageHashes: next.messages.map(canonicalMessageHash) },
-  ];
+  const context = await readExchangeSourceContext(agent);
   const fallbackMaxTokens = readLegacyStatus(agent)?.maxContextTokens;
+  const recorded = recordedExchangesOf(context, tokenCounting, fallbackMaxTokens);
+  const next = readNextExchangeSource(agent, context.toolSources);
+  const nextDraft: ExchangeNodeDraft = { ...next, messageHashes: next.messages.map(canonicalMessageHash) };
+  const previous = recorded.at(-1)?.node;
+  const epoch = previous === undefined ? 1 : previous.epoch + (opensNewEpoch(previous, nextDraft) ? 1 : 0);
   return {
-    nodes: assignEpochs(drafts),
+    calibrated: calibrateNodes([{ ...nextDraft, epoch }], tokenCounting, fallbackMaxTokens, recorded),
     tokenCounting,
-    ...(fallbackMaxTokens === undefined ? {} : { fallbackMaxTokens }),
   };
 }
 
@@ -1282,8 +1351,7 @@ export async function readSessionContextExchanges(
   agentId: string,
   agent: IAgentScopeHandle,
 ): Promise<ContextExchangesResponse> {
-  const { nodes, tokenCounting, fallbackMaxTokens } = await collectAgentNodes(agent);
-  const calibrated = calibrateNodes(nodes, tokenCounting, fallbackMaxTokens);
+  const { calibrated } = await collectCalibratedExchanges(agent);
   const firstSeen = buildHashFirstSeenMap(calibrated);
   const events = buildLifecycleEvents(calibrated, firstSeen);
 
@@ -1300,8 +1368,7 @@ export async function readSessionContextExchangeDetail(
   agent: IAgentScopeHandle,
   exchangeId: string,
 ): Promise<ContextExchangeDetail | undefined> {
-  const { nodes, tokenCounting, fallbackMaxTokens } = await collectAgentNodes(agent);
-  const calibrated = calibrateNodes(nodes, tokenCounting, fallbackMaxTokens);
+  const { calibrated, tokenCounting } = await collectCalibratedExchanges(agent);
   const targetIdx = calibrated.findIndex((c) => c.node.id === exchangeId);
   if (targetIdx === -1) return undefined;
 

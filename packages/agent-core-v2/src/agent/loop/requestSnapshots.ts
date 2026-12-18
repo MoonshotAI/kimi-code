@@ -45,14 +45,23 @@ export interface LoopRequestSnapshotError {
 
 type Draft = { -readonly [K in keyof LoopRequestSnapshot]: LoopRequestSnapshot[K] };
 
+const requestMessageCache = new WeakMap<ContextMessage, Message>();
+
+function requestMessageOf(entry: ContextMessage): Message {
+  const cached = requestMessageCache.get(entry);
+  if (cached !== undefined) return cached;
+  const message = historyFromContextPreservingToolNotes([entry])[0]!;
+  requestMessageCache.set(entry, message);
+  return message;
+}
+
 function requestMessagesOf(context: readonly ContextMessage[]): readonly Message[] {
-  return pairedRequestMessages(historyFromContextPreservingToolNotes(foldSettle(context)));
+  return pairedRequestMessages(foldSettle(context).map(requestMessageOf));
 }
 
 function newReplyOf(context: readonly ContextMessage[], sentCount: number): Message | undefined {
-  const messages = historyFromContextPreservingToolNotes(context);
-  for (let index = messages.length - 1; index >= sentCount; index -= 1) {
-    if (messages[index]!.role === 'assistant') return messages[index];
+  for (let index = context.length - 1; index >= sentCount; index -= 1) {
+    if (context[index]!.role === 'assistant') return requestMessageOf(context[index]!);
   }
   return undefined;
 }

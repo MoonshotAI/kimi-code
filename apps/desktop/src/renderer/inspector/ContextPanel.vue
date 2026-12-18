@@ -58,6 +58,7 @@ import TocStepChip from './TocStepChip.vue';
 
 
 const RUNNING_REFRESH_MIN_INTERVAL_MS = 350;
+const RUNNING_REFRESH_COST_FACTOR = 2;
 
 const props = defineProps<{
   sessionId: string;
@@ -105,6 +106,7 @@ let refreshInFlight = false;
 let refreshQueued = false;
 let refreshDeferredForDialog = false;
 let lastRefreshCompletedAt = 0;
+let lastRefreshDurationMs = 0;
 let programmaticTocScrollUntil = 0;
 
 
@@ -413,9 +415,10 @@ function scheduleBackgroundRefresh(delayMs: number): void {
 
 function computeNextRefreshDelay(immediate: boolean): number {
   if (immediate || client.activity.value === 'idle') return 0;
+  const interval = Math.max(RUNNING_REFRESH_MIN_INTERVAL_MS, lastRefreshDurationMs * RUNNING_REFRESH_COST_FACTOR);
   const elapsed = Date.now() - lastRefreshCompletedAt;
-  if (elapsed >= RUNNING_REFRESH_MIN_INTERVAL_MS) return 0;
-  return RUNNING_REFRESH_MIN_INTERVAL_MS - elapsed;
+  if (elapsed >= interval) return 0;
+  return interval - elapsed;
 }
 
 function requestBackgroundRefresh(immediate = false): void {
@@ -447,11 +450,13 @@ async function runBackgroundRefresh(): Promise<void> {
     return;
   }
   refreshInFlight = true;
+  const startedAt = Date.now();
   try {
     await fetchProfiler('refresh', sessionObservationOptions(sid));
   } finally {
     refreshInFlight = false;
     lastRefreshCompletedAt = Date.now();
+    lastRefreshDurationMs = lastRefreshCompletedAt - startedAt;
     if (refreshQueued && props.sessionId === sid) {
       refreshQueued = false;
       if (dialogState.value !== null) {
@@ -604,6 +609,7 @@ watch(
     refreshQueued = false;
     refreshDeferredForDialog = false;
     lastRefreshCompletedAt = 0;
+    lastRefreshDurationMs = 0;
     unsupportedEndpoint.value = false;
     pinnedExchangeId.value = null;
     hoveredExchangeId.value = null;

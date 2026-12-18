@@ -782,6 +782,44 @@ describe('ContextPanel request inspector', () => {
     await settle();
   });
 
+  it('waits twice as long as the last background refresh took before refreshing again during a turn', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      await mountPanel(400);
+      const fixture = buildFixtureExchanges();
+      let finishSlowRefresh = (): void => {};
+      mocks.getSessionContextExchanges.mockImplementationOnce(
+        () => new Promise((resolve) => {
+          finishSlowRefresh = () => resolve(fixture.list);
+        }),
+      );
+      const callsBefore = mocks.getSessionContextExchanges.mock.calls.length;
+
+      activity.value = 'running';
+      status.value = { ctxUsed: 48_000, ctxMax: 256_000, modelId: 'kimi-k2.5' };
+      await nextTick();
+      vi.advanceTimersByTime(0);
+      await settle();
+      expect(mocks.getSessionContextExchanges.mock.calls.length).toBe(callsBefore + 1);
+
+      vi.advanceTimersByTime(1_000);
+      finishSlowRefresh();
+      await settle();
+
+      status.value = { ctxUsed: 52_000, ctxMax: 256_000, modelId: 'kimi-k2.5' };
+      await nextTick();
+      vi.advanceTimersByTime(1_999);
+      await settle();
+      expect(mocks.getSessionContextExchanges.mock.calls.length).toBe(callsBefore + 1);
+
+      vi.advanceTimersByTime(1);
+      await settle();
+      expect(mocks.getSessionContextExchanges.mock.calls.length).toBe(callsBefore + 2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('freezes background refreshes and preserves scroll stability while system prompt dialog is open during active turns', async () => {
     const root = await mountPanel(400);
     const sysRow = root.querySelector<HTMLButtonElement>('.seq-row[data-context-role="system"]');

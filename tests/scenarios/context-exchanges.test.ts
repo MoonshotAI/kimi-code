@@ -64,6 +64,30 @@ describe('context exchanges over KAP', () => {
     expect(detail.delta?.added_items.map((item) => item.role)).toContain('tool');
   });
 
+  test('shows a request recorded after the list was last read', async ({ kap, model }) => {
+    model.script(say('first answer'), say('second answer'));
+    const session = await kap.createSession();
+    await kap.prompt(session.id, 'first');
+    await kap.waitIdle(session.id);
+
+    const before = await kap.rest.get<ExchangesPage>(`/api/v1/sessions/${session.id}/context/exchanges`);
+    expect(before.exchanges.map(({ kind, turn_id }) => [kind, turn_id])).toEqual([
+      ['turn', 0],
+      ['next', undefined],
+    ]);
+
+    await kap.prompt(session.id, 'second');
+    await kap.waitIdle(session.id);
+
+    const after = await kap.rest.get<ExchangesPage>(`/api/v1/sessions/${session.id}/context/exchanges`);
+    expect(after.exchanges.map(({ kind, turn_id }) => [kind, turn_id])).toEqual([
+      ['turn', 0],
+      ['turn', 1],
+      ['next', undefined],
+    ]);
+    expect(after.exchanges[0]?.id).toBe(before.exchanges[0]?.id);
+  });
+
   test('drops the requests of an undone turn', async ({ kap, model }) => {
     model.script(say('first answer'), say('second answer'));
     const session = await kap.createSession();
