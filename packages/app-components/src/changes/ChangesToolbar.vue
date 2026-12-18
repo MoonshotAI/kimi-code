@@ -166,16 +166,15 @@ function pathParts(path: string): { base: string; dir: string } {
           </IconButton>
           <Kbd v-else keys="mod+f" />
         </div>
-        <div v-if="jumpOpen" id="changes-jump-list" class="ctb-qo" role="listbox" :aria-label="t('diff.changedFiles')">
+        <Menu v-if="jumpOpen" id="changes-jump-list" class="ctb-qo" role="listbox" :aria-label="t('diff.changedFiles')">
           <div v-if="matches.length === 0" class="ctb-qo-empty">{{ t('diff.noMatchingFiles') }}</div>
-          <button
+          <MenuItem
             v-for="(match, i) in matches"
             v-else
             :key="match.file.path"
-            type="button"
             class="ctb-qi"
-            :class="{ 'is-sel': i === selectedIndex }"
             role="option"
+            :active="i === selectedIndex"
             :aria-selected="i === selectedIndex"
             @mouseenter="selectedIndex = i"
             @click="closeJump(); emit('jumpTo', match.file.path)"
@@ -187,8 +186,8 @@ function pathParts(path: string): { base: string; dir: string } {
             <span class="ctb-qd">
               <template v-for="(s, si) in highlightSlices(pathParts(match.file.path).dir, match.indices, 0)" :key="si"><b v-if="s.hit">{{ s.ch }}</b><template v-else>{{ s.ch }}</template></template>
             </span>
-          </button>
-        </div>
+          </MenuItem>
+        </Menu>
       </div>
     </div>
 
@@ -253,7 +252,7 @@ function pathParts(path: string): { base: string; dir: string } {
         @click.stop
         @keydown="onDisplayMenuKeydown"
       >
-        <div class="ctb-mh">{{ t('diff.diffLayout') }}</div>
+        <div class="cp-mh">{{ t('diff.diffLayout') }}</div>
         <MenuItem role="menuitemradio" :aria-checked="prefs.layout === 'unified'" @click="setLayout('unified')">
           {{ t('diff.unified') }}<Icon v-if="prefs.layout === 'unified'" class="ctb-check" name="check" size="sm" />
         </MenuItem>
@@ -270,7 +269,7 @@ function pathParts(path: string): { base: string; dir: string } {
           {{ t('diff.hideWhitespace') }}<Icon v-if="prefs.hideWhitespace" class="ctb-check" name="check" size="sm" />
         </MenuItem>
         <MenuItem separator />
-        <div class="ctb-mh">{{ t('diff.filesGroup') }}</div>
+        <div class="cp-mh">{{ t('diff.filesGroup') }}</div>
         <MenuItem role="menuitemradio" :aria-checked="prefs.groupByFolder" @click="emit('updatePrefs', { groupByFolder: !prefs.groupByFolder })">
           {{ t('diff.groupByFolder') }}<Icon v-if="prefs.groupByFolder" class="ctb-check" name="check" size="sm" />
         </MenuItem>
@@ -289,6 +288,8 @@ function pathParts(path: string): { base: string; dir: string } {
     </Transition>
   </div>
 </template>
+
+<style src="./changesMenu.css"></style>
 
 <style scoped>
 .ctb {
@@ -355,11 +356,6 @@ function pathParts(path: string): { base: string; dir: string } {
   width: max(100%, min(360px, calc(100cqw - 24px)));
   max-width: calc(100vw - 24px);
   z-index: var(--z-dropdown);
-  background: var(--color-menu-bg);
-  border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-menu);
-  padding: var(--menu-pad);
   max-height: 280px;
   overflow-y: auto;
 }
@@ -369,26 +365,7 @@ function pathParts(path: string): { base: string; dir: string } {
   font-size: var(--text-sm);
   text-align: center;
 }
-.ctb-qi {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  text-align: left;
-  padding: var(--menu-item-padding-block) var(--menu-item-padding-inline);
-  border: none;
-  border-radius: var(--radius-menu-item);
-  background: transparent;
-  color: var(--color-text);
-  font: inherit;
-  font-size: var(--text-sm);
-  cursor: pointer;
-  min-width: 0;
-}
-.ctb-qi.is-sel,
-.ctb-qi:hover {
-  background: var(--color-hover);
-}
+
 .ctb-qn {
   font-weight: var(--weight-medium);
   white-space: nowrap;
@@ -437,13 +414,6 @@ function pathParts(path: string): { base: string; dir: string } {
   min-width: 250px;
   max-height: min(420px, 70vh);
   overflow-y: auto;
-}
-.ctb-mh {
-  padding: var(--space-2) var(--menu-item-padding-inline) var(--space-1);
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-section-label);
-  user-select: none;
 }
 .ctb-display-menu :deep(.ctb-check) {
   margin-left: auto;
