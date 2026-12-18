@@ -132,7 +132,7 @@ export interface RouteDefinition<
 
 type RouteMethod<Req> = (
   path: string,
-  options: { preHandler: unknown[]; schema?: Record<string, unknown> } | undefined,
+  options: { preHandler: unknown[]; schema?: Record<string, unknown>; bodyLimit?: number } | undefined,
   handler: (req: Req, reply: { send(payload: unknown): unknown }) => Promise<void> | void,
 ) => unknown;
 

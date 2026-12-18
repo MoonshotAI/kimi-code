@@ -3157,6 +3157,7 @@ POST /api/v1/sessions/{session_id}/prompts response 200<code=40930>: shape 9d703
 POST /api/v1/sessions/{session_id}/prompts response 200<code=40931>: shape 212b52bd
 POST /api/v1/sessions/{session_id}/prompts response 200<code=40932>: shape e9b3b59d
 POST /api/v1/sessions/{session_id}/prompts response 200<code=40943>: shape 43377fc6
+POST /api/v1/sessions/{session_id}/prompts response 200<code=41307>: shape 85fd33f3
 POST /api/v1/sessions/{session_id}/prompts/{tail} param path:session_id: string
 POST /api/v1/sessions/{session_id}/prompts/{tail} param path:tail: string
 POST /api/v1/sessions/{session_id}/prompts/{tail} response 200: oneOf
@@ -3258,6 +3259,7 @@ POST /api/v1/sessions/{session_id}/skills/{tail} response 200<code=40930>: shape
 POST /api/v1/sessions/{session_id}/skills/{tail} response 200<code=40931>: shape 212b52bd
 POST /api/v1/sessions/{session_id}/skills/{tail} response 200<code=40932>: shape e9b3b59d
 POST /api/v1/sessions/{session_id}/skills/{tail} response 200<code=40943>: shape 43377fc6
+POST /api/v1/sessions/{session_id}/skills/{tail} response 200<code=41307>: shape 85fd33f3
 POST /api/v1/sessions/{session_id}/skills/{tail}: operation
 POST /api/v1/sessions/{session_id}/steer param path:session_id: string minLength=1
 POST /api/v1/sessions/{session_id}/steer request.agent_id: string minLength=1 optional
@@ -3307,6 +3309,7 @@ POST /api/v1/sessions/{session_id}/steer response 200<code=40927>: shape 73b4450
 POST /api/v1/sessions/{session_id}/steer response 200<code=40930>: shape 9d70335c
 POST /api/v1/sessions/{session_id}/steer response 200<code=40931>: shape 212b52bd
 POST /api/v1/sessions/{session_id}/steer response 200<code=40932>: shape e9b3b59d
+POST /api/v1/sessions/{session_id}/steer response 200<code=41307>: shape 85fd33f3
 POST /api/v1/sessions/{session_id}/steer: operation
 POST /api/v1/sessions/{session_id}/title/generate param path:session_id: string minLength=1
 POST /api/v1/sessions/{session_id}/title/generate request.force: boolean optional
@@ -4484,6 +4487,7 @@ PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=40930>: 
 PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=40931>: shape 212b52bd
 PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=40932>: shape e9b3b59d
 PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=40943>: shape 43377fc6
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=41307>: shape 85fd33f3
 PUT /api/v1/sessions/{session_id}/prompts/{prompt_id}: operation
 ws client message pong.type: const "pong"
 ws client message pong: object
@@ -5753,6 +5757,11 @@ shape 84d07548.ref.kind: enum "branch"|"sha"|"tag"
 shape 84d07548.ref.value: string
 shape 84d07548.ref: object closed
 shape 84d07548.repo: string
+shape 85fd33f3.code: enum 41307
+shape 85fd33f3.data: enum null nullable
+shape 85fd33f3.details: any optional
+shape 85fd33f3.msg: string
+shape 85fd33f3.request_id: string
 shape 87f50821.input_cache_creation: number minimum=0
 shape 87f50821.input_cache_read: number minimum=0
 shape 87f50821.input_other: number minimum=0

@@ -127,6 +127,8 @@ export function isFileTooLargeError(error: unknown): error is FileTooLargeError 
 
 export const SESSION_EXPORT_TOO_LARGE_CODE = 41301;
 
+export const REQUEST_BODY_TOO_LARGE_CODE = 41307;
+
 export const SESSION_BUSY_CODE = 40901;
 
 export const SESSION_NOT_FOUND_CODE = 40401;
