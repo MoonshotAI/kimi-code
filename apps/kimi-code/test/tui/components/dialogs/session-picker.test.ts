@@ -279,14 +279,14 @@ describe('SessionPickerComponent', () => {
     const now = new Date('2026-05-11T12:00:00.000Z').getTime();
     vi.spyOn(Date, 'now').mockReturnValue(now);
 
-    const id = 'ses_fbe574f3-572d-487f-9fa0-d09694f599d4';
+    const id = 'ses_00000000-0000-4000-8000-000000000001';
     const component = new SessionPickerComponent({
       sessions: [
         {
           id,
-          title: 'refactor the sessions list so the UI looks much nicer than before',
-          last_prompt: 'please redesign the picker UI to be much nicer than before',
-          work_dir: '/Users/getlong/Development/cesiumdb',
+          title: 'example session title designed to be long enough to exercise narrow terminal rendering',
+          last_prompt: 'example prompt designed to be long enough to exercise truncation',
+          work_dir: '/Users/example/Development/test-project',
           updated_at: now - 5 * 60 * 1000,
           metadata: { imported_from_kimi_cli: true },
         },
