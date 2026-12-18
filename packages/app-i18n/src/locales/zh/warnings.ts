@@ -47,6 +47,7 @@ export default {
   operationFailedMessage: '刚才的操作没有完成，请稍后重试。',
   operationFailedTitle: '操作失败',
   promptFailedMessage: '消息未能开始处理，可能是钩子或附件出错。检查后重新发送',
+  promptTooLargeMessage: '消息内容超过 {limit} 上限，请删减后重新发送，或把长文本保存为文件再作为附件发送',
   providerRefreshFailedMessage: '{provider}：{reason}',
   providerRefreshFailedTitle: '模型列表刷新失败',
   sendFailedTitle: '发送失败',
