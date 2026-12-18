@@ -29,6 +29,7 @@ import {
   type SessionTitleKind,
 } from './sessionMetadata';
 import type { SessionSnapshot } from '#/session/sessionSnapshot/sessionSnapshot';
+import { titleFromPromptMetadataText } from '#/agent/prompt/promptMetadataText';
 import { isUntitled } from './promptMetadata';
 
 const META_KEY = 'state.json';
@@ -67,6 +68,7 @@ export class SessionMetadata extends Service implements ISessionMetadata {
   private readonly scope: string;
   private updateQueue: Promise<void> = Promise.resolve();
   private refreshBeforeWrite = true;
+  private pendingPromptMetadata: { readonly lastPrompt: string | undefined; readonly updatedAt: number } | undefined;
 
   constructor(
     @ISessionStateService private readonly states: ISessionStateService,
@@ -195,14 +197,41 @@ export class SessionMetadata extends Service implements ISessionMetadata {
     });
   }
 
-  async applyPromptMetadata(lastPrompt: string, title: string): Promise<boolean> {
+  applyPromptMetadata(lastPrompt: string | undefined): SessionMetaPatch | undefined {
+    if (this.disposed || this.states.get(sessionMetadataDataKey) === undefined) return undefined;
+    const updatedAt = Date.now();
+    const patch = promptMetadataPatch(this.data, lastPrompt);
+    this.data = normalizeSessionDirs({ ...this.data, ...patch, updatedAt });
+    this.pendingPromptMetadata = { lastPrompt, updatedAt };
+    this.mirrorToReadModel();
+    this._onDidChangeMetadata.fire({ changed: Object.keys(patch) as (keyof SessionMeta)[] });
+    void this.persistPromptMetadata().catch((error: unknown) => {
+      this.log.warn('session prompt metadata persistence failed', {
+        sessionId: this.ctx.sessionId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
+    return patch;
+  }
+
+  private persistPromptMetadata(): Promise<void> {
     return this.enqueueUpdate(async () => {
-      if (!(await this.prepareWrite())) return false;
-      const applyTitle = this.data.titleKind !== 'custom' && isUntitled(this.data.title);
-      const patch: SessionMetaPatch = applyTitle
-        ? { lastPrompt, title, titleKind: 'replaceable' }
-        : { lastPrompt };
-      return (await this.applyUpdate(patch)) && applyTitle;
+      if (!(await this.prepareWrite())) return;
+      const lease = this.sessionLocks.lease(this.ctx.sessionId);
+      try {
+        const pending = this.pendingPromptMetadata;
+        if (pending !== undefined) {
+          this.data = normalizeSessionDirs({
+            ...this.data,
+            ...promptMetadataPatch(this.data, pending.lastPrompt),
+            updatedAt: Math.max(this.data.updatedAt, pending.updatedAt),
+          });
+          this.mirrorToReadModel();
+        }
+        await this.store.set(this.scope, META_KEY, encodeSessionMeta(this.data));
+      } finally {
+        lease.release();
+      }
     });
   }
 
@@ -398,6 +427,13 @@ function recordEquals(a: AgentMeta['labels'], b: AgentMeta['labels']): boolean {
   return (
     entriesA.length === entriesB.length && entriesA.every(([key, value]) => b?.[key] === value)
   );
+}
+
+function promptMetadataPatch(meta: SessionMeta, lastPrompt: string | undefined): SessionMetaPatch {
+  if (lastPrompt === undefined || meta.titleKind === 'custom' || !isUntitled(meta.title)) {
+    return { lastPrompt };
+  }
+  return { lastPrompt, title: titleFromPromptMetadataText(lastPrompt), titleKind: 'replaceable' };
 }
 
 export function normalizeSessionMeta(raw: SessionMeta, sessionId: string): SessionMeta {

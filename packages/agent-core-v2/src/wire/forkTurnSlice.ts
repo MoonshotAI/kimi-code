@@ -1,21 +1,7 @@
 import { Error2, ErrorCodes } from '#/errors';
 import { FILE_HISTORY_RECORD_PREFIX } from '#/features/fileHistory/fileHistoryOps';
-import { isUserPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
-import {
-  annotateBundledSkillParts,
-  isSkillActivationPart,
-  type BundledSkillActivation,
-} from '@moonshot-ai/core/llm/origin';
-import type { ContentPart } from '@moonshot-ai/core/llm/message';
-import {
-  promptMetadataTextFromContentParts,
-  promptMetadataTextFromText,
-} from '#/agent/prompt/promptMetadataText';
 import { matchWireTurnInputRecords } from '#/agent/replayBuilder/fold';
-import {
-  promptMetadataTextFromSkill,
-  skillCommandLabel,
-} from '#/features/skill/prompt';
+import { promptMetadataTextOf } from '#/session/sessionMetadata/promptMetadataSource';
 import { normalizeLegacyTurnSteerRecords } from '#/wire/human';
 import type { WireRecord } from '#/wire/record';
 import { WireTurnClock } from '#/wire/turnClock';
@@ -404,61 +390,16 @@ function recordTime(record: WireRecord): number | undefined {
 
 function promptMetadataFromTurnRecord(record: WireRecord): string | undefined {
   if (record.type === 'turn.prompt') {
-    return promptMetadataFromInput(record['input'], asRecord(record['origin']));
+    return promptMetadataTextOf({ content: record['input'], origin: legacyUserOrigin(record['origin']) });
   }
   if (record.type !== 'context.append_message') return undefined;
   const message = asRecord(record['message']);
   if (message === undefined || message['role'] !== 'user') return undefined;
-  return promptMetadataFromInput(message['content'], asRecord(message['origin']));
+  return promptMetadataTextOf({ content: message['content'], origin: legacyUserOrigin(message['origin']) });
 }
 
-function promptMetadataFromInput(
-  content: unknown,
-  origin: Record<string, unknown> | undefined,
-): string | undefined {
-  const rawClientMetadata = origin?.['clientMetadata'];
-  const clientMetadata = Array.isArray(rawClientMetadata)
-    ? (rawClientMetadata as readonly Readonly<Record<string, unknown>>[])
-    : undefined;
-  if (origin?.['kind'] === 'skill_activation') {
-    const name = origin['skillName'];
-    if (typeof name !== 'string') return undefined;
-    const args = origin['skillArgs'];
-    return promptMetadataTextFromSkill({
-      name,
-      args: typeof args === 'string' ? args : undefined,
-      clientMetadata,
-    });
-  }
-  if (origin?.['kind'] === 'plugin_command') {
-    const pluginId = origin['pluginId'];
-    const commandName = origin['commandName'];
-    if (typeof pluginId !== 'string' || typeof commandName !== 'string') return undefined;
-    return promptMetadataTextFromText(
-      slashCommandText(`/${pluginId}:${commandName}`, origin['commandArgs']),
-    );
-  }
-  if (!Array.isArray(content)) return undefined;
-  const activations = origin?.['skillActivations'];
-  const bundled =
-    origin?.['kind'] === 'user' && Array.isArray(activations)
-      ? (activations as BundledSkillActivation[])
-      : [];
-  const text = promptMetadataTextFromContentParts(
-    annotateBundledSkillParts(content as readonly ContentPart[], bundled).filter(
-      (part) => !isSkillActivationPart(part) && !isUserPromptSubmitHookPart(part),
-    ),
-    origin?.['kind'] === 'user' ? origin['clientMetadata'] : undefined,
-  );
-  if (text !== undefined || bundled.length === 0) return text;
-  return promptMetadataTextFromText(
-    bundled.map((skill) => skillCommandLabel(skill.skillName, skill.skillArgs)).join(' '),
-  );
-}
-
-function slashCommandText(command: string, args: unknown): string {
-  const trimmed = typeof args === 'string' ? args.trim() : undefined;
-  return trimmed === undefined || trimmed.length === 0 ? command : `${command} ${trimmed}`;
+function legacyUserOrigin(origin: unknown): unknown {
+  return asRecord(origin)?.['kind'] === undefined ? { kind: 'user' } : origin;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {

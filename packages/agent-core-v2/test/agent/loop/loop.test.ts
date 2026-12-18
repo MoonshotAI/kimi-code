@@ -45,6 +45,9 @@ import {
   type AgentScopeCreatedEvent,
 } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
+import { drainSessionMetadataWrites } from '#/session/sessionMetadata/sessionMetadataService';
+import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
+import type { ServiceIdentifier } from '#/_base/di/instantiation';
 import type { TurnStartedPayload } from '#/agent/loop/turnEvents';
 import type { TurnEndedPayload } from '#/agent/loop/turnOps';
 import { runAgentTurn } from '#/features/subagent/session/runAgentTurn';
@@ -1638,77 +1641,92 @@ describe('Agent loop', () => {
     await agent.expectResumeMatches();
   });
 
-  testWithProvider('cancels a client prompt admitted after a targetless cancel during metadata update', async ({ agent, model }) => {
+  testWithProvider('withdraws a steer right after it is sent without interrupting the active turn or reaching the next request', async ({ agent, model }) => {
     await agent.restorePersisted();
     const agentLoop = agent.get(IAgentLoopService);
     const metadata = agent.get(ISessionMetadata);
-    const entered = deferred();
-    const release = deferred();
-    const firstPrompt = 'Cancel this prompt.';
-    const nextPrompt = 'Keep this prompt.';
-    model.script(say('Here is the reply.'));
-    const update = vi.spyOn(metadata, 'applyPromptMetadata').mockImplementation(async (lastPrompt) => {
-      if (lastPrompt === firstPrompt) {
-        entered.resolve();
-        await release.promise;
-      }
-      return false;
-    });
+    model.script(held('first', say('Original answer.')), say('Fresh answer.'));
+    const first = agentLoop.submit({ input: [{ type: 'text', text: 'Original question.' }], promptId: 'active' });
+    await model.hold('first').reached();
+    const stall = stallSessionMetadataWrites(agent);
     try {
-      const launching = agentLoop.submit({
-        input: [{ type: 'text', text: firstPrompt }],
-        promptId: 'admitting-prompt',
+      const steer = agentLoop.notifyClient({
+        role: 'user',
+        content: [{ type: 'text', text: 'Withdrawn follow-up.' }],
+        attributes: { promptId: 'withdrawn', origin: { kind: 'user' } },
       });
-      await entered.promise;
+      expect(agentLoop.cancel({ promptId: 'withdrawn' })).toBe(true);
+      model.hold('first').release();
 
-      expect(agentLoop.cancel()).toBe(true);
-      release.resolve();
-      await expect(launching).resolves.toBeUndefined();
-      await expect(agentLoop.waitPrompt('admitting-prompt', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
+      await expect(first).resolves.toMatchObject({ turn_id: 0 });
+      await steer;
+      await expect(agentLoop.waitPrompt('active', 'settled')).resolves.toMatchObject({ state: 'completed' });
+      await expect(agentLoop.waitPrompt('withdrawn', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
+      await agentLoop.submit({ input: [{ type: 'text', text: 'Fresh question.' }], promptId: 'fresh' });
+      await expect(agentLoop.waitPrompt('fresh', 'settled')).resolves.toMatchObject({ state: 'completed' });
 
-      const next = await agentLoop.submit({ input: [{ type: 'text', text: nextPrompt }], promptId: 'next-prompt' });
-      expect(next).toMatchObject({ turn_id: 0 });
-      await expect(agentLoop.waitPrompt('next-prompt', 'settled')).resolves.toMatchObject({ state: 'completed' });
-      expect(model.requests('main').map((request) => request.firstUserText)).toEqual([nextPrompt]);
-      await agent.expectResumeMatches();
+      expect(model.requests('main')).toHaveLength(2);
+      expect(model.requests('main')[1]?.texts('user')).toContain('Fresh question.');
+      expect(model.requests('main')[1]?.texts('user')).not.toContain('Withdrawn follow-up.');
+      await expect(metadata.read()).resolves.toMatchObject({ lastPrompt: 'Fresh question.' });
     } finally {
-      release.resolve();
-      update.mockRestore();
+      stall.release();
+      model.hold('first').release();
     }
   });
 
-  testWithProvider('cancels only the first of two concurrent client admissions on targetless cancel', async ({ agent, model }) => {
+  testWithProvider('keeps the consumed prompt as lastPrompt when a queued prompt is withdrawn before it runs', async ({ agent, model }) => {
     await agent.restorePersisted();
     const agentLoop = agent.get(IAgentLoopService);
     const metadata = agent.get(ISessionMetadata);
-    const bothEntered = deferred();
-    const release = deferred();
-    let enteredCount = 0;
-    const firstPrompt = 'Cancel this prompt.';
-    const secondPrompt = 'Keep this prompt.';
-    model.script(say('Here is the reply.'));
-    const update = vi.spyOn(metadata, 'applyPromptMetadata').mockImplementation(async () => {
-      enteredCount += 1;
-      if (enteredCount === 2) bothEntered.resolve();
-      await release.promise;
-      return false;
+    model.script(held('first', say('First answer.')));
+    const first = agentLoop.submit({ input: [{ type: 'text', text: 'First question.' }], promptId: 'first' });
+    await model.hold('first').reached();
+    const stall = stallSessionMetadataWrites(agent);
+    try {
+      const queued = agentLoop.submit({ input: [{ type: 'text', text: 'Withdrawn queued prompt.' }], promptId: 'queued' });
+      expect(agentLoop.cancel({ promptId: 'queued' })).toBe(true);
+      stall.release();
+      await expect(queued).resolves.toBeUndefined();
+      model.hold('first').release();
+      await first;
+      await expect(agentLoop.waitPrompt('first', 'settled')).resolves.toMatchObject({ state: 'completed' });
+      await expect(agentLoop.waitPrompt('queued', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
+      await drainSessionMetadataWrites();
+
+      await expect(metadata.read()).resolves.toMatchObject({ lastPrompt: 'First question.', title: 'First question.' });
+      expect(model.requests('main')).toHaveLength(1);
+    } finally {
+      stall.release();
+      model.hold('first').release();
+    }
+  });
+
+  testWithProvider('keeps the consumed prompt as lastPrompt when a prompt hook blocks the next prompt', async ({ agent, model }) => {
+    await agent.restorePersisted();
+    const agentLoop = agent.get(IAgentLoopService);
+    const metadata = agent.get(ISessionMetadata);
+    model.script(say('Allowed answer.'));
+    await agentLoop.submit({ input: [{ type: 'text', text: 'Allowed prompt.' }], promptId: 'allowed' });
+    await expect(agentLoop.waitPrompt('allowed', 'settled')).resolves.toMatchObject({ state: 'completed' });
+    const gate = agentLoop.addLoopHook({
+      id: 'block-the-next-prompt',
+      point: 'turn.starting',
+      hook: (event) => event.pending.some((item) => item.message.content.some(
+        (part) => part.type === 'text' && part.text === 'Blocked prompt.',
+      ))
+        ? { type: 'blocked' as const, cause: { by: 'prompt' as const, reason: 'blocked' as const } }
+        : undefined,
     });
     try {
-      const first = agentLoop.submit({ input: [{ type: 'text', text: firstPrompt }], promptId: 'first-prompt' });
-      const second = agentLoop.submit({ input: [{ type: 'text', text: secondPrompt }], promptId: 'second-prompt' });
-      await bothEntered.promise;
+      await agentLoop.submit({ input: [{ type: 'text', text: 'Blocked prompt.' }], promptId: 'blocked' });
+      await expect(agentLoop.waitPrompt('blocked', 'settled')).resolves.toMatchObject({ state: 'blocked' });
+      await drainSessionMetadataWrites();
 
-      expect(agentLoop.cancel()).toBe(true);
-      release.resolve();
-      await Promise.all([first, second]);
-      await expect(agentLoop.waitPrompt('first-prompt', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
-      await expect(agentLoop.waitPrompt('second-prompt', 'settled')).resolves.toMatchObject({ state: 'completed' });
-      expect(agentLoop.promptSnapshot('second-prompt')?.turnId).toBe(0);
-      expect(model.requests('main').map((request) => request.firstUserText)).toEqual([secondPrompt]);
-      await agent.expectResumeMatches();
+      await expect(metadata.read()).resolves.toMatchObject({ lastPrompt: 'Allowed prompt.', title: 'Allowed prompt.' });
+      expect(model.requests('main')).toHaveLength(1);
     } finally {
-      release.resolve();
-      update.mockRestore();
+      gate.dispose();
     }
   });
 
@@ -4156,6 +4174,17 @@ function registerAbortableWorkTool(
   ctx.get(IAgentLoopService).update({ activeToolNames: ['Work'] });
   ctx.get(IAgentToolRegistryService).register(tool);
   return slowToolStarted;
+}
+
+function stallSessionMetadataWrites(ctx: { get<T>(id: ServiceIdentifier<T>): T }): { readonly release: () => void } {
+  const store = ctx.get(IAtomicDocumentStore);
+  const set = store.set.bind(store);
+  const gate = deferred();
+  vi.spyOn(store, 'set').mockImplementation(async (...args: Parameters<typeof store.set>) => {
+    if (args[1] === 'state.json') await gate.promise;
+    return set(...args);
+  });
+  return { release: gate.resolve };
 }
 
 function deferred(): { readonly promise: Promise<void>; readonly resolve: () => void } {
