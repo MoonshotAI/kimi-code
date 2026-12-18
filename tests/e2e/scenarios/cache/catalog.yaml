@@ -216,7 +216,7 @@ entries:
     coverage:
       - kind: engine
         test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
-        case: keeps the tool list when the subagent model pool changes between turns, and sends the new Agent description in a reminder
+        case: keeps the tool list when the subagent model pool changes between turns, and announces the new pool without resending the Agent description
     gap: Only the main agent is covered. A subagent resumed after the switch keeps the model it was bound to, so its own requests should keep their prefix; the engine tests can show that once each subagent writes its own wire log in the test harness, because there a subagent's requests still carry the main agent's history.
 
   - id: B11
@@ -225,7 +225,7 @@ entries:
     coverage:
       - kind: engine
         test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
-        case: keeps the Read tool description when the Read limits change between turns, and sends the new description in a reminder
+        case: keeps the Read tool description when the Read limits change between turns, without a description reminder
       - kind: engine
         test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
         case: keeps the tool list when a tool is disabled and enabled again in the configuration

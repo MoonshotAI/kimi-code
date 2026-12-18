@@ -175,10 +175,13 @@ class StubMcpTool implements ExecutableTool<Record<string, unknown>> {
 }
 
 class EchoTool implements ExecutableTool<Record<string, unknown>> {
-  readonly parameters: Record<string, unknown> = { type: 'object', additionalProperties: true };
   calls = 0;
 
-  constructor(readonly name = 'Echo', readonly description = 'Echo input text.') {}
+  constructor(
+    readonly name = 'Echo',
+    readonly description = 'Echo input text.',
+    readonly parameters: Record<string, unknown> = { type: 'object', additionalProperties: true },
+  ) {}
 
   resolveExecution(): ToolExecution {
     return {
@@ -1629,86 +1632,76 @@ describe('AgentToolSelectService update classification', () => {
     expect(restored.ix.get(IAgentStateService).get(toolSelectKey).changes).toHaveLength(0);
   });
 
-  it('keeps a loaded deferred tool callable when only its description changes', async () => {
-    const h = createExecutorHarness();
-    registerMcp(h, new StubMcpTool(MCP_ALPHA), 'deferred');
-    expect(await announce(h)).toContain(`<tools_added>\n${MCP_ALPHA}\n</tools_added>`);
-    h.contextMemory.messages.push(schemaMessage(MCP_ALPHA));
+  const changeAlphaDescriptionOnly = async (
+    h: ExecutorHarness,
+    from: ToolDisclosure,
+    to: ToolDisclosure,
+    loaded: boolean,
+  ) => {
+    registerMcp(h, new StubMcpTool(MCP_ALPHA), from);
+    await announce(h);
+    if (loaded) h.contextMemory.messages.push(schemaMessage(MCP_ALPHA));
+    const baseline = [...activeToolDescriptions(h)];
 
     const updated = new StubMcpTool(MCP_ALPHA);
     updated.description = 'Updated alpha usage guidance';
-    registerMcp(h, updated, 'deferred');
-    expect(await announce(h, 2)).toBeUndefined();
-    expect(h.contextMemory.messages.filter(isNewAnnouncement)).toHaveLength(1);
-    expect(h.eventBus.published.filter((event) => event instanceof ToolSelectToolsChanged)).toHaveLength(0);
+    registerMcp(h, updated, to);
+    const delta = await announce(h, 2);
+    await h.sut.prepareForRequest();
+    const resolved = await resolveWith(h, {
+      messages: h.contextMemory.history(),
+      tools: baseline,
+      capabilities,
+    });
+    return {
+      updated,
+      delta,
+      baseline,
+      resolved,
+      fallbackNotices: h.contextMemory.messages.filter((message) =>
+        announcementText(message).includes('The available tools changed during this session.')),
+      requestText: JSON.stringify([resolved.profile?.tools, resolved.content.messages]),
+    };
+  };
 
-    const reminders = updateReminders(h);
-    expect(reminders).toHaveLength(1);
-    expect(announcementText(reminders[0]!)).toContain(`Tool "${MCP_ALPHA}" has an updated description.`);
-    expect(announcementText(reminders[0]!)).toContain('Updated alpha usage guidance');
-    expect(announcementText(reminders[0]!)).not.toContain('not applied in this session');
+  it.each([
+    { label: 'a loaded deferred tool', from: 'deferred', to: 'deferred', loaded: true, dynamic: true },
+    { label: 'a deferred tool on a static model', from: 'deferred', to: 'deferred', loaded: false, dynamic: false },
+    { label: 'an inline tool', from: 'inline', to: 'inline', loaded: false, dynamic: true },
+    { label: 'an inline tool that also turns deferred', from: 'inline', to: 'deferred', loaded: false, dynamic: true },
+  ] as const)('keeps $label callable on its frozen definition without reminders when only the description changes', async ({
+    from,
+    to,
+    loaded,
+    dynamic,
+  }) => {
+    capabilities = makeCapabilities({ tool_use: true, dynamically_loaded_tools: dynamic });
+    const h = createExecutorHarness();
+    const change = await changeAlphaDescriptionOnly(h, from, to, loaded);
+
+    expect(change.delta).toBeUndefined();
+    expect(updateReminders(h)).toHaveLength(0);
+    expect(h.eventBus.published.filter((event) => event instanceof ToolSelectToolsChanged)).toHaveLength(0);
+    expect(change.fallbackNotices).toHaveLength(0);
+    expect(change.resolved.profile?.tools).toEqual(h.sut.requestTools(change.baseline, dynamic));
+    expect(change.requestText).not.toContain('Updated alpha usage guidance');
 
     const direct = await execute(h, toolCall('call-desc-only', MCP_ALPHA));
     expect(direct[0]?.result).toMatchObject({ output: 'mcp ok' });
-    expect(updated.calls).toBe(1);
-
-    await h.sut.prepareForRequest();
-    expect(updateReminders(h)).toHaveLength(1);
+    expect(change.updated.calls).toBe(1);
+    expect(updateReminders(h)).toHaveLength(0);
   });
 
-  it('keeps static models on the frozen schema with a description reminder when a deferred tool description changes', async () => {
-    capabilities = makeCapabilities({ tool_use: true, dynamically_loaded_tools: false });
+  it('loads the frozen description of an unloaded deferred tool without reminders after a description-only change', async () => {
     const h = createExecutorHarness();
-    registerMcp(h, new StubMcpTool(MCP_ALPHA), 'deferred');
-    expect(await announce(h)).toContain(`<tools_added>\n${MCP_ALPHA}\n</tools_added>`);
-    const baseline = [...activeToolDescriptions(h)];
+    const change = await changeAlphaDescriptionOnly(h, 'deferred', 'deferred', false);
 
-    const updated = new StubMcpTool(MCP_ALPHA);
-    updated.description = 'Static model updated description';
-    registerMcp(h, updated, 'deferred');
-    expect(await announce(h, 2)).toBeUndefined();
-
-    const reminders = updateReminders(h);
-    expect(reminders).toHaveLength(1);
-    expect(announcementText(reminders[0]!)).toContain('Static model updated description');
-    expect(h.contextMemory.messages.some((message) =>
-      announcementText(message).includes('The available tools changed during this session.'))).toBe(false);
-
-    const resolved = await resolveWith(h, {
-      messages: h.contextMemory.history(),
-      tools: baseline,
-      capabilities,
-    });
-    expect(resolved.profile?.tools?.find((tool) => tool.name === MCP_ALPHA)?.description).toBe(`${MCP_ALPHA} desc`);
-    const direct = await execute(h, toolCall('call-static-desc', MCP_ALPHA));
-    expect(direct[0]?.result).toMatchObject({ output: 'mcp ok' });
-  });
-
-  it('sends the new description for an inline tool while keeping the frozen baseline unchanged', async () => {
-    const h = createExecutorHarness();
-    registerMcp(h, new StubMcpTool(MCP_ALPHA), 'inline');
-    await h.sut.prepareForRequest();
-    const baseline = [...activeToolDescriptions(h)];
-
-    const updated = new StubMcpTool(MCP_ALPHA);
-    updated.description = 'Inline tool refreshed description';
-    registerMcp(h, updated, 'inline');
-    await h.sut.prepareForRequest();
-
-    const reminders = updateReminders(h);
-    expect(reminders).toHaveLength(1);
-    expect(announcementText(reminders[0]!)).toContain(`Tool "${MCP_ALPHA}" has an updated description.`);
-    expect(announcementText(reminders[0]!)).toContain('Inline tool refreshed description');
-    expect(announcementText(reminders[0]!)).not.toContain('not applied in this session');
-
-    const resolved = await resolveWith(h, {
-      messages: h.contextMemory.history(),
-      tools: baseline,
-      capabilities,
-    });
-    expect(resolved.profile?.tools?.find((tool) => tool.name === MCP_ALPHA)?.description).toBe(`${MCP_ALPHA} desc`);
-    const direct = await execute(h, toolCall('call-inline-desc', MCP_ALPHA));
-    expect(direct[0]?.result).toMatchObject({ output: 'mcp ok' });
+    expect(change.delta).toBeUndefined();
+    expect(updateReminders(h)).toHaveLength(0);
+    expect(h.eventBus.published.filter((event) => event instanceof ToolSelectToolsChanged)).toHaveLength(0);
+    expect(change.resolved.profile?.tools).toEqual(h.sut.requestTools(change.baseline, true));
+    expect(change.requestText).not.toContain('Updated alpha usage guidance');
+    expect(h.sut.load([MCP_ALPHA]).schemas.map((tool) => tool.description)).toEqual([`${MCP_ALPHA} desc`]);
   });
 
   it('treats combined description and parameter changes as schema updates', async () => {
@@ -1779,9 +1772,7 @@ describe('AgentToolSelectService update classification', () => {
     registerMcp(h, new StubMcpTool(MCP_ALPHA), 'inline');
     await h.sut.prepareForRequest();
 
-    const updated = new StubMcpTool(MCP_ALPHA);
-    updated.description = 'Description before compaction';
-    registerMcp(h, updated, 'inline');
+    registerMcp(h, new StubMcpTool(MCP_ALPHA, 'mcp ok', REQUIRED_PAYLOAD_PARAMETERS), 'inline');
     await h.sut.prepareForRequest();
     expect(updateReminders(h)).toHaveLength(1);
 
@@ -1828,37 +1819,32 @@ describe('AgentToolSelectService update classification', () => {
     expect(updateReminders(h)).toHaveLength(2);
   });
 
-  it('guides unloaded deferred tools to select_tools and skips policy-disabled tools until re-enabled', async () => {
+  it('skips update reminders for policy-disabled tools until they are re-enabled', async () => {
     const h = createHarness();
     activeToolNames = new Set([MCP_ALPHA, MCP_BETA]);
-    registerMcp(h, new StubMcpTool(MCP_ALPHA), 'deferred');
+    registerMcp(h, new StubMcpTool(MCP_ALPHA), 'inline');
     registerMcp(h, new StubMcpTool(MCP_BETA), 'inline');
     await h.sut.prepareForRequest();
 
-    const deferredUpdate = new StubMcpTool(MCP_ALPHA);
-    deferredUpdate.description = 'Unloaded deferred description';
-    registerMcp(h, deferredUpdate, 'deferred');
+    registerMcp(h, new StubMcpTool(MCP_ALPHA, 'mcp ok', REQUIRED_PAYLOAD_PARAMETERS), 'inline');
     activeToolNames = new Set([MCP_ALPHA]);
-    const inlineUpdate = new StubMcpTool(MCP_BETA);
-    inlineUpdate.description = 'Disabled inline description';
-    registerMcp(h, inlineUpdate, 'inline');
+    registerMcp(h, new StubMcpTool(MCP_BETA, 'mcp ok', REQUIRED_PAYLOAD_PARAMETERS), 'inline');
     await h.sut.prepareForRequest();
 
     const whileDisabled = updateReminders(h).map(announcementText);
     expect(whileDisabled).toHaveLength(1);
-    expect(whileDisabled[0]).toContain('use select_tools to load it before calling it');
-    expect(whileDisabled[0]).not.toContain('continue calling it directly');
+    expect(whileDisabled[0]).toContain(`Tool "${MCP_ALPHA}" has an update`);
 
     activeToolNames = new Set([MCP_ALPHA, MCP_BETA]);
     await h.sut.prepareForRequest();
     const afterReenable = updateReminders(h).map(announcementText);
     expect(afterReenable).toHaveLength(2);
-    expect(afterReenable.some((text) => text.includes('Disabled inline description'))).toBe(true);
+    expect(afterReenable.some((text) => text.includes(`Tool "${MCP_BETA}" has an update`))).toBe(true);
   });
 });
 
 describe('AgentToolSelectService.load', () => {
-  it('settles per name and keeps same-name updates active with one reminder', async () => {
+  it('settles per name and keeps same-name description updates active without reminders', async () => {
     const h = createHarness();
     const alpha = new StubMcpTool(MCP_ALPHA);
     registerMcp(h, alpha, 'inline');
@@ -1888,11 +1874,9 @@ describe('AgentToolSelectService.load', () => {
     const updateReminders = () => h.contextMemory.appended.filter(
       (message) => message.origin?.kind === 'injection' && message.origin.variant === 'tool_update_pending',
     );
-    expect(updateReminders()).toHaveLength(1);
-    expect(announcementText(updateReminders()[0]!)).toContain('has an updated description');
-    expect(announcementText(updateReminders()[0]!)).toContain(`${MCP_ALPHA} updated desc`);
+    expect(updateReminders()).toHaveLength(0);
     await h.sut.prepareForRequest();
-    expect(updateReminders()).toHaveLength(1);
+    expect(updateReminders()).toHaveLength(0);
 
     const replacement = new StubMcpTool(MCP_ALPHA);
     replacement.description = `${MCP_ALPHA} updated desc`;
@@ -1902,7 +1886,7 @@ describe('AgentToolSelectService.load', () => {
     expect(h.registry.resolve(MCP_ALPHA)).toBe(replacement);
     expect(h.registry.list().find((tool) => tool.name === MCP_ALPHA)?.description)
       .toBe(`${MCP_ALPHA} updated desc`);
-    expect(updateReminders()).toHaveLength(1);
+    expect(updateReminders()).toHaveLength(0);
   });
 
   it('loads the schema of an opted-in user tool', () => {
@@ -2663,7 +2647,7 @@ describe('AgentToolSelectService loadable-tools announcements', () => {
     if (withDeferred) registerMcp(h, new StubMcpTool(MCP_ALPHA));
     await announce(h);
     original.dispose();
-    registerBuiltin(h, new EchoTool('Echo', 'Updated description.'));
+    registerBuiltin(h, new EchoTool('Echo', 'Echo input text.', REQUIRED_PAYLOAD_PARAMETERS));
     expect(await announce(h, 2)).toBeUndefined();
     const before = h.contextMemory.history().length;
     const updateReminders = () => h.contextMemory.history().filter(
@@ -2687,7 +2671,7 @@ describe('AgentToolSelectService loadable-tools announcements', () => {
     registerMcp(h, new StubMcpTool(MCP_ALPHA));
     await resolveInitialAnnouncement(h);
     original.dispose();
-    registerBuiltin(h, new EchoTool('Echo', 'Updated description.'));
+    registerBuiltin(h, new EchoTool('Echo', 'Echo input text.', REQUIRED_PAYLOAD_PARAMETERS));
     expect(await announce(h, 2)).toBeUndefined();
     activeToolNames = new Set(['Echo']);
     expect(await announce(h, 3)).toContain(`<tools_removed>\n${MCP_ALPHA}\n</tools_removed>`);
