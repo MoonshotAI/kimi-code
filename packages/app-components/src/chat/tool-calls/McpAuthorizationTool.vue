@@ -75,9 +75,9 @@ async function copyLink() {
 .mcp-auth-card {
   min-width: 0;
   margin-block: 0;
-  border: none;
+  border: var(--p-hairline) solid var(--color-line);
   border-radius: var(--tool-panel-radius);
-  background: var(--color-fill-1);
+  background: transparent;
   box-shadow: none;
 }
 .mcp-auth-card :deep(.ui-card__body),

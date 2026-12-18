@@ -63,9 +63,9 @@ async function copy(): Promise<void> {
   width: 100%;
   min-width: 0;
   padding: var(--tool-panel-padding-y) var(--tool-panel-padding-x);
-  border: none;
+  border: var(--p-hairline) solid var(--color-line);
   border-radius: var(--tool-panel-radius);
-  background: var(--color-fill-1);
+  background: transparent;
   overflow: clip;
 }
 .tp.flush {

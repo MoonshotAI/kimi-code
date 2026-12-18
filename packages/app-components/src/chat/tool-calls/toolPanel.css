@@ -171,6 +171,70 @@
   flex: none;
   white-space: nowrap;
 }
+
+.tl-tail .tl-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1);
+  flex: none;
+  width: 22px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-base) var(--ease-out);
+}
+.tl-tail .tl-actions.is-pair {
+  width: 48px;
+}
+.tool-line:hover .tl-tail .tl-actions,
+.tool-line:focus-within .tl-tail .tl-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+.tl-tail .tl-actions .ui-icon-button {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--color-text-faint);
+  box-shadow: none;
+}
+.tl-tail .tl-actions .ui-icon-button::before {
+  content: '';
+  position: absolute;
+  inset: -2px;
+}
+.tl-tail .tl-actions .ui-icon-button svg {
+  width: 14px;
+  height: 14px;
+}
+.tl-tail .tl-actions .ui-icon-button:hover {
+  background: var(--color-fill-2);
+  color: var(--color-text-muted);
+}
+.tl-tail .tl-actions .ui-icon-button:focus-visible {
+  outline: 1.5px solid var(--color-text-faint);
+  outline-offset: 1px;
+  box-shadow: none;
+}
+.tl-tail .tl-actions .ui-icon-button.is-pressed {
+  background: var(--color-fill-2);
+  color: var(--color-text);
+}
+@media (hover: none), (pointer: coarse) {
+  .tl-tail .tl-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tl-tail .tl-actions {
+    transition: none;
+  }
+}
 .tl-status-soft,
 .tl-status-dim {
   color: var(--color-text-quaternary);

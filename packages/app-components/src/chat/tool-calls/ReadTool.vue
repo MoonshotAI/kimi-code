@@ -9,6 +9,7 @@ import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
 import HighlightedCode from '../../HighlightedCode.vue';
 import OutputPanel from './OutputPanel.vue';
+import ToolCopyButton from './ToolCopyButton.vue';
 import { useToolCard, useToolCardExpansion, type ToolCardProps } from './useToolCard';
 
 const props = withDefaults(defineProps<ToolCardProps>(), { mobile: false });
@@ -41,7 +42,6 @@ const lineNumbers = computed(() => parsed.value?.lineNumbers);
 
 const lineCount = computed(() => parsed.value?.contents.length ?? props.tool.output?.length ?? 0);
 
-const panelTitle = computed(() => fileName.value || path.value);
 const copyText = computed(() => (parsed.value ? contentRows.value.join('\n') : (props.tool.output ?? []).join('\n')));
 
 const canExpand = computed(() => parsed.value !== null || hasOutput.value);
@@ -71,8 +71,13 @@ function openFile(): void {
     <template #status>
       <span v-if="status === 'error'" class="tl-status-err">· {{ t('tools.agent.status.error') }}</span>
     </template>
+    <template #trailing>
+      <span v-if="copyText" class="tl-actions">
+        <ToolCopyButton :text="copyText" />
+      </span>
+    </template>
     <template #body>
-      <ToolPanel class="read-panel" :title="panelTitle" :copy-text="copyText" scroll>
+      <ToolPanel class="read-panel" scroll>
         <HighlightedCode v-if="parsed && everOpened" :code="contentRows" :path="path" :line-numbers="lineNumbers" :framed="false" />
         <OutputPanel v-else :lines="tool.output" :empty-text="t('tools.output.waiting')" />
       </ToolPanel>
@@ -82,18 +87,7 @@ function openFile(): void {
 
 <style scoped>
 .read-panel {
-  position: relative;
   gap: 0;
-}
-.read-panel :deep(.tp-head) {
-  position: absolute;
-  top: 6px;
-  right: 8px;
-  z-index: 2;
-  padding: 0;
-}
-.read-panel :deep(.tp-titles) {
-  display: none;
 }
 .read-panel :deep(.hl-body) {
   padding: 0;

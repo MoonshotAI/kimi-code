@@ -442,6 +442,7 @@ const emptyOutput = computed(() => t(props.running ? 'tools.output.waiting' : 't
 .btd-raw > .tp {
   padding: 4px 0 0;
   gap: 4px;
+  border: none;
   border-radius: 0;
   background: transparent;
 }

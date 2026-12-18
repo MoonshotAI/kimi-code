@@ -319,8 +319,9 @@ function statusIcon(status: RowStatus): string | undefined {
   min-width: 0;
   max-height: 300px;
   padding: var(--tool-panel-padding-y) var(--space-2);
+  border: var(--p-hairline) solid var(--color-line);
   border-radius: var(--tool-panel-radius);
-  background: var(--color-fill-1);
+  background: transparent;
 }
 .sw-area {
   flex: 1;
@@ -498,8 +499,9 @@ div.sw-row {
 
 .sw-fallback {
   padding: var(--tool-panel-padding-y) var(--tool-panel-padding-x);
+  border: var(--p-hairline) solid var(--color-line);
   border-radius: var(--tool-panel-radius);
-  background: var(--color-fill-1);
+  background: transparent;
   color: var(--color-text-muted);
   font-family: var(--font-mono);
   font-size: var(--tool-panel-font-size);
@@ -509,8 +511,9 @@ div.sw-row {
 }
 .sw-waiting {
   padding: var(--tool-panel-padding-y) var(--tool-panel-padding-x);
+  border: var(--p-hairline) solid var(--color-line);
   border-radius: var(--tool-panel-radius);
-  background: var(--color-fill-1);
+  background: transparent;
   color: var(--color-text-faint);
   font-family: var(--font-ui);
   font-size: var(--tool-panel-font-size);

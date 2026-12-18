@@ -12,6 +12,7 @@ import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
 import HighlightedCode from '../../HighlightedCode.vue';
 import OutputPanel from './OutputPanel.vue';
+import ToolCopyButton from './ToolCopyButton.vue';
 import { useToolCard, type ToolCardProps } from './useToolCard';
 
 const props = withDefaults(defineProps<ToolCardProps>(), { mobile: false });
@@ -80,10 +81,13 @@ function openFile(): void {
     </template>
     <template #trailing>
       <span v-if="!hasStats && isWrite && status === 'ok'" class="tl-chip">{{ t('tools.chip.created') }}</span>
+      <span v-if="copyText" class="tl-actions">
+        <ToolCopyButton :text="copyText" />
+      </span>
     </template>
     <template #body>
-      <ToolPanel flush scroll :copy-text="copyText" :class="{ 'ed-deduped': rowNamesFile }">
-        <template #head>
+      <ToolPanel flush scroll>
+        <template v-if="!rowNamesFile" #head>
           <span class="ed-path">
             <span v-if="dirName" class="ed-dir"><span class="ed-dir-text">{{ dirName }}</span><span class="ed-dir-sep">/</span></span>
             <button v-if="fileName" class="ed-file ed-open" type="button" :data-file-path="path" @click.stop="openFile"><span class="ed-file-name">{{ fileName }}</span></button>
@@ -108,20 +112,6 @@ function openFile(): void {
 </template>
 
 <style scoped>
-.ed-deduped {
-  position: relative;
-}
-.ed-deduped > :deep(.tp-head) {
-  position: absolute;
-  top: 7px;
-  right: 8px;
-  z-index: 2;
-  min-height: 0;
-  padding: 0;
-}
-.ed-deduped > :deep(.tp-head > .tp-titles) {
-  display: none;
-}
 .ed-path {
   min-width: 0;
   overflow: hidden;

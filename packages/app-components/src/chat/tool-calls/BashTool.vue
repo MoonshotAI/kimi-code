@@ -13,6 +13,7 @@ import '@moonshot-ai/app-markdown/codeScrollbars.css';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
 import OutputPanel from './OutputPanel.vue';
+import ToolCopyButton from './ToolCopyButton.vue';
 import HighlightedCode from '../../HighlightedCode.vue';
 
 const props = withDefaults(defineProps<{ tool: ToolCall; mobile?: boolean }>(), { mobile: false });
@@ -34,8 +35,6 @@ const cwd = computed(() => {
   return str(d?.cwd) ?? str(d?.workdir) ?? str(d?.directory) ?? '';
 });
 
-const panelTitle = computed(() => props.tool.name?.trim() || 'Bash');
-
 const isRunning = computed(() => props.tool.status === 'running');
 const parsedCommand = computed(() => parseShellCommandLabel(command.value));
 const runningLabel = computed(() =>
@@ -47,6 +46,16 @@ const stripCommand = computed(() => (isRunning.value ? parsedCommand.value.argsP
 const displayCwd = computed(() => parsedCommand.value.cwd || cwd.value);
 const hasOutput = computed(() => !!props.tool.output && props.tool.output.length > 0);
 const outputText = computed(() => (props.tool.output ?? []).join('\n'));
+const allWrapped = computed(() => commandWrap.value && outputWrap.value);
+const wrapLabel = computed(() => (allWrapped.value ? t('conversation.unwrapCode') : t('conversation.wrapCode')));
+const trailingCopyText = computed(() => command.value || (hasOutput.value ? outputText.value : ''));
+
+function toggleWrap(): void {
+  const next = !allWrapped.value;
+  commandWrap.value = next;
+  outputWrap.value = next;
+}
+
 const canExpand = computed(() => hasOutput.value || isRunning.value || command.value.length > 0);
 const open = useHistoryState(`tool:${props.tool.id}:open`, props.tool.defaultExpanded === true && canExpand.value);
 
@@ -111,37 +120,28 @@ watch(
       >
         {{ t('tasks.toBackground') }}
       </button>
+      <span v-if="trailingCopyText" class="tl-actions" :class="{ 'is-pair': command.length > 0 }">
+        <IconButton
+          v-if="command"
+          size="sm"
+          :label="wrapLabel"
+          :tooltip="wrapLabel"
+          :pressed="allWrapped"
+          @click.stop="toggleWrap"
+        >
+          <Icon :name="allWrapped ? 'text-wrap-disabled' : 'text-wrap'" size="sm" />
+        </IconButton>
+        <ToolCopyButton :text="trailingCopyText" />
+      </span>
     </template>
     <template #body>
       <div ref="boxesEl" class="bash-boxes" :class="{ 'bash-out-nowrap': !outputWrap }">
-        <ToolPanel v-if="command" flush compact :title="panelTitle" :meta="cwd" :copy-text="command">
-          <template #actions>
-            <IconButton
-              size="sm"
-              :label="commandWrap ? t('conversation.unwrapCode') : t('conversation.wrapCode')"
-              :tooltip="commandWrap ? t('conversation.unwrapCode') : t('conversation.wrapCode')"
-              :pressed="commandWrap"
-              @click.stop="commandWrap = !commandWrap"
-            >
-              <Icon :name="commandWrap ? 'text-wrap-disabled' : 'text-wrap'" size="sm" />
-            </IconButton>
-          </template>
+        <ToolPanel v-if="command" flush compact>
           <div class="bash-cmd">
             <HighlightedCode v-if="showCommand" :code="command" path="command.bash" :framed="false" :wrap="commandWrap" />
           </div>
         </ToolPanel>
-        <ToolPanel flush compact :title="t('tasks.fieldOutput')" :copy-text="hasOutput ? outputText : ''">
-          <template v-if="hasOutput" #actions>
-            <IconButton
-              size="sm"
-              :label="outputWrap ? t('conversation.unwrapCode') : t('conversation.wrapCode')"
-              :tooltip="outputWrap ? t('conversation.unwrapCode') : t('conversation.wrapCode')"
-              :pressed="outputWrap"
-              @click.stop="outputWrap = !outputWrap"
-            >
-              <Icon :name="outputWrap ? 'text-wrap-disabled' : 'text-wrap'" size="sm" />
-            </IconButton>
-          </template>
+        <ToolPanel flush compact>
           <OutputPanel
             :lines="tool.output"
             :empty-text="isRunning ? t('tools.output.waiting') : t('tools.output.empty')"
@@ -161,45 +161,25 @@ watch(
   gap: var(--space-2);
   min-width: 0;
   padding: var(--tool-panel-padding-y) var(--tool-panel-padding-x);
+  border: var(--p-hairline) solid var(--color-line);
   border-radius: var(--tool-panel-radius);
-  background: var(--color-fill-1);
+  background: transparent;
 }
 
 .bash-boxes > :deep(.tp),
 .bash-boxes > :deep(.tp.flush.compact) {
   padding: 0;
   gap: 0;
+  border: none;
   border-radius: 0;
   background: transparent;
   overflow: visible;
-}
-.bash-boxes > :deep(.tp > .tp-head),
-.bash-boxes > :deep(.tp.flush.compact > .tp-head) {
-  height: 0;
-  min-height: 0;
-  padding: 0;
-  overflow: visible;
-}
-.bash-boxes > :deep(.tp + .tp > .tp-head) {
-  display: none;
-}
-.bash-boxes :deep(.tp-titles) {
-  display: none;
-}
-.bash-boxes > :deep(.tp:first-child > .tp-head .ui-icon-button) {
-  position: absolute;
-  top: 7px;
-  right: 8px;
-  z-index: 2;
-}
-.bash-boxes > :deep(.tp:first-child > .tp-head .ui-icon-button[aria-pressed]) {
-  right: 30px;
 }
 .bash-boxes > :deep(.tp:has(.bash-cmd) > .tp-body) {
   display: flex;
   align-items: flex-start;
   gap: var(--space-2);
-  padding-right: 44px;
+  padding-right: 0;
 }
 .bash-boxes > :deep(.tp:has(.bash-cmd) > .tp-body)::before {
   content: '$';

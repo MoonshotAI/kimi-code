@@ -31,6 +31,8 @@ const props = withDefaults(
 const GAP = 6;
 const MARGIN = 8;
 const SHOW_DELAY = 150;
+const SKIP_DELAY_WINDOW_MS = 300;
+let lastActiveAt = Number.NEGATIVE_INFINITY;
 
 const bubble = ref<HTMLElement>();
 const open = ref(false);
@@ -105,21 +107,24 @@ function show(): void {
   const anchorEl = anchor();
   if (!anchorEl) return;
   window.clearTimeout(showTimer);
+  const delay = Date.now() - lastActiveAt < SKIP_DELAY_WINDOW_MS ? 0 : SHOW_DELAY;
   showTimer = window.setTimeout(() => {
     if (!anchorEl.isConnected || tooltipSuppressed()) return;
     bubbleStyle.value = { maxWidth: `${props.maxWidth}px` };
     open.value = true;
+    lastActiveAt = Date.now();
     positioned.value = false;
     void nextTick(() => {
       position(anchorEl);
       positioned.value = true;
     });
-  }, SHOW_DELAY);
+  }, delay);
 }
 
 function hide(): void {
   window.clearTimeout(showTimer);
   hovering = false;
+  if (open.value) lastActiveAt = Date.now();
   open.value = false;
   positioned.value = false;
 }

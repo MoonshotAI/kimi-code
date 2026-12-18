@@ -204,4 +204,29 @@ describe('tooltip hover input', () => {
 
     expect(document.body.querySelector('.ui-tip__bubble')).toBeNull();
   });
+
+  it('skips the show delay when sweeping to a neighboring trigger within 300ms', async () => {
+    mountButtons(2);
+    await settle();
+
+    const [first, second] = Array.from(host.querySelectorAll('button'));
+    move(first, 5, 5);
+    move(first, 12, 9);
+    await vi.advanceTimersByTimeAsync(149);
+    await settle();
+    expect(document.body.querySelector('.ui-tip__bubble')).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(1);
+    await settle();
+    expect(document.body.querySelector('.ui-tip__bubble')?.textContent).toBe('tip 0');
+
+    first.dispatchEvent(new MouseEvent('mouseleave'));
+    await vi.advanceTimersByTimeAsync(200);
+    move(second, 20, 9);
+    move(second, 30, 12);
+    await vi.runOnlyPendingTimersAsync();
+    await settle();
+    expect(document.body.querySelector('.ui-tip__bubble')?.textContent).toBe('tip 1');
+    expect(document.body.querySelector('.ui-tip__bubble')?.textContent).toBe('tip 1');
+  });
 });

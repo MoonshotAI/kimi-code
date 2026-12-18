@@ -195,9 +195,21 @@ describe('refactored tool cards render and interact', () => {
     head().click();
     await settle();
     const panel = host.querySelector('.tl-body .tp')!;
-    expect(panel.classList.contains('ed-deduped')).toBe(true);
+    expect(panel.querySelector('.tp-head')).toBeNull();
+    expect(host.querySelector('.tl-tail .tl-actions button[aria-label="Copy"]')).not.toBeNull();
     expect(host.querySelector('.tl-lead .tl-file')?.textContent).toBe('app.ts');
     expect(host.querySelector('.tl-lead .tl-add')?.textContent).toBe('+1');
+  });
+
+  it('ReadTool keeps copy in the row tail and never overlays a floating button on code', async () => {
+    mountTool(ReadTool, tool('rd2', 'Read', '{"path":"/repo/src/long.ts"}', 'ok', {
+      output: ['1\tconst longUrl = "https://example.com/' + 'a'.repeat(120) + '";'],
+    }));
+    await settle();
+    head().click();
+    await settle();
+    expect(host.querySelector('.read-panel .tp-head')).toBeNull();
+    expect(host.querySelector('.tl-tail .tl-actions button[aria-label="Copy"]')).not.toBeNull();
   });
 
   it('GenericTool translates computer-use fields when expanded', async () => {
