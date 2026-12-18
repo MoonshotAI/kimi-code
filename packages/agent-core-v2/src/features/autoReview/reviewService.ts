@@ -25,6 +25,7 @@ import { ISessionWorkdir } from '#/session/workdir/workdir';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import type { Message } from '@moonshot-ai/core/llm/message';
+import { inputTotal } from '@moonshot-ai/core/llm/usage';
 
 import {
   AutoReviewAncestryRecorded,
@@ -46,6 +47,7 @@ import {
   IAutoReviewService,
   ISessionAutoReviewService,
   type AutoReviewOutcome,
+  type SessionReviewResult,
 } from './review';
 
 const MAX_GIT_STATUS_ENTRIES = 50;
@@ -139,7 +141,7 @@ export class AutoReviewService extends Service implements IAutoReviewService {
   ): Promise<AutoReviewOutcome> {
     const startedAt = Date.now();
     let modelAlias = '';
-    let outcome: AutoReviewOutcome;
+    let result: SessionReviewResult;
     try {
       this.sessionReview.assertConfigValid();
       modelAlias = this.loop.resolveModelContext().modelAlias;
@@ -147,7 +149,7 @@ export class AutoReviewService extends Service implements IAutoReviewService {
       context.signal.throwIfAborted();
       modelAlias = binding.modelAlias;
       const messages = await this.buildMessages(context, context.signal);
-      outcome = await this.sessionReview.execute({
+      result = await this.sessionReview.execute({
         agentContext: this.scopeContext.agentContext,
         turnId: context.turnId,
         binding,
@@ -157,12 +159,17 @@ export class AutoReviewService extends Service implements IAutoReviewService {
       context.signal.throwIfAborted();
     } catch (error) {
       context.signal.throwIfAborted();
-      outcome = {
-        decision: 'failed',
-        kind: error instanceof Error2 && error.code === ErrorCodes.CONFIG_INVALID ? 'config' : 'unavailable',
-        reason: error instanceof Error ? error.message : String(error),
+      const config = error instanceof Error2 && error.code === ErrorCodes.CONFIG_INVALID;
+      result = {
+        outcome: {
+          decision: 'failed',
+          kind: config ? 'config' : 'unavailable',
+          failureReason: config ? 'config' : 'other',
+          reason: error instanceof Error ? error.message : String(error),
+        },
       };
     }
+    const { outcome, usage, requestId } = result;
     const durationMs = Date.now() - startedAt;
     const risk = 'risk' in outcome ? outcome.risk : undefined;
     const reason = 'reason' in outcome ? outcome.reason : undefined;
@@ -186,7 +193,7 @@ export class AutoReviewService extends Service implements IAutoReviewService {
         kind: outcome.kind,
         reason: outcome.reason,
       });
-      if (outcome.kind === 'unavailable' && outcome.timedOut !== true && !this.warnedUnavailable) {
+      if (outcome.kind === 'unavailable' && outcome.failureReason !== 'deadline' && !this.warnedUnavailable) {
         this.warnedUnavailable = true;
         void this.dispatcher.dispatch(new WarningIssued({
           agentId: this.scopeContext.agentId,
@@ -205,8 +212,19 @@ export class AutoReviewService extends Service implements IAutoReviewService {
       model: modelAlias,
       decision: outcome.decision,
       ...(risk === undefined ? {} : { risk }),
-      ...(outcome.decision === 'failed' ? { failure_kind: outcome.kind } : {}),
+      ...(outcome.decision === 'failed'
+        ? { failure_kind: outcome.kind, failure_reason: outcome.failureReason }
+        : {}),
       duration_ms: durationMs,
+      ...(usage === undefined
+        ? {}
+        : {
+            input_tokens: inputTotal(usage),
+            output_tokens: usage.output,
+            input_cache_read: usage.inputCacheRead,
+            input_cache_creation: usage.inputCacheCreation,
+          }),
+      ...(requestId === undefined ? {} : { request_id: requestId }),
     });
     return outcome;
   }

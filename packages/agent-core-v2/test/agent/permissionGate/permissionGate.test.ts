@@ -419,7 +419,7 @@ describe('AgentPermissionGate', () => {
   ] as const)('resolves a %s review in %s mode as %s', async (targetMode, outcome, expected) => {
     reviewModeApprovals();
     mode = targetMode;
-    review.mockImplementation(async () => ({ decision: outcome, kind: 'config', reason: 'HTTP 401' }));
+    review.mockImplementation(async () => ({ decision: outcome, kind: 'config', failureReason: 'auth', reason: 'HTTP 401' }));
     make();
 
     await executorEvents.fireBeforeExecute(makeContext('Bash'));
@@ -506,7 +506,7 @@ describe('AgentPermissionGate', () => {
   });
 
   it('surfaces review failure details to the main model in Never Ask and rejected Ask When Needed fallbacks', () => {
-    const failure = { decision: 'failed', kind: 'config', reason: 'Review timed out.' } as const;
+    const failure = { decision: 'failed', kind: 'config', failureReason: 'config', reason: 'Review timed out.' } as const;
     const autoResult = resolveAutoReview(
       makeContext('Bash'),
       modeApproval,

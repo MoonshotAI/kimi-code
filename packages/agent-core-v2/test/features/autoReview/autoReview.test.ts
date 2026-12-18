@@ -21,7 +21,6 @@ import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { EMPTY_MANAGED_POLICY, type IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { DEFAULT_MODEL_SECTION, THINKING_SECTION } from '#/features/providerCatalog/config/configSection';
 import { LifecycleScope } from '#/app/scopes';
-import { noopTelemetryService } from '#/app/telemetry/telemetry';
 import type { IOAuthService } from '#/features/auth/auth';
 import {
   AutoReviewAncestryRecorded,
@@ -45,9 +44,9 @@ import {
 } from '#/features/autoReview/context';
 import {
   IAutoReviewService,
-  type AutoReviewOutcome,
   type ISessionAutoReviewService,
   type SessionReviewInput,
+  type SessionReviewResult,
 } from '#/features/autoReview/review';
 import { ancestrySnapshotOf, AutoReviewService } from '#/features/autoReview/reviewService';
 import { SessionAutoReviewService } from '#/features/autoReview/sessionReviewService';
@@ -63,12 +62,24 @@ import type { ISessionWorkdir } from '#/session/workdir/workdir';
 import type { IEventDispatcher } from '#/state/eventDispatcher';
 import type { Message, ToolCall } from '@moonshot-ai/core/llm/message';
 import type { ThinkingEffort } from '@moonshot-ai/core/llm/request';
+import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { ClientConfigClient } from '@moonshot-ai/kimi-code-account';
-import { call, createFakeModel, say, type FakeModel, type ScriptedStep } from '@moonshot-ai/testkit/model';
+import {
+  call,
+  createFakeModel,
+  httpError,
+  networkError,
+  say,
+  streamError,
+  withUsage,
+  type FakeModel,
+  type ScriptedStep,
+} from '@moonshot-ai/testkit/model';
 import { serviceError, startKimiServices } from '@moonshot-ai/testkit/services';
 
 import { stubLog } from '../../_base/log/stubs';
 import { stubFlag } from '../../app/flag/stubs';
+import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
 import { stubPermissionModeService } from '../../agent/permissionMode/stubs';
 import { stubPermissionPolicyService } from '../../agent/permissionPolicy/stubs';
 import { stubWorkspaceContext } from '../../session/workspaceContext/stub-workspace-context';
@@ -274,11 +285,13 @@ describe('SessionAutoReviewService', () => {
   let disposables: DisposableStore;
   let fakeModel: FakeModel;
   let requestedEfforts: Array<ThinkingEffort | undefined>;
+  let recordedUsages: Array<{ readonly model: string; readonly usage: TokenUsage | undefined }>;
 
   beforeEach(() => {
     disposables = new DisposableStore();
     fakeModel = createFakeModel({ checkCalls: false });
     requestedEfforts = [];
+    recordedUsages = [];
   });
 
   afterEach(async () => {
@@ -352,7 +365,11 @@ describe('SessionAutoReviewService', () => {
           return registry.createRequester(target, { ...params, endpoint: { ...params?.endpoint, fetch: fakeModel.fetch } }, execution);
         },
       } as unknown as IProviderCatalogService,
-      { record: async () => {} } as unknown as ISessionUsageService,
+      {
+        record: (async (_agent, model, usage) => {
+          recordedUsages.push({ model, usage });
+        }) satisfies ISessionUsageService['record'],
+      } as unknown as ISessionUsageService,
       { sessionId: 'session-1' } as ISessionContext,
       {
         ready: Promise.resolve(),
@@ -373,10 +390,13 @@ describe('SessionAutoReviewService', () => {
   ) {
     const resolved = await svc.resolveBinding(mainModelAlias, parentSignal);
     const binding = timeoutMs === undefined ? resolved : { ...resolved, timeoutMs };
+    const result = await svc.execute({ agentContext: mainAgentContext, turnId: 0, binding, signal: parentSignal, messages: [] });
     return {
       modelAlias: binding.modelAlias,
       timeoutMs: binding.timeoutMs,
-      outcome: await svc.execute({ agentContext: mainAgentContext, turnId: 0, binding, signal: parentSignal, messages: [] }),
+      outcome: result.outcome,
+      usage: result.usage,
+      requestId: result.requestId,
     };
   }
 
@@ -650,10 +670,124 @@ describe('SessionAutoReviewService', () => {
   });
 
   it('rejects a reviewer tool call', async () => {
-    const { outcome } = await execute(makeSessionService({
-      respond: () => call('Bash', { command: 'id' }),
+    const { outcome, usage } = await execute(makeSessionService({
+      respond: () => withUsage({ input: 30, output: 8, cacheRead: 12, cacheWrite: 0 }, call('Bash', { command: 'id' })),
     }));
-    expect(outcome).toMatchObject({ decision: 'failed' });
+    expect(outcome).toMatchObject({ decision: 'failed', failureReason: 'tool_call' });
+    expect(usage).toEqual({ inputOther: 30, output: 8, inputCacheRead: 12, inputCacheCreation: 0 });
+    expect(recordedUsages).toEqual([
+      { model: 'main-model', usage: { inputOther: 30, output: 8, inputCacheRead: 12, inputCacheCreation: 0 } },
+    ]);
+  });
+
+  it('sums usage across retried attempts and keeps the last request id', async () => {
+    const replies = [
+      withUsage({ input: 10, output: 2, cacheRead: 0, cacheWrite: 0 }, { ...say('not json'), headers: { 'request-id': 'req-invalid' } }),
+      withUsage(
+        { input: 100, output: 20, cacheRead: 400, cacheWrite: 5 },
+        { ...say('{"risk":"low","decision":"allow","reason":null}'), headers: { 'request-id': 'req-ok' } },
+      ),
+    ];
+    const { outcome, usage, requestId } = await execute(makeSessionService({ respond: () => replies.shift()! }));
+    expect(outcome).toEqual({ decision: 'allow', risk: 'low' });
+    expect(requestId).toBe('req-ok');
+    expect(usage).toEqual({ inputOther: 110, output: 22, inputCacheRead: 400, inputCacheCreation: 5 });
+    expect(recordedUsages).toEqual([
+      { model: 'main-model', usage: { inputOther: 10, output: 2, inputCacheRead: 0, inputCacheCreation: 0 } },
+      { model: 'main-model', usage: { inputOther: 100, output: 20, inputCacheRead: 400, inputCacheCreation: 5 } },
+    ]);
+  });
+
+  it('records partial stream usage and credential-recovery retry usage in both telemetry and session usage', async () => {
+    const midStreamReplies: ScriptedStep[] = [
+      streamError(
+        withUsage(
+          { input: 20, output: 5, cacheRead: 40, cacheWrite: 3 },
+          { ...say('{"risk":'), headers: { 'request-id': 'req-stream-fail' } },
+        ),
+        { status: 500 },
+      ),
+      httpError(400),
+    ];
+    const midStreamFailed = await execute(makeSessionService({
+      respond: () => midStreamReplies.shift()!,
+    }));
+    expect(midStreamFailed.outcome).toMatchObject({ decision: 'failed', failureReason: '4xx_client' });
+    expect(midStreamFailed.requestId).toBe('req-stream-fail');
+    expect(midStreamFailed.usage).toEqual({ inputOther: 20, output: 0, inputCacheRead: 40, inputCacheCreation: 3 });
+    expect(recordedUsages).toEqual([
+      { model: 'main-model', usage: expect.objectContaining({ inputOther: 20, output: 0, inputCacheRead: 40, inputCacheCreation: 3 }) },
+    ]);
+
+    recordedUsages = [];
+    let invalidated = 0;
+    const makeRecoverableModel = (canRecover: (error: unknown) => boolean): Model => ({
+      ...baseModel,
+      endpoint: {
+        ...baseModel.endpoint,
+        credentials: {
+          resolve: async () => ({ apiKey: invalidated === 0 ? 'expired-token' : 'refreshed-token' }),
+          canRecover,
+          invalidate: () => {
+            invalidated += 1;
+          },
+        },
+      },
+    });
+    const recoveredReplies: ScriptedStep[] = [
+      streamError(
+        withUsage(
+          { input: 15, output: 4, cacheRead: 30, cacheWrite: 2 },
+          { ...say('{"risk":'), headers: { 'request-id': 'req-expired' } },
+        ),
+        { status: 401 },
+      ),
+      withUsage(
+        { input: 100, output: 20, cacheRead: 400, cacheWrite: 5 },
+        { ...say('{"risk":"low","decision":"allow","reason":null}'), headers: { 'request-id': 'req-refreshed' } },
+      ),
+    ];
+    const recovered = await execute(makeSessionService({
+      catalogModel: makeRecoverableModel(() => invalidated === 0),
+      respond: () => recoveredReplies.shift()!,
+    }));
+    expect(invalidated).toBe(1);
+    expect(recovered.outcome).toEqual({ decision: 'allow', risk: 'low' });
+    expect(recovered.requestId).toBe('req-refreshed');
+    expect(recovered.usage).toEqual({ inputOther: 115, output: 20, inputCacheRead: 430, inputCacheCreation: 7 });
+    expect(recordedUsages).toEqual([
+      { model: 'main-model', usage: expect.objectContaining({ inputOther: 15, output: 0, inputCacheRead: 30, inputCacheCreation: 2 }) },
+      { model: 'main-model', usage: { inputOther: 100, output: 20, inputCacheRead: 400, inputCacheCreation: 5 } },
+    ]);
+
+    recordedUsages = [];
+    invalidated = 0;
+    const failedAfterRecovery: ScriptedStep[] = [
+      httpError(401, { headers: { 'request-id': 'req-401-before-network' } }),
+      networkError(),
+      networkError(),
+      networkError(),
+    ];
+    const lostNetwork = await execute(makeSessionService({
+      catalogModel: makeRecoverableModel((error) => (error as { readonly statusCode?: unknown })?.statusCode === 401),
+      respond: () => failedAfterRecovery.shift()!,
+    }));
+    expect(invalidated).toBe(1);
+    expect(lostNetwork.outcome).toMatchObject({ decision: 'failed', failureReason: 'network' });
+    expect(lostNetwork.requestId).toBe('req-401-before-network');
+    expect(lostNetwork.usage).toBeUndefined();
+    expect(recordedUsages).toEqual([]);
+  });
+
+  it.each([
+    ['an exhausted retryable server error', () => httpError(503, { headers: { 'request-id': 'req-503' }, retryAfterMs: 1 }), '5xx_server', 'req-503'],
+    ['a rate limit', () => httpError(429, { headers: { 'request-id': 'req-429' }, retryAfterMs: 1 }), 'rate_limit', 'req-429'],
+    ['an auth error', () => httpError(401, { headers: { 'request-id': 'req-401' } }), 'auth', 'req-401'],
+    ['repeated invalid decisions', () => say('not json'), 'invalid_response', undefined],
+  ] as const)('classifies %s as failure reason %s', async (_label, respond, failureReason, requestId) => {
+    const result = await execute(makeSessionService({ respond }));
+    expect(result.outcome).toMatchObject({ decision: 'failed', failureReason });
+    expect(result.requestId).toBe(requestId);
   });
 
   it('parses escalate decisions and rejects high-risk escalate responses', async () => {
@@ -708,7 +842,7 @@ describe('SessionAutoReviewService', () => {
       vi.useRealTimers();
     }
   });
-  it('marks timed-out reviews as timedOut so unavailable warnings stay silent', async () => {
+  it('marks timed-out reviews with the deadline failure reason so unavailable warnings stay silent', async () => {
     vi.useFakeTimers();
     try {
       const svc = makeSessionService({
@@ -723,7 +857,7 @@ describe('SessionAutoReviewService', () => {
       const pending = execute(svc, signal, 50);
       await vi.advanceTimersByTimeAsync(100);
       await expect(pending).resolves.toMatchObject({
-        outcome: { decision: 'failed', kind: 'unavailable', reason: 'Review timed out.', timedOut: true },
+        outcome: { decision: 'failed', kind: 'unavailable', failureReason: 'deadline', reason: 'Review timed out.' },
       });
     } finally {
       vi.useRealTimers();
@@ -741,7 +875,8 @@ describe('AutoReviewService', () => {
   let ownCallDecisions: Record<string, ReviewCallDecision>;
   let sentInputs: SessionReviewInput[];
   let bindingResolutions: string[];
-  let runSessionReview: (input: SessionReviewInput) => Promise<AutoReviewOutcome>;
+  let telemetry: TelemetryRecord[];
+  let runSessionReview: (input: SessionReviewInput) => Promise<SessionReviewResult>;
   let resolveLoopModel: () => { readonly modelAlias: string };
 
   beforeEach(() => {
@@ -758,7 +893,8 @@ describe('AutoReviewService', () => {
     ownCallDecisions = { mkdir: { decision: 'approved' } };
     sentInputs = [];
     bindingResolutions = [];
-    runSessionReview = async () => ({ decision: 'allow', risk: 'low' });
+    telemetry = [];
+    runSessionReview = async () => ({ outcome: { decision: 'allow', risk: 'low' } });
     resolveLoopModel = () => ({ modelAlias: 'loop-model' });
   });
 
@@ -833,7 +969,7 @@ describe('AutoReviewService', () => {
         current: undefined,
         onDidChange: () => toDisposable(() => {}),
       } as LiveRef<ISessionWorkdir>,
-      noopTelemetryService,
+      recordingTelemetry(telemetry),
       dispatcher,
       stubLog(),
       new BashParserService(),
@@ -876,7 +1012,7 @@ describe('AutoReviewService', () => {
 
   it('resolves the review binding from the loop model once per review', async () => {
     const main = await spawn({ agentId: 'main' });
-    runSessionReview = async () => ({ decision: 'allow', risk: 'low' });
+    runSessionReview = async () => ({ outcome: { decision: 'allow', risk: 'low' } });
 
     await expect(main.review(reviewContext(), 'fallback-ask')).resolves.toEqual({ decision: 'allow', risk: 'low' });
 
@@ -888,33 +1024,85 @@ describe('AutoReviewService', () => {
   it('returns a failed outcome instead of throwing when the loop has no bound model', async () => {
     resolveLoopModel = () => { throw new Error('Model not set'); };
     const main = await spawn({ agentId: 'main' });
-    await expect(main.review(reviewContext(), 'fallback-ask')).resolves.toEqual({ decision: 'failed', kind: 'unavailable', reason: 'Model not set' });
+    await expect(main.review(reviewContext(), 'fallback-ask')).resolves.toEqual({
+      decision: 'failed',
+      kind: 'unavailable',
+      failureReason: 'other',
+      reason: 'Model not set',
+    });
     expect(sentInputs).toHaveLength(0);
   });
 
-  it('warns once per unavailable streak and never warns on timeouts or config failures', async () => {
+  it('reports reviewer usage, request id, and failure reason in auto_review_decision telemetry', async () => {
     const main = await spawn({ agentId: 'main' });
-    runSessionReview = async () => ({ decision: 'failed', kind: 'unavailable', reason: 'Review timed out.', timedOut: true });
+    runSessionReview = async () => ({
+      outcome: { decision: 'allow', risk: 'low' },
+      usage: { inputOther: 100, output: 20, inputCacheRead: 400, inputCacheCreation: 5 },
+      requestId: 'req-allow',
+    });
+    await main.review(reviewContext(), 'fallback-ask');
+
+    runSessionReview = async () => ({
+      outcome: { decision: 'failed', kind: 'unavailable', failureReason: 'deadline', reason: 'Review timed out.' },
+    });
+    await main.review(reviewContext(), 'fallback-ask');
+
+    expect(telemetry.map((record) => record.properties)).toEqual([
+      {
+        turn_id: 0,
+        tool_call_id: 'call_review',
+        tool_name: 'Bash',
+        trigger_policy: 'fallback-ask',
+        model: 'reviewer-for:loop-model',
+        decision: 'allow',
+        risk: 'low',
+        duration_ms: expect.any(Number),
+        input_tokens: 505,
+        output_tokens: 20,
+        input_cache_read: 400,
+        input_cache_creation: 5,
+        request_id: 'req-allow',
+      },
+      {
+        turn_id: 0,
+        tool_call_id: 'call_review',
+        tool_name: 'Bash',
+        trigger_policy: 'fallback-ask',
+        model: 'reviewer-for:loop-model',
+        decision: 'failed',
+        failure_kind: 'unavailable',
+        failure_reason: 'deadline',
+        duration_ms: expect.any(Number),
+      },
+    ]);
+  });
+
+  it('warns once per unavailable streak and never warns on timeouts or config failures', async () => {
+    const timedOut = { outcome: { decision: 'failed', kind: 'unavailable', failureReason: 'deadline', reason: 'Review timed out.' } } as const;
+    const serverError = (reason: string) =>
+      ({ outcome: { decision: 'failed', kind: 'unavailable', failureReason: '5xx_server', reason } }) as const;
+    const main = await spawn({ agentId: 'main' });
+    runSessionReview = async () => timedOut;
     await main.review(reviewContext(), 'fallback-ask');
     expect(warnings).toHaveLength(0);
 
-    runSessionReview = async () => ({ decision: 'failed', kind: 'unavailable', reason: 'HTTP 503' });
+    runSessionReview = async () => serverError('HTTP 503');
     await main.review(reviewContext(), 'fallback-ask');
     await main.review(reviewContext(), 'fallback-ask');
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toMatchObject({ code: 'auto_review_unavailable', message: expect.stringContaining('HTTP 503') });
 
-    runSessionReview = async () => ({ decision: 'allow', risk: 'low' });
+    runSessionReview = async () => ({ outcome: { decision: 'allow', risk: 'low' } });
     await main.review(reviewContext(), 'fallback-ask');
-    runSessionReview = async () => ({ decision: 'failed', kind: 'unavailable', reason: 'Review timed out.', timedOut: true });
+    runSessionReview = async () => timedOut;
     await main.review(reviewContext(), 'fallback-ask');
     expect(warnings).toHaveLength(1);
 
-    runSessionReview = async () => ({ decision: 'failed', kind: 'unavailable', reason: 'HTTP 502' });
+    runSessionReview = async () => serverError('HTTP 502');
     await main.review(reviewContext(), 'fallback-ask');
     expect(warnings).toHaveLength(2);
 
-    runSessionReview = async () => ({ decision: 'failed', kind: 'config', reason: 'HTTP 401' });
+    runSessionReview = async () => ({ outcome: { decision: 'failed', kind: 'config', failureReason: 'auth', reason: 'HTTP 401' } });
     await main.review(reviewContext(), 'fallback-ask');
     expect(warnings).toHaveLength(2);
   });
