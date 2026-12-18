@@ -376,6 +376,133 @@ describe('changesStore and useChanges', () => {
     expect(apiMock.getFileDiff).toHaveBeenCalledTimes(2);
   });
 
+  describe('refresh in place', () => {
+    const OLD_DIFF = '@@ -1 +1 @@\n-a\n+v1\n';
+    const NEW_DIFF = '@@ -1 +1 @@\n-a\n+v2\n';
+    const key = changesViewKey('s1', '/repo');
+
+    function shownDiff(path: string) {
+      const store = changesStore();
+      return store.displayDiffOf(store.diffCacheKey(key, changesScopeToken(store.viewOf(key)), path));
+    }
+
+    async function openDiff(diff: string) {
+      apiMock.getGitStatus.mockResolvedValue(baseStatus());
+      apiMock.getFileDiff.mockResolvedValueOnce({ path: 'src/a.ts', diff, truncated: false });
+      const changes = useChanges();
+      await changes.loadChanges('s1', { root: '/repo' });
+      await changes.loadChangeDiff('s1', 'src/a.ts', { root: '/repo' });
+      return changes;
+    }
+
+    it('keeps an unchanged diff object on screen through a refresh', async () => {
+      const { refreshChanges, loadChangeDiff } = await openDiff(OLD_DIFF);
+      const before = shownDiff('src/a.ts');
+      const next = deferred<{ path: string; diff: string; truncated: boolean }>();
+      apiMock.getFileDiff.mockReturnValueOnce(next.promise);
+
+      await refreshChanges('s1', { root: '/repo' });
+      const revalidate = loadChangeDiff('s1', 'src/a.ts', { root: '/repo' });
+      expect(shownDiff('src/a.ts')).toBe(before);
+      expect(shownDiff('src/a.ts')?.loading).toBe(false);
+
+      next.resolve({ path: 'src/a.ts', diff: OLD_DIFF, truncated: false });
+      await revalidate;
+      expect(shownDiff('src/a.ts')).toBe(before);
+      expect(apiMock.getFileDiff).toHaveBeenCalledTimes(2);
+    });
+
+    it('swaps in a changed diff only once it arrives, without a loading state', async () => {
+      const { loadChanges, loadChangeDiff } = await openDiff(OLD_DIFF);
+      const before = shownDiff('src/a.ts');
+      const next = deferred<{ path: string; diff: string; truncated: boolean }>();
+      apiMock.getFileDiff.mockReturnValueOnce(next.promise);
+
+      await loadChanges('s1', { root: '/repo' });
+      const revalidate = loadChangeDiff('s1', 'src/a.ts', { root: '/repo' });
+      await loadChangeDiff('s1', 'src/a.ts', { root: '/repo' });
+      expect(shownDiff('src/a.ts')).toBe(before);
+      expect(apiMock.getFileDiff).toHaveBeenCalledTimes(2);
+
+      next.resolve({ path: 'src/a.ts', diff: NEW_DIFF, truncated: false });
+      await revalidate;
+      expect(shownDiff('src/a.ts')).not.toBe(before);
+      expect(shownDiff('src/a.ts')?.lines.some((line) => line.text === 'v2')).toBe(true);
+      expect(shownDiff('src/a.ts')?.loading).toBe(false);
+    });
+
+    it('keeps the last shown diff while another scope loads the file for the first time', async () => {
+      const { selectScope, loadChangeDiff } = await openDiff(OLD_DIFF);
+      const before = shownDiff('src/a.ts');
+      const next = deferred<{ path: string; diff: string; truncated: boolean }>();
+      apiMock.getFileDiff.mockReturnValueOnce(next.promise);
+
+      await selectScope('s1', 'unstaged', { root: '/repo' });
+      const load = loadChangeDiff('s1', 'src/a.ts', { root: '/repo' });
+      expect(shownDiff('src/a.ts')).toBe(before);
+
+      next.resolve({ path: 'src/a.ts', diff: NEW_DIFF, truncated: false });
+      await load;
+      expect(shownDiff('src/a.ts')?.lines.some((line) => line.text === 'v2')).toBe(true);
+    });
+
+    it('reuses file summaries whose status did not change', async () => {
+      apiMock.getGitStatus.mockResolvedValueOnce(baseStatus());
+      const { loadChanges, changeFilesOf } = useChanges();
+      await loadChanges('s1', { root: '/repo' });
+      const before = changeFilesOf(key);
+
+      const files = baseStatus().files!.map((file) =>
+        file.path === 'src/b.ts' ? { ...file, uncommittedStats: { additions: 5, deletions: 1 } } : file,
+      );
+      apiMock.getGitStatus.mockResolvedValueOnce(baseStatus({ files }));
+      await loadChanges('s1', { root: '/repo' });
+      const after = changeFilesOf(key);
+
+      expect(after.find((f) => f.path === 'src/a.ts')).toBe(before.find((f) => f.path === 'src/a.ts'));
+      expect(after.find((f) => f.path === 'src/b.ts')).not.toBe(before.find((f) => f.path === 'src/b.ts'));
+      expect(after.find((f) => f.path === 'src/b.ts')?.additions).toBe(5);
+    });
+
+    it('reloads from a cheap status probe only when the working tree or HEAD moved', async () => {
+      apiMock.getGitStatus.mockResolvedValue(baseStatus());
+      const { loadChanges, probeChanges } = useChanges();
+      await loadChanges('s1', { root: '/repo' });
+      apiMock.getGitStatus.mockClear();
+
+      await expect(probeChanges('s1', { root: '/repo' })).resolves.toBe(false);
+      expect(apiMock.getGitStatus).toHaveBeenCalledTimes(1);
+      expect(apiMock.getGitStatus.mock.calls[0]![1]).toEqual({
+        root: '/repo',
+        includePullRequest: false,
+        includeUntracked: true,
+        includeFileDetails: true,
+      });
+
+      apiMock.getGitStatus.mockResolvedValue(baseStatus({ branch: 'other', head: 'def5678' }));
+      await expect(probeChanges('s1', { root: '/repo' })).resolves.toBe(true);
+      expect(changesStore().viewOf(key).status?.branch).toBe('other');
+      expect(apiMock.getGitStatus).toHaveBeenCalledTimes(3);
+    });
+
+    it('reports an on-screen file as changed when its etag moves, even with the same line counts', async () => {
+      const etags = ['e1', 'e1', 'e2'];
+      apiMock.readFile.mockImplementation(async () => ({ etag: etags.shift() }));
+      const { probeFileChanges } = useChanges();
+
+      await expect(probeFileChanges('s1', ['src/a.ts'], { root: '/repo' })).resolves.toEqual(['src/a.ts']);
+      await expect(probeFileChanges('s1', ['src/a.ts'], { root: '/repo' })).resolves.toEqual([]);
+      await expect(probeFileChanges('s1', ['src/a.ts'], { root: '/repo' })).resolves.toEqual(['src/a.ts']);
+      expect(apiMock.readFile).toHaveBeenCalledWith('s1', { path: '/repo/src/a.ts', length: 1 });
+    });
+
+    it('does not probe a view that has no status yet', async () => {
+      const { probeChanges } = useChanges();
+      await expect(probeChanges('s1', { root: '/repo' })).resolves.toBe(false);
+      expect(apiMock.getGitStatus).not.toHaveBeenCalled();
+    });
+  });
+
   it('keeps request generations unique across session disposal from another instance', async () => {
     const stale = deferred<GitStatusEntry>();
     let call = 0;

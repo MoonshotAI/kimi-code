@@ -5,6 +5,7 @@ import {
   type GitFileStatusCode,
   type GitLineStats,
   type GitRevisionChanges,
+  type GitStatusEntry,
   type TurnFileHistoryChange,
 } from '@moonshot-ai/app-core/api';
 import { buildWholeFileDiffLines, parseDiff } from '@moonshot-ai/app-core/client';
@@ -24,6 +25,9 @@ const FS_PATH_NOT_FOUND_CODE = 40409;
 
 const viewControllers = new Map<string, AbortController>();
 const diffControllers = new Map<string, AbortController>();
+const pendingDiffs = new Map<string, { seq: number; contextLines: number | undefined }>();
+const summaryMemo = new Map<string, Map<string, ChangeFileSummary>>();
+const fileEtags = new Map<string, string>();
 
 export interface ChangeFileSummary {
   path: string;
@@ -37,6 +41,58 @@ export interface ChangeFileSummary {
   binary?: boolean;
   oversize?: boolean;
   generated: boolean;
+}
+
+function hashText(text: string): string {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return `${text.length.toString(36)}.${(h2 >>> 0).toString(36)}.${(h1 >>> 0).toString(36)}`;
+}
+
+function diffHash(...parts: readonly unknown[]): string {
+  return parts.map((part) => (typeof part === 'string' ? hashText(part) : String(part))).join(':');
+}
+
+function statusSignature(status: GitStatusEntry): string {
+  return JSON.stringify([
+    status.branch,
+    status.head ?? null,
+    status.detached ?? null,
+    status.upstream ?? null,
+    status.ahead,
+    status.behind,
+    status.additions,
+    status.deletions,
+    status.files ?? status.entries,
+  ]);
+}
+
+function sameSummary(a: ChangeFileSummary, b: ChangeFileSummary): boolean {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)] as (keyof ChangeFileSummary)[]);
+  for (const key of keys) {
+    if (a[key] !== b[key]) return false;
+  }
+  return true;
+}
+
+function reuseSummaries(key: string, list: ChangeFileSummary[]): ChangeFileSummary[] {
+  const previous = summaryMemo.get(key);
+  const next = new Map<string, ChangeFileSummary>();
+  const result = list.map((item) => {
+    const old = previous?.get(item.path);
+    const kept = old !== undefined && sameSummary(old, item) ? old : item;
+    next.set(item.path, kept);
+    return kept;
+  });
+  summaryMemo.set(key, next);
+  return result;
 }
 
 function isAbort(error: unknown): boolean {
@@ -162,6 +218,10 @@ export function useChanges() {
   }
 
   function changeFilesOf(key: string, cwd?: string): ChangeFileSummary[] {
+    return reuseSummaries(`${key}\0${cwd ?? ''}`, summarizeView(key, cwd));
+  }
+
+  function summarizeView(key: string, cwd?: string): ChangeFileSummary[] {
     const view = store.viewOf(key);
     const root = key.split('\0')[1] || undefined;
     if (view.scope === 'turn') {
@@ -250,6 +310,7 @@ export function useChanges() {
         ]);
         if (signal.aborted || !store.isViewSeqCurrent(key, seq)) return;
         if (status) store.viewOf(key).status = status;
+        store.markDiffsStale(key);
         store.commitTurnChanges(key, seq, segmentResults.flat());
         store.applyDefaultCollapse(key, changeFilesOf(key).map((f) => f.path));
         return;
@@ -284,8 +345,8 @@ export function useChanges() {
         }
       }
       if (signal.aborted || !store.isViewSeqCurrent(key, seq)) return;
+      store.markDiffsStale(key);
       store.commitStatus(key, seq, status, revision);
-      if (opts?.refresh) store.invalidateDiffs(key);
       store.applyDefaultCollapse(key, changeFilesOf(key).map((f) => f.path));
     } catch (error) {
       if (isAbort(error) || signal.aborted || !store.isViewSeqCurrent(key, seq)) return;
@@ -307,6 +368,7 @@ export function useChanges() {
       oversize?: boolean;
       contextLines?: number;
       force?: boolean;
+      revalidate?: boolean;
       partlyStaged?: boolean;
     },
   ): Promise<void> {
@@ -318,35 +380,36 @@ export function useChanges() {
     const turnNumber = opts?.turnNumber ?? (view.turnNumbers.length === 1 ? view.turnNumbers[0]! : view.turnNumber);
     const cacheKey = store.diffCacheKey(key, changesScopeToken(view), path);
     const existing = store.diffOf(cacheKey);
-    if (
-      !opts?.force &&
-      existing !== undefined &&
-      !existing.loading &&
-      !existing.error &&
-      (opts?.contextLines === undefined || existing.contextLines === opts.contextLines)
-    ) {
-      return;
+    const contextMatches = (contextLines: number | undefined): boolean =>
+      opts?.contextLines === undefined || contextLines === opts.contextLines;
+    const settled = existing !== undefined && !existing.loading && !existing.error && contextMatches(existing.contextLines);
+    if (!opts?.force && !opts?.revalidate) {
+      if (settled && !store.isDiffStale(cacheKey)) return;
+      const pending = pendingDiffs.get(cacheKey);
+      if (pending !== undefined && store.isDiffSeqFresh(cacheKey, pending.seq) && contextMatches(pending.contextLines)) return;
     }
 
-    const seq = store.beginDiffLoad(cacheKey, existing !== undefined && existing.lines.length > 0);
+    const mode = !opts?.force && settled ? 'silent' : existing !== undefined && existing.lines.length > 0 ? 'preserve' : 'reset';
+    const seq = store.beginDiffLoad(cacheKey, mode);
     diffControllers.get(cacheKey)?.abort();
     const controller = new AbortController();
     diffControllers.set(cacheKey, controller);
+    pendingDiffs.set(cacheKey, { seq, contextLines: opts?.contextLines });
     const signal = controller.signal;
 
     try {
       const api = getClientApi();
       if (scope === 'turn') {
         if (opts?.binary) {
-          if (!signal.aborted) store.commitDiff(cacheKey, seq, { lines: [], binary: true, unavailable: 'binary' });
+          if (!signal.aborted) store.commitDiff(cacheKey, seq, { lines: [], binary: true, unavailable: 'binary', hash: 'binary' });
           return;
         }
         if (opts?.oversize) {
-          if (!signal.aborted) store.commitDiff(cacheKey, seq, { lines: [], unavailable: 'oversize' });
+          if (!signal.aborted) store.commitDiff(cacheKey, seq, { lines: [], unavailable: 'oversize', hash: 'oversize' });
           return;
         }
         if (turnNumber === null || turnNumber === undefined) {
-          if (!signal.aborted) store.commitDiff(cacheKey, seq, { lines: [], unavailable: 'missing' });
+          if (!signal.aborted) store.commitDiff(cacheKey, seq, { lines: [], unavailable: 'missing', hash: 'missing' });
           return;
         }
         const readPath = opts?.sourcePath ?? path;
@@ -356,25 +419,27 @@ export function useChanges() {
         ]);
         if (signal.aborted) return;
         if (!start || !end) {
-          store.commitDiff(cacheKey, seq, { lines: [], unavailable: 'missing' });
+          store.commitDiff(cacheKey, seq, { lines: [], unavailable: 'missing', hash: 'missing' });
           return;
         }
         if (start.binary || end.binary) {
-          store.commitDiff(cacheKey, seq, { lines: [], binary: true, unavailable: 'binary' });
+          store.commitDiff(cacheKey, seq, { lines: [], binary: true, unavailable: 'binary', hash: 'binary' });
           return;
         }
         const before = start.content ?? '';
         const after = end.content ?? '';
+        const hash = diffHash('turn', before, after);
+        if (keepsShownDiff(cacheKey, seq, hash)) return;
         let unavailable: TurnDiffUnavailable | undefined;
         const lines = buildWholeFileDiffLines(before, after, (detail) => {
           unavailable = detail.reason === 'timeout' ? 'timeout' : 'oversize';
         });
         if (signal.aborted) return;
         if (lines === null) {
-          store.commitDiff(cacheKey, seq, { lines: [], unavailable: unavailable ?? 'oversize' });
+          store.commitDiff(cacheKey, seq, { lines: [], unavailable: unavailable ?? 'oversize', hash });
           return;
         }
-        store.commitDiff(cacheKey, seq, { lines, emptyFile: before === '' && after === '' });
+        store.commitDiff(cacheKey, seq, { lines, emptyFile: before === '' && after === '', hash });
         return;
       }
 
@@ -402,6 +467,7 @@ export function useChanges() {
         emptyFile = file !== null && file.size === 0;
       }
       let stagedLines;
+      let stagedDiff: string | null = null;
       if (gitScope === 'uncommitted' && opts?.partlyStaged) {
         const staged = await api.getFileDiff(
           sessionId,
@@ -410,8 +476,13 @@ export function useChanges() {
           { signal },
         ).catch(() => null);
         if (signal.aborted) return;
-        if (staged) stagedLines = parseDiff(staged.diff);
+        if (staged) {
+          stagedDiff = staged.diff;
+          stagedLines = parseDiff(staged.diff);
+        }
       }
+      const hash = diffHash(result.diff, result.binary === true, result.truncated, emptyFile, stagedDiff ?? '-', opts?.contextLines ?? '-');
+      if (keepsShownDiff(cacheKey, seq, hash)) return;
       store.commitDiff(cacheKey, seq, {
         lines,
         binary: result.binary,
@@ -419,16 +490,27 @@ export function useChanges() {
         emptyFile,
         stagedLines,
         contextLines: opts?.contextLines,
+        hash,
       });
     } catch (error) {
       if (isAbort(error) || signal.aborted) return;
       if (isDaemonApiError(error) && error.code === FS_PATH_NOT_FOUND_CODE) {
-        store.commitDiff(cacheKey, seq, { lines: [], unavailable: 'missing' });
+        store.commitDiff(cacheKey, seq, { lines: [], unavailable: 'missing', hash: 'missing' });
         return;
       }
       logWarn('[useChanges] loadChangeDiff failed for', path, error);
       store.failDiff(cacheKey, seq, errorMessage(error));
+    } finally {
+      if (pendingDiffs.get(cacheKey)?.seq === seq) pendingDiffs.delete(cacheKey);
+      if (diffControllers.get(cacheKey) === controller) diffControllers.delete(cacheKey);
     }
+  }
+
+  function keepsShownDiff(cacheKey: string, seq: number, hash: string): boolean {
+    const existing = store.diffOf(cacheKey);
+    if (existing === undefined || existing.loading || existing.error || existing.hash !== hash) return false;
+    store.commitDiff(cacheKey, seq, existing);
+    return true;
   }
 
   function selectScope(
@@ -445,8 +527,46 @@ export function useChanges() {
     return loadChanges(sessionId, { root: opts?.root });
   }
 
-  function refreshChanges(sessionId: string, opts?: { root?: string }): Promise<void> {
-    return loadChanges(sessionId, { root: opts?.root, refresh: true });
+  function refreshChanges(sessionId: string, opts?: { root?: string; silent?: boolean }): Promise<void> {
+    return loadChanges(sessionId, { root: opts?.root, refresh: opts?.silent !== true });
+  }
+
+  async function probeChanges(sessionId: string, opts?: { root?: string }): Promise<boolean> {
+    const root = opts?.root;
+    const key = changesViewKey(sessionId, root);
+    const idle = (): GitStatusEntry | null => {
+      const view = store.peekView(key);
+      return view?.status && !view.loading && !view.refreshing ? view.status : null;
+    };
+    if (idle() === null) return false;
+    const status = await getClientApi().getGitStatus(sessionId, {
+      root,
+      includePullRequest: false,
+      includeUntracked: true,
+      includeFileDetails: true,
+    });
+    const shown = idle();
+    if (shown === null || statusSignature(status) === statusSignature(shown)) return false;
+    await loadChanges(sessionId, { root });
+    return true;
+  }
+
+  async function probeFileChanges(sessionId: string, paths: readonly string[], opts?: { root?: string }): Promise<string[]> {
+    const root = opts?.root;
+    const key = changesViewKey(sessionId, root);
+    const api = getClientApi();
+    const changed = await Promise.all(
+      paths.map(async (path) => {
+        const readPath = root === undefined ? path : resolveLocalPath(root, path);
+        const file = await api.readFile(sessionId, { path: readPath, length: 1 }).catch(() => null);
+        if (file === null) return null;
+        const memoKey = `${key}\0${path}`;
+        if (fileEtags.get(memoKey) === file.etag) return null;
+        fileEtags.set(memoKey, file.etag);
+        return path;
+      }),
+    );
+    return changed.filter((path): path is string => path !== null);
   }
 
   function disposeSession(sessionId: string): void {
@@ -463,6 +583,11 @@ export function useChanges() {
         diffControllers.delete(key);
       }
     }
+    for (const map of [pendingDiffs, summaryMemo, fileEtags]) {
+      for (const key of map.keys()) {
+        if (key.startsWith(prefix)) map.delete(key);
+      }
+    }
     store.$resetSession(sessionId);
   }
 
@@ -473,6 +598,8 @@ export function useChanges() {
     loadChangeDiff,
     selectScope,
     refreshChanges,
+    probeChanges,
+    probeFileChanges,
     disposeSession,
   };
 }
@@ -490,6 +617,6 @@ export function refreshChangesForSession(sessionId: string): void {
   if (roots.length === 0) return;
   const { refreshChanges } = useChanges();
   for (const root of roots) {
-    void refreshChanges(sessionId, { root });
+    void refreshChanges(sessionId, { root, silent: true });
   }
 }
