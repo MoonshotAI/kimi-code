@@ -28,7 +28,7 @@ interface InFlightRefresh {
 export class ModelSystemPromptService extends Disposable implements IModelSystemPromptService {
   declare readonly _serviceBrand: undefined;
 
-  private readonly enabled: boolean;
+  readonly enabled: boolean;
   private readonly startupReady: Promise<void>;
   private committed:
     | { readonly config: ModelSystemPromptConfig; readonly identityKey: string }

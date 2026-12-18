@@ -110,8 +110,8 @@ const WINDOWS_NOTES =
 
 export const DEFAULT_PRODUCT_NAME = 'Kimi Code CLI';
 
-export const DEFAULT_REPLY_STYLE_GUIDE =
-  "Your text replies render as Markdown in the user's terminal. Keep structure light and shallow — deep nesting, large tables, and heavy headings read poorly there. Cite code locations as `path/to/file.ts:42` so the user can navigate to them. Do not use emoji unless the user does first or asks for it.";
+export const DEFAULT_REPLY_RENDERING =
+  "Your text replies render as Markdown in the user's terminal, where deep nesting, large tables, and heavy headings read poorly, so keep structure light and shallow. Cite code locations as `path/to/file.ts:42` so the user can navigate to them.";
 
 export function renderAgentProfilePrompt(
   profile: AgentProfile,
@@ -158,10 +158,12 @@ export function systemPromptVars(
     context.organizationInstructions,
   );
   const agentsMd = context.agentsMd ?? '';
+  const replyRendering = context.replyRendering ?? DEFAULT_REPLY_RENDERING;
   return {
     role_additional: '',
     product_name: context.productName ?? DEFAULT_PRODUCT_NAME,
-    reply_style_guide: context.replyStyleGuide ?? DEFAULT_REPLY_STYLE_GUIDE,
+    reply_rendering: replyRendering,
+    reply_style_guide: replyRendering,
     notify_user_guidance: '',
     todo_list_guidance: '',
     coding_section: options.readOnly === true ? '' : `${CODING_SECTION}\n`,
@@ -229,11 +231,13 @@ export function renderSystemPromptResult(
   },
 ): SystemPromptRenderResult {
   const vars = { ...systemPromptVars(context, options), role_additional: roleAdditional };
-  const builtinInstructions =
-    options.builtinInstructions ?? renderPrompt(SYSTEM_PROMPT_TEMPLATE, vars);
+  const builtinInstructions = (
+    options.builtinInstructions ?? renderPrompt(SYSTEM_PROMPT_TEMPLATE, vars)
+  ).trimEnd();
   return {
-    text: `${builtinInstructions.trimEnd()}\n\n${renderPrompt(RUNTIME_CONTEXT_TEMPLATE, vars)}`,
+    text: `${builtinInstructions}\n\n${renderPrompt(RUNTIME_CONTEXT_TEMPLATE, vars)}`,
     environment: environmentForTemplate(context),
+    builtinInstructions,
   };
 }
 

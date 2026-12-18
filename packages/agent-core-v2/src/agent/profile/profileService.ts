@@ -1,6 +1,7 @@
 import type { CollectionView } from '#/_base/di/collection';
 import { IInstantiationService } from '#/_base/di/instantiation';
 import { Disposable } from '#/_base/di/lifecycle';
+import { ILogService } from '#/_base/log/log';
 import { IAgentAgentsMdReminderService } from '#/agent/agentsMdReminder/agentsMdReminder';
 import { IAgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifier';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
@@ -183,6 +184,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     @IInstantiationService private readonly instantiation: IInstantiationService,
     @IManagedPolicyService private readonly managedPolicy: IManagedPolicyService,
     @ISessionSnapshotService private readonly sessionSnapshots: ISessionSnapshotService,
+    @ILogService private readonly log: ILogService,
     @IModelSystemPromptService private readonly modelSystemPrompt?: IModelSystemPromptService,
   ) {
     super();
@@ -452,7 +454,9 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       this.assertThinkingEffortSupported(input.thinking, model, alias);
     }
     await this.sessionToolPolicy.ready;
-    const modelSystemPrompt = await this.resolveModelSystemPrompt(profile, alias);
+    const modelSystemPrompt = (await this.acceptsModelSystemPrompt(profile))
+      ? await this.resolveModelSystemPrompt(alias)
+      : undefined;
     const context = {
       ...(await this.buildSystemPromptContext(profile)),
       builtinInstructions: modelSystemPrompt?.systemPrompt,
@@ -500,46 +504,51 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
 
   async resolveModelSwitchPrompt(
     alias: string,
-    previous: ProfileBindingSnapshot,
+    current: ProfileBindingSnapshot,
   ): Promise<ProfileUpdateData | undefined> {
-    const profile =
-      previous.profileName === undefined ? undefined : this.catalog.get(previous.profileName);
-    if (profile === undefined) return undefined;
-    const [before, next] = await Promise.all([
-      this.resolveModelSystemPrompt(profile, previous.modelAlias),
-      this.resolveModelSystemPrompt(profile, alias),
-    ]);
-    if (before?.systemPrompt === next?.systemPrompt) return undefined;
-    const context = {
-      ...(await this.buildSystemPromptContext(profile)),
-      builtinInstructions: next?.systemPrompt,
-    };
-    const rendered = renderAgentProfilePrompt(profile, context);
-    this.trackModelSystemPromptApplied(alias, next);
-    this.seedAgentsMdReminder(context);
-    await this.seedChangeNotifierBeliefs(context);
-    return {
-      systemPrompt: rendered.text,
-      environmentDisclosure: rendered.environment,
-      agentsMdPaths: context.agentsMdPaths ?? [],
-    };
-  }
-
-  private async resolveModelSystemPrompt(
-    profile: ResolvedAgentProfile,
-    modelAlias: string | undefined,
-  ): Promise<ModelSystemPrompt | undefined> {
-    if (
-      this.modelSystemPrompt === undefined ||
-      this.scopeContext.agentId !== MAIN_AGENT_ID ||
-      profile.name !== DEFAULT_AGENT_PROFILE_NAME ||
-      this.catalog.inspect(profile.name)?.sourceId !== BUILTIN_AGENT_PROFILE_SOURCE_ID ||
-      (await this.identity.resolved()).displayName !== this.bootstrap.args.displayName?.trim()
-    ) {
+    try {
+      const profile =
+        current.profileName === undefined ? undefined : this.catalog.get(current.profileName);
+      if (profile === undefined || !(await this.acceptsModelSystemPrompt(profile))) return undefined;
+      const next = await this.resolveModelSystemPrompt(alias);
+      const context = {
+        ...(await this.buildSystemPromptContext(profile)),
+        builtinInstructions: next?.systemPrompt,
+      };
+      const rendered = renderAgentProfilePrompt(profile, context);
+      if (
+        rendered.builtinInstructions !== undefined &&
+        current.systemPrompt.startsWith(`${rendered.builtinInstructions}\n\n`)
+      ) {
+        return undefined;
+      }
+      this.trackModelSystemPromptApplied(alias, next);
+      this.seedAgentsMdReminder(context);
+      await this.seedChangeNotifierBeliefs(context);
+      return {
+        systemPrompt: rendered.text,
+        environmentDisclosure: rendered.environment,
+        agentsMdPaths: context.agentsMdPaths ?? [],
+      };
+    } catch (error) {
+      this.log.warn('failed to re-render the system prompt for a model switch', { error });
       return undefined;
     }
+  }
+
+  private async acceptsModelSystemPrompt(profile: ResolvedAgentProfile): Promise<boolean> {
+    return (
+      this.modelSystemPrompt?.enabled === true &&
+      this.scopeContext.agentId === MAIN_AGENT_ID &&
+      profile.name === DEFAULT_AGENT_PROFILE_NAME &&
+      this.catalog.inspect(profile.name)?.sourceId === BUILTIN_AGENT_PROFILE_SOURCE_ID &&
+      (await this.identity.resolved()).displayName === this.bootstrap.args.displayName?.trim()
+    );
+  }
+
+  private async resolveModelSystemPrompt(modelAlias: string): Promise<ModelSystemPrompt | undefined> {
     const model = this.resolveModelForThinking(modelAlias);
-    return model === undefined ? undefined : this.modelSystemPrompt.resolveForModel(model);
+    return model === undefined ? undefined : this.modelSystemPrompt?.resolveForModel(model);
   }
 
   private trackModelSystemPromptApplied(
@@ -1037,7 +1046,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       organizationInstructions,
       skillActive: this.isToolActiveForProfile(profile, 'Skill'),
       productName: (await this.identity.resolved()).displayName,
-      replyStyleGuide: this.bootstrap.args.replyStyleGuide,
+      replyRendering: this.bootstrap.args.replyRendering,
     };
   }
 

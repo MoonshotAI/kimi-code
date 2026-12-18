@@ -44,10 +44,15 @@ const MODELS = {
   'third-model': { provider: 'test', model: 'third-wire', maxContextSize: 128_000 },
 };
 
-function cloudService(prompts: Readonly<Record<string, string>>): IModelSystemPromptService {
+function cloudService(
+  prompts: Readonly<Record<string, string>>,
+  failing: readonly string[] = [],
+): IModelSystemPromptService {
   return {
     _serviceBrand: undefined,
+    enabled: true,
     resolveForModel: async (model) => {
+      if (failing.includes(model.spec.name)) throw new Error(`resolve failed for ${model.spec.name}`);
       const systemPrompt = prompts[model.spec.name];
       return systemPrompt === undefined
         ? undefined
@@ -85,7 +90,7 @@ describe('model system prompt', () => {
   });
 
   async function open(
-    prompts: Readonly<Record<string, string>>,
+    prompts: Readonly<Record<string, string>> | IModelSystemPromptService,
     ...overrides: TestAgentInput[]
   ): Promise<IAgentLoopService> {
     ctx = await openTestAgent(
@@ -94,7 +99,10 @@ describe('model system prompt', () => {
         providers: { test: PROVIDER },
         models: MODELS,
       })),
-      appService(IModelSystemPromptService, cloudService(prompts)),
+      appService(
+        IModelSystemPromptService,
+        'resolveForModel' in prompts ? (prompts as IModelSystemPromptService) : cloudService(prompts),
+      ),
       hostEnvironmentServices(homeDir),
       ...overrides,
     );
@@ -208,10 +216,62 @@ describe('model system prompt', () => {
     const loop = await open({ 'first-wire': 'first cloud' });
     await loop.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: 'first-model' });
 
-    const switched = loop.setModel('second-model');
+    await loop.setModel('second-model');
+
     expect(loop.getModel()).toBe('second-model');
-    await switched;
+    expect(loop.getSystemPrompt()).toMatch(/^You are Kimi Code CLI, an interactive general AI agent/);
+  });
+
+  it('applies cloud instructions that became available after the bind, even when both models share them', async () => {
+    const prompts: Record<string, string> = {};
+    const loop = await open(prompts);
+    await loop.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: 'first-model' });
+    expect(loop.getSystemPrompt()).toMatch(/^You are Kimi Code CLI, an interactive general AI agent/);
+
+    prompts['first-wire'] = 'shared cloud';
+    prompts['second-wire'] = 'shared cloud';
+    await loop.setModel('second-model');
+
+    expect(loop.getSystemPrompt()).toMatch(/^shared cloud\n\n# Environment\n/);
+  });
+
+  it('drops bound cloud instructions when the cloud config is gone and the next model has no rule', async () => {
+    const prompts: Record<string, string> = { 'first-wire': 'first cloud' };
+    const loop = await open(prompts);
+    await loop.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: 'first-model' });
+    expect(loop.getSystemPrompt()).toMatch(/^first cloud\n\n/);
+
+    delete prompts['first-wire'];
+    await loop.setModel('second-model');
 
     expect(loop.getSystemPrompt()).toMatch(/^You are Kimi Code CLI, an interactive general AI agent/);
+  });
+
+  it('commits the model and its instructions together when switches overlap', async () => {
+    const loop = await open({
+      'first-wire': 'first cloud',
+      'second-wire': 'second cloud',
+      'third-wire': 'second cloud',
+    });
+    await loop.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: 'first-model' });
+
+    const toSecond = loop.setModel('second-model');
+    const toThird = loop.setModel('third-model');
+    expect(loop.getModel()).toBe('first-model');
+    await Promise.all([toSecond, toThird]);
+
+    expect(loop.getModel()).toBe('third-model');
+    expect(loop.getSystemPrompt()).toMatch(/^second cloud\n\n# Environment\n/);
+  });
+
+  it('still switches the model and keeps the bound prompt when re-rendering fails', async () => {
+    const loop = await open(cloudService({ 'first-wire': 'first cloud' }, ['second-wire']));
+    await loop.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: 'first-model' });
+    const bound = loop.getSystemPrompt();
+
+    await expect(loop.setModel('second-model')).resolves.toMatchObject({ model: 'second-model' });
+
+    expect(loop.getModel()).toBe('second-model');
+    expect(loop.getSystemPrompt()).toBe(bound);
   });
 });

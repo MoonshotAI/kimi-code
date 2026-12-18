@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { DisposableStore } from '#/_base/di/lifecycle';
@@ -665,7 +665,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
 
       discovery.retire({ from: 'acme/current', to: 'acme/next' });
 
-      expect(loop.getModel()).toBe('acme/next');
+      await vi.waitFor(() => expect(loop.getModel()).toBe('acme/next'));
       expect(loop.data().thinkingLevel).toBe('high');
     });
 
