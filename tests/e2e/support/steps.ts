@@ -86,8 +86,8 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
       : `检查最新一张改动文件卡片列出${Object.entries(files).map(([path, change]) => fileChangeWords(path, change)).join('、')}，逐个点开核对改动的行`,
   expectGitChanges: (files) =>
     Object.keys(files).length === 0
-      ? '用户打开 Changes 视图（Ctrl+Shift+G），检查工作区没有改动'
-      : `用户打开 Changes 视图（Ctrl+Shift+G），检查列出${Object.entries(files).map(([path, change]) => `${GIT_STATUS_WORDS[change.status]}${fileChangeWords(path, change)}`).join('、')}，逐个点开核对改动的行`,
+      ? '用户看 Changes 视图（没开着就按 Ctrl+Shift+G 打开），检查工作区没有改动'
+      : `用户看 Changes 视图（没开着就按 Ctrl+Shift+G 打开），检查列出${Object.entries(files).map(([path, change]) => `${GIT_STATUS_WORDS[change.status]}${fileChangeWords(path, change)}`).join('、')}，逐个点开核对改动的行`,
   stopTask: (description) => `用户在任务列表里停掉${quote(description)}`,
   approve: (options) => (options?.for === 'session' ? '用户批准，本会话内同样的操作不再询问' : '用户批准'),
   reject: () => '用户拒绝',

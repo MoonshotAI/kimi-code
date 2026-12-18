@@ -5,6 +5,7 @@ import {
   type GitFileStatusCode,
   type GitLineStats,
   type GitRevisionChanges,
+  type GitStatusEntry,
   type TurnFileHistoryChange,
 } from '@moonshot-ai/app-core/api';
 import { buildWholeFileDiffLines, parseDiff } from '@moonshot-ai/app-core/client';
@@ -24,6 +25,8 @@ const FS_PATH_NOT_FOUND_CODE = 40409;
 
 const viewControllers = new Map<string, AbortController>();
 const diffControllers = new Map<string, AbortController>();
+const summaryMemo = new Map<string, Map<string, ChangeFileSummary>>();
+const fileEtags = new Map<string, string>();
 
 export interface ChangeFileSummary {
   path: string;
@@ -37,6 +40,41 @@ export interface ChangeFileSummary {
   binary?: boolean;
   oversize?: boolean;
   generated: boolean;
+}
+
+function statusSignature(status: GitStatusEntry): string {
+  return JSON.stringify([
+    status.branch,
+    status.head ?? null,
+    status.detached ?? null,
+    status.upstream ?? null,
+    status.ahead,
+    status.behind,
+    status.additions,
+    status.deletions,
+    status.files ?? status.entries,
+  ]);
+}
+
+function sameSummary(a: ChangeFileSummary, b: ChangeFileSummary): boolean {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)] as (keyof ChangeFileSummary)[]);
+  for (const key of keys) {
+    if (a[key] !== b[key]) return false;
+  }
+  return true;
+}
+
+function reuseSummaries(key: string, list: ChangeFileSummary[]): ChangeFileSummary[] {
+  const previous = summaryMemo.get(key);
+  const next = new Map<string, ChangeFileSummary>();
+  const result = list.map((item) => {
+    const old = previous?.get(item.path);
+    const kept = old !== undefined && sameSummary(old, item) ? old : item;
+    next.set(item.path, kept);
+    return kept;
+  });
+  summaryMemo.set(key, next);
+  return result;
 }
 
 function isAbort(error: unknown): boolean {
@@ -162,6 +200,10 @@ export function useChanges() {
   }
 
   function changeFilesOf(key: string, cwd?: string): ChangeFileSummary[] {
+    return reuseSummaries(`${key}\0${cwd ?? ''}`, summarizeView(key, cwd));
+  }
+
+  function summarizeView(key: string, cwd?: string): ChangeFileSummary[] {
     const view = store.viewOf(key);
     const root = key.split('\0')[1] || undefined;
     if (view.scope === 'turn') {
@@ -454,6 +496,44 @@ export function useChanges() {
     return loadChanges(sessionId, { root: opts?.root, refresh: true });
   }
 
+  async function probeChanges(sessionId: string, opts?: { root?: string }): Promise<boolean> {
+    const root = opts?.root;
+    const key = changesViewKey(sessionId, root);
+    const idle = (): GitStatusEntry | null => {
+      const view = store.peekView(key);
+      return view?.status && !view.loading && !view.refreshing ? view.status : null;
+    };
+    if (idle() === null) return false;
+    const status = await getClientApi().getGitStatus(sessionId, {
+      root,
+      includePullRequest: false,
+      includeUntracked: true,
+      includeFileDetails: true,
+    });
+    const shown = idle();
+    if (shown === null || statusSignature(status) === statusSignature(shown)) return false;
+    await loadChanges(sessionId, { root });
+    return true;
+  }
+
+  async function probeFileChanges(sessionId: string, paths: readonly string[], opts?: { root?: string }): Promise<string[]> {
+    const root = opts?.root;
+    const key = changesViewKey(sessionId, root);
+    const api = getClientApi();
+    const changed = await Promise.all(
+      paths.map(async (path) => {
+        const readPath = root === undefined ? path : resolveLocalPath(root, path);
+        const file = await api.readFile(sessionId, { path: readPath, length: 1 }).catch(() => null);
+        if (file === null) return null;
+        const memoKey = `${key}\0${path}`;
+        if (fileEtags.get(memoKey) === file.etag) return null;
+        fileEtags.set(memoKey, file.etag);
+        return path;
+      }),
+    );
+    return changed.filter((path): path is string => path !== null);
+  }
+
   function disposeSession(sessionId: string): void {
     const prefix = `${sessionId}\0`;
     for (const [key, controller] of viewControllers) {
@@ -468,6 +548,11 @@ export function useChanges() {
         diffControllers.delete(key);
       }
     }
+    for (const map of [summaryMemo, fileEtags]) {
+      for (const key of map.keys()) {
+        if (key.startsWith(prefix)) map.delete(key);
+      }
+    }
     store.$resetSession(sessionId);
   }
 
@@ -478,6 +563,8 @@ export function useChanges() {
     loadChangeDiff,
     selectScope,
     refreshChanges,
+    probeChanges,
+    probeFileChanges,
     disposeSession,
   };
 }

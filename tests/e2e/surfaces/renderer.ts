@@ -945,38 +945,38 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const verb = 'expectGitChanges()';
     const panel = this.page.getByRole('complementary', { name: DETAIL_PANEL });
     const tab = panel.getByRole('tab', { name: CHANGES_TAB, exact: true });
-    if ((await tab.count()) > 0) {
-      throw new Error(`${verb} opens the Changes view itself to make it read the working tree again, but a Changes tab is already open.\n${await this.describe()}`);
+    const selected = panel.getByRole('tab', { name: CHANGES_TAB, exact: true, selected: true });
+    if ((await selected.count()) === 0) {
+      if ((await tab.count()) > 0) {
+        await this.press(verb, CHANGES_TAB, tab.first());
+      } else {
+        await this.focusComposer(verb);
+        await this.page.keyboard.press(CHANGES_SHORTCUT);
+      }
+      await this.wait('the Changes tab to open', async () => ((await selected.count()) > 0 ? true : undefined));
     }
-    await this.focusComposer(verb);
-    await this.page.keyboard.press(CHANGES_SHORTCUT);
+    const wanted = wantedGitList(files);
+    let shown: GitListReading | undefined;
     try {
-      await this.wait('the Changes tab to open', async () => ((await panel.getByRole('tab', { name: CHANGES_TAB, exact: true, selected: true }).count()) > 0 ? true : undefined));
-      const wanted = wantedGitList(files);
-      let shown: GitListReading | undefined;
-      try {
-        await until(
-          `the Changes view to show ${describeGitList(wanted)}`,
-          async () => {
-            shown = await this.gitListReading(panel);
-            return JSON.stringify(shown) === JSON.stringify(wanted) ? true : undefined;
-          },
-          { timeoutMs: TIMEOUTS.wait },
-        );
-      } catch (cause) {
-        if (!(cause instanceof WaitTimeoutError)) throw cause;
-        const reading = shown === undefined ? 'nothing' : describeGitList(shown);
-        throw new Error(`${verb} wanted the Changes view to show ${describeGitList(wanted)}, but it shows ${reading}.\n${await this.describe()}`, { cause });
-      }
-      for (const [path, change] of Object.entries(files)) {
-        const card = panel.locator(`${CHANGES_FILE}[data-path=${JSON.stringify(path)}]`);
-        await card.scrollIntoViewIfNeeded({ timeout: TIMEOUTS.wait });
-        const expand = card.getByRole('button', { name: `${CHANGES_EXPAND} ${path.split('/').at(-1) ?? path}`, exact: true, expanded: false });
-        if ((await expand.count()) > 0) await this.press(verb, CHANGES_EXPAND, expand);
-        await this.expectDiff(verb, `the Changes diff of ${JSON.stringify(path)}`, card, path, change, cardChangesShown);
-      }
-    } finally {
-      if ((await tab.count()) > 0) await this.press(verb, CLOSE_TAB, this.panelTabClose(tab.first()));
+      await until(
+        `the Changes view to show ${describeGitList(wanted)}`,
+        async () => {
+          shown = await this.gitListReading(panel);
+          return JSON.stringify(shown) === JSON.stringify(wanted) ? true : undefined;
+        },
+        { timeoutMs: TIMEOUTS.wait },
+      );
+    } catch (cause) {
+      if (!(cause instanceof WaitTimeoutError)) throw cause;
+      const reading = shown === undefined ? 'nothing' : describeGitList(shown);
+      throw new Error(`${verb} wanted the Changes view to show ${describeGitList(wanted)}, but it shows ${reading}.\n${await this.describe()}`, { cause });
+    }
+    for (const [path, change] of Object.entries(files)) {
+      const card = panel.locator(`${CHANGES_FILE}[data-path=${JSON.stringify(path)}]`);
+      await card.scrollIntoViewIfNeeded({ timeout: TIMEOUTS.wait });
+      const expand = card.getByRole('button', { name: `${CHANGES_EXPAND} ${path.split('/').at(-1) ?? path}`, exact: true, expanded: false });
+      if ((await expand.count()) > 0) await this.press(verb, CHANGES_EXPAND, expand);
+      await this.expectDiff(verb, `the Changes diff of ${JSON.stringify(path)}`, card, path, change, cardChangesShown);
     }
   }
 

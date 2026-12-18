@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, inject, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { EmptyState, focusMenuContainerItem, Icon, IconButton, Menu, MenuItem, Spinner } from '@moonshot-ai/app-ui';
 import { copyTextToClipboard, isWindowsPath, normalizeRelativePath, pathRelativeTo, resolveLocalPath } from '@moonshot-ai/app-core/lib';
@@ -51,6 +51,8 @@ const {
   loadChanges,
   loadChangeDiff,
   refreshChanges,
+  probeChanges,
+  probeFileChanges,
 } = useChanges();
 const openInService = inject(OpenInServiceKey, undefined);
 
@@ -146,6 +148,85 @@ watch(
 function diffFor(path: string) {
   const id = view.value ? changesScopeId(view.value) : 'uncommitted';
   return store.diffOf(store.diffCacheKey(viewKey.value, id, path));
+}
+
+const PROBE_INTERVAL_MS = 1500;
+const PROBE_MAX_FILES = 8;
+let probeTimer: ReturnType<typeof setTimeout> | null = null;
+let probeActive = false;
+
+function panelShown(): boolean {
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return false;
+  const el = panelEl.value;
+  return el !== undefined && el.isConnected && el.getClientRects().length > 0;
+}
+
+function stopProbing(): void {
+  probeActive = false;
+  if (probeTimer) clearTimeout(probeTimer);
+  probeTimer = null;
+}
+
+function scheduleProbe(delay = PROBE_INTERVAL_MS): void {
+  if (probeTimer) clearTimeout(probeTimer);
+  probeTimer = probeActive ? setTimeout(() => void runProbe(), delay) : null;
+}
+
+function onScreenWorktreeFiles(): ChangeFileSummary[] {
+  const list = listEl.value;
+  if (!list || (scope.value !== 'uncommitted' && scope.value !== 'unstaged')) return [];
+  const top = list.scrollTop;
+  const bottom = top + list.clientHeight;
+  const byPath = new Map(files.value.map((file) => [file.path, file]));
+  const shown: ChangeFileSummary[] = [];
+  for (const card of list.querySelectorAll<HTMLElement>('.cfc[data-path]')) {
+    if (card.offsetTop >= bottom) break;
+    if (card.offsetTop + card.offsetHeight <= top) continue;
+    const file = byPath.get(card.dataset.path ?? '');
+    if (!file || file.status === 'deleted' || store.isFileCollapsed(viewKey.value, file.path)) continue;
+    shown.push(file);
+    if (shown.length >= PROBE_MAX_FILES) break;
+  }
+  return shown;
+}
+
+async function runProbe(): Promise<void> {
+  probeTimer = null;
+  const sessionId = props.sessionId;
+  if (sessionId && panelShown()) {
+    try {
+      const reloaded = await probeChanges(sessionId, { root: props.root });
+      const onScreen = reloaded ? [] : onScreenWorktreeFiles();
+      if (onScreen.length > 0) {
+        const changed = new Set(await probeFileChanges(sessionId, onScreen.map((file) => file.path), { root: props.root }));
+        for (const file of onScreen) {
+          if (changed.has(file.path)) requestFileDiff(file, true);
+        }
+      }
+    } catch {
+    }
+  }
+  if (probeActive && !probeTimer) scheduleProbe();
+}
+
+function startProbing(): void {
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+  probeActive = true;
+  scheduleProbe();
+}
+
+function probeNow(): void {
+  if (!probeActive) return;
+  scheduleProbe(0);
+}
+
+function onVisibilityChange(): void {
+  if (document.visibilityState === 'hidden') {
+    stopProbing();
+    return;
+  }
+  startProbing();
+  probeNow();
 }
 
 function requestFileDiff(file: ChangeFileSummary, force = false, contextLines?: number): void {
@@ -446,7 +527,12 @@ const repoWebUrl = computed(() => {
 });
 
 onMounted(() => {
-  if (typeof window !== 'undefined') window.addEventListener('keydown', onWindowKeydown, true);
+  if (typeof window !== 'undefined') {
+    window.addEventListener('keydown', onWindowKeydown, true);
+    window.addEventListener('focus', probeNow);
+  }
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibilityChange);
+  startProbing();
   const savedTop = props.sessionId ? store.scrollTopOf(viewKey.value) : 0;
   if (savedTop > 0) {
     void nextTick(() => {
@@ -454,9 +540,19 @@ onMounted(() => {
     });
   }
 });
+onActivated(() => {
+  startProbing();
+  probeNow();
+});
+onDeactivated(stopProbing);
 onBeforeUnmount(() => {
   if (props.sessionId && listEl.value) store.setScrollTop(viewKey.value, listEl.value.scrollTop);
-  if (typeof window !== 'undefined') window.removeEventListener('keydown', onWindowKeydown, true);
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('keydown', onWindowKeydown, true);
+    window.removeEventListener('focus', probeNow);
+  }
+  if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibilityChange);
+  stopProbing();
   if (toastTimer) clearTimeout(toastTimer);
   if (scrollRaf) cancelAnimationFrame(scrollRaf);
 });
