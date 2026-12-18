@@ -16,6 +16,7 @@ const WINDOWS_PROCESS_QUERY = [
   'Get-CimInstance Win32_Process | ForEach-Object {',
   '[pscustomobject]@{ pid = [int]$_.ProcessId; parent = [int]$_.ParentProcessId;',
   "started = if ($_.CreationDate) { [string]$_.CreationDate.ToFileTimeUtc() } else { '0' };",
+  'executable = $_.ExecutablePath;',
   'command = if ($_.CommandLine) { $_.CommandLine } else { $_.Name } } } | ConvertTo-Json -Compress',
 ].join(' ');
 
@@ -25,14 +26,17 @@ export interface ProcessEntry {
   readonly group?: number;
   readonly started: string;
   readonly command: string;
+  readonly executable?: string;
 }
 
 export interface LeftoverOptions {
   readonly timeoutMs?: number;
+  readonly onListing?: (table: readonly ProcessEntry[], survivors: readonly ProcessEntry[]) => void;
+  readonly describe?: (entry: ProcessEntry) => string;
 }
 
-export async function listProcesses(): Promise<readonly ProcessEntry[]> {
-  return process.platform === 'win32' ? listWindowsProcesses() : listPosixProcesses();
+export async function listProcesses(timeoutMs: number = TIMEOUTS.server): Promise<readonly ProcessEntry[]> {
+  return process.platform === 'win32' ? listWindowsProcesses(timeoutMs) : listPosixProcesses();
 }
 
 export function processTree(root: number, table: readonly ProcessEntry[]): readonly ProcessEntry[] {
@@ -42,17 +46,22 @@ export function processTree(root: number, table: readonly ProcessEntry[]): reado
   );
 }
 
-export async function childProcessTree(child: number | undefined): Promise<readonly ProcessEntry[]> {
+export async function childProcessTree(child: number | undefined, onListing?: LeftoverOptions['onListing']): Promise<readonly ProcessEntry[]> {
   if (child === undefined) return [];
   const table = await listProcesses();
   const root = table.find((entry) => entry.pid === child);
-  if (root === undefined) return [];
+  if (root === undefined) {
+    onListing?.(table, []);
+    return [];
+  }
   if (root.parent !== process.pid) {
     throw new TestkitError(
       `Process ${child} is not a child of this test process (its parent is ${root.parent}), so the processes it starts cannot be told apart from the rest of the machine: ${describeProcess(root)}`,
     );
   }
-  return processTree(child, table);
+  const tree = processTree(child, table);
+  onListing?.(table, tree);
+  return tree;
 }
 
 export async function processesLeftBehind(tree: readonly ProcessEntry[], options: LeftoverOptions = {}): Promise<readonly ProcessEntry[]> {
@@ -63,7 +72,9 @@ export async function processesLeftBehind(tree: readonly ProcessEntry[], options
     await until(
       'the processes the product started to exit',
       async () => {
-        survivors = follow(await listProcesses());
+        const table = await listProcesses();
+        survivors = follow(table);
+        options.onListing?.(table, survivors);
         return survivors.length === 0;
       },
       { timeoutMs: options.timeoutMs ?? TIMEOUTS.wait, intervalMs: process.platform === 'win32' ? 1_000 : 200 },
@@ -87,19 +98,19 @@ export function trackProcesses(tree: readonly ProcessEntry[]): (table: readonly 
   };
 }
 
-export async function stopProcesses(entries: readonly ProcessEntry[]): Promise<void> {
+export async function stopProcesses(entries: readonly ProcessEntry[], describe = describeProcess): Promise<void> {
   if (entries.length === 0) return;
   const wanted = new Set(entries.map(identity));
-  const failures = (await listProcesses()).flatMap((entry) => (wanted.has(identity(entry)) ? forceStop(entry) : []));
+  const failures = (await listProcesses()).flatMap((entry) => (wanted.has(identity(entry)) ? forceStop(entry, describe) : []));
   if (failures.length > 0) throw new TestkitError(`Could not stop ${failures.length} process(es):\n${failures.join('\n')}`);
 }
 
 export async function stopLeftoverProcesses(tree: readonly ProcessEntry[], options?: LeftoverOptions): Promise<string | undefined> {
   const left = await processesLeftBehind(tree, options);
   if (left.length === 0) return undefined;
-  const listed = left.map((entry) => `- ${describeProcess(entry)}`).join('\n');
+  const listed = left.map((entry) => `- ${(options?.describe ?? describeProcess)(entry)}`).join('\n');
   try {
-    await stopProcesses(left);
+    await stopProcesses(left, options?.describe);
     return `${left.length} process(es); the test stopped them:\n${listed}`;
   } catch (error) {
     return `${left.length} process(es):\n${listed}\n${error instanceof Error ? error.message : String(error)}`;
@@ -143,12 +154,12 @@ function startedNoEarlier(child: ProcessEntry, parent: ProcessEntry): boolean {
   return BigInt(child.started) >= BigInt(parent.started);
 }
 
-function forceStop(entry: ProcessEntry): string[] {
+function forceStop(entry: ProcessEntry, describe: (entry: ProcessEntry) => string): string[] {
   try {
     process.kill(entry.pid, 'SIGKILL');
     return [];
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'ESRCH' ? [] : [`- ${describeProcess(entry)}: ${String(error)}`];
+    return (error as NodeJS.ErrnoException).code === 'ESRCH' ? [] : [`- ${describe(entry)}: ${String(error)}`];
   }
 }
 
@@ -171,18 +182,23 @@ function posixEntry(line: string): ProcessEntry[] {
   return [{ pid, parent, group, started: fields.slice(POSIX_FIXED_FIELDS, startEnd).join(' '), command: fields.slice(startEnd).join(' ') }];
 }
 
-async function listWindowsProcesses(): Promise<readonly ProcessEntry[]> {
+async function listWindowsProcesses(timeoutMs: number): Promise<readonly ProcessEntry[]> {
   const encoded = Buffer.from(WINDOWS_PROCESS_QUERY, 'utf16le').toString('base64');
   const { stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
     maxBuffer: LISTING_BUFFER,
-    timeout: TIMEOUTS.server,
+    timeout: timeoutMs,
     windowsHide: true,
   });
   const parsed: unknown = JSON.parse(stdout);
   const records: readonly unknown[] = Array.isArray(parsed) ? parsed : [parsed];
   return records.flatMap((record) => {
-    const { pid, parent, started, command } = record as Record<string, unknown>;
+    const { pid, parent, started, command, executable } = record as Record<string, unknown>;
     if (typeof pid !== 'number' || typeof parent !== 'number') return [];
-    return [{ pid, parent, started: typeof started === 'string' ? started : '0', command: typeof command === 'string' ? command : '' }];
+    return [{
+      pid, parent,
+      started: typeof started === 'string' ? started : '0',
+      command: typeof command === 'string' ? command : '',
+      ...(typeof executable === 'string' ? { executable } : {}),
+    }];
   });
 }

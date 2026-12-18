@@ -1,0 +1,128 @@
+import { FileOwnerError, type ProcessEntry } from '@moonshot-ai/testkit/fixtures';
+import { expect, test } from '@playwright/test';
+
+import type { DesktopShutdown } from '../support/desktop-shutdown';
+import { WindowsDesktop, type DesktopCleanup } from '../support/windows-desktop';
+
+const home = 'D:\\automation 测\\private-case';
+const image = home + '\\user-data\\windows-bash\\' + 'a'.repeat(64) + '\\usr\\bin\\bash.exe';
+const shell: ProcessEntry = { pid: 5804, parent: 55, started: '123450', command: 'bash -c very-secret-command', executable: image };
+const locked = Object.assign(new Error('held'), { code: 'EPERM', path: image });
+const exit: DesktopShutdown = {
+  launch: 1, exitCode: 0, signal: null, exitMs: 110, pipesReleasedMs: 20_135,
+  processCloseMs: 20_139, context: 'pending', contextMs: null, observedMs: 40_509,
+};
+
+function failedRemoval(reason: Error) {
+  return {
+    remove: async (notify?: (error: NodeJS.ErrnoException) => void) => {
+      notify?.(locked);
+      throw reason;
+    },
+  };
+}
+
+test('a shell outliving its parent keeps the identity captured before Stop', async () => {
+  const launcher = { pid: 55, parent: process.pid, command: 'secret-launcher', started: '101' };
+  let table = [launcher, shell];
+  const tracker = new WindowsDesktop(home, async () => [{ pid: shell.pid, started: '123459' }], async () => table);
+  await tracker.sample(1, 'before-stop', launcher.pid, 9);
+  table = [shell];
+  await tracker.sample(1, 'after-stop', launcher.pid, 9);
+  tracker.listing(1, 'before-close')(table, []);
+  tracker.observeExit(1, 'after-exit').onListing(table, []);
+  const failure = new Error('unlink failed');
+  let captured: DesktopCleanup | undefined;
+  await expect(tracker.finish(() => tracker.remove(failedRemoval(failure), 1), [exit], async report => { captured = report; })).rejects.toBe(failure);
+  expect(captured?.samples.map(sample => sample.shells[0]?.source)).toEqual(['tree', 'earlier', 'earlier', 'earlier', 'earlier']);
+  expect(captured?.firstFailure).toMatchObject({ code: 'EPERM', status: 'queried', image: 'bash.exe', owners: [{ pid: 5804, started: '123459', observed: true }] });
+  expect(captured).toMatchObject({ pending: [1], home: 'failed' });
+  expect(JSON.stringify(captured)).not.toMatch(/very-secret|private-case|secret-launcher/);
+});
+
+test('a missing parent, a recycled PID and an unknown start time do not prove ancestry', () => {
+  const tracker = new WindowsDesktop(home);
+  tracker.listing(1, 'running')([shell], [shell]);
+  tracker.listing(1, 'after-stop')([{ ...shell, started: '123460' }], []);
+  tracker.listing(2, 'running')([{ ...shell, started: '0' }], [{ ...shell, started: '0' }]);
+  tracker.listing(2, 'after-exit')([{ ...shell, pid: 123 }], []);
+  expect(tracker.report([]).samples.map(sample => sample.shells[0]?.source)).toEqual(['tree', 'path', 'path', 'path']);
+});
+
+test('only a bundled runtime in this isolated home counts, never a matching command line', () => {
+  const tracker = new WindowsDesktop(home);
+  const paths = [image.replace(home, home + '-other'), image.replace('usr', '..'), 'C:\\Git\\bin\\bash.exe', 'bash.exe', image.replace('bash.exe', 'bash.exe.old')];
+  const rows = paths.map(executable => ({ ...shell, command: image, executable }));
+  tracker.listing(1, 'running')(rows, rows);
+  tracker.listing(1, 'after-stop')([{ ...shell, executable: image.toUpperCase() }], []);
+  expect(tracker.report([]).samples.map(sample => sample.shells.length)).toEqual([0, 1]);
+});
+
+test('a recovered lock keeps its first observation, without leaking data or trusting a reused PID', async () => {
+  let calls = 0;
+  const tracker = new WindowsDesktop(home, async () => {
+    calls++;
+    return [{ pid: shell.pid, started: '123460' }];
+  }, async () => [shell]);
+  await tracker.remove({ remove: async notify => {
+    notify?.(locked);
+    notify?.(Object.assign(new Error('busy'), { code: 'EBUSY', path: image }));
+  } }, 1);
+  expect(calls).toBe(1);
+  expect(tracker.report([])).toMatchObject({
+    home: 'removed',
+    firstFailure: { code: 'EPERM', status: 'queried', owners: [{ pid: 5804, observed: false }] },
+  });
+});
+
+test('a file outside the test home is never sent to Restart Manager', async () => {
+  let calls = 0;
+  const tracker = new WindowsDesktop(home, async () => { calls++; return []; }, async () => []);
+  await tracker.remove({ remove: async notify => notify?.(Object.assign(new Error('held'), { code: 'EPERM', path: image.replace(home, home + '2') })) }, 1);
+  expect(calls).toBe(0);
+  expect(tracker.report([]).firstFailure?.status).toBe('outside-home');
+});
+
+for (const status of ['unavailable', 'timeout', 'queried'] as const) {
+  test(`the removal error survives a lock lookup with status ${status}`, async () => {
+    const failure = new Error('unlink failed');
+    const tracker = new WindowsDesktop(home, async () => {
+      if (status === 'queried') return [];
+      if (status === 'timeout') throw new FileOwnerError('query', 'timeout');
+      throw new Error('secret-probe-output');
+    }, async () => { throw new Error('private diagnostics'); });
+    await expect(tracker.remove(failedRemoval(failure), 1)).rejects.toBe(failure);
+    expect(tracker.report([])).toMatchObject({
+      home: 'failed', samples: [{ phase: 'remove', unavailable: true }], firstFailure: { status, owners: [] },
+    });
+    expect(JSON.stringify(tracker.report([]))).not.toContain('secret');
+  });
+}
+
+test('an unresolved close cannot turn green even after the directory was removed', async () => {
+  const tracker = new WindowsDesktop(home);
+  const reports: DesktopCleanup[] = [];
+  const done = { ...exit, launch: 2, context: 'fulfilled' as const, contextMs: 20_598 };
+  await expect(tracker.finish(() => tracker.remove({ remove: async () => {} }, 2), [exit, done], async report => { reports.push(report); }))
+    .rejects.toThrow('still pending after pipe release on Desktop launch 1');
+  expect(reports[0]).toMatchObject({ home: 'removed', pending: [1] });
+});
+
+test('a completed late close after releasing inherited pipes still passes', async () => {
+  const tracker = new WindowsDesktop(home);
+  await tracker.finish(() => tracker.remove({ remove: async () => {} }, 1),
+    [{ ...exit, context: 'fulfilled', contextMs: 20_598 }], async report => {
+      expect(report).toEqual({ home: 'removed', pending: [], samples: [] });
+    });
+});
+
+test('cleanup evidence cannot replace an earlier failure even if attaching fails', async () => {
+  const tracker = new WindowsDesktop(home);
+  const primary = new Error('first failure');
+  let captured: DesktopCleanup | undefined;
+  await expect(tracker.finish(async () => { throw primary; }, [exit], async report => {
+    captured = report;
+    throw new Error('attachment unavailable');
+  })).rejects.toBe(primary);
+  expect(captured?.home).toBe('retained');
+});

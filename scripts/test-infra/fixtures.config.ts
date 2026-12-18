@@ -7,7 +7,7 @@ import { kimiCodeProjects } from '../../apps/kimi-code/vitest.projects';
 export default defineConfig({
   test: {
     projects: [
-      { test: { name: 'fixture-contracts', include: ['scripts/test-infra/fixtures.spec.ts'], setupFiles: ['packages/testkit/test/setup.ts'] } },
+      { test: { name: 'fixture-contracts', include: ['scripts/test-infra/fixtures.spec.ts', 'scripts/test-infra/windows-cleanup.spec.ts'], setupFiles: ['packages/testkit/test/setup.ts'] } },
       ...kimiCodeProjects.map(project => ({
         ...project,
         test: {
