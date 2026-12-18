@@ -138,6 +138,7 @@ const ROUTES = {
   addProvider: 'local',
   updateProvider: 'local',
   deleteProvider: 'local',
+  deleteProviderRegistry: 'local',
   refreshProvider: 'local',
   refreshAllProviders: 'local',
   refreshOAuthProviderModels: 'local',

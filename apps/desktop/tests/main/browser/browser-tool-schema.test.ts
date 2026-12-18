@@ -59,18 +59,18 @@ const MINIMAL_PARAMETERS: Record<BrowserOperation, Record<string, unknown>> = {
 };
 
 const ALTERNATIVE_REQUESTS = [
-  { ...base, operation: 'browser.create_tab', url: 'https://example.com/' },
-  { ...base, operation: 'browser.create_tab', query: 'biomap company' },
-  { ...base, operation: 'tab.set_device_mode', tabId: 'tab-1', device: { enabled: true, profileId: 'iphone-16', orientation: 'portrait', scaleMode: 'fixed', scale: 0.5 } },
-  { ...base, operation: 'tab.set_device_mode', tabId: 'tab-1', device: { enabled: true, profileId: 'responsive', orientation: 'landscape', width: 844, height: 390, scaleMode: 'fit' } },
-  { ...base, operation: 'page.wait_for', tabId: 'tab-1', condition: { kind: 'element', locator: { role: 'button', name: 'Save' }, state: 'visible' }, timeoutMs: 5000, stableForMs: 200 },
-  { ...base, operation: 'page.wait_for', tabId: 'tab-1', condition: { kind: 'text', text: 'Saved', match: 'contains', state: 'present' } },
-  { ...base, operation: 'page.text.snapshot', tabId: 'tab-1', scope: { kind: 'element', snapshotId: 'elements-1', ref: 'e1' }, maxChars: 4096 },
-  { ...base, operation: 'page.text.snapshot', tabId: 'tab-1', cursor: 'cursor-1' },
-  { ...base, operation: 'page.elements.snapshot', tabId: 'tab-1', scope: { kind: 'document' }, filter: { role: 'button' }, limit: 20 },
-  { ...base, operation: 'page.elements.snapshot', tabId: 'tab-1', cursor: 'cursor-1' },
-  { ...base, operation: 'page.visual.click', tabId: 'tab-1', snapshotId: 'visual-1', x: 1, y: 2, button: 'right', clickCount: 2 },
-  { ...base, operation: 'page.element.select_option', tabId: 'tab-1', snapshotId: 'elements-1', ref: 'e1', label: 'Medium' },
+  { variant: 'URL', request: { ...base, operation: 'browser.create_tab', url: 'https://example.com/' } },
+  { variant: 'query', request: { ...base, operation: 'browser.create_tab', query: 'biomap company' } },
+  { variant: 'device profile', request: { ...base, operation: 'tab.set_device_mode', tabId: 'tab-1', device: { enabled: true, profileId: 'iphone-16', orientation: 'portrait', scaleMode: 'fixed', scale: 0.5 } } },
+  { variant: 'responsive size', request: { ...base, operation: 'tab.set_device_mode', tabId: 'tab-1', device: { enabled: true, profileId: 'responsive', orientation: 'landscape', width: 844, height: 390, scaleMode: 'fit' } } },
+  { variant: 'element condition', request: { ...base, operation: 'page.wait_for', tabId: 'tab-1', condition: { kind: 'element', locator: { role: 'button', name: 'Save' }, state: 'visible' }, timeoutMs: 5000, stableForMs: 200 } },
+  { variant: 'text condition', request: { ...base, operation: 'page.wait_for', tabId: 'tab-1', condition: { kind: 'text', text: 'Saved', match: 'contains', state: 'present' } } },
+  { variant: 'element scope', request: { ...base, operation: 'page.text.snapshot', tabId: 'tab-1', scope: { kind: 'element', snapshotId: 'elements-1', ref: 'e1' }, maxChars: 4096 } },
+  { variant: 'cursor', request: { ...base, operation: 'page.text.snapshot', tabId: 'tab-1', cursor: 'cursor-1' } },
+  { variant: 'document scope', request: { ...base, operation: 'page.elements.snapshot', tabId: 'tab-1', scope: { kind: 'document' }, filter: { role: 'button' }, limit: 20 } },
+  { variant: 'cursor', request: { ...base, operation: 'page.elements.snapshot', tabId: 'tab-1', cursor: 'cursor-1' } },
+  { variant: 'right double click', request: { ...base, operation: 'page.visual.click', tabId: 'tab-1', snapshotId: 'visual-1', x: 1, y: 2, button: 'right', clickCount: 2 } },
+  { variant: 'label', request: { ...base, operation: 'page.element.select_option', tabId: 'tab-1', snapshotId: 'elements-1', ref: 'e1', label: 'Medium' } },
 ];
 
 const advertisedProperties = BROWSER_RUN_TOOL_SCHEMA.properties;
@@ -122,7 +122,7 @@ describe('Advertised browser run tool schema', () => {
     expect(advertised.valid, advertised.valid ? '' : advertised.errorMessage).toBe(true);
   });
 
-  it.each(ALTERNATIVE_REQUESTS)('accepts the alternative shape of $operation in both layers', request => {
+  it.each(ALTERNATIVE_REQUESTS)('accepts $request.operation with $variant in both layers', ({ request }) => {
     expect(asBrowserRunRequest(request)).toEqual(request);
     const advertised = validate(request);
     expect(advertised.valid, advertised.valid ? '' : advertised.errorMessage).toBe(true);

@@ -118,6 +118,7 @@ selfTest('expectApproval', {
         model.script(edit({ path: 'b.txt', old_string: 'old', new_string: 'new' }), say('I left b.txt alone.'));
         await product.send('Change old to new in b.txt.');
         await expect(product.expectApproval({ name: 'Write', target: 'b.txt' })).rejects.toThrow('does not show');
+        await product.expectApproval({ name: 'Edit', target: 'b.txt' });
         await product.reject();
         await product.waitIdle();
         await product.expectTool({ name: 'Edit', target: 'b.txt', status: 'rejected' });
@@ -129,6 +130,7 @@ selfTest('expectApproval', {
         model.script(edit({ path: 'docs/b.txt', old_string: 'old', new_string: 'new' }), say('I left docs/b.txt alone.'));
         await product.send('Change old to new in docs/b.txt.');
         await expect(product.expectApproval({ name: 'Edit', target: 'b.txt' })).rejects.toThrow('does not show');
+        await product.expectApproval({ name: 'Edit', target: 'docs/b.txt' });
         await product.reject();
         await product.waitIdle();
         await product.expectTool({ name: 'Edit', target: 'docs/b.txt', status: 'rejected' });

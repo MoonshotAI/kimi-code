@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { modelDisplayName, providerDisplayName, subagentEffortSuffix } from '../src/lib/modelDisplay';
+import {
+  groupModelsByProvider,
+  modelDisplayName,
+  providerDisplayName,
+  subagentEffortSuffix,
+} from '../src/lib/modelDisplay';
 import type { AppModel } from '../src/api/types';
 
 const catalog: AppModel[] = [
@@ -75,5 +80,62 @@ describe('providerDisplayName', () => {
   it('keeps other provider ids unchanged', () => {
     expect(providerDisplayName('openai', t)).toBe('openai');
     expect(providerDisplayName('managed:other', t)).toBe('managed:other');
+  });
+});
+
+describe('groupModelsByProvider', () => {
+  const t = (key: string) => (key === 'providers.kimiSubscription' ? 'Kimi 订阅' : key);
+  const options = [
+    { id: 'z/2', label: 'Zeta 2', provider: 'zeta' },
+    { id: 'm/2', label: 'Kimi K2 Highspeed', provider: 'managed:kimi-code' },
+    { id: 'a/1', label: 'Alpha 1', provider: 'alpha' },
+    { id: 'm/1', label: 'Kimi K2', provider: 'managed:kimi-code' },
+    { id: 'b/1', label: 'Beta 1', provider: 'beta' },
+  ];
+  const providers = [
+    { id: 'zeta', displayName: 'Zeta' },
+    { id: 'beta', displayName: 'A Beta Gateway' },
+    { id: 'alpha', displayName: 'Alpha' },
+  ];
+
+  it('pins the Kimi subscription provider first and sorts other providers by display name', () => {
+    const groups = groupModelsByProvider(options, t, providers);
+    expect(groups.map((group) => group.provider)).toEqual([
+      'managed:kimi-code',
+      'beta',
+      'alpha',
+      'zeta',
+    ]);
+    expect(groups[0]?.options.map((option) => option.label)).toEqual(['Kimi K2', 'Kimi K2 Highspeed']);
+  });
+
+  it('falls back to provider ids when no display names are registered', () => {
+    expect(groupModelsByProvider(options, t).map((group) => group.provider)).toEqual([
+      'managed:kimi-code',
+      'alpha',
+      'beta',
+      'zeta',
+    ]);
+    expect(groupModelsByProvider([options[0]!, options[2]!], t).map((group) => group.provider)).toEqual([
+      'alpha',
+      'zeta',
+    ]);
+  });
+
+  it('keeps configured providers with no models as empty groups in display-name order', () => {
+    const withEmpty = [
+      ...providers,
+      { id: 'managed:kimi-code', displayName: '' },
+      { id: 'a-empty', displayName: 'A Empty Gateway' },
+    ];
+    const groups = groupModelsByProvider(options, t, withEmpty);
+    expect(groups.map((group) => group.provider)).toEqual([
+      'managed:kimi-code',
+      'beta',
+      'a-empty',
+      'alpha',
+      'zeta',
+    ]);
+    expect(groups[2]?.options).toEqual([]);
   });
 });

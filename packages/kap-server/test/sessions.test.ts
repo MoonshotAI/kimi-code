@@ -82,6 +82,8 @@ import {
   type ScopeSeed,
 } from '@moonshot-ai/agent-core-v2';
 import { ISessionLockService } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
+import { IAtomicDocumentStore } from '@moonshot-ai/agent-core-v2/persistence/interface/atomicDocumentStore';
+import { drainSessionMetadataWrites } from '@moonshot-ai/agent-core-v2/session/sessionMetadata/sessionMetadataService';
 import { IHostProcessService, type IHostProcess } from '@moonshot-ai/agent-core-v2/os/interface/hostProcess';
 import { FakeEnvironment } from '@moonshot-ai/agent-core-v2/environment/fakeEnvironment';
 import { TurnEnded, TurnPrompt, TurnSteer } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
@@ -565,7 +567,7 @@ describe('server-v2 /api/v1/sessions', () => {
       { cwd: '/projects/b', metadata: { cwd: '/projects/a' } },
       'cwd (/projects/b) must equal metadata.cwd (/projects/a)',
     ],
-  ])('rejects create when %s disagrees with the other workspace root field (40001)', async (path, request, message) => {
+  ])('rejects create when %s disagrees with the other workspace root field in %j (40001)', async (path, request, message) => {
     const { body } = await postJson<null>('/api/v1/sessions', request);
     expect(body.code).toBe(40001);
     expect(body.details?.[0]).toEqual({ path, message });
@@ -5069,18 +5071,28 @@ describe('POST /api/v1/sessions/{id}:wait and live turns buffer flush', () => {
         toolName: 'Bash',
         action: 'run',
         display: { command: 'echo ok' },
+        approvalDetail: { outcome: 'escalated', risk: 'medium', reason: 'Scope needs confirmation.' },
       },
       tags: { agentId: 'main', sessionId: sid, toolCallId: 'tc_wait_1' },
     });
 
     const approvalWait = (await (await approvalWaitPromise).json()) as Envelope<{
       session: SessionWire;
-      pending_interactions: Array<{ interaction_id: string; kind: string }>;
+      pending_interactions: Array<{
+        interaction_id: string;
+        kind: string;
+        request?: { approval_detail?: unknown };
+      }>;
       timed_out: boolean;
     }>;
     expect(approvalWait.code).toBe(0);
     expect(approvalWait.data.timed_out).toBe(false);
     expect(approvalWait.data.pending_interactions.map((i) => i.interaction_id)).toEqual([parked.id]);
+    expect(approvalWait.data.pending_interactions[0]?.request?.approval_detail).toEqual({
+      outcome: 'escalated',
+      risk: 'medium',
+      reason: 'Scope needs confirmation.',
+    });
 
     await fetch(`${base}/api/v1/sessions/${sid}/interactions/${parked.id}`, {
       method: 'POST',
@@ -5476,6 +5488,36 @@ kapTest('a session with no default model opens with no displayed model and a mod
     modelFrames.findIndex((frame) => frame['type'] === 'notice'),
   );
   await channel.close();
+});
+
+kapTest('lists a quick turn prompt as the session title before its metadata write reaches the disk', { timeout: 30_000 }, async ({ kap, model }) => {
+  const { id } = await kap.createSession();
+  const main = await ensureMainAgent(getLiveSessionById(kap.server.core.accessor, id)!);
+  await drainSessionMetadataWrites();
+  const store = kap.server.core.accessor.get(IAtomicDocumentStore);
+  const set = store.set.bind(store);
+  let releaseWrites!: () => void;
+  const writesReleased = new Promise<void>((resolve) => {
+    releaseWrites = resolve;
+  });
+  store.set = async (...args: Parameters<typeof store.set>) => {
+    if (args[1] === 'state.json') await writesReleased;
+    return set(...args);
+  };
+  try {
+    model.script(say('Done.'));
+    await kap.prompt(id, 'Quick question.');
+    await vi.waitFor(() => {
+      expect(model.requests('main').map((request) => request.state)).toEqual(['finished']);
+      expect(main.accessor.get(IAgentLoopService).snapshot()).toMatchObject({ state: 'idle', hasPendingRequests: false });
+    });
+
+    const page = await kap.rest.get<PageWire>('/api/v1/sessions');
+    expect(page.items.find((item) => item.id === id)).toMatchObject({ title: 'Quick question.', last_prompt: 'Quick question.' });
+  } finally {
+    store.set = set;
+    releaseWrites();
+  }
 });
 
 kapTest('reports the outcome of the last turn in the session frame that archives a session', { timeout: 30_000 }, async ({ kap, model }) => {

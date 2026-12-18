@@ -20,7 +20,6 @@ import {
   ISessionMetadata,
   ISessionSkillCatalog,
   isUserActivatableSkillType,
-  promptMetadataTextFromContentParts,
   ProfileError,
   type ContextMessage,
   type PromptOrigin,
@@ -30,7 +29,7 @@ import {
   ISessionContext,
   reloadOnStale,
   resumeSessionById,
-  applyPromptMetadataUpdate,
+  recordPromptVisibility,
   Error2,
   ErrorCodes,
   isError2,
@@ -99,6 +98,8 @@ const promptParamsSchema = z.object({
 });
 
 const validationDetailsSchema = z.array(z.object({ path: z.string(), message: z.string() }));
+
+export const PROMPT_BODY_MAX_BYTES = 8 * 1024 * 1024;
 
 async function resolveSession(core: Scope, sessionId: string): Promise<ISessionScopeHandle> {
   const session = await resumeSessionById(core.accessor, sessionId);
@@ -240,6 +241,7 @@ export function registerPromptsRoutes(app: PromptRouteHost, core: Scope, convers
     [ErrorCode.AUTH_MODEL_NOT_RESOLVED]: {},
     [ErrorCode.ENVIRONMENT_NOT_FOUND]: {},
     [ErrorCode.ENVIRONMENT_UNAVAILABLE]: {},
+    [ErrorCode.REQUEST_BODY_TOO_LARGE]: {},
     ...sessionConflictErrors,
   };
   const submitRoute = defineRoute(
@@ -258,7 +260,7 @@ export function registerPromptsRoutes(app: PromptRouteHost, core: Scope, convers
       await runSubmit(req, reply, req.params.session_id, req.params.prompt_id, req.body, false);
     },
   );
-  app.put(submitRoute.path, submitRoute.options, submitRoute.handler as Parameters<PromptRouteHost['put']>[2]);
+  app.put(submitRoute.path, { ...submitRoute.options, bodyLimit: PROMPT_BODY_MAX_BYTES }, submitRoute.handler as Parameters<PromptRouteHost['put']>[2]);
 
   const legacySubmitRoute = defineRoute(
     {
@@ -277,7 +279,7 @@ export function registerPromptsRoutes(app: PromptRouteHost, core: Scope, convers
       await runSubmit(req, reply, req.params.session_id, req.body.prompt_id, req.body, false, true);
     },
   );
-  app.post(legacySubmitRoute.path, legacySubmitRoute.options, legacySubmitRoute.handler as Parameters<PromptRouteHost['post']>[2]);
+  app.post(legacySubmitRoute.path, { ...legacySubmitRoute.options, bodyLimit: PROMPT_BODY_MAX_BYTES }, legacySubmitRoute.handler as Parameters<PromptRouteHost['post']>[2]);
 
   const directSteerRoute = defineRoute(
     {
@@ -295,7 +297,7 @@ export function registerPromptsRoutes(app: PromptRouteHost, core: Scope, convers
       await runSubmit(req, reply, req.params.session_id, req.body.prompt_id, req.body, true);
     },
   );
-  app.post(directSteerRoute.path, directSteerRoute.options, directSteerRoute.handler as Parameters<PromptRouteHost['post']>[2]);
+  app.post(directSteerRoute.path, { ...directSteerRoute.options, bodyLimit: PROMPT_BODY_MAX_BYTES }, directSteerRoute.handler as Parameters<PromptRouteHost['post']>[2]);
 
   const steerManyRoute = defineRoute(
     {
@@ -598,13 +600,6 @@ export async function runPromptSubmission(
       const parts = contentToCoreParts(resolvedContent);
       const clientMetadata = body.metadata === undefined ? undefined : [structuredClone(body.metadata)];
       if (body.skills !== undefined) {
-        if (body.agent_id !== undefined && body.agent_id !== MAIN_AGENT_ID) {
-          await applyPromptMetadataUpdate({
-            metadata: session.accessor.get(ISessionMetadata),
-            eventService: core.accessor.get(IEventService),
-            sessionId: session_id,
-          }, promptMetadataTextFromContentParts(parts, clientMetadata));
-        }
         const settlement = watchPromptSettlements(resolved.events);
         let result: PromptWithSkillsResult;
         try {
@@ -646,15 +641,14 @@ export async function runPromptSubmission(
           ...(turnId === undefined ? {} : { turn_id: turnId }),
         };
       }
-      await applyPromptMetadataUpdate({
-        metadata: session.accessor.get(ISessionMetadata),
-        eventService: core.accessor.get(IEventService),
-        sessionId: session_id,
-        clientKind:
-          body.agent_id === undefined || body.agent_id === MAIN_AGENT_ID
-            ? visibilityClientKind(clientKind ?? core.accessor.get(IBootstrapService).clientKind)
-            : undefined,
-      }, promptMetadataTextFromContentParts(parts, clientMetadata));
+      if (body.agent_id === undefined || body.agent_id === MAIN_AGENT_ID) {
+        void recordPromptVisibility({
+          metadata: session.accessor.get(ISessionMetadata),
+          eventService: core.accessor.get(IEventService),
+          sessionId: session_id,
+          clientKind: visibilityClientKind(clientKind ?? core.accessor.get(IBootstrapService).clientKind),
+        });
+      }
       const entry = {
         role: 'user' as const,
         content: parts,

@@ -56,7 +56,7 @@ jobs:
       - name: Check the discovered cases against the actual workflow matrix
         if: runner.os == 'Linux' && fromJSON(inputs.selection).drivers
         run: |
-          node --test scripts/test-infra/push-budget.test.mjs
+          node --test scripts/test-infra/push-budget.test.mjs scripts/test-infra/pr-execution.test.mjs
           node scripts/test-infra/check-catalog.mjs
       - name: Check driver evidence and recording without building the product
         if: fromJSON(inputs.selection).drivers

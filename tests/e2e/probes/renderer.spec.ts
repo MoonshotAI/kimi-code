@@ -45,6 +45,38 @@ function conversation(...turns: [string, string][]): string {
   return `${editor}<div role="list">${messages.join('')}</div>`;
 }
 
+test('settling the open session cannot settle a missing background unread mark', async ({ page }) => {
+  const driver = renderer(page);
+  await page.goto('about:blank#/sessions/A');
+  const sidebar = (mark: string) => `<aside><button>New Session</button>
+    <div data-session-id="A"><span class="t">Open</span></div>
+    <div data-session-id="B"><span class="t">Background</span>${mark}</div>
+  </aside>${conversation(['task', reply('Earlier answer')])}`;
+  await page.setContent(sidebar(''));
+
+  const observed = driver.expectSessionBadge('Background', 'unread').then(() => 'seen', String);
+  await driver.waitIdle();
+  await expect(driver.expectSessionBadge('Open', 'unread')).rejects.toThrow('but it shows no mark');
+  await page.setContent(sidebar('<span data-testid="session-unread">Unread</span>'));
+  expect(await observed).toBe('seen');
+
+  await page.goto('about:blank#/sessions/B');
+  await page.setContent(sidebar(''));
+  await driver.expectSessionBadge('Background', 'none');
+});
+
+test('hidden marks and another session cannot supply an unread badge', async ({ page }) => {
+  const driver = renderer(page);
+  await page.goto('about:blank#/sessions/A');
+  await page.setContent(`<aside><button>New Session</button>
+    <div data-session-id="A"><span class="t">Open</span><span data-testid="session-unread" hidden>Unread</span></div>
+    <div data-session-id="B"><span class="t">Other</span><span data-testid="session-unread">Unread</span></div>
+  </aside>${editor}`);
+  await expect(driver.expectSessionBadge('Open', 'unread')).rejects.toThrow('but it shows no mark');
+  await driver.expectSessionBadge('Open', 'none');
+  await driver.expectSessionBadge('Other', 'unread');
+});
+
 test('a real empty sidebar can prove the list is empty', async ({ page }) => {
   await page.setContent('<aside><button>New Session</button></aside>');
   await renderer(page).expectSessions([]);
@@ -296,4 +328,61 @@ test('worktree creation releases the send but does not complete the held prompt'
   expect(await driver.idle()).toBe(false);
   await page.setContent(conversation(['First message', reply('Now done')]));
   await driver.waitIdle();
+});
+
+test('controlGoal closes a panel once and waits for it to leave the page', async ({ page }) => {
+  await page.setContent(`
+    <button id="pill" aria-pressed="true">Goal Active</button>
+    <div class="dock-work-panel panel-goal">
+      <button onclick="document.getElementById('pill').textContent = 'Goal Paused'">Pause</button>
+      <button id="close">Close panel</button>
+    </div>
+    <output>0</output>
+    <script>
+      const panel = document.querySelector('.panel-goal');
+      const count = document.querySelector('output');
+      document.getElementById('close').onclick = () => {
+        document.getElementById('pill').setAttribute('aria-pressed', 'false');
+        count.value = String(Number(count.value) + 1);
+        if (count.value === '1') panel.animate({ opacity: [1, 0] }, 450).finished.then(() => panel.remove());
+      };
+    </script>
+  `);
+  await renderer(page).controlGoal('pause');
+  expect(await page.locator('.panel-goal').count()).toBe(0);
+  expect(await page.locator('output').textContent()).toBe('1');
+});
+
+test('controlGoal accepts a goal panel that closes itself when resumed', async ({ page }) => {
+  await page.setContent(`
+    <button id="pill" aria-pressed="true">Goal Paused</button>
+    <div class="dock-work-panel panel-goal">
+      <button id="resume">Resume</button>
+      <button onclick="document.querySelector('output').value = 'clicked'">Close panel</button>
+    </div>
+    <output>untouched</output>
+    <script>
+      document.getElementById('resume').onclick = () => {
+        const pill = document.getElementById('pill');
+        pill.textContent = 'Goal Active';
+        pill.setAttribute('aria-pressed', 'false');
+        const panel = document.querySelector('.panel-goal');
+        panel.animate({ opacity: [1, 0] }, 450).finished.then(() => panel.remove());
+      };
+    </script>
+  `);
+  await renderer(page).controlGoal('resume');
+  expect(await page.locator('.panel-goal').count()).toBe(0);
+  expect(await page.locator('output').textContent()).toBe('untouched');
+});
+
+test('controlGoal refuses an ambiguous close action', async ({ page }) => {
+  await page.setContent(`
+    <button id="pill" aria-pressed="true">Goal Active</button>
+    <div class="dock-work-panel panel-goal">
+      <button onclick="document.getElementById('pill').textContent = 'Goal Paused'">Pause</button>
+      <button>Close panel</button><button>Close panel</button>
+    </div>
+  `);
+  await expect(renderer(page).controlGoal('pause')).rejects.toThrow('multiple Close panel buttons');
 });

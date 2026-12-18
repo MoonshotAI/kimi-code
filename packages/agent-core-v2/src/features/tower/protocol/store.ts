@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import {
   appendFile,
+  type FileHandle,
   link,
   mkdir,
   open,
@@ -12,6 +13,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { dirname, join, posix, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { replaceFile } from '@moonshot-ai/core/utils/fs';
 
@@ -421,7 +423,7 @@ export class TowerStore {
     const deadline = Date.now() + this.stateLockTimeoutMs;
     const token = randomUUID();
     let lastStaleCheckAt = 0;
-    while (!(await this.tryAcquireStateLock(lockPath, token))) {
+    while (!(await this.tryAcquireStateLock(lockPath, token, deadline))) {
       const now = Date.now();
       if (now - lastStaleCheckAt >= 250) {
         lastStaleCheckAt = now;
@@ -514,9 +516,28 @@ export class TowerStore {
     await rm(lockPath, { force: true });
   }
 
-  private async tryAcquireStateLock(lockPath: string, token: string): Promise<boolean> {
+  private async openProtocolLock(lockPath: string, deadline: number): Promise<FileHandle> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await open(lockPath, 'wx');
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (process.platform !== 'win32' || (code !== 'EPERM' && code !== 'EACCES' && code !== 'EBUSY')) throw error;
+        const remaining = deadline - Date.now();
+        if (attempt >= 3 || remaining <= 0) throw error;
+        await delay(Math.min(this.stateLockPollMs, remaining));
+        if (Date.now() >= deadline) throw error;
+      }
+    }
+  }
+
+  private async tryAcquireStateLock(
+    lockPath: string,
+    token: string,
+    deadline = Date.now() + this.stateLockTimeoutMs,
+  ): Promise<boolean> {
     try {
-      const handle = await open(lockPath, 'wx');
+      const handle = await this.openProtocolLock(lockPath, deadline);
       try {
         await handle.writeFile(stateLockContent(token), 'utf8');
         return true;

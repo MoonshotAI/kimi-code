@@ -848,11 +848,11 @@ export function createComposerEditor(host: HTMLElement, options: ComposerEditorO
       }]);
     },
 
-    insertAttachments(items): void {
+    insertAttachments(items, opts?: { focus?: boolean }): void {
       const tr = insertAttachmentsTransaction(view.state, items);
       if (tr === null) return;
       view.dispatch(tr);
-      view.focus();
+      if (opts?.focus !== false) view.focus();
     },
 
     activateAttachment(attId: string, index?: number): void {

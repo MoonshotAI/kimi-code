@@ -18,7 +18,7 @@ import { canPickWorkspaceDirectory, pickNativeFile } from '../../lib/nativeWorks
 import { saveDefaultOpenInTarget, useDefaultOpenInTarget } from '@moonshot-ai/app-components';
 import { canSetDockIconChoice, useDockIconChoice, type DockIconChoice } from '../../lib/dockIconChoice';
 import {
-  buildSecondaryModelPatch,
+  groupModelsByProvider,
   logWarn,
   nativePath,
   workspaceRootKey,
@@ -37,9 +37,16 @@ import { isSleepPreventionMode } from '../../../shared/prevent-sleep';
 import { debugModeLockSource, downloadTraceLog, isDebugModeEnabled, setDebugModeEnabled } from '@moonshot-ai/app-client/trace';
 import { useDebugContextOverlay, useUpdateStatus, type UpdateCheckResult } from '@moonshot-ai/app-client/composables';
 import type { ColorScheme, FontScale } from '@moonshot-ai/app-client/client';
-import type { AppConfig, AppModel, ManagedQuotaResult, ManagedUserInfo } from '../../api/types';
+import type {
+  AppConfig,
+  AppConfigPatch,
+  AppModel,
+  ManagedQuotaResult,
+  ManagedUserInfo,
+  SecondaryModelConfigPatch,
+} from '../../api/types';
 import PlanUsageCard from './PlanUsageCard.vue';
-import { SecondaryModelPicker } from '@moonshot-ai/app-components';
+import { SecondaryModelSettings } from '@moonshot-ai/app-components';
 import { PlanUpgradeCard } from '@moonshot-ai/app-components';
 import { Avatar, Badge, Button, Dialog, Icon, IconButton, SegmentedControl, Select, Switch, Tooltip } from '@moonshot-ai/app-ui';
 import type { BrowserSettingsSection } from '../../../shared/browser-data';
@@ -163,6 +170,13 @@ const towerToggleEnabled = computed(
 const towerLockedByEnv = computed(() => towerFeature.value?.source === 'env');
 const towerLocked = computed(() => towerLockedByEnv.value || labProfilePending.value);
 
+const autoReviewFeature = computed(() => findExperimentalFeature('auto_review'));
+const autoReviewToggleEnabled = computed(
+  () => autoReviewFeature.value?.enabled ?? configStore().experimentalFlags['auto_review'] === true,
+);
+const autoReviewLockedByEnv = computed(() => autoReviewFeature.value?.source === 'env');
+const autoReviewLocked = computed(() => autoReviewLockedByEnv.value || labProfilePending.value);
+
 async function onBetaMasterChange(on: boolean): Promise<void> {
   if (on) {
     const confirmed = await confirm({
@@ -223,6 +237,21 @@ async function onSidebarTabsChange(on: boolean): Promise<void> {
 async function onTowerChange(on: boolean): Promise<void> {
   if (await configStore().setExperimentalFlag('tower', on)) {
     track('settings_changed', { key: 'tower', value: on ? 'on' : 'off', source_panel: 'settings' });
+  }
+}
+
+async function onAutoReviewChange(on: boolean): Promise<void> {
+  if (await configStore().setExperimentalFlag('auto_review', on)) {
+    track('settings_changed', { key: 'auto-review', value: on ? 'on' : 'off', source_panel: 'settings' });
+    if (on && showAutoReviewFallbackNotice.value) {
+      void confirm({
+        title: t('settings.lab.autoReviewFallbackNoticeTitle'),
+        message: t('settings.lab.autoReviewFallbackNoticeMessage'),
+        confirmLabel: t('settings.lab.autoReviewFallbackNoticeConfirm'),
+        variant: 'primary',
+        hideCancel: true,
+      });
+    }
   }
 }
 
@@ -352,7 +381,7 @@ const emit = defineEmits<{
   setNotifySound: [on: boolean];
   login: [];
   logout: [];
-  updateConfig: [patch: Partial<AppConfig>];
+  updateConfig: [patch: AppConfigPatch];
   openBrowserUrl: [url: string];
   createProject: [hostId: string];
   close: [];
@@ -617,20 +646,9 @@ const modelOptions = computed<ModelOption[]>(() => {
   return Array.from(byId.values());
 });
 
-const modelGroups = computed<Array<{ provider: string; options: ModelOption[] }>>(() => {
-  const map = new Map<string, ModelOption[]>();
-  for (const option of modelOptions.value) {
-    const list = map.get(option.provider) ?? [];
-    list.push(option);
-    map.set(option.provider, list);
-  }
-  for (const list of map.values()) {
-    list.sort((a, b) => a.label.localeCompare(b.label));
-  }
-  return Array.from(map.entries())
-    .toSorted(([a], [b]) => a.localeCompare(b))
-    .map(([provider, options]) => ({ provider, options }));
-});
+const modelGroups = computed(() =>
+  groupModelsByProvider(modelOptions.value, t, providerCatalog.providers),
+);
 
 function extractConfigModelProvider(raw: unknown): string | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
@@ -649,37 +667,21 @@ function formatConfigModelLabel(id: string, raw: unknown, provider?: string): st
   return id;
 }
 
-const secondaryModel = computed(
-  () => props.config?.secondaryModel?.defaultModel ?? props.config?.secondaryModel?.model ?? '',
-);
-const secondaryModelEffort = computed(() => props.config?.secondaryModel?.defaultEffort ?? '');
-
 const modelInfoById = computed(() =>
   Object.fromEntries((props.models ?? []).map((model) => [model.id, model])),
 );
 
-async function setSecondaryModel(value: { model: string | null; effort?: string }): Promise<void> {
-  const model = value.model;
-  if (model === null) {
-    const current = props.config?.secondaryModel;
-    if (!current) return;
-    if (Object.keys(current.models ?? {}).length > 0) {
-      const confirmed = await confirm({
-        title: t('settings.secondaryModelClearPoolTitle'),
-        message: t('settings.secondaryModelClearPoolMessage'),
-        confirmLabel: t('settings.secondaryModelClearPoolConfirm'),
-      });
-      if (!confirmed) return;
-    }
-    emit('updateConfig', { secondaryModel: null });
-    return;
-  }
-  if (model === secondaryModel.value && (value.effort ?? '') === secondaryModelEffort.value) {
-    return;
-  }
-  emit('updateConfig', {
-    secondaryModel: buildSecondaryModelPatch(props.config?.secondaryModel, { ...value, model }),
-  });
+const effectiveConfig = computed(() => configStore().config ?? props.config ?? null);
+const hasConfiguredAutoReview = computed(() => {
+  const model = effectiveConfig.value?.autoReview?.model;
+  return typeof model === 'string' && model.trim().length > 0;
+});
+const showAutoReviewFallbackNotice = computed(
+  () => !signedIn.value && !hasConfiguredAutoReview.value,
+);
+
+function updateSecondaryModel(patch: SecondaryModelConfigPatch | null): void {
+  emit('updateConfig', { secondaryModel: patch });
 }
 
 function toggleTelemetry(): void {
@@ -1138,30 +1140,13 @@ defineExpose({ confirmDiscard });
           <GlobalAgentsMdSetting ref="globalAgentsMdSettingRef" @open-change="globalAgentsMdOpen = $event" />
 
           <div v-show="!globalAgentsMdOpen">
-          <section v-if="config" class="sec">
-            <div class="sec-head">
-              <h3 class="sec-title">{{ t('settings.secondaryModelSection') }}</h3>
-            </div>
-
-            <div class="settings-group">
-              <div class="row">
-                <span class="rlabel">
-                  {{ t('settings.secondaryModel') }}
-                  <span class="hint">{{ t(hostsStore().hosts.length > 0 ? 'settings.secondaryModelHintLocalOnly' : 'settings.secondaryModelHint') }}</span>
-                </span>
-                <div v-if="modelGroups.length > 0" class="select-wrap">
-                  <SecondaryModelPicker
-                    :model-value="secondaryModel"
-                    :effort="secondaryModelEffort"
-                    :groups="modelGroups"
-                    :model-info-by-id="modelInfoById"
-                    @select="setSecondaryModel"
-                  />
-                </div>
-                <span v-else class="rvalue mono">{{ secondaryModel || t('settings.noSecondaryModel') }}</span>
-              </div>
-            </div>
-          </section>
+          <SecondaryModelSettings
+            v-if="config"
+            :config="config.secondaryModel"
+            :groups="modelGroups"
+            :model-info-by-id="modelInfoById"
+            @update="updateSecondaryModel"
+          />
 
           <section class="sec">
             <h3 class="sec-title">{{ t('settings.composerSection') }}</h3>
@@ -1570,6 +1555,21 @@ defineExpose({ confirmDiscard });
                 :disabled="towerLocked"
                 :label="t('settings.lab.tower')"
                 @update:model-value="onTowerChange"
+              />
+            </label>
+            <label class="row">
+              <span class="rlabel">
+                {{ t('settings.lab.autoReview') }}
+                <span class="hint">{{ t('settings.lab.autoReviewHint') }}</span>
+                <span v-if="autoReviewLockedByEnv && autoReviewFeature" class="hint">
+                  {{ t('settings.lab.lockedByEnv', { env: autoReviewFeature.env }) }}
+                </span>
+              </span>
+              <Switch
+                :model-value="autoReviewToggleEnabled"
+                :disabled="autoReviewLocked"
+                :label="t('settings.lab.autoReview')"
+                @update:model-value="onAutoReviewChange"
               />
             </label>
             </div>

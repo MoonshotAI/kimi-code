@@ -45,14 +45,20 @@ selfTest('expectPageDialog', {
       browserSite: true,
       config: BROWSER_PERMISSION,
       run: whileTheAgentWaits(async ({ product }) => {
-        await expect(product.expectPageDialog('Rename the draft?', 'agent')).rejects.toThrow('found no page dialog that says it');
+        await expect(product.expectPageDialog('Rename the draft?', 'agent')).rejects.toMatchObject({
+          message: expect.stringContaining('found no page dialog that says it'),
+          dialogs: [{ text: expect.stringContaining('Delete the draft?'), agent: true }],
+        });
       }),
     },
     'fails when the dialog still carries the agent mark': {
       browserSite: true,
       config: BROWSER_PERMISSION,
       run: whileTheAgentWaits(async ({ product }) => {
-        await expect(product.expectPageDialog('Delete the draft?', 'user')).rejects.toThrow('found it still marked as answered by the agent');
+        await expect(product.expectPageDialog('Delete the draft?', 'user')).rejects.toMatchObject({
+          message: expect.stringContaining('found it still marked as answered by the agent'),
+          dialogs: [{ text: expect.stringContaining('Delete the draft?'), agent: true }],
+        });
       }),
     },
   },

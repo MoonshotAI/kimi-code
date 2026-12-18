@@ -12,6 +12,7 @@ Shared test infrastructure for this repository: a protocol-level fake model, fak
 | `@moonshot-ai/testkit/vitest` | fixture definitions for `test.extend` and the network guard hooks |
 | `@moonshot-ai/testkit/vitest/preset` | `useIsolatedTestProcess` and `useNetworkGuard` alone, for setup files: every test file runs its setup, so this entry leaves out the KAP harness and the fake model |
 | `@moonshot-ai/testkit/vitest/global-setup` | `warmModuleGraph(project, entries)`, for a project's `globalSetup`: Vite transforms every module the entries reach, statically or dynamically, before any test file starts, so the first test that imports a large module graph does not spend its timeout waiting for transforms that every file shares. It runs no module code. It fails when an entry itself cannot be transformed, with Vite's own error as the cause, and skips the modules it reaches that cannot |
+| `@moonshot-ai/testkit/vitest/failures` | `checkReportedFailures()` checks errors a listener, UI or logger received even if its caller caught them |
 | `@moonshot-ai/testkit/vitest/timers` | `nextTimeout(ms)`, which resolves once the code under test schedules a `setTimeout` of exactly that delay, so a test on fake timers advances the clock only after the timer it means to fire exists; `holdTimeout(ms)`, which keeps that one timer from running until the test fires it and leaves every other timer real, for tests that also use real `fetch` |
 
 ## Writing a test
@@ -35,6 +36,12 @@ To try the tool-call example or run both suites, use these commands from the rep
 pnpm exec vitest run --reporter=agent tests/scenarios/conversation.test.ts -t 'runs a tool call'
 pnpm exec vitest run --reporter=agent packages/testkit tests/scenarios
 ```
+
+### Errors reported during a test
+
+Call `checkReportedFailures()` inside a test or its `beforeEach`. Pass the returned `report(operation, error)` to the error channel you own and keep its usual behavior. Register the listener's cleanup with `onTestFinished` after creating the check. Vitest runs these callbacks in reverse order, so teardown stays observable. Await the actual operation before the test returns.
+
+If a test deliberately triggers a failure, declare it with `expectFailure(operation, error)`. The check compares the reports in order, including the number of occurrences and the identity of each error object. For a text-only channel use the exact reported string. The helper does not replace console methods or classify unrelated output.
 
 ## Released session corpora
 

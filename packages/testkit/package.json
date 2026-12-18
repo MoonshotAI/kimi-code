@@ -41,6 +41,10 @@
       "types": "./src/vitest/global-setup.ts",
       "default": "./src/vitest/global-setup.ts"
     },
+    "./vitest/failures": {
+      "types": "./src/vitest/failures.ts",
+      "default": "./src/vitest/failures.ts"
+    },
     "./vitest/timers": {
       "types": "./src/vitest/timers.ts",
       "default": "./src/vitest/timers.ts"

@@ -24,7 +24,7 @@ import {
 	visibleWidth,
 } from "../utils.ts";
 import { findWordBackward, findWordForward } from "../word-navigation.ts";
-import { SelectList, type SelectListLayoutOptions, type SelectListTheme } from "./select-list.ts";
+import { type SelectItem, SelectList, type SelectListLayoutOptions, type SelectListTheme } from "./select-list.ts";
 
 const graphemeSegmenter = getGraphemeSegmenter();
 const wordSegmenter = getWordSegmenter();
@@ -337,6 +337,7 @@ export class Editor implements Component, Focusable {
 	private lastWidth: number = 80;
 	private renderedVisibleLineCount = 1;
 	private renderedAutocompleteHeight = 0;
+	private renderedPaddingX: number | undefined;
 
 	// Vertical scrolling support
 	private scrollOffset: number = 0;
@@ -645,6 +646,7 @@ export class Editor implements Component, Focusable {
 
 		// Store for cursor navigation (must match wrapping width)
 		this.lastWidth = layoutWidth;
+		this.renderedPaddingX = paddingX;
 
 		// Layout the text
 		const layoutLines = this.layoutText(layoutWidth);
@@ -809,6 +811,20 @@ export class Editor implements Component, Focusable {
 		return { handled: true, focus: true };
 	}
 
+	/**
+	 * The cell of the editor as last rendered that shows a position in the text; undefined before the first render, for
+	 * a position outside the text, and while the position is scrolled away.
+	 */
+	cellAt(line: number, col: number): { x: number; y: number } | undefined {
+		const text = this.state.lines[line];
+		if (this.renderedPaddingX === undefined || text === undefined || col < 0 || col > text.length) return undefined;
+		const visualLines = this.buildVisualLineMap(this.lastWidth);
+		const index = this.findVisualLineAt(visualLines, line, col);
+		const row = index - this.scrollOffset;
+		if (row < 0 || row >= this.renderedVisibleLineCount) return undefined;
+		return { x: this.renderedPaddingX + visibleWidth(text.slice(visualLines[index]!.startCol, col)), y: row + 1 };
+	}
+
 	handleInput(data: string): void {
 		const kb = getKeybindings();
 
@@ -900,22 +916,7 @@ export class Editor implements Component, Focusable {
 
 			if (kb.matches(data, "tui.input.tab")) {
 				const selected = this.autocompleteList.getSelectedItem();
-				if (selected && this.autocompleteProvider) {
-					this.pushUndoSnapshot();
-					this.lastAction = null;
-					const result = this.autocompleteProvider.applyCompletion(
-						this.state.lines,
-						this.state.cursorLine,
-						this.state.cursorCol,
-						selected,
-						this.autocompletePrefix,
-					);
-					this.state.lines = result.lines;
-					this.state.cursorLine = result.cursorLine;
-					this.setCursorCol(result.cursorCol);
-					this.cancelAutocomplete();
-					if (this.onChange) this.onChange(this.getText());
-				}
+				if (selected) this.acceptAutocompleteItem(selected);
 				return;
 			}
 
@@ -2439,25 +2440,26 @@ export class Editor implements Component, Focusable {
 		items: Array<{ value: string; label: string; description?: string }>,
 	): SelectList {
 		const layout = prefix.startsWith("/") ? SLASH_COMMAND_SELECT_LIST_LAYOUT : undefined;
-		const list = new SelectList(items, this.autocompleteMaxVisible, this.theme.selectList, layout);
-		list.onSelect = (selected) => {
-			if (!this.autocompleteProvider) return;
-			this.pushUndoSnapshot();
-			this.lastAction = null;
-			const result = this.autocompleteProvider.applyCompletion(
-				this.state.lines,
-				this.state.cursorLine,
-				this.state.cursorCol,
-				selected,
-				this.autocompletePrefix,
-			);
-			this.state.lines = result.lines;
-			this.state.cursorLine = result.cursorLine;
-			this.setCursorCol(result.cursorCol);
-			this.cancelAutocomplete();
-			this.onChange?.(this.getText());
-		};
-		return list;
+		return new SelectList(items, this.autocompleteMaxVisible, this.theme.selectList, layout);
+	}
+
+	/** Inserts the item and closes the list, for Tab or a click on the item. */
+	protected acceptAutocompleteItem(selected: SelectItem): void {
+		if (!this.autocompleteProvider) return;
+		this.pushUndoSnapshot();
+		this.lastAction = null;
+		const result = this.autocompleteProvider.applyCompletion(
+			this.state.lines,
+			this.state.cursorLine,
+			this.state.cursorCol,
+			selected,
+			this.autocompletePrefix,
+		);
+		this.state.lines = result.lines;
+		this.state.cursorLine = result.cursorLine;
+		this.setCursorCol(result.cursorCol);
+		this.cancelAutocomplete();
+		this.onChange?.(this.getText());
 	}
 
 	private tryTriggerAutocomplete(explicitTab: boolean = false): void {
@@ -2692,6 +2694,10 @@ export class Editor implements Component, Focusable {
 		this.autocompleteNavigated = false;
 		this.autocompletePrefix = suggestions.prefix;
 		this.autocompleteList = this.createAutocompleteList(suggestions.prefix, suggestions.items);
+		this.autocompleteList.onSelect = (selected) => this.acceptAutocompleteItem(selected);
+		this.autocompleteList.onSelectionChange = () => {
+			this.autocompleteNavigated = true;
+		};
 
 		const bestMatchIndex = this.getBestAutocompleteMatchIndex(suggestions.items, suggestions.prefix);
 		if (bestMatchIndex >= 0) {

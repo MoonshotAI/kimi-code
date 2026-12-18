@@ -203,6 +203,26 @@ describe('buildPermissionToolCallUpdate', () => {
       content: { type: 'text', text: 'Requesting approval to run `echo hi`' },
     });
   });
+
+  it.each([
+    {
+      approvalDetail: { outcome: 'escalated', risk: 'medium', reason: 'Clean scope was not specified.' },
+      expected: 'Clean scope was not specified.\n\nRequesting approval to run `echo hi`',
+    },
+    {
+      approvalDetail: { outcome: 'failed', reason: 'HTTP 401' },
+      expected: "Tool approval review couldn't finish: HTTP 401\n\nRequesting approval to run `echo hi`",
+    },
+  ] as const)('includes Auto Review $approvalDetail.outcome details in the approval prompt', ({ approvalDetail, expected }) => {
+    const update = buildPermissionToolCallUpdate({
+      ...makeRequest(commandDisplay, 1),
+      approvalDetail,
+    });
+    expect(update.content?.at(-1)).toMatchObject({
+      type: 'content',
+      content: { type: 'text', text: expected },
+    });
+  });
 });
 
 describe('attachSelectedLabel', () => {

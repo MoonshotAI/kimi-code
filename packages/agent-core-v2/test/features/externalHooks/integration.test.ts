@@ -7,7 +7,7 @@ import { describe, expect, it, test as base, vi } from 'vitest';
 import { call, finishWith, held, reply, say } from '@moonshot-ai/testkit/model';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
-import { DisposableStore } from '#/_base/di/lifecycle';
+import { Disposable, DisposableStore } from '#/_base/di/lifecycle';
 import type { ISessionScopeHandle, IAgentScopeHandle } from '#/_base/di/scope';
 import {
   createServices,
@@ -293,7 +293,7 @@ function registerHookTestServices(reg: ServiceRegistration, cwd = '/tmp'): void 
   reg.definePartialInstance(ISessionExternalHooksService, {
     takeSessionStartContext: () => undefined,
   });
-  reg.definePartialInstance(IAgentPermissionGate, {});
+  reg.definePartialInstance(IAgentPermissionGate, { registerReviewer: () => Disposable.None });
   reg.definePartialInstance(IAgentTaskService, {});
 }
 
@@ -332,14 +332,19 @@ function publishCoreTurnStarted(
   );
 }
 
-function publishCoreTurnEnded(eventBus: IEventBus, turnId: number, outcome: TurnOutcome): void {
+function publishCoreTurnEnded(
+  eventBus: IEventBus,
+  turnId: number,
+  outcome: TurnOutcome,
+  agentId = 'main',
+): void {
   eventBus.publish(
     new CoreLoopEvent({
-      agentId: 'main',
+      agentId,
       event: { type: 'step.started', turnId, step: 1, stepId: `step-${String(turnId)}` },
     }),
   );
-  eventBus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId, outcome } }));
+  eventBus.publish(new CoreLoopEvent({ agentId, event: { type: 'turn.ended', turnId, outcome } }));
 }
 
 describe('IExternalHooksRunnerService integration', () => {
@@ -746,7 +751,7 @@ describe('IExternalHooksRunnerService integration', () => {
           reg.definePartialInstance(ISessionExternalHooksService, {
             takeSessionStartContext: () => undefined,
           });
-          reg.definePartialInstance(IAgentPermissionGate, {});
+          reg.definePartialInstance(IAgentPermissionGate, { registerReviewer: () => Disposable.None });
           reg.definePartialInstance(IAgentFullCompactionService, {
             ...stubCompactionListeners(),
           });
@@ -959,7 +964,7 @@ describe('IExternalHooksRunnerService integration', () => {
           reg.definePartialInstance(ISessionExternalHooksService, {
             takeSessionStartContext: () => undefined,
           });
-          reg.definePartialInstance(IAgentPermissionGate, {});
+          reg.definePartialInstance(IAgentPermissionGate, { registerReviewer: () => Disposable.None });
           reg.definePartialInstance(IAgentFullCompactionService, {
             ...stubCompactionListeners(),
           });
@@ -1639,7 +1644,7 @@ describe('IExternalHooksRunnerService integration', () => {
           reg.definePartialInstance(ISessionExternalHooksService, {
             takeSessionStartContext: () => undefined,
           });
-          reg.definePartialInstance(IAgentPermissionGate, {});
+          reg.definePartialInstance(IAgentPermissionGate, { registerReviewer: () => Disposable.None });
           reg.definePartialInstance(IAgentFullCompactionService, {
             ...stubCompactionListeners(),
           });
@@ -1705,6 +1710,7 @@ describe('IExternalHooksRunnerService integration', () => {
           cwd: '/tmp',
           inputData: {
             sessionTitle: 'My Session',
+            agentId: 'main',
             turnId: 3,
             originKind: 'system_trigger',
             originName: 'goal',
@@ -1717,6 +1723,7 @@ describe('IExternalHooksRunnerService integration', () => {
           cwd: '/tmp',
           inputData: {
             sessionTitle: 'My Session',
+            agentId: 'main',
             turnId: 4,
             originKind: 'user',
             originName: undefined,
@@ -1729,6 +1736,7 @@ describe('IExternalHooksRunnerService integration', () => {
           cwd: '/tmp',
           inputData: {
             sessionTitle: 'My Session',
+            agentId: 'main',
             promptId: 'p1',
             prompt: [
               { type: 'text', text: 'later' },
@@ -1746,6 +1754,7 @@ describe('IExternalHooksRunnerService integration', () => {
           cwd: '/tmp',
           inputData: {
             sessionTitle: 'My Session',
+            agentId: 'main',
             taskId: 'task-1',
             kind: 'process',
             description: 'npm test',
@@ -1760,6 +1769,7 @@ describe('IExternalHooksRunnerService integration', () => {
           cwd: '/tmp',
           inputData: {
             sessionTitle: 'My Session',
+            agentId: 'main',
             prompt: [
               { type: 'text', text: 'submit' },
               {
@@ -1937,18 +1947,18 @@ describe('IExternalHooksRunnerService integration', () => {
     let ix: TestInstantiationService | undefined;
     try {
       const loop = stubLoopWithHooks();
-      const seen: Array<{ event: string; cwd: unknown }> = [];
+      const seen: Array<{ event: string; cwd: unknown; agentId: unknown }> = [];
       const hookEngine = {
-        trigger: async (event: string, args: { cwd?: unknown }) => {
-          seen.push({ event, cwd: args.cwd });
+        trigger: async (event: string, args: { cwd?: unknown; inputData?: unknown }) => {
+          seen.push({ event, cwd: args.cwd, agentId: (args.inputData as Record<string, unknown> | undefined)?.['agentId'] });
           return [];
         },
-        triggerBlock: async (event: string, args: { cwd?: unknown }) => {
-          seen.push({ event, cwd: args.cwd });
+        triggerBlock: async (event: string, args: { cwd?: unknown; inputData?: unknown }) => {
+          seen.push({ event, cwd: args.cwd, agentId: (args.inputData as Record<string, unknown> | undefined)?.['agentId'] });
           return undefined;
         },
-        fireAndForgetTrigger: async (event: string, args: { cwd?: unknown }) => {
-          seen.push({ event, cwd: args.cwd });
+        fireAndForgetTrigger: async (event: string, args: { cwd?: unknown; inputData?: unknown }) => {
+          seen.push({ event, cwd: args.cwd, agentId: (args.inputData as Record<string, unknown> | undefined)?.['agentId'] });
           return [];
         },
         hasHooksFor: () => true,
@@ -2022,6 +2032,93 @@ describe('IExternalHooksRunnerService integration', () => {
         'UserPromptSubmit',
       ]);
       expect(seen.every((call) => call.cwd === '/local/session-cwd')).toBe(true);
+      expect(seen.every((call) => call.agentId === 'main')).toBe(true);
+    } finally {
+      ix?.dispose();
+      disposables.dispose();
+    }
+  });
+
+  it('passes the current agent_id in hook stdin for a subagent scope', async () => {
+    const disposables = new DisposableStore();
+    let ix: TestInstantiationService | undefined;
+    try {
+      const loop = stubLoopWithHooks();
+      const path = hookLogPath();
+      const command = stdinScript([
+        'const fs = require("node:fs");',
+        'fs.appendFileSync(',
+        `  ${JSON.stringify(path)},`,
+        '  JSON.stringify({',
+        '    event: parsed.hook_event_name,',
+        '    sessionId: parsed.session_id,',
+        '    agentId: parsed.agent_id,',
+        '    turnId: parsed.turn_id,',
+        '    step: parsed.step,',
+        '  }) + "\\n",',
+        ');',
+      ].join('\n'));
+
+      ix = createServices(disposables, {
+        strict: true,
+        additionalServices: (reg) => {
+          registerTestAgentWireServices(reg, 'wire/external-hooks-agent-id');
+          registerHookTestServices(reg);
+          reg.defineInstance(ISessionContext, stubSessionContext());
+          reg.defineInstance(
+            IAgentScopeContext,
+            makeAgentScopeContext({
+              agentId: 'agent-sub-1',
+              agentScope: 'sessions/workspace-1/session-1/agents/agent-sub-1',
+              generation: 1,
+            }),
+          );
+          reg.defineInstance(IAgentLoopService, loop);
+          reg.definePartialInstance(IConfigService, {
+            ready: Promise.resolve(),
+            get: <T = unknown>(domain: string): T =>
+              (domain === HOOKS_SECTION
+                ? [
+                    { event: 'Stop' as const, command, timeout: 5 },
+                    { event: 'UserPromptSubmit' as const, command, timeout: 5 },
+                  ]
+                : undefined) as T,
+          });
+          reg.definePartialInstance(IPluginService, {
+            enabledHooks: async () => [],
+            enabledManagedHooks: async () => [],
+            onDidReload: Event.None as IPluginService['onDidReload'],
+          });
+          reg.define(IHostProcessService, HostProcessService);
+          reg.definePartialInstance(IAgentFullCompactionService, {
+            ...stubCompactionListeners(),
+          });
+        },
+      });
+      const eventBus = activateAgentEventBus(ix);
+      ix.stub(ITelemetryService, { track2: () => {} });
+      ix.set(IExternalHooksRunnerService, new SyncDescriptor(ExternalHooksRunnerService));
+      ix.set(IAgentExternalHooksService, new SyncDescriptor(AgentExternalHooksService));
+      ix.get(IAgentExternalHooksService);
+      await ix.get(IExternalHooksRunnerService).settled();
+
+      await loop.hooks.onBeforeSubmitPrompt.run({
+        promptMessage: { role: 'user', content: [{ type: 'text', text: 'sub task' }] },
+        isSteer: false,
+        hookParts: [],
+        signal: new AbortController().signal,
+        block: false,
+      });
+      await runAfterStep(loop, new AbortController().signal);
+      publishCoreTurnEnded(eventBus, 0, { type: 'done' }, 'agent-sub-1');
+
+      await vi.waitFor(() => {
+        expect(readHookLog(path)).toHaveLength(2);
+      });
+      expect(readHookLog(path)).toEqual([
+        { event: 'UserPromptSubmit', sessionId: 'session-1', agentId: 'agent-sub-1' },
+        { event: 'Stop', sessionId: 'session-1', agentId: 'agent-sub-1', turnId: 0, step: 1 },
+      ]);
     } finally {
       ix?.dispose();
       disposables.dispose();
@@ -2168,6 +2265,7 @@ describe('turn-boundary external hooks driven by committed core events', () => {
       const started = fired.find((entry) => entry.event === 'TurnStarted');
       expect(started?.inputData).toEqual({
         sessionTitle: 'user-visible prompt',
+        agentId: 'main',
         turnId: 0,
         originKind: 'user',
         originName: undefined,

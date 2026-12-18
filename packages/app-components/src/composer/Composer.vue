@@ -66,7 +66,7 @@ import { composerSnapshotDocument, docToText } from '@moonshot-ai/app-composer/m
 import type { NativeMenuItem } from '@moonshot-ai/app-core/native-menu';
 import { measureNaturalWidth, prepareWithSegments } from '@chenglou/pretext';
 import { v4 as randomUUID } from 'uuid';
-import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useId, watch, watchEffect } from 'vue';
+import { computed, h, nextTick, onMounted, onUnmounted, ref, shallowRef, useId, watch, watchEffect } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { MANAGED_KIMI_CODE_PROVIDER_ID, type AppModel, type ReadRequestOptions, type SessionContextSummary, type ThinkingLevel } from '@moonshot-ai/app-core/api';
 import type { ModelSelectMenuAction, ModelSelectMenuPayload } from '@moonshot-ai/app-core/model-select-menu';
@@ -294,11 +294,23 @@ const promptPredictionSuggestion = computed(() => {
   return suggestion;
 });
 const promptPredictionText = computed(() => promptPredictionSuggestion.value?.text);
-const promptPredictionPlaceholderActive = computed(() => promptPredictionIdle.value || promptPredictionText.value !== undefined);
-const promptPredictionPlaceholder = computed(() => promptPredictionText.value ?? placeholder.value);
+const promptPredictionPlaceholderActive = computed(
+  () => !isMobile.value && (promptPredictionIdle.value || promptPredictionText.value !== undefined),
+);
+const promptPredictionPlaceholder = computed(() =>
+  (!isMobile.value ? promptPredictionText.value : undefined) ?? placeholder.value,
+);
 const promptPredictionActionAvailable = computed(() => promptPredictionIdle.value);
+const mobilePredictionDismissedId = ref<string | null>(null);
+const mobilePredictionText = computed(() => {
+  if (!isMobile.value) return undefined;
+  const suggestion = promptPredictionSuggestion.value;
+  if (suggestion === undefined || suggestion.predictionId === mobilePredictionDismissedId.value) return undefined;
+  return suggestion.text;
+});
 const promptPredictionA11yId = useId();
 const promptPredictionA11yText = computed(() => {
+  if (isMobile.value) return '';
   const prediction = promptPredictionText.value;
   return prediction === undefined ? '' : t('composer.promptPredictionHint', { prediction });
 });
@@ -880,6 +892,7 @@ watch(locale, () => {
 
 const history = useInputHistory({
   text, editorRef, sessionId: () => scopeId.value,
+  workspaceId: () => activeWorkspaceId.value ?? undefined,
   hasAttachments: () => activeAttachmentEntries.value.length > 0,
   getSnapshot: () => editor?.getSnapshot(),
   onRecall: (value, snapshot, sid) => {
@@ -1066,11 +1079,24 @@ const mentionSheetQuery = computed<string>({
 });
 const slashSearchRef = ref<InstanceType<typeof Input> | null>(null);
 const mentionSearchRef = ref<InstanceType<typeof Input> | null>(null);
+let skipNextMobileMenuSearchFocus = false;
 watch(slashOpen, (open) => {
-  if (open && isMobile.value) void nextTick(() => slashSearchRef.value?.focus());
+  if (open && isMobile.value) {
+    if (skipNextMobileMenuSearchFocus) {
+      skipNextMobileMenuSearchFocus = false;
+    } else {
+      void nextTick(() => slashSearchRef.value?.focus());
+    }
+  }
 });
 watch(mentionOpen, (open) => {
-  if (open && isMobile.value) void nextTick(() => mentionSearchRef.value?.focus());
+  if (open && isMobile.value) {
+    if (skipNextMobileMenuSearchFocus) {
+      skipNextMobileMenuSearchFocus = false;
+    } else {
+      void nextTick(() => mentionSearchRef.value?.focus());
+    }
+  }
 });
 function onSlashSheetClose(): void {
   closeSlashMenu();
@@ -1305,7 +1331,7 @@ function insertFileAttachments(
     });
     if (plan.startUpload) uploads.push({ file, attId: plan.attId });
   }
-  ed.insertAttachments(items);
+  ed.insertAttachments(items, { focus: !isMobile.value });
   for (const item of uploads) {
     drivePillUpload(item.file, item.file.name, scopeId.value, item.attId, upload);
   }
@@ -2091,6 +2117,18 @@ function acceptPromptPrediction(key: 'tab' | 'right'): boolean {
   return prediction !== null || (client.promptPredictionPending?.value ?? null) !== null;
 }
 
+function dismissMobilePrediction(): void {
+  const suggestion = promptPredictionSuggestion.value;
+  if (suggestion !== undefined) mobilePredictionDismissedId.value = suggestion.predictionId;
+}
+
+function applyMobilePrediction(): void {
+  const suggestion = promptPredictionSuggestion.value;
+  if (!isMobile.value || suggestion === undefined) return;
+  mobilePredictionDismissedId.value = suggestion.predictionId;
+  acceptPromptPrediction('tab');
+}
+
 function handleKeydown(e: KeyboardEvent): boolean {
   if (isComposingKeyEvent(e)) return false;
 
@@ -2518,6 +2556,22 @@ function toggleCtxCard(): void {
   openCtxCard(true);
 }
 
+function ContextSummaryContent() {
+  return h(ContextSummaryBody, {
+    snapshot: ctxSnapshot.value,
+    ctxUsed: status.value?.ctxUsed,
+    ctxMax: status.value?.ctxMax,
+    loopControl: client.config?.value?.loopControl,
+    loading: ctxLoading.value,
+    error: ctxError.value,
+    canCompact: canCompactContext.value,
+    compactPhase: compactPhase.value,
+    showDivider: true,
+    onCompact: handleCompactFromCard,
+    onCancelCompact: handleCancelScheduledCompact,
+  });
+}
+
 function closeCtxCard(): void {
   clearCtxHoverCloseTimer();
   ctxCardPinned.value = false;
@@ -2625,6 +2679,9 @@ function onAddMenuKeydown(e: KeyboardEvent): void {
 }
 
 function onAddFiles(): void {
+  if (isMobile.value && document.activeElement instanceof HTMLElement) {
+    document.activeElement.blur();
+  }
   closeAddMenu();
   openFilePicker();
 }
@@ -2641,6 +2698,7 @@ function onConfigureScreenshotShortcut(): void {
 
 function primeComposerToken(token: '/' | '@'): void {
   closeAddMenu();
+  skipNextMobileMenuSearchFocus = true;
   const ed = editor;
   if (!ed) {
     text.value = token;
@@ -2656,14 +2714,9 @@ function primeComposerToken(token: '/' | '@'): void {
   const end = ed.selectionEnd ?? start;
   const before = start > 0 ? text.value[start - 1] : undefined;
   const prefix = before !== undefined && !/\s/.test(before) ? ' ' : '';
-  ed.replaceTextRange({ start, end }, `${prefix}${token}`);
+  ed.replaceTextRange({ start, end }, `${prefix}${token}`, { focus: false });
   void nextTick(() => {
-    if (isMobile.value) {
-      if (token === '/') slashSearchRef.value?.focus();
-      else mentionSearchRef.value?.focus();
-      return;
-    }
-    ed.focus();
+    if (!isMobile.value) ed.focus();
   });
 }
 function onAddSlashMenu(): void {
@@ -2698,7 +2751,8 @@ function onDocClick(e: MouseEvent): void {
   const target = e.target as Node;
   const insideToolbar = toolbarRef.value?.contains(target) ?? false;
   const insideAddMenu = addMenuRef.value?.contains(target) ?? false;
-  if (!insideToolbar && !insideAddMenu) {
+  const insideCtxSheet = target instanceof Element && target.closest('.m-ctx-sheet-body') !== null;
+  if (!insideToolbar && !insideAddMenu && !insideCtxSheet) {
     closeDropdown();
     closePermDropdown();
     closeCtxCard();
@@ -3013,6 +3067,12 @@ function textCrushed(el: HTMLElement): boolean {
 }
 
 function measureToolbarCollapse(): void {
+  if (isMobile.value) {
+    if (modelPillCollapsed.value) modelPillCollapsed.value = false;
+    if (toolbarLabelsCollapsed.value) toolbarLabelsCollapsed.value = false;
+    if (modelPillGone.value) modelPillGone.value = false;
+    return;
+  }
   const toolbar = toolbarRef.value;
   if (!toolbar) return;
   const { valveFloor, expandMargin } = toolbarCollapseTokens();
@@ -3401,6 +3461,7 @@ function clampPermissionMenuToViewport(): void {
 }
 
 function clampCtxCardToViewport(): void {
+  if (isMobile.value) return;
   clampToolbarPopupToViewport({
     menu: menuElement(ctxCardRef.value),
     anchor: ctxBtnRef.value,
@@ -3545,6 +3606,18 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
         <Icon name="close" size="sm" />
       </IconButton>
     </div>
+    <button
+      v-if="mobilePredictionText !== undefined"
+      type="button"
+      class="m-pred-chip"
+      :aria-label="t('composer.promptPredictionChipLabel', { prediction: mobilePredictionText })"
+      @mousedown.prevent
+      @click="applyMobilePrediction"
+    >
+      <Icon name="sparkling" size="md" class="m-pred-spark" aria-hidden="true" />
+      <span class="m-pred-text">{{ mobilePredictionText }}</span>
+      <Icon name="key-tab" size="md" class="m-pred-tab" aria-hidden="true" />
+    </button>
     <div class="composer-card" :class="{ 'labels-collapsed': toolbarLabelsCollapsed, 'has-media': activeMediaEntries.length > 0 }">
       <ComposerMediaRail
         v-if="activeMediaEntries.length > 0"
@@ -3615,6 +3688,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
             class="ph"
             :data-empty="text.length === 0"
             :data-wm="workMode ? 'true' : 'false'"
+            @focusin="dismissMobilePrediction"
           ></div>
           <span :id="commandArgumentDescriptionId" class="composer-sr-only" role="status">{{ commandArgumentDescription }}</span>
           <span :id="promptPredictionA11yId" class="composer-sr-only" role="status">{{ promptPredictionA11yText }}</span>
@@ -3912,7 +3986,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
 
         <Transition name="ui-menu-pop">
           <Menu
-            v-if="ctxCardOpen && status && !isSideChat"
+            v-if="!isMobile && ctxCardOpen && status && !isSideChat"
             ref="ctxCardRef"
             role="dialog"
             class="ctx-card"
@@ -3932,19 +4006,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
               </span>
             </div>
 
-            <ContextSummaryBody
-              :snapshot="ctxSnapshot"
-              :ctx-used="status.ctxUsed"
-              :ctx-max="status.ctxMax"
-              :loop-control="client.config?.value?.loopControl"
-              :loading="ctxLoading"
-              :error="ctxError"
-              :can-compact="canCompactContext"
-              :compact-phase="compactPhase"
-              show-divider
-              @compact="handleCompactFromCard"
-              @cancel-compact="handleCancelScheduledCompact"
-            />
+            <ContextSummaryContent />
           </Menu>
         </Transition>
       </div>
@@ -4071,6 +4133,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
   <Teleport to="body">
     <BottomSheet
       :model-value="isMobile && addMenuOpen"
+      :restore-focus-on-close="false"
       @update:model-value="onAddSheetClose"
     >
       <div ref="addSheetRef" class="msheet-add" role="menu" @keydown="onAddMenuKeydown">
@@ -4095,6 +4158,15 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
           />
           <Kbd v-else-if="item.shortcutKeys?.length" class="am-shortcut" :keys="item.shortcutKeys" />
         </div>
+      </div>
+    </BottomSheet>
+    <BottomSheet
+      :model-value="isMobile && ctxCardOpen && Boolean(status) && !isSideChat"
+      :title="t('inspector.title')"
+      @update:model-value="(open) => { if (!open) closeCtxCard(); }"
+    >
+      <div v-if="status" class="m-ctx-sheet-body">
+        <ContextSummaryContent />
       </div>
     </BottomSheet>
   </Teleport>
@@ -4135,6 +4207,46 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
   padding: var(--space-4) var(--space-6);
 }
 
+.m-pred-chip {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 0 var(--space-2) auto;
+  padding: var(--space-2) var(--space-3);
+  gap: var(--space-2);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  line-height: 20px;
+  color: var(--color-text);
+  background: var(--color-surface-raised);
+  border: var(--p-hairline) solid var(--color-line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-xs);
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+}
+.m-pred-chip:active {
+  background: var(--color-surface);
+}
+.m-pred-spark {
+  flex: none;
+  color: var(--color-accent);
+}
+.m-pred-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: break-word;
+}
+.m-pred-tab {
+  flex: none;
+  color: var(--color-text-muted);
+}
 .composer-tip {
   display: flex;
   align-items: center;
@@ -4753,6 +4865,11 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
   padding: var(--space-1) var(--composer-control-inset) var(--composer-control-inset);
   position: relative;
 }
+@container (width < 220px) {
+  .toolbar {
+    flex-wrap: wrap;
+  }
+}
 
 .menu-measure {
   position: absolute;
@@ -5348,6 +5465,14 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
     width: var(--touch-target-min);
     height: var(--touch-target-min);
   }
+}
+</style>
+
+<style scoped>
+.m-ctx-sheet-body {
+  padding: var(--space-1) var(--space-4) calc(var(--space-4) + var(--safe-bottom, 0px));
+  font-family: var(--font-ui);
+  color: var(--color-text);
 }
 </style>
 

@@ -277,3 +277,62 @@ await test('rehearsing a previous run cannot apply future scenario requirements 
     assert.doesNotMatch(card.problems.join(), /not-in-old-tree/);
   }
 });
+
+await test('an unrelated missing self-test and a missing golden case stay distinct on both sides of midnight', () => {
+  const missing = { ...reports[0], source: 'e2e-results-web-2', shard: { current: 2, total: 4 } };
+  const plan = { ...catalog, reports: [...reports, missing], cases: [...catalog.cases, entry('control', 'self-test')] };
+  const featureMap = { ...map, scenarios: map.journeys[0].golden.map(file => ({ file, features: [] })) };
+  const read = record => scorecard({ record, catalog: plan, featureMap, history: [] });
+  for (const [outcomes, reason] of [
+    [[['early', 'passed'], ['later', 'passed']], 'observed'],
+    [[['early', 'passed']], 'missing'],
+    [[['early', 'passed'], ['later', 'skipped']], 'skipped'],
+    [[['early', 'passed'], ['early', 'passed']], 'duplicate'],
+    [[['early', 'failed']], 'failed'],
+  ]) {
+    const record = night('current', outcomes);
+    const card = read(record);
+    const explanation = card.featureCoverage.diagnostics.find(item => item.platform === process.platform);
+    assert.equal(explanation.reason ?? explanation.status, reason);
+    assert.equal(card.execution.complete, false);
+    assert.equal(card.featureCoverage.journeys[0].cells.find(c => c.platform === process.platform).state, 'unknown');
+    assert.ok(!card.metrics.some(m => ['e2e.journeys.coverage', 'e2e.cases.pass_rate'].includes(m.name)));
+    const previous = { ...record, execution: card.execution, journeyCatalog: journeyCatalog(plan) };
+    const { cell, coverage } = review(previous);
+    assert.equal(cell.state, reason === 'failed' ? 'failing' : 'unknown');
+    assert.equal(cell.history[1].reason ?? cell.history[1].status, reason);
+    if (reason === 'observed') {
+      for (const md of [scorecardMarkdown(card), featureCoverageMarkdown(coverage)]) {
+        assert.match(md, /目标逐项有通过记录，整晚证据不足 1 格/);
+      }
+    }
+  }
+});
+
+await test('unknown journey evidence never borrows a pass from another run or an untrusted catalog', () => {
+  const previous = { ...old, journeyCatalog: journeyCatalog(oldPlan), execution: { complete: false } };
+  for (const [change, reason] of [[{ commit: 'future' }, 'commit'], [{ runId: '9', attempt: 1, shardSource: source }, 'identity']]) {
+    const { cell } = review({ ...previous, results: [{ ...old.results[0], ...change }] });
+    assert.equal(cell.history[1].reason, reason);
+    assert.equal(cell.state, 'unknown');
+  }
+  assert.equal(review({ ...previous, journeyCatalog: journeyCatalog(catalog) }).cell.history[1].reason, 'catalog');
+  const card = scorecard({ record: today, catalog: { ...catalog, runId: '9' }, featureMap: map, history: [] });
+  assert.deepEqual(card.featureCoverage.diagnostics, []);
+  assert.ok(!card.metrics.some(m => m.name === 'e2e.journeys.coverage'));
+});
+
+await test('an unrelated stale report cannot hide valid target evidence or donate results to it', () => {
+  const current = { ...today.results[0], runId: '3', attempt: 2, shardSource: source };
+  const other = { ...current, attempt: 1, cases: [{ ...current.cases[0], title: 'unrelated' }] };
+  function reason(results) {
+    const record = { ...today, run: { ...today.run, attempt: 2 }, results };
+    const card = scorecard({ record, catalog: { ...catalog, runId: '3' }, history: [], featureMap: map });
+    assert.equal(card.execution.complete, false);
+    return card.featureCoverage.diagnostics.find(item => item.platform === process.platform).reason;
+  }
+  assert.equal(reason([current, other]), 'observed');
+  assert.equal(reason([{ ...current, attempt: 1 }]), 'identity');
+  assert.equal(reason([{ ...current, shard: { current: 2, total: 4 } }]), 'identity');
+  assert.equal(reason([{ ...current, commit: 'wrong' }]), 'commit');
+});

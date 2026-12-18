@@ -1,15 +1,27 @@
-import { resetCapabilitiesCache, setCapabilities, visibleWidth } from '@moonshot-ai/pi-tui';
+import {
+  type Component,
+  getCellDimensions,
+  resetCapabilitiesCache,
+  setCapabilities,
+  setCellDimensions,
+  TuiDomScreen,
+  visibleWidth,
+  VStack,
+} from '@moonshot-ai/pi-tui';
+import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import chalk from 'chalk';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { UserSelectGutter } from '#/tui/components/chrome/gutter-container';
 import {
   UserMessageComponent,
   userMessageLineHeights,
 } from '#/tui/components/messages/user-message';
 import { currentTheme, darkColors, lightColors } from '#/tui/theme';
-import type { ImageAttachment } from '#/tui/utils/image-attachment-store';
+import { formatPlaceholder, type ImageAttachment } from '#/tui/utils/image-attachment-store';
 
-import { textStyle } from '../../../helpers/terminal-cells';
+import { kittyPlacements, pngHeader } from '../../../helpers/kitty-images';
+import { screenTextStyle, textStyle } from '../../../helpers/terminal-cells';
 
 function stripAnsi(text: string): string {
   return text.replaceAll(/\u001B\[[0-9;]*m/g, '').replaceAll(/\u001B\]133;[ABC]\u0007/g, '');
@@ -241,5 +253,152 @@ describe('userMessageLineHeights', () => {
   it('honours an explicit bullet when measuring the content width', () => {
     expect(userMessageLineHeights('a'.repeat(11), 12, '')).toEqual([1]);
     expect(userMessageLineHeights('a'.repeat(11), 12)).toEqual([2]);
+  });
+});
+
+describe('UserMessageComponent images', () => {
+  const cellDimensions = getCellDimensions();
+  const previousLevel = chalk.level;
+  const screens: TuiDomScreen[] = [];
+
+  beforeEach(() => {
+    chalk.level = 3;
+    setCellDimensions({ widthPx: 10, heightPx: 20 });
+  });
+
+  afterEach(() => {
+    for (const screen of screens.splice(0)) screen.stop();
+    chalk.level = previousLevel;
+    setCellDimensions(cellDimensions);
+    resetCapabilitiesCache();
+    currentTheme.setPalette(darkColors);
+  });
+
+  function attachment(id: number, width: number, height: number): ImageAttachment {
+    return {
+      id,
+      kind: 'image',
+      bytes: pngHeader(width, height),
+      mime: 'image/png',
+      width,
+      height,
+      placeholder: formatPlaceholder(id, width, height),
+    };
+  }
+
+  async function show(message: UserMessageComponent, width: number, height: number) {
+    return showRoot(
+      new VStack([
+        { component: message, basis: 'auto' },
+        { component: new UserMessageComponent('after'), basis: 'auto' },
+      ]),
+      width,
+      height,
+    );
+  }
+
+  async function showRoot(root: Component, width: number, height: number) {
+    const terminal = new VirtualTerminal(width, height);
+    const writes: string[] = [];
+    const write = terminal.write.bind(terminal);
+    terminal.write = (data: string) => {
+      writes.push(data);
+      write(data);
+    };
+    const copied: string[] = [];
+    const screen = new TuiDomScreen(terminal, {
+      copyOnSelect: true,
+      copySelection: async (text) => {
+        copied.push(text);
+        return true;
+      },
+    });
+    screens.push(screen);
+    screen.setLayoutRoot(root);
+    screen.start();
+    screen.renderNow();
+    await terminal.flush();
+    return { terminal, screen, writes, copied };
+  }
+
+  function rows(terminal: VirtualTerminal): string[] {
+    return terminal.getViewport().map((row) => row.trimEnd());
+  }
+
+  function sizes(lines: readonly string[]) {
+    return kittyPlacements(lines.join('\n')).map(({ columns, rows }) => ({ columns, rows }));
+  }
+
+  it('shows each image below the text at its own size, at most 40×12 cells and never wider than the message', async () => {
+    setCapabilities({ images: 'kitty', trueColor: true, hyperlinks: true });
+    const wide = await show(new UserMessageComponent('look', [attachment(1, 80, 60), attachment(2, 1600, 1200)]), 60, 30);
+    expect(kittyPlacements(wide.writes.join(''))).toEqual([
+      { row: 2, column: 2, columns: 8, rows: 3 },
+      { row: 5, column: 2, columns: 32, rows: 12 },
+    ]);
+
+    const narrow = await show(new UserMessageComponent('look', [attachment(1, 1600, 1200)]), 28, 30);
+    expect(kittyPlacements(narrow.writes.join(''))).toEqual([{ row: 2, column: 2, columns: 26, rows: 10 }]);
+  });
+
+  it('shows the alt text in the accent color where the terminal cannot show images, and re-dyes it after a theme switch', async () => {
+    setCapabilities({ images: null, trueColor: true, hyperlinks: true });
+    const message = new UserMessageComponent('look', [attachment(1, 80, 60)]);
+    const { terminal, screen } = await show(message, 30, 8);
+    expect(rows(terminal).slice(0, 3)).toEqual(['', '❯ look', '  [image #1 (80×60)]']);
+    expect(screenTextStyle(terminal, '[image #1 (80×60)]')).toEqual({ fg: darkColors.accent, bold: false, dim: false });
+
+    currentTheme.setPalette(lightColors);
+    message.invalidate();
+    screen.renderNow();
+    await terminal.flush();
+    expect(screenTextStyle(terminal, '[image #1 (80×60)]').fg).toBe(lightColors.accent);
+  });
+
+  for (const [images, imageRows] of [['kitty', 3], [null, 1]] as const) {
+    it(`copies no line for an image across a selection (images: ${String(images)})`, async () => {
+      setCapabilities({ images, trueColor: true, hyperlinks: true });
+      const { terminal, copied } = await show(new UserMessageComponent('look', [attachment(1, 80, 60)]), 30, 12);
+      const after = rows(terminal).indexOf('❯ after');
+      expect(after).toBe(3 + imageRows);
+      const mouse = (button: number, x: number, y: number, end = 'M') => `\u001B[<${button};${x + 1};${y + 1}${end}`;
+      terminal.sendInput(mouse(0, 2, 1));
+      terminal.sendInput(mouse(32, 7, after));
+      terminal.sendInput(mouse(0, 7, after, 'm'));
+      await vi.waitFor(() => expect(copied).toHaveLength(1));
+      expect(copied[0]).toBe('look\n\nafter');
+    });
+  }
+
+  it('keeps each image at its own size after the DOM host reads the lines of the message, which take the rows it paints', async () => {
+    setCapabilities({ images: 'kitty', trueColor: true, hyperlinks: true });
+    const message = new UserMessageComponent('look', [attachment(1, 80, 60)]);
+    const transcript = new UserSelectGutter(0, 0, 'text');
+    transcript.addChild(message);
+    const { terminal, screen, writes } = await showRoot(transcript, 80, 20);
+    expect(kittyPlacements(writes.join(''))).toEqual([{ row: 2, column: 2, columns: 8, rows: 3 }]);
+
+    const lines = message.render(80);
+    expect(lines).toHaveLength(5);
+    expect(sizes(lines)).toEqual([{ columns: 8, rows: 3 }]);
+
+    writes.length = 0;
+    screen.renderNow(true);
+    await terminal.flush();
+    expect(kittyPlacements(writes.join(''))).toEqual([{ row: 2, column: 2, columns: 8, rows: 3 }]);
+  });
+
+  it('draws the thumbnail as before when the message is rendered as lines, before and after the DOM host shows it', async () => {
+    setCapabilities({ images: 'kitty', trueColor: true, hyperlinks: true });
+    const message = new UserMessageComponent('look', [attachment(1, 80, 60)]);
+    expect(sizes(message.render(80))).toEqual([{ columns: 32, rows: 12 }]);
+
+    const { screen, writes } = await show(message, 80, 20);
+    expect(kittyPlacements(writes.join(''))).toEqual([{ row: 2, column: 2, columns: 8, rows: 3 }]);
+
+    screen.stop();
+    screen.setLayoutRoot(undefined);
+    message.invalidate();
+    expect(sizes(message.render(80))).toEqual([{ columns: 32, rows: 12 }]);
   });
 });

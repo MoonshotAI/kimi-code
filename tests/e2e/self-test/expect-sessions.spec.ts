@@ -1,6 +1,6 @@
 import { say } from '@moonshot-ai/testkit/model';
 
-import { expect, selfTest } from '../support/scenario';
+import { expect, observedMismatch, selfTest } from '../support/scenario';
 
 selfTest('expectSessions', {
   positive: {
@@ -26,8 +26,12 @@ selfTest('expectSessions', {
         await product.newSession();
         await product.send('Ask the second question.');
         await product.waitIdle();
-        await expect(product.expectSessions(['Ask the first question.'])).rejects.toThrow('expectSessions() wanted');
-        await expect(product.expectSessions(['Ask the first question.', 'Ask the second question.', 'Ask a third question.'])).rejects.toThrow('expectSessions() wanted');
+        await expect(
+          product.expectSessions(['Ask the first question.'], { against: ['Ask the first question.', 'Ask the second question.'] }),
+        ).rejects.toMatchObject(observedMismatch('expectSessions() wanted'));
+        await expect(
+          product.expectSessions(['Ask the first question.', 'Ask the second question.', 'Ask a third question.'], { against: ['Ask the first question.', 'Ask the second question.'] }),
+        ).rejects.toMatchObject(observedMismatch('expectSessions() wanted'));
         await product.expectReply('The second answer.');
       },
     },

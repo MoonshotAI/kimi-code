@@ -136,6 +136,10 @@ class LegacyBoxElement extends Box {
 	}
 }
 
+/**
+ * Its hooks report the layout to the bridge rather than to ScrollView, so it keeps no scroll metrics and draws no
+ * scroll bar of its own: the host draws the bars of legacy scroll views.
+ */
 class LegacyScrollElement extends ScrollView {
 	override readonly [hooksSymbol]: ScrollHooks = {
 		contentWidth: (width) => this.state.getContentWidth(width),
@@ -416,6 +420,16 @@ export class LegacyComponentBridge implements LegacyMeasures {
 		}
 		element.frameContext = this.context;
 		element.contentLinesWidth = state.getContentWidth(element[layoutSymbol].rect.width);
+	}
+
+	detach(document: TuiDocument): void {
+		this.attachRoot(document.root, undefined);
+		document.scrollingElement = null;
+	}
+
+	/** The element that shows the component in the last frame, if it showed. */
+	elementOf(component: Component): Element | undefined {
+		return this.nodes.get(component)?.element;
 	}
 
 	private attachRoot(parent: Box, element: Element | undefined): void {

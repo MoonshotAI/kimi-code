@@ -1,9 +1,12 @@
 import { TextSelection } from "./alt-screen-selection.ts";
 import { applyEscapeCodes, type ParsedLine, type Pen, parseAnsiLine } from "./dom/ansi-line.ts";
 import { CellBuffer, CONTINUATION, SPACE } from "./dom/cell-buffer.ts";
-import { paintDocument, TuiDocument } from "./dom/document.ts";
+import { endDocumentFrame, paintTopLayer, paintTree, TuiDocument, topLayerRects } from "./dom/document.ts";
+import type { Element, Rect } from "./dom/element.ts";
 import { FramePresenter } from "./dom/frame-presenter.ts";
+import { type FrameLayer, type ImagePlacement, placeImageLine, uncoveredImages } from "./dom/image-placement.ts";
 import { LegacyComponentBridge } from "./dom/legacy-bridge.ts";
+import { DocumentPointer } from "./dom/pointer.ts";
 import { type ElementPoint, ElementSelectionModel } from "./dom/selection.ts";
 import {
 	getScrollbarPaint,
@@ -16,7 +19,7 @@ import {
 } from "./layout.ts";
 import { isImageLine } from "./terminal-image.ts";
 import type { Terminal } from "./terminal.ts";
-import { type Component, CURSOR_MARKER, hideImagesUnderOverlay, type ScreenPatch } from "./tui.ts";
+import { type Component, CURSOR_MARKER, type ScreenPatch, type TuiMouseEvent, type TuiStopOptions } from "./tui.ts";
 import {
 	AltScreenTuiBase,
 	type ScreenFrame,
@@ -103,8 +106,9 @@ class FrameCache<T> {
  * projected onto elements of the document, which lay it out into the frame TuiAltScreen lays out for the same tree.
  * Everything else works as in TuiAltScreen, on that frame, except text selection: it selects the text of the elements,
  * as a browser selects the text of a page. Each frame paints the rows of the components, then the document's own
- * elements over them, then the scroll bars, search highlights and selection, and then the jump-to-end label, overlays
- * and flash messages over all of them.
+ * elements over them, then the scroll bars, search highlights and selection, then the jump-to-end label and overlays,
+ * then the document's top layer, and the flash messages over all of them. Pointer events over the top layer go to the
+ * document; the others go to the components as in TuiAltScreen.
  */
 export class TuiDomScreen extends AltScreenTuiBase {
 	readonly document: TuiDocument;
@@ -118,8 +122,10 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	private readonly patchLines = new FrameCache(parseWithPaddingCell);
 	private readonly scrollbarGlyphs = new FrameCache(parseScrollbarGlyph);
 	private searchStyles: { readonly match: StyleCodes; readonly current: StyleCodes } | undefined;
-	private imageRows: readonly string[] = [];
+	private images: readonly ImagePlacement[] = [];
+	private contentOffset = 0;
 	private readonly selectionModel: ElementSelectionModel;
+	private readonly pointer: DocumentPointer;
 	protected override readonly textSelection: TextSelection<ElementPoint>;
 
 	constructor(terminal: Terminal, options: TuiDomScreenOptions = {}) {
@@ -127,13 +133,48 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		this.document = new TuiDocument({ requestRender: () => this.requestRender() });
 		this.selectionModel = new ElementSelectionModel(this.document, () => this.buffer);
 		this.textSelection = new TextSelection(this.selectionModel);
+		this.pointer = new DocumentPointer(this.document);
+	}
+
+	/**
+	 * The element that shows a component of the layout in the last frame, so that elements of the document, such as a
+	 * Popover, can be placed against components that are not elements yet.
+	 */
+	elementOf(component: Component): Element | undefined {
+		return this.bridge.elementOf(component);
+	}
+
+	protected override handleDocumentPointer(event: TuiMouseEvent, hostBusy: boolean): boolean {
+		if (event.type === "click") return false;
+		return this.pointer.handle(
+			{
+				type: event.type,
+				x: event.screenX,
+				y: event.screenY + this.contentOffset,
+				button: event.button,
+				shift: event.shift,
+				alt: event.alt,
+				ctrl: event.ctrl,
+				...(event.wheelDelta === undefined ? {} : { wheelDelta: event.wheelDelta }),
+			},
+			hostBusy,
+		);
+	}
+
+	protected override pointerLeftTerminal(): void {
+		this.pointer.leave();
+	}
+
+	protected override beforeTerminalStop(options: TuiStopOptions): void {
+		super.beforeTerminalStop(options);
+		this.bridge.detach(this.document);
 	}
 
 	protected override resetRenderState(): void {
 		super.resetRenderState();
 		this.presentedWidth = 0;
 		this.presentedHeight = 0;
-		this.imageRows = [];
+		this.images = [];
 	}
 
 	protected override layoutFrame(
@@ -152,78 +193,103 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		if (fullRedraw) this.fullRedrawCount += 1;
 		if (width !== this.presentedWidth) this.contentRows = new FrameCache((line) => parseAnsiLine(line, width));
 		const buffer = this.nextBuffer(width, height);
-		const content = withoutImagesUnderOverlays(frame);
-		const imageRows = new Array<string>(height).fill("");
 		const scrollbars = collectScrollbars(frame.layout.root, height, []);
+		const contentImages: ImagePlacement[] = [];
 
 		for (let row = 0; row < height; row++) {
-			const line = content[row] ?? "";
-			if (line.length === 0) continue;
+			let line = frame.content[row] ?? "";
 			if (isImageLine(line)) {
-				if (row >= contentOffset) imageRows[row - contentOffset] = line;
-				continue;
+				const placed = placeImageLine(line, row - contentOffset, 0, width);
+				if (row >= contentOffset) contentImages.push(...placed.images);
+				line = placed.text;
 			}
+			if (line.length === 0) continue;
 			const cells = this.contentRows.get(line);
 			buffer.writeLine(cells, 0, row, 0, width);
 			if (cells.chars[width] === CONTINUATION && !scrollbarCovers(scrollbars, row, width - 1)) {
 				unstyleCutGrapheme(buffer, cells, row);
 			}
 		}
-		const documentCursor = paintDocument(this.document, buffer);
-		for (const paint of scrollbars) this.paintScrollbar(buffer, paint, frame.content);
-		if (frame.overlays.some((overlay) => overlay.lines.some(isImageLine))) {
-			const rows = frame.content.map((line, row) => withScrollbars(line, row, scrollbars, width));
-			this.composeScreen(frame, rows).forEach((line, row) => {
-				imageRows[row] = isImageLine(line) ? line : "";
-			});
+		const treeImages: ImagePlacement[] = [];
+		const documentCursor = paintTree(this.document, buffer, treeImages);
+		for (const image of treeImages) {
+			if (image.row < contentOffset) continue;
+			const { covers } = image;
+			const row = image.row - contentOffset;
+			contentImages.push({ ...image, row, covers: { ...covers, y: covers.y - contentOffset } });
 		}
+		for (const paint of scrollbars) this.paintScrollbar(buffer, paint, frame.content);
 
 		moveRowsUp(buffer, contentOffset);
 		this.highlightSearchCells(buffer, frame.searchHighlights);
 		const selected = this.textSelection.range();
 		if (selected) this.selectionModel.highlight(selected, buffer, contentOffset);
-		if (frame.scrollToEndIndicator) this.drawPatch(buffer, frame.scrollToEndIndicator, imageRows);
-		for (const overlay of frame.overlays) this.drawPatch(buffer, overlay, imageRows);
-		for (const flash of frame.flashes) this.drawPatch(buffer, flash, imageRows);
+		const layers: FrameLayer[] = [{ images: contentImages, boxes: [] }];
+		if (frame.scrollToEndIndicator) this.drawPatch(buffer, frame.scrollToEndIndicator);
+		for (const overlay of frame.overlays) layers.push(this.drawPatch(buffer, overlay));
+		const popovers = topLayerRects(this.document, contentOffset).map(({ rect }) => rect);
+		const topLayerCursor = paintTopLayer(this.document, buffer, contentOffset, layers);
+		endDocumentFrame(this.document);
+		for (const flash of frame.flashes) this.drawPatch(buffer, flash);
+		const images = uncoveredImages(layers);
 
 		const shiftedDocumentCursor =
 			documentCursor && documentCursor.row >= contentOffset
 				? { row: documentCursor.row - contentOffset, col: documentCursor.col }
 				: null;
-		const cursor = this.findCursor(frame, scrollbars) ?? shiftedDocumentCursor;
-		const previousBuffer = this.previousBuffer;
-		const previousImageRows = this.imageRows;
-		const images = this.prepareImageFrame(imageRows, previousImageRows, fullRedraw, {
-			any: true,
-			has: (row) =>
-				imageRows[row] !== previousImageRows[row] ||
-				previousBuffer?.width !== width ||
-				previousBuffer.height !== height ||
-				!rowsEqual(previousBuffer, buffer, row),
-		});
-		const rawLines = new Map<number, string>();
-		if (images.rewriteRows) {
-			images.lines.forEach((line, row) => {
-				if (isImageLine(line)) rawLines.set(row, line);
-			});
-		}
+		const underneath = this.findCursor(frame, scrollbars) ?? shiftedDocumentCursor;
+		const cursor = topLayerCursor ?? (underneath && !covers(popovers, underneath) ? underneath : null);
+		const imageFrame = this.imageFrame(
+			images.map(({ sequence }) => sequence),
+			fullRedraw,
+			this.imagesNeedRedraw(images, buffer),
+		);
 		this.terminal.write(
 			this.presenter.present(buffer, {
 				fullRedraw,
-				rewriteRows: images.rewriteRows,
-				before: images.before,
-				rawLines,
-				rawLinesLast: images.drawImagesLast,
+				rewriteRows: imageFrame.rewriteRows,
+				before: imageFrame.before,
+				images: imageFrame.rewriteRows
+					? images.map(({ row, column }, index) => ({ row, column, sequence: imageFrame.lines[index]! }))
+					: [],
+				imagesLast: imageFrame.drawImagesLast,
 				cursor,
 				showHardwareCursor: this.getShowHardwareCursor(),
 			}),
 		);
 		this.presentedWidth = width;
 		this.presentedHeight = height;
-		this.imageRows = imageRows;
+		this.images = images;
+		this.contentOffset = contentOffset;
 		this.contentRows.endFrame();
 		this.patchLines.endFrame();
 		this.scrollbarGlyphs.endFrame();
+		this.pointer.afterFrame();
+	}
+
+	private imagesNeedRedraw(images: readonly ImagePlacement[], buffer: CellBuffer): boolean {
+		const previous = this.images;
+		const moved =
+			images.length !== previous.length ||
+			images.some(
+				(image, index) =>
+					image.row !== previous[index]!.row ||
+					image.column !== previous[index]!.column ||
+					image.sequence !== previous[index]!.sequence,
+			);
+		if (moved) return true;
+		const previousBuffer = this.previousBuffer;
+		if (previousBuffer?.width !== buffer.width || previousBuffer.height !== buffer.height) return true;
+		const rowChanged = (row: number): boolean =>
+			row >= 0 && row < buffer.height && !rowsEqual(previousBuffer, buffer, row);
+		return images.some(({ row, covers }) => {
+			if (this.imageProtocol !== "kitty") return rowChanged(row);
+			// Some terminals keep a Kitty image in the cells it covers, and writing such a row erases that part of it.
+			for (let covered = covers.y; covered < covers.y + covers.height; covered++) {
+				if (rowChanged(covered)) return true;
+			}
+			return false;
+		});
 	}
 
 	private nextBuffer(width: number, height: number): CellBuffer {
@@ -274,12 +340,20 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		}
 	}
 
-	private drawPatch(buffer: CellBuffer, patch: ScreenPatch, imageRows: readonly string[]): void {
+	private drawPatch(buffer: CellBuffer, patch: ScreenPatch): FrameLayer {
+		const images: ImagePlacement[] = [];
 		patch.lines.forEach((line, index) => {
 			const row = patch.row + index;
-			if (row < 0 || row >= buffer.height || imageRows[row]) return;
-			this.drawPatchLine(buffer, line, patch.col, row, patch.width);
+			if (row < 0 || row >= buffer.height) return;
+			let text = line;
+			if (isImageLine(line)) {
+				const placed = placeImageLine(line, row, patch.col, buffer.width);
+				images.push(...placed.images);
+				text = placed.text;
+			}
+			this.drawPatchLine(buffer, text, patch.col, row, patch.width);
 		});
+		return { images, boxes: [{ x: patch.col, y: patch.row, width: patch.width, height: patch.lines.length }] };
 	}
 
 	private drawPatchLine(buffer: CellBuffer, line: string, col: number, row: number, width: number): void {
@@ -368,14 +442,8 @@ function withScrollbars(line: string, row: number, scrollbars: readonly Scrollba
 	return result;
 }
 
-function withoutImagesUnderOverlays(frame: ScreenFrame): readonly string[] {
-	const { content, overlays, contentOffset } = frame;
-	if (overlays.length === 0 || !content.some(isImageLine)) return content;
-	const rows = [...content];
-	for (const { row, col, width, lines } of overlays) {
-		hideImagesUnderOverlay(rows, { row, col, width, height: lines.length }, contentOffset);
-	}
-	return rows;
+function covers(rects: readonly Rect[], { row, col }: { readonly row: number; readonly col: number }): boolean {
+	return rects.some(({ x, y, width, height }) => col >= x && col < x + width && row >= y && row < y + height);
 }
 
 function graphemeCells(buffer: CellBuffer, row: number, column: number): { start: number; end: number } {

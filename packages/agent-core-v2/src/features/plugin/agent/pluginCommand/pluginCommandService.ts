@@ -8,10 +8,9 @@ import { IPluginService } from '#/features/plugin/app/plugin';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { visibilityClientKind } from '#/app/clientKind/clientKind';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { promptMetadataTextFromText } from '#/agent/prompt/promptMetadataText';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
-import { applyPromptMetadataUpdate } from '#/session/sessionMetadata/promptMetadata';
+import { recordPromptVisibility } from '#/session/sessionMetadata/promptMetadata';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 
 import {
@@ -70,26 +69,12 @@ export class AgentPluginCommandService implements IAgentPluginCommandService {
       content: [{ type: 'text', text: expanded }],
       attributes: { origin },
     });
-    if (this.scopeContext.agentId === MAIN_AGENT_ID) {
-      await applyPromptMetadataUpdate(
-        {
-          metadata: this.metadata,
-          eventService: this.eventService,
-          sessionId: this.sessionContext.sessionId,
-          clientKind: visibilityClientKind(this.bootstrap.clientKind),
-        },
-        promptMetadataTextFromPluginCommand(payload),
-      );
-    }
+    if (this.scopeContext.agentId !== MAIN_AGENT_ID) return;
+    void recordPromptVisibility({
+      metadata: this.metadata,
+      eventService: this.eventService,
+      sessionId: this.sessionContext.sessionId,
+      clientKind: visibilityClientKind(this.bootstrap.clientKind),
+    });
   }
-}
-
-function promptMetadataTextFromPluginCommand(
-  payload: ActivatePluginCommandPayload,
-): string | undefined {
-  const args = payload.args?.trim();
-  const command = `/${payload.pluginId}:${payload.commandName}`;
-  return promptMetadataTextFromText(
-    args === undefined || args.length === 0 ? command : `${command} ${args}`,
-  );
 }

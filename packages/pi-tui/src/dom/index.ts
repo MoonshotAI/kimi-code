@@ -8,9 +8,24 @@ export {
 	Element,
 	type FlexItemStyle,
 	type Rect,
+	type ScrollBlock,
+	type ScrollStyle,
+	ScrollView,
 	type SpanStyle,
 	type TextBlockStyle,
 	type UserSelect,
 } from "./element.ts";
+export {
+	type CancelReason,
+	type ElementEventMap,
+	type ListenerOptions,
+	type PointerButton,
+	TuiCancelEvent,
+	TuiEvent,
+	TuiPointerEvent,
+	TuiWheelEvent,
+} from "./events.ts";
+export { Image } from "./image.ts";
 export { setLegacyUserSelect } from "./legacy-bridge.ts";
+export { type Placement, Popover, type PopoverEventMap, type PopoverStyle, type VirtualAnchor } from "./popover.ts";
 export { Span, TextBlock } from "./text.ts";
