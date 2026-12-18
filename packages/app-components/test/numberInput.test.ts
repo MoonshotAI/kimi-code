@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick, ref, type App } from 'vue';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey, NumberInput } from '@moonshot-ai/app-ui';
 import { getIcon, type IconName } from '@moonshot-ai/app-ui/icons';
@@ -13,6 +13,7 @@ afterEach(() => {
   app = null;
   host?.remove();
   host = null;
+  vi.useRealTimers();
 });
 
 function mount(
@@ -145,5 +146,35 @@ describe('NumberInput', () => {
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }));
     await nextTick();
     expect(value.value).toBe(12);
+  });
+
+  it('steps by a larger increment with Shift+Arrow and PageUp/PageDown', async () => {
+    const { value, input } = mount(12, { min: 12, max: 18 });
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', shiftKey: true }));
+    await nextTick();
+    expect(value.value).toBe(14);
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp' }));
+    await nextTick();
+    expect(value.value).toBe(16);
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown' }));
+    await nextTick();
+    expect(value.value).toBe(14);
+  });
+
+  it('repeats while a step button is held after 400ms and stops at the bound', async () => {
+    vi.useFakeTimers();
+    const { value, inc } = mount(15, { min: 12, max: 18 });
+    const down = new MouseEvent('pointerdown', { button: 0, clientX: 10, clientY: 10 });
+    Object.defineProperty(down, 'pointerType', { value: 'mouse' });
+    inc.dispatchEvent(down);
+    await vi.advanceTimersByTimeAsync(399);
+    expect(value.value).toBe(15);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(value.value).toBe(16);
+    await vi.advanceTimersByTimeAsync(130);
+    expect(value.value).toBe(18);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(value.value).toBe(18);
+    inc.dispatchEvent(new MouseEvent('pointerup'));
   });
 });

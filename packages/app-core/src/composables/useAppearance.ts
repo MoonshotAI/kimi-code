@@ -41,9 +41,29 @@ function loadColorScheme(): ColorScheme {
 
 const SCHEME_BG = { light: '#ffffff', dark: '#121212' } as const;
 
+function resolveScheme(c: ColorScheme): 'light' | 'dark' {
+  if (c !== 'system') return c;
+  return typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
+let lastResolvedScheme: 'light' | 'dark' | null = null;
+
 function applyColorScheme(c: ColorScheme): void {
   if (typeof document === 'undefined' || !document.documentElement) return;
-  document.documentElement.dataset['colorScheme'] = c;
+  const root = document.documentElement;
+  const nextResolved = resolveScheme(c);
+  const suppressTransitions = lastResolvedScheme !== null && lastResolvedScheme !== nextResolved;
+  lastResolvedScheme = nextResolved;
+  if (suppressTransitions) {
+    root.setAttribute('data-theme-switching', '');
+    void root.getBoundingClientRect();
+  }
+  root.dataset['colorScheme'] = c;
+  if (suppressTransitions) {
+    const release = () => root.removeAttribute('data-theme-switching');
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => requestAnimationFrame(release));
+    else setTimeout(release, 0);
+  }
 
   const metas = document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]');
   if (metas.length === 0) return;
@@ -93,6 +113,11 @@ function startDomSync(): void {
   started = true;
   watch(colorScheme, applyColorScheme, { immediate: true });
   watch(fontScale, applyFontScale, { immediate: true });
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => {
+      if (colorScheme.value === 'system') applyColorScheme('system');
+    });
+  }
 }
 
 function setColorScheme(c: ColorScheme): void {

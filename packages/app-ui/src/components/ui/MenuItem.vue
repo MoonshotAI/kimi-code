@@ -84,7 +84,6 @@ const buttonAttrs = computed(() => ({
   line-height: round(calc(var(--text-sm) * var(--leading-tight)), 1px);
   text-align: left;
   cursor: pointer;
-  transition: background var(--duration-base), color var(--duration-base);
 }
 .ui-menu-item:hover:not(:disabled):not(.is-active):not(.is-danger):not(.is-selected) { background: var(--color-hover); color: var(--color-text-strong); }
 .ui-menu-item:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
@@ -107,7 +106,6 @@ const buttonAttrs = computed(() => ({
   display: flex;
   align-items: center;
   border-radius: var(--radius-menu-item);
-  transition: background var(--duration-base);
 }
 .ui-menu-item-row > .ui-menu-item { flex: 1; min-width: 0; }
 .ui-menu-item-row:hover:not(.is-disabled),

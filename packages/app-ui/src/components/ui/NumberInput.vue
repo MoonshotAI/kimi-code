@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useKimiI18n } from '@moonshot-ai/app-i18n';
 import Icon from './Icon.vue';
 import TooltipBubble from './TooltipBubble.vue';
@@ -53,6 +53,11 @@ function clamp(value: number): number {
 const effective = computed(() => current.value ?? props.placeholder ?? null);
 const atMin = computed(() => effective.value !== null && effective.value <= props.min);
 const atMax = computed(() => effective.value !== null && effective.value >= props.max);
+const REPEAT_DELAY_MS = 400;
+const REPEAT_INTERVAL_MS = 60;
+let repeatDelay: ReturnType<typeof setTimeout> | undefined;
+let repeatInterval: ReturnType<typeof setInterval> | undefined;
+let pressOrigin: { x: number; y: number; pointerType: string } | null = null;
 
 function set(value: number | null): void {
   text.value = format(value);
@@ -61,12 +66,52 @@ function set(value: number | null): void {
   emit('update:modelValue', value);
 }
 
-function stepBy(direction: 1 | -1): void {
+function largeStep(): number {
+  const unit = Math.abs(props.step) || 1;
+  if (Number.isFinite(props.min) && Number.isFinite(props.max) && props.max > props.min) {
+    return Math.max(unit * 2, Math.round((props.max - props.min) / 3));
+  }
+  return unit * 10;
+}
+
+function stepBy(direction: 1 | -1, amount: number = props.step): void {
   if (props.disabled) return;
   const base = effective.value ?? (direction > 0 ? props.min : props.max);
-  const next = Number.isFinite(base) ? clamp(base + direction * props.step) : 0;
+  const next = Number.isFinite(base) ? clamp(base + direction * amount) : 0;
   set(Number.isFinite(next) ? next : 0);
 }
+
+function stopRepeat(): void {
+  if (repeatDelay !== undefined) clearTimeout(repeatDelay);
+  if (repeatInterval !== undefined) clearInterval(repeatInterval);
+  repeatDelay = undefined;
+  repeatInterval = undefined;
+  pressOrigin = null;
+}
+
+function startRepeat(direction: 1 | -1, event: PointerEvent): void {
+  if (props.disabled || event.button !== 0) return;
+  stopRepeat();
+  pressOrigin = { x: event.clientX, y: event.clientY, pointerType: event.pointerType };
+  repeatDelay = setTimeout(() => {
+    repeatDelay = undefined;
+    stepBy(direction);
+    repeatInterval = setInterval(() => {
+      if (direction > 0 ? atMax.value : atMin.value) {
+        stopRepeat();
+        return;
+      }
+      stepBy(direction);
+    }, REPEAT_INTERVAL_MS);
+  }, REPEAT_DELAY_MS);
+}
+
+function onPressMove(event: PointerEvent): void {
+  if (!pressOrigin || pressOrigin.pointerType === 'mouse') return;
+  if (Math.hypot(event.clientX - pressOrigin.x, event.clientY - pressOrigin.y) > 8) stopRepeat();
+}
+
+onBeforeUnmount(stopRepeat);
 
 function commit(): void {
   const raw = text.value.trim();
@@ -98,13 +143,15 @@ function onKeydown(event: KeyboardEvent): void {
     event.preventDefault();
     editing.value = false;
     commit();
-  } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+  } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown' || event.key === 'PageUp' || event.key === 'PageDown') {
     event.preventDefault();
     if (editing.value) {
       editing.value = false;
       commit();
     }
-    stepBy(event.key === 'ArrowUp' ? 1 : -1);
+    const up = event.key === 'ArrowUp' || event.key === 'PageUp';
+    const amount = event.key.startsWith('Page') || event.shiftKey ? largeStep() : props.step;
+    stepBy(up ? 1 : -1, amount);
   } else if (event.key === 'Escape' && editing.value) {
     event.preventDefault();
     editing.value = false;
@@ -128,6 +175,11 @@ defineExpose({ focus, el });
       :disabled="disabled || atMin"
       :aria-label="t('common.decrease')"
       @mousedown.prevent
+      @pointerdown="startRepeat(-1, $event)"
+      @pointermove="onPressMove"
+      @pointerup="stopRepeat"
+      @pointerleave="stopRepeat"
+      @pointercancel="stopRepeat"
       @click="stepBy(-1)"
     >
       <Icon class="ui-number-input__minus" name="minus" size="sm" />
@@ -158,6 +210,11 @@ defineExpose({ focus, el });
       :disabled="disabled || atMax"
       :aria-label="t('common.increase')"
       @mousedown.prevent
+      @pointerdown="startRepeat(1, $event)"
+      @pointermove="onPressMove"
+      @pointerup="stopRepeat"
+      @pointerleave="stopRepeat"
+      @pointercancel="stopRepeat"
       @click="stepBy(1)"
     >
       <Icon name="plus" size="sm" />

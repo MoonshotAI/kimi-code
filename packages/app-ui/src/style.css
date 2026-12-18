@@ -1900,3 +1900,10 @@ a.mention-folder {
   -webkit-user-select: none;
   -webkit-app-region: no-drag;
 }
+
+:root[data-theme-switching],
+:root[data-theme-switching] *,
+:root[data-theme-switching] *::before,
+:root[data-theme-switching] *::after {
+  transition: none !important;
+}
