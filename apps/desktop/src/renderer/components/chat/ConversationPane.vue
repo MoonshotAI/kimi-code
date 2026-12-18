@@ -39,6 +39,7 @@ import {
 } from '@moonshot-ai/app-core/lib';
 import { osGlobalFailures, resolvedBindingKeys } from '../../composables/useShortcuts';
 import { OpenShortcutSettingsKey } from '../../lib/shortcutSettings';
+import { sortBashTasks } from '../../lib/bashTaskOrder';
 import { reviveQuoteBlockLinks } from '@moonshot-ai/app-composer/model';
 import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
 import { FetchTurnFileChangesKey, ModelDisplayKey, ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveDetachableTaskKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
@@ -388,8 +389,10 @@ function clearComposerAfterDispatch(expectedSnapshot?: ComposerDocumentSnapshot)
 
 const backgroundTasks = computed(() => tasks.value.filter((t) => t.runInBackground === true));
 const bashTasks = computed(() =>
-  backgroundTasks.value.filter(
-    (t) => t.kind === 'bash' || (t.kind === 'tool' && !t.id.startsWith('question-')),
+  sortBashTasks(
+    backgroundTasks.value.filter(
+      (t) => t.kind === 'bash' || (t.kind === 'tool' && !t.id.startsWith('question-')),
+    ),
   ),
 );
 const subagentTasks = computed(() => backgroundTasks.value.filter((t) => t.kind === 'subagent'));
