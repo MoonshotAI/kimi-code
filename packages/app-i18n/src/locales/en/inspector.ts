@@ -255,8 +255,6 @@ export default {
     nextPage: 'Next page',
     unsupportedTitle: 'This server cannot show request details',
     unsupportedHint: 'Upgrade Kimi Code on this host and try again.',
-    reconstructedNote: 'Rebuilt from the session records; some values are approximate',
-    reconstructedHint: 'Each request replays the session records and does not rerun send-time processing such as media downgrades after an error. Managed policy instructions in the system prompt use the current policy. Tools come from the snapshot recorded for the request, or the previous snapshot when none was recorded. The context limit uses the current model config. Failed attempts replaced by a retry are not shown.',
   },
   role: {
     system: 'System prompt',

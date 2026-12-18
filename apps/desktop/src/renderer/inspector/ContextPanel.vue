@@ -1613,9 +1613,6 @@ function isChapterNodeActive(chapter: ContextTimelineChapter): boolean {
             </div>
 
             <div class="zoom-header-meta">
-              <Tooltip :text="t('inspector.profiler.reconstructedHint')" placement="bottom" :max-width="360">
-                <Badge size="sm" data-testid="reconstructed-note">{{ t('inspector.profiler.reconstructedNote') }}</Badge>
-              </Tooltip>
               <Badge
                 v-if="currentSummary.status === 'failed'"
                 size="sm"

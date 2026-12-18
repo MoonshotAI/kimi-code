@@ -82,7 +82,6 @@ import { isPurePreviewFile, modelDisplayName, subagentEffortSuffix } from '@moon
 import { stripSkillPrefix, skillCommandArgs } from '@moonshot-ai/app-core/lib';
 import { TOWER_STATUS_PROMPT, TOWER_TEARDOWN_PROMPT } from '@moonshot-ai/app-core/lib';
 import { useContextInspector, useSessionMentions } from '@moonshot-ai/app-core/composables';
-import { isDebugModeEnabled } from '@moonshot-ai/app-client/trace';
 import { sessionDisplayStatus, type SessionDisplayStatus } from '@moonshot-ai/app-core/lib';
 import { Icon, IconButton, StatusDot } from '@moonshot-ai/app-ui';
 import { hasCustomTitleBar, hasDesktopBridge, isMacosDesktop, isWindowsDesktop } from '@moonshot-ai/app-core/lib';
@@ -1136,7 +1135,7 @@ watch(deadBtwTabIds, reapPanelTabs);
 
 const { contextInspectorEnabled } = useContextInspector();
 const disabledContextInspectorTabIds = computed(() =>
-  contextInspectorEnabled.value && isDebugModeEnabled()
+  contextInspectorEnabled.value
     ? []
     : panel.panelTabs.value.filter((tab) => tab.type === 'context-inspector').map((tab) => tab.id),
 );

@@ -255,8 +255,6 @@ export default {
     nextPage: '下一页',
     unsupportedTitle: '当前服务端不支持查看请求详情',
     unsupportedHint: '升级这台主机上的 Kimi Code 后再试。',
-    reconstructedNote: '根据会话记录还原，部分内容是近似值',
-    reconstructedHint: '每次请求的消息按会话记录重放得到，没有重跑发送前的处理（例如出错后的媒体降级）。系统提示词里的托管策略说明按当前值补上；工具列表取这次请求记下的快照，没有快照时沿用上一份；上下文上限按当前模型配置；被重试取代的失败尝试不会出现。',
   },
   role: {
     system: '系统提示词',

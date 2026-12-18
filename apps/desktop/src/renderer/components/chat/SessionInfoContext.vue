@@ -9,7 +9,6 @@ import {
 } from '@moonshot-ai/app-components/support';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import type { SessionContextInfoState } from '@moonshot-ai/app-client/stores';
-import { isDebugModeEnabled } from '@moonshot-ai/app-client/trace';
 
 const props = withDefaults(defineProps<{
   state?: SessionContextInfoState;
@@ -31,7 +30,7 @@ const emit = defineEmits<{
 const { t } = useI18n();
 const expanded = ref(true);
 const panelApi = inject(panelApiKey, undefined);
-const canOpenDetail = computed(() => isDebugModeEnabled() && panelApi?.openContextInspector !== undefined);
+const canOpenDetail = panelApi?.openContextInspector !== undefined;
 
 const snapshot = computed(() => props.state?.value ?? null);
 const loading = computed(() => props.state?.status === 'loading');

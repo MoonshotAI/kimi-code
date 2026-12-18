@@ -150,7 +150,6 @@ import {
 } from '@moonshot-ai/app-ui';
 import { resolveComposerBinding } from '@moonshot-ai/app-client/contracts';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import { isDebugModeEnabled } from '@moonshot-ai/app-client/trace';
 import BottomSheet from '../dialogs/BottomSheet.vue';
 import MediaLightbox from '../chat/MediaLightbox.vue';
 import ComposerMediaRail from './ComposerMediaRail.vue';
@@ -2812,7 +2811,7 @@ function handleCompactFromCard(): void {
   emit('command', { cmd: '/compact', attachments: [], preserveDraft: true });
 }
 
-const canOpenContextDetail = computed(() => isDebugModeEnabled() && panelApi?.openContextInspector !== undefined);
+const canOpenContextDetail = panelApi?.openContextInspector !== undefined;
 
 function handleOpenContextDetail(): void {
   closeCtxCard();
