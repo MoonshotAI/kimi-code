@@ -3681,6 +3681,425 @@
         ],
         "type": "object"
       },
+      "GetSessionsContextExchangesResponseOkDeltaToolsAdded": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "source": {
+              "enum": [
+                "builtin",
+                "mcp",
+                "user"
+              ],
+              "type": "string"
+            },
+            "tokens": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "name",
+            "source",
+            "tokens"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "GetSessionsContextExchangesResponseOkExchange": {
+        "additionalProperties": false,
+        "properties": {
+          "attempt": {
+            "exclusiveMinimum": true,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "brief": {
+            "additionalProperties": false,
+            "properties": {
+              "entered": {
+                "type": "string"
+              },
+              "prompt": {
+                "type": "string"
+              },
+              "reply": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "cache_break": {
+            "additionalProperties": false,
+            "properties": {
+              "curr_cache_read": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "prev_cache_read": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "reason": {
+                "enum": [
+                  "system_changed",
+                  "tools_changed",
+                  "history_rewritten",
+                  "model_changed",
+                  "ttl_or_provider"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason",
+              "prev_cache_read",
+              "curr_cache_read"
+            ],
+            "type": "object"
+          },
+          "epoch": {
+            "exclusiveMinimum": true,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "error": {
+            "$ref": "#/components/schemas/GetSessionsContextExchangesResponseOkResponseMetaError"
+          },
+          "finish_reason": {
+            "nullable": true,
+            "type": "string"
+          },
+          "finished_at": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "groups": {
+            "$ref": "#/components/schemas/GetSessionsContextSummaryResponseOkGroups"
+          },
+          "id": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "turn",
+              "compaction",
+              "prediction",
+              "operation",
+              "next"
+            ],
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "model_alias": {
+            "type": "string"
+          },
+          "protocol": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "recovery_projection": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "seq": {
+            "exclusiveMinimum": true,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "started_at": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "in_flight",
+              "completed",
+              "failed",
+              "aborted",
+              "preview"
+            ],
+            "type": "string"
+          },
+          "step": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "thinking_effort": {
+            "type": "string"
+          },
+          "timing": {
+            "additionalProperties": false,
+            "properties": {
+              "duration_ms": {
+                "minimum": 0,
+                "type": "number"
+              },
+              "stream_ms": {
+                "minimum": 0,
+                "type": "number"
+              },
+              "ttft_ms": {
+                "minimum": 0,
+                "type": "number"
+              }
+            },
+            "type": "object"
+          },
+          "tokens": {
+            "additionalProperties": false,
+            "properties": {
+              "cache_creation": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "cache_read": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "delta_input": {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              },
+              "input": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "input_other": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "max": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "max_output": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "measured": {
+                "type": "boolean"
+              },
+              "output": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "input",
+              "measured"
+            ],
+            "type": "object"
+          },
+          "turn_id": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "epoch",
+          "kind",
+          "status",
+          "attempt",
+          "tokens",
+          "groups",
+          "brief"
+        ],
+        "type": "object"
+      },
+      "GetSessionsContextExchangesResponseOkItems": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "carried": {
+              "type": "boolean"
+            },
+            "entered_exchange_id": {
+              "type": "string"
+            },
+            "entered_seq": {
+              "exclusiveMinimum": true,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "has_media": {
+              "type": "boolean"
+            },
+            "hash": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "is_error": {
+              "type": "boolean"
+            },
+            "line_count": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "model": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "origin_exchange_id": {
+              "type": "string"
+            },
+            "parts": {
+              "$ref": "#/components/schemas/GetSessionsContextItemsResponseOkParts"
+            },
+            "preview": {
+              "type": "string"
+            },
+            "role": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "segment": {
+              "enum": [
+                "thinking",
+                "reply",
+                "tool_call"
+              ],
+              "type": "string"
+            },
+            "subtitle": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "tokens": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "tool_meta": {
+              "additionalProperties": false,
+              "properties": {
+                "args": {},
+                "command": {
+                  "type": "string"
+                },
+                "duration_ms": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "file_path": {
+                  "type": "string"
+                },
+                "tool_name": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "tool_name"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "id",
+            "hash",
+            "role",
+            "title",
+            "preview",
+            "tokens",
+            "has_media",
+            "parts"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "GetSessionsContextExchangesResponseOkResponseMetaError": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status_code": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "type": "object"
+      },
+      "GetSessionsContextItemsResponseOkParts": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "data": {},
+            "kind": {
+              "enum": [
+                "text",
+                "think",
+                "definition",
+                "function",
+                "media"
+              ],
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "tokens": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
       "GetSessionsContextItemsResponseOkTools": {
         "items": {
           "additionalProperties": false,
@@ -3745,32 +4164,7 @@
             "type": "integer"
           },
           "groups": {
-            "items": {
-              "additionalProperties": false,
-              "properties": {
-                "count": {
-                  "maximum": 9007199254740991,
-                  "minimum": 0,
-                  "type": "integer"
-                },
-                "role": {
-                  "minLength": 1,
-                  "type": "string"
-                },
-                "tokens": {
-                  "maximum": 9007199254740991,
-                  "minimum": 0,
-                  "type": "integer"
-                }
-              },
-              "required": [
-                "role",
-                "count",
-                "tokens"
-              ],
-              "type": "object"
-            },
-            "type": "array"
+            "$ref": "#/components/schemas/GetSessionsContextSummaryResponseOkGroups"
           },
           "model": {
             "type": "string"
@@ -3807,6 +4201,34 @@
           "groups"
         ],
         "type": "object"
+      },
+      "GetSessionsContextSummaryResponseOkGroups": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "count": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "role": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "tokens": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "role",
+            "count",
+            "tokens"
+          ],
+          "type": "object"
+        },
+        "type": "array"
       },
       "GetSessionsImportableResponseOkGroupItemClientKind": {
         "enum": [
@@ -17219,6 +17641,685 @@
         ]
       }
     },
+    "/api/v1/sessions/{session_id}/context/exchanges": {
+      "get": {
+        "description": "List the LLM requests of a session agent rebuilt from its wire records, with per-request token deltas and context events",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "pattern": "^[^/\\\\]+$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "agent_id": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "captured_at": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "events": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "detail": {
+                                    "type": "string"
+                                  },
+                                  "duration_ms": {
+                                    "minimum": 0,
+                                    "type": "number"
+                                  },
+                                  "exchange_id": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "id": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "kind": {
+                                    "enum": [
+                                      "compaction",
+                                      "injection",
+                                      "skill",
+                                      "tools_changed",
+                                      "model_switched",
+                                      "cache_break",
+                                      "retry_or_recovery"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "removed_count": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "seq": {
+                                    "exclusiveMinimum": true,
+                                    "maximum": 9007199254740991,
+                                    "type": "integer"
+                                  },
+                                  "step": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "timestamp": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "title": {
+                                    "type": "string"
+                                  },
+                                  "tokens_after": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "tokens_before": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "tokens_delta": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": -9007199254740991,
+                                    "type": "integer"
+                                  },
+                                  "turn_id": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "exchange_id",
+                                  "kind",
+                                  "title"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "exchanges": {
+                              "items": {
+                                "$ref": "#/components/schemas/GetSessionsContextExchangesResponseOkExchange"
+                              },
+                              "type": "array"
+                            },
+                            "session_id": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "session_id",
+                            "agent_id",
+                            "captured_at",
+                            "exchanges",
+                            "events"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWireVersionTooLow"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionOccupied"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionStale"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
+    "/api/v1/sessions/{session_id}/context/exchanges/{exchange_id}": {
+      "get": {
+        "description": "Get the rebuilt items, tool audit, and delta from the previous request for one LLM request of a session agent",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "pattern": "^[^/\\\\]+$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "exchange_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "commands": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "command": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "duration_ms": {
+                                    "minimum": 0,
+                                    "type": "number"
+                                  },
+                                  "exchange_id": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "is_error": {
+                                    "type": "boolean"
+                                  },
+                                  "seq": {
+                                    "exclusiveMinimum": true,
+                                    "maximum": 9007199254740991,
+                                    "type": "integer"
+                                  },
+                                  "step": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "tokens": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "turn_id": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "command",
+                                  "exchange_id",
+                                  "tokens",
+                                  "is_error"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "delta": {
+                              "additionalProperties": false,
+                              "nullable": true,
+                              "properties": {
+                                "added_items": {
+                                  "$ref": "#/components/schemas/GetSessionsContextExchangesResponseOkItems"
+                                },
+                                "current_input_tokens": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "net_delta_tokens": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": -9007199254740991,
+                                  "type": "integer"
+                                },
+                                "prefix_intact": {
+                                  "type": "boolean"
+                                },
+                                "previous_exchange_id": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "previous_input_tokens": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "previous_output_tokens": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "previous_seq": {
+                                  "exclusiveMinimum": true,
+                                  "maximum": 9007199254740991,
+                                  "type": "integer"
+                                },
+                                "removed_items": {
+                                  "$ref": "#/components/schemas/GetSessionsContextExchangesResponseOkItems"
+                                },
+                                "system_changed": {
+                                  "additionalProperties": false,
+                                  "nullable": true,
+                                  "properties": {
+                                    "after_tokens": {
+                                      "maximum": 9007199254740991,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "before_tokens": {
+                                      "maximum": 9007199254740991,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    }
+                                  },
+                                  "required": [
+                                    "before_tokens",
+                                    "after_tokens"
+                                  ],
+                                  "type": "object"
+                                },
+                                "tools_added": {
+                                  "$ref": "#/components/schemas/GetSessionsContextExchangesResponseOkDeltaToolsAdded"
+                                },
+                                "tools_removed": {
+                                  "$ref": "#/components/schemas/GetSessionsContextExchangesResponseOkDeltaToolsAdded"
+                                }
+                              },
+                              "required": [
+                                "previous_exchange_id",
+                                "previous_input_tokens",
+                                "previous_output_tokens",
+                                "current_input_tokens",
+                                "net_delta_tokens",
+                                "prefix_intact",
+                                "system_changed",
+                                "tools_added",
+                                "tools_removed",
+                                "added_items",
+                                "removed_items"
+                              ],
+                              "type": "object"
+                            },
+                            "exchange": {
+                              "$ref": "#/components/schemas/GetSessionsContextExchangesResponseOkExchange"
+                            },
+                            "files": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "operations": {
+                                    "items": {
+                                      "type": "string"
+                                    },
+                                    "type": "array"
+                                  },
+                                  "path": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "read_count": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "search_count": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "tokens": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "write_count": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "path",
+                                  "operations",
+                                  "read_count",
+                                  "write_count",
+                                  "search_count",
+                                  "tokens"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "items": {
+                              "$ref": "#/components/schemas/GetSessionsContextExchangesResponseOkItems"
+                            },
+                            "response_meta": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "assistant_message": {},
+                                "error": {
+                                  "$ref": "#/components/schemas/GetSessionsContextExchangesResponseOkResponseMetaError"
+                                },
+                                "finish_reason": {
+                                  "nullable": true,
+                                  "type": "string"
+                                },
+                                "message_id": {
+                                  "type": "string"
+                                },
+                                "raw_finish_reason": {
+                                  "nullable": true,
+                                  "type": "string"
+                                },
+                                "request_id": {
+                                  "type": "string"
+                                },
+                                "timing": {},
+                                "usage": {}
+                              },
+                              "type": "object"
+                            },
+                            "suggestions": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "detail": {
+                                    "type": "string"
+                                  },
+                                  "id": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "savings_tokens": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "severity": {
+                                    "enum": [
+                                      "info",
+                                      "warn"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "title": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "severity",
+                                  "title",
+                                  "detail"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "tools": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "call_count": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "description": {
+                                    "type": "string"
+                                  },
+                                  "id": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "params": {
+                                    "items": {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "description": {
+                                          "type": "string"
+                                        },
+                                        "name": {
+                                          "type": "string"
+                                        },
+                                        "required": {
+                                          "type": "boolean"
+                                        },
+                                        "type": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "name",
+                                        "type",
+                                        "required"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "type": "array"
+                                  },
+                                  "raw_schema": {},
+                                  "source": {
+                                    "enum": [
+                                      "builtin",
+                                      "mcp",
+                                      "user"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "tokens": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "name",
+                                  "source",
+                                  "tokens",
+                                  "call_count",
+                                  "description",
+                                  "params",
+                                  "raw_schema"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "tools_audit": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "mcp_count": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "mcp_tokens": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "total_count": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "total_tokens": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "unused_count": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "unused_tokens": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "total_count",
+                                "total_tokens",
+                                "unused_count",
+                                "unused_tokens",
+                                "mcp_count",
+                                "mcp_tokens"
+                              ],
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "exchange",
+                            "tools_audit",
+                            "tools",
+                            "items",
+                            "delta",
+                            "files",
+                            "commands",
+                            "suggestions"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorMessageNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWireVersionTooLow"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionOccupied"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionStale"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
     "/api/v1/sessions/{session_id}/context/items": {
       "get": {
         "description": "List context block outlines and composition summary for a session agent",
@@ -17431,38 +18532,7 @@
                               "type": "string"
                             },
                             "parts": {
-                              "items": {
-                                "additionalProperties": false,
-                                "properties": {
-                                  "data": {},
-                                  "kind": {
-                                    "enum": [
-                                      "text",
-                                      "think",
-                                      "definition",
-                                      "function",
-                                      "media"
-                                    ],
-                                    "type": "string"
-                                  },
-                                  "name": {
-                                    "type": "string"
-                                  },
-                                  "text": {
-                                    "type": "string"
-                                  },
-                                  "tokens": {
-                                    "maximum": 9007199254740991,
-                                    "minimum": 0,
-                                    "type": "integer"
-                                  }
-                                },
-                                "required": [
-                                  "kind"
-                                ],
-                                "type": "object"
-                              },
-                              "type": "array"
+                              "$ref": "#/components/schemas/GetSessionsContextItemsResponseOkParts"
                             },
                             "raw": {},
                             "role": {

@@ -216,6 +216,8 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
     }
     case 'inspector':
       return {};
+    case 'context-inspector':
+      return { sessionId: client.activeSessionId.value ?? '' };
     default:
       return null;
   }

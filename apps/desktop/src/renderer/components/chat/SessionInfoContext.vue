@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, inject, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon } from '@moonshot-ai/app-ui';
 import {
@@ -7,6 +7,7 @@ import {
   resolveContextUsageParts,
   type CompactPhase,
 } from '@moonshot-ai/app-components/support';
+import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import type { SessionContextInfoState } from '@moonshot-ai/app-client/stores';
 
 const props = withDefaults(defineProps<{
@@ -28,6 +29,8 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const expanded = ref(true);
+const panelApi = inject(panelApiKey, undefined);
+const canOpenDetail = panelApi?.openContextInspector !== undefined;
 
 const snapshot = computed(() => props.state?.value ?? null);
 const loading = computed(() => props.state?.status === 'loading');
@@ -64,7 +67,9 @@ const usageParts = computed(() =>
       :can-compact="canCompact"
       :compact-phase="compactPhase"
       @compact="emit('compact')"
+      :can-open-detail="canOpenDetail"
       @cancel-compact="emit('cancelCompact')"
+      @open-detail="panelApi?.openContextInspector?.()"
     />
   </section>
 </template>

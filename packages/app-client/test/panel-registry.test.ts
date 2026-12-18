@@ -28,6 +28,7 @@ describe('panel registry', () => {
         'browser',
         'btw',
         'compaction',
+        'context-inspector',
         'diff',
         'file',
         'files',
@@ -55,6 +56,7 @@ describe('panel registry', () => {
       term: { policy: 'always', restorable: true },
       browser: { policy: 'always', restorable: true },
       inspector: { policy: 'singleton', restorable: true },
+      'context-inspector': { policy: 'singleton', restorable: true },
     };
     for (const [type, want] of Object.entries(expected)) {
       const def = panelRegistry[type as PanelTabType];

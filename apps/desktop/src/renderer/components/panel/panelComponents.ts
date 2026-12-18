@@ -1,4 +1,4 @@
-import type { Component } from 'vue';
+import { defineAsyncComponent, type Component } from 'vue';
 import type { PanelTabType } from '@moonshot-ai/app-client/panel';
 import {
   AgentPanel,
@@ -20,4 +20,5 @@ export const panelComponents: Partial<Record<PanelTabType, Component>> = {
   agent: AgentPanel,
   btw: SideChatPanel,
   inspector: InspectorPane,
+  'context-inspector': defineAsyncComponent<Component>(() => import('../../inspector/ContextPanel.vue')),
 };

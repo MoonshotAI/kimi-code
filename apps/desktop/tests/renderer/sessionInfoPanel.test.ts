@@ -8,6 +8,7 @@ import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { Icon, IconResolverKey } from '@moonshot-ai/app-ui';
 import { getIcon, type IconName } from '@moonshot-ai/app-ui/icons';
 import { noopProductTracker, setProductTracker } from '@moonshot-ai/app-client/contracts';
+import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import type { SessionContextInfoState, SessionFolderInfoRow } from '@moonshot-ai/app-client/stores';
 import { appSession, sessionWorktree } from '@moonshot-ai/app-client/testing';
 import type { AppSession, AppSessionWorktree, AppWorktreeSetup, GitStatusEntry } from '@moonshot-ai/app-core/api';
@@ -965,6 +966,42 @@ describe('SessionInfoPanel', () => {
     expect(buttons[0]!.disabled).toBe(true);
     buttons[0]!.click();
     expect(compact).not.toHaveBeenCalled();
+  });
+
+  it('offers View details next to compact when the host can open the context inspector panel', async () => {
+    const openContextInspector = vi.fn();
+    const mountWithPanelApi = async (withPanelApi: boolean): Promise<HTMLButtonElement[]> => {
+      host = document.createElement('div');
+      document.body.append(host);
+      app = createApp(SessionInfoContext, {
+        canCompact: true,
+        state: {
+          status: 'ready',
+          value: {
+            session_id: 's1',
+            agent_id: 'main',
+            captured_at: 1000,
+            tokens: { used: 1000, max: 10000 },
+            groups: [{ role: 'user', count: 1, tokens: 1000 }],
+          },
+        },
+      });
+      app.use(createKimiI18n({ locale: 'zh' }));
+      app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
+      if (withPanelApi) app.provide(panelApiKey, { openContextInspector } as never);
+      app.mount(host);
+      await nextTick();
+      return [...host.querySelectorAll<HTMLButtonElement>('.ctx-summary-btn')];
+    };
+
+    expect((await mountWithPanelApi(false)).map((button) => button.textContent?.trim())).toEqual(['压缩上下文']);
+    app?.unmount();
+    host?.remove();
+
+    const buttons = await mountWithPanelApi(true);
+    expect(buttons.map((button) => button.textContent?.trim())).toEqual(['压缩上下文', '查看详情']);
+    buttons[1]!.click();
+    expect(openContextInspector).toHaveBeenCalledTimes(1);
   });
 
   it('keeps showing the last summary without a stale notice after a refresh fails', async () => {

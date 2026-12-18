@@ -21,6 +21,7 @@ export * from './useAttachmentUpload';
 export * from './useOAuthLoginFlow';
 export * from './useUpdateStatus';
 export * from './useCanaryChannel';
+export * from './useContextExchanges';
 export * from './useConversations';
 export * from './useSelectionQuoteBubble';
 export * from './useTurnFolding';

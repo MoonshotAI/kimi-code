@@ -115,11 +115,7 @@ function observeTurnRecord(clock: WireTurnClock, record: WireRecord): void {
   }
 }
 
-export function restoreLoopJournal(records: readonly WireRecord[]): LoopJournalSnapshot {
-  records = normalizeLegacyTurnSteerRecords(records);
-  const clock = new WireTurnClock();
-  for (const record of records) observeTurnRecord(clock, record);
-
+export function contextRecordsAfterUndo(records: readonly WireRecord[]): WireRecord[] {
   const contextRecords: WireRecord[] = [];
   for (const record of records) {
     if (record.type !== 'context.undo') {
@@ -143,6 +139,14 @@ export function restoreLoopJournal(records: readonly WireRecord[]): LoopJournalS
       if (origin.ownerPromptId === undefined || survivingPromptIds.has(origin.ownerPromptId)) contextRecords.push(entry);
     }
   }
+  return contextRecords;
+}
+
+export function restoreLoopJournal(records: readonly WireRecord[]): LoopJournalSnapshot {
+  records = normalizeLegacyTurnSteerRecords(records);
+  const clock = new WireTurnClock();
+  for (const record of records) observeTurnRecord(clock, record);
+  const contextRecords = contextRecordsAfterUndo(records);
 
   let context: readonly ContextMessage[] = [];
   let profile: ProfileBindingSnapshot | undefined;

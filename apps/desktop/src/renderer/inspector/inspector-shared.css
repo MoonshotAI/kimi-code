@@ -1,0 +1,73 @@
+.seq-row,
+.item-row,
+.tool-card-head {
+  width: calc(100% + 12px);
+  margin-inline: -6px;
+  display: flex;
+  align-items: center;
+  padding: 4px 6px;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+  text-align: left;
+  min-width: 0;
+}
+
+.diff-chip {
+  flex: none;
+  padding: 0 var(--space-1-5);
+  border-radius: var(--radius-xs);
+  font-family: var(--font-ui);
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.diff-chip.is-added {
+  background: var(--color-success-soft);
+  color: var(--color-success);
+}
+
+.diff-chip.is-removed {
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+
+.chapter-tok.is-hoverable,
+.row-tokens.is-hoverable,
+.dlg-token-val.is-hoverable,
+.perf-val.is-hoverable {
+  text-decoration-line: underline;
+  text-decoration-style: dashed;
+  text-decoration-color: color-mix(in srgb, currentColor 42%, transparent);
+  text-underline-offset: 2.5px;
+  text-decoration-thickness: 1px;
+}
+
+.chapter-hover-card,
+.bar-hover-card {
+  position: fixed;
+  z-index: var(--z-tooltip);
+  width: max-content;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: var(--p-hairline) solid var(--color-line);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  box-shadow: var(--shadow-lg);
+  font-family: var(--font-ui);
+  font-variant-numeric: proportional-nums;
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+
+.chapter-hover-card.is-positioned,
+.bar-hover-card.is-positioned {
+  opacity: 1;
+}
