@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { Button, isImeKeyEvent, Kbd } from '@moonshot-ai/app-ui';
 import { resolveComposerBinding } from '@moonshot-ai/app-client/contracts';
 import { isSelectAllKeyEvent } from '@moonshot-ai/app-core/lib';
-import { composerSendHintKeys } from '@moonshot-ai/app-client/lib';
+import { composerSendHintKeys } from '../lib/composerSendHint';
 
 const props = defineProps<{
   fileName: string;

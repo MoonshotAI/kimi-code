@@ -2,10 +2,11 @@
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Icon, isImeKeyEvent, Kbd, Menu, MenuItem } from '@moonshot-ai/app-ui';
-import { clampOverlayAxis, composerSendHintKeys, constrainOverlayViewport, isContextClick, nextMenuIndex, selectionHitByPointer, type SelectionActionKind, type SelectionActionPayload } from '@moonshot-ai/app-client/lib';
+import { clampOverlayAxis, constrainOverlayViewport, isContextClick, nextMenuIndex, selectionHitByPointer, type SelectionActionKind, type SelectionActionPayload } from '@moonshot-ai/app-client/lib';
 import { resolveComposerBinding } from '@moonshot-ai/app-client/contracts';
 import { isSelectAllKeyEvent } from '@moonshot-ai/app-core/lib';
 import { useIsMobile } from '@moonshot-ai/app-client/composables';
+import { composerSendHintKeys } from '../lib/composerSendHint';
 
 const props = defineProps<{
   visible: boolean;
