@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SlashCommandHost } from '#/tui/commands/dispatch';
 import { showMcpServers } from '#/tui/commands/info';
 import { mcpReportContent, statusReportContent, usageReportContent } from '#/tui/components/dialogs/report-content';
-import { ReportDialog } from '#/tui/components/dialogs/report-dialog';
+import { CopyText, ReportDialog } from '#/tui/components/dialogs/report-dialog';
 import { UsagePanelComponent } from '#/tui/components/messages/usage-panel';
 import { createTUIState } from '#/tui/kimi-tui';
 import { currentTheme } from '#/tui/theme';
@@ -370,6 +370,25 @@ describe('ReportDialog updates', () => {
     state.ui.stop();
   });
 
+  it('keeps a drag over a value under the pointer while the report shows new data', async () => {
+    const { state, vt } = await start(true, { copyOnSelect: true });
+    const dialog = new ReportDialog(state.ui as never, state, 'Report');
+    const valuePage = (status: string): Element[] => [new CopyText('session sess-42', 'text'), new TextBlock(status)];
+    dialog.show([valuePage('loading')]);
+    dialog.open();
+    const text = find(await settle(vt, shows('session sess-42')), 'session sess-42');
+    const end = text.x + 'session sess-'.length;
+    pointer(vt, 0, text.x, text.y, 'M');
+    pointer(vt, 32, end, text.y, 'M');
+    await settle(vt, () => hasSelection(state.ui) && vt.getCell(text.x, text.y).underline);
+    dialog.show([valuePage('loaded')]);
+    await settle(vt, shows('loaded'));
+    pointer(vt, 0, end, text.y, 'm');
+    await settle(vt, () => copies.length > 0);
+    expect(copies).toEqual(['session sess-4']);
+    state.ui.stop();
+  });
+
   it('shows every row when two rows of the new data are the same', async () => {
     const { state, vt } = await start();
     const dialog = new ReportDialog(state.ui as never, state, 'Report');
@@ -588,7 +607,7 @@ describe('report content', () => {
     await settle(vt, () => copies.length > 0);
     expect(copies).toEqual([
       [
-        'Kimi Code (v1.42.0)',
+        'Kimi Code\t(v1.42.0)',
         '',
         'Model\tkimi-k3 (thinking high)',
         'Directory\t/work/kimi',
@@ -610,8 +629,64 @@ describe('report content', () => {
           .join(''),
       )
       .filter((row) => row !== '');
-    expect(highlighted.slice(0, 3)).toEqual(['Kimi Code (v1.42.0)', 'Modelkimi-k3 (thinking high)', 'Directory/work/kimi']);
+    expect(highlighted.slice(0, 3)).toEqual(['Kimi Code(v1.42.0)', 'Modelkimi-k3 (thinking high)', 'Directory/work/kimi']);
     expect(highlighted.join('')).not.toMatch(/[█░]|>_/);
+    state.ui.stop();
+  });
+
+  it('copies a whole value or the version of the Status tab on a click, and says it was copied', async () => {
+    const { state, vt, screen } = await show('Status', () => statusReportContent(STATUS as never));
+    const click = ({ x, y }: { x: number; y: number }) => {
+      pointer(vt, 0, x + 1, y, 'M');
+      pointer(vt, 0, x + 1, y, 'm');
+    };
+    click(find(screen, 'sess-42'));
+    await settle(vt, shows('Copied!'));
+    click(find(screen, '(v1.42.0)'));
+    await settle(vt, () => copies.length === 2);
+    expect(copies).toEqual(['sess-42', 'v1.42.0']);
+    state.ui.stop();
+  });
+
+  it('copies only the part of a value a drag went over', async () => {
+    const { state, vt, screen } = await show('Status', () => statusReportContent(STATUS as never), { copyOnSelect: true });
+    const value = find(screen, '/work/kimi');
+    pointer(vt, 0, value.x, value.y, 'M');
+    pointer(vt, 32, value.x + '/wor'.length, value.y, 'M');
+    pointer(vt, 0, value.x + '/wor'.length, value.y, 'm');
+    await settle(vt, shows('Copied!'));
+    await vt.waitForRender();
+    expect(copies).toEqual(['/work']);
+    state.ui.stop();
+  });
+
+  it('underlines a value of the Status tab while the pointer is over it, and not its label', async () => {
+    const { state, vt, screen } = await show('Status', () => statusReportContent(STATUS as never));
+    const value = find(screen, 'sess-42');
+    const label = find(screen, 'Session');
+    const underlined = ({ x, y }: { x: number; y: number }) => vt.getCell(x, y).underline;
+    pointer(vt, 35, value.x + 2, value.y, 'M');
+    await settle(vt, () => underlined(value));
+    pointer(vt, 35, label.x, label.y, 'M');
+    await settle(vt, () => !underlined(value));
+    expect(underlined(label)).toBe(false);
+    state.ui.stop();
+  });
+
+  it('drops the underline of a value whose tab is hidden while the pointer is over it', async () => {
+    const { state, vt } = await start(true, { width: 100, height: 40 });
+    const dialog = new ReportDialog(state.ui as never, state, ['Status', 'Usage']);
+    dialog.show([statusReportContent(STATUS as never), [new TextBlock('usage page')]]);
+    dialog.open();
+    const value = find(await settle(vt, shows('sess-42')), 'sess-42');
+    pointer(vt, 35, value.x + 2, value.y, 'M');
+    await settle(vt, () => vt.getCell(value.x, value.y).underline);
+    vt.sendInput('\t');
+    await settle(vt, shows('usage page'));
+    pointer(vt, 35, 0, 0, 'M');
+    vt.sendInput('\u001B[Z');
+    await settle(vt, shows('sess-42'));
+    expect(vt.getCell(value.x, value.y).underline).toBe(false);
     state.ui.stop();
   });
 

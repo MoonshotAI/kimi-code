@@ -21,6 +21,7 @@ import {
 import { BRAILLE_SPINNER_FRAMES } from '#/tui/constant/rendering';
 import type { ColorToken } from '#/tui/theme';
 import type { TUIState } from '#/tui/tui-state';
+import { copySelection } from '#/tui/utils/copy-selection';
 import { printableChar } from '#/tui/utils/printable-key';
 import { SpinnerTicker } from '#/tui/utils/spinner-ticker';
 
@@ -33,6 +34,7 @@ const PADDING_X = 2;
 const PADDING_Y = 1;
 const HOVER_BACKGROUND = withAlpha(themeColor('text'), 0.08);
 const PRESSED_BACKGROUND = withAlpha(themeColor('text'), 0.14);
+const COPY_ERROR_FLASH_MS = 5000;
 
 const CONTROL: Partial<TextBlockStyle> = { color: themeColor('textMuted'), bold: false };
 const CONTROL_HOVERED: Partial<TextBlockStyle> = { color: themeColor('text') };
@@ -48,6 +50,33 @@ export class SpinnerGlyph extends Span {
   constructor(tone: ColorToken) {
     super(BRAILLE_SPINNER_FRAMES[0]);
     Object.assign(this.style, { color: themeColor(tone), userSelect: 'none' });
+  }
+}
+
+export class CopyText extends TextBlock {
+  readonly copy: string;
+  private readonly tone: ColorToken;
+
+  constructor(text: string, tone: ColorToken, copy = text) {
+    super(text);
+    this.copy = copy;
+    this.tone = tone;
+    this.style.color = themeColor(tone);
+    this.addEventListener('pointerenter', () => this.hover(true));
+    this.addEventListener('pointerleave', () => this.hover(false));
+  }
+
+  hover(hovered: boolean): void {
+    this.style.underline = hovered || undefined;
+  }
+
+  sameAs(other: Element): boolean {
+    return (
+      other instanceof CopyText &&
+      other.textContent === this.textContent &&
+      other.copy === this.copy &&
+      other.tone === this.tone
+    );
   }
 }
 
@@ -154,7 +183,7 @@ export class ReportDialog implements Component, Focusable {
     const shown = reuse([...this.view.children], pages[this.selected] ?? []);
     this.pages = pages.map((page, index) => (index === this.selected ? shown : page));
     this.view.replaceChildren(...shown);
-    this.glyphs = this.pages.flat().flatMap(spinnerGlyphs);
+    this.glyphs = this.pages.flat().flatMap((element) => instancesOf(SpinnerGlyph, element));
     if (this.glyphs.length > 0 && !this.closed) this.ticker.start();
     else this.ticker.stop();
     this.host.requestRender();
@@ -266,11 +295,16 @@ export class ReportDialog implements Component, Focusable {
       });
       tab.addEventListener('click', () => this.selectTab(index));
     });
+    this.view.addEventListener('click', ({ target }) => {
+      if (target instanceof CopyText && !this.host.hasActiveSelection()) void this.copy(target.copy);
+    });
     this.dialog.addEventListener('close', () => this.dispose());
   }
 
   private selectTab(index: number): void {
     if (index === this.selected) return;
+    const hidden = this.pages[this.selected] ?? [];
+    for (const text of hidden.flatMap((element) => instancesOf(CopyText, element))) text.hover(false);
     this.selected = index;
     this.styleTabs();
     this.host.resetTextSelection();
@@ -278,6 +312,12 @@ export class ReportDialog implements Component, Focusable {
     this.view.scrollTop = 0;
     for (const listener of this.tabListeners) listener();
     this.host.requestRender();
+  }
+
+  private async copy(text: string): Promise<void> {
+    const result = await copySelection(text);
+    if (result === true) this.host.flash('Copied!');
+    else this.host.flash(result, COPY_ERROR_FLASH_MS);
   }
 
   private styleTabs(): void {
@@ -340,6 +380,7 @@ function reuse(current: readonly Element[], next: readonly Element[]): Element[]
 }
 
 function sameTree(a: Element, b: Element): boolean {
+  if (a instanceof CopyText) return a.sameAs(b);
   if (!sameNode(a, b) || a.children.length !== b.children.length) return false;
   if ((a instanceof TextBlock || a instanceof Span) && a.textContent !== (b as TextBlock | Span).textContent) return false;
   if (a instanceof Span && a.href !== (b as Span).href) return false;
@@ -350,9 +391,8 @@ function sameNode(a: Element, b: Element): boolean {
   return a.constructor === b.constructor && a.hidden === b.hidden && JSON.stringify(a.style) === JSON.stringify(b.style);
 }
 
-function spinnerGlyphs(element: Element): SpinnerGlyph[] {
-  if (element instanceof SpinnerGlyph) return [element];
-  return element.children.flatMap(spinnerGlyphs);
+function instancesOf<T extends Element>(type: abstract new (...args: never[]) => T, element: Element): T[] {
+  return element instanceof type ? [element] : element.children.flatMap((child) => instancesOf(type, child));
 }
 
 function tabStep(data: string): number {

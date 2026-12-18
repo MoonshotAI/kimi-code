@@ -4,7 +4,7 @@ import { Box, Span, TextBlock, themeColor, type Element, type SpanStyle } from '
 import type { McpServerInfo, SessionUsage } from '@moonshot-ai/kimi-code-sdk';
 
 import { PRODUCT_NAME } from '#/constant/app';
-import { SpinnerGlyph } from '#/tui/components/dialogs/report-dialog';
+import { CopyText, SpinnerGlyph } from '#/tui/components/dialogs/report-dialog';
 import {
   formatErrorLine,
   formatToolCount,
@@ -127,15 +127,13 @@ export function statusReportContent(view: StatusReportView): Element[] {
     const directory = fields.findIndex((field) => field.label === 'Directory');
     fields.splice(directory + 1, 0, { label: 'Workspace', value: 'Loading workspace…', state: 'loading' });
   }
-  return present([
-    line(
-      span('>_ ', 'primary', { bold: true, userSelect: 'none' }),
-      span(PRODUCT_NAME, 'primary', { bold: true }),
-      ' ',
-      span(`(v${options.version})`, 'textDim'),
-    ),
-    section(undefined, fieldRows(fields, FIELD_LABEL_MIN_WIDTH)),
-  ]);
+  const header = new Box();
+  Object.assign(header.style, { flexDirection: 'row', gap: 1 });
+  header.append(
+    line(span('>_ ', 'primary', { bold: true, userSelect: 'none' }), span(PRODUCT_NAME, 'primary', { bold: true })),
+    new CopyText(`(v${options.version})`, 'textDim', `v${options.version}`),
+  );
+  return present([header, section(undefined, fieldRows(fields, FIELD_LABEL_MIN_WIDTH))]);
 }
 
 export function mcpReportContent(fetched: Fetched<readonly McpServerRow[]>, reconnectingAll = false): Element[] {
@@ -318,7 +316,7 @@ function fieldRows(fields: readonly Field[], minLabelWidth: number): Box[] {
 }
 
 function fieldValue(field: Field): TextBlock {
-  if (field.state === undefined) return cell(field.value, 'text');
+  if (field.state === undefined) return new CopyText(field.value, 'text');
   const value = field.state === 'loading' ? loadingLine(field.value) : failureLine(field.value);
   value.style.flexGrow = 1;
   return value;

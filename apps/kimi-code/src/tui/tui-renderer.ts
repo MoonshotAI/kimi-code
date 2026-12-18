@@ -21,12 +21,11 @@ import {
 } from '@moonshot-ai/pi-tui';
 
 import { clipboard } from '#/utils/clipboard/clipboard-native';
-import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
 import { openUrl } from '#/utils/open-url';
 
 import { CLICK_GUARD_MS } from './constant/terminal';
 import { currentTheme } from './theme';
-import { formatErrorMessage } from './utils/event-payload';
+import { copySelection } from './utils/copy-selection';
 
 export type ActiveTuiRenderer = TuiMainScreen | TuiAltScreen | TuiDomScreen;
 
@@ -83,14 +82,7 @@ export function createInteractiveTui(options: InteractiveTuiOptions): ActiveTuiR
           .catch(() => {});
       },
       scrollToEndIndicator: () => currentTheme.fg('primary', ' ↓ Jump to bottom '),
-      copySelection: async (text) => {
-        try {
-          const method = await copyTextToClipboard(text);
-          return method === 'native' ? true : 'Copied via terminal';
-        } catch (error) {
-          return formatErrorMessage(error);
-        }
-      },
+      copySelection,
     };
     return options.tuiDom === true
       ? new TuiDomScreen(options.terminal, { ...fullscreenOptions, colorMode: CHALK_COLOR_MODES[chalk.level] })
