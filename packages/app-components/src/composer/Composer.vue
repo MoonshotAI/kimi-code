@@ -2779,7 +2779,8 @@ const ctxCardUsage = computed(() =>
     client.config?.value?.loopControl,
     {
       used: (n) => t('inspector.usedAmount', { n }),
-      free: (n) => t('inspector.freeAmount', { n }),
+      usedShare: (pct) => t('inspector.usedShare', { pct }),
+      total: (n) => t('inspector.totalAmount', { n }),
     },
   ),
 );
@@ -4002,7 +4003,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
               <span class="ctx-card-title">{{ t('inspector.title') }}</span>
               <span v-if="ctxCardUsage" class="ctx-card-usage">
                 <span>{{ ctxCardUsage.used }}</span>
-                <span v-if="ctxCardUsage.free" class="ctx-card-usage-faint"> / {{ ctxCardUsage.free }}</span>
+                <span v-if="ctxCardUsage.detail">{{ ctxCardUsage.detail }}</span>
               </span>
             </div>
 
@@ -5158,9 +5159,6 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
   color: var(--color-text-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-.ctx-card-usage-faint {
-  color: var(--color-text-faint);
 }
 
 .model-pill {
