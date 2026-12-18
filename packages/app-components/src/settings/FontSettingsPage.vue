@@ -39,6 +39,7 @@ import {
   FONT_HINT_KEYS,
   FONT_TITLE_KEYS,
   fontChipOrigin,
+  updateFontSizePref,
   useFontFamilyLabel,
 } from './fontSettingsLabels';
 import FontSettingsPreview from './FontSettingsPreview.vue';
@@ -395,15 +396,7 @@ function onChipKeydown(event: KeyboardEvent, index: number): void {
 }
 
 function onSize(value: number | null): void {
-  const previous = prefs.value.size;
-  setFontPref(props.target, { size: value });
-  const size = prefs.value.size;
-  if (size === previous) return;
-  track('settings_changed', {
-    key: `font-${props.target}-size`,
-    value: size === null ? 'default' : String(size),
-    source_panel: props.sourcePanel,
-  });
+  updateFontSizePref(props.target, value, props.sourcePanel);
 }
 
 </script>

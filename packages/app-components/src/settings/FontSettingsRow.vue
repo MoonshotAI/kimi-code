@@ -7,9 +7,8 @@ import {
   useFontPrefs,
   type FontTarget,
 } from '@moonshot-ai/app-core/composables';
-import { track } from '@moonshot-ai/app-client/contracts';
 import { NumberInput } from '@moonshot-ai/app-ui';
-import { FONT_HINT_KEYS, FONT_ROW_TITLE_KEYS } from './fontSettingsLabels';
+import { FONT_HINT_KEYS, FONT_ROW_TITLE_KEYS, updateFontSizePref } from './fontSettingsLabels';
 
 const props = withDefaults(
   defineProps<{ target: FontTarget; sourcePanel?: 'settings' | 'mobile_settings' }>(),
@@ -17,7 +16,7 @@ const props = withDefaults(
 );
 
 const { t } = useI18n();
-const { fontPrefs, setFontPref } = useFontPrefs();
+const { fontPrefs } = useFontPrefs();
 
 const prefs = computed(() => fontPrefs.value[props.target]);
 const limits = computed(() => FONT_TARGET_SIZE_LIMITS[props.target]);
@@ -25,15 +24,7 @@ const defaultSize = computed(() => FONT_SIZE_DEFAULTS[props.target]);
 const title = computed(() => t(FONT_ROW_TITLE_KEYS[props.target]));
 
 function onSize(value: number | null): void {
-  const previous = prefs.value.size;
-  setFontPref(props.target, { size: value });
-  const size = prefs.value.size;
-  if (size === previous) return;
-  track('settings_changed', {
-    key: `font-${props.target}-size`,
-    value: size === null ? 'default' : String(size),
-    source_panel: props.sourcePanel,
-  });
+  updateFontSizePref(props.target, value, props.sourcePanel);
 }
 
 </script>
