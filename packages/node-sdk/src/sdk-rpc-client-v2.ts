@@ -246,6 +246,7 @@ import {
   resolveKimiHome,
   resolveLoggingConfig,
   resolvePrintBackgroundMode,
+  getSkillLoadWarnings,
   summarizeSkill,
   towerEnterFailureMessage,
   type IAgentScopeHandle,
@@ -2757,15 +2758,14 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * recomputed through the engine's own `prepareSystemPromptContext` when the
    * cache is empty — v1 recomputes on demand whenever no warning is cached,
    * so an AGENTS.md that outgrows the budget mid-session surfaces on both
-   * engines. The single warning shape (`agents-md-oversized`, severity
-   * `warning`) mirrors v1's assembly.
+   * engines. Skipped skill failures use the same warnings as the HTTP endpoint.
    */
   override async getSessionWarnings(input: SessionIdRpcInput) {
     const agent = await this.agentScope(input.sessionId);
     const loop = agent.accessor.get(IAgentLoopService);
+    const session = this.requireLiveSession(input.sessionId);
     let warning = loop.getAgentsMdWarning();
     if (warning === undefined) {
-      const session = this.requireLiveSession(input.sessionId);
       const prepared = await prepareSystemPromptContext(
         {
           fs: this.engineAccessor.get(IHostFileSystem),
@@ -2777,6 +2777,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       );
       warning = prepared.agentsMdWarning;
     }
+    const skillWarnings = await getSkillLoadWarnings(session.accessor.get(ISessionSkillCatalog));
     return [
       ...(warning === undefined
         ? []
@@ -2786,6 +2787,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
         message,
         severity: 'warning' as const,
       })),
+      ...skillWarnings,
     ];
   }
 

@@ -209,6 +209,7 @@ async function parseAndRegister(input: {
       });
     } else if (error instanceof SkillParseError) {
       input.warn?.(`Skipping invalid skill at ${input.skillMdPath}: ${error.message}`, error);
+      input.skipped.push({ path: input.skillMdPath, type: 'invalid-frontmatter', reason: error.message });
     } else {
       input.warn?.(`Skipping skill at ${input.skillMdPath} due to unexpected error`, error);
     }
