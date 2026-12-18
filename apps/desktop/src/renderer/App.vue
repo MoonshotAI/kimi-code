@@ -31,9 +31,12 @@ import { FileContextMenuHost } from '@moonshot-ai/app-components';
 import { ModelSwitchConfirmDialog } from '@moonshot-ai/app-components';
 import LoginDialog from './components/dialogs/LoginDialog.vue';
 import GlobalFeedbackDialog from './components/feedback/GlobalFeedbackDialog.vue';
+import { useDesktopAnnouncement } from './composables/useDesktopAnnouncement';
+import { useStartupPopup } from './composables/useStartupPopup';
 import { DesktopFeedbackKey, useDesktopFeedback, type GlobalFeedbackTarget } from './composables/useDesktopFeedback';
 import ScreenshotGuidanceDialog from './components/dialogs/ScreenshotGuidanceDialog.vue';
 import ForcedUpgradeDialog from './components/ForcedUpgradeDialog.vue';
+import DesktopAnnouncementDialog from './components/DesktopAnnouncementDialog.vue';
 import BusinessMembershipRevokedDialog from './components/BusinessMembershipRevokedDialog.vue';
 import { ErrorBoundary } from '@moonshot-ai/app-components';
 import SettingsDialog from './components/settings/SettingsDialog.vue';
@@ -252,7 +255,7 @@ const { pending: modelSwitchConfirmPending } = storeToRefs(modelSwitchConfirmSto
 const { pending: effortSwitchConfirmPending } = storeToRefs(effortSwitchStore());
 const { notifyEnabled, notifySound, notifyPermission } = storeToRefs(notificationsStore());
 const { setNotifyEnabled, setNotifySound } = notificationsStore();
-const { signedIn, managedProviderStatus, managedUserInfo } = storeToRefs(authStore());
+const { signedIn, managedProviderStatus, managedUserInfo, authChecked } = storeToRefs(authStore());
 const { pinnedSessionIds } = storeToRefs(sessionsStore());
 const { pendingQuestionActions, pendingApprovalActions } = storeToRefs(approvalsStore());
 const { synced: uiPreferencesSynced } = storeToRefs(uiPreferencesStore());
@@ -1526,8 +1529,7 @@ const {
   openQuickModelMenu: (targetSid?: string) => conversationPaneRef.value?.openModelMenu(targetSid),
 });
 
-useCliSessionImportNotice({
-  enabled: computed(() => initialized.value && !showOnboarding.value),
+const cliSessionImportNotice = useCliSessionImportNotice({
   onEvent: (event) => {
     if (event === 'shown') track('cli_session_import_notice_shown', {});
     else track('cli_session_import_notice_action', { action: event });
@@ -1592,6 +1594,7 @@ type SubmitPayload = {
   forceQueue?: boolean;
 };
 const forcedUpgradeVisible = ref(false);
+const forcedUpgradeDialogRef = ref<InstanceType<typeof ForcedUpgradeDialog> | null>(null);
 const globalFeedbackTarget = ref<GlobalFeedbackTarget | null>(null);
 function feedbackSessionHost(sessionId: string): string | undefined {
   const session = sessionsStore().sessions.find(entry => entry.id === sessionId);
@@ -1636,8 +1639,29 @@ function openGlobalFeedback(source: GlobalFeedbackTarget['source']): void {
   };
 }
 
+const announcement = useDesktopAnnouncement({
+  enabled: desktopBridge,
+  clientVersion: typeof __KIMI_CLIENT_VERSION__ === 'string' ? __KIMI_CLIENT_VERSION__ : '',
+  openExternal: (url) => window.open(url, '_blank', 'noopener'),
+});
+useStartupPopup({
+  ready: computed(() => initialized.value && uiPreferencesSynced.value && authChecked.value),
+  onboarding: showOnboarding,
+  candidates: [
+    {
+      kind: 'forced-upgrade',
+      evaluate: async () => (await forcedUpgradeDialogRef.value?.evaluate()) === true,
+      show: () => forcedUpgradeDialogRef.value?.prompt(),
+      showDuringOnboarding: true,
+    },
+    { kind: 'desktop-announcement', evaluate: announcement.evaluate, show: announcement.show },
+    { kind: 'cli-session-import-notice', evaluate: cliSessionImportNotice.evaluate, show: cliSessionImportNotice.show },
+  ],
+});
+
 const anyOverlayOpen = computed<boolean>(
-  () => interruptiveOverlayOpen.value || isConfirmOpen.value || forcedUpgradeVisible.value || globalFeedbackTarget.value !== null,
+  () => interruptiveOverlayOpen.value || isConfirmOpen.value || forcedUpgradeVisible.value ||
+    globalFeedbackTarget.value !== null || announcement.current.value !== null,
 );
 usePanelExpandedEscape({
   isMobile,
@@ -3100,7 +3124,13 @@ function openPr(url: string): void {
       "
     />
     <FileContextMenuHost />
-    <ForcedUpgradeDialog @update:visible="forcedUpgradeVisible = $event" />
+    <ForcedUpgradeDialog ref="forcedUpgradeDialogRef" @update:visible="forcedUpgradeVisible = $event" />
+    <DesktopAnnouncementDialog
+      v-if="announcement.current.value"
+      :announcement="announcement.current.value"
+      @button="announcement.clickButton"
+      @dismiss="announcement.dismiss"
+    />
     <BusinessMembershipRevokedDialog @relogin="openLogin()" />
   </div>
 </template>
