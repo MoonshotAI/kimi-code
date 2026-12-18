@@ -203,6 +203,7 @@ const pointer = (code: number, text: string, final: 'M' | 'm' = 'M') => (screen:
 let chalkLevel = chalk.level;
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
   chalkLevel = chalk.level;
   chalk.level = 3;
 });
@@ -263,7 +264,6 @@ describe('ChoicePickerComponent on the new host', () => {
   });
 
   it('selects the row under the pointer and picks it on a click, as the lines did', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
     const picked = await expectSameAsLines({ title: 'Fruit', options: FRUITS, pageSize: 4 }, [
       pointer(35, 'Cherry'),
       pointer(35, 'Banana'),
@@ -408,7 +408,6 @@ describe('PreviewChoicePickerComponent on the new host', () => {
   });
 
   it('selects the option under the pointer and picks it on a click, as the lines did', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
     const picked = await expectPreviewSameAsLines(
       { title: 'Fruit', options: fruits, preview: numberedPreview(() => 2), layout: { maxBodyRows: 6 } },
       [pointer(35, 'Cherry'), pastClickGuard, click('Banana')],
