@@ -14,7 +14,7 @@ const { t } = useI18n();
       <span class="bf-chip-value"><BrowserValueView :value="item.value" /></span>
     </span>
   </div>
-  <dl v-else class="bf-rows">
+  <dl v-else class="bf-rows tp-kv-grid">
     <template v-for="item in facts" :key="item.key">
       <dt>{{ t(`tools.browser.detail.facts.${item.key}`) }}</dt>
       <dd><BrowserValueView :value="item.value" /></dd>
@@ -23,23 +23,8 @@ const { t } = useI18n();
 </template>
 
 <style scoped>
-.bf-rows {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: var(--tool-panel-gap-item) var(--tool-panel-padding-x);
-  margin: 0;
-  font-family: var(--font-mono);
-  font-size: var(--tool-panel-font-size);
-  line-height: var(--tool-panel-line-height);
-}
 .bf-rows dt {
-  color: var(--color-text-faint);
   user-select: none;
-}
-.bf-rows dd {
-  min-width: 0;
-  margin: 0;
-  color: var(--color-text-muted);
 }
 .bf-chips {
   display: grid;

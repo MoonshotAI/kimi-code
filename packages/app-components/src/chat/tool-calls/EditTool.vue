@@ -81,9 +81,7 @@ function openFile(): void {
     </template>
     <template #trailing>
       <span v-if="!hasStats && isWrite && status === 'ok'" class="tl-chip">{{ t('tools.chip.created') }}</span>
-      <span v-if="copyText" class="tl-actions">
-        <ToolCopyButton :text="copyText" />
-      </span>
+      <ToolCopyButton :text="copyText" />
     </template>
     <template #body>
       <ToolPanel flush scroll>

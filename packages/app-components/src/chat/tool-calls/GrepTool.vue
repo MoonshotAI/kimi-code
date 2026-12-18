@@ -38,6 +38,7 @@ const matches = computed<GrepMatch[]>(() =>
 );
 
 const resultCount = computed(() => matches.value.length);
+const queryLabel = computed(() => pattern.value || argText.value);
 const canExpand = computed(() => resultCount.value > 0);
 const { open } = useToolCardExpansion(props, canExpand);
 
@@ -49,19 +50,20 @@ function openMatch(match: GrepMatch): void {
 
 <template>
   <ToolDisclosure :status="status" :open="open" :expandable="canExpand" @toggle="open = !open">
-    <template #leading><Icon name="search" size="sm" /></template>
+    <template #leading><Icon name="search" size="sm" aria-hidden="true" /></template>
     <span class="tl-name">{{ t(isContentSearch ? 'tools.label.grep' : 'tools.label.search') }}</span>
-    <span v-if="pattern" class="tl-mono">{{ pattern }}</span>
-    <span v-else-if="argText" class="tl-dim">{{ argText }}</span>
+    <span v-if="queryLabel" :class="pattern ? 'tl-mono' : 'tl-dim'">{{ queryLabel }}</span>
     <span v-if="scope" class="tl-faint">{{ scope }}</span>
-    <span v-if="resultCount > 0" class="tl-chip">{{ t('tools.chip.results', { count: resultCount }) }}</span>
+    <template #trailing>
+      <span v-if="resultCount > 0" class="tl-chip">{{ t('tools.chip.results', { count: resultCount }) }}</span>
+    </template>
     <template #body>
-      <ToolPanel scroll>
+      <ToolPanel v-if="resultCount > 0" scroll>
         <div v-if="isContentSearch" class="match-list">
           <button
             v-for="(match, i) in matches"
             :key="i"
-            class="match-row"
+            class="match-row tp-mono-row"
             :class="{ link: match.path }"
             type="button"
             :data-file-path="match.path || undefined"
@@ -92,19 +94,6 @@ function openMatch(match: GrepMatch): void {
   align-items: baseline;
   gap: var(--space-2);
   width: 100%;
-  margin: 0;
-  padding: 0 var(--space-1);
-  box-sizing: border-box;
-  border: none;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  font-family: var(--font-mono);
-  font-size: var(--tool-panel-font-size);
-  line-height: var(--tool-panel-line-height);
-  font-feature-settings: "liga" 0, "calt" 0;
-  font-variant-ligatures: none;
-  color: var(--color-text-muted);
-  text-align: left;
   cursor: default;
 }
 .match-row.link {

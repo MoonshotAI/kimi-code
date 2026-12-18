@@ -161,7 +161,7 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
     <button
       v-if="!streaming"
       ref="headEl"
-      class="tf-head"
+      class="tf-head stream-fold-head"
       type="button"
       :aria-expanded="open"
       @click="toggle"
@@ -226,28 +226,6 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
   flex-direction: column;
 }
 
-.tf-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  width: 100%;
-  min-height: var(--tool-row-line-height);
-  padding: 0;
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-text-faint);
-  font-family: var(--font-ui);
-  font-size: var(--tool-row-font-size);
-  line-height: var(--tool-row-line-height);
-  text-align: left;
-  cursor: pointer;
-  user-select: none;
-  transition: color var(--duration-base) var(--ease-out);
-}
-.tf-head:hover {
-  color: var(--color-text-muted);
-}
 .tf-head:focus-visible {
   outline: none;
   box-shadow: inset 0 0 0 2px var(--color-accent-soft);

@@ -117,7 +117,7 @@ const { open } = useToolCardExpansion(props, canExpand);
     </template>
     <template #body>
       <ToolPanel scroll>
-        <dl v-if="details.length > 0" class="wf-fields">
+        <dl v-if="details.length > 0" class="wf-fields tp-kv-grid">
           <template v-for="row in details" :key="row.key">
             <dt>{{ row.label }}</dt>
             <dd v-if="row.items" class="wf-list-cell">
@@ -141,25 +141,6 @@ const { open } = useToolCardExpansion(props, canExpand);
 </template>
 
 <style scoped>
-.wf-fields {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: var(--tool-panel-gap-item) var(--tool-panel-padding-x);
-  margin: 0;
-  font-family: var(--font-mono);
-  font-size: var(--tool-panel-font-size);
-  line-height: var(--tool-panel-line-height);
-}
-.wf-fields dt {
-  color: var(--color-text-faint);
-}
-.wf-fields dd {
-  margin: 0;
-  min-width: 0;
-  color: var(--color-text-muted);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
 .wf-fields dd.wf-list-cell {
   white-space: normal;
 }

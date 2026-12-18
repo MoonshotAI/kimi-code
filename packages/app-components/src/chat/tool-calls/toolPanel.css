@@ -257,3 +257,94 @@
 .tool-line.soft .tl-body .op {
   color: var(--color-text-faint);
 }
+
+/* Shared stream fold header (ActivityRun / TurnFold). */
+.stream-fold-head {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-1);
+  width: 100%;
+  min-width: 0;
+  min-height: var(--tool-row-line-height);
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-faint);
+  font-family: var(--font-ui);
+  font-size: var(--tool-row-font-size);
+  line-height: var(--tool-row-line-height);
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+  transition: color var(--duration-base) var(--ease-out);
+}
+.stream-fold-head:hover { color: var(--color-text-muted); }
+
+/* Shared running shimmer for headers and titles outside .tool-line. */
+.tool-shimmer-text {
+  background-image: linear-gradient(
+    100deg,
+    var(--color-text-faint) 0%,
+    var(--color-text-faint) 38%,
+    var(--color-text) 50%,
+    var(--color-text-faint) 62%,
+    var(--color-text-faint) 100%
+  );
+  background-size: 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: tool-text-sweep 1.8s steps(30) infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tool-shimmer-text {
+    animation: none;
+    background: none;
+    color: var(--color-text-muted);
+  }
+}
+
+/* Shared key-value grid inside tool detail panels. */
+.tp-kv-grid {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--tool-panel-gap-item) var(--tool-panel-padding-x);
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
+}
+.tp-kv-grid > dt { color: var(--color-text-faint); }
+.tp-kv-grid > dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--color-text-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Shared monospace row reset for file / match lists. */
+.tp-mono-row {
+  margin: 0;
+  padding: 0 var(--space-1);
+  box-sizing: border-box;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
+  font-feature-settings: "liga" 0, "calt" 0;
+  font-variant-ligatures: none;
+  color: var(--color-text-muted);
+  text-align: left;
+}
+
+.tp-mono-meta {
+  color: var(--color-text-faint);
+  font-family: var(--font-mono);
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
+}

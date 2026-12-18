@@ -50,7 +50,7 @@ function toggle(index: number): void {
   <span v-if="parts === undefined" class="burl-plain">{{ url }}</span>
   <span v-else class="burl">
     <span class="burl-origin"><span class="burl-scheme">{{ parts.scheme }}</span><span class="burl-host">{{ parts.host }}</span><span class="burl-path">{{ parts.path }}</span></span>
-    <span v-for="(param, index) in parts.params" :key="index" class="burl-param">
+    <span v-for="(param, index) in parts.params" :key="index" class="burl-param tp-mono-meta">
       <span class="burl-key">{{ param.key }}</span><template v-if="param.value !== undefined">=<span class="burl-value">{{ param.long && !expanded.has(index) ? `${param.value.slice(0, HEAD)}…` : param.value }}</span></template>
       <button v-if="param.long" class="burl-toggle" type="button" :aria-expanded="expanded.has(index)" @click.stop="toggle(index)">
         {{ t(expanded.has(index) ? 'tools.browser.detail.urlCollapse' : 'tools.browser.detail.urlExpand') }}
@@ -102,10 +102,6 @@ function toggle(index: number): void {
   max-width: 100%;
   padding: 0;
   background: transparent;
-  color: var(--color-text-faint);
-  font-family: var(--font-mono);
-  font-size: var(--tool-panel-font-size);
-  line-height: var(--tool-panel-line-height);
 }
 .burl-key {
   color: var(--color-text-faint);

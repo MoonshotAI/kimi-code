@@ -1907,3 +1907,12 @@ a.mention-folder {
 :root[data-theme-switching] *::after {
   transition: none !important;
 }
+
+.ui-frosted-menu {
+  background: var(--color-menu-bg-frost);
+  -webkit-backdrop-filter: var(--p-menu-backdrop);
+  backdrop-filter: var(--p-menu-backdrop);
+  border: var(--p-hairline) solid var(--color-line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-menu);
+}

@@ -111,7 +111,7 @@ watch(
     </template>
     <template #body>
       <ToolPanel scroll>
-        <dl v-if="details.length > 0" class="sts-fields">
+        <dl v-if="details.length > 0" class="sts-fields tp-kv-grid">
           <template v-for="row in details" :key="row.key">
             <dt>{{ row.label }}</dt>
             <dd class="mono">{{ row.names.join('\n') }}</dd>
@@ -130,25 +130,6 @@ watch(
   font-family: var(--font-mono);
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.sts-fields {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: var(--tool-panel-gap-item) var(--tool-panel-padding-x);
-  margin: 0;
-  font-family: var(--font-mono);
-  font-size: var(--tool-panel-font-size);
-  line-height: var(--tool-panel-line-height);
-}
-.sts-fields dt {
-  color: var(--color-text-faint);
-}
-.sts-fields dd {
-  min-width: 0;
-  margin: 0;
-  color: var(--color-text-muted);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 .sts-fields dd.mono {
   font-family: var(--font-mono);

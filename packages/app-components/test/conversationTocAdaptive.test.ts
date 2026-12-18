@@ -242,7 +242,7 @@ describe('ConversationToc adaptive layout', () => {
 
     nav()!.dispatchEvent(new MouseEvent('mouseleave'));
     await vi.advanceTimersByTimeAsync(250);
-    expect(container.querySelector('.toc-directory')).toBeNull();
+    await vi.waitFor(() => expect(container.querySelector('.toc-directory')).toBeNull());
   });
 
   it('shows edge fades only where content remains and updates after resizing', async () => {

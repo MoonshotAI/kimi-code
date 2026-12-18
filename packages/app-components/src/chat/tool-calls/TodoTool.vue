@@ -81,7 +81,7 @@ function glyphStatus(item: TodoItem): StatusGlyphStatus {
             :class="[`s-${td.status}`, { 'is-running': td.status === 'in_progress' }]"
           >
             <StatusGlyph :status="glyphStatus(td)" />
-            <span class="todo-title">{{ td.title }}</span>
+            <span class="todo-title" :class="{ 'tool-shimmer-text': td.status === 'in_progress' }">{{ td.title }}</span>
           </div>
         </div>
       </ToolPanel>
@@ -113,28 +113,6 @@ function glyphStatus(item: TodoItem): StatusGlyphStatus {
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
-}
-.todo-row.is-running .todo-title {
-  background-image: linear-gradient(
-    100deg,
-    var(--color-text-faint) 0%,
-    var(--color-text-faint) 38%,
-    var(--color-text) 50%,
-    var(--color-text-faint) 62%,
-    var(--color-text-faint) 100%
-  );
-  background-size: 250% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: tool-text-sweep 1.8s linear infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .todo-row.is-running .todo-title {
-    animation: none;
-    background: none;
-    color: var(--color-text-muted);
-  }
 }
 .todo-row.s-done .todo-title {
   color: var(--color-text-faint);

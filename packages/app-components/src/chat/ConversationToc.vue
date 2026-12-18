@@ -359,7 +359,7 @@ onBeforeUnmount(() => {
       </VirtualList>
     </div>
     <Transition name="toc-dir">
-    <Card v-if="panelVisible" :id="listDomId" class="toc-directory" :class="{ 'can-scroll-up': canScrollUp, 'can-scroll-down': canScrollDown }" size="sm">
+    <Card v-if="panelVisible" :id="listDomId" class="toc-directory ui-frosted-menu" :class="{ 'can-scroll-up': canScrollUp, 'can-scroll-down': canScrollDown }" size="sm">
       <div ref="listRef" class="toc-list" role="list" @scroll="syncRail" @wheel="beginDirectoryBrowse" @pointerdown="beginDirectoryBrowse" @keydown="beginDirectoryBrowse">
         <VirtualList ref="listHistoryRef" :items="items" :item-key="tocItemKey" :enabled="virtualDirectory" :item-size="DIRECTORY_ROW_HEIGHT" :gap="DIRECTORY_ROW_GAP" scroll-root=".toc-list">
           <template #default="{ item, index }: { item: ConversationTocItem; index: number }">
@@ -456,12 +456,6 @@ onBeforeUnmount(() => {
   transform-origin: left center;
   width: var(--toc-expanded-width);
   box-sizing: border-box;
-  background: var(--color-menu-bg-frost);
-  -webkit-backdrop-filter: var(--p-menu-backdrop);
-  backdrop-filter: var(--p-menu-backdrop);
-  border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-menu);
 }
 .toc-dir-enter-active {
   transition: opacity var(--duration-base) var(--ease-out),

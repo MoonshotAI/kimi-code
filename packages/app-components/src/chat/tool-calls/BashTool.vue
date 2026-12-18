@@ -105,11 +105,8 @@ watch(
 <template>
   <ToolDisclosure :status="status" :open="open" :expandable="canExpand" @toggle="open = !open">
     <template #leading><Icon name="terminal" size="sm" /></template>
-    <span class="tl-name" :class="{ 'tl-status-run': isRunning }">{{ isRunning ? runningLabel : t('tools.label.bash') }}</span>
+    <span class="tl-name">{{ isRunning ? runningLabel : t('tools.label.bash') }}</span>
     <span v-if="stripCommand" class="tl-mono" :title="command">{{ stripCommand }}</span>
-    <template #status>
-      <span v-if="status === 'error'" class="tl-status-err">· {{ t('tools.agent.status.error') }}</span>
-    </template>
     <template #trailing>
       <button
         v-if="canDetach"
@@ -120,7 +117,7 @@ watch(
       >
         {{ t('tasks.toBackground') }}
       </button>
-      <span v-if="trailingCopyText" class="tl-actions" :class="{ 'is-pair': command.length > 0 }">
+      <ToolCopyButton :text="trailingCopyText" :pair="command.length > 0">
         <IconButton
           v-if="command"
           size="sm"
@@ -131,14 +128,13 @@ watch(
         >
           <Icon :name="allWrapped ? 'text-wrap-disabled' : 'text-wrap'" size="sm" />
         </IconButton>
-        <ToolCopyButton :text="trailingCopyText" />
-      </span>
+      </ToolCopyButton>
     </template>
     <template #body>
       <div ref="boxesEl" class="bash-boxes" :class="{ 'bash-out-nowrap': !outputWrap }">
         <ToolPanel v-if="command" flush compact>
           <div class="bash-cmd">
-            <HighlightedCode v-if="showCommand" :code="command" path="command.bash" :framed="false" :wrap="commandWrap" />
+            <HighlightedCode v-if="showCommand" :code="command" :wrap="commandWrap" path="command.bash" :framed="false" />
           </div>
         </ToolPanel>
         <ToolPanel flush compact>

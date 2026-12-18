@@ -190,7 +190,7 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
         <component
           :is="forceOpen ? 'div' : 'button'"
           ref="headEl"
-          class="ar-head disclosure-head"
+          class="ar-head disclosure-head stream-fold-head"
           :class="{ 'is-static': forceOpen }"
           v-bind="forceOpen ? {} : { type: 'button', 'aria-expanded': effectiveOpen }"
           @click="toggle"
@@ -271,29 +271,6 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
   justify-content: flex-end;
   gap: var(--space-2);
   min-width: 0;
-}
-.ar-head {
-  flex: 1;
-  align-items: center;
-  gap: var(--space-1);
-  width: 100%;
-  min-width: 0;
-  min-height: var(--tool-row-line-height);
-  padding: 0;
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-text-faint);
-  font-family: var(--font-ui);
-  font-size: var(--tool-row-font-size);
-  line-height: var(--tool-row-line-height);
-  text-align: left;
-  cursor: pointer;
-  user-select: none;
-  transition: color var(--duration-base) var(--ease-out);
-}
-.ar-head:hover {
-  color: var(--color-text-muted);
 }
 .ar-head.is-static,
 .ar-head.is-static:hover {

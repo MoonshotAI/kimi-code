@@ -223,7 +223,7 @@ const emptyOutput = computed(() => t(props.running ? 'tools.output.waiting' : 't
           <div class="btd-stack">
             <div v-for="group in restGroups" :key="group.source" class="btd-rest">
               <div class="btd-rest-title">{{ t(group.source === 'args' ? 'tools.browser.detail.rawRequest' : 'tools.browser.detail.rawResult') }}</div>
-              <dl class="btd-rest-rows">
+              <dl class="btd-rest-rows tp-kv-grid">
                 <template v-for="entry in group.entries" :key="entry.path">
                   <dt>{{ entry.path }}</dt>
                   <dd>{{ restValue(entry.value) }}</dd>
@@ -413,24 +413,9 @@ const emptyOutput = computed(() => t(props.running ? 'tools.output.waiting' : 't
   user-select: none;
 }
 .btd-rest-rows {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: var(--tool-panel-gap-item) var(--tool-panel-padding-x);
-  margin: 0;
-  font-family: var(--font-mono);
-  font-size: var(--tool-panel-font-size);
-  line-height: var(--tool-panel-line-height);
   text-autospace: no-autospace;
 }
 .btd-rest-rows dt {
-  color: var(--color-text-faint);
-  overflow-wrap: anywhere;
-}
-.btd-rest-rows dd {
-  min-width: 0;
-  margin: 0;
-  color: var(--color-text-muted);
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .btd-note {

@@ -373,6 +373,7 @@ describe('GrepTool result count', () => {
       arg: JSON.stringify({ pattern: 'tools\\.label\\.(read|write|edit)', path: 'packages/app-i18n/src/locales/zh/tools.ts' }),
       output: Array.from({ length: 51 }, (_, index) => `packages/app-i18n/src/locales/zh/tools.ts:${index + 1}:match`),
     }, 'zh', GrepTool);
-    expect(host.querySelector('.tl-lead > .tl-chip')?.textContent).toBe('51 结果');
+    expect(host.querySelector('.tl-lead > .tl-chip')).toBeNull();
+    expect(host.querySelector('.tl-tail .tl-chip')?.textContent).toBe('51 结果');
   });
 });

@@ -59,22 +59,17 @@ function openFile(): void {
 </script>
 
 <template>
-  <ToolDisclosure :status="status" :open="open" :expandable="canExpand" @toggle="open = !open">
+  <ToolDisclosure v-model:open="open" :status="status" :expandable="canExpand">
     <template #leading><Icon name="file-text" size="sm" /></template>
     <span class="tl-name">{{ t('tools.label.read') }}</span>
     <Tooltip v-if="fileName" :text="path">
       <button class="tl-file" type="button" :data-file-path="path" @click.stop="openFile">{{ fileName }}</button>
+      <span v-if="range" class="tl-faint">{{ range }}</span>
     </Tooltip>
-    <span v-if="range" class="tl-faint">{{ range }}</span>
     <span v-if="!fileName && (path || argText)" class="tl-dim">{{ path || argText }}</span>
-    <span v-if="lineCount > 0" class="tl-faint">{{ t('tools.chip.lines', { count: lineCount }) }}</span>
-    <template #status>
-      <span v-if="status === 'error'" class="tl-status-err">· {{ t('tools.agent.status.error') }}</span>
-    </template>
     <template #trailing>
-      <span v-if="copyText" class="tl-actions">
-        <ToolCopyButton :text="copyText" />
-      </span>
+      <span v-if="lineCount > 0" class="tl-faint">{{ t('tools.chip.lines', { count: lineCount }) }}</span>
+      <ToolCopyButton :text="copyText" />
     </template>
     <template #body>
       <ToolPanel class="read-panel" scroll>

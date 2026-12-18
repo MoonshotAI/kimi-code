@@ -54,8 +54,10 @@ const props = withDefaults(
 );
 
 const emit = defineEmits<{ toggle: [] }>();
+const openModel = defineModel<boolean>('open');
 
 const { t } = useI18n();
+const effectiveOpen = computed(() => openModel.value ?? props.open);
 
 const pinScroll = inject(PinScrollKey, () => {});
 const headEl = ref<HTMLElement | null>(null);
@@ -102,14 +104,16 @@ const effectiveSoft = computed(() => props.soft || (props.status === 'error' && 
 
 function toggle(): void {
   if (!props.expandable) return;
-  track('ui_element_toggled', { element: 'tool_call', expanded: !props.open, sample_rate: 1 });
+  const next = !effectiveOpen.value;
+  if (openModel.value !== undefined) openModel.value = next;
+  track('ui_element_toggled', { element: 'tool_call', expanded: next, sample_rate: 1 });
   emit('toggle');
   const el = headEl.value;
   if (el) nextTick(() => pinScroll(el));
 }
 
 const chevronLabel = computed(() =>
-  props.open ? t('tools.disclosure.collapse') : t('tools.disclosure.expand'),
+  effectiveOpen.value ? t('tools.disclosure.collapse') : t('tools.disclosure.expand'),
 );
 </script>
 
@@ -119,7 +123,7 @@ const chevronLabel = computed(() =>
     class="tool-line"
     :data-motion-paused="status === 'running' && (offscreen || windowInactive) ? '' : undefined"
     :class="{
-      open,
+      open: effectiveOpen,
       expandable,
       soft: effectiveSoft,
       err: status === 'error' && !effectiveSoft,
@@ -150,7 +154,7 @@ const chevronLabel = computed(() =>
             <button
               class="tl-car"
               type="button"
-              :aria-expanded="open"
+              :aria-expanded="effectiveOpen"
               :aria-label="chevronLabel"
               @click.stop="toggle"
             >
@@ -166,7 +170,7 @@ const chevronLabel = computed(() =>
         </span>
       </span>
     </div>
-    <div v-if="expandable" class="tl-body" :class="{ open }" :inert="!open">
+    <div v-if="expandable" class="tl-body" :class="{ open: effectiveOpen }" :inert="!effectiveOpen">
       <div class="tl-body-inner">
         <div class="tl-body-content">
           <slot name="body" />

@@ -74,6 +74,7 @@ function onHeadClick(): void {
     <button
       ref="headEl"
       class="think-head"
+      :class="{ 'tool-shimmer-text': streaming }"
       type="button"
       :aria-expanded="open"
       @click="onHeadClick"
@@ -153,21 +154,6 @@ function onHeadClick(): void {
   flex: none;
 }
 
-.think.streaming .think-head {
-  background-image: linear-gradient(
-    100deg,
-    var(--color-text-faint) 0%,
-    var(--color-text-faint) 38%,
-    var(--color-text) 50%,
-    var(--color-text-faint) 62%,
-    var(--color-text-faint) 100%
-  );
-  background-size: 250% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: tool-text-sweep 1.8s linear infinite;
-}
 .think.streaming .think-head .think-title {
   color: transparent;
 }
@@ -178,11 +164,6 @@ function onHeadClick(): void {
 @media (prefers-reduced-motion: reduce) {
   .think {
     transition: none;
-  }
-  .think.streaming .think-head {
-    animation: none;
-    background: none;
-    color: var(--color-text-muted);
   }
   .think.streaming .think-head .think-title {
     color: inherit;

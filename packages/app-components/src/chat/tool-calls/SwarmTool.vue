@@ -266,7 +266,7 @@ function statusIcon(status: RowStatus): string | undefined {
                 <span class="sw-tail">
                   <Tooltip v-if="rowStatus(row) === 'error'" :text="errorDetail(row) || statusLabel('error')" :max-lines="20">
                     <span
-                      class="sw-state sw-err"
+                      class="sw-state sw-err tp-mono-meta"
                       :tabindex="isOperable(row) ? undefined : 0"
                       :role="isOperable(row) ? undefined : 'note'"
                       :aria-label="isOperable(row) ? undefined : errorDetail(row) || statusLabel('error')"
@@ -276,12 +276,12 @@ function statusIcon(status: RowStatus): string | undefined {
                     </span>
                   </Tooltip>
                   <Tooltip v-else-if="pausedReason(row)" :text="pausedReason(row)" :max-lines="20">
-                    <span class="sw-state sw-paused">
+                    <span class="sw-state sw-paused tp-mono-meta">
                       <Icon name="pause" size="sm" aria-hidden="true" />
                       <span>{{ statusLabel('suspended') }}</span>
                     </span>
                   </Tooltip>
-                  <span v-else class="sw-state">
+                  <span v-else class="sw-state tp-mono-meta">
                     <Spinner v-if="rowStatus(row) === 'running'" class="sw-spin" size="sm" />
                     <Icon v-else :name="statusIcon(rowStatus(row))!" size="sm" aria-hidden="true" />
                     <span>{{ statusLabel(rowStatus(row)) }}</span>
@@ -455,10 +455,6 @@ div.sw-row {
   align-items: center;
   flex: none;
   gap: var(--space-1);
-  color: var(--color-text-faint);
-  font-family: var(--font-mono);
-  font-size: var(--tool-panel-font-size);
-  line-height: var(--tool-panel-line-height);
 }
 .sw-state :deep(.kw-icon),
 .sw-state :deep(.ui-spinner) {
