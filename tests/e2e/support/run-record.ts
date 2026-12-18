@@ -156,6 +156,7 @@ export interface RunRecord {
   readonly setup: Readonly<Record<string, unknown>> | null;
   readonly disk: readonly DiskChange[] | null;
   readonly desktopShutdown?: RecordData['desktopShutdown'];
+  readonly desktopCleanup?: RecordData['desktopCleanup'];
   readonly closing: { readonly ran: boolean; readonly problems: readonly string[] } | null;
   readonly failure: RecordFailure | null;
   readonly media: readonly MediaFile[];
@@ -393,6 +394,7 @@ export function buildRecord(input: RecordInput): RunRecord {
     disk: data?.disk ?? null,
     closing: data?.closing ?? null,
     ...(data?.desktopShutdown ? { desktopShutdown: data.desktopShutdown } : {}),
+    ...(data?.desktopCleanup ? { desktopCleanup: data.desktopCleanup } : {}),
     failure: failureOf(input, steps, failureFrame, timelines),
     media: input.media,
     logs: timelines.map(({ name, sha256, lines, timed, steps: spans }) => ({ name, sha256, lines, timed, steps: spans })),
@@ -418,6 +420,12 @@ export function recordProblems(record: RunRecord): string[] {
     if (step.endMs < step.startMs) problems.push(`step ${step.index} ends before it starts`);
   }
   if (record.attempt.status === 'passed') {
+    if (record.desktopCleanup) {
+      if (record.desktopCleanup.home !== 'removed') problems.push('Windows Desktop did not remove the test home');
+      if (record.desktopCleanup.pending.length || record.desktopShutdown?.some(item => item.context === 'pending')) {
+        problems.push('Windows Desktop left a Playwright close pending');
+      }
+    }
     for (const shutdown of record.desktopShutdown ?? []) {
       if (shutdown.exitCode !== 0 || shutdown.exitMs === null) problems.push(`Desktop launch ${shutdown.launch} has no clean exit`);
       if (shutdown.context === 'rejected') problems.push(`Desktop launch ${shutdown.launch} reported a rejected close`);
@@ -492,6 +500,19 @@ export function renderMarkdown(record: RunRecord): string {
       `- 进程退出 ${ms(shutdown.exitMs)}，退出码 ${shutdown.exitCode ?? '—'}，信号 ${shutdown.signal ?? '—'}`,
       `- 子进程 close 事件 ${ms(shutdown.processCloseMs)}，兜底释放管道 ${ms(shutdown.pipesReleasedMs)}`,
       `- Playwright 关闭${context}`);
+  }
+  if (record.desktopCleanup) {
+    const { home, pending, samples, firstFailure } = record.desktopCleanup;
+    lines.push('', '## Windows Desktop 清理', '', `- 测试目录 ${home}，进程快照 ${samples.length} 次`);
+    if (pending.length) lines.push(`- 关闭仍未完成的启动序号 ${pending.join(', ')}`);
+    for (const { launch, phase, step, timeMs, shells, unavailable } of samples) {
+      const processes = shells.map(p => `${p.image} ${p.pid}@${p.started} (parent ${p.parent}, ${p.source})`);
+      lines.push(`- #${launch} +${timeMs} ms ${phase}${step === undefined ? '' : ` · 步骤 ${step}`} · ${unavailable ? '读取失败' : processes.join(', ') || '未观察到隔离运行时进程'}`);
+    }
+    if (firstFailure) {
+      const ids = firstFailure.owners.map(p => `${p.pid}@${p.started} (${p.observed ? '本次快照匹配' : '未关联'})`);
+      lines.push(`- 首次删除异常 +${firstFailure.timeMs} ms · ${cell(firstFailure.code)} · ${firstFailure.image} · ${firstFailure.status} · ${ids.join(', ') || '无持有者证据'}`);
+    }
   }
   if (record.closing !== null && record.closing.problems.length > 0) {
     lines.push('', '## 收尾检查发现的问题', '', ...record.closing.problems.map((problem) => `- ${cell(problem)}`));
