@@ -157,7 +157,7 @@ hook 的完整输入输出协议、退出码 `2` 阻断语义见 [Hooks](../cust
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `allowed_providers` | `array<string>` | 允许的供应商白名单，同时匹配供应商**名称**（如 `managed:kimi-code`）和供应商**类型**（如 `kimi`）；命中其一即通过 |
-| `allowed_models` | `array<string>` | 允许的模型白名单，同时匹配模型**别名**（如 `kimi-code/k3`）和模型 **ID**（如 `k3`）；命中其一即通过 |
+| `allowed_models` | `array<string>` | 允许的模型白名单，同时匹配模型**别名**（如 `kimi-code/k3.1-pro`）和模型 **ID**（如 `k3.1-pro`）；命中其一即通过 |
 | `denied_models` | `array<string>` | 拒绝的模型黑名单，匹配别名或模型 ID；优先于 `allowed_models` |
 
 评估顺序：先检查受管 `config.toml` 是否钉住了 `default_model`，再依次检查 `allowed_providers`、`denied_models`、`allowed_models`。
