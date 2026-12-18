@@ -4,7 +4,7 @@ Kimi Code CLI can use a built-in color scheme or a custom JSON theme file. Custo
 
 ## Built-in color tokens
 
-Custom themes can override the tokens below. The `dark` and `light` columns show the built-in values; `auto` resolves to one of those palettes at startup and again whenever the terminal reports that it switched between light and dark, and falls back to `dark` when terminal background detection is unavailable.
+Custom themes can override the tokens below. The `dark` and `light` columns show the built-in values; `auto` resolves to one of those palettes at startup, and falls back to `dark` when terminal background detection is unavailable.
 
 | Token | `dark` | `light` | What it controls |
 | --- | --- | --- | --- |
