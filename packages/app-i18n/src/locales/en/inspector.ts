@@ -11,7 +11,8 @@ export default {
   compactQueued: 'Queued',
   viewDetails: 'View details',
   usedAmount: 'Used {n}',
-  remainingAmount: '{n} left',
+  usedShare: '{pct} used',
+  totalAmount: ' of {n}',
   freeSpace: 'Free space',
   freeSpaceHint: 'Available space before auto-compaction triggers',
   autoCompactBuffer: 'Autocompact buffer',
@@ -284,7 +285,6 @@ export default {
     unknown: '{n} other items',
   },
   cancelQueuedCompact: 'Cancel compaction scheduled after this turn',
-  freeAmount: '{n} free',
   debug: {
     systemPrompt: 'System prompt',
     toolDefinitions: 'Tool definitions',

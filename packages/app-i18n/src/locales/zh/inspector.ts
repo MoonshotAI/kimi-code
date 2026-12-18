@@ -11,7 +11,8 @@ export default {
   compactQueued: '等待压缩',
   viewDetails: '查看详情',
   usedAmount: '已用 {n}',
-  remainingAmount: '剩 {n}',
+  usedShare: '已用 {pct}',
+  totalAmount: ' · 共 {n}',
   freeSpace: '可用空间',
   freeSpaceHint: '触发自动压缩前仍可使用的空间',
   autoCompactBuffer: '自动压缩缓冲',
@@ -284,7 +285,6 @@ export default {
     unknown: '{n} 项其他内容',
   },
   cancelQueuedCompact: '取消本轮结束后的压缩预约',
-  freeAmount: '可用 {n}',
   debug: {
     systemPrompt: '系统提示词',
     toolDefinitions: '工具定义',

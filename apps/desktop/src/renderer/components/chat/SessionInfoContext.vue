@@ -39,7 +39,8 @@ const error = computed(() => props.state?.status === 'error' ? props.state.messa
 const usageParts = computed(() =>
   resolveContextUsageParts(snapshot.value, props.ctxUsed, props.ctxMax, props.loopControl, {
     used: (n) => t('inspector.usedAmount', { n }),
-    free: (n) => t('inspector.freeAmount', { n }),
+    usedShare: (pct) => t('inspector.usedShare', { pct }),
+    total: (n) => t('inspector.totalAmount', { n }),
   }),
 );
 </script>
@@ -50,7 +51,7 @@ const usageParts = computed(() =>
       <span class="sic-title">{{ t('inspector.title') }}</span>
       <span v-if="usageParts" class="sic-usage">
         <span>{{ usageParts.used }}</span>
-        <span v-if="usageParts.free" class="sic-usage-faint"> / {{ usageParts.free }}</span>
+        <span v-if="usageParts.detail">{{ usageParts.detail }}</span>
       </span>
       <Icon class="sic-chevron" :class="{ collapsed: !expanded }" name="chevron-down" size="sm" />
     </button>
@@ -106,9 +107,6 @@ const usageParts = computed(() =>
   font-weight: var(--weight-regular);
   font-variant-numeric: proportional-nums;
   white-space: nowrap;
-}
-.sic-usage-faint {
-  color: var(--color-text-faint);
 }
 .sic-chevron {
   flex: none;

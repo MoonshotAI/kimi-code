@@ -832,7 +832,7 @@ describe('SessionInfoPanel', () => {
     const section = host.querySelector<HTMLElement>('.si-context')!;
     expect(section).not.toBeNull();
     expect(section.querySelector('.sic-title')?.textContent).toBe('上下文');
-    expect(section.querySelector('.sic-usage')?.textContent).toBe('已用 625k / 可用 245k');
+    expect(section.querySelector('.sic-usage')?.textContent).toBe('已用 62% · 共 1M');
     expect(section.querySelector('.ctx-usage')).toBeNull();
     const segWidths = Array.from(section.querySelectorAll<HTMLElement>('.ctx-composition-seg'))
       .map((seg) => Number.parseFloat(seg.style.width));
@@ -871,7 +871,7 @@ describe('SessionInfoPanel', () => {
     await nextTick();
     expect(heading.getAttribute('aria-expanded')).toBe('false');
     expect(section.querySelector('.ctx-summary')).toBeNull();
-    expect(section.querySelector('.sic-usage')?.textContent).toBe('已用 625k / 可用 245k');
+    expect(section.querySelector('.sic-usage')?.textContent).toBe('已用 62% · 共 1M');
 
     app.unmount();
     expect(store.unobserveContext).toHaveBeenCalledWith('s1');
@@ -1164,9 +1164,9 @@ describe('SessionInfoPanel', () => {
         undefined,
         undefined,
         { compaction_trigger_ratio: 0.8, reserved_context_size: 40000 },
-        { used: (n) => `used ${n}`, free: (n) => `free ${n}` },
+        { used: (n) => `used ${n}`, usedShare: (pct) => `used ${pct}`, total: (n) => ` of ${n}` },
       ),
-    ).toEqual({ used: 'used 195k', free: 'free 586k' });
+    ).toEqual({ used: 'used 20%', detail: ' of 977k' });
 
     const overThresholdEl = mount(ContextComposition, {
       snapshot: {
