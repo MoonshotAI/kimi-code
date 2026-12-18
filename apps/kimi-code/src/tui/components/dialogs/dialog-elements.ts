@@ -73,6 +73,10 @@ export function showPointer(pointer: Span, selected: boolean): void {
   pointer.style.color = themeColor(selected ? 'primary' : 'textDim');
 }
 
+export function showText(node: Span | TextBlock, text: string): void {
+  if (node.textContent !== text) node.textContent = text;
+}
+
 export function fadeUnlessFocused(box: Box, focused: boolean): void {
   box.style.opacity = focused ? undefined : UNFOCUSED_OPACITY;
 }
