@@ -11,7 +11,7 @@ import { buildWholeFileDiffLines, parseDiff } from '@moonshot-ai/app-core/client
 import { logWarn, pathRelativeTo, resolveLocalPath } from '@moonshot-ai/app-core/lib';
 import { getClientApi } from '../client/api';
 import {
-  changesScopeToken,
+  changesScopeId,
   changesStore,
   changesViewKey,
   fileStageState,
@@ -29,6 +29,7 @@ export interface ChangeFileSummary {
   path: string;
   sourcePath?: string;
   originalPath?: string;
+  turnNumber?: number;
   status: 'modified' | 'added' | 'deleted' | 'renamed' | 'conflicted' | 'untracked';
   stagedState: 'all' | 'part' | 'none';
   additions: number | null;
@@ -135,11 +136,13 @@ function summarizeTurnFile(
   change: TurnFileHistoryChange,
   root: string | undefined,
   cwd: string | undefined,
+  turnNumber: number | null,
 ): ChangeFileSummary {
   const path = relativeTurnPath(change.path, root, cwd);
   return {
     path,
     sourcePath: change.path,
+    turnNumber: turnNumber ?? undefined,
     status: change.status,
     stagedState: 'none',
     additions: change.binary || change.oversize ? null : change.additions,
@@ -164,7 +167,13 @@ export function useChanges() {
     if (view.scope === 'turn') {
       const turnChanges = view.turnChanges;
       if (!Array.isArray(turnChanges)) return [];
-      return (turnChanges as readonly TurnFileHistoryChange[]).map((change) => summarizeTurnFile(change, root, cwd));
+      const singleTurn = view.turnNumbers.length === 1 ? view.turnNumbers[0]! : view.turnNumber;
+      const byPath = new Map<string, ChangeFileSummary>();
+      for (const change of turnChanges as readonly (TurnFileHistoryChange & { daemonTurnId?: number })[]) {
+        const item = summarizeTurnFile(change, root, cwd, change.daemonTurnId ?? singleTurn ?? null);
+        byPath.set(item.path, item);
+      }
+      return [...byPath.values()];
     }
     if (view.scope === 'commit' || view.scope === 'branch') {
       const revision: GitRevisionChanges | null = view.revision;
@@ -228,15 +237,20 @@ export function useChanges() {
 
       if (scope === 'turn') {
         const turnNumber = view.turnNumber;
-        const [status, turnResult] = await Promise.all([
+        const segments = view.turnNumbers.length > 0 ? view.turnNumbers : turnNumber === null ? [] : [turnNumber];
+        const [status, segmentResults] = await Promise.all([
           statusPromise.catch(() => null),
-          turnNumber === null
-            ? Promise.resolve([] as readonly TurnFileHistoryChange[])
-            : api.getTurnFileChanges(sessionId, turnNumber, { signal }),
+          Promise.all(
+            segments.map(async (seg) => {
+              const result = await api.getTurnFileChanges(sessionId, seg, { signal });
+              if (result === 'unrecorded') return [];
+              return result.map((change) => ({ ...change, daemonTurnId: seg }));
+            }),
+          ),
         ]);
         if (signal.aborted || !store.isViewSeqCurrent(key, seq)) return;
         if (status) store.viewOf(key).status = status;
-        store.commitTurnChanges(key, seq, turnResult === 'unrecorded' ? 'unrecorded' : turnResult);
+        store.commitTurnChanges(key, seq, segmentResults.flat());
         store.applyDefaultCollapse(key, changeFilesOf(key).map((f) => f.path));
         return;
       }
@@ -271,7 +285,6 @@ export function useChanges() {
       }
       if (signal.aborted || !store.isViewSeqCurrent(key, seq)) return;
       store.commitStatus(key, seq, status, revision);
-      if (opts?.refresh) store.invalidateDiffs(key);
       store.applyDefaultCollapse(key, changeFilesOf(key).map((f) => f.path));
     } catch (error) {
       if (isAbort(error) || signal.aborted || !store.isViewSeqCurrent(key, seq)) return;
@@ -288,6 +301,7 @@ export function useChanges() {
       cwd?: string;
       sourcePath?: string;
       originalPath?: string;
+      turnNumber?: number;
       binary?: boolean;
       oversize?: boolean;
       contextLines?: number;
@@ -300,20 +314,26 @@ export function useChanges() {
     const scope = view.scope;
     const commitSha = view.commitSha;
     const baseRef = effectiveBaseRef(key);
-    const turnNumber = view.turnNumber;
-    const cacheKey = store.diffCacheKey(key, changesScopeToken(view), path);
+    const statusVersion = view.statusVersion;
+    const turnNumber = opts?.turnNumber ?? (view.turnNumbers.length === 1 ? view.turnNumbers[0]! : view.turnNumber);
+    const cacheKey = store.diffCacheKey(key, changesScopeId(view), path);
     const existing = store.diffOf(cacheKey);
     if (
       !opts?.force &&
       existing !== undefined &&
+      existing.fetchedVersion === statusVersion &&
       !existing.loading &&
+      !existing.refreshing &&
       !existing.error &&
       (opts?.contextLines === undefined || existing.contextLines === opts.contextLines)
     ) {
       return;
     }
 
-    const seq = store.beginDiffLoad(cacheKey, existing !== undefined && existing.lines.length > 0);
+    const seq = store.beginDiffLoad(cacheKey);
+    const finishDiff = (state: Parameters<typeof store.commitDiff>[2]): void => {
+      store.commitDiff(cacheKey, seq, { ...state, fetchedVersion: statusVersion });
+    };
     diffControllers.get(cacheKey)?.abort();
     const controller = new AbortController();
     diffControllers.set(cacheKey, controller);
@@ -323,15 +343,15 @@ export function useChanges() {
       const api = getClientApi();
       if (scope === 'turn') {
         if (opts?.binary) {
-          if (!signal.aborted) store.commitDiff(cacheKey, seq, { lines: [], binary: true, unavailable: 'binary' });
+          if (!signal.aborted) finishDiff({ lines: [], binary: true, unavailable: 'binary' });
           return;
         }
         if (opts?.oversize) {
-          if (!signal.aborted) store.commitDiff(cacheKey, seq, { lines: [], unavailable: 'oversize' });
+          if (!signal.aborted) finishDiff({ lines: [], unavailable: 'oversize' });
           return;
         }
-        if (turnNumber === null) {
-          if (!signal.aborted) store.commitDiff(cacheKey, seq, { lines: [], unavailable: 'missing' });
+        if (turnNumber === null || turnNumber === undefined) {
+          if (!signal.aborted) finishDiff({ lines: [], unavailable: 'missing' });
           return;
         }
         const readPath = opts?.sourcePath ?? path;
@@ -341,11 +361,11 @@ export function useChanges() {
         ]);
         if (signal.aborted) return;
         if (!start || !end) {
-          store.commitDiff(cacheKey, seq, { lines: [], unavailable: 'missing' });
+          finishDiff({ lines: [], unavailable: 'missing' });
           return;
         }
         if (start.binary || end.binary) {
-          store.commitDiff(cacheKey, seq, { lines: [], binary: true, unavailable: 'binary' });
+          finishDiff({ lines: [], binary: true, unavailable: 'binary' });
           return;
         }
         const before = start.content ?? '';
@@ -356,10 +376,10 @@ export function useChanges() {
         });
         if (signal.aborted) return;
         if (lines === null) {
-          store.commitDiff(cacheKey, seq, { lines: [], unavailable: unavailable ?? 'oversize' });
+          finishDiff({ lines: [], unavailable: unavailable ?? 'oversize' });
           return;
         }
-        store.commitDiff(cacheKey, seq, { lines, emptyFile: before === '' && after === '' });
+        finishDiff({ lines, emptyFile: before === '' && after === '' });
         return;
       }
 
@@ -397,7 +417,7 @@ export function useChanges() {
         if (signal.aborted) return;
         if (staged) stagedLines = parseDiff(staged.diff);
       }
-      store.commitDiff(cacheKey, seq, {
+      finishDiff({
         lines,
         binary: result.binary,
         truncated: result.truncated,
@@ -408,7 +428,7 @@ export function useChanges() {
     } catch (error) {
       if (isAbort(error) || signal.aborted) return;
       if (isDaemonApiError(error) && error.code === FS_PATH_NOT_FOUND_CODE) {
-        store.commitDiff(cacheKey, seq, { lines: [], unavailable: 'missing' });
+        finishDiff({ lines: [], unavailable: 'missing' });
         return;
       }
       logWarn('[useChanges] loadChangeDiff failed for', path, error);

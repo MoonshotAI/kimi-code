@@ -7,29 +7,39 @@ export interface DiffTextSegment {
 export function buildLineSegments(
   text: string,
   tokens: readonly { content: string; color?: string }[] | null | undefined,
-  mark: readonly [number, number] | undefined,
+  marks: readonly (readonly [number, number])[] | undefined,
 ): DiffTextSegment[] {
   const source = tokens && tokens.length > 0
     ? tokens.map((token) => ({ content: token.content, color: token.color }))
     : [{ content: text, color: undefined }];
-  if (!mark) return source.map((seg) => ({ text: seg.content, color: seg.color, marked: false }));
+  if (!marks || marks.length === 0) {
+    return source.map((seg) => ({ text: seg.content, color: seg.color, marked: false }));
+  }
 
-  const [markStart, markEnd] = mark;
   const out: DiffTextSegment[] = [];
   let offset = 0;
   for (const seg of source) {
     const segStart = offset;
     const segEnd = offset + seg.content.length;
     offset = segEnd;
-    if (segEnd <= markStart || segStart >= markEnd) {
-      out.push({ text: seg.content, color: seg.color, marked: false });
-      continue;
+    let cursor = segStart;
+    for (const [markStart, markEnd] of marks) {
+      if (markEnd <= cursor) continue;
+      if (markStart >= segEnd) break;
+      const plainEnd = Math.min(segEnd, markStart);
+      if (plainEnd > cursor) {
+        out.push({ text: seg.content.slice(cursor - segStart, plainEnd - segStart), color: seg.color, marked: false });
+      }
+      const hitStart = Math.max(cursor, markStart);
+      const hitEnd = Math.min(segEnd, markEnd);
+      if (hitEnd > hitStart) {
+        out.push({ text: seg.content.slice(hitStart - segStart, hitEnd - segStart), color: seg.color, marked: true });
+      }
+      cursor = hitEnd;
     }
-    const localStart = Math.max(0, markStart - segStart);
-    const localEnd = Math.min(seg.content.length, markEnd - segStart);
-    if (localStart > 0) out.push({ text: seg.content.slice(0, localStart), color: seg.color, marked: false });
-    if (localEnd > localStart) out.push({ text: seg.content.slice(localStart, localEnd), color: seg.color, marked: true });
-    if (localEnd < seg.content.length) out.push({ text: seg.content.slice(localEnd), color: seg.color, marked: false });
+    if (cursor < segEnd) {
+      out.push({ text: seg.content.slice(cursor - segStart), color: seg.color, marked: false });
+    }
   }
   return out;
 }
