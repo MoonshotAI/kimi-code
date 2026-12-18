@@ -1,13 +1,14 @@
 import { watch } from 'vue';
 import { openingItem, type ConversationTurn } from '@moonshot-ai/app-core/conversation';
 import { sessionReadScope } from '../client/observationScope';
-import type { SessionExecutionState } from '../lib/sessionExecutionReadiness';
+import { waitForSessionExecution, type SessionExecutionState } from '../lib/sessionExecutionReadiness';
 import { agentStatesStore } from '../stores/agentStates';
 import { approvalsStore } from '../stores/approvals';
 import { connectionStore, getEventConn } from '../stores/connection';
 import { promptStore } from '../stores/prompt';
 import { sessionsStore } from '../stores/sessions';
 import { useConversations, type ConversationEntry } from './useConversations';
+import { useSessionViews } from './useSessionViews';
 import { useDebugContextOverlay } from './useDebugContextOverlay';
 
 const MAIN_AGENT_ID = 'main';
@@ -69,7 +70,7 @@ export function useMainConversation() {
     return entry !== undefined && entry.loaded ? entry : null;
   }
 
-  function sessionExecutionState(sessionId: string): SessionExecutionState {
+  function sessionExecutionState(sessionId: string, expectedTurnNumber?: number): SessionExecutionState {
     const entry = mainConversationOf(sessionId);
     const _trackedVersion = entry?.version.value;
     if (connectionStore().connection !== 'connected' || entry?.loaded !== true) {
@@ -77,6 +78,10 @@ export function useMainConversation() {
     }
     const turn = entry.view.turns.at(-1);
     const turnId = turn?.turn_id ?? null;
+    if (expectedTurnNumber !== undefined) {
+      if (turn?.turn_number === undefined || turn.turn_number < expectedTurnNumber) return { turnId: null, status: 'unknown' };
+      if (turn.turn_number !== expectedTurnNumber || turn.kind !== 'agent' || turn.status !== 'running') return { turnId: null, status: 'idle' };
+    }
     if (!mainTurnRunning(sessionId)) return { turnId, status: 'idle' };
     const awaited = awaitedInteractionIds(turn);
     if (awaited.length > 0) {
@@ -84,6 +89,15 @@ export function useMainConversation() {
       return resolving ? { turnId, status: 'paused', resolving } : { turnId, status: 'paused' };
     }
     return { turnId, status: 'running' };
+  }
+
+  function awaitSessionExecutionState(sessionId: string, timeoutMs: number, expectedTurnNumber?: number, signal?: AbortSignal): Promise<SessionExecutionState> {
+    return waitForSessionExecution({
+      read: () => sessionExecutionState(sessionId, expectedTurnNumber),
+      turnActive: () => expectedTurnNumber === undefined && useSessionViews().isMainTurnActive(sessionId),
+      timeoutMs,
+      signal,
+    });
   }
 
   function mainWaitForCallId(sessionId: string): string | undefined {
@@ -138,6 +152,7 @@ export function useMainConversation() {
     isMainCompactingOrStarting,
     activeMainConversation,
     sessionExecutionState,
+    awaitSessionExecutionState,
     mainWaitForWaiting,
     openerPromptId,
     hasLoadedMessages,

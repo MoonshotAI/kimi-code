@@ -26,7 +26,8 @@ const UiCommand = Type.Union([
   Type.Object({ action: Type.Literal('close_tab'), ...Tab, expectedLeaseId: Id }, { additionalProperties: false }),
 ]);
 const UiRequest = Type.Union([
-  Type.Object({ requestId: Type.Integer({ minimum: 1 }), sessionId: Type.Optional(Id), controller: Type.Optional(BrowserControllerSchema), command: UiCommand }),
+  Type.Object({ requestId: Type.Integer({ minimum: 1 }), sessionId: Type.Optional(Id), controller: Type.Optional(BrowserControllerSchema), command: UiCommand }, { additionalProperties: false }),
+  Type.Object({ requestId: Type.Integer({ minimum: 1 }), sessionId: Id, mainTurnNumber: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }), command: UiCommand }, { additionalProperties: false }),
   Type.Object({ requestId: Type.Integer({ minimum: 1 }), cancel: Type.Literal(true) }, { additionalProperties: false }),
 ]);
 const UiResponse = Type.Object({ requestId: Type.Integer({ minimum: 1 }), ok: Type.Boolean(), state: Type.Optional(UiState), error: Type.Optional(Type.String()) }, { additionalProperties: false });

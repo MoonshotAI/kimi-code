@@ -10,6 +10,7 @@ export interface SessionExecutionReadinessSources {
   read: () => SessionExecutionState;
   turnActive: () => boolean;
   timeoutMs: number;
+  signal?: AbortSignal;
 }
 
 export function isSessionExecutionReady(state: SessionExecutionState): boolean {
@@ -28,19 +29,24 @@ export function isSessionExecutionSettled(
 export function waitForSessionExecution(
   sources: SessionExecutionReadinessSources,
 ): Promise<SessionExecutionState> {
+  if (sources.signal?.aborted) return Promise.reject(new Error('Session execution wait cancelled'));
   const initial = sources.read();
   if (isSessionExecutionSettled(initial, sources.turnActive())) return Promise.resolve(initial);
-  return new Promise<SessionExecutionState>((resolve) => {
+  return new Promise<SessionExecutionState>((resolve, reject) => {
     let stop: (() => void) | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let settled = false;
-    const finish = (state: SessionExecutionState): void => {
+    const finish = (state?: SessionExecutionState): void => {
       if (settled) return;
       settled = true;
       if (timer !== undefined) clearTimeout(timer);
       stop?.();
-      resolve(state);
+      sources.signal?.removeEventListener('abort', cancel);
+      if (state) resolve(state);
+      else reject(new Error('Session execution wait cancelled'));
     };
+    const cancel = () => finish();
+    sources.signal?.addEventListener('abort', cancel, { once: true });
     timer = setTimeout(() => {
       finish(sources.read());
     }, Math.max(sources.timeoutMs, 0));
