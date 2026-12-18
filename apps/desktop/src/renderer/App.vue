@@ -1646,7 +1646,8 @@ watch([forcedUpgradeVisible, showOnboarding, showLogin], (open) => {
 const announcement = useDesktopAnnouncement({
   enabled: desktopBridge,
   clientVersion: typeof __KIMI_CLIENT_VERSION__ === 'string' ? __KIMI_CLIENT_VERSION__ : '',
-  startupSettled: computed(() => initialized.value && forcedUpgradeSettled.value && authChecked.value),
+  startupSettled: computed(() =>
+    initialized.value && uiPreferencesSynced.value && forcedUpgradeSettled.value && authChecked.value),
   startupDialogSeen,
   otherOverlayOpen: () =>
     interruptiveOverlayOpen.value || isConfirmOpen.value || forcedUpgradeVisible.value ||
