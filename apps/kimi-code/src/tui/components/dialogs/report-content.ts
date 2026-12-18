@@ -308,10 +308,7 @@ function section(title: string | undefined, rows: readonly Element[]): Box {
     Object.assign(heading.style, { color: themeColor('primary'), bold: true });
     box.append(heading);
   }
-  const body = new Box();
-  body.style.paddingLeft = INDENT;
-  body.append(...rows);
-  box.append(body);
+  box.append(...rows);
   return box;
 }
 

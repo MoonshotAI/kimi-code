@@ -424,7 +424,7 @@ describe('ReportDialog tabs', () => {
     };
   }
 
-  it('keeps one size on every tab, 66 columns by 19 rows, so switching tabs leaves it where it is', async () => {
+  it('keeps one size on every tab, 64 columns by 19 rows, so switching tabs leaves it where it is', async () => {
     const { state, vt } = await start(true, { width: 100, height: 40 });
     openTabs(state, [2, 12]);
     const first = await settle(vt, shows('report line 1'));
@@ -432,7 +432,7 @@ describe('ReportDialog tabs', () => {
     vt.sendInput('\t');
     const second = await settle(vt, shows('report line 11'));
     expect(frame(second)).toEqual(frame(first));
-    expect([frame(first).right - frame(first).left + 1, frame(first).bottom - frame(first).top + 1]).toEqual([66, 19]);
+    expect([frame(first).right - frame(first).left + 1, frame(first).bottom - frame(first).top + 1]).toEqual([64, 19]);
     state.ui.stop();
   });
 
@@ -536,17 +536,17 @@ describe('report content', () => {
     expect(inside(screen)).toEqual([
       '',
       'Session usage',
-      '  No token usage recorded yet.',
+      'No token usage recorded yet.',
       '',
       'Plan usage',
-      '  5h limit',
-      '  ████░░░░░░░░░░░░░░░░  20% used',
-      '  Resets in 4h 12m',
+      '5h limit',
+      '████░░░░░░░░░░░░░░░░  20% used',
+      'Resets in 4h 12m',
       '',
-      '  Weekly limit',
-      '  ████████████░░░░░░░░  62% used',
-      '  kimi 20% · code 42%',
-      '  Resets in 6d 3h',
+      'Weekly limit',
+      '████████████░░░░░░░░  62% used',
+      'kimi 20% · code 42%',
+      'Resets in 6d 3h',
       '',
     ]);
     state.ui.stop();
@@ -593,7 +593,7 @@ describe('report content', () => {
     const workDir = `/work/${'nested/'.repeat(12)}project`;
     const { state, screen } = await show('Status', () => statusReportContent({ ...STATUS, workDir } as never));
     const rows = inside(screen);
-    const first = rows.findIndex((row) => row.startsWith('  Directory'));
+    const first = rows.findIndex((row) => row.startsWith('Directory'));
     const valueColumn = rows[first]!.indexOf('/work/');
     const continued = rows.slice(first + 1).findIndex((row) => !row.startsWith(' '.repeat(valueColumn)));
     const wrapped = rows.slice(first, first + 1 + continued).map((row) => row.slice(valueColumn));
@@ -615,9 +615,9 @@ describe('report content', () => {
     const rows = inside(screen);
     expect(rows.slice(1, 5)).toEqual([
       'Servers',
-      '  Name    Status          Transport  Tools',
-      '  linear  ✕ failed        http       0 tools',
-      expect.stringMatching(/^ {4}error: Timed out/),
+      'Name    Status          Transport  Tools',
+      'linear  ✕ failed        http       0 tools',
+      expect.stringMatching(/^ {2}error: Timed out/),
     ]);
     expect(rows.join(' ').replaceAll(/\s+/g, ' ')).toContain(`error: ${error}`);
     expect(rows.join('')).not.toContain('…');
