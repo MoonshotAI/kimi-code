@@ -63,6 +63,18 @@ export function ruledFrame(): Box {
   return frame;
 }
 
+export function ruledHead(): Box {
+  const head = new Box();
+  Object.assign(head.style, { borderTopStyle: 'solid', borderColor: themeColor('primary') });
+  return head;
+}
+
+export function ruledFoot(): Box {
+  const foot = new Box();
+  Object.assign(foot.style, { borderBottomStyle: 'solid', borderColor: themeColor('primary') });
+  return foot;
+}
+
 export function pointerSpan(): Span {
   return span('', { userSelect: 'none' });
 }
