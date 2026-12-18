@@ -137,38 +137,24 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
       const root = (tab.payload as DiffTabPayload | undefined)?.root;
       const sessionId = client.activeSessionId.value;
       const { root: panelRoot, roots } = activePanelRoots.value;
-      const status = root === undefined || sessionId === null ? undefined : filesStore().gitStatusForRoot(sessionId, root);
-      const changes = root === undefined
-        ? client.changes.value
-        : Object.entries(status?.entries ?? {}).map(([path, state]) => ({ path, status: state })).sort((a, b) => a.path.localeCompare(b.path));
-      const gitInfo = root === undefined
-        ? client.gitInfo.value
-        : status === undefined ? null : { branch: status.branch, ahead: status.ahead, behind: status.behind };
+      const turns = client.turns?.value ?? [];
+      let latestTurnNumber: number | null = null;
+      for (let i = turns.length - 1; i >= 0; i -= 1) {
+        const turn = turns[i];
+        if (turn?.role === 'assistant' && typeof turn.daemonTurnId === 'number') {
+          latestTurnNumber = turn.daemonTurnId;
+          break;
+        }
+      }
       return {
-        mode: panel.detailDiffMode.value,
-        changes,
-        gitInfo,
-        roots,
-        fileDiff: client.fileDiff.value,
-        fullTexts: client.fileDiffTexts.value,
-        emptyFile: client.fileDiffEmptyFile.value,
-        selectedDiffPath: client.selectedDiffPath.value,
-        fileDiffLoading: client.fileDiffLoading.value,
-        stale: ctx.diffStale.value,
-        refreshing: client.fileDiffRefreshing.value,
+        sessionId,
         cwd: root ?? panelRoot,
+        root: root ?? panelRoot,
+        roots,
+        turnNumber: latestTurnNumber,
         onSelectRoot: (nextRoot: string) => panel.openDiffDetail(nextRoot),
-        onOpen: (path: string) => void panel.selectDiffFile(path, root),
         onOpenFile: (path: string) => panel.openFilePreview({ path: root === undefined ? path : resolveLocalPath(root, path) }),
-        onBack: () => {
-          panel.detailDiffMode.value = 'list';
-          panel.detailDiffPath.value = null;
-          client.clearFileDiff();
-        },
-        onRefresh: () => {
-          const path = client.selectedDiffPath.value;
-          if (path) void client.loadFileDiff(path, root === undefined ? { preserveCurrent: true } : { preserveCurrent: true, root });
-        },
+        onOpenFileTab: (path: string) => panel.openFilePreview({ path: root === undefined ? path : resolveLocalPath(root, path) }),
       };
     }
     case 'turn-diff': {

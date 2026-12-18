@@ -38,12 +38,12 @@
     "apps/kimi-code/src/cli/v2/run-v2-print.ts": 1,
     "apps/vscode/src/bridge-handler.ts": 2,
     "apps/vscode/src/managers/file.manager.ts": 1,
+    "packages/account/src/custom-registry.ts": 1,
     "packages/agent-core-v2/src/_base/di/lifecycle.ts": 2,
     "packages/agent-core-v2/src/_base/errors/unexpectedError.ts": 2,
     "packages/agent-core-v2/src/human/utils/watch.ts": 1,
     "packages/app-core/src/lib/log.ts": 3,
     "packages/core/src/store/append-log.ts": 2,
-    "packages/account/src/custom-registry.ts": 1,
     "packages/telemetry/src/client.ts": 1
   },
   "eslint/no-empty": {
@@ -72,6 +72,7 @@
     "apps/kimi-code/test/tui/controllers/subagent-activity-store.test.ts": 1,
     "apps/vscode/test/kimi-harness.integration.test.ts": 2,
     "apps/vscode/test/kimi-runtime.test.ts": 2,
+    "packages/account/test/custom-registry.test.ts": 1,
     "packages/agent-core-v2/test/agent/contextProjector/projector-tool-exchanges.test.ts": 7,
     "packages/agent-core-v2/test/agent/loop/coreLoopService.test.ts": 1,
     "packages/agent-core-v2/test/agent/loop/loop.test.ts": 1,
@@ -79,8 +80,7 @@
     "packages/agent-core-v2/test/remote/protocol.test.ts": 1,
     "packages/app-client/test/panel-tabs.test.ts": 6,
     "packages/app-core/test/daemon-client.test.ts": 1,
-    "packages/klient/test/e2e/invalid-input-matrix.test.ts": 2,
-    "packages/account/test/custom-registry.test.ts": 1
+    "packages/klient/test/e2e/invalid-input-matrix.test.ts": 2
   },
   "eslint/no-unused-vars": {
     "apps/desktop/src/main/app/lifecycle.ts": 1,
@@ -105,6 +105,7 @@
     "apps/kimi-code/test/tui/tasks-browser.test.ts": 1,
     "apps/vis/server/test/lib/import-store.test.ts": 1,
     "apps/vis/server/test/routes/logs.test.ts": 1,
+    "packages/account/test/open-platform.test.ts": 1,
     "packages/agent-core-v2/test/_base/di/planSample.test.ts": 1,
     "packages/agent-core-v2/test/agent/agentsMdReminder/agentsMdReminder.test.ts": 2,
     "packages/agent-core-v2/test/agent/contextMemory/context.test.ts": 1,
@@ -172,7 +173,6 @@
     "packages/kap-server/test/sessions.test.ts": 3,
     "packages/klient/test/contract-parity.ts": 1,
     "packages/migration-legacy/test/marker.test.ts": 1,
-    "packages/account/test/open-platform.test.ts": 1,
     "packages/product/test/session-rating.test.ts": 1,
     "packages/product/test/survey-turns.test.ts": 1,
     "packages/remote-control/test/remote-control.test.ts": 1
@@ -939,7 +939,6 @@
     "apps/desktop/src/renderer/components/browser/BrowserSettingsTab.vue": 1,
     "apps/desktop/src/renderer/components/browser/BrowserSitesPanel.vue": 1,
     "apps/desktop/src/renderer/components/mobile/MobileSwitcherSheet.vue": 2,
-    "apps/desktop/src/renderer/components/panel/panelAdapters.ts": 1,
     "apps/desktop/src/renderer/components/settings/SettingsDialog.vue": 1,
     "apps/desktop/src/renderer/components/terminal/TerminalPanel.vue": 1,
     "apps/desktop/src/renderer/lib/browserAddressSuggestions.ts": 3,
@@ -980,7 +979,6 @@
     "packages/app-client/test/files-store.test.ts": 1,
     "packages/app-client/test/panel-registry.test.ts": 2,
     "packages/app-client/test/startSessionAndActivateSkill.test.ts": 1,
-    "packages/app-components/src/chat/DiffView.vue": 1,
     "packages/app-components/src/chat/tool-calls/browserActivity.ts": 2,
     "packages/app-components/src/chat/tool-calls/browserRetries.ts": 1,
     "packages/app-components/src/chatTurnRendering.ts": 1,

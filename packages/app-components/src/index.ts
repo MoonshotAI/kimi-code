@@ -38,7 +38,7 @@ export { default as AuthMedia } from './chat/AuthMedia.vue';
 export { default as ChatPane } from './chat/ChatPane.vue';
 export { default as ConversationToc, type ConversationTocItem } from './chat/ConversationToc.vue';
 export { default as CronNotice } from './chat/CronNotice.vue';
-export { default as DiffView } from './chat/DiffView.vue';
+export { default as ChangesPanel } from './changes/ChangesPanel.vue';
 export { default as MediaLightbox } from './chat/MediaLightbox.vue';
 export { default as FileContextMenuHost } from './chat/FileContextMenuHost.vue';
 export {
