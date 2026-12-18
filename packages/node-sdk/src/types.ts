@@ -85,6 +85,7 @@ export type {
   McpTestResult,
 } from '#/mcp';
 export type {
+  AutoReviewConfig,
   BackgroundConfig,
   ConfigDiagnostics,
   EnvironmentsConfig,

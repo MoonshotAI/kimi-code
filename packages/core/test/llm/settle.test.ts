@@ -3,14 +3,18 @@ import { describe, expect, it } from 'vitest';
 
 import { estimateMessageTokens } from '#/llm/context-usage';
 import {
+  createAssistantMessage,
   createSystemMessage,
   createUserMessage,
+  isToolCallPart,
   type Message,
   type StreamedMessagePart,
   type ToolCall,
+  type ToolCallPart,
 } from '#/llm/message';
 import type { LlmModule, Protocol } from '#/llm/protocol/protocol';
-import type { FinishInfo, LlmRemoteErrorMessage, TokenUsage } from '#/llm/response';
+import { createRequester } from '#/llm/requester';
+import type { FinishInfo, LlmRemoteErrorMessage, LlmRunEvent, TokenUsage } from '#/llm/response';
 import {
   addUsage,
   emptyUsage,
@@ -79,6 +83,217 @@ function fakeProtocol(options: {
     }),
   };
 }
+
+function toolCallPartEvents(events: readonly LlmRunEvent[]): ToolCallPart[] {
+  return events.flatMap((event) =>
+    event.type === 'llm.delta.part' && isToolCallPart(event.part) ? [event.part] : []);
+}
+
+describe('streamed tool_call_part toolCallId settlement', () => {
+  it('leaves orphan and cross-mode fragments unbound without corrupting settled tool calls', async () => {
+    const generated = await runGenerate(fakeProtocol({
+      emitToolCallEnd: false,
+      chunks: [
+        { part: { type: 'tool_call_part', argumentsPart: 'orphan-before', index: 7 } },
+        { part: { type: 'text', text: 'hi' } },
+        { part: { type: 'function', id: 'call_a', name: 'alpha', arguments: '', _streamIndex: 0 } },
+        { part: { type: 'text', text: ' ' } },
+        { part: { type: 'tool_call_part', argumentsPart: 'orphan-unknown', index: 9 } },
+        { part: { type: 'tool_call_part', argumentsPart: '{"a":1}', index: 0 } },
+        { finish: { finishReason: 'tool_calls', rawFinishReason: 'stop' } },
+      ],
+    }), { module: testModule() });
+
+    const parts = toolCallPartEvents(generated.events);
+    expect(parts).toEqual([
+      { type: 'tool_call_part', argumentsPart: 'orphan-before', index: 7 },
+      { type: 'tool_call_part', argumentsPart: 'orphan-unknown', index: 9 },
+      { type: 'tool_call_part', argumentsPart: '{"a":1}', index: 0, toolCallId: 'call_a' },
+    ]);
+    expect('toolCallId' in parts[0]!).toBe(false);
+    expect('toolCallId' in parts[1]!).toBe(false);
+    expect(doneOutcome(generated.outcome).message.toolCalls).toEqual([
+      { type: 'function', id: 'call_a', name: 'alpha', arguments: '{"a":1}' },
+    ]);
+
+    const crossMode = await runGenerate(fakeProtocol({
+      chunks: [
+        { part: { type: 'function', id: 'call_indexed', name: 'alpha', arguments: '', _streamIndex: 0 } },
+        { part: { type: 'tool_call_part', argumentsPart: '{}' } },
+        { finish: { finishReason: 'tool_calls', rawFinishReason: 'stop' } },
+      ],
+    }), { module: testModule() });
+    const [unindexed] = toolCallPartEvents(crossMode.events);
+    expect(unindexed).toEqual({ type: 'tool_call_part', argumentsPart: '{}' });
+    expect(unindexed !== undefined && 'toolCallId' in unindexed).toBe(false);
+  });
+
+  it('stamps the normalized and deduplicated toolCallId rather than the raw provider id', async () => {
+    const history: Message[] = [
+      createUserMessage('hi'),
+      createAssistantMessage([], [{ type: 'function', id: 'call_dup', name: 'alpha', arguments: '{}' }]),
+    ];
+    const generated = await runGenerate(fakeProtocol({
+      chunks: [
+        { part: { type: 'function', id: 'call_dup', name: 'alpha', arguments: '', _streamIndex: 0 } },
+        { part: { type: 'function', id: 'call_dup', name: 'beta', arguments: '', _streamIndex: 1 } },
+        { part: { type: 'function', id: 'call|bad', name: 'gamma', arguments: '', _streamIndex: 2 } },
+        { part: { type: 'tool_call_part', argumentsPart: '{"a":1}', index: 0 } },
+        { part: { type: 'tool_call_part', argumentsPart: '{"b":2}', index: 1 } },
+        { part: { type: 'tool_call_part', argumentsPart: '{"c":3}', index: 2 } },
+        { finish: { finishReason: 'tool_calls', rawFinishReason: 'stop' } },
+      ],
+    }), { module: testModule({ messages: history }) });
+
+    const headers = generated.events.flatMap((event) =>
+      event.type === 'llm.delta.part' && event.part.type === 'function' ? [event.part] : []);
+    expect(headers.map((part) => [part.id, part.rawId])).toEqual([
+      ['call_dup__2', 'call_dup'],
+      ['call_dup__3', 'call_dup'],
+      ['call_bad', 'call|bad'],
+    ]);
+    expect(toolCallPartEvents(generated.events)).toEqual([
+      { type: 'tool_call_part', argumentsPart: '{"a":1}', index: 0, toolCallId: 'call_dup__2' },
+      { type: 'tool_call_part', argumentsPart: '{"b":2}', index: 1, toolCallId: 'call_dup__3' },
+      { type: 'tool_call_part', argumentsPart: '{"c":3}', index: 2, toolCallId: 'call_bad' },
+    ]);
+    expect(doneOutcome(generated.outcome).message.toolCalls.map((call) => [call.id, call.arguments])).toEqual([
+      ['call_dup__2', '{"a":1}'],
+      ['call_dup__3', '{"b":2}'],
+      ['call_bad', '{"c":3}'],
+    ]);
+  });
+
+  it('resolves fragments before accumulator flush without mutating frozen decoder parts', async () => {
+    const header = Object.freeze({ type: 'function' as const, id: 'call_frozen', name: 'alpha', arguments: '', _streamIndex: 0 });
+    const first = Object.freeze({ type: 'tool_call_part' as const, argumentsPart: '{"x":', index: 0 });
+    const second = Object.freeze({ type: 'tool_call_part' as const, argumentsPart: '1}', index: 0 });
+    const generated = await runGenerate(fakeProtocol({
+      emitToolCallEnd: false,
+      chunks: [
+        { part: header },
+        { part: first },
+        { part: second },
+        { finish: { finishReason: 'tool_calls', rawFinishReason: 'stop' } },
+      ],
+    }), { module: testModule() });
+
+    expect(toolCallPartEvents(generated.events)).toEqual([
+      { type: 'tool_call_part', argumentsPart: '{"x":', index: 0, toolCallId: 'call_frozen' },
+      { type: 'tool_call_part', argumentsPart: '1}', index: 0, toolCallId: 'call_frozen' },
+    ]);
+    expect('toolCallId' in header).toBe(false);
+    expect('toolCallId' in first).toBe(false);
+    expect('toolCallId' in second).toBe(false);
+    expect(doneOutcome(generated.outcome).message.toolCalls).toEqual([
+      { type: 'function', id: 'call_frozen', name: 'alpha', arguments: '{"x":1}' },
+    ]);
+  });
+
+  it('does not carry prior-attempt index bindings into a retried attempt', async () => {
+    let attempts = 0;
+    const protocol = fakeProtocol({
+      retryable: true,
+      sendStream: async () => {
+        attempts += 1;
+        if (attempts === 1) {
+          return {
+            headers: {},
+            body: (async function* (): AsyncGenerator<FakeChunk> {
+              yield { part: { type: 'function', id: 'call_old', name: 'alpha', arguments: '', _streamIndex: 0 } };
+              yield { part: { type: 'tool_call_part', argumentsPart: '{"old":', index: 0 } };
+              throw new Error('mid-stream reset');
+            })(),
+          };
+        }
+        return {
+          headers: {},
+          body: asyncChunks([
+            { part: { type: 'tool_call_part', argumentsPart: 'orphan-on-retry', index: 0 } },
+            { part: { type: 'function', id: 'call_new', name: 'alpha', arguments: '', _streamIndex: 0 } },
+            { part: { type: 'tool_call_part', argumentsPart: '{"new":1}', index: 0 } },
+            { finish: { finishReason: 'tool_calls', rawFinishReason: 'stop' } },
+          ]),
+        };
+      },
+    });
+
+    const generated = await runGenerate(protocol, {
+      module: testModule(),
+      maxAttemptsPerStep: 2,
+    });
+
+    const parts = toolCallPartEvents(generated.events);
+    expect(parts.map((part) => part.toolCallId)).toEqual(['call_old', undefined, 'call_new']);
+    expect('toolCallId' in parts[1]!).toBe(false);
+    expect(doneOutcome(generated.outcome).message.toolCalls).toEqual([
+      { type: 'function', id: 'call_new', name: 'alpha', arguments: '{"new":1}' },
+    ]);
+  });
+
+  it('isolates concurrent attempts sharing one requester when both reuse stream index 0', async () => {
+    let releaseFirst!: () => void;
+    const firstPaused = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const protocol = fakeProtocol({
+      sendStream: async (_client, encoded) => {
+        const [message] = encoded as readonly Message[];
+        const firstPart = message?.role === 'user' ? message.content[0] : undefined;
+        const prompt = firstPart?.type === 'text' ? firstPart.text : '';
+        if (prompt === 'first') {
+          return {
+            headers: {},
+            body: (async function* (): AsyncGenerator<FakeChunk> {
+              yield { part: { type: 'function', id: 'call_one', name: 'alpha', arguments: '', _streamIndex: 0 } };
+              await firstPaused;
+              yield { part: { type: 'tool_call_part', argumentsPart: '{"one":1}', index: 0 } };
+              yield { finish: { finishReason: 'tool_calls', rawFinishReason: 'stop' } };
+            })(),
+          };
+        }
+        return {
+          headers: {},
+          body: (async function* (): AsyncGenerator<FakeChunk> {
+            yield { part: { type: 'function', id: 'call_two', name: 'beta', arguments: '', _streamIndex: 0 } };
+            yield { part: { type: 'tool_call_part', argumentsPart: '{"two":', index: 0 } };
+            releaseFirst();
+            yield { part: { type: 'tool_call_part', argumentsPart: '2}', index: 0 } };
+            yield { finish: { finishReason: 'tool_calls', rawFinishReason: 'stop' } };
+          })(),
+        };
+      },
+    });
+    const requester = createRequester().with({
+      protocol: { base: protocol },
+      model: testModule().model,
+    });
+    const run = async (prompt: string) => {
+      const events: LlmRunEvent[] = [];
+      const outcome = await requester.generate(
+        { content: { messages: [createUserMessage(prompt)] } },
+        { signal: new AbortController().signal, onEvent: (event) => events.push(event) },
+      );
+      return { outcome, events };
+    };
+
+    const [first, second] = await Promise.all([run('first'), run('second')]);
+
+    expect(toolCallPartEvents(first.events)).toEqual([
+      { type: 'tool_call_part', argumentsPart: '{"one":1}', index: 0, toolCallId: 'call_one' },
+    ]);
+    expect(toolCallPartEvents(second.events)).toEqual([
+      { type: 'tool_call_part', argumentsPart: '{"two":', index: 0, toolCallId: 'call_two' },
+      { type: 'tool_call_part', argumentsPart: '2}', index: 0, toolCallId: 'call_two' },
+    ]);
+    expect(doneOutcome(first.outcome).message.toolCalls).toEqual([
+      { type: 'function', id: 'call_one', name: 'alpha', arguments: '{"one":1}' },
+    ]);
+    expect(doneOutcome(second.outcome).message.toolCalls).toEqual([
+      { type: 'function', id: 'call_two', name: 'beta', arguments: '{"two":2}' },
+    ]);
+  });
+});
 
 describe('tool argument settlement', () => {
   it('normalizes malformed deferred tool arguments without retrying or injecting corrections', async () => {

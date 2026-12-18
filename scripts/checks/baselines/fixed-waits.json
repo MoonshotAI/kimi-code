@@ -16,7 +16,7 @@
     "apps/desktop/tests/main/server/connect.test.ts": 2,
     "apps/desktop/tests/main/shell/external-link-failures.test.ts": 1,
     "apps/desktop/tests/main/shell/menu-external-link-failures.test.ts": 3,
-    "apps/desktop/tests/main/shell/menu.test.ts": 2,
+    "apps/desktop/tests/main/shell/menu.test.ts": 1,
     "apps/desktop/tests/main/system/windows-lid-state.test.ts": 1,
     "apps/desktop/tests/perf/history-window/client.mjs": 1,
     "apps/desktop/tests/perf/history-window/replay.mjs": 1,

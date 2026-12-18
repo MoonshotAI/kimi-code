@@ -1,6 +1,6 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -315,6 +315,26 @@ base_url = "https://api.example.test/v1"
     expect(providers['acme']?.['display_name']).toBe('Acme Gateway');
   });
 
+  it('reads and writes [auto_review] settings', () => {
+    const config = parseConfigString(`
+[auto_review]
+model = "acme/reviewer"
+effort = "low"
+timeout_ms = 20000
+`);
+
+    expect(config.autoReview).toEqual({
+      model: 'acme/reviewer',
+      effort: 'low',
+      timeoutMs: 20000,
+    });
+    expect(configToTomlData(config)['auto_review']).toEqual({
+      model: 'acme/reviewer',
+      effort: 'low',
+      timeout_ms: 20000,
+    });
+  });
+
   it('preserves comments and table order in writeConfigFile when updating config', async () => {
     const dir = await makeTempDir();
     const filePath = join(dir, 'config.toml');
@@ -337,6 +357,7 @@ base_url = "https://api.example.test/v1"
     ].join('\n');
     await writeFile(filePath, seed, 'utf-8');
     const config = parseConfigString(seed);
+    expect(config.secondaryModel).toEqual({ models: { 'acme/old': '' } });
     config.defaultModel = 'acme/new';
     config.models = {
       'acme/new': { provider: 'acme', model: 'new', maxContextSize: 262144 },
@@ -352,5 +373,56 @@ base_url = "https://api.example.test/v1"
         '\n# example-hook: managed Kimi hook - do not edit\n[[hooks]]\nevent = "Stop"\ncommand = "example-hook run"\n[models."acme/new"]\nprovider = "acme"\nmodel = "new"\nmax_context_size = 262144\n',
       ),
     ).toBe(true);
+  });
+
+  it('adds table-valued and plain secondary model entries after the existing lines and drops removed keys', async () => {
+    const dir = await makeTempDir();
+    const filePath = join(dir, 'config.toml');
+    const seed =
+      '# mine\n[secondary_model]\ndefault_model = "acme/a"\nrule = "Cost first."\n\n[secondary_model.models]\n"acme/a" = "first" # keep\n';
+    await writeFile(filePath, seed, 'utf-8');
+    const config = parseConfigString(seed);
+    const models = { 'acme/a': 'first', 'acme/b': { effort: 'low' }, 'acme/c': 'third' };
+    config.secondaryModel = { rule: 'Cost first.', models };
+
+    await writeConfigFile(filePath, config);
+
+    const written = await readFile(filePath, 'utf-8');
+    expect(written).toBe(
+      '# mine\n[secondary_model]\nrule = "Cost first."\n\n[secondary_model.models]\n"acme/a" = "first" # keep\n"acme/c" = "third"\n[secondary_model.models."acme/b"]\neffort = "low"\n',
+    );
+    expect(parseConfigString(written).secondaryModel?.models).toEqual(models);
+  });
+
+  it('serializes secondaryModel through the side-effect-free schema module without importing configSection', async () => {
+    const srcConfigDir = resolve(import.meta.dirname, '..', 'src', 'config');
+    const [schemaSource, tomlSource] = await Promise.all([
+      readFile(join(srcConfigDir, 'schema.ts'), 'utf-8'),
+      readFile(join(srcConfigDir, 'toml.ts'), 'utf-8'),
+    ]);
+    expect(schemaSource).not.toContain('session/subagent/configSection');
+    expect(tomlSource).not.toContain('session/subagent/configSection');
+
+    expect(
+      configToTomlData({
+        providers: {},
+        secondaryModel: {
+          followMain: true,
+          providers: ['acme', 'acme'],
+          rule: '   ',
+          models: {
+            'acme/fast': 'quick',
+            'acme/deep': { description: 'hard', effort: 'high' },
+          },
+        },
+      })['secondary_model'],
+    ).toEqual({
+      follow_main: true,
+      providers: ['acme'],
+      models: {
+        'acme/fast': 'quick',
+        'acme/deep': { description: 'hard', effort: 'high' },
+      },
+    });
   });
 });

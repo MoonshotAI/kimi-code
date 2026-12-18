@@ -1,4 +1,3 @@
-import type { UserPromptOrigin } from '#/agent/contextMemory/types';
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { type IDisposable } from '#/_base/di/lifecycle';
 import { Service } from '#/_base/di/service';
@@ -6,24 +5,17 @@ import { BugIndicatingError } from '#/_base/errors/errors';
 import { ILogService } from '#/_base/log/log';
 import { IAgentConversationUndoParticipantRegistry } from '#/agent/contextMemory/conversationUndoParticipants';
 import { formatUndoUnavailableMessage } from '#/agent/contextMemory/contextOps';
-import { isUndoAnchorOrigin, isValidUndoCount } from '#/agent/undo/undoAnchor';
+import { isValidUndoCount } from '#/agent/undo/undoAnchor';
 import { cutTurnUndo, type TurnUndoCutResult } from '#/agent/undo/turnUndo';
 import { activeChain, parseTree } from '#/wire/tree/tree';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
-import { isUserPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { AgentLoopService } from '#/agent/loop/loopService';
-import { promptMetadataTextFromContentParts } from '#/agent/prompt/promptMetadataText';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { IEventService } from '#/app/event/event';
 import { AgentEvent2 } from '#/app/event/event2';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ErrorCodes, Error2 } from '#/errors';
 import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';
-import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
-import { ISessionContext } from '#/session/sessionContext/sessionContext';
-import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
-import { SessionMetaUpdated } from '#/session/sessionMetadata/sessionMetaEvents';
 import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { ForkLineError, IWireService } from '#/wire/wire';
@@ -55,13 +47,9 @@ export class AgentConversationUndoService
   constructor(
     @IAgentLoopService private readonly loop: AgentLoopService,
     @IAgentFullCompactionService private readonly fullCompaction: IAgentFullCompactionService,
-    @IAgentLoopService private readonly context: IAgentLoopService,
     @IAgentConversationUndoParticipantRegistry
     private readonly participants: IAgentConversationUndoParticipantRegistry,
     @IAgentScopeContext private readonly agentCtx: IAgentScopeContext,
-    @ISessionContext private readonly session: ISessionContext,
-    @ISessionMetadata private readonly metadata: ISessionMetadata,
-    @IEventService private readonly eventService: IEventService,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @IWireService private readonly wire: IWireService,
@@ -131,7 +119,6 @@ export class AgentConversationUndoService
       await this.flushAfterReconcile();
       await this.reconcileParticipants('after-flush');
       this.loop.flushReminders();
-      await this.reconcileLastPromptSafely();
       this.telemetry.track2('conversation_undo', { count: turns });
       await this.dispatcher.dispatch(
         new ContextUndone({ agentId: this.agentCtx.agentId, turns, fromTurnId }),
@@ -223,14 +210,6 @@ export class AgentConversationUndoService
     });
   }
 
-  private async reconcileLastPromptSafely(): Promise<void> {
-    try {
-      await this.reconcileLastPrompt();
-    } catch (error) {
-      this.log.error('undo lastPrompt reconciliation failed', { error });
-    }
-  }
-
   private async flushAfterReconcile(): Promise<void> {
     try {
       await this.dispatcher.flush();
@@ -241,50 +220,5 @@ export class AgentConversationUndoService
       });
       throw error;
     }
-  }
-
-  private async reconcileLastPrompt(): Promise<void> {
-    if (this.agentCtx.agentId !== MAIN_AGENT_ID) return;
-    const pending = this.loop.snapshot().queue.filter((item) => item.attributes?.origin?.kind === 'user').at(-1);
-    let lastPrompt = pending === undefined
-      ? undefined
-      : promptMetadataTextFromContentParts(pending.content.filter((part) => !isUserPromptSubmitHookPart(part)), (pending.attributes?.origin as UserPromptOrigin | undefined)?.clientMetadata);
-    if (lastPrompt === undefined) {
-      const steered = new Set<string>();
-      for (const { record } of this.activeUndoChain().chain) {
-        if (record.type !== 'turn.steer') continue;
-        const promptIds = record['promptIds'];
-        if (Array.isArray(promptIds)) {
-          for (const id of promptIds) {
-            if (typeof id === 'string') steered.add(id);
-          }
-        }
-        const messageId = record['messageId'];
-        if (typeof messageId === 'string') steered.add(messageId);
-      }
-      const history = this.context.history();
-      for (let i = history.length - 1; i >= 0; i--) {
-        const message = history[i]!;
-        if (message.id !== undefined && steered.has(message.id)) continue;
-        if (!isUndoAnchorOrigin(message.origin)) continue;
-        lastPrompt = promptMetadataTextFromContentParts(
-          message.content.filter((part) => !isUserPromptSubmitHookPart(part)),
-          message.origin?.kind === 'user' || message.origin?.kind === 'skill_activation'
-            ? message.origin.clientMetadata
-            : undefined,
-        );
-        if (lastPrompt !== undefined) break;
-      }
-    }
-    await this.metadata.update({ lastPrompt });
-    this.eventService.publish(
-      new SessionMetaUpdated({
-        payload: {
-          agentId: MAIN_AGENT_ID,
-          sessionId: this.session.sessionId,
-          patch: { lastPrompt },
-        },
-      }),
-    );
   }
 }

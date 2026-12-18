@@ -7,6 +7,7 @@ import type { DiffViewLine, TurnFileChange } from '@moonshot-ai/app-core/client/
 import type { TurnDiffResult } from './turnDiff.worker';
 import { logWarn } from '@moonshot-ai/app-core/lib';
 import { FetchTurnFileContentKey } from '@moonshot-ai/app-client/contracts';
+import { useIsMobile } from '@moonshot-ai/app-client/composables';
 import HighlightedCode from '../HighlightedCode.vue';
 import HtmlOpenActions from '../HtmlOpenActions.vue';
 import { absoluteFilePath, displayFilePath } from '../lib/displayPath';
@@ -125,7 +126,8 @@ const hasDiff = computed(() => trueDiff.value !== null && trueDiff.value.length 
 
 const isHtml = computed(() => /\.html?$/i.test(props.change.path));
 
-const codeWrap = ref(false);
+const isMobile = useIsMobile();
+const codeWrap = ref(isMobile.value);
 </script>
 
 <template>

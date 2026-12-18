@@ -47,11 +47,20 @@ export function toPublicUsage(usage: TokenUsage): TokenUsage {
 
 export function addUsage(a: TokenUsage, b: TokenUsage): TokenUsage {
   const source = aggregateUsageSource(a.source, b.source);
+  const inputCacheRead =
+    a.inputCacheRead === undefined && b.inputCacheRead === undefined
+      ? undefined
+      : (a.inputCacheRead ?? 0) + (b.inputCacheRead ?? 0);
+  const cacheReported =
+    a.cacheReported === undefined && b.cacheReported === undefined
+      ? undefined
+      : isCacheReported(a) && isCacheReported(b);
   return {
     inputOther: a.inputOther + b.inputOther,
     output: a.output + b.output,
-    inputCacheRead: (a.inputCacheRead ?? 0) + (b.inputCacheRead ?? 0),
+    ...(inputCacheRead === undefined ? {} : { inputCacheRead }),
     inputCacheCreation: a.inputCacheCreation + b.inputCacheCreation,
+    ...(cacheReported === undefined ? {} : { cacheReported }),
     ...(source === 'remote' ? {} : { source }),
   };
 }

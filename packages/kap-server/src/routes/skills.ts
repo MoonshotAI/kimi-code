@@ -57,7 +57,7 @@ import { workspaceIdParamSchema } from '../protocol/rest-workspace';
 import type { SkillDescriptor } from '../protocol/skill';
 import { parseActionSuffix } from './action-suffix';
 import { sendEnvironmentError } from '../lib/environmentError';
-import { beginPromptAttempt, type PromptAttempt } from './prompts';
+import { beginPromptAttempt, PROMPT_BODY_MAX_BYTES, type PromptAttempt } from './prompts';
 import {
   sendMappedError as sendSessionMappedError,
   sessionConflictErrors,
@@ -263,6 +263,7 @@ export function registerSkillsRoutes(app: SkillsRouteHost, core: Scope): void {
         [ErrorCode.ENVIRONMENT_NOT_FOUND]: {},
         [ErrorCode.ENVIRONMENT_UNAVAILABLE]: {},
         [ErrorCode.WORKTREE_STATE_INVALID]: {},
+        [ErrorCode.REQUEST_BODY_TOO_LARGE]: {},
         ...sessionConflictErrors,
       },
       description: 'Activate a skill in a session (REST analogue of the /<skill> slash command)',
@@ -323,7 +324,7 @@ export function registerSkillsRoutes(app: SkillsRouteHost, core: Scope): void {
   );
   app.post(
     activateSkillRoute.path,
-    activateSkillRoute.options,
+    { ...activateSkillRoute.options, bodyLimit: PROMPT_BODY_MAX_BYTES },
     activateSkillRoute.handler as Parameters<SkillsRouteHost['post']>[2],
   );
 }

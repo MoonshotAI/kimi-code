@@ -4,6 +4,7 @@ import { join } from 'node:path';
 
 import { RequestError, type NewSessionResponse, type RequestPermissionRequest } from '@agentclientprotocol/sdk';
 import { CoreLoopEvent, getLiveSessionById, IAgentLifecycleService, IAgentLoopService, IEventBus, type Interaction } from '@moonshot-ai/agent-core-v2';
+import { PromptSubmitted } from '@moonshot-ai/agent-core-v2/agent/prompt/promptEvents';
 import { ToolUpdated } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
 import {
   askUserQuestion,
@@ -31,8 +32,9 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
   let client: TestClient | undefined;
   let model: FakeModel | undefined;
 
-  afterEach(async () => {
+  afterEach(async (context) => {
     if (client !== undefined) {
+      await context.expect.soft(client.waitForLoadCommands()).resolves.toBeUndefined();
       await client.close();
       client = undefined;
     }
@@ -97,8 +99,9 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     });
 
     const chunk = await c.waitForSessionUpdate('agent_message_chunk', 10_000);
-    const update = (chunk.params as { update?: { content?: { text?: string } } }).update;
+    const update = (chunk.params as { update?: { messageId?: string; content?: { text?: string } } }).update;
     expect(update?.content?.text).toContain('hello from the scripted model');
+    expect(update?.messageId).toBe('msg_0_1');
 
     const result = (await promptPromise) as { stopReason: string };
     expect(result.stopReason).toBe('end_turn');
@@ -215,6 +218,17 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     });
     await permissionSeen;
 
+    const session = getLiveSessionById(c.server.core.accessor, created.sessionId)!;
+    const bus = session.accessor.get(IAgentLifecycleService).handleOf('main')!.accessor.get(IEventBus);
+    let steerSubmitted!: () => void;
+    const steerAdmitted = new Promise<void>((resolve) => {
+      steerSubmitted = resolve;
+    });
+    const submitted = bus.subscribe(PromptSubmitted, (event) => {
+      if (event.content.some((part) => part.type === 'text' && part.text === 'do something else after tool')) {
+        steerSubmitted();
+      }
+    });
     let steerSettled = false;
     const steerPromise = c
       .send('_session/steering', {
@@ -225,9 +239,8 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
         steerSettled = true;
         return res;
       });
-    await expect
-      .poll(async () => (await c.server.klient.session(created.sessionId).get()).lastPrompt)
-      .toBe('do something else after tool');
+    await steerAdmitted;
+    submitted.dispose();
     expect(steerSettled).toBe(false);
 
     c.notify('session/cancel', { sessionId: created.sessionId });
@@ -962,8 +975,8 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
       step: 1,
       part: { type: 'function', id: 'call_step1', name: 'Bash', arguments: '', _streamIndex: 0 },
     });
-    emit({ type: 'llm.delta.part', turnId: 0, step: 1, part: { type: 'tool_call_part', index: 0, argumentsPart: '{"command":' } });
-    emit({ type: 'llm.delta.part', turnId: 0, step: 1, part: { type: 'tool_call_part', index: 0, argumentsPart: '"echo hi"}' } });
+    emit({ type: 'llm.delta.part', turnId: 0, step: 1, part: { type: 'tool_call_part', index: 0, argumentsPart: '{"command":', toolCallId: 'call_step1' } });
+    emit({ type: 'llm.delta.part', turnId: 0, step: 1, part: { type: 'tool_call_part', index: 0, argumentsPart: '"echo hi"}', toolCallId: 'call_step1' } });
 
     emit({
       type: 'llm.retry',

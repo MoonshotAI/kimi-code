@@ -42,6 +42,7 @@ export function checkExecution(record, catalog, scenarios) {
   const seen = new Set();
   const duplicates = new Set();
   const skipped = new Set();
+  let excluded = 0;
   for (const result of record.results) {
     const { source, platform } = result;
     const plan = planned.get(source);
@@ -81,7 +82,10 @@ export function checkExecution(record, catalog, scenarios) {
         problems.push(`${source} 计划外的执行 ${key}`);
         continue;
       }
-      if (!kind) continue;
+      if (!kind) {
+        excluded++;
+        continue;
+      }
       if (seen.has(key) || skipped.has(key)) {
         duplicates.add(key);
         continue;
@@ -111,7 +115,7 @@ export function checkExecution(record, catalog, scenarios) {
   for (const [name, keys] of [['未执行', missing], ['意外跳过', [...skipped]], ['重复执行', [...duplicates]]]) {
     if (keys.length > 0) problems.push(`${String(name)} ${keys.length} 条，例如 ${keys[0]}`);
   }
-  return { complete: problems.length === 0, groups, combinations, problems };
+  return { complete: problems.length === 0, groups, combinations, problems, excluded, missing: missing.length, skipped: skipped.size };
 }
 
 export function executionMarkdown(audit) {

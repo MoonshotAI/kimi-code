@@ -63,8 +63,10 @@ function permutations<T>(items: readonly T[]): T[][] {
 }
 
 describe('session rating report ordering', () => {
-  it.each(permutations([SHOWN, SHOWN, ANSWER, ANSWER]).map((order) => [order]))(
-    'records one display and answer for request order %j', (order) => {
+  it.each(permutations([SHOWN, SHOWN, ANSWER, ANSWER]).map(order => ({
+    events: order.map(report => report.type).join(' → '), order,
+  })))(
+    'records one display and answer for $events (permutation %$)', ({ order }) => {
       const h = fixture();
       for (const report of order) h.report(report);
       expect(h.summary()).toEqual([

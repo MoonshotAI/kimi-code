@@ -208,6 +208,24 @@ describe('session occupancy notices', () => {
       : [{ severity: 'warning', title: `${warningKey}.title`, message: `${warningKey}.message`, position: 'bottom-right' }]);
     expect(pushOperationFailure).toHaveBeenCalledTimes(warningKey === undefined ? 1 : 0);
   });
+
+  it('explains an oversized prompt with the server size limit', () => {
+    setKimiClientDeps({
+      t: (key, params) => {
+        const limit = params?.['limit'];
+        return typeof limit === 'string' ? `${key}:${limit}` : key;
+      },
+    });
+    const err = new DaemonApiError({ code: 41307, msg: 'too large', requestId: 'req-4', details: { limit_bytes: 8 * 1024 * 1024 } });
+
+    createSendFailureNotifier({ pushOperationFailure })('sendPrompt', err, 's1');
+
+    expect(pushOperationFailure).toHaveBeenCalledWith('sendPrompt', err, {
+      sessionId: 's1',
+      title: 'warnings.sendFailedTitle',
+      message: 'warnings.promptTooLargeMessage:8 MB',
+    });
+  });
 });
 
 describe('submitWithNetworkRetry', () => {

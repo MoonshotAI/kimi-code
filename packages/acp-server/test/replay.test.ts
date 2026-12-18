@@ -31,6 +31,31 @@ describe('projectHistoryToSessionUpdates', () => {
     });
   });
 
+  it('carries persisted message ids on replayed user, assistant, and thought chunks', () => {
+    const messages: ContextMessage[] = [
+      { id: 'msg_user_1', role: 'user', content: [{ type: 'text', text: 'hi' }] },
+      {
+        id: 'msg_asst_1',
+        role: 'assistant',
+        content: [
+          { type: 'think', think: 'planning' },
+          { type: 'text', text: 'hello' },
+        ],
+        toolCalls: [],
+      },
+      { role: 'assistant', content: [{ type: 'text', text: 'no id' }], toolCalls: [] },
+      { role: 'user', content: [{ type: 'text', text: 'legacy user without id' }] },
+    ];
+    const updates = projectHistoryToSessionUpdates(SESSION_ID, messages);
+    expect(updates.map((u) => u.update)).toMatchObject([
+      { sessionUpdate: 'user_message_chunk', messageId: 'msg_user_1' },
+      { sessionUpdate: 'agent_thought_chunk', messageId: 'msg_asst_1:thought:0' },
+      { sessionUpdate: 'agent_message_chunk', messageId: 'msg_asst_1' },
+      { sessionUpdate: 'agent_message_chunk', messageId: 'replay_msg_2' },
+      { sessionUpdate: 'user_message_chunk', messageId: 'replay_user_2' },
+    ]);
+  });
+
   it('projects an assistant text + tool call and correlates the tool result', () => {
     const messages: ContextMessage[] = [
       { role: 'user', content: [{ type: 'text', text: 'read a.ts' }] },

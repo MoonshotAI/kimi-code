@@ -1,47 +1,42 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { ConversationStatus, PermissionMode } from '../../types';
-import type { AppModel, ManagedUserInfo, ManagedWorkspace, ThinkingLevel } from '../../api/types';
+import type { ManagedUserInfo, ManagedWorkspace, ThinkingLevel } from '../../api/types';
 import { showWorkspaceSwitchFailureToast } from '../../lib/workspaceSwitchToast';
 import type { ColorScheme, FontScale } from '@moonshot-ai/app-client/client';
 import { toast, useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { effortSwitchStore } from '@moonshot-ai/app-client/stores';
-import { runningSendModeOptions, useActivityRunFolding, useConfirmDialog, useInlineSlashTrigger, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client/composables';
-import { track } from '../../lib/track';
+import { runningSendModeOptions, useActivityRunFolding, useBrowserTabTitle, useConfirmDialog, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client/composables';
 import {
-  commitLevel,
-  effectiveThinkingLevel,
-  effortLabel,
-  hasDesktopBridge,
   isRcLocation,
   managedWorkspaceDisplayName,
-  modelThinkingAvailability,
-  segmentsFor,
+  quotaUsageRows,
+  usagePercent,
 } from '@moonshot-ai/app-core/lib';
-import { BottomSheet, BrowserTabTitleSetting, FontSettingsPage, FontSettingsRow, ProvidersPanel, useSettingsSubpage } from '@moonshot-ai/app-components';
-import type { FontTarget } from '@moonshot-ai/app-core/composables';
+import { BottomSheet, BrowserTabTitleSetting, KimiCodeWordmark, ProvidersPanel } from '@moonshot-ai/app-components';
 import LanguageSwitcher from '../settings/LanguageSwitcher.vue';
 import PlanUsageCard from '../settings/PlanUsageCard.vue';
-import { formatTokens } from '@moonshot-ai/app-core/lib';
-import { Avatar, Badge, Button, Icon, SegmentedControl, Spinner, Switch } from '@moonshot-ai/app-ui';
+import { Avatar, Button, Icon, Spinner, Switch } from '@moonshot-ai/app-ui';
 
 const { t } = useI18n();
-
 const { isConfirmOpen } = useConfirmDialog();
 
+const { runningSendMode, setRunningSendMode } = useRunningSendMode();
 const { turnFolding, setTurnFolding } = useTurnFolding();
 const { activityRunFolding, setActivityRunFolding } = useActivityRunFolding();
-const { pasteImageAutoMention, setPasteImageAutoMention } = usePasteImageAutoMention();
-const { inlineSlashTrigger, setInlineSlashTrigger } = useInlineSlashTrigger();
-const { runningSendMode, setRunningSendMode } = useRunningSendMode();
+const { segments: tabTitleSegments } = useBrowserTabTitle();
+
+const tabTitleSummary = computed(() =>
+  tabTitleSegments.value
+    .filter((s) => s.enabled)
+    .map((s) => (s.id === 'workspace' ? t('settings.browserTabTokenProject') : t('settings.browserTabTokenSession')))
+    .join(' · ') || '—',
+);
 
 function onRunningSendModeChange(mode: RunningSendMode): void {
   setRunningSendMode(mode);
-  track('settings_changed', { key: 'running-send-mode', value: mode, source_panel: 'mobile_settings' });
 }
-
-const runningSendOptions = computed(() => runningSendModeOptions(t));
 
 const client = useKimiWebClient();
 const effortSwitchConfirmPending = computed(() => effortSwitchStore().pending);
@@ -57,17 +52,16 @@ const props = withDefaults(
     goalMode?: boolean;
     goalActive?: boolean;
     swarmMode?: boolean;
-    /** Tower-mode state for the session (experimental). */
     towerMode?: boolean;
-    /** Daemon-reported experimental `tower` flag (GET /meta): the row renders
-        only while the flag is on. */
     towerEnabled?: boolean;
     colorScheme?: ColorScheme;
     fontScale?: FontScale;
     managedProviderStatus?: string | null;
     managedUserInfo?: ManagedUserInfo | null;
     serverVersion?: string;
-    models?: AppModel[];
+    models?: unknown[];
+    notify?: boolean;
+    notifyPermission?: string;
   }>(),
   {
     colorScheme: 'system',
@@ -78,74 +72,30 @@ const props = withDefaults(
     models: () => [],
     initialTab: undefined,
     highlightKey: undefined,
+    notify: true,
+    notifyPermission: '',
   },
 );
 
-const view = ref<'main' | 'providers'>('main');
-const fontPage = useSettingsSubpage<FontTarget>();
-const fontPageTarget = fontPage.page;
-const runningSendRowRef = ref<HTMLElement | null>(null);
-const highlightedSetting = ref<SettingsHighlightKey | null>(null);
-let highlightTimer: ReturnType<typeof setTimeout> | null = null;
+type SubpageView =
+  | 'main'
+  | 'conversation'
+  | 'account'
+  | 'usage'
+  | 'appearance'
+  | 'runningSend'
+  | 'tabTitle'
+  | 'providers';
 
-function clearHighlightTimer(): void {
-  if (highlightTimer !== null) {
-    clearTimeout(highlightTimer);
-    highlightTimer = null;
-  }
-}
-
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  );
-}
+const view = ref<SubpageView>('main');
 
 watch(
   [() => props.modelValue, () => props.initialTab],
   ([open]) => {
     view.value = open && props.initialTab === 'providers' ? 'providers' : 'main';
-    fontPage.reset();
   },
   { immediate: true },
 );
-
-watch(
-  [() => props.modelValue, () => props.highlightKey],
-  ([open, key]) => {
-    clearHighlightTimer();
-    if (!open || !key || props.initialTab === 'providers') {
-      highlightedSetting.value = null;
-      return;
-    }
-    highlightedSetting.value = key;
-    void nextTick(() => {
-      const el = key === 'running-send-mode' ? runningSendRowRef.value : null;
-      el?.scrollIntoView?.({
-        block: 'center',
-        behavior: prefersReducedMotion() ? 'auto' : 'smooth',
-      });
-    });
-    highlightTimer = setTimeout(() => {
-      highlightedSetting.value = null;
-      highlightTimer = null;
-    }, 2200);
-  },
-  { immediate: true },
-);
-
-watch([view, fontPageTarget], () => {
-  if (view.value !== 'main' || fontPageTarget.value !== null) {
-    clearHighlightTimer();
-    highlightedSetting.value = null;
-  }
-});
-
-onUnmounted(() => {
-  clearHighlightTimer();
-});
 
 const emit = defineEmits<{
   'update:modelValue': [open: boolean];
@@ -161,50 +111,84 @@ const emit = defineEmits<{
   setFontScale: [scale: FontScale];
   login: [];
   logout: [];
+  setNotify: [enabled: boolean];
 }>();
 
-function onColorScheme(v: string): void {
-  emit('setColorScheme', v as ColorScheme);
-}
-
-const PERM_MODES: PermissionMode[] = ['manual', 'yolo', 'auto'];
-
-const currentModel = computed<AppModel | undefined>(() =>
-  props.models?.find((m) => m.id === props.status?.modelId),
-);
-const thinkingAvailability = computed(() => modelThinkingAvailability(currentModel.value));
-const thinkingSegments = computed(() => segmentsFor(currentModel.value));
-const thinkingLevel = computed(() => effectiveThinkingLevel(currentModel.value, props.thinking));
-const activeThinkingSegment = computed<string>(() => {
-  const segs = thinkingSegments.value;
-  return segs.includes(thinkingLevel.value) ? thinkingLevel.value : '';
-});
-const thinkingOptions = computed(() =>
-  thinkingSegments.value.map((seg) => ({ value: seg, label: effortLabel(seg) })),
-);
-const planOn = computed<boolean>(() => props.planMode === true);
-const goalOn = computed<boolean>(() => props.goalMode === true);
-
-function onToggleGoal(): void {
-  if (props.goalActive) {
-    emit('focusGoal');
-    return;
-  }
-  if (!goalOn.value && planOn.value) emit('togglePlan');
-  emit('toggleGoal');
-}
-function onTogglePlan(): void {
-  if (!planOn.value && goalOn.value) emit('toggleGoal');
-  emit('togglePlan');
-}
-const swarmOn = computed<boolean>(() => props.swarmMode === true);
-const towerOn = computed<boolean>(() => props.towerMode === true);
-
 const accountLevel = computed(() => props.managedUserInfo?.userLevelName?.trim() ?? '');
-
 const signedIn = computed(() => props.managedProviderStatus === 'authenticated');
 const rcMode = isRcLocation(window.location);
-const desktopBridge = hasDesktopBridge();
+
+const sheetTitle = computed(() => {
+  if (view.value === 'conversation') return t('mobile.tabSessions');
+  if (view.value === 'account') return t('mobile.groupAccount');
+  if (view.value === 'usage') return t('settings.planUsage.title');
+  if (view.value === 'appearance') return t('theme.colorSchemeLabel');
+  if (view.value === 'runningSend') return t('settings.runningSendMode');
+  if (view.value === 'tabTitle') return t('settings.browserTabTitle');
+  if (view.value === 'providers') return t('settings.tabs.providers');
+  return '';
+});
+
+const sheetShowBack = computed(
+  () =>
+    view.value !== 'main' &&
+    view.value !== 'providers',
+);
+
+const sheetCloseOnEsc = computed(
+  () => !isConfirmOpen.value && effortSwitchConfirmPending.value === null,
+);
+
+function onSheetBack(): void {
+  if (view.value === 'runningSend' || view.value === 'tabTitle') {
+    view.value = 'conversation';
+    return;
+  }
+  view.value = 'main';
+}
+
+const themeLabel = computed(() => {
+  if (props.colorScheme === 'light') return t('theme.light');
+  if (props.colorScheme === 'dark') return t('theme.dark');
+  return t('theme.system');
+});
+
+const runningSendLabel = computed(() => {
+  return runningSendMode.value === 'queue' ? t('settings.runningSendQueue') : t('settings.runningSendSteer');
+});
+
+const appVersionText =
+  typeof __KIMI_CLIENT_VERSION__ === 'string' && __KIMI_CLIENT_VERSION__.trim()
+    ? __KIMI_CLIENT_VERSION__
+    : (props.serverVersion || '-');
+
+const homeUsagePct = ref<string | null>(null);
+let usageSeq = 0;
+
+watch(
+  [() => props.modelValue, signedIn],
+  ([open, isSignedIn]) => {
+    homeUsagePct.value = null;
+    if (!open || !isSignedIn) return;
+    const seq = ++usageSeq;
+    void (async () => {
+      try {
+        const res = await client.getUsage();
+        if (seq !== usageSeq) return;
+        if (res.kind === 'ok') {
+          const rows = quotaUsageRows(res.quota);
+          if (rows.length > 0) {
+            homeUsagePct.value = `${usagePercent(rows[0]!.entry.usedRatio)}%`;
+          }
+        }
+      } catch {
+        if (seq === usageSeq) homeUsagePct.value = null;
+      }
+    })();
+  },
+  { immediate: true },
+);
+
 const mobileWorkspaceQuery = ref('');
 const showMobileWorkspaceSearch = computed(() => client.managedWorkspaces.value.length > 3);
 
@@ -223,12 +207,10 @@ watch(
 );
 
 watch(showMobileWorkspaceSearch, (visible) => {
-  if (!visible) {
-    mobileWorkspaceQuery.value = '';
-  }
+  if (!visible) mobileWorkspaceQuery.value = '';
 });
 
-const filteredMobileWorkspaces = computed<readonly ManagedWorkspace[]>(() => {
+const filteredMobileWorkspaces = computed(() => {
   const all = client.managedWorkspaces.value;
   if (!showMobileWorkspaceSearch.value) return all;
   const query = mobileWorkspaceQuery.value.trim().toLowerCase();
@@ -269,41 +251,8 @@ async function onMobileSelectWorkspace(item: ManagedWorkspace): Promise<void> {
   showWorkspaceSwitchFailureToast(res, t);
 }
 
-const permColor = computed<string>(() => {
-  const p = props.status.permission;
-  if (p === 'auto') return 'var(--color-danger)';
-  if (p === 'yolo') return 'var(--color-warning)';
-  return 'var(--color-text-muted)';
-});
-const permSub = computed<string>(() => {
-  const p = props.status.permission;
-  if (p === undefined) return '';
-  const desc = p === 'yolo' ? t('mobile.permYoloSub') : p === 'auto' ? t('mobile.permAutoSub') : t('mobile.permManualSub');
-  return `${p} · ${desc}`;
-});
-
-const ctxPct = computed<number>(() =>
-  props.status.ctxMax > 0
-    ? Math.min(100, Math.max(0, Math.ceil((props.status.ctxUsed / props.status.ctxMax) * 100)))
-    : 0,
-);
-const ctxValue = computed<string>(() =>
-  props.status.ctxMax > 0 ? `${formatTokens(props.status.ctxUsed)}/${formatTokens(props.status.ctxMax)}` : t('status.statusNone'),
-);
-
-function setThinkingSegment(value: string): void {
-  emit('setThinking', commitLevel(currentModel.value, value));
-}
-
-function cyclePermission(): void {
-  const idx = props.status.permission === undefined ? -1 : PERM_MODES.indexOf(props.status.permission);
-  const next = PERM_MODES[(idx + 1) % PERM_MODES.length]!;
-  emit('setPermission', next);
-}
-
-function onPickModel(): void {
-  emit('pickModel');
-  emit('update:modelValue', false);
+function onColorScheme(v: string): void {
+  emit('setColorScheme', v as ColorScheme);
 }
 
 function onLogin(): void {
@@ -315,543 +264,639 @@ function onLogout(): void {
   emit('logout');
   emit('update:modelValue', false);
 }
-
-function toggleAutoSessionTitle(): void {
-  const enabled = client.config.value?.autoSessionTitle !== false;
-  void client.updateConfig({ autoSessionTitle: !enabled });
-}
 </script>
 
 <template>
   <BottomSheet
+    class="m-pref-sheet"
     :model-value="modelValue"
-    :title="view === 'providers' ? t('settings.tabs.providers') : t('mobile.settingsTitle')"
-    :close-on-esc="!isConfirmOpen && effortSwitchConfirmPending === null && fontPageTarget === null"
+    :title="sheetTitle"
+    :show-back="sheetShowBack"
+    :close-on-esc="sheetCloseOnEsc"
     @update:model-value="emit('update:modelValue', $event)"
+    @back="onSheetBack"
   >
-    <template v-if="view === 'providers'">
-      <button type="button" class="srow back-row" @click="view = 'main'">
-        <Icon name="chevron-left" size="sm" aria-hidden="true" />
-        <span class="srow-main">
-          <span class="srow-label">{{ t('mobile.settingsTitle') }}</span>
-        </span>
-      </button>
-      <div class="providers-page">
+    <div v-show="view === 'main'" class="pref-home">
+        <div class="pref-topbar">
+          <button
+            type="button"
+            class="pref-close"
+            :aria-label="t('mobile.closeSheet')"
+            @click="emit('update:modelValue', false)"
+          >
+            <Icon name="close" size="md" />
+          </button>
+        </div>
+
+        <div class="pref-card pref-acct">
+          <div v-if="signedIn" class="pref-row pref-acct-row pref-static">
+            <Avatar
+              :src="managedUserInfo?.avatar"
+              size="lg"
+              shape="circle"
+              aria-hidden="true"
+            />
+            <span class="pref-row-main">
+              <span class="pref-row-title">{{ managedUserInfo?.nickname || t('sidebar.defaultUserName') }}</span>
+              <span v-if="managedUserInfo?.email" class="pref-row-sub">{{ managedUserInfo.email }}</span>
+            </span>
+          </div>
+          <button v-else type="button" class="pref-row pref-acct-row" @click="onLogin()">
+            <Avatar size="lg" shape="circle" aria-hidden="true" />
+            <span class="pref-row-main">
+              <span class="pref-row-title">{{ t('sidebar.signIn') }}</span>
+            </span>
+          </button>
+
+          <div v-if="signedIn" class="pref-inset-sep" />
+          <div v-if="signedIn" class="pref-line">
+            <span class="pref-line-label">{{ t('mobile.planLabel') }}</span>
+            <span class="pref-line-val">{{ accountLevel || '—' }}</span>
+          </div>
+
+          <template v-if="signedIn">
+            <div class="pref-inset-sep" />
+            <button type="button" class="pref-row pref-line-btn" @click="view = 'usage'">
+              <span class="pref-row-main row-inline">{{ t('mobile.usageLabel') }}</span>
+              <span v-if="homeUsagePct" class="pref-line-val">{{ homeUsagePct }}</span>
+              <Icon class="pref-chev" name="chevron-right" size="sm" aria-hidden="true" />
+            </button>
+          </template>
+          <template v-if="client.hasBusinessWorkspace.value">
+            <div class="pref-inset-sep" />
+            <button type="button" class="pref-row pref-line-btn pref-workspace-entry" @click="view = 'account'">
+              <span class="pref-row-main row-inline">{{ t('account.workspaceSection') }}</span>
+              <Icon class="pref-chev" name="chevron-right" size="sm" aria-hidden="true" />
+            </button>
+          </template>
+        </div>
+
+        <div class="pref-card pref-prefs">
+          <button type="button" class="pref-row pref-line-btn" @click="view = 'appearance'">
+            <span class="pref-row-main row-inline">{{ t('theme.colorSchemeLabel') }}</span>
+            <span class="pref-line-val">{{ themeLabel }}</span>
+            <Icon class="pref-chev" name="chevron-right" size="sm" aria-hidden="true" />
+          </button>
+          <div class="pref-inset-sep" />
+
+          <div class="pref-line pref-lang-line">
+            <span class="pref-line-label">{{ t('sidebar.language') }}</span>
+            <LanguageSwitcher size="sm" panel="mobile_settings" />
+          </div>
+        </div>
+
+        <div class="pref-card">
+          <button type="button" class="pref-row pref-line-btn pref-conversation-entry" @click="view = 'conversation'">
+            <span class="pref-row-main row-inline">{{ t('mobile.tabSessions') }}</span>
+            <Icon class="pref-chev" name="chevron-right" size="sm" aria-hidden="true" />
+          </button>
+        </div>
+
+        <div class="m-pref-version">
+          <KimiCodeWordmark class="m-pref-wordmark" />
+          <div class="m-pref-ver-num">{{ appVersionText }}</div>
+        </div>
+      </div>
+
+      <div v-show="view === 'account'" class="pref-sub">
+        <div class="group-title">{{ t('mobile.groupAccount') }}</div>
+        <div class="card">
+          <template v-if="signedIn">
+            <div class="srow read-only acct-profile">
+              <Avatar :src="managedUserInfo?.avatar" size="lg" shape="circle" aria-hidden="true" />
+              <span class="srow-main">
+                <span class="srow-label">{{ managedUserInfo?.nickname || t('sidebar.defaultUserName') }}</span>
+                <span v-if="managedUserInfo?.email" class="srow-sub">{{ managedUserInfo.email }}</span>
+              </span>
+            </div>
+            <button
+              v-if="!rcMode"
+              type="button"
+              class="srow acct out"
+              :disabled="client.switchingWorkspaceKey.value !== null"
+              @click="onLogout"
+            >
+              <span class="srow-main">
+                <span class="srow-label">{{ t('sidebar.signOut') }}</span>
+              </span>
+            </button>
+          </template>
+          <button v-else type="button" class="srow acct in" @click="onLogin">
+            <span class="srow-main">
+              <span class="srow-label">{{ t('sidebar.signIn') }}</span>
+            </span>
+          </button>
+        </div>
+
+        <template v-if="signedIn && client.hasBusinessWorkspace.value">
+          <div class="group-title">{{ t('account.workspaceSection') }}</div>
+          <div class="card">
+            <div v-if="showMobileWorkspaceSearch" class="srow read-only mobile-ws-search-row">
+              <input
+                v-model="mobileWorkspaceQuery"
+                type="search"
+                class="mobile-ws-search"
+                :placeholder="t('account.searchWorkspaces')"
+                :aria-label="t('account.searchWorkspaces')"
+              />
+            </div>
+            <template v-if="filteredMobileWorkspaces.length > 0">
+              <button
+                v-for="ws in filteredMobileWorkspaces"
+                :key="ws.key"
+                type="button"
+                class="srow mobile-ws-row"
+                :disabled="ws.disabled || client.switchingWorkspaceKey.value !== null"
+                @click="void onMobileSelectWorkspace(ws)"
+              >
+                <Avatar
+                  :src="ws.kind === 'personal' ? managedUserInfo?.avatar : undefined"
+                  size="sm"
+                  :shape="ws.kind === 'personal' ? 'circle' : 'square'"
+                  aria-hidden="true"
+                >
+                  <template v-if="ws.kind !== 'personal' || !managedUserInfo?.avatar">
+                    {{ mobileWorkspaceInitial(managedWorkspaceDisplayName(ws, t)) }}
+                  </template>
+                </Avatar>
+                <span class="srow-main">
+                  <span class="srow-label">{{ managedWorkspaceDisplayName(ws, t) }}</span>
+                  <span class="srow-sub">{{ mobileWorkspaceSublabel(ws) }}</span>
+                </span>
+                <Spinner v-if="client.switchingWorkspaceKey.value === ws.key" size="sm" />
+                <Icon v-else-if="ws.current" name="check" size="sm" />
+              </button>
+            </template>
+            <div v-else-if="client.managedWorkspacesLoading.value" class="srow read-only">
+              <Spinner size="sm" />
+              <span class="srow-main">
+                <span class="srow-sub">{{ t('account.loadingWorkspaces') }}</span>
+              </span>
+            </div>
+            <div v-else-if="showMobileWorkspaceSearch && mobileWorkspaceQuery.trim().length > 0" class="srow read-only">
+              <span class="srow-main">
+                <span class="srow-sub">{{ t('account.noMatchingWorkspaces') }}</span>
+              </span>
+            </div>
+            <div v-if="client.managedWorkspacesError.value && !client.managedWorkspacesLoading.value" class="srow read-only">
+              <span class="srow-main">
+                <span class="srow-sub">{{ t('account.loadWorkspacesFailed') }}</span>
+              </span>
+              <Button variant="secondary" :disabled="client.switchingWorkspaceKey.value !== null" @click="void client.reloadManagedWorkspaces()">
+                {{ t('account.retryWorkspaces') }}
+              </Button>
+            </div>
+          </div>
+        </template>
+
+      </div>
+
+      <div v-if="view === 'usage'" class="pref-usage-sub">
+        <PlanUsageCard :on-fetch-usage="client.getUsage" :active="modelValue && view === 'usage'" />
+      </div>
+
+      <div v-if="view === 'appearance'" class="pref-sub pref-scheme-sub">
+        <div class="pref-scheme-grid" role="radiogroup" :aria-label="t('theme.colorSchemeLabel')">
+          <button
+            v-for="opt in [
+              { value: 'light', label: t('theme.light') },
+              { value: 'dark', label: t('theme.dark') },
+              { value: 'system', label: t('theme.system') },
+            ]"
+            :key="opt.value"
+            type="button"
+            class="pref-scheme-card"
+            :class="{ on: (colorScheme ?? 'system') === opt.value }"
+            role="radio"
+            :aria-checked="(colorScheme ?? 'system') === opt.value"
+            @click="onColorScheme(opt.value)"
+          >
+            <span class="pref-scheme-thumb" aria-hidden="true">
+              <span v-if="opt.value !== 'dark'" class="pst-half pst-light">
+                <span class="pst-side" />
+                <span class="pst-lines"><span /><span /><span /></span>
+              </span>
+              <span v-if="opt.value !== 'light'" class="pst-half pst-dark">
+                <span class="pst-side" />
+                <span class="pst-lines"><span /><span /><span /></span>
+              </span>
+            </span>
+            <span class="pref-scheme-label">{{ opt.label }}</span>
+          </button>
+        </div>
+        <p class="pref-scheme-hint">{{ t('settings.colorSchemeHint') }}</p>
+      </div>
+
+      <div v-if="view === 'conversation'" class="pref-sub pref-conversation-sub">
+        <div class="pref-card pref-conv-card">
+          <div class="pref-row pref-line-btn">
+            <span class="pref-row-main">
+              <span class="pref-line-label">{{ t('settings.turnFolding') }}</span>
+              <span class="pref-row-sub">{{ t('settings.turnFoldingHint') }}</span>
+            </span>
+            <Switch :model-value="turnFolding" :label="t('settings.turnFolding')" @update:model-value="setTurnFolding" />
+          </div>
+          <div class="pref-inset-sep" />
+
+          <div class="pref-row pref-line-btn">
+            <span class="pref-row-main">
+              <span class="pref-line-label">{{ t('settings.activityRunFolding') }}</span>
+              <span class="pref-row-sub">{{ t('settings.activityRunFoldingHint') }}</span>
+            </span>
+            <Switch :model-value="activityRunFolding" :label="t('settings.activityRunFolding')" @update:model-value="setActivityRunFolding" />
+          </div>
+          <div class="pref-inset-sep" />
+
+          <button type="button" class="pref-row pref-line-btn" @click="view = 'runningSend'">
+            <span class="pref-row-main row-inline">{{ t('settings.runningSendMode') }}</span>
+            <span class="pref-line-val">{{ runningSendLabel }}</span>
+            <Icon class="pref-chev" name="chevron-right" size="sm" aria-hidden="true" />
+          </button>
+          <div class="pref-inset-sep" />
+
+          <button type="button" class="pref-row pref-line-btn" @click="view = 'tabTitle'">
+            <span class="pref-row-main row-inline">{{ t('settings.browserTabTitle') }}</span>
+            <span class="pref-line-val">{{ tabTitleSummary }}</span>
+            <Icon class="pref-chev" name="chevron-right" size="sm" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+
+      <div v-if="view === 'runningSend'" class="pref-sub">
+        <div class="pref-radio-list">
+          <button
+            v-for="opt in runningSendModeOptions(t)"
+            :key="opt.value"
+            type="button"
+            class="pref-radio-card"
+            :class="{ on: runningSendMode === opt.value }"
+            @click="onRunningSendModeChange(opt.value)"
+          >
+            <span class="pref-radio-dot" :class="{ on: runningSendMode === opt.value }" />
+            <span class="pref-row-main">
+              <span class="pref-row-title">{{ opt.label }}</span>
+            </span>
+          </button>
+        </div>
+      </div>
+
+      <div v-if="view === 'tabTitle'" class="pref-sub">
+        <div class="card pref-bt-sub-card">
+          <BrowserTabTitleSetting source-panel="mobile_settings" />
+        </div>
+      </div>
+
+      <div v-if="view === 'providers'" class="pref-sub">
         <ProvidersPanel @login="emit('login')" />
       </div>
-    </template>
-    <div v-else-if="fontPageTarget" class="font-page">
-      <FontSettingsPage :key="fontPageTarget" :target="fontPageTarget" source-panel="mobile_settings" @back="fontPage.back()" />
-    </div>
-    <template v-else>
-    <div class="group-title">{{ t('mobile.groupSession') }}</div>
-    <div class="card">
-      <button type="button" class="srow" @click="onPickModel">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('status.statusModel') }}</span>
-          <span class="srow-sub">{{ status.model }}</span>
-        </span>
-        <span class="chev">›</span>
-      </button>
-
-      <div class="srow read-only" :class="{ pref: thinkingSegments.length > 2 }">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('status.statusThinking') }}</span>
-          <span
-            v-if="thinkingAvailability === 'unsupported'"
-            class="srow-sub"
-          >{{ t('status.modeNotSupported') }}</span>
-        </span>
-        <SegmentedControl
-          v-if="thinkingSegments.length > 1"
-          :model-value="activeThinkingSegment"
-          :options="thinkingOptions"
-          size="sm"
-          @update:model-value="setThinkingSegment"
-        />
-        <span
-          v-else
-          class="srow-val"
-          :class="{ dim: thinkingLevel === 'off' }"
-        >{{ thinkingLevel === 'off' ? t('status.planOff') : effortLabel(thinkingLevel) }}</span>
-      </div>
-
-      <button type="button" class="srow" role="switch" :aria-checked="planOn" @click="onTogglePlan">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('status.statusPlanMode') }}</span>
-          <span class="srow-sub">{{ t('mobile.planModeSub') }}</span>
-        </span>
-        <Switch :model-value="planOn" size="lg" decorative />
-      </button>
-
-      <button v-if="!goalActive" type="button" class="srow" role="switch" :aria-checked="goalOn" @click="onToggleGoal">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('status.goalLabel') }}</span>
-          <span class="srow-sub">{{ t('mobile.goalModeSub') }}</span>
-        </span>
-        <Switch :model-value="goalOn" size="lg" decorative />
-      </button>
-      <button v-else type="button" class="srow" @click="onToggleGoal">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('status.goalLabel') }}</span>
-          <span class="srow-sub">{{ t('mobile.goalModeSub') }}</span>
-        </span>
-        <Icon class="srow-chevron" name="chevron-right" size="sm" aria-hidden="true" />
-      </button>
-
-      <button type="button" class="srow" role="switch" :aria-checked="swarmOn" @click="emit('toggleSwarm')">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('status.statusSwarmMode') }}</span>
-          <span class="srow-sub">{{ t('mobile.swarmModeSub') }}</span>
-        </span>
-        <Switch :model-value="swarmOn" size="lg" decorative />
-      </button>
-
-      <button v-if="towerEnabled" type="button" class="srow" role="switch" :aria-checked="towerOn" @click="emit('toggleTower')">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('status.statusTowerMode') }}</span>
-          <span class="srow-sub">{{ t('mobile.towerModeSub') }}</span>
-        </span>
-        <Switch :model-value="towerOn" size="lg" decorative />
-      </button>
-
-      <button type="button" class="srow" @click="cyclePermission">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('status.statusPermission') }}</span>
-          <span class="srow-sub" :style="{ color: permColor }">{{ permSub }}</span>
-        </span>
-        <span class="chev">›</span>
-      </button>
-
-      <div class="srow read-only">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('status.statusContext') }}</span>
-          <span class="srow-sub">{{ ctxValue }}</span>
-        </span>
-        <span class="ctx-meter" :aria-label="ctxValue">
-          <i :style="{ width: ctxPct + '%' }" />
-        </span>
-      </div>
-    </div>
-
-    <div class="cache-note">{{ t('status.cacheNote') }}</div>
-
-    <div class="group-title">{{ t('mobile.groupApp') }}</div>
-    <div class="card">
-      <div class="srow read-only pref">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('theme.colorSchemeLabel') }}</span>
-        </span>
-        <SegmentedControl
-          :model-value="colorScheme ?? 'system'"
-          :options="[
-            { value: 'light', label: t('theme.light'), icon: 'light-mode' },
-            { value: 'dark', label: t('theme.dark'), icon: 'dark-mode' },
-            { value: 'system', label: t('theme.system') },
-          ]"
-          @update:model-value="onColorScheme"
-        />
-      </div>
-
-      <div class="srow read-only pref">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('sidebar.language') }}</span>
-        </span>
-        <LanguageSwitcher panel="mobile_settings" />
-      </div>
-
-      <BrowserTabTitleSetting v-if="!desktopBridge" source-panel="mobile_settings" />
-
-      <div class="srow read-only pref">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('settings.uiFontSize') }}</span>
-        </span>
-        <SegmentedControl
-          :model-value="fontScale"
-          :options="[
-            { value: 'small', label: t('settings.uiFontSizeSmall') },
-            { value: 'medium', label: t('settings.uiFontSizeMedium') },
-            { value: 'large', label: t('settings.uiFontSizeLarge') },
-            { value: 'xlarge', label: t('settings.uiFontSizeXlarge') },
-          ]"
-          :aria-label="t('settings.uiFontSize')"
-          @update:model-value="emit('setFontScale', $event as FontScale)"
-        />
-      </div>
-
-      <FontSettingsRow target="ui" @open="fontPage.open" />
-      <FontSettingsRow target="transcript" @open="fontPage.open" />
-      <FontSettingsRow target="code" @open="fontPage.open" />
-      <FontSettingsRow v-if="desktopBridge" target="terminal" @open="fontPage.open" />
-
-      <div
-        ref="runningSendRowRef"
-        class="srow read-only pref"
-        :class="{ 'srow-highlighted': highlightedSetting === 'running-send-mode' }"
-        :data-setting-highlighted="highlightedSetting === 'running-send-mode' ? 'true' : undefined"
-      >
-        <span class="srow-main">
-          <span class="srow-label">{{ t('settings.runningSendMode') }}</span>
-          <span class="srow-sub">{{ t('settings.runningSendModeHint') }}</span>
-        </span>
-        <SegmentedControl
-          :model-value="runningSendMode"
-          :options="runningSendOptions"
-          :aria-label="t('settings.runningSendMode')"
-          @update:model-value="onRunningSendModeChange($event as RunningSendMode)"
-        />
-      </div>
-      <button type="button" class="srow" role="switch" :aria-checked="pasteImageAutoMention" @click="setPasteImageAutoMention(!pasteImageAutoMention)">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('settings.pasteImageAutoMention') }}</span>
-          <span class="srow-sub">{{ t('settings.pasteImageAutoMentionHint') }}</span>
-        </span>
-        <Switch :model-value="pasteImageAutoMention" size="lg" decorative />
-      </button>
-      <button type="button" class="srow" role="switch" :aria-checked="inlineSlashTrigger" @click="setInlineSlashTrigger(!inlineSlashTrigger)">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('settings.inlineSlashTrigger') }}</span>
-          <span class="srow-sub">{{ t('settings.inlineSlashTriggerHint') }}</span>
-        </span>
-        <Switch :model-value="inlineSlashTrigger" size="lg" decorative />
-      </button>
-      <button type="button" class="srow" role="switch" :aria-checked="turnFolding" @click="setTurnFolding(!turnFolding)">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('settings.turnFolding') }}</span>
-          <span class="srow-sub">{{ t('settings.turnFoldingHint') }}</span>
-        </span>
-        <Switch :model-value="turnFolding" size="lg" decorative />
-      </button>
-      <button type="button" class="srow" role="switch" :aria-checked="activityRunFolding" @click="setActivityRunFolding(!activityRunFolding)">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('settings.activityRunFolding') }}</span>
-          <span class="srow-sub">{{ t('settings.activityRunFoldingHint') }}</span>
-        </span>
-        <Switch :model-value="activityRunFolding" size="lg" decorative />
-      </button>
-      <button type="button" class="srow" role="switch" :aria-checked="client.config.value?.autoSessionTitle !== false" @click="toggleAutoSessionTitle()">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('settings.autoSessionTitle') }}</span>
-          <span class="srow-sub">{{ t('settings.autoSessionTitleHint') }}</span>
-        </span>
-        <Switch :model-value="client.config.value?.autoSessionTitle !== false" size="lg" decorative />
-      </button>
-
-      <div v-if="serverVersion" class="srow read-only">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('settings.serverVersion') }}</span>
-        </span>
-        <span class="srow-val dim">{{ serverVersion }}</span>
-      </div>
-    </div>
-
-    <template v-if="signedIn && client.hasBusinessWorkspace.value">
-      <div class="group-title">{{ t('account.workspaceSection') }}</div>
-      <div class="card">
-        <div v-if="showMobileWorkspaceSearch" class="srow read-only mobile-ws-search-row">
-          <input
-            v-model="mobileWorkspaceQuery"
-            type="search"
-            class="mobile-ws-search"
-            :placeholder="t('account.searchWorkspaces')"
-            :aria-label="t('account.searchWorkspaces')"
-          />
-        </div>
-        <template v-if="filteredMobileWorkspaces.length > 0">
-          <button
-            v-for="ws in filteredMobileWorkspaces"
-            :key="ws.key"
-            type="button"
-            class="srow mobile-ws-row"
-            :disabled="ws.disabled || client.switchingWorkspaceKey.value !== null"
-            @click="void onMobileSelectWorkspace(ws)"
-          >
-            <Avatar
-              :src="ws.kind === 'personal' ? managedUserInfo?.avatar : undefined"
-              size="sm"
-              :shape="ws.kind === 'personal' ? 'circle' : 'square'"
-              aria-hidden="true"
-            >
-              <template v-if="ws.kind !== 'personal' || !managedUserInfo?.avatar">
-                {{ mobileWorkspaceInitial(managedWorkspaceDisplayName(ws, t)) }}
-              </template>
-            </Avatar>
-            <span class="srow-main">
-              <span class="srow-label">{{ managedWorkspaceDisplayName(ws, t) }}</span>
-              <span class="srow-sub">{{ mobileWorkspaceSublabel(ws) }}</span>
-            </span>
-            <Spinner v-if="client.switchingWorkspaceKey.value === ws.key" size="sm" />
-            <Icon v-else-if="ws.current" name="check" size="sm" />
-          </button>
-        </template>
-        <div v-else-if="client.managedWorkspacesLoading.value" class="srow read-only">
-          <Spinner size="sm" />
-          <span class="srow-main">
-            <span class="srow-sub">{{ t('account.loadingWorkspaces') }}</span>
-          </span>
-        </div>
-        <div v-else-if="showMobileWorkspaceSearch && mobileWorkspaceQuery.trim().length > 0" class="srow read-only">
-          <span class="srow-main">
-            <span class="srow-sub">{{ t('account.noMatchingWorkspaces') }}</span>
-          </span>
-        </div>
-        <div v-if="client.managedWorkspacesError.value && !client.managedWorkspacesLoading.value" class="srow read-only">
-          <span class="srow-main">
-            <span class="srow-sub">{{ t('account.loadWorkspacesFailed') }}</span>
-          </span>
-          <Button variant="secondary" :disabled="client.switchingWorkspaceKey.value !== null" @click="void client.reloadManagedWorkspaces()">
-            {{ t('account.retryWorkspaces') }}
-          </Button>
-        </div>
-      </div>
-    </template>
-
-    <div class="group-title">{{ t('mobile.groupAccount') }}</div>
-    <div class="card">
-      <template v-if="signedIn">
-        <div class="srow read-only acct-profile">
-          <Avatar :src="managedUserInfo?.avatar" size="lg" shape="circle" aria-hidden="true" />
-          <span class="srow-main">
-            <span class="acct-name-row">
-              <span class="srow-label">{{ managedUserInfo?.nickname || t('sidebar.defaultUserName') }}</span>
-              <Badge v-if="accountLevel" class="acct-level" variant="neutral" size="sm">{{ accountLevel }}</Badge>
-            </span>
-            <span class="srow-sub">{{ t('settings.signedIn') }}</span>
-          </span>
-        </div>
-        <button
-          v-if="!rcMode"
-          type="button"
-          class="srow acct out"
-          :disabled="client.switchingWorkspaceKey.value !== null"
-          @click="onLogout"
-        >
-          <span class="srow-main">
-            <span class="srow-label">{{ t('sidebar.signOut') }}</span>
-          </span>
-        </button>
-      </template>
-      <button v-else type="button" class="srow acct in" @click="onLogin">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('sidebar.signIn') }}</span>
-        </span>
-      </button>
-    </div>
-
-    <!-- Plan usage — the Settings dialog's PlanUsageCard, fetching per open.
-         desktop fork: its PlanUsageCard requires `active` (view telemetry);
-         the sheet mounts the card only while open, so mounted == visible. -->
-    <div v-if="signedIn && modelValue" class="usage">
-      <PlanUsageCard :on-fetch-usage="client.getUsage" :active="modelValue" />
-    </div>
-    </template>
   </BottomSheet>
 </template>
 
 <style scoped>
-.group-title {
-  padding: var(--space-4) max(var(--space-4), var(--safe-right)) var(--space-2) max(var(--space-4), var(--safe-left));
+.pref-home {
+  padding: var(--space-1) 0 var(--space-4);
+}
+.pref-topbar {
+  display: flex;
+  align-items: center;
+  padding: var(--space-2) var(--space-4) var(--space-2);
+}
+.pref-close {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-full);
+  border: none;
+  background: var(--color-bg);
+  color: var(--color-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.pref-card {
+  margin: var(--space-3) var(--space-4) 0;
+  background: var(--color-surface-raised);
+  border-radius: var(--radius-xl);
+  overflow: hidden;
+}
+.m-pref-version {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin-top: var(--space-6);
+  padding: var(--space-4) 0 var(--space-6);
+}
+.m-pref-version .m-pref-wordmark {
+  width: 108px;
+  margin-bottom: 2px;
+}
+.m-pref-ver-num {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+.pref-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: 52px;
+  padding: var(--space-3);
+  border: none;
+  background: transparent;
+  color: var(--color-text);
   font-family: var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+.pref-row:active {
+  background: var(--color-hover);
+}
+.pref-row.pref-static {
+  cursor: default;
+}
+.pref-row.pref-static:active {
+  background: transparent;
+}
+.pref-acct-row {
+  min-height: 68px;
+}
+.pref-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.row-inline {
+  display: block;
+  font-size: var(--text-base);
+  color: var(--color-text);
+}
+.pref-row-title {
   font-size: var(--text-base);
   font-weight: var(--weight-medium);
   color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.group-title:first-child {
-  padding-top: 0;
+.pref-row-sub {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pref-chev {
+  flex: none;
+  color: var(--color-text-faint);
+}
+.pref-inset-sep {
+  height: var(--p-hairline);
+  background: var(--color-line);
+  margin-left: var(--space-3);
+}
+.pref-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 50px;
+  padding: var(--space-2) var(--space-3);
+}
+.pref-line-btn {
+  min-height: 52px;
+}
+.pref-line-label {
+  font-size: var(--text-base);
+  color: var(--color-text);
+}
+.pref-line-val {
+  font-size: var(--text-base);
+  color: var(--color-text-muted);
+  flex: none;
+}
+.pref-lang-line {
+  justify-content: space-between;
 }
 
+.pref-sub {
+  padding-bottom: var(--space-4);
+}
+.pref-scheme-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+  margin: var(--space-2) var(--space-4) 0;
+}
+.pref-scheme-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: var(--p-hairline) solid var(--color-line);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+  font-family: var(--font-ui);
+  cursor: pointer;
+  transition: border-color var(--duration-fast) var(--ease-out), background var(--duration-fast) var(--ease-out);
+}
+.pref-scheme-card.on {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+.pref-scheme-thumb {
+  display: flex;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border: var(--p-hairline) solid var(--color-line);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  box-sizing: border-box;
+}
+.pst-half {
+  flex: 1;
+  display: flex;
+  min-width: 0;
+}
+.pst-side {
+  width: 28%;
+  flex: none;
+}
+.pst-lines {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 18% 14%;
+}
+.pst-lines span {
+  height: 4px;
+  border-radius: var(--radius-full);
+}
+.pst-lines span:nth-child(1) { width: 62%; }
+.pst-lines span:nth-child(2) { width: 88%; }
+.pst-lines span:nth-child(3) { width: 45%; }
+.pst-light {
+  background: rgb(255 255 255);
+}
+.pst-light .pst-side {
+  background: rgb(0 0 0 / 0.05);
+}
+.pst-light .pst-lines span {
+  background: rgb(0 0 0 / 0.14);
+}
+.pst-dark {
+  background: rgb(24 24 24);
+}
+.pst-dark .pst-side {
+  background: rgb(255 255 255 / 0.08);
+}
+.pst-dark .pst-lines span {
+  background: rgb(255 255 255 / 0.26);
+}
+.pref-scheme-label {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--color-text);
+  text-align: center;
+  white-space: nowrap;
+}
+.pref-scheme-hint {
+  margin: var(--space-3) var(--space-4) var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  text-align: center;
+}
+.pref-usage-sub {
+  padding: 0 var(--space-4) var(--space-4);
+}
+.pref-usage-sub :deep(.sec) {
+  margin-bottom: 0;
+}
+.group-title {
+  padding: var(--space-3) var(--space-4) var(--space-2);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--color-text-muted);
+}
 .card {
-  margin: 0 max(var(--space-4), var(--safe-right)) 0 max(var(--space-4), var(--safe-left));
-  background: var(--color-surface);
+  margin: 0 var(--space-4);
+  background: var(--color-surface-raised);
   border-radius: var(--radius-xl);
   overflow: hidden;
 }
 .card > .srow {
   border-radius: 0;
-  transition:
-    background-color var(--duration-slow) var(--ease-out),
-    box-shadow var(--duration-slow) var(--ease-out);
-}
-.card > .srow:first-child {
-  border-top-left-radius: var(--radius-xl);
-  border-top-right-radius: var(--radius-xl);
-}
-.card > .srow:last-child {
-  border-bottom-left-radius: var(--radius-xl);
-  border-bottom-right-radius: var(--radius-xl);
 }
 .card > * + .srow {
   border-top: var(--p-hairline) solid var(--color-line);
 }
-.card > .srow.srow-highlighted {
-  position: relative;
-  z-index: 1;
-  background-color: var(--color-accent-soft);
-  box-shadow: inset 0 0 0 1.5px var(--color-accent-bd);
-  animation: ui-row-highlight var(--duration-flash) var(--ease-out);
+.card.pref-pad {
+  padding: var(--space-3);
 }
-@media (prefers-reduced-motion: reduce) {
-  .card > .srow {
-    transition: none;
-  }
-  .card > .srow.srow-highlighted {
-    animation: none;
-  }
-}
-
-.srow:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
+.pref-full-seg {
+  width: 100%;
 }
 .srow {
   display: flex;
   align-items: center;
   gap: var(--space-3);
   width: 100%;
-  min-height: 52px;
-  padding: var(--space-3) var(--space-4);
+  min-height: 50px;
+  padding: var(--space-3);
   background: none;
   border: none;
   border-radius: var(--radius-md);
   cursor: pointer;
   text-align: left;
   color: var(--color-text);
+  font-family: var(--font-ui);
 }
-.srow:hover:not(.read-only) { background: var(--color-hover); }
-.srow:active:not(.read-only) { background: var(--color-surface-sunken); }
-.srow.read-only { cursor: default; }
-
+.srow:hover:not(.read-only) {
+  background: var(--color-hover);
+}
+.srow.read-only {
+  cursor: default;
+}
 .srow-main {
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
 }
-.srow-label { font-size: var(--text-base); color: var(--color-text); }
-.srow-sub {
+.srow-label {
   font-size: var(--text-base);
+  color: var(--color-text);
+}
+.srow-sub {
+  font-size: var(--text-xs);
   color: var(--color-text-faint);
   overflow-wrap: anywhere;
 }
-
-.back-row {
-  min-height: var(--touch-target-min);
-  color: var(--color-text-muted);
+.srow.acct.out .srow-label {
+  color: var(--color-danger);
 }
-.back-row:hover {
-  color: var(--color-text);
-}
-.font-page {
-  margin: 0 max(var(--space-4), var(--safe-right)) var(--space-4) max(var(--space-4), var(--safe-left));
-}
-.providers-page {
-  margin: 0 max(var(--space-4), var(--safe-right)) 0 max(var(--space-4), var(--safe-left));
-}
-.providers-page :deep(.pp-head .sec-title) {
-  display: none;
-}
-.srow-val {
-  flex: none;
-  font-family: var(--font-mono);
-  font-size: var(--text-base);
-  font-weight: 500;
+.srow.acct.in .srow-label {
   color: var(--color-accent-hover);
-}
-.srow-val.dim {
-  font-weight: 400;
-  color: var(--color-text-muted);
-}
-
-.cache-note {
-  padding: var(--space-1) max(var(--space-4), var(--safe-right)) 0 max(var(--space-4), var(--safe-left));
-  font-size: var(--text-xs);
-  color: var(--color-text-faint);
-  line-height: 1.4;
-}
-
-.chev {
-  flex: none;
-  color: var(--color-text-faint);
-  font-size: 17px;
-  line-height: 1;
-}
-
-.srow.pref {
-  flex-wrap: wrap;
-  cursor: default;
-}
-.srow.pref .srow-main {
-  flex: 1 0 100%;
-}
-
-.srow.acct.in .srow-label { color: var(--color-accent-hover); font-weight: 500; }
-.srow.acct.out .srow-label { color: var(--color-danger); }
-.acct-name-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-}
-.acct-name-row .srow-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.acct-level {
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.usage {
-  margin: var(--space-4) max(var(--space-4), var(--safe-right)) 0 max(var(--space-4), var(--safe-left));
-}
-.usage :deep(.sec) {
-  margin-bottom: 0;
-}
-
-.ctx-meter {
-  flex: none;
-  width: 96px;
-  height: 5px;
-  border-radius: var(--radius-full);
-  background: var(--color-line);
-  overflow: hidden;
-}
-.ctx-meter i {
-  display: block;
-  height: 100%;
-  border-radius: var(--radius-full);
-  background: var(--color-accent);
-}
-
-.mobile-ws-row {
-  gap: var(--space-3);
-}
-.mobile-ws-row:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-.mobile-ws-search-row {
-  padding-top: var(--space-2);
-  padding-bottom: var(--space-2);
+  font-weight: var(--weight-medium);
 }
 .mobile-ws-search {
   width: 100%;
-  border: 1px solid var(--color-line);
+  border: var(--p-hairline) solid var(--color-line);
   border-radius: var(--radius-md);
   background: var(--color-bg);
   color: var(--color-text);
   font-family: var(--font-ui);
   font-size: var(--text-sm);
-  padding: var(--space-1-5) var(--space-2-5);
+  padding: var(--space-1-5) var(--space-2);
   outline: none;
 }
+.pref-radio-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4) var(--space-4);
+}
+.pref-radio-card {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 64px;
+  padding: var(--space-3);
+  border: var(--p-hairline) solid transparent;
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+  cursor: pointer;
+  text-align: left;
+  font-family: var(--font-ui);
+}
+.pref-radio-card.on {
+  border-color: var(--color-accent-bd);
+  background: var(--color-accent-soft);
+}
+.pref-radio-dot {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-full);
+  border: 1.5px solid var(--color-text-faint);
+  box-sizing: border-box;
+}
+.pref-radio-dot.on {
+  border: 5px solid var(--color-accent);
+}
+</style>
 
-.srow,
-.srow-sub,
-.srow-val,
-.cache-note { font-family: var(--font-ui); }
+<style>
+.m-pref-sheet .sheet-panel {
+  background: var(--color-surface-sunken);
+}
+body.m-duo-wide .m-pref-sheet .sheet-body {
+  padding-bottom: 0;
+}
 </style>

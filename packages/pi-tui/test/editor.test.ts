@@ -541,6 +541,23 @@ describe("Editor component", () => {
 			lines[0] = "mutated";
 			assert.deepStrictEqual(editor.getLines(), ["a", "b"]);
 		});
+
+		it("finds the cell that shows a position in wrapped and padded text", () => {
+			const editor = new Editor(createTestTUI(12), defaultEditorTheme, { paddingX: 1 });
+			editor.setText("ab 中文 cdef ghij\nxy");
+			assert.strictEqual(editor.cellAt(0, 0), undefined);
+			const rows = editor.render(12).map((line) => stripVTControlCharacters(line));
+			assert.deepStrictEqual(rows.slice(1, 3), [" ab 中文    ", " cdef ghij  "]);
+			assert.ok(rows[3]!.startsWith(" xy"));
+
+			assert.deepStrictEqual(editor.cellAt(0, 4), { x: 6, y: 1 });
+			assert.deepStrictEqual(editor.cellAt(0, 6), { x: 1, y: 2 });
+			assert.deepStrictEqual(editor.cellAt(1, 2), { x: 3, y: 3 });
+			assert.deepStrictEqual(
+				[editor.cellAt(1, -1), editor.cellAt(1, 3), editor.cellAt(2, 0)],
+				[undefined, undefined, undefined],
+			);
+		});
 	});
 
 	describe("Paste burst fallback", () => {
@@ -2520,6 +2537,50 @@ describe("Editor component", () => {
 			await flushAutocomplete();
 			editor.handleInput("\t");
 			assert.strictEqual(editor.getText(), "@xy.ts");
+		});
+
+		it("keeps an item the wheel selected while streaming autocomplete updates arrive", async () => {
+			const editor = new Editor(createTestTUI(), defaultEditorTheme);
+			type Suggestions = { items: { value: string; label: string }[]; prefix: string };
+			let update: ((suggestions: Suggestions) => void) | undefined;
+			editor.setAutocompleteProvider({
+				autocompleteDebounceMs: 0,
+				getSuggestions: (_lines, _cursorLine, _cursorCol, options) => {
+					update = options.onUpdate;
+					return new Promise(() => {});
+				},
+				applyCompletion,
+			});
+			editor.handleInput("@");
+			await flushAutocomplete();
+			update?.({ items: [{ value: "@a.ts", label: "a.ts" }, { value: "@ab.ts", label: "ab.ts" }], prefix: "@" });
+
+			const lines = editor.render(40).map((line) => stripVTControlCharacters(line));
+			const row = lines.findIndex((line) => line.includes("ab.ts"));
+			editor.handleMouse({
+				type: "wheel",
+				button: "none",
+				x: 2,
+				y: row,
+				screenX: 2,
+				screenY: row,
+				width: 40,
+				height: lines.length,
+				shift: false,
+				alt: false,
+				ctrl: false,
+				wheelDelta: 1,
+			});
+			update?.({
+				items: [
+					{ value: "@a.ts", label: "a.ts" },
+					{ value: "@aa.ts", label: "aa.ts" },
+					{ value: "@ab.ts", label: "ab.ts" },
+				],
+				prefix: "@",
+			});
+			editor.handleInput("\t");
+			assert.strictEqual(editor.getText(), "@ab.ts");
 		});
 
 		it("clears a streamed preview menu when Tab auto-applies a sole final result", async () => {

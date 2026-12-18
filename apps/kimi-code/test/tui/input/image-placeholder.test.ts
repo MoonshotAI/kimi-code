@@ -10,6 +10,7 @@ import { KIMI_CODE_HOME_ENV } from '#/constant/app';
 import { ImageAttachmentStore } from '#/tui/utils/image-attachment-store';
 import {
   extractMediaAttachments,
+  findMediaPlaceholders,
   makeExtractionResendable,
   omitExpiredVideoFileRefs,
   pendingMediaIngestions,
@@ -70,6 +71,21 @@ describe('omitExpiredVideoFileRefs', () => {
       parts[0], parts[2], parts[3], parts[4],
     ]);
     expect(omitExpiredVideoFileRefs(parts, [])).toEqual(parts);
+  });
+});
+
+describe('findMediaPlaceholders', () => {
+  it('finds every marker of a text whose submission was refused partway through it', () => {
+    const store = new ImageAttachmentStore();
+    const image = store.addImage(new Uint8Array([1, 2, 3]), 'image/png', 80, 60);
+    const video = store.addVideo('video/mp4', '/tmp/sample.mp4');
+    video.pending = new Promise<void>(() => undefined);
+    const text = `look ${image.placeholder} ${video.placeholder}`;
+    expect(() => extractMediaAttachments(text, store)).toThrow(/still uploading/);
+    expect(findMediaPlaceholders(text).map(({ kind, id }) => `${kind} #${id}`)).toEqual([
+      `image #${image.id}`,
+      `video #${video.id}`,
+    ]);
   });
 });
 

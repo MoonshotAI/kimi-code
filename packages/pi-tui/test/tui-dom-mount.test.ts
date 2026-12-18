@@ -234,6 +234,24 @@ describe("TuiDomScreen mounted element trees", () => {
 		tui.stop();
 	});
 
+	it("takes the element trees out of the document while stopped, and puts them back on the first frame after start", async () => {
+		const mounted = new Mounted();
+		mounted.box.append(new TextCanvas("native"));
+		const tui = new TestTui(20, 2);
+		await tui.start();
+		tui.host.setLayoutRoot(new VStack([{ component: mounted, basis: 1 }, new Text("after", 0, 0)]));
+		assert.deepStrictEqual(await tui.draw(), ["native", "after"]);
+		assert.strictEqual(mounted.box.isConnected, true);
+
+		tui.stop();
+		assert.strictEqual(mounted.box.isConnected, false);
+
+		await tui.start();
+		assert.deepStrictEqual(await tui.draw(), ["native", "after"]);
+		assert.strictEqual(mounted.box.isConnected, true);
+		tui.stop();
+	});
+
 	it("keeps the box of a component in a box with no room inside, and shows it once it moves out", async () => {
 		const mounted = new Mounted();
 		mounted.box.append(new TextCanvas("native"));

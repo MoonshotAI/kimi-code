@@ -8,7 +8,8 @@
 # commented "# field: type" lines describe the remaining schema fields.
 # Values resolve as: default -> config.toml -> env overlay -> memory.
 
-# Index (34 sections · 2 overlay(s))
+# Index (36 sections · 2 overlay(s))
+#   autoReview               src/features/autoReview/configSection.ts
 #   background               src/features/task/agent/configSection.ts
 #   builtinProductSkills     src/features/skill/catalog/configSection.ts
 #   cron                     src/features/cron/configSection.ts
@@ -29,6 +30,7 @@
 #   modelCatalog             src/features/providerCatalog/config/configSection.ts
 #   models                   src/features/providerCatalog/config/configSection.ts
 #   permission               src/agent/permissionRules/configSection.ts
+#   providerRegistries       src/features/providerCatalog/config/configSection.ts
 #   providers                src/features/providerCatalog/config/configSection.ts
 #   read                     src/agent/tools/os/read/configSection.ts
 #   secondaryModel           src/features/subagent/session/configSection.ts
@@ -45,6 +47,17 @@
 #   workspace                src/project/projectTrust/configSection.ts
 #   (overlay) kimiModelEnvOverlay  src/features/providerCatalog/config/envOverlay.ts
 #   (overlay) servicesCredentialEnvOverlay  src/features/web/config/configSection.ts
+
+# ##########################################################################
+# autoReview (config.toml: auto_review)
+#   owner: src/features/autoReview/configSection.ts
+#   scope: core
+# ##########################################################################
+
+[auto_review]
+# model: string
+# effort: string
+# timeout_ms: integer
 
 # ##########################################################################
 # background
@@ -356,6 +369,22 @@ merge_all_available_skills = true
 # dangerous_command_guard: boolean
 
 # ##########################################################################
+# providerRegistries (config.toml: provider_registries)
+#   owner: src/features/providerCatalog/config/configSection.ts
+#   scope: core
+#   hooks: custom fromToml · custom toToml
+# ##########################################################################
+
+[provider_registries]
+
+# one [provider_registries."<name>"] table per entry:
+# [provider_registries."<name>"]
+  # url: string
+  # api_key: string
+  # api_key_env: string
+  # exclude: string[]
+
+# ##########################################################################
 # providers
 #   owner: src/features/providerCatalog/config/configSection.ts
 #   scope: core
@@ -385,7 +414,7 @@ merge_all_available_skills = true
     # key: string
     # oauth_host: string
   # env: record<string, string>
-  # source: record<string, any>
+  # registry: string
 
 # ##########################################################################
 # read
@@ -401,13 +430,14 @@ merge_all_available_skills = true
 # secondaryModel (config.toml: secondary_model)
 #   owner: src/features/subagent/session/configSection.ts
 #   scope: core
+#   hooks: custom merge · custom fromToml · custom toToml
 # ##########################################################################
 
 [secondary_model]
-# default_model: string
-# models: record<string, string>
-# model: string
-# default_effort: string
+# models: record<string, string | object>
+# follow_main: boolean
+# providers: string[]
+# rule: string
 
 # ##########################################################################
 # services

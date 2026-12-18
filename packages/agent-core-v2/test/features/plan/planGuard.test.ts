@@ -201,6 +201,7 @@ describe('AgentPlanService plan-guard listener', () => {
           authorizationRules.delete(rule);
         });
       },
+      registerReviewer: () => toDisposable(() => {}),
     };
     const toolApproval: IAgentToolApprovalService = {
       _serviceBrand: undefined,

@@ -206,13 +206,22 @@ jobs:
           fi
           if [[ "$EVENT" != pull_request || "$HAS_LABEL" == true || "$HAS_MACOS_LABEL" == true || "$HAS_RECORDINGS_LABEL" == true ]]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
+            if [[ "$EVENT" == pull_request ]]; then
+              labels=()
+              if [[ "$HAS_LABEL" == true ]]; then labels+=(e2e); fi
+              if [[ "$HAS_MACOS_LABEL" == true ]]; then labels+=(e2e-macos); fi
+              if [[ "$HAS_RECORDINGS_LABEL" == true ]]; then labels+=(e2e-recordings); fi
+              echo "### PR E2E · 已选中（标签 ${labels[*]}）" >> "$GITHUB_STEP_SUMMARY"
+            fi
             exit 0
           fi
           files=$(gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)')
           suite_files=$(grep -vE '^packages/testkit/(src/vitest/|test/|test-fixtures/|docs/|[^/]+\.md$|vitest\.config\.ts$)' <<<"$files" || true)
           if grep -qE '^(tests/e2e/|packages/testkit/|\.github/workflows/e2e\.yml$)' <<<"$suite_files"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "### PR E2E · 已选中（E2E 套件、工作流或相关 testkit 变更）" >> "$GITHUB_STEP_SUMMARY"
           else
+            echo "### PR E2E · 仅选测，实际执行 0 项" >> "$GITHUB_STEP_SUMMARY"
             echo "run=false" >> "$GITHUB_OUTPUT"
             echo "E2E skipped: this pull request does not change the E2E suite or the parts of testkit it loads. Add the \`e2e\` label to run it, or \`e2e-macos\` to run it on macOS as well." >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -337,7 +346,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.notify) }}
+        if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'schedule' || inputs.notify) }}
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
         with:
           name: e2e-results-${{ matrix.artifact }}
           path: ${{ runner.temp }}/e2e-results.json
@@ -412,7 +422,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.notify) }}
+        if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'schedule' || inputs.notify) }}
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
         with:
           name: e2e-results-acp
           path: ${{ runner.temp }}/e2e-results.json
@@ -501,7 +512,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.notify) }}
+        if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'schedule' || inputs.notify) }}
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
         with:
           name: e2e-results-desktop-${{ matrix.shard }}
           path: ${{ runner.temp }}/e2e-results.json
@@ -511,7 +523,7 @@ jobs:
     name: Web (optional, ${{ matrix.shard }}/4)
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings')) && 40 || 20 }}
+    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings')) && 40 || 30 }}
     strategy:
       fail-fast: false
       matrix:
@@ -579,7 +591,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.notify) }}
+        if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'schedule' || inputs.notify) }}
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
         with:
           name: e2e-results-web-${{ matrix.shard }}
           path: ${{ runner.temp }}/e2e-results.json
@@ -713,7 +726,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.notify) }}
+        if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'schedule' || inputs.notify) }}
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
         with:
           name: e2e-results-windows-${{ matrix.surface }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
           path: ${{ runner.temp }}/e2e-results.json
@@ -833,11 +847,44 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.notify) }}
+        if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'schedule' || inputs.notify) }}
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
         with:
           name: e2e-results-macos-${{ matrix.surface }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
           path: ${{ runner.temp }}/e2e-results.json
           retention-days: 7
+
+  pr-summary:
+    name: Check PR E2E execution (optional)
+    needs: [gate, build, tui, acp, desktop, web, windows, macos]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.gate.outputs.run == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: e2e-catalog
+          path: ${{ runner.temp }}/e2e-catalog
+      - uses: actions/download-artifact@v8
+        id: results
+        continue-on-error: true
+        with:
+          pattern: e2e-results-*
+          path: ${{ runner.temp }}/e2e-results
+      - name: Compare the case catalog with this attempt's reports
+        env:
+          RESULTS_DOWNLOAD: ${{ steps.results.outcome }}
+          UPSTREAM_FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        run: node scripts/test-infra/pr-execution.mjs "$RUNNER_TEMP/e2e-catalog/catalog.json" "$RUNNER_TEMP/e2e-results"
 
   engine-random:
     name: Engine random sequences
@@ -1287,4 +1334,14 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/test-infra/push-budget.mjs "$RUNNER_TEMP/e2e-catalog/catalog.json"
+        run: node scripts/test-infra/push-budget.mjs "$RUNNER_TEMP/e2e-catalog/catalog.json" "$RUNNER_TEMP/push-budget.json"
+      - name: Keep the first-attempt samples behind the duration summary
+        if: ${{ !cancelled() && (github.event_name == 'schedule' || (inputs.notify && inputs.notify_dry_run && !inputs.notify_run_id)) }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-push-budget
+          path: ${{ runner.temp }}/push-budget.json
+          if-no-files-found: warn
+          retention-days: 90
+          overwrite: true

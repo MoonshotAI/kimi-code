@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { parse } from 'yaml';
 
 import { reportPlan } from './plan.mjs';
-import { budgetRows, pushHistory, summary } from './push-budget.mjs';
+import { budgetRows, collectBudget, pushHistory, summary } from './push-budget.mjs';
 
 const workflow = readFileSync(new URL('../../.github/workflows/e2e.yml', import.meta.url), 'utf8');
 const { jobs } = parse(workflow);
@@ -27,6 +27,16 @@ await test('the full successful ACP job in run 49548910440 fits with room for ru
   assert.equal(acp.slowest.seconds, 880);
   assert.equal(acp.close, 0, '880s already consumes at least 90% of the ordinary ACP job limit');
   assert.equal(budgetRows(reports, [run(1, 'success', 880)])[0].close, 1);
+});
+
+await test('ordinary Web jobs leave room to upload after the 1197s test finish in run 50003353056', () => {
+  const web = reportPlan().filter(row => row.platform === 'linux' && row.source.startsWith('e2e-results-web-'));
+  assert.equal(web.length, jobs.web.strategy.matrix.shard.length);
+  for (const { push } of web) {
+    const elapsedBeforeUpload = 46 + 1_151;
+    const uploadAndCleanup = 12;
+    assert.ok(push.minutes * 60 >= elapsedBeforeUpload + uploadAndCleanup, push.name);
+  }
 });
 
 await test('read ordinary Linux job limits separately from nightly and recording budgets', () => {
@@ -80,4 +90,50 @@ await test('look up first attempts even for reruns and preserve gaps when indivi
   const runs = await pushHistory(github, { id: 5, created_at: '2026-12-16T03:00:00Z' });
   const [row] = budgetRows(reports, runs);
   assert.deepEqual([row.passed, row.missing, row.p90], [3, 1, 40]);
+});
+
+const context = { runId: '42', attempt: 2, commit: 'commit' };
+const catalog = { commit: context.commit, runId: context.runId, reports };
+const current = async () => ({ id: 42, head_sha: context.commit, workflow_id: 7, created_at: '2026-12-16T03:00:00Z' });
+
+await test('the archived window explains three upload interruptions, one interrupted suite and every missing sample', async () => {
+  const cancelled = step => ({ steps: [{ name: 'Run the scenarios', conclusion: 'failure' }, { name: step, conclusion: 'cancelled' }] });
+  const runs = [
+    ...[10, 9, 8].map(id => run(id, 'cancelled', 1203, cancelled('Run actions/upload-artifact@v7'))),
+    run(7, 'cancelled', 1216, cancelled('Run the scenarios and driver self-tests on the Web interface')),
+    run(6, 'success', 850), run(5, 'success', 300), run(4, 'failure', 900),
+    run(3, 'success', 440, { run_attempt: 2 }), run(2, 'success', 12, { started_at: null }), run(1, 'success', 440),
+  ];
+  const snapshot = await collectBudget({
+    run: current,
+    recentRuns: async () => runs.map(({ id, sha }) => ({ id, sha, attempt: 2 })),
+    jobs: async id => {
+      if (id === 1) throw new Error('private server response');
+      return runs.find(item => item.id === id).jobs;
+    },
+  }, catalog, context);
+  assert.equal(snapshot.status, 'partial');
+  assert.deepEqual(snapshot.window, runs.map(({ id, sha }) => ({ id, sha, attempt: 1 })));
+  const [row] = JSON.parse(JSON.stringify(snapshot)).rows;
+  assert.deepEqual(row.samples.map(item => item.run), snapshot.window.map(item => item.id));
+  assert.deepEqual(row.samples.slice(0, 4).map(item => item.interruption), ['upload', 'upload', 'upload', 'suite']);
+  assert.deepEqual(row.samples.slice(-3).map(item => item.missing), ['wrong_identity', 'invalid_duration', 'jobs_unavailable']);
+  assert.deepEqual([row.p90, row.passed, row.failed, row.interrupted, row.missing], [850, 2, 1, 4, 3]);
+  assert.doesNotMatch(JSON.stringify(snapshot), /private server response|driver self-tests/);
+  assert.match(summary(reports, runs, ''), /测试 1，上传 3/);
+});
+
+await test('an empty window is distinguishable from a failed lookup, and failed reads still have an archive', async () => {
+  const github = { run: current, recentRuns: async () => [] };
+  assert.equal((await collectBudget(github, catalog, context)).status, 'empty');
+  assert.equal((await collectBudget(github, { ...catalog, commit: 'old' }, context)).reason, 'catalog_mismatch');
+  const bad = await collectBudget({ run: current, recentRuns: async () => { throw new Error('read failed'); } }, catalog, context);
+  assert.deepEqual([bad.status, bad.reason, bad.window], ['unavailable', 'history_unavailable', []]);
+  const steps = jobs.notify.steps;
+  const upload = steps.find(step => step.with?.name === 'e2e-push-budget');
+  const collect = steps.find(step => step.run?.includes('push-budget.mjs'));
+  assert.equal(collect.if, upload.if);
+  assert.match(collect.run, /RUNNER_TEMP\/push-budget.json/);
+  assert.match(upload.with.path, /runner.temp.*push-budget.json/);
+  assert.ok(collect['continue-on-error'] && upload['continue-on-error']);
 });

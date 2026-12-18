@@ -1202,14 +1202,16 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    */
   override async removeProvider(providerId: string): Promise<KimiConfig> {
     await this.configReady;
-    const [providers, models, defaultModel, defaultProvider] = await Promise.all([
+    const [providers, providerRegistries, models, defaultModel, defaultProvider] = await Promise.all([
       this.klient.global.config.inspect<Record<string, unknown>>('providers'),
+      this.klient.global.config.inspect<Record<string, unknown>>('providerRegistries'),
       this.klient.global.config.inspect<Record<string, Record<string, unknown>>>('models'),
       this.klient.global.config.inspect<string>('defaultModel'),
       this.klient.global.config.inspect<string>('defaultProvider'),
     ]);
     const plan = planProviderRemoval({
       providers: providers.userValue,
+      providerRegistries: providerRegistries.userValue,
       models: models.userValue,
       defaultModel: defaultModel.userValue,
       defaultProvider: defaultProvider.userValue,
@@ -1219,6 +1221,9 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       providers: plan.providers,
       models: plan.models,
     };
+    if (plan.providerRegistries !== undefined) {
+      sections['providerRegistries'] = plan.providerRegistries;
+    }
     if (plan.clearDefaultModel) {
       sections['defaultModel'] = undefined;
     }
@@ -2614,12 +2619,11 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   /**
    * Facade (`agentLoopService.submit`). The launch result (`{turn_id}`, or
    * `undefined` when the prompt queued behind a running turn) is dropped —
-   * v1's RPC returns void. The pre-provider surface matches v1: the metadata
-   * update (title/lastPrompt) runs through the same shared helpers before the
-   * turn launches, and a model-less turn fails asynchronously exactly like
-   * v1's. One enqueue-semantics gap vs v1, pinned in the migration tracker:
-   * v1 drops a prompt submitted while a turn is active (error event only)
-   * where v2 queues it FIFO.
+   * v1's RPC returns void. The pre-provider surface matches v1: title/lastPrompt
+   * follow the prompt once the engine consumes it, and a model-less turn fails
+   * asynchronously exactly like v1's. One enqueue-semantics gap vs v1, pinned
+   * in the migration tracker: v1 drops a prompt submitted while a turn is
+   * active (error event only) where v2 queues it FIFO.
    */
   override async prompt(input: SessionPromptRpcInput): Promise<void> {
     await this.withStaleReload(input.sessionId, async () => {
