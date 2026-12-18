@@ -70,8 +70,9 @@ export interface FlexItemStyle {
 	 *
 	 * "absolute" takes the element out of its parent's flow, so it takes no room there, and places it by its insets from
 	 * the parent's padding box. With both insets of an axis set, it stretches between them, unless it sets its size on
-	 * that axis, and then top or left places it. On an axis without insets, it goes at the start of the parent's padding
-	 * box. It can paint over the parent's border and outside the parent, unless the parent is a ScrollView, a Dialog or a
+	 * that axis, and then top or left places it. On an axis without insets, it goes at the start of the parent's content
+	 * box, or, across the parent's flexDirection, where the parent's alignItems puts it, with "stretch" at the start. It
+	 * can paint over the parent's border and outside the parent, unless the parent is a ScrollView, a Dialog or a
 	 * Popover, which clip it to their padding box, as overflow: auto does.
 	 *
 	 * Children paint in tree order, a later one over an earlier one, and the pointer hits a later one first.
@@ -98,7 +99,11 @@ export interface FlexItemStyle {
 export interface BoxStyle extends FlexItemStyle {
 	flexDirection?: "column" | "row";
 	gap?: number;
-	/** Where children of a row sit across it. Children of a column span its content width unless they set a width. */
+	/**
+	 * Where children of a row sit across it. Children of a column span its content width unless they set a width. An
+	 * absolutely positioned child without insets across the box, in a row or a column, sits where alignItems puts it,
+	 * with "stretch" at the start.
+	 */
 	alignItems?: "stretch" | "start" | "center" | "end";
 	paddingTop?: number;
 	paddingRight?: number;

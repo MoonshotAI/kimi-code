@@ -446,35 +446,54 @@ function placeContent(box: Box, from: number): void {
 	if ((node.extras?.absoluteChildren ?? 0) > 0) placePositioned(box);
 }
 
-/** Places the children with position "absolute" by their insets from the box's padding box. */
+/**
+ * Places the children with position "absolute" by their insets from the box's padding box. On an axis without insets,
+ * a child goes at the start of the box's content box, lined up across the box by alignItems.
+ */
 function placePositioned(box: Box): void {
 	const node = box[layoutSymbol];
-	const borders = bordersOf(node.style);
-	const width = Math.max(0, node.rect.width - borders.left - borders.right);
-	const height = Math.max(0, node.rect.height - borders.top - borders.bottom);
+	const { rect, style } = node;
+	const borders = bordersOf(style);
+	const insets = insetsOf(style);
+	const width = Math.max(0, rect.width - borders.left - borders.right);
+	const height = Math.max(0, rect.height - borders.top - borders.bottom);
+	const contentWidth = Math.max(0, innerWidth(box, rect.width));
+	const contentHeight = Math.max(0, rect.height - insets.top - insets.bottom);
+	const row = style.flexDirection === "row";
 	for (const [index, child] of node.children.entries()) {
 		const childNode = child[layoutSymbol];
 		if (!childNode.placedAbsolutely) continue;
-		const { style } = childNode;
-		const { top, right, bottom, left } = style;
+		const own = childNode.style;
+		const { top, right, bottom, left } = own;
+		const horizontal = left !== undefined || right !== undefined;
+		const vertical = top !== undefined || bottom !== undefined;
 		const ownWidth = limitSize(
-			style.width ??
+			own.width ??
 				(left !== undefined && right !== undefined
 					? width - left - right
-					: intrinsicWidth(child, Math.max(0, width - (left ?? 0) - (right ?? 0)))),
-			style.minWidth,
-			style.maxWidth,
+					: intrinsicWidth(child, horizontal ? Math.max(0, width - (left ?? 0) - (right ?? 0)) : contentWidth)),
+			own.minWidth,
+			own.maxWidth,
 		);
 		const ownHeight = limitSize(
-			style.height ??
+			own.height ??
 				(top !== undefined && bottom !== undefined ? height - top - bottom : naturalHeight(child, ownWidth)),
-			style.minHeight,
-			style.maxHeight,
+			own.minHeight,
+			own.maxHeight,
 		);
-		const x = borders.left + (left ?? (right !== undefined ? width - right - ownWidth : 0));
-		const y = borders.top + (top ?? (bottom !== undefined ? height - bottom - ownHeight : 0));
+		const x = horizontal
+			? borders.left + (left ?? width - right! - ownWidth)
+			: insets.left + (row ? 0 : alignOffset(style.alignItems, contentWidth - ownWidth));
+		const y = vertical
+			? borders.top + (top ?? height - bottom! - ownHeight)
+			: insets.top + (row ? alignOffset(style.alignItems, contentHeight - ownHeight) : 0);
 		if (placeElement(child, x, y, ownWidth, ownHeight)) node.firstDirtyChild = Math.min(node.firstDirtyChild, index);
 	}
+}
+
+/** How far alignItems moves a child across its box from the start, when the child leaves `free` cells there. */
+function alignOffset(align: BoxStyle["alignItems"], free: number): number {
+	return align === "center" ? Math.floor(free / 2) : align === "end" ? free : 0;
 }
 
 /** `size` within the min and max sizes a style sets, and not below 0. */
@@ -498,8 +517,7 @@ function placeRow(box: Box, width: number, height: number | undefined, left: num
 		const stretch = align === "stretch" && child[layoutSymbol].style.height === undefined;
 		const childHeight = stretch ? plan.height : Math.min(plan.height, plan.naturalHeights[next]!);
 		next++;
-		const free = plan.height - childHeight;
-		const offset = align === "center" ? Math.floor(free / 2) : align === "end" ? free : 0;
+		const offset = alignOffset(align, plan.height - childHeight);
 		if (placeElement(child, x, top + offset, childWidth, childHeight)) {
 			node.firstDirtyChild = Math.min(node.firstDirtyChild, index);
 		}

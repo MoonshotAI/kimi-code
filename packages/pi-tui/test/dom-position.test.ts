@@ -112,6 +112,52 @@ describe("position absolute", () => {
 		assert.strictEqual(hitTest(document, 6, 0)?.element, frame);
 	});
 
+	it("goes at the start of the parent's content box, inside its padding, on an axis without insets", () => {
+		const { document, render } = createDocument(10, 5);
+		const box = new Box();
+		Object.assign(box.style, { borderStyle: "solid", paddingTop: 1, paddingLeft: 2, height: 5 });
+		const badge = label("A", {});
+		const pinned = label("B", { right: 0 });
+		box.append(badge, pinned);
+		document.root.append(box);
+		render();
+		assert.deepStrictEqual(badge.getBoundingClientRect(), { x: 3, y: 2, width: 1, height: 1 });
+		assert.deepStrictEqual(pinned.getBoundingClientRect(), { x: 8, y: 2, width: 1, height: 1 });
+	});
+
+	it("lines up across its parent by alignItems on an axis without insets, and does not stretch", () => {
+		const { document, render } = createDocument(10, 6);
+		const column = new Box();
+		Object.assign(column.style, { paddingLeft: 1, paddingRight: 1, height: 2 });
+		const badge = label("ab", {});
+		column.append(badge);
+		const row = new Box();
+		Object.assign(row.style, { flexDirection: "row", paddingTop: 1, height: 4 });
+		const chip = label("cd", {});
+		row.append(chip);
+		document.root.append(column, row);
+		const placed = (alignItems: "stretch" | "start" | "center" | "end") => {
+			column.style.alignItems = alignItems;
+			row.style.alignItems = alignItems;
+			render();
+			return [badge.getBoundingClientRect(), chip.getBoundingClientRect()];
+		};
+		assert.deepStrictEqual(placed("center"), [
+			{ x: 4, y: 0, width: 2, height: 1 },
+			{ x: 0, y: 4, width: 2, height: 1 },
+		]);
+		assert.deepStrictEqual(placed("end"), [
+			{ x: 7, y: 0, width: 2, height: 1 },
+			{ x: 0, y: 5, width: 2, height: 1 },
+		]);
+		const start = [
+			{ x: 1, y: 0, width: 2, height: 1 },
+			{ x: 0, y: 3, width: 2, height: 1 },
+		];
+		assert.deepStrictEqual(placed("start"), start);
+		assert.deepStrictEqual(placed("stretch"), start);
+	});
+
 	it("paints over its parent's border and outside the parent, which clips only its children in flow", () => {
 		const { document, render } = createDocument(12, 5);
 		const box = new Box();
