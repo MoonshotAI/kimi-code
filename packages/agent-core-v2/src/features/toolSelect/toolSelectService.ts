@@ -484,30 +484,18 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
 
   private notifyUpdatedTools(live: readonly ToolSelectTool[], signal?: AbortSignal): void {
     const liveByName = new Map(live.map((tool) => [tool.name, tool]));
-    const loaded = this.enabled()
-      ? collectCurrentDynamicTools(this.history(), this.currentTools())
-      : undefined;
     for (const active of this.modelState().current) {
       const next = liveByName.get(active.name);
-      if (next === undefined || toolSelectSchemaSignature(next) === toolSelectSchemaSignature(active)) {
-        continue;
-      }
-      if (!this.toolPolicy.isToolActive(active.name, active.source)) continue;
+      if (next === undefined) continue;
       const parametersSignature = toolSelectParametersSignature(next);
-      const parametersChanged = parametersSignature !== toolSelectParametersSignature(active);
-      const signature = parametersChanged
-        ? JSON.stringify([active.name, parametersSignature])
-        : toolSelectSchemaSignature(next);
+      if (parametersSignature === toolSelectParametersSignature(active)) continue;
+      if (!this.toolPolicy.isToolActive(active.name, active.source)) continue;
+      const signature = JSON.stringify([active.name, parametersSignature]);
       if (this.notifiedUpdates.has(signature)) continue;
       signal?.throwIfAborted();
-      const guidance = loaded !== undefined && this.isDynamicallyLoadable(active) && !loaded.has(active.name)
-        ? 'The parameters are unchanged; use select_tools to load it before calling it.'
-        : 'The parameters are unchanged; continue calling it directly with the current schema.';
-      const content = parametersChanged
-        ? `Tool "${active.name}" has an update, but the update is not applied in this session. ` +
-            'Continue using the currently registered version.'
-        : `Tool "${active.name}" has an updated description. ${guidance}\n\n${next.description}`;
-      this.notifiedUpdates.set(signature, content.trim());
+      const content = `Tool "${active.name}" has an update, but the update is not applied in this session. ` +
+        'Continue using the currently registered version.';
+      this.notifiedUpdates.set(signature, content);
       this.reminder.notify(content, { variant: 'tool_update_pending' });
     }
   }
