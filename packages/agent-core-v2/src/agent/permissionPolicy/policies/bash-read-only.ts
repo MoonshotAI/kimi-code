@@ -6,11 +6,12 @@ import {
 } from '#/app/bashParser/bashParser';
 import { findGitWorkTree } from '#/app/git/workTree';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
 import type {
   PermissionPolicy,
-  PermissionPolicyResult,
-  PermissionDecisionReason,
+  PermissionPolicyContext,
+  PermissionPolicyDecision,
+  PermissionPolicyEvaluationState,
+  PermissionPolicyPass,
 } from '#/agent/permissionPolicy/types';
 import { realpathExistingPrefix } from '#/environment/environment';
 import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
@@ -94,14 +95,6 @@ export interface BashReadOnlyAnalysis {
   readonly executableName?: string;
 }
 
-const fallbackReasons = new WeakMap<ResolvedToolExecutionHookContext, PermissionDecisionReason>();
-
-export function bashReadOnlyFallbackReason(
-  context: ResolvedToolExecutionHookContext,
-): PermissionDecisionReason | undefined {
-  return fallbackReasons.get(context);
-}
-
 function telemetryExecutableName(command: string): string | undefined {
   const name = normalizeBashCommandName(command);
   return TELEMETRY_EXECUTABLE_RE.test(name) ? name : undefined;
@@ -117,22 +110,23 @@ export class BashReadOnlyApprovePermissionPolicyService implements PermissionPol
   ) {}
 
   async evaluate(
-    context: ResolvedToolExecutionHookContext,
-  ): Promise<PermissionPolicyResult | undefined> {
+    context: PermissionPolicyContext,
+    _state?: PermissionPolicyEvaluationState,
+  ): Promise<PermissionPolicyDecision | undefined> {
     if (context.toolCall.name !== 'Bash') return undefined;
     if (typeof context.args !== 'object' || context.args === null) return undefined;
     const command = (context.args as { readonly command?: unknown }).command;
     if (typeof command !== 'string') return undefined;
-    if (hasUnsafeControlOrBidi(command)) return this.reject(context, 'parse_failed');
+    if (hasUnsafeControlOrBidi(command)) return this.reject('parse_failed');
     const readOnly = analyzeBashReadOnly(this.bashParser.parse(command, PARSE_OPTIONS));
     if (readOnly.rejection !== undefined) {
-      return this.reject(context, readOnly.rejection, readOnly.executableName);
+      return this.reject(readOnly.rejection);
     }
     const reason = {
       command_family: readOnly.commands.length === 1 ? readOnly.commands[0]! : 'multiple',
       ...(readOnly.commands.length > 1 ? { command_count: readOnly.commands.length } : {}),
     };
-    const reject = () => this.reject(context, 'path_check_failed', readOnly.executableName);
+    const reject = () => this.reject('path_check_failed');
     if (readOnly.paths.length === 0 && !readOnly.readsCwd && !readOnly.hasRiskyWindowsArg) {
       return { kind: 'approve', reason };
     }
@@ -247,15 +241,12 @@ export class BashReadOnlyApprovePermissionPolicyService implements PermissionPol
   }
 
   private reject(
-    context: ResolvedToolExecutionHookContext,
     rejection: BashReadOnlyRejection,
-    executableName?: string,
-  ): undefined {
-    fallbackReasons.set(context, {
-      read_only_rejection: rejection,
-      ...(executableName === undefined ? {} : { executable_name: executableName }),
-    });
-    return undefined;
+  ): PermissionPolicyPass {
+    return {
+      kind: 'pass',
+      fallbackReason: { read_only_rejection: rejection },
+    };
   }
 }
 

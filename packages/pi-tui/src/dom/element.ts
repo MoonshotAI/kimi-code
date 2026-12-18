@@ -1,6 +1,16 @@
+import type { Color, TextAttributes } from "../colors.ts";
 import type { StackSizing } from "../components/stack.ts";
 import type { ParsedLine } from "./ansi-line.ts";
 import type { DocumentHost } from "./document.ts";
+import {
+	addListener,
+	dispatch,
+	type ElementEventMap,
+	type ListenerOptions,
+	type Listeners,
+	removeListener,
+	type TuiEvent,
+} from "./events.ts";
 
 export interface Rect {
 	readonly x: number;
@@ -9,10 +19,38 @@ export interface Rect {
 	readonly height: number;
 }
 
-export const EMPTY_RECT: Rect = { x: 0, y: 0, width: 0, height: 0 };
+/**
+ * A class of its own, since object literals with the same keys share a hidden class with whatever other code builds
+ * them: once one of those stores a fraction, V8 keeps that field of all of them in heap numbers.
+ */
+export class PlacedRect implements Rect {
+	readonly x: number;
+	readonly y: number;
+	readonly width: number;
+	readonly height: number;
 
-/** How an element is sized as a child of a Box, along the Box's main axis. */
+	constructor(x: number, y: number, width: number, height: number) {
+		this.x = x;
+		this.y = y;
+		this.width = width;
+		this.height = height;
+	}
+}
+
+export const EMPTY_RECT: Rect = new PlacedRect(0, 0, 0, 0);
+
+/** How an element is sized as a child of a Box. */
 export interface FlexItemStyle {
+	/**
+	 * The element's width, padding and border included. In a row it is the flex basis when flexBasis is not a
+	 * number; in a column the element takes it instead of the column's content width.
+	 */
+	width?: number;
+	/**
+	 * The element's height, padding and border included. In a column it is the flex basis when flexBasis is not a
+	 * number; in a row the element takes it instead of stretching to the row's height.
+	 */
+	height?: number;
 	flexGrow?: number;
 	flexShrink?: number;
 	flexBasis?: number | "auto";
@@ -26,12 +64,79 @@ export interface FlexItemStyle {
 export interface BoxStyle extends FlexItemStyle {
 	flexDirection?: "column" | "row";
 	gap?: number;
-	/** Where children of a row sit across it. Children of a column always span its content width. */
+	/** Where children of a row sit across it. Children of a column span its content width unless they set a width. */
 	alignItems?: "stretch" | "start" | "center" | "end";
 	paddingTop?: number;
 	paddingRight?: number;
 	paddingBottom?: number;
 	paddingLeft?: number;
+	/**
+	 * Draws a border one cell wide around the box, inside its width and height, as a CSS border does: "solid" with
+	 * ┌─┐ corners, "rounded" with ╭─╮ corners. borderLeftStyle and borderLeftColor, when set, take over the left side.
+	 */
+	borderStyle?: "none" | "solid" | "rounded";
+	borderColor?: Color;
+	/** "solid" draws │ down the left column of the box, which its content then starts after, as a CSS border does. */
+	borderLeftStyle?: "none" | "solid";
+	borderLeftColor?: Color;
+	/**
+	 * "contain" works as CSS user-select: contain does: a selection started in the box cannot extend outside it, and
+	 * one started outside it ends at its edge instead of in it, while one that extends across it includes its content.
+	 * A drag that leaves the box keeps its end on the part of the box that shows.
+	 */
+	userSelect?: UserSelect;
+}
+
+/**
+ * Whether text can be selected, or whether a box bounds a selection. An element without a value takes the closest one
+ * set around it, as in CSS, where a box set to "contain" passes on "text".
+ *
+ * Unlike CSS, a press or a drag end on "none" text inside selectable text goes to the nearest text, because a terminal
+ * draws markers, fences and borders as text.
+ */
+export type UserSelect = "text" | "none" | "contain";
+
+export interface Insets {
+	readonly top: number;
+	readonly right: number;
+	readonly bottom: number;
+	readonly left: number;
+}
+
+/** The border cells on each side of a box: borderLeftStyle, when set, decides the left side. */
+export function bordersOf(style: BoxStyle): Insets {
+	const border = style.borderStyle === "solid" || style.borderStyle === "rounded" ? 1 : 0;
+	const left = style.borderLeftStyle === undefined ? border : style.borderLeftStyle === "solid" ? 1 : 0;
+	return { top: border, right: border, bottom: border, left };
+}
+
+/** The cells on each side of a box that its border and padding take. */
+export function insetsOf(style: BoxStyle): Insets {
+	const borders = bordersOf(style);
+	return {
+		top: (style.paddingTop ?? 0) + borders.top,
+		right: (style.paddingRight ?? 0) + borders.right,
+		bottom: (style.paddingBottom ?? 0) + borders.bottom,
+		left: (style.paddingLeft ?? 0) + borders.left,
+	};
+}
+
+/** How text looks. A span takes what its TextBlock and outer spans set, and overrides what it sets itself. */
+export interface CharStyle extends TextAttributes {
+	color?: Color;
+	backgroundColor?: Color;
+}
+
+export interface TextBlockStyle extends FlexItemStyle, CharStyle {
+	userSelect?: "text" | "none";
+	/** "nowrap" keeps each line of the text on one row, cut at the right edge, as CSS text-wrap: nowrap does. */
+	textWrap?: "wrap" | "nowrap";
+	/** "ellipsis" ends a row cut at the right edge with …, as CSS text-overflow: ellipsis does. */
+	textOverflow?: "clip" | "ellipsis";
+}
+
+export interface SpanStyle extends CharStyle {
+	userSelect?: "text" | "none";
 }
 
 export interface PaintContext {
@@ -40,21 +145,118 @@ export interface PaintContext {
 	readonly visible: Rect;
 	writeLine(line: ParsedLine, x: number, y: number): void;
 	setHardwareCursor(x: number, y: number): void;
+	placeImage(area: Rect, sequence: (shown: Rect) => string): void;
 }
 
 export const layoutSymbol = Symbol("pi-tui.dom.layout");
 export const hooksSymbol = Symbol("pi-tui.dom.hooks");
 
-export interface LayoutNode {
-	parent: Box | null;
-	readonly children: Element[];
-	hidden: boolean;
-	readonly style: BoxStyle;
+// Small integers rather than NaN or Infinity, which V8 would keep in a heap number of its own in every node.
+export const NOT_MEASURED = -0x40000000;
+export const NO_DIRTY_CHILD = 0x3fffffff;
+
+export const NO_CHILDREN: readonly Element[] = Object.freeze([]);
+
+export class LayoutExtras {
 	/** Replaces the flex item style with a legacy stack entry, which components may change while they render. */
-	sizing?: StackSizing;
-	rect: Rect;
-	clip: Rect;
-	host?: DocumentHost;
+	sizing: StackSizing | undefined = undefined;
+	host: DocumentHost | undefined = undefined;
+	/**
+	 * How layout learns that the element's layout changed. "reported": the element invalidates its layout itself.
+	 * "polled": a leaf that cannot report it, an AnsiComponentElement that a bridge did not project or a CellCanvas
+	 * without reportsLayoutChanges; each layout that may follow a change measures it again where its measurements are
+	 * cached, and lays it out again, with its ancestors, when one of them changed. "volatile": an element a bridge
+	 * projects a legacy component onto, laid out again on every frame without keeping a measurement; the bridge puts
+	 * these only under one another or the document root, which layoutDocument places without measuring it, so no
+	 * measurement cached on another element reads one.
+	 */
+	layoutChanges: "reported" | "polled" | "volatile" = "reported";
+	/** Whether a descendant may be polled; set when one is inserted, and cleared by the layout that finds none. */
+	containsPolled = false;
+	intrinsicWidthAt = NOT_MEASURED;
+	intrinsicWidth = 0;
+	/**
+	 * Text that a copy puts before the box's text, when the selection takes that text from its start and also takes
+	 * text from outside the box.
+	 */
+	copyPrefix: string | undefined = undefined;
+	listeners: Listeners | undefined = undefined;
+	/** On a document root: the elements shown in its top layer, the last shown on top. */
+	topLayer: Element[] | undefined = undefined;
+	/** On a document root: the last scrollIntoView() call on an element that was not laid out yet. */
+	scrollRequest: { readonly element: Element; readonly block: ScrollBlock } | undefined = undefined;
+}
+
+const HIDDEN = 1;
+const INLINE = 2;
+const DIRTY = 4;
+const TOP_LAYER = 8;
+
+export class LayoutNode {
+	parent: Element | null = null;
+	children: readonly Element[] = NO_CHILDREN;
+	readonly style: ScrollStyle & CharStyle & Pick<TextBlockStyle, "textWrap" | "textOverflow"> = {};
+	/** Relative to the parent's top left corner, as if the parent did not scroll; EMPTY_RECT while not laid out. */
+	rect: Rect = EMPTY_RECT;
+	/**
+	 * The first child to lay out again: the first one that changed or that a change to the element added or moved, or
+	 * one that asked, when it was placed, to be laid out again on the next frame. The children before it kept their
+	 * layout since the element was last laid out.
+	 */
+	firstDirtyChild = NO_DIRTY_CHILD;
+	/** Inner width at which the children were last placed at their natural heights in a column, or -1. */
+	flowWidth = -1;
+	naturalHeightAt = NOT_MEASURED;
+	naturalHeight = 0;
+	extras: LayoutExtras | null = null;
+	private flags = DIRTY;
+
+	get hidden(): boolean {
+		return (this.flags & HIDDEN) !== 0;
+	}
+
+	set hidden(hidden: boolean) {
+		this.flags = hidden ? this.flags | HIDDEN : this.flags & ~HIDDEN;
+	}
+
+	get inline(): boolean {
+		return (this.flags & INLINE) !== 0;
+	}
+
+	set inline(inline: boolean) {
+		this.flags = inline ? this.flags | INLINE : this.flags & ~INLINE;
+	}
+
+	/**
+	 * An element the document lays out and paints in its top layer while it is shown there, as a browser does a
+	 * popover: its parent leaves it out of its own layout, painting and hit testing, and its rect is in the viewport.
+	 */
+	get topLayer(): boolean {
+		return (this.flags & TOP_LAYER) !== 0;
+	}
+
+	set topLayer(topLayer: boolean) {
+		this.flags = topLayer ? this.flags | TOP_LAYER : this.flags & ~TOP_LAYER;
+	}
+
+	/** Whether the parent lays the element out among its other children. */
+	get inFlow(): boolean {
+		return (this.flags & (HIDDEN | TOP_LAYER)) === 0;
+	}
+
+	/** The element or a descendant changed since the element was last laid out. */
+	get dirty(): boolean {
+		return (this.flags & DIRTY) !== 0;
+	}
+
+	set dirty(dirty: boolean) {
+		this.flags = dirty ? this.flags | DIRTY : this.flags & ~DIRTY;
+	}
+}
+
+export function ensureExtras(node: LayoutNode): LayoutExtras {
+	node.extras ??= new LayoutExtras();
+	return node.extras;
 }
 
 export interface LayoutHooks {
@@ -65,6 +267,8 @@ export interface CanvasHooks extends LayoutHooks {
 	measureWidth(width: number): number;
 	measureHeight(width: number): number;
 	paint(context: PaintContext): void;
+	/** Called before a polled leaf is measured again, since what it measures may have changed. */
+	beforePoll?(): void;
 }
 
 export interface BoxHooks extends LayoutHooks {
@@ -79,74 +283,235 @@ export interface ScrollHooks extends BoxHooks {
 	afterLayout(contentHeight: number, viewportHeight: number): void;
 }
 
+export interface TopLayerHooks extends BoxHooks {
+	/** Where the element goes in a viewport of `columns` by `rows`, or undefined when it does not show this frame. */
+	placeInTopLayer(columns: number, rows: number): Rect | undefined;
+	/**
+	 * Called after the element left its document and was taken out of the top layer, to close it without sending
+	 * events, as a browser does.
+	 */
+	leaveTopLayer(): void;
+}
+
 export function createDocumentRoot(host: DocumentHost): Box {
 	const root = new Box();
-	root[layoutSymbol].host = host;
+	ensureExtras(root[layoutSymbol]).host = host;
 	return root;
 }
 
-function hostOf(element: Element): DocumentHost | undefined {
-	let top = element;
-	for (let parent = element.parent; parent; parent = parent.parent) top = parent;
-	return top[layoutSymbol].host;
+export function hostOf(element: Element): DocumentHost | undefined {
+	return rootOf(element)[layoutSymbol].extras?.host;
 }
 
-function requestRender(element: Element): void {
-	hostOf(element)?.requestRender();
+export function rootOf(element: Element): Element {
+	let top = element;
+	for (let parent = element.parent; parent; parent = parent.parent) top = parent;
+	return top;
+}
+
+/** The elements shown in the top layer of the document whose root is `root`, the last one on top. */
+export function topLayerOf(root: Element): Element[] {
+	const extras = ensureExtras(root[layoutSymbol]);
+	extras.topLayer ??= [];
+	return extras.topLayer;
+}
+
+/** Takes the elements that are no longer in the document out of its top layer, after a removal from it. */
+function leaveTopLayerIfRemoved(root: Element): void {
+	const stack = root[layoutSymbol].extras?.topLayer;
+	if (!stack || stack.length === 0) return;
+	for (const element of stack.slice()) {
+		if (rootOf(element) === root) continue;
+		stack.splice(stack.indexOf(element), 1);
+		(element[hooksSymbol] as TopLayerHooks).leaveTopLayer();
+	}
+}
+
+/** Sends the event to the target and its ancestors; returns false when a listener cancelled it. */
+export function dispatchEvent(target: Element, event: TuiEvent<unknown, unknown>, bubbles: boolean): boolean {
+	return dispatch(target, event, bubbles, (element) => element[layoutSymbol].extras?.listeners);
+}
+
+/**
+ * Marks the element and its ancestors to be laid out again, and returns the host of their document, if any. Whatever
+ * changes how an element is measured or placed calls it, or later layouts keep what they measured and placed before
+ * the change; whatever moves children also lowers firstDirtyChild to the first child it moves, as a style change
+ * does. A few writers set layout state without calling it, where nothing kept from before goes stale:
+ * - WidthSwitch and MarkdownTable show a choice and size the cells as they are laid out, where calling this would lay
+ *   them and their ancestors out again for nothing: on every frame, or on the frame after each change if only a
+ *   change called it. What they write follows from the width they are laid out at, measurements and places inside
+ *   them are kept per width, and their measuring hooks work it out from the width rather than read it.
+ * - MarkdownQuote shows or leaves out its bar as it is laid out, for the same reason. The bar moves its content
+ *   without changing the content's width, so it also clears its flowWidth when the bar comes or goes.
+ * - CodeBlockElement sets the minimum height of the code right before replacing its text, which calls this.
+ * - The legacy bridge sets the hidden flag, padding, gap, direction, alignment and sizing of the elements it makes,
+ *   which are volatile: laid out on every frame, without keeping a measurement. It sets the sizing of a
+ *   DomComponent's element too, which only the element's parent reads: one of the bridge's own elements, or the
+ *   document root, under which it is always the same.
+ */
+export function invalidateLayout(element: Element): DocumentHost | undefined {
+	let child = element;
+	let node = element[layoutSymbol];
+	markDirty(node);
+	for (let parent = node.parent; parent; parent = node.parent) {
+		if (node.topLayer) return hostOf(parent);
+		node = parent[layoutSymbol];
+		node.firstDirtyChild = Math.min(node.firstDirtyChild, node.children.lastIndexOf(child));
+		markDirty(node);
+		child = parent;
+	}
+	return node.extras?.host;
+}
+
+function markDirty(node: LayoutNode): void {
+	node.dirty = true;
+	node.naturalHeightAt = NOT_MEASURED;
+	if (node.extras) node.extras.intrinsicWidthAt = NOT_MEASURED;
+}
+
+function childrenChanged(parent: Element, index: number): DocumentHost | undefined {
+	const node = parent[layoutSymbol];
+	node.firstDirtyChild = Math.min(node.firstDirtyChild, index);
+	return invalidateLayout(parent);
+}
+
+const REPAINT_ONLY_STYLES: ReadonlySet<PropertyKey> = new Set([
+	"color",
+	"backgroundColor",
+	"bold",
+	"dim",
+	"italic",
+	"underline",
+	"inverse",
+	"strikethrough",
+	"borderColor",
+	"borderLeftColor",
+	"userSelect",
+	"textOverflow",
+]);
+
+export const styleChangedSymbol = Symbol("pi-tui.dom.styleChanged");
+
+const ownerSymbol = Symbol("pi-tui.dom.owner");
+
+interface OwnedStyle extends BoxStyle {
+	readonly [ownerSymbol]: Element;
+}
+
+const notifyingHandler: ProxyHandler<OwnedStyle> = {
+	set(target, key, value) {
+		if (!Object.is(Reflect.get(target, key), value)) {
+			Reflect.set(target, key, value);
+			target[ownerSymbol][styleChangedSymbol](key);
+		}
+		return true;
+	},
+	deleteProperty(target, key) {
+		if (Object.hasOwn(target, key)) {
+			Reflect.deleteProperty(target, key);
+			target[ownerSymbol][styleChangedSymbol](key);
+		}
+		return true;
+	},
+};
+
+function attachOwner(values: BoxStyle, element: Element): asserts values is OwnedStyle {
+	Object.defineProperty(values, ownerSymbol, { value: element });
 }
 
 function notifyingStyle(element: Element, values: BoxStyle): BoxStyle {
-	return new Proxy(values, {
-		set(target, key, value) {
-			if (!Object.is(Reflect.get(target, key), value)) {
-				Reflect.set(target, key, value);
-				requestRender(element);
-			}
-			return true;
-		},
-		deleteProperty(target, key) {
-			if (Object.hasOwn(target, key)) {
-				Reflect.deleteProperty(target, key);
-				requestRender(element);
-			}
-			return true;
-		},
-	});
+	attachOwner(values, element);
+	return new Proxy(values, notifyingHandler);
 }
 
-function detach(element: Element): void {
-	const parent = element.parent;
-	if (!parent) return;
-	const siblings = parent[layoutSymbol].children;
-	siblings.splice(siblings.indexOf(element), 1);
-	element[layoutSymbol].parent = null;
-	requestRender(parent);
+/** Takes the element out of its parent's children, and returns the host of the document it leaves, if any. */
+export function detach(element: Element): DocumentHost | undefined {
+	const node = element[layoutSymbol];
+	const parent = node.parent;
+	if (!parent) return undefined;
+	const siblings = ensureChildArray(parent);
+	const index = siblings.lastIndexOf(element);
+	siblings.splice(index, 1);
+	node.parent = null;
+	node.rect = EMPTY_RECT;
+	const host = childrenChanged(parent, index);
+	leaveTopLayerIfRemoved(rootOf(parent));
+	return host;
+}
+
+/** Puts an element without a parent at `index` among the box's children, and returns the host of its document. */
+export function insertChild(box: Box, element: Element, index: number): DocumentHost | undefined {
+	const node = box[layoutSymbol];
+	if (node.children === NO_CHILDREN) node.children = [element];
+	else ensureChildArray(box).splice(index, 0, element);
+	element[layoutSymbol].parent = box;
+	markContainsPolled(box, element);
+	return childrenChanged(box, index);
+}
+
+/**
+ * Puts distinct elements without a parent last among the box's children, and returns the host of its document. A box
+ * without an array of its own gets one of their exact size, since V8 leaves spare room in an array grown by pushing.
+ */
+export function appendChildren(box: Box, elements: readonly Element[]): DocumentHost | undefined {
+	const node = box[layoutSymbol];
+	const index = node.children.length;
+	if (node.children !== NO_CHILDREN) {
+		const children = ensureChildArray(box);
+		for (const element of elements) children.push(element);
+	} else if (elements.length > 0) {
+		node.children = elements.slice();
+	}
+	for (const element of elements) {
+		element[layoutSymbol].parent = box;
+		markContainsPolled(box, element);
+	}
+	return childrenChanged(box, index);
+}
+
+export function ensureChildArray(element: Element): Element[] {
+	const node = element[layoutSymbol];
+	if (node.children === NO_CHILDREN) node.children = [];
+	return node.children as Element[];
+}
+
+/** Records on the box and its ancestors that a polled leaf may be inside them, when `child` is or holds one. */
+export function markContainsPolled(box: Box, child: Element): void {
+	const { extras } = child[layoutSymbol];
+	if (!extras || (extras.layoutChanges !== "polled" && !extras.containsPolled)) return;
+	for (let node: Element | null = box; node && !node[layoutSymbol].extras?.containsPolled; node = node.parent) {
+		ensureExtras(node[layoutSymbol]).containsPolled = true;
+	}
 }
 
 function assertCanContain(box: Box, element: Element): void {
-	if (element[layoutSymbol].host) throw new Error("The document root cannot be moved");
-	for (let ancestor: Box | null = box; ancestor; ancestor = ancestor.parent) {
+	if (element[layoutSymbol].extras?.host) throw new Error("The document root cannot be moved");
+	if (element[layoutSymbol].inline) throw new Error("A Span can only be put in a TextBlock or a Span");
+	for (let ancestor: Element | null = box; ancestor; ancestor = ancestor.parent) {
 		if (ancestor === element) throw new Error("An element cannot be inserted into itself or its descendants");
 	}
 }
 
 export abstract class Element {
-	readonly [layoutSymbol]: LayoutNode = {
-		parent: null,
-		children: [],
-		hidden: false,
-		style: {},
-		rect: EMPTY_RECT,
-		clip: EMPTY_RECT,
-	};
-	readonly style: FlexItemStyle = notifyingStyle(this, this[layoutSymbol].style);
+	/** @internal */
+	declare readonly [hooksSymbol]?: LayoutHooks;
+	/** @internal */
+	readonly [layoutSymbol] = new LayoutNode();
+	readonly style: FlexItemStyle & CharStyle & Pick<BoxStyle, "userSelect"> = notifyingStyle(
+		this,
+		this[layoutSymbol].style,
+	);
 
-	get parent(): Box | null {
+	get parent(): Element | null {
 		return this[layoutSymbol].parent;
 	}
 
+	/**
+	 * The child elements, in one array that stays the same for the element's life and changes as they do, like the
+	 * live collection a browser returns.
+	 */
 	get children(): readonly Element[] {
-		return this[layoutSymbol].children;
+		return ensureChildArray(this);
 	}
 
 	/** Whether the element is the root of a document or inside one. */
@@ -159,23 +524,103 @@ export abstract class Element {
 	}
 
 	set hidden(hidden: boolean) {
-		if (this[layoutSymbol].hidden === hidden) return;
-		this[layoutSymbol].hidden = hidden;
-		requestRender(this);
+		const node = this[layoutSymbol];
+		if (node.hidden === hidden) return;
+		node.hidden = hidden;
+		invalidateLayout(this)?.requestRender();
 	}
 
 	remove(): void {
-		if (this[layoutSymbol].host) throw new Error("The document root cannot be removed");
-		detach(this);
+		if (this[layoutSymbol].extras?.host) throw new Error("The document root cannot be removed");
+		detach(this)?.requestRender();
+	}
+
+	/** Whether `other` is this element or inside it. */
+	contains(other: Element | null): boolean {
+		for (let element = other; element; element = element.parent) if (element === this) return true;
+		return false;
+	}
+
+	addEventListener<K extends keyof ElementEventMap<this>>(
+		type: K,
+		listener: (event: ElementEventMap<this>[K]) => void,
+		options?: ListenerOptions,
+	): void {
+		const extras = ensureExtras(this[layoutSymbol]);
+		extras.listeners ??= [];
+		addListener(extras.listeners, type as string, listener, options);
+	}
+
+	removeEventListener<K extends keyof ElementEventMap<this>>(
+		type: K,
+		listener: (event: ElementEventMap<this>[K]) => void,
+		options?: { readonly capture?: boolean },
+	): void {
+		const listeners = this[layoutSymbol].extras?.listeners;
+		if (listeners) removeListener(listeners, type as string, listener, options?.capture ?? false);
+	}
+
+	/**
+	 * Scrolls the closest ScrollView around the element so that the element shows, as a browser does for a vertical
+	 * scroller. "nearest", the default, scrolls only when the element does not show yet, and only as far as it takes.
+	 * An element that is not laid out yet is scrolled to after the next layout.
+	 */
+	scrollIntoView(options: { readonly block?: ScrollBlock } = {}): void {
+		const block = options.block ?? "nearest";
+		if (!scrollIntoViewNow(this, block)) {
+			const root = rootOf(this);
+			if (root[layoutSymbol].extras?.host) ensureExtras(root[layoutSymbol]).scrollRequest = { element: this, block };
+		}
+		hostOf(this)?.requestRender();
+	}
+
+	/** @internal */
+	[styleChangedSymbol](key: PropertyKey): void {
+		if (REPAINT_ONLY_STYLES.has(key)) {
+			hostOf(this)?.requestRender();
+			return;
+		}
+		this[layoutSymbol].firstDirtyChild = 0;
+		invalidateLayout(this)?.requestRender();
+	}
+
+	/**
+	 * The element's box in screen cells, as of the last layout. It is an empty rect at the origin while the element
+	 * is hidden, not laid out, or not in a document.
+	 */
+	getBoundingClientRect(): Rect {
+		const { width, height } = this[layoutSymbol].rect;
+		let x = 0;
+		let y = 0;
+		for (let element: Element = this; ; ) {
+			const node = element[layoutSymbol];
+			const { rect, hidden, parent, extras } = node;
+			if (rect === EMPTY_RECT || hidden) break;
+			x += rect.x;
+			y += rect.y;
+			if (node.topLayer) return { x, y, width, height };
+			if (!parent) {
+				if (extras?.host) return { x, y, width, height };
+				break;
+			}
+			if (parent instanceof ScrollView) y -= parent.scrollTop;
+			element = parent;
+		}
+		return { x: 0, y: 0, width: 0, height: 0 };
 	}
 }
 
 export class Box extends Element {
 	declare readonly style: BoxStyle;
+	/** @internal */
 	declare readonly [hooksSymbol]?: BoxHooks;
 
 	append(...elements: Element[]): void {
-		for (const element of elements) this.insertBefore(element, null);
+		for (const element of elements) assertCanContain(this, element);
+		for (const element of elements) detach(element)?.requestRender();
+		const distinct = elements.length < 2 || new Set(elements).size === elements.length;
+		const appended = distinct ? elements : elements.filter((element, index) => elements.lastIndexOf(element) === index);
+		appendChildren(this, appended)?.requestRender();
 	}
 
 	/** Insert `element` before `child`, or last when `child` is null, moving it out of its current parent. */
@@ -184,55 +629,153 @@ export class Box extends Element {
 		assertCanContain(this, element);
 		const children = this[layoutSymbol].children;
 		const before = child === element ? (children[children.indexOf(element) + 1] ?? null) : child;
-		detach(element);
-		children.splice(before === null ? children.length : children.indexOf(before), 0, element);
-		element[layoutSymbol].parent = this;
-		requestRender(this);
+		detach(element)?.requestRender();
+		insertChild(this, element, before === null ? children.length : children.indexOf(before))?.requestRender();
 	}
 
 	replaceChildren(...elements: Element[]): void {
 		for (const element of elements) assertCanContain(this, element);
 		const children = this[layoutSymbol].children;
-		for (const child of children) child[layoutSymbol].parent = null;
-		children.length = 0;
+		for (const child of children) {
+			child[layoutSymbol].parent = null;
+			child[layoutSymbol].rect = EMPTY_RECT;
+		}
+		if (children.length > 0) ensureChildArray(this).length = 0;
 		this.append(...elements);
-		requestRender(this);
+		childrenChanged(this, 0)?.requestRender();
+		leaveTopLayerIfRemoved(rootOf(this));
 	}
 }
 
+export const scrollMetricsSymbol = Symbol("pi-tui.dom.scrollMetrics");
+
+export interface ScrollMetrics {
+	/** The height of the content, padding included, as of the last layout. */
+	contentHeight: number;
+	/** The height the view shows the content in, as of the last layout. */
+	viewportHeight: number;
+	/** Whether the pointer is dragging the scroll bar. */
+	dragged: boolean;
+}
+
+export interface ScrollStyle extends BoxStyle {
+	/**
+	 * "auto", the default, keeps the last column inside the border for a scroll bar, as scrollbar-gutter: stable does,
+	 * and draws the bar there while the content is taller than the view. "none" keeps no column and draws no bar.
+	 */
+	scrollbarWidth?: "auto" | "none";
+	/**
+	 * "auto", the default, lets the wheel scroll the document's scrolling element when it is over a popover in which
+	 * nothing scrolls that way, as scroll chaining does in a browser. "contain" keeps the wheel over the view in it, as
+	 * overscroll-behavior: contain does, even when the view has nothing to scroll.
+	 */
+	overscrollBehavior?: "auto" | "contain";
+}
+
+/**
+ * A box that shows its children through a window it scrolls up and down, as a browser box with overflow-y: auto does.
+ * The wheel scrolls it, and its scroll bar can be dragged.
+ */
 export class ScrollView extends Box {
+	declare readonly style: ScrollStyle;
+	/** @internal */
 	override readonly [hooksSymbol]: ScrollHooks = {
 		contentWidth: (width) => this.contentWidth(width),
 		afterLayout: (contentHeight, viewportHeight) => this.afterLayout(contentHeight, viewportHeight),
 	};
+	/** @internal */
+	readonly [scrollMetricsSymbol]: ScrollMetrics = { contentHeight: 0, viewportHeight: 0, dragged: false };
 	private currentScrollTop = 0;
 
 	get scrollTop(): number {
 		return this.currentScrollTop;
 	}
 
+	/** Scrolling moves what the view shows over its content, which stays where it was laid out. */
 	set scrollTop(scrollTop: number) {
 		if (scrollTop === this.currentScrollTop) return;
 		this.currentScrollTop = scrollTop;
-		requestRender(this);
+		invalidateLayout(this)?.requestRender();
 	}
 
 	protected contentWidth(width: number): number {
-		return width;
+		return this[layoutSymbol].style.scrollbarWidth === "none" ? width : Math.max(0, width - 1);
 	}
 
 	protected afterLayout(contentHeight: number, viewportHeight: number): void {
+		const metrics = this[scrollMetricsSymbol];
+		metrics.contentHeight = contentHeight;
+		metrics.viewportHeight = viewportHeight;
 		this.currentScrollTop = Math.max(0, Math.min(this.currentScrollTop, contentHeight - viewportHeight));
 	}
 }
 
+export type ScrollBlock = "start" | "center" | "end" | "nearest";
+
+/** Scrolls the closest ScrollView around a laid-out element to show it; false when the element is not laid out. */
+export function scrollIntoViewNow(element: Element, block: ScrollBlock): boolean {
+	const node = element[layoutSymbol];
+	if (node.rect === EMPTY_RECT || node.hidden) return false;
+	let top = 0;
+	for (let child: Element = element; ; ) {
+		const { rect, parent } = child[layoutSymbol];
+		top += rect.y;
+		if (!parent || child[layoutSymbol].topLayer) return true;
+		if (parent instanceof ScrollView) {
+			const { contentHeight, viewportHeight } = parent[scrollMetricsSymbol];
+			const insets = insetsOf(parent[layoutSymbol].style);
+			const shown = viewportHeight - insets.top - insets.bottom;
+			const height = node.rect.height;
+			const current = parent.scrollTop;
+			const start = top - insets.top;
+			const end = start + height - shown;
+			const target =
+				block === "start"
+					? start
+					: block === "end"
+						? end
+						: block === "center"
+							? Math.round(start + height / 2 - shown / 2)
+							: current > start
+								? start
+								: current < end
+									? Math.min(start, end)
+									: current;
+			parent.scrollTop = Math.max(0, Math.min(contentHeight - viewportHeight, target));
+			return true;
+		}
+		if (parent[layoutSymbol].rect === EMPTY_RECT) return false;
+		child = parent;
+	}
+}
+
 export abstract class CellCanvas extends Element {
-	readonly [hooksSymbol]: CanvasHooks = {
+	/**
+	 * Whether the canvas calls requestLayout() whenever its measurements change. Any other canvas is measured again
+	 * at the start of every frame that may change it, and laid out again, with its ancestors, when a measurement
+	 * changed.
+	 */
+	static readonly reportsLayoutChanges: boolean = false;
+
+	/** @internal */
+	override readonly [hooksSymbol]: CanvasHooks = {
 		measureWidth: (width) => this.measureWidth(width),
 		measureHeight: (width) => this.measureHeight(width),
 		paint: (context) => this.paint(context),
 		beforeLayout: (rect) => this.beforeLayout(rect),
 	};
+
+	constructor() {
+		super();
+		if (!(new.target as typeof CellCanvas).reportsLayoutChanges) {
+			ensureExtras(this[layoutSymbol]).layoutChanges = "polled";
+		}
+	}
+
+	/** Measures and lays out the canvas again on the next frame, and asks its document for that frame. */
+	protected requestLayout(): void {
+		invalidateLayout(this)?.requestRender();
+	}
 
 	protected abstract measureWidth(width: number): number;
 	protected abstract measureHeight(width: number): number;

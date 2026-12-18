@@ -644,13 +644,15 @@ describe('server-v2 /api/v1 prompts', () => {
     const started = new Promise<void>((resolve) => { markStarted = resolve; });
     const gate = new Promise<void>((resolve) => { releaseGate = resolve; });
     let armed = true;
-    const hook = loop.hooks.onWillBeginStep.register('prompts-test-steer', async (_ctx, next) => {
-      if (armed) {
+    const hook = loop.addLoopHook({
+      id: 'prompts-test-steer',
+      point: 'step.starting',
+      hook: async () => {
+        if (!armed) return;
         armed = false;
         markStarted();
         await gate;
-      }
-      await next();
+      },
     });
     try {
       await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
@@ -854,7 +856,7 @@ describe('server-v2 /api/v1 prompts', () => {
     expect(opener).toMatchObject({ type: 'user_message', origin: { kind: 'user' }, metadata });
   });
 
-  it('updates session metadata for a bundled prompt routed to a non-main agent', async () => {
+  it('keeps session metadata unchanged for a bundled prompt routed to a non-main agent', async () => {
     const id = await createSession(home as string);
     await createMainAgent(id);
 
@@ -868,13 +870,17 @@ describe('server-v2 /api/v1 prompts', () => {
     const submitted = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
       content: [{ type: 'text', text: 'bundled side question' }],
       agent_id: child.agentId,
+      prompt_id: 'side-question',
       skills: [{ name: 'update-config' }],
     });
     expect(submitted.body.code).toBe(0);
+    const childLoop = lifecycle.handleOf(child.agentId)!.accessor.get(IAgentLoopService);
+    await childLoop.waitPrompt('side-question', 'settled');
+    expect(childLoop.history().some((message) => JSON.stringify(message.content).includes('bundled side question'))).toBe(true);
 
-    expect((await session.accessor.get(ISessionMetadata).read()).lastPrompt).toBe(
-      'bundled side question',
-    );
+    const meta = await session.accessor.get(ISessionMetadata).read();
+    expect(meta.lastPrompt).toBeUndefined();
+    expect(meta.title).toBeUndefined();
   });
 
   it('rejects a reused prompt_id live and after cold resume without changing metadata', async () => {

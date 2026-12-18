@@ -5,6 +5,7 @@ import type { TestHome } from '@moonshot-ai/testkit/fixtures';
 import type { FakeModel, TodoItem } from '@moonshot-ai/testkit/model';
 
 import type { Recording } from './replay';
+import type { ShutdownResult } from './desktop-shutdown';
 
 export const SURFACES = ['tui', 'acp', 'desktop', 'web'] as const;
 
@@ -67,8 +68,6 @@ const PROJECTS_ON_THE_WEB = {
 };
 const SESSION_IN_USE_ELSEWHERE = {
   acp: 'kimi acp has no "Session in use" prompt to retry from: it answers session/prompt with an error that names the other process, and the editor decides how to show it.',
-  desktop:
-    'Desktop hides the sessions kimi in a terminal creates until the user imports them from the List options menu of the sidebar, and the driver does not import them, so no scenario opens a session another process is running in Desktop.',
 };
 const NO_RELOAD_OVER_ACP =
   'ACP has no request to reload a session, and kimi acp does not publish /reload among its commands, so an editor that sends it gets "Unknown ACP command".';
@@ -153,10 +152,9 @@ const ONLY_THE_TERMINAL_UI_HAS_SHELL_MODE = {
   web: 'The web message input has no shell mode and the web UI cannot start a shell.',
 };
 const ONLY_DESKTOP_HAS_A_BROWSER = 'Only the Desktop app has a built-in browser that agents control, and only its settings have a Browser page that turns that control off.';
-const SERVER_STOPS_APART_ONLY_ON_THE_WEB = {
+const NO_SEPARATE_SERVER = {
   tui: 'The terminal UI runs the engine in its own process; stopping it closes the conversation too.',
   acp: 'An ACP editor starts the agent over stdio; stopping the agent closes the connection the editor sends prompts over.',
-  desktop: 'Desktop runs its server inside the app, so the server stops only when the app quits; restart() covers that.',
 };
 const FEEDBACK_IN_A_DIALOG = {
   tui: 'The driver does not drive the panel the terminal UI opens for /feedback yet.',
@@ -180,7 +178,19 @@ const PROVIDERS_IN_SETTINGS = {
   acp: 'An ACP editor only picks among the models the agent offers; ACP has no request that adds or deletes a provider.',
 };
 
+const WINDOWS_CONSOLE = {
+  absentBecause: ONLY_IN_A_SHELL,
+  unavailableOn: { linux: 'This action needs the Windows console.', darwin: 'This action needs the Windows console.' },
+} as const;
+
 export const VERBS = {
+  pasteWindowsImage: { on: ['tui'], ...WINDOWS_CONSOLE, checksInterface: false },
+  expectWindowsConsoleRestored: { on: ['tui'], ...WINDOWS_CONSOLE, checksInterface: true },
+  quoteReply: { on: ['desktop', 'web'], absentBecause: 'This interaction uses the graphical message input and its controls.', checksInterface: false },
+  cancelBusySend: { on: ['desktop', 'web'], absentBecause: 'This interaction uses the graphical message input and its controls.', checksInterface: true },
+  editPastedText: { on: ['desktop', 'web'], absentBecause: 'This interaction uses the graphical message input and its controls.', checksInterface: false },
+  pasteSessionLink: { on: ['desktop', 'web'], absentBecause: 'This interaction uses the graphical message input and its controls.', checksInterface: false },
+  followSessionLink: { on: ['desktop', 'web'], absentBecause: 'This interaction uses the graphical message input and its controls.', checksInterface: false },
   send: { on: SURFACES, checksInterface: false },
   pasteImage: {
     on: ['tui'],
@@ -258,6 +268,7 @@ export const VERBS = {
   archiveSession: { on: ['desktop', 'web'], absentBecause: NO_ARCHIVE, checksInterface: false },
   restoreSession: { on: ['desktop', 'web'], absentBecause: NO_ARCHIVE, checksInterface: false },
   expectSessions: { on: SURFACES, checksInterface: true },
+  expectSessionTarget: { on: ['desktop', 'web'], absentBecause: 'The window exposes the current session and identifies the rendered reply the user selected.', checksInterface: true },
   expectSessionBadge: { on: ['desktop', 'web'], absentBecause: NO_SESSION_BADGES, checksInterface: true },
   expectPermissionMenuLayout: { on: ['desktop', 'web'], absentBecause: NO_COMPOSER_MENU_LAYOUT, checksInterface: true },
   removeWorkspace: { on: ['desktop', 'web'], absentBecause: NO_PROJECT_LIST, checksInterface: false },
@@ -325,13 +336,14 @@ export const VERBS = {
   sendWithoutModel: { on: ['desktop', 'web'], absentBecause: PROVIDERS_IN_SETTINGS, checksInterface: true },
   sendWithoutSignIn: { on: ['desktop', 'web'], absentBecause: SIGN_IN_BEFORE_THE_FIRST_MESSAGE, checksInterface: true },
   sendWithoutProject: { on: ['web'], absentBecause: PROJECTS_ON_THE_WEB, checksInterface: true },
-  sendWhileInUse: { on: ['tui', 'web'], absentBecause: SESSION_IN_USE_ELSEWHERE, checksInterface: true },
-  retrySend: { on: ['tui', 'web'], absentBecause: SESSION_IN_USE_ELSEWHERE, checksInterface: false },
+  importCliSession: { on: ['desktop'], absentBecause: 'Only Desktop imports CLI sessions from the sidebar.', checksInterface: true },
+  sendWhileInUse: { on: ['tui', 'web', 'desktop'], absentBecause: SESSION_IN_USE_ELSEWHERE, checksInterface: true },
+  retrySend: { on: ['tui', 'web', 'desktop'], absentBecause: SESSION_IN_USE_ELSEWHERE, checksInterface: false },
   expectStartupFailure: { on: ['desktop'], absentBecause: ONLY_DESKTOP_STARTS_A_LOCAL_SERVER, checksInterface: true },
   retryConnection: { on: ['desktop'], absentBecause: ONLY_DESKTOP_STARTS_A_LOCAL_SERVER, checksInterface: false },
-  stopServer: { on: ['web'], absentBecause: SERVER_STOPS_APART_ONLY_ON_THE_WEB, checksInterface: false },
-  startServer: { on: ['web'], absentBecause: SERVER_STOPS_APART_ONLY_ON_THE_WEB, checksInterface: false },
-  sendWithoutServer: { on: ['web'], absentBecause: SERVER_STOPS_APART_ONLY_ON_THE_WEB, checksInterface: true },
+  stopServer: { on: ['desktop', 'web'], absentBecause: NO_SEPARATE_SERVER, checksInterface: false },
+  startServer: { on: ['desktop', 'web'], absentBecause: NO_SEPARATE_SERVER, checksInterface: false },
+  sendWithoutServer: { on: ['desktop', 'web'], absentBecause: NO_SEPARATE_SERVER, checksInterface: true },
   signIn: { on: SURFACES, checksInterface: false },
   signOut: { on: SURFACES, checksInterface: false },
   sendFeedback: { on: ['desktop', 'web'], absentBecause: FEEDBACK_IN_A_DIALOG, checksInterface: true },
@@ -610,8 +622,19 @@ export const PERMISSION_MODE_NAMES: Readonly<Record<PermissionMode, string>> = {
   auto: 'Never Ask',
 };
 
+export interface Control<T> {
+  readonly against: T;
+}
+
 interface VerbSignatures {
+  quoteReply(word: string, text: string): Promise<void>;
+  cancelBusySend(): Promise<void>;
+  editPastedText(original: string, edited: string, preview: string): Promise<void>;
+  pasteSessionLink(title: string, text: string): Promise<void>;
+  followSessionLink(title: string): Promise<void>;
   send(text: string): Promise<void>;
+  expectWindowsConsoleRestored(): Promise<void>;
+  pasteWindowsImage(text: string, width: number, height: number): Promise<void>;
   pasteImage(path: string, text: string): Promise<void>;
   mention(path: string, text: string): Promise<void>;
   attach(path: string, text: string): Promise<void>;
@@ -621,16 +644,16 @@ interface VerbSignatures {
   steer(text: string): Promise<void>;
   steerQueued(): Promise<void>;
   background(): Promise<void>;
-  expectTask(expectation: TaskExpectation): Promise<void>;
+  expectTask(expectation: TaskExpectation, control?: Control<readonly string[]>): Promise<void>;
   openTask(description: string): Promise<void>;
-  expectTaskPanel(expectation: TaskPanelExpectation): Promise<void>;
-  expectSubagents(agents: readonly SubagentExpectation[]): Promise<void>;
+  expectTaskPanel(expectation: TaskPanelExpectation, control?: Control<readonly string[]>): Promise<void>;
+  expectSubagents(agents: readonly SubagentExpectation[], control?: Control<readonly SubagentExpectation[]>): Promise<void>;
   setSwarmMode(state: SwarmModeState): Promise<void>;
   expectSwarm(description: string, members: readonly SwarmMemberStatus[]): Promise<void>;
-  expectSubagentConversation(description: string, conversation: SubagentConversation): Promise<void>;
+  expectSubagentConversation(description: string, conversation: SubagentConversation, control?: Control<readonly string[]>): Promise<void>;
   expectComposerLayout(): Promise<void>;
-  expectTurnChanges(files: TurnChanges): Promise<void>;
-  expectGitChanges(files: GitChanges): Promise<void>;
+  expectTurnChanges(files: TurnChanges, control?: Control<TurnChanges>): Promise<void>;
+  expectGitChanges(files: GitChanges, control?: Control<GitChanges>): Promise<void>;
   stopTask(description: string): Promise<void>;
   approve(options?: ApproveOptions): Promise<void>;
   reject(): Promise<void>;
@@ -639,7 +662,7 @@ interface VerbSignatures {
   approvePlan(approach?: string): Promise<void>;
   revisePlan(feedback: string): Promise<void>;
   rejectPlanAndExit(): Promise<void>;
-  expectPlanReview(text: string): Promise<void>;
+  expectPlanReview(text: string, control?: Control<readonly string[]>): Promise<void>;
   answer(option: string): Promise<void>;
   answerOther(text: string): Promise<void>;
   dismissQuestion(): Promise<void>;
@@ -672,7 +695,8 @@ interface VerbSignatures {
   deleteSession(title: string): Promise<void>;
   archiveSession(title: string): Promise<void>;
   restoreSession(title: string): Promise<void>;
-  expectSessions(titles: readonly string[]): Promise<void>;
+  expectSessions(titles: readonly string[], control?: Control<readonly string[]>): Promise<void>;
+  expectSessionTarget(reply: string, sessionId: string, replyId?: string): Promise<void>;
   expectSessionBadge(title: string, badge: SessionBadge): Promise<void>;
   expectPermissionMenuLayout(expectation?: PermissionMenuLayoutExpectation): Promise<void>;
   removeWorkspace(): Promise<void>;
@@ -680,7 +704,7 @@ interface VerbSignatures {
   compact(): Promise<void>;
   resize(size: WindowSize): Promise<void>;
   reloadPage(): Promise<void>;
-  expectTranscript(text: string): Promise<void>;
+  expectTranscript(text: string, expectedCount?: 0 | 1): Promise<void>;
   exit(): Promise<void>;
   expectTerminalRestored(): Promise<void>;
   openSession(title: string): Promise<void>;
@@ -718,13 +742,14 @@ interface VerbSignatures {
   startGoal(objective: string): Promise<void>;
   controlGoal(action: GoalAction): Promise<void>;
   expectGoal(state: GoalState): Promise<void>;
-  expectTodos(todos: readonly TodoItem[]): Promise<void>;
+  expectTodos(todos: readonly TodoItem[], control?: Control<readonly TodoItem[]>): Promise<void>;
   addProvider(provider: CustomProvider): Promise<void>;
   editProvider(name: string, change: ProviderEdit): Promise<void>;
   deleteProvider(name: string): Promise<void>;
   sendWithoutModel(text: string): Promise<void>;
   sendWithoutSignIn(text: string): Promise<void>;
   sendWithoutProject(text: string): Promise<void>;
+  importCliSession(title: string): Promise<void>;
   sendWhileInUse(text: string, holder: string): Promise<void>;
   retrySend(): Promise<void>;
   expectStartupFailure(reason: string): Promise<void>;
@@ -750,7 +775,7 @@ export type SecondClientVerb = (typeof SECOND_CLIENT_VERBS)[number];
 
 export type SecondClient = Pick<Actions, SecondClientVerb>;
 
-export const SECOND_TERMINAL_VERBS = [...SECOND_CLIENT_VERBS, 'exit'] as const satisfies readonly Verb[];
+export const SECOND_TERMINAL_VERBS = [...SECOND_CLIENT_VERBS, 'exit', 'newSession', 'openSession'] as const satisfies readonly Verb[];
 
 export type SecondTerminalVerb = (typeof SECOND_TERMINAL_VERBS)[number];
 
@@ -763,6 +788,17 @@ export interface SecondClientDriver extends SecondClient {
 }
 
 export type Diagnostic = { readonly name: string; readonly body: string } | { readonly name: string; readonly path: string };
+
+export class UnexpectedTranscriptText extends Error {
+  readonly text: string;
+  readonly count: number;
+
+  constructor(text: string, count: number, details: string) {
+    super(`expectTranscript() expected no occurrences of ${JSON.stringify(text)}, found ${count}.\n${details}`);
+    this.text = text;
+    this.count = count;
+  }
+}
 
 export class StartupFailure extends Error {
   readonly diagnostics: readonly Diagnostic[];
@@ -804,6 +840,7 @@ export interface SurfaceControls {
   frame(): Promise<Frame>;
   close(): Promise<void>;
   quitDuringTurn(): Promise<void>;
+  finishShutdown?(): Promise<ShutdownResult | undefined>;
   kill(): Promise<void>;
   processId(): number | undefined;
   networkViolations(): Promise<readonly string[]>;
@@ -872,4 +909,6 @@ export interface SurfaceLaunch {
   readonly withoutProject?: true;
   readonly serverFolderTaken?: true;
   readonly secondTerminal?: true;
+  readonly windowsConsole?: true;
+  readonly windowsClipboard?: string;
 }

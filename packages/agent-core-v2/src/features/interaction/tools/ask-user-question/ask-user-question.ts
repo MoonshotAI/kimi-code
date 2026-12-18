@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { createDecorator } from '#/_base/di/instantiation';
-import { type AgentTool } from '#/tool/toolContract';
+import { type NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
 
 const QuestionOptionSchema = z.object({
   label: z
@@ -88,7 +88,7 @@ export const AskUserQuestionInputSchema: z.ZodType<AskUserQuestionInput> =
     { error: QUESTION_UNIQUENESS_MESSAGE },
   );
 
-export interface IAskUserQuestionTool extends AgentTool<AskUserQuestionInput> {
+export interface IAskUserQuestionTool extends NativeAgentTool<AskUserQuestionInput> {
   readonly _serviceBrand: undefined;
 }
 export const IAskUserQuestionTool = createDecorator<IAskUserQuestionTool>('askUserQuestionTool');

@@ -80,6 +80,11 @@ describe('Event public types', () => {
     >();
   });
 
+  it('narrows compaction schedule changes by type', () => {
+    expectTypeOf<EventByType<'compaction.schedule_changed'>['promptId']>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<EventByType<'compaction.schedule_changed'>['instruction']>().toEqualTypeOf<string | undefined>();
+  });
+
   it('exposes optional session scope on approval responses', () => {
     expectTypeOf<ApprovalResponse['scope']>().toEqualTypeOf<'session' | undefined>();
   });
@@ -119,6 +124,7 @@ describe('Event public types', () => {
         case 'tool.call.delta':
         case 'tool.call.started':
         case 'tool.updated':
+        case 'auto_review.decision':
         case 'shell.output':
         case 'shell.started':
         case 'shell.completed':
@@ -133,6 +139,7 @@ describe('Event public types', () => {
         case 'subagent.cancelled':
         case 'compaction.started':
         case 'compaction.blocked':
+        case 'compaction.schedule_changed':
         case 'compaction.cancelled':
         case 'compaction.completed':
         case 'task.started':

@@ -19,8 +19,6 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       status: ref({ cwd: '/workspace' }),
       controlGoal: vi.fn(),
       togglePlanMode: vi.fn(),
-      cancelTask,
-      dismissQuestion: vi.fn(),
     }),
   };
 });
@@ -31,6 +29,7 @@ vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
     ...actual,
     useConfirmDialog: () => ({ confirm: vi.fn(), isConfirmOpen: ref(false) }),
     useAppDialogs: () => ({ anyOverlayOpen: ref(false) }),
+    useTaskActions: () => ({ ...actual.useTaskActions(), cancelTask }),
   };
 });
 

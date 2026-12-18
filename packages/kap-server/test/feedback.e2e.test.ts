@@ -110,6 +110,7 @@ it('wires feedbackProxy and export lock counters through upload telemetry, keeps
     switchManagedWorkspace: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
     resolveTokenProvider: () => ({ getAccessToken: async () => token }),
     getCachedAccessToken: async () => token,
+    getTelemetryIdentity: async () => null,
     getRegion: () => 'mainland-cn',
     getRegionAsync: async () => 'mainland-cn',
   };
@@ -230,6 +231,7 @@ it('fails closed without direct requests when system proxy resolution rejects', 
     switchManagedWorkspace: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
     resolveTokenProvider: () => ({ getAccessToken: async () => token }),
     getCachedAccessToken: async () => token,
+    getTelemetryIdentity: async () => null,
     getRegion: () => 'mainland-cn',
     getRegionAsync: async () => 'mainland-cn',
   };
@@ -328,6 +330,7 @@ it.each([
       switchManagedWorkspace: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
       resolveTokenProvider: () => ({ getAccessToken: async () => token }),
       getCachedAccessToken: async () => token,
+      getTelemetryIdentity: async () => null,
       getRegion: () => 'mainland-cn',
       getRegionAsync: async () => 'mainland-cn',
     };
@@ -455,8 +458,8 @@ type = "openai"
 base_url = "${managedBaseUrl}"
 api_key = "test-model-key"
 
-[secondary_model]
-default_model = "alternate"
+[secondary_model.models]
+alternate = ""
 `);
     const oauth: IOAuthService = {
       _serviceBrand: undefined,
@@ -479,6 +482,7 @@ default_model = "alternate"
         },
       }),
       getCachedAccessToken: async () => signedIn ? token : undefined,
+      getTelemetryIdentity: async () => null,
       getRegion: () => 'mainland-cn',
       getRegionAsync: async () => 'mainland-cn',
     };
@@ -1547,7 +1551,7 @@ default_model = "alternate"
 
   function delegate(background = false): ReplyStep {
     return agent(
-      { description: 'Review example', prompt: 'Review the example.', run_in_background: background },
+      { description: 'Review example', prompt: 'Review the example.', model: 'alternate', run_in_background: background },
       { id: 'delegate', text: 'I will consult a helper.' },
     );
   }

@@ -1,6 +1,6 @@
 import { held, say, todoList } from '@moonshot-ai/testkit/model';
 
-import { expect, selfTest } from '../support/scenario';
+import { expect, observedMismatch, selfTest } from '../support/scenario';
 
 const STARTED = [
   { title: 'Read the spec', status: 'in_progress' },
@@ -47,9 +47,9 @@ selfTest('expectTodos', {
         await expect(product.expectTodos([HALFWAY[0], { title: 'Write the code', status: 'done' }, HALFWAY[2]])).rejects.toThrow(
           'expectTodos() wanted the to-do list "Read the spec" done, "Write the code" done, "Run the tests" pending, but',
         );
-        await expect(product.expectTodos([HALFWAY[0], HALFWAY[1], { title: 'Ship it', status: 'pending' }])).rejects.toThrow(
-          'expectTodos() wanted the to-do list "Read the spec" done, "Write the code" in_progress, "Ship it" pending, but',
-        );
+        await expect(
+          product.expectTodos([HALFWAY[0], HALFWAY[1], { title: 'Ship it', status: 'pending' }], { against: HALFWAY }),
+        ).rejects.toMatchObject(observedMismatch('expectTodos() wanted the to-do list "Read the spec" done, "Write the code" in_progress, "Ship it" pending, but'));
         await expect(product.expectTodos([])).rejects.toThrow('expectTodos() wanted no to-do list, but');
         await product.expectTodos(HALFWAY);
         expect(model.requests('main')).toHaveLength(2);

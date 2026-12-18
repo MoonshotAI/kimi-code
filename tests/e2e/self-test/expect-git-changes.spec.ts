@@ -1,6 +1,6 @@
 import { bash, edit, say, write } from '@moonshot-ai/testkit/model';
 
-import { expect, selfTest } from '../support/scenario';
+import { expect, observedMismatch, selfTest } from '../support/scenario';
 
 const WORKSPACE = { 'README.md': '# Demo\nOld intro line.\n', 'legacy.txt': 'one\ntwo\n', 'src/index.ts': "export * from './greet';\n" };
 const GREET = 'export const greet = "Hi";\n';
@@ -50,11 +50,15 @@ selfTest('expectGitChanges', {
         await product.setPermissionMode('yolo');
         await product.send('Add a greeter, refresh the intro and drop the legacy file.');
         await product.waitIdle();
-        await expect(product.expectGitChanges({ ...CHANGED, 'README.md': { status: 'added', added: ['New intro line.'] } })).rejects.toThrow('but it shows "3 files" listing');
-        await expect(product.expectGitChanges({})).rejects.toThrow('but it shows "3 files" listing');
         await expect(
-          product.expectGitChanges({ ...CHANGED, 'README.md': { status: 'modified', added: ['Newer intro line.'], removed: ['Old intro line.'] } }),
-        ).rejects.toThrow('opened the Changes diff of "README.md", which shows:');
+          product.expectGitChanges({ ...CHANGED, 'README.md': { status: 'added', added: ['New intro line.'] } }, { against: CHANGED }),
+        ).rejects.toMatchObject(observedMismatch('but it shows "3 files" listing'));
+        await expect(
+          product.expectGitChanges({}, { against: CHANGED }),
+        ).rejects.toMatchObject(observedMismatch('but it shows "3 files" listing'));
+        await expect(
+          product.expectGitChanges({ ...CHANGED, 'README.md': { status: 'modified', added: ['Newer intro line.'], removed: ['Old intro line.'] } }, { against: CHANGED }),
+        ).rejects.toMatchObject(observedMismatch('opened the Changes diff of "README.md", which shows:'));
         await product.expectGitChanges(CHANGED);
         await workspace.expectFile('README.md', '# Demo\nNew intro line.\n');
         await workspace.expectFile('src/greet.ts', GREET);

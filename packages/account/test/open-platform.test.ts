@@ -17,12 +17,12 @@ function makeModelsResponse(): Response {
     JSON.stringify({
       data: [
         {
-          id: 'kimi-k2-0712-preview',
+          id: 'kimi-k2-test',
           context_length: 256000,
           supports_reasoning: true,
           supports_image_in: true,
           supports_video_in: true,
-          display_name: 'Kimi K2 0712 Preview',
+          display_name: 'Kimi K2 Test',
         },
         {
           id: 'kimi-k2-lite',
@@ -76,12 +76,12 @@ describe('fetchOpenPlatformModels', () => {
 
     expect(models).toHaveLength(3);
     expect(models[0]).toMatchObject({
-      id: 'kimi-k2-0712-preview',
+      id: 'kimi-k2-test',
       contextLength: 256000,
       supportsReasoning: true,
       supportsImageIn: true,
       supportsVideoIn: true,
-      displayName: 'Kimi K2 0712 Preview',
+      displayName: 'Kimi K2 Test',
     });
     expect(models[1]?.supportsToolUse).toBe(false);
     expect(models[2]?.id).toBe('non-kimi-model');
@@ -129,13 +129,13 @@ describe('filterModelsByPrefix', () => {
   it('filters by allowedPrefixes when present', () => {
     const platform = getOpenPlatformById('moonshot-cn')!;
     const models = [
-      { id: 'kimi-k2-0712-preview', contextLength: 256000, supportsReasoning: true, supportsImageIn: true, supportsVideoIn: true },
+      { id: 'kimi-k2-test', contextLength: 256000, supportsReasoning: true, supportsImageIn: true, supportsVideoIn: true },
       { id: 'gpt-4', contextLength: 1000, supportsReasoning: false, supportsImageIn: false, supportsVideoIn: false },
     ];
 
     const filtered = filterModelsByPrefix(models as unknown as import('../src/managed-kimi-code').ManagedKimiCodeModelInfo[], platform);
     expect(filtered).toHaveLength(1);
-    expect(filtered[0]?.id).toBe('kimi-k2-0712-preview');
+    expect(filtered[0]?.id).toBe('kimi-k2-test');
   });
 
   it('returns all models when allowedPrefixes is absent', () => {
@@ -258,7 +258,7 @@ describe('applyOpenPlatformConfig', () => {
     };
     const platform = getOpenPlatformById('moonshot-cn')!;
     const models = [
-      { id: 'kimi-k2-0712-preview', contextLength: 256000, supportsReasoning: true, supportsImageIn: true, supportsVideoIn: true, displayName: 'Kimi K2' },
+      { id: 'kimi-k2-test', contextLength: 256000, supportsReasoning: true, supportsImageIn: true, supportsVideoIn: true, displayName: 'Kimi K2' },
       { id: 'kimi-k2-lite', contextLength: 128000, supportsReasoning: false, supportsImageIn: false, supportsVideoIn: false },
     ];
 
@@ -271,7 +271,7 @@ describe('applyOpenPlatformConfig', () => {
     });
 
     expect(result).toEqual({
-      defaultModel: 'moonshot-cn/kimi-k2-0712-preview',
+      defaultModel: 'moonshot-cn/kimi-k2-test',
       defaultThinking: true,
     });
 
@@ -280,14 +280,14 @@ describe('applyOpenPlatformConfig', () => {
       baseUrl: 'https://api.moonshot.cn/v1',
       apiKey: 'sk-test',
     });
-    expect(config.models?.['moonshot-cn/kimi-k2-0712-preview']).toMatchObject({
+    expect(config.models?.['moonshot-cn/kimi-k2-test']).toMatchObject({
       provider: 'moonshot-cn',
-      model: 'kimi-k2-0712-preview',
+      model: 'kimi-k2-test',
       maxContextSize: 256000,
       capabilities: ['thinking', 'image_in', 'video_in', 'tool_use'],
       displayName: 'Kimi K2',
     });
-    expect(config.defaultModel).toBe('moonshot-cn/kimi-k2-0712-preview');
+    expect(config.defaultModel).toBe('moonshot-cn/kimi-k2-test');
     expect(config.thinking?.enabled).toBe(true);
     expect(config.services).toBeUndefined();
   });
@@ -304,7 +304,7 @@ describe('applyOpenPlatformConfig', () => {
     };
     const platform = getOpenPlatformById('moonshot-cn')!;
     const models = [
-      { id: 'kimi-k2-0712-preview', contextLength: 256000, supportsReasoning: true, supportsImageIn: true, supportsVideoIn: true },
+      { id: 'kimi-k2-test', contextLength: 256000, supportsReasoning: true, supportsImageIn: true, supportsVideoIn: true },
     ];
 
     applyOpenPlatformConfig(config, {
@@ -325,9 +325,9 @@ describe('applyOpenPlatformConfig', () => {
         'moonshot-cn': { type: 'kimi', baseUrl: 'https://api.moonshot.cn/v1', apiKey: 'sk-old' },
       },
       models: {
-        'moonshot-cn/kimi-k2-0712-preview': {
+        'moonshot-cn/kimi-k2-test': {
           provider: 'moonshot-cn',
-          model: 'kimi-k2-0712-preview',
+          model: 'kimi-k2-test',
           maxContextSize: 256000,
           maxOutputSize: 8192,
           supportEfforts: ['low', 'high'],
@@ -337,7 +337,7 @@ describe('applyOpenPlatformConfig', () => {
     const platform = getOpenPlatformById('moonshot-cn')!;
     const models = [
       {
-        id: 'kimi-k2-0712-preview',
+        id: 'kimi-k2-test',
         contextLength: 256000,
         supportsReasoning: true,
         supportsImageIn: true,
@@ -353,7 +353,7 @@ describe('applyOpenPlatformConfig', () => {
       credential: { apiKey: 'sk-new' },
     });
 
-    const alias = config.models?.['moonshot-cn/kimi-k2-0712-preview'];
+    const alias = config.models?.['moonshot-cn/kimi-k2-test'];
     expect(alias?.['maxOutputSize']).toBe(8192);
     expect(alias?.['supportEfforts']).toBeUndefined();
   });
@@ -364,9 +364,9 @@ describe('applyOpenPlatformConfig', () => {
         'moonshot-cn': { type: 'kimi', baseUrl: 'https://api.moonshot.cn/v1', apiKey: 'sk-old' },
       },
       models: {
-        'moonshot-cn/kimi-k2-0712-preview': {
+        'moonshot-cn/kimi-k2-test': {
           provider: 'moonshot-cn',
-          model: 'kimi-k2-0712-preview',
+          model: 'kimi-k2-test',
           maxContextSize: 256000,
           overrides: { supportEfforts: ['low'] },
         } as Record<string, unknown>,
@@ -375,7 +375,7 @@ describe('applyOpenPlatformConfig', () => {
     const platform = getOpenPlatformById('moonshot-cn')!;
     const models = [
       {
-        id: 'kimi-k2-0712-preview',
+        id: 'kimi-k2-test',
         contextLength: 256000,
         supportsReasoning: true,
         supportsImageIn: false,
@@ -392,7 +392,7 @@ describe('applyOpenPlatformConfig', () => {
       credential: { apiKey: 'sk-new' },
     });
 
-    const alias = config.models?.['moonshot-cn/kimi-k2-0712-preview'];
+    const alias = config.models?.['moonshot-cn/kimi-k2-test'];
     expect(alias?.['supportEfforts']).toEqual(['low', 'high']);
     expect(alias?.['overrides']).toEqual({ supportEfforts: ['low'] });
   });
@@ -402,7 +402,7 @@ describe('applyOpenPlatformConfig', () => {
     const platform = getOpenPlatformById('moonshot-cn')!;
     const models = [
       {
-        id: 'kimi-k2-0712-preview',
+        id: 'kimi-k2-test',
         contextLength: 256000,
         supportsReasoning: true,
         supportsImageIn: false,
@@ -427,7 +427,7 @@ describe('applyOpenPlatformConfig', () => {
     const platform = getOpenPlatformById('moonshot-cn')!;
     const models = [
       {
-        id: 'kimi-k2-0712-preview',
+        id: 'kimi-k2-test',
         contextLength: 256000,
         supportsReasoning: true,
         supportsImageIn: false,
@@ -453,12 +453,7 @@ describe('applyOpenPlatformConfig', () => {
         'moonshot-cn': {
           type: 'openai',
           baseUrl: 'https://registry.example.test/v1',
-          apiKey: 'sk-registry',
-          source: {
-            kind: 'apiJson',
-            url: 'https://registry.example.test/api.json',
-            apiKey: 'sk-registry',
-          },
+          registry: 'registry-example-test',
         },
       },
     };
@@ -481,7 +476,7 @@ describe('applyOpenPlatformConfig', () => {
       credential: { apiKey: 'sk-registry' },
     });
 
-    expect(config.providers['moonshot-cn']).not.toHaveProperty('source');
+    expect(config.providers['moonshot-cn']).not.toHaveProperty('registry');
   });
 
   it('persists the apiKeyEnv declaration instead of a resolved secret and keeps hand-written fields', () => {

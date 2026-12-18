@@ -257,4 +257,22 @@ defineExpose({ el: menuEl });
     max-width: 45%;
   }
 }
+
+.slash-menu.is-sheet .slash-scroll {
+  max-height: calc(var(--app-height, 100dvh) * 0.52);
+}
+
+@media (max-width: 520px) {
+  .slash-menu.is-sheet .slash-item:not(.is-skill) {
+    flex-direction: row;
+    align-items: baseline;
+    gap: var(--space-2);
+  }
+  .slash-menu.is-sheet .slash-item .slash-name {
+    max-width: 45%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
 </style>

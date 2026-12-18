@@ -23,7 +23,7 @@ import { buildDaemonFileUrl, parseDaemonFileUrl } from '#/agent/media/mediaRef';
 import { sniffImageDimensions } from '#/agent/media/file-type';
 import { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
 import { IImageLimitsService } from '#/agent/media/imageLimits';
-import { mcpResultToExecutableOutput } from '#/agent/mcp/output';
+import { mcpResultToToolResultData } from '#/features/mcp/agent/output';
 import type { ImageUploader, VideoUploader } from '#/features/providerCatalog/catalog/model/media';
 import type { Model } from '#/features/providerCatalog/catalog/model/catalog';
 import type { LlmFiles, LlmCredentialProvider, LlmRequest } from '@moonshot-ai/core/llm/request';
@@ -51,7 +51,7 @@ import { IBlobStore } from '#/persistence/interface/blobStore';
 import { ISessionContext, makeSessionContext } from '#/session/sessionContext/sessionContext';
 
 import { registerStateServices } from '../../state/stubs';
-import { stubImageLimits } from './stubs';
+import { mp4WithDuration, stubImageLimits } from './stubs';
 import { createStaticCredentialProvider } from '#human/credentials/credentials';
 import { ImageUploadUnsupportedError } from '#/features/providerCatalog/catalog/errors';
 import { ProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
@@ -1131,7 +1131,7 @@ describe('AgentMediaResolverService remote image localization', () => {
     const store = diskStore();
     const res = resolver(new Map(), sessionDir, store);
     const toolName = 'mcp__canva__generate_image';
-    const result = await mcpResultToExecutableOutput({
+    const result = await mcpResultToToolResultData({
       isError: false,
       content: [{ type: 'resource_link', uri: remoteUrl, name: 'pet.png', mimeType: 'image/png' }],
     }, toolName, { attachmentStore: store, providerType: 'kimi' });
@@ -1257,7 +1257,7 @@ describe('AgentMediaResolverService image upload', () => {
     );
     const screenshot = await new Jimp({ width: 1600, height: 900, color: 0x3366ccff }).getBuffer('image/png');
     const toolName = 'mcp__example__screenshot';
-    const result = await mcpResultToExecutableOutput({
+    const result = await mcpResultToToolResultData({
       isError: false,
       content: [{ type: 'image', mimeType: 'image/png', data: screenshot.toString('base64') }],
     }, toolName, { attachmentStore: mediaStore, providerType: 'kimi' });
@@ -1676,6 +1676,79 @@ describe('AgentMediaResolverService image upload', () => {
     expect(upload2).not.toHaveBeenCalled();
   });
 
+  it('reports file_uploaded with basename hash and provider file id only on actual uploads', async () => {
+    const track2 = vi.fn();
+    const mockTelemetry = { track2 } as unknown as ITelemetryService;
+    const files = new Map([
+      ['f_img', { name: 'shots\\login screen.png', bytes: PNG_BYTES }],
+      ['f_vid', { name: 'videos/demo.mp4', bytes: VIDEO_BYTES }],
+      ['f_fail', { name: 'fail.png', bytes: PNG_BYTES }],
+    ]);
+    const blobs = blobStore();
+    const res = new AgentMediaResolverService(
+      fileService(files),
+      blobs,
+      mockTelemetry,
+      new AgentStateService(),
+      stubMediaStore(),
+      stubDispatcher,
+      stubScopeContext,
+      localEnvironment,
+      new AgentBlobServiceImpl(blobs, stubScopeContext),
+      stubImageLimits(),
+      stubSessionContext,
+    );
+    const req = requester({
+      uploadImage: vi.fn(async (): Promise<ImageURLPart> => msImagePart('img-1')),
+      uploadVideo: vi.fn(async (): Promise<VideoURLPart> => msPart('vid-1')),
+    });
+    const messages = [
+      imageMessage(buildDaemonFileUrl('f_img')),
+      videoMessage(buildDaemonFileUrl('f_vid')),
+    ];
+
+    await resolveMedia(res, messages, req);
+    await resolveMedia(res, messages, req);
+
+    const sha256 = (name: string) => createHash('sha256').update(name).digest('hex');
+    const uploads = track2.mock.calls.filter(([event]) => event === 'file_uploaded');
+    expect(uploads).toEqual([
+      [
+        'file_uploaded',
+        {
+          file_id: 'img-1',
+          file_name_hash: sha256('login screen.png'),
+          media_kind: 'image',
+          mime_type: 'image/png',
+          size_bytes: PNG_BYTES.length,
+        },
+      ],
+      [
+        'file_uploaded',
+        {
+          file_id: 'vid-1',
+          file_name_hash: sha256('demo.mp4'),
+          media_kind: 'video',
+          mime_type: 'video/mp4',
+          size_bytes: VIDEO_BYTES.length,
+        },
+      ],
+    ]);
+    expect(JSON.stringify(uploads)).not.toContain('shots');
+    expect(JSON.stringify(uploads)).not.toContain('videos');
+
+    await resolveMedia(
+      res,
+      [imageMessage(buildDaemonFileUrl('f_fail'))],
+      requester({
+        uploadImage: vi.fn(async (): Promise<ImageURLPart> => {
+          throw new Error('files endpoint unavailable');
+        }),
+      }),
+    );
+    expect(track2.mock.calls.filter(([event]) => event === 'file_uploaded')).toHaveLength(2);
+  });
+
   it('falls back to the inline base64 part when the upload fails for a non-auth reason', async () => {
     const upload = vi.fn(async (): Promise<ImageURLPart> => {
       throw new Error('files endpoint unavailable');
@@ -2092,6 +2165,159 @@ describe('AgentMediaResolverService request media budget', () => {
 
     const again = await resolveMedia(res, [videoMessage(buildDaemonFileUrl('v1'))], req);
     expect(again[0]!.content[0]).toEqual(msPart('prov-1'));
+  });
+});
+
+describe('AgentMediaResolverService video duration budget', () => {
+  async function videoFiles(entries: Array<[string, number]>): Promise<Map<string, { name: string; bytes: Buffer }>> {
+    const files = new Map(entries.map(([id, seconds]) => [id, { name: `${id}.mp4`, bytes: mp4WithDuration(seconds) }]));
+    for (const [id, file] of files) await plantCanonical(id, '.mp4', file.bytes);
+    return files;
+  }
+
+  function videoWarnings(events: readonly Event2[]): Event2[] {
+    return events.filter((event) => event.type === 'warning');
+  }
+
+  it('allows 500 seconds exactly and omits a single longer video with split guidance', async () => {
+    const upload = vi.fn(async (): Promise<VideoURLPart> => msPart(`prov-${String(upload.mock.calls.length)}`));
+    const files = await videoFiles([['exact', 500], ['long', 561]]);
+    const longPath = join(sessionDir, 'media', 'long.mp4');
+    const events: Event2[] = [];
+    const res = resolver(files, sessionDir, undefined, events);
+    const req = requester({ uploadVideo: upload });
+
+    const exact = await resolveMedia(res, [videoMessage(buildDaemonFileUrl('exact'))], req);
+    expect(exact[0]!.content.map((part) => part.type)).toEqual(['text', 'video_url', 'text']);
+    expect(videoWarnings(events)).toEqual([]);
+
+    const over = await resolveMedia(res, [videoMessage(buildDaemonFileUrl('long'))], req);
+    expect(over[0]!.content).toEqual([
+      {
+        type: 'text',
+        text:
+          '[video omitted: total video duration per request exceeds the 500s limit. ' +
+          `The video is saved at "${longPath}". ` +
+          'Trim or split the video into shorter clips (e.g. with ffmpeg -ss <start> -t <duration>) before reading.]',
+      },
+    ]);
+    expect(videoWarnings(events)).toEqual([
+      expect.objectContaining({
+        type: 'warning',
+        code: 'media-budget-exceeded',
+        message: expect.stringContaining('500s per-request total duration limit; 1 video(s) were omitted'),
+      }),
+    ]);
+  });
+
+  it('omits the oldest videos over 500 seconds and restores durations from the persistent upload cache', async () => {
+    const upload = vi.fn(async (): Promise<VideoURLPart> => msPart(`prov-${String(upload.mock.calls.length)}`));
+    const files = await videoFiles([['a', 250], ['b', 250], ['old', 300], ['recent', 100]]);
+    const blobs = blobStore();
+    const events: Event2[] = [];
+    const res = resolver(files, sessionDir, undefined, events, LOCAL_ENVIRONMENT_ID, blobs);
+    const req = requester({ uploadVideo: upload });
+    const msg = (id: string) => videoMessage(buildDaemonFileUrl(id));
+
+    const fit = await resolveMedia(res, [msg('a'), msg('b')], req);
+    expect(fit.flatMap((m) => m.content).filter((part) => part.type === 'video_url')).toHaveLength(2);
+    expect(videoWarnings(events)).toEqual([]);
+
+    const history = [msg('old'), msg('a'), msg('recent')];
+    const over = await resolveMedia(res, history, req);
+    expect(over[0]!.content).toHaveLength(1);
+    expect(over[0]!.content[0]).toMatchObject({
+      type: 'text',
+      text: expect.stringContaining('[video omitted: total video duration per request exceeds the 500s limit.'),
+    });
+    expect(over[1]!.content.map((part) => part.type)).toEqual(['text', 'video_url', 'text']);
+    expect(over[2]!.content.map((part) => part.type)).toEqual(['text', 'video_url', 'text']);
+    expect(videoWarnings(events)).toHaveLength(1);
+
+    const nextTurn = await resolveMedia(
+      res,
+      [...history, { role: 'user', content: [{ type: 'text', text: 'follow up' }] }],
+      req,
+    );
+    expect(nextTurn.slice(0, 3)).toEqual(over);
+    expect(videoWarnings(events)).toHaveLength(1);
+
+    const uploadCalls = upload.mock.calls.length;
+    const resumedEvents: Event2[] = [];
+    const resumed = resolver(files, sessionDir, undefined, resumedEvents, LOCAL_ENVIRONMENT_ID, blobs);
+    const afterResume = await resolveMedia(resumed, history, req);
+    expect(afterResume).toEqual(over);
+    expect(upload.mock.calls.length).toBe(uploadCalls);
+    expect(videoWarnings(resumedEvents)).toHaveLength(1);
+  });
+
+  it('replaces the media slot inside a ReadMediaFile tool result without nesting video tags', async () => {
+    const upload = vi.fn(async (): Promise<VideoURLPart> => msPart('prov-long'));
+    const files = await videoFiles([['long', 600]]);
+    const res = resolver(files, sessionDir);
+    const toolMessage: Message = {
+      role: 'tool',
+      toolCallId: 'call-1',
+      content: [
+        { type: 'text', text: '<video path="/workspace/long.mp4">' },
+        { type: 'video_url', videoUrl: { url: buildDaemonFileUrl('long') } },
+        { type: 'text', text: '</video>' },
+      ],
+    };
+
+    const out = await resolveMedia(res, [toolMessage], requester({ uploadVideo: upload }));
+    expect(out[0]!.content.map((part) => part.type)).toEqual(['text', 'text', 'text']);
+    expect(out[0]!.content[1]).toMatchObject({
+      text: expect.stringContaining('exceeds the 500s limit'),
+    });
+  });
+
+  it('counts inline data-URL videos toward the duration limit', async () => {
+    const events: Event2[] = [];
+    const res = resolver(new Map(), sessionDir, undefined, events);
+    const inline = (seconds: number): Message =>
+      videoMessage(`data:video/mp4;base64,${mp4WithDuration(seconds).toString('base64')}`);
+
+    const out = await resolveMedia(res, [inline(300), inline(300)], requester({ protocol: 'anthropic' }));
+    expect(out[0]!.content[0]).toMatchObject({
+      type: 'text',
+      text: '[video omitted: total video duration per request exceeds the 500s limit. Trim or split the video into shorter clips (e.g. with ffmpeg -ss <start> -t <duration>) before reading.]',
+    });
+    expect(out[1]!.content.map((part) => part.type)).toEqual(['video_url']);
+    expect(videoWarnings(events)).toHaveLength(1);
+  });
+
+  it('leaves other providers and videos without sniffable durations untouched', async () => {
+    const events: Event2[] = [];
+    const files = new Map([['raw', { name: 'raw.mp4', bytes: VIDEO_BYTES }]]);
+    await plantCanonical('raw', '.mp4', VIDEO_BYTES);
+    const upload = vi.fn(async (): Promise<VideoURLPart> => msPart('prov-raw'));
+    const res = resolver(files, sessionDir, undefined, events);
+    const inline = (seconds: number): Message => ({
+      role: 'user',
+      content: [
+        {
+          type: 'video_url',
+          videoUrl: { url: `data:video/mp4;base64,${mp4WithDuration(seconds).toString('base64')}` },
+          media: { durationSeconds: seconds },
+        },
+      ],
+    });
+
+    const other = await resolveMedia(
+      res,
+      [inline(300), inline(300)],
+      requester({ protocol: 'anthropic', providerType: 'anthropic' }),
+    );
+    expect(other.flatMap((m) => m.content).filter((part) => part.type === 'video_url')).toHaveLength(2);
+
+    const unsniffed = await resolveMedia(
+      res,
+      [videoMessage(buildDaemonFileUrl('raw'))],
+      requester({ uploadVideo: upload }),
+    );
+    expect(unsniffed[0]!.content.map((part) => part.type)).toEqual(['text', 'video_url', 'text']);
+    expect(videoWarnings(events)).toEqual([]);
   });
 });
 
@@ -2692,12 +2918,12 @@ describe('AgentMediaResolverService blobref hydration', () => {
   });
 
   it.each([
-    { kind: 'image', part: { type: 'image_url', imageUrl: { url: `blobref:image/png;${'a'.repeat(64)}` } } },
-    { kind: 'video', part: { type: 'video_url', videoUrl: { url: `blobref:video/mp4;${'b'.repeat(64)}` } } },
-    { kind: 'audio', part: { type: 'audio_url', audioUrl: { url: `blobref:audio/wav;${'c'.repeat(64)}` } } },
-    { kind: 'image', part: { type: 'image_url', imageUrl: { url: 'blobref:image/png;../../escape' } } },
-    { kind: 'image', part: { type: 'image_url', imageUrl: { url: '[media missing]' } } },
-  ] as const)('replaces unreadable media $part with an unavailable placeholder', async ({ kind, part }) => {
+    { reason: 'missing blob', kind: 'image', part: { type: 'image_url', imageUrl: { url: `blobref:image/png;${'a'.repeat(64)}` } } },
+    { reason: 'missing blob', kind: 'video', part: { type: 'video_url', videoUrl: { url: `blobref:video/mp4;${'b'.repeat(64)}` } } },
+    { reason: 'missing blob', kind: 'audio', part: { type: 'audio_url', audioUrl: { url: `blobref:audio/wav;${'c'.repeat(64)}` } } },
+    { reason: 'invalid blob reference', kind: 'image', part: { type: 'image_url', imageUrl: { url: 'blobref:image/png;../../escape' } } },
+    { reason: 'missing media marker', kind: 'image', part: { type: 'image_url', imageUrl: { url: '[media missing]' } } },
+  ] as const)('replaces unreadable $kind with an unavailable placeholder for a $reason', async ({ kind, part }) => {
     const service = resolver(new Map(), sessionDir, diskMediaStore(sessionDir));
     const message: Message = {
       role: 'tool',
@@ -2760,6 +2986,7 @@ describe('AgentMediaResolverService read-budget fitting', () => {
       readonly blobs?: IBlobStore;
       readonly states?: AgentStateService;
       readonly sessionScope?: string;
+      readonly telemetry?: ITelemetryService;
     } = {},
   ): AgentMediaResolverService {
     const blobs = options.blobs ?? blobStore();
@@ -2771,7 +2998,7 @@ describe('AgentMediaResolverService read-budget fitting', () => {
     return new AgentMediaResolverService(
       fileService(new Map()),
       blobs,
-      tracking,
+      options.telemetry ?? tracking,
       options.states ?? new AgentStateService(),
       store,
       stubDispatcher,
@@ -2914,7 +3141,8 @@ describe('AgentMediaResolverService read-budget fitting', () => {
     expect(message!.content).toEqual([
       { ...msImagePart('prov-original'), media: { width: 2400, height: 1200, byteLength: bytes.length } },
     ]);
-    expect(uploaded).toEqual([bytes]);
+    expect(uploaded).toHaveLength(1);
+    expect(uploaded[0]!.equals(bytes)).toBe(true);
   });
 
   it('passes an undecodable image within the provider inline limit through instead of omitting it', async () => {
@@ -3164,7 +3392,8 @@ describe('AgentMediaResolverService read-budget fitting', () => {
     expect(message!.content).toEqual([
       { ...msImagePart('prov-img'), media: { width: 300, height: 300, byteLength: png.length } },
     ]);
-    expect(uploaded).toEqual([png]);
+    expect(uploaded).toHaveLength(1);
+    expect(uploaded[0]!.equals(png)).toBe(true);
   });
 
   it('uploads a read-budget image over max_edge_px downsampled and preserves its caption across hydrated agent state', async () => {
@@ -3280,6 +3509,7 @@ describe('AgentMediaResolverService read-budget fitting', () => {
     const store = sessionStore();
     const readUrl = await store.put({ bytes: webp, mimeType: 'image/webp', filename: 'banner.webp' });
     const uploadedFiles: Array<{ readonly filename?: string; readonly mimeType: string }> = [];
+    const track2 = vi.fn();
     const uploadImage = vi.fn(
       async (input: { readonly filename?: string; readonly mimeType: string }): Promise<ImageURLPart> => {
         uploadedFiles.push({ filename: input.filename, mimeType: input.mimeType });
@@ -3288,12 +3518,24 @@ describe('AgentMediaResolverService read-budget fitting', () => {
     );
 
     await resolveMedia(
-      fittingResolver(store, [], { maxEdgePx: 200 }),
+      fittingResolver(store, [], {
+        maxEdgePx: 200,
+        telemetry: { track2 } as unknown as ITelemetryService,
+      }),
       [toolImage(readUrl)],
       requester({ uploadImage }),
     );
 
     expect(uploadedFiles).toEqual([{ filename: 'banner.png', mimeType: 'image/png' }]);
+    expect(track2).toHaveBeenCalledWith(
+      'file_uploaded',
+      expect.objectContaining({
+        file_id: 'prov-webp',
+        file_name_hash: createHash('sha256').update('banner.webp').digest('hex'),
+        media_kind: 'image',
+        mime_type: 'image/png',
+      }),
+    );
   });
 
   it('aborts underlying compression when all waiters cancel, but keeps it alive while another waiter remains', async () => {

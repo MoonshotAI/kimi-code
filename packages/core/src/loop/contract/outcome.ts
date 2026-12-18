@@ -99,11 +99,17 @@ export type StepOutcome =
   | { readonly type: 'aborted'; readonly reason?: unknown }
   | { readonly type: 'blocked'; readonly at: 'step.starting' | StepEndingPoint; readonly cause: Cause };
 
-export type ToolCallOutcome =
+interface ToolCallOutcomeStop {
+  readonly stopTurn?: true;
+  readonly stopTurnReason?: string;
+}
+
+export type ToolCallOutcome = ToolCallOutcomeStop & (
   | { readonly type: 'succeeded'; readonly message: ToolMessage }
   | { readonly type: 'failed'; readonly message: ToolMessage; readonly error: unknown }
   | { readonly type: 'aborted'; readonly message: ToolMessage; readonly reason?: unknown }
-  | { readonly type: 'blocked'; readonly message: ToolMessage; readonly cause: Cause };
+  | { readonly type: 'blocked'; readonly message: ToolMessage; readonly cause: Cause }
+);
 
 export type AsyncToolOutcome =
   | { readonly type: 'succeeded' }

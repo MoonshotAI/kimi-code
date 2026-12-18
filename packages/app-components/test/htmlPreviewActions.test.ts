@@ -18,7 +18,10 @@ vi.mock('@moonshot-ai/app-client/stores', () => ({
 }));
 vi.mock('@moonshot-ai/app-client/composables', async () => {
   const { toRef } = await import('vue');
-  return { useWorkspaceViews: () => ({ isLocalWorkspace: toRef(() => workspaceLocation.local.value) }) };
+  return {
+    useWorkspaceViews: () => ({ isLocalWorkspace: toRef(() => workspaceLocation.local.value) }),
+    useIsMobile: () => toRef(() => false),
+  };
 });
 
 let app: App | null = null;

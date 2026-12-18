@@ -36,7 +36,7 @@ import type { AgentLoopRequestObserver, AgentRequestObservation } from '#/agent/
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import type { LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
 import { IAgentGoalService } from '#/features/goal/goalService';
-import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
+import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { IAgentLoopService, type Turn } from '#/agent/loop/loop';
 import { IAgentScopeContext, agentContextOf } from '#/agent/scopeContext/scopeContext';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
@@ -45,19 +45,23 @@ import {
   type AgentScopeCreatedEvent,
 } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
+import { drainSessionMetadataWrites } from '#/session/sessionMetadata/sessionMetadataService';
+import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
+import type { ServiceIdentifier } from '#/_base/di/instantiation';
 import type { TurnStartedPayload } from '#/agent/loop/turnEvents';
 import type { TurnEndedPayload } from '#/agent/loop/turnOps';
-import { runAgentTurn } from '#/session/subagent/runAgentTurn';
-import type { ExecutableTool } from '#/tool/toolContract';
+import { runAgentTurn } from '#/features/subagent/session/runAgentTurn';
+import type { AgentCoreTool } from '#/agent/toolExecutor/toolExecutor';
+import { stubNativeTool } from '../../tools/fixtures/execute-tool';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IEventBus } from '#/app/event/eventBus';
-import { IPluginService } from '#/app/plugin/plugin';
+import { IPluginService } from '#/features/plugin/app/plugin';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { abortedToolOutput, isUserCancellation, userCancellationReason } from '#/_base/utils/abort';
 import { IConfigService } from '#/app/config/config';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { ISessionSubagentService } from '#/session/subagent/subagent';
+import { ISessionSubagentService } from '#/features/subagent/session/subagent';
 import { IFileService } from '#/app/file/fileService';
 import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
@@ -82,7 +86,7 @@ import {
   type TestAgentContext,
   type TestkitAgentFixtures,
 } from '../../harness';
-import { stubPluginService } from '../../app/plugin/stubs';
+import { stubPluginService } from '../../features/plugin/app/stubs';
 import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
 import { submitPromptTurn } from './stubs';
@@ -348,15 +352,13 @@ describe('Agent loop', () => {
         systemPrompt: 'turn-system',
         thinkingLevel: 'low',
       });
-      local.get(IAgentToolRegistryService).register({
-        name: 'Work',
-        description: 'Run one step.',
-        parameters: { type: 'object', properties: {}, additionalProperties: false },
-        resolveExecution: () => ({
-          approvalRule: 'Work',
-          execute: async () => ({ output: 'work-result' }),
-        }),
-      });
+      local.get(IAgentToolRegistryService).register(stubNativeTool({
+  name: 'Work',
+  description: 'Run one step.',
+  parameters: { type: 'object', properties: {}, additionalProperties: false },
+  prepared: { approvalRule: 'Work' },
+  execute: async () => ({ output: 'work-result' }),
+}));
       const internals = localLoop as unknown as {
         readonly loop?: Loop;
         readonly requesterExecution: { readonly recoveries: { clear(): void } };
@@ -1147,13 +1149,14 @@ describe('Agent loop', () => {
     ]);
   });
 
-  testWithProvider('keeps afterStep stopTurn ahead of a provider filtered finish', async ({ agent, model }) => {
+  testWithProvider('keeps step.stopping stop_turn ahead of a provider filtered finish', async ({ agent, model }) => {
     await agent.restorePersisted();
     const agentLoop = agent.get(IAgentLoopService);
-    const hook = agentLoop.hooks.onDidFinishStep.register('stop-filtered', async (hookCtx, next) => {
-      hookCtx.stopTurn = true;
-      hookCtx.stopReason = 'guard_stop';
-      await next();
+    const hook = agentLoop.addLoopHook({
+      id: 'stop-filtered',
+      point: 'step.stopping',
+      onFailure: 'block',
+      hook: () => ({ type: 'done', cause: { by: 'stop-filtered', reason: 'stop_turn', message: 'guard_stop' } }),
     });
     model.script(finishWith('filtered', say('partial')));
     try {
@@ -1170,12 +1173,17 @@ describe('Agent loop', () => {
     }
   });
 
-  testWithProvider('keeps afterStep hook failures ahead of a provider filtered finish', async ({ agent, model }) => {
+  testWithProvider('keeps step.stopping hook failures ahead of a provider filtered finish', async ({ agent, model }) => {
     await agent.restorePersisted();
     const agentLoop = agent.get(IAgentLoopService);
     const hookError = new Error('afterStep exploded');
-    const hook = agentLoop.hooks.onDidFinishStep.register('fail-filtered', async () => {
-      throw hookError;
+    const hook = agentLoop.addLoopHook({
+      id: 'fail-filtered',
+      point: 'step.stopping',
+      onFailure: 'block',
+      hook: () => {
+        throw hookError;
+      },
     });
     model.script(finishWith('filtered', say('partial')));
     try {
@@ -1239,32 +1247,29 @@ describe('Agent loop', () => {
 
   it('lets a loop error handler recover a non-context loop error by retrying', async () => {
     profile.update({ activeToolNames: [] });
-    const workTool: ExecutableTool = {
-      name: 'Work',
-      description: 'Pretend to work.',
-      parameters: { type: 'object', properties: {}, additionalProperties: false },
-      resolveExecution: () => ({
-        approvalRule: 'Work',
-        execute: async () => ({ output: 'should never run' }),
-      }),
-    };
+    const workTool: AgentCoreTool = stubNativeTool({
+  name: 'Work',
+  description: 'Pretend to work.',
+  parameters: { type: 'object', properties: {}, additionalProperties: false },
+  prepared: { approvalRule: 'Work' },
+  execute: async () => ({ output: 'should never run' }),
+});
     ctx.get(IAgentToolRegistryService).register(workTool);
     const seenErrors: Array<{ readonly step: number | undefined; readonly message: string }> = [];
 
-    loop.registerLoopErrorHandler({
+    loop.addLoopHook({
       id: 'test-recover-generate-error',
-      match: () => true,
-      handle: async (hookCtx) => {
+      point: 'step.stopping',
+      onFailure: 'block',
+      hook: (hookCtx) => {
+        if (hookCtx.draft.type !== 'failed') return undefined;
         seenErrors.push({
           step: hookCtx.step,
-          message: toErrorMessage(hookCtx.error),
+          message: toErrorMessage(hookCtx.draft.error),
         });
-        if (seenErrors.length === 1) {
-          model().script(say('Recovered.'));
-          hookCtx.retry();
-          return true;
-        }
-        return undefined;
+        if (seenErrors.length !== 1) return undefined;
+        model().script(say('Recovered.'));
+        return { type: 'continue', cause: { by: 'test-recover-generate-error', reason: 'retry' } };
       },
     });
 
@@ -1287,8 +1292,10 @@ describe('Agent loop', () => {
 
     profile.update({ activeToolNames: ['Work'] });
     const beforeExecuteError = new Error('beforeExecute blew up');
-    const subscription = ctx.get(IAgentToolExecutorService).registerLegacyStarting(() => {
-      throw beforeExecuteError;
+    const subscription = ctx.get(IAgentToolExecutorService).registerHook({
+      starting: () => {
+        throw beforeExecuteError;
+      },
     });
     model().script(reply(say('working'), call('Work', {}, { id: 'call-work-1', invalid: true })));
 
@@ -1468,15 +1475,17 @@ describe('Agent loop', () => {
     }
   });
 
-  it('does not run loop error handlers for aborted turns', async () => {
+  it('does not run step recovery for aborted turns', async () => {
     let called = false;
-    loop.registerLoopErrorHandler({
+    loop.addLoopHook({
       id: 'test-abort-not-recoverable',
-      match: () => {
+      point: 'step.stopping',
+      onFailure: 'block',
+      hook: (event) => {
+        if (event.draft.type !== 'failed') return undefined;
         called = true;
-        return true;
+        return undefined;
       },
-      handle: async () => undefined,
     });
     model().script(held('cancelled', reply(say('unreached'))));
     const { turn } = submitTurn(loop, 'go');
@@ -1632,77 +1641,92 @@ describe('Agent loop', () => {
     await agent.expectResumeMatches();
   });
 
-  testWithProvider('cancels a client prompt admitted after a targetless cancel during metadata update', async ({ agent, model }) => {
+  testWithProvider('withdraws a steer right after it is sent without interrupting the active turn or reaching the next request', async ({ agent, model }) => {
     await agent.restorePersisted();
     const agentLoop = agent.get(IAgentLoopService);
     const metadata = agent.get(ISessionMetadata);
-    const entered = deferred();
-    const release = deferred();
-    const firstPrompt = 'Cancel this prompt.';
-    const nextPrompt = 'Keep this prompt.';
-    model.script(say('Here is the reply.'));
-    const update = vi.spyOn(metadata, 'applyPromptMetadata').mockImplementation(async (lastPrompt) => {
-      if (lastPrompt === firstPrompt) {
-        entered.resolve();
-        await release.promise;
-      }
-      return false;
-    });
+    model.script(held('first', say('Original answer.')), say('Fresh answer.'));
+    const first = agentLoop.submit({ input: [{ type: 'text', text: 'Original question.' }], promptId: 'active' });
+    await model.hold('first').reached();
+    const stall = stallSessionMetadataWrites(agent);
     try {
-      const launching = agentLoop.submit({
-        input: [{ type: 'text', text: firstPrompt }],
-        promptId: 'admitting-prompt',
+      const steer = agentLoop.notifyClient({
+        role: 'user',
+        content: [{ type: 'text', text: 'Withdrawn follow-up.' }],
+        attributes: { promptId: 'withdrawn', origin: { kind: 'user' } },
       });
-      await entered.promise;
+      expect(agentLoop.cancel({ promptId: 'withdrawn' })).toBe(true);
+      model.hold('first').release();
 
-      expect(agentLoop.cancel()).toBe(true);
-      release.resolve();
-      await expect(launching).resolves.toBeUndefined();
-      await expect(agentLoop.waitPrompt('admitting-prompt', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
+      await expect(first).resolves.toMatchObject({ turn_id: 0 });
+      await steer;
+      await expect(agentLoop.waitPrompt('active', 'settled')).resolves.toMatchObject({ state: 'completed' });
+      await expect(agentLoop.waitPrompt('withdrawn', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
+      await agentLoop.submit({ input: [{ type: 'text', text: 'Fresh question.' }], promptId: 'fresh' });
+      await expect(agentLoop.waitPrompt('fresh', 'settled')).resolves.toMatchObject({ state: 'completed' });
 
-      const next = await agentLoop.submit({ input: [{ type: 'text', text: nextPrompt }], promptId: 'next-prompt' });
-      expect(next).toMatchObject({ turn_id: 0 });
-      await expect(agentLoop.waitPrompt('next-prompt', 'settled')).resolves.toMatchObject({ state: 'completed' });
-      expect(model.requests('main').map((request) => request.firstUserText)).toEqual([nextPrompt]);
-      await agent.expectResumeMatches();
+      expect(model.requests('main')).toHaveLength(2);
+      expect(model.requests('main')[1]?.texts('user')).toContain('Fresh question.');
+      expect(model.requests('main')[1]?.texts('user')).not.toContain('Withdrawn follow-up.');
+      await expect(metadata.read()).resolves.toMatchObject({ lastPrompt: 'Fresh question.' });
     } finally {
-      release.resolve();
-      update.mockRestore();
+      stall.release();
+      model.hold('first').release();
     }
   });
 
-  testWithProvider('cancels only the first of two concurrent client admissions on targetless cancel', async ({ agent, model }) => {
+  testWithProvider('keeps the consumed prompt as lastPrompt when a queued prompt is withdrawn before it runs', async ({ agent, model }) => {
     await agent.restorePersisted();
     const agentLoop = agent.get(IAgentLoopService);
     const metadata = agent.get(ISessionMetadata);
-    const bothEntered = deferred();
-    const release = deferred();
-    let enteredCount = 0;
-    const firstPrompt = 'Cancel this prompt.';
-    const secondPrompt = 'Keep this prompt.';
-    model.script(say('Here is the reply.'));
-    const update = vi.spyOn(metadata, 'applyPromptMetadata').mockImplementation(async () => {
-      enteredCount += 1;
-      if (enteredCount === 2) bothEntered.resolve();
-      await release.promise;
-      return false;
+    model.script(held('first', say('First answer.')));
+    const first = agentLoop.submit({ input: [{ type: 'text', text: 'First question.' }], promptId: 'first' });
+    await model.hold('first').reached();
+    const stall = stallSessionMetadataWrites(agent);
+    try {
+      const queued = agentLoop.submit({ input: [{ type: 'text', text: 'Withdrawn queued prompt.' }], promptId: 'queued' });
+      expect(agentLoop.cancel({ promptId: 'queued' })).toBe(true);
+      stall.release();
+      await expect(queued).resolves.toBeUndefined();
+      model.hold('first').release();
+      await first;
+      await expect(agentLoop.waitPrompt('first', 'settled')).resolves.toMatchObject({ state: 'completed' });
+      await expect(agentLoop.waitPrompt('queued', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
+      await drainSessionMetadataWrites();
+
+      await expect(metadata.read()).resolves.toMatchObject({ lastPrompt: 'First question.', title: 'First question.' });
+      expect(model.requests('main')).toHaveLength(1);
+    } finally {
+      stall.release();
+      model.hold('first').release();
+    }
+  });
+
+  testWithProvider('keeps the consumed prompt as lastPrompt when a prompt hook blocks the next prompt', async ({ agent, model }) => {
+    await agent.restorePersisted();
+    const agentLoop = agent.get(IAgentLoopService);
+    const metadata = agent.get(ISessionMetadata);
+    model.script(say('Allowed answer.'));
+    await agentLoop.submit({ input: [{ type: 'text', text: 'Allowed prompt.' }], promptId: 'allowed' });
+    await expect(agentLoop.waitPrompt('allowed', 'settled')).resolves.toMatchObject({ state: 'completed' });
+    const gate = agentLoop.addLoopHook({
+      id: 'block-the-next-prompt',
+      point: 'turn.starting',
+      hook: (event) => event.pending.some((item) => item.message.content.some(
+        (part) => part.type === 'text' && part.text === 'Blocked prompt.',
+      ))
+        ? { type: 'blocked' as const, cause: { by: 'prompt' as const, reason: 'blocked' as const } }
+        : undefined,
     });
     try {
-      const first = agentLoop.submit({ input: [{ type: 'text', text: firstPrompt }], promptId: 'first-prompt' });
-      const second = agentLoop.submit({ input: [{ type: 'text', text: secondPrompt }], promptId: 'second-prompt' });
-      await bothEntered.promise;
+      await agentLoop.submit({ input: [{ type: 'text', text: 'Blocked prompt.' }], promptId: 'blocked' });
+      await expect(agentLoop.waitPrompt('blocked', 'settled')).resolves.toMatchObject({ state: 'blocked' });
+      await drainSessionMetadataWrites();
 
-      expect(agentLoop.cancel()).toBe(true);
-      release.resolve();
-      await Promise.all([first, second]);
-      await expect(agentLoop.waitPrompt('first-prompt', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
-      await expect(agentLoop.waitPrompt('second-prompt', 'settled')).resolves.toMatchObject({ state: 'completed' });
-      expect(agentLoop.promptSnapshot('second-prompt')?.turnId).toBe(0);
-      expect(model.requests('main').map((request) => request.firstUserText)).toEqual([secondPrompt]);
-      await agent.expectResumeMatches();
+      await expect(metadata.read()).resolves.toMatchObject({ lastPrompt: 'Allowed prompt.', title: 'Allowed prompt.' });
+      expect(model.requests('main')).toHaveLength(1);
     } finally {
-      release.resolve();
-      update.mockRestore();
+      gate.dispose();
     }
   });
 
@@ -1798,10 +1822,12 @@ describe('Agent loop', () => {
 
   it('fails with the error handler error when recovery throws', async () => {
     const recoveryError = new Error('recovery failed');
-    loop.registerLoopErrorHandler({
+    loop.addLoopHook({
       id: 'test-throw-recovery-error',
-      match: () => true,
-      handle: async () => {
+      point: 'step.stopping',
+      onFailure: 'block',
+      hook: (event) => {
+        if (event.draft.type !== 'failed') return undefined;
         throw recoveryError;
       },
     });
@@ -1818,10 +1844,10 @@ describe('Agent loop', () => {
 
   it('runs an agent turn through registered tool approval and execution', async () => {
     const lookupCall = call('Lookup', { query: 'moon' }, { id: 'call_lookup', invalid: true });
-    const lookupTool: ExecutableTool<{ query: string }> = {
-      name: 'Lookup',
-      description: 'Look up a short test value.',
-      parameters: {
+    const lookupTool: AgentCoreTool<{ query: string }> = stubNativeTool({
+  name: 'Lookup',
+  description: 'Look up a short test value.',
+  parameters: {
         type: 'object',
         properties: {
           query: { type: 'string' },
@@ -1829,11 +1855,9 @@ describe('Agent loop', () => {
         required: ['query'],
         additionalProperties: false,
       },
-      resolveExecution: () => ({
-        approvalRule: 'Lookup',
-        execute: async () => ({ output: 'lookup-result' }),
-      }),
-    };
+  prepared: { approvalRule: 'Lookup' },
+  execute: async () => ({ output: 'lookup-result' }),
+});
 
     const registryRequest = vi.spyOn(ctx.get(IProviderCatalogService), 'createRequester');
     profile.update({ activeToolNames: ['Lookup'] });
@@ -1870,7 +1894,7 @@ describe('Agent loop', () => {
       [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.message_id", "messageId": "testkit-0", "turnId": 0, "step": 1 } }
       [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.part", "part": { "type": "text", "text": "I will look it up." }, "block": 0, "turnId": 0, "step": 1 } }
       [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.part", "part": { "type": "function", "id": "call_lookup", "name": "Lookup", "arguments": "", "_streamIndex": 0 }, "turnId": 0, "step": 1 } }
-      [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.part", "part": { "type": "tool_call_part", "argumentsPart": "{\\"query\\":\\"moon\\"}", "index": 0 }, "turnId": 0, "step": 1 } }
+      [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.part", "part": { "type": "tool_call_part", "argumentsPart": "{\\"query\\":\\"moon\\"}", "index": 0, "toolCallId": "call_lookup" }, "turnId": 0, "step": 1 } }
       [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.usage", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>", "raw": { "prompt_tokens": "<tokens>", "completion_tokens": "<tokens>", "total_tokens": "<tokens>", "cached_tokens": "<tokens>", "prompt_tokens_details": { "cached_tokens": "<tokens>" } } }, "turnId": 0, "step": 1 } }
       [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.tool_call_end", "index": 0, "toolCall": { "type": "function", "id": "call_lookup", "name": "Lookup", "arguments": "{\\"query\\":\\"moon\\"}" }, "turnId": 0, "step": 1 } }
       [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.finish", "finish": { "finishReason": "tool_calls", "rawFinishReason": "tool_calls" }, "turnId": 0, "step": 1 } }
@@ -1947,29 +1971,25 @@ describe('Agent loop', () => {
     try {
       const slowStarted = deferred();
       let slowSawAbort: boolean | undefined;
-      const fastTool: ExecutableTool = {
-        name: 'Fast',
-        description: 'Return immediately.',
-        parameters: { type: 'object', properties: {}, additionalProperties: false },
-        resolveExecution: () => ({
-          approvalRule: 'Fast',
-          execute: async () => ({ output: 'fast result' }),
-        }),
-      };
-      const slowTool: ExecutableTool = {
-        name: 'Slow',
-        description: 'Wait on a gate before returning.',
-        parameters: { type: 'object', properties: {}, additionalProperties: false },
-        resolveExecution: () => ({
-          approvalRule: 'Slow',
-          execute: async ({ signal }) => {
+      const fastTool: AgentCoreTool = stubNativeTool({
+  name: 'Fast',
+  description: 'Return immediately.',
+  parameters: { type: 'object', properties: {}, additionalProperties: false },
+  prepared: { approvalRule: 'Fast' },
+  execute: async () => ({ output: 'fast result' }),
+});
+      const slowTool: AgentCoreTool = stubNativeTool({
+  name: 'Slow',
+  description: 'Wait on a gate before returning.',
+  parameters: { type: 'object', properties: {}, additionalProperties: false },
+  prepared: { approvalRule: 'Slow' },
+  execute: async ({ signal }) => {
             slowStarted.resolve();
             await slowGate.promise;
             slowSawAbort = signal.aborted;
             return { output: 'slow result' };
           },
-        }),
-      };
+});
       await local.restorePersisted();
       local.get(IAgentLoopService).update({ activeToolNames: ['Fast', 'Slow'] });
       local.get(IAgentToolRegistryService).register(fastTool);
@@ -2013,10 +2033,10 @@ describe('Agent loop', () => {
 
   itWithTestkit('preserves raw tool call argument bytes across resume', async ({ agent, model }) => {
     const rawArgs = '{ "query":  "moon", "limit": 1e3 }';
-    const lookupTool: ExecutableTool = {
-      name: 'Lookup',
-      description: 'Look up a short test value.',
-      parameters: {
+    const lookupTool: AgentCoreTool = stubNativeTool({
+  name: 'Lookup',
+  description: 'Look up a short test value.',
+  parameters: {
         type: 'object',
         properties: {
           query: { type: 'string' },
@@ -2024,11 +2044,9 @@ describe('Agent loop', () => {
         },
         additionalProperties: true,
       },
-      resolveExecution: () => ({
-        approvalRule: 'Lookup',
-        execute: async () => ({ output: 'lookup-result' }),
-      }),
-    };
+  prepared: { approvalRule: 'Lookup' },
+  execute: async () => ({ output: 'lookup-result' }),
+});
     await agent.restorePersisted();
     agent.get(IAgentLoopService).update({ activeToolNames: ['Lookup'] });
     agent.get(IAgentToolRegistryService).register(lookupTool);
@@ -2059,21 +2077,19 @@ describe('Agent loop', () => {
     try {
       const started = deferred();
       const signals: AbortSignal[] = [];
-      const hangTool: ExecutableTool = {
-        name: 'Hang',
-        description: 'Wait until aborted.',
-        parameters: { type: 'object', properties: {}, additionalProperties: false },
-        resolveExecution: () => ({
-          approvalRule: 'Hang',
-          execute: ({ signal }) => {
+      const hangTool: AgentCoreTool = stubNativeTool({
+  name: 'Hang',
+  description: 'Wait until aborted.',
+  parameters: { type: 'object', properties: {}, additionalProperties: false },
+  prepared: { approvalRule: 'Hang' },
+  execute: ({ signal }) => {
             signals.push(signal);
             started.resolve();
             return new Promise((_, reject) => {
               signal.addEventListener('abort', () => reject(signal.reason), { once: true });
             });
           },
-        }),
-      };
+});
       local.get(IAgentLoopService).update({ activeToolNames: ['Hang'] });
       local.get(IAgentToolRegistryService).register(hangTool);
       localModel.script(reply(say('working'), call('Hang', {}, { id: 'call-hang-1' })));
@@ -2098,13 +2114,12 @@ describe('Agent loop', () => {
     const local = await openTestAgent({ model: localModel }, permissionModeServices('yolo'));
     try {
       const started = deferred();
-      const streamTool: ExecutableTool = {
-        name: 'Stream',
-        description: 'Stream until aborted.',
-        parameters: { type: 'object', properties: {}, additionalProperties: false },
-        resolveExecution: () => ({
-          approvalRule: 'Stream',
-          execute: ({ signal }) => {
+      const streamTool: AgentCoreTool = stubNativeTool({
+  name: 'Stream',
+  description: 'Stream until aborted.',
+  parameters: { type: 'object', properties: {}, additionalProperties: false },
+  prepared: { approvalRule: 'Stream' },
+  execute: ({ signal }) => {
             started.resolve();
             return new Promise((resolve) => {
               signal.addEventListener(
@@ -2114,20 +2129,17 @@ describe('Agent loop', () => {
               );
             });
           },
-        }),
-      };
-      const hangTool: ExecutableTool = {
-        name: 'Hang',
-        description: 'Wait until aborted.',
-        parameters: { type: 'object', properties: {}, additionalProperties: false },
-        resolveExecution: () => ({
-          approvalRule: 'Hang',
-          execute: ({ signal }) =>
+});
+      const hangTool: AgentCoreTool = stubNativeTool({
+  name: 'Hang',
+  description: 'Wait until aborted.',
+  parameters: { type: 'object', properties: {}, additionalProperties: false },
+  prepared: { approvalRule: 'Hang' },
+  execute: ({ signal }) =>
             new Promise((_, reject) => {
               signal.addEventListener('abort', () => reject(signal.reason), { once: true });
             }),
-        }),
-      };
+});
       local.get(IAgentLoopService).update({ activeToolNames: ['Stream', 'Hang'] });
       local.get(IAgentToolRegistryService).register(streamTool);
       local.get(IAgentToolRegistryService).register(hangTool);
@@ -2155,10 +2167,10 @@ describe('Agent loop', () => {
 
   it('preserves tool call extras (Gemini thought_signature) through to context', async () => {
     const sigCall = call('Lookup', { query: 'moon' }, { id: 'call_sig', invalid: true, extras: { thought_signature_b64: 'c2lnbmF0dXJl' } });
-    const lookupTool: ExecutableTool<{ query: string }> = {
-      name: 'Lookup',
-      description: 'Look up a short test value.',
-      parameters: {
+    const lookupTool: AgentCoreTool<{ query: string }> = stubNativeTool({
+  name: 'Lookup',
+  description: 'Look up a short test value.',
+  parameters: {
         type: 'object',
         properties: {
           query: { type: 'string' },
@@ -2166,11 +2178,9 @@ describe('Agent loop', () => {
         required: ['query'],
         additionalProperties: false,
       },
-      resolveExecution: () => ({
-        approvalRule: 'Lookup',
-        execute: async () => ({ output: 'lookup-result' }),
-      }),
-    };
+  prepared: { approvalRule: 'Lookup' },
+  execute: async () => ({ output: 'lookup-result' }),
+});
 
     profile.update({ activeToolNames: ['Lookup'] });
     ctx.get(IAgentToolRegistryService).register(lookupTool);
@@ -2188,8 +2198,12 @@ describe('Agent loop', () => {
   it('lets non-external stop hooks launch follow-up turns more than once', async () => {
     profile.update({ activeToolNames: [] });
     let continuations = 0;
-    loop.hooks.onDidFinishStep.register('test-repeat-stop-continuation', async (hookCtx, next) => {
-      if (continuations < 2) {
+    loop.addLoopHook({
+      id: 'test-repeat-stop-continuation',
+      point: 'step.stopping',
+      blocking: false,
+      hook: () => {
+        if (continuations >= 2) return;
         continuations += 1;
         loop.notify({
           message: {
@@ -2198,9 +2212,7 @@ describe('Agent loop', () => {
             origin: { kind: 'system_trigger', name: 'stop_hook' },
           },
         });
-        return;
-      }
-      await next();
+      },
     });
 
     model().script(say('First answer.'));
@@ -2328,26 +2340,22 @@ describe('Agent loop', () => {
 
   it('raises the abort-listener ceiling on the step signal for parallel tool bursts', async () => {
     profile.update({ activeToolNames: [] });
-    let observed = 0;
-    loop.hooks.onDidFinishStep.register('test-step-signal-listener-ceiling', async (hookCtx, next) => {
-      observed = getMaxListeners(hookCtx.signal);
-      await next();
-    });
-
     model().script(say('answer'));
 
-    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'hello' }] });
+    const { id } = loop.submit({ role: 'user', content: [{ type: 'text', text: 'hello' }] });
+    const launched = loop.waitPrompt(id, 'launched');
     await ctx.untilTurnEnd();
+    const turn = await launched;
 
-    expect(observed).toBe(64);
+    expect(getMaxListeners(turn!.signal)).toBe(64);
   });
 
-  it('ends the turn when an afterStep hook sets stopTurn even though the model requested tool calls', async () => {
+  it('ends the turn when a step.stopping hook returns done even though the model requested tool calls', async () => {
     const lookupCall = call('Lookup', { query: 'moon' }, { id: 'call_lookup', invalid: true });
-    const lookupTool: ExecutableTool<{ query: string }> = {
-      name: 'Lookup',
-      description: 'Look up a short test value.',
-      parameters: {
+    const lookupTool: AgentCoreTool<{ query: string }> = stubNativeTool({
+  name: 'Lookup',
+  description: 'Look up a short test value.',
+  parameters: {
         type: 'object',
         properties: {
           query: { type: 'string' },
@@ -2355,19 +2363,21 @@ describe('Agent loop', () => {
         required: ['query'],
         additionalProperties: false,
       },
-      resolveExecution: () => ({
-        approvalRule: 'Lookup',
-        execute: async () => ({ output: 'lookup-result' }),
-      }),
-    };
+  prepared: { approvalRule: 'Lookup' },
+  execute: async () => ({ output: 'lookup-result' }),
+});
     profile.update({ activeToolNames: ['Lookup'] });
     ctx.get(IAgentToolRegistryService).register(lookupTool);
 
     const afterSteps: number[] = [];
-    loop.hooks.onDidFinishStep.register('test-stop-turn', async (hookCtx, next) => {
-      afterSteps.push(hookCtx.step);
-      hookCtx.stopTurn = true;
-      await next();
+    loop.addLoopHook({
+      id: 'test-stop-turn',
+      point: 'step.stopping',
+      onFailure: 'block',
+      hook: (hookCtx) => {
+        afterSteps.push(hookCtx.step);
+        return { type: 'done', cause: { by: 'test-stop-turn', reason: 'stop_turn' } };
+      },
     });
 
     model().script(reply(say('I will look it up.'), lookupCall));
@@ -2387,26 +2397,28 @@ describe('Agent loop', () => {
 
   it('tracks a subagent run through a tool-only notify handoff', async () => {
     const lookupCall = call('Lookup', { query: 'moon' }, { id: 'call_lookup', invalid: true });
-    const lookupTool: ExecutableTool<{ query: string }> = {
-      name: 'Lookup',
-      description: 'Look up a short test value.',
-      parameters: {
+    const lookupTool: AgentCoreTool<{ query: string }> = stubNativeTool({
+  name: 'Lookup',
+  description: 'Look up a short test value.',
+  parameters: {
         type: 'object',
         properties: { query: { type: 'string' } },
         required: ['query'],
         additionalProperties: false,
       },
-      resolveExecution: () => ({
-        approvalRule: 'Lookup',
-        execute: async () => ({ output: 'lookup-result' }),
-      }),
-    };
+  prepared: { approvalRule: 'Lookup' },
+  execute: async () => ({ output: 'lookup-result' }),
+});
     profile.update({ activeToolNames: ['Lookup'] });
     ctx.get(IAgentToolRegistryService).register(lookupTool);
 
-    loop.hooks.onDidFinishStep.register('test-notify-handoff', async (hookCtx, next) => {
-      if (hookCtx.turnId === 0) loop.notify();
-      await next();
+    loop.addLoopHook({
+      id: 'test-notify-handoff',
+      point: 'step.stopping',
+      blocking: false,
+      hook: (hookCtx) => {
+        if (hookCtx.turnId === 0) loop.notify();
+      },
     });
 
     model().script(reply(say(''), lookupCall));
@@ -2464,15 +2476,13 @@ describe('Agent loop', () => {
 
   it('carries a tool stopTurnReason into the completed turn result and turn.ended', async () => {
     const stopCall = call('Stopper', {}, { id: 'call_stop', invalid: true });
-    const stopperTool: ExecutableTool<Record<string, never>> = {
-      name: 'Stopper',
-      description: 'Stops the turn with a reason.',
-      parameters: { type: 'object', properties: {}, additionalProperties: false },
-      resolveExecution: () => ({
-        approvalRule: 'Stopper',
-        execute: async () => ({ output: 'stopped', stopTurn: true, stopTurnReason: 'demo_reason' }),
-      }),
-    };
+    const stopperTool: AgentCoreTool<Record<string, never>> = stubNativeTool({
+  name: 'Stopper',
+  description: 'Stops the turn with a reason.',
+  parameters: { type: 'object', properties: {}, additionalProperties: false },
+  prepared: { approvalRule: 'Stopper' },
+  execute: async () => ({ output: 'stopped', stopTurn: true, stopTurnReason: 'demo_reason' }),
+});
     profile.update({ activeToolNames: ['Stopper'] });
     ctx.get(IAgentToolRegistryService).register(stopperTool);
 
@@ -2554,10 +2564,13 @@ describe('Agent loop', () => {
     const canFinish = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const hook = loop.hooks.onWillBeginStep.register('test-quiescence', async (_hookCtx, next) => {
-      started();
-      await canFinish;
-      await next();
+    const hook = loop.addLoopHook({
+      id: 'test-quiescence',
+      point: 'step.starting',
+      hook: async () => {
+        started();
+        await canFinish;
+      },
     });
 
     const active = submitTurn(loop, 'active').turn;
@@ -2668,18 +2681,20 @@ describe('Agent loop', () => {
       stepStarted = resolve;
     });
     let armed = true;
-    loop.hooks.onWillBeginStep.register('test-turn-cancel-mid-step', async (hookCtx, next) => {
-      if (armed) {
+    loop.addLoopHook({
+      id: 'test-turn-cancel-mid-step',
+      point: 'step.starting',
+      hook: async (_hookCtx, signal) => {
+        if (!armed) return;
         armed = false;
         stepStarted();
         await Promise.race([
           running,
           new Promise<void>((_, reject) => {
-            hookCtx.signal.addEventListener('abort', () => reject(hookCtx.signal.reason), { once: true });
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true });
           }),
         ]);
-      }
-      await next();
+      },
     });
     model().script(say('after cancellation'));
 
@@ -2709,18 +2724,20 @@ describe('Agent loop', () => {
       activeStepStarted = resolve;
     });
     let blockActive = true;
-    localLoop.hooks.onWillBeginStep.register('test-user-cancel-holds-internal-work', async (hookCtx, next) => {
-      if (blockActive) {
+    localLoop.addLoopHook({
+      id: 'test-user-cancel-holds-internal-work',
+      point: 'step.starting',
+      hook: async (_hookCtx, signal) => {
+        if (!blockActive) return;
         blockActive = false;
         activeStepStarted();
         await Promise.race([
           activeRunning,
           new Promise<void>((_, reject) => {
-            hookCtx.signal.addEventListener('abort', () => reject(hookCtx.signal.reason), { once: true });
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true });
           }),
         ]);
-      }
-      await next();
+      },
     });
     try {
       const active = submitTurn(localLoop, 'active').turn;
@@ -2759,12 +2776,15 @@ describe('Agent loop', () => {
     const started = new Promise<void>((resolve) => {
       stepStarted = resolve;
     });
-    loop.hooks.onWillBeginStep.register('test-dispose-loop', async (hookCtx, next) => {
-      stepStarted();
-      await new Promise<void>((_, reject) => {
-        hookCtx.signal.addEventListener('abort', () => reject(hookCtx.signal.reason), { once: true });
-      });
-      await next();
+    loop.addLoopHook({
+      id: 'test-dispose-loop',
+      point: 'step.starting',
+      hook: async (_hookCtx, signal) => {
+        stepStarted();
+        await new Promise<void>((_, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        });
+      },
     });
 
     const active = submitTurn(loop, 'active').turn;
@@ -3077,9 +3097,12 @@ describe('turn telemetry', () => {
       });
       localProfile.update({ activeToolNames: [] });
       localProfile.setThinking('on');
-      localLoop.hooks.onWillBeginStep.register('test-change-thinking', async (_ctx, next) => {
-        localProfile.setThinking('off');
-        await next();
+      localLoop.addLoopHook({
+        id: 'test-change-thinking',
+        point: 'step.starting',
+        hook: () => {
+          localProfile.setThinking('off');
+        },
       });
       model().script(say('hi'));
 
@@ -3142,16 +3165,22 @@ describe('turn telemetry', () => {
     try {
       const localLoop = local.get(IAgentLoopService);
       local.get(IAgentLoopService).update({ activeToolNames: [] });
-      localLoop.hooks.onDidFinishStep.register('test-continue-after-first-step', async (hookCtx, next) => {
-        if (hookCtx.step === 1) {
+      localLoop.addLoopHook({
+        id: 'test-continue-after-first-step',
+        point: 'step.stopping',
+        blocking: false,
+        hook: (hookCtx) => {
+          if (hookCtx.step !== 1) return;
           localLoop.notify();
-          return;
-        }
-        await next();
+        },
       });
-      localLoop.hooks.onWillBeginStep.register('test-fail-before-second-request', async (hookCtx, next) => {
-        if (hookCtx.turnId === 1 && hookCtx.step === 1) throw new Error('before step failed');
-        await next();
+      localLoop.addLoopHook({
+        id: 'test-fail-before-second-request',
+        point: 'step.starting',
+        onFailure: 'block',
+        hook: (hookCtx) => {
+          if (hookCtx.turnId === 1 && hookCtx.step === 1) throw new Error('before step failed');
+        },
       });
       model().script({ ...say('first'), headers: { 'x-request-id': 'trace-step-1', 'x-trace-id': 'trace-step-1' } });
 
@@ -3331,15 +3360,13 @@ describe('turn telemetry', () => {
     const records: TelemetryRecord[] = [];
     const local = await openTestAgent({ model: model() }, { telemetry: recordingTelemetry(records) }, permissionModeServices('yolo'));
     try {
-      const workTool: ExecutableTool = {
-        name: 'Work',
-        description: 'Pretend to work.',
-        parameters: { type: 'object', properties: {}, additionalProperties: false },
-        resolveExecution: () => ({
-          approvalRule: 'Work',
-          execute: async () => ({ output: 'should never run' }),
-        }),
-      };
+      const workTool: AgentCoreTool = stubNativeTool({
+  name: 'Work',
+  description: 'Pretend to work.',
+  parameters: { type: 'object', properties: {}, additionalProperties: false },
+  prepared: { approvalRule: 'Work' },
+  execute: async () => ({ output: 'should never run' }),
+});
       local.get(IAgentToolRegistryService).register(workTool);
       local.get(IAgentLoopService).update({ activeToolNames: ['Work'] });
       const subscription = local.get(IAgentToolExecutorService).registerHook({
@@ -3379,14 +3406,17 @@ describe('turn telemetry', () => {
         const started = new Promise<void>((resolve) => {
           stepStarted = resolve;
         });
-        localLoop.hooks.onWillBeginStep.register('test-hang', async (hookCtx, next) => {
-          stepStarted();
-          await new Promise<void>((_, reject) => {
-            hookCtx.signal.addEventListener('abort', () => reject(hookCtx.signal.reason), {
-              once: true,
+        localLoop.addLoopHook({
+          id: 'test-hang',
+          point: 'step.starting',
+          hook: async (_hookCtx, signal) => {
+            stepStarted();
+            await new Promise<void>((_, reject) => {
+              signal.addEventListener('abort', () => reject(signal.reason), {
+                once: true,
+              });
             });
-          });
-          await next();
+          },
         });
 
         const turn = submitTurn(localLoop, 'hang').turn;
@@ -3597,15 +3627,17 @@ describe('interruption reminder', () => {
     const entered = new Promise<void>((resolve) => {
       signalEntered = resolve;
     });
-    loop.hooks.onWillBeginStep.register('test-hang-queued-cancel', async (hookCtx, next) => {
-      if (armed) {
+    loop.addLoopHook({
+      id: 'test-hang-queued-cancel',
+      point: 'step.starting',
+      hook: async () => {
+        if (!armed) return;
         armed = false;
         signalEntered();
         await new Promise<void>((resolve) => {
           release = resolve;
         });
-      }
-      await next();
+      },
     });
 
     const active = submitTurn(loop, 'active').turn;
@@ -4112,14 +4144,12 @@ function registerAbortableWorkTool(
 ): ReturnType<typeof deferred> {
   const slowToolStarted = deferred();
   let executions = 0;
-  const tool: ExecutableTool = {
-    name: 'Work',
-    description: 'Run one fast operation and one cancellable operation.',
-    parameters: { type: 'object', properties: {}, additionalProperties: false },
-    resolveExecution: () => ({
-      approvalRule: 'Work',
-      accesses: [],
-      execute: async ({ signal }) => {
+  const tool: AgentCoreTool = stubNativeTool({
+  name: 'Work',
+  description: 'Run one fast operation and one cancellable operation.',
+  parameters: { type: 'object', properties: {}, additionalProperties: false },
+  prepared: { approvalRule: 'Work', accesses: [] },
+  execute: async ({ signal }) => {
         executions += 1;
         if (executions === 1) return { output: 'first step complete' };
         slowToolStarted.resolve();
@@ -4140,11 +4170,21 @@ function registerAbortableWorkTool(
         }
         return { output: 'second step cancelled' };
       },
-    }),
-  };
+});
   ctx.get(IAgentLoopService).update({ activeToolNames: ['Work'] });
   ctx.get(IAgentToolRegistryService).register(tool);
   return slowToolStarted;
+}
+
+function stallSessionMetadataWrites(ctx: { get<T>(id: ServiceIdentifier<T>): T }): { readonly release: () => void } {
+  const store = ctx.get(IAtomicDocumentStore);
+  const set = store.set.bind(store);
+  const gate = deferred();
+  vi.spyOn(store, 'set').mockImplementation(async (...args: Parameters<typeof store.set>) => {
+    if (args[1] === 'state.json') await gate.promise;
+    return set(...args);
+  });
+  return { release: gate.resolve };
 }
 
 function deferred(): { readonly promise: Promise<void>; readonly resolve: () => void } {
@@ -4404,9 +4444,13 @@ describe('legacy turn event projector integration', () => {
       const agentLoop = agent.get(IAgentLoopService);
       const toolBatchEntered = deferred();
       const releaseToolBatch = deferred();
-      const hold = agentLoop.registerToolBatchStarting(async () => {
-        toolBatchEntered.resolve();
-        await releaseToolBatch.promise;
+      const hold = agentLoop.addLoopHook({
+        id: 'test-hold-tool-batch',
+        point: 'tool.batch-starting',
+        hook: async () => {
+          toolBatchEntered.resolve();
+          await releaseToolBatch.promise;
+        },
       });
       model.script(
         withUsage(

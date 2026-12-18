@@ -1,0 +1,20 @@
+name: Prepare Windows Bash for Desktop unit tests
+description: Stage the locked runtime where Desktop tests look for it, without changing PATH.
+runs:
+  using: composite
+  steps:
+    - name: Restore locked MSYS2 packages
+      uses: actions/cache/restore@v5
+      with:
+        path: apps/desktop/resources-stage/windows-bash-cache
+        key: windows-bash-packages-${{ hashFiles('apps/desktop/build/windows-bash-packages.lock.json') }}
+    - name: Stage the runtime and verify native test prerequisites
+      shell: pwsh
+      run: |
+        pnpm --filter kimi-code-app run prepare:windows-bash
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        foreach ($file in @('apps/desktop/resources-stage/windows-bash/usr/bin/bash.exe', 'C:\Program Files\Git\cmd\git.exe')) {
+          if (!(Test-Path -LiteralPath $file -PathType Leaf)) {
+            throw "Windows Bash runtime tests would be skipped without $file"
+          }
+        }

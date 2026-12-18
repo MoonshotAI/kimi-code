@@ -32,7 +32,7 @@ selfTest('installPlugin', {
         kimi.pluginMarketplace({ plugins: [publishPlugin(kimi, RELEASE_KIT)] });
         model.script(say('Nothing new.'), say('Now the plugin is here.'));
         await product.signIn();
-        await expect(product.installPlugin('Ghost Kit')).rejects.toThrow('the marketplace to list "Ghost Kit"');
+        await expect(product.installPlugin('Ghost Kit')).rejects.toMatchObject({ view: 'marketplace', plugin: 'Ghost Kit', offered: [RELEASE_KIT.displayName] });
         await product.newSession();
         await product.send('Which skills do you have?');
         await product.waitIdle();

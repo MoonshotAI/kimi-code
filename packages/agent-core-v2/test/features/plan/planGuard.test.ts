@@ -1,16 +1,23 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
-import { DisposableStore } from '#/_base/di/lifecycle';
+import { DisposableStore, toDisposable } from '#/_base/di/lifecycle';
+import { BlobStoreService } from '#/persistence/backends/node-fs/blobStoreService';
+import { IBlobStore } from '#/persistence/interface/blobStore';
 import { createServices, type TestInstantiationService } from '#/_base/di/test';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { createReminderStub } from '../reminder/stubs';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import {
+  IAgentPermissionGate,
+  type ToolAuthorizationRule,
+} from '#/agent/permissionGate/permissionGate';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import type {
   ApprovalResponse,
   PermissionMode,
   PermissionPolicyResolution,
   PermissionPolicyResult,
+  ToolAuthorizationDecision,
 } from '#/agent/permissionPolicy/types';
 import { IAgentPlanService } from '#/features/plan/plan';
 import { AgentPlanService } from '#/features/plan/planService';
@@ -19,10 +26,7 @@ import { AgentStateService } from '#/agent/state/agentStateService';
 import { ISessionContext, makeSessionContext } from '#/session/sessionContext/sessionContext';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import type {
-  BeforeExecuteDecision,
-  ResolvedToolExecutionHookContext,
-} from '#/agent/toolExecutor/toolHooks';
+import { rejectToolCall } from '#/agent/toolExecutor/toolResult';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { ToolCall } from '@moonshot-ai/core/llm/message';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
@@ -37,7 +41,7 @@ import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/st
 import { createFakeHostFs } from '../../tools/fixtures/fake-exec';
 import { registerTestAgentWireServices } from '../../wire/stubs';
 import { stubPermissionModeService } from '../../agent/permissionMode/stubs';
-import { stubToolExecutorEvents, type ToolExecutorEventStubs } from '../../agent/toolExecutor/stubs';
+import { stubToolExecutorEvents, vetoOf, type TestToolHookContext, type ToolExecutorEventStubs } from '../../agent/toolExecutor/stubs';
 import { stubPlanEnvironment } from './stubs';
 import { stubLoopWithHooks } from '../../agent/loop/stubs';
 
@@ -74,7 +78,7 @@ function hookContext(
     readonly accesses?: ToolAccesses;
     readonly display?: ToolInputDisplay;
   } = {},
-): ResolvedToolExecutionHookContext {
+): TestToolHookContext {
   const args = input.args ?? {};
   const call = toolCall(toolName, args);
   return {
@@ -87,7 +91,6 @@ function hookContext(
       accesses: input.accesses,
       display: input.display,
       approvalRule: toolName,
-      execute: async () => ({ output: '' }),
     },
   };
 }
@@ -115,26 +118,27 @@ function planReviewDisplay(
 
 function mapResolution(
   resolution: PermissionPolicyResolution | undefined,
-): BeforeExecuteDecision | undefined {
+): ToolAuthorizationDecision | undefined {
   if (resolution === undefined) return undefined;
   if (resolution.kind === 'deny') {
-    return { veto: { output: resolution.message ?? '', isError: true } };
+    return { kind: 'deny', result: { output: resolution.message ?? '', isError: true } };
   }
   if (resolution.kind === 'approve') {
     return resolution.executionMetadata === undefined
       ? undefined
-      : { executionMetadata: resolution.executionMetadata };
+      : { kind: 'approve', executionMetadata: resolution.executionMetadata };
   }
   if (resolution.kind !== 'result') {
     throw new Error('the review stub only resolves synthetic results, approvals and denials');
   }
-  return { veto: resolution.result };
+  return { kind: 'deny', result: resolution.result };
 }
 
 describe('AgentPlanService plan-guard listener', () => {
   let disposables: DisposableStore;
   let ix: TestInstantiationService;
   let executorEvents: ToolExecutorEventStubs;
+  let authorizationRules: Set<ToolAuthorizationRule>;
   let permissionRan: boolean;
   let permissionStandInRegistered: boolean;
   let records: TelemetryRecord[];
@@ -187,6 +191,18 @@ describe('AgentPlanService plan-guard listener', () => {
   }
 
   function buildServices(environment: IAgentEnvironmentService, sessionDir = TEMP_DIR): void {
+    authorizationRules = new Set();
+    const permissionGate: IAgentPermissionGate = {
+      _serviceBrand: undefined,
+      data: () => ({ mode, rules: [] }),
+      registerAuthorization: (rule) => {
+        authorizationRules.add(rule);
+        return toDisposable(() => {
+          authorizationRules.delete(rule);
+        });
+      },
+      registerReviewer: () => toDisposable(() => {}),
+    };
     const toolApproval: IAgentToolApprovalService = {
       _serviceBrand: undefined,
       resolvePermissionResolution: async () => {
@@ -205,6 +221,7 @@ describe('AgentPlanService plan-guard listener', () => {
     ix = createServices(disposables, {
       additionalServices: (reg) => {
         registerTestAgentWireServices(reg, 'wire/main', MAIN_AGENT_ID);
+        reg.define(IBlobStore, BlobStoreService);
         reg.defineInstance(IAgentEnvironmentService, environment);
         reg.definePartialInstance(IHostEnvironment, { pathClass: 'posix' });
         reg.defineInstance(IHostFileSystem, environment.inspect().fs ?? createFakeHostFs());
@@ -218,6 +235,7 @@ describe('AgentPlanService plan-guard listener', () => {
         reg.defineInstance(IAgentLoopService, stubLoopWithHooks());
         reg.defineInstance(IAgentReminderService, createReminderStub());
         reg.defineInstance(IAgentToolExecutorService, executorEvents.executor);
+        reg.defineInstance(IAgentPermissionGate, permissionGate);
         reg.defineInstance(IAgentToolApprovalService, toolApproval);
         reg.defineInstance(IAgentPermissionModeService, stubPermissionModeService(() => mode));
         reg.defineInstance(ITelemetryService, recordingTelemetry(records));
@@ -240,15 +258,23 @@ describe('AgentPlanService plan-guard listener', () => {
   }
 
   async function run(
-    ctx: ResolvedToolExecutionHookContext,
-  ): Promise<BeforeExecuteDecision | undefined> {
+    ctx: TestToolHookContext,
+  ): Promise<ToolAuthorizationDecision | undefined> {
     if (!permissionStandInRegistered) {
       permissionStandInRegistered = true;
       disposables.add(
-        executorEvents.executor.registerHook({
-          permitting: () => {
-            permissionRan = true;
-          },
+        executorEvents.executor.registerPermitting(async (context) => {
+          for (const rule of authorizationRules) {
+            const decision = await rule(context);
+            if (decision === undefined) continue;
+            if (decision.kind === 'deny') return rejectToolCall(context, decision.result);
+            if (decision.executionMetadata !== undefined) {
+              (context.context as { metadata?: unknown }).metadata = decision.executionMetadata;
+            }
+            if (decision.final === true) return undefined;
+          }
+          permissionRan = true;
+          return undefined;
         }),
       );
     }
@@ -295,7 +321,7 @@ describe('AgentPlanService plan-guard listener', () => {
           }),
         );
 
-        expect(decision).toEqual({ allow: true });
+        expect(decision).toBeUndefined();
         expect(permissionRan).toBe(false);
       },
     );
@@ -312,7 +338,7 @@ describe('AgentPlanService plan-guard listener', () => {
         }),
       );
 
-      expect(decision).toEqual({ allow: true });
+      expect(decision).toBeUndefined();
       expect(permissionRan).toBe(false);
     });
 
@@ -326,8 +352,8 @@ describe('AgentPlanService plan-guard listener', () => {
         }),
       );
 
-      expect(decision?.veto?.isError).toBe(true);
-      expect(decision?.veto?.output).toContain('current plan file');
+      expect(vetoOf(decision)?.isError).toBe(true);
+      expect(vetoOf(decision)?.output).toContain('current plan file');
       expect(permissionRan).toBe(false);
     });
 
@@ -343,9 +369,9 @@ describe('AgentPlanService plan-guard listener', () => {
           }),
         );
 
-        expect(decision?.veto?.isError).toBe(true);
-        expect(decision?.veto?.output).toContain('current plan file');
-        expect(decision?.veto?.output).toContain('ExitPlanMode');
+        expect(vetoOf(decision)?.isError).toBe(true);
+        expect(vetoOf(decision)?.output).toContain('current plan file');
+        expect(vetoOf(decision)?.output).toContain('ExitPlanMode');
         expect(formatDenyMessage).toHaveBeenCalledWith(
           expect.stringContaining(PLAN_PATH),
         );
@@ -360,7 +386,7 @@ describe('AgentPlanService plan-guard listener', () => {
         const decision = await run(
           hookContext(toolName, { args: {}, accesses: ToolAccesses.none() }),
         );
-        expect(decision?.veto?.isError).toBe(true);
+        expect(vetoOf(decision)?.isError).toBe(true);
       }
       expect(permissionRan).toBe(false);
     });
@@ -377,8 +403,8 @@ describe('AgentPlanService plan-guard listener', () => {
         }),
       );
 
-      expect(decision?.veto?.isError).toBe(true);
-      expect(decision?.veto?.output).toContain('current plan file');
+      expect(vetoOf(decision)?.isError).toBe(true);
+      expect(vetoOf(decision)?.output).toContain('current plan file');
       expect(permissionRan).toBe(false);
     });
 
@@ -386,9 +412,9 @@ describe('AgentPlanService plan-guard listener', () => {
       await enterPlan();
       const decision = await run(hookContext('TaskStop', { args: { task_id: 'bash-abc12345' } }));
 
-      expect(decision?.veto?.isError).toBe(true);
-      expect(decision?.veto?.output).toContain('TaskStop');
-      expect(decision?.veto?.output).toContain('ExitPlanMode');
+      expect(vetoOf(decision)?.isError).toBe(true);
+      expect(vetoOf(decision)?.output).toContain('TaskStop');
+      expect(vetoOf(decision)?.output).toContain('ExitPlanMode');
       expect(permissionRan).toBe(false);
     });
 
@@ -398,9 +424,9 @@ describe('AgentPlanService plan-guard listener', () => {
         await enterPlan();
         const decision = await run(hookContext(toolName, { args: {} }));
 
-        expect(decision?.veto?.isError).toBe(true);
-        expect(decision?.veto?.output).toContain(toolName);
-        expect(decision?.veto?.output).toContain('plan mode');
+        expect(vetoOf(decision)?.isError).toBe(true);
+        expect(vetoOf(decision)?.output).toContain(toolName);
+        expect(vetoOf(decision)?.output).toContain('plan mode');
         expect(permissionRan).toBe(false);
       },
     );
@@ -471,7 +497,10 @@ describe('AgentPlanService plan-guard listener', () => {
         event: 'plan_submitted',
         properties: { has_options: false, mode: 'plan' },
       });
-      expect(decision?.allow).toBe(true);
+      expect(decision).toEqual({
+        kind: 'approve',
+        executionMetadata: { planReview: {} },
+      });
     });
 
     it('approves with the chosen option and tracks the chosen option', async () => {
@@ -482,7 +511,7 @@ describe('AgentPlanService plan-guard listener', () => {
       );
 
       expect(decision).toEqual({
-        allow: true,
+        kind: 'approve',
         executionMetadata: { planReview: { selectedLabel: 'Approach B' } },
       });
       expect(records).toContainEqual({
@@ -503,7 +532,7 @@ describe('AgentPlanService plan-guard listener', () => {
       );
 
       expect(decision).toEqual({
-        allow: true,
+        kind: 'approve',
         executionMetadata: { planReview: {} },
       });
       expect(records).toContainEqual({
@@ -520,7 +549,7 @@ describe('AgentPlanService plan-guard listener', () => {
         hookContext('ExitPlanMode', { display: planReviewDisplay() }),
       );
 
-      expect(decision?.veto).toMatchObject({
+      expect(vetoOf(decision)).toMatchObject({
         isError: true,
         output: 'Plan rejected by user. Plan mode deactivated.',
       });
@@ -542,8 +571,8 @@ describe('AgentPlanService plan-guard listener', () => {
         hookContext('ExitPlanMode', { display: planReviewDisplay() }),
       );
 
-      expect(decision?.veto?.isError).toBeFalsy();
-      expect(decision?.veto?.output).toContain('Add verification.');
+      expect(vetoOf(decision)?.isError).toBeFalsy();
+      expect(vetoOf(decision)?.output).toContain('Add verification.');
       expect(records).toContainEqual({
         event: 'plan_resolved',
         properties: { outcome: 'revise', has_feedback: true, mode: 'plan' },
@@ -558,7 +587,7 @@ describe('AgentPlanService plan-guard listener', () => {
         hookContext('ExitPlanMode', { display: planReviewDisplay() }),
       );
 
-      expect(decision?.veto).toMatchObject({
+      expect(vetoOf(decision)).toMatchObject({
         isError: true,
         output: 'Plan rejected by user. Plan mode remains active.',
       });
@@ -576,8 +605,8 @@ describe('AgentPlanService plan-guard listener', () => {
         hookContext('ExitPlanMode', { display: planReviewDisplay() }),
       );
 
-      expect(decision?.veto?.isError).toBeFalsy();
-      expect(decision?.veto?.output).toBe('Plan approval dismissed. Plan mode remains active.');
+      expect(vetoOf(decision)?.isError).toBeFalsy();
+      expect(vetoOf(decision)?.output).toBe('Plan approval dismissed. Plan mode remains active.');
       expect(records).toContainEqual({
         event: 'plan_resolved',
         properties: { outcome: 'dismissed', mode: 'plan' },
@@ -594,7 +623,7 @@ describe('AgentPlanService plan-guard listener', () => {
 
       expect(requests).toHaveLength(1);
       expect(decision).toEqual({
-        allow: true,
+        kind: 'approve',
         executionMetadata: { planReview: {} },
       });
       expect(records).toContainEqual({
@@ -617,7 +646,7 @@ describe('AgentPlanService plan-guard listener', () => {
       );
 
       expect(requests).toHaveLength(1);
-      expect(decision?.veto?.output).toBe('Plan approval dismissed. Plan mode remains active.');
+      expect(vetoOf(decision)?.output).toBe('Plan approval dismissed. Plan mode remains active.');
       expect(await svc.status()).not.toBeNull();
     });
 
@@ -630,7 +659,7 @@ describe('AgentPlanService plan-guard listener', () => {
       );
 
       expect(requests).toHaveLength(1);
-      expect(decision?.veto).toEqual({
+      expect(vetoOf(decision)).toEqual({
         isError: true,
         output:
           'Nobody can review this plan in a non-interactive run, so plan mode stays active for the rest of this run and you cannot edit files other than the plan file.',

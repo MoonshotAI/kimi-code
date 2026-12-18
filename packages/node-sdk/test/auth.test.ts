@@ -33,6 +33,9 @@ interface ToolkitStub {
   logout: (...args: readonly unknown[]) => Promise<unknown>;
   switchWorkspace: (...args: readonly unknown[]) => Promise<unknown>;
   getCachedAccessToken: (...args: readonly unknown[]) => Promise<string | undefined>;
+  getCachedIdentity: (
+    ...args: readonly unknown[]
+  ) => Promise<{ userId?: string; businessId?: string } | null>;
 }
 
 const deviceAuth: DeviceAuthorization = {
@@ -404,6 +407,81 @@ describe('KimiAuthFacade telemetry', () => {
       duration_ms: expect.any(Number),
       error_type: BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
     });
+  });
+
+  it('syncs telemetry business identity before login and switch events and clears it after logout flush', async () => {
+    const setIdentity = vi.fn<NonNullable<TelemetryClient['setIdentity']>>();
+    const steps: string[] = [];
+    const trackedTelemetry: TelemetryClient = {
+      track: vi.fn((event) => {
+        steps.push(`track:${event}`);
+      }),
+      setIdentity: (identity) => {
+        steps.push(`identity:${identity === null ? 'null' : (identity.businessId ?? '')}`);
+        setIdentity(identity);
+      },
+      flush: vi.fn(async () => {
+        steps.push('flush');
+      }),
+    };
+    const authFacade = new KimiAuthFacade({
+      homeDir,
+      configPath,
+      telemetry: trackedTelemetry,
+    });
+    const storage = new FileTokenStorage(join(homeDir, 'credentials'));
+    await storage.save('kimi-code', {
+      accessToken: 'cached-token',
+      refreshToken: 'refresh',
+      expiresAt: 0,
+      scope: '',
+      tokenType: 'Bearer',
+      expiresIn: 3600,
+    });
+    const authToolkit = Reflect.get(authFacade, 'toolkit') as ToolkitStub;
+    let identity: { userId: string; businessId: string } | null = null;
+    vi.spyOn(authToolkit, 'getCachedIdentity').mockImplementation(async () => identity);
+    vi.spyOn(authToolkit, 'login').mockImplementation(async () => {
+      identity = { userId: 'u_biz_1', businessId: 'biz_1' };
+      return provisionedLogin;
+    });
+    vi.spyOn(authToolkit, 'switchWorkspace').mockImplementation(async (target) => {
+      const next = target as { kind: 'personal' } | { kind: 'business'; businessId: string };
+      await storage.save('kimi-code', {
+        accessToken: 'switched-token',
+        refreshToken: 'refresh-2',
+        expiresAt: 0,
+        scope: '',
+        tokenType: 'Bearer',
+        expiresIn: 3600,
+      });
+      identity =
+        next.kind === 'business'
+          ? { userId: `u_${next.businessId}`, businessId: next.businessId }
+          : { userId: 'u_personal', businessId: '' };
+      return { providerName: KIMI_CODE_PROVIDER_NAME, ok: true, target: next };
+    });
+
+    await authFacade.login();
+    await authFacade.switchWorkspace({ kind: 'business', businessId: 'biz_2' });
+    await authFacade.switchWorkspace({ kind: 'personal' });
+    await authFacade.logout();
+
+    expect(steps).toEqual([
+      'identity:biz_1',
+      'track:oauth_login_finished',
+      'identity:biz_2',
+      'track:oauth_workspace_switch_finished',
+      'identity:',
+      'track:oauth_workspace_switch_finished',
+      'track:logout',
+      'flush',
+      'identity:null',
+    ]);
+    expect(setIdentity).toHaveBeenNthCalledWith(1, { userId: 'u_biz_1', businessId: 'biz_1' });
+    expect(setIdentity).toHaveBeenNthCalledWith(2, { userId: 'u_biz_2', businessId: 'biz_2' });
+    expect(setIdentity).toHaveBeenNthCalledWith(3, { userId: 'u_personal', businessId: '' });
+    expect(setIdentity).toHaveBeenLastCalledWith(null);
   });
 });
 

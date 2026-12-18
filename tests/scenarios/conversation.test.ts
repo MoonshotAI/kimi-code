@@ -482,7 +482,8 @@ describe('conversation over KAP', () => {
   });
 
   test('moves a running command to the background on request, keeps its tool item at the hand-off and points the completion notice at a file with its whole output', async ({ kap, model }) => {
-    model.script(bash({ command: [printLine('step-one'), 'until [ -e finish.go ]; do sleep 0.05; done', printLine('step-two')].join('; '), description: 'long job' }), say('moved it'), say('it finished'));
+    const stepOne = `step-one ${'x'.repeat(3_000)}`;
+    model.script(bash({ command: [printLine(stepOne), 'until [ -e finish.go ]; do sleep 0.05; done', printLine('step-two')].join('; '), description: 'long job' }), say('moved it'), say('it finished'));
     const socket = await kap.connect();
     const session = await kap.createSession();
     await socket.subscribe(session.id);
@@ -514,7 +515,7 @@ describe('conversation over KAP', () => {
     expect(notice).toContain('type="task.completed"');
     const outputFile = /<output-file path="([^"]+)"/.exec(notice)?.[1] ?? '';
     expect(outputFile).not.toBe('');
-    expect(await readFile(outputFile, 'utf8')).toBe('step-one\nstep-two\n');
+    expect(await readFile(outputFile, 'utf8')).toBe(`${stepOne}\nstep-two\n`);
     const handedOff = commandOutput(await kap.turns(session.id));
     expect(commandItem(await kap.turns(session.id))).toMatchObject({ status: 'ended', outcome: 'completed' });
     expect(handedOff).toContain('step-one');
@@ -1068,11 +1069,13 @@ describe('conversation over KAP', () => {
   });
 
   test('points each background subagent completion notice at a file with that subagent\'s own report and gives each subagent only its own prompt', async ({ kap, model }) => {
+    const lintReport = `lint report: clean ${'l'.repeat(2_100)}`;
+    const auditReport = `audit report: three files ${'a'.repeat(2_100)}`;
     const lint = { prompt: 'lint the sources', description: 'lint', run_in_background: true };
     const audit = { prompt: 'audit the files', description: 'audit', run_in_background: true };
     model.script(batch(agent(lint), agent(audit)), say('both started'), say('lint noted'), say('audit noted'));
-    model.scriptFor(lint.prompt, held('lint-report', say('lint report: clean')));
-    model.scriptFor(audit.prompt, held('audit-report', say('audit report: three files')));
+    model.scriptFor(lint.prompt, held('lint-report', say(lintReport)));
+    model.scriptFor(audit.prompt, held('audit-report', say(auditReport)));
     const socket = await kap.connect();
     const session = await kap.createSession();
     await socket.subscribe(session.id);
@@ -1098,8 +1101,8 @@ describe('conversation over KAP', () => {
       expect(outputFile).not.toBe('');
       return (await readFile(outputFile, 'utf8')).trim();
     };
-    expect(await reportIn(main[2])).toBe('lint report: clean');
-    expect(await reportIn(main[3])).toBe('audit report: three files');
+    expect(await reportIn(main[2])).toBe(lintReport);
+    expect(await reportIn(main[3])).toBe(auditReport);
     for (const { prompt } of [lint, audit]) {
       const requests = model.requests().filter((request) => request.firstUserText === prompt);
       expect(requests).toHaveLength(1);

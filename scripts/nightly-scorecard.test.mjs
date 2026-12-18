@@ -225,7 +225,41 @@ await test('instrumented failures remain visible even when the ordinary checks a
 await test('the scorecard groups matching fixture warnings without changing the unit verdict', () => {
   const unit = { suite: 'unit', files: [], errors: [], failures: [], missingServices: { 'wire → logService': 3 } };
   const record = night(6, 6, ['win32', 'linux'].map(platform => ({ ...unit, platform })), green);
+  record.results[0].files = [{ project: 'engine', file: 'test/wire.test.ts', passed: 1, failed: 0, skipped: 0, missingServices: ['wire → logService'] }];
   const card = scorecard({ record, history: [] });
   assert.match(scorecardMarkdown(card), /wire → logService \| 6/);
+  assert.match(scorecardMarkdown(card), /engine\/test\/wire.test.ts/);
   assert.equal(card.nights[0].green, true);
+});
+
+await test('separates the installed Desktop builds when a canary is published mid-run', () => {
+  const metricDocuments = ['linux', 'darwin'].map((platform, index) => ({
+    platform, source: 'release-artifacts-' + platform, commit: 'sha1',
+    metrics: [{ name: 'artifacts.checks.ran', labels: { artifact: 'desktop', version: 'canary-' + index }, value: 3 }],
+  }));
+  const markdown = scorecardMarkdown(scorecard({ record: night(1, 1, [], green), history: [], metricDocuments }));
+  assert.match(markdown, /linux · canary-0/);
+  assert.match(markdown, /darwin · canary-1/);
+  assert.match(markdown, /canary 版本不同/);
+});
+
+await test('only a single control for the same SHA and failure count can explain the instrumented failures', async () => {
+  const { controlDocument } = await import('./unit-coverage-control.mjs');
+  const record = night(8, 8, [], green);
+  const original = {
+    source: 'unit-coverage', platform: 'linux', commit: record.run.sha,
+    metrics: [{ name: 'unit.coverage.tests_failed', value: 16, unit: 'tests', kind: 'count', labels: {}, baseline: null }],
+  };
+  const read = (...docs) => scorecard({ record, history: [], metricDocuments: [original, ...docs] });
+  const counts = { passed: 16, failed: 0, unknown: 0 };
+  const control = controlDocument(counts, true, record.run.sha);
+  const verified = read(control);
+  assert.match(verified.headline, /插桩单测 16 条失败，同机未插桩对照中 16 条通过，0 条仍失败，0 条证据不足/);
+  assert.equal(find(verified, 'unit.coverage.tests_failed'), 16);
+  for (const card of [read(), read(control, control), read({ ...control, commit: 'older' })]) {
+    assert.match(card.headline, /对照缺失或无法核对/);
+  }
+  assert.match(read(controlDocument({ ...counts, passed: 15 }, true, record.run.sha)).headline, /计数不一致/);
+  const incomplete = controlDocument({ passed: 10, failed: 4, unknown: 2 }, false, record.run.sha);
+  assert.match(read(incomplete).headline, /10 条通过，4 条仍失败，2 条证据不足，对照命令未通过/);
 });

@@ -1,6 +1,6 @@
 import { bash, held, say } from '@moonshot-ai/testkit/model';
 
-import { expect, selfTest } from '../support/scenario';
+import { expect, observedMismatch, selfTest } from '../support/scenario';
 
 const GATED = "printf 'rea%s\\n' dy; while [ ! -f gate.txt ]; do sleep 0.1; done; printf 'don%s\\n' e";
 
@@ -34,7 +34,9 @@ selfTest('expectTask', {
         await model.hold('notified').reached();
         model.hold('notified').release();
         await product.waitIdle();
-        await expect(product.expectTask({ description: 'Run the slow build', status: 'done', output: 'never printed' })).rejects.toThrow('never printed');
+        await expect(
+          product.expectTask({ description: 'Run the slow build', status: 'done', output: 'never printed' }, { against: ['ready', 'done'] }),
+        ).rejects.toMatchObject(observedMismatch('never printed'));
         await product.expectReply('It finished.');
       },
     },

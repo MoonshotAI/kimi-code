@@ -1,0 +1,617 @@
+import assert from "node:assert";
+import { after, before, describe, it } from "node:test";
+import { Box as LegacyBox } from "../src/components/box.ts";
+import { HStack } from "../src/components/h-stack.ts";
+import { ScrollView } from "../src/components/scroll-view.ts";
+import { Text } from "../src/components/text.ts";
+import { VStack } from "../src/components/v-stack.ts";
+import { parseAnsiLine } from "../src/dom/ansi-line.ts";
+import { AnsiComponentElement, DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-element.ts";
+import { CellBuffer } from "../src/dom/cell-buffer.ts";
+import { paintDocument, TuiDocument } from "../src/dom/document.ts";
+import { Box, CellCanvas, type PaintContext } from "../src/dom/element.ts";
+import { LegacyComponentBridge } from "../src/dom/legacy-bridge.ts";
+import { TextBlock } from "../src/dom/text.ts";
+import { getScrollViewBox } from "../src/layout.ts";
+import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
+import type { Component, TuiMouseEvent, TuiMouseEventResult } from "../src/tui.ts";
+import { visibleWidth } from "../src/utils.ts";
+import { TestTui } from "./test-tui.ts";
+
+async function click(tui: TestTui, x: number, y: number): Promise<void> {
+	tui.terminal.sendInput(`\x1b[<0;${x + 1};${y + 1}M`);
+	tui.terminal.sendInput(`\x1b[<0;${x + 1};${y + 1}m`);
+	await tui.flush();
+}
+
+class TextCanvas extends CellCanvas {
+	static override readonly reportsLayoutChanges = true;
+	measurements = 0;
+	layouts = 0;
+	private lines: readonly string[];
+
+	constructor(...lines: string[]) {
+		super();
+		this.lines = lines;
+	}
+
+	setLines(...lines: string[]): void {
+		this.lines = lines;
+		this.requestLayout();
+	}
+
+	protected override measureWidth(): number {
+		return Math.max(0, ...this.lines.map((line) => visibleWidth(line)));
+	}
+
+	protected override measureHeight(): number {
+		this.measurements++;
+		return this.lines.length;
+	}
+
+	protected override beforeLayout(): void {
+		this.layouts++;
+	}
+
+	protected override paint(context: PaintContext): void {
+		this.lines.forEach((line, y) => context.writeLine(parseAnsiLine(line), 0, y));
+	}
+}
+
+class Lines implements Component {
+	renders = 0;
+	readonly mouse: string[] = [];
+	private lines: readonly string[];
+
+	constructor(...lines: string[]) {
+		this.lines = lines;
+	}
+
+	setLines(...lines: string[]): void {
+		this.lines = lines;
+	}
+
+	render(): readonly string[] {
+		this.renders++;
+		return this.lines;
+	}
+
+	invalidate(): void {}
+
+	handleMouse(event: TuiMouseEvent): TuiMouseEventResult {
+		this.mouse.push(`${event.type} ${event.x},${event.y}`);
+		return { handled: true };
+	}
+}
+
+class Mounted implements DomComponent {
+	readonly box = new Box();
+	readonly mouse: string[] = [];
+	renders = 0;
+	lines: readonly string[];
+
+	constructor(...lines: string[]) {
+		this.lines = lines;
+	}
+
+	[DOM_ELEMENT](): Box {
+		return this.box;
+	}
+
+	render(): readonly string[] {
+		this.renders++;
+		return this.lines;
+	}
+
+	invalidate(): void {}
+
+	handleMouse(event: TuiMouseEvent): TuiMouseEventResult {
+		this.mouse.push(`${event.type} ${event.x},${event.y}`);
+		return { handled: true };
+	}
+}
+
+class MountedStack extends VStack implements DomComponent {
+	readonly box = new Box();
+
+	[DOM_ELEMENT](): Box {
+		return this.box;
+	}
+}
+
+const EMPTY = { x: 0, y: 0, width: 0, height: 0 };
+
+describe("TuiDomScreen mounted element trees", () => {
+	before(() => setCapabilities({ images: null, trueColor: true, hyperlinks: true }));
+	after(() => resetCapabilitiesCache());
+
+	it("lays out and draws a component's element tree, with canvases and legacy components in it", async () => {
+		const legacy = new Lines("\x1b[32mlegacy 1\x1b[39m", "legacy 2");
+		const replaced = new AnsiComponentElement(legacy);
+		const mounted = new Mounted();
+		mounted.box.style.paddingLeft = 2;
+		mounted.box.append(new TextCanvas("\x1b[31mnative\x1b[39m"), replaced, new TextCanvas("tail 1", "tail 2"));
+		const view = new ScrollView(mounted, { scrollbar: "hidden" });
+		const tui = new TestTui(20, 4);
+		await tui.start();
+		tui.host.setLayoutRoot(
+			new VStack([
+				{ component: new Text("top", 0, 0), basis: 1, shrink: 0 },
+				{ component: view, basis: 0, grow: 1 },
+			]),
+		);
+
+		assert.deepStrictEqual(await tui.draw(), ["top", "  native", "  legacy 1", "  legacy 2"]);
+		assert.deepStrictEqual(replaced.getBoundingClientRect(), { x: 2, y: 2, width: 18, height: 2 });
+		assert.deepStrictEqual(tui.cell(2, 1), { ...tui.cell(2, 1), chars: "n", fgMode: 1, fg: 1 });
+		assert.deepStrictEqual(tui.cell(2, 2), { ...tui.cell(2, 2), chars: "l", fgMode: 1, fg: 2 });
+
+		view.scrollBy(2);
+		assert.deepStrictEqual(await tui.draw(), ["top", "  legacy 2", "  tail 1", "  tail 2"]);
+		assert.deepStrictEqual(replaced.getBoundingClientRect(), { x: 2, y: 0, width: 18, height: 2 });
+
+		legacy.setLines("legacy 1", "legacy 2", "legacy 3");
+		tui.host.requestRender();
+		await tui.flush();
+		assert.deepStrictEqual(tui.screen(), ["top", "  legacy 2", "  legacy 3", "  tail 1"]);
+		tui.stop();
+	});
+
+	it("sends mouse events on an AnsiComponentElement to its component, at the element's own coordinates", async () => {
+		const legacy = new Lines("button 1", "button 2");
+		const mounted = new Mounted();
+		mounted.box.style.paddingLeft = 2;
+		mounted.box.append(new TextCanvas("head"), new AnsiComponentElement(legacy), new TextCanvas("tail"));
+		const view = new ScrollView(mounted, { scrollbar: "hidden" });
+		const tui = new TestTui(20, 3);
+		await tui.start();
+		tui.host.setLayoutRoot(view);
+		assert.deepStrictEqual(await tui.draw(), ["  head", "  button 1", "  button 2"]);
+
+		await click(tui, 3, 2);
+		assert.deepStrictEqual(legacy.mouse, ["press 1,1", "release 1,1", "click 1,1"]);
+		await click(tui, 1, 0);
+		assert.deepStrictEqual(mounted.mouse, ["press 1,0", "release 1,0", "click 1,0"]);
+
+		legacy.mouse.length = 0;
+		view.scrollBy(1);
+		assert.deepStrictEqual(await tui.draw(), ["  button 1", "  button 2", "  tail"]);
+		await click(tui, 3, 1);
+		assert.deepStrictEqual(legacy.mouse, ["press 1,1", "release 1,1", "click 1,1"]);
+		tui.stop();
+	});
+
+	it("mounts the element tree of a component in place of the components it contains", async () => {
+		const child = new Lines("legacy child");
+		const stack = new MountedStack([child]);
+		const canvas = new TextCanvas("native");
+		stack.box.append(canvas);
+		const tui = new TestTui(20, 3);
+		await tui.start();
+		tui.host.setLayoutRoot(new VStack([{ component: stack, basis: "auto" }, new Text("after", 0, 0)]));
+
+		assert.deepStrictEqual(await tui.draw(), ["native", "after", ""]);
+		assert.deepStrictEqual(stack.box.children, [canvas]);
+		assert.strictEqual(child.renders, 0);
+		assert.ok(stack.box.isConnected);
+		tui.stop();
+	});
+
+	it("takes the box out of the tree when its component leaves, and lets it size by its own style again", async () => {
+		const mounted = new Mounted();
+		const canvas = new TextCanvas("native");
+		mounted.box.append(canvas);
+		const holder = new LegacyBox({ padding: { left: 1 } });
+		holder.addChild(mounted);
+		const root = new VStack([{ component: holder, basis: 3 }, new Text("after", 0, 0)]);
+		const tui = new TestTui(20, 5);
+		await tui.start();
+		tui.host.setLayoutRoot(root);
+		assert.deepStrictEqual(await tui.draw(), [" native", "", "", "after", ""]);
+		assert.deepStrictEqual(mounted.box.getBoundingClientRect(), { x: 1, y: 0, width: 19, height: 3 });
+
+		holder.removeChild(mounted);
+		assert.deepStrictEqual(await tui.draw(), ["", "", "", "after", ""]);
+		assert.strictEqual(mounted.box.parent, null);
+		assert.strictEqual(mounted.box.isConnected, false);
+		assert.deepStrictEqual(canvas.getBoundingClientRect(), EMPTY);
+
+		holder.addChild(mounted);
+		assert.deepStrictEqual(await tui.draw(), [" native", "", "", "after", ""]);
+		holder.removeChild(mounted);
+		tui.document.root.append(mounted.box);
+		assert.deepStrictEqual(await tui.draw(), ["", "", "", "after", "native"]);
+		assert.strictEqual(mounted.box.parent, tui.document.root);
+		assert.deepStrictEqual(mounted.box.getBoundingClientRect(), { x: 0, y: 4, width: 20, height: 1 });
+
+		mounted.box.remove();
+		holder.addChild(mounted);
+		assert.deepStrictEqual(await tui.draw(), [" native", "", "", "after", ""]);
+		root.removeChild(holder);
+		assert.deepStrictEqual(await tui.draw(), ["after", "", "", "", ""]);
+		assert.strictEqual(mounted.box.parent, null);
+		assert.strictEqual(mounted.box.isConnected, false);
+		tui.stop();
+	});
+
+	it("takes the element trees out of the document while stopped, and puts them back on the first frame after start", async () => {
+		const mounted = new Mounted();
+		mounted.box.append(new TextCanvas("native"));
+		const tui = new TestTui(20, 2);
+		await tui.start();
+		tui.host.setLayoutRoot(new VStack([{ component: mounted, basis: 1 }, new Text("after", 0, 0)]));
+		assert.deepStrictEqual(await tui.draw(), ["native", "after"]);
+		assert.strictEqual(mounted.box.isConnected, true);
+
+		tui.stop();
+		assert.strictEqual(mounted.box.isConnected, false);
+
+		await tui.start();
+		assert.deepStrictEqual(await tui.draw(), ["native", "after"]);
+		assert.strictEqual(mounted.box.isConnected, true);
+		tui.stop();
+	});
+
+	it("keeps the box of a component in a box with no room inside, and shows it once it moves out", async () => {
+		const mounted = new Mounted();
+		mounted.box.append(new TextCanvas("native"));
+		const collapsed = new LegacyBox({ padding: { top: 1 } });
+		collapsed.addChild(mounted);
+		const tui = new TestTui(10, 3);
+		await tui.start();
+		tui.host.setLayoutRoot(
+			new VStack([
+				{ component: new Text("top", 0, 0), basis: 1, shrink: 0 },
+				{ component: collapsed, basis: 0, shrink: 0 },
+			]),
+		);
+		assert.deepStrictEqual(await tui.draw(), ["top", "", ""]);
+		assert.strictEqual(mounted.box.hidden, false);
+
+		tui.host.setLayoutRoot(new ScrollView(mounted, { primary: true }));
+		assert.deepStrictEqual(await tui.draw(), ["native", "", ""]);
+
+		mounted.box.hidden = true;
+		tui.host.setLayoutRoot(
+			new VStack([
+				{ component: new Text("top", 0, 0), basis: 1, shrink: 0 },
+				{ component: collapsed, basis: 2, shrink: 0 },
+			]),
+		);
+		assert.deepStrictEqual(await tui.draw(), ["top", "", ""]);
+		assert.strictEqual(mounted.box.hidden, true);
+		tui.stop();
+	});
+
+	it("shows the lines of a component that shows a second time, since its box has one place", async () => {
+		const mounted = new Mounted("rendered");
+		mounted.box.append(new TextCanvas("native"));
+		const tui = new TestTui(20, 3);
+		await tui.start();
+		tui.host.setLayoutRoot(
+			new VStack([
+				{ component: mounted, basis: 1 },
+				{ component: mounted, basis: 1 },
+			]),
+		);
+		assert.deepStrictEqual(await tui.draw(), ["native", "rendered", ""]);
+		assert.deepStrictEqual(await tui.draw(), ["native", "rendered", ""]);
+		tui.stop();
+	});
+
+	it("leaves an unchanged element tree laid out as it was, and measures legacy components on every frame", async () => {
+		const status = new Lines("status");
+		const first = new TextCanvas("first");
+		const legacy = new Lines("legacy");
+		const last = new TextCanvas("last");
+		const mounted = new Mounted();
+		mounted.box.append(first, new AnsiComponentElement(legacy), last);
+		const view = new ScrollView(mounted, { scrollbar: "hidden" });
+		const tui = new TestTui(10, 3);
+		await tui.start();
+		tui.host.setLayoutRoot(
+			new VStack([
+				{ component: status, basis: 1, shrink: 0 },
+				{ component: view, basis: 0, grow: 1 },
+			]),
+		);
+		assert.deepStrictEqual(await tui.draw(), ["status", "first", "legacy"]);
+		const counts = () => ({
+			status: status.renders,
+			legacy: legacy.renders,
+			canvasMeasurements: first.measurements + last.measurements,
+			canvasLayouts: first.layouts + last.layouts,
+		});
+		const before = counts();
+
+		for (let frame = 1; frame <= 3; frame++) {
+			status.setLines(`status ${frame}`);
+			await tui.draw();
+		}
+		assert.deepStrictEqual(counts(), { ...before, status: before.status + 3, legacy: before.legacy + 3 });
+
+		tui.host.scrollBy(1);
+		await tui.flush();
+		assert.deepStrictEqual(tui.screen(), ["status 3", "legacy", "last"]);
+		assert.deepStrictEqual(counts(), { ...before, status: before.status + 3, legacy: before.legacy + 3 });
+
+		const firstCounts = [first.measurements, first.layouts];
+		const lastLayouts = last.layouts;
+		last.setLines("last", "grown");
+		assert.deepStrictEqual(await tui.draw(), ["status 3", "legacy", "last"]);
+		tui.host.scrollBy(1);
+		await tui.flush();
+		assert.deepStrictEqual(tui.screen(), ["status 3", "last", "grown"]);
+		assert.deepStrictEqual([first.measurements, first.layouts], firstCounts);
+		assert.strictEqual(last.layouts, lastLayouts + 1);
+		tui.stop();
+	});
+
+	it("shows the rows a legacy component renders now, and moves what follows it only when it has more", async () => {
+		const legacy = new Lines("legacy 1", "legacy 2");
+		const first = new TextCanvas("first");
+		const last = new TextCanvas("last");
+		const mounted = new Mounted();
+		mounted.box.append(first, new AnsiComponentElement(legacy), last);
+		const tui = new TestTui(10, 4);
+		await tui.start();
+		tui.host.setLayoutRoot(new ScrollView(mounted, { scrollbar: "hidden" }));
+		assert.deepStrictEqual(await tui.draw(), ["first", "legacy 1", "legacy 2", "last"]);
+		const places = () => [first.getBoundingClientRect(), last.getBoundingClientRect()];
+		const before = places();
+		const measurements = first.measurements + last.measurements;
+
+		legacy.setLines("legacy A", "legacy B");
+		assert.deepStrictEqual(await tui.draw(), ["first", "legacy A", "legacy B", "last"]);
+		assert.deepStrictEqual(places(), before, "the rows take the same place, so nothing around them moves");
+
+		legacy.setLines("legacy A");
+		assert.deepStrictEqual(await tui.draw(), ["first", "legacy A", "last", ""]);
+		assert.deepStrictEqual(places(), [before[0], { ...before[1]!, y: before[1]!.y - 1 }]);
+
+		legacy.setLines("legacy A", "legacy B", "legacy C");
+		assert.deepStrictEqual(await tui.draw(), ["first", "legacy A", "legacy B", "legacy C"]);
+		assert.deepStrictEqual(places(), [before[0], { ...before[1]!, y: before[1]!.y + 1 }]);
+		assert.strictEqual(first.measurements + last.measurements, measurements);
+		tui.stop();
+	});
+
+	it("draws legacy components and a mounted tree that share a row, each in its own cells, under a scroll bar", async () => {
+		const mounted = new Mounted("\x1b[31mnative\x1b[39m");
+		mounted.box.append(new TextCanvas("\x1b[31mnative\x1b[39m"));
+		const row = new HStack([
+			{ component: new Text("\x1b[32mlegacy\x1b[39m", 0, 0), basis: 7, shrink: 0 },
+			{ component: mounted, basis: 0, grow: 1 },
+		]);
+		const tui = new TestTui(20, 2);
+		await tui.start();
+		tui.host.setLayoutRoot(new ScrollView(row, { scrollbar: "always" }));
+
+		assert.deepStrictEqual(await tui.draw(), ["legacy native      ┃", "                   ┃"]);
+		assert.deepStrictEqual(tui.cell(0, 0), { ...tui.cell(0, 0), chars: "l", fgMode: 1, fg: 2 });
+		assert.deepStrictEqual(tui.cell(7, 0), { ...tui.cell(7, 0), chars: "n", fgMode: 1, fg: 1 });
+		tui.stop();
+	});
+});
+
+describe("TuiDomScreen scroll content lines", () => {
+	before(() => setCapabilities({ images: null, trueColor: true, hyperlinks: true }));
+	after(() => resetCapabilitiesCache());
+
+	it("builds the lines of scroll content only when something reads them", async () => {
+		const mounted = new Mounted("first", "second", "third", "fourth");
+		mounted.box.append(new TextCanvas("first", "second"), new TextCanvas("third", "fourth"));
+		const status = new Lines("status");
+		const tui = new TestTui(20, 3);
+		await tui.start();
+		tui.host.setLayoutRoot(
+			new VStack([
+				{ component: status, basis: 1, shrink: 0 },
+				{ component: new ScrollView(mounted, { primary: true, scrollbar: "hidden" }), basis: 0, grow: 1 },
+			]),
+		);
+		assert.deepStrictEqual(await tui.draw(), ["status", "first", "second"]);
+		status.setLines("status 2");
+		assert.deepStrictEqual(await tui.draw(), ["status 2", "first", "second"]);
+		tui.host.scrollBy(2);
+		await tui.flush();
+		assert.deepStrictEqual(tui.screen(), ["status 2", "third", "fourth"]);
+		status.setLines("status 3");
+		assert.deepStrictEqual(await tui.draw(), ["status 3", "third", "fourth"]);
+		assert.strictEqual(mounted.renders, 0);
+
+		tui.host.openSearch("third");
+		await tui.flush();
+		assert.ok(mounted.renders > 0);
+		assert.ok(tui.screen().some((line) => line.includes("1/1")));
+		tui.terminal.sendInput("\x1b");
+		await tui.flush();
+		const renders = mounted.renders;
+		status.setLines("status 4");
+		await tui.draw();
+		assert.strictEqual(mounted.renders, renders);
+		tui.stop();
+	});
+
+	it("jumps to the prompts that a mounted tree marks in its lines, at the rows where it paints them", async () => {
+		const turns = [["> one", "a", "b"], ["> two", "c"], ["> three", "d", "e", "f"]];
+		const mounted = new Mounted(...turns.flatMap(([prompt, ...answer]) => [`\x1b]133;A\x07${prompt}`, ...answer]));
+		mounted.box.append(...turns.map((turn) => new TextCanvas(...turn)));
+		const content = new VStack([new Text("header", 0, 0), { component: mounted, basis: "auto" }]);
+		const tui = new TestTui(20, 3);
+		await tui.start();
+		tui.host.setLayoutRoot(new ScrollView(content, { follow: "end", primary: true, scrollbar: "hidden" }));
+		assert.deepStrictEqual(await tui.draw(), ["d", "e", "f"]);
+		const jump = async (key: string) => {
+			tui.terminal.sendInput(key);
+			await tui.flush();
+			return tui.screen();
+		};
+		assert.deepStrictEqual(await jump("\x1b[1;6A"), ["> three", "d", "e"]);
+		assert.deepStrictEqual(await jump("\x1b[1;6A"), ["> two", "c", "> three"]);
+		assert.deepStrictEqual(await jump("\x1b[1;6A"), ["> one", "a", "b"]);
+		assert.deepStrictEqual(await jump("\x1b[1;6B"), ["> two", "c", "> three"]);
+		tui.stop();
+	});
+
+	it("highlights a search match at the columns where a mounted tree paints it", async () => {
+		const lines = ["one needle", "two", "needle three"];
+		const box = new Box();
+		box.append(...lines.map((line) => new RightAligned(line)));
+		const body: DomComponent = {
+			[DOM_ELEMENT]: () => box,
+			render: (width) => lines.map((line) => line.padStart(width)),
+			invalidate: () => {},
+		};
+		const tui = new TestTui(20, 6);
+		await tui.start();
+		tui.host.setLayoutRoot(new ScrollView(body, { primary: true, scrollbar: "always" }));
+		await tui.draw();
+		tui.host.openSearch("needle");
+		await tui.flush();
+		const highlighted = [...Array(20).keys()].filter((x) => tui.cell(x, 0).inverse);
+		assert.deepStrictEqual(highlighted, [13, 14, 15, 16, 17, 18]);
+		tui.stop();
+	});
+
+	it("highlights search matches over the text a mounted tree paints, which keeps its colors", async () => {
+		const lines = ["\x1b[31mone needle\x1b[39m", "a", "b", "c", "d", "two needle"];
+		const mounted = new Mounted(...lines);
+		mounted.box.append(new TextCanvas(...lines));
+		const tui = new TestTui(20, 6);
+		await tui.start();
+		tui.host.setLayoutRoot(new ScrollView(mounted, { primary: true, scrollbar: "always" }));
+		await tui.draw();
+		tui.host.openSearch("needle");
+		await tui.flush();
+
+		const screen = tui.screen();
+		assert.deepStrictEqual([screen[0], screen[5]], ["one needle         ┃", "two needle         ┃"]);
+		const columns = [...Array(20).keys()];
+		assert.deepStrictEqual(columns.filter((x) => tui.cell(x, 0).inverse), [4, 5, 6, 7, 8, 9]);
+		assert.deepStrictEqual(tui.cell(4, 0), { ...tui.cell(4, 0), chars: "n", fgMode: 1, fg: 1, bold: true });
+		assert.deepStrictEqual(columns.filter((x) => tui.cell(x, 5).underline), [4, 5, 6, 7, 8, 9]);
+		tui.stop();
+	});
+
+	it("keeps a selection on its words when an effect adds or removes padding above them", async () => {
+		const copied: string[] = [];
+		const tui = new TestTui(30, 6, {
+			copyOnSelect: false,
+			copySelection: async (text) => {
+				copied.push(text);
+				return true;
+			},
+		});
+		const unpinned = ["", "alpha", "beta"];
+		const pinned = ["alpha", "beta"];
+		let lines = unpinned;
+		const box = new Box();
+		box.style.paddingTop = 1;
+		box.append(new TextBlock(pinned.join("\n")));
+		const body: DomComponent = { [DOM_ELEMENT]: () => box, render: () => lines, invalidate: () => {} };
+		const header = new Lines();
+		tui.host.setLayoutRoot(
+			new VStack([
+				{ component: header, shrink: 0 },
+				{ component: new ScrollView(body), basis: 0, grow: 1 },
+			]),
+		);
+		let requested = unpinned;
+		tui.host.addLayoutEffect(() => {
+			if (lines === requested) return;
+			lines = requested;
+			box.style.paddingTop = requested === pinned ? 0 : 1;
+			header.setLines(...(requested === pinned ? ["heading"] : []));
+			tui.host.requestRender();
+		});
+		await tui.start();
+		for (let click = 0; click < 2; click++) {
+			tui.terminal.sendInput("\x1b[<0;2;2M");
+			tui.terminal.sendInput("\x1b[<0;2;2m");
+		}
+		requested = pinned;
+		tui.host.renderNow();
+		await tui.host.copyActiveSelectionToClipboard();
+		requested = unpinned;
+		tui.host.renderNow();
+		await tui.host.copyActiveSelectionToClipboard();
+		assert.deepStrictEqual(copied, ["alpha", "alpha"]);
+		tui.stop();
+	});
+});
+
+class RightAligned extends CellCanvas {
+	static override readonly reportsLayoutChanges = true;
+	private readonly text: string;
+
+	constructor(text: string) {
+		super();
+		this.text = text;
+	}
+
+	protected override measureWidth(width: number): number {
+		return width;
+	}
+
+	protected override measureHeight(): number {
+		return 1;
+	}
+
+	protected override paint(context: PaintContext): void {
+		context.writeLine(parseAnsiLine(this.text.padStart(context.width)), 0, 0);
+	}
+}
+
+class Ruler extends CellCanvas {
+	static override readonly reportsLayoutChanges = true;
+
+	static line(width: number): string {
+		return `\x1b[3${width % 8}m${String(width).padStart(width, "-")}\x1b[39m`;
+	}
+
+	protected override measureWidth(width: number): number {
+		return width;
+	}
+
+	protected override measureHeight(): number {
+		return 1;
+	}
+
+	protected override paint(context: PaintContext): void {
+		context.writeLine(parseAnsiLine(Ruler.line(context.width)), 0, 0);
+	}
+}
+
+function cellsOf(buffer: CellBuffer) {
+	return { chars: buffer.chars, fg: [...buffer.fg], bg: [...buffer.bg], attrs: [...buffer.attrs], links: buffer.links };
+}
+
+describe("LegacyComponentBridge scroll content lines", () => {
+	it("are the cells that a mounted tree paints, at the width it is laid out at", () => {
+		const head = ["\x1b[31mone\x1b[39m", "two"];
+		const tail = ["\x1b[1mthree\x1b[22m", "four"];
+		const box = new Box();
+		box.style.paddingLeft = 1;
+		box.append(new TextCanvas(...head), new Ruler(), new TextCanvas(...tail));
+		const mounted: DomComponent = {
+			[DOM_ELEMENT]: () => box,
+			render: (width) => [...head, Ruler.line(width - 1), ...tail].map((line) => ` ${line}`),
+			invalidate: () => {},
+		};
+		const view = new ScrollView(mounted, { scrollbar: "always" });
+		const bridge = new LegacyComponentBridge({ requestViewRender: () => {} });
+		const document = new TuiDocument({ requestRender: () => {} });
+		bridge.layout(document, view, 12, 3, undefined);
+		view.scrollTo(2);
+		const frame = bridge.layout(document, view, 12, 3, undefined);
+
+		const painted = new CellBuffer(12, 3);
+		paintDocument(document, painted);
+		const lines = getScrollViewBox(frame, view)?.scrollContentLines?.() ?? [];
+		const expected = new CellBuffer(12, 3);
+		lines.slice(2, 5).forEach((line, y) => expected.writeLine(parseAnsiLine(line), 0, y, 0, 12));
+		assert.deepStrictEqual(cellsOf(painted), cellsOf(expected));
+		assert.strictEqual(painted.rowText(0), " --------10 ");
+	});
+});
