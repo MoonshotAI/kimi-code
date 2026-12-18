@@ -752,6 +752,41 @@ describe("DocumentPointer", () => {
 		assert.strictEqual(buffer().fg[4 * 8 + 6], cellColor(indexedColor(4)));
 	});
 
+	it("drags a thin scroll bar's thumb drawn over the content, and leaves the rest of its column to the content", () => {
+		const { document, render } = createDocument(8, 4);
+		const popover = new Popover();
+		Object.assign(popover.style, { top: 0, left: 0, height: 4 });
+		const view = new ScrollView();
+		Object.assign(view.style, { flexGrow: 1, scrollbarWidth: "thin" });
+		const rows = Array.from({ length: 8 }, (_, index) => new TextBlock(`row ${index}abc`));
+		for (const row of rows) row.style.textWrap = "nowrap";
+		view.append(...rows);
+		popover.append(view);
+		document.root.append(popover);
+		popover.show();
+		const pointer = new DocumentPointer(document);
+		const pressed: unknown[] = [];
+		view.addEventListener("pointerdown", (event) => pressed.push(event.target));
+		assert.deepStrictEqual(render(), ["row 0ab┃", "row 1ab┃", "row 2abc", "row 3abc"]);
+		pointer.handle(input("press", 7, 1), false);
+		pointer.handle(input("drag", 7, 3), false);
+		assert.strictEqual(view.scrollTop, 4);
+		pointer.handle(input("release", 7, 3), false);
+		assert.deepStrictEqual(render(), ["row 4abc", "row 5abc", "row 6ab┃", "row 7ab┃"]);
+		assert.deepStrictEqual(pressed, [view]);
+
+		pointer.handle(input("press", 7, 0), false);
+		pointer.handle(input("release", 7, 0), false);
+		assert.strictEqual(view.scrollTop, 4);
+		assert.deepStrictEqual(pressed, [view, rows[4]]);
+
+		view.style.paddingRight = 1;
+		render();
+		pointer.handle(input("press", 7, 0), false);
+		pointer.handle(input("release", 7, 0), false);
+		assert.deepStrictEqual([view.scrollTop, pressed], [4, [view, rows[4], view]]);
+	});
+
 	it("scrolls with the wheel while a button is held, as Chrome does, and clicks where the press and release meet", () => {
 		const { render, view, pointer } = scrollingMenu();
 		const clicks: unknown[] = [];

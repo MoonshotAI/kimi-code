@@ -1,5 +1,6 @@
 import { elementAt, type TuiDocument, topLayerRects } from "./document.ts";
 import {
+	bordersOf,
 	dispatchEvent,
 	type Element,
 	EMPTY_RECT,
@@ -45,8 +46,9 @@ const BUTTON_BITS: Readonly<Record<PointerButton, number>> = { left: 1, right: 2
 
 /**
  * The deepest element at a cell, looking in the top layer first, the element shown last first, and then in the rest of
- * the document. Outside a modal dialog, the cell is on its backdrop, which is the dialog's, and nothing under it is
- * hit. Undefined when the cell is outside the document.
+ * the document. A cell under the thumb a thin scroll bar draws over a view's content hits the view. Outside a modal
+ * dialog, the cell is on its backdrop, which is the dialog's, and nothing under it is hit. Undefined when the cell is
+ * outside the document.
  */
 export function hitTest(document: TuiDocument, x: number, y: number): Hit | undefined {
 	const layers = topLayerRects(document);
@@ -63,7 +65,25 @@ export function hitTest(document: TuiDocument, x: number, y: number): Hit | unde
 
 /** The deepest element at a cell inside the element placed at `rect`, or the element itself. */
 function hitWithin(element: Element, rect: Rect, x: number, y: number): Element {
-	return elementAt(element, rect, rect, rect, x, y)?.element ?? element;
+	const hit = elementAt(element, rect, rect, rect, x, y)?.element ?? element;
+	let over = hit;
+	// A view draws its bar after all that is inside it, so the outermost thumb on the cell is on top.
+	for (let at: Element | null = hit; at; at = at === element ? null : at.parent) {
+		if (at instanceof ScrollView && thumbOverContent(at) && thumbCovers(at, x, y)) over = at;
+	}
+	return over;
+}
+
+/** Whether the view's thin bar draws its thumb, and no track, over its last column, as it has no right border. */
+function thumbOverContent(view: ScrollView): boolean {
+	const { style } = view[layoutSymbol];
+	return style.scrollbarWidth === "thin" && bordersOf(style).right === 0;
+}
+
+function thumbCovers(view: ScrollView, x: number, y: number): boolean {
+	const geometry = scrollbarGeometry(view, view.getBoundingClientRect());
+	if (!geometry || x !== geometry.column) return false;
+	return y >= geometry.thumbTop && y < geometry.thumbTop + geometry.thumbHeight;
 }
 
 function contains(rect: Rect, x: number, y: number): boolean {
@@ -230,6 +250,7 @@ export class DocumentPointer {
 		if (!geometry || input.x !== geometry.column) return false;
 		if (input.y < geometry.trackTop || input.y >= geometry.trackTop + geometry.trackHeight) return false;
 		const onThumb = input.y >= geometry.thumbTop && input.y < geometry.thumbTop + geometry.thumbHeight;
+		if (!onThumb && thumbOverContent(target)) return false;
 		const grabOffset = onThumb ? input.y - geometry.thumbTop : Math.floor(geometry.thumbHeight / 2);
 		this.dragged = { view: target, grabOffset };
 		target[scrollMetricsSymbol].dragged = true;
