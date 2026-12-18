@@ -226,6 +226,51 @@ describe('ReportDialog', () => {
     state.ui.stop();
   });
 
+  it('selects its text with a drag that stays inside it, and clears the selection on the first Escape', async () => {
+    const { state, vt } = await start();
+    open(state, 3);
+    let screen = await settle(vt, shows('╭─ Report '));
+    const line = find(screen, 'report line 1');
+    pointer(vt, 0, line.x, line.y, 'M');
+    pointer(vt, 32, WIDTH - 1, HEIGHT - 1, 'M');
+    pointer(vt, 0, WIDTH - 1, HEIGHT - 1, 'm');
+    await vt.waitForRender();
+    expect(hasSelection(state.ui)).toBe(true);
+    const inverse = Array.from({ length: HEIGHT }, (_, y) =>
+      Array.from({ length: WIDTH }, (_, x) => vt.getCell(x, y))
+        .filter((cell) => cell.inverse)
+        .map((cell) => cell.chars)
+        .join(''),
+    );
+    expect(inverse.filter((row) => row !== '')).toEqual(['report line 1', 'report line 2']);
+    expect(inverse.findIndex((row) => row !== '')).toBe(line.y);
+
+    vt.sendInput('\u001B');
+    screen = await settle(vt, (rows) => shows('╭─ Report ')(rows) && !hasSelection(state.ui));
+    vt.sendInput('\u001B');
+    await settle(vt, hides('╭─ Report '));
+    expect(state.ui.getFocusedComponent()).toBe(state.editor);
+    state.ui.stop();
+  });
+
+  it('selects no text from a press on Esc that drags off it, and stays open', async () => {
+    const { state, vt } = await start();
+    open(state, 3);
+    const screen = await settle(vt, shows('╭─ Report '));
+    const esc = find(screen, ' Esc ');
+    pointer(vt, 0, esc.x + 1, esc.y, 'M');
+    pointer(vt, 32, WIDTH - 1, HEIGHT - 1, 'M');
+    pointer(vt, 0, WIDTH - 1, HEIGHT - 1, 'm');
+    await vt.waitForRender();
+    expect(hasSelection(state.ui)).toBe(false);
+    const inverse = Array.from({ length: HEIGHT }, (_, y) =>
+      Array.from({ length: WIDTH }, (_, x) => vt.getCell(x, y)).some((cell) => cell.inverse),
+    );
+    expect(inverse.includes(true)).toBe(false);
+    expect(rows(vt).some((row) => row.includes('╭─ Report '))).toBe(true);
+    state.ui.stop();
+  });
+
   it('scrolls a long report with the arrows, the page keys, Home and End, and tells how much is below', async () => {
     const { state, vt } = await start();
     open(state, 30);

@@ -114,6 +114,11 @@ export class ReportDialog implements Component, Focusable {
   invalidate(): void {}
 
   handleInput(data: string): void {
+    if (matchesKey(data, Key.escape) && this.host.hasActiveSelection()) {
+      this.host.resetTextSelection();
+      this.host.requestRender();
+      return;
+    }
     if (matchesKey(data, Key.escape) || matchesKey(data, Key.ctrl('c'))) {
       this.dialog.close();
       return;
@@ -132,7 +137,8 @@ export class ReportDialog implements Component, Focusable {
     const button = this.closeButton;
     button.addEventListener('pointerenter', () => Object.assign(button.style, CLOSE_HOVERED));
     button.addEventListener('pointerleave', () => Object.assign(button.style, CLOSE_HINT));
-    button.addEventListener('pointerdown', () => {
+    button.addEventListener('pointerdown', (event) => {
+      event.preventDefault();
       button.style.backgroundColor = PRESSED_BACKGROUND;
     });
     button.addEventListener('pointerup', () => {
