@@ -1164,10 +1164,20 @@ describe('BashTool', () => {
   });
 
   it('documents foreground and background execution and aligns timeout guidance with config', () => {
+    const timeoutParamDescription = (tool: {
+      readonly parameters: Record<string, unknown>;
+    }): string | undefined =>
+      (tool.parameters as { properties: { timeout: { description?: string } } }).properties.timeout
+        .description;
+
     const { runner } = createTestRunner(processWithOutput());
     const defaultTool = bashTool(runner);
     expect(defaultTool.description).toContain('run_in_background=true');
     expect(defaultTool.description).toContain('moved to the background instead of being killed');
+    expect(defaultTool.description).not.toContain('return control to the user instead of waiting');
+    expect(timeoutParamDescription(defaultTool)).toContain(
+      'A foreground command that hits its timeout is moved to the background instead of being killed.',
+    );
 
     const killOnTimeout = bashTool(
       runner,
@@ -1178,6 +1188,10 @@ describe('BashTool', () => {
     );
     expect(killOnTimeout.description).toContain('run_in_background=true');
     expect(killOnTimeout.description).toContain('A foreground command that hits its timeout is killed.');
+    expect(timeoutParamDescription(killOnTimeout)).toContain(
+      'A foreground command that hits its timeout is killed.',
+    );
+    expect(timeoutParamDescription(killOnTimeout)).not.toContain('moved to the background');
   });
 
   it('resolves the detach timeout from the bashTaskTimeoutS config', async () => {
