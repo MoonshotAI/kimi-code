@@ -47,7 +47,7 @@ import {
 
 import { resolveAdditionalDirs, resolveLaunchPaths } from '#/cli/launch-paths';
 import type { CLIOptions } from '#/cli/options';
-import { signalExitCode } from '#/cli/run-prompt';
+import { raceWithTimeout, signalExitCode } from '#/cli/run-prompt';
 import { MigrationScreenComponent, type MigrationScreenResult } from '#/migration/index';
 import { TuiModePromptController } from '#/tui/controllers/tui-mode-prompt';
 import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
@@ -1449,10 +1449,7 @@ export class KimiTUI {
       return { consume: true };
     });
     if (this.backgroundRefreshPromise !== undefined) {
-      await Promise.race([
-        this.backgroundRefreshPromise,
-        new Promise((resolve) => setTimeout(resolve, 1500)),
-      ]);
+      await raceWithTimeout(this.backgroundRefreshPromise, 1500);
     }
     this.streamingUI.discardPending();
     this.tasksBrowserController.close();

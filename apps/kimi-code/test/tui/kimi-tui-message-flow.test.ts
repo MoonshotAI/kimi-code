@@ -5194,6 +5194,28 @@ command = "vim"
     expect(harness.deleteFile).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['finished', 'pending'])('bounds a %s background model refresh during shutdown without keeping the process alive', async (state) => {
+    const { driver, harness } = await makeDriver();
+    const refresh = Promise.withResolvers<void>();
+    const tui = driver as unknown as { backgroundRefreshPromise: Promise<void>; stop(): Promise<void> };
+    tui.backgroundRefreshPromise = refresh.promise;
+    vi.spyOn(driver.state.terminal, 'drainInput').mockResolvedValue(undefined);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const stopped = tui.stop();
+      await vi.advanceTimersByTimeAsync(state === 'finished' ? 0 : 1499);
+      expect(harness.close).not.toHaveBeenCalled();
+      if (state === 'finished') refresh.resolve();
+      await vi.advanceTimersByTimeAsync(state === 'finished' ? 0 : 1);
+      expect(harness.close).toHaveBeenCalledOnce();
+      await stopped;
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      refresh.resolve();
+      vi.useRealTimers();
+    }
+  });
+
   it('stops transcript group timers during shutdown', async () => {
     const { driver } = await makeDriver();
     vi.useFakeTimers();
