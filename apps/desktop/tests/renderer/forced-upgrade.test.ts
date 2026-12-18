@@ -94,6 +94,36 @@ describe('forced upgrade controller', () => {
     controller.dispose();
   });
 
+  it('settles once the policy check finishes, whether or not it prompts', async () => {
+    const prompting = setup({ minimum: '1.2.0' });
+    expect(prompting.controller.settled.value).toBe(false);
+    await prompting.controller.start();
+    expect(prompting.controller.phase.value).toBe('prompt');
+    expect(prompting.controller.settled.value).toBe(true);
+    prompting.controller.dispose();
+
+    const current = setup({ minimum: '1.0.0' });
+    await current.controller.start();
+    expect(current.controller.phase.value).toBe('idle');
+    expect(current.controller.settled.value).toBe(true);
+    current.controller.dispose();
+  });
+
+  it('counts as settled from the start when forced upgrades are unsupported', () => {
+    const controller = createForcedUpgradeController({
+      currentVersion: '1.1.0',
+      supported: false,
+      ready: ref(true),
+      status: ref<UpdateStatus>({ state: 'idle' }),
+      fetchPolicy: async () => null,
+      check: async () => ({ outcome: 'latest' }),
+      download: vi.fn(),
+      install: vi.fn(),
+    });
+    expect(controller.settled.value).toBe(true);
+    controller.dispose();
+  });
+
   it('waits for resolved config before evaluating the channel-specific policy', async () => {
     const status = ref<UpdateStatus>({ state: 'idle' });
     const ready = ref(false);

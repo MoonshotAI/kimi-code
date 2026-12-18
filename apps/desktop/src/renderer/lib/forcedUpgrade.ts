@@ -54,6 +54,7 @@ export function desktopMinimumVersion(raw: unknown, channel: ForcedUpgradeChanne
 
 export function createForcedUpgradeController(deps: ForcedUpgradeDeps) {
   const phase = ref<ForcedUpgradePhase>('idle');
+  const settled = ref(!deps.supported);
   const minimumVersion = ref('');
   const targetVersion = ref<string | undefined>();
   const errorMessage = ref('');
@@ -168,6 +169,11 @@ export function createForcedUpgradeController(deps: ForcedUpgradeDeps) {
     const generation = ++evaluationGeneration;
     const raw = await deps.fetchPolicy().catch(() => null);
     if (generation !== evaluationGeneration || channel.value !== requestedChannel) return;
+    evaluatePolicy(raw, requestedChannel);
+    settled.value = true;
+  }
+
+  function evaluatePolicy(raw: unknown, requestedChannel: ForcedUpgradeChannel): void {
     const minimum = desktopMinimumVersion(raw, requestedChannel);
     minimumVersion.value = minimum ?? '';
     if (!isForcedUpgradeRequired(deps.currentVersion, minimum)) return;
@@ -268,6 +274,7 @@ export function createForcedUpgradeController(deps: ForcedUpgradeDeps) {
   return {
     phase,
     visible,
+    settled,
     busy,
     minimumVersion,
     targetVersion,

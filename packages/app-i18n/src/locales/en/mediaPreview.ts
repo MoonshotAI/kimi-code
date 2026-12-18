@@ -10,4 +10,6 @@ export default {
   saveFailed: 'Failed to save',
   revealFailed: 'Could not open the containing folder',
   openFailed: 'Could not open the file',
+  mute: 'Mute',
+  unmute: 'Unmute',
 } as const;

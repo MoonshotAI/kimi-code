@@ -155,6 +155,15 @@ export const rendererTrackEventSchema = z.discriminatedUnion('event', [
     }),
   }),
   z.object({
+    event: z.literal('desktop_announcement'),
+    properties: z.object({
+      action: z.enum(['shown', 'click', 'close']),
+      announcement_id: z.string().min(1).max(128),
+      button_action: optionalCappedStringSchema,
+      close_method: z.enum(['button', 'dismiss']).optional().catch(undefined),
+    }),
+  }),
+  z.object({
     event: z.literal('forced_upgrade_prompt_shown'),
     properties: z.object(forcedUpgradeProperties),
   }),
