@@ -3,7 +3,8 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, isImeKeyEvent, Kbd } from '@moonshot-ai/app-ui';
 import { resolveComposerBinding } from '@moonshot-ai/app-client/contracts';
-import { isApplePlatform, isSelectAllKeyEvent } from '@moonshot-ai/app-core/lib';
+import { isSelectAllKeyEvent } from '@moonshot-ai/app-core/lib';
+import { composerSendHintKeys } from '@moonshot-ai/app-client/lib';
 
 const props = defineProps<{
   fileName: string;
@@ -77,15 +78,7 @@ function onKeydown(event: KeyboardEvent): void {
   }
 }
 
-const enterHintKeys = computed<string[] | null>(() => {
-  if (typeof KeyboardEvent === 'undefined') return ['enter'];
-  const binding = resolveComposerBinding('send', { expanded: false });
-  if (binding === null) return null;
-  if (binding.matches(new KeyboardEvent('keydown', { key: 'Enter' }))) return ['enter'];
-  const apple = isApplePlatform();
-  const modProbe = new KeyboardEvent('keydown', { key: 'Enter', metaKey: apple, ctrlKey: !apple });
-  return binding.matches(modProbe) ? ['mod', 'enter'] : null;
-});
+const enterHintKeys = computed(composerSendHintKeys);
 </script>
 
 <template>

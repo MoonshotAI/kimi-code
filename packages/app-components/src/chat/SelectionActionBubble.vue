@@ -2,9 +2,9 @@
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Icon, isImeKeyEvent, Kbd, Menu, MenuItem } from '@moonshot-ai/app-ui';
-import { clampOverlayAxis, constrainOverlayViewport, isContextClick, nextMenuIndex, selectionHitByPointer, type SelectionActionKind, type SelectionActionPayload } from '@moonshot-ai/app-client/lib';
+import { clampOverlayAxis, composerSendHintKeys, constrainOverlayViewport, isContextClick, nextMenuIndex, selectionHitByPointer, type SelectionActionKind, type SelectionActionPayload } from '@moonshot-ai/app-client/lib';
 import { resolveComposerBinding } from '@moonshot-ai/app-client/contracts';
-import { isApplePlatform, isSelectAllKeyEvent } from '@moonshot-ai/app-core/lib';
+import { isSelectAllKeyEvent } from '@moonshot-ai/app-core/lib';
 import { useIsMobile } from '@moonshot-ai/app-client/composables';
 
 const props = defineProps<{
@@ -309,15 +309,7 @@ function onInputKeydown(e: KeyboardEvent): void {
   }
 }
 
-const enterHintKeys = computed<string[] | null>(() => {
-  if (typeof KeyboardEvent === 'undefined') return ['enter'];
-  const binding = resolveComposerBinding('send', { expanded: false });
-  if (binding === null) return null;
-  if (binding.matches(new KeyboardEvent('keydown', { key: 'Enter' }))) return ['enter'];
-  const apple = isApplePlatform();
-  const modProbe = new KeyboardEvent('keydown', { key: 'Enter', metaKey: apple, ctrlKey: !apple });
-  return binding.matches(modProbe) ? ['mod', 'enter'] : null;
-});
+const enterHintKeys = computed(composerSendHintKeys);
 </script>
 
 <template>
