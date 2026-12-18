@@ -113,12 +113,10 @@ function pointer(vt: VirtualTerminal, code: number, x: number, y: number, final:
   vt.sendInput(`\u001B[<${code};${x + 1};${y + 1}${final}`);
 }
 
-function report(lines: number): () => readonly Element[] {
-  return () => {
-    const block = new TextBlock(Array.from({ length: lines }, (_, index) => `report line ${index}`).join('\n'));
-    block.style.color = themeColor('text');
-    return [block];
-  };
+function report(lines: number): Element[] {
+  const block = new TextBlock(Array.from({ length: lines }, (_, index) => `report line ${index}`).join('\n'));
+  block.style.color = themeColor('text');
+  return [block];
 }
 
 function hasSelection(ui: TUI): boolean {
@@ -126,7 +124,8 @@ function hasSelection(ui: TUI): boolean {
 }
 
 function open(state: TUIState, lines: number, title = 'Report'): ReportDialog {
-  const dialog = new ReportDialog(state.ui as never, state, title, report(lines));
+  const dialog = new ReportDialog(state.ui as never, state, title);
+  dialog.show(report(lines));
   dialog.open();
   return dialog;
 }
@@ -348,6 +347,9 @@ describe('ReportDialog', () => {
 
 describe('report content', () => {
   const NOW = Date.parse('2026-12-18T04:00:00Z');
+  function ready<T>(value: T) {
+    return { state: 'ready', value } as const;
+  }
   const inSeconds = (seconds: number) => new Date(NOW + seconds * 1000).toISOString();
   const FIVE_HOURS = { name: '5h limit', usedRatio: 0.2, resetAt: inSeconds(4 * 3600 + 12 * 60) };
   const WEEKLY = {
@@ -371,14 +373,16 @@ describe('report content', () => {
     contextTokens: 30_720,
     maxContextTokens: 256_000,
     availableModels: {},
-    managedUsage: { rows: [FIVE_HOURS] },
+    managedUsage: ready({ rows: [FIVE_HOURS] }),
   } as const;
 
   async function show(title: string, build: () => readonly Element[], options: { copyOnSelect?: boolean } = {}) {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(NOW);
     const shown = await start(true, { height: 40, ...options });
-    new ReportDialog(shown.state.ui as never, shown.state, title, build).open();
+    const dialog = new ReportDialog(shown.state.ui as never, shown.state, title);
+    dialog.show(build());
+    dialog.open();
     const screen = await settle(shown.vt, shows(`╭─ ${title} `));
     return { ...shown, screen };
   }
@@ -393,7 +397,12 @@ describe('report content', () => {
 
   it('puts each plan limit on rows of its own: the name, the bar with the share, then the reset time', async () => {
     const { state, screen } = await show('Usage', () =>
-      usageReportContent({ contextUsage: 0, contextTokens: 0, maxContextTokens: 0, managedUsage: { rows: [FIVE_HOURS, WEEKLY] } }),
+      usageReportContent({
+        contextUsage: 0,
+        contextTokens: 0,
+        maxContextTokens: 0,
+        managedUsage: ready({ rows: [FIVE_HOURS, WEEKLY] }),
+      }),
     );
     expect(inside(screen)).toEqual([
       '',
@@ -475,22 +484,61 @@ describe('report content', () => {
   it('wraps a long MCP error under its server instead of cutting it', async () => {
     const error = 'Timed out after 30000ms while waiting for the server to answer the initialize request';
     const { state, screen } = await show('MCP (2)', () =>
-      mcpReportContent({
-        servers: [
-          { name: 'github', status: 'connected', transport: 'stdio', toolCount: 12 },
+      mcpReportContent(
+        ready([
           { name: 'linear', status: 'failed', transport: 'http', toolCount: 0, error },
-        ],
-      } as never),
+          { name: 'github', status: 'connected', transport: 'stdio', toolCount: 12 },
+        ] as const),
+      ),
     );
     const rows = inside(screen);
     expect(rows.slice(1, 5)).toEqual([
       'Servers',
-      '  Name    Status     Transport  Tools',
-      '  linear  failed     http       0 tools',
+      '  Name    Status          Transport  Tools',
+      '  linear  ✕ failed        http       0 tools',
       expect.stringMatching(/^ {4}error: Timed out/),
     ]);
     expect(rows.join(' ').replaceAll(/\s+/g, ' ')).toContain(`error: ${error}`);
     expect(rows.join('')).not.toContain('…');
+    state.ui.stop();
+  });
+
+  it('keeps the MCP columns in place when a server starts reconnecting', async () => {
+    const servers = [
+      { name: 'linear', status: 'failed', transport: 'http', toolCount: 0, error: 'Timed out' },
+      { name: 'github', status: 'connected', transport: 'stdio', toolCount: 12 },
+    ] as const;
+    const before = await show('MCP (2)', () => mcpReportContent(ready(servers)));
+    const header = inside(before.screen)[2]!;
+    before.state.ui.stop();
+    const during = await show('MCP (2)', () => mcpReportContent(ready(servers), true));
+    expect(inside(during.screen)[2]).toBe(header);
+    during.state.ui.stop();
+  });
+
+  it('counts no tools while every server reconnects', async () => {
+    const { state, screen } = await show('MCP (2)', () =>
+      mcpReportContent(
+        ready([
+          { name: 'linear', status: 'failed', transport: 'http', toolCount: 0, error: 'Timed out' },
+          { name: 'github', status: 'connected', transport: 'stdio', toolCount: 12 },
+        ] as const),
+        true,
+      ),
+    );
+    const text = inside(screen).join('\n');
+    expect(text).toContain('2 reconnecting');
+    expect(text).not.toContain('tools available');
+    state.ui.stop();
+  });
+
+  it('shows only the reason when the server list cannot be loaded', async () => {
+    const { state, screen } = await show('MCP', () =>
+      mcpReportContent({ state: 'failed', error: 'Timed out after 30000ms' }),
+    );
+    const text = inside(screen).join('\n');
+    expect(text).toContain('Could not load MCP servers: Timed out after 30000ms');
+    expect(text).not.toContain('/mcp-config');
     state.ui.stop();
   });
 });

@@ -8,6 +8,7 @@ import {
 import {
   Dialog,
   ScrollView,
+  Span,
   TextBlock,
   themeColor,
   withAlpha,
@@ -15,9 +16,13 @@ import {
   type TextBlockStyle,
 } from '@moonshot-ai/pi-tui/dom';
 
+import { BRAILLE_SPINNER_FRAMES } from '#/tui/constant/rendering';
+import type { ColorToken } from '#/tui/theme';
 import type { TUIState } from '#/tui/tui-state';
+import { printableChar } from '#/tui/utils/printable-key';
+import { SpinnerTicker } from '#/tui/utils/spinner-ticker';
 
-const MIN_WIDTH = 48;
+const MIN_WIDTH = 64;
 const MAX_WIDTH = 96;
 const PADDING_X = 2;
 const PADDING_Y = 1;
@@ -35,6 +40,18 @@ const CLOSE_HOVERED: Partial<TextBlockStyle> = {
   backgroundColor: HOVER_BACKGROUND,
 };
 
+export interface ReportAction {
+  readonly label: string;
+  readonly run: () => void;
+}
+
+export class SpinnerGlyph extends Span {
+  constructor(tone: ColorToken) {
+    super(BRAILLE_SPINNER_FRAMES[0]);
+    Object.assign(this.style, { color: themeColor(tone), userSelect: 'none' });
+  }
+}
+
 const shownReports = new WeakMap<TuiDomScreen, ReportDialog>();
 
 export class ReportDialog implements Component, Focusable {
@@ -42,23 +59,23 @@ export class ReportDialog implements Component, Focusable {
   readonly capturesViewportInput = true;
   private readonly host: TuiDomScreen;
   private readonly state: Pick<TUIState, 'activeDialog'>;
-  private readonly build: () => readonly Element[];
   private readonly dialog = new Dialog();
   private readonly view = new ScrollView();
+  private readonly heading = new TextBlock('');
   private readonly footer = new TextBlock('');
   private readonly closeButton = new TextBlock(' Esc ');
+  private readonly actionButton = new TextBlock();
+  private readonly actionLabel = new Span('');
+  private readonly ticker = new SpinnerTicker(() => this.tick());
+  private glyphs: readonly SpinnerGlyph[] = [];
+  private action: ReportAction | undefined;
   private previousFocus: Component | null = null;
   private disposeEffect: (() => void) | undefined;
+  private closed = false;
 
-  constructor(
-    host: TuiDomScreen,
-    state: Pick<TUIState, 'activeDialog'>,
-    title: string,
-    build: () => readonly Element[],
-  ) {
+  constructor(host: TuiDomScreen, state: Pick<TUIState, 'activeDialog'>, title: string) {
     this.host = host;
     this.state = state;
-    this.build = build;
     Object.assign(this.dialog.style, { minWidth: MIN_WIDTH, maxWidth: MAX_WIDTH });
     this.dialog.closeOnOutsideClick = true;
     Object.assign(this.view.style, {
@@ -73,14 +90,14 @@ export class ReportDialog implements Component, Focusable {
       scrollbarWidth: 'thin',
       overscrollBehavior: 'contain',
     });
-    const heading = new TextBlock(` ${title} `);
-    Object.assign(heading.style, {
+    Object.assign(this.heading.style, {
       position: 'absolute',
       top: 0,
       left: 2,
       color: themeColor('primary'),
       bold: true,
     });
+    this.setTitle(title);
     Object.assign(this.closeButton.style, { position: 'absolute', top: 0, right: 2, ...CLOSE_HINT });
     Object.assign(this.footer.style, {
       position: 'absolute',
@@ -88,8 +105,49 @@ export class ReportDialog implements Component, Focusable {
       left: 2,
       color: themeColor('textMuted'),
     });
-    this.dialog.append(this.view, heading, this.closeButton, this.footer);
+    const key = new Span('R');
+    Object.assign(key.style, { color: themeColor('primary'), bold: true });
+    this.actionLabel.style.color = themeColor('text');
+    this.actionButton.append(' ', key, this.actionLabel);
+    Object.assign(this.actionButton.style, { position: 'absolute', bottom: 0, right: 2 });
+    this.actionButton.hidden = true;
+    this.dialog.append(this.view, this.heading, this.closeButton, this.footer, this.actionButton);
     this.listen();
+  }
+
+  get isOpen(): boolean {
+    return !this.closed;
+  }
+
+  setTitle(title: string): void {
+    const text = ` ${title} `;
+    if (this.heading.textContent === text) return;
+    this.heading.textContent = text;
+    this.host.requestRender();
+  }
+
+  show(elements: readonly Element[]): void {
+    const { width } = this.dialog.getBoundingClientRect();
+    this.dialog.style.minWidth = Math.max(this.dialog.style.minWidth ?? MIN_WIDTH, width);
+    this.view.replaceChildren(...elements);
+    this.glyphs = elements.flatMap(spinnerGlyphs);
+    if (this.glyphs.length > 0 && !this.closed) this.ticker.start();
+    else this.ticker.stop();
+    this.host.requestRender();
+  }
+
+  setAction(action: ReportAction | undefined): void {
+    this.action = action;
+    const label = action === undefined ? '' : ` ${action.label} `;
+    if (this.actionButton.hidden === (action === undefined) && this.actionLabel.textContent === label) return;
+    this.actionButton.hidden = action === undefined;
+    this.actionButton.style.backgroundColor = undefined;
+    this.actionLabel.textContent = label;
+    this.host.requestRender();
+  }
+
+  addEventListener(type: 'close', listener: () => void): void {
+    this.dialog.addEventListener(type, listener);
   }
 
   open(): void {
@@ -99,11 +157,14 @@ export class ReportDialog implements Component, Focusable {
     host.resetTextSelection();
     if (state.activeDialog === null) state.activeDialog = 'report';
     this.previousFocus = host.getFocusedComponent();
-    this.view.replaceChildren(...this.build());
     host.document.root.append(this.dialog);
     this.dialog.showModal();
     host.setFocus(this);
     this.disposeEffect = host.addLayoutEffect(() => this.afterLayout());
+  }
+
+  close(): void {
+    this.dialog.close();
   }
 
   render(): string[] {
@@ -122,6 +183,10 @@ export class ReportDialog implements Component, Focusable {
       this.dialog.close();
       return;
     }
+    if (this.action !== undefined && printableChar(data).toLowerCase() === 'r') {
+      this.action.run();
+      return;
+    }
     const { view } = this;
     const page = Math.max(1, view.clientHeight - 2 * PADDING_Y - 1);
     if (matchesKey(data, Key.up)) view.scrollTop -= 1;
@@ -133,18 +198,39 @@ export class ReportDialog implements Component, Focusable {
   }
 
   private listen(): void {
-    const button = this.closeButton;
-    button.addEventListener('pointerenter', () => Object.assign(button.style, CLOSE_HOVERED));
-    button.addEventListener('pointerleave', () => Object.assign(button.style, CLOSE_HINT));
-    button.addEventListener('pointerdown', (event) => {
+    const close = this.closeButton;
+    close.addEventListener('pointerenter', () => Object.assign(close.style, CLOSE_HOVERED));
+    close.addEventListener('pointerleave', () => Object.assign(close.style, CLOSE_HINT));
+    close.addEventListener('pointerdown', (event) => {
       event.preventDefault();
-      button.style.backgroundColor = PRESSED_BACKGROUND;
+      close.style.backgroundColor = PRESSED_BACKGROUND;
     });
-    button.addEventListener('pointerup', () => {
-      button.style.backgroundColor = HOVER_BACKGROUND;
+    close.addEventListener('pointerup', () => {
+      close.style.backgroundColor = HOVER_BACKGROUND;
     });
-    button.addEventListener('click', () => this.dialog.close());
+    close.addEventListener('click', () => this.dialog.close());
+    const action = this.actionButton;
+    action.addEventListener('pointerenter', () => {
+      action.style.backgroundColor = HOVER_BACKGROUND;
+    });
+    action.addEventListener('pointerleave', () => {
+      action.style.backgroundColor = undefined;
+    });
+    action.addEventListener('pointerdown', (event) => {
+      event.preventDefault();
+      action.style.backgroundColor = PRESSED_BACKGROUND;
+    });
+    action.addEventListener('pointerup', () => {
+      action.style.backgroundColor = HOVER_BACKGROUND;
+    });
+    action.addEventListener('click', () => this.action?.run());
     this.dialog.addEventListener('close', () => this.dispose());
+  }
+
+  private tick(): void {
+    const frame = this.ticker.current;
+    for (const glyph of this.glyphs) glyph.textContent = frame;
+    this.host.requestRender();
   }
 
   private afterLayout(): void {
@@ -164,6 +250,8 @@ export class ReportDialog implements Component, Focusable {
   }
 
   private dispose(): void {
+    this.closed = true;
+    this.ticker.dispose();
     this.disposeEffect?.();
     this.disposeEffect = undefined;
     shownReports.delete(this.host);
@@ -172,4 +260,9 @@ export class ReportDialog implements Component, Focusable {
     if (this.host.getFocusedComponent() === this) this.host.setFocus(this.previousFocus);
     this.host.requestRender();
   }
+}
+
+function spinnerGlyphs(element: Element): SpinnerGlyph[] {
+  if (element instanceof SpinnerGlyph) return [element];
+  return element.children.flatMap(spinnerGlyphs);
 }

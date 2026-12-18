@@ -57,7 +57,7 @@ export function formatToolCount(server: McpServerInfo): string {
   return `${server.toolCount} tool${server.toolCount === 1 ? '' : 's'}`;
 }
 
-function formatToolsAvailable(count: number): string {
+export function formatToolsAvailable(count: number): string {
   return `${count} tool${count === 1 ? '' : 's'} available`;
 }
 
@@ -65,7 +65,7 @@ export function formatErrorLine(error: string): string {
   return error.trim().replaceAll(/\s+/g, ' ');
 }
 
-export function sortedServers(servers: readonly McpServerInfo[]): McpServerInfo[] {
+export function sortedServers<T extends McpServerInfo>(servers: readonly T[]): T[] {
   return servers.toSorted(
     (a, b) =>
       STATUS_PRIORITY[a.status] - STATUS_PRIORITY[b.status] || a.name.localeCompare(b.name),
