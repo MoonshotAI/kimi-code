@@ -15,7 +15,7 @@ import { CLICK_GUARD_MS } from '#/tui/constant/terminal';
 import { createTUIState } from '#/tui/kimi-tui';
 import { currentTheme } from '#/tui/theme';
 import { darkColors, lightColors } from '#/tui/theme/colors';
-import { mountFooter, setEditorSlot, type TUIState } from '#/tui/tui-state';
+import { invalidateThemedContent, mountFooter, setEditorSlot, type TUIState } from '#/tui/tui-state';
 import type { AppState } from '#/tui/types';
 
 const WIDTH = 60;
@@ -334,6 +334,19 @@ describe('ChoicePickerComponent on the new host', () => {
         screen.state.ui.requestRender();
       },
     ]);
+  });
+
+  it('recolors a Markdown notice after a theme switch as the lines did', async () => {
+    await expectSameAsLines(
+      { title: 'Markdown', notice: { markdown: 'Read **this** and `that`.' }, options: FRUITS.slice(0, 2) },
+      [
+        (screen) => {
+          currentTheme.setPalette(lightColors);
+          invalidateThemedContent(screen.state);
+          screen.state.ui.requestRender(true);
+        },
+      ],
+    );
   });
 
   it('follows a theme switch as the lines did', async () => {

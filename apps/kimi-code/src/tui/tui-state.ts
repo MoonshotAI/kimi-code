@@ -362,6 +362,13 @@ export function setEditorSlot(
   editorSlot.addChild(editorContainer, EDITOR_SLOT_ENTRY);
 }
 
+export function invalidateThemedContent(
+  state: Pick<TUIState, 'transcriptContainer' | 'editorContainer' | 'editorSlot'>,
+): void {
+  state.transcriptContainer.invalidate();
+  editorSlotComponent(state)?.invalidate();
+}
+
 export function editorSlotComponent(
   state: Pick<TUIState, 'editorContainer' | 'editorSlot'>,
 ): Component | undefined {
