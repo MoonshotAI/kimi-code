@@ -76,8 +76,9 @@ const open = useHistoryState(
   `tool:${props.tool.id}:open`,
   props.tool.defaultExpanded === true || aggregateStatus.value === 'running',
 );
+const interacting = ref(false);
 watch(aggregateStatus, (now, prev) => {
-  if (prev === 'running' && now !== 'running') open.value = false;
+  if (prev === 'running' && now !== 'running' && !interacting.value) open.value = false;
 });
 function toggle(): void {
   open.value = !open.value;
@@ -227,7 +228,16 @@ function statusIcon(status: RowStatus): string | undefined {
 </script>
 
 <template>
-  <ToolDisclosure :status="aggregateStatus" :open="open" expandable @toggle="toggle">
+  <ToolDisclosure
+    :status="aggregateStatus"
+    :open="open"
+    expandable
+    @toggle="toggle"
+    @pointerenter="interacting = true"
+    @pointerleave="interacting = false"
+    @focusin="interacting = true"
+    @focusout="interacting = false"
+  >
     <template #leading><Icon name="sparkles" size="sm" /></template>
     <span class="tl-name">{{ label }}</span>
     <span v-if="description" class="tl-dim">{{ description }}</span>

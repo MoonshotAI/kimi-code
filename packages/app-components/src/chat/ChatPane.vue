@@ -47,7 +47,7 @@ import WorkingIndicator from './WorkingIndicator.vue';
 import { retryDelayLabel, retryRawReason, retryTooltipText, type ChatTurnRetry } from './retryPresentation';
 import SelectionActionBubble from './SelectionActionBubble.vue';
 import TableSelectionContextMenu from './TableSelectionContextMenu.vue';
-import { Icon, IconButton, Spinner, Button, Tooltip } from '@moonshot-ai/app-ui';
+import { CopyCheckIcon, Icon, IconButton, Spinner, Button, Tooltip } from '@moonshot-ai/app-ui';
 import { useActivityRunFolding, useConfirmDialog, useDebugContextOverlay, useIsMobile, useTaskActions, useTurnFolding } from '@moonshot-ai/app-client/composables';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import { copyTextToClipboard, formatDuration, formatMessageTime, formatTokens, sessionWorktreeHoldsPrompts } from '@moonshot-ai/app-core/lib';
@@ -1712,16 +1712,15 @@ function streamingTailIndex(turn: ChatTurn): number | null {
                 <span>{{ steerReceiptText(turn) }}</span>
               </span>
             </Tooltip>
-            <Tooltip :text="t('filePreview.copy')">
+            <Tooltip :text="copiedTurn === turn.id ? t('common.copied') : t('filePreview.copy')">
             <IconButton
               v-if="canCopyUserTurn(turn)"
               class="u-copy"
               size="xs"
-              :label="t('filePreview.copy')"
+              :label="copiedTurn === turn.id ? t('common.copied') : t('filePreview.copy')"
               @click.stop="copyUserMessage(turn)"
             >
-              <Icon v-if="copiedTurn !== turn.id" name="copy" size="sm" />
-              <Icon v-else name="check" size="sm" />
+              <CopyCheckIcon :copied="copiedTurn === turn.id" size="sm" />
             </IconButton>
             </Tooltip>
             <div v-if="canEditTurn(turn)" class="u-edit-wrap" :class="{ undoing: undoingTurnId === turn.id }">
@@ -1865,15 +1864,14 @@ function streamingTailIndex(turn: ChatTurn): number | null {
         />
         <div v-if="!inspector && turn.id !== streamingTurnId && isAssistantRunEnd(ti) && turn.daemonTurnContinuation !== 'turn' && (props.turns[ti + 1]?.steered !== true || forkEntryAvailable(turn)) && (assistantRunHasOutput(ti) || forkEntryAvailable(turn)) && (assistantRunFinalText(ti).trim().length > 0 || turnTimeLabel(turn) || forkEntryAvailable(turn))" class="a-msg-ft" data-block-key="footer">
           <div class="a-msg-meta">
-            <Tooltip :text="t('filePreview.copy')">
+            <Tooltip :text="copiedTurn === turn.id ? t('common.copied') : t('filePreview.copy')">
             <button
               v-if="assistantRunFinalText(ti).trim().length > 0"
               class="a-cpbtn"
-              :aria-label="t('filePreview.copy')"
+              :aria-label="copiedTurn === turn.id ? t('common.copied') : t('filePreview.copy')"
               @click="copyAssistantRun(ti)"
             >
-              <Icon v-if="copiedTurn !== turn.id" name="copy" size="sm" />
-              <Icon v-else name="check" size="sm" />
+              <CopyCheckIcon :copied="copiedTurn === turn.id" size="sm" />
             </button>
             </Tooltip>
             <Tooltip v-if="forkEntryAvailable(turn)" :text="t('conversation.forkFromHere')">
@@ -2334,25 +2332,32 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 }
 
 .u-meta .u-edit:hover:not(:disabled),
-.u-meta .u-copy:hover:not(:disabled) { color: var(--color-accent); }
+.u-meta .u-copy:hover:not(:disabled) { color: var(--color-text); background: var(--color-fill-2); }
 .a-cpbtn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 3px;
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0;
+  margin: -2px 0;
   background: none;
   border: none;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
   color: var(--color-text-muted);
   font: inherit;
   font-size: var(--text-base);
   line-height: 1;
   cursor: pointer;
-  transition: opacity 0.12s, color 0.12s, background-color 0.12s;
-  min-height: 20px;
   box-sizing: border-box;
+  transition: color var(--duration-fast) var(--ease-out),
+    background-color var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
 }
-.a-cpbtn:hover { opacity: 1; color: var(--color-accent); background: var(--color-hover); }
+.a-cpbtn:hover:not(:disabled) { color: var(--color-text); background: var(--color-fill-2); }
+.a-cpbtn:active:not(:disabled) { transform: scale(0.96); }
+.a-cpbtn:disabled { opacity: 0.5; cursor: default; }
 .u-edit-wrap { display: flex; justify-content: flex-end; }
 
 .compact-divider {
@@ -2610,11 +2615,16 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   .a-msg-ft .a-msg-meta {
     opacity: 0;
     transition: opacity var(--duration-fast) var(--ease-out);
+    transition-delay: 0ms;
   }
   .u-turn:is(:hover, :focus-within) .u-meta :is(.u-copy, .u-edit-wrap, .msg-time),
   .a-msg:is(:hover, :focus-within) .a-msg-ft .a-msg-meta {
     opacity: 1;
   }
+  .u-turn:hover .u-meta :is(.u-copy, .u-edit-wrap, .msg-time),
+  .a-msg:hover .a-msg-ft .a-msg-meta { transition-delay: 70ms; }
+  .u-turn:focus-within .u-meta :is(.u-copy, .u-edit-wrap, .msg-time),
+  .a-msg:focus-within .a-msg-ft .a-msg-meta { transition-delay: 0ms; }
 }
 @media (prefers-reduced-motion: reduce) {
   .u-meta :is(.u-copy, .u-edit-wrap, .msg-time),

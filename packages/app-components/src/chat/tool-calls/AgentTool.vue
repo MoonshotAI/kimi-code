@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useHistoryState } from '../historyState';
-import { computed, inject, watch } from 'vue';
+import { computed, inject, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, IconButton } from '@moonshot-ai/app-ui';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
@@ -81,8 +81,9 @@ const expanded = useHistoryState(
   `tool:${props.tool.id}:expanded`,
   props.tool.defaultExpanded === true || displayStatus.value === 'running',
 );
+const interacting = ref(false);
 watch(displayStatus, (now, prev) => {
-  if (prev === 'running' && now !== 'running') expanded.value = false;
+  if (prev === 'running' && now !== 'running' && !interacting.value) expanded.value = false;
 });
 
 const resolveDetachableTask = inject(ResolveDetachableTaskKey, undefined);
@@ -105,6 +106,10 @@ function onOpenAgent(): void {
     :open="expanded"
     expandable
     @toggle="expanded = !expanded"
+    @pointerenter="interacting = true"
+    @pointerleave="interacting = false"
+    @focusin="interacting = true"
+    @focusout="interacting = false"
   >
     <template #leading><Icon name="sparkles" size="sm" /></template>
     <span class="tl-name">{{ headline }}</span>

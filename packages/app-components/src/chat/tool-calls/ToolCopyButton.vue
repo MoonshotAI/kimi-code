@@ -2,7 +2,7 @@
 import { onBeforeUnmount, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
-import { Icon, IconButton } from '@moonshot-ai/app-ui';
+import { CopyCheckIcon, IconButton } from '@moonshot-ai/app-ui';
 
 const props = defineProps<{ text: string }>();
 const { t } = useI18n();
@@ -22,10 +22,10 @@ onBeforeUnmount(() => clearTimeout(resetTimer));
 <template>
   <IconButton
     size="sm"
-    :label="t('common.copy')"
-    :tooltip="t('common.copy')"
+    :label="copied ? t('common.copied') : t('common.copy')"
+    :tooltip="copied ? t('common.copied') : t('common.copy')"
     @click.stop="copy"
   >
-    <Icon :name="copied ? 'check' : 'copy'" size="sm" />
+    <CopyCheckIcon :copied="copied" size="sm" />
   </IconButton>
 </template>

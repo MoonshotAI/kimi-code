@@ -5,6 +5,7 @@ export default {
   dismiss: 'Dismiss',
   loading: 'Loading',
   copy: 'Copy',
+  copied: 'Copied',
   decrease: 'Decrease',
   increase: 'Increase',
   errorBoundaryTitle: 'Something went wrong',

@@ -18,7 +18,11 @@
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent !important;
-  animation: tool-text-sweep 1.8s linear infinite;
+  animation: tool-text-sweep 1.8s steps(30) infinite;
+}
+.tool-line[data-motion-paused] > .tl-head .tl-lead,
+.tool-line[data-motion-paused] .tl-body .op-empty {
+  animation-play-state: paused;
 }
 .tool-line.is-running > .tl-head .tl-lead :is(.tl-name, .tl-dim, .tl-mono, .tl-faint, .tl-chip, .tl-status-run),
 .tool-line.is-running > .tl-head .tl-lead :is(.tl-name, .tl-dim, .tl-mono, .tl-faint) > span {
@@ -182,6 +186,7 @@
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--duration-base) var(--ease-out);
+  transition-delay: 0ms;
 }
 .tl-tail .tl-actions.is-pair {
   width: 48px;
@@ -191,6 +196,8 @@
   opacity: 1;
   pointer-events: auto;
 }
+.tool-line:hover .tl-tail .tl-actions { transition-delay: 70ms; }
+.tool-line:focus-within .tl-tail .tl-actions { transition-delay: 0ms; }
 .tl-tail .tl-actions .ui-icon-button {
   position: relative;
   width: 22px;
@@ -201,7 +208,11 @@
   background: transparent;
   color: var(--color-text-faint);
   box-shadow: none;
+  transition: background-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out),
+    scale var(--duration-fast) var(--ease-out);
 }
+.tl-tail .tl-actions .ui-icon-button:active:not(:disabled) { scale: 0.96; }
 .tl-tail .tl-actions .ui-icon-button::before {
   content: '';
   position: absolute;
@@ -231,9 +242,8 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .tl-tail .tl-actions {
-    transition: none;
-  }
+  .tl-tail .tl-actions { transition: opacity var(--duration-fast) ease-out; transition-delay: 0ms; }
+  .tl-tail .tl-actions .ui-icon-button { transition: none; }
 }
 .tl-status-soft,
 .tl-status-dim {

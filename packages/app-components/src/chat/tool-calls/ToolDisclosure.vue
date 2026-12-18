@@ -1,5 +1,41 @@
+<script lang="ts">
+import { ref as vueRef } from 'vue';
+
+// Shared across tool rows so off-screen or backgrounded shimmer loops stop painting.
+const windowInactive = vueRef(false);
+let rowObserver: IntersectionObserver | null = null;
+const visibilityCallbacks = new Map<Element, (visible: boolean) => void>();
+let lifecycleRefs = 0;
+
+function observeRowVisibility(el: Element, cb: (visible: boolean) => void): () => void {
+  if (typeof IntersectionObserver === 'undefined') return () => {};
+  if (!rowObserver) {
+    rowObserver = new IntersectionObserver((entries) => {
+      for (const entry of entries) visibilityCallbacks.get(entry.target)?.(entry.isIntersecting);
+    });
+  }
+  const obs = rowObserver;
+  visibilityCallbacks.set(el, cb);
+  obs.observe(el);
+  return () => {
+    visibilityCallbacks.delete(el);
+    obs.unobserve(el);
+  };
+}
+
+function syncWindowInactive(): void {
+  windowInactive.value = document.hidden || !document.hasFocus();
+}
+function onWindowBlur(): void {
+  windowInactive.value = true;
+}
+function onWindowFocus(): void {
+  windowInactive.value = document.hidden;
+}
+</script>
+
 <script setup lang="ts">
-import { computed, inject, nextTick, ref } from 'vue';
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, StatusDot, Tooltip } from '@moonshot-ai/app-ui';
 import { track } from '@moonshot-ai/app-client/contracts';
@@ -23,6 +59,44 @@ const { t } = useI18n();
 
 const pinScroll = inject(PinScrollKey, () => {});
 const headEl = ref<HTMLElement | null>(null);
+const rootEl = ref<HTMLElement | null>(null);
+const offscreen = ref(false);
+let stopObserving: (() => void) | undefined;
+
+watch(
+  [rootEl, () => props.status === 'running'],
+  ([el, running]) => {
+    stopObserving?.();
+    stopObserving = undefined;
+    if (!el || !running) {
+      offscreen.value = false;
+      return;
+    }
+    stopObserving = observeRowVisibility(el, (visible) => {
+      offscreen.value = !visible;
+    });
+  },
+  { flush: 'post' },
+);
+
+onMounted(() => {
+  if (lifecycleRefs++ === 0 && typeof window !== 'undefined') {
+    windowInactive.value = document.hidden;
+    document.addEventListener('visibilitychange', syncWindowInactive);
+    window.addEventListener('blur', onWindowBlur);
+    window.addEventListener('focus', onWindowFocus);
+  }
+});
+
+onBeforeUnmount(() => {
+  stopObserving?.();
+  if (--lifecycleRefs === 0 && typeof window !== 'undefined') {
+    document.removeEventListener('visibilitychange', syncWindowInactive);
+    window.removeEventListener('blur', onWindowBlur);
+    window.removeEventListener('focus', onWindowFocus);
+  }
+});
+
 const recoveredTool = inject(RecoveredToolKey, undefined);
 const effectiveSoft = computed(() => props.soft || (props.status === 'error' && recoveredTool?.() === true));
 
@@ -41,7 +115,9 @@ const chevronLabel = computed(() =>
 
 <template>
   <div
+    ref="rootEl"
     class="tool-line"
+    :data-motion-paused="status === 'running' && (offscreen || windowInactive) ? '' : undefined"
     :class="{
       open,
       expandable,
@@ -105,12 +181,6 @@ const chevronLabel = computed(() =>
   --tl-gutter: 20px;
   --tl-gap: var(--space-2);
   --tl-indent: calc(var(--tl-gutter) + var(--tl-gap));
-  transition: margin-top var(--duration-base) var(--ease-out);
-}
-@media (prefers-reduced-motion: reduce) {
-  .tool-line {
-    transition: none;
-  }
 }
 
 .tl-head {
@@ -229,10 +299,17 @@ const chevronLabel = computed(() =>
   display: grid;
   grid-template-rows: minmax(0, 0fr);
   overflow: hidden;
-  transition: grid-template-rows var(--duration-base) var(--ease-out);
+  transition: grid-template-rows var(--duration-base) var(--ease-in-out);
 }
 .tl-body.open {
   grid-template-rows: minmax(0, 1fr);
+}
+.tool-line.is-running .tl-body {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tl-body,
+  .tl-car-ic { transition: none; }
 }
 .tl-body-inner {
   position: relative;
