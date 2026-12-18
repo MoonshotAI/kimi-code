@@ -11,6 +11,7 @@ export {
   useChangesStore,
   changesStore,
   changesViewKey,
+  changesScopeId,
   changesScopeToken,
   fileStageState,
   isGeneratedChangePath,

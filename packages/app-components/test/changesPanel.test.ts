@@ -179,7 +179,14 @@ describe('ChangesPanel', () => {
     const menuItems = [...document.querySelectorAll<HTMLButtonElement>('.csm .ui-menu-item')];
     menuItems.find((b) => b.textContent?.includes('Commit'))!.click();
     await flush();
-    document.querySelector<HTMLInputElement>('.csm-search')!;
+    const searchInput = document.querySelector<HTMLInputElement>('.csm .ui-menu-search__input')!;
+    searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await flush();
+    expect(document.querySelector('.csm .ui-menu-search__input')).toBeNull();
+    expect(document.querySelector('.csm [aria-checked="true"]')?.textContent).toContain('Uncommitted');
+
+    [...document.querySelectorAll<HTMLButtonElement>('.csm .ui-menu-item')].find((b) => b.textContent?.includes('Commit'))!.click();
+    await flush();
     const commitItem = [...document.querySelectorAll<HTMLButtonElement>('.csm .ui-menu-item')].find((b) => b.textContent?.includes('a41c9e2'))!;
     commitItem.click();
     await flush();
@@ -205,7 +212,17 @@ describe('ChangesPanel', () => {
     await flush();
     expect(el.querySelector('.ctb-qo')).toBeNull();
 
-    el.querySelector<HTMLButtonElement>('.ctb-seg button[aria-label="Side by side"]')!.click();
+    const treeToggle = el.querySelector<HTMLButtonElement>('.ctb-actions button[aria-label="File tree"]')!;
+    expect(treeToggle.disabled).toBe(false);
+    expect(el.querySelector('.ctree')).not.toBeNull();
+    treeToggle.click();
+    await flush();
+    expect(el.querySelector('.ctree')).toBeNull();
+    treeToggle.click();
+    await flush();
+    expect(el.querySelector('.ctree')).not.toBeNull();
+
+    [...el.querySelectorAll<HTMLButtonElement>('.ctb-seg button')].find((b) => b.textContent?.includes('Side by side'))!.click();
     await flush();
     expect(changesStore().prefs.layout).toBe('split');
     const firstRow = el.querySelector<HTMLElement>('.cdl-srow')!;
@@ -289,9 +306,14 @@ describe('ChangesPanel', () => {
     plus.click();
     await flush();
     const textarea = host.querySelector<HTMLTextAreaElement>('.ccb textarea')!;
+    const submitBtn = host.querySelector<HTMLButtonElement>('.ccb-actions button:last-child')!;
+    expect(submitBtn.disabled).toBe(true);
+    expect(submitBtn.querySelector('.ui-kbd')).not.toBeNull();
     textarea.value = 'Please rename this';
     textarea.dispatchEvent(new Event('input'));
-    textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true }));
+    await flush();
+    expect(submitBtn.disabled).toBe(false);
+    textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
     await flush();
 
     expect(attachComment).toHaveBeenCalledTimes(1);
@@ -376,5 +398,33 @@ describe('ChangesPanel', () => {
     expect(apiMock.getTurnFileChanges).toHaveBeenCalledWith('s1', 3, expect.anything());
     expect(el.querySelector('.chdr-scope')?.textContent).toContain('Last turn');
     expect(el.querySelector('.cfc')?.getAttribute('data-path')).toBe('src/turn-edit.ts');
+  });
+
+  it('keeps rendered diffs and restores scroll position when remounted across tab switches', async () => {
+    let resolveDiff!: (value: { path: string; diff: string; truncated: boolean }) => void;
+    const el = mountPanel();
+    await flush();
+    const list = el.querySelector<HTMLElement>('.cp-list')!;
+    list.scrollTop = 180;
+    list.dispatchEvent(new Event('scroll'));
+
+    app!.unmount();
+    host.remove();
+    apiMock.getFileDiff.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveDiff = resolve; }),
+    );
+
+    const remounted = mountPanel();
+    await nextTick();
+    await nextTick();
+    expect(remounted.querySelector('.cfc-loading')).toBeNull();
+    expect(remounted.querySelectorAll('.cdl-row').length).toBeGreaterThan(0);
+    await flush();
+    expect(remounted.querySelector('.cfc-refresh-spinner')).not.toBeNull();
+    expect(remounted.querySelector('.cp-list')!.scrollTop).toBe(180);
+
+    resolveDiff({ path: 'src/gitService.ts', diff: '@@ -10,1 +10,2 @@\n-old line\n+new line\n+another line\n', truncated: false });
+    await flush();
+    expect(remounted.querySelector('.cp-list')!.scrollTop).toBe(180);
   });
 });

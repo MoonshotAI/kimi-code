@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { ChangeFileSummary } from '@moonshot-ai/app-client/composables';
-import { Icon } from '@moonshot-ai/app-ui';
+import { Icon, Input } from '@moonshot-ai/app-ui';
 import { buildChangeTreeRows } from './changesNavigation';
 
 const props = defineProps<{
@@ -31,9 +31,9 @@ const STATUS_DOT: Record<ChangeFileSummary['status'], string> = {
 <template>
   <aside class="ctree" :aria-label="t('diff.fileTree')">
     <div class="ctree-filter">
-      <input
+      <Input
         v-model="filter"
-        type="text"
+        size="xs"
         :placeholder="t('diff.filterFiles')"
         :aria-label="t('diff.filterFiles')"
         autocomplete="off"
@@ -74,9 +74,8 @@ const STATUS_DOT: Record<ChangeFileSummary['status'], string> = {
 
 <style scoped>
 .ctree {
-  width: 240px;
-  flex: none;
-  border-left: var(--p-hairline) solid var(--color-line);
+  flex: 1;
+  min-width: 0;
   background: var(--color-surface);
   display: flex;
   flex-direction: column;
@@ -86,21 +85,6 @@ const STATUS_DOT: Record<ChangeFileSummary['status'], string> = {
   padding: 8px;
   border-bottom: var(--p-hairline) solid var(--color-line);
   flex: none;
-}
-.ctree-filter input {
-  width: 100%;
-  height: 28px;
-  border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-sm);
-  background: var(--color-bg);
-  color: var(--color-text);
-  padding: 0 8px;
-  font: inherit;
-  font-size: var(--text-xs);
-  outline: none;
-}
-.ctree-filter input:focus {
-  border-color: var(--color-accent);
 }
 .ctree-list {
   flex: 1;
@@ -128,7 +112,7 @@ button.ctree-row:hover {
   background: var(--color-hover);
 }
 button.ctree-row.is-current {
-  background: var(--color-fill-2, var(--color-hover));
+  background: var(--color-selected);
 }
 .ctree-row.is-dir {
   color: var(--color-text-muted);

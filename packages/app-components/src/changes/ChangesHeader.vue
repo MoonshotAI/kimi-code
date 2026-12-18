@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { GitStatusEntry } from '@moonshot-ai/app-core/api';
 import type { ChangesPanelScope } from '@moonshot-ai/app-client/stores';
-import { Icon, Tooltip } from '@moonshot-ai/app-ui';
+import { Badge, Icon, Tooltip } from '@moonshot-ai/app-ui';
 import FileTreeRootSelect from '../FileTreeRootSelect.vue';
 import type { ChangeFileSummary } from '@moonshot-ai/app-client/composables';
 
@@ -19,15 +19,13 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  openScopeMenu: [anchor: HTMLElement];
-  openBaseMenu: [anchor: HTMLElement];
+  openScopeMenu: [event: MouseEvent];
+  openBaseMenu: [event: MouseEvent];
   selectRoot: [root: string];
   openPullRequest: [url: string];
 }>();
 
 const { t } = useI18n();
-const scopeBtn = ref<HTMLButtonElement>();
-const baseBtn = ref<HTMLButtonElement>();
 
 const scopeLabel = computed(() => {
   if (props.scope === 'commit') {
@@ -122,7 +120,7 @@ const prStateLabel = computed(() => {
         :root="root ?? cwd!"
         @select="(next) => emit('selectRoot', next)"
       />
-      <button ref="scopeBtn" type="button" class="chdr-scope" aria-haspopup="menu" @click="scopeBtn && emit('openScopeMenu', scopeBtn)">
+      <button type="button" class="chdr-scope" aria-haspopup="menu" @click="emit('openScopeMenu', $event)">
         <b>{{ scopeLabel }}</b>
         <span class="chdr-fc">{{ fileCountLabel }}</span>
         <span class="chdr-tot">
@@ -136,11 +134,10 @@ const prStateLabel = computed(() => {
       </button>
       <button
         v-if="scope === 'branch'"
-        ref="baseBtn"
         type="button"
         class="chdr-base"
         aria-haspopup="menu"
-        @click="baseBtn && emit('openBaseMenu', baseBtn)"
+        @click="emit('openBaseMenu', $event)"
       >
         {{ t('diff.vs') }} <span>{{ effectiveBase }}</span>
         <Icon name="chevron-down" size="sm" />
@@ -162,16 +159,16 @@ const prStateLabel = computed(() => {
         <span class="chdr-branch">
           <Icon name="git-merge" size="sm" />
           <span class="chdr-bn chdr-sha">{{ gitStatus.head }}</span>
-          <span class="chdr-tag">{{ t('diff.detached') }}</span>
+          <Badge size="sm" variant="neutral">{{ t('diff.detached') }}</Badge>
         </span>
       </Tooltip>
       <Tooltip v-else :text="branchTip">
         <span class="chdr-branch">
           <Icon name="git-branch-cloud" size="sm" />
           <span class="chdr-bn">{{ gitStatus.branch }}</span>
-          <span v-if="gitStatus.ahead > 0" class="chdr-ahead">↑{{ gitStatus.ahead }}</span>
-          <span v-if="gitStatus.behind > 0" class="chdr-behind">↓{{ gitStatus.behind }}</span>
-          <span v-if="!gitStatus.upstream" class="chdr-tag">{{ t('diff.localOnly') }}</span>
+          <span v-if="gitStatus.ahead > 0" class="chdr-ahead"><Icon name="arrow-up" size="sm" />{{ gitStatus.ahead }}</span>
+          <span v-if="gitStatus.behind > 0" class="chdr-behind"><Icon name="arrow-down" size="sm" />{{ gitStatus.behind }}</span>
+          <Badge v-if="!gitStatus.upstream" size="sm" variant="neutral">{{ t('diff.localOnly') }}</Badge>
           <Icon v-else-if="gitStatus.ahead === 0 && gitStatus.behind === 0" class="chdr-ok" name="check" size="sm" />
         </span>
       </Tooltip>
@@ -307,27 +304,23 @@ const prStateLabel = computed(() => {
   color: var(--color-text);
 }
 .chdr-ahead {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
   color: var(--color-link);
   font-weight: var(--weight-medium);
   flex: none;
 }
 .chdr-behind {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
   color: var(--color-warning);
   font-weight: var(--weight-medium);
   flex: none;
 }
 .chdr-ok {
   color: var(--color-success);
-  flex: none;
-}
-.chdr-tag {
-  font-size: 11px;
-  color: var(--color-text-muted);
-  background: var(--color-fill-2, var(--color-bg));
-  border-radius: var(--radius-xs);
-  padding: 0 6px;
-  line-height: 18px;
-  white-space: nowrap;
   flex: none;
 }
 .chdr-pr {

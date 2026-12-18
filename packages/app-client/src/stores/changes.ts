@@ -16,6 +16,8 @@ export type TurnDiffUnavailable = 'binary' | 'oversize' | 'missing' | 'timeout';
 export interface ChangesFileDiffState {
   lines: DiffViewLine[];
   loading: boolean;
+  refreshing?: boolean;
+  fetchedVersion?: number;
   binary?: boolean;
   truncated?: boolean;
   emptyFile?: boolean;
@@ -23,10 +25,7 @@ export interface ChangesFileDiffState {
   error?: string;
   stagedLines?: DiffViewLine[];
   contextLines?: number;
-  hash?: string;
 }
-
-export type ChangesDiffLoadMode = 'silent' | 'preserve' | 'reset';
 
 export interface ChangesViewState {
   scope: ChangesPanelScope;
@@ -55,7 +54,6 @@ export interface ChangesDisplayPrefs {
 }
 
 const PREFS_STORAGE_KEY = 'kimi.changes-panel.prefs.v1';
-const LARGE_SCOPE_FILE_COUNT = 60;
 
 function defaultPrefs(): ChangesDisplayPrefs {
   return {
@@ -64,7 +62,7 @@ function defaultPrefs(): ChangesDisplayPrefs {
     wordHighlight: true,
     hideWhitespace: false,
     groupByFolder: false,
-    testsLast: true,
+    testsLast: false,
     showTree: true,
   };
 }
@@ -137,21 +135,10 @@ export function changesScopeId(view: ScopeIdentity): string {
   }
 }
 
-export function changesScopeToken(view: ScopeIdentity): string {
-  return changesScopeId(view);
-}
-
-function hasShownDiff(state: ChangesFileDiffState | undefined): state is ChangesFileDiffState {
-  return state !== undefined && (!state.loading || state.lines.length > 0 || state.unavailable !== undefined);
-}
-
-function viewKeyOfDiffKey(cacheKey: string): string {
-  const parts = cacheKey.split('\0');
-  return `${parts[0] ?? ''}\0${parts[1] ?? ''}`;
-}
-
-function pathOfDiffKey(cacheKey: string): string {
-  return cacheKey.split('\0').slice(3).join('\0');
+export function changesScopeToken(view: ScopeIdentity & Pick<ChangesViewState, 'statusVersion'>): string {
+  const id = changesScopeId(view);
+  if (view.scope === 'commit' || view.scope === 'turn') return id;
+  return `${id}:v${view.statusVersion}`;
 }
 
 export function fileStageState(file: { indexStatus: string; worktreeStatus: string }): 'all' | 'part' | 'none' {
@@ -184,13 +171,11 @@ export const useChangesStore = defineStore('kimi.changes', () => {
   const views = ref<Record<string, ChangesViewState>>({});
   const diffs = ref<Record<string, ChangesFileDiffState>>({});
   const collapsedByScope = ref<Record<string, Record<string, true>>>({});
+  const scrollTopByView = ref<Record<string, number>>({});
   const prefs = ref<ChangesDisplayPrefs>(loadPrefs());
   let generation = 0;
   const viewSeqs = new Map<string, number>();
   const diffSeqs = new Map<string, number>();
-  const diffLoadedSeqs = new Map<string, number>();
-  const staleSeqs = new Map<string, number>();
-  const shownDiffKeys = new Map<string, string>();
 
   function viewOf(key: string): ChangesViewState {
     if (views.value[key] === undefined) {
@@ -241,8 +226,12 @@ export const useChangesStore = defineStore('kimi.changes', () => {
     const seq = ++generation;
     viewSeqs.set(key, seq);
     const view = viewOf(key);
-    if (preserve && view.status !== null) view.refreshing = true;
-    else view.loading = true;
+    if (view.status !== null) {
+      view.refreshing = true;
+      if (!preserve && view.scope !== 'commit' && view.scope !== 'branch') view.loading = false;
+    } else {
+      view.loading = true;
+    }
     view.error = null;
     return seq;
   }
@@ -271,7 +260,6 @@ export const useChangesStore = defineStore('kimi.changes', () => {
     if (!isViewSeqCurrent(key, seq)) return;
     const view = viewOf(key);
     view.turnChanges = changes;
-    view.statusVersion += 1;
     view.loading = false;
     view.refreshing = false;
     view.error = null;
@@ -289,11 +277,8 @@ export const useChangesStore = defineStore('kimi.changes', () => {
     const token = collapseToken(key);
     if (collapsedByScope.value[token] !== undefined) return;
     const next: Record<string, true> = {};
-    if (paths.length > 0) {
-      const collapseAll = paths.length > LARGE_SCOPE_FILE_COUNT;
-      for (const path of paths) {
-        if (collapseAll || isGeneratedChangePath(path)) next[path] = true;
-      }
+    for (const path of paths) {
+      if (isGeneratedChangePath(path)) next[path] = true;
     }
     collapsedByScope.value = { ...collapsedByScope.value, [token]: next };
   }
@@ -333,71 +318,51 @@ export const useChangesStore = defineStore('kimi.changes', () => {
     return diffs.value[cacheKey];
   }
 
-  function displayDiffOf(cacheKey: string): ChangesFileDiffState | undefined {
-    const current = diffs.value[cacheKey];
-    if (hasShownDiff(current)) return current;
-    const shownKey = shownDiffKeys.get(`${viewKeyOfDiffKey(cacheKey)}\0${pathOfDiffKey(cacheKey)}`);
-    const shown = shownKey === undefined ? undefined : diffs.value[shownKey];
-    return hasShownDiff(shown) && !shown.loading && !shown.error ? shown : current;
-  }
-
-  function markDiffsStale(viewKey: string): void {
-    staleSeqs.set(viewKey, ++generation);
-  }
-
-  function isDiffStale(cacheKey: string): boolean {
-    return (diffLoadedSeqs.get(cacheKey) ?? 0) < (staleSeqs.get(viewKeyOfDiffKey(cacheKey)) ?? 0);
-  }
-
-  function isDiffSeqFresh(cacheKey: string, seq: number): boolean {
-    return seq > (staleSeqs.get(viewKeyOfDiffKey(cacheKey)) ?? 0);
-  }
-
-  function beginDiffLoad(cacheKey: string, mode: ChangesDiffLoadMode): number {
+  function beginDiffLoad(cacheKey: string): number {
     const seq = ++generation;
     diffSeqs.set(cacheKey, seq);
-    if (mode === 'silent') return seq;
     const existing = diffs.value[cacheKey];
-    if (mode === 'preserve' && existing !== undefined && !existing.error) {
-      diffs.value[cacheKey] = { ...existing, loading: true, error: undefined };
+    if (existing !== undefined && existing.fetchedVersion !== undefined) {
+      diffs.value[cacheKey] = { ...existing, loading: false, refreshing: true, error: undefined };
     } else {
       diffs.value[cacheKey] = { lines: [], loading: true };
     }
     return seq;
   }
 
-  function commitDiff(cacheKey: string, seq: number, state: Omit<ChangesFileDiffState, 'loading'>): void {
+  function commitDiff(cacheKey: string, seq: number, state: Omit<ChangesFileDiffState, 'loading' | 'refreshing'>): void {
     if (diffSeqs.get(cacheKey) !== seq) return;
-    diffLoadedSeqs.set(cacheKey, seq);
-    shownDiffKeys.set(`${viewKeyOfDiffKey(cacheKey)}\0${pathOfDiffKey(cacheKey)}`, cacheKey);
-    const existing = diffs.value[cacheKey];
-    if (
-      existing !== undefined &&
-      !existing.loading &&
-      !existing.error &&
-      state.hash !== undefined &&
-      existing.hash === state.hash
-    ) {
-      return;
-    }
-    diffs.value[cacheKey] = { ...state, loading: false };
+    diffs.value[cacheKey] = { ...state, loading: false, refreshing: false };
   }
 
   function failDiff(cacheKey: string, seq: number, message: string): void {
     if (diffSeqs.get(cacheKey) !== seq) return;
-    diffLoadedSeqs.set(cacheKey, seq);
     const existing = diffs.value[cacheKey];
     diffs.value[cacheKey] = {
-      lines: existing?.lines ?? [],
+      ...(existing ?? { lines: [] }),
       loading: false,
+      refreshing: false,
       error: message,
     };
+  }
+
+  function scrollTopOf(key: string): number {
+    return scrollTopByView.value[key] ?? 0;
+  }
+
+  function setScrollTop(key: string, top: number): void {
+    scrollTopByView.value[key] = top;
   }
 
   function clearDiffsMatching(matches: (key: string) => boolean): void {
     for (const key of Object.keys(diffs.value)) {
       if (matches(key)) delete diffs.value[key];
     }
+  }
+
+  function invalidateDiffs(viewKey: string): void {
+    const prefix = `${viewKey}\0`;
+    clearDiffsMatching((key) => key.startsWith(prefix));
   }
 
   function updatePrefs(patch: Partial<ChangesDisplayPrefs>): void {
@@ -413,13 +378,14 @@ export const useChangesStore = defineStore('kimi.changes', () => {
     for (const key of viewSeqs.keys()) {
       if (key === sessionId || key.startsWith(prefix)) viewSeqs.delete(key);
     }
-    for (const map of [diffSeqs, diffLoadedSeqs, staleSeqs, shownDiffKeys]) {
-      for (const key of map.keys()) {
-        if (key.startsWith(prefix)) map.delete(key);
-      }
+    for (const key of diffSeqs.keys()) {
+      if (key.startsWith(prefix)) diffSeqs.delete(key);
     }
     for (const key of Object.keys(collapsedByScope.value)) {
       if (key.startsWith(prefix)) delete collapsedByScope.value[key];
+    }
+    for (const key of Object.keys(scrollTopByView.value)) {
+      if (key === sessionId || key.startsWith(prefix)) delete scrollTopByView.value[key];
     }
     clearDiffsMatching((key) => key.startsWith(prefix));
   }
@@ -428,17 +394,18 @@ export const useChangesStore = defineStore('kimi.changes', () => {
     views.value = {};
     diffs.value = {};
     collapsedByScope.value = {};
+    scrollTopByView.value = {};
     viewSeqs.clear();
     diffSeqs.clear();
-    diffLoadedSeqs.clear();
-    staleSeqs.clear();
-    shownDiffKeys.clear();
   }
 
   return {
     views,
     diffs,
     collapsedByScope,
+    scrollTopByView,
+    scrollTopOf,
+    setScrollTop,
     prefs,
     viewOf,
     peekView,
@@ -455,13 +422,10 @@ export const useChangesStore = defineStore('kimi.changes', () => {
     setExpandedContext,
     diffCacheKey,
     diffOf,
-    displayDiffOf,
-    markDiffsStale,
-    isDiffStale,
-    isDiffSeqFresh,
     beginDiffLoad,
     commitDiff,
     failDiff,
+    invalidateDiffs,
     updatePrefs,
     $resetSession,
     $reset,

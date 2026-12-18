@@ -1,14 +1,16 @@
+import { diffWordsWithSpace } from 'diff';
 import type { DiffViewLine } from '@moonshot-ai/app-core/client/types';
 
 export type DiffLayout = 'unified' | 'split';
 export type DiffCellKind = 'context' | 'add' | 'del';
+export type DiffTextRange = readonly [number, number];
 
 export interface DiffCell {
   kind: DiffCellKind;
   text: string;
   oldNo?: number;
   newNo?: number;
-  mark?: readonly [number, number];
+  marks?: readonly DiffTextRange[];
 }
 
 export interface UnifiedDiffRow extends DiffCell {
@@ -236,32 +238,41 @@ export function filterHunkLines(lines: readonly DiffViewLine[], hideWhitespace: 
   return out;
 }
 
-function isWordChar(ch: string | undefined): boolean {
-  return ch !== undefined && /[\w$]/.test(ch);
+function appendRange(ranges: [number, number][], start: number, end: number): void {
+  const last = ranges[ranges.length - 1];
+  if (last && last[1] === start) last[1] = end;
+  else ranges.push([start, end]);
 }
 
-export function computeWordMarks(
+export function computeLineWordMarks(
   oldText: string,
   newText: string,
-): { oldMark?: readonly [number, number]; newMark?: readonly [number, number] } | null {
+): { oldMarks?: readonly DiffTextRange[]; newMarks?: readonly DiffTextRange[] } | null {
   if (oldText === newText) return null;
-  const minLen = Math.min(oldText.length, newText.length);
-  let prefix = 0;
-  while (prefix < minLen && oldText[prefix] === newText[prefix]) prefix++;
-  let suffix = 0;
-  while (suffix < minLen - prefix && oldText[oldText.length - 1 - suffix] === newText[newText.length - 1 - suffix]) {
-    suffix++;
+  const oldMarks: [number, number][] = [];
+  const newMarks: [number, number][] = [];
+  let oldOffset = 0;
+  let newOffset = 0;
+  for (const part of diffWordsWithSpace(oldText, newText)) {
+    const length = part.value.length;
+    const hasText = part.value.trim().length > 0;
+    if (part.added) {
+      if (hasText) {
+        appendRange(newMarks, newOffset, newOffset + length);
+      }
+    } else if (part.removed) {
+      if (hasText) {
+        appendRange(oldMarks, oldOffset, oldOffset + length);
+      }
+      oldOffset += length;
+    } else {
+      oldOffset += length;
+      newOffset += length;
+    }
   }
-  while (prefix > 0 && isWordChar(oldText[prefix - 1])) prefix--;
-  while (suffix > 0 && isWordChar(oldText[oldText.length - suffix])) suffix--;
-
-  const oldMid = oldText.length - prefix - suffix;
-  const newMid = newText.length - prefix - suffix;
-  if (Math.max(oldMid, newMid) > 0.7 * Math.max(oldText.length, newText.length)) return null;
-
   return {
-    oldMark: oldMid > 0 ? [prefix, oldText.length - suffix] : undefined,
-    newMark: newMid > 0 ? [prefix, newText.length - suffix] : undefined,
+    oldMarks: oldMarks.length > 0 ? oldMarks : undefined,
+    newMarks: newMarks.length > 0 ? newMarks : undefined,
   };
 }
 
@@ -293,9 +304,9 @@ export function buildUnifiedRows(hunk: ChangeHunk, opts: Pick<DiffRenderOptions,
     while (i < rows.length && rows[i]!.kind === 'add') adds.push(rows[i++]!);
     const count = Math.min(dels.length, adds.length);
     for (let k = 0; k < count; k++) {
-      const marks = computeWordMarks(dels[k]!.text, adds[k]!.text);
-      if (marks?.oldMark) dels[k]!.mark = marks.oldMark;
-      if (marks?.newMark) adds[k]!.mark = marks.newMark;
+      const marks = computeLineWordMarks(dels[k]!.text, adds[k]!.text);
+      if (marks?.oldMarks) dels[k]!.marks = marks.oldMarks;
+      if (marks?.newMarks) adds[k]!.marks = marks.newMarks;
     }
   }
   return rows;
@@ -317,14 +328,14 @@ export function buildSplitRows(hunk: ChangeHunk, opts: Pick<DiffRenderOptions, '
     for (let k = 0; k < count; k++) {
       const del = dels[k];
       const add = adds[k];
-      const marks = opts.wordHighlight && del && add ? computeWordMarks(del.text, add.text) : null;
+      const marks = opts.wordHighlight && del && add ? computeLineWordMarks(del.text, add.text) : null;
       out.push({
         key: `${hunk.id}-${index++}`,
         left: del
-          ? { kind: 'del', text: del.text, oldNo: del.oldNo, ...(marks?.oldMark ? { mark: marks.oldMark } : {}) }
+          ? { kind: 'del', text: del.text, oldNo: del.oldNo, ...(marks?.oldMarks ? { marks: marks.oldMarks } : {}) }
           : null,
         right: add
-          ? { kind: 'add', text: add.text, newNo: add.newNo, ...(marks?.newMark ? { mark: marks.newMark } : {}) }
+          ? { kind: 'add', text: add.text, newNo: add.newNo, ...(marks?.newMarks ? { marks: marks.newMarks } : {}) }
           : null,
       });
     }

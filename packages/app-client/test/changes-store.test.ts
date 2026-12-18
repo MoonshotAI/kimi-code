@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GitStatusEntry, KimiWebApi } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
 import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
-import { changesScopeToken, changesStore, changesViewKey } from '../src/stores/changes';
+import { changesScopeId, changesStore, changesViewKey } from '../src/stores/changes';
 import { useChanges } from '../src/composables/useChanges';
 
 const apiMock = {
@@ -225,7 +225,7 @@ describe('changesStore and useChanges', () => {
     await loadChanges('s1', { root: '/repo' });
 
     await loadChangeDiff('s1', 'src/a.ts', { root: '/repo', partlyStaged: true });
-    const token = changesScopeToken(changesStore().viewOf(key));
+    const token = changesScopeId(changesStore().viewOf(key));
     const diff = changesStore().diffOf(changesStore().diffCacheKey(key, token, 'src/a.ts'))!;
     expect(diff.lines.filter((l) => l.type === 'add')).toHaveLength(3);
     expect(diff.stagedLines?.filter((l) => l.type === 'add')).toHaveLength(1);
@@ -260,7 +260,7 @@ describe('changesStore and useChanges', () => {
 
     await loadChangeDiff('s1', 'src/turn.ts', { root: '/repo', sourcePath: '/repo/src/turn.ts' });
     await loadChangeDiff('s1', 'logo.png', { root: '/repo', sourcePath: '/repo/logo.png', binary: true });
-    const token = changesScopeToken(changesStore().viewOf(key));
+    const token = changesScopeId(changesStore().viewOf(key));
     const textDiff = changesStore().diffOf(changesStore().diffCacheKey(key, token, 'src/turn.ts'))!;
     const binDiff = changesStore().diffOf(changesStore().diffCacheKey(key, token, 'logo.png'))!;
     expect(textDiff.lines).toEqual([
@@ -271,7 +271,7 @@ describe('changesStore and useChanges', () => {
     expect(apiMock.getTurnFileContent).not.toHaveBeenCalledWith('s1', 7, '/repo/logo.png', 'start');
   });
 
-  it('collapses generated files and large scopes by default and persists display preferences', async () => {
+  it('keeps large scopes expanded by default, collapses lockfiles, and persists display preferences', async () => {
     const many = Array.from({ length: 65 }, (_, i) => ({
       path: `src/file-${i}.ts`,
       indexStatus: 'modified' as const,
@@ -288,8 +288,8 @@ describe('changesStore and useChanges', () => {
     apiMock.getGitStatus.mockResolvedValue(baseStatus({ files: many }));
     const largeKey = changesViewKey('s2', '/repo');
     await loadChanges('s2', { root: '/repo' });
-    expect(changesStore().isFileCollapsed(largeKey, 'src/file-0.ts')).toBe(true);
-    expect(changesStore().isFileCollapsed(largeKey, 'src/file-64.ts')).toBe(true);
+    expect(changesStore().isFileCollapsed(largeKey, 'src/file-0.ts')).toBe(false);
+    expect(changesStore().isFileCollapsed(largeKey, 'src/file-64.ts')).toBe(false);
 
     changesStore().updatePrefs({ layout: 'split', wrap: true });
     expect(JSON.parse(localStorage.getItem('kimi.changes-panel.prefs.v1')!)).toMatchObject({ layout: 'split', wrap: true });
@@ -358,8 +358,7 @@ describe('changesStore and useChanges', () => {
     const { loadChanges, selectScope, loadChangeDiff } = useChanges();
     const key = changesViewKey('s1', '/repo');
     await loadChanges('s1', { root: '/repo' });
-    expect(changesStore().isFileCollapsed(key, 'src/file-0.ts')).toBe(true);
-    changesStore().setFileCollapsed(key, 'src/file-0.ts', false);
+    expect(changesStore().isFileCollapsed(key, 'src/file-0.ts')).toBe(false);
     await loadChangeDiff('s1', 'src/file-0.ts', { root: '/repo' });
 
     await selectScope('s1', 'commit', { root: '/repo', commitSha: 'c'.repeat(40) });
@@ -367,84 +366,48 @@ describe('changesStore and useChanges', () => {
 
     await selectScope('s1', 'uncommitted', { root: '/repo' });
     expect(changesStore().isFileCollapsed(key, 'src/file-0.ts')).toBe(false);
-    expect(changesStore().isFileCollapsed(key, 'src/file-1.ts')).toBe(true);
+    expect(changesStore().isFileCollapsed(key, 'src/file-1.ts')).toBe(false);
 
     await loadChangeDiff('s1', 'src/file-0.ts', { root: '/repo' });
-    const token = changesScopeToken(changesStore().viewOf(key));
+    const token = changesScopeId(changesStore().viewOf(key));
     const diff = changesStore().diffOf(changesStore().diffCacheKey(key, token, 'src/file-0.ts'));
     expect(diff?.lines.some((line) => line.text === 'v2')).toBe(true);
     expect(apiMock.getFileDiff).toHaveBeenCalledTimes(2);
   });
 
-  describe('refresh in place', () => {
-    const OLD_DIFF = '@@ -1 +1 @@\n-a\n+v1\n';
-    const NEW_DIFF = '@@ -1 +1 @@\n-a\n+v2\n';
+  it('keeps stale diff lines and scroll position while revalidating in the background', async () => {
+    apiMock.getGitStatus.mockResolvedValue(baseStatus());
+    apiMock.getFileDiff.mockResolvedValueOnce({ path: 'src/a.ts', diff: '@@ -1 +1 @@\n-old\n+v1\n', truncated: false });
+    const { loadChanges, loadChangeDiff, refreshChanges } = useChanges();
     const key = changesViewKey('s1', '/repo');
+    await loadChanges('s1', { root: '/repo' });
+    await loadChangeDiff('s1', 'src/a.ts', { root: '/repo' });
 
-    function shownDiff(path: string) {
-      const store = changesStore();
-      return store.displayDiffOf(store.diffCacheKey(key, changesScopeToken(store.viewOf(key)), path));
-    }
+    const id = changesScopeId(changesStore().viewOf(key));
+    const cacheKey = changesStore().diffCacheKey(key, id, 'src/a.ts');
+    expect(changesStore().diffOf(cacheKey)?.lines.some((line) => line.text === 'v1')).toBe(true);
+    changesStore().setScrollTop(key, 420);
 
-    async function openDiff(diff: string) {
-      apiMock.getGitStatus.mockResolvedValue(baseStatus());
-      apiMock.getFileDiff.mockResolvedValueOnce({ path: 'src/a.ts', diff, truncated: false });
-      const changes = useChanges();
-      await changes.loadChanges('s1', { root: '/repo' });
-      await changes.loadChangeDiff('s1', 'src/a.ts', { root: '/repo' });
-      return changes;
-    }
+    const pendingDiff = deferred<{ path: string; diff: string; truncated: boolean }>();
+    apiMock.getFileDiff.mockImplementationOnce(() => pendingDiff.promise);
+    await refreshChanges('s1', { root: '/repo' });
 
-    it('keeps an unchanged diff object on screen through a refresh', async () => {
-      const { refreshChanges, loadChangeDiff } = await openDiff(OLD_DIFF);
-      const before = shownDiff('src/a.ts');
-      const next = deferred<{ path: string; diff: string; truncated: boolean }>();
-      apiMock.getFileDiff.mockReturnValueOnce(next.promise);
+    const pendingLoad = loadChangeDiff('s1', 'src/a.ts', { root: '/repo' });
+    const during = changesStore().diffOf(cacheKey)!;
+    expect(during.refreshing).toBe(true);
+    expect(during.loading).toBe(false);
+    expect(during.lines.some((line) => line.text === 'v1')).toBe(true);
+    expect(changesStore().scrollTopOf(key)).toBe(420);
 
-      await refreshChanges('s1', { root: '/repo' });
-      const revalidate = loadChangeDiff('s1', 'src/a.ts', { root: '/repo' });
-      expect(shownDiff('src/a.ts')).toBe(before);
-      expect(shownDiff('src/a.ts')?.loading).toBe(false);
+    pendingDiff.resolve({ path: 'src/a.ts', diff: '@@ -1 +1 @@\n-old\n+v2\n', truncated: false });
+    await pendingLoad;
+    const after = changesStore().diffOf(cacheKey)!;
+    expect(after.refreshing).toBe(false);
+    expect(after.lines.some((line) => line.text === 'v2')).toBe(true);
+  });
 
-      next.resolve({ path: 'src/a.ts', diff: OLD_DIFF, truncated: false });
-      await revalidate;
-      expect(shownDiff('src/a.ts')).toBe(before);
-      expect(apiMock.getFileDiff).toHaveBeenCalledTimes(2);
-    });
-
-    it('swaps in a changed diff only once it arrives, without a loading state', async () => {
-      const { loadChanges, loadChangeDiff } = await openDiff(OLD_DIFF);
-      const before = shownDiff('src/a.ts');
-      const next = deferred<{ path: string; diff: string; truncated: boolean }>();
-      apiMock.getFileDiff.mockReturnValueOnce(next.promise);
-
-      await loadChanges('s1', { root: '/repo' });
-      const revalidate = loadChangeDiff('s1', 'src/a.ts', { root: '/repo' });
-      await loadChangeDiff('s1', 'src/a.ts', { root: '/repo' });
-      expect(shownDiff('src/a.ts')).toBe(before);
-      expect(apiMock.getFileDiff).toHaveBeenCalledTimes(2);
-
-      next.resolve({ path: 'src/a.ts', diff: NEW_DIFF, truncated: false });
-      await revalidate;
-      expect(shownDiff('src/a.ts')).not.toBe(before);
-      expect(shownDiff('src/a.ts')?.lines.some((line) => line.text === 'v2')).toBe(true);
-      expect(shownDiff('src/a.ts')?.loading).toBe(false);
-    });
-
-    it('keeps the last shown diff while another scope loads the file for the first time', async () => {
-      const { selectScope, loadChangeDiff } = await openDiff(OLD_DIFF);
-      const before = shownDiff('src/a.ts');
-      const next = deferred<{ path: string; diff: string; truncated: boolean }>();
-      apiMock.getFileDiff.mockReturnValueOnce(next.promise);
-
-      await selectScope('s1', 'unstaged', { root: '/repo' });
-      const load = loadChangeDiff('s1', 'src/a.ts', { root: '/repo' });
-      expect(shownDiff('src/a.ts')).toBe(before);
-
-      next.resolve({ path: 'src/a.ts', diff: NEW_DIFF, truncated: false });
-      await load;
-      expect(shownDiff('src/a.ts')?.lines.some((line) => line.text === 'v2')).toBe(true);
-    });
+  describe('live updates', () => {
+    const key = changesViewKey('s1', '/repo');
 
     it('reuses file summaries whose status did not change', async () => {
       apiMock.getGitStatus.mockResolvedValueOnce(baseStatus());
@@ -490,7 +453,7 @@ describe('changesStore and useChanges', () => {
       apiMock.readFile.mockImplementation(async () => ({ etag: etags.shift() }));
       const { probeFileChanges } = useChanges();
 
-      await expect(probeFileChanges('s1', ['src/a.ts'], { root: '/repo' })).resolves.toEqual(['src/a.ts']);
+      await expect(probeFileChanges('s1', ['src/a.ts'], { root: '/repo' })).resolves.toEqual([]);
       await expect(probeFileChanges('s1', ['src/a.ts'], { root: '/repo' })).resolves.toEqual([]);
       await expect(probeFileChanges('s1', ['src/a.ts'], { root: '/repo' })).resolves.toEqual(['src/a.ts']);
       expect(apiMock.readFile).toHaveBeenCalledWith('s1', { path: '/repo/src/a.ts', length: 1 });

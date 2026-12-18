@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { Icon } from '@moonshot-ai/app-ui';
 import { buildLineSegments, type DiffTextSegment } from './diffSegments';
 import {
   buildSplitRows,
@@ -58,7 +59,7 @@ function segmentsOf(cell: DiffCell, side: DiffSide): DiffTextSegment[] {
   const tokens = props.tokensFor(side, side === 'old' ? cell.oldNo : cell.newNo);
   const cached = segmentCache.get(cell);
   if (cached && !tokens) return cached;
-  const built = buildLineSegments(cell.text, tokens, cell.mark);
+  const built = buildLineSegments(cell.text, tokens, cell.marks);
   if (!tokens) segmentCache.set(cell, built);
   return built;
 }
@@ -84,11 +85,83 @@ function isCommentTarget(side: DiffSide, lineNo: number | undefined): boolean {
     target.line === lineNo
   );
 }
+
+const rowsEl = ref<HTMLElement>();
+const oldBarEl = ref<HTMLElement>();
+const newBarEl = ref<HTMLElement>();
+const sideScroll = ref({ oldWidth: 0, newWidth: 0, oldScrollable: false, newScrollable: false });
+
+function sideCells(side: DiffSide): HTMLElement[] {
+  const root = rowsEl.value;
+  if (!root) return [];
+  return Array.from(root.querySelectorAll<HTMLElement>(side === 'old' ? '.cdl-code.cdl-left' : '.cdl-code:not(.cdl-left)'));
+}
+
+function measureSideScroll(): void {
+  if (props.layout !== 'split' || props.wrap) return;
+  const measure = (side: DiffSide): { width: number; scrollable: boolean } => {
+    let width = 0;
+    let client = 0;
+    for (const el of sideCells(side)) {
+      if (el.scrollWidth > width) width = el.scrollWidth;
+      if (el.clientWidth > client) client = el.clientWidth;
+    }
+    return { width, scrollable: width > client + 1 };
+  };
+  const oldM = measure('old');
+  const newM = measure('new');
+  sideScroll.value = {
+    oldWidth: oldM.width,
+    newWidth: newM.width,
+    oldScrollable: oldM.scrollable,
+    newScrollable: newM.scrollable,
+  };
+}
+
+function syncSideScroll(side: DiffSide, left: number, source: HTMLElement): void {
+  const bar = side === 'old' ? oldBarEl.value : newBarEl.value;
+  if (bar && bar !== source && Math.abs(bar.scrollLeft - left) > 0.5) bar.scrollLeft = left;
+  for (const el of sideCells(side)) {
+    if (el !== source && Math.abs(el.scrollLeft - left) > 0.5) el.scrollLeft = left;
+  }
+}
+
+function onRowsScrollCapture(event: Event): void {
+  const target = event.target;
+  if (!(target instanceof HTMLElement) || !target.classList.contains('cdl-code')) return;
+  syncSideScroll(target.classList.contains('cdl-left') ? 'old' : 'new', target.scrollLeft, target);
+}
+
+function onBarScroll(side: DiffSide, event: Event): void {
+  const target = event.target;
+  if (target instanceof HTMLElement) syncSideScroll(side, target.scrollLeft, target);
+}
+
+let rowsObserver: ResizeObserver | undefined;
+onMounted(() => {
+  if (typeof ResizeObserver !== 'undefined') {
+    rowsObserver = new ResizeObserver(() => measureSideScroll());
+    if (rowsEl.value) rowsObserver.observe(rowsEl.value);
+  }
+  void document.fonts?.ready.then(measureSideScroll);
+  void nextTick(measureSideScroll);
+});
+watch(
+  () => [props.layout, props.wrap, props.hunk.id, props.wordHighlight, props.hideWhitespace] as const,
+  () => {
+    if (rowsEl.value) {
+      rowsObserver?.unobserve(rowsEl.value);
+      rowsObserver?.observe(rowsEl.value);
+    }
+    void nextTick(measureSideScroll);
+  },
+);
+onBeforeUnmount(() => rowsObserver?.disconnect());
 </script>
 
 <template>
   <div class="cdl" :class="{ 'cdl-wrap': wrap, 'cdl-split': layout === 'split' }">
-    <div class="cdl-rows">
+    <div ref="rowsEl" class="cdl-rows" @scroll.capture.passive="onRowsScrollCapture">
       <template v-if="layout === 'unified'">
         <template v-for="row in unifiedRows" :key="row.key">
           <div class="cdl-row" :class="`is-${row.kind}`" :data-line="row.newNo ?? row.oldNo">
@@ -101,7 +174,7 @@ function isCommentTarget(side: DiffSide, lineNo: number | undefined): boolean {
                 class="cdl-plus"
                 :aria-label="t('diff.commentOnLine', { line: row.newNo ?? row.oldNo })"
                 @click.stop="commentOn(row, row.kind === 'del' ? 'old' : 'new')"
-              >+</button>
+              ><Icon name="plus" size="sm" /></button>
             </span>
             <span class="cdl-marker" aria-hidden="true">{{ row.kind === 'add' ? '+' : row.kind === 'del' ? '−' : '' }}</span>
             <span class="cdl-code"><template v-for="(seg, si) in segmentsOf(row, row.kind === 'del' ? 'old' : 'new')" :key="si"><mark v-if="seg.marked" :style="{ color: seg.color }">{{ seg.text }}</mark><span v-else :style="{ color: seg.color }">{{ seg.text }}</span></template></span>
@@ -129,7 +202,7 @@ function isCommentTarget(side: DiffSide, lineNo: number | undefined): boolean {
                 class="cdl-plus cdl-plus-left"
                 :aria-label="t('diff.commentOnLine', { line: row.left.oldNo })"
                 @click.stop="commentOn(row.left, 'old')"
-              >+</button>
+              ><Icon name="plus" size="sm" /></button>
             </span>
             <span class="cdl-code cdl-left" :class="row.left ? `is-${row.left.kind}` : 'is-empty'" :data-line="cellNo(row.left, 'old')"><template v-if="row.left"><template v-for="(seg, si) in segmentsOf(row.left, 'old')" :key="si"><mark v-if="seg.marked" :style="{ color: seg.color }">{{ seg.text }}</mark><span v-else :style="{ color: seg.color }">{{ seg.text }}</span></template></template></span>
             <span class="cdl-gut cdl-right-gut" :class="row.right ? `is-${row.right.kind}` : 'is-empty'">
@@ -140,7 +213,7 @@ function isCommentTarget(side: DiffSide, lineNo: number | undefined): boolean {
                 class="cdl-plus"
                 :aria-label="t('diff.commentOnLine', { line: row.right.newNo })"
                 @click.stop="commentOn(row.right, 'new')"
-              >+</button>
+              ><Icon name="plus" size="sm" /></button>
             </span>
             <span class="cdl-code" :class="row.right ? `is-${row.right.kind}` : 'is-empty'" :data-line="cellNo(row.right, 'new')"><template v-if="row.right"><template v-for="(seg, si) in segmentsOf(row.right, 'new')" :key="si"><mark v-if="seg.marked" :style="{ color: seg.color }">{{ seg.text }}</mark><span v-else :style="{ color: seg.color }">{{ seg.text }}</span></template></template></span>
           </div>
@@ -157,6 +230,22 @@ function isCommentTarget(side: DiffSide, lineNo: number | undefined): boolean {
         </template>
       </template>
     </div>
+    <div
+      v-if="layout === 'split' && !wrap && (sideScroll.oldScrollable || sideScroll.newScrollable)"
+      class="cdl-hscrolls"
+      aria-hidden="true"
+    >
+      <span />
+      <div v-if="sideScroll.oldScrollable" ref="oldBarEl" class="cdl-hscroll" @scroll.passive="onBarScroll('old', $event)">
+        <div class="cdl-hscroll-spacer" :style="{ width: `${sideScroll.oldWidth}px` }" />
+      </div>
+      <span v-else />
+      <span />
+      <div v-if="sideScroll.newScrollable" ref="newBarEl" class="cdl-hscroll" @scroll.passive="onBarScroll('new', $event)">
+        <div class="cdl-hscroll-spacer" :style="{ width: `${sideScroll.newWidth}px` }" />
+      </div>
+      <span v-else />
+    </div>
   </div>
 </template>
 
@@ -170,9 +259,33 @@ function isCommentTarget(side: DiffSide, lineNo: number | undefined): boolean {
 .cdl-rows {
   min-width: max-content;
 }
-.cdl-wrap .cdl-rows,
-.cdl-split .cdl-rows {
+.cdl-wrap .cdl-rows {
   min-width: 0;
+}
+.cdl-split {
+  overflow-x: hidden;
+}
+.cdl-split .cdl-rows,
+.cdl-hscrolls {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) 40px minmax(0, 1fr);
+  width: 100%;
+  min-width: 0;
+}
+.cdl-split:not(.cdl-wrap) .cdl-code {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.cdl-split:not(.cdl-wrap) .cdl-code::-webkit-scrollbar {
+  display: none;
+}
+.cdl-hscroll {
+  overflow-x: auto;
+  overflow-y: hidden;
+  height: 12px;
+}
+.cdl-hscroll-spacer {
+  height: 1px;
 }
 .cdl-row {
   display: grid;
@@ -208,8 +321,7 @@ function isCommentTarget(side: DiffSide, lineNo: number | undefined): boolean {
   padding-right: 16px;
   min-width: 0;
 }
-.cdl-wrap .cdl-code,
-.cdl-split .cdl-code {
+.cdl-wrap .cdl-code {
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -254,12 +366,9 @@ function isCommentTarget(side: DiffSide, lineNo: number | undefined): boolean {
   border: none;
   border-radius: var(--radius-xs);
   background: var(--color-accent);
-  color: var(--star, white);
-  font-family: var(--font-ui);
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 15px;
-  text-align: center;
+  color: var(--color-text-on-accent);
+  display: inline-grid;
+  place-items: center;
   padding: 0;
   cursor: pointer;
   opacity: 0;
@@ -276,7 +385,8 @@ function isCommentTarget(side: DiffSide, lineNo: number | undefined): boolean {
 }
 .cdl-srow {
   display: grid;
-  grid-template-columns: 40px minmax(0, 1fr) 40px minmax(0, 1fr);
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
 }
 .cdl-srow .cdl-code {
   padding-left: 6px;
@@ -288,7 +398,7 @@ function isCommentTarget(side: DiffSide, lineNo: number | undefined): boolean {
   background: repeating-linear-gradient(-45deg, transparent 0 5px, var(--color-surface) 5px 6px);
 }
 .cdl-cbox-split {
-  margin-left: 12px;
+  grid-column: 1 / -1;
 }
 @media (prefers-reduced-motion: no-preference) {
   .cdl-plus {
