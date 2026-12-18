@@ -1,7 +1,10 @@
 import { v4 as randomUUID } from 'uuid';
-import { ref, shallowRef, triggerRef } from 'vue';
+import { computed, ref, shallowRef, triggerRef } from 'vue';
 import type { KimiWebApi } from '@moonshot-ai/app-core/api';
+import { turnResult, type ConversationTurnHeader } from '@moonshot-ai/app-core/conversation';
 import { track } from '../contracts';
+
+export const PROMPT_PREDICTION_MAX_TURN_AGE_MS = 15 * 60 * 1000;
 
 export interface PromptPredictionSuggestion {
   readonly sessionId: string;
@@ -11,6 +14,14 @@ export interface PromptPredictionSuggestion {
   readonly accepted: boolean;
   readonly acceptedRevision: number;
   readonly parked: boolean;
+}
+
+export interface EndedPredictionTurn {
+  readonly sessionId: string;
+  readonly sourceId: string;
+  readonly turnId: number;
+  readonly completed: boolean;
+  readonly endedAt: number;
 }
 
 type PredictionApi = Pick<KimiWebApi, 'predictNextPrompt'>;
@@ -32,17 +43,27 @@ interface PredictionSuggestion extends ActivePrediction {
   readonly acceptedRevision: number;
 }
 
+function isPredictableTurn(turn: EndedPredictionTurn | undefined): turn is EndedPredictionTurn {
+  if (turn === undefined || !turn.completed || !Number.isFinite(turn.endedAt)) return false;
+  return Date.now() - turn.endedAt <= PROMPT_PREDICTION_MAX_TURN_AGE_MS;
+}
+
 export function createPromptPrediction(host: {
   api: () => PredictionApi;
+  activeSessionId: () => string | undefined;
   isActiveSession: (sessionId: string) => boolean;
   canPredict: (sessionId: string) => boolean;
   hasEmptyInput: (sessionId: string) => boolean;
 }) {
   const suggestion = ref<PredictionSuggestion | null>(null);
   const active = shallowRef<ActivePrediction | undefined>(undefined);
-  const pending = ref<{ readonly sessionId: string; readonly sourceId: string; readonly turnId: number } | undefined>(undefined);
-  const latestTurn = ref<{ readonly sessionId: string; readonly sourceId: string; readonly turnId: number } | undefined>(undefined);
+  const pending = ref<EndedPredictionTurn | undefined>(undefined);
+  const lastEndedBySession = ref<Record<string, EndedPredictionTurn | undefined>>({});
   const attempted = new Set<string>();
+  const predictionTarget = computed(() => {
+    const sessionId = host.activeSessionId();
+    return sessionId === undefined ? undefined : lastEndedBySession.value[sessionId];
+  });
 
   function clearPending(sessionId?: string): void {
     if (pending.value === undefined || (sessionId !== undefined && pending.value.sessionId !== sessionId)) return;
@@ -60,9 +81,59 @@ export function createPromptPrediction(host: {
   }
 
   function handleTurnStarted(sessionId: string): void {
+    if (lastEndedBySession.value[sessionId] !== undefined) {
+      const next = { ...lastEndedBySession.value };
+      delete next[sessionId];
+      lastEndedBySession.value = next;
+    }
     if (!host.isActiveSession(sessionId)) return;
-    latestTurn.value = undefined;
     clearForSession(sessionId);
+  }
+
+  function recordTurnEnded(turn: EndedPredictionTurn): void {
+    const existing = lastEndedBySession.value[turn.sessionId];
+    if (existing !== undefined && existing.turnId > turn.turnId) return;
+    if (
+      existing !== undefined &&
+      existing.sourceId === turn.sourceId &&
+      existing.completed === turn.completed &&
+      (existing.endedAt === turn.endedAt || (!Number.isFinite(turn.endedAt) && Number.isFinite(existing.endedAt)))
+    ) {
+      return;
+    }
+    const endedAt = Number.isFinite(turn.endedAt) || existing?.sourceId !== turn.sourceId ? turn.endedAt : existing.endedAt;
+    const next: EndedPredictionTurn = { ...turn, endedAt };
+    lastEndedBySession.value = { ...lastEndedBySession.value, [turn.sessionId]: next };
+    if (!host.isActiveSession(turn.sessionId)) return;
+    clearForSession(turn.sessionId);
+    if (!isPredictableTurn(next)) return;
+    pending.value = next;
+    refresh();
+  }
+
+  function reduceTurnEnded(sessionId: string, turn: ConversationTurnHeader): void {
+    if (turn.kind !== 'agent' || turn.status === 'running' || !Number.isSafeInteger(turn.ordinal)) return;
+    const parsed = turn.ended_at === undefined ? Number.NaN : Date.parse(turn.ended_at);
+    recordTurnEnded({
+      sessionId,
+      sourceId: turn.turn_id,
+      turnId: turn.ordinal,
+      completed: turnResult(turn) === 'completed',
+      endedAt: parsed,
+    });
+  }
+
+  function handleTurnsRemoved(sessionId: string, turnIds: readonly string[]): void {
+    const removed = new Set(turnIds);
+    for (const sourceId of removed) attempted.delete(`${sessionId}:${sourceId}`);
+    const current = lastEndedBySession.value[sessionId];
+    if (current !== undefined && removed.has(current.sourceId)) {
+      const next = { ...lastEndedBySession.value };
+      delete next[sessionId];
+      lastEndedBySession.value = next;
+    }
+    if (pending.value?.sessionId === sessionId && removed.has(pending.value.sourceId)) clearPending(sessionId);
+    if (suggestion.value?.sessionId === sessionId && removed.has(suggestion.value.sourceId)) suggestion.value = null;
   }
 
   function refresh(): void {
@@ -70,7 +141,7 @@ export function createPromptPrediction(host: {
     if (next === undefined || active.value !== undefined || !host.canPredict(next.sessionId) || !host.hasEmptyInput(next.sessionId)) return;
     const key = `${next.sessionId}:${next.sourceId}`;
     pending.value = undefined;
-    if (attempted.has(key)) return;
+    if (attempted.has(key) || !isPredictableTurn(next)) return;
     attempted.add(key);
     const current: ActivePrediction = {
       api: host.api(),
@@ -103,14 +174,9 @@ export function createPromptPrediction(host: {
     });
   }
 
-  function handleTurnEnded(sessionId: string, sourceId: string, turnId: number, completed: boolean): void {
-    if (!host.isActiveSession(sessionId)) return;
-    latestTurn.value = undefined;
-    clearForSession(sessionId);
-    if (!completed) return;
-    latestTurn.value = { sessionId, sourceId, turnId };
-    pending.value = latestTurn.value;
-    refresh();
+  function handleTurnEnded(sessionId: string, sourceId: string, turnId: number, completed: boolean, endedAt = Date.now()): void {
+    if (!Number.isSafeInteger(turnId)) return;
+    recordTurnEnded({ sessionId, sourceId, turnId, completed, endedAt });
   }
 
   function handleInput(): void {
@@ -144,8 +210,8 @@ export function createPromptPrediction(host: {
   }
 
   function canAttemptPrediction(): boolean {
-    const target = latestTurn.value;
-    return target !== undefined && host.isActiveSession(target.sessionId) && !attempted.has(`${target.sessionId}:${target.sourceId}`);
+    const target = predictionTarget.value;
+    return isPredictableTurn(target) && host.isActiveSession(target.sessionId) && !attempted.has(`${target.sessionId}:${target.sourceId}`);
   }
 
   function accept(key: 'tab' | 'right'): string | null {
@@ -169,8 +235,8 @@ export function createPromptPrediction(host: {
       triggerRef(active);
       return null;
     }
-    const target = latestTurn.value;
-    if (target === undefined || !host.isActiveSession(target.sessionId)) return null;
+    const target = predictionTarget.value;
+    if (!isPredictableTurn(target) || !host.isActiveSession(target.sessionId)) return null;
     pending.value = target;
     refresh();
     return null;
@@ -179,9 +245,11 @@ export function createPromptPrediction(host: {
   return {
     active,
     suggestion,
-    predictionTarget: latestTurn,
+    predictionTarget,
     canAttemptPrediction,
     refresh,
+    reduceTurnEnded,
+    handleTurnsRemoved,
     handleTurnStarted,
     handleTurnEnded,
     handleInput,

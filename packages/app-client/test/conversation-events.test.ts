@@ -807,6 +807,7 @@ describe('conversation events in the client', () => {
       api: () => ({
         predictNextPrompt: directPredict,
       }),
+      activeSessionId: () => activeSession,
       isActiveSession: (sessionId) => sessionId === activeSession,
       canPredict: (sessionId) => sessionId === activeSession,
       hasEmptyInput: () => emptyInput,
@@ -821,7 +822,7 @@ describe('conversation events in the client', () => {
     await Promise.resolve();
     await Promise.resolve();
     directController.handleTurnStarted('s2');
-    directController.handleTurnEnded('s2', 'background', 99, true);
+    directController.handleTurnEnded('s2', 'background', 0, true);
     expect(directController.suggestion.value).toMatchObject({ text: 'first result' });
     expect(directPredict).toHaveBeenCalledTimes(1);
     emptyInput = false;

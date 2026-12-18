@@ -50,6 +50,7 @@ export interface TurnModelState {
     readonly turnId: number;
     readonly reason: 'completed' | 'cancelled' | 'failed' | 'blocked';
     readonly durationMs?: number;
+    readonly endedAt?: number;
   };
 }
 
@@ -240,7 +241,7 @@ export const turnKey = defineState(
   })
   .on(TurnEnded, (s, e) => ({
     ...s,
-    lastEnded: { turnId: e.turnId, reason: e.reason, durationMs: e.durationMs },
+    lastEnded: { turnId: e.turnId, reason: e.reason, durationMs: e.durationMs, endedAt: e.time },
   }));
 
 export interface TurnEndedEvent {

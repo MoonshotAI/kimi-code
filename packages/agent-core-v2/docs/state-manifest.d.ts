@@ -1113,6 +1113,7 @@ export interface AgentStateSnapshot {
       readonly turnId: number;
       readonly reason: 'completed' | 'cancelled' | 'failed' | 'blocked';
       readonly durationMs?: number;
+      readonly endedAt?: number;
     };
   };
   // src/agent/loop/turnProjection.ts

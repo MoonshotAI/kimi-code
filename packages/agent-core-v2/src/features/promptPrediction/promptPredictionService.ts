@@ -26,6 +26,7 @@ import {
   PROMPT_PREDICTION_INSTRUCTION,
   PROMPT_PREDICTION_MAX_CHARS,
   PROMPT_PREDICTION_MAX_OUTPUT_TOKENS,
+  PROMPT_PREDICTION_MAX_TURN_AGE_MS,
   PROMPT_PREDICTION_RESPONSE_FORMAT,
   PROMPT_PREDICTION_TIMEOUT_MS,
   type PromptPredictionCancelReason,
@@ -286,6 +287,7 @@ export class SessionPromptPredictionService extends Disposable implements ISessi
     return (
       lastEnded?.turnId === expectedTurnId &&
       lastEnded.reason === 'completed' &&
+      (lastEnded.endedAt === undefined || Date.now() - lastEnded.endedAt <= PROMPT_PREDICTION_MAX_TURN_AGE_MS) &&
       this.activity.state().lastTurnReason === 'completed'
     );
   }
