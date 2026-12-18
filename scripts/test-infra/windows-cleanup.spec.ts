@@ -29,7 +29,7 @@ it.runIf(process.platform === 'win32')('identifies the owner of an actual Window
     const report = tracker.report([]);
     expect(report.home).toBe('failed');
     expect(report.samples.filter(sample => sample.phase === 'remove')).toHaveLength(1);
-    expect(report.firstFailure?.status).toBe('queried');
+    expect(report.firstFailure?.status, JSON.stringify(report.firstFailure)).toBe('queried');
     const observed = report.firstFailure?.owners.find(entry => entry.pid === child.pid);
     expect(observed).toBeDefined();
     expect(observed?.observed).toBe(false);

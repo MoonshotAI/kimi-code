@@ -1,6 +1,6 @@
 import { win32 } from 'node:path';
 
-import { listProcesses, processTree, windowsFileOwners, type ProcessEntry, type TestHome } from '@moonshot-ai/testkit/fixtures';
+import { FileOwnerError, listProcesses, processTree, windowsFileOwners, type ProcessEntry, type TestHome } from '@moonshot-ai/testkit/fixtures';
 
 import type { DesktopShutdown } from './desktop-shutdown';
 
@@ -27,6 +27,7 @@ interface Sample {
 
 interface FileLock {
   readonly code: string;
+  readonly diagnostic?: string;
   readonly image: string;
   readonly runtime?: string;
   readonly timeMs: number;
@@ -136,8 +137,11 @@ export class WindowsDesktop {
         })),
       };
     } catch (error) {
-      const timedOut = error instanceof Error && 'killed' in error && error.killed === true;
-      this.firstFailure = { ...issue, status: timedOut ? 'timeout' : 'unavailable', owners: [] };
+      const timedOut = error instanceof FileOwnerError && error.timedOut;
+      this.firstFailure = {
+        ...issue, status: timedOut ? 'timeout' : 'unavailable', owners: [],
+        ...(error instanceof FileOwnerError ? { diagnostic: error.message } : {}),
+      };
     } finally {
       await snapshot;
     }

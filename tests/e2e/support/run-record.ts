@@ -511,7 +511,7 @@ export function renderMarkdown(record: RunRecord): string {
     }
     if (firstFailure) {
       const ids = firstFailure.owners.map(p => `${p.pid}@${p.started} (${p.observed ? '本次快照匹配' : '未关联'})`);
-      lines.push(`- 首次删除异常 +${firstFailure.timeMs} ms · ${cell(firstFailure.code)} · ${firstFailure.image} · ${firstFailure.status} · ${ids.join(', ') || '无持有者证据'}`);
+      lines.push(`- 首次删除异常 +${firstFailure.timeMs} ms · ${cell(firstFailure.code)} · ${firstFailure.image} · ${firstFailure.status} ${firstFailure.diagnostic ?? ''} · ${ids.join(', ') || '无持有者证据'}`);
     }
   }
   if (record.closing !== null && record.closing.problems.length > 0) {

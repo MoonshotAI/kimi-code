@@ -1,4 +1,4 @@
-import type { ProcessEntry } from '@moonshot-ai/testkit/fixtures';
+import { FileOwnerError, type ProcessEntry } from '@moonshot-ai/testkit/fixtures';
 import { expect, test } from '@playwright/test';
 
 import type { DesktopShutdown } from '../support/desktop-shutdown';
@@ -88,7 +88,8 @@ for (const status of ['unavailable', 'timeout', 'queried'] as const) {
     const failure = new Error('unlink failed');
     const tracker = new WindowsDesktop(home, async () => {
       if (status === 'queried') return [];
-      throw Object.assign(new Error('secret-probe-output'), { killed: status === 'timeout' });
+      if (status === 'timeout') throw new FileOwnerError('query', 'timeout');
+      throw new Error('secret-probe-output');
     }, async () => { throw new Error('private diagnostics'); });
     await expect(tracker.remove(failedRemoval(failure), 1)).rejects.toBe(failure);
     expect(tracker.report([])).toMatchObject({

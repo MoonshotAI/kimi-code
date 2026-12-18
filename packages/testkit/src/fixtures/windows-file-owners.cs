@@ -30,15 +30,30 @@ public static class WindowsFileOwners {
     [DllImport("rstrtmgr.dll")]
     private static extern uint RmEndSession(uint session);
 
+    private static string stage;
+
+    public static int Main(string[] args) {
+        try {
+            foreach (string row in Query(args[0])) Console.WriteLine(row);
+            return 0;
+        } catch (System.ComponentModel.Win32Exception error) {
+            Console.WriteLine(stage + ":" + error.NativeErrorCode);
+            return 1;
+        }
+    }
+
     private static void Check(uint status) {
         if (status != 0) throw new System.ComponentModel.Win32Exception((int)status);
     }
 
-    public static string[] Query(string path) {
+    private static string[] Query(string path) {
         uint session;
+        stage = "start";
         Check(RmStartSession(out session, 0, new StringBuilder(33)));
         try {
+            stage = "register";
             Check(RmRegisterResources(session, 1, new[] { path }, 0, IntPtr.Zero, 0, IntPtr.Zero));
+            stage = "list";
             uint count = 0, needed, reasons = 0;
             ProcessInfo[] entries = null;
             for (int attempt = 0; attempt < 4; attempt++) {
@@ -57,7 +72,7 @@ public static class WindowsFileOwners {
                 }
                 return result.ToArray();
             }
-            throw new InvalidOperationException("The resource users changed during enumeration.");
+            throw new System.ComponentModel.Win32Exception(234);
         } finally {
             RmEndSession(session);
         }
