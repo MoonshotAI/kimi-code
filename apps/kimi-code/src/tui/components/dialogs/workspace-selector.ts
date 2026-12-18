@@ -6,16 +6,31 @@ import {
   truncateToWidth,
   visibleWidth,
   wrapTextWithAnsi,
-  type Component,
   type Focusable,
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
+import { Box, DOM_ELEMENT, Span, TextBlock, themeColor, type DomComponent } from '@moonshot-ai/pi-tui/dom';
 
 import { CURRENT_MARK, SELECT_POINTER } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
+import { rowIndexAt } from '#/tui/utils/mouse-hit-test';
 import { SearchableList } from '#/tui/utils/searchable-list';
 import { isSettlingClick } from '#/tui/utils/terminal-focus';
+
+import {
+  blankRow,
+  fadeUnlessFocused,
+  indented,
+  pointerSpan,
+  rowRegions,
+  ruledFrame,
+  showPointer,
+  showText,
+  singleLine,
+  span,
+  wrappedText,
+} from './dialog-elements';
 
 interface WorkspaceChoice {
   readonly workspace: ManagedWorkspace;
@@ -37,6 +52,8 @@ export interface WorkspaceSelectorOptions {
   readonly onCancel: () => void;
 }
 
+const NAME_KEPT_WHOLE = 16;
+
 const DISABLED_WORKSPACE_WARNING =
   'This business workspace is disabled and cannot be selected.';
 
@@ -52,14 +69,37 @@ function buildWorkspaceChoices(workspaces: readonly ManagedWorkspace[]): readonl
   });
 }
 
-export class WorkspaceSelectorComponent implements Component, Focusable {
-  focused = false;
+interface ChoiceRow {
+  readonly element: Box;
+  readonly choice: WorkspaceChoice;
+  readonly pointer: Span;
+  readonly name: Span;
+}
+
+interface SelectorElements {
+  readonly root: Box;
+  readonly searchHint: Span;
+  readonly hint: TextBlock;
+  readonly warning: Box;
+  readonly search: Box;
+  readonly query: Span;
+  readonly noMatches: Box;
+  readonly rows: Box;
+  readonly footer: Box;
+  readonly footerNote: TextBlock;
+  choices: ChoiceRow[];
+  firstRow: number;
+}
+
+export class WorkspaceSelectorComponent implements DomComponent, Focusable {
   private readonly opts: WorkspaceSelectorOptions;
   private readonly list: SearchableList<WorkspaceChoice>;
   private readonly totalCount: number;
   private readonly shownAt = Date.now();
   private choiceRegions: readonly ChoiceRegion[] = [];
   private warning: string | undefined;
+  private isFocused = false;
+  private elements: SelectorElements | undefined;
 
   constructor(opts: WorkspaceSelectorOptions) {
     this.opts = opts;
@@ -75,9 +115,23 @@ export class WorkspaceSelectorComponent implements Component, Focusable {
     });
   }
 
+  get focused(): boolean {
+    return this.isFocused;
+  }
+
+  set focused(focused: boolean) {
+    this.isFocused = focused;
+    this.updateElements();
+  }
+
   invalidate(): void {}
 
   handleInput(data: string): void {
+    this.applyInput(data);
+    this.updateElements();
+  }
+
+  private applyInput(data: string): void {
     if (matchesKey(data, Key.escape)) {
       this.warning = undefined;
       if (this.list.clearQuery()) return;
@@ -109,6 +163,12 @@ export class WorkspaceSelectorComponent implements Component, Focusable {
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    const result = this.applyMouse(event);
+    this.updateElements();
+    return result;
+  }
+
+  private applyMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
     if (!this.focused) {
       return event.type === 'click'
         ? { handled: true, focus: true }
@@ -161,7 +221,9 @@ export class WorkspaceSelectorComponent implements Component, Focusable {
   }
 
   private choiceIndexAt(y: number): number | undefined {
-    return this.choiceRegions.find((region) => y >= region.start && y < region.end)?.index;
+    const elements = this.elements;
+    if (elements?.root.isConnected !== true) return rowIndexAt(this.choiceRegions, y);
+    return rowIndexAt(rowRegions(elements.rows.children, elements.root, elements.firstRow), y);
   }
 
   private selectIndex(index: number): boolean {
@@ -213,15 +275,10 @@ export class WorkspaceSelectorComponent implements Component, Focusable {
     const titleSuffix =
       view.query.length === 0 ? currentTheme.fg('textMuted', '  (type to search)') : '';
 
-    const hintParts: string[] = ['↑↓ navigate'];
-    if (view.page.pageCount > 1) hintParts.push('←→ page');
-    if (view.query.length > 0) hintParts.push('Backspace clear');
-    hintParts.push('Enter select', 'Esc cancel');
-
     const lines: string[] = [
       border,
       currentTheme.boldFg('primary', ' Switch workspace') + titleSuffix,
-      currentTheme.fg('textMuted', ' ' + hintParts.join(' · ')),
+      currentTheme.fg('textMuted', ' ' + this.hint()),
     ];
 
     if (this.warning !== undefined) {
@@ -255,19 +312,126 @@ export class WorkspaceSelectorComponent implements Component, Focusable {
     }
     this.choiceRegions = choiceRegions;
 
-    const remainingBelow = view.items.length - view.page.end;
-    const footerNote =
-      view.query.length > 0
-        ? ` ${String(view.items.length)} / ${String(this.totalCount)}`
-        : remainingBelow > 0
-          ? ` ▼ ${String(remainingBelow)} more`
-          : undefined;
+    const footerNote = this.footerNote();
     if (footerNote !== undefined) {
-      lines.push('', currentTheme.fg('textMuted', footerNote));
+      lines.push('', currentTheme.fg('textMuted', ` ${footerNote}`));
     }
 
     lines.push('', border);
     const rendered = lines.map((line) => truncateToWidth(line, width));
     return this.focused ? rendered : rendered.map((line) => currentTheme.fade(line));
   }
+
+  [DOM_ELEMENT](): Box {
+    this.elements ??= this.createElements();
+    return this.elements.root;
+  }
+
+  private hint(): string {
+    const view = this.list.view();
+    const hintParts: string[] = ['↑↓ navigate'];
+    if (view.page.pageCount > 1) hintParts.push('←→ page');
+    if (view.query.length > 0) hintParts.push('Backspace clear');
+    hintParts.push('Enter select', 'Esc cancel');
+    return hintParts.join(' · ');
+  }
+
+  private footerNote(): string | undefined {
+    const view = this.list.view();
+    const remainingBelow = view.items.length - view.page.end;
+    if (view.query.length > 0) return `${String(view.items.length)} / ${String(this.totalCount)}`;
+    return remainingBelow > 0 ? `▼ ${String(remainingBelow)} more` : undefined;
+  }
+
+  private createElements(): SelectorElements {
+    const searchHint = span('  (type to search)', { color: themeColor('textMuted') });
+    const title = singleLine('');
+    title.append(span('Switch workspace', { color: themeColor('primary'), bold: true }), searchHint);
+    const query = span('', { color: themeColor('text') });
+    const searchLine = singleLine('');
+    searchLine.append(span('Search: ', { color: themeColor('primary') }), query);
+    const hint = singleLine('', { color: themeColor('textMuted') });
+    const warning = new Box();
+    warning.append(...wrappedText(1, DISABLED_WORKSPACE_WARNING, 'warning'));
+    const footerNote = singleLine('', { color: themeColor('textMuted') });
+    const footer = new Box();
+    footer.append(blankRow(), indented(1, footerNote));
+    const elements: SelectorElements = {
+      root: ruledFrame(),
+      searchHint,
+      hint,
+      warning,
+      search: indented(1, searchLine),
+      query,
+      noMatches: indented(3, singleLine('No matches', { color: themeColor('textMuted') })),
+      rows: new Box(),
+      footer,
+      footerNote,
+      choices: [],
+      firstRow: 0,
+    };
+    elements.root.append(
+      indented(1, title),
+      indented(1, hint),
+      warning,
+      blankRow(),
+      elements.search,
+      elements.noMatches,
+      elements.rows,
+      footer,
+      blankRow(),
+    );
+    this.elements = elements;
+    this.updateElements();
+    return elements;
+  }
+
+  private updateElements(): void {
+    const elements = this.elements;
+    if (elements === undefined) return;
+    const view = this.list.view();
+    const shown = view.items.slice(view.page.start, view.page.end);
+    elements.searchHint.hidden = view.query.length > 0;
+    showText(elements.hint, this.hint());
+    elements.warning.hidden = this.warning === undefined;
+    elements.search.hidden = view.query.length === 0;
+    showText(elements.query, view.query);
+    elements.noMatches.hidden = shown.length > 0;
+    if (
+      elements.choices.length !== shown.length ||
+      elements.choices.some((row, offset) => row.choice !== shown[offset])
+    ) {
+      const nameWidth = Math.max(0, ...shown.map((choice) => visibleWidth(choice.name)));
+      elements.choices = shown.map((choice) => choiceRow(choice, nameWidth));
+      elements.rows.replaceChildren(...elements.choices.map((row) => row.element));
+    }
+    elements.firstRow = view.page.start;
+    elements.choices.forEach((row, offset) => {
+      const selected = view.page.start + offset === view.selectedIndex;
+      showPointer(row.pointer, selected);
+      const tone = selected ? 'primary' : row.choice.workspace.disabled ? 'textDim' : 'text';
+      Object.assign(row.name.style, { color: themeColor(tone), bold: selected });
+    });
+    const footerNote = this.footerNote();
+    elements.footer.hidden = footerNote === undefined;
+    showText(elements.footerNote, footerNote ?? '');
+    fadeUnlessFocused(elements.root, this.isFocused);
+  }
+}
+
+function choiceRow(choice: WorkspaceChoice, nameWidth: number): ChoiceRow {
+  const pointer = pointerSpan();
+  const name = new Span(choice.name);
+  const nameCell = singleLine('');
+  nameCell.append(pointer, name);
+  Object.assign(nameCell.style, { width: 4 + nameWidth, minWidth: 4 + Math.min(NAME_KEPT_WHOLE, nameWidth) });
+  const details = singleLine(choice.secondaryLabel, { color: themeColor('textMuted') });
+  if (choice.workspace.disabled) details.append(span('  disabled', { color: themeColor('textDim') }));
+  if (choice.workspace.current) {
+    details.append(span(` ${CURRENT_MARK}`, { color: themeColor('success'), userSelect: 'none' }));
+  }
+  const element = new Box();
+  Object.assign(element.style, { flexDirection: 'row', gap: 2 });
+  element.append(nameCell, details);
+  return { element, choice, pointer, name };
 }
