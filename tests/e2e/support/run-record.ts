@@ -1,3 +1,4 @@
+import type { DesktopCleanup } from './windows-desktop';
 import type { Metric } from './metrics';
 import { CLOSING_TITLE, type DiskChange, type RecordData, type ReplySummary } from './record-data';
 import { logExcerpt, logTimeline, markerProblems, replayMarkers, SECOND_TERMINAL_CAST, type LogLine, type LogSpan } from './replay';
@@ -146,6 +147,9 @@ export interface RecordFailure {
   readonly log: readonly string[];
 }
 
+type CleanupSample = DesktopCleanup['samples'][number] & { readonly driverStep?: number };
+type CleanupRecord = Omit<DesktopCleanup, 'samples'> & { readonly samples: readonly CleanupSample[] };
+
 export interface RunRecord {
   readonly schema: typeof RECORD_SCHEMA;
   readonly case: RecordCase;
@@ -156,7 +160,7 @@ export interface RunRecord {
   readonly setup: Readonly<Record<string, unknown>> | null;
   readonly disk: readonly DiskChange[] | null;
   readonly desktopShutdown?: RecordData['desktopShutdown'];
-  readonly desktopCleanup?: RecordData['desktopCleanup'];
+  readonly desktopCleanup?: CleanupRecord;
   readonly closing: { readonly ran: boolean; readonly problems: readonly string[] } | null;
   readonly failure: RecordFailure | null;
   readonly media: readonly MediaFile[];
@@ -310,7 +314,9 @@ function failureOf(input: RecordInput, steps: readonly RecordStep[], frame: Medi
   const error = input.errors[0];
   const message = plain(error?.message ?? '').trim();
   const failedSteps = steps.filter((step) => step.status === 'failed');
-  const failed = failedSteps.find((step) => step.error === message) ?? failedSteps.at(-1);
+  const cleanup = input.data?.desktopCleanup;
+  const lateFailure = cleanup?.home === 'failed' || (cleanup?.home === 'removed' && cleanup.pending.length > 0);
+  const failed = lateFailure ? undefined : failedSteps.find((step) => step.error === message) ?? failedSteps.at(-1);
   return {
     step: failed?.index ?? null,
     message,
@@ -341,6 +347,16 @@ function replayProblems(replays: readonly ReplayText[], steps: readonly Reported
     }
   }
   return markerProblems(actionTitles(steps, actions), markers);
+}
+
+function indexCleanup(data: DesktopCleanup, reported: readonly ReportedStep[]): CleanupRecord {
+  const samples = data.samples.map(({ step: driverStep, ...sample }) => {
+    if (driverStep === undefined) return sample;
+    const id = String(driverStep).padStart(2, '0');
+    const index = reported.findIndex(step => step.params?.['step'] === id);
+    return { ...sample, driverStep, ...(index < 0 ? {} : { step: index + 1 }) };
+  });
+  return { ...data, samples };
 }
 
 export function buildRecord(input: RecordInput): RunRecord {
@@ -394,7 +410,7 @@ export function buildRecord(input: RecordInput): RunRecord {
     disk: data?.disk ?? null,
     closing: data?.closing ?? null,
     ...(data?.desktopShutdown ? { desktopShutdown: data.desktopShutdown } : {}),
-    ...(data?.desktopCleanup ? { desktopCleanup: data.desktopCleanup } : {}),
+    ...(data?.desktopCleanup ? { desktopCleanup: indexCleanup(data.desktopCleanup, reported) } : {}),
     failure: failureOf(input, steps, failureFrame, timelines),
     media: input.media,
     logs: timelines.map(({ name, sha256, lines, timed, steps: spans }) => ({ name, sha256, lines, timed, steps: spans })),
@@ -421,6 +437,9 @@ export function recordProblems(record: RunRecord): string[] {
   }
   if (record.attempt.status === 'passed') {
     if (record.desktopCleanup) {
+      for (const sample of record.desktopCleanup.samples) {
+        if (sample.driverStep !== undefined && sample.step === undefined) problems.push(`Desktop action ${sample.driverStep} has no report step`);
+      }
       if (record.desktopCleanup.home !== 'removed') problems.push('Windows Desktop did not remove the test home');
       if (record.desktopCleanup.pending.length || record.desktopShutdown?.some(item => item.context === 'pending')) {
         problems.push('Windows Desktop left a Playwright close pending');
