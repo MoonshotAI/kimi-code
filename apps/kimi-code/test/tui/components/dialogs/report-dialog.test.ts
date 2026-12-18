@@ -134,8 +134,9 @@ describe('ReportDialog', () => {
     open(state, 3);
     const screen = await settle(vt, shows('╭─ Report '));
     const top = find(screen, '╭─ Report ');
+    expect(screen[top.y]!.slice(top.x)).toMatch(/^╭─ Report ─+ Esc ─╮$/);
     expect(screen[top.y + 2]!.slice(top.x)).toMatch(/^│ {2}report line 0 +│$/);
-    expect(screen[top.y + 6]!.slice(top.x)).toMatch(/^╰─+ esc ─╯$/);
+    expect(screen[top.y + 6]!.slice(top.x)).toMatch(/^╰─+╯$/);
     expect(state.editor.focused).toBe(false);
     expect(state.activeDialog).toBe('report');
 
@@ -178,7 +179,7 @@ describe('ReportDialog', () => {
     state.ui.stop();
   });
 
-  it('closes on Ctrl+C, a click on esc, and a click on the backdrop, but not after a drag out of it', async () => {
+  it('closes on Ctrl+C, a click on Esc, and a click on the backdrop, but not after a drag out of it', async () => {
     const { state, vt } = await start();
     open(state, 3);
     await settle(vt, shows('╭─ Report '));
@@ -187,7 +188,7 @@ describe('ReportDialog', () => {
 
     open(state, 3);
     let screen = await settle(vt, shows('╭─ Report '));
-    const esc = find(screen, ' esc ');
+    const esc = find(screen, ' Esc ');
     pointer(vt, 0, esc.x + 1, esc.y, 'M');
     pointer(vt, 0, esc.x + 1, esc.y, 'm');
     await settle(vt, hides('╭─ Report '));
@@ -229,21 +230,22 @@ describe('ReportDialog', () => {
     const { state, vt } = await start();
     open(state, 30);
     let screen = await settle(vt, shows('↑↓ scroll'));
-    expect(screen.join('\n')).toMatch(/╰─ ↓ 16 more ─+ ↑↓ scroll ─ esc ─╯/);
+    expect(screen.join('\n')).toMatch(/╰─ ▼ 16 more · ↑↓ scroll ─+╯/);
     const firstShown = () => rows(vt).find((row) => row.includes('report line'))!.match(/report line (\d+)/)![1];
 
     vt.sendInput('\u001B[B');
-    screen = await settle(vt, shows('↓ 15 more'));
+    screen = await settle(vt, shows('▼ 15 more'));
     vt.sendInput('\u001B[6~');
-    await settle(vt, shows('↓ 2 more'));
+    await settle(vt, shows('▼ 2 more'));
     vt.sendInput('\u001B[F');
     screen = await settle(vt, hides(' more '));
     expect(screen.some((row) => row.includes('report line 29'))).toBe(true);
+    expect(screen.join('\n')).toMatch(/╰─ ↑↓ scroll ─+╯/);
     vt.sendInput('\u001B[H');
-    await settle(vt, shows('↓ 16 more'));
+    await settle(vt, shows('▼ 16 more'));
     expect(firstShown()).toBe('0');
     vt.sendInput('\u001B[A');
-    await settle(vt, shows('↓ 16 more'));
+    await settle(vt, shows('▼ 16 more'));
     state.ui.stop();
   });
 

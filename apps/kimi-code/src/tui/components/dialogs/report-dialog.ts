@@ -6,7 +6,6 @@ import {
   type TuiDomScreen,
 } from '@moonshot-ai/pi-tui';
 import {
-  Box,
   Dialog,
   ScrollView,
   spansFromAnsi,
@@ -27,7 +26,7 @@ const HOVER_BACKGROUND = withAlpha(themeColor('text'), 0.08);
 const PRESSED_BACKGROUND = withAlpha(themeColor('text'), 0.14);
 
 const CLOSE_HINT: Partial<TextBlockStyle> = {
-  color: themeColor('textDim'),
+  color: themeColor('textMuted'),
   bold: false,
   backgroundColor: undefined,
 };
@@ -47,9 +46,8 @@ export class ReportDialog implements Component, Focusable {
   private readonly buildLines: () => readonly string[];
   private readonly dialog = new Dialog();
   private readonly view = new ScrollView();
-  private readonly more = new TextBlock('');
-  private readonly scrollHint = new TextBlock(' ↑↓ scroll ');
-  private readonly closeButton = new TextBlock(' esc ');
+  private readonly footer = new TextBlock('');
+  private readonly closeButton = new TextBlock(' Esc ');
   private palette: ColorPalette | undefined;
   private previousFocus: Component | null = null;
   private disposeEffect: (() => void) | undefined;
@@ -84,24 +82,14 @@ export class ReportDialog implements Component, Focusable {
       color: themeColor('primary'),
       bold: true,
     });
-    Object.assign(this.more.style, {
+    Object.assign(this.closeButton.style, { position: 'absolute', top: 0, right: 2, ...CLOSE_HINT });
+    Object.assign(this.footer.style, {
       position: 'absolute',
       bottom: 0,
       left: 2,
-      color: themeColor('textDim'),
+      color: themeColor('textMuted'),
     });
-    const footer = new Box();
-    Object.assign(footer.style, {
-      position: 'absolute',
-      bottom: 0,
-      right: 2,
-      flexDirection: 'row',
-      gap: 1,
-    });
-    this.scrollHint.style.color = themeColor('textMuted');
-    Object.assign(this.closeButton.style, CLOSE_HINT);
-    footer.append(this.scrollHint, this.closeButton);
-    this.dialog.append(this.view, heading, this.more, footer);
+    this.dialog.append(this.view, heading, this.closeButton, this.footer);
     this.listen();
   }
 
@@ -178,14 +166,11 @@ export class ReportDialog implements Component, Focusable {
     }
     const { view } = this;
     const hidden = Math.max(0, view.scrollHeight - view.clientHeight - view.scrollTop);
-    const more = hidden > 0 ? ` ↓ ${hidden} more ` : '';
-    if (this.more.textContent !== more) {
-      this.more.textContent = more;
-      changed = true;
-    }
-    const scrollable = view.scrollHeight > view.clientHeight;
-    if (this.scrollHint.hidden === scrollable) {
-      this.scrollHint.hidden = !scrollable;
+    let footer = '';
+    if (hidden > 0) footer = ` ▼ ${hidden} more · ↑↓ scroll `;
+    else if (view.scrollHeight > view.clientHeight) footer = ' ↑↓ scroll ';
+    if (this.footer.textContent !== footer) {
+      this.footer.textContent = footer;
       changed = true;
     }
     if (changed) this.host.requestRender();
