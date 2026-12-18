@@ -652,6 +652,8 @@ onBeforeUnmount(() => {
   </div>
 </template>
 
+<style src="./changesMenu.css"></style>
+
 <style scoped>
 .cp {
   container-type: inline-size;
@@ -771,13 +773,6 @@ onBeforeUnmount(() => {
 }
 .cp-file-menu {
   min-width: 200px;
-}
-.cp-mh {
-  padding: var(--space-2) var(--menu-item-padding-inline) var(--space-1);
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-section-label);
-  user-select: none;
 }
 .cp-app-icon {
   width: 16px;
