@@ -453,7 +453,7 @@ describe('changesStore and useChanges', () => {
       apiMock.readFile.mockImplementation(async () => ({ etag: etags.shift() }));
       const { probeFileChanges } = useChanges();
 
-      await expect(probeFileChanges('s1', ['src/a.ts'], { root: '/repo' })).resolves.toEqual([]);
+      await expect(probeFileChanges('s1', ['src/a.ts'], { root: '/repo' })).resolves.toEqual(['src/a.ts']);
       await expect(probeFileChanges('s1', ['src/a.ts'], { root: '/repo' })).resolves.toEqual([]);
       await expect(probeFileChanges('s1', ['src/a.ts'], { root: '/repo' })).resolves.toEqual(['src/a.ts']);
       expect(apiMock.readFile).toHaveBeenCalledWith('s1', { path: '/repo/src/a.ts', length: 1 });

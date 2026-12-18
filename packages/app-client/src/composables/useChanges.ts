@@ -526,9 +526,9 @@ export function useChanges() {
         const file = await api.readFile(sessionId, { path: readPath, length: 1 }).catch(() => null);
         if (file === null) return null;
         const memoKey = `${key}\0${path}`;
-        const previous = fileEtags.get(memoKey);
+        if (fileEtags.get(memoKey) === file.etag) return null;
         fileEtags.set(memoKey, file.etag);
-        return previous === undefined || previous === file.etag ? null : path;
+        return path;
       }),
     );
     return changed.filter((path): path is string => path !== null);
