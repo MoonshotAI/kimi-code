@@ -22,15 +22,12 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentUserToolService } from '#/agent/userTool/userTool';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
-import { HostEnvironmentService } from '#/os/backends/node-local/hostEnvironmentService';
 import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
-import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import type { IHostProcess } from '#/os/interface/hostProcess';
 
 import {
   InMemoryWireRecordPersistence,
   MOCK_PROVIDER,
-  appService,
   configServices,
   createCommandRunner,
   createTestAgent,
@@ -39,6 +36,7 @@ import {
   mcpServices,
   openTestAgent,
   permissionModeServices,
+  realHostServices,
   takeRequestsWithoutModel,
   testkitAgentFixtures,
   type TestkitAgentFixtures,
@@ -63,8 +61,6 @@ test('completes a turn using an MCP server launched through a PATH shim, includi
     });
     const pathKey = Object.keys(process.env).find((key) => key.toLowerCase() === 'path') ?? 'PATH';
     vi.stubEnv(pathKey, [binDir, process.env[pathKey]].filter((value) => value !== undefined).join(delimiter));
-    const host = new HostEnvironmentService();
-    await host.ready;
     const manager: McpConnectionManager = new McpConnectionManager({
       environmentResolver: {
         _serviceBrand: undefined,
@@ -77,7 +73,7 @@ test('completes a turn using an MCP server launched through a PATH shim, includi
     });
     const agent = createTestAgent(
       { model, cwd: home.workspace },
-      appService(IHostEnvironment, host),
+      await realHostServices(),
       execEnvServices({ processRunner: new HostProcessService() }),
       mcpServices({ manager }),
       permissionModeServices('yolo'),
@@ -624,8 +620,6 @@ test('sends standard JSON schema user tools to the kimi protocol in a form Kimi 
 base('resumes a legacy session with root oneOf MCP tools for prompts, select_tools, and compaction', async () => {
   const home = await createTestHome('kimi-root-oneof-legacy');
   const model = createFakeModel();
-  const host = new HostEnvironmentService();
-  await host.ready;
   const persistence = new InMemoryWireRecordPersistence();
   let agent: ReturnType<typeof createTestAgent> | undefined;
   const manager: McpConnectionManager = new McpConnectionManager({
@@ -638,8 +632,9 @@ base('resumes a legacy session with root oneOf MCP tools for prompts, select_too
     environmentId: 'local',
     stdioCwd: home.workspace,
   });
+  const host = await realHostServices();
   const services = () => [
-    appService(IHostEnvironment, host),
+    host,
     execEnvServices({ processRunner: new HostProcessService() }),
     mcpServices({ manager }),
     permissionModeServices('yolo'),
@@ -783,8 +778,6 @@ base.for(REPLAY_CASES)('sends back the $returned the $type model returned with a
 base.for(PROVIDERS)('sends MCP tool names that the $type protocol accepts', async ({ type, baseUrl }) => {
   const home = await createTestHome('mcp-tool-names');
   const model = createFakeModel();
-  const host = new HostEnvironmentService();
-  await host.ready;
   const manager: McpConnectionManager = new McpConnectionManager({
     environmentResolver: {
       _serviceBrand: undefined,
@@ -798,7 +791,7 @@ base.for(PROVIDERS)('sends MCP tool names that the $type protocol accepts', asyn
   const agent = createTestAgent(
     { model, cwd: home.workspace },
     providerServices(type, baseUrl),
-    appService(IHostEnvironment, host),
+    await realHostServices(),
     execEnvServices({ processRunner: new HostProcessService() }),
     mcpServices({ manager }),
   );
@@ -856,8 +849,6 @@ base('localizes a remote MCP resource_link image before handing it to the model 
     },
   });
   const model = createFakeModel();
-  const host = new HostEnvironmentService();
-  await host.ready;
   const manager: McpConnectionManager = new McpConnectionManager({
     environmentResolver: {
       _serviceBrand: undefined,
@@ -870,7 +861,7 @@ base('localizes a remote MCP resource_link image before handing it to the model 
   });
   const agent = createTestAgent(
     { model, cwd: home.workspace },
-    appService(IHostEnvironment, host),
+    await realHostServices(),
     execEnvServices({ processRunner: new HostProcessService() }),
     mcpServices({ manager }),
     permissionModeServices('yolo'),

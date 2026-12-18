@@ -3,7 +3,7 @@ import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable, type Writable } from 'node:stream';
-import { nodeShellCommand, slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { nodeShellCommand, slashPathOf, TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import { createControlledPromise } from '@antfu/utils';
 import { LifecycleScope } from '#/app/scopes';
 import { type IAgentScopeHandle } from '#/_base/di/scope';
@@ -109,6 +109,7 @@ import {
   modelInputs,
   modelProviderServices,
   openTestAgent,
+  realHostServices,
   sessionService,
   swarmServices,
   useTestkitModel,
@@ -5403,7 +5404,9 @@ describe('Agent tools', () => {
 
   describe('Bash background mode', () => {
     beforeEach(async () => {
-      ctx = await openTestAgent({ model: model() });
+      const cwd = mkdtempSync(join(tmpdir(), 'kimi background 测-'));
+      tempHomeDirs.push(cwd);
+      ctx = await openTestAgent({ model: model(), cwd }, await realHostServices());
       profile = ctx.get(IAgentLoopService);
       profile.update({ activeToolNames: ['Bash'] });
       await ctx.rpc.setPermission({ mode: 'yolo' });
@@ -5415,9 +5418,11 @@ describe('Agent tools', () => {
       expect(bashOnly!.description).toContain('run_in_background=true');
       expect(bashOnly!.description).toContain('moved to the background instead of being killed');
 
+      const connected = deferred<void>();
       const sockets = new Set<Socket>();
       const server = createServer((socket) => {
         sockets.add(socket);
+        connected.resolve();
         socket.on('close', () => sockets.delete(socket));
       });
       await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -5442,20 +5447,35 @@ describe('Agent tools', () => {
         await ctx.untilTurnEnd();
 
         const tasks = ctx.get(IAgentTaskService);
-        const active = tasks.list(true);
-        expect(active).toHaveLength(1);
-        const taskId = active[0]!.taskId;
-        expect(active[0]).toMatchObject({ kind: 'process', status: 'running', detached: true });
-
-        await vi.waitFor(() => {
-          expect(sockets.size).toBe(1);
+        const result = model().requests('main')[1]?.view.messages.find(
+          (message) => message.role === 'tool' && message.callId === 'call_bg',
+        )?.text;
+        const environment = ctx.get(IAgentEnvironmentService);
+        const diagnostics = () => JSON.stringify({
+          shell: environment.inspect().host?.shellPath,
+          cwd: environment.workspaceRoots().workDir,
+          result,
+          tasks: tasks.list(false),
+          connections: sockets.size,
         });
+        const active = tasks.list(true);
+        expect(active, diagnostics()).toHaveLength(1);
+        const taskId = active[0]!.taskId;
+        expect(active[0], diagnostics()).toMatchObject({ kind: 'process', status: 'running', detached: true });
+        expect(result?.split('\n'), diagnostics()).toContain(`task_id: ${taskId}`);
+
+        const completion = tasks.wait(taskId, TIMEOUTS.wait);
+        await Promise.race([connected.promise, completion]);
+        expect(sockets.size, diagnostics()).toBe(1);
         for (const socket of sockets) socket.end('done');
-        await expect(tasks.wait(taskId)).resolves.toMatchObject({ status: 'completed' });
+        await expect(completion).resolves.toMatchObject({ status: 'completed', exitCode: 0 });
         await expect(tasks.readOutput(taskId)).resolves.toContain('done');
 
         await ctx.untilTurnEnd();
         expect(JSON.stringify(modelInputs(model()))).toContain('task.completed');
+        const notification = model().requests('main')[2]?.userTextsSinceReply.join('\n');
+        expect(notification).toContain('type="task.completed"');
+        expect(notification).toContain(`source_id="${taskId}"`);
       } finally {
         for (const socket of sockets) socket.destroy();
         await new Promise<void>((resolve) => server.close(() => resolve()));
