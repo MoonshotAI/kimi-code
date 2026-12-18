@@ -63,13 +63,13 @@ function appState(fullscreen: boolean, copyOnSelect: boolean): AppState {
   };
 }
 
-async function start(fullscreen = true, { height = HEIGHT, copyOnSelect = false } = {}) {
+async function start(fullscreen = true, { width = WIDTH, height = HEIGHT, copyOnSelect = false } = {}) {
   const state = createTUIState({
     initialAppState: appState(fullscreen, copyOnSelect),
     startup: { continueLast: false, yolo: false, auto: false, plan: false },
     tuiDom: true,
   });
-  const vt = new VirtualTerminal(WIDTH, height);
+  const vt = new VirtualTerminal(width, height);
   (state.ui as { terminal: Terminal }).terminal = vt;
   mountFooter(state);
   state.editorContainer.addChild(state.editor);
@@ -125,7 +125,7 @@ function hasSelection(ui: TUI): boolean {
 
 function open(state: TUIState, lines: number, title = 'Report'): ReportDialog {
   const dialog = new ReportDialog(state.ui as never, state, title);
-  dialog.show(report(lines));
+  dialog.show([report(lines)]);
   dialog.open();
   return dialog;
 }
@@ -345,6 +345,68 @@ describe('ReportDialog', () => {
   });
 });
 
+describe('ReportDialog tabs', () => {
+  function openTabs(state: TUIState, pages: readonly number[]): ReportDialog {
+    const dialog = new ReportDialog(state.ui as never, state, ['One', 'Two']);
+    dialog.show(pages.map(report));
+    dialog.open();
+    return dialog;
+  }
+
+  function dialogOpen(vt: VirtualTerminal): boolean {
+    return shows('╭─ One ─ Two ')(rows(vt));
+  }
+
+  function frame(screen: readonly string[]): { top: number; bottom: number; left: number; right: number } {
+    const top = find(screen, '╭─ One ─ Two ').y;
+    const row = screen[top]!;
+    return {
+      top,
+      bottom: screen.findIndex((line, y) => y > top && line.includes('╰')),
+      left: row.indexOf('╭'),
+      right: row.lastIndexOf('╮'),
+    };
+  }
+
+  it('keeps one size on every tab, 66 columns by 19 rows, so switching tabs leaves it where it is', async () => {
+    const { state, vt } = await start(true, { width: 100, height: 40 });
+    openTabs(state, [2, 12]);
+    const first = await settle(vt, shows('report line 1'));
+    expect(first.join('\n')).not.toContain('report line 11');
+    vt.sendInput('\t');
+    const second = await settle(vt, shows('report line 11'));
+    expect(frame(second)).toEqual(frame(first));
+    expect([frame(first).right - frame(first).left + 1, frame(first).bottom - frame(first).top + 1]).toEqual([66, 19]);
+    state.ui.stop();
+  });
+
+  it('shows hover and press on a tab or Esc by the text color alone', async () => {
+    const { state, vt } = await start();
+    openTabs(state, [2, 2]);
+    const screen = await settle(vt, shows('╭─ One ─ Two '));
+    const row = find(screen, '╭─ One ─ Two ').y;
+    for (const label of ['Two', 'Esc']) {
+      const x = screen[row]!.indexOf(` ${label} `) + 1;
+      const idle = vt.getCell(x, row);
+      pointer(vt, 35, x, row, 'M');
+      await settle(vt, () => vt.getCell(x, row).fg !== idle.fg);
+      const hovered = vt.getCell(x, row);
+      pointer(vt, 0, x, row, 'M');
+      await settle(vt, () => vt.getCell(x, row).fg !== hovered.fg);
+      const pressed = vt.getCell(x, row);
+      expect([hovered, pressed].map((cell) => [cell.bgMode, cell.bg, cell.bold])).toEqual([
+        [idle.bgMode, idle.bg, false],
+        [idle.bgMode, idle.bg, false],
+      ]);
+      pointer(vt, 32, 0, 0, 'M');
+      pointer(vt, 0, 0, 0, 'm');
+      await settle(vt, () => vt.getCell(x, row).fg === idle.fg);
+    }
+    expect(dialogOpen(vt)).toBe(true);
+    state.ui.stop();
+  });
+});
+
 describe('report content', () => {
   const NOW = Date.parse('2026-12-18T04:00:00Z');
   function ready<T>(value: T) {
@@ -381,7 +443,7 @@ describe('report content', () => {
     vi.setSystemTime(NOW);
     const shown = await start(true, { height: 40, ...options });
     const dialog = new ReportDialog(shown.state.ui as never, shown.state, title);
-    dialog.show(build());
+    dialog.show([build()]);
     dialog.open();
     const screen = await settle(shown.vt, shows(`╭─ ${title} `));
     return { ...shown, screen };
@@ -394,6 +456,17 @@ describe('report content', () => {
     const right = screen[top]!.lastIndexOf('╮');
     return screen.slice(top + 1, bottom).map((row) => row.slice(left + 3, right).trimEnd());
   }
+
+  it('fits a whole session id on one row of the Status tab', async () => {
+    const sessionId = 'session_9a80919a-230f-4389-9427-d39d9b84b031';
+    const { state, vt } = await start(true, { width: 100 });
+    const dialog = new ReportDialog(state.ui as never, state, ['Status', 'Usage']);
+    dialog.show([statusReportContent({ ...STATUS, sessionId } as never), []]);
+    dialog.open();
+    const screen = await settle(vt, shows('Plan mode'));
+    expect(screen.filter((row) => row.includes(sessionId))).toHaveLength(1);
+    state.ui.stop();
+  });
 
   it('puts each plan limit on rows of its own: the name, the bar with the share, then the reset time', async () => {
     const { state, screen } = await show('Usage', () =>
@@ -426,10 +499,10 @@ describe('report content', () => {
   it('copies and highlights only the text of a report: no bars, no logo, no indent, and a tab between columns', async () => {
     const { state, vt, screen } = await show('Status', () => statusReportContent(STATUS as never), { copyOnSelect: true });
     const logo = find(screen, '>_ Kimi Code');
-    const end = find(screen, 'Resets in 4h 12m');
+    const end = find(screen, 'sess-42');
     pointer(vt, 0, logo.x, logo.y, 'M');
-    pointer(vt, 32, end.x + 'Resets in 4h 12m'.length, end.y, 'M');
-    pointer(vt, 0, end.x + 'Resets in 4h 12m'.length, end.y, 'm');
+    pointer(vt, 32, end.x + 'sess-42'.length, end.y, 'M');
+    pointer(vt, 0, end.x + 'sess-42'.length, end.y, 'm');
     await settle(vt, () => copies.length > 0);
     expect(copies).toEqual([
       [
@@ -440,14 +513,6 @@ describe('report content', () => {
         'Permissions\tAlways Ask',
         'Plan mode\toff',
         'Session\tsess-42',
-        '',
-        'Context window',
-        '12%  (30k / 250k)',
-        '',
-        'Plan usage',
-        '5h limit',
-        '20% used',
-        'Resets in 4h 12m',
       ].join('\n'),
     ]);
     const top = screen.findIndex((row) => row.includes('╭─ Status '));

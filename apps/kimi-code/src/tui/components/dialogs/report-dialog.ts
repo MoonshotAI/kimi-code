@@ -1,6 +1,7 @@
 import {
   Key,
   matchesKey,
+  visibleWidth,
   type Component,
   type Focusable,
   type TuiDomScreen,
@@ -22,23 +23,20 @@ import type { TUIState } from '#/tui/tui-state';
 import { printableChar } from '#/tui/utils/printable-key';
 import { SpinnerTicker } from '#/tui/utils/spinner-ticker';
 
+const TITLE_LEFT = 2;
+const TAB_GAP = 1;
 const MIN_WIDTH = 64;
 const MAX_WIDTH = 96;
+const TABBED_SIZE = { width: 66, height: 19 };
 const PADDING_X = 2;
 const PADDING_Y = 1;
 const HOVER_BACKGROUND = withAlpha(themeColor('text'), 0.08);
 const PRESSED_BACKGROUND = withAlpha(themeColor('text'), 0.14);
 
-const CLOSE_HINT: Partial<TextBlockStyle> = {
-  color: themeColor('textMuted'),
-  bold: false,
-  backgroundColor: undefined,
-};
-const CLOSE_HOVERED: Partial<TextBlockStyle> = {
-  color: themeColor('textStrong'),
-  bold: true,
-  backgroundColor: HOVER_BACKGROUND,
-};
+const CONTROL: Partial<TextBlockStyle> = { color: themeColor('textMuted'), bold: false };
+const CONTROL_HOVERED: Partial<TextBlockStyle> = { color: themeColor('text') };
+const CONTROL_PRESSED: Partial<TextBlockStyle> = { color: themeColor('primary') };
+const TAB_SELECTED: Partial<TextBlockStyle> = { color: themeColor('primary'), bold: true };
 
 export interface ReportAction {
   readonly label: string;
@@ -62,6 +60,10 @@ export class ReportDialog implements Component, Focusable {
   private readonly dialog = new Dialog();
   private readonly view = new ScrollView();
   private readonly heading = new TextBlock('');
+  private readonly tabs: readonly TextBlock[];
+  private readonly tabListeners: (() => void)[] = [];
+  private selected: number;
+  private pages: readonly (readonly Element[])[] = [];
   private readonly footer = new TextBlock('');
   private readonly closeButton = new TextBlock(' Esc ');
   private readonly actionButton = new TextBlock();
@@ -73,10 +75,18 @@ export class ReportDialog implements Component, Focusable {
   private disposeEffect: (() => void) | undefined;
   private closed = false;
 
-  constructor(host: TuiDomScreen, state: Pick<TUIState, 'activeDialog'>, title: string) {
+  constructor(
+    host: TuiDomScreen,
+    state: Pick<TUIState, 'activeDialog'>,
+    title: string | readonly string[],
+    selected = 0,
+  ) {
     this.host = host;
     this.state = state;
+    this.tabs = typeof title === 'string' ? [] : title.map((label) => new TextBlock(` ${label} `));
+    this.selected = selected;
     Object.assign(this.dialog.style, { minWidth: MIN_WIDTH, maxWidth: MAX_WIDTH });
+    if (this.tabs.length > 0) Object.assign(this.dialog.style, TABBED_SIZE);
     this.dialog.closeOnOutsideClick = true;
     Object.assign(this.view.style, {
       flexGrow: 1,
@@ -93,12 +103,18 @@ export class ReportDialog implements Component, Focusable {
     Object.assign(this.heading.style, {
       position: 'absolute',
       top: 0,
-      left: 2,
+      left: TITLE_LEFT,
       color: themeColor('primary'),
       bold: true,
     });
-    this.setTitle(title);
-    Object.assign(this.closeButton.style, { position: 'absolute', top: 0, right: 2, ...CLOSE_HINT });
+    if (typeof title === 'string') this.setTitle(title);
+    let left = TITLE_LEFT;
+    for (const tab of this.tabs) {
+      Object.assign(tab.style, { position: 'absolute', top: 0, left });
+      left += visibleWidth(tab.textContent) + TAB_GAP;
+    }
+    this.styleTabs();
+    Object.assign(this.closeButton.style, { position: 'absolute', top: 0, right: 2, ...CONTROL });
     Object.assign(this.footer.style, {
       position: 'absolute',
       bottom: 0,
@@ -111,12 +127,17 @@ export class ReportDialog implements Component, Focusable {
     this.actionButton.append(' ', key, this.actionLabel);
     Object.assign(this.actionButton.style, { position: 'absolute', bottom: 0, right: 2 });
     this.actionButton.hidden = true;
-    this.dialog.append(this.view, this.heading, this.closeButton, this.footer, this.actionButton);
+    const titles = this.tabs.length > 0 ? this.tabs : [this.heading];
+    this.dialog.append(this.view, ...titles, this.closeButton, this.footer, this.actionButton);
     this.listen();
   }
 
   get isOpen(): boolean {
     return !this.closed;
+  }
+
+  get selectedTab(): number {
+    return this.selected;
   }
 
   setTitle(title: string): void {
@@ -126,11 +147,12 @@ export class ReportDialog implements Component, Focusable {
     this.host.requestRender();
   }
 
-  show(elements: readonly Element[]): void {
+  show(pages: readonly (readonly Element[])[]): void {
     const { width } = this.dialog.getBoundingClientRect();
     this.dialog.style.minWidth = Math.max(this.dialog.style.minWidth ?? MIN_WIDTH, width);
-    this.view.replaceChildren(...elements);
-    this.glyphs = elements.flatMap(spinnerGlyphs);
+    this.pages = pages;
+    this.view.replaceChildren(...(pages[this.selected] ?? []));
+    this.glyphs = pages.flat().flatMap(spinnerGlyphs);
     if (this.glyphs.length > 0 && !this.closed) this.ticker.start();
     else this.ticker.stop();
     this.host.requestRender();
@@ -146,8 +168,9 @@ export class ReportDialog implements Component, Focusable {
     this.host.requestRender();
   }
 
-  addEventListener(type: 'close', listener: () => void): void {
-    this.dialog.addEventListener(type, listener);
+  addEventListener(type: 'close' | 'tabchange', listener: () => void): void {
+    if (type === 'tabchange') this.tabListeners.push(listener);
+    else this.dialog.addEventListener(type, listener);
   }
 
   open(): void {
@@ -187,6 +210,11 @@ export class ReportDialog implements Component, Focusable {
       this.action.run();
       return;
     }
+    const step = tabStep(data);
+    if (step !== 0 && this.tabs.length > 1) {
+      this.selectTab((this.selected + step + this.tabs.length) % this.tabs.length);
+      return;
+    }
     const { view } = this;
     const page = Math.max(1, view.clientHeight - 2 * PADDING_Y - 1);
     if (matchesKey(data, Key.up)) view.scrollTop -= 1;
@@ -199,15 +227,13 @@ export class ReportDialog implements Component, Focusable {
 
   private listen(): void {
     const close = this.closeButton;
-    close.addEventListener('pointerenter', () => Object.assign(close.style, CLOSE_HOVERED));
-    close.addEventListener('pointerleave', () => Object.assign(close.style, CLOSE_HINT));
+    close.addEventListener('pointerenter', () => Object.assign(close.style, CONTROL_HOVERED));
+    close.addEventListener('pointerleave', () => Object.assign(close.style, CONTROL));
     close.addEventListener('pointerdown', (event) => {
       event.preventDefault();
-      close.style.backgroundColor = PRESSED_BACKGROUND;
+      Object.assign(close.style, CONTROL_PRESSED);
     });
-    close.addEventListener('pointerup', () => {
-      close.style.backgroundColor = HOVER_BACKGROUND;
-    });
+    close.addEventListener('pointerup', () => Object.assign(close.style, CONTROL_HOVERED));
     close.addEventListener('click', () => this.dialog.close());
     const action = this.actionButton;
     action.addEventListener('pointerenter', () => {
@@ -224,7 +250,36 @@ export class ReportDialog implements Component, Focusable {
       action.style.backgroundColor = HOVER_BACKGROUND;
     });
     action.addEventListener('click', () => this.action?.run());
+    this.tabs.forEach((tab, index) => {
+      const idle = (): boolean => index !== this.selected;
+      tab.addEventListener('pointerenter', () => {
+        if (idle()) Object.assign(tab.style, CONTROL_HOVERED);
+      });
+      tab.addEventListener('pointerleave', () => {
+        if (idle()) Object.assign(tab.style, CONTROL);
+      });
+      tab.addEventListener('pointerdown', (event) => {
+        event.preventDefault();
+        if (idle()) Object.assign(tab.style, CONTROL_PRESSED);
+      });
+      tab.addEventListener('click', () => this.selectTab(index));
+    });
     this.dialog.addEventListener('close', () => this.dispose());
+  }
+
+  private selectTab(index: number): void {
+    if (index === this.selected) return;
+    this.selected = index;
+    this.styleTabs();
+    this.host.resetTextSelection();
+    this.view.replaceChildren(...(this.pages[index] ?? []));
+    this.view.scrollTop = 0;
+    for (const listener of this.tabListeners) listener();
+    this.host.requestRender();
+  }
+
+  private styleTabs(): void {
+    this.tabs.forEach((tab, index) => Object.assign(tab.style, index === this.selected ? TAB_SELECTED : CONTROL));
   }
 
   private tick(): void {
@@ -265,4 +320,10 @@ export class ReportDialog implements Component, Focusable {
 function spinnerGlyphs(element: Element): SpinnerGlyph[] {
   if (element instanceof SpinnerGlyph) return [element];
   return element.children.flatMap(spinnerGlyphs);
+}
+
+function tabStep(data: string): number {
+  if (matchesKey(data, Key.tab) || matchesKey(data, Key.right)) return 1;
+  if (matchesKey(data, Key.shift('tab')) || matchesKey(data, Key.left)) return -1;
+  return 0;
 }

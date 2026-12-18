@@ -178,7 +178,7 @@ interface ManagedWorkspaceResult {
 export async function showUsage(host: SlashCommandHost): Promise<void> {
   const { ui } = host.state;
   if (ui instanceof TuiDomScreen) {
-    openUsageDialog(host, ui);
+    openStatusDialog(host, ui, 'Usage');
     return;
   }
   const sessionUsage = await loadSessionUsageReport(host);
@@ -198,7 +198,7 @@ export async function showUsage(host: SlashCommandHost): Promise<void> {
 export async function showStatusReport(host: SlashCommandHost): Promise<void> {
   const { ui } = host.state;
   if (ui instanceof TuiDomScreen) {
-    openStatusDialog(host, ui);
+    openStatusDialog(host, ui, 'Status');
     return;
   }
   const [runtimeStatus, managedUsage, managedWorkspace] = await Promise.all([
@@ -276,6 +276,15 @@ function localStatusFields(appState: AppState) {
 
 type McpSession = NonNullable<SlashCommandHost['session']>;
 
+const STATUS_TABS = ['Status', 'Usage'] as const;
+
+type StatusTab = (typeof STATUS_TABS)[number];
+
+interface StatusDialogView {
+  readonly status: StatusReportView;
+  readonly usage: UsageReportView;
+}
+
 interface McpReportView {
   readonly servers: Fetched<readonly McpServerRow[]>;
   readonly reconnectingAll: boolean;
@@ -283,54 +292,43 @@ interface McpReportView {
 
 const lastProbes = new WeakMap<SlashCommandHost['harness'], Map<string, readonly McpServerRow[]>>();
 
-function openUsageDialog(host: SlashCommandHost, ui: TuiDomScreen): void {
-  const report = new LiveReport(new ReportDialog(ui, host.state, 'Usage'));
-  const { session } = host;
-  const usage = session === undefined ? undefined : report.load(() => session.getUsage());
-  const plan = managedProviderKey(host) === undefined ? undefined : report.load(() => planUsage(host));
-  report.open({
-    view: (): UsageReportView => {
-      const { appState } = host.state;
-      const managedUsage = plan === undefined ? undefined : defined(plan.current);
-      return {
-        ...(usage === undefined ? {} : { sessionUsage: usage.current }),
-        contextUsage: appState.contextUsage,
-        contextTokens: appState.contextTokens,
-        maxContextTokens: appState.maxContextTokens,
-        ...(managedUsage === undefined ? {} : { managedUsage }),
-      };
-    },
-    content: usageReportContent,
-    action: () => report.retryFailed(),
-  });
-}
-
-function openStatusDialog(host: SlashCommandHost, ui: TuiDomScreen): void {
-  const report = new LiveReport(new ReportDialog(ui, host.state, 'Status'));
+function openStatusDialog(host: SlashCommandHost, ui: TuiDomScreen, tab: StatusTab): void {
+  const dialog = new ReportDialog(ui, host.state, STATUS_TABS, STATUS_TABS.indexOf(tab));
+  const report = new LiveReport(dialog);
   const { session } = host;
   const managed = managedProviderKey(host) !== undefined;
   const status = session === undefined ? undefined : report.load(() => session.getStatus());
-  const plan = managed ? report.load(() => planUsage(host)) : undefined;
   const profile =
     managed && typeof host.harness.auth.getAccountProfile === 'function'
       ? report.load(() => refreshWorkspace(host))
       : undefined;
+  const usage = session === undefined ? undefined : report.load(() => session.getUsage());
+  const plan = managed ? report.load(() => planUsage(host)) : undefined;
+  const shown = (): StatusTab => STATUS_TABS[dialog.selectedTab] ?? 'Status';
   report.open({
-    view: (): StatusReportView => {
+    view: (): StatusDialogView => {
       const { appState } = host.state;
       const runtime = status?.current;
       const workspace = managed ? workspaceRow(profile, appState) : undefined;
       const managedUsage = plan === undefined ? undefined : defined(plan.current);
       return {
-        ...localStatusFields(appState),
-        ...(runtime?.state === 'ready' ? { status: runtime.value } : {}),
-        ...(runtime?.state === 'failed' ? { statusError: runtime.error } : {}),
-        ...(workspace === undefined ? {} : { managedWorkspace: workspace }),
-        ...(managedUsage === undefined ? {} : { managedUsage }),
+        status: {
+          ...localStatusFields(appState),
+          ...(runtime?.state === 'ready' ? { status: runtime.value } : {}),
+          ...(runtime?.state === 'failed' ? { statusError: runtime.error } : {}),
+          ...(workspace === undefined ? {} : { managedWorkspace: workspace }),
+        },
+        usage: {
+          ...(usage === undefined ? {} : { sessionUsage: usage.current }),
+          contextUsage: appState.contextUsage,
+          contextTokens: appState.contextTokens,
+          maxContextTokens: appState.maxContextTokens,
+          ...(managedUsage === undefined ? {} : { managedUsage }),
+        },
       };
     },
-    content: statusReportContent,
-    action: () => report.retryFailed(),
+    content: (view) => [statusReportContent(view.status), usageReportContent(view.usage)],
+    action: () => report.retryFailed(shown() === 'Usage' ? [usage, plan] : [status, profile]),
   });
 }
 
@@ -349,7 +347,7 @@ function openMcpDialog(host: SlashCommandHost, ui: TuiDomScreen): void {
     },
     title: ({ servers: rows }) =>
       rows.state === 'ready' && rows.value.length > 0 ? `MCP (${String(rows.value.length)})` : 'MCP',
-    content: ({ servers: rows, reconnectingAll }) => mcpReportContent(rows, reconnectingAll),
+    content: ({ servers: rows, reconnectingAll }) => [mcpReportContent(rows, reconnectingAll)],
     action: () => mcpAction(session, servers),
   });
 }

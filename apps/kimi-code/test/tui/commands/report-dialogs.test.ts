@@ -121,6 +121,22 @@ function hides(text: string): (screen: readonly string[]) => boolean {
   return (screen) => !screen.some((row) => row.includes(text));
 }
 
+function says(...texts: string[]): (screen: readonly string[]) => boolean {
+  return (screen) => {
+    const top = screen.findIndex((row) => row.includes('╭─ Status ─ Usage '));
+    if (top < 0) return false;
+    const left = screen[top]!.indexOf('╭');
+    const right = screen[top]!.lastIndexOf('╮');
+    const bottom = screen.findIndex((row, y) => y > top && row.charAt(left) === '╰');
+    const text = screen
+      .slice(top, bottom + 1)
+      .map((row) => row.slice(left, right + 1).replace(/[│┃╭╮╰╯─]/g, ' '))
+      .join(' ')
+      .replace(/\s+/g, ' ');
+    return texts.every((expected) => text.includes(expected));
+  };
+}
+
 function rowOf(screen: readonly string[], text: string): number {
   return screen.findIndex((row) => row.includes(text));
 }
@@ -164,7 +180,7 @@ describe('/usage on the DOM host', () => {
     const { state, vt } = await start();
     const usage = calls<UsageResult>();
     void showUsage(reportHost(state, { harness: { auth: { getManagedUsage: usage.next } } }));
-    await settle(vt, shows('╭─ Usage ', 'Context window', 'Loading plan usage…'));
+    await settle(vt, shows('╭─ Status ─ Usage ', 'Context window', 'Loading plan usage…'));
     usage.pending[0]!.resolve(quota(0.2));
     const screen = await settle(vt, shows('20% used'));
     expect(screen.join('\n')).not.toContain('Loading plan usage…');
@@ -177,7 +193,7 @@ describe('/usage on the DOM host', () => {
     void showUsage(reportHost(state, { harness: { auth: { getManagedUsage: usage.next } } }));
     await settle(vt, shows('Loading plan usage…'));
     usage.pending[0]!.resolve(failure('Failed to fetch usage: HTTP 502'));
-    await settle(vt, shows('✕ Could not load plan usage: Failed to fetch usage: HTTP 502', 'R retry'));
+    await settle(vt, says('✕ Could not load plan usage: Failed to fetch usage: HTTP 502', 'R retry'));
     vt.sendInput('r');
     await settle(vt, shows('Loading plan usage…'));
     expect(usage.pending).toHaveLength(2);
@@ -210,7 +226,7 @@ describe('/usage on the DOM host', () => {
     await settle(vt, shows('Loading plan usage…'));
     usage.pending[0]!.resolve(quota(0.2));
     await settle(vt, shows('20% used'));
-    await close(vt, 'Usage');
+    await close(vt, 'Status');
 
     authFlow.clearManagedWorkspace();
     void showUsage(host);
@@ -223,7 +239,7 @@ describe('/usage on the DOM host', () => {
     const { state, vt } = await start();
     const session = { id: 'sess-1', getUsage: () => new Promise(() => {}) };
     void showUsage(reportHost(state, { session }));
-    const screen = await settle(vt, shows('╭─ Usage ', 'Loading session usage…'));
+    const screen = await settle(vt, shows('╭─ Status ─ Usage ', 'Loading session usage…'));
     expect(screen.join('\n')).toContain('Context window');
     state.ui.stop();
   });
@@ -257,7 +273,7 @@ describe('/usage on the DOM host', () => {
 });
 
 describe('/status on the DOM host', () => {
-  it('opens at once with the local fields while the workspace and plan usage load', async () => {
+  it('opens at once on the Status tab while the workspace loads, with the plan usage on the Usage tab', async () => {
     const { state, vt } = await start();
     const usage = calls<UsageResult>();
     const profile = calls<unknown>();
@@ -266,7 +282,7 @@ describe('/status on the DOM host', () => {
         harness: { auth: { getManagedUsage: usage.next, getAccountProfile: profile.next } },
       }),
     );
-    await settle(vt, shows('╭─ Status ', 'Model', '/work/kimi', 'Loading workspace…', 'Loading plan usage…'));
+    await settle(vt, shows('╭─ Status ─ Usage ', 'Model', '/work/kimi', 'Loading workspace…'));
     profile.pending[0]!.resolve({
       kind: 'ok',
       profile: {
@@ -277,7 +293,9 @@ describe('/status on the DOM host', () => {
       },
     });
     usage.pending[0]!.resolve(quota(0.2));
-    const screen = await settle(vt, shows('Acme (business)', '20% used'));
+    await settle(vt, (screen) => shows('Acme (business)')(screen) && hides('Loading')(screen));
+    vt.sendInput('\t');
+    const screen = await settle(vt, shows('Context window', '20% used'));
     expect(screen.join('\n')).not.toContain('Loading');
     expect(state.appState.managedWorkspace?.workspaceName).toBe('Acme');
     state.ui.stop();
@@ -325,7 +343,7 @@ describe('/status on the DOM host', () => {
         },
       }),
     );
-    const screen = await settle(vt, shows('Could not load workspace: Failed to fetch profile: HTTP 503'));
+    const screen = await settle(vt, says('Could not load workspace: Failed to fetch profile: HTTP 503'));
     expect(screen.join('\n')).not.toContain('Acme (business)');
     state.ui.stop();
   });
@@ -335,7 +353,7 @@ describe('/status on the DOM host', () => {
     const setAppState = (patch: Partial<AppState>) => Object.assign(state.appState, patch);
     const authFlow = new AuthFlowController({ state, setAppState } as unknown as AuthFlowHost);
     const workspaceShown = deferred<void>();
-    void showStatusReport(
+    void showUsage(
       reportHost(state, {
         authFlow,
         harness: {
@@ -349,7 +367,8 @@ describe('/status on the DOM host', () => {
         },
       }),
     );
-    await settle(vt, (screen) => shows('╭─ Status ', 'Loading plan usage…')(screen) && hides('Loading workspace…')(screen));
+    await settle(vt, shows('╭─ Status ─ Usage ', 'Loading plan usage…'));
+    await vi.waitFor(() => expect(state.appState.managedWorkspace).toBeDefined());
     workspaceShown.resolve();
     const screen = await settle(vt, shows('20% used'));
     expect(screen.join('\n')).not.toContain('Loading');
@@ -368,8 +387,62 @@ describe('/status on the DOM host', () => {
         harness: { auth: { getManagedUsage: calls<UsageResult>().next, getAccountProfile: profile.next } },
       }),
     );
-    const screen = await settle(vt, shows('Acme (business)', 'Loading plan usage…'));
+    const screen = await settle(vt, shows('╭─ Status ─ Usage ', 'Acme (business)'));
     expect(screen.join('\n')).not.toContain('Loading workspace…');
+    state.ui.stop();
+  });
+});
+
+describe('the Status and Usage tabs on the DOM host', () => {
+  it('switches between the tabs with Tab, Shift+Tab and the arrow keys', async () => {
+    const { state, vt } = await start();
+    void showStatusReport(reportHost(state));
+    const statusTab = (screen: readonly string[]) => shows('Model')(screen) && hides('Context window')(screen);
+    const usageTab = (screen: readonly string[]) => shows('Context window', '10% used')(screen) && hides('Model')(screen);
+    await settle(vt, (screen) => shows('╭─ Status ─ Usage ')(screen) && statusTab(screen));
+    vt.sendInput('\t');
+    await settle(vt, usageTab);
+    vt.sendInput('\u001B[Z');
+    await settle(vt, statusTab);
+    vt.sendInput('\u001B[C');
+    await settle(vt, usageTab);
+    vt.sendInput('\u001B[D');
+    expect(statusTab(await settle(vt, statusTab))).toBe(true);
+    state.ui.stop();
+  });
+
+  it('switches to the tab the pointer clicks', async () => {
+    const { state, vt } = await start();
+    void showStatusReport(reportHost(state));
+    const screen = await settle(vt, shows('╭─ Status ─ Usage ', 'Model'));
+    const y = rowOf(screen, '╭─ Status ─ Usage ');
+    const x = screen[y]!.indexOf(' Usage ') + 2;
+    vt.sendInput(`\u001B[<0;${x + 1};${y + 1}M`);
+    vt.sendInput(`\u001B[<0;${x + 1};${y + 1}m`);
+    const next = await settle(vt, shows('Context window'));
+    expect(next.join('\n')).not.toContain('Model');
+    state.ui.stop();
+  });
+
+  it('retries on R only what failed on the tab it shows', async () => {
+    const { state, vt } = await start();
+    const usage = calls<UsageResult>();
+    const profile = calls<ReturnType<typeof failure>>();
+    void showStatusReport(
+      reportHost(state, { harness: { auth: { getManagedUsage: usage.next, getAccountProfile: profile.next } } }),
+    );
+    await settle(vt, shows('Loading workspace…'));
+    profile.pending[0]!.resolve(failure('Failed to fetch profile: HTTP 503'));
+    usage.pending[0]!.resolve(failure('Failed to fetch usage: HTTP 502'));
+    await settle(vt, says('Could not load workspace: Failed to fetch profile: HTTP 503', 'R retry'));
+    vt.sendInput('r');
+    await settle(vt, (screen) => shows('Loading workspace…')(screen) && hides('R retry')(screen));
+    expect([profile.pending.length, usage.pending.length]).toEqual([2, 1]);
+    vt.sendInput('\t');
+    await settle(vt, says('✕ Could not load plan usage: Failed to fetch usage: HTTP 502', 'R retry'));
+    vt.sendInput('r');
+    await settle(vt, shows('Loading plan usage…'));
+    expect([profile.pending.length, usage.pending.length]).toEqual([2, 2]);
     state.ui.stop();
   });
 });

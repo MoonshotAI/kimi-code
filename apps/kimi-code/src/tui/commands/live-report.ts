@@ -13,7 +13,7 @@ export interface ResourceOptions<T> {
 
 export interface ReportPage<V> {
   readonly view: () => V;
-  readonly content: (view: V) => Element[];
+  readonly content: (view: V) => readonly (readonly Element[])[];
   readonly action: () => ReportAction | undefined;
   readonly title?: (view: V) => string;
 }
@@ -93,7 +93,7 @@ export class Resource<T> {
   }
 }
 
-interface Loadable {
+export interface Loadable {
   readonly current: { readonly state: Fetched<unknown>['state'] };
   reload(): void;
   stop(): void;
@@ -109,6 +109,9 @@ export class LiveReport {
     dialog.addEventListener('close', () => {
       for (const resource of this.#resources) resource.stop();
     });
+    dialog.addEventListener('tabchange', () => {
+      this.#render();
+    });
   }
 
   load<T>(fetch: () => Promise<T>, options?: ResourceOptions<T>): Resource<T> {
@@ -117,8 +120,8 @@ export class LiveReport {
     return resource;
   }
 
-  retryFailed(): ReportAction | undefined {
-    const failed = this.#resources.filter((resource) => resource.current.state === 'failed');
+  retryFailed(resources: readonly (Loadable | undefined)[] = this.#resources): ReportAction | undefined {
+    const failed = resources.filter((resource): resource is Loadable => resource?.current.state === 'failed');
     if (failed.length === 0) return undefined;
     return {
       label: 'retry',

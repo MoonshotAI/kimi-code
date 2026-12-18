@@ -11,11 +11,7 @@ import {
   formatToolsAvailable,
   MCP_STATUS_LABEL,
 } from '#/tui/components/messages/mcp-status-panel';
-import {
-  statusContextValues,
-  statusFieldRows,
-  type StatusReportOptions,
-} from '#/tui/components/messages/status-panel';
+import { statusFieldRows, type StatusReportOptions } from '#/tui/components/messages/status-panel';
 import {
   extraUsageRows,
   sessionUsageRows,
@@ -68,7 +64,6 @@ export type StatusReportView = Omit<
   'managedUsage' | 'managedUsageError' | 'managedWorkspace' | 'managedWorkspaceError'
 > & {
   readonly managedWorkspace?: Fetched<ManagedWorkspaceSummary | null>;
-  readonly managedUsage?: Fetched<ManagedUsageReport>;
 };
 
 type McpRowState = McpServerInfo['status'] | 'reconnecting';
@@ -119,13 +114,12 @@ export function usageReportContent(view: UsageReportView): Element[] {
 }
 
 export function statusReportContent(view: StatusReportView): Element[] {
-  const { managedWorkspace: workspace, managedUsage, ...local } = view;
+  const { managedWorkspace: workspace, ...local } = view;
   const options: StatusReportOptions = {
     ...local,
     ...(workspace?.state === 'ready' ? { managedWorkspace: workspace.value } : {}),
     ...(workspace?.state === 'failed' ? { managedWorkspaceError: `Could not load workspace: ${workspace.error}` } : {}),
   };
-  const { ratio, tokens, maxTokens } = statusContextValues(options);
   const fields: Field[] = statusFieldRows(options).map(({ label, value, severity }) =>
     severity === 'error' ? { label, value, state: 'failed' } : { label, value },
   );
@@ -141,11 +135,6 @@ export function statusReportContent(view: StatusReportView): Element[] {
       span(`(v${options.version})`, 'textDim'),
     ),
     section(undefined, fieldRows(fields, FIELD_LABEL_MIN_WIDTH)),
-    section('Context window', [
-      maxTokens > 0 ? meter(ratio, contextText(tokens, maxTokens)) : line(span('No context window data available.', 'textDim')),
-    ]),
-    planUsage(managedUsage),
-    extraUsage(readyValue(managedUsage)?.extraUsage),
   ]);
 }
 
