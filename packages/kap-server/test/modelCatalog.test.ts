@@ -363,6 +363,7 @@ describe('server-v2 /api/v1 model/provider catalog', () => {
       switchManagedWorkspace: async () => ({ kind: 'error' as const, message: 'unused' }),
       resolveTokenProvider: () => undefined,
       getCachedAccessToken: async () => undefined,
+      getTelemetryIdentity: async () => null,
       getRegion: () => 'mainland-cn',
       getRegionAsync: async () => 'mainland-cn',
     };

@@ -13,6 +13,7 @@ import { Emitter, Event, type IWaitUntil } from '#/_base/event';
 import type { LogContext, LogLevel } from '#/_base/log/log';
 import { ILogOptions } from '#/_base/log/logConfig';
 import { drainLogCloses } from '#/_base/log/logService';
+import { parseBooleanEnv } from '#/_base/utils/env';
 import type { Promisable, PromisifyMethods } from '#/_base/utils/types';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
 import { type AgentModelInstanceOf } from '#/agent/agentContext/agentSpace';
@@ -31,7 +32,7 @@ import type {
 import { TurnPrompt } from '#/agent/loop/turnOps';
 import type { PermissionData, PermissionMode } from '#/agent/permissionPolicy/types';
 import type { PermissionRule } from '#/agent/permissionRules/permissionRules';
-import { type ActivatePluginCommandPayload, IAgentPluginCommandService } from '#/agent/pluginCommand/pluginCommand';
+import { type ActivatePluginCommandPayload, IAgentPluginCommandService } from '#/features/plugin/agent/pluginCommand/pluginCommand';
 import { loadAgentsMdForRoots, type LoadedAgentsMd } from '#/agent/profile/context';
 import {
     IAgentProfileService,
@@ -41,7 +42,7 @@ import {
 import type { RunShellCommandInput, RunShellCommandResult } from '#/agent/shellCommand/shellCommand';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
-import type { AgentTaskInfo } from '#/agent/task/task';
+import type { AgentTaskInfo } from '#/features/task/agent/task';
 import { IAgentToolDedupeService } from '#/agent/toolDedupe/toolDedupe';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import type { ToolRegistrationOptions } from '#/agent/toolRegistry/toolRegistry';
@@ -113,6 +114,7 @@ import {
     AgentTaskHistoryService,
     AgentTaskOutputService,
     AgentTaskRequestService,
+    AgentToolResultPipelineService,
     AgentUserToolService,
     BlobStoreService,
     bootstrapSeed,
@@ -132,6 +134,7 @@ import {
     IAgentTaskService,
     IAgentToolActivationService,
     IAgentToolRegistryService,
+    IAgentToolResultPipelineService,
     IAgentUserToolService,
     IAppendLogStore,
     IAppStateService,
@@ -181,7 +184,7 @@ import {
 } from '#/project/sessionLifecycle/sessionLifecycle';
 import { ProjectStateService } from '#/project/state/projectStateService';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
-import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
+import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
 import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
 import { ISessionAgentProfileCatalogSeed } from '#/session/sessionAgentProfileCatalog/agentProfileCatalogSeed';
 import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
@@ -194,11 +197,13 @@ import { IEventDispatcher } from '#/state/eventDispatcher';
 import { EventDispatcherService } from '#/state/eventDispatcherService';
 import type { StateKey } from '#/state/state';
 import type {
-    ExecutableTool,
-    ExecutableToolResult,
+    AnyNativeExecutableTool,
     ToolInfo,
-    ExecutableToolOutput as ToolOutput,
 } from '#/tool/toolContract';
+import type {
+    AgentToolResultData,
+    ToolOutputContent as ToolOutput,
+} from '#/agent/toolExecutor/toolResult';
 import { sliceMainRecordsForFork, type PendingMainWork } from '#/wire/forkTurnSlice';
 import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
 import { flattenChain } from '#/wire/tree/fork';
@@ -424,7 +429,7 @@ interface AgentRpcPassthroughAPI {
 
 type PromiseAgentAPI = PromisifyMethods<AgentRpcPassthroughAPI>;
 
-type TestToolResult = ExecutableToolResult & {
+type TestToolResult = AgentToolResultData & {
   readonly content?: unknown;
 };
 
@@ -1180,7 +1185,7 @@ export class AgentTestContext {
   private runtimeStarted = false;
   private readonly requestLog: SentRequestLog;
   private readonly forkStarts: number[] = [];
-  private readonly testTools = new Map<string, { readonly tool: ExecutableTool; readonly options?: ToolRegistrationOptions }>();
+  private readonly testTools = new Map<string, { readonly tool: AnyNativeExecutableTool; readonly options?: ToolRegistrationOptions }>();
   private testToolRegistry: IAgentToolRegistryService | undefined;
   private resumeCheckSkipReason: string | undefined;
   private expectedResumeBreak: string | undefined;
@@ -1328,6 +1333,7 @@ export class AgentTestContext {
       );
 
     const bootstrap = this.root.accessor.get(IBootstrapService);
+    const root = this.root;
     const workspaceId = 'test-workspace';
     const agentTelemetry = this.root.accessor
       .get(ITelemetryService)
@@ -1354,7 +1360,9 @@ export class AgentTestContext {
             reg.defineInstance(ISessionNotify, {
               _serviceBrand: undefined,
               ready: Promise.resolve(),
-              enabled: notifyUserAvailable(this.root.accessor.get(IFlagService), bootstrap),
+              get enabled() {
+                return notifyUserAvailable(root.accessor.get(IFlagService), bootstrap);
+              },
             });
             reg.defineInstance(ISessionSkillCatalogData, {
               _serviceBrand: undefined,
@@ -1489,6 +1497,10 @@ export class AgentTestContext {
               new SyncDescriptor(AgentExternalHooksService),
             );
             reg.defineDescriptor(
+              IAgentToolResultPipelineService,
+              new SyncDescriptor(AgentToolResultPipelineService),
+            );
+            reg.defineDescriptor(
               IAgentFullCompactionService,
               new SyncDescriptor(AgentFullCompactionService),
             );
@@ -1619,7 +1631,7 @@ export class AgentTestContext {
     return new Proxy(registry, {
       get: (target, property) => {
         if (property === 'register') {
-          return (tool: ExecutableTool, options?: ToolRegistrationOptions) => {
+          return (tool: AnyNativeExecutableTool, options?: ToolRegistrationOptions) => {
             const registration = target.register(tool, options);
             this.testTools.set(tool.name, { tool, options });
             return registration;
@@ -1829,7 +1841,7 @@ export class AgentTestContext {
       }
       case 'user_tool': {
         const payload = interaction.payload as UserToolInteractionPayload;
-        const response = this.createRpcPromise<ExecutableToolResult>();
+        const response = this.createRpcPromise<AgentToolResultData>();
         void response.then(
           (result) => {
             interactions.respond(interaction.id, result);
@@ -1863,6 +1875,7 @@ export class AgentTestContext {
     void this.get(IAgentToolActivationService).activate();
     this.get(IAgentToolDedupeService);
     this.get(IAgentExternalHooksService);
+    this.get(IAgentToolResultPipelineService);
     const tasks = this.get(IAgentTaskService);
     const permission = this.get(IAgentPermissionGate);
     const swarm = this.get(IAgentSwarmService);
@@ -3100,6 +3113,7 @@ function configWithEnvOverrides(config: KimiConfig): KimiConfig {
   const topP = parseEnvFloat(process.env['KIMI_MODEL_TOP_P']);
   const forcedEffort = process.env['KIMI_MODEL_THINKING_EFFORT']?.trim();
   const thinkingKeep = process.env['KIMI_MODEL_THINKING_KEEP']?.trim();
+  const stream = parseBooleanEnv(process.env['KIMI_CODE_MODEL_STREAM']);
   const cron = cronEnvOverrides(asMutableRecord(config['cron']));
   if (
     maxCompletionTokens === undefined &&
@@ -3107,6 +3121,7 @@ function configWithEnvOverrides(config: KimiConfig): KimiConfig {
     topP === undefined &&
     (forcedEffort === undefined || forcedEffort.length === 0) &&
     (thinkingKeep === undefined || thinkingKeep.length === 0) &&
+    stream === undefined &&
     cron === undefined
   ) {
     return config;
@@ -3124,6 +3139,7 @@ function configWithEnvOverrides(config: KimiConfig): KimiConfig {
   if (maxCompletionTokens !== undefined) {
     modelOverrides['maxCompletionTokens'] = maxCompletionTokens;
   }
+  if (stream !== undefined) modelOverrides['stream'] = stream;
   return {
     ...config,
     cron: cron ?? config['cron'],

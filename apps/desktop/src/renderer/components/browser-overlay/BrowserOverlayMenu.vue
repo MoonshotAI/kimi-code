@@ -6,12 +6,9 @@ import { menuNavigationIndex, Badge, Button, Checkbox, Icon, IconButton, Input, 
 import {
   BROWSER_OVERLAY_GUTTER,
   type BrowserOverlayConfig,
-  type BrowserOverlayActivateRequest,
-  type BrowserOverlayDismissRequest,
-  type BrowserOverlayFormAction,
   type BrowserOverlayMenuItem,
   type BrowserOverlayPlacement,
-  type BrowserOverlayRendered,
+  type BrowserOverlayRendererBridge,
   type BrowserOverlayShown,
   type BrowserOverlayVisibilityRequest,
 } from '../../../shared/browser-overlay';
@@ -21,18 +18,6 @@ import BrowserOverlayMenuEntry from './BrowserOverlayMenuEntry.vue';
 import { ModelSelectMenu } from '@moonshot-ai/app-components';
 import type { ModelSelectMenuAction } from '@moonshot-ai/app-core/model-select-menu';
 import { measureBrowserOverlayCard } from '../../lib/browserOverlaySize';
-
-interface BrowserOverlayRendererBridge {
-  ready: () => void;
-  rendered: (payload: BrowserOverlayRendered) => void;
-  hidden: (payload: BrowserOverlayVisibilityRequest) => void;
-  activate: (payload: BrowserOverlayActivateRequest) => void;
-  submitForm: (payload: BrowserOverlayFormAction) => void;
-  dismiss: (payload: BrowserOverlayDismissRequest) => void;
-  onConfig: (cb: (config: BrowserOverlayConfig) => void) => () => void;
-  onShown: (cb: (payload: BrowserOverlayShown) => void) => () => void;
-  onHide: (cb: (payload: BrowserOverlayVisibilityRequest) => void) => () => void;
-}
 
 const bridge = (
   window as unknown as { kimiBrowserOverlay?: BrowserOverlayRendererBridge }
@@ -47,6 +32,7 @@ const modelViewOrigin = ref<{ x: number; y: number } | null>(null);
 const modelMenuFrame = ref<{ x: number; y: number; viewportWidth: number; viewportHeight: number } | null>(null);
 const dialogRef = ref<HTMLElement | null>(null);
 const inputValue = ref('');
+const initialInputValue = ref('');
 const annotationInput = ref<InstanceType<typeof Textarea>>();
 const reducedMotion = ref(false);
 function insertClass(value: string): void {
@@ -65,12 +51,16 @@ function annotationKeydown(event: KeyboardEvent): void {
   if (!event.isComposing && event.keyCode !== 229 && event.key === 'Enter' && (isApplePlatform() ? event.metaKey : event.ctrlKey)) { event.preventDefault(); activate('confirm'); }
 }
 const checkboxChecked = ref(false);
+const discardConfirmOpen = ref(false);
 const presented = ref(false);
 const closing = ref(false);
 const resolvedPlacement = ref<BrowserOverlayPlacement>('bottom-end');
+let pendingAnnotationClose: (() => void) | null = null;
 let offConfig: (() => void) | null = null;
 let offShown: (() => void) | null = null;
 let offHide: (() => void) | null = null;
+let offDismissRequest: (() => void) | null = null;
+let offHostConfirmResult: (() => void) | null = null;
 let shownFrame = 0;
 let shownPayload: BrowserOverlayShown | null = null;
 let hideTimer = 0;
@@ -162,7 +152,10 @@ function cancelPendingHide(): void {
 
 function applyConfig(next: BrowserOverlayConfig): void {
   const previous = config.value;
-  if (next.kind === 'dialog' && (previous?.kind !== 'dialog' || previous.dialogId !== next.dialogId || previous.input?.value !== next.input?.value)) inputValue.value = next.input?.value ?? '';
+  if (next.kind === 'dialog' && (previous?.kind !== 'dialog' || previous.dialogId !== next.dialogId || previous.input?.value !== next.input?.value)) {
+    initialInputValue.value = next.input?.value ?? '';
+    inputValue.value = initialInputValue.value;
+  }
   if (next.kind === 'dialog' && (previous?.kind !== 'dialog' || previous.dialogId !== next.dialogId || previous.checkbox?.checked !== next.checkbox?.checked)) checkboxChecked.value = next.checkbox?.checked ?? false;
   cancelPendingHide();
   const updating =
@@ -172,6 +165,8 @@ function applyConfig(next: BrowserOverlayConfig): void {
     shownPayload = null;
     presented.value = false;
     closing.value = false;
+    discardConfirmOpen.value = false;
+    pendingAnnotationClose = null;
     modelMenuOffset.value = null;
     modelMenuBottom.value = null;
     modelViewOrigin.value = null;
@@ -203,7 +198,7 @@ function reportSize(): void {
   }
   const { width, height } = measureBrowserOverlayCard(card);
   const anchor = current.anchor === undefined ? '' : [current.anchor.x, current.anchor.y, current.anchor.width, current.anchor.height].join(':');
-  const sizeKey = current.kind === 'dialog' && current.annotation ? 'annotation' : `${width}:${height}`;
+  const sizeKey = current.kind === 'dialog' && current.annotation && current.placementSource !== 'anchor' ? 'annotation' : `${width}:${height}`;
   const key = `${current.requestId}:${sizeKey}:${anchor}:${current.kind === 'dialog' ? JSON.stringify(current.boundary) : ''}`;
   if (width <= 0 || height <= 0 || lastSize === key) return;
   lastSize = key;
@@ -269,6 +264,8 @@ function completeHide(requestId: number): void {
   config.value = null;
   presented.value = false;
   closing.value = false;
+  discardConfirmOpen.value = false;
+  pendingAnnotationClose = null;
   bridge?.hidden({ requestId });
 }
 
@@ -296,7 +293,47 @@ function hide(payload: BrowserOverlayVisibilityRequest): void {
   });
 }
 
+function hasAnnotationDraft(): boolean {
+  const current = config.value;
+  if (closing.value || current?.kind !== 'dialog' || current.annotation === undefined || current.input?.readOnly === true) return false;
+  return inputValue.value !== initialInputValue.value;
+}
+
+function requestAnnotationClose(proceed: () => void): void {
+  if (!hasAnnotationDraft()) {
+    proceed();
+    return;
+  }
+  if (discardConfirmOpen.value) return;
+  const current = config.value;
+  if (current?.kind !== 'dialog' || !bridge?.requestHostConfirm || !bridge.onHostConfirmResult) {
+    proceed();
+    return;
+  }
+  pendingAnnotationClose = proceed;
+  discardConfirmOpen.value = true;
+  bridge.requestHostConfirm({ requestId: current.requestId });
+}
+
+function resolveDiscardAnnotation(confirmed: boolean): void {
+  discardConfirmOpen.value = false;
+  if (!confirmed) {
+    pendingAnnotationClose = null;
+    bridge?.focus?.();
+    void nextTick(() => { annotationInput.value?.el?.focus(); });
+    return;
+  }
+  const proceed = pendingAnnotationClose;
+  pendingAnnotationClose = null;
+  proceed?.();
+}
+
+function cancelDialog(): void {
+  requestAnnotationClose(() => activate('cancel'));
+}
+
 function activate(itemId: string): void {
+  if (discardConfirmOpen.value) return;
   const current = config.value;
   if (current?.kind === 'dialog' && (current.input || current.checkbox) && (itemId === 'confirm' || itemId === 'cancel' || itemId === 'auxiliary')) {
     bridge?.submitForm({ requestId: current.requestId, action: itemId, value: inputValue.value, checked: current.checkbox === undefined ? undefined : checkboxChecked.value });
@@ -312,13 +349,16 @@ function submitLine(event: KeyboardEvent): void {
 }
 
 function dismiss(reason: 'dismiss' | 'escape'): void {
-  const current = config.value;
-  if (current === null || (current.kind === 'dialog' && current.loading === true)) return;
-  bridge?.dismiss({ requestId: current.requestId, reason });
+  requestAnnotationClose(() => {
+    const current = config.value;
+    if (current === null || (current.kind === 'dialog' && (current.loading === true || current.dismissible === false))) return;
+    bridge?.dismiss({ requestId: current.requestId, reason });
+  });
 }
 
 function onKeydown(event: KeyboardEvent): void {
   if (event.isComposing || event.keyCode === 229) return;
+  if (discardConfirmOpen.value) return;
   const current = config.value;
   if (current === null) return;
   if (current.kind === 'menu' && current.modelMenu !== undefined) return;
@@ -330,7 +370,7 @@ function onKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape') {
     if (current.kind === 'dialog' && current.loading === true) return;
     event.preventDefault();
-    if (current.kind === 'dialog' && current.input?.singleLine && current.dismissible === false) activate('cancel');
+    if (current.kind === 'dialog' && current.input?.singleLine && current.dismissible === false) cancelDialog();
     else dismiss('escape');
     return;
   }
@@ -372,6 +412,14 @@ onMounted(() => {
   offConfig = bridge?.onConfig(applyConfig) ?? null;
   offShown = bridge?.onShown(show) ?? null;
   offHide = bridge?.onHide(hide) ?? null;
+  offDismissRequest = bridge?.onDismissRequest?.((payload) => {
+    if (config.value?.requestId !== payload.requestId) return;
+    dismiss(payload.reason);
+  }) ?? null;
+  offHostConfirmResult = bridge?.onHostConfirmResult?.((payload) => {
+    if (config.value?.requestId !== payload.requestId) return;
+    resolveDiscardAnnotation(payload.confirmed);
+  }) ?? null;
   bridge?.ready();
   window.addEventListener('keydown', onKeydown, true);
 });
@@ -386,6 +434,10 @@ onUnmounted(() => {
   offShown = null;
   offHide?.();
   offHide = null;
+  offDismissRequest?.();
+  offDismissRequest = null;
+  offHostConfirmResult?.();
+  offHostConfirmResult = null;
   window.removeEventListener('keydown', onKeydown, true);
 });
 </script>
@@ -397,7 +449,7 @@ onUnmounted(() => {
     :class="{
       'is-dialog': config?.kind === 'dialog',
       'is-popover': config?.kind === 'dialog' && config.anchor !== undefined,
-      'is-annotation-popover': config?.kind === 'dialog' && config.anchor !== undefined && config.annotation !== undefined,
+      'is-annotation-popover': config?.kind === 'dialog' && config.anchor !== undefined && config.annotation !== undefined && config.placementSource !== 'anchor',
       'is-presented': presented,
       'is-closing': closing,
     }"
@@ -456,7 +508,7 @@ onUnmounted(() => {
           :label="config.closeLabel"
           :tooltip="config.closeLabel"
           :disabled="config.loading"
-          @click="activate('cancel')"
+          @click="cancelDialog"
         >
           <Icon name="close" size="md" />
         </IconButton>
@@ -487,7 +539,7 @@ onUnmounted(() => {
       </div>
       <footer class="browser-overlay-dialog__foot">
         <Button v-if="config.auxiliary" size="md" variant="secondary" :disabled="config.loading || config.auxiliary.disabled" @click="activate('auxiliary')">{{ config.auxiliary.label }}</Button>
-        <Button v-if="!config.singleAction" class="browser-overlay-dialog__cancel" size="md" variant="secondary" :disabled="config.loading" @click="activate('cancel')">
+        <Button v-if="!config.singleAction" class="browser-overlay-dialog__cancel" size="md" variant="secondary" :disabled="config.loading" @click="cancelDialog">
           {{ config.cancelLabel }}
         </Button>
         <Button

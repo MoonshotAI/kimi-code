@@ -1,6 +1,6 @@
 import { bash, held, say } from '@moonshot-ai/testkit/model';
 
-import { expect, selfTest } from '../support/scenario';
+import { expect, observedMismatch, selfTest } from '../support/scenario';
 
 const GATED = "printf 'rea%s\\n' dy; while [ ! -f gate.txt ]; do sleep 0.1; done; printf 'don%s\\n' e";
 
@@ -32,7 +32,9 @@ selfTest('expectTaskPanel', {
         await expect(product.expectTaskPanel({ description: 'Run the slow build', output: ['ready'] })).rejects.toThrow('found no open tab');
         await product.openTask('Run the slow build');
         await expect(product.expectTaskPanel({ description: 'Run the slow', output: ['ready'] })).rejects.toThrow('found no open tab');
-        await expect(product.expectTaskPanel({ description: 'Run the slow build', output: ['ready', 'done'] })).rejects.toThrow('but the open tab shows ["ready"]');
+        await expect(
+          product.expectTaskPanel({ description: 'Run the slow build', output: ['ready', 'done'] }, { against: ['ready'] }),
+        ).rejects.toMatchObject(observedMismatch('but the open tab shows ["ready"]'));
         await product.expectTaskPanel({ description: 'Run the slow build', output: ['ready'] });
       },
     },

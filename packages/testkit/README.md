@@ -12,6 +12,7 @@ Shared test infrastructure for this repository: a protocol-level fake model, fak
 | `@moonshot-ai/testkit/vitest` | fixture definitions for `test.extend` and the network guard hooks |
 | `@moonshot-ai/testkit/vitest/preset` | `useIsolatedTestProcess` and `useNetworkGuard` alone, for setup files: every test file runs its setup, so this entry leaves out the KAP harness and the fake model |
 | `@moonshot-ai/testkit/vitest/global-setup` | `warmModuleGraph(project, entries)`, for a project's `globalSetup`: Vite transforms every module the entries reach, statically or dynamically, before any test file starts, so the first test that imports a large module graph does not spend its timeout waiting for transforms that every file shares. It runs no module code. It fails when an entry itself cannot be transformed, with Vite's own error as the cause, and skips the modules it reaches that cannot |
+| `@moonshot-ai/testkit/vitest/failures` | `checkReportedFailures()` checks errors a listener, UI or logger received even if its caller caught them |
 | `@moonshot-ai/testkit/vitest/timers` | `nextTimeout(ms)`, which resolves once the code under test schedules a `setTimeout` of exactly that delay, so a test on fake timers advances the clock only after the timer it means to fire exists; `holdTimeout(ms)`, which keeps that one timer from running until the test fires it and leaves every other timer real, for tests that also use real `fetch` |
 
 ## Writing a test
@@ -35,6 +36,12 @@ To try the tool-call example or run both suites, use these commands from the rep
 pnpm exec vitest run --reporter=agent tests/scenarios/conversation.test.ts -t 'runs a tool call'
 pnpm exec vitest run --reporter=agent packages/testkit tests/scenarios
 ```
+
+### Errors reported during a test
+
+Call `checkReportedFailures()` inside a test or its `beforeEach`. Pass the returned `report(operation, error)` to the error channel you own and keep its usual behavior. Register the listener's cleanup with `onTestFinished` after creating the check. Vitest runs these callbacks in reverse order, so teardown stays observable. Await the actual operation before the test returns.
+
+If a test deliberately triggers a failure, declare it with `expectFailure(operation, error)`. The check compares the reports in order, including the number of occurrences and the identity of each error object. For a text-only channel use the exact reported string. The helper does not replace console methods or classify unrelated output.
 
 ## Released session corpora
 
@@ -66,6 +73,8 @@ test('runs a tool and answers', async ({ kap, model }) => {
 Define `test` in the test file itself with `base.extend(...)`. The repository's `vitest/no-standalone-expect` lint rule recognizes only `extend` chains of vitest's own `test` in the same file, so a `test` imported from a helper module fails lint.
 
 The `model` fixture calls `model.verify()` after the test and prints a request summary on failure. The `kap` fixture runs verification before shutdown so an unreleased hold stays visible. It then stops the server and removes the temporary home. A fixture that owns another driver of the model, such as the engine harness's `testkitAgentFixtures()`, calls `verifyModelOnce(model)` before tearing that driver down; the `model` fixture then skips its own verification.
+
+Make assertions that need `kap` or `model` while the fixture is active. Teardown removes each instance from the Vitest task context so completed tests can release their servers and request histories. Failure hooks still print the saved diagnostics.
 
 With `verifyInvariants: true`, the `kap` fixture also calls `verifyKapInvariants(kap)` after a test that passed, then verifies the model again so a request sent while the sessions settle is checked too. It looks at every session the test created with `kap.createSession()` or `kap.fork()` or saw on a WebSocket, and fails the test when:
 
@@ -120,7 +129,7 @@ Failed KAP tests also print summaries of the most recent 32 WebSocket frames and
 
 Tool calls get deterministic ids, `call_<requestIndex>_<callIndex>`; `model.callId(r, c)` returns them.
 
-The model also answers the Kimi files API: `POST …/files` stores the upload and returns a ready file object with ID `file-<uploadIndex>`, and `GET …/files/<id>` returns it again. `model.uploads()` lists each upload's filename, purpose, content types and raw body. After `model.holdUploads()`, uploads stay open until the client gives up, and are then recorded as `aborted`.
+The model also answers the Kimi files API: `POST …/files` stores the upload and returns a ready file object with ID `file-<uploadIndex>`, and `GET …/files/<id>` returns it again. `model.uploads()` lists each upload's filename, purpose, content types and raw body. Use `await upload.fileBytes()` to read the binary file part without converting it to text. Match the upload ID to the URL in the model request first. After `model.holdUploads()`, uploads stay open until the client gives up, and are then recorded as `aborted`.
 
 When inspecting Google request history, use the IDs in `request.view.messages` to match results to calls. The view preserves explicit wire IDs. Each call with an omitted ID gets its own ID, and results with omitted IDs match pending calls of the same name in order.
 
@@ -223,7 +232,7 @@ For OpenAI chat completions, `request.texts('system')` returns the individual sy
 - `services.requests(endpoint?)` lists every request with its path, headers, `authorization`, the `accessToken` it carried (the bearer token, or the `x-api-key` header of a request without `authorization`) and parsed JSON. Once tokens count, a wrong bearer token gets 401, as described under Tokens. Client and resource configs also answer a request with no token, which the product sends before sign-in and for some configs after it.
 - `await services.reset()` releases held requests and waits until each one is answered as the earlier test scripted it. Then it forgets every scripted reply, hosted archive, hold, recorded request and feedback submission, so the next test starts from a blank service at the same address. It also forgets sign-ins and goes back to the token it started with. Feedback, upload and device codes and token pairs keep counting, so a late request from before the reset cannot reach a newer record. `useKimiServices()` calls `verify()` and then `reset()` after every test.
 
-`services.verify()` fails on an unexpected request, a device authorization without a `client_id`, a token request for an unknown or already used device code or with another grant, a sign-in page opened for an unknown user code, an approved sign-in whose token the product never collected, a token or refresh token the services never handed out, a model call without the `model` option, a title request with no scripted reply, a scripted title nobody asked for, a config request without a name, a scripted config nobody asked for (including one replaced before anyone asked for it), a scripted marketplace catalog nobody asked for, a published archive nobody downloaded, a request for an archive the test did not publish, a hold never reached or never released, an upload completed before its bytes reached storage, with the wrong etag or for an unknown upload, and a storage request that carried a token or used the wrong method. `packages/account/test/kimi-services-contract.test.ts` drives the real device sign-in, account and managed clients against these services, `packages/product/test/kimi-services-contract.test.ts` drives the real `ClientConfigClient` through both transports, and `packages/agent-core-v2/test/app/plugin/fake-marketplace-contract.test.ts` reads the catalog with the real marketplace client and installs an archive with the real plugin manager.
+`services.verify()` fails on an unexpected request, a device authorization without a `client_id`, a token request for an unknown or already used device code or with another grant, a sign-in page opened for an unknown user code, an approved sign-in whose token the product never collected, a token or refresh token the services never handed out, a model call without the `model` option, a title request with no scripted reply, a scripted title nobody asked for, a config request without a name, a scripted config nobody asked for (including one replaced before anyone asked for it), a scripted marketplace catalog nobody asked for, a published archive nobody downloaded, a request for an archive the test did not publish, a hold never reached or never released, an upload completed before its bytes reached storage, with the wrong etag or for an unknown upload, and a storage request that carried a token or used the wrong method. `packages/account/test/kimi-services-contract.test.ts` drives the real device sign-in, account and managed clients against these services, `packages/product/test/kimi-services-contract.test.ts` drives the real `ClientConfigClient` through both transports, and `packages/agent-core-v2/test/features/plugin/app/fake-marketplace-contract.test.ts` reads the catalog with the real marketplace client and installs an archive with the real plugin manager.
 
 ## The fake Remote Control relay
 

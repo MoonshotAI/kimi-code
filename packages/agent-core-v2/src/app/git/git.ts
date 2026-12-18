@@ -143,6 +143,7 @@ export interface GitStatusOptions {
   includeRepoOperation?: boolean;
   commitLimit?: number;
   includeRefs?: boolean;
+  includeStats?: boolean;
 }
 
 export interface FsGitStatusResponse {

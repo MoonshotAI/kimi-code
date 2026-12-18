@@ -88,7 +88,7 @@ export function visibleStackEntries(
 
 export type StackSizing = Pick<StackLayoutEntry, "basis" | "grow" | "shrink" | "minSize" | "maxSize">;
 
-function clampSize(size: number, entry: StackSizing): number {
+export function clampSize(size: number, entry: StackSizing): number {
 	const min = Math.max(0, Math.floor(entry.minSize ?? 0));
 	const max = Math.max(min, Math.floor(entry.maxSize ?? Number.MAX_SAFE_INTEGER));
 	return Math.max(min, Math.min(max, Math.max(0, Math.floor(size))));

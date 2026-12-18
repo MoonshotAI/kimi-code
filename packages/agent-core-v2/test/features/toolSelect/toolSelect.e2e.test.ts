@@ -6,7 +6,9 @@ import { call, say, type FakeModel, type ModelRequest } from '@moonshot-ai/testk
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import type { ExecutableTool, ToolExecution } from '#/tool/toolContract';
+import type { AgentCoreTool } from '#/agent/toolExecutor/toolExecutor';
+import { textToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
+import type { ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentStateService } from '#/agent/state/agentState';
@@ -17,9 +19,9 @@ import { toolSelectKey } from '#/features/toolSelect/toolSelectOps';
 import { IAgentUserToolService } from '#/agent/userTool/userTool';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
 import { McpOAuthService } from '#/mcpCore/oauth/service';
-import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
+import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
 import { IConfigService } from '#/app/config/config';
-import { MCP_SECTION } from '#/app/mcpConfig/configSection';
+import { MCP_SECTION } from '#/features/mcp/app/mcpConfig/configSection';
 import '#/features/toolSelect/tools/select-tools/selectToolsTool';
 
 import {
@@ -74,7 +76,7 @@ const DISCLOSURE_CAPABILITIES = {
   dynamically_loaded_tools: true,
 } as const;
 
-class StubMcpTool implements ExecutableTool<Record<string, unknown>> {
+class StubMcpTool implements AgentCoreTool<Record<string, unknown>> {
   description: string;
   readonly parameters: Record<string, unknown> = {
     type: 'object',
@@ -87,15 +89,13 @@ class StubMcpTool implements ExecutableTool<Record<string, unknown>> {
     this.description = `${name} desc`;
   }
 
-  resolveExecution(): ToolExecution {
-    return {
-      description: `stub ${this.name}`,
-      approvalRule: this.name,
-      execute: async () => {
-        this.calls += 1;
-        return { output: 'mcp ok' };
-      },
-    };
+  prepare(): ToolPreparation<AgentToolPrepared> {
+    return { type: 'execute', prepared: { description: `stub ${this.name}`, approvalRule: this.name } };
+  }
+
+  execute(): ToolReturn {
+    this.calls += 1;
+    return textToolReturn('mcp ok');
   }
 }
 
@@ -560,9 +560,8 @@ describe('progressive tool disclosure end-to-end', () => {
       expect(historical).toHaveLength(1);
       expect(historical[0]?.description).toBe(`${inlineName} desc`);
     }
-    expect(viewText(beforeInlineCall)).toContain('has an updated description');
-    expect(viewText(beforeInlineCall)).toContain(`${inlineName} updated desc`);
-    expect(viewText(beforeInlineCall)).not.toContain('not applied in this session');
+    expect(viewText(beforeInlineCall)).not.toContain('has an updated description');
+    expect(viewText(beforeInlineCall)).not.toContain(`${inlineName} updated desc`);
     expect(previousRegistry.resolve(inlineName)).toBe(updatedInlineTool);
     const currentInlineSchema = previousToolSelect.shapeTools(previousRegistry.list())
       .find((tool) => tool.name === inlineName);
@@ -570,7 +569,7 @@ describe('progressive tool disclosure end-to-end', () => {
     expect(currentInlineSchema).not.toHaveProperty('deferred');
     expect(previousLoop.history().filter(
       (message) => message.origin?.kind === 'injection' && message.origin.variant === 'tool_update_pending',
-    )).toHaveLength(1);
+    )).toHaveLength(0);
 
     const addedWire = priorCalls[5]!;
     const removedWire = priorCalls[6]!;

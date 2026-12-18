@@ -1,13 +1,24 @@
 <script setup lang="ts">
+import { onBeforeUnmount, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { emptyModelRow, type ModelRow } from '@moonshot-ai/app-core/lib';
+import type { AppCatalogModel } from '@moonshot-ai/app-core/api';
+import {
+  applyCatalogDefaults,
+  emptyModelRow,
+  findCatalogModel,
+  type ModelRow,
+} from '@moonshot-ai/app-core/lib';
 import { Button, Icon, IconButton, Input } from '@moonshot-ai/app-ui';
+import ProviderModelAdvancedDialog from './ProviderModelAdvancedDialog.vue';
 
-withDefaults(
+const CATALOG_FILL_DELAY_MS = 300;
+
+const props = withDefaults(
   defineProps<{
     managed?: boolean;
+    catalogModels?: readonly AppCatalogModel[];
   }>(),
-  { managed: false },
+  { managed: false, catalogModels: () => [] },
 );
 
 const rows = defineModel<ModelRow[]>({ required: true });
@@ -16,12 +27,14 @@ const emit = defineEmits<{ change: [] }>();
 const { t } = useI18n();
 
 const rowKeys = new WeakMap<ModelRow, number>();
+const freshRows = new WeakSet<ModelRow>();
 let rowKeySeq = 0;
 function rowKey(row: ModelRow): number {
   let key = rowKeys.get(row);
   if (key === undefined) {
     key = ++rowKeySeq;
     rowKeys.set(row, key);
+    if (row.model.trim() === '') freshRows.add(row);
   }
   return key;
 }
@@ -34,6 +47,62 @@ function addRow(): void {
 function removeRow(row: ModelRow): void {
   if (rows.value.length <= 1) return;
   rows.value = rows.value.filter((item) => item !== row);
+  emit('change');
+}
+
+const fillTimers = new Map<ModelRow, ReturnType<typeof setTimeout>>();
+
+function fillFromCatalog(row: ModelRow): void {
+  const match = findCatalogModel(props.catalogModels, row.model);
+  if (match === undefined) return;
+  Object.assign(row, applyCatalogDefaults(row, match, { capabilities: freshRows.has(row) }));
+}
+
+function cancelFill(row: ModelRow): boolean {
+  const pending = fillTimers.get(row);
+  if (pending === undefined) return false;
+  clearTimeout(pending);
+  fillTimers.delete(row);
+  return true;
+}
+
+function onModelInput(row: ModelRow): void {
+  emit('change');
+  cancelFill(row);
+  fillTimers.set(
+    row,
+    setTimeout(() => {
+      fillTimers.delete(row);
+      fillFromCatalog(row);
+    }, CATALOG_FILL_DELAY_MS),
+  );
+}
+
+onBeforeUnmount(() => {
+  for (const timer of fillTimers.values()) clearTimeout(timer);
+  fillTimers.clear();
+});
+
+const editingRow = ref<ModelRow | null>(null);
+
+function openAdvanced(row: ModelRow): void {
+  if (cancelFill(row)) fillFromCatalog(row);
+  editingRow.value = row;
+}
+
+function closeAdvanced(): void {
+  editingRow.value = null;
+}
+
+function confirmAdvanced(
+  patch: Pick<ModelRow, 'model' | 'maxContextSize' | 'maxOutputSize' | 'supportEfforts' | 'capabilities'>,
+): void {
+  const row = editingRow.value;
+  if (row === null) return;
+  cancelFill(row);
+  Object.assign(row, patch);
+  freshRows.delete(row);
+  editingRow.value = null;
   emit('change');
 }
 </script>
@@ -54,7 +123,7 @@ function removeRow(row: ModelRow): void {
         :disabled="managed"
         autocomplete="off"
         spellcheck="false"
-        @input="emit('change')"
+        @input="onModelInput(row)"
       />
       <Input
         v-model="row.maxContextSize"
@@ -75,16 +144,25 @@ function removeRow(row: ModelRow): void {
         spellcheck="false"
         @input="emit('change')"
       />
-      <IconButton
-        v-if="!managed"
-        size="sm"
-        :label="t('providers.removeModel')"
-        :tooltip="t('providers.removeModel')"
-        :disabled="rows.length <= 1"
-        @click="removeRow(row)"
-      >
-        <Icon name="trash" size="sm" />
-      </IconButton>
+      <span v-if="!managed" class="pmt-actions">
+        <IconButton
+          size="sm"
+          :label="t('providers.advanced.button')"
+          :tooltip="t('providers.advanced.button')"
+          @click="openAdvanced(row)"
+        >
+          <Icon name="sliders" size="sm" />
+        </IconButton>
+        <IconButton
+          size="sm"
+          :label="t('providers.removeModel')"
+          :tooltip="t('providers.removeModel')"
+          :disabled="rows.length <= 1"
+          @click="removeRow(row)"
+        >
+          <Icon name="trash" size="sm" />
+        </IconButton>
+      </span>
       <span v-else />
     </div>
     <div v-if="!managed">
@@ -93,6 +171,12 @@ function removeRow(row: ModelRow): void {
         {{ t('providers.addModel') }}
       </Button>
     </div>
+    <ProviderModelAdvancedDialog
+      :open="editingRow !== null"
+      :row="editingRow"
+      @close="closeAdvanced"
+      @confirm="confirmAdvanced"
+    />
   </div>
 </template>
 
@@ -107,6 +191,11 @@ function removeRow(row: ModelRow): void {
 .pmt-head {
   font-size: var(--text-xs);
   color: var(--color-text-muted);
+}
+.pmt-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
 }
 .req { color: var(--color-danger); }
 

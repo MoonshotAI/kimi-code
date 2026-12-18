@@ -54,7 +54,7 @@ describe('business system prompt response', () => {
   it.each([
     { enabled: false, system_prompt: 'disabled' },
     { enabled: true, system_prompt: ' \n\t ' },
-  ])('treats disabled or blank config as a successful empty value', (config) => {
+  ])('treats disabled or blank config as a successful empty value (enabled=$enabled)', (config) => {
     expect(parseBusinessSystemPromptResponse({
       name: BUSINESS_SYSTEM_PROMPT_CONFIG_NAME,
       config,

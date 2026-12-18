@@ -11,6 +11,7 @@ export default {
   compactContext: 'Compact context',
   compactingContext: 'Compacting…',
   compactQueued: 'Queued',
+  cancelQueuedCompact: 'Cancel compaction scheduled after this turn',
   viewDetails: 'View details',
   usedLabel: 'Used',
   usedPercent: '{pct}% used',

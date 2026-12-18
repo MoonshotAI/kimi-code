@@ -3,7 +3,7 @@ import { createApp, h, nextTick, type App, type Component } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
-import { setKimiClientDeps, resetKimiClientDeps, initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
+import { setKimiClientDeps, resetKimiClientDeps, initClientApi, resetClientApi, startKimiClient } from '@moonshot-ai/app-client/client';
 import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 import { useAppDialogs } from '@moonshot-ai/app-client/composables';
 import { hostsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
@@ -22,11 +22,14 @@ function mount(component: Component, hostId: string): void {
   app.mount(host);
 }
 
+let stopClient: () => void;
+
 beforeEach(() => {
   initClientApi(createFakeKimiWebApi({ deviceApi: () => createFakeKimiWebApi() }));
   setKimiClientDeps({
     t: (key) => key,
   });
+  stopClient = startKimiClient();
   host = document.createElement('div');
   document.body.append(host);
   const store = hostsStore();
@@ -39,6 +42,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  stopClient();
   app?.unmount();
   app = undefined;
   host.remove();

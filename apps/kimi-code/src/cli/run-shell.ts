@@ -13,6 +13,7 @@ import {
   flushTelemetry,
   setCrashPhase,
   setTelemetryContext,
+  setTelemetryIdentity,
   shutdownTelemetry,
   track,
   withTelemetryContext,
@@ -71,6 +72,7 @@ export async function runShell(
     track,
     withContext: withTelemetryContext,
     setContext: setTelemetryContext,
+    setIdentity: setTelemetryIdentity,
     flush: () => flushTelemetry(),
   };
   let tui!: KimiTUI;

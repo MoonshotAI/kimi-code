@@ -68,10 +68,9 @@ describe('Switch', () => {
     expect(style).toMatch(/\.ui-switch--lg\s*\{[^}]*--ui-switch-thumb:\s*20px;/);
   });
 
-  it('uses neutral label and fill tokens instead of brand accent or borders', () => {
+  it('uses KMBlue for the on track and F3 fill for the off track without borders', () => {
     expect(style).toContain('background: var(--color-fill-3);');
-    expect(style).toMatch(/\.ui-switch\.is-on\s*\{\s*background:\s*var\(--color-text\);\s*\}/);
-    expect(style).not.toContain('var(--color-accent)');
+    expect(style).toMatch(/\.ui-switch\.is-on\s*\{\s*background:\s*var\(--color-accent\);\s*\}/);
     expect(style).not.toContain('var(--color-line-strong)');
   });
 
@@ -82,10 +81,10 @@ describe('Switch', () => {
     expect(style).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.ui-switch,\s*\.ui-switch__thumb\s*\{\s*transition:\s*none;\s*\}\s*\}/);
   });
 
-  it('dims off-disabled switches to 40% and uses the F2 track with the DS disabled thumb for on-disabled switches', () => {
+  it('dims off-disabled switches to 40% and uses a 40% KMBlue track with the DS disabled thumb for on-disabled switches', () => {
     const tokens = readFileSync(resolve(__dirname, '../src/style.css'), 'utf8');
     expect(style).toMatch(/\.ui-switch\.is-disabled\s*\{\s*opacity:\s*0\.4;\s*\}/);
-    expect(style).toMatch(/\.ui-switch\.is-on\.is-disabled\s*\{[^}]*opacity:\s*1;[^}]*background:\s*var\(--color-fill-2\);/);
+    expect(style).toMatch(/\.ui-switch\.is-on\.is-disabled\s*\{[^}]*opacity:\s*1;[^}]*background:\s*color-mix\(in srgb, var\(--color-accent\) 40%, transparent\);/);
     expect(style).toMatch(/\.ui-switch\.is-on\.is-disabled \.ui-switch__thumb\s*\{\s*background:\s*var\(--color-switch-thumb-disabled\);\s*\}/);
     expect(tokens).toContain('--color-switch-thumb-disabled: light-dark(#ffffff, rgba(255, 255, 255, 0.4));');
   });

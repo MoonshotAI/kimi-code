@@ -71,6 +71,10 @@ export class SelectList implements Component {
 		this.selectedIndex = Math.max(0, Math.min(index, this.filteredItems.length - 1));
 	}
 
+	getSelectedIndex(): number {
+		return this.selectedIndex;
+	}
+
 	invalidate(): void {
 		// No cached state to invalidate currently
 	}

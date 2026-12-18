@@ -1,7 +1,7 @@
 import type { KimiErrorPayload } from '#/_base/errors/serialize';
 import { placeToolCall, recordedToolCall, type LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import type { CompactionResult } from '#/agent/fullCompaction/types';
+import type { CompactionResult } from '#/features/compaction/types';
 import type { PermissionApprovalResultRecord } from '#/agent/permissionRules/permissionRules';
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import type { AgentConfigUpdateData } from '#/agent/profile/profile';

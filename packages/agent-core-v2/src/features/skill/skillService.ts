@@ -21,15 +21,11 @@ import { visibilityClientKind } from '#/app/clientKind/clientKind';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
-import { applyPromptMetadataUpdate } from '#/session/sessionMetadata/promptMetadata';
+import { recordPromptVisibility } from '#/session/sessionMetadata/promptMetadata';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 
 import { isUserActivatableSkillType, type SkillDefinition } from './catalog/types';
-import {
-  promptMetadataTextFromBundledSkills,
-  promptMetadataTextFromSkill,
-  renderUserSlashSkillPrompt,
-} from './prompt';
+import { renderUserSlashSkillPrompt } from './prompt';
 import { ISessionSkillCatalog } from './session/skillCatalog';
 import type {
   PromptSkillActivation,
@@ -125,17 +121,6 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
     if (turn.id === undefined) {
       throw new Error2(ErrorCodes.INTERNAL, 'Skill activation turn ended before it started');
     }
-    if (this.scopeContext.agentContext.agentId === MAIN_AGENT_ID) {
-      await applyPromptMetadataUpdate(
-        {
-          metadata: this.metadata,
-          eventService: this.eventService,
-          sessionId: this.sessionContext.sessionId,
-          clientKind: visibilityClientKind(this.bootstrap.clientKind),
-        },
-        promptMetadataTextFromSkill(input),
-      );
-    }
     return { turn_id: turn.id };
   }
 
@@ -188,17 +173,6 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
       const catalog = this.catalog;
       await catalog.ready;
       const prepared = input.skills.map((skill) => this.prepareBundled(skill));
-      if (this.scopeContext.agentContext.agentId === MAIN_AGENT_ID) {
-        await applyPromptMetadataUpdate(
-          {
-            metadata: this.metadata,
-            eventService: this.eventService,
-            sessionId: this.sessionContext.sessionId,
-            clientKind: visibilityClientKind(this.bootstrap.clientKind),
-          },
-          promptMetadataTextFromBundledSkills(input),
-        );
-      }
       for (const activation of prepared) {
         void this.recordActivation(activation.origin);
       }
@@ -217,13 +191,14 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
           } as PromptOrigin,
         },
       };
-      const { id } = steerable ? this.loop.sendNow(submission) : this.loop.submit(submission);
+      const { id, acceptedAs } = steerable ? this.loop.sendNow(submission) : this.loop.submit(submission);
+      this.recordPromptVisibility();
       if (admission.cancellation !== undefined) this.loop.cancel({ promptId: id }, admission.cancellation);
       return {
         id,
         prepared,
-        steerable,
-        queued: !steerable && (status.state === 'running' || status.paused || status.queue.length > 0),
+        steerable: acceptedAs === 'steer',
+        queued: acceptedAs === 'queue',
       };
     } finally {
       admission.dispose();
@@ -345,7 +320,18 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
       attributes: { promptId, origin },
     };
     const { id } = running ? this.loop.sendNow(submission) : this.loop.submit(submission);
+    this.recordPromptVisibility();
     return this.loop.waitPrompt(id, 'launched');
+  }
+
+  private recordPromptVisibility(): void {
+    if (this.scopeContext.agentContext.agentId !== MAIN_AGENT_ID) return;
+    void recordPromptVisibility({
+      metadata: this.metadata,
+      eventService: this.eventService,
+      sessionId: this.sessionContext.sessionId,
+      clientKind: visibilityClientKind(this.bootstrap.clientKind),
+    });
   }
 
   private renderSkillPrompt(skill: SkillDefinition, rawArgs: string): string {

@@ -60,8 +60,11 @@ export function retryRawReason(retry: ChatTurnRetry): string {
 export function retryTooltipText(retry: ChatTurnRetry, t: Translate): string {
   const name = retry.errorName?.trim() || 'error';
   const header = retry.statusCode ? `${name} · HTTP ${retry.statusCode}` : name;
-  const detail = cleanRetryErrorMessage(retry.errorMessage, retry.statusCode) || t('conversation.retryNoDetail');
-  const delayMs = Math.max(0, Math.round(retry.delayMs ?? 0));
-  const attempt = t('conversation.retryAttemptDetail', { n: retry.nextAttempt, max: retry.maxAttempts, delayMs });
-  return `${header}\n${detail}\n${attempt}`;
+  const detail = cleanRetryErrorMessage(retry.errorMessage, retry.statusCode);
+  const secs = Math.ceil(Math.max(0, retry.delayMs ?? 0) / 1000);
+  const attempt =
+    secs > 0
+      ? t('conversation.retryAttemptDetail', { n: retry.nextAttempt, max: retry.maxAttempts, secs })
+      : t('conversation.retrySending');
+  return [header, detail, attempt].filter(Boolean).join('\n');
 }

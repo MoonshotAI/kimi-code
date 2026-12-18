@@ -47,6 +47,7 @@ export default {
   operationFailedMessage: 'The last operation did not finish. Try again later.',
   operationFailedTitle: 'Operation failed',
   promptFailedMessage: "The message couldn't start. A hook or attachment may have failed. Check them and send again",
+  promptTooLargeMessage: 'The message exceeds the {limit} limit. Shorten it and send again, or save the long text to a file and attach it',
   providerRefreshFailedMessage: '{provider}: {reason}',
   providerRefreshFailedTitle: 'Model refresh failed',
   sendFailedTitle: 'Send failed',

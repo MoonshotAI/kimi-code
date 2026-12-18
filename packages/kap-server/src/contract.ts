@@ -36,6 +36,7 @@ export * from './protocol/rest-session-rating';
 export * from './protocol/rest-skill';
 export * from './protocol/rest-tool';
 export * from './protocol/rest-ui-preferences';
+export * from './protocol/rest-url-metadata';
 export * from './protocol/rest-workspace';
 export * from './protocol/rest-workspace-fs';
 export * from './protocol/rest-worktree';

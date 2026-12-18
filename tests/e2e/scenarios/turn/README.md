@@ -17,6 +17,7 @@ ACP 上编辑器在一个回合里只能发一个 `session/prompt`，所以排�
 | `stop-in-hook-then-steer-and-restart` | 在 `UserPromptSubmit` hook 运行期停止并撤回首问后，下一问中途插话再重启：被撤回的提示不进任何请求，插话与重启后的转录一致 | #5831（477 C09b / C11b） | 契约：撤回回合复用编号、插话只进当前回合；ACP 排除是协议不支持插话 |
 | `blocked-prompt-allows-compact-and-carries-reminder` | 提示被 `UserPromptSubmit` hook 拦截后手动压缩不报忙，拦截产生的提醒随压缩请求送出，下一问正常回答 | #5831（守 #5241 / #5518） | 契约：held 提醒不算待处理工作，压缩前先冲刷进历史。TUI 排除是驱动缺口：`turnOver()` 只认完成/停止/失败状态行，认不出无模型回复的 hook 拦截回合 |
 | `queued-messages-run-in-order` | 回合中排队的两条消息，在回合结束后按顺序各作为一个新回合发出 | #5373 | 契约：顺序和「各一回合」 |
+| `queued-message-can-steer-after-a-page-refresh` | Web 回复中排队一条消息，刷新页面再将它转为插话。原请求中止，插话生效，追问时不能再执行一遍 | 延伸 #6042 的队列恢复与 #5623 的插话 | 契约。刷新时服务进程保持运行。按消息在界面和模型历史里的出现次数检查 |
 | `queued-message-is-steered-into-the-running-turn` | 把排队的消息改成插话后，它进入正在跑的回合，跟在命令结果后面 | #5623，迁自旧 Desktop journey | 契约 |
 | `steer-reaches-the-running-turn` | 模型输出时插话：这次请求被中止，带着插话重发；命令运行时插话：不中止，插话排在工具结果后面随下一次请求送出 | #5373 | 契约：两种时机的处理方式。插话早到、晚到两种时序都合法，剧本两种都接受 |
 | `steer-twice-while-thinking` | 模型思考时连续插话两次，每条提示和最终回复都只出现一次，重启后也是 | #5423，迁自 P0 journey | 契约：恰好一次。被中止的思考不进上下文是现状 |

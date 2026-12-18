@@ -36,15 +36,15 @@ import type {
   McpServerLocator,
   McpServerTestResult,
   McpServerTestTarget,
-} from '@moonshot-ai/agent-core-v2/app/mcpManagement/mcpManagement';
+} from '@moonshot-ai/agent-core-v2/features/mcp/app/mcpManagement/mcpManagement';
 import type {
   McpRegistryPluginOrigin,
   McpRegistryQuery,
   McpServerSource,
-} from '@moonshot-ai/agent-core-v2/app/mcpRegistry/mcpRegistry';
+} from '@moonshot-ai/agent-core-v2/features/mcp/app/mcpRegistry/mcpRegistry';
 import type { McpServerConfig } from '@moonshot-ai/agent-core-v2/mcpCore/config-schema';
 import type { McpServerConfigView } from '@moonshot-ai/agent-core-v2/mcpCore/configView';
-import type { FullCompactionInput } from '@moonshot-ai/agent-core-v2/agent/fullCompaction/fullCompaction';
+import type { FullCompactionInput } from '@moonshot-ai/agent-core-v2/features/compaction/fullCompaction';
 import type { ISessionScopeHandle } from '@moonshot-ai/agent-core-v2/_base/di/scope';
 import type {
   CreateChildSessionOptions,
@@ -117,7 +117,7 @@ import type {
   RemovePluginInput,
   SetPluginEnabledInput,
   SetPluginMcpServerEnabledInput,
-} from '@moonshot-ai/agent-core-v2/app/plugin/plugin';
+} from '@moonshot-ai/agent-core-v2/features/plugin/app/plugin';
 import type {
   PluginCommandDef,
   PluginDiagnostic,
@@ -128,7 +128,7 @@ import type {
   PluginSummary,
   PluginUpdateStatus,
   ReloadSummary,
-} from '@moonshot-ai/agent-core-v2/app/plugin/types';
+} from '@moonshot-ai/agent-core-v2/features/plugin/app/types';
 import type { ProviderConfig } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/provider/provider';
 import type {
   SessionListQuery,
@@ -144,13 +144,13 @@ import type {
   CompactionCancelledEvent,
   CompactionCompletedEvent,
   CompactionStartedEvent,
-} from '@moonshot-ai/agent-core-v2/agent/fullCompaction/compactionOps';
+} from '@moonshot-ai/agent-core-v2/features/compaction/compactionOps';
 import type { TurnEndedEvent } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import type {
   PromptAbortedEvent,
   PromptCompletedEvent,
 } from '@moonshot-ai/agent-core-v2/agent/prompt/promptEvents';
-import type { TaskInfo } from '@moonshot-ai/agent-core-v2/agent/task/types';
+import type { TaskInfo } from '@moonshot-ai/agent-core-v2/features/task/agent/types';
 import type {
   ToolCallDeltaEvent,
   ToolCallStartedEvent,

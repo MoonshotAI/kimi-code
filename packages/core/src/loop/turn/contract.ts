@@ -149,4 +149,6 @@ export interface TurnStep {
   llm?: LlmOutcome;
   ending?: Promise<StepEndingRun>;
   outcome?: StepOutcome;
+  stopTurn?: boolean;
+  stopTurnReason?: string;
 }

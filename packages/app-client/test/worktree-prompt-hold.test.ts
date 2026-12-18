@@ -22,6 +22,7 @@ import { modeStore } from '../src/stores/mode';
 import { useNewSessionEnvironment } from '../src/composables/useNewSessionEnvironment';
 import { permissionsStore } from '../src/stores/permissions';
 import { promptStore } from '../src/stores/prompt';
+import { sessionShellStore } from '../src/stores/sessionShell';
 import { sessionsStore } from '../src/stores/sessions';
 import { warningsStore } from '../src/stores/warnings';
 import { workspacesStore } from '../src/stores/workspaces';
@@ -139,23 +140,7 @@ async function createRig(options: { worktree?: boolean } = {}) {
   initClientApi(createFakeKimiWebApi(api as never));
   setKimiClientDeps({ t: (key) => key });
 
-  const rawState = {
-    get sessions() {
-      return sessionsStore().sessions;
-    },
-    set sessions(next: AppSession[]) {
-      sessionsStore().setSessions(next);
-    },
-    get activeSessionId() {
-      return sessionsStore().activeSessionId;
-    },
-    set activeSessionId(next: string | undefined) {
-      sessionsStore().setActiveSessionId(next);
-    },
-    sessionLoading: false,
-    gitStatusBySession: {},
-    goalBySession: {},
-  };
+  sessionShellStore().sessionLoading = false;
   const modelProvider = {
     skillsBySession: ref({}),
     loadSkillsForSession: vi.fn(),
@@ -191,7 +176,7 @@ async function createRig(options: { worktree?: boolean } = {}) {
     await useNewSessionEnvironment().ensureBranches('workspace');
   }
 
-  return { api, modelProvider, ws: createWorkspaceRig(rawState as never, deps as never) };
+  return { api, modelProvider, ws: createWorkspaceRig(deps as never) };
 }
 
 describe('worktree first-prompt hold', () => {

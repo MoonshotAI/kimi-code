@@ -10,12 +10,19 @@ import { parseAnsiLine } from "../src/dom/ansi-line.ts";
 import { TuiDocument } from "../src/dom/document.ts";
 import { CellCanvas, type PaintContext } from "../src/dom/element.ts";
 import { LegacyComponentBridge } from "../src/dom/legacy-bridge.ts";
-import { type LayoutBox, type LayoutFrame, type LayoutRenderCache, renderLayoutFrame } from "../src/layout.ts";
+import {
+	type LayoutBox,
+	type LayoutFrame,
+	type LayoutRenderCache,
+	paintBox,
+	renderLayoutFrame,
+} from "../src/layout.ts";
 import { getLayoutNode } from "../src/layout-node.ts";
 import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
 import {
 	type Component,
 	CURSOR_MARKER,
+	type OverlayBounds,
 	type OverlayOptions,
 	renderFakeCursor,
 	type TuiBase,
@@ -298,44 +305,101 @@ function cursorOutput(writes: readonly string[]): CursorOutput {
 	};
 }
 
-function cellDiffers(a: VirtualTerminalCell, b: VirtualTerminalCell): boolean {
-	return (
+function showsOnlyBackground(cell: VirtualTerminalCell): boolean {
+	return cell.chars === " " && !cell.inverse && !cell.underline && !cell.strikethrough;
+}
+
+function cellsLookDifferent(a: VirtualTerminalCell, b: VirtualTerminalCell): boolean {
+	if (
 		a.chars !== b.chars ||
 		a.width !== b.width ||
-		a.fgMode !== b.fgMode ||
-		a.fg !== b.fg ||
 		a.bgMode !== b.bgMode ||
 		a.bg !== b.bg ||
+		a.inverse !== b.inverse ||
+		a.underline !== b.underline ||
+		a.strikethrough !== b.strikethrough
+	) {
+		return true;
+	}
+	if (showsOnlyBackground(a)) return false;
+	return (
+		a.fgMode !== b.fgMode ||
+		a.fg !== b.fg ||
 		a.bold !== b.bold ||
 		a.dim !== b.dim ||
 		a.italic !== b.italic ||
-		a.underline !== b.underline ||
 		a.blink !== b.blink ||
-		a.inverse !== b.inverse ||
-		a.invisible !== b.invisible ||
-		a.strikethrough !== b.strikethrough
+		a.invisible !== b.invisible
 	);
 }
 
-async function compare(alt: Run, dom: Run, where: string): Promise<void> {
+type Cells = VirtualTerminalCell[][];
+
+const BLANK_CELL: VirtualTerminalCell = {
+	chars: " ",
+	width: 1,
+	fgMode: 0,
+	fg: -1,
+	bgMode: 0,
+	bg: -1,
+	bold: false,
+	dim: false,
+	italic: false,
+	underline: false,
+	blink: false,
+	inverse: false,
+	invisible: false,
+	strikethrough: false,
+};
+
+function cellsOf(terminal: RecordingTerminal): Cells {
+	return Array.from({ length: terminal.rows }, (_, y) =>
+		Array.from({ length: terminal.columns }, (_, x) => terminal.getCell(x, y)),
+	);
+}
+
+function halfOfCutWideChar(cell: VirtualTerminalCell): VirtualTerminalCell {
+	return { ...cell, chars: " ", width: 1 };
+}
+
+function domCellsWithOverlay(before: Cells, altWithOverlay: Cells, bounds: OverlayBounds): Cells {
+	const contentOffset = Math.max(0, bounds.row + bounds.height - before.length);
+	const right = bounds.col + bounds.width;
+	return altWithOverlay.map((cells, y) => {
+		const covered = y >= bounds.row && y < bounds.row + bounds.height;
+		const row = before[y + contentOffset];
+		return cells.map((cell, x) => {
+			if (covered && x >= bounds.col && x < right) return cell;
+			const content = row?.[x] ?? BLANK_CELL;
+			if (covered && x === bounds.col - 1 && content.width === 2) return halfOfCutWideChar(content);
+			if (covered && x === right && content.width === 0) return halfOfCutWideChar(row![x - 1]!);
+			return content;
+		});
+	});
+}
+
+function screenText(cells: Cells): string[] {
+	return cells.map((row) => row.map((cell) => cell.chars).join("").trimEnd());
+}
+
+async function compare(
+	alt: Run,
+	dom: Run,
+	where: string,
+	expect: (cells: Cells) => Cells = (cells) => cells,
+): Promise<void> {
 	await alt.terminal.flush();
 	await dom.terminal.flush();
-	const expectedText = alt.terminal.getViewport().map((line) => line.trimEnd());
-	assert.deepStrictEqual(
-		dom.terminal.getViewport().map((line) => line.trimEnd()),
-		expectedText,
-		`${where}: screen text`,
-	);
-	const { columns, rows } = alt.terminal;
-	for (let y = 0; y < rows; y++) {
-		for (let x = 0; x < columns; x++) {
-			const expected = alt.terminal.getCell(x, y);
-			const actual = dom.terminal.getCell(x, y);
-			if (cellDiffers(expected, actual)) {
-				assert.deepStrictEqual(actual, expected, `${where}: cell ${x},${y}`);
+	const expected = expect(cellsOf(alt.terminal));
+	const actual = cellsOf(dom.terminal);
+	assert.deepStrictEqual(screenText(actual), screenText(expected), `${where}: screen text`);
+	expected.forEach((cells, y) => {
+		cells.forEach((cell, x) => {
+			if (cellsLookDifferent(cell, actual[y]![x]!)) {
+				assert.deepStrictEqual(actual[y]![x], cell, `${where}: cell ${x},${y}`);
 			}
-		}
-	}
+		});
+	});
 	const cursor = cursorOutput(alt.terminal.writes);
 	assert.deepStrictEqual(cursorOutput(dom.terminal.writes), cursor, `${where}: cursor output`);
 	if (cursor.row !== null) {
@@ -389,13 +453,17 @@ async function compareTree(seed: number, tree: number): Promise<void> {
 	await compare(alt, dom, `${label} after scrolling`);
 
 	if (alt.tree.overlay) {
+		const before = cellsOf(alt.terminal);
 		const handles = runs.map((run) => {
 			const overlay = run.tree.overlay!;
 			const handle = run.tui.showOverlay(overlay.component, overlay.options);
 			run.tui.renderNow();
 			return handle;
 		});
-		await compare(alt, dom, `${label} with an overlay`);
+		const bounds = handles[0]!.getBounds();
+		await compare(alt, dom, `${label} with an overlay`, (cells) =>
+			bounds ? domCellsWithOverlay(before, cells, bounds) : cells,
+		);
 		for (const [index, handle] of handles.entries()) {
 			handle.hide();
 			runs[index]!.tui.renderNow();
@@ -827,6 +895,55 @@ describe("TuiDomScreen component bridge", () => {
 		tui.stop();
 	});
 
+	it("draws overlays over the elements the host added itself", async () => {
+		const tui = new TestTui(12, 3);
+		await tui.start();
+		tui.document.root.append(new TextCanvas("native text"));
+		tui.host.setLayoutRoot(new Text("legacy", 0, 0));
+		tui.host.showOverlay(new Text("OVER\nOVER", 0, 0), { row: 0, col: 2, width: 4 });
+		assert.deepStrictEqual(await tui.draw(), ["naOVER text", "leOVER", ""]);
+		tui.stop();
+	});
+
+	it("keeps the text right of an overlay in place when the overlay cuts wide characters", async () => {
+		const tui = new TestTui(10, 1);
+		await tui.start();
+		tui.host.setLayoutRoot(new Text("你好世界", 0, 0));
+		tui.host.showOverlay(new Text("XX", 0, 0), { row: 0, col: 3, width: 2 });
+		assert.deepStrictEqual(await tui.draw(), ["你 XX 界"]);
+		tui.stop();
+	});
+
+	it("keeps the background of a wide character cut at the screen edge under a scroll bar, as TuiAltScreen does", async () => {
+		const cells: VirtualTerminalCell[] = [];
+		for (const host of ["alt", "dom"] as const) {
+			const terminal = new RecordingTerminal(6, 2, { matchVisibleWidth: true });
+			const tui: Host = host === "alt" ? new TuiAltScreen(terminal) : new TuiDomScreen(terminal);
+			const lines = ["x", "\x1b[44mabcde中\x1b[0m", "y"];
+			const view = new ScrollView({ render: () => lines, invalidate: () => {} }, { scrollbar: "auto" });
+			tui.setLayoutRoot(view);
+			tui.start();
+			tui.renderNow();
+			view.scrollBy(1);
+			tui.renderNow();
+			await terminal.flush();
+			cells.push(terminal.getCell(5, 0));
+			tui.stop();
+		}
+		assert.strictEqual(cells[0]?.bg, 4);
+		assert.deepStrictEqual(cells[1], cells[0]);
+	});
+
+	it("draws a scroll bar without erasing the elements the host added to its left", async () => {
+		const tui = new TestTui(12, 3);
+		await tui.start();
+		tui.document.root.style.flexDirection = "row";
+		tui.document.root.append(new TextCanvas("left"));
+		tui.host.setLayoutRoot(new ScrollView(new Text("1\n2\n3\n4\n5\n6", 0, 0), { scrollbar: "always" }));
+		assert.deepStrictEqual(await tui.draw(), ["left1      ┃", "    2      ┃", "    3      │"]);
+		tui.stop();
+	});
+
 	it("renders each component as often, at the same widths and in the same order, as TuiAltScreen", async () => {
 		const alt = createCountedRun("alt", 12, 6);
 		const dom = createCountedRun("dom", 12, 6);
@@ -910,7 +1027,7 @@ describe("TuiDomScreen component bridge", () => {
 		assert.deepStrictEqual(screens.dom, expected);
 	});
 
-	it("draws random legacy component trees exactly as TuiAltScreen draws them", async () => {
+	it("draws random legacy component trees as TuiAltScreen draws them", async () => {
 		const random = createRandom(0x7b16);
 		for (let tree = 0; tree < 400; tree++) await compareTree(random.int(0, 0xffffff), tree);
 	});
@@ -943,7 +1060,7 @@ function describeBoxes(frame: LayoutFrame, names: ReadonlyMap<Component, string>
 			lines: box.lines,
 			lineOffset: box.lineOffset,
 			scrollView: box.scrollView && names.get(box.scrollView),
-			scrollContentLines: box.scrollContentLines,
+			scrollContentLines: box.scrollContentLines?.(),
 			paintsFrame: box.paintFrame !== undefined,
 		});
 		box.children.forEach((child, index) => visit(child, box, `${path}.${index}`));
@@ -988,13 +1105,15 @@ function compareFrames(
 	const shape = (boxes: Record<string, unknown>[]) => boxes.map((box) => `${box["path"]} ${box["component"]}`);
 	assert.deepStrictEqual(shape(actual), shape(expected), `${where}: tree`);
 	expected.forEach((box, index) => assert.deepStrictEqual(actual[index], box, `${where}: box ${box["path"]}`));
-	const summary = (run: FrameRun) => ({
+	const summary = (run: FrameRun, lines: readonly string[]) => ({
 		width: run.frame!.width,
 		height: run.frame!.height,
-		lines: run.frame!.lines,
+		lines,
 		primaryScrollView: run.frame!.primaryScrollView && run.names.get(run.frame!.primaryScrollView),
 	});
-	assert.deepStrictEqual(summary(bridged), summary(legacy), `${where}: frame`);
+	const legacyLines = Array.from({ length: legacy.frame!.height }, () => "");
+	paintBox(legacy.frame!.root, legacyLines, legacy.frame!.width);
+	assert.deepStrictEqual(summary(bridged, bridged.frame!.lines), summary(legacy, legacyLines), `${where}: frame`);
 }
 
 function compareTreeFrames(seed: number, tree: number): void {
@@ -1031,7 +1150,7 @@ function compareTreeFrames(seed: number, tree: number): void {
 }
 
 describe("LegacyComponentBridge layout frames", () => {
-	it("builds the frame renderLayoutFrame builds for random legacy component trees", () => {
+	it("builds the frame renderLayoutFrame builds, without scroll bars, for random legacy component trees", () => {
 		const random = createRandom(0x1a70);
 		for (let tree = 0; tree < 400; tree++) compareTreeFrames(random.int(0, 0xffffff), tree);
 	});

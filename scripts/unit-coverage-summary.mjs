@@ -88,7 +88,10 @@ function main() {
   if (values.summary === undefined || values['metrics-out'] === undefined || values['list-out'] === undefined) throw new Error('Pass --summary, --metrics-out and --list-out');
   if (!existsSync(values.summary)) throw new Error(`${values.summary} does not exist: the coverage run wrote no json-summary report`);
   const summary = JSON.parse(readFileSync(values.summary, 'utf8'));
-  const tests = values.tests !== undefined && existsSync(values.tests) ? testCounts(JSON.parse(readFileSync(values.tests, 'utf8'))) : undefined;
+  const raw = values.tests !== undefined && existsSync(values.tests) ? JSON.parse(readFileSync(values.tests, 'utf8')) : undefined;
+  const tests = testCounts(raw);
+  if (!tests || !tests.ran) console.log('::warning::单测覆盖率没有可核对的单测执行结果。');
+  else if (tests.failed) console.log(`::warning::覆盖率运行中有 ${tests.failed} 条单测失败，计入报告并保留首错。`);
   const report = coverageReport({ summary, root: resolve(values.root), tests, commit: process.env.GITHUB_SHA ?? '' });
   for (const [path, content] of [
     [values['metrics-out'], `${JSON.stringify(report.document)}\n`],
@@ -97,7 +100,11 @@ function main() {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, content);
   }
-  const markdown = coverageMarkdown(report, tests);
+  const failed = (raw?.testResults ?? []).flatMap(file => file.assertionResults.filter(test => test.status === 'failed').map(test => {
+    const label = [relative(values.root, file.name), test.fullName].join(' › ').replaceAll(/[`<>\r\n]/g, ' ');
+    return `- \`${label}\``;
+  }));
+  const markdown = coverageMarkdown(report, tests) + (failed.length ? ['','### 插桩运行首错','', ...failed, ''].join('\n') : '');
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, markdown);
   console.log(markdown);
 }

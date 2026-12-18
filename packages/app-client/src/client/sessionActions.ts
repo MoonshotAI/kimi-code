@@ -25,7 +25,6 @@ export interface SessionActionsDeps {
   upsertSessionSorted: (session: AppSession) => void;
   promptBacklog: (sessionId: string) => 'busy' | 'lined-up' | 'clear';
   isCompactionRunning: (sessionId: string) => boolean;
-  flushQueue: (sessionId: string) => void;
 }
 
 export function createSessionActions(deps: SessionActionsDeps) {
@@ -115,26 +114,38 @@ export function createSessionActions(deps: SessionActionsDeps) {
     const sid = sessionsStore().activeSessionId;
     if (!sid) return undefined;
     if (deps.isCompactionRunning(sid)) return 'compacting';
-    const backlog = deps.promptBacklog(sid);
-    if (backlog !== 'clear') {
-      const store = promptStore();
-      if (store.hasQueuedCompact(sid)) return 'duplicate';
-      store.enqueueCompactForSession(sid, instruction);
-      if (backlog === 'lined-up') deps.flushQueue(sid);
-      return 'queued';
-    }
     const store = promptStore();
+    const pending = store.pendingCompactionBySession[sid];
+    if (pending !== undefined && instruction === undefined) return 'duplicate';
+    const queued = pending !== undefined || deps.promptBacklog(sid) !== 'clear';
     store.beginCompactStart(sid);
     void retryWhileOccupied(sid, () => getClientApi().compactSession(sid, instruction)).then(
-      () => store.holdCompactStartGrace(sid),
+      (result) => {
+        if (result.acceptedAs === 'queue') {
+          store.settleCompactStart(sid);
+          store.setPendingCompaction(sid, {
+            promptId: result.promptId,
+            ...(instruction === undefined ? {} : { instruction }),
+          });
+          return;
+        }
+        store.holdCompactStartGrace(sid);
+      },
       (err) => {
         store.settleCompactStart(sid);
         hooks?.onRequestRejected?.(err);
         if (isSessionOccupiedError(err)) return;
+        if (isDaemonApiError(err) && err.code === 40910) {
+          warningsStore().pushWarning({
+            severity: 'warning',
+            title: t(deps.isCompactionRunning(sid) ? 'commands.compactQueue.compacting' : 'commands.compactQueue.busy'),
+          });
+          return;
+        }
         pushOperationFailure('compact', err, { sessionId: sid });
       },
     );
-    return 'sent';
+    return queued ? 'queued' : 'sent';
   }
 
   async function forkSession(sessionId?: string, turnIndex?: number): Promise<void> {

@@ -1,15 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { createInitialState, DaemonApiError, SERVER_AUTH_UNAUTHORIZED_CODE } from '@moonshot-ai/app-core/api';
-import type { KimiEventConnection, KimiWebApi, PromptSubmission, PromptSubmitResult } from '@moonshot-ai/app-core/api';
+import { DaemonApiError, SERVER_AUTH_UNAUTHORIZED_CODE } from '@moonshot-ai/app-core/api';
+import type { AppSession, KimiEventConnection, KimiWebApi, PromptSubmission, PromptSubmitResult } from '@moonshot-ai/app-core/api';
 import type { ConversationItem, ConversationTurn, ToolCallItem, UserMessageItem } from '@moonshot-ai/app-core/conversation';
 import { useSideChat, type UseSideChatDeps } from '../src/client/useSideChat';
 import { createSideChatCloseGuard } from '../src/panel/sideChatCloseGuard';
 import { createConversationPool } from '../src/composables/useConversations';
 import { sideChatDrafts } from '../src/client/sideChatDrafts';
+import { modeStore } from '../src/stores/mode';
 import { modelsStore } from '../src/stores/models';
 import { permissionsStore } from '../src/stores/permissions';
 import { agentStatesStore } from '../src/stores/agentStates';
-import type { ExtendedState } from '../src/client/types';
+import { sessionsStore } from '../src/stores/sessions';
 import { networkError } from './daemonErrors';
 import { sessionWorktree } from '../src/testing/worktreeFixtures';
 
@@ -103,47 +104,41 @@ function seedCatalog() {
   ]);
 }
 
-function createState(): ExtendedState {
-  return {
-    ...createInitialState(),
-    sessions: [
-      {
-        id: 'sess_1',
-        title: 'Session',
-        createdAt: '2026-01-01T00:00:00.000Z',
-        updatedAt: '2026-01-01T00:00:00.000Z',
-        busy: false as const,
-        archived: false,
-        cwd: '/workspace',
-        model: 'kimi-code',
-        usage: {
-          inputTokens: 0,
-          outputTokens: 0,
-          cacheReadTokens: 0,
-          cacheCreationTokens: 0,
-          totalCostUsd: 0,
-          contextTokens: 0,
-          contextLimit: 0,
-          turnCount: 0,
-        },
-        messageCount: 0,
+function seedSideChatState(): void {
+  sessionsStore().setSessions([
+    {
+      id: 'sess_1',
+      title: 'Session',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      busy: false as const,
+      archived: false,
+      cwd: '/workspace',
+      model: 'kimi-code',
+      usage: {
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheCreationTokens: 0,
+        totalCostUsd: 0,
+        contextTokens: 0,
+        contextLimit: 0,
+        turnCount: 0,
       },
-    ],
-    activeSessionId: 'sess_1',
-    thinking: 'high',
-    pendingThinkingBySession: {},
-    planModeBySession: { sess_1: true },
-    planArmedBySession: {},
-    pendingPlanBySession: {},
-    swarmModeBySession: {},
-    pendingSwarmBySession: {},
-  } as unknown as ExtendedState;
+      messageCount: 0,
+    },
+  ] as AppSession[]);
+  sessionsStore().setActiveSessionId('sess_1');
+  modeStore().thinking = 'high';
+  modeStore().pendingThinkingBySession = {};
+  modeStore().planModeBySession = { sess_1: true };
+  modeStore().planArmedBySession = {};
+  modeStore().pendingPlanBySession = {};
+  modeStore().swarmModeBySession = {};
+  modeStore().pendingSwarmBySession = {};
 }
 
-function createSideChat(
-  state: ExtendedState = createState(),
-  overrides: Partial<UseSideChatDeps> = {},
-) {
+function createSideChat(overrides: Partial<UseSideChatDeps> = {}) {
   const connection = { subscribeConversation: vi.fn(), unsubscribeConversation: vi.fn() };
   const conversations = createConversationPool({
     api: () => api,
@@ -155,12 +150,12 @@ function createSideChat(
   });
   let optimisticId = 0;
   const pushOperationFailure = vi.fn();
-  const sideChat = useSideChat(state, {
+  const sideChat = useSideChat({
     api: () => api,
     conversations,
     pushOperationFailure,
     nextOptimisticMsgId: () => `msg_opt_${++optimisticId}`,
-    resolveThinkingForPrompt: () => state.thinking,
+    resolveThinkingForPrompt: () => modeStore().thinking,
     ...overrides,
   });
   function deliver(agentId: string, turns: ConversationTurn[], options: { running?: boolean; sessionId?: string } = {}): void {
@@ -176,7 +171,7 @@ function createSideChat(
   function loaded(agentId: string, sessionId = 'sess_1'): void {
     if (conversations.getEntry(sessionId, agentId)?.loaded !== true) deliver(agentId, [], { sessionId });
   }
-  return { state, sideChat, conversations, connection, pushOperationFailure, loaded, deliver };
+  return { sideChat, conversations, connection, pushOperationFailure, loaded, deliver };
 }
 
 function userTexts(turns: ReturnType<ReturnType<typeof useSideChat>['sideChatTurnsOf']>) {
@@ -194,14 +189,14 @@ beforeEach(() => {
   apiMock.startBtw.mockResolvedValue({ agentId: 'agent_btw_1' });
   apiMock.submitPrompt.mockImplementation(async (_sid: string, input: PromptSubmission) => echoSubmit(input));
   seedCatalog();
+  seedSideChatState();
   permissionsStore().$reset();
 });
 
 describe('useSideChat — worktree setup', () => {
   it('neither starts nor sends a side chat while the worktree is being set up', async () => {
-    const state = createState();
-    state.sessions[0] = { ...state.sessions[0]!, worktree: sessionWorktree('running') };
-    const { sideChat, pushOperationFailure } = createSideChat(state);
+    sessionsStore().setSessions([{ ...sessionsStore().sessions[0]!, worktree: sessionWorktree('running') }]);
+    const { sideChat, pushOperationFailure } = createSideChat();
 
     expect(await sideChat.openSideChatOn('sess_1', 'what changed?')).toEqual({ target: null, sent: false });
     expect(await sideChat.sendSideChatPromptOn('sess_1', 'agent_btw_1', 'and now?')).toBe(false);
@@ -235,9 +230,8 @@ describe('useSideChat — sendSideChatPromptOn', () => {
   });
 
   it('resolves thinking from the parent model, not the level of the session the user switched to', async () => {
-    const state = createState();
-    state.thinking = 'max';
-    const { sideChat } = createSideChat(state, {
+    modeStore().thinking = 'max';
+    const { sideChat } = createSideChat({
       resolveThinkingForPrompt: (_sid, id) => (id === 'kimi-code' ? 'low' : undefined),
     });
 
@@ -265,7 +259,7 @@ describe('useSideChat — sendSideChatPromptOn', () => {
   });
 
   it('cleans up the optimistic echo and sending flag when the send fails before the submit', async () => {
-    const { sideChat } = createSideChat(createState(), {
+    const { sideChat } = createSideChat({
       resolveThinkingForPrompt: () => {
         throw new TypeError('offline');
       },
@@ -329,7 +323,7 @@ describe('useSideChat — sendSideChatPromptOn', () => {
   });
 
   it('blocks the send before the optimistic echo when the gate rejects', async () => {
-    const { sideChat } = createSideChat(createState(), {
+    const { sideChat } = createSideChat({
       ensureSideChatReady: vi.fn(async () => 'pick-model' as const),
     });
     await sideChat.openSideChatOn('sess_1');
@@ -557,10 +551,7 @@ describe('useSideChat — transcript subscription', () => {
 
   it('releases a closed fork at once even while its turn runs and an interaction is pending', async () => {
     const onSideChatClosed = vi.fn();
-    const { sideChat, conversations, connection, deliver } = createSideChat(
-      undefined,
-      { onSideChatClosed },
-    );
+    const { sideChat, conversations, connection, deliver } = createSideChat({ onSideChatClosed });
     await sideChat.openSideChatOn('sess_1', 'q?');
     deliver('agent_btw_1', [
       sideTurn(0, 'pr_1', 'q?', running, [toolItem('tc_1', {
@@ -877,9 +868,8 @@ describe('useSideChat — session teardown', () => {
     apiMock.startBtw.mockImplementation(async (parent: string) => ({
       agentId: parent === 'sess_1' ? 'agent_btw_1' : 'agent_btw_2',
     }));
-    const state = createState();
-    state.sessions.push({ ...state.sessions[0]!, id: 'sess_2' });
-    const { sideChat, conversations } = createSideChat(state);
+    sessionsStore().setSessions([...sessionsStore().sessions, { ...sessionsStore().sessions[0]!, id: 'sess_2' }]);
+    const { sideChat, conversations } = createSideChat();
     await sideChat.openSideChatOn('sess_1');
     await sideChat.openSideChatOn('sess_2', 'keep me');
 
@@ -893,10 +883,9 @@ describe('useSideChat — session teardown', () => {
   });
 
   it('isolates same-numbered side agents by the active session', async () => {
-    const state = createState();
-    state.sessions.push({ ...state.sessions[0]!, id: 'sess_2' });
-    state.activeSessionId = 'sess_2';
-    const { sideChat, loaded, deliver } = createSideChat(state);
+    sessionsStore().setSessions([...sessionsStore().sessions, { ...sessionsStore().sessions[0]!, id: 'sess_2' }]);
+    sessionsStore().setActiveSessionId('sess_2');
+    const { sideChat, loaded, deliver } = createSideChat();
     await sideChat.openSideChatOn('sess_1');
     loaded('agent_btw_1', 'sess_1');
     await sideChat.openSideChatOn('sess_2');
@@ -913,7 +902,7 @@ describe('useSideChat — session teardown', () => {
       ['assistant', 'second session answer'],
     ]);
 
-    state.activeSessionId = 'sess_1';
+    sessionsStore().setActiveSessionId('sess_1');
     deliver('agent_btw_1', [
       sideTurn(0, 'pr_1', 'first session question', {}, [
         { type: 'assistant_message', item_id: 's1:0', status: 'ended', outcome: 'completed', step_index: 1, created_at: AT, text: 'first session answer' },
@@ -928,14 +917,13 @@ describe('useSideChat — session teardown', () => {
 
   it('keeps a late submit success scoped to its parent session', async () => {
     const resolveSubmit = deferSubmits();
-    const state = createState();
-    state.sessions.push({ ...state.sessions[0]!, id: 'sess_2' });
-    const { sideChat, loaded, deliver } = createSideChat(state);
+    sessionsStore().setSessions([...sessionsStore().sessions, { ...sessionsStore().sessions[0]!, id: 'sess_2' }]);
+    const { sideChat, loaded, deliver } = createSideChat();
     const opening = sideChat.openSideChatOn('sess_1', 'pending in first session');
     await vi.waitFor(() => expect(apiMock.submitPrompt).toHaveBeenCalledOnce());
     expect(sideChat.sideChatSendingOf('agent_btw_1')).toBe(true);
 
-    state.activeSessionId = 'sess_2';
+    sessionsStore().setActiveSessionId('sess_2');
     await sideChat.openSideChatOn('sess_2');
     loaded('agent_btw_1', 'sess_2');
     expect(sideChat.sideChatSendingOf('agent_btw_1')).toBe(false);
@@ -945,7 +933,7 @@ describe('useSideChat — session teardown', () => {
     await opening;
     expect(sideChat.sideChatTurnsOf('agent_btw_1')).toEqual([]);
 
-    state.activeSessionId = 'sess_1';
+    sessionsStore().setActiveSessionId('sess_1');
     deliver('agent_btw_1', [sideTurn(0, sentPromptId(0), 'pending in first session')]);
     await vi.waitFor(() => expect(sideChat.sideChatRunningOf('agent_btw_1')).toBe(false));
     expect(userTexts(sideChat.sideChatTurnsOf('agent_btw_1'))).toEqual(['pending in first session']);
@@ -956,20 +944,19 @@ describe('useSideChat — session teardown', () => {
     apiMock.submitPrompt.mockImplementation(
       () => new Promise<never>((_resolve, reject) => { rejectSubmit = reject; }),
     );
-    const state = createState();
-    state.sessions.push({ ...state.sessions[0]!, id: 'sess_2' });
-    const { sideChat, loaded } = createSideChat(state);
+    sessionsStore().setSessions([...sessionsStore().sessions, { ...sessionsStore().sessions[0]!, id: 'sess_2' }]);
+    const { sideChat, loaded } = createSideChat();
     const opening = sideChat.openSideChatOn('sess_1', 'pending in first session');
     await vi.waitFor(() => expect(apiMock.submitPrompt).toHaveBeenCalledOnce());
 
-    state.activeSessionId = 'sess_2';
+    sessionsStore().setActiveSessionId('sess_2');
     await sideChat.openSideChatOn('sess_2');
     loaded('agent_btw_1', 'sess_2');
     rejectSubmit(new TypeError('offline'));
     await expect(opening).resolves.toEqual({ target: { agentId: 'agent_btw_1', seq: 1 }, sent: false });
     expect(sideChat.sideChatTurnsOf('agent_btw_1')).toEqual([]);
 
-    state.activeSessionId = 'sess_1';
+    sessionsStore().setActiveSessionId('sess_1');
     expect(sideChat.sideChatTurnsOf('agent_btw_1')).toEqual([]);
     expect(sideChat.sideChatSendingOf('agent_btw_1')).toBe(false);
   });
@@ -1079,7 +1066,7 @@ describe('useSideChat — concurrent first opens (multi-fork)', () => {
         throw new TypeError('offline');
       })
       .mockReturnValue(undefined);
-    const { sideChat } = createSideChat(createState(), { resolveThinkingForPrompt });
+    const { sideChat } = createSideChat({ resolveThinkingForPrompt });
 
     const first = sideChat.openSideChatOn('sess_1', 'q1');
     const second = sideChat.openSideChatOn('sess_1', 'q2');

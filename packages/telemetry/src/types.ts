@@ -22,6 +22,12 @@ export interface TelemetryEvent {
 
 export interface EnrichedTelemetryEvent extends TelemetryEvent {
   readonly context: TelemetryContext;
+  user_id?: string;
+}
+
+export interface TelemetryIdentity {
+  readonly businessId?: string;
+  readonly userId?: string;
 }
 
 export interface TelemetryTransport {

@@ -9,7 +9,7 @@ import type { KimiWebApi } from '@moonshot-ai/app-core/api';
 import { STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
 import { conversationToTurns } from '@moonshot-ai/app-core/client';
 import type { ConversationTurn, ModelContextSnapshot } from '@moonshot-ai/app-core/conversation';
-import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
+import { initClientApi, resetClientApi, startKimiClient } from '@moonshot-ai/app-client/client';
 import { debugModeLockSource, isTraceEnabled, setDebugModeEnabled } from '@moonshot-ai/app-client/trace';
 import { useDebugContextOverlay } from '@moonshot-ai/app-client/composables';
 import { ChatPane } from '@moonshot-ai/app-components';
@@ -166,6 +166,7 @@ const contextInspectorReads = {
 
 let app: App | undefined;
 let host: HTMLDivElement | undefined;
+let stopClient: () => void;
 
 function mountPane(render: () => VNode): HTMLDivElement {
   const target = document.createElement('div');
@@ -221,11 +222,13 @@ beforeEach(() => {
   });
   for (const read of Object.values(contextInspectorReads)) read.mockReset();
   initClientApi(contextInspectorReads as unknown as KimiWebApi);
+  stopClient = startKimiClient();
   useDebugContextOverlay().setDebugContextVisible(true);
   setDebugModeEnabled(true);
 });
 
 afterEach(() => {
+  stopClient();
   app?.unmount();
   host?.remove();
   app = undefined;

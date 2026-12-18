@@ -12,7 +12,7 @@ import type { WorktreeExitOutcome } from '#/tui/controllers/worktree-exit';
 import { resetKimiRegionCache } from '#/utils/region';
 import { quoteShellArg } from '#/utils/shell-quote';
 
-import { captureProcessWrite, ExitCalled, mockProcessExit } from '../helpers/process';
+import { captureProcessWrite, ExitCalled, mockProcessExit, restoreProcessListenersAfterTest } from '../helpers/process';
 
 type CreateKimiDeviceId = typeof createKimiDeviceIdFn;
 
@@ -145,6 +145,7 @@ vi.mock('@moonshot-ai/kimi-telemetry', () => ({
   shutdownTelemetry: mocks.shutdownTelemetry,
   track: mocks.telemetryTrack,
   setTelemetryContext: mocks.setTelemetryContext,
+  setTelemetryIdentity: vi.fn(),
   withTelemetryContext: mocks.withTelemetryContext,
 }));
 
@@ -195,6 +196,7 @@ vi.mock('../../src/utils/process/resolve-command', () => ({
 
 describe('runShell', () => {
   beforeEach(() => {
+    restoreProcessListenersAfterTest('uncaughtException', 'unhandledRejection');
     vi.stubEnv('KIMI_CODE_OAUTH_HOST', 'https://auth.kimi.com');
     vi.stubEnv('KIMI_CODE_TUI_FULL_SCREEN', '');
     vi.stubEnv('KIMI_CODE_TUI_ANIMATION_FPS', '');
@@ -344,6 +346,7 @@ describe('runShell', () => {
       resolveRegion: expect.any(Function),
       endpoint: expect.any(Function),
       getAccessToken: expect.any(Function),
+      getIdentity: expect.any(Function),
       onUnexpectedError: expect.any(Function),
     });
     const telemetryOptions = mocks.initializeTelemetry.mock.calls[0]![0] as {

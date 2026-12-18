@@ -9,9 +9,30 @@ export type ConfirmResult = {
   reason: ConfirmCloseReason;
 };
 
+export type ConfirmMessageBlock =
+  | { readonly type: 'text'; readonly text: string }
+  | { readonly type: 'list'; readonly items: readonly string[]; readonly more?: string };
+
+export function confirmMessageText(options: Pick<ConfirmOptions, 'message' | 'blocks'>): string | undefined {
+  if (options.message !== undefined) return options.message;
+  if (options.blocks === undefined) return undefined;
+  let text = '';
+  for (const block of options.blocks) {
+    const part =
+      block.type === 'text'
+        ? block.text
+        : [...block.items.map((item) => `• ${item}`), ...(block.more !== undefined ? [block.more] : [])].join('\n');
+    if (part === '') continue;
+    if (text !== '') text += block.type === 'list' ? '\n' : '\n\n';
+    text += part;
+  }
+  return text;
+}
+
 export type ConfirmOptions = {
   title: string;
   message?: string;
+  blocks?: readonly ConfirmMessageBlock[];
   confirmLabel?: string;
   cancelLabel?: string;
   variant?: ConfirmVariant;

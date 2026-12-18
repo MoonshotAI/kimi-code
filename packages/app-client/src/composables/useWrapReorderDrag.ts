@@ -104,6 +104,7 @@ export function useWrapReorderDrag(options: {
   }
 
   const session = usePointerDragSession<string>({
+    allowTouch: true,
     enabled: options.enabled,
     begin,
     move: (next) => {

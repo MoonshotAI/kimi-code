@@ -483,7 +483,7 @@ describe('SessionEventWiring status snapshot fold', () => {
         type: 'llm.delta.part',
         turnId: 1,
         step: 1,
-        part: { type: 'tool_call_part', index: 0, argumentsPart: '"ls"}' },
+        part: { type: 'tool_call_part', toolCallId: 'call-1', index: 0, argumentsPart: '"ls"}' },
       }, undefined, 105);
       emitCore({
         type: 'llm.retry',

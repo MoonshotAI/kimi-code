@@ -11,6 +11,7 @@ export default {
   compactContext: '压缩上下文',
   compactingContext: '正在压缩…',
   compactQueued: '等待压缩',
+  cancelQueuedCompact: '取消本轮结束后的压缩预约',
   viewDetails: '查看详情',
   usedLabel: '已用',
   usedPercent: '{pct}% 已用',

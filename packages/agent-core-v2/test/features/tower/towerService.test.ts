@@ -7,8 +7,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
 import { deferred, slashPathOf } from '@moonshot-ai/testkit/fixtures';
-import { say } from '@moonshot-ai/testkit/model';
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { call, httpError, say, type FakeModel } from '@moonshot-ai/testkit/model';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock, type TestContext } from 'vitest';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { DisposableStore } from '#/_base/di/lifecycle';
@@ -16,6 +16,7 @@ import { TestInstantiationService } from '#/_base/di/test';
 import { ILogService } from '#/_base/log/log';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
+import { registerAppendLogStore } from '../../persistence/appendLog';
 import { createReminderStub } from '../reminder/stubs';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
@@ -27,10 +28,8 @@ import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import type {
-  BeforeExecuteDecision,
-  ResolvedToolExecutionHookContext,
-} from '#/agent/toolExecutor/toolHooks';
+import type { ToolAuthorizationDecision } from '#/agent/permissionPolicy/types';
+
 import { STATE_FILE, TowerStore, type TowerState } from '#/features/tower/protocol/index';
 import { TowerCompleteOp, TowerReviewOp, TowerSendOp } from '#/features/tower/sandbox/ops/messaging';
 import {
@@ -50,9 +49,9 @@ import {
 import { towerKey, TowerInboxSent, type TowerInboxSentPayload } from '#/features/tower/towerOps';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
-import { TaskTerminatedNotice } from '#/agent/task/taskOps';
-import { IAgentTaskService } from '#/agent/task/task';
-import { SubagentStarted } from '#/session/subagent/mirrorAgentRun';
+import { TaskTerminatedNotice } from '#/features/task/agent/taskOps';
+import { IAgentTaskService } from '#/features/task/agent/task';
+import { SubagentStarted } from '#/features/subagent/session/mirrorAgentRun';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
@@ -60,6 +59,11 @@ import { EventBusService } from '#/app/event/eventBusService';
 import { IBashParserService } from '#/app/bashParser/bashParser';
 import { BashParserService } from '#/app/bashParser/bashParserService';
 import { IConfigService } from '#/app/config/config';
+import { ISessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinator';
+import { SessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinatorService';
+import { stubConfigService } from '../../app/config/stubs';
+import { Event } from '#/_base/event';
+import { resetUnexpectedErrorHandler, setUnexpectedErrorHandler } from '#/_base/errors/unexpectedError';
 import { IFeatureManager } from '#/app/feature/featureManager';
 import { IFlagService } from '#/app/flag/flag';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
@@ -70,7 +74,6 @@ import {
 } from '#/session/sessionActivity/sessionActivity';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import type { ToolCall } from '#human/message';
-import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
@@ -78,8 +81,8 @@ import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ToolAccesses } from '#/tool/toolContract';
 import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
 
-import { stubToolExecutorEvents, type ToolExecutorEventStubs } from '../../agent/toolExecutor/stubs';
-import { executeTool } from '../../tools/fixtures/execute-tool';
+import { stubToolExecutorEvents, vetoOf, type TestToolHookContext, type ToolExecutorEventStubs } from '../../agent/toolExecutor/stubs';
+import { runNativeTool as executeTool } from '../../tools/fixtures/execute-tool';
 import { stubFlag } from '../../app/flag/stubs';
 import { stubLog } from '../../_base/log/stubs';
 import {
@@ -120,7 +123,13 @@ function stubMainAgentScope(ix: TestInstantiationService): void {
   ix.stub(IAgentScopeContext, agentScope);
   mainAgentContext = agentScope.agentContext;
   const bus = ix.get(IEventBus) as ISessionEventBus;
-  if (typeof bus.activateAgent === 'function') bus.activateAgent(agentScope.agentContext);
+  if (typeof bus.activateAgent === 'function') {
+    bus.activateAgent(agentScope.agentContext);
+    ix.set(ISessionEventBus, bus);
+  }
+  ix.set(ISessionPermissionModeCoordinator, new SyncDescriptor(SessionPermissionModeCoordinator));
+  ix.set(IBashParserService, new SyncDescriptor(BashParserService));
+  ix.set(IConfigService, { ...stubConfigService(), onDidChangeConfiguration: Event.None });
 }
 
 function registerTowerToolServices(target: TestInstantiationService): void {
@@ -128,6 +137,9 @@ function registerTowerToolServices(target: TestInstantiationService): void {
     target.set(tool.id, new SyncDescriptor(tool.ctor));
   }
   target.set(IAgentToolRegistryService, new SyncDescriptor(AgentToolRegistryService));
+  if (target.get(IAgentToolPolicyService) === undefined) {
+    target.set(IAgentToolPolicyService, { isToolActive: () => true } as unknown as IAgentToolPolicyService);
+  }
 }
 
 function registeredTowerToolNames(target: TestInstantiationService): string[] {
@@ -148,18 +160,18 @@ function toolCall(name: string, id: string): ToolCall {
   return { type: 'function', id, name, arguments: '{}' };
 }
 
-function hookContext(toolCalls: ToolCall[]): ResolvedToolExecutionHookContext {
+function hookContext(toolCalls: ToolCall[]): TestToolHookContext {
   return {
     turnId: 0,
     signal,
     toolCall: toolCalls[0]!,
     toolCalls,
     args: {},
-    execution: { approvalRule: toolCalls[0]!.name, execute: async () => ({ output: '' }) },
+    execution: { approvalRule: toolCalls[0]!.name },
   };
 }
 
-function writeHookContext(toolName: string, paths: readonly string[]): ResolvedToolExecutionHookContext {
+function writeHookContext(toolName: string, paths: readonly string[]): TestToolHookContext {
   const call = toolCall(toolName, `call_${toolName.toLowerCase()}`);
   return {
     turnId: 0,
@@ -170,7 +182,6 @@ function writeHookContext(toolName: string, paths: readonly string[]): ResolvedT
     execution: {
       approvalRule: toolName,
       accesses: paths.flatMap((path) => ToolAccesses.writeFile(path)),
-      execute: async () => ({ output: '' }),
     },
   };
 }
@@ -192,10 +203,13 @@ describe('AgentTowerService', () => {
     disposables = new DisposableStore();
     ix = disposables.add(new TestInstantiationService());
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
-    ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    registerAppendLogStore(ix);
     ix.set(IEventBus, new SyncDescriptor(EventBusService));
     executorEvents = stubToolExecutorEvents();
     permissionGateRan = false;
+    disposables.add(executorEvents.executor.registerPermitting(() => {
+      permissionGateRan = true;
+    }));
     ix.stub(IAgentToolExecutorService, executorEvents.executor);
     formatDenyMessage = vi.fn((message: string) => message);
     ix.stub(IAgentToolApprovalService, { formatDenyMessage });
@@ -281,13 +295,8 @@ describe('AgentTowerService', () => {
   afterEach(() => disposables.dispose());
 
   async function fire(
-    ctx: ResolvedToolExecutionHookContext,
-  ): Promise<BeforeExecuteDecision | undefined> {
-    disposables.add(
-      executorEvents.executor.registerLegacyStarting(() => {
-        permissionGateRan = true;
-      }),
-    );
+    ctx: TestToolHookContext,
+  ): Promise<ToolAuthorizationDecision | undefined> {
     return executorEvents.fireBeforeExecute(ctx);
   }
 
@@ -1048,7 +1057,7 @@ describe('AgentTowerService', () => {
 
     const ix2 = disposables.add(new TestInstantiationService());
     ix2.stub(IFileSystemStorageService, new InMemoryStorageService());
-    ix2.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    registerAppendLogStore(ix2);
     registerTestAgentWire(ix2, testWireScope('wire', 'tower-replay'), {
       log: ix2.get(IAppendLogStore),
     });
@@ -1073,7 +1082,7 @@ describe('AgentTowerService', () => {
 
     const ix2 = disposables.add(new TestInstantiationService());
     ix2.stub(IFileSystemStorageService, new InMemoryStorageService());
-    ix2.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    registerAppendLogStore(ix2);
     registerTestAgentWire(ix2, testWireScope('wire', 'tower-legacy'), {
       log: ix2.get(IAppendLogStore),
     });
@@ -1116,7 +1125,8 @@ describe('AgentTowerService', () => {
     const decision = await fire(hookContext([toolCall('TodoList', 'call_todo')]));
 
     expect(decision).toEqual({
-      veto: {
+      kind: 'deny',
+      result: {
         output: expect.stringContaining('TodoList is not available while tower mode is active'),
         isError: true,
       },
@@ -1142,14 +1152,15 @@ describe('AgentTowerService', () => {
     const decision = await fire(hookContext([toolCall('AgentSwarm', 'call_swarm')]));
 
     expect(decision).toEqual({
-      veto: {
+      kind: 'deny',
+      result: {
         output: expect.stringContaining('AgentSwarm is not available while tower mode is active'),
         isError: true,
       },
     });
-    expect(decision?.veto?.output).toContain('tower.spawn');
-    expect(decision?.veto?.output).toContain('mutually exclusive');
-    expect(decision?.veto?.output).toContain('exit tower mode first');
+    expect(vetoOf(decision)?.output).toContain('tower.spawn');
+    expect(vetoOf(decision)?.output).toContain('mutually exclusive');
+    expect(vetoOf(decision)?.output).toContain('exit tower mode first');
     expect(permissionGateRan).toBe(false);
     expect(formatDenyMessage).toHaveBeenCalledTimes(1);
   });
@@ -1178,7 +1189,7 @@ describe('AgentTowerService', () => {
   function goalHookContext(
     toolName: 'CreateGoal' | 'UpdateGoal',
     args: Record<string, unknown>,
-  ): ResolvedToolExecutionHookContext {
+  ): TestToolHookContext {
     const call = toolCall(toolName, `call_${toolName.toLowerCase()}`);
     return {
       turnId: 0,
@@ -1186,7 +1197,7 @@ describe('AgentTowerService', () => {
       toolCall: call,
       toolCalls: [call],
       args,
-      execution: { approvalRule: toolName, execute: async () => ({ output: '' }) },
+      execution: { approvalRule: toolName },
     };
   }
 
@@ -1197,13 +1208,14 @@ describe('AgentTowerService', () => {
     const decision = await fire(goalHookContext('CreateGoal', { objective: 'x' }));
 
     expect(decision).toEqual({
-      veto: {
+      kind: 'deny',
+      result: {
         output: expect.stringContaining('CreateGoal is not available while tower mode is active'),
         isError: true,
       },
     });
-    expect(decision?.veto?.output).toContain('mutually exclusive');
-    expect(decision?.veto?.output).toContain('exit tower mode first');
+    expect(vetoOf(decision)?.output).toContain('mutually exclusive');
+    expect(vetoOf(decision)?.output).toContain('exit tower mode first');
     expect(permissionGateRan).toBe(false);
     expect(formatDenyMessage).toHaveBeenCalledTimes(1);
   });
@@ -1225,14 +1237,15 @@ describe('AgentTowerService', () => {
     const decision = await fire(goalHookContext('UpdateGoal', { status: 'active' }));
 
     expect(decision).toEqual({
-      veto: {
+      kind: 'deny',
+      result: {
         output: expect.stringContaining(
           'Resuming a goal is not available while tower mode is active',
         ),
         isError: true,
       },
     });
-    expect(decision?.veto?.output).toContain('exit tower mode first');
+    expect(vetoOf(decision)?.output).toContain('exit tower mode first');
     expect(permissionGateRan).toBe(false);
     expect(formatDenyMessage).toHaveBeenCalledTimes(1);
   });
@@ -1257,7 +1270,8 @@ describe('AgentTowerService', () => {
     const decision = await fire(hookContext([toolCall('TowerExec', 'call_td')]));
 
     expect(decision).toEqual({
-      veto: {
+      kind: 'deny',
+      result: {
         output: expect.stringContaining('The tower experiment is disabled'),
         isError: true,
       },
@@ -1294,6 +1308,14 @@ describe('AgentTowerService', () => {
     } finally {
       _setTowerFeatureAssembledForTests(true);
     }
+  });
+
+  it('enter() rejects activation when TowerExec is disabled by the session tool policy', async () => {
+    policyInactiveTools.push('TowerExec');
+    const tower = ix.get(IAgentTowerService);
+
+    await expect(tower.enter()).resolves.toEqual({ entered: false, reason: 'tool-unavailable' });
+    expect(tower.isActive).toBe(false);
   });
 
   it('publishes towerMode:false when the tower feature becomes unavailable while active', async () => {
@@ -1914,7 +1936,7 @@ describe('AgentTowerService', () => {
 
     const ix2 = disposables.add(new TestInstantiationService());
     ix2.stub(IFileSystemStorageService, new InMemoryStorageService());
-    ix2.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    registerAppendLogStore(ix2);
     ix2.set(IEventBus, new SyncDescriptor(EventBusService));
     ix2.stub(IAgentToolExecutorService, stubToolExecutorEvents().executor);
     ix2.stub(IAgentToolApprovalService, { formatDenyMessage });
@@ -2000,7 +2022,7 @@ describe('AgentTowerService', () => {
 
     const ix2 = disposables.add(new TestInstantiationService());
     ix2.stub(IFileSystemStorageService, new InMemoryStorageService());
-    ix2.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    registerAppendLogStore(ix2);
     ix2.set(IEventBus, new SyncDescriptor(EventBusService));
     ix2.stub(IAgentToolExecutorService, stubToolExecutorEvents().executor);
     ix2.stub(IAgentToolApprovalService, { formatDenyMessage });
@@ -2062,9 +2084,20 @@ describe('AgentTowerService', () => {
       records.push(record);
     }
 
+    expect(records).toEqual([{ type: 'tower_mode.enter', agentId: 'main', time: expect.any(Number) }]);
+    const foreign = await restoreOnChild(records);
+    expect(foreign.entered).toBe(false);
+    expect(foreign.errors).toEqual([expect.objectContaining({ message: expect.stringContaining("Malformed wire record type 'tower_mode.enter'") })]);
+
+    const own = await restoreOnChild(records.map(record => ({ ...record, agentId: 'test-agent' })));
+    expect(own.errors).toEqual([]);
+    expect(own.entered).toBe(true);
+  });
+
+  async function restoreOnChild(records: WireRecord[]) {
     const ix2 = disposables.add(new TestInstantiationService());
     ix2.stub(IFileSystemStorageService, new InMemoryStorageService());
-    ix2.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    registerAppendLogStore(ix2);
     ix2.set(IEventBus, new SyncDescriptor(EventBusService));
     ix2.stub(IAgentToolExecutorService, stubToolExecutorEvents().executor);
     ix2.stub(IAgentToolApprovalService, { formatDenyMessage });
@@ -2085,6 +2118,7 @@ describe('AgentTowerService', () => {
     });
     registerTowerToolServices(ix2);
     registerTestAgentWire(ix2, testWireScope('wire', 'tower-restore-non-main'), {
+      agentId: 'test-agent',
       log: ix2.get(IAppendLogStore),
       eventBus: ix2.get(IEventBus),
     });
@@ -2100,17 +2134,23 @@ describe('AgentTowerService', () => {
     );
     const restored = ix2.get(IAgentTowerService);
 
-    await restoreTestEventDispatcher(
-      dispatcher,
-      ix2.get(IAppendLogStore),
-      testWireScope('wire', 'tower-restore-non-main'),
-      records,
-    );
-
+    const errors: unknown[] = [];
+    setUnexpectedErrorHandler(error => errors.push(error));
+    try {
+      await restoreTestEventDispatcher(
+        dispatcher,
+        ix2.get(IAppendLogStore),
+        testWireScope('wire', 'tower-restore-non-main'),
+        records,
+      );
+    } finally {
+      resetUnexpectedErrorHandler();
+    }
     expect(restored.isActive).toBe(false);
     expect(registeredTowerToolNames(ix2)).toEqual([]);
     expect(events).toEqual([]);
-  });
+    return { entered: ix2.get(IAgentStateService).get(towerKey), errors };
+  }
 
   it('exits a replayed tower mode when the store owner is another session (fork)', async () => {
     const tower = ix.get(IAgentTowerService);
@@ -2135,7 +2175,7 @@ describe('AgentTowerService', () => {
 
       const ix2 = disposables.add(new TestInstantiationService());
       ix2.stub(IFileSystemStorageService, new InMemoryStorageService());
-      ix2.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+      registerAppendLogStore(ix2);
       ix2.set(IEventBus, new SyncDescriptor(EventBusService));
       ix2.stub(IAgentToolExecutorService, stubToolExecutorEvents().executor);
       ix2.stub(IAgentToolApprovalService, { formatDenyMessage });
@@ -2155,6 +2195,8 @@ describe('AgentTowerService', () => {
       );
       ix2.stub(IAgentLoopService, {
         get: () => [],
+        getActiveToolNames: () => undefined,
+        beforeStart: () => ({ dispose: () => {} }),
       } as unknown as IAgentLoopService);
       Object.assign(ix2.get(IAgentLoopService), {
         data: () => ({ profileName: undefined }),
@@ -2242,7 +2284,7 @@ describe('AgentTowerService', () => {
 
       const ix2 = disposables.add(new TestInstantiationService());
       ix2.stub(IFileSystemStorageService, new InMemoryStorageService());
-      ix2.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+      registerAppendLogStore(ix2);
       ix2.set(IEventBus, new SyncDescriptor(EventBusService));
       ix2.stub(IAgentToolExecutorService, stubToolExecutorEvents().executor);
       ix2.stub(IAgentToolApprovalService, { formatDenyMessage });
@@ -2262,6 +2304,8 @@ describe('AgentTowerService', () => {
       );
       ix2.stub(IAgentLoopService, {
         get: () => [],
+        getActiveToolNames: () => undefined,
+        beforeStart: () => ({ dispose: () => {} }),
       } as unknown as IAgentLoopService);
       Object.assign(ix2.get(IAgentLoopService), {
         data: () => ({ profileName: undefined }),
@@ -2332,7 +2376,7 @@ describe('AgentTowerService', () => {
 
       const ix2 = disposables.add(new TestInstantiationService());
       ix2.stub(IFileSystemStorageService, new InMemoryStorageService());
-      ix2.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+      registerAppendLogStore(ix2);
       ix2.set(IEventBus, new SyncDescriptor(EventBusService));
       ix2.stub(IAgentToolExecutorService, stubToolExecutorEvents().executor);
       ix2.stub(IAgentToolApprovalService, { formatDenyMessage });
@@ -2349,6 +2393,8 @@ describe('AgentTowerService', () => {
       ix2.stub(IAgentReminderService, createReminderStub());
       ix2.stub(IAgentLoopService, {
         get: () => [],
+        getActiveToolNames: () => undefined,
+        beforeStart: () => ({ dispose: () => {} }),
       } as unknown as IAgentLoopService);
       Object.assign(ix2.get(IAgentLoopService), {
         data: () => ({ profileName: undefined }),
@@ -2418,7 +2464,7 @@ describe('AgentTowerService', () => {
 
       const ix2 = disposables.add(new TestInstantiationService());
       ix2.stub(IFileSystemStorageService, new InMemoryStorageService());
-      ix2.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+      registerAppendLogStore(ix2);
       ix2.set(IEventBus, new SyncDescriptor(EventBusService));
       ix2.stub(IAgentToolExecutorService, stubToolExecutorEvents().executor);
       ix2.stub(IAgentToolApprovalService, { formatDenyMessage });
@@ -2438,6 +2484,8 @@ describe('AgentTowerService', () => {
       );
       ix2.stub(IAgentLoopService, {
         get: () => [],
+        getActiveToolNames: () => undefined,
+        beforeStart: () => ({ dispose: () => {} }),
       } as unknown as IAgentLoopService);
       Object.assign(ix2.get(IAgentLoopService), {
         data: () => ({ profileName: undefined }),
@@ -2495,7 +2543,7 @@ describe('AgentTowerService', () => {
 
     const ix2 = disposables.add(new TestInstantiationService());
     ix2.stub(IFileSystemStorageService, new InMemoryStorageService());
-    ix2.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    registerAppendLogStore(ix2);
     ix2.set(IEventBus, new SyncDescriptor(EventBusService));
     ix2.stub(IAgentToolExecutorService, stubToolExecutorEvents().executor);
     ix2.stub(IAgentToolApprovalService, { formatDenyMessage });
@@ -2569,7 +2617,7 @@ describe('AgentTowerService', () => {
 
     const ix2 = disposables.add(new TestInstantiationService());
     ix2.stub(IFileSystemStorageService, new InMemoryStorageService());
-    ix2.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    registerAppendLogStore(ix2);
     ix2.set(IEventBus, new SyncDescriptor(EventBusService));
     ix2.stub(IAgentToolExecutorService, stubToolExecutorEvents().executor);
     ix2.stub(IAgentToolApprovalService, { formatDenyMessage });
@@ -2623,7 +2671,7 @@ describe('AgentTowerService', () => {
   it('restore does not register tower tools while tower mode is inactive', async () => {
     const ix2 = disposables.add(new TestInstantiationService());
     ix2.stub(IFileSystemStorageService, new InMemoryStorageService());
-    ix2.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    registerAppendLogStore(ix2);
     ix2.set(IEventBus, new SyncDescriptor(EventBusService));
     ix2.stub(IAgentToolExecutorService, stubToolExecutorEvents().executor);
     ix2.stub(IAgentToolApprovalService, { formatDenyMessage });
@@ -2734,8 +2782,8 @@ describe('AgentTowerService', () => {
         writeHookContext('Edit', [`${repo}/src/gemm.cpp`, `${repo}/.tower/worktrees/wt-2/x.ts`]),
       );
 
-      expect(decision?.veto?.isError).toBe(true);
-      const output = decision?.veto?.output;
+      expect(vetoOf(decision)?.isError).toBe(true);
+      const output = vetoOf(decision)?.output;
       expect(output).toContain(`tower workers may only write inside their own worktree (${worktree})`);
       expect(output).toContain(`${repo}/src/gemm.cpp`);
       expect(output).toContain(`${repo}/.tower/worktrees/wt-2/x.ts`);
@@ -2761,8 +2809,8 @@ describe('AgentTowerService', () => {
 
       const decision = await fire(writeHookContext('Write', [`${repo}/src/gemm.cpp`]));
 
-      expect(decision?.veto?.isError).toBe(true);
-      expect(decision?.veto?.output).toContain(
+      expect(vetoOf(decision)?.isError).toBe(true);
+      expect(vetoOf(decision)?.output).toContain(
         'tower workers may only write inside their own worktree',
       );
       expect(permissionGateRan).toBe(false);
@@ -3059,7 +3107,7 @@ describe('AgentTowerService', () => {
             args: { report: 'completed after publish failure' },
             signal,
           }),
-        ).rejects.toThrow('forced publish failure');
+        ).resolves.toMatchObject({ isError: true, output: expect.stringContaining('forced publish failure') });
         const store = new TowerStore(repo);
         expect((await store.load()).missions[0]?.status).toBe('completed');
         expect((await store.readInbox('tower', 20)).filter((item) => item.action === 'complete')).toHaveLength(1);
@@ -3356,6 +3404,303 @@ describe('AgentTowerService', () => {
       }
     });
 
+    const wakeOrigin = { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT } as const;
+    const ackInboxCall = (id: string) => call('TowerExec', {
+      code: 'const list = await tower.inbox.list(); await tower.inbox.ack({ message_ids: list.map((m) => m.messageId) }); console.log(list.length);',
+    }, { id });
+
+    function atTime(nowMs: number, run: () => void): void {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(nowMs);
+        run();
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+
+    async function reconcileAt(reconcileTick: () => Promise<void>, nowMs: number): Promise<void> {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(nowMs);
+        await reconcileTick();
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+
+    function failWakeTurn(turnId: number, error: Record<string, unknown>): void {
+      publishCoreTurnStarted(turnId, wakeOrigin);
+      publishAsMain(ix, new CoreLoopEvent({
+        agentId: 'main',
+        event: {
+          type: 'turn.ended',
+          turnId,
+          outcome: {
+            type: 'failed',
+            error: { requestId: `req-${String(turnId)}`, retryAfterMs: null, headers: null, retryable: true, ...error },
+          },
+        },
+      }));
+    }
+
+    async function expectWakeAfter(
+      reconcileTick: () => Promise<void>,
+      failedAt: number,
+      delayMs: number,
+    ): Promise<ContextMessage[]> {
+      await reconcileAt(reconcileTick, failedAt + delayMs - 1_000);
+      expect(loop.queue.hasPendingRequests()).toBe(false);
+      await reconcileAt(reconcileTick, failedAt + delayMs + 1_000);
+      await flushWake();
+      const messages = drainWakeMessages();
+      expect(messages).toHaveLength(1);
+      return messages;
+    }
+
+    async function withWakeRepo(
+      options: { unreadSubject?: string },
+      body: (ctx: { tower: IAgentTowerService; reconcileTick: () => Promise<void> }) => Promise<void>,
+    ): Promise<void> {
+      const repo = await mkdtemp(join(tmpdir(), 'tower-wake-backoff-'));
+      try {
+        await initGitRepo(repo);
+        await writeFile(join(repo, 'README.md'), '# fixture\n');
+        await execFileAsync('git', ['add', 'README.md'], { cwd: repo });
+        await execFileAsync('git', ['commit', '-m', 'initial'], { cwd: repo });
+        const store = new TowerStore(repo);
+        await store.init('session-main');
+        ix.stub(ISessionContext, { cwd: repo, sessionId: 'session-main' } as unknown as ISessionContext);
+        ix.stub(IAgentLifecycleService, { handleOf: () => undefined } as unknown as IAgentLifecycleService);
+        const tower = ix.get(IAgentTowerService);
+        await tower.enter();
+        if (options.unreadSubject !== undefined) {
+          await store.send('w1', { to: 'tower', subject: options.unreadSubject, body: 'merge me' });
+        }
+        const internals = tower as unknown as { reconcileTick(): Promise<void> };
+        await body({ tower, reconcileTick: () => internals.reconcileTick() });
+      } finally {
+        await rm(repo, { recursive: true, force: true });
+      }
+    }
+
+    async function withEngineTower(
+      context: TestContext,
+      options: { unreadSubject: string },
+      body: (ctx: {
+        agent: TestAgentContext;
+        fakeModel: FakeModel;
+        tower: IAgentTowerService;
+        store: TowerStore;
+        reconcileTick: () => Promise<void>;
+      }) => Promise<void>,
+    ): Promise<void> {
+      const repo = await mkdtemp(join(tmpdir(), 'tower-wake-engine-'));
+      try {
+        await initGitRepo(repo);
+        await writeFile(join(repo, 'README.md'), '# fixture\n');
+        await execFileAsync('git', ['add', 'README.md'], { cwd: repo });
+        await execFileAsync('git', ['commit', '-m', 'initial'], { cwd: repo });
+        const fixtures = testkitAgentFixtures(
+          appService(IFlagService, stubFlag((id) => id === TOWER_FLAG_ID)),
+          { cwd: repo, initialConfig: { providers: {}, loopControl: { maxAttemptsPerStep: 1 } } },
+        );
+        await fixtures.model(context, async (fakeModel) => {
+          await fixtures.agent({ model: fakeModel }, async (agent) => {
+            agent.configure({
+              modelCapabilities: {
+                image_in: false,
+                video_in: false,
+                audio_in: false,
+                thinking: false,
+                tool_use: true,
+                dynamically_loaded_tools: true,
+                maxContextSize: 128_000,
+              },
+            });
+            await agent.restorePersisted();
+            await agent.rpc.setPermission({ mode: 'yolo' });
+            const tower = agent.get(IAgentTowerService);
+            await tower.enter();
+            const sessionId = agent.get(ISessionContext).sessionId;
+            const store = new TowerStore(repo);
+            await store.init(sessionId);
+            await store.registerAgent({
+              name: 'w1',
+              kind: 'worker',
+              agentId: 'agent-w1',
+              sessionId,
+              spawnedAt: new Date().toISOString(),
+            });
+            fakeModel.script(say('fleet started'));
+            await agent.rpc.prompt({ input: [{ type: 'text', text: 'start tower' }] });
+            await agent.untilTurnEnd();
+            await store.send('w1', { to: 'tower', subject: options.unreadSubject, body: 'merge me' });
+            const internals = tower as unknown as { reconcileTick(): Promise<void> };
+            await body({ agent, fakeModel, tower, store, reconcileTick: () => internals.reconcileTick() });
+          });
+        });
+      } finally {
+        await rm(repo, { recursive: true, force: true });
+      }
+    }
+
+    it('pauses automatic inbox wakes briefly on provider overload or transient 429 without consuming the no-progress limit, and always auto-resumes', async () => {
+      await withWakeRepo({ unreadSubject: 'survey-summary ready' }, async ({ tower, reconcileTick }) => {
+        const firstAt = Date.parse('2030-01-01T00:00:00.000Z');
+        const secondAt = firstAt + 61_000;
+        atTime(firstAt, () => failWakeTurn(901, { kind: 'overloaded', message: '529 Overloaded', statusCode: 529 }));
+        expect(tower.autoWakeState()).toEqual({ consecutive: 0, limit: TOWER_AUTO_WAKE_LIMIT, paused: false });
+
+        publishInbox({ from: 'w1', to: 'tower', subject: 'survey-summary ready', messageId: 'msg-overload-1' });
+        await Promise.resolve();
+        await reconcileTick();
+        expect(loop.queue.hasPendingRequests()).toBe(false);
+
+        const [firstWake] = await expectWakeAfter(reconcileTick, firstAt, 60_000);
+        expect(wakeText(firstWake!)).toContain('survey-summary ready');
+
+        atTime(secondAt, () => failWakeTurn(902, { kind: 'rate_limit', message: '429 Too Many Requests', statusCode: 429 }));
+        expect(tower.autoWakeState()).toEqual({ consecutive: 0, limit: TOWER_AUTO_WAKE_LIMIT, paused: false });
+        await expectWakeAfter(reconcileTick, secondAt, 120_000);
+      });
+    });
+
+    it('uses a longer backoff schedule for model quota exhaustion and honors Retry-After when present', async () => {
+      await withWakeRepo({ unreadSubject: 'survey-summary ready' }, async ({ tower, reconcileTick }) => {
+        const failedAt = Date.parse('2030-01-01T00:00:00.000Z');
+        const retryAt = failedAt + 901_000;
+        const quotaError = {
+          kind: 'quota_exhausted',
+          code: 'exceeded_current_quota_error',
+          statusCode: 429,
+          retryable: false,
+        };
+        atTime(failedAt, () => failWakeTurn(905, { ...quotaError, message: 'quota exhausted' }));
+        expect(tower.autoWakeState()).toEqual({ consecutive: 0, limit: TOWER_AUTO_WAKE_LIMIT, paused: false });
+
+        await reconcileAt(reconcileTick, failedAt + 5 * 60_000);
+        expect(loop.queue.hasPendingRequests()).toBe(false);
+        await reconcileAt(reconcileTick, failedAt + 899_000);
+        expect(loop.queue.hasPendingRequests()).toBe(false);
+        await reconcileAt(reconcileTick, retryAt);
+        await flushWake();
+        expect(drainWakeMessages()).toHaveLength(1);
+
+        atTime(retryAt, () => {
+          tower.noteProgress();
+          failWakeTurn(906, {
+            ...quotaError,
+            message: 'quota window exhausted',
+            retryAfterMs: 3_600_000,
+            headers: { 'retry-after': '3600' },
+          });
+        });
+        await expectWakeAfter(reconcileTick, retryAt, 3_605_000);
+      });
+    });
+
+    it('retracts a wake queued during an overloaded wake turn and delivers it after backoff', async () => {
+      await withWakeRepo({}, async ({ tower, reconcileTick }) => {
+        publishInbox({ from: 'w1', to: 'tower', subject: 'first wake', messageId: 'msg-first' });
+        await flushWake();
+        drainWakeMessages();
+
+        publishCoreTurnStarted(904, wakeOrigin);
+        publishInbox({ from: 'w2', to: 'tower', subject: 'arrived mid-turn', messageId: 'msg-mid-turn' });
+        await flushWake();
+        expect(loop.queue.hasPendingRequests()).toBe(true);
+
+        const failedAt = Date.now();
+        publishAsMain(ix, new CoreLoopEvent({
+          agentId: 'main',
+          event: {
+            type: 'turn.ended',
+            turnId: 904,
+            outcome: { type: 'failed', error: { kind: 'overloaded', message: '529 Overloaded', statusCode: 529 } },
+          },
+        }));
+        await Promise.resolve();
+        expect(loop.queue.hasPendingRequests()).toBe(false);
+        expect(tower.autoWakeState()).toEqual({ consecutive: 0, limit: TOWER_AUTO_WAKE_LIMIT, paused: false });
+
+        const [requeued] = await expectWakeAfter(reconcileTick, failedAt, 60_000);
+        expect(wakeText(requeued!)).toContain('msg-mid-turn');
+      });
+    });
+
+    it('auto-resumes an unread inbox wake after a transient provider 429 once Retry-After elapses', async (context) => {
+      await withEngineTower(context, { unreadSubject: 'survey-summary ready' }, async ({ agent, fakeModel, tower, store, reconcileTick }) => {
+        fakeModel.script(httpError(429, { message: 'Rate limited', retryAfterSeconds: 120 }));
+        agent.get(IEventBus).publish(new TowerInboxSent({
+          from: 'w1',
+          to: 'tower',
+          subject: 'survey-summary ready',
+          messageId: 'msg-engine-429',
+        }));
+        const failedEvents = await agent.untilTurnEnd();
+        const afterFailedAt = Date.now();
+        expect(failedEvents).toContainEqual(
+          expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'failed' }) }),
+        );
+        expect(tower.autoWakeState()).toEqual({ consecutive: 0, limit: TOWER_AUTO_WAKE_LIMIT, paused: false });
+        expect(fakeModel.requests('main')).toHaveLength(2);
+
+        fakeModel.script(ackInboxCall('ack-after-429'), say('survey merged'));
+        await reconcileAt(reconcileTick, afterFailedAt + 60_000);
+        expect(fakeModel.requests('main')).toHaveLength(2);
+        await reconcileAt(reconcileTick, afterFailedAt + 126_000);
+
+        const completedEvents = await agent.untilTurnEnd();
+        expect(completedEvents).toContainEqual(
+          expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }) }),
+        );
+        const requests = fakeModel.requests('main');
+        expect(requests).toHaveLength(4);
+        expect(requests[2]!.view.messages.map((message) => message.text).join('\n')).toContain('survey-summary ready');
+        expect(await store.hasIncomingUnread()).toBe(false);
+      });
+    });
+
+    it('auto-resumes an unread inbox wake after model quota exhaustion once backoff elapses', async (context) => {
+      await withEngineTower(context, { unreadSubject: 'build complete' }, async ({ agent, fakeModel, tower, store, reconcileTick }) => {
+        fakeModel.script(httpError(429, {
+          code: 'exceeded_current_quota_error',
+          message: 'membership quota exhausted',
+        }));
+        agent.get(IEventBus).publish(new TowerInboxSent({
+          from: 'w1',
+          to: 'tower',
+          subject: 'build complete',
+          messageId: 'msg-engine-quota',
+        }));
+        const failedEvents = await agent.untilTurnEnd();
+        const afterFailedAt = Date.now();
+        expect(failedEvents).toContainEqual(
+          expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'failed' }) }),
+        );
+        expect(tower.autoWakeState()).toEqual({ consecutive: 0, limit: TOWER_AUTO_WAKE_LIMIT, paused: false });
+        expect(fakeModel.requests('main')).toHaveLength(2);
+
+        await reconcileAt(reconcileTick, afterFailedAt + 5 * 60_000);
+        await reconcileTick();
+        expect((tower as unknown as { inboxWakePending: boolean }).inboxWakePending).toBe(false);
+        expect(fakeModel.requests('main')).toHaveLength(2);
+
+        fakeModel.script(ackInboxCall('ack-after-quota'), say('review spawned'));
+        await reconcileAt(reconcileTick, afterFailedAt + 16 * 60_000);
+        const completedEvents = await agent.untilTurnEnd();
+        expect(completedEvents).toContainEqual(
+          expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }) }),
+        );
+
+        const requests = fakeModel.requests('main');
+        expect(requests).toHaveLength(4);
+        expect(requests[2]!.view.messages.map((message) => message.text).join('\n')).toContain('build complete');
+        expect(await store.hasIncomingUnread()).toBe(false);
+      });
+    });
+
     it('re-arms a missed incoming inbox wake after two idle reconcile scans', async () => {
       const repo = await mkdtemp(join(tmpdir(), 'tower-wake-inbox-backstop-'));
       try {
@@ -3606,7 +3951,8 @@ describe('AgentTowerService', () => {
             info: deathTask('w-stopped', 'killed', userCancellationReason().message),
           }));
           await vi.waitFor(() => expect(recorded).toContain('agent-w-stopped'));
-          await flushWake();
+          for (let round = 0; round < 10; round++) await Promise.resolve();
+          expect(loop.queue.hasPendingRequests()).toBe(false);
           expect(drainWakeMessages()).toHaveLength(0);
 
           publishAsMain(ix, new TaskTerminatedNotice({
@@ -4275,13 +4621,15 @@ describe('AgentTowerService', () => {
       const started = new Promise<void>((resolve) => { markStarted = resolve; });
       const gate = new Promise<void>((resolve) => { release = resolve; });
       let armed = true;
-      realLoop.hooks.onWillBeginStep.register('test-hold-inbox-wake', async (_hookCtx, next) => {
-        if (armed) {
+      realLoop.addLoopHook({
+        id: 'test-hold-inbox-wake',
+        point: 'step.starting',
+        hook: async () => {
+          if (!armed) return;
           armed = false;
           markStarted();
           await gate;
-        }
-        await next();
+        },
       });
       try {
         realCtx.get(ISessionEventBus).publish(new TowerInboxSent({
@@ -4353,7 +4701,7 @@ describe('AgentTowerService', () => {
       await rm(repo, { recursive: true, force: true });
     });
 
-    function agentHookContext(args: Record<string, unknown>): ResolvedToolExecutionHookContext {
+    function agentHookContext(args: Record<string, unknown>): TestToolHookContext {
       const call = toolCall('Agent', 'call_agent');
       return {
         turnId: 0,
@@ -4361,7 +4709,7 @@ describe('AgentTowerService', () => {
         toolCall: call,
         toolCalls: [call],
         args,
-        execution: { approvalRule: 'Agent', execute: async () => ({ output: '' }) },
+        execution: { approvalRule: 'Agent' },
       };
     }
 
@@ -4373,8 +4721,8 @@ describe('AgentTowerService', () => {
         agentHookContext({ resume: 'agent-w1', prompt: 'keep going', description: 'resume w1' }),
       );
 
-      expect(decision?.veto?.isError).toBe(true);
-      expect(decision?.veto?.output).toContain('run_in_background');
+      expect(vetoOf(decision)?.isError).toBe(true);
+      expect(vetoOf(decision)?.output).toContain('run_in_background');
       expect(permissionGateRan).toBe(false);
       expect(formatDenyMessage).toHaveBeenCalledTimes(1);
     });
@@ -4387,8 +4735,8 @@ describe('AgentTowerService', () => {
         agentHookContext({ resume: '  agent-w1\n', prompt: 'keep going', description: 'resume w1' }),
       );
 
-      expect(decision?.veto?.isError).toBe(true);
-      expect(decision?.veto?.output).toContain('run_in_background');
+      expect(vetoOf(decision)?.isError).toBe(true);
+      expect(vetoOf(decision)?.output).toContain('run_in_background');
       expect(permissionGateRan).toBe(false);
     });
 
@@ -4423,9 +4771,9 @@ describe('AgentTowerService', () => {
             description: 'resume w1',
           }),
         );
-        expect(decision?.veto?.isError).toBe(true);
-        expect(decision?.veto?.output).toContain('leased by a merge/rebase');
-        expect(decision?.veto?.output).toContain('no agent was started');
+        expect(vetoOf(decision)?.isError).toBe(true);
+        expect(vetoOf(decision)?.output).toContain('leased by a merge/rebase');
+        expect(vetoOf(decision)?.output).toContain('no agent was started');
       });
 
       expect(permissionGateRan).toBe(false);
@@ -4505,7 +4853,7 @@ describe('AgentTowerService', () => {
       await rm(repo, { recursive: true, force: true });
     });
 
-    function bashHookContext(command: string, cwd?: string): ResolvedToolExecutionHookContext {
+    function bashHookContext(command: string, cwd?: string): TestToolHookContext {
       const call = toolCall('Bash', 'call_bash');
       return {
         turnId: 0,
@@ -4513,7 +4861,7 @@ describe('AgentTowerService', () => {
         toolCall: call,
         toolCalls: [call],
         args: cwd === undefined ? { command } : { command, cwd },
-        execution: { approvalRule: 'Bash', execute: async () => ({ output: '' }) },
+        execution: { approvalRule: 'Bash' },
       };
     }
 
@@ -4533,9 +4881,9 @@ describe('AgentTowerService', () => {
 
       const decision = await fire(bashHookContext(command));
 
-      expect(decision?.veto?.isError).toBe(true);
-      expect(decision?.veto?.output).toContain('.tower/comms');
-      expect(decision?.veto?.output).toContain('worktree');
+      expect(vetoOf(decision)?.isError).toBe(true);
+      expect(vetoOf(decision)?.output).toContain('.tower/comms');
+      expect(vetoOf(decision)?.output).toContain('worktree');
       expect(permissionGateRan).toBe(false);
       expect(formatDenyMessage).toHaveBeenCalledTimes(1);
     });
@@ -4546,8 +4894,8 @@ describe('AgentTowerService', () => {
 
       const decision = await fire(bashHookContext('git clean -fdx'));
 
-      expect(decision?.veto?.isError).toBe(true);
-      expect(decision?.veto?.output).toContain('.tower/comms');
+      expect(vetoOf(decision)?.isError).toBe(true);
+      expect(vetoOf(decision)?.output).toContain('.tower/comms');
       expect(permissionGateRan).toBe(false);
     });
 
@@ -4569,7 +4917,7 @@ describe('AgentTowerService', () => {
 
       const decision = await fire(bashHookContext(`git -C '${slashPathOf(repo)}' clean -fdx`, tmpdir()));
 
-      expect(decision?.veto?.isError).toBe(true);
+      expect(vetoOf(decision)?.isError).toBe(true);
       expect(permissionGateRan).toBe(false);
     });
 
@@ -4639,7 +4987,7 @@ describe('AgentTowerService', () => {
       ]) {
         const decision = await fire(bashHookContext(command));
 
-        expect(decision?.veto?.isError, command).toBe(true);
+        expect(vetoOf(decision)?.isError, command).toBe(true);
       }
     });
 
@@ -4648,8 +4996,8 @@ describe('AgentTowerService', () => {
 
       const decision = await fire(bashHookContext(`cd '${slashPathOf(slot)}' && git clean -fdx ../../comms`));
 
-      expect(decision?.veto?.isError).toBe(true);
-      expect(decision?.veto?.output).toContain('.tower/comms');
+      expect(vetoOf(decision)?.isError).toBe(true);
+      expect(vetoOf(decision)?.output).toContain('.tower/comms');
     });
 
     it.each([
@@ -4661,9 +5009,9 @@ describe('AgentTowerService', () => {
 
       const decision = await fire(bashHookContext(command));
 
-      expect(decision?.veto?.isError).toBe(true);
-      expect(decision?.veto?.output).toContain('git reset --hard');
-      expect(decision?.veto?.output).toContain('worktree');
+      expect(vetoOf(decision)?.isError).toBe(true);
+      expect(vetoOf(decision)?.output).toContain('git reset --hard');
+      expect(vetoOf(decision)?.output).toContain('worktree');
       expect(permissionGateRan).toBe(false);
     });
 
@@ -4684,7 +5032,7 @@ describe('AgentTowerService', () => {
 
       const decision = await fire(bashHookContext(`git -C '${slashPathOf(repo)}' reset --hard`, slot));
 
-      expect(decision?.veto?.isError).toBe(true);
+      expect(vetoOf(decision)?.isError).toBe(true);
       expect(permissionGateRan).toBe(false);
     });
 
@@ -4699,8 +5047,8 @@ describe('AgentTowerService', () => {
 
       const decision = await fire(bashHookContext(command));
 
-      expect(decision?.veto?.isError).toBe(true);
-      expect(decision?.veto?.output).toContain('.tower/comms');
+      expect(vetoOf(decision)?.isError).toBe(true);
+      expect(vetoOf(decision)?.output).toContain('.tower/comms');
       expect(permissionGateRan).toBe(false);
     });
 
@@ -4709,7 +5057,7 @@ describe('AgentTowerService', () => {
 
       const decision = await fire(bashHookContext(`rm -rf '${slashPathOf(repo)}'`));
 
-      expect(decision?.veto?.isError).toBe(true);
+      expect(vetoOf(decision)?.isError).toBe(true);
       expect(permissionGateRan).toBe(false);
     });
 
@@ -4742,7 +5090,7 @@ describe('AgentTowerService', () => {
       const vetoed = await fire(bashHookContext('cd packages && cd .. && git clean -fdx'));
 
       expect(allowed).toBeUndefined();
-      expect(vetoed?.veto?.isError).toBe(true);
+      expect(vetoOf(vetoed)?.isError).toBe(true);
     });
 
     it.each([
@@ -4755,7 +5103,7 @@ describe('AgentTowerService', () => {
 
       const decision = await fire(bashHookContext(command));
 
-      expect(decision?.veto?.isError).toBe(true);
+      expect(vetoOf(decision)?.isError).toBe(true);
       expect(permissionGateRan).toBe(false);
     });
 
@@ -4806,8 +5154,8 @@ describe('AgentTowerService', () => {
 
       const decision = await fire(bashHookContext('git clean -fdx'));
 
-      expect(decision?.veto?.isError).toBe(true);
-      expect(decision?.veto?.output).toContain('could not parse');
+      expect(vetoOf(decision)?.isError).toBe(true);
+      expect(vetoOf(decision)?.output).toContain('could not parse');
       expect(permissionGateRan).toBe(false);
     });
 
@@ -4826,8 +5174,8 @@ describe('AgentTowerService', () => {
 
       const decision = await fire(bashHookContext('git clean -fdx'));
 
-      expect(decision?.veto?.isError).toBe(true);
-      expect(decision?.veto?.output).toContain('could not parse');
+      expect(vetoOf(decision)?.isError).toBe(true);
+      expect(vetoOf(decision)?.output).toContain('could not parse');
     });
   });
 });
@@ -5108,6 +5456,10 @@ describe('towerEnterFailureMessage', () => {
     [
       { entered: false, reason: 'feature-not-assembled' },
       'the tower feature is not assembled in this process; a restart is required',
+    ],
+    [
+      { entered: false, reason: 'tool-unavailable' },
+      'TowerExec is not available in this session (its tool allowlist predates TowerExec or disables it); start a new session to use Tower mode, or enable TowerExec in the tool policy',
     ],
     [
       { entered: false, reason: 'owned-by-live-session', owner: 'session-original' },

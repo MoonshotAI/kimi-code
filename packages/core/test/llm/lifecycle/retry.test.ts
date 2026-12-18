@@ -140,6 +140,153 @@ describe('LLM retry boundaries', () => {
     expect(requests[1]?.body).toMatchObject({ prompt_cache_key: 'recovered' });
   });
 
+  it('as a user, I want an interrupted tool-call stream to retry without leaking prior toolCallId or arguments into the next attempt', async () => {
+    let sends = 0;
+    server().llm.on(
+      { predicate: () => true },
+      () => {
+        sends += 1;
+        if (sends === 1) {
+          return rawMockResponse('openai-chat', {
+            headers: { 'x-request-id': 'req-cut' },
+            sse: {
+              events: [
+                openAIChunk({
+                  tool_calls: [{
+                    index: 0,
+                    id: 'call_old',
+                    type: 'function',
+                    function: { name: 'weather', arguments: '{"city":"Par' },
+                  }],
+                }),
+                openAIChunk({
+                  tool_calls: [{ index: 0, function: { arguments: 'is' } }],
+                }),
+              ],
+            },
+          });
+        }
+        return rawMockResponse('openai-chat', {
+          headers: { 'x-request-id': 'req-retried' },
+          sse: {
+            events: [
+              openAIChunk({
+                tool_calls: [{
+                  index: 0,
+                  id: 'call_new',
+                  type: 'function',
+                  function: { name: 'weather', arguments: '{"city":"' },
+                }],
+              }),
+              openAIChunk({
+                tool_calls: [{ index: 0, function: { arguments: 'Tokyo"}' } }],
+              }),
+              openAIChunk({}, { finishReason: 'tool_calls', usage: { prompt_tokens: 2, completion_tokens: 3 } }),
+            ],
+          },
+        });
+      },
+    );
+
+    const result = await runGenerate(openAIProtocol, {
+      module: testModule(),
+      endpoint: aimockEndpoint(server().url),
+      policy: { retry: { maxAttemptsPerStep: 2 } },
+    });
+
+    const retryIndex = result.events.findIndex((event) => event.type === 'llm.retry');
+    expect(result.events[retryIndex]).toMatchObject({ type: 'llm.retry', reason: 'backoff' });
+    const fragmentsBeforeRetry = result.events.slice(0, retryIndex).flatMap((event) =>
+      event.type === 'llm.delta.part' && event.part.type === 'tool_call_part' ? [event.part] : []);
+    const fragmentsAfterRetry = result.events.slice(retryIndex + 1).flatMap((event) =>
+      event.type === 'llm.delta.part' && event.part.type === 'tool_call_part' ? [event.part] : []);
+    expect(fragmentsBeforeRetry).toEqual([
+      { type: 'tool_call_part', argumentsPart: 'is', index: 0, toolCallId: 'call_old' },
+    ]);
+    expect(fragmentsAfterRetry).toEqual([
+      { type: 'tool_call_part', argumentsPart: 'Tokyo"}', index: 0, toolCallId: 'call_new' },
+    ]);
+    expect(doneOutcome(result.outcome).message.toolCalls).toEqual([
+      { type: 'function', id: 'call_new', name: 'weather', arguments: '{"city":"Tokyo"}' },
+    ]);
+    expect(server().llm.getRequests()).toHaveLength(2);
+  });
+
+  it('as a user, I want recovery after an unfinished tool-call stream to reset stream index bindings', async () => {
+    const recovery: LlmRecovery = {
+      propose: ({ appliedRecoveries }) => appliedRecoveries.length > 0
+        ? undefined
+        : {
+            strategy: 'test-recovery',
+            action: 'rewrite',
+            rewrite: (request) => ({
+              ...request,
+              model: { ...request.model, cacheKey: 'recovered' },
+            }),
+          },
+    };
+    const replies = [
+      rawMockResponse('openai-chat', {
+        sse: {
+          events: [
+            openAIChunk({
+              tool_calls: [{
+                index: 0,
+                id: 'call_old',
+                type: 'function',
+                function: { name: 'weather', arguments: '{"city":' },
+              }],
+            }),
+            openAIChunk({
+              tool_calls: [{ index: 0, function: { arguments: '"Paris"}' } }],
+            }),
+          ],
+        },
+      }),
+      rawMockResponse('openai-chat', {
+        sse: {
+          events: [
+            openAIChunk({
+              tool_calls: [{
+                index: 0,
+                id: 'call_new',
+                type: 'function',
+                function: { name: 'search', arguments: '' },
+              }],
+            }),
+            openAIChunk({
+              tool_calls: [{ index: 0, function: { arguments: '{"query":"moon"}' } }],
+            }),
+            openAIChunk({}, { finishReason: 'tool_calls' }),
+          ],
+        },
+      }),
+    ];
+    let sends = 0;
+    server().llm.on(
+      { predicate: () => true },
+      () => replies[Math.min(sends++, replies.length - 1)]!,
+    );
+
+    const result = await runGenerate(openAIProtocol, {
+      module: testModule(),
+      endpoint: aimockEndpoint(server().url),
+      policy: { retry: { maxAttemptsPerStep: 1 }, recoveries: [recovery] },
+    });
+
+    const retryIndex = result.events.findIndex((event) => event.type === 'llm.retry');
+    expect(result.events[retryIndex]).toMatchObject({ type: 'llm.retry', reason: 'recovery' });
+    const fragments = result.events.slice(retryIndex + 1).flatMap((event) =>
+      event.type === 'llm.delta.part' && event.part.type === 'tool_call_part' ? [event.part] : []);
+    expect(fragments).toEqual([
+      { type: 'tool_call_part', argumentsPart: '{"query":"moon"}', index: 0, toolCallId: 'call_new' },
+    ]);
+    expect(doneOutcome(result.outcome).message.toolCalls).toEqual([
+      { type: 'function', id: 'call_new', name: 'search', arguments: '{"query":"moon"}' },
+    ]);
+    expect(server().llm.getRequests()).toHaveLength(2);
+  });
+
   it('as a user, I want aborting backoff to prevent another provider request', async () => {
     const controller = new AbortController();
     server().llm.on({ predicate: () => true }, rawMockResponse('openai-chat', {

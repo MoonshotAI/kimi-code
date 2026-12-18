@@ -103,6 +103,7 @@ export async function handleFeedbackCommand(host: SlashCommandHost): Promise<voi
   try {
     const body = {
       content: input.value,
+      ...(input.contact === undefined ? {} : { contact: input.contact }),
       sessionId: host.state.appState.sessionId,
       version,
       os: `${osType()} ${osRelease()}`,

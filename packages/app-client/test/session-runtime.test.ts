@@ -9,6 +9,8 @@ beforeEach(() => {
   store.profileWriteChainBySid.clear();
   store.lastTurnReasonChangeBySession = {};
   store.forkInFlightBySession = {};
+  store.sessionStatusSettledBySession = {};
+  store.unavailableModelBySession = {};
   sessionsStore().setSessions([]);
   sessionsStore().setActiveSessionId(undefined);
 });
@@ -49,6 +51,17 @@ describe('$resetSession', () => {
     expect(store.lastTurnReasonChangeBySession).toEqual({ s2: 2 });
     expect(store.forkInFlightBySession).toEqual({ s2: true });
     expect(store.peekRuntime('s2')).toBeDefined();
+  });
+
+  it('forgets the settled status but keeps the unavailable model notice of the target session', () => {
+    const store = sessionRuntimeStore();
+    store.sessionStatusSettledBySession = { s1: true, s2: true };
+    store.unavailableModelBySession = { s1: 'Model unavailable', s2: 'Model unavailable' };
+
+    store.$resetSession('s1');
+
+    expect(store.sessionStatusSettledBySession).toEqual({ s2: true });
+    expect(store.unavailableModelBySession).toEqual({ s1: 'Model unavailable', s2: 'Model unavailable' });
   });
 
   it('clears record keys even when no entry exists', () => {

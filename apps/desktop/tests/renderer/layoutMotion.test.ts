@@ -2,6 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { effectScope, nextTick, ref } from 'vue';
 import { usePanelTabs } from '@moonshot-ai/app-client/composables';
+import { initClientApi } from '@moonshot-ai/app-client/client';
+import { createFakeKimiWebApi, showOnlyWorkspace } from '@moonshot-ai/app-client/testing';
 
 import { panelDock, useLayoutMotion } from '../../src/renderer/composables/useLayoutMotion';
 
@@ -10,11 +12,7 @@ function createClient() {
     turns: ref([]),
     activeAppTasks: ref([]),
     activeSessionId: ref<string | null>('session-a'),
-    activeWorkspaceId: ref<string | null>('workspace-1'),
     auxiliaryConversations: { getEntry: () => undefined, activate: vi.fn(), deactivate: vi.fn(), loadOlder: vi.fn() },
-    loadGitStatus: vi.fn(async () => {}),
-    loadFileDiff: vi.fn(async () => {}),
-    clearFileDiff: vi.fn(),
     getDraftPromotion: () => null,
     sideChatTargetsOfSession: () => [],
     closeSideChat: vi.fn(),
@@ -22,6 +20,8 @@ function createClient() {
 }
 
 function setup() {
+  initClientApi(createFakeKimiWebApi());
+  showOnlyWorkspace('workspace-1');
   const scope = effectScope();
   const client = createClient();
   const mobile = ref(false);
@@ -208,12 +208,12 @@ describe('layout motion', () => {
     await nextTick();
     await vi.advanceTimersByTimeAsync(320);
 
-    test.client.activeWorkspaceId.value = 'workspace-2';
+    showOnlyWorkspace('workspace-2');
     await nextTick();
     expect(test.panel.panelVisible.value).toBe(false);
     expect(test.motion.layoutMoving.value).toBe(false);
 
-    test.client.activeWorkspaceId.value = 'workspace-1';
+    showOnlyWorkspace('workspace-1');
     await nextTick();
     expect(test.panel.panelVisible.value).toBe(true);
     expect(test.motion.layoutMoving.value).toBe(false);

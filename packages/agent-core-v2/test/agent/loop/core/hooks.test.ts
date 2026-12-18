@@ -14,7 +14,7 @@ import { createTurnHookRegistry } from '@moonshot-ai/core/loop/index';
 import { testkitRequester, useTestkitModels } from '../../../harness';
 import { createTestLoop as createLoop, loopHookRegistry } from './factory';
 import type { LoopToolContext } from '@moonshot-ai/core/loop/create-loop';
-import type { ToolExecuteContext, ToolExecutorHook, ToolReturn } from '#/tool/executor';
+import type { ToolExecuteContext, ToolExecutorHook, ToolReturn } from '@moonshot-ai/core/tool/types';
 import { executorFrom, successfulExecutor } from './executor';
 
 const newModel = useTestkitModels({ checkCalls: false });
@@ -169,6 +169,93 @@ describe('step.starting', () => {
     });
     await loop.close();
   });
+
+  it('compacts turn-intake reminders, keeps step-starting mailbox reminders across reason=compaction, and appends re-armed reminders after setContext', async () => {
+    const model = scriptedModel(say('done'));
+    const seenStepMessages: string[][] = [];
+    const inboxAfterCompaction: string[][] = [];
+    const loop = createLoop({
+      requester: testkitRequester(model),
+      executor: successfulExecutor(['lookup']),
+      hooks: [
+        {
+          point: 'step.starting',
+          id: 'compaction',
+          hook: (event) => {
+            seenStepMessages.push(event.messages.map((message) => extractText(message)));
+            loop.remind(prompt('queued-before-compaction'));
+            expect(loop.setContext([prompt('compacted summary')], 'compaction')?.type).toBe('context.settled');
+            inboxAfterCompaction.push(loop.state.inbox.remind.map((message) => extractText(message)));
+            loop.remind(prompt('re-armed reminder'));
+            return undefined;
+          },
+        },
+      ],
+    });
+    const events: LoopEmitted[] = [];
+    loop.subscribe((event) => events.push(event));
+    const ended = once(loop, (event) => event.type === 'turn.ended');
+    loop.remind(prompt('pre-turn reminder'));
+    loop.submit(prompt('user prompt'));
+    await ended;
+    expect(events.find((event) => event.type === 'turn.ended')).toMatchObject({ outcome: { type: 'done' } });
+    expect(seenStepMessages).toEqual([['user prompt', 'pre-turn reminder']]);
+    expect(inboxAfterCompaction).toEqual([['queued-before-compaction']]);
+    expect(model.request(0).view.messages.map((message) => message.text)).toEqual([
+      'compacted summary',
+      'queued-before-compaction',
+      're-armed reminder',
+    ]);
+    await loop.close();
+  });
+
+  it('keeps step-starting mailbox reminders for non-compaction setContext reasons and drains them after the new context', async () => {
+    const model = scriptedModel(say('done'));
+    const inboxAfterSplice: string[][] = [];
+    const loop = createLoop({
+      requester: testkitRequester(model),
+      executor: successfulExecutor(['lookup']),
+      hooks: [
+        {
+          point: 'step.starting',
+          id: 'fork',
+          hook: () => {
+            loop.remind(prompt('surviving reminder'));
+            expect(loop.setContext([prompt('replaced context')], 'fork')?.type).toBe('context.settled');
+            inboxAfterSplice.push(loop.state.inbox.remind.map((message) => extractText(message)));
+            return undefined;
+          },
+        },
+      ],
+    });
+    expect((await loop.runTurn(prompt('user prompt'))).type).toBe('done');
+    expect(inboxAfterSplice).toEqual([['surviving reminder']]);
+    expect(model.request(0).view.messages.map((message) => message.text)).toEqual([
+      'replaced context',
+      'surviving reminder',
+    ]);
+    await loop.close();
+  });
+
+  it('rejects setContext with non-privileged reasons during requesting while reason=compaction still settles and keeps reminders', async () => {
+    const model = scriptedModel(held('late', say('late answer')));
+    const loop = createLoop({ requester: testkitRequester(model), executor: successfulExecutor(['lookup']) });
+    const running = loop.runTurn(prompt('stale context'));
+    await model.hold('late').reached();
+    loop.remind(prompt('queued during request'));
+    expect(loop.setContext([prompt('rejected fork')], 'fork')?.type).toBe('context.rejected');
+    expect(loop.state.inbox.remind.map((message) => extractText(message))).toEqual(['queued during request']);
+    expect(loop.setContext([prompt('mid-request compaction')], 'compaction')?.type).toBe('context.settled');
+    expect(loop.state.inbox.remind.map((message) => extractText(message))).toEqual(['queued during request']);
+    model.hold('late').release();
+    expect((await running).type).toBe('done');
+    expect(loop.state.messages.map((message) => extractText(message))).toEqual([
+      'mid-request compaction',
+      'late answer',
+      'queued during request',
+    ]);
+    await loop.close();
+  });
 });
 
 function createExecutor(
@@ -311,9 +398,9 @@ describe('tool.permitting', () => {
     const rewritten: ToolCall = { type: 'function', id: 'c1', name: 'alpha', arguments: '{"safe":true}' };
     const tools = createExecutor(
       {
+        validating: () => ({ args: { safe: true } }),
         starting: () => {
           order.push('starting');
-          return { args: { safe: true } };
         },
         permitting: (context) => {
           order.push('permitting');
@@ -373,35 +460,6 @@ describe('tool.permitting', () => {
         type: 'failed',
         message: { attributes: { isError: true } },
       },
-    });
-    await loop.close();
-  });
-
-
- it('skips the permitting phase when a starting hook returns skipPermitting', async () => {
-    const permitting: string[] = [];
-    const executed: string[] = [];
-    const events: LoopEmitted[] = [];
-    const tools = createExecutor(
-      {
-        starting: () => ({ skipPermitting: true }),
-        permitting: (context) => {
-          permitting.push(context.call.id);
-        },
-      },
-      async (context) => {
-        executed.push(context.call.name);
-        return { content: [] };
-      },
-    );
-    const scripted = requester(callTool('c1', 'alpha'), say('final'));
-    const loop = createLoop({ requester: scripted, executor: tools });
-    loop.subscribe((event) => events.push(event));
-    expect((await loop.runTurn(prompt('work'))).type).toBe('done');
-    expect(permitting).toEqual([]);
-    expect(executed).toEqual(['alpha']);
-    expect(events.find((event) => event.type === 'tool.ended')).toMatchObject({
-      outcome: { type: 'succeeded' },
     });
     await loop.close();
   });
@@ -500,9 +558,9 @@ describe('hook failure policies', () => {
     await loop.close();
   });
 
-  it('converts throwing step hooks with the block policy into blocked turns', async () => {
-    let thrown = false;
-    const scripted = requester(say('after'));
+  it('converges throwing step hooks with the block policy into failed turns without queuing notify follow-ups', async () => {
+    const startingError = new Error('nope');
+    const scripted = requester();
     const events: LoopEmitted[] = [];
     const loop = createLoop({
       requester: scripted,
@@ -513,31 +571,32 @@ describe('hook failure policies', () => {
           id: 'strict',
           onFailure: 'block',
           hook: () => {
-            if (thrown) return;
-            thrown = true;
-            throw new Error('nope');
+            throw startingError;
           },
         },
       ],
     });
     loop.subscribe((event) => events.push(event));
-    const followup = once(loop, (event) => event.type === 'turn.ended' && event.turnId === 1);
     const outcome = await loop.runTurn(prompt('hello'));
-    expect(outcome).toEqual({
-      type: 'blocked',
-      at: 'step.starting',
-      cause: { by: 'strict', reason: 'hook_failed', message: '[hook failed] step.starting: nope' },
+    expect(outcome).toEqual({ type: 'failed', error: startingError });
+    expect(events.find((event) => event.type === 'step.ended')).toMatchObject({
+      outcome: {
+        type: 'blocked',
+        at: 'step.starting',
+        cause: { by: 'strict', reason: 'hook_failed', message: '[hook failed] step.starting: nope' },
+      },
     });
-    await followup;
+    expect(loop.state.inbox.notify).toEqual([]);
+    expect(events.filter((event) => event.type === 'prompt.notified')).toEqual([]);
     const failed = events.filter((event) => event.type === 'hook.failed');
     expect(failed).toHaveLength(1);
     expect(failed[0]).toMatchObject({ point: 'step.starting', hookId: 'strict', paused: false });
     await loop.close();
 
-    let stopThrown = false;
+    const stopError = new Error('stop');
     const stoppingEvents: LoopEmitted[] = [];
     const stoppingLoop = createLoop({
-      requester: requester(say('before stop'), say('after notification')),
+      requester: requester(say('before stop')),
       executor: successfulExecutor(['lookup', 'alpha', 'beta', 'work'], ''),
       hooks: [
         {
@@ -545,22 +604,19 @@ describe('hook failure policies', () => {
           id: 'strict-stopping',
           onFailure: 'block',
           hook: () => {
-            if (stopThrown) return;
-            stopThrown = true;
-            throw new Error('stop');
+            throw stopError;
           },
         },
       ],
     });
     stoppingLoop.subscribe((event) => stoppingEvents.push(event));
-    const stoppingFollowup = once(stoppingLoop, (event) => event.type === 'turn.ended' && event.turnId === 1);
     const stoppingOutcome = await stoppingLoop.runTurn(prompt('hello'));
-    expect(stoppingOutcome).toEqual({
-      type: 'blocked',
-      at: 'step.stopping',
-      cause: { by: 'strict-stopping', reason: 'hook_failed', message: '[hook failed] step.stopping: stop' },
+    expect(stoppingOutcome).toEqual({ type: 'failed', error: stopError });
+    expect(stoppingEvents.find((event) => event.type === 'step.ended')).toMatchObject({
+      outcome: { type: 'done', cause: { by: 'strict-stopping', reason: 'step_hook_failed' } },
     });
-    await stoppingFollowup;
+    expect(stoppingLoop.state.inbox.notify).toEqual([]);
+    expect(stoppingEvents.filter((event) => event.type === 'prompt.notified')).toEqual([]);
     expect(stoppingEvents.filter((event) => event.type === 'hook.failed')).toHaveLength(1);
     await stoppingLoop.close();
   });
@@ -607,6 +663,69 @@ describe('hook failure policies', () => {
       '[hook failed] tool.batch-starting: bang',
     ]);
     await loop.waitForIdle();
+    await loop.close();
+  });
+});
+
+describe('blocked turn scheduling', () => {
+  it('continues queued user prompts after a queued user prompt is blocked at turn.starting', async () => {
+    const model = scriptedModel(say('first reply'), say('third reply'));
+    const loop = createLoop({
+      requester: testkitRequester(model),
+      executor: successfulExecutor([]),
+      hooks: [
+        {
+          point: 'turn.starting',
+          hook: (event) => {
+            const blocked = event.pending.some((item) => extractText(item.message) === 'block me');
+            return blocked ? { type: 'blocked' as const, cause: { by: 'prompt' as const, reason: 'blocked' as const } } : undefined;
+          },
+        },
+      ],
+    });
+    const gate = loop.acquireGate();
+    if (!gate) throw new Error('expected gate');
+    loop.submit(createUserMessage('first', { promptId: 'p_first' }));
+    loop.submit(createUserMessage('block me', { promptId: 'p_block' }));
+    loop.submit(createUserMessage('third', { promptId: 'p_third' }));
+    const settled = once(loop, (event) => event.type === 'turn.ended' && event.turnId === 2);
+    gate.dispose();
+    await settled;
+
+    expect(loop.state.status).toBe('idle');
+    expect(loop.state.held).toBe(false);
+    expect(loop.state.inbox.normal).toEqual([]);
+    expect(model.requests()).toHaveLength(2);
+    await loop.close();
+  });
+
+  it('keeps a blocked notify-only turn held so the restored notification does not spin', async () => {
+    const model = scriptedModel(say('seed reply'));
+    const loop = createLoop({
+      requester: testkitRequester(model),
+      executor: successfulExecutor([]),
+      hooks: [
+        {
+          point: 'turn.starting',
+          hook: (event) => {
+            const notifyOnly = event.pending.length > 0 && event.pending.every((item) => item.kind === 'notify');
+            return notifyOnly ? { type: 'blocked' as const, cause: { by: 'prompt' as const, reason: 'blocked' as const } } : undefined;
+          },
+        },
+        {
+          point: 'step.stopping',
+          hook: (event) => {
+            if (event.turnId === 0) loop.notify(createUserMessage('background', { promptId: 'n_1' }));
+          },
+        },
+      ],
+    });
+    loop.submit(createUserMessage('seed', { promptId: 'p_seed' }));
+    await once(loop, (event) => event.type === 'turn.ended' && event.turnId === 1);
+
+    expect(loop.state.status).toBe('idle');
+    expect(loop.state.held).toBe(true);
+    expect(model.requests()).toHaveLength(1);
     await loop.close();
   });
 });

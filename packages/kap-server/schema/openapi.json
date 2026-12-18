@@ -1769,6 +1769,38 @@
         ],
         "type": "object"
       },
+      "ErrorRequestBodyTooLarge": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              41307
+            ],
+            "type": "number"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
       "ErrorSessionBusy": {
         "additionalProperties": false,
         "properties": {
@@ -2629,11 +2661,25 @@
                   "minimum": 1,
                   "type": "integer"
                 },
+                "max_output_size": {
+                  "maximum": 9007199254740991,
+                  "minimum": 1,
+                  "type": "integer"
+                },
                 "name": {
+                  "type": "string"
+                },
+                "off_effort": {
                   "type": "string"
                 },
                 "reasoning": {
                   "type": "boolean"
+                },
+                "support_efforts": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 }
               },
               "required": [
@@ -3399,6 +3445,31 @@
         },
         "type": "array"
       },
+      "GetProvidersResponseOkRegistry": {
+        "additionalProperties": false,
+        "properties": {
+          "excluded": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "url": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "url",
+          "excluded"
+        ],
+        "type": "object"
+      },
       "GetRemoteControlResponse": {
         "additionalProperties": false,
         "properties": {
@@ -3775,6 +3846,34 @@
                   "properties": {
                     "action": {
                       "type": "string"
+                    },
+                    "approval_detail": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "outcome": {
+                          "enum": [
+                            "escalated",
+                            "failed"
+                          ],
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string"
+                        },
+                        "risk": {
+                          "enum": [
+                            "low",
+                            "medium",
+                            "high"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "outcome",
+                        "reason"
+                      ],
+                      "type": "object"
                     },
                     "expires_at": {},
                     "tool_input_display": {},
@@ -5546,6 +5645,10 @@
               "minLength": 1,
               "type": "string"
             },
+            "off_effort": {
+              "minLength": 1,
+              "type": "string"
+            },
             "protocol": {
               "enum": [
                 "anthropic",
@@ -5614,6 +5717,9 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "registry": {
+            "$ref": "#/components/schemas/GetProvidersResponseOkRegistry"
           },
           "status": {
             "enum": [
@@ -5829,11 +5935,7 @@
             "type": "string"
           },
           "content": {
-            "items": {
-              "$ref": "#/components/schemas/MessageContentInput"
-            },
-            "minItems": 1,
-            "type": "array"
+            "$ref": "#/components/schemas/PutSessionsPromptsRequestContent"
           },
           "disabled_tools": {
             "items": {
@@ -5887,26 +5989,7 @@
             "type": "string"
           },
           "skills": {
-            "items": {
-              "properties": {
-                "args": {
-                  "type": "string"
-                },
-                "name": {
-                  "minLength": 1,
-                  "type": "string"
-                },
-                "path": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "name"
-              ],
-              "type": "object"
-            },
-            "minItems": 1,
-            "type": "array"
+            "$ref": "#/components/schemas/PutSessionsPromptsRequestSkills"
           },
           "swarm_mode": {
             "deprecated": true,
@@ -6752,6 +6835,35 @@
           }
         ]
       },
+      "PutSessionsPromptsRequestContent": {
+        "items": {
+          "$ref": "#/components/schemas/MessageContentInput"
+        },
+        "minItems": 1,
+        "type": "array"
+      },
+      "PutSessionsPromptsRequestSkills": {
+        "items": {
+          "properties": {
+            "args": {
+              "type": "string"
+            },
+            "name": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "minItems": 1,
+        "type": "array"
+      },
       "Session": {
         "additionalProperties": false,
         "properties": {
@@ -7548,7 +7660,7 @@
         ]
       },
       "post": {
-        "description": "Update the global Kimi configuration (merge semantics)",
+        "description": "Update the global Kimi configuration (merge semantics; null deletes a secondary_model key or pool entry)",
         "requestBody": {
           "content": {
             "application/json": {
@@ -7701,6 +7813,11 @@
                           "desktop",
                           "web"
                         ],
+                        "type": "string"
+                      },
+                      "contact": {
+                        "maxLength": 254,
+                        "minLength": 1,
                         "type": "string"
                       },
                       "content": {
@@ -7965,6 +8082,11 @@
                 "oneOf": [
                   {
                     "properties": {
+                      "contact": {
+                        "maxLength": 254,
+                        "minLength": 1,
+                        "type": "string"
+                      },
                       "content": {
                         "maxLength": 2000,
                         "minLength": 1,
@@ -13874,6 +13996,58 @@
         ]
       }
     },
+    "/api/v1/provider_registries/{registry_id}": {
+      "delete": {
+        "description": "Delete a provider registry (an imported api.json source, `registry_id` as in `provider.registry.id`) together with every provider that belongs to it and their model aliases (204, no body). Like provider deletion, the global default_provider/default_model pointers are left untouched.",
+        "operationId": "deleteProviderRegistry",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "registry_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DeleteProvidersResponseOk"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProviderNotFound"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "204": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Provider registry deleted."
+                }
+              }
+            },
+            "description": "Provider registry deleted."
+          }
+        },
+        "tags": [
+          "providers"
+        ]
+      }
+    },
     "/api/v1/providers": {
       "get": {
         "description": "List configured providers",
@@ -14027,7 +14201,7 @@
     },
     "/api/v1/providers/{provider_id}": {
       "delete": {
-        "description": "Delete a provider and all of its model aliases (204, no body). The global default_provider/default_model pointers are left untouched — they are the user's settings, not this endpoint's to garbage-collect. OAuth-managed providers are rejected: log out via /oauth/logout instead.",
+        "description": "Delete a provider and all of its model aliases (204, no body). The global default_provider/default_model pointers are left untouched — they are the user's settings, not this endpoint's to garbage-collect. OAuth-managed providers are rejected: log out via /oauth/logout instead. Deleting a provider that belongs to a provider registry records its id in the registry's `exclude` list so refreshes do not bring it back (re-importing the registry URL clears the list); deleting the last provider of a registry removes the registry too.",
         "operationId": "deleteProvider",
         "parameters": [
           {
@@ -14080,7 +14254,7 @@
         ]
       },
       "get": {
-        "description": "Get a configured provider by ID. Unlike the list route, the response reveals the stored `api_key` when one is set, so local clients can prefill an edit form.",
+        "description": "Get a configured provider by ID. Unlike the list route, the response reveals the stored `api_key` when one is set, so local clients can prefill an edit form. For a provider that belongs to a provider registry this is the registry key.",
         "parameters": [
           {
             "in": "path",
@@ -14142,6 +14316,9 @@
                               },
                               "type": "array"
                             },
+                            "registry": {
+                              "$ref": "#/components/schemas/GetProvidersResponseOkRegistry"
+                            },
                             "status": {
                               "enum": [
                                 "connected",
@@ -14197,7 +14374,7 @@
         ]
       },
       "put": {
-        "description": "Replace a provider in one save (type + base_url + model list). `display_name` is tri-state: omitted keeps the stored name, \"\" clears it so clients show the key, any other value replaces it; clients rename a provider by changing this name. `new_id` is deprecated: it renames the provider key itself, and the providers key, its model aliases, default_provider and a default_model pointing at an old alias all migrate; sessions and other references to the old aliases are not migrated. `api_key` is tri-state: omitted keeps the stored key, \"\" clears it, any other value replaces it. `api_key_env` (name of an environment variable to read the key from instead of storing it) is likewise tri-state and mutually exclusive with `api_key` — setting one clears the other, submitting both fails validation. The provider's models are rebuilt from `models`: without `new_id`, a model already configured keeps its alias key and a new one gets `<provider>/<model>`; with `new_id`, every alias becomes `<new_id>/<model>`. For a model already configured, a `display_name` that differs from its stored name is saved as a user override, so provider model refreshes keep it; an omitted `display_name` clears both. Aliases no longer listed disappear from config.toml, other providers' aliases are untouched, and a rebuild that would reuse another provider's alias key or give two models the same key fails validation. Beyond the `new_id` migration, the global default pointers are never modified. Answers 200 with `{provider}`. OAuth-managed providers are rejected: log out via /oauth/logout instead.",
+        "description": "Replace a provider in one save (type + base_url + model list). `display_name` is tri-state: omitted keeps the stored name, \"\" clears it so clients show the key, any other value replaces it; clients rename a provider by changing this name. `new_id` is deprecated: it renames the provider key itself, and the providers key, its model aliases, default_provider and a default_model pointing at an old alias all migrate; sessions and other references to the old aliases are not migrated. `api_key` is tri-state: omitted keeps the stored key, \"\" clears it, any other value replaces it. `api_key_env` (name of an environment variable to read the key from instead of storing it) is likewise tri-state and mutually exclusive with `api_key` — setting one clears the other, submitting both fails validation. The provider's models are rebuilt from `models`: without `new_id`, a model already configured keeps its alias key and a new one gets `<provider>/<model>`; with `new_id`, every alias becomes `<new_id>/<model>`. For a model already configured, a `display_name` that differs from its stored name is saved as a user override, so provider model refreshes keep it; an omitted `display_name` clears both. Aliases no longer listed disappear from config.toml, other providers' aliases are untouched, and a rebuild that would reuse another provider's alias key or give two models the same key fails validation. Beyond the `new_id` migration, the global default pointers are never modified. Answers 200 with `{provider}`. OAuth-managed providers are rejected: log out via /oauth/logout instead. A provider that belongs to a provider registry (imported from an api.json registry) is partly owned by that registry: `api_key` / `api_key_env` update the registry credential, which every provider of the registry shares; `display_name` and `default_model` apply as usual; `type`, `base_url`, `new_id` and the set of model ids must match the stored values or the call fails validation, and per-model fields are left to the registry.",
         "operationId": "replaceProvider",
         "parameters": [
           {
@@ -14569,7 +14746,7 @@
     },
     "/api/v1/providers{action}": {
       "post": {
-        "description": "Provider collection actions. Use `:refresh` for all providers or `:refresh_oauth` for OAuth-backed providers only. Use `:import_catalog` to import a models.dev directory entry as a configured provider (201): the wire protocol and endpoint come from the catalog resolution (`base_url` overrides it; required when the entry resolves to needs-base-url), all catalogued models are written as aliases, and importing an id that already exists is a refresh — the provider entry and its aliases are rewritten from the catalog (OAuth-managed providers are rejected instead). `id` overrides the catalog id as the local provider id. `display_name` is tri-state: omitted keeps the name an existing provider already has, \"\" clears it, any other value sets it. Use `:import_registry` to import a models.dev-shaped private registry (api.json `url` + optional Bearer `api_key`, 201): every listed provider is written with a `source` blob so scheduled refreshes rediscover it, and re-importing the same URL removes providers that disappeared upstream (the URL is the stable registry identity). For both imports the global default_provider/default_model pointers are never modified — except that a default_model is seeded from the first imported model when none is configured at all (fresh setup).",
+        "description": "Provider collection actions. Use `:refresh` for all providers or `:refresh_oauth` for OAuth-backed providers only. Use `:import_catalog` to import a models.dev directory entry as a configured provider (201): the wire protocol and endpoint come from the catalog resolution (`base_url` overrides it; required when the entry resolves to needs-base-url), all catalogued models are written as aliases, and importing an id that already exists is a refresh — the provider entry and its aliases are rewritten from the catalog (OAuth-managed providers are rejected instead). `id` overrides the catalog id as the local provider id. `display_name` is tri-state: omitted keeps the name an existing provider already has, \"\" clears it, any other value sets it. Use `:import_registry` to import a models.dev-shaped private registry (api.json `url` + optional Bearer `api_key`, 201): the URL and key are stored once under `[provider_registries.<id>]` and every listed provider is written with `registry = \"<id>\"`, so scheduled refreshes rediscover them and all of them read that one key; re-importing the same URL reuses the registry, replaces its key when `api_key` is sent (keeping the stored credential otherwise), and removes providers that disappeared upstream (the URL is the stable registry identity). For both imports the global default_provider/default_model pointers are never modified — except that a default_model is seeded from the first imported model when none is configured at all (fresh setup).",
         "operationId": "providerCollectionAction",
         "parameters": [
           {
@@ -15672,6 +15849,126 @@
         },
         "tags": [
           "sessions"
+        ]
+      }
+    },
+    "/api/v1/sessions/{session_id}/agents/{agent_id}/queue/{tail}": {
+      "post": {
+        "description": "Move or abort a queued prompt by prompt_id",
+        "operationId": "queueAction",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "tail",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "default": {},
+                "properties": {
+                  "before_prompt_id": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "aborted": {
+                              "type": "boolean"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorPromptNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWireVersionTooLow"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionOccupied"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionStale"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "prompts"
         ]
       }
     },
@@ -18350,6 +18647,22 @@
                                 "model": {
                                   "type": "string"
                                 },
+                                "pending_compaction": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "instruction": {
+                                      "type": "string"
+                                    },
+                                    "prompt_id": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "prompt_id"
+                                  ],
+                                  "type": "object"
+                                },
                                 "permission_mode": {
                                   "enum": [
                                     "manual",
@@ -18592,7 +18905,8 @@
         ]
       },
       "post": {
-        "description": "Submit a prompt to a session",
+        "deprecated": true,
+        "description": "Submit a prompt to a session (deprecated: use PUT /sessions/{session_id}/prompts/{prompt_id} instead)",
         "operationId": "submitPrompt",
         "parameters": [
           {
@@ -18662,6 +18976,258 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorWorktreeStateInvalid"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorRequestBodyTooLarge"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "prompts"
+        ]
+      }
+    },
+    "/api/v1/sessions/{session_id}/prompts/{prompt_id}": {
+      "put": {
+        "description": "Submit a prompt to a session with a caller-chosen prompt_id",
+        "operationId": "putPrompt",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "prompt_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "agent_id": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "content": {
+                    "$ref": "#/components/schemas/PutSessionsPromptsRequestContent"
+                  },
+                  "delivery": {
+                    "enum": [
+                      "queue",
+                      "steer"
+                    ],
+                    "type": "string"
+                  },
+                  "disabled_tools": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "goal_control": {
+                    "deprecated": true,
+                    "enum": [
+                      "pause",
+                      "resume",
+                      "cancel"
+                    ],
+                    "type": "string"
+                  },
+                  "goal_objective": {
+                    "deprecated": true,
+                    "type": "string"
+                  },
+                  "metadata": {
+                    "additionalProperties": {},
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "model": {
+                    "deprecated": true,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "permission_mode": {
+                    "deprecated": true,
+                    "enum": [
+                      "manual",
+                      "yolo",
+                      "auto"
+                    ],
+                    "type": "string"
+                  },
+                  "plan_mode": {
+                    "deprecated": true,
+                    "type": "boolean"
+                  },
+                  "profile": {
+                    "not": {}
+                  },
+                  "skills": {
+                    "$ref": "#/components/schemas/PutSessionsPromptsRequestSkills"
+                  },
+                  "swarm_mode": {
+                    "deprecated": true,
+                    "type": "boolean"
+                  },
+                  "thinking": {
+                    "deprecated": true,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "content"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "accepted_as": {
+                              "enum": [
+                                "turn",
+                                "steer",
+                                "queue"
+                              ],
+                              "type": "string"
+                            },
+                            "content": {
+                              "$ref": "#/components/schemas/GetSessionsPromptsResponseOkActiveContent"
+                            },
+                            "created_at": {},
+                            "metadata": {
+                              "additionalProperties": {},
+                              "type": "object"
+                            },
+                            "prompt_id": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "status": {
+                              "enum": [
+                                "running",
+                                "queued",
+                                "blocked",
+                                "failed"
+                              ],
+                              "type": "string"
+                            },
+                            "turn_id": {
+                              "type": "string"
+                            },
+                            "user_message_id": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "prompt_id",
+                            "user_message_id",
+                            "status",
+                            "content",
+                            "created_at",
+                            "accepted_as"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorAuthModelNotResolved"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorFileNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSkillNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorEnvironmentNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSkillNotActivatable"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorEnvironmentUnavailable"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorPromptIdConflict"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWireVersionTooLow"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionOccupied"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionStale"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWorktreeStateInvalid"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorRequestBodyTooLarge"
                     }
                   ]
                 }
@@ -19278,6 +19844,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorWorktreeStateInvalid"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorRequestBodyTooLarge"
                     }
                   ]
                 }
@@ -19360,6 +19929,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorSessionStale"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorRequestBodyTooLarge"
                     }
                   ]
                 }
@@ -21108,6 +21680,12 @@
                 "properties": {
                   "instruction": {
                     "type": "string"
+                  },
+                  "prompt_id": {
+                    "maxLength": 128,
+                    "minLength": 1,
+                    "pattern": "^[A-Za-z0-9_-]+$",
+                    "type": "string"
                   }
                 },
                 "type": "object"
@@ -21133,7 +21711,23 @@
                         },
                         "data": {
                           "additionalProperties": false,
-                          "properties": {},
+                          "properties": {
+                            "accepted_as": {
+                              "enum": [
+                                "compact",
+                                "queue"
+                              ],
+                              "type": "string"
+                            },
+                            "prompt_id": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "accepted_as",
+                            "prompt_id"
+                          ],
                           "type": "object"
                         },
                         "details": {},
@@ -23197,6 +23791,90 @@
         },
         "tags": [
           "ui-preferences"
+        ]
+      }
+    },
+    "/api/v1/url-metadata": {
+      "get": {
+        "description": "Fetch page title metadata for an http(s) URL",
+        "operationId": "getUrlMetadata",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "url",
+            "required": true,
+            "schema": {
+              "maxLength": 8192,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "site_name": {
+                              "nullable": true,
+                              "type": "string"
+                            },
+                            "title": {
+                              "nullable": true,
+                              "type": "string"
+                            },
+                            "url": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "url",
+                            "title",
+                            "site_name"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "url-metadata"
         ]
       }
     },

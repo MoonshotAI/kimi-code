@@ -83,8 +83,8 @@ function openFile(): void {
       <ToolPanel flush scroll :copy-text="copyText">
         <template #head>
           <span class="ed-path">
-            <span v-if="dirName" class="ed-dir">{{ dirName }}/</span>
-            <button v-if="fileName" class="ed-file ed-open" type="button" :data-file-path="path" @click.stop="openFile">{{ fileName }}</button>
+            <span v-if="dirName" class="ed-dir"><span class="ed-dir-text">{{ dirName }}</span><span class="ed-dir-sep">/</span></span>
+            <button v-if="fileName" class="ed-file ed-open" type="button" :data-file-path="path" @click.stop="openFile"><span class="ed-file-name">{{ fileName }}</span></button>
             <span v-else class="ed-file">{{ pathText }}</span>
           </span>
           <span v-if="hasStats" class="ed-stats">

@@ -4,16 +4,12 @@ import { createApp, h, nextTick, ref, type App } from 'vue';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
 import type { AppHost, AppWorkspace, WorkspaceGitBranches } from '@moonshot-ai/app-core/api';
-import type { WorkspaceView } from '@moonshot-ai/app-core/client/types';
 import { ModelDisplayKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
 import { hostsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { useNewSessionEnvironment } from '@moonshot-ai/app-client/composables';
 import { initClientApi } from '../../../../packages/app-client/src/client/api';
 import { createFakeKimiWebApi } from '../../../../packages/app-client/src/testing/fakeKimiWebApi';
 
-const mockWorkspacesView = ref<WorkspaceView[]>([]);
-const mockActiveWorkspaceId = ref<string | null>(null);
-const mockVisibleWorkspace = ref<WorkspaceView | null>(null);
 const mockEnvironment = ref<'local' | 'worktree' | 'settingUp' | 'invalid'>('local');
 const mockTrustReadPending = ref(false);
 
@@ -37,11 +33,8 @@ vi.mock('@moonshot-ai/app-client/client', () => ({
     loadingMoreMessages: ref(false),
     historyWindowState: ref({ startIndex: 0, totalCount: 0 }),
     sessionPlans: ref([]),
-    workspacesView: mockWorkspacesView,
-    activeWorkspaceId: mockActiveWorkspaceId,
     draftEntry: ref('newChat'),
     draftEntryNonce: ref(0),
-    visibleWorkspace: mockVisibleWorkspace,
     status: ref({ cwd: '/work/local', modelId: 'k2', contextUsage: 0, tokenUsage: { input: 0, output: 0 } }),
     activeTurnError: ref(null),
     activeTurnRetry: ref(null),
@@ -108,12 +101,10 @@ let host: HTMLDivElement | undefined;
 beforeEach(() => {
   initClientApi(createFakeKimiWebApi());
   vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
-  mockWorkspacesView.value = [];
-  mockActiveWorkspaceId.value = null;
-  mockVisibleWorkspace.value = null;
   mockEnvironment.value = 'local';
   mockTrustReadPending.value = false;
   workspacesStore().workspaces = [];
+  workspacesStore().storedActiveWorkspaceId = null;
   useNewSessionEnvironment().reset();
   hostsStore().byId = {};
   hostsStore().loaded = true;
@@ -157,10 +148,8 @@ function mountPane(component: unknown) {
   return { el: host, onSelectWorkspace, onAddWorkspace, onInterrupt };
 }
 
-const localWs: WorkspaceView = { id: 'ws-local', name: 'local-app', root: '/Users/me/local-app', shortPath: '~/local-app', additionalDirs: [], sessionCount: 1 };
-const remoteWs: WorkspaceView = { id: 'ws-remote', name: 'trainer', root: '/home/ubuntu/trainer', shortPath: '/home/ubuntu/trainer', hostId: 'host-gpu', additionalDirs: [], sessionCount: 1 };
-
-const registeredLocalWs: AppWorkspace = { id: 'ws-local', name: 'local-app', root: '/Users/me/local-app', kind: 'managed', additionalDirs: [], sessionCount: 1 };
+const localWs: AppWorkspace = { id: 'ws-local', name: 'local-app', root: '/Users/me/local-app', kind: 'managed', additionalDirs: [], sessionCount: 1 };
+const remoteWs: AppWorkspace = { id: 'ws-remote', name: 'trainer', root: '/home/ubuntu/trainer', hostId: 'host-gpu', kind: 'managed', additionalDirs: [], sessionCount: 1 };
 const repo: WorkspaceGitBranches = {
   isRepo: true,
   remotes: ['origin'],
@@ -170,16 +159,13 @@ const repo: WorkspaceGitBranches = {
 };
 
 function showProjects(): void {
-  mockWorkspacesView.value = [localWs, remoteWs];
-  mockActiveWorkspaceId.value = 'ws-local';
-  mockVisibleWorkspace.value = localWs;
+  workspacesStore().workspaces = [localWs, remoteWs];
+  workspacesStore().storedActiveWorkspaceId = 'ws-local';
 }
 
 function showLocalProject(): void {
-  mockWorkspacesView.value = [localWs];
-  mockActiveWorkspaceId.value = 'ws-local';
-  mockVisibleWorkspace.value = localWs;
-  workspacesStore().workspaces = [registeredLocalWs];
+  workspacesStore().workspaces = [localWs];
+  workspacesStore().storedActiveWorkspaceId = 'ws-local';
 }
 
 function pressEscape(): void {

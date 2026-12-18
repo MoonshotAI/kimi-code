@@ -1,6 +1,6 @@
 {
   "name": "@moonshot-ai/kimi-code",
-  "version": "2.10.0",
+  "version": "2.10.1",
   "description": "The Starting Point for Next-Gen Agents",
   "license": "MIT",
   "author": "Moonshot AI",
@@ -94,6 +94,7 @@
     "@moonshot-ai/tree-sitter-bash": "workspace:^",
     "@moonshot-ai/vis-server": "workspace:^",
     "@moonshot-ai/vis-web": "workspace:*",
+    "@types/pngjs": "6.0.5",
     "@types/qrcode": "^1.5.6",
     "@types/semver": "^7.7.0",
     "@types/ws": "^8.18.0",
@@ -105,6 +106,7 @@
     "jimp": "^1.6.1",
     "lovely-mermaid": "0.3.3",
     "pathe": "^2.0.3",
+    "pngjs": "7.0.0",
     "postject": "1.0.0-alpha.6",
     "qrcode": "^1.5.4",
     "semver": "^7.7.4",

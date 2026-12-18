@@ -8,7 +8,8 @@ import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentUserToolService } from '#/agent/userTool/userTool';
 import { IConfigService } from '#/app/config/config';
 import type { ModelRecord } from '#/features/providerCatalog/catalog/model/model';
-import type { ExecutableTool } from '#/tool/toolContract';
+import type { AgentCoreTool } from '#/agent/toolExecutor/toolExecutor';
+import { stubNativeTool } from '../../tools/fixtures/execute-tool';
 
 import { MOCK_PROVIDER, testkitAgentFixtures, type TestkitAgentFixtures } from '../../harness';
 
@@ -62,17 +63,14 @@ async function refreshSessionModel(agent: Agent, change: (record: ModelRecord) =
   await config.replace('models', { ...models, [MOCK_PROVIDER.model]: change(record) });
 }
 
-function executableTool(name: string): ExecutableTool<Record<string, unknown>> {
-  return {
-    name,
-    description: `${name} verification tool.`,
-    parameters: { type: 'object', properties: {} },
-    resolveExecution: () => ({
-      description: `${name} verification tool.`,
-      approvalRule: name,
-      execute: async () => ({ output: 'ok' }),
-    }),
-  };
+function executableTool(name: string): AgentCoreTool<Record<string, unknown>> {
+  return stubNativeTool({
+  name,
+  description: `${name} verification tool.`,
+  parameters: { type: 'object', properties: {} },
+  prepared: { description: `${name} verification tool.`, approvalRule: name },
+  execute: async () => ({ output: 'ok' }),
+});
 }
 
 function toolNames(request: ModelRequest): string[] {
@@ -131,20 +129,18 @@ test('keeps the compaction-style operation request prefix-aligned with the turn 
   model,
 }) => {
   const loop = agent.get(IAgentLoopService);
-  const lookupTool: ExecutableTool<{ query: string }> = {
-    name: 'Lookup',
-    description: 'Look up a short test value.',
-    parameters: {
+  const lookupTool: AgentCoreTool<{ query: string }> = stubNativeTool({
+  name: 'Lookup',
+  description: 'Look up a short test value.',
+  parameters: {
       type: 'object',
       properties: { query: { type: 'string' } },
       required: ['query'],
       additionalProperties: false,
     },
-    resolveExecution: () => ({
-      approvalRule: 'Lookup',
-      execute: async () => ({ output: 'lookup-result' }),
-    }),
-  };
+  prepared: { approvalRule: 'Lookup' },
+  execute: async () => ({ output: 'lookup-result' }),
+});
   agent.get(IAgentToolRegistryService).register(lookupTool);
   model.script(
     call('Lookup', { query: 'moon' }, { text: 'I will look it up.' }),
@@ -204,7 +200,7 @@ test('keeps the tool list when a user tool is registered or removed between turn
   expect(textAddedSince(second!, third!)).toContain('UserMid');
 });
 
-test('keeps the tool list when the subagent model pool changes between turns, and sends the new Agent description in a reminder', async ({
+test('keeps the tool list when the subagent model pool changes between turns, and announces the new pool without resending the Agent description', async ({
   agent,
   model,
 }) => {
@@ -236,10 +232,10 @@ test('keeps the tool list when the subagent model pool changes between turns, an
   expect(second!.view.tools).toEqual(first!.view.tools);
   expect(third!.view.tools).toEqual(first!.view.tools);
   expect(textAddedSince(first!, second!)).toContain('provider/vision');
-  expect(textAddedSince(first!, second!)).toContain(liveAgent);
+  expect(textAddedSince(first!, second!)).not.toContain(liveAgent);
 });
 
-test('keeps the Read tool description when the Read limits change between turns, and sends the new description in a reminder', async ({
+test('keeps the Read tool description when the Read limits change between turns, without a description reminder', async ({
   agent,
   model,
 }) => {
@@ -256,7 +252,7 @@ test('keeps the Read tool description when the Read limits change between turns,
   expect(liveRead).not.toBe(requestToolDescription(first!, 'Read'));
   expect(second!.view.tools).toEqual(first!.view.tools);
   expect(third!.view.tools).toEqual(first!.view.tools);
-  expect(textAddedSince(first!, second!)).toContain(liveRead);
+  expect(textAddedSince(first!, second!)).not.toContain(liveRead);
 });
 
 test('keeps the tool list when a tool is disabled and enabled again in the configuration', async ({

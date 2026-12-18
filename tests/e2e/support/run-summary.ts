@@ -115,6 +115,9 @@ interface Environment {
 
 interface ResultsFile {
   readonly schema: 2;
+  readonly runId?: string;
+  readonly attempt?: number;
+  readonly shardSource?: string;
   readonly commit: string | null;
   readonly platform: NodeJS.Platform;
   readonly shard: Shard | null;
@@ -364,6 +367,11 @@ export default class RunSummary {
     });
     const file: ResultsFile = {
       schema: 2,
+      ...(process.env['E2E_PROGRESS_SOURCE'] && {
+        runId: process.env['GITHUB_RUN_ID'],
+        attempt: Number(process.env['GITHUB_RUN_ATTEMPT']),
+        shardSource: process.env['E2E_PROGRESS_SOURCE'],
+      }),
       commit: process.env['E2E_COMMIT'] ?? process.env['GITHUB_SHA'] ?? null,
       platform: process.platform,
       shard: this.shard,

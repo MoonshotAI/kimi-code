@@ -75,6 +75,7 @@ describe('server-v2 GET /api/v1/oauth/usage', () => {
       switchManagedWorkspace: async () => ({ kind: 'error' as const, message: 'unused' }),
       resolveTokenProvider: () => undefined,
       getCachedAccessToken: async () => undefined,
+      getTelemetryIdentity: async () => null,
       getRegion: () => 'mainland-cn',
       getRegionAsync: async () => 'mainland-cn',
     };
@@ -203,6 +204,7 @@ describe('server-v2 GET /api/v1/oauth/userinfo', () => {
       switchManagedWorkspace: async () => ({ kind: 'error' as const, message: 'unused' }),
       resolveTokenProvider: () => undefined,
       getCachedAccessToken: async () => undefined,
+      getTelemetryIdentity: async () => null,
       getRegion: () => 'mainland-cn',
       getRegionAsync: async () => 'mainland-cn',
     };
@@ -337,6 +339,7 @@ describe('server-v2 /api/v1/oauth/workspaces and /switch', () => {
       }),
       resolveTokenProvider: () => undefined,
       getCachedAccessToken: async () => undefined,
+      getTelemetryIdentity: async () => null,
       getRegion: () => 'mainland-cn',
       getRegionAsync: async () => 'mainland-cn',
       ...overrides,
