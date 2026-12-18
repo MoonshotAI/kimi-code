@@ -246,7 +246,6 @@ describe('ChoicePickerComponent on the new host', () => {
     await expectSameAsLines({
       title: 'Markdown',
       notice: { markdown: 'Read **this** and `that`.' },
-      formatHint: (text) => currentTheme.fg('warning', text),
       options: FRUITS.slice(0, 2),
     });
   });

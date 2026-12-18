@@ -11,7 +11,6 @@ import {
   Box,
   DOM_ELEMENT,
   Span,
-  spansFromAnsi,
   TextBlock,
   themeColor,
   type DomComponent,
@@ -56,7 +55,6 @@ export interface ChoiceNoticeLine {
 export interface ChoicePickerOptions {
   readonly title: string;
   readonly hint?: string;
-  readonly formatHint?: (text: string) => string;
   readonly notice?: string | { readonly markdown: string } | { readonly lines: readonly ChoiceNoticeLine[] };
   readonly noticeTone?: 'success' | 'warning' | 'text';
   readonly options: readonly ChoiceOption[];
@@ -214,11 +212,7 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
       currentTheme.boldFg('primary', ` ${this.opts.title}`) + titleSuffix,
     ];
     for (const hintLine of hintLines) {
-      lines.push(
-        this.opts.formatHint === undefined
-          ? currentTheme.fg('textMuted', ` ${hintLine}`)
-          : this.opts.formatHint(` ${hintLine}`),
-      );
+      lines.push(currentTheme.fg('textMuted', ` ${hintLine}`));
     }
     const notice = this.opts.notice;
     if (typeof notice === 'object' && 'lines' in notice) {
@@ -414,13 +408,7 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
   }
 
   private hintElements(hint: string): Box[] {
-    const format = this.opts.formatHint;
-    return hint.split(/\r?\n/).map((line) => {
-      if (format === undefined) return indented(1, singleLine(line, { color: themeColor('textMuted') }));
-      const block = singleLine('');
-      block.append(...spansFromAnsi(format(line)));
-      return indented(1, block);
-    });
+    return hint.split(/\r?\n/).map((line) => indented(1, singleLine(line, { color: themeColor('textMuted') })));
   }
 
   private noticeElements(): Box[] {
