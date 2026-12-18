@@ -197,6 +197,16 @@ export function useModelProviderState(deps: UseModelProviderStateDeps) {
     resolveActiveThinking,
   );
 
+  watch(
+    () => store.activeModels,
+    () => {
+      const sid = sessionsStore().activeSessionId;
+      if (sid !== null && sid !== undefined && modeStore().thinkingBySession[sid] !== undefined) {
+        resolveActiveThinking();
+      }
+    },
+  );
+
   async function loadModels(onError?: (error: unknown) => void): Promise<boolean> {
     try {
       store.setModels(await api().listModels());
