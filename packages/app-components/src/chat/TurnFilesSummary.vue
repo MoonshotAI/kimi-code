@@ -51,6 +51,22 @@ const totals = computed(() => {
 const hasTotals = computed(
   () => !anyUncountable.value && (totals.value.added > 0 || totals.value.removed > 0),
 );
+const reviewTurnNumber = computed(
+  () => props.daemonTurnId ?? props.changes.find((c) => c.daemonTurnId !== undefined)?.daemonTurnId,
+);
+const canReviewInPanel = computed(
+  () => interactive.value && !loading.value && props.changes.length > 0 && panelApi !== undefined,
+);
+
+function reviewChanges(): void {
+  const ids = new Set<number>();
+  for (const change of props.changes) {
+    if (change.daemonTurnId !== undefined) ids.add(change.daemonTurnId);
+  }
+  if (reviewTurnNumber.value !== undefined) ids.add(reviewTurnNumber.value);
+  const turnNumbers = [...ids].toSorted((a, b) => a - b);
+  panelApi?.openDiff({ scope: 'turn', turnNumber: reviewTurnNumber.value ?? null, turnNumbers });
+}
 
 const expanded = useHistoryState('files:expanded', false);
 const visibleRows = computed(() => {
@@ -124,6 +140,12 @@ function openChange(change: TurnFileChange): void {
             </span>
           </span>
         </template>
+        <button
+          v-if="canReviewInPanel"
+          type="button"
+          class="tf-review"
+          @click.stop="reviewChanges"
+        >{{ t('diff.reviewChanges') }}</button>
       </template>
 
       <ul class="tf-list">
@@ -213,6 +235,27 @@ function openChange(change: TurnFileChange): void {
 }
 .tf-del {
   color: var(--color-diff-del-fg);
+}
+.tf-review {
+  flex: none;
+  margin-left: var(--space-2);
+  height: 24px;
+  padding: 0 8px;
+  border: var(--p-hairline) solid var(--color-line);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+.tf-review:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+.tf-review:focus-visible {
+  outline: none;
+  box-shadow: var(--p-focus-ring);
 }
 
 .tf-list {

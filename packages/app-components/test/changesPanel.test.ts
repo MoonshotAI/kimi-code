@@ -9,6 +9,8 @@ import { changesStore } from '../../app-client/src/stores/changes';
 import { useChanges } from '../../app-client/src/composables/useChanges';
 import { orderChangeFiles, fuzzyFilterFiles, buildChangeTreeRows } from '../src/changes/changesNavigation';
 import ChangesPanel from '../src/changes/ChangesPanel.vue';
+import TurnFilesSummary from '../src/chat/TurnFilesSummary.vue';
+import { panelApiKey } from '@moonshot-ai/app-client/panel';
 
 const apiMock = {
   getGitStatus: vi.fn(),
@@ -322,6 +324,67 @@ describe('ChangesPanel', () => {
       code: 'new line',
       comment: 'Please rename this',
     });
+  });
+
+  it('opens the Changes panel on the turn scope from the turn files summary card', async () => {
+    const openDiff = vi.fn();
+    host = document.createElement('div');
+    document.body.append(host);
+    app = createApp(TurnFilesSummary, {
+      changes: [{ path: '/repo/src/a.ts', added: 3, removed: 1, status: 'modified', daemonTurnId: 7 }],
+      turnId: 't1',
+      daemonTurnId: 7,
+      sessionId: 's1',
+      cwd: '/repo',
+    });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.provide(panelApiKey, { openDiff } as never);
+    app.mount(host);
+    await nextTick();
+
+    const button = host.querySelector<HTMLButtonElement>('.tf-review')!;
+    expect(button.textContent).toBe('Review changes');
+    button.click();
+    expect(openDiff).toHaveBeenCalledExactlyOnceWith({ scope: 'turn', turnNumber: 7, turnNumbers: [7] });
+  });
+
+  it('reviews all continuation segments when a turn spans multiple daemon turns', async () => {
+    const openDiff = vi.fn();
+    host = document.createElement('div');
+    document.body.append(host);
+    app = createApp(TurnFilesSummary, {
+      changes: [
+        { path: '/repo/src/early.ts', added: 2, removed: 0, status: 'added', daemonTurnId: 5 },
+        { path: '/repo/src/late.ts', added: 1, removed: 0, status: 'added', daemonTurnId: 7 },
+      ],
+      turnId: 't1',
+      daemonTurnId: 7,
+      sessionId: 's1',
+      cwd: '/repo',
+    });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.provide(panelApiKey, { openDiff } as never);
+    app.mount(host);
+    await nextTick();
+
+    host.querySelector<HTMLButtonElement>('.tf-review')!.click();
+    expect(openDiff).toHaveBeenCalledWith({ scope: 'turn', turnNumber: 7, turnNumbers: [5, 7] });
+
+    apiMock.getTurnFileChanges.mockImplementation(async (_sid: string, turn: number) =>
+      turn === 5
+        ? [{ path: '/repo/src/early.ts', status: 'added', additions: 2, deletions: 0 }]
+        : [{ path: '/repo/src/late.ts', status: 'added', additions: 1, deletions: 0 }],
+    );
+    apiMock.getTurnFileContent = vi.fn().mockResolvedValue({ version: 1, content: 'line\n' });
+    initClientApi(createFakeKimiWebApi(apiMock as unknown as KimiWebApi));
+    await useChanges().selectScope('s1', 'turn', { root: '/repo', turnNumber: 7 });
+    changesStore().setScope('s1\0/repo', 'turn', { turnNumber: 7, turnNumbers: [5, 7] });
+    await useChanges().loadChanges('s1', { root: '/repo' });
+    const files = useChanges().changeFilesOf('s1\0/repo', '/repo');
+    expect(files.map((f) => [f.path, f.turnNumber]).toSorted()).toEqual([
+      ['src/early.ts', 5],
+      ['src/late.ts', 7],
+    ]);
   });
 
   it('reacts when the store scope is set externally via openDiff options', async () => {

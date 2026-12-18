@@ -188,8 +188,14 @@ export function constrainOverlayViewport(
 }
 
 export function captureQuoteSource(sel: Selection | null, path: string): string | undefined {
-  if (path.length === 0 || sel === null || sel.isCollapsed || sel.rangeCount !== 1) return undefined;
+  if (sel === null || sel.isCollapsed || sel.rangeCount !== 1) return undefined;
   const range = sel.getRangeAt(0);
+  if (path.length === 0) {
+    const startEl = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement;
+    const owner = startEl === null ? null : closestCrossingShadow(startEl, '[data-file-path]');
+    path = owner?.getAttribute('data-file-path') ?? '';
+    if (path.length === 0) return undefined;
+  }
   const lineOf = (node: Node | null): { n: number; row: Element } | null => {
     const el = typeof Element !== 'undefined' && node instanceof Element ? node : (node?.parentElement ?? null);
     if (el === null) return null;
@@ -240,7 +246,7 @@ function isRowGutter(node: Node): boolean {
   return (
     typeof Element !== 'undefined' &&
     node instanceof Element &&
-    (node.classList.contains('hl-gutter') || node.tagName === 'TH')
+    (node.classList.contains('hl-gutter') || node.classList.contains('cdl-gut') || node.tagName === 'TH')
   );
 }
 

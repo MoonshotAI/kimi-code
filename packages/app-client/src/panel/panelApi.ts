@@ -1,7 +1,16 @@
 
 import type { InjectionKey } from 'vue';
 import type { FilePreviewRequest, TurnFileChange } from '@moonshot-ai/app-core/client';
+import type { ChangesPanelScope } from '../stores/changes';
 import type { PanelTabType } from './panelRegistry';
+
+export interface OpenChangesPanelOptions {
+  scope?: ChangesPanelScope;
+  turnNumber?: number | null;
+  turnNumbers?: readonly number[];
+  commitSha?: string | null;
+  baseRef?: string | null;
+}
 
 export interface PanelApi {
   openFile: (req: FilePreviewRequest) => void;
@@ -16,7 +25,7 @@ export interface PanelApi {
   }) => void;
   openCompaction?: (target: { turnId: string }) => void;
   isCompactionOpen?: (turnId: string) => boolean;
-  openDiff: () => void;
+  openDiff: (options?: OpenChangesPanelOptions) => void;
   openBtw: () => void;
   openTerm: () => void;
   isVisible: () => boolean;
