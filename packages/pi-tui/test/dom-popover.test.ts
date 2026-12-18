@@ -459,10 +459,10 @@ describe("DocumentPointer", () => {
 				events.push(`${event.type} ${event.target === second ? "two" : "other"} ${event.x},${event.y} ${event.detail}`);
 			});
 		}
-		assert.strictEqual(pointer.handle(input("press", 3, 2), false), true);
-		assert.strictEqual(pointer.handle(input("release", 3, 2), false), true);
-		assert.strictEqual(pointer.handle(input("press", 3, 2), false), true);
-		assert.strictEqual(pointer.handle(input("release", 3, 2), false), true);
+		assert.strictEqual(pointer.handle(input("press", 3, 2), false), "document");
+		assert.strictEqual(pointer.handle(input("release", 3, 2), false), "document");
+		assert.strictEqual(pointer.handle(input("press", 3, 2), false), "document");
+		assert.strictEqual(pointer.handle(input("release", 3, 2), false), "document");
 		assert.deepStrictEqual(events, [
 			"pointerdown two 3,2 0",
 			"pointerup two 3,2 0",
@@ -472,8 +472,8 @@ describe("DocumentPointer", () => {
 			"click two 3,2 2",
 		]);
 
-		assert.strictEqual(pointer.handle(input("press", 0, 0), false), false);
-		assert.strictEqual(pointer.handle(input("press", 3, 2), true), false);
+		assert.strictEqual(pointer.handle(input("press", 0, 0), false), "host");
+		assert.strictEqual(pointer.handle(input("press", 3, 2), true), "host");
 		assert.strictEqual(events.length, 6);
 	});
 
@@ -511,9 +511,9 @@ describe("DocumentPointer", () => {
 		pointer.handle(input("press", 3, 2), false);
 		popover.close();
 		render();
-		assert.strictEqual(pointer.handle(input("release", 3, 2), false), true);
+		assert.strictEqual(pointer.handle(input("release", 3, 2), false), "document");
 		assert.deepStrictEqual(events, []);
-		assert.strictEqual(pointer.handle(input("press", 0, 0), false), false);
+		assert.strictEqual(pointer.handle(input("press", 0, 0), false), "host");
 	});
 
 	it("counts quick clicks as one double click only on the same row", () => {
@@ -572,15 +572,15 @@ describe("DocumentPointer", () => {
 		popover.addEventListener("cancel", (event) => events.push(`cancel ${event.reason}`));
 		popover.addEventListener("close", () => events.push("close"));
 
-		assert.strictEqual(pointer.handle(input("press", 1, 0), false), false);
+		assert.strictEqual(pointer.handle(input("press", 1, 0), false), "host");
 		assert.strictEqual(popover.open, true);
-		assert.strictEqual(pointer.handle(input("press", 1, 1), false), true);
+		assert.strictEqual(pointer.handle(input("press", 1, 1), false), "document");
 		pointer.handle(input("release", 1, 1), false);
 		assert.strictEqual(popover.open, true);
 
 		const keep = (event: { preventDefault(): void }) => event.preventDefault();
 		popover.addEventListener("cancel", keep);
-		assert.strictEqual(pointer.handle(input("press", 8, 3), false), false);
+		assert.strictEqual(pointer.handle(input("press", 8, 3), false), "host");
 		assert.strictEqual(popover.open, true);
 
 		popover.removeEventListener("cancel", keep);
@@ -650,7 +650,7 @@ describe("DocumentPointer", () => {
 
 	it("scrolls the scroll view under the wheel no further than its ends, unless the wheel event is cancelled", () => {
 		const { render, view, pointer } = scrollingMenu();
-		assert.strictEqual(pointer.handle(input("wheel", 1, 1, { button: "none", wheelDelta: 2 }), false), true);
+		assert.strictEqual(pointer.handle(input("wheel", 1, 1, { button: "none", wheelDelta: 2 }), false), "document");
 		assert.strictEqual(view.scrollTop, 2);
 		render();
 		pointer.handle(input("wheel", 1, 1, { button: "none", wheelDelta: 20 }), false);

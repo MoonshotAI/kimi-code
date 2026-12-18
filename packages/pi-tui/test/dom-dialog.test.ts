@@ -128,10 +128,10 @@ describe("Dialog", () => {
 		dialog.addEventListener("cancel", (event) => events.push(`cancel ${event.reason}`));
 
 		assert.strictEqual(hitTest(document, 0, 0)?.element, dialog);
-		assert.strictEqual(pointer.handle(input("wheel", 0, 0, { button: "none", wheelDelta: 3 }), false), true);
+		assert.strictEqual(pointer.handle(input("wheel", 0, 0, { button: "none", wheelDelta: 3 }), false), "document");
 		assert.strictEqual(page.scrollTop, 0);
-		assert.strictEqual(pointer.handle(input("press", 0, 0), false), true);
-		assert.strictEqual(pointer.handle(input("release", 0, 0), false), true);
+		assert.strictEqual(pointer.handle(input("press", 0, 0), false), "selection");
+		assert.strictEqual(pointer.handle(input("release", 0, 0), false), "selection");
 		assert.deepStrictEqual([dialog.open, events], [true, ["click on dialog"]]);
 
 		dialog.closeOnOutsideClick = true;
@@ -153,6 +153,44 @@ describe("Dialog", () => {
 			[false, [...Array(3).fill("click on dialog"), "cancel outside", "click on dialog", "cancel outside", "click on dialog"]],
 		);
 		assert.strictEqual(hitTest(document, 0, 0)?.element, page.children[0]);
+	});
+
+	it("leaves a press with the main button in it or on its backdrop to the host's text selection until that button's release, unless a pointerdown listener cancelled it", () => {
+		const { document, render, pointer } = createDocument(12, 5);
+		const page = new ScrollView();
+		Object.assign(page.style, { height: 5 });
+		page.append(...Array.from({ length: 9 }, (_, index) => new TextBlock(`row ${index}`)));
+		document.scrollingElement = page;
+		const view = new ScrollView();
+		Object.assign(view.style, { height: 2 });
+		view.append(...["one", "two", "three", "four"].map((text) => new TextBlock(text)));
+		const dialog = new Dialog();
+		dialog.append(view);
+		document.root.append(page, dialog);
+		dialog.showModal();
+		render();
+		assert.deepStrictEqual(dialog.getBoundingClientRect(), { x: 3, y: 1, width: 6, height: 2 });
+
+		let clicks = 0;
+		dialog.addEventListener("click", () => clicks++);
+		assert.strictEqual(pointer.handle(input("press", 3, 1), false), "selection");
+		assert.strictEqual(pointer.handle(input("drag", 0, 0), true), "selection");
+		assert.strictEqual(pointer.handle(input("press", 0, 0, { button: "right" }), true), "selection");
+		assert.strictEqual(pointer.handle(input("release", 0, 0, { button: "right" }), true), "selection");
+		assert.strictEqual(clicks, 0);
+		assert.strictEqual(pointer.handle(input("wheel", 3, 1, { button: "none", wheelDelta: 1 }), true), "document");
+		assert.deepStrictEqual([view.scrollTop, page.scrollTop], [1, 0]);
+		assert.strictEqual(pointer.handle(input("release", 0, 0), true), "selection");
+		assert.strictEqual(pointer.handle(input("wheel", 3, 1, { button: "none", wheelDelta: 1 }), true), "host");
+
+		assert.strictEqual(pointer.handle(input("press", 3, 1, { button: "right" }), false), "document");
+		assert.strictEqual(pointer.handle(input("release", 3, 1, { button: "right" }), false), "document");
+		assert.strictEqual(pointer.handle(input("press", 0, 0), false), "selection");
+		assert.strictEqual(pointer.handle(input("release", 0, 0), false), "selection");
+		dialog.addEventListener("pointerdown", (event) => event.preventDefault(), { once: true });
+		assert.strictEqual(pointer.handle(input("press", 3, 1), false), "document");
+		assert.strictEqual(pointer.handle(input("release", 3, 1), false), "document");
+		assert.strictEqual(pointer.handle(input("press", 3, 1), false), "selection");
 	});
 
 	it("leaves the pointer to a popover shown over it, and the popovers under it alone", () => {

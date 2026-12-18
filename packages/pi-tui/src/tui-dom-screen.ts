@@ -14,7 +14,7 @@ import type { Element, Rect } from "./dom/element.ts";
 import { FramePresenter } from "./dom/frame-presenter.ts";
 import { type FrameLayer, type ImagePlacement, placeImageLine, uncoveredImages } from "./dom/image-placement.ts";
 import { LegacyComponentBridge } from "./dom/legacy-bridge.ts";
-import { DocumentPointer } from "./dom/pointer.ts";
+import { DocumentPointer, type PointerRoute } from "./dom/pointer.ts";
 import { type ElementPoint, ElementSelectionModel } from "./dom/selection.ts";
 import {
 	getScrollbarPaint,
@@ -121,10 +121,11 @@ class FrameCache<T> {
  * The component tree the TUI itself holds - the layout root, or its children inside a scrolling viewport - is
  * projected onto elements of the document, which lay it out into the frame TuiAltScreen lays out for the same tree.
  * Everything else works as in TuiAltScreen, on that frame, except text selection: it selects the text of the elements,
- * as a browser selects the text of a page. Each frame paints the rows of the components, then the document's own
- * elements over them, then the scroll bars, search highlights and selection, then the jump-to-end label and overlays,
- * then the document's top layer, and the flash messages over all of them. Pointer events over the top layer go to the
- * document; the others go to the components as in TuiAltScreen.
+ * as a browser selects the text of a page, and of a dialog. Each frame paints the rows of the components, then the
+ * document's own elements over them, then the scroll bars, search highlights and selection, then the jump-to-end label
+ * and overlays, then the document's top layer, with the selection in a dialog right over the dialog, and the flash
+ * messages over all of them. Pointer events over the top layer go to the document; the others go to the components as
+ * in TuiAltScreen.
  */
 export class TuiDomScreen extends AltScreenTuiBase {
 	readonly document: TuiDocument;
@@ -162,8 +163,8 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		return this.bridge.elementOf(component);
 	}
 
-	protected override handleDocumentPointer(event: TuiMouseEvent, hostBusy: boolean): boolean {
-		if (event.type === "click") return false;
+	protected override handleDocumentPointer(event: TuiMouseEvent, hostBusy: boolean): PointerRoute {
+		if (event.type === "click") return "host";
 		return this.pointer.handle(
 			{
 				type: event.type,
@@ -252,13 +253,16 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		moveRowsUp(buffer, contentOffset);
 		this.highlightSearchCells(buffer, frame.searchHighlights);
 		const selected = this.textSelection.range();
-		if (selected) this.selectionModel.highlight(selected, buffer, contentOffset);
+		const selectedLayer = selected && this.selectionModel.layerOf(selected);
+		if (selected && !selectedLayer) this.selectionModel.highlight(selected, buffer, contentOffset);
 		const layers: FrameLayer[] = [{ images: contentImages, boxes: [] }];
 		if (frame.scrollToEndIndicator) this.drawPatch(buffer, frame.scrollToEndIndicator);
 		for (const overlay of frame.overlays) layers.push(this.drawPatch(buffer, overlay));
 		const screen = { x: 0, y: 0, width, height };
 		const popovers = topLayerRects(this.document, contentOffset).map(({ rect, modal }) => (modal ? screen : rect));
-		const topLayerCursor = paintTopLayer(this.document, buffer, contentOffset, layers);
+		const topLayerCursor = paintTopLayer(this.document, buffer, contentOffset, layers, (element) => {
+			if (selected && element === selectedLayer) this.selectionModel.highlight(selected, buffer, contentOffset);
+		});
 		endDocumentFrame(this.document);
 		for (const flash of frame.flashes) this.drawPatch(buffer, flash);
 		const images = uncoveredImages(layers);

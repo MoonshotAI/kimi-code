@@ -16,7 +16,14 @@ import {
 } from "../utils.ts";
 import { AnsiComponentElement, renderedSymbol } from "./ansi-component-element.ts";
 import { CellAttr, type CellBuffer } from "./cell-buffer.ts";
-import { firstVisibleChild, forEachVisibleChild, MANY_CHILDREN, type TuiDocument } from "./document.ts";
+import { Dialog } from "./dialog.ts";
+import {
+	firstVisibleChild,
+	forEachVisibleChild,
+	MANY_CHILDREN,
+	type TuiDocument,
+	topLayerRects,
+} from "./document.ts";
 import { Box, type BoxStyle, type Element, EMPTY_RECT, layoutSymbol, type Rect, ScrollView } from "./element.ts";
 import { contentFrame, intersect, screenRect } from "./layout.ts";
 import { scrollViewComponentOf } from "./legacy-bridge.ts";
@@ -147,16 +154,22 @@ function childRect(box: Box, rect: Rect, child: Rect): Rect {
 	return { x: rect.x + child.x, y: y + child.y, width: child.width, height: child.height };
 }
 
+/**
+ * The box of the element and the part of it that shows, placed from the page, or from the element of the top layer it
+ * is in. Undefined when it is not laid out in the document whose root is `root`.
+ */
 function placementIn(root: Box, element: Element): Placed | undefined {
 	const chain: Element[] = [];
-	for (let at: Element | null = element; at !== root; at = at.parent) {
-		if (at === null) return undefined;
-		chain.push(at);
+	let base = element;
+	while (base !== root && !base[layoutSymbol].topLayer) {
+		if (base.parent === null) return undefined;
+		chain.push(base);
+		base = base.parent;
 	}
-	let rect = root[layoutSymbol].rect;
+	let rect = base[layoutSymbol].rect;
 	if (rect === EMPTY_RECT) return undefined;
-	let clip = rect;
-	let parent: Element = root;
+	let clip = base === root ? rect : intersect(rect, root[layoutSymbol].rect);
+	let parent: Element = base;
 	for (let index = chain.length - 1; index >= 0; index--) {
 		const child = chain[index]!;
 		if (!(parent instanceof Box) || !isPlaced(child)) return undefined;
@@ -188,6 +201,20 @@ function treeOrder(a: Element, b: Element): number | undefined {
 		if (branch === undefined) continue;
 		const siblings = parent[layoutSymbol].children;
 		return siblings.indexOf(branch) - siblings.indexOf(child);
+	}
+	return undefined;
+}
+
+/**
+ * The dialog a press at the cell selects in. Null where a press selects nothing: over another element of the top layer,
+ * or on the backdrop of a modal dialog. Undefined for the page.
+ */
+function dialogAt(document: TuiDocument, x: number, y: number): Dialog | null | undefined {
+	const layers = topLayerRects(document);
+	for (let index = layers.length - 1; index >= 0; index--) {
+		const { element, rect, modal } = layers[index]!;
+		if (contains(rect, x, y)) return element instanceof Dialog ? element : null;
+		if (modal) return null;
 	}
 	return undefined;
 }
@@ -689,15 +716,22 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 		this.cells = cells;
 	}
 
+	/**
+	 * Where a press at the cell starts a selection. One in a dialog selects in the dialog, as in a box set to contain;
+	 * one on the backdrop of a modal dialog, over another element of the top layer or over an overlay starts none.
+	 */
 	pressAt(x: number, y: number, overOverlay: boolean): ElementPoint | undefined {
-		const { root } = this.document;
-		const rect = root[layoutSymbol].rect;
-		if (overOverlay || rect.width === 0 || rect.height === 0) return undefined;
-		const column = clamp(x, rect.x, rect.x + rect.width - 1);
-		const row = clamp(y, rect.y, rect.y + rect.height - 1);
+		const dialog = dialogAt(this.document, x, y);
+		if (dialog === null || (dialog === undefined && overOverlay)) return undefined;
+		const base = dialog ?? this.document.root;
+		const placed = placementIn(this.document.root, base);
+		if (!placed || placed.clip.width === 0 || placed.clip.height === 0) return undefined;
+		const { rect, clip } = placed;
+		const column = clamp(x, clip.x, clip.x + clip.width - 1);
+		const row = clamp(y, clip.y, clip.y + clip.height - 1);
 		return this.inFrame(() => {
-			let scope = root;
-			let hit = hitTest(root, rect, rect, column, row, true);
+			let scope: Box = base;
+			let hit = hitTest(scope, rect, clip, column, row, selectableWithin(scope.parent));
 			while (hit.element !== scope && isContain(hit.element)) {
 				scope = hit.element;
 				hit = hitTest(scope, hit.rect, hit.clip, column, row, hit.selectable);
@@ -718,7 +752,14 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 	scrollViewOf(point: ElementPoint): ScrollViewComponent | undefined {
 		for (let at = elementOf(point).parent; at; at = at.parent) {
 			if (at instanceof ScrollView) return scrollViewComponentOf(at);
+			if (at[layoutSymbol].topLayer) return undefined;
 		}
+		return undefined;
+	}
+
+	/** The element of the top layer the selection is in, which paints over it; undefined for a selection on the page. */
+	layerOf({ start }: SelectionRange<ElementPoint>): Element | undefined {
+		for (let at: Element | null = start.scope; at; at = at.parent) if (at[layoutSymbol].topLayer) return at;
 		return undefined;
 	}
 
@@ -775,14 +816,17 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 
 	linkAt(x: number, y: number): string | undefined {
 		const cells = this.cells();
-		if (!cells) return undefined;
+		if (!cells || dialogAt(this.document, x, y) === null) return undefined;
 		const link = cells.links[clamp(y, 0, cells.height - 1) * cells.width + clamp(x, 0, cells.width - 1)];
 		return link ? parseOsc8Hyperlink(link)?.url : undefined;
 	}
 
 	isAttached(point: ElementPoint): boolean {
 		const element = elementOf(point);
-		return element.isConnected && pathTo(point.scope, element) !== undefined;
+		if (!element.isConnected || pathTo(point.scope, element) === undefined) return false;
+		// A selection in a dialog ends when the dialog closes, also when the dialog stays in the document to open again.
+		for (let at: Element | null = point.scope; at; at = at.parent) if (at instanceof Dialog && !at.open) return false;
+		return true;
 	}
 
 	beforeEffects(points: readonly ElementPoint[]): void {

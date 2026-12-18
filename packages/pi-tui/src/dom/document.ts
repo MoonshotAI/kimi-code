@@ -115,13 +115,15 @@ export function paintTree(document: TuiDocument, buffer: CellBuffer, images: Ima
 /**
  * Paints the elements of the top layer, the last shown on top, `rowOffset` rows higher than they are laid out. Each
  * one first blanks the cells under its box, so nothing under it shows through. A modal one first paints its backdrop
- * over all that is under it, and covers the screen so no image under it shows.
+ * over all that is under it, and covers the screen so no image under it shows. `paintOver` paints what goes over an
+ * element, such as the selection in it, before the elements above it.
  */
 export function paintTopLayer(
 	document: TuiDocument,
 	buffer: CellBuffer,
 	rowOffset: number,
 	layers: FrameLayer[],
+	paintOver?: (element: Element) => void,
 ): CursorPosition | null {
 	const frame: Frame = { buffer, cursor: null, images: [] };
 	buffer.colors = document[cellColorsSymbol];
@@ -141,6 +143,7 @@ export function paintTopLayer(
 			const images: ImagePlacement[] = [];
 			frame.images = images;
 			paintElement(rect.element, rect.rect, clip, frame);
+			paintOver?.(rect.element);
 			layers.push({ images, boxes: [rect.rect] });
 		}
 	});

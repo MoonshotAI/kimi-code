@@ -40,7 +40,8 @@ const SCREEN_GAP_ROWS = 1;
  * While it is open, the rest of the document and what the top layer shows under it are inert. Pointer events outside
  * the dialog go to the dialog itself, as a browser sends events on a dialog's backdrop, and the host's components get
  * none. The wheel there scrolls nothing. Once the terminal reported its background, a backdrop fades what is under
- * the dialog toward it, and images under it do not show.
+ * the dialog toward it, and images under it do not show. Its own text can be selected as the page's: a press in it with
+ * the main button that no pointerdown listener cancelled starts a selection, which stays in the dialog.
  *
  * The document has no keyboard events yet, so the dialog does not take the keyboard: whoever shows it handles the keys,
  * such as Escape to close it.

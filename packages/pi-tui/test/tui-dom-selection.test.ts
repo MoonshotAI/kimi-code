@@ -6,6 +6,7 @@ import { ScrollView as LegacyScrollView, type ScrollViewOptions } from "../src/c
 import { Markdown } from "../src/components/markdown.ts";
 import { VStack } from "../src/components/v-stack.ts";
 import { AnsiComponentElement, DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-element.ts";
+import { Dialog } from "../src/dom/dialog.ts";
 import { Box, type BoxStyle, type Element, ensureExtras, layoutSymbol, type UserSelect } from "../src/dom/element.ts";
 import { setLegacyUserSelect } from "../src/dom/legacy-bridge.ts";
 import { Popover } from "../src/dom/popover.ts";
@@ -1214,6 +1215,122 @@ describe("TuiDomScreen text selection", () => {
 			await screen.show(box({ flexDirection: "row", gap: 2 }, cut, block("RIGHT")));
 			assert.strictEqual(screen.tui.screen()[0], "hello w…  RIGHT");
 			assert.strictEqual(await screen.select([9, 0], [15, 0]), "RIGHT");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("selects the text of a dialog from a press in it, ending at its edge, and paints the selection over it", async (t) => {
+		const screen = new Screen(30, 8);
+		try {
+			const dialog = new Dialog();
+			dialog.append(block("first line"), block("second line"));
+			await screen.show(...lineTexts(1, 12).map((text) => block(text)), dialog);
+			dialog.showModal();
+			assert.deepStrictEqual((await screen.tui.draw()).slice(3, 5), ["line 4   first line", "line 5   second line"]);
+
+			assert.strictEqual(await screen.select([11, 3], [29, 7]), "rst line\nsecond line");
+			assert.deepStrictEqual(screen.highlighted(), ["", "", "", "rst line", "second line", "", "", ""]);
+			assert.strictEqual(await screen.select([12, 4], [0, 0]), "first line\nseco");
+			assert.strictEqual(await screen.click([16, 3], 2), "line");
+			assert.strictEqual(await screen.click([10, 3], 3), "first line");
+
+			t.mock.timers.enable({ apis: ["setInterval"] });
+			await screen.input(press([11, 3]), drag([11, 7]));
+			t.mock.timers.tick(200);
+			await screen.tui.draw();
+			assert.strictEqual(screen.tui.host.viewportTop, 0);
+			await screen.input(release([11, 7]));
+			assert.strictEqual(screen.copied.at(-1), "rst line\nsec");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("ends the selection with a press on a dialog's backdrop and opens no link under it, and starts no selection there, in a popover, or from a press a pointerdown listener cancelled", async () => {
+		const screen = new Screen(30, 8);
+		try {
+			const popover = new Popover();
+			Object.assign(popover.style, { top: 0, left: 20 });
+			popover.append(block("popover"));
+			await screen.show(block("page ", link("text", "https://example.com/page")), popover);
+			popover.show();
+			await screen.tui.draw();
+			assert.strictEqual(await screen.select([21, 0], [26, 0]), undefined);
+
+			popover.close();
+			const dialog = new Dialog();
+			dialog.append(block("dialog text"));
+			screen.root.append(dialog);
+			dialog.showModal();
+			assert.strictEqual((await screen.tui.draw())[3], "         dialog text");
+			assert.strictEqual(await screen.select([9, 3], [14, 3]), "dialog");
+			assert.strictEqual(await screen.select([0, 0], [15, 3]), undefined);
+			assert.strictEqual(screen.tui.host.hasActiveSelection(), false);
+			assert.deepStrictEqual(screen.highlighted(), Array(8).fill(""));
+			await screen.click([6, 0]);
+			assert.deepStrictEqual([screen.opened, dialog.open], [[], true]);
+			dialog.addEventListener("pointerdown", (event) => event.preventDefault(), { once: true });
+			assert.strictEqual(await screen.select([9, 3], [14, 3]), undefined);
+			assert.deepStrictEqual(screen.highlighted(), Array(8).fill(""));
+			assert.strictEqual(await screen.select([9, 3], [14, 3]), "dialog");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("sends a click in a dialog to its elements and to none of the components under it", async () => {
+		const screen = new Screen(30, 8);
+		try {
+			const clicks: string[] = [];
+			const page = box({}, ...lineTexts(1, 8).map((text) => block(text)));
+			const dialog = new Dialog();
+			dialog.append(block("dialog text"));
+			dialog.addEventListener("click", () => clicks.push("dialog"));
+			page.append(dialog);
+			const component: DomComponent = {
+				[DOM_ELEMENT]: () => page,
+				render: () => [],
+				invalidate: () => {},
+				handleMouse: (event) => {
+					if (event.type === "click") clicks.push("component");
+					return undefined;
+				},
+			};
+			screen.tui.host.setLayoutRoot(component);
+			await screen.tui.start();
+			dialog.showModal();
+			await screen.tui.draw();
+			await screen.click([12, 3]);
+			assert.deepStrictEqual(clicks, ["dialog"]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("drops the selection in a dialog that closes, also when the dialog stays in the document to open again", async () => {
+		const screen = new Screen(30, 8);
+		try {
+			const dialog = new Dialog();
+			dialog.append(block("dialog text"));
+			await screen.show(block("page text"), dialog);
+			dialog.showModal();
+			assert.strictEqual((await screen.tui.draw())[3], "         dialog text");
+			assert.strictEqual(await screen.select([9, 3], [14, 3]), "dialog");
+			dialog.close();
+			await screen.tui.draw();
+			assert.strictEqual(screen.tui.host.hasActiveSelection(), false);
+			dialog.showModal();
+			await screen.tui.draw();
+			assert.deepStrictEqual(screen.highlighted(), Array(8).fill(""));
+			assert.strictEqual(await screen.copy(), undefined);
+
+			await screen.click([10, 3]);
+			dialog.close();
+			await screen.tui.draw();
+			dialog.showModal();
+			await screen.tui.draw();
+			assert.strictEqual(await screen.click([10, 3]), undefined);
 		} finally {
 			screen.stop();
 		}

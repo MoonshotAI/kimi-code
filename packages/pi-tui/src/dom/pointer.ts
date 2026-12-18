@@ -28,6 +28,14 @@ export interface PointerInput {
 	readonly wheelDelta?: number;
 }
 
+/**
+ * Where a pointer event goes once the document saw it: to the host, which handles what the document did not take; to
+ * nobody else, as the document took it; or to the host's text selection as well, as the document took it and it is
+ * part of a press with the main button in a dialog or on its backdrop: in the dialog the press selects the dialog's text,
+ * and on the backdrop it ends the selection there is, as a press anywhere does.
+ */
+export type PointerRoute = "host" | "document" | "selection";
+
 export interface Hit {
 	readonly element: Element;
 	/** The element of the top layer the hit is in, or undefined for the rest of the document. */
@@ -94,7 +102,9 @@ function contains(rect: Rect, x: number, y: number): boolean {
  * bars drag.
  *
  * Until the rest of the screen is made of elements, pointer events other than pointerenter and pointerleave reach
- * only elements in the top layer; the host gives the others to its legacy components.
+ * only elements in the top layer; the host gives the others to its legacy components. As in a browser, a press with the
+ * main button in a dialog that no pointerdown listener cancelled selects the dialog's text, and one on its backdrop ends
+ * the selection there is; the host does both.
  */
 export class DocumentPointer {
 	private readonly document: TuiDocument;
@@ -107,6 +117,8 @@ export class DocumentPointer {
 				readonly button: PointerButton;
 				/** Whether the press was on the backdrop of the dialog it hit. */
 				readonly onBackdrop: boolean;
+				/** Whether the press goes to the host's text selection: in a dialog it selects, on its backdrop it deselects. */
+				readonly selects: boolean;
 		  }
 		| undefined;
 	private dragged: { readonly view: ScrollView; readonly grabOffset: number } | undefined;
@@ -125,23 +137,25 @@ export class DocumentPointer {
 	}
 
 	/**
-	 * Takes a pointer event and returns whether it is the document's, which the host then leaves alone: one over the
-	 * top layer, or one other than the wheel that goes on with a press that started there. `hostBusy` tells that the
-	 * host is in the middle of a gesture of its own, which the document leaves alone in turn.
+	 * Takes a pointer event and returns where it goes. The document takes one over the top layer, and one other than the
+	 * wheel that goes on with a press that started there. `hostBusy` tells that the host is in the middle of a gesture
+	 * of its own, which the document leaves alone in turn.
 	 */
-	handle(input: PointerInput, hostBusy: boolean): boolean {
+	handle(input: PointerInput, hostBusy: boolean): PointerRoute {
 		this.position = { x: input.x, y: input.y };
 		if (input.type === "wheel") {
 			// As in Chrome, the wheel scrolls what is under the pointer while a button is held, and ends a scroll bar drag.
 			if (this.dragged) this.endGesture();
 		} else if (this.dragged || this.pressed) {
+			const selects = this.pressed?.selects === true;
 			this.continueGesture(input);
 			this.updateHover();
-			return true;
+			return selects ? "selection" : "document";
 		}
-		if (hostBusy) {
+		// While a press the document took selects text, the host is busy with that selection, and the wheel stays here.
+		if (hostBusy && !this.pressed) {
 			this.updateHover();
-			return false;
+			return "host";
 		}
 		const hit = hitTest(this.document, input.x, input.y);
 		if (input.type === "press") this.closeOutside(hit, input.x, input.y);
@@ -149,14 +163,18 @@ export class DocumentPointer {
 		const target = hit?.element;
 		if (!layer || !target?.isConnected) {
 			this.updateHover();
-			return false;
+			return "host";
 		}
 		const init = this.init(input);
+		let route: PointerRoute = "document";
 		switch (input.type) {
 			case "press": {
 				const allowed = dispatchEvent(target, new TuiPointerEvent("pointerdown", init, { cancelable: true }), true);
 				if (!(allowed && this.startScrollbarDrag(target, input))) {
-					this.pressed = { target, layer, button: input.button, onBackdrop: onBackdrop(layer, input) };
+					const outside = onBackdrop(layer, input);
+					const selects = allowed && input.button === "left" && layer instanceof Dialog;
+					this.pressed = { target, layer, button: input.button, onBackdrop: outside, selects };
+					if (selects) route = "selection";
 				}
 				break;
 			}
@@ -175,7 +193,7 @@ export class DocumentPointer {
 			}
 		}
 		this.updateHover();
-		return true;
+		return route;
 	}
 
 	/** Checks the element under the pointer again, once a frame moved things under it. */
@@ -197,15 +215,17 @@ export class DocumentPointer {
 			return;
 		}
 		const pressed = this.pressed!;
+		// As in a browser, pressing and releasing another button while this one is held only moves the pointer on.
+		const ends = input.type === "release" && (input.button === pressed.button || input.button === "none");
 		if (!pressed.target.isConnected || !this.inTopLayer(pressed.layer)) {
-			if (input.type === "release") this.endGesture();
+			if (ends) this.endGesture();
 			return;
 		}
 		const hit = hitTest(this.document, input.x, input.y);
 		const inside = hit !== undefined && hit.layer === pressed.layer;
 		const over = inside ? hit.element : pressed.layer;
 		const init = this.init(input);
-		if (input.type !== "release") {
+		if (!ends) {
 			dispatchEvent(over, new TuiPointerEvent("pointermove", init, { cancelable: true }), true);
 			return;
 		}
