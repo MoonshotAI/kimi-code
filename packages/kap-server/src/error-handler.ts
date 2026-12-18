@@ -7,19 +7,19 @@ import type { FastifyError } from 'fastify';
 
 const DISCARD_BODY_MAX_BYTES = 64 * 1024 * 1024;
 
+interface ErrorHandlerRequest {
+  id: string;
+  raw: IncomingMessage;
+  routeOptions?: { bodyLimit?: number };
+  log: { error: (obj: object | string, msg?: string) => void };
+}
+
+interface ErrorHandlerReply {
+  status(code: number): { send(payload: unknown): void };
+}
+
 interface ErrorHandlerHost {
-  setErrorHandler(
-    handler: (
-      err: FastifyError,
-      req: {
-        id: string;
-        raw: IncomingMessage;
-        routeOptions?: { bodyLimit?: number };
-        log: { error: (obj: object | string, msg?: string) => void };
-      },
-      reply: { status(code: number): { send(payload: unknown): void } },
-    ) => void,
-  ): unknown;
+  setErrorHandler(handler: (err: FastifyError, req: ErrorHandlerRequest, reply: ErrorHandlerReply) => void): unknown;
 }
 
 function discardRequestBody(raw: IncomingMessage): Promise<void> {
@@ -39,21 +39,24 @@ function discardRequestBody(raw: IncomingMessage): Promise<void> {
   });
 }
 
+async function replyBodyTooLarge(req: ErrorHandlerRequest, reply: ErrorHandlerReply): Promise<void> {
+  const limit = req.routeOptions?.bodyLimit;
+  await discardRequestBody(req.raw);
+  reply.status(200).send(
+    errEnvelope(
+      ErrorCode.REQUEST_BODY_TOO_LARGE,
+      limit === undefined ? 'Request body is too large' : `Request body exceeds the ${limit} byte limit`,
+      req.id,
+      limit === undefined ? undefined : { limit_bytes: limit },
+    ),
+  );
+}
+
 export function installErrorHandler(app: ErrorHandlerHost): void {
   app.setErrorHandler((err, req, reply) => {
     const requestId = req.id;
     if (err.code === 'FST_ERR_CTP_BODY_TOO_LARGE') {
-      const limit = req.routeOptions?.bodyLimit;
-      void discardRequestBody(req.raw).then(() => {
-        reply.status(200).send(
-          errEnvelope(
-            ErrorCode.REQUEST_BODY_TOO_LARGE,
-            limit === undefined ? 'Request body is too large' : `Request body exceeds the ${limit} byte limit`,
-            requestId,
-            limit === undefined ? undefined : { limit_bytes: limit },
-          ),
-        );
-      });
+      void replyBodyTooLarge(req, reply);
       return;
     }
     if (isError2(err) && err.code === ErrorCodes.CONFIG_INVALID) {

@@ -210,7 +210,12 @@ describe('session occupancy notices', () => {
   });
 
   it('explains an oversized prompt with the server size limit', () => {
-    setKimiClientDeps({ t: (key, params) => (params?.['limit'] === undefined ? key : `${key}:${String(params['limit'])}`) });
+    setKimiClientDeps({
+      t: (key, params) => {
+        const limit = params?.['limit'];
+        return typeof limit === 'string' ? `${key}:${limit}` : key;
+      },
+    });
     const err = new DaemonApiError({ code: 41307, msg: 'too large', requestId: 'req-4', details: { limit_bytes: 8 * 1024 * 1024 } });
 
     createSendFailureNotifier({ pushOperationFailure })('sendPrompt', err, 's1');
