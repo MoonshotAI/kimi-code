@@ -1,0 +1,2745 @@
+import { computed, reactive, ref, shallowReactive, toRaw, watch, type ComputedRef, type Ref } from 'vue';
+import type {
+  AppPluginSummary,
+  AppPluginUiGovernance,
+  AppPluginUiKimiPermission,
+  AppPluginUiManifest,
+  AppPluginUiPermissions,
+  GitStatusEntry,
+  HostRoutingControls,
+  KimiEventConnection,
+  KimiWebApi,
+  PluginWsHookEventType,
+  PluginWsHookInvokeFrame,
+  PluginWsToolCallFrame,
+  RegisteredKapSourceHandle,
+} from '@moonshot-ai/app-core/api';
+import {
+  isOriginAllowedByPluginNetwork,
+  isUrlAllowedByPluginNetwork,
+  parsePluginDeepLink,
+  parseWebPluginCallbackLocation,
+  type ParsedPluginDeepLink,
+  type SlashCommand,
+} from '@moonshot-ai/app-core/lib';
+import { getClientApi } from '../client/api';
+import { newPromptId } from '../client/promptId';
+import { onPluginGovernanceUpdated, onPluginsShelfMutated, usePlugins } from '../composables/usePlugins';
+import { useWorkspaceViews } from '../composables/useWorkspaceViews';
+import { agentStatesStore } from '../stores/agentStates';
+import { approvalsStore } from '../stores/approvals';
+import { connectionStore, getEventConn } from '../stores/connection';
+import { filesStore } from '../stores/files';
+import { goalStore } from '../stores/goal';
+import { modelsStore } from '../stores/models';
+import { sessionInfoStore } from '../stores/sessionInfo';
+import { sessionShellStore } from '../stores/sessionShell';
+import { sessionsStore } from '../stores/sessions';
+import { workspacesStore } from '../stores/workspaces';
+import {
+  PLUGIN_RESOLVE_CONTEXT_TIMEOUT_MS,
+  registerPluginMentionContextResolver,
+} from './pluginReferences';
+
+export const PLUGIN_HOOK_INVOKE_TIMEOUT_MS = 3000;
+
+export interface PluginMessagePortLike {
+  postMessage(message: unknown): void;
+  addEventListener?(type: 'message', listener: (event: { data: unknown }) => void): void;
+  removeEventListener?(type: 'message', listener: (event: { data: unknown }) => void): void;
+  on?(event: 'message', listener: (data: unknown) => void): void;
+  off?(event: 'message', listener: (data: unknown) => void): void;
+  start?(): void;
+  close?(): void;
+}
+
+export interface PluginSessionCardActionItem {
+  id: string;
+  label: string;
+  targetId: string;
+}
+
+export type PluginSessionCardTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger';
+
+export interface PluginSessionCardData {
+  badge?: string;
+  tone?: PluginSessionCardTone;
+  defaultExpanded?: boolean;
+  progress?: { ratio: number; tone?: 'normal' | 'warning' | 'danger' };
+  rows?: Array<{
+    label: string;
+    value: string;
+    tone?: 'neutral' | 'warning' | 'danger' | 'success';
+  }>;
+  summary?: string;
+  actions?: PluginSessionCardActionItem[];
+}
+
+export interface UiPluginPageEntry {
+  key: string;
+  pluginId: string;
+  id: string;
+  title: string;
+  icon?: string;
+  url?: string;
+  resolvedUrl?: string;
+  html?: string;
+  hasMount: boolean;
+  usesHostFrame: boolean;
+}
+
+export interface UiPluginPanelEntry {
+  key: string;
+  pluginId: string;
+  id: string;
+  title: string;
+  icon?: string;
+  expandable: boolean;
+  url?: string;
+  resolvedUrl?: string;
+  html?: string;
+  hasMount: boolean;
+  usesHostFrame: boolean;
+}
+
+export interface UiPluginSessionCardEntry {
+  key: string;
+  pluginId: string;
+  id: string;
+  title: string;
+  order: number;
+  data: PluginSessionCardData | null;
+}
+
+export interface UiPluginCommandEntry {
+  key: string;
+  pluginId: string;
+  name: string;
+  slashName: string;
+  description: string;
+}
+
+export interface UiPluginMentionSourceEntry {
+  key: string;
+  pluginId: string;
+  id: string;
+  title: string;
+}
+
+export interface UiPluginMentionSearchItem {
+  id: string;
+  label: string;
+  meta?: string;
+}
+
+export interface UiPluginToolPresentation {
+  label: string;
+  summary?: string;
+}
+
+export interface UiPluginHostFrameDescriptor {
+  pluginId: string;
+  version: string;
+  bootKey: string;
+  src: string;
+  entryUrl: string;
+  main: string;
+  sandbox: string;
+  allow: string;
+}
+
+export interface UiPluginHostDelegates {
+  fillDraft?: (input: { text: string; mode: 'replace' | 'append' }) => void | Promise<void>;
+  sendPrompt?: (input: { text: string; sessionId?: string }) => Promise<{ status: string }>;
+  steerPrompt?: (input: { text: string; sessionId?: string }) => Promise<void>;
+  selectSession?: (sessionId: string) => Promise<void>;
+  openPluginPanel?: (entry: UiPluginPanelEntry) => void;
+  closePluginPanels?: (pluginId: string, panelId?: string) => void;
+  openExternal?: (url: string) => Promise<void>;
+}
+
+interface RegisteredToolInternal {
+  pluginId: string;
+  name: string;
+  overwrite: boolean;
+  description: string;
+  parameters: Record<string, unknown>;
+  hasPresent: boolean;
+  port: PluginMessagePortLike;
+}
+
+interface RegisteredHookInternal {
+  pluginId: string;
+  hookId: string;
+  event: PluginWsHookEventType;
+  matcher?: string;
+  port: PluginMessagePortLike;
+}
+
+interface RegisteredCommandInternal extends UiPluginCommandEntry {
+  port: PluginMessagePortLike;
+}
+
+interface RegisteredMentionSourceInternal extends UiPluginMentionSourceEntry {
+  port: PluginMessagePortLike;
+}
+
+interface PendingCallback {
+  resolve: (value: unknown) => void;
+  reject: (error: Error) => void;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
+interface PortBinding {
+  port: PluginMessagePortLike;
+  detach: () => void;
+  pendingCallbacks: Map<string, PendingCallback>;
+}
+
+interface PluginSandboxInstance {
+  pluginId: string;
+  version: string;
+  bootNonce: number;
+  bootKey: string;
+  manifest: AppPluginUiManifest;
+  effectivePermissions: AppPluginUiPermissions;
+  src: string;
+  entryUrl: string;
+  sandbox: string;
+  allow: string;
+  activated: boolean;
+  primaryPort: PortBinding | null;
+  auxiliaryPorts: Set<PortBinding>;
+  iframeWindow: Window | null;
+  remoteViewWindows: Set<Window>;
+  mountedViewKey: string | null;
+  mountingViewKey: string | null;
+  sessionSubscribed: boolean;
+  pages: Map<string, UiPluginPageEntry>;
+  panels: Map<string, UiPluginPanelEntry>;
+  sessionCards: Map<string, UiPluginSessionCardEntry>;
+  kapSources: Map<string, RegisteredKapSourceHandle>;
+  tools: Map<string, RegisteredToolInternal>;
+  hooks: Map<string, RegisteredHookInternal>;
+  commands: Map<string, RegisteredCommandInternal>;
+  mentionSources: Map<string, RegisteredMentionSourceInternal>;
+}
+
+const SENSITIVE_BASENAME_PATTERNS: readonly RegExp[] = [
+  /^\.env(?:\..+)?$/i,
+  /^id_(?:rsa|ed25519|ecdsa|dsa)(?:\..+)?$/i,
+  /\.(?:pem|key|p12|pfx)$/i,
+  /^\.(?:netrc|npmrc|pypirc)$/i,
+  /^credentials\.json$/i,
+];
+
+export function isSensitiveWorkspaceRelativePath(rawPath: string): boolean {
+  const trimmed = rawPath.trim();
+  if (
+    trimmed.length === 0 ||
+    trimmed.includes('\0') ||
+    trimmed.startsWith('/') ||
+    trimmed.startsWith('\\') ||
+    /^[A-Za-z]:/.test(trimmed)
+  ) {
+    return true;
+  }
+  const segments = trimmed.split(/[/\\]+/).filter((seg) => seg.length > 0);
+  if (segments.length === 0) return true;
+  for (const segment of segments) {
+    if (segment === '.' || segment === '..') return true;
+    const lower = segment.toLowerCase();
+    if (lower === '.ssh' || lower === '.gnupg') return true;
+  }
+  if (
+    segments.length >= 2 &&
+    segments[segments.length - 2]!.toLowerCase() === '.aws' &&
+    segments[segments.length - 1]!.toLowerCase() === 'credentials'
+  ) {
+    return true;
+  }
+  const basename = segments[segments.length - 1]!;
+  return SENSITIVE_BASENAME_PATTERNS.some((pattern) => pattern.test(basename));
+}
+
+export function buildPluginIframeSandbox(
+  perms: AppPluginUiPermissions | undefined,
+  mode: 'host' | 'remoteUrl' = 'host',
+): string {
+  const tokens =
+    mode === 'remoteUrl'
+      ? ['allow-scripts', 'allow-same-origin', 'allow-forms', 'allow-popups']
+      : ['allow-scripts'];
+  if (perms?.downloads === true) tokens.push('allow-downloads');
+  return tokens.join(' ');
+}
+
+export function buildPluginIframeAllow(perms: AppPluginUiPermissions | undefined): string {
+  const directives: string[] = [];
+  if (perms?.clipboard === true) directives.push('clipboard-read; clipboard-write');
+  if (perms?.media === true) directives.push('microphone; camera');
+  return directives.join('; ');
+}
+
+function hasKimiPermission(
+  perms: AppPluginUiPermissions | undefined,
+  required: AppPluginUiKimiPermission,
+): boolean {
+  return perms?.kimi?.includes(required) === true;
+}
+
+function assertKimiPermission(
+  instance: PluginSandboxInstance,
+  required: AppPluginUiKimiPermission,
+): void {
+  if (!hasKimiPermission(instance.effectivePermissions, required)) {
+    const err = new Error(`Plugin "${instance.pluginId}" lacks permission "${required}"`);
+    (err as Error & { code?: string }).code = 'PERMISSION_DENIED';
+    throw err;
+  }
+}
+
+let callbackSeq = 0;
+function nextCallbackId(): string {
+  callbackSeq += 1;
+  return `cb_${Date.now().toString(36)}_${callbackSeq.toString(36)}`;
+}
+
+const instances = shallowReactive<Record<string, PluginSandboxInstance>>({});
+const registryVersion = ref(0);
+const activePluginPageKey = ref<string | null>(null);
+const activeHostTarget = ref<{ pluginId: string; viewKind: 'page' | 'panel'; viewId: string } | null>(null);
+const currentTheme = ref<'light' | 'dark'>('light');
+const currentLocale = ref<string>('en');
+const toolPresentations = reactive<Record<string, UiPluginToolPresentation | null>>({});
+const toolPresentationInFlight = new Set<string>();
+const pendingDeepLinksByPlugin = new Map<string, ParsedPluginDeepLink[]>();
+const mentionItemSourceByKey = new Map<string, string>();
+const installedFingerprints = new Map<string, string>();
+
+let bootCounter = 0;
+let delegates: UiPluginHostDelegates = {};
+let hostStarted = false;
+let windowListenerAttached = false;
+let attachedEventConn: KimiEventConnection | null = null;
+let stopShelfListeners: Array<() => void> = [];
+
+function bumpRegistry(): void {
+  registryVersion.value += 1;
+}
+
+function effectivePermissionsFor(summary: AppPluginSummary): AppPluginUiPermissions {
+  if (summary.uiGovernance !== undefined) {
+    return summary.uiGovernance.effectivePermissions;
+  }
+  return {};
+}
+
+function fingerprintFor(summary: AppPluginSummary, assetToken: string): string {
+  const eff = effectivePermissionsFor(summary);
+  return JSON.stringify([
+    summary.id,
+    summary.version ?? '',
+    summary.installedAt,
+    summary.enabled,
+    summary.state,
+    assetToken,
+    eff.network ?? [],
+    eff.clipboard === true,
+    eff.downloads === true,
+    eff.media === true,
+  ]);
+}
+
+function resolveViewUrl(
+  instance: PluginSandboxInstance,
+  rawUrl: string | undefined,
+  assetToken: string | undefined,
+): string | undefined {
+  if (rawUrl === undefined || rawUrl.trim() === '') return undefined;
+  const trimmed = rawUrl.trim();
+  if (trimmed.startsWith('./') || (!trimmed.includes('://') && !trimmed.startsWith('/'))) {
+    if (!assetToken) return undefined;
+    const rel = trimmed.replace(/^\.\//, '');
+    return getClientApi().getPluginAssetUrl(
+      assetToken,
+      `${encodeURIComponent(instance.pluginId)}/${rel}`,
+    );
+  }
+  if (!isUrlAllowedByPluginNetwork(trimmed, instance.effectivePermissions.network)) {
+    const err = new Error(
+      `URL "${trimmed}" is not permitted by plugin "${instance.pluginId}" network permissions`,
+    );
+    (err as Error & { code?: string }).code = 'NETWORK_ORIGIN_DENIED';
+    throw err;
+  }
+  return trimmed;
+}
+
+function attachPortListener(
+  port: PluginMessagePortLike,
+  onMessage: (data: unknown) => void,
+): () => void {
+  if (typeof port.addEventListener === 'function') {
+    const handler = (event: { data: unknown }) => {
+      onMessage(event && typeof event === 'object' && 'data' in event ? event.data : event);
+    };
+    port.addEventListener('message', handler);
+    port.start?.();
+    return () => {
+      port.removeEventListener?.('message', handler);
+    };
+  }
+  if (typeof port.on === 'function') {
+    const handler = (data: unknown) => {
+      onMessage(data && typeof data === 'object' && 'data' in data ? (data as { data: unknown }).data : data);
+    };
+    port.on('message', handler);
+    port.start?.();
+    return () => {
+      port.off?.('message', handler);
+    };
+  }
+  return () => {};
+}
+
+function unwrapReactiveForClone(value: unknown): unknown {
+  if (value === null || value === undefined || typeof value !== 'object') {
+    return value;
+  }
+  const raw = toRaw(value);
+  if (Array.isArray(raw)) {
+    return raw.map((item) => unwrapReactiveForClone(item));
+  }
+  const proto: unknown = Object.getPrototypeOf(raw);
+  if (proto !== null && proto !== Object.prototype) {
+    return raw;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(raw as Record<string, unknown>)) {
+    out[key] = unwrapReactiveForClone(item);
+  }
+  return out;
+}
+
+function sendEventToInstance(
+  instance: PluginSandboxInstance,
+  channel: string,
+  payload: unknown,
+): void {
+  const frame = { type: 'event', channel, payload: unwrapReactiveForClone(payload) };
+  instance.primaryPort?.port.postMessage(frame);
+  for (const aux of instance.auxiliaryPorts) {
+    aux.port.postMessage(frame);
+  }
+}
+
+function invokePortCallback(
+  binding: PortBinding,
+  kind: string,
+  targetId: string,
+  args?: Record<string, unknown>,
+  context?: Record<string, unknown>,
+  timeoutMs?: number,
+): Promise<unknown> {
+  const id = nextCallbackId();
+  return new Promise((resolve, reject) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    if (timeoutMs !== undefined && timeoutMs > 0) {
+      timer = setTimeout(() => {
+        if (!binding.pendingCallbacks.delete(id)) return;
+        reject(new Error(`Plugin callback "${kind}" timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+    }
+    binding.pendingCallbacks.set(id, { resolve, reject, timer });
+    binding.port.postMessage({
+      type: 'callback.invoke',
+      id,
+      kind,
+      targetId,
+      args,
+      context,
+    });
+  });
+}
+
+function closePortBinding(binding: PortBinding): void {
+  binding.detach();
+  for (const [, pending] of binding.pendingCallbacks) {
+    if (pending.timer !== undefined) clearTimeout(pending.timer);
+    pending.reject(new Error('Plugin sandbox port closed'));
+  }
+  binding.pendingCallbacks.clear();
+  try {
+    binding.port.close?.();
+  } catch {}
+}
+
+function flushPendingDeepLinks(instance: PluginSandboxInstance): void {
+  const queued = pendingDeepLinksByPlugin.get(instance.pluginId);
+  if (!queued || queued.length === 0) return;
+  pendingDeepLinksByPlugin.delete(instance.pluginId);
+  for (const link of queued) {
+    sendEventToInstance(instance, 'runtime.deepLink', {
+      path: link.path,
+      query: link.query,
+      rawUrl: link.rawUrl,
+    });
+  }
+}
+
+function buildSessionInfo(sessionId: string): Record<string, unknown> | null {
+  const session = sessionsStore().sessions.find((s) => s.id === sessionId);
+  if (!session) return null;
+  const agentState = agentStatesStore().stateOf(session.id, 'main');
+  const agentUsage = agentStatesStore().usageOf(session.id, 'main');
+  const modelId = agentState?.model || session.model || '';
+  const catalogModel = modelsStore().models.find((m) => m.id === modelId);
+  const goal = goalStore().goalBySession[session.id] ?? null;
+  const activity = session.mainTurnActive
+    ? 'turn'
+    : session.busy
+      ? 'background'
+      : 'idle';
+  return {
+    id: session.id,
+    title: session.title,
+    workspaceId: session.workspaceId ?? '',
+    cwd: session.cwd,
+    activity,
+    pendingInteraction: session.pendingInteraction ?? 'none',
+    model: {
+      id: modelId,
+      displayName: catalogModel?.displayName ?? modelId,
+      maxContextSize: catalogModel?.maxContextSize ?? session.usage.contextLimit ?? 0,
+      capabilities: catalogModel?.capabilities ?? [],
+    },
+    goal,
+    tokens: {
+      used: agentUsage?.contextTokens ?? session.usage.contextTokens ?? 0,
+      max:
+        agentUsage?.contextLimit ??
+        catalogModel?.maxContextSize ??
+        session.usage.contextLimit ??
+        0,
+    },
+  };
+}
+
+function resolveRequestedPluginWorkspace(
+  instance: PluginSandboxInstance,
+  params: Record<string, unknown>,
+): { requestedWsId: string | undefined; ws: ReturnType<typeof useWorkspaceViews>['mergedWorkspaces']['value'][number] | undefined } {
+  const { activeWorkspaceId, mergedWorkspaces } = useWorkspaceViews();
+  const currentWsId = activeWorkspaceId.value ?? undefined;
+  const rawWsId = params['workspaceId'];
+  const requestedWsId =
+    typeof rawWsId === 'string' && rawWsId.length > 0 ? rawWsId : currentWsId;
+  if (requestedWsId !== undefined && requestedWsId !== currentWsId) {
+    assertKimiPermission(instance, 'workspace:all');
+  }
+  return {
+    requestedWsId,
+    ws: mergedWorkspaces.value.find((w) => w.id === requestedWsId),
+  };
+}
+
+async function resolveOrCreateActiveWorkspaceSession(api: KimiWebApi): Promise<string | undefined> {
+  const { activeWorkspaceId, visibleWorkspace, mergedWorkspaces } = useWorkspaceViews();
+  const ws =
+    visibleWorkspace.value ??
+    mergedWorkspaces.value.find((item) => item.id === activeWorkspaceId.value) ??
+    mergedWorkspaces.value[0];
+  const wsId =
+    ws?.id ?? activeWorkspaceId.value ?? workspacesStore().storedActiveWorkspaceId ?? undefined;
+
+  const matchingLocal = sessionsStore()
+    .sessions.filter(
+      (s) =>
+        !s.archived &&
+        (wsId === undefined || workspacesStore().sessionBelongsToWorkspace(s, wsId)),
+    )
+    .toSorted((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+  if (matchingLocal[0]) {
+    return matchingLocal[0].id;
+  }
+
+  try {
+    const listed = await api.listSessions({
+      workspaceId: wsId,
+      pageSize: 10,
+      archived: false,
+    });
+    const recent = listed.items.find((s) => !s.archived);
+    if (recent) {
+      if (!sessionsStore().sessions.some((s) => s.id === recent.id)) {
+        sessionsStore().upsertSessionSorted(recent);
+      }
+      return recent.id;
+    }
+  } catch {}
+
+  try {
+    const created = await api.createSession({
+      workspaceId: wsId,
+      cwd: ws?.root,
+    });
+    if (!sessionsStore().sessions.some((s) => s.id === created.id)) {
+      sessionsStore().upsertSessionSorted(created);
+    }
+    return created.id;
+  } catch {
+    return undefined;
+  }
+}
+
+function lookupCachedGitForRoots(
+  sessionId: string,
+  roots: readonly string[],
+): GitStatusEntry | undefined {
+  const files = filesStore();
+  const info = sessionInfoStore();
+  for (const root of roots) {
+    const fromFiles = files.gitStatusForRoot(sessionId, root);
+    if (fromFiles) return fromFiles;
+    const folderState = info.folderState(sessionId, root);
+    if (folderState?.status === 'ready') return folderState.value;
+  }
+  return files.gitStatusBySession[sessionId];
+}
+
+type SessionWithOptionalGitFields = {
+  cwd?: string;
+  branch?: string;
+  pullRequest?: GitStatusEntry['pullRequest'];
+  worktree?: { path?: string; branch?: string };
+  git?: { branch?: string; pullRequest?: GitStatusEntry['pullRequest'] };
+};
+
+function extractSessionGitFallback(session: SessionWithOptionalGitFields | null | undefined): {
+  branch?: string;
+  pullRequest?: GitStatusEntry['pullRequest'];
+} {
+  if (!session) return {};
+  const branchCandidate =
+    session.worktree?.branch || session.branch || session.git?.branch || undefined;
+  const pullRequestCandidate = session.pullRequest ?? session.git?.pullRequest;
+  return {
+    ...(typeof branchCandidate === 'string' && branchCandidate.length > 0
+      ? { branch: branchCandidate }
+      : {}),
+    ...(pullRequestCandidate !== undefined ? { pullRequest: pullRequestCandidate } : {}),
+  };
+}
+
+async function resolveWorkspaceGitSnapshot(
+  api: KimiWebApi,
+  wsRoot: string,
+  activeSid: string | undefined,
+): Promise<{ branch?: string; pullRequest?: GitStatusEntry['pullRequest'] } | undefined> {
+  if (!activeSid) return undefined;
+  const localSession = sessionsStore().sessions.find((s) => s.id === activeSid) as
+    | SessionWithOptionalGitFields
+    | undefined;
+  const roots = [localSession?.cwd, localSession?.worktree?.path, wsRoot].filter(
+    (item): item is string => typeof item === 'string' && item.length > 0,
+  );
+  const cached = lookupCachedGitForRoots(activeSid, roots);
+  const localFallback = extractSessionGitFallback(localSession);
+  let branch = cached?.branch || localFallback.branch;
+  let pullRequest = cached?.pullRequest ?? localFallback.pullRequest;
+
+  if (!branch) {
+    const fetchedSession = (await api
+      .getSession(activeSid, { background: true })
+      .catch(() => null)) as SessionWithOptionalGitFields | null;
+    if (fetchedSession) {
+      const fetchedRoots = [fetchedSession.cwd, fetchedSession.worktree?.path, wsRoot].filter(
+        (item): item is string => typeof item === 'string' && item.length > 0,
+      );
+      const cachedAfterFetch = lookupCachedGitForRoots(activeSid, fetchedRoots);
+      const fetchedFallback = extractSessionGitFallback(fetchedSession);
+      branch = cachedAfterFetch?.branch || fetchedFallback.branch || branch;
+      pullRequest = pullRequest ?? cachedAfterFetch?.pullRequest ?? fetchedFallback.pullRequest;
+    }
+    const targetRoot = fetchedSession?.cwd || localSession?.cwd || wsRoot;
+    if (!branch && targetRoot) {
+      const liveGit = await api
+        .getGitStatus(activeSid, { root: targetRoot, includeUntracked: false }, { background: true })
+        .catch(() => null);
+      if (liveGit) {
+        filesStore().setSessionRootGitStatus(activeSid, targetRoot, liveGit);
+        branch = liveGit.branch || branch;
+        pullRequest = pullRequest ?? liveGit.pullRequest;
+      }
+    }
+  }
+
+  if (!branch && (pullRequest === null || pullRequest === undefined)) {
+    return undefined;
+  }
+  return {
+    ...(branch ? { branch } : {}),
+    ...(pullRequest !== null && pullRequest !== undefined ? { pullRequest } : {}),
+  };
+}
+
+async function handleRpcRequest(
+  instance: PluginSandboxInstance,
+  binding: PortBinding,
+  method: string,
+  params: Record<string, unknown>,
+): Promise<unknown> {
+  const api = getClientApi();
+  const pluginId = instance.pluginId;
+  const { state: shelfState } = usePlugins();
+
+  switch (method) {
+    case 'storage.get': {
+      const key = typeof params['key'] === 'string' ? params['key'] : '';
+      const res = await api.getPluginKvValue(pluginId, key);
+      return res.value ?? null;
+    }
+    case 'storage.set': {
+      const key = typeof params['key'] === 'string' ? params['key'] : '';
+      await api.setPluginKvValue(pluginId, key, params['value']);
+      return null;
+    }
+    case 'storage.delete': {
+      const key = typeof params['key'] === 'string' ? params['key'] : '';
+      await api.deletePluginKvValue(pluginId, key);
+      return null;
+    }
+    case 'storage.listKeys': {
+      const res = await api.listPluginKvKeys(pluginId);
+      return res.keys;
+    }
+    case 'settings.get': {
+      const res = await api.resolvePluginSettings(pluginId);
+      return res.settings;
+    }
+    case 'settings.set': {
+      const key = typeof params['key'] === 'string' ? params['key'] : '';
+      if (!key) throw new Error('settings.set requires a non-empty key');
+      const updatedGov = await api.updatePluginSettings(pluginId, { [key]: params['value'] });
+      const idx = shelfState.installed.findIndex((p) => p.id === pluginId);
+      if (idx >= 0) {
+        shelfState.installed[idx] = { ...shelfState.installed[idx]!, uiGovernance: updatedGov };
+      }
+      const resolved = await api.resolvePluginSettings(pluginId);
+      sendEventToInstance(instance, 'settings.change', resolved.settings);
+      return null;
+    }
+    case 'runtime.openExternal': {
+      if (instance.effectivePermissions.openExternal !== true) {
+        const err = new Error(`Plugin "${pluginId}" lacks permission "openExternal"`);
+        (err as Error & { code?: string }).code = 'PERMISSION_DENIED';
+        throw err;
+      }
+      const url = typeof params['url'] === 'string' ? params['url'].trim() : '';
+      let parsed: URL;
+      try {
+        parsed = new URL(url);
+      } catch {
+        throw new Error('Invalid external URL');
+      }
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        throw new Error('openExternal only permits http(s) URLs');
+      }
+      if (delegates.openExternal) {
+        await delegates.openExternal(url);
+      } else if (typeof window !== 'undefined') {
+        const desktop = (
+          window as { kimiDesktop?: { openExternal?: (target: string) => Promise<void> } }
+        ).kimiDesktop;
+        if (typeof desktop?.openExternal === 'function') {
+          await desktop.openExternal(url);
+        } else {
+          window.open(url, '_blank', 'noopener,noreferrer');
+        }
+      }
+      return null;
+    }
+    case 'mcp.callTool': {
+      const serverName = typeof params['serverName'] === 'string' ? params['serverName'] : '';
+      const toolName = typeof params['toolName'] === 'string' ? params['toolName'] : '';
+      const args =
+        typeof params['args'] === 'object' && params['args'] !== null
+          ? (params['args'] as Record<string, unknown>)
+          : {};
+      return api.callPluginMcpTool(pluginId, serverName, toolName, args);
+    }
+    case 'net.fetch': {
+      const url = typeof params['url'] === 'string' ? params['url'].trim() : '';
+      let parsed: URL;
+      try {
+        parsed = new URL(url);
+      } catch {
+        throw new Error('net.fetch requires a valid http(s) URL');
+      }
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        throw new Error('net.fetch only permits http(s) URLs');
+      }
+      if (!isUrlAllowedByPluginNetwork(url, instance.effectivePermissions.network)) {
+        const err = new Error(
+          `URL "${url}" is not permitted by plugin "${pluginId}" network permissions`,
+        );
+        (err as Error & { code?: string }).code = 'NETWORK_ORIGIN_DENIED';
+        throw err;
+      }
+      const method =
+        typeof params['method'] === 'string' && params['method'].trim().length > 0
+          ? params['method'].trim()
+          : undefined;
+      const rawHeaders = params['headers'];
+      const headers: Record<string, string> = {};
+      if (typeof rawHeaders === 'object' && rawHeaders !== null && !Array.isArray(rawHeaders)) {
+        for (const [k, v] of Object.entries(rawHeaders as Record<string, unknown>)) {
+          if (typeof v === 'string') headers[k] = v;
+        }
+      }
+      const body = typeof params['body'] === 'string' ? params['body'] : undefined;
+      const timeoutMs =
+        typeof params['timeoutMs'] === 'number' && Number.isFinite(params['timeoutMs'])
+          ? params['timeoutMs']
+          : typeof params['timeout_ms'] === 'number' && Number.isFinite(params['timeout_ms'])
+            ? params['timeout_ms']
+            : undefined;
+      const result = await api.pluginNetFetch(pluginId, {
+        url,
+        ...(method !== undefined ? { method } : {}),
+        ...(Object.keys(headers).length > 0 ? { headers } : {}),
+        ...(body !== undefined ? { body } : {}),
+        ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+      });
+      return {
+        status: result.status,
+        status_text: result.statusText,
+        headers: result.headers,
+        body_text: result.bodyText,
+      };
+    }
+    case 'ui.registerPage': {
+      assertKimiPermission(instance, 'ui:page');
+      const id = typeof params['id'] === 'string' ? params['id'].trim() : '';
+      const title = typeof params['title'] === 'string' ? params['title'] : id;
+      if (!id) throw new Error('ui.registerPage requires id');
+      const rawUrl = typeof params['url'] === 'string' ? params['url'] : undefined;
+      const resolvedUrl = resolveViewUrl(instance, rawUrl, shelfState.assetToken);
+      const hasMount = params['hasMount'] === true;
+      const html = typeof params['html'] === 'string' ? params['html'] : undefined;
+      const entry: UiPluginPageEntry = {
+        key: `${pluginId}:${id}`,
+        pluginId,
+        id,
+        title,
+        icon: typeof params['icon'] === 'string' ? params['icon'] : undefined,
+        url: rawUrl,
+        resolvedUrl,
+        html,
+        hasMount,
+        usesHostFrame: resolvedUrl === undefined,
+      };
+      instance.pages.set(id, entry);
+      if (instance.mountedViewKey === `page:${id}`) {
+        instance.mountedViewKey = null;
+      }
+      if (instance.mountingViewKey === `page:${id}`) {
+        instance.mountingViewKey = null;
+      }
+      bumpRegistry();
+      syncActiveHostFrameMount(instance);
+      return null;
+    }
+    case 'ui.unregisterPage': {
+      const id = typeof params['id'] === 'string' ? params['id'] : '';
+      const key = `${pluginId}:${id}`;
+      instance.pages.delete(id);
+      if (activePluginPageKey.value === key) {
+        activePluginPageKey.value = null;
+      }
+      if (instance.mountedViewKey === `page:${id}`) {
+        instance.mountedViewKey = null;
+      }
+      if (instance.mountingViewKey === `page:${id}`) {
+        instance.mountingViewKey = null;
+      }
+      bumpRegistry();
+      return null;
+    }
+    case 'ui.registerPanel': {
+      assertKimiPermission(instance, 'ui:panel');
+      const id = typeof params['id'] === 'string' ? params['id'].trim() : '';
+      const title = typeof params['title'] === 'string' ? params['title'] : id;
+      if (!id) throw new Error('ui.registerPanel requires id');
+      const rawUrl = typeof params['url'] === 'string' ? params['url'] : undefined;
+      const resolvedUrl = resolveViewUrl(instance, rawUrl, shelfState.assetToken);
+      const hasMount = params['hasMount'] === true;
+      const html = typeof params['html'] === 'string' ? params['html'] : undefined;
+      const entry: UiPluginPanelEntry = {
+        key: `${pluginId}:${id}`,
+        pluginId,
+        id,
+        title,
+        icon: typeof params['icon'] === 'string' ? params['icon'] : undefined,
+        expandable: params['expandable'] !== false,
+        url: rawUrl,
+        resolvedUrl,
+        html,
+        hasMount,
+        usesHostFrame: resolvedUrl === undefined,
+      };
+      instance.panels.set(id, entry);
+      if (instance.mountedViewKey === `panel:${id}`) {
+        instance.mountedViewKey = null;
+      }
+      if (instance.mountingViewKey === `panel:${id}`) {
+        instance.mountingViewKey = null;
+      }
+      bumpRegistry();
+      syncActiveHostFrameMount(instance);
+      return null;
+    }
+    case 'ui.unregisterPanel': {
+      const id = typeof params['id'] === 'string' ? params['id'] : '';
+      instance.panels.delete(id);
+      delegates.closePluginPanels?.(pluginId, id);
+      if (instance.mountedViewKey === `panel:${id}`) {
+        instance.mountedViewKey = null;
+      }
+      if (instance.mountingViewKey === `panel:${id}`) {
+        instance.mountingViewKey = null;
+      }
+      bumpRegistry();
+      return null;
+    }
+    case 'ui.registerSessionCard': {
+      assertKimiPermission(instance, 'ui:session-card');
+      const id = typeof params['id'] === 'string' ? params['id'].trim() : '';
+      if (!id) throw new Error('ui.registerSessionCard requires id');
+      const title = typeof params['title'] === 'string' ? params['title'] : id;
+      const order = typeof params['order'] === 'number' && Number.isFinite(params['order']) ? params['order'] : 0;
+      const existing = instance.sessionCards.get(id);
+      instance.sessionCards.set(id, {
+        key: `${pluginId}:${id}`,
+        pluginId,
+        id,
+        title,
+        order,
+        data: existing?.data ?? null,
+      });
+      bumpRegistry();
+      return null;
+    }
+    case 'ui.updateSessionCard': {
+      assertKimiPermission(instance, 'ui:session-card');
+      const id = typeof params['id'] === 'string' ? params['id'] : '';
+      const existing = instance.sessionCards.get(id);
+      if (!existing) return null;
+      const rawData = params['data'];
+      const data =
+        rawData !== null && rawData !== undefined && typeof rawData === 'object'
+          ? (rawData as PluginSessionCardData)
+          : null;
+      instance.sessionCards.set(id, {
+        ...existing,
+        data,
+      });
+      bumpRegistry();
+      return null;
+    }
+    case 'ui.unregisterSessionCard': {
+      const id = typeof params['id'] === 'string' ? params['id'] : '';
+      instance.sessionCards.delete(id);
+      bumpRegistry();
+      return null;
+    }
+    case 'ui.openPage': {
+      assertKimiPermission(instance, 'ui:page');
+      const id = typeof params['id'] === 'string' ? params['id'] : '';
+      const page = instance.pages.get(id);
+      if (!page) throw new Error(`Plugin page "${id}" is not registered`);
+      openPluginPage(page.key);
+      return null;
+    }
+    case 'ui.openPanel': {
+      assertKimiPermission(instance, 'ui:panel');
+      const id = typeof params['id'] === 'string' ? params['id'] : '';
+      const panel = instance.panels.get(id);
+      if (!panel) throw new Error(`Plugin panel "${id}" is not registered`);
+      activePluginPageKey.value = null;
+      sessionShellStore().mainView = 'chat';
+      delegates.openPluginPanel?.(panel);
+      return null;
+    }
+    case 'session.getCurrent': {
+      assertKimiPermission(instance, 'session:read');
+      const activeId = sessionsStore().activeSessionId;
+      if (!activeId) return null;
+      return buildSessionInfo(activeId);
+    }
+    case 'session.get': {
+      assertKimiPermission(instance, 'session:read');
+      const sessionId = typeof params['sessionId'] === 'string' ? params['sessionId'] : '';
+      if (!sessionId) return null;
+      const local = buildSessionInfo(sessionId);
+      if (local !== null) return local;
+      try {
+        const fetched = await api.getSession(sessionId, { background: true });
+        return {
+          id: fetched.id,
+          title: fetched.title,
+          workspaceId: fetched.workspaceId ?? '',
+          cwd: fetched.cwd,
+          activity: fetched.mainTurnActive ? 'turn' : fetched.busy ? 'background' : 'idle',
+          pendingInteraction: fetched.pendingInteraction ?? 'none',
+          model: {
+            id: fetched.model,
+            displayName: fetched.model,
+            maxContextSize: fetched.usage.contextLimit,
+            capabilities: [],
+          },
+          goal: null,
+          tokens: {
+            used: fetched.usage.contextTokens,
+            max: fetched.usage.contextLimit,
+          },
+        };
+      } catch {
+        return null;
+      }
+    }
+    case 'session.listTurns': {
+      assertKimiPermission(instance, 'session:read');
+      const targetId =
+        (typeof params['sessionId'] === 'string' && params['sessionId'].length > 0
+          ? params['sessionId']
+          : sessionsStore().activeSessionId) ?? '';
+      if (!targetId) return [];
+      const limit =
+        typeof params['limit'] === 'number' && Number.isFinite(params['limit'])
+          ? params['limit']
+          : undefined;
+      const res = await api.getAgentTurns(targetId, 'main', { pageSize: limit });
+      return res.turns;
+    }
+    case 'session.subscribeEvents': {
+      assertKimiPermission(instance, 'session:read');
+      instance.sessionSubscribed = true;
+      return null;
+    }
+    case 'session.unsubscribeEvents': {
+      instance.sessionSubscribed = false;
+      return null;
+    }
+    case 'session.sendPrompt': {
+      assertKimiPermission(instance, 'session:write');
+      const text = typeof params['text'] === 'string' ? params['text'] : '';
+      const explicitSid =
+        typeof params['sessionId'] === 'string' && params['sessionId'].trim().length > 0
+          ? params['sessionId'].trim()
+          : undefined;
+      const background = params['background'] === true;
+      if (!text.trim()) throw new Error('session.sendPrompt requires non-empty text');
+
+      const currentActiveSid = sessionsStore().activeSessionId;
+      const navigateToChat =
+        !background &&
+        (!explicitSid || explicitSid === currentActiveSid || !currentActiveSid);
+
+      let targetSid = explicitSid ?? currentActiveSid;
+      if (!targetSid) {
+        targetSid = await resolveOrCreateActiveWorkspaceSession(api);
+        if (targetSid) {
+          if (navigateToChat && delegates.selectSession) {
+            activePluginPageKey.value = null;
+            sessionShellStore().mainView = 'chat';
+            await delegates.selectSession(targetSid);
+          } else {
+            sessionsStore().setActiveSessionId(targetSid);
+          }
+        }
+      }
+
+      if (navigateToChat) {
+        activePluginPageKey.value = null;
+        sessionShellStore().mainView = 'chat';
+      }
+
+      if (
+        !background &&
+        delegates.sendPrompt &&
+        (!explicitSid || explicitSid === sessionsStore().activeSessionId)
+      ) {
+        return delegates.sendPrompt({ text, sessionId: targetSid });
+      }
+      if (!targetSid) throw new Error('No active session');
+      const res = await api.submitPrompt(targetSid, {
+        promptId: newPromptId(),
+        delivery: 'queue',
+        content: [{ type: 'text', text }],
+      });
+      return { status: res.status ?? res.acceptedAs };
+    }
+    case 'session.fillDraft': {
+      assertKimiPermission(instance, 'session:write');
+      const text = typeof params['text'] === 'string' ? params['text'] : '';
+      const mode = params['mode'] === 'append' ? 'append' : 'replace';
+      activePluginPageKey.value = null;
+      sessionShellStore().mainView = 'chat';
+      await delegates.fillDraft?.({ text, mode });
+      return null;
+    }
+    case 'session.steer': {
+      assertKimiPermission(instance, 'session:write');
+      const text = typeof params['text'] === 'string' ? params['text'] : '';
+      const sessionId =
+        typeof params['sessionId'] === 'string' && params['sessionId'].length > 0
+          ? params['sessionId']
+          : sessionsStore().activeSessionId;
+      if (!sessionId) throw new Error('No active session');
+      if (delegates.steerPrompt && sessionId === sessionsStore().activeSessionId) {
+        await delegates.steerPrompt({ text, sessionId });
+        return null;
+      }
+      await api.submitPrompt(sessionId, {
+        promptId: newPromptId(),
+        delivery: 'steer',
+        content: [{ type: 'text', text }],
+      });
+      return null;
+    }
+    case 'session.cancel': {
+      assertKimiPermission(instance, 'session:write');
+      const sessionId =
+        typeof params['sessionId'] === 'string' && params['sessionId'].length > 0
+          ? params['sessionId']
+          : sessionsStore().activeSessionId;
+      if (!sessionId) return null;
+      await api.cancelSession(sessionId);
+      return null;
+    }
+    case 'sessions.registerKapSource': {
+      assertKimiPermission(instance, 'session:source');
+      const id = typeof params['id'] === 'string' ? params['id'].trim() : '';
+      const baseUrl = typeof params['baseUrl'] === 'string' ? params['baseUrl'].trim() : '';
+      if (!id || !baseUrl) throw new Error('sessions.registerKapSource requires id and baseUrl');
+      if (!isUrlAllowedByPluginNetwork(baseUrl, instance.effectivePermissions.network)) {
+        const err = new Error(
+          `KAP source "${baseUrl}" is not permitted by plugin "${pluginId}" network permissions`,
+        );
+        (err as Error & { code?: string }).code = 'NETWORK_ORIGIN_DENIED';
+        throw err;
+      }
+      let cachedToken = typeof params['token'] === 'string' ? params['token'] : undefined;
+      const hasGetToken = params['hasGetToken'] === true;
+      const refreshToken = async (): Promise<void> => {
+        if (!hasGetToken) return;
+        try {
+          const next = await invokePortCallback(binding, 'kapSource.getToken', id, {}, undefined, 5000);
+          if (typeof next === 'string') {
+            cachedToken = next;
+          }
+        } catch {}
+      };
+      if (hasGetToken) {
+        await refreshToken();
+      }
+      const controls = api as KimiWebApi & Partial<HostRoutingControls>;
+      if (typeof controls.registerKapSource === 'function') {
+        const existing = instance.kapSources.get(id);
+        existing?.dispose();
+        const handle = controls.registerKapSource({
+          pluginId,
+          sourceId: id,
+          name: typeof params['name'] === 'string' ? params['name'] : undefined,
+          baseUrl,
+          getToken: () => cachedToken,
+          onAuthRequired: () => {
+            void refreshToken();
+          },
+        });
+        instance.kapSources.set(id, handle);
+      }
+      return null;
+    }
+    case 'sessions.unregisterKapSource': {
+      const id = typeof params['id'] === 'string' ? params['id'] : '';
+      const existing = instance.kapSources.get(id);
+      if (existing) {
+        instance.kapSources.delete(id);
+        existing.dispose();
+      }
+      return null;
+    }
+    case 'workspace.getCurrent': {
+      assertKimiPermission(instance, 'workspace:read');
+      const { visibleWorkspace } = useWorkspaceViews();
+      const ws = visibleWorkspace.value;
+      if (!ws) return null;
+      const activeSid = sessionsStore().activeSessionId;
+      const git = await resolveWorkspaceGitSnapshot(api, ws.root, activeSid);
+      return {
+        id: ws.id,
+        name: ws.name,
+        root: ws.root,
+        ...(git !== undefined ? { git } : {}),
+      };
+    }
+    case 'workspace.listWorkspaces': {
+      assertKimiPermission(instance, 'workspace:all');
+      const { mergedWorkspaces } = useWorkspaceViews();
+      const list =
+        mergedWorkspaces.value.length > 0
+          ? mergedWorkspaces.value
+          : await api.listWorkspaces();
+      return list.map((ws) => ({ id: ws.id, name: ws.name, root: ws.root }));
+    }
+    case 'workspace.listSessions': {
+      assertKimiPermission(instance, 'workspace:read');
+      const { requestedWsId } = resolveRequestedPluginWorkspace(instance, params);
+      const limit =
+        typeof params['limit'] === 'number' && Number.isFinite(params['limit'])
+          ? params['limit']
+          : 50;
+      const includeArchived = params['includeArchived'] === true;
+      const page = await api.listSessions({
+        workspaceId: requestedWsId,
+        pageSize: limit,
+        archived: includeArchived ? 'all' : false,
+        include: 'git',
+      });
+      return page.items.map((s) => ({
+        id: s.id,
+        title: s.title,
+        workspaceId: s.workspaceId ?? '',
+        cwd: s.cwd,
+        activity: s.mainTurnActive ? 'turn' : s.busy ? 'background' : 'idle',
+        updatedAt: s.updatedAt,
+        ...(s.pullRequest || s.worktree?.branch
+          ? {
+              git: {
+                ...(s.worktree?.branch ? { branch: s.worktree.branch } : {}),
+                ...(s.pullRequest ? { pullRequest: s.pullRequest } : {}),
+              },
+            }
+          : {}),
+        ...(s.worktree ? { worktree: s.worktree } : {}),
+      }));
+    }
+    case 'workspace.readFile': {
+      assertKimiPermission(instance, 'workspace:read');
+      const relPath = typeof params['path'] === 'string' ? params['path'] : '';
+      if (isSensitiveWorkspaceRelativePath(relPath)) {
+        const err = new Error(`Access to path "${relPath}" is blocked by workspace security policy`);
+        (err as Error & { code?: string }).code = 'PERMISSION_DENIED';
+        throw err;
+      }
+      const { requestedWsId, ws } = resolveRequestedPluginWorkspace(instance, params);
+      const session = sessionsStore().sessions.find(
+        (s) =>
+          (requestedWsId === undefined || workspacesStore().sessionBelongsToWorkspace(s, requestedWsId)) &&
+          s.id === sessionsStore().activeSessionId,
+      ) ?? sessionsStore().sessions.find(
+        (s) => requestedWsId !== undefined && workspacesStore().sessionBelongsToWorkspace(s, requestedWsId),
+      );
+      if (session) {
+        const file = await api.readFile(session.id, { path: relPath });
+        return { content: file.content };
+      }
+      if (!ws) throw new Error('No active workspace');
+      const rootClean = ws.root.replace(/[\\/]+$/, '');
+      const fullPath = `${rootClean}/${relPath.replace(/^[/\\]+/, '')}`;
+      const textFile = await api.readHostTextFile(fullPath);
+      return { content: textFile.content };
+    }
+    case 'workspace.createSession': {
+      assertKimiPermission(instance, 'workspace:write');
+      const { requestedWsId, ws } = resolveRequestedPluginWorkspace(instance, params);
+      const rawWorktree =
+        typeof params['worktree'] === 'object' && params['worktree'] !== null
+          ? (params['worktree'] as { sourceBranch?: unknown })
+          : undefined;
+      const created = await api.createSession({
+        title: typeof params['title'] === 'string' ? params['title'] : undefined,
+        workspaceId: requestedWsId,
+        cwd: ws?.root,
+        model: typeof params['model'] === 'string' ? params['model'] : undefined,
+        ...(rawWorktree !== undefined
+          ? {
+              worktree: {
+                sourceBranch:
+                  typeof rawWorktree.sourceBranch === 'string' && rawWorktree.sourceBranch.length > 0
+                    ? rawWorktree.sourceBranch
+                    : 'HEAD',
+              },
+            }
+          : {}),
+      });
+      if (params['permissionMode'] === 'manual' || params['permissionMode'] === 'auto') {
+        await api.updateSession(created.id, { permissionMode: params['permissionMode'] });
+      }
+      if (typeof params['initialPrompt'] === 'string' && params['initialPrompt'].trim().length > 0) {
+        await api.submitPrompt(created.id, {
+          promptId: newPromptId(),
+          delivery: 'queue',
+          content: [{ type: 'text', text: params['initialPrompt'] }],
+        });
+      }
+      return {
+        id: created.id,
+        workspaceId: created.workspaceId ?? requestedWsId ?? '',
+        cwd: created.cwd,
+      };
+    }
+    case 'workspace.activateSession': {
+      assertKimiPermission(instance, 'workspace:read');
+      const rawSessionId = params['sessionId'];
+      const sessionId =
+        typeof rawSessionId === 'string'
+          ? rawSessionId.trim()
+          : typeof rawSessionId === 'object' &&
+              rawSessionId !== null &&
+              typeof (rawSessionId as { sessionId?: unknown }).sessionId === 'string'
+            ? (rawSessionId as { sessionId: string }).sessionId.trim()
+            : '';
+      if (!sessionId) throw new Error('workspace.activateSession requires sessionId');
+      activePluginPageKey.value = null;
+      sessionShellStore().mainView = 'chat';
+      if (delegates.selectSession) {
+        await delegates.selectSession(sessionId);
+      } else {
+        sessionsStore().setActiveSessionId(sessionId);
+      }
+      return null;
+    }
+    case 'workspace.removeWorktree': {
+      assertKimiPermission(instance, 'workspace:write');
+      const sessionId = typeof params['sessionId'] === 'string' ? params['sessionId'] : '';
+      if (!sessionId) return { removed: false, reason: 'missing_session_id' };
+      const session =
+        sessionsStore().sessions.find((s) => s.id === sessionId) ??
+        (await api.getSession(sessionId).catch(() => null));
+      if (!session) return { removed: false, reason: 'session_not_found' };
+      if (session.busy) return { removed: false, reason: 'session_busy' };
+      const wtPath = session.worktree?.path;
+      if (!wtPath) return { removed: false, reason: 'not_a_worktree' };
+      const inspection = await api.inspectWorktrees([wtPath]);
+      const risk = inspection.items.find((item) => item.path === wtPath);
+      if (risk && (risk.uncommittedFiles > 0 || risk.unpushedCommits > 0)) {
+        return {
+          removed: false,
+          reason: risk.uncommittedFiles > 0 ? 'dirty_worktree' : 'unmerged_commits',
+        };
+      }
+      try {
+        await api.removeWorktree({ path: wtPath, deleteBranch: false });
+        return { removed: true };
+      } catch (error) {
+        return {
+          removed: false,
+          reason: error instanceof Error ? error.message : String(error),
+        };
+      }
+    }
+    case 'tools.register': {
+      assertKimiPermission(instance, 'tools:register');
+      const name = typeof params['name'] === 'string' ? params['name'].trim() : '';
+      if (!name) throw new Error('tools.register requires tool name');
+      const overwrite = params['overwrite'] === true;
+      for (const other of Object.values(instances)) {
+        if (!other) continue;
+        if (other.tools.has(name) && (other.pluginId !== pluginId || !overwrite)) {
+          throw new Error(
+            other.pluginId !== pluginId
+              ? `Tool "${name}" is already registered by another plugin`
+              : `Tool "${name}" is already registered; pass overwrite: true to replace it`,
+          );
+        }
+      }
+      const entry: RegisteredToolInternal = {
+        pluginId,
+        name,
+        overwrite,
+        description: typeof params['description'] === 'string' ? params['description'] : '',
+        parameters:
+          typeof params['parameters'] === 'object' && params['parameters'] !== null
+            ? (params['parameters'] as Record<string, unknown>)
+            : { type: 'object', properties: {} },
+        hasPresent: params['hasPresent'] === true,
+        port: binding.port,
+      };
+      const conn = getEventConn();
+      if (conn?.registerPluginTool) {
+        const res = await conn.registerPluginTool({
+          pluginId,
+          name: entry.name,
+          overwrite: entry.overwrite,
+          description: entry.description,
+          parameters: entry.parameters,
+          hasPresent: entry.hasPresent,
+        });
+        if (res.code !== 0) {
+          throw new Error(res.msg ?? `Tool registration rejected (${res.code})`);
+        }
+      }
+      instance.tools.set(name, entry);
+      for (const cacheKey of Object.keys(toolPresentations)) {
+        if (cacheKey.startsWith(`${name}\0`)) {
+          delete toolPresentations[cacheKey];
+        }
+      }
+      bumpRegistry();
+      return null;
+    }
+    case 'tools.unregister': {
+      const name = typeof params['name'] === 'string' ? params['name'] : '';
+      if (instance.tools.delete(name)) {
+        void getEventConn()?.unregisterPluginTool?.({ pluginId, name }).catch(() => {});
+        bumpRegistry();
+      }
+      return null;
+    }
+    case 'hooks.register': {
+      assertKimiPermission(instance, 'hooks:register');
+      const hookId = typeof params['hookId'] === 'string' ? params['hookId'] : '';
+      const event = typeof params['event'] === 'string' ? (params['event'] as PluginWsHookEventType) : undefined;
+      if (!hookId || !event) throw new Error('hooks.register requires hookId and event');
+      const matcher = typeof params['matcher'] === 'string' ? params['matcher'] : undefined;
+      const entry: RegisteredHookInternal = {
+        pluginId,
+        hookId,
+        event,
+        matcher,
+        port: binding.port,
+      };
+      const conn = getEventConn();
+      if (conn?.registerPluginHook) {
+        const res = await conn.registerPluginHook({
+          hookId,
+          pluginId,
+          event,
+          matcher,
+        });
+        if (res.code !== 0) {
+          throw new Error(res.msg ?? `Hook registration rejected (${res.code})`);
+        }
+      }
+      instance.hooks.set(hookId, entry);
+      bumpRegistry();
+      return null;
+    }
+    case 'hooks.unregister': {
+      const hookId = typeof params['hookId'] === 'string' ? params['hookId'] : '';
+      if (instance.hooks.delete(hookId)) {
+        void getEventConn()?.unregisterPluginHook?.({ hookId }).catch(() => {});
+        bumpRegistry();
+      }
+      return null;
+    }
+    case 'commands.register': {
+      assertKimiPermission(instance, 'commands:register');
+      const rawName = typeof params['name'] === 'string' ? params['name'].trim() : '';
+      const cleanName = rawName.replace(/^\/+/, '');
+      if (!cleanName || /\s/.test(cleanName)) {
+        throw new Error('commands.register requires a single-token command name');
+      }
+      const description = typeof params['description'] === 'string' ? params['description'] : '';
+      instance.commands.set(cleanName, {
+        key: `${pluginId}:${cleanName}`,
+        pluginId,
+        name: cleanName,
+        slashName: `/${cleanName}`,
+        description,
+        port: binding.port,
+      });
+      bumpRegistry();
+      return null;
+    }
+    case 'commands.unregister': {
+      const rawName = typeof params['name'] === 'string' ? params['name'].trim() : '';
+      const cleanName = rawName.replace(/^\/+/, '');
+      if (instance.commands.delete(cleanName)) {
+        bumpRegistry();
+      }
+      return null;
+    }
+    case 'composer.registerMentionSource': {
+      assertKimiPermission(instance, 'mention:register');
+      const id = typeof params['id'] === 'string' ? params['id'].trim() : '';
+      const title = typeof params['title'] === 'string' ? params['title'].trim() : id;
+      if (!id) throw new Error('composer.registerMentionSource requires id');
+      instance.mentionSources.set(id, {
+        key: `${pluginId}:${id}`,
+        pluginId,
+        id,
+        title,
+        port: binding.port,
+      });
+      bumpRegistry();
+      return null;
+    }
+    case 'composer.unregisterMentionSource': {
+      const id = typeof params['id'] === 'string' ? params['id'] : '';
+      if (instance.mentionSources.delete(id)) {
+        bumpRegistry();
+      }
+      return null;
+    }
+    default:
+      throw new Error(`Unsupported plugin RPC method: ${method}`);
+  }
+}
+
+function bindPortToInstance(
+  instance: PluginSandboxInstance,
+  port: PluginMessagePortLike,
+  isPrimary: boolean,
+): PortBinding {
+  const pendingCallbacks = new Map<string, PendingCallback>();
+  const binding: PortBinding = {
+    port,
+    detach: () => {},
+    pendingCallbacks,
+  };
+
+  binding.detach = attachPortListener(port, (raw) => {
+    if (!raw || typeof raw !== 'object') return;
+    const msg = raw as Record<string, unknown>;
+    const type = msg['type'];
+    if (type === 'kimi.plugin.activated') {
+      instance.activated = true;
+      flushPendingDeepLinks(instance);
+      syncActiveHostFrameMount(instance);
+      return;
+    }
+    if (type === 'callback.result') {
+      const id = typeof msg['id'] === 'string' ? msg['id'] : '';
+      const pending = pendingCallbacks.get(id);
+      if (!pending) return;
+      pendingCallbacks.delete(id);
+      if (pending.timer !== undefined) clearTimeout(pending.timer);
+      if (msg['ok'] === true) {
+        pending.resolve(msg['result']);
+      } else {
+        const errObj = msg['error'] as { message?: unknown } | undefined;
+        pending.reject(
+          new Error(typeof errObj?.message === 'string' ? errObj.message : 'Plugin callback failed'),
+        );
+      }
+      return;
+    }
+    if (type === 'rpc.request') {
+      const id = typeof msg['id'] === 'string' ? msg['id'] : '';
+      const method = typeof msg['method'] === 'string' ? msg['method'] : '';
+      const rawParams = msg['params'];
+      const params: Record<string, unknown> =
+        typeof rawParams === 'object' && rawParams !== null
+          ? (rawParams as Record<string, unknown>)
+          : typeof rawParams === 'string'
+            ? method === 'workspace.readFile'
+              ? { path: rawParams }
+              : { text: rawParams }
+            : {};
+      if (!id || !method) return;
+      void handleRpcRequest(instance, binding, method, params).then(
+        (result) => {
+          port.postMessage({ type: 'rpc.response', id, ok: true, result: unwrapReactiveForClone(result) });
+        },
+        (error: unknown) => {
+          const code = (error as { code?: unknown })?.code;
+          port.postMessage({
+            type: 'rpc.response',
+            id,
+            ok: false,
+            error: {
+              message: error instanceof Error ? error.message : String(error),
+              ...(typeof code === 'string' || typeof code === 'number' ? { code } : {}),
+            },
+          });
+        },
+      );
+    }
+  });
+
+  if (isPrimary) {
+    if (instance.primaryPort !== null) {
+      closePortBinding(instance.primaryPort);
+    }
+    instance.primaryPort = binding;
+  } else {
+    instance.auxiliaryPorts.add(binding);
+  }
+  return binding;
+}
+
+function bindingForPort(
+  instance: PluginSandboxInstance,
+  port: PluginMessagePortLike,
+): PortBinding | null {
+  if (instance.primaryPort?.port === port) return instance.primaryPort;
+  for (const aux of instance.auxiliaryPorts) {
+    if (aux.port === port) return aux;
+  }
+  return instance.primaryPort;
+}
+
+export function teardownUiPlugin(pluginId: string): void {
+  const instance = instances[pluginId];
+  installedFingerprints.delete(pluginId);
+  if (!instance) return;
+  delete instances[pluginId];
+
+  const conn = getEventConn();
+  for (const tool of instance.tools.values()) {
+    void conn?.unregisterPluginTool?.({ pluginId, name: tool.name }).catch(() => {});
+    for (const cacheKey of Object.keys(toolPresentations)) {
+      if (cacheKey.startsWith(`${tool.name}\0`)) {
+        delete toolPresentations[cacheKey];
+      }
+    }
+  }
+  for (const hook of instance.hooks.values()) {
+    void conn?.unregisterPluginHook?.({ hookId: hook.hookId }).catch(() => {});
+  }
+  for (const kap of instance.kapSources.values()) {
+    try {
+      kap.dispose();
+    } catch {}
+  }
+  instance.kapSources.clear();
+
+  for (const key of Array.from(mentionItemSourceByKey.keys())) {
+    if (key.startsWith(`${pluginId}\0`)) {
+      mentionItemSourceByKey.delete(key);
+    }
+  }
+
+  if (activePluginPageKey.value?.startsWith(`${pluginId}:`)) {
+    activePluginPageKey.value = null;
+  }
+  if (activeHostTarget.value?.pluginId === pluginId) {
+    activeHostTarget.value = null;
+  }
+  delegates.closePluginPanels?.(pluginId);
+
+  if (instance.primaryPort !== null) {
+    closePortBinding(instance.primaryPort);
+    instance.primaryPort = null;
+  }
+  for (const aux of instance.auxiliaryPorts) {
+    closePortBinding(aux);
+  }
+  instance.auxiliaryPorts.clear();
+  instance.remoteViewWindows.clear();
+  instance.iframeWindow = null;
+
+  bumpRegistry();
+}
+
+function createSandboxInstanceRecord(init: {
+  pluginId: string;
+  version: string;
+  bootNonce: number;
+  manifest: AppPluginUiManifest;
+  effectivePermissions: AppPluginUiPermissions;
+  src: string;
+  entryUrl: string;
+  activated: boolean;
+}): PluginSandboxInstance {
+  return {
+    pluginId: init.pluginId,
+    version: init.version,
+    bootNonce: init.bootNonce,
+    bootKey: `${init.pluginId}:${init.bootNonce}`,
+    manifest: init.manifest,
+    effectivePermissions: init.effectivePermissions,
+    src: init.src,
+    entryUrl: init.entryUrl,
+    sandbox: buildPluginIframeSandbox(init.effectivePermissions, 'host'),
+    allow: buildPluginIframeAllow(init.effectivePermissions),
+    activated: init.activated,
+    primaryPort: null,
+    auxiliaryPorts: new Set(),
+    iframeWindow: null,
+    remoteViewWindows: new Set(),
+    mountedViewKey: null,
+    mountingViewKey: null,
+    sessionSubscribed: false,
+    pages: new Map(),
+    panels: new Map(),
+    sessionCards: new Map(),
+    kapSources: new Map(),
+    tools: new Map(),
+    hooks: new Map(),
+    commands: new Map(),
+    mentionSources: new Map(),
+  };
+}
+
+export function bootstrapUiPlugin(
+  summary: AppPluginSummary,
+  assetToken: string,
+): PluginSandboxInstance | null {
+  if (!summary.enabled || summary.state !== 'ok' || summary.ui === undefined) {
+    teardownUiPlugin(summary.id);
+    return null;
+  }
+  teardownUiPlugin(summary.id);
+
+  const bootNonce = ++bootCounter;
+  const effectivePermissions = effectivePermissionsFor(summary);
+  const api = getClientApi();
+  const mainClean = summary.ui.main.replace(/^\.\//, '');
+  const src = api.getPluginAssetUrl(
+    assetToken,
+    `_runtime/host.html?pluginId=${encodeURIComponent(summary.id)}&v=${bootNonce}`,
+  );
+  const entryUrl = api.getPluginAssetUrl(
+    assetToken,
+    `${encodeURIComponent(summary.id)}/${mainClean}?v=${bootNonce}`,
+  );
+
+  const instance = createSandboxInstanceRecord({
+    pluginId: summary.id,
+    version: summary.version ?? '0.0.0',
+    bootNonce,
+    manifest: summary.ui,
+    effectivePermissions,
+    src,
+    entryUrl,
+    activated: false,
+  });
+
+  instances[summary.id] = instance;
+  installedFingerprints.set(summary.id, fingerprintFor(summary, assetToken));
+  bumpRegistry();
+  return instance;
+}
+
+export function attachUiPluginPort(
+  input: {
+    pluginId: string;
+    version?: string;
+    manifest?: AppPluginUiManifest;
+    effectivePermissions?: AppPluginUiPermissions;
+  },
+  port: PluginMessagePortLike,
+): PluginSandboxInstance {
+  let instance = instances[input.pluginId];
+  if (!instance) {
+    instance = createSandboxInstanceRecord({
+      pluginId: input.pluginId,
+      version: input.version ?? '0.0.0',
+      bootNonce: ++bootCounter,
+      manifest: input.manifest ?? { main: './dist/index.js', entryPath: 'dist/index.js' },
+      effectivePermissions: input.effectivePermissions ?? {},
+      src: '',
+      entryUrl: '',
+      activated: true,
+    });
+    instances[input.pluginId] = instance;
+  } else if (input.effectivePermissions !== undefined) {
+    instance.effectivePermissions = input.effectivePermissions;
+  }
+  bindPortToInstance(instance, port, true);
+  instance.activated = true;
+  instance.mountedViewKey = null;
+  instance.mountingViewKey = null;
+  flushPendingDeepLinks(instance);
+  syncActiveHostFrameMount(instance);
+  bumpRegistry();
+  return instance;
+}
+
+export function registerHostIframeWindow(pluginId: string, win: Window | null): void {
+  const instance = instances[pluginId];
+  if (!instance) return;
+  instance.iframeWindow = win;
+}
+
+export function registerRemoteViewWindow(
+  pluginId: string,
+  win: Window | null,
+  previousWin?: Window | null,
+): void {
+  const instance = instances[pluginId];
+  if (!instance) return;
+  if (previousWin) instance.remoteViewWindows.delete(previousWin);
+  if (win) instance.remoteViewWindows.add(win);
+}
+
+function handleWindowMessage(event: MessageEvent<unknown>): void {
+  const data = event.data;
+  if (!data || typeof data !== 'object') return;
+  const msg = data as Record<string, unknown>;
+  const type = msg['type'];
+
+  if (type === 'kimi.plugin.ready') {
+    const sourceWindow = event.source as Window | null;
+    if (!sourceWindow) return;
+    const queryPluginId = typeof msg['pluginId'] === 'string' ? msg['pluginId'] : undefined;
+    const instance =
+      Object.values(instances).find((candidate) => candidate?.iframeWindow === sourceWindow) ??
+      (queryPluginId !== undefined ? instances[queryPluginId] : undefined);
+    if (!instance || typeof MessageChannel === 'undefined') return;
+    instance.activated = false;
+    instance.mountedViewKey = null;
+    instance.mountingViewKey = null;
+    const channel = new MessageChannel();
+    bindPortToInstance(instance, channel.port1, true);
+    sourceWindow.postMessage(
+      {
+        type: 'kimi.plugin.init',
+        pluginId: instance.pluginId,
+        version: instance.version,
+        main: instance.manifest.main,
+        entryUrl: instance.entryUrl,
+        theme: currentTheme.value,
+        locale: currentLocale.value,
+      },
+      '*',
+      [channel.port2],
+    );
+    return;
+  }
+
+  if (type === 'kimi.host.connect') {
+    const sourceWindow = event.source as Window | null;
+    const port = event.ports?.[0];
+    if (!sourceWindow || !port) return;
+    const instance = Object.values(instances).find(
+      (candidate) =>
+        candidate !== undefined &&
+        (candidate.remoteViewWindows.has(sourceWindow) || candidate.iframeWindow === sourceWindow),
+    );
+    if (!instance) {
+      port.close();
+      return;
+    }
+    const allowed = isOriginAllowedByPluginNetwork(
+      event.origin,
+      instance.effectivePermissions.network,
+    );
+    if (!allowed) {
+      port.close();
+      return;
+    }
+    bindPortToInstance(instance, port, false);
+    port.postMessage({
+      type: 'kimi.host.connected',
+      env: {
+        pluginId: instance.pluginId,
+        version: instance.version,
+        theme: currentTheme.value,
+        locale: currentLocale.value,
+      },
+    });
+  }
+}
+
+function syncPluginsWithShelf(forcePluginId?: string): void {
+  const { state: shelfState } = usePlugins();
+  if (!shelfState.uiPluginsEnabled || !shelfState.assetToken) {
+    for (const id of Object.keys(instances)) {
+      teardownUiPlugin(id);
+    }
+    return;
+  }
+  const assetToken = shelfState.assetToken;
+  const desired = new Map<string, AppPluginSummary>();
+  for (const summary of shelfState.installed) {
+    if (summary.enabled && summary.state === 'ok' && summary.ui !== undefined) {
+      desired.set(summary.id, summary);
+    }
+  }
+  for (const existingId of Object.keys(instances)) {
+    if (!desired.has(existingId)) {
+      teardownUiPlugin(existingId);
+    }
+  }
+  for (const [id, summary] of desired) {
+    if (instances[id] !== undefined && instances[id]!.src === '' && forcePluginId !== id) {
+      continue;
+    }
+    const nextFp = fingerprintFor(summary, assetToken);
+    const prevFp = installedFingerprints.get(id);
+    if (forcePluginId === id || instances[id] === undefined || prevFp !== nextFp) {
+      bootstrapUiPlugin(summary, assetToken);
+    } else if (summary.uiGovernance !== undefined && instances[id] !== undefined) {
+      instances[id]!.effectivePermissions = summary.uiGovernance.effectivePermissions;
+    }
+  }
+}
+
+async function reRegisterAllWsExtensions(): Promise<void> {
+  const conn = getEventConn();
+  if (!conn) return;
+  for (const instance of Object.values(instances)) {
+    if (!instance) continue;
+    if (hasKimiPermission(instance.effectivePermissions, 'tools:register')) {
+      for (const tool of instance.tools.values()) {
+        await conn
+          .registerPluginTool?.({
+            pluginId: instance.pluginId,
+            name: tool.name,
+            overwrite: true,
+            description: tool.description,
+            parameters: tool.parameters,
+            hasPresent: tool.hasPresent,
+          })
+          .catch(() => {});
+      }
+    }
+    if (hasKimiPermission(instance.effectivePermissions, 'hooks:register')) {
+      for (const hook of instance.hooks.values()) {
+        await conn
+          .registerPluginHook?.({
+            hookId: hook.hookId,
+            pluginId: instance.pluginId,
+            event: hook.event,
+            matcher: hook.matcher,
+          })
+          .catch(() => {});
+      }
+    }
+  }
+}
+
+async function handleWsToolCall(frame: PluginWsToolCallFrame): Promise<void> {
+  const conn = getEventConn();
+  const instance = instances[frame.pluginId];
+  const tool = instance?.tools.get(frame.toolName);
+  if (
+    !instance ||
+    !tool ||
+    !hasKimiPermission(instance.effectivePermissions, 'tools:register')
+  ) {
+    conn?.sendPluginToolResult?.({
+      callId: frame.callId,
+      error: `Plugin tool "${frame.toolName}" is not active`,
+      isError: true,
+    });
+    return;
+  }
+  const binding = bindingForPort(instance, tool.port);
+  if (!binding) {
+    conn?.sendPluginToolResult?.({
+      callId: frame.callId,
+      error: `Plugin "${frame.pluginId}" sandbox port is closed`,
+      isError: true,
+    });
+    return;
+  }
+  try {
+    const rawResult = await invokePortCallback(
+      binding,
+      'tool.execute',
+      frame.toolName,
+      frame.args,
+      { sessionId: frame.sessionId, agentId: frame.agentId },
+    );
+    if (
+      rawResult !== null &&
+      typeof rawResult === 'object' &&
+      !Array.isArray(rawResult) &&
+      ('output' in (rawResult as Record<string, unknown>) ||
+        'isError' in (rawResult as Record<string, unknown>))
+    ) {
+      const structured = rawResult as {
+        output?: string | Array<Record<string, unknown>>;
+        result?: unknown;
+        isError?: boolean;
+      };
+      conn?.sendPluginToolResult?.({
+        callId: frame.callId,
+        output: structured.output,
+        result: structured.result,
+        isError: structured.isError === true,
+      });
+    } else {
+      conn?.sendPluginToolResult?.({
+        callId: frame.callId,
+        result: rawResult,
+      });
+    }
+  } catch (error) {
+    conn?.sendPluginToolResult?.({
+      callId: frame.callId,
+      error: error instanceof Error ? error.message : String(error),
+      isError: true,
+    });
+  }
+}
+
+async function handleWsHookInvoke(frame: PluginWsHookInvokeFrame): Promise<void> {
+  const conn = getEventConn();
+  const instance = instances[frame.pluginId];
+  const hook = instance?.hooks.get(frame.hookId);
+  if (
+    !instance ||
+    !hook ||
+    !hasKimiPermission(instance.effectivePermissions, 'hooks:register')
+  ) {
+    conn?.sendPluginHookResult?.({ callId: frame.callId, result: null });
+    return;
+  }
+  const binding = bindingForPort(instance, hook.port);
+  if (!binding) {
+    conn?.sendPluginHookResult?.({ callId: frame.callId, result: null });
+    return;
+  }
+  try {
+    const rawResult = await invokePortCallback(
+      binding,
+      'hook.invoke',
+      frame.hookId,
+      frame.payload,
+      undefined,
+      PLUGIN_HOOK_INVOKE_TIMEOUT_MS,
+    );
+    const result =
+      rawResult !== null && typeof rawResult === 'object' && !Array.isArray(rawResult)
+        ? (rawResult as Record<string, unknown>)
+        : null;
+    conn?.sendPluginHookResult?.({ callId: frame.callId, result });
+  } catch {
+    conn?.sendPluginHookResult?.({ callId: frame.callId, result: null });
+  }
+}
+
+function ensureWsBridgeAttached(): void {
+  const conn = getEventConn();
+  if (conn === attachedEventConn) return;
+  attachedEventConn?.setPluginBridgeHandlers?.(null);
+  attachedEventConn = conn;
+  conn?.setPluginBridgeHandlers?.({
+    onToolCall: (frame) => {
+      void handleWsToolCall(frame);
+    },
+    onHookInvoke: (frame) => {
+      void handleWsHookInvoke(frame);
+    },
+    onReconnected: () => {
+      void reRegisterAllWsExtensions();
+    },
+  });
+}
+
+function syncActiveHostFrameMount(targetInstance?: PluginSandboxInstance): void {
+  const target = activeHostTarget.value;
+  if (!target) return;
+  const instance = targetInstance ?? instances[target.pluginId];
+  if (!instance || instance.pluginId !== target.pluginId || !instance.activated || !instance.primaryPort) {
+    return;
+  }
+  const registered =
+    target.viewKind === 'panel'
+      ? instance.panels.get(target.viewId)
+      : instance.pages.get(target.viewId);
+  if (!registered || !registered.usesHostFrame) {
+    return;
+  }
+  const viewKey = `${target.viewKind}:${target.viewId}`;
+  if (instance.mountedViewKey === viewKey || instance.mountingViewKey === viewKey) return;
+  if (instance.mountedViewKey !== null) {
+    const colon = instance.mountedViewKey.indexOf(':');
+    const prevKind = instance.mountedViewKey.slice(0, colon);
+    const prevId = instance.mountedViewKey.slice(colon + 1);
+    instance.mountedViewKey = null;
+    void invokePortCallback(instance.primaryPort, 'ui.unmount', prevId, {
+      viewKind: prevKind,
+    }).catch(() => {});
+  }
+  const portAtMount = instance.primaryPort;
+  instance.mountingViewKey = viewKey;
+  void invokePortCallback(portAtMount, 'ui.mount', target.viewId, {
+    viewKind: target.viewKind,
+  })
+    .then((mounted) => {
+      if (instance.primaryPort !== portAtMount || instance.mountingViewKey !== viewKey) {
+        return;
+      }
+      instance.mountingViewKey = null;
+      if (mounted === true) {
+        instance.mountedViewKey = viewKey;
+      }
+      const latestTarget = activeHostTarget.value;
+      if (
+        latestTarget &&
+        latestTarget.pluginId === instance.pluginId &&
+        `${latestTarget.viewKind}:${latestTarget.viewId}` !== viewKey
+      ) {
+        syncActiveHostFrameMount(instance);
+      }
+    })
+    .catch(() => {
+      if (instance.primaryPort === portAtMount && instance.mountingViewKey === viewKey) {
+        instance.mountingViewKey = null;
+      }
+    });
+}
+
+export function setActivePluginHostTarget(
+  target: { pluginId: string; viewKind: 'page' | 'panel'; viewId: string } | null,
+): void {
+  const previous = activeHostTarget.value;
+  activeHostTarget.value = target;
+  if (
+    previous !== null &&
+    (target === null ||
+      target.pluginId !== previous.pluginId ||
+      target.viewKind !== previous.viewKind ||
+      target.viewId !== previous.viewId)
+  ) {
+    const prevInstance = instances[previous.pluginId];
+    const prevKey = `${previous.viewKind}:${previous.viewId}`;
+    if (prevInstance) {
+      if (prevInstance.mountingViewKey === prevKey) {
+        prevInstance.mountingViewKey = null;
+      }
+      if (prevInstance.mountedViewKey === prevKey && prevInstance.primaryPort) {
+        prevInstance.mountedViewKey = null;
+        void invokePortCallback(prevInstance.primaryPort, 'ui.unmount', previous.viewId, {
+          viewKind: previous.viewKind,
+        }).catch(() => {});
+      }
+    }
+  }
+  if (target) {
+    syncActiveHostFrameMount();
+  }
+}
+
+export function openPluginPage(pageKey: string): void {
+  activePluginPageKey.value = pageKey;
+}
+
+export function closePluginPage(): void {
+  activePluginPageKey.value = null;
+}
+
+export function emitPluginSessionEvent(ev: {
+  type: string;
+  sessionId: string;
+  agentId?: string;
+  turn?: unknown;
+  data?: unknown;
+}): void {
+  for (const instance of Object.values(instances)) {
+    if (
+      instance &&
+      instance.sessionSubscribed &&
+      hasKimiPermission(instance.effectivePermissions, 'session:read')
+    ) {
+      sendEventToInstance(instance, 'session.event', ev);
+    }
+  }
+}
+
+export function dispatchPluginDeepLink(input: string | ParsedPluginDeepLink): boolean {
+  const parsed = typeof input === 'string' ? parsePluginDeepLink(input) : input;
+  if (!parsed) return false;
+  const instance = instances[parsed.pluginId];
+  if (instance && instance.activated && (instance.primaryPort || instance.auxiliaryPorts.size > 0)) {
+    sendEventToInstance(instance, 'runtime.deepLink', {
+      path: parsed.path,
+      query: parsed.query,
+      rawUrl: parsed.rawUrl,
+    });
+  } else {
+    const queue = pendingDeepLinksByPlugin.get(parsed.pluginId) ?? [];
+    queue.push(parsed);
+    pendingDeepLinksByPlugin.set(parsed.pluginId, queue);
+  }
+  return true;
+}
+
+export function consumeWebPluginCallbackLocation(): ParsedPluginDeepLink | null {
+  if (typeof window === 'undefined') return null;
+  const parsed = parseWebPluginCallbackLocation(window.location);
+  if (!parsed) return null;
+  try {
+    window.history.replaceState(window.history.state, '', '/');
+  } catch {}
+  dispatchPluginDeepLink(parsed);
+  return parsed;
+}
+
+export async function triggerPluginSessionCardAction(
+  pluginId: string,
+  targetId: string,
+): Promise<void> {
+  const instance = instances[pluginId];
+  if (!instance || !instance.primaryPort) return;
+  if (!hasKimiPermission(instance.effectivePermissions, 'ui:session-card')) return;
+  await invokePortCallback(instance.primaryPort, 'sessionCard.action', targetId, {}).catch(() => {});
+}
+
+export function findPluginSlashCommand(rawCmd: string): UiPluginCommandEntry | undefined {
+  const trimmed = rawCmd.trim();
+  if (!trimmed.startsWith('/')) return undefined;
+  const space = trimmed.indexOf(' ');
+  const name = (space === -1 ? trimmed.slice(1) : trimmed.slice(1, space)).trim();
+  if (!name) return undefined;
+  for (const instance of Object.values(instances)) {
+    if (!instance || !hasKimiPermission(instance.effectivePermissions, 'commands:register')) {
+      continue;
+    }
+    const found = instance.commands.get(name);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+export async function runPluginSlashCommand(rawCmd: string): Promise<boolean> {
+  const trimmed = rawCmd.trim();
+  if (!trimmed.startsWith('/')) return false;
+  const space = trimmed.indexOf(' ');
+  const name = (space === -1 ? trimmed.slice(1) : trimmed.slice(1, space)).trim();
+  const argsText = space === -1 ? '' : trimmed.slice(space + 1).trim();
+  if (!name) return false;
+  for (const instance of Object.values(instances)) {
+    if (!instance || !hasKimiPermission(instance.effectivePermissions, 'commands:register')) {
+      continue;
+    }
+    const cmd = instance.commands.get(name);
+    if (!cmd) continue;
+    const binding = bindingForPort(instance, cmd.port);
+    if (!binding) return false;
+    await invokePortCallback(binding, 'command.run', name, { argsText });
+    return true;
+  }
+  return false;
+}
+
+export async function searchPluginMentionSource(
+  sourceKey: string,
+  query: string,
+): Promise<UiPluginMentionSearchItem[]> {
+  const sep = sourceKey.indexOf(':');
+  if (sep <= 0) return [];
+  const pluginId = sourceKey.slice(0, sep);
+  const sourceId = sourceKey.slice(sep + 1);
+  const instance = instances[pluginId];
+  const src = instance?.mentionSources.get(sourceId);
+  if (
+    !instance ||
+    !src ||
+    !hasKimiPermission(instance.effectivePermissions, 'mention:register')
+  ) {
+    return [];
+  }
+  const binding = bindingForPort(instance, src.port);
+  if (!binding) return [];
+  try {
+    const raw = await invokePortCallback(binding, 'mention.search', sourceId, { query }, undefined, 5000);
+    if (!Array.isArray(raw)) return [];
+    const results: UiPluginMentionSearchItem[] = [];
+    for (const item of raw) {
+      if (!item || typeof item !== 'object') continue;
+      const obj = item as Record<string, unknown>;
+      const id = typeof obj['id'] === 'string' ? obj['id'] : '';
+      const label = typeof obj['label'] === 'string' ? obj['label'] : id;
+      if (!id) continue;
+      mentionItemSourceByKey.set(`${pluginId}\0${id}`, sourceId);
+      results.push({
+        id,
+        label,
+        ...(typeof obj['meta'] === 'string' ? { meta: obj['meta'] } : {}),
+      });
+    }
+    return results;
+  } catch {
+    return [];
+  }
+}
+
+export async function resolvePluginMentionItemContext(
+  pluginId: string,
+  itemId: string,
+  timeoutMs = PLUGIN_RESOLVE_CONTEXT_TIMEOUT_MS,
+): Promise<string> {
+  const instance = instances[pluginId];
+  if (!instance || !hasKimiPermission(instance.effectivePermissions, 'mention:register')) {
+    return '';
+  }
+  const knownSourceId = mentionItemSourceByKey.get(`${pluginId}\0${itemId}`);
+  const candidateSources =
+    knownSourceId !== undefined && instance.mentionSources.has(knownSourceId)
+      ? [instance.mentionSources.get(knownSourceId)!]
+      : [...instance.mentionSources.values()];
+  if (candidateSources.length === 0) return '';
+
+  const resolveFromSource = async (src: RegisteredMentionSourceInternal): Promise<string> => {
+    const binding = bindingForPort(instance, src.port);
+    if (!binding) return '';
+    try {
+      const value = await invokePortCallback(
+        binding,
+        'mention.resolveContext',
+        src.id,
+        { id: itemId },
+        undefined,
+        timeoutMs,
+      );
+      return typeof value === 'string' ? value.trim() : '';
+    } catch {
+      return '';
+    }
+  };
+
+  let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      (async () => {
+        for (const src of candidateSources) {
+          const text = await resolveFromSource(src);
+          if (text.length > 0) return text;
+        }
+        return '';
+      })(),
+      new Promise<string>((resolve) => {
+        fallbackTimer = setTimeout(() => resolve(''), timeoutMs);
+      }),
+    ]);
+    } finally {
+      if (fallbackTimer !== undefined) clearTimeout(fallbackTimer);
+    }
+}
+
+registerPluginMentionContextResolver(resolvePluginMentionItemContext);
+
+export function resolvePluginToolPresentation(
+  toolName: string,
+  rawArg: string,
+  toolCallId?: string,
+): UiPluginToolPresentation | null {
+  let matchedInstance: PluginSandboxInstance | undefined;
+  let matchedTool: RegisteredToolInternal | undefined;
+  for (const instance of Object.values(instances)) {
+    if (!instance) continue;
+    const candidate = instance.tools.get(toolName);
+    if (candidate?.hasPresent) {
+      matchedInstance = instance;
+      matchedTool = candidate;
+      break;
+    }
+  }
+  if (!matchedInstance || !matchedTool) return null;
+
+  const cacheKey = `${toolName}\0${toolCallId ?? ''}\0${rawArg}`;
+  if (cacheKey in toolPresentations) {
+    return toolPresentations[cacheKey] ?? null;
+  }
+  if (toolPresentationInFlight.has(cacheKey)) return null;
+
+  let parsedArgs: Record<string, unknown> = {};
+  if (rawArg.trim().length > 0) {
+    try {
+      const parsed = JSON.parse(rawArg) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        parsedArgs = parsed as Record<string, unknown>;
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  const binding = bindingForPort(matchedInstance, matchedTool.port);
+  if (!binding) return null;
+  toolPresentationInFlight.add(cacheKey);
+  void invokePortCallback(binding, 'tool.present', toolName, parsedArgs, undefined, 1500)
+    .then((raw) => {
+      if (raw && typeof raw === 'object') {
+        const obj = raw as Record<string, unknown>;
+        if (typeof obj['label'] === 'string' && obj['label'].trim().length > 0) {
+          toolPresentations[cacheKey] = {
+            label: obj['label'].trim(),
+            ...(typeof obj['summary'] === 'string' && obj['summary'].trim().length > 0
+              ? { summary: obj['summary'].trim() }
+              : {}),
+          };
+          return;
+        }
+      }
+      toolPresentations[cacheKey] = null;
+    })
+    .catch(() => {
+      toolPresentations[cacheKey] = null;
+    })
+    .finally(() => {
+      toolPresentationInFlight.delete(cacheKey);
+    });
+
+  return null;
+}
+
+export function updateUiPluginEnvironment(env: {
+  theme?: 'light' | 'dark';
+  locale?: string;
+}): void {
+  let changed = false;
+  if (env.theme !== undefined && env.theme !== currentTheme.value) {
+    currentTheme.value = env.theme;
+    changed = true;
+  }
+  if (env.locale !== undefined && env.locale !== currentLocale.value) {
+    currentLocale.value = env.locale;
+    changed = true;
+  }
+  if (!changed) return;
+  for (const instance of Object.values(instances)) {
+    if (!instance) continue;
+    sendEventToInstance(instance, 'env.change', {
+      pluginId: instance.pluginId,
+      version: instance.version,
+      theme: currentTheme.value,
+      locale: currentLocale.value,
+    });
+  }
+}
+
+export function configureUiPluginHostDelegates(next: UiPluginHostDelegates): void {
+  delegates = { ...delegates, ...next };
+}
+
+export function startUiPluginHost(options?: {
+  theme?: () => 'light' | 'dark';
+  locale?: () => string;
+  delegates?: UiPluginHostDelegates;
+}): () => void {
+  if (options?.delegates) {
+    configureUiPluginHostDelegates(options.delegates);
+  }
+  if (typeof window !== 'undefined' && !windowListenerAttached) {
+    window.addEventListener('message', handleWindowMessage);
+    windowListenerAttached = true;
+  }
+  if (hostStarted) {
+    ensureWsBridgeAttached();
+    void usePlugins().refresh();
+    syncPluginsWithShelf();
+    return () => {};
+  }
+  hostStarted = true;
+
+  consumeWebPluginCallbackLocation();
+
+  const stops: Array<() => void> = [];
+
+  if (options?.theme) {
+    stops.push(
+      watch(
+        options.theme,
+        (theme) => {
+          updateUiPluginEnvironment({ theme });
+        },
+        { immediate: true },
+      ),
+    );
+  }
+  if (options?.locale) {
+    stops.push(
+      watch(
+        options.locale,
+        (locale) => {
+          updateUiPluginEnvironment({ locale });
+        },
+        { immediate: true },
+      ),
+    );
+  }
+
+  stops.push(
+    watch(
+      () => connectionStore().connectionGeneration,
+      () => {
+        ensureWsBridgeAttached();
+      },
+      { immediate: true },
+    ),
+  );
+
+  stops.push(
+    onPluginsShelfMutated((event) => {
+      ensureWsBridgeAttached();
+      if (event.kind === 'settings' && event.pluginId !== undefined) {
+        const targetPluginId = event.pluginId;
+        const instance = instances[targetPluginId];
+        if (instance) {
+          void getClientApi()
+            .resolvePluginSettings(targetPluginId)
+            .then((resolved) => {
+              if (instances[targetPluginId] === instance) {
+                sendEventToInstance(instance, 'settings.change', resolved.settings);
+              }
+            })
+            .catch(() => {});
+        }
+        return;
+      }
+      syncPluginsWithShelf(event.kind === 'install' || event.kind === 'governance' ? event.pluginId : undefined);
+    }),
+  );
+
+  stops.push(
+    onPluginGovernanceUpdated((pluginId, governance: AppPluginUiGovernance) => {
+      const instance = instances[pluginId];
+      if (!instance) {
+        syncPluginsWithShelf(pluginId);
+        return;
+      }
+      instance.effectivePermissions = governance.effectivePermissions;
+      syncPluginsWithShelf(pluginId);
+    }),
+  );
+
+  let previousBusyBySession = new Map<string, boolean>();
+  stops.push(
+    watch(
+      () => sessionsStore().activeSessionId,
+      (sessionId) => {
+        if (sessionId) {
+          emitPluginSessionEvent({ type: 'session.activated', sessionId });
+        }
+      },
+    ),
+  );
+
+  stops.push(
+    watch(
+      () =>
+        sessionsStore().sessions.map((s) => [
+          s.id,
+          s.busy,
+          s.title,
+          s.pendingInteraction ?? 'none',
+        ] as const),
+      (entries) => {
+        const nextBusy = new Map<string, boolean>();
+        for (const [id, busy, , pending] of entries) {
+          const wasBusy = previousBusyBySession.get(id);
+          nextBusy.set(id, busy);
+          if (wasBusy === false && busy) {
+            emitPluginSessionEvent({ type: 'turn.start', sessionId: id });
+          } else if (wasBusy === true && !busy) {
+            emitPluginSessionEvent({ type: 'turn.end', sessionId: id });
+          }
+          if (pending !== 'none') {
+            emitPluginSessionEvent({
+              type: 'interaction.pending',
+              sessionId: id,
+              data: { kind: pending },
+            });
+          }
+        }
+        previousBusyBySession = nextBusy;
+      },
+    ),
+  );
+
+  stops.push(
+    watch(
+      () => ({ ...goalStore().goalBySession }),
+      (goals, prevGoals) => {
+        for (const [sid, goal] of Object.entries(goals)) {
+          if (goal !== prevGoals?.[sid]) {
+            emitPluginSessionEvent({ type: 'goal.updated', sessionId: sid, data: goal });
+          }
+        }
+      },
+    ),
+  );
+
+  stops.push(
+    watch(
+      () => {
+        const sid = sessionsStore().activeSessionId ?? '';
+        const approvalsCount = approvalsStore().approvalsBySession[sid]?.length ?? 0;
+        const questionsCount = approvalsStore().questionsBySession[sid]?.length ?? 0;
+        return [sid, approvalsCount, questionsCount] as const;
+      },
+      ([sid, approvalsCount, questionsCount], prev) => {
+        if (!sid) return;
+        const prevApprovals = prev && prev[0] === sid ? prev[1] : 0;
+        const prevQuestions = prev && prev[0] === sid ? prev[2] : 0;
+        if (approvalsCount > prevApprovals || questionsCount > prevQuestions) {
+          emitPluginSessionEvent({
+            type: 'interaction.pending',
+            sessionId: sid,
+            data: { approvals: approvalsCount, questions: questionsCount },
+          });
+        }
+      },
+    ),
+  );
+
+  stopShelfListeners = stops;
+  ensureWsBridgeAttached();
+  void usePlugins()
+    .refresh(true)
+    .then(() => {
+      syncPluginsWithShelf();
+    });
+
+  return () => {
+    stopUiPluginHost();
+  };
+}
+
+export function stopUiPluginHost(): void {
+  for (const stop of stopShelfListeners) stop();
+  stopShelfListeners = [];
+  hostStarted = false;
+  if (typeof window !== 'undefined' && windowListenerAttached) {
+    window.removeEventListener('message', handleWindowMessage);
+    windowListenerAttached = false;
+  }
+  attachedEventConn?.setPluginBridgeHandlers?.(null);
+  attachedEventConn = null;
+  for (const id of Object.keys(instances)) {
+    teardownUiPlugin(id);
+  }
+}
+
+export function __resetUiPluginHostForTests(): void {
+  stopUiPluginHost();
+  for (const key of Object.keys(toolPresentations)) {
+    delete toolPresentations[key];
+  }
+  toolPresentationInFlight.clear();
+  pendingDeepLinksByPlugin.clear();
+  mentionItemSourceByKey.clear();
+  installedFingerprints.clear();
+  activePluginPageKey.value = null;
+  activeHostTarget.value = null;
+  delegates = {};
+  currentTheme.value = 'light';
+  currentLocale.value = 'en';
+  bumpRegistry();
+}
+
+const registeredPages: ComputedRef<UiPluginPageEntry[]> = computed(() => {
+  if (registryVersion.value < 0) return [];
+  const list: UiPluginPageEntry[] = [];
+  for (const instance of Object.values(instances)) {
+    if (!instance || !hasKimiPermission(instance.effectivePermissions, 'ui:page')) continue;
+    list.push(...instance.pages.values());
+  }
+  return list;
+});
+
+const registeredPanels: ComputedRef<UiPluginPanelEntry[]> = computed(() => {
+  if (registryVersion.value < 0) return [];
+  const list: UiPluginPanelEntry[] = [];
+  for (const instance of Object.values(instances)) {
+    if (!instance || !hasKimiPermission(instance.effectivePermissions, 'ui:panel')) continue;
+    list.push(...instance.panels.values());
+  }
+  return list;
+});
+
+const registeredSessionCards: ComputedRef<UiPluginSessionCardEntry[]> = computed(() => {
+  if (registryVersion.value < 0) return [];
+  const list: UiPluginSessionCardEntry[] = [];
+  for (const instance of Object.values(instances)) {
+    if (!instance || !hasKimiPermission(instance.effectivePermissions, 'ui:session-card')) {
+      continue;
+    }
+    for (const card of instance.sessionCards.values()) {
+      if (card.data !== null) list.push(card);
+    }
+  }
+  return list.toSorted((a, b) => a.order - b.order);
+});
+
+const pluginSlashCommands: ComputedRef<SlashCommand[]> = computed(() => {
+  if (registryVersion.value < 0) return [];
+  const list: SlashCommand[] = [];
+  for (const instance of Object.values(instances)) {
+    if (!instance || !hasKimiPermission(instance.effectivePermissions, 'commands:register')) {
+      continue;
+    }
+    for (const cmd of instance.commands.values()) {
+      list.push({
+        name: cmd.slashName,
+        desc: cmd.description,
+      });
+    }
+  }
+  return list;
+});
+
+const pluginMentionSources: ComputedRef<UiPluginMentionSourceEntry[]> = computed(() => {
+  if (registryVersion.value < 0) return [];
+  const list: UiPluginMentionSourceEntry[] = [];
+  for (const instance of Object.values(instances)) {
+    if (!instance || !hasKimiPermission(instance.effectivePermissions, 'mention:register')) {
+      continue;
+    }
+    list.push(...instance.mentionSources.values());
+  }
+  return list;
+});
+
+const activeHostFrames: ComputedRef<UiPluginHostFrameDescriptor[]> = computed(() => {
+  if (registryVersion.value < 0) return [];
+  const list: UiPluginHostFrameDescriptor[] = [];
+  for (const instance of Object.values(instances)) {
+    if (!instance || !instance.src) continue;
+    list.push({
+      pluginId: instance.pluginId,
+      version: instance.version,
+      bootKey: instance.bootKey,
+      src: instance.src,
+      entryUrl: instance.entryUrl,
+      main: instance.manifest.main,
+      sandbox: instance.sandbox,
+      allow: instance.allow,
+    });
+  }
+  return list;
+});
+
+export function useUiPlugins(): {
+  pages: ComputedRef<UiPluginPageEntry[]>;
+  panels: ComputedRef<UiPluginPanelEntry[]>;
+  sessionCards: ComputedRef<UiPluginSessionCardEntry[]>;
+  slashCommands: ComputedRef<SlashCommand[]>;
+  mentionSources: ComputedRef<UiPluginMentionSourceEntry[]>;
+  hostFrames: ComputedRef<UiPluginHostFrameDescriptor[]>;
+  activePluginPageKey: Ref<string | null>;
+  activeHostTarget: Ref<{ pluginId: string; viewKind: 'page' | 'panel'; viewId: string } | null>;
+  openPluginPage: typeof openPluginPage;
+  closePluginPage: typeof closePluginPage;
+  setActivePluginHostTarget: typeof setActivePluginHostTarget;
+  triggerSessionCardAction: typeof triggerPluginSessionCardAction;
+  runSlashCommand: typeof runPluginSlashCommand;
+  findSlashCommand: typeof findPluginSlashCommand;
+  searchMentionSource: typeof searchPluginMentionSource;
+  resolveMentionContext: typeof resolvePluginMentionItemContext;
+  resolveToolPresentation: typeof resolvePluginToolPresentation;
+  dispatchDeepLink: typeof dispatchPluginDeepLink;
+} {
+  return {
+    pages: registeredPages,
+    panels: registeredPanels,
+    sessionCards: registeredSessionCards,
+    slashCommands: pluginSlashCommands,
+    mentionSources: pluginMentionSources,
+    hostFrames: activeHostFrames,
+    activePluginPageKey,
+    activeHostTarget,
+    openPluginPage,
+    closePluginPage,
+    setActivePluginHostTarget,
+    triggerSessionCardAction: triggerPluginSessionCardAction,
+    runSlashCommand: runPluginSlashCommand,
+    findSlashCommand: findPluginSlashCommand,
+    searchMentionSource: searchPluginMentionSource,
+    resolveMentionContext: resolvePluginMentionItemContext,
+    resolveToolPresentation: resolvePluginToolPresentation,
+    dispatchDeepLink: dispatchPluginDeepLink,
+  };
+}

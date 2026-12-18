@@ -1,12 +1,15 @@
+import type { CredentialStore } from '../contracts';
 import type {
   AppEvent,
   AppHost,
   AppSession,
   AppWorkspace,
+  BatchSessionResponse,
   KimiEventConnection,
   KimiEventHandlers,
   KimiWebApi,
-  BatchSessionResponse,
+  SessionGroup,
+  SessionIdProjection,
 } from './types';
 import type { DaemonKimiWebApi } from './daemon/client';
 
@@ -78,12 +81,24 @@ const ROUTES = {
   installCapability: 'local',
   requestCapabilityPermissions: 'local',
   listPlugins: 'local',
+  listPluginsState: 'local',
   getPluginInfo: 'local',
   previewPlugin: 'local',
   listPluginMarketplace: 'local',
   installPlugin: 'local',
   setPluginEnabled: 'local',
   removePlugin: 'local',
+  getPluginGovernance: 'local',
+  updatePluginGovernance: 'local',
+  updatePluginSettings: 'local',
+  resolvePluginSettings: 'local',
+  listPluginKvKeys: 'local',
+  getPluginKvValue: 'local',
+  setPluginKvValue: 'local',
+  deletePluginKvValue: 'local',
+  callPluginMcpTool: 'local',
+  pluginNetFetch: 'local',
+  getPluginAssetUrl: 'local',
   getMcpAuthStatuses: 'local',
   inspectMcpAuthStatuses: 'local',
   beginMcpAuth: 'local',
@@ -176,7 +191,19 @@ const ROUTES = {
 } as const satisfies Record<keyof KimiWebApi, Route>;
 
 const IMMEDIATE_CUSTOM: ReadonlySet<string> = new Set([
-  'dispose', 'connectEvents', 'createFeedback', 'updateFeedback', 'uploadFeedbackSession',
+  'dispose',
+  'connectEvents',
+  'createFeedback',
+  'updateFeedback',
+  'uploadFeedbackSession',
+]);
+
+const EXTERNAL_SESSION_RETURNING_METHODS: ReadonlySet<string> = new Set([
+  'getSession',
+  'restoreSession',
+  'reloadSession',
+  'forkSession',
+  'sessionWorktreeAction',
 ]);
 
 type AnyApi = Record<string, (...args: unknown[]) => unknown>;
@@ -191,8 +218,28 @@ interface HostTagged {
   host_id?: string;
 }
 
+export interface KapSourceRegistration {
+  readonly pluginId: string;
+  readonly sourceId: string;
+  readonly name?: string;
+  readonly baseUrl: string;
+  readonly getToken?: () => string | undefined;
+  readonly onAuthRequired?: () => void;
+}
+
+export interface RegisteredKapSourceHandle {
+  readonly namespace: string;
+  dispose(): void;
+}
+
 export interface HostRoutingControls {
   deviceApi(hostId: string | undefined): KimiWebApi;
+  registerKapSource?(registration: KapSourceRegistration): RegisteredKapSourceHandle;
+  unregisterKapSource?(namespace: string): void;
+}
+
+export function formatKapSourceNamespace(pluginId: string, sourceId: string): string {
+  return `ext:${pluginId}:${sourceId}`;
 }
 
 function isRoutedMethod(method: string): method is keyof typeof ROUTES {
@@ -201,6 +248,7 @@ function isRoutedMethod(method: string): method is keyof typeof ROUTES {
 
 export class HostRouter implements HostRoutingControls {
   private readonly hosts = new Map<string, HostClient>();
+  private readonly externalSources = new Map<string, HostClient>();
   private readonly sessionHost = new Map<string, string | null>();
   private readonly onSessionHostChanged = new Set<(sessionId: string, hostId: string | null) => void>();
 
@@ -211,6 +259,7 @@ export class HostRouter implements HostRoutingControls {
       for (const listener of this.onSessionHostChanged) listener(sessionId, hostId);
     }
   }
+
   private readonly lookups = new Map<string, Promise<AppSession>>();
   private readonly workspaceHost = new Map<string, string>();
   private readonly fileHost = new Map<string, string>();
@@ -222,12 +271,18 @@ export class HostRouter implements HostRoutingControls {
   constructor(
     private readonly local: DaemonKimiWebApi,
     private readonly createHostClient: (hostId: string) => DaemonKimiWebApi,
+    private readonly createExternalClient?: (
+      origin: string,
+      credentialStore: CredentialStore,
+    ) => DaemonKimiWebApi,
   ) {}
 
   createApi(): KimiWebApi & HostRoutingControls {
     return new Proxy({} as KimiWebApi & HostRoutingControls, {
       get: (_target, property) => {
         if (property === 'deviceApi') return this.deviceApi.bind(this);
+        if (property === 'registerKapSource') return this.registerKapSource.bind(this);
+        if (property === 'unregisterKapSource') return this.unregisterKapSource.bind(this);
         if (typeof property !== 'string' || !isRoutedMethod(property)) return undefined;
         return (...args: unknown[]) => this.invoke(property, args);
       },
@@ -236,6 +291,111 @@ export class HostRouter implements HostRoutingControls {
 
   deviceApi(hostId: string | undefined): KimiWebApi {
     return hostId === undefined ? this.local : this.clientFor(hostId);
+  }
+
+  registerKapSource(registration: KapSourceRegistration): RegisteredKapSourceHandle {
+    const namespace = formatKapSourceNamespace(registration.pluginId, registration.sourceId);
+    this.unregisterKapSource(namespace);
+
+    const origin = registration.baseUrl.replace(/\/+$/, '');
+    const credentialStore: CredentialStore = {
+      getToken: () => registration.getToken?.(),
+      markAuthRequired: () => registration.onAuthRequired?.(),
+    };
+    const api =
+      this.createExternalClient !== undefined
+        ? this.createExternalClient(origin, credentialStore)
+        : this.createHostClient(namespace);
+    const record: AppHost = {
+      id: namespace,
+      host: origin,
+      name: registration.name ?? registration.sourceId,
+      enabled: true,
+      status: 'ready',
+    };
+    this.externalSources.set(namespace, { api, record });
+    for (const sync of this.streamSyncs) sync();
+    this.reportHosts();
+
+    return {
+      namespace,
+      dispose: () => {
+        if (this.externalSources.get(namespace)?.api === api) {
+          this.unregisterKapSource(namespace);
+        }
+      },
+    };
+  }
+
+  unregisterKapSource(namespace: string): void {
+    const existing = this.externalSources.get(namespace);
+    if (existing === undefined) return;
+    this.externalSources.delete(namespace);
+    existing.api.dispose();
+    for (const [id, hostId] of this.workspaceHost) {
+      if (hostId === namespace) this.workspaceHost.delete(id);
+    }
+    for (const [id, hostId] of this.sessionHost) {
+      if (hostId === namespace) this.sessionHost.delete(id);
+    }
+    for (const [id, hostId] of this.fileHost) {
+      if (hostId === namespace) this.fileHost.delete(id);
+    }
+    for (const sync of this.streamSyncs) sync();
+    this.reportHosts();
+  }
+
+  private isExternal(hostId: string | null | undefined): hostId is string {
+    return typeof hostId === 'string' && this.externalSources.has(hostId);
+  }
+
+  private externalOwnerOf(id: string): string | undefined {
+    if (!id.startsWith('ext:')) return undefined;
+    for (const namespace of this.externalSources.keys()) {
+      if (id.startsWith(`${namespace}:`)) return namespace;
+    }
+    return undefined;
+  }
+
+  private prefixExternalId(namespace: string, rawId: string): string {
+    const prefix = `${namespace}:`;
+    return rawId.startsWith(prefix) ? rawId : `${prefix}${rawId}`;
+  }
+
+  private stripExternalId(namespace: string, id: string): string {
+    const prefix = `${namespace}:`;
+    return id.startsWith(prefix) ? id.slice(prefix.length) : id;
+  }
+
+  private wrapExternalSession(namespace: string, session: AppSession): AppSession {
+    const id = this.prefixExternalId(namespace, session.id);
+    const workspaceId =
+      session.workspaceId !== undefined
+        ? this.prefixExternalId(namespace, session.workspaceId)
+        : undefined;
+    const parentSessionId =
+      session.parentSessionId !== undefined
+        ? this.prefixExternalId(namespace, session.parentSessionId)
+        : undefined;
+    this.setSessionHost(id, namespace);
+    if (workspaceId !== undefined) this.workspaceHost.set(workspaceId, namespace);
+    return {
+      ...session,
+      id,
+      ...(workspaceId !== undefined ? { workspaceId } : {}),
+      ...(parentSessionId !== undefined ? { parentSessionId } : {}),
+      hostId: namespace,
+    };
+  }
+
+  private wrapExternalWorkspace(namespace: string, workspace: AppWorkspace): AppWorkspace {
+    const id = this.prefixExternalId(namespace, workspace.id);
+    this.workspaceHost.set(id, namespace);
+    return {
+      ...workspace,
+      id,
+      hostId: namespace,
+    };
   }
 
   private invoke(method: keyof typeof ROUTES, args: unknown[]): unknown {
@@ -296,10 +456,16 @@ export class HostRouter implements HostRoutingControls {
   }
 
   private hostList(): AppHost[] {
-    return [...this.hosts.values()].map((host) => host.record);
+    return [...this.hosts.values(), ...this.externalSources.values()].map((host) => host.record);
+  }
+
+  private allRemoteClients(): Array<[string, HostClient]> {
+    return [...this.hosts.entries(), ...this.externalSources.entries()];
   }
 
   private clientFor(hostId: string): DaemonKimiWebApi {
+    const external = this.externalSources.get(hostId);
+    if (external !== undefined) return external.api;
     const host = this.hosts.get(hostId);
     if (host === undefined) throw new Error(`SSH host "${hostId}" is not configured`);
     return host.api;
@@ -312,23 +478,48 @@ export class HostRouter implements HostRoutingControls {
   private dispatch(method: string, route: Exclude<Route, 'custom'>, args: unknown[]): unknown {
     const key = args[0] as string;
     if (route === 'session' || route === 'localSession') {
+      const externalOwner = typeof key === 'string' ? this.externalOwnerOf(key) : undefined;
+      if (externalOwner !== undefined) {
+        this.setSessionHost(key, externalOwner);
+        return this.dispatchSession(method, route, args, externalOwner);
+      }
       const owner = this.sessionHost.get(key);
       if (owner === undefined) return this.dispatchUnknownSession(method, route, args);
       return this.dispatchSession(method, route, args, owner ?? undefined);
     }
     if (route === 'sessionSync') {
+      const externalOwner = typeof key === 'string' ? this.externalOwnerOf(key) : undefined;
+      if (externalOwner !== undefined) {
+        this.setSessionHost(key, externalOwner);
+        const api = this.apiFor(externalOwner);
+        return api[method]!(this.stripExternalId(externalOwner, key), ...args.slice(1));
+      }
       const owner = this.sessionHost.get(key);
       if (owner === undefined) void this.ownerOf(key).catch(() => undefined);
       const api = this.apiFor(owner ?? undefined);
       return api[method]!(...args);
     }
-    const hostId = route === 'workspace' ? this.workspaceHost.get(key) : route === 'file' ? this.fileHost.get(key) : undefined;
+    const hostId =
+      route === 'workspace'
+        ? (this.workspaceHost.get(key) ?? (typeof key === 'string' ? this.externalOwnerOf(key) : undefined))
+        : route === 'file'
+          ? (this.fileHost.get(key) ?? (typeof key === 'string' ? this.externalOwnerOf(key) : undefined))
+          : undefined;
     const api = this.apiFor(hostId);
-    return api[method]!.apply(api, args);
+    const callArgs =
+      this.isExternal(hostId) && typeof key === 'string'
+        ? [this.stripExternalId(hostId, key), ...args.slice(1)]
+        : args;
+    return api[method]!.apply(api, callArgs);
   }
 
   private async dispatchUnknownSession(method: string, route: 'session' | 'localSession', args: unknown[]): Promise<unknown> {
     const sessionId = args[0] as string;
+    const externalOwner = this.externalOwnerOf(sessionId);
+    if (externalOwner !== undefined) {
+      this.setSessionHost(sessionId, externalOwner);
+      return this.dispatchSession(method, route, args, externalOwner);
+    }
     await this.whenReady();
     if (this.hosts.size === 0) return this.dispatchSession(method, route, args, undefined);
     const session = await this.lookUp(sessionId);
@@ -353,6 +544,11 @@ export class HostRouter implements HostRoutingControls {
   }
 
   private async ownerOf(sessionId: string): Promise<string | undefined> {
+    const externalOwner = this.externalOwnerOf(sessionId);
+    if (externalOwner !== undefined) {
+      this.setSessionHost(sessionId, externalOwner);
+      return externalOwner;
+    }
     const owner = this.sessionHost.get(sessionId);
     if (owner !== undefined) return owner ?? undefined;
     await this.whenReady();
@@ -364,8 +560,27 @@ export class HostRouter implements HostRoutingControls {
     if (route === 'localSession' && hostId !== undefined) {
       return Promise.reject(new Error('This action is not available for projects on a remote host'));
     }
+    const isExt = this.isExternal(hostId);
+    const callArgs =
+      isExt && typeof args[0] === 'string'
+        ? [this.stripExternalId(hostId, args[0]), ...args.slice(1)]
+        : args;
     const api = this.apiFor(hostId);
-    const result = api[method]!.apply(api, args);
+    const result = api[method]!.apply(api, callArgs);
+    if (isExt) {
+      if (EXTERNAL_SESSION_RETURNING_METHODS.has(method)) {
+        return (result as Promise<AppSession>).then((session) =>
+          this.wrapExternalSession(hostId, session),
+        );
+      }
+      if (method === 'updateSession') {
+        return (result as Promise<{ session: AppSession; agent?: unknown }>).then((updated) => ({
+          ...updated,
+          session: this.wrapExternalSession(hostId, updated.session),
+        }));
+      }
+      return result;
+    }
     if (method === 'forkSession') {
       return (result as Promise<{ id?: string }>).then((session) => {
         if (session.id !== undefined) this.setSessionHost(session.id, hostId ?? null);
@@ -376,39 +591,83 @@ export class HostRouter implements HostRoutingControls {
   }
 
   private rememberSessions(hostId: string | undefined, sessions: readonly AppSession[]): AppSession[] {
+    if (this.isExternal(hostId)) {
+      return sessions.map((session) => this.wrapExternalSession(hostId, session));
+    }
     for (const session of sessions) this.setSessionHost(session.id, hostId ?? session.hostId ?? null);
     return hostId === undefined ? [...sessions] : sessions.map((session) => ({ ...session, hostId }));
   }
 
   private rememberWorkspace(hostId: string | undefined, workspace: AppWorkspace): AppWorkspace {
     if (hostId === undefined) return workspace;
+    if (this.isExternal(hostId)) return this.wrapExternalWorkspace(hostId, workspace);
     this.workspaceHost.set(workspace.id, hostId);
     return { ...workspace, hostId };
   }
 
   private rewriteEvent(hostId: string, event: AppEvent): AppEvent {
+    const isExt = this.isExternal(hostId);
     switch (event.type) {
       case 'workspaceCreated':
       case 'workspaceUpdated':
         return { ...event, workspace: this.rememberWorkspace(hostId, event.workspace) };
-      case 'workspaceDeleted':
-        this.workspaceHost.delete(event.workspaceId);
-        return event;
-      case 'sessionCreated':
+      case 'workspaceDeleted': {
+        const workspaceId = isExt ? this.prefixExternalId(hostId, event.workspaceId) : event.workspaceId;
+        this.workspaceHost.delete(workspaceId);
+        return isExt ? { ...event, workspaceId } : event;
+      }
+      case 'sessionCreated': {
+        if (isExt) {
+          return { ...event, session: this.wrapExternalSession(hostId, event.session) };
+        }
         this.setSessionHost(event.session.id, hostId);
         return event;
-      case 'sessionArchived':
+      }
+      case 'sessionArchived': {
+        const sessionId = isExt ? this.prefixExternalId(hostId, event.sessionId) : event.sessionId;
+        const workspaceId =
+          isExt && event.workspaceId !== undefined
+            ? this.prefixExternalId(hostId, event.workspaceId)
+            : event.workspaceId;
+        this.setSessionHost(sessionId, hostId);
+        return isExt ? { ...event, sessionId, workspaceId } : event;
+      }
+      case 'sessionWorkChanged': {
+        const sessionId = isExt ? this.prefixExternalId(hostId, event.sessionId) : event.sessionId;
+        const session =
+          isExt && event.session !== undefined
+            ? this.wrapExternalSession(hostId, event.session)
+            : event.session;
+        this.setSessionHost(sessionId, hostId);
+        return isExt ? { ...event, sessionId, session } : event;
+      }
       case 'sessionRestored':
-      case 'sessionWorkChanged':
       case 'sessionMetaUpdated':
-      case 'approvalRequested':
-      case 'questionRequested':
       case 'interactionsReset':
-        this.setSessionHost(event.sessionId, hostId);
-        return event;
-      case 'sessionDeleted':
-        this.sessionHost.delete(event.sessionId);
-        return event;
+      case 'interactionEnded': {
+        const sessionId = isExt ? this.prefixExternalId(hostId, event.sessionId) : event.sessionId;
+        this.setSessionHost(sessionId, hostId);
+        return isExt ? { ...event, sessionId } : event;
+      }
+      case 'approvalRequested': {
+        const sessionId = isExt ? this.prefixExternalId(hostId, event.sessionId) : event.sessionId;
+        this.setSessionHost(sessionId, hostId);
+        return isExt
+          ? { ...event, sessionId, approval: { ...event.approval, sessionId } }
+          : event;
+      }
+      case 'questionRequested': {
+        const sessionId = isExt ? this.prefixExternalId(hostId, event.sessionId) : event.sessionId;
+        this.setSessionHost(sessionId, hostId);
+        return isExt
+          ? { ...event, sessionId, question: { ...event.question, sessionId } }
+          : event;
+      }
+      case 'sessionDeleted': {
+        const sessionId = isExt ? this.prefixExternalId(hostId, event.sessionId) : event.sessionId;
+        this.sessionHost.delete(sessionId);
+        return isExt ? { ...event, sessionId } : event;
+      }
       default:
         return event;
     }
@@ -420,39 +679,50 @@ export class HostRouter implements HostRoutingControls {
     const subscriptions = new Map<string, Set<string>>();
     const taskWatches = new Map<string, { sessionId: string; agentId: string; taskId: string }>();
     let debugContext = false;
+    const ownerForSession = (sessionId: string): string | null | undefined =>
+      this.sessionHost.get(sessionId) ?? this.externalOwnerOf(sessionId);
+    const rawSessionIdFor = (hostId: string | null | undefined, sessionId: string): string =>
+      this.isExternal(hostId) ? this.stripExternalId(hostId, sessionId) : sessionId;
     const connectionFor = (hostId: string | null | undefined): KimiEventConnection | undefined =>
       hostId === undefined || hostId === null ? local : remote.get(hostId);
     const onOwnerChanged = (sessionId: string, hostId: string | null): void => {
       const connection = connectionFor(hostId);
       if (connection === undefined) return;
+      const targetSessionId = rawSessionIdFor(hostId, sessionId);
       const agents = subscriptions.get(sessionId);
       if (agents !== undefined) {
-        for (const agentId of agents) connection.subscribeConversation(sessionId, agentId);
+        for (const agentId of agents) connection.subscribeConversation(targetSessionId, agentId);
       }
       for (const watch of taskWatches.values()) {
         if (watch.sessionId === sessionId) {
-          connection.watchTaskOutput(watch.sessionId, watch.agentId, watch.taskId);
+          connection.watchTaskOutput(targetSessionId, watch.agentId, watch.taskId);
         }
       }
     };
     const sync = (): void => {
+      const allRemote = new Map(this.allRemoteClients());
       for (const [id, connection] of remote) {
-        if (this.hosts.get(id)?.record.status === 'ready') continue;
+        if (allRemote.get(id)?.record.status === 'ready') continue;
         connection.close();
         remote.delete(id);
       }
-      for (const [id, host] of this.hosts) {
+      for (const [id, host] of allRemote) {
         if (host.record.status !== 'ready' || remote.has(id)) continue;
         const connection = host.api.connectEvents(this.hostHandlers(id, handlers));
         remote.set(id, connection);
         if (debugContext) connection.setDebugContext(true);
         for (const [sessionId, agents] of subscriptions) {
-          if (this.sessionHost.get(sessionId) !== id) continue;
-          for (const agentId of agents) connection.subscribeConversation(sessionId, agentId);
+          if (ownerForSession(sessionId) !== id) continue;
+          const targetSessionId = rawSessionIdFor(id, sessionId);
+          for (const agentId of agents) connection.subscribeConversation(targetSessionId, agentId);
         }
         for (const watch of taskWatches.values()) {
-          if (this.sessionHost.get(watch.sessionId) === id) {
-            connection.watchTaskOutput(watch.sessionId, watch.agentId, watch.taskId);
+          if (ownerForSession(watch.sessionId) === id) {
+            connection.watchTaskOutput(
+              rawSessionIdFor(id, watch.sessionId),
+              watch.agentId,
+              watch.taskId,
+            );
           }
         }
       }
@@ -460,9 +730,14 @@ export class HostRouter implements HostRoutingControls {
     this.streamSyncs.add(sync);
     this.onSessionHostChanged.add(onOwnerChanged);
     sync();
-    const forSession = (sessionId: string): KimiEventConnection | undefined =>
-      connectionFor(this.sessionHost.get(sessionId));
-    const requireForSession = (sessionId: string): KimiEventConnection => forSession(sessionId) ?? local;
+    const forSession = (sessionId: string): { hostId: string | null | undefined; conn: KimiEventConnection | undefined } => {
+      const hostId = ownerForSession(sessionId);
+      return { hostId, conn: connectionFor(hostId) };
+    };
+    const requireForSession = (sessionId: string): { hostId: string | null | undefined; conn: KimiEventConnection } => {
+      const { hostId, conn } = forSession(sessionId);
+      return { hostId, conn: conn ?? local };
+    };
     return {
       subscribeConversation: (sessionId, agentId) => {
         let agents = subscriptions.get(sessionId);
@@ -471,7 +746,8 @@ export class HostRouter implements HostRoutingControls {
           subscriptions.set(sessionId, agents);
         }
         agents.add(agentId);
-        forSession(sessionId)?.subscribeConversation(sessionId, agentId);
+        const { hostId, conn } = forSession(sessionId);
+        conn?.subscribeConversation(rawSessionIdFor(hostId, sessionId), agentId);
       },
       unsubscribeConversation: (sessionId, agentIds) => {
         const agents = subscriptions.get(sessionId);
@@ -482,7 +758,8 @@ export class HostRouter implements HostRoutingControls {
             if (agents.size === 0) subscriptions.delete(sessionId);
           }
         }
-        forSession(sessionId)?.unsubscribeConversation(sessionId, agentIds);
+        const { hostId, conn } = forSession(sessionId);
+        conn?.unsubscribeConversation(rawSessionIdFor(hostId, sessionId), agentIds);
       },
       setDebugContext: (enabled) => {
         debugContext = enabled;
@@ -491,14 +768,47 @@ export class HostRouter implements HostRoutingControls {
       },
       watchTaskOutput: (sessionId, agentId, taskId) => {
         taskWatches.set(`${sessionId}\0${agentId}\0${taskId}`, { sessionId, agentId, taskId });
-        forSession(sessionId)?.watchTaskOutput(sessionId, agentId, taskId);
+        const { hostId, conn } = forSession(sessionId);
+        conn?.watchTaskOutput(rawSessionIdFor(hostId, sessionId), agentId, taskId);
       },
       unwatchTaskOutput: (sessionId, agentId, taskId) => {
         taskWatches.delete(`${sessionId}\0${agentId}\0${taskId}`);
-        forSession(sessionId)?.unwatchTaskOutput(sessionId, agentId, taskId);
+        const { hostId, conn } = forSession(sessionId);
+        conn?.unwatchTaskOutput(rawSessionIdFor(hostId, sessionId), agentId, taskId);
       },
-      stopTask: (sessionId, agentId, taskId) => requireForSession(sessionId).stopTask(sessionId, agentId, taskId),
-      backgroundTask: (sessionId, agentId, taskId) => requireForSession(sessionId).backgroundTask(sessionId, agentId, taskId),
+      stopTask: (sessionId, agentId, taskId) => {
+        const { hostId, conn } = requireForSession(sessionId);
+        return conn.stopTask(rawSessionIdFor(hostId, sessionId), agentId, taskId);
+      },
+      backgroundTask: (sessionId, agentId, taskId) => {
+        const { hostId, conn } = requireForSession(sessionId);
+        return conn.backgroundTask(rawSessionIdFor(hostId, sessionId), agentId, taskId);
+      },
+      registerPluginTool: (input) =>
+        local.registerPluginTool
+          ? local.registerPluginTool(input)
+          : Promise.reject(new Error('Plugin tool registration is unsupported')),
+      unregisterPluginTool: (input) =>
+        local.unregisterPluginTool
+          ? local.unregisterPluginTool(input)
+          : Promise.reject(new Error('Plugin tool unregistration is unsupported')),
+      sendPluginToolResult: (input) => {
+        local.sendPluginToolResult?.(input);
+      },
+      registerPluginHook: (input) =>
+        local.registerPluginHook
+          ? local.registerPluginHook(input)
+          : Promise.reject(new Error('Plugin hook registration is unsupported')),
+      unregisterPluginHook: (input) =>
+        local.unregisterPluginHook
+          ? local.unregisterPluginHook(input)
+          : Promise.reject(new Error('Plugin hook unregistration is unsupported')),
+      sendPluginHookResult: (input) => {
+        local.sendPluginHookResult?.(input);
+      },
+      setPluginBridgeHandlers: (pluginHandlers) => {
+        local.setPluginBridgeHandlers?.(pluginHandlers);
+      },
       health: () => local.health(),
       reconnect: () => {
         local.reconnect();
@@ -518,11 +828,63 @@ export class HostRouter implements HostRoutingControls {
 
   private hostHandlers(hostId: string, handlers: KimiEventHandlers): KimiEventHandlers {
     let stale = true;
+    const mapSessionId = (sessionId: string): string =>
+      this.isExternal(hostId) && sessionId !== '' && sessionId !== '__global__'
+        ? this.prefixExternalId(hostId, sessionId)
+        : sessionId;
     return {
       ...handlers,
       onEvent: (event, meta) => {
-        handlers.onEvent(this.rewriteEvent(hostId, event), { ...meta, hostId });
+        handlers.onEvent(this.rewriteEvent(hostId, event), {
+          ...meta,
+          sessionId: mapSessionId(meta.sessionId),
+          hostId,
+        });
       },
+      onConversation: handlers.onConversation
+        ? (sessionId, agentId, frame) =>
+            handlers.onConversation?.(mapSessionId(sessionId), agentId, frame)
+        : undefined,
+      onConversationFailed: handlers.onConversationFailed
+        ? (sessionId, code, msg) =>
+            handlers.onConversationFailed?.(mapSessionId(sessionId), code, msg)
+        : undefined,
+      onTaskList: handlers.onTaskList
+        ? (sessionId, agentId, tasks) =>
+            handlers.onTaskList?.(mapSessionId(sessionId), agentId, tasks)
+        : undefined,
+      onTask: handlers.onTask
+        ? (sessionId, agentId, task) =>
+            handlers.onTask?.(mapSessionId(sessionId), agentId, task)
+        : undefined,
+      onAgentState: handlers.onAgentState
+        ? (sessionId, agentId, state) =>
+            handlers.onAgentState?.(mapSessionId(sessionId), agentId, state)
+        : undefined,
+      onAgentUsage: handlers.onAgentUsage
+        ? (sessionId, agentId, usage) =>
+            handlers.onAgentUsage?.(mapSessionId(sessionId), agentId, usage)
+        : undefined,
+      onAgentGoal: handlers.onAgentGoal
+        ? (sessionId, agentId, goal) =>
+            handlers.onAgentGoal?.(mapSessionId(sessionId), agentId, goal)
+        : undefined,
+      onAgentTodos: handlers.onAgentTodos
+        ? (sessionId, agentId, todos) =>
+            handlers.onAgentTodos?.(mapSessionId(sessionId), agentId, todos)
+        : undefined,
+      onAgentQueue: handlers.onAgentQueue
+        ? (sessionId, agentId, inputs, canceled) =>
+            handlers.onAgentQueue?.(mapSessionId(sessionId), agentId, inputs, canceled)
+        : undefined,
+      onTaskOutput: handlers.onTaskOutput
+        ? (sessionId, agentId, taskId, offset, text) =>
+            handlers.onTaskOutput?.(mapSessionId(sessionId), agentId, taskId, offset, text)
+        : undefined,
+      onTaskOutputFailed: handlers.onTaskOutputFailed
+        ? (sessionId, agentId, taskId) =>
+            handlers.onTaskOutputFailed?.(mapSessionId(sessionId), agentId, taskId)
+        : undefined,
       onError: () => {},
       onConnectionChange: (connected) => {
         if (!connected) stale = true;
@@ -540,6 +902,8 @@ export class HostRouter implements HostRoutingControls {
     this.hostListeners.clear();
     for (const host of this.hosts.values()) host.api.dispose();
     this.hosts.clear();
+    for (const ext of this.externalSources.values()) ext.api.dispose();
+    this.externalSources.clear();
     this.local.dispose();
   }
 
@@ -555,7 +919,7 @@ export class HostRouter implements HostRoutingControls {
         else handlers.onEvent(event, meta);
       },
       onConnectionChange: (connected, hostId) => {
-        if (connected) void this.refreshHosts().catch(() => undefined);
+        if (connected && !this.isExternal(hostId)) void this.refreshHosts().catch(() => undefined);
         handlers.onConnectionChange(connected, hostId);
       },
     });
@@ -569,11 +933,21 @@ export class HostRouter implements HostRoutingControls {
   }
 
   protected async route_listWorkspaces(): Promise<AppWorkspace[]> {
-    const workspaces = await this.local.listWorkspaces();
-    for (const workspace of workspaces) {
+    const [localWorkspaces, ...externalLists] = await Promise.all([
+      this.local.listWorkspaces(),
+      ...[...this.externalSources.entries()].map(async ([namespace, client]) => {
+        try {
+          const items = await client.api.listWorkspaces();
+          return items.map((ws) => this.wrapExternalWorkspace(namespace, ws));
+        } catch {
+          return [] as AppWorkspace[];
+        }
+      }),
+    ]);
+    for (const workspace of localWorkspaces) {
       if (workspace.hostId !== undefined) this.workspaceHost.set(workspace.id, workspace.hostId);
     }
-    return workspaces;
+    return [...localWorkspaces, ...externalLists.flat()];
   }
 
   protected async route_addWorkspace({ hostId, ...rest }: Parameters<KimiWebApi['addWorkspace']>[0]): Promise<AppWorkspace> {
@@ -584,28 +958,44 @@ export class HostRouter implements HostRoutingControls {
     id: string,
     input: Parameters<KimiWebApi['updateWorkspace']>[1],
   ): Promise<AppWorkspace> {
-    const hostId = this.workspaceHost.get(id);
-    return this.rememberWorkspace(hostId, await this.deviceApi(hostId).updateWorkspace(id, input));
+    const hostId = this.workspaceHost.get(id) ?? this.externalOwnerOf(id);
+    const targetId = this.isExternal(hostId) ? this.stripExternalId(hostId, id) : id;
+    return this.rememberWorkspace(hostId, await this.deviceApi(hostId).updateWorkspace(targetId, input));
   }
 
   protected async route_setWorkspacePrimary(id: string, path: string): Promise<AppWorkspace> {
-    const hostId = this.workspaceHost.get(id);
-    return this.rememberWorkspace(hostId, await this.deviceApi(hostId).setWorkspacePrimary(id, path));
+    const hostId = this.workspaceHost.get(id) ?? this.externalOwnerOf(id);
+    const targetId = this.isExternal(hostId) ? this.stripExternalId(hostId, id) : id;
+    return this.rememberWorkspace(hostId, await this.deviceApi(hostId).setWorkspacePrimary(targetId, path));
   }
 
   protected async route_deleteWorkspace(id: string): Promise<void> {
-    await this.deviceApi(this.workspaceHost.get(id)).deleteWorkspace(id);
+    const hostId = this.workspaceHost.get(id) ?? this.externalOwnerOf(id);
+    const targetId = this.isExternal(hostId) ? this.stripExternalId(hostId, id) : id;
+    await this.deviceApi(hostId).deleteWorkspace(targetId);
     this.workspaceHost.delete(id);
   }
 
   protected async route_createSession(input: Parameters<KimiWebApi['createSession']>[0]): Promise<AppSession> {
-    const hostId = input.workspaceId === undefined ? undefined : this.workspaceHost.get(input.workspaceId);
-    return this.rememberSessions(hostId, [await this.deviceApi(hostId).createSession(input)])[0]!;
+    const hostId =
+      input.workspaceId === undefined
+        ? undefined
+        : (this.workspaceHost.get(input.workspaceId) ?? this.externalOwnerOf(input.workspaceId));
+    const callInput =
+      this.isExternal(hostId) && input.workspaceId !== undefined
+        ? { ...input, workspaceId: this.stripExternalId(hostId, input.workspaceId) }
+        : input;
+    return this.rememberSessions(hostId, [await this.deviceApi(hostId).createSession(callInput)])[0]!;
   }
 
   protected async route_createFeedback(input: Parameters<KimiWebApi['createFeedback']>[0]): ReturnType<KimiWebApi['createFeedback']> {
-    const api = input.kind === 'turn' ? this.deviceApi(await this.ownerOf(input.session_id)) : this.local;
-    return api.createFeedback(input);
+    const owner = input.kind === 'turn' ? await this.ownerOf(input.session_id) : undefined;
+    const api = this.deviceApi(owner);
+    const callInput =
+      input.kind === 'turn' && this.isExternal(owner)
+        ? { ...input, session_id: this.stripExternalId(owner, input.session_id) }
+        : input;
+    return api.createFeedback(callInput);
   }
 
   protected async route_updateFeedback(...[feedbackId, input, sessionId]: Parameters<KimiWebApi['updateFeedback']>): ReturnType<KimiWebApi['updateFeedback']> {
@@ -615,7 +1005,9 @@ export class HostRouter implements HostRoutingControls {
 
   protected async route_uploadFeedbackSession(...[feedbackId, sessionId, signal, globalFeedback]: Parameters<KimiWebApi['uploadFeedbackSession']>): ReturnType<KimiWebApi['uploadFeedbackSession']> {
     if (globalFeedback !== undefined) return this.local.uploadFeedbackSession(feedbackId, sessionId, signal, globalFeedback);
-    return this.deviceApi(await this.ownerOf(sessionId)).uploadFeedbackSession(feedbackId, sessionId, signal);
+    const owner = await this.ownerOf(sessionId);
+    const targetSessionId = this.isExternal(owner) ? this.stripExternalId(owner, sessionId) : sessionId;
+    return this.deviceApi(owner).uploadFeedbackSession(feedbackId, targetSessionId, signal);
   }
 
   protected async route_uploadFile({ hostId, ...rest }: Parameters<KimiWebApi['uploadFile']>[0]): ReturnType<KimiWebApi['uploadFile']> {
@@ -630,12 +1022,63 @@ export class HostRouter implements HostRoutingControls {
     }
   }
 
+  private async collectFromExternalSources<TInput extends { workspaceIds?: string[] }>(
+    input: TInput | undefined,
+    unavailable: Set<string>,
+    visit: (namespace: string, ext: HostClient, extInput: TInput | undefined) => Promise<number>,
+  ): Promise<number> {
+    let extraTotal = 0;
+    await Promise.all(
+      [...this.externalSources.entries()].map(async ([namespace, ext]) => {
+        try {
+          const extInput =
+            input?.workspaceIds !== undefined
+              ? {
+                  ...input,
+                  workspaceIds: input.workspaceIds
+                    .filter((wsId) => (this.workspaceHost.get(wsId) ?? this.externalOwnerOf(wsId)) === namespace)
+                    .map((wsId) => this.stripExternalId(namespace, wsId)),
+                }
+              : input;
+          if (extInput?.workspaceIds !== undefined && extInput.workspaceIds.length === 0) return;
+          extraTotal += await visit(namespace, ext, extInput);
+        } catch {
+          unavailable.add(namespace);
+        }
+      }),
+    );
+    return extraTotal;
+  }
+
   protected async route_listSessionIds(
     input?: Parameters<KimiWebApi['listSessionIds']>[0],
   ): ReturnType<KimiWebApi['listSessionIds']> {
     const page = await this.local.listSessionIds(input);
     this.rememberTagged(page.items);
-    return page;
+    if (this.externalSources.size === 0 || (input?.pageToken !== undefined && input.pageToken !== '')) {
+      return page;
+    }
+    const unavailable = new Set(page.unavailableHosts ?? []);
+    const extraItems: SessionIdProjection[] = [];
+    const extraTotal = await this.collectFromExternalSources(
+      input,
+      unavailable,
+      async (namespace, ext, extInput) => {
+        const extPage = await ext.api.listSessionIds(extInput);
+        for (const item of extPage.items) {
+          const id = this.prefixExternalId(namespace, item.id);
+          this.setSessionHost(id, namespace);
+          extraItems.push({ id, archived: item.archived, host_id: namespace });
+        }
+        return extPage.total;
+      },
+    );
+    return {
+      ...page,
+      items: [...page.items, ...extraItems],
+      total: page.total + extraTotal,
+      ...(unavailable.size > 0 ? { unavailableHosts: [...unavailable] } : {}),
+    };
   }
 
   protected async route_listSessionGroups(
@@ -646,13 +1089,92 @@ export class HostRouter implements HostRoutingControls {
     for (const group of page.groups) {
       this.rememberTagged(group.sessions.map((session) => ({ id: session.id, host_id: session.hostId })));
     }
-    return page;
+    if (this.externalSources.size === 0 || (input?.pageToken !== undefined && input.pageToken !== '')) {
+      return page;
+    }
+    const unavailable = new Set(page.unavailableHosts ?? []);
+    const extraGroups: SessionGroup[] = [];
+    const extraTotal = await this.collectFromExternalSources(
+      input,
+      unavailable,
+      async (namespace, ext, extInput) => {
+        const extPage = await ext.api.listSessionGroups(extInput, options);
+        for (const group of extPage.groups) {
+          const workspaceId = this.prefixExternalId(namespace, group.workspaceId);
+          this.workspaceHost.set(workspaceId, namespace);
+          extraGroups.push({
+            workspaceId,
+            sessions: group.sessions.map((s) => this.wrapExternalSession(namespace, s)),
+            total: group.total,
+          });
+        }
+        return extPage.total;
+      },
+    );
+    return {
+      ...page,
+      groups: [...page.groups, ...extraGroups],
+      total: page.total + extraTotal,
+      ...(unavailable.size > 0 ? { unavailableHosts: [...unavailable] } : {}),
+    };
   }
 
   protected async route_listSessions(input?: Parameters<KimiWebApi['listSessions']>[0]): ReturnType<KimiWebApi['listSessions']> {
-    const hostId = input?.workspaceId === undefined ? undefined : this.workspaceHost.get(input.workspaceId);
-    const page = await this.deviceApi(hostId).listSessions(input);
-    return { ...page, items: this.rememberSessions(hostId, page.items) };
+    const hostId =
+      input?.workspaceId === undefined
+        ? undefined
+        : (this.workspaceHost.get(input.workspaceId) ?? this.externalOwnerOf(input.workspaceId));
+    if (hostId !== undefined) {
+      const callInput =
+        this.isExternal(hostId) && input?.workspaceId !== undefined
+          ? {
+              ...input,
+              workspaceId: this.stripExternalId(hostId, input.workspaceId),
+              ...(input.beforeId !== undefined ? { beforeId: this.stripExternalId(hostId, input.beforeId) } : {}),
+              ...(input.afterId !== undefined ? { afterId: this.stripExternalId(hostId, input.afterId) } : {}),
+            }
+          : input;
+      const page = await this.deviceApi(hostId).listSessions(callInput);
+      return { ...page, items: this.rememberSessions(hostId, page.items) };
+    }
+    const localPage = await this.local.listSessions(input);
+    const localItems = this.rememberSessions(undefined, localPage.items);
+    if (
+      this.externalSources.size === 0 ||
+      input?.localOnly === true ||
+      (input?.pageToken !== undefined && input.pageToken !== '') ||
+      input?.beforeId !== undefined ||
+      input?.afterId !== undefined
+    ) {
+      return { ...localPage, items: localItems };
+    }
+    const unavailable = new Set(localPage.unavailableHosts ?? []);
+    const extItems: AppSession[] = [];
+    let extTotal = 0;
+    await Promise.all(
+      [...this.externalSources.entries()].map(async ([namespace, ext]) => {
+        try {
+          const extPage = await ext.api.listSessions(input);
+          extTotal += extPage.total;
+          extItems.push(...this.rememberSessions(namespace, extPage.items));
+        } catch {
+          unavailable.add(namespace);
+        }
+      }),
+    );
+    const merged = [...localItems, ...extItems].toSorted((a, b) =>
+      input?.sort === 'updated_at_asc'
+        ? Date.parse(a.updatedAt) - Date.parse(b.updatedAt)
+        : input?.sort === 'created_at_desc'
+          ? Date.parse(b.createdAt) - Date.parse(a.createdAt)
+          : Date.parse(b.updatedAt) - Date.parse(a.updatedAt),
+    );
+    return {
+      ...localPage,
+      items: merged,
+      total: localPage.total + extTotal,
+      ...(unavailable.size > 0 ? { unavailableHosts: [...unavailable] } : {}),
+    };
   }
 
   private async batchByHost(
@@ -660,15 +1182,30 @@ export class HostRouter implements HostRoutingControls {
     ids: string[],
   ): Promise<BatchSessionResponse> {
     const owners = await Promise.all(ids.map((id) => this.ownerOf(id)));
-    const grouped = new Map<string | undefined, string[]>();
+    const grouped = new Map<string | undefined, Array<{ raw: string; prefixed: string }>>();
     ids.forEach((id, index) => {
       const hostId = owners[index];
-      grouped.set(hostId, [...(grouped.get(hostId) ?? []), id]);
+      const raw = this.isExternal(hostId) ? this.stripExternalId(hostId, id) : id;
+      grouped.set(hostId, [...(grouped.get(hostId) ?? []), { raw, prefixed: id }]);
     });
     const responses = await Promise.all(
-      [...grouped].map(([hostId, group]) => this.deviceApi(hostId)[method](group)),
+      [...grouped].map(async ([hostId, group]) => {
+        const res = await this.deviceApi(hostId)[method](group.map((g) => g.raw));
+        if (!this.isExternal(hostId)) return res;
+        return {
+          ...res,
+          results: res.results.map((item) => ({
+            ...item,
+            id: this.prefixExternalId(hostId, item.id),
+          })),
+        };
+      }),
     );
-    return { ...responses[0]!, results: responses.flatMap((response) => response.results) };
+    return {
+      results: responses.flatMap((response) => response.results),
+      succeeded: responses.reduce((sum, r) => sum + r.succeeded, 0),
+      failed: responses.reduce((sum, r) => sum + r.failed, 0),
+    };
   }
 
   protected route_archiveSessions(ids: string[]): Promise<BatchSessionResponse> {
@@ -685,6 +1222,8 @@ export class HostRouter implements HostRoutingControls {
   }
 
   protected async route_connectHost(id: string): Promise<AppHost> {
+    const external = this.externalSources.get(id);
+    if (external !== undefined) return external.record;
     const host = await this.local.connectHost(id);
     await this.refreshHosts();
     return host;

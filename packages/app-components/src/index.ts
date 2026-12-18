@@ -148,8 +148,12 @@ export { default as AddPluginDialog } from './extensions/plugins/AddPluginDialog
 export { default as InstalledPlugins } from './extensions/plugins/InstalledPlugins.vue';
 export { default as PluginDetails } from './extensions/plugins/PluginDetails.vue';
 export { default as PluginMarketplace } from './extensions/plugins/PluginMarketplace.vue';
+export { default as PluginPermissionDialog } from './extensions/plugins/PluginPermissionDialog.vue';
 export { default as PluginSectionList } from './extensions/plugins/PluginSectionList.vue';
+export { default as PluginUiGovernanceSection } from './extensions/plugins/PluginUiGovernanceSection.vue';
+export { default as SessionInfoPluginCards } from './extensions/plugins/SessionInfoPluginCards.vue';
 export { default as WebBridgeGuideDialog } from './extensions/plugins/WebBridgeGuideDialog.vue';
+export { buildPluginPermissionRows, type PluginUiCapabilityRow } from './extensions/plugins/pluginUiPermissions';
 export { usePluginCapabilityGuides } from './extensions/plugins/usePluginCapabilityGuides';
 export { usePluginDetails, type PluginSourceView } from './extensions/plugins/usePluginDetails';
 export { pluginErrorMessage } from './extensions/plugins/pluginErrorMessage';

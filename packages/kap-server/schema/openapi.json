@@ -3179,6 +3179,34 @@
         ],
         "type": "object"
       },
+      "GetPluginsGovernanceResponseOk": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              0
+            ],
+            "type": "number"
+          },
+          "data": {
+            "$ref": "#/components/schemas/GetPluginsResponseOkUiGovernance"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
       "GetPluginsResponseOkGithub": {
         "additionalProperties": false,
         "properties": {
@@ -3309,6 +3337,171 @@
         },
         "type": "array"
       },
+      "GetPluginsResponseOkUi": {
+        "additionalProperties": false,
+        "properties": {
+          "entry_path": {
+            "type": "string"
+          },
+          "main": {
+            "type": "string"
+          },
+          "permissions": {
+            "$ref": "#/components/schemas/GetPluginsResponseOkUiPermissions"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/GetPluginsResponseOkUiSettings"
+          }
+        },
+        "required": [
+          "main",
+          "entry_path"
+        ],
+        "type": "object"
+      },
+      "GetPluginsResponseOkUiGovernance": {
+        "additionalProperties": false,
+        "properties": {
+          "declared_permissions": {
+            "$ref": "#/components/schemas/GetPluginsResponseOkUiPermissions"
+          },
+          "disabled_capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "effective_permissions": {
+            "$ref": "#/components/schemas/GetPluginsResponseOkUiPermissions"
+          },
+          "granted_permissions": {
+            "$ref": "#/components/schemas/GetPluginsResponseOkUiPermissions"
+          },
+          "has_pending_permissions": {
+            "type": "boolean"
+          },
+          "pending_permissions": {
+            "$ref": "#/components/schemas/GetPluginsResponseOkUiPermissions"
+          },
+          "plugin_id": {
+            "type": "string"
+          },
+          "secret_set_keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "settings": {
+            "additionalProperties": {},
+            "type": "object"
+          },
+          "settings_schema": {
+            "$ref": "#/components/schemas/GetPluginsResponseOkUiSettings"
+          }
+        },
+        "required": [
+          "plugin_id",
+          "declared_permissions",
+          "granted_permissions",
+          "pending_permissions",
+          "has_pending_permissions",
+          "disabled_capabilities",
+          "effective_permissions",
+          "settings_schema",
+          "settings",
+          "secret_set_keys"
+        ],
+        "type": "object"
+      },
+      "GetPluginsResponseOkUiPermissions": {
+        "additionalProperties": false,
+        "properties": {
+          "clipboard": {
+            "type": "boolean"
+          },
+          "downloads": {
+            "type": "boolean"
+          },
+          "kimi": {
+            "$ref": "#/components/schemas/PutPluginsGovernanceRequestGrantedPermissionsKimi"
+          },
+          "media": {
+            "type": "boolean"
+          },
+          "network": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "open_external": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "GetPluginsResponseOkUiSettings": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "default": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
+            "description": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "options": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "label": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "label",
+                  "value"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "title": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "string",
+                "boolean",
+                "select",
+                "secret"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "key",
+            "title",
+            "type"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
       "GetPluginsResponsePlugin": {
         "additionalProperties": false,
         "properties": {
@@ -3385,6 +3578,12 @@
               "error"
             ],
             "type": "string"
+          },
+          "ui": {
+            "$ref": "#/components/schemas/GetPluginsResponseOkUi"
+          },
+          "ui_governance": {
+            "$ref": "#/components/schemas/GetPluginsResponseOkUiGovernance"
           },
           "version": {
             "type": "string"
@@ -6800,6 +6999,54 @@
           },
           {
             "$ref": "#/components/schemas/ErrorMcpServerNotFound"
+          }
+        ]
+      },
+      "PutPluginsGovernanceRequestGrantedPermissionsKimi": {
+        "items": {
+          "enum": [
+            "ui:page",
+            "ui:panel",
+            "ui:session-card",
+            "session:read",
+            "session:write",
+            "session:source",
+            "workspace:read",
+            "workspace:write",
+            "workspace:all",
+            "tools:register",
+            "hooks:register",
+            "commands:register",
+            "mention:register",
+            "process:node"
+          ],
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "PutPluginsGovernanceResponse": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/GetPluginsGovernanceResponseOk"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorValidationFailed"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorPluginNotFound"
+          }
+        ]
+      },
+      "PutPluginsKvResponse": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/PutHostsResponseOk"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorValidationFailed"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorPluginNotFound"
           }
         ]
       },
@@ -13220,6 +13467,259 @@
         ]
       }
     },
+    "/api/v1/plugin-assets/{asset_token}/_runtime/bridge.js": {
+      "get": {
+        "description": "Serve the sandboxed plugin frontend bridge ES module",
+        "operationId": "getPluginRuntimeBridgeJs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "asset_token",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/javascript": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Plugin runtime bridge ES module",
+            "headers": {
+              "cache-control": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "content-security-policy": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "etag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified",
+            "headers": {
+              "etag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Disabled or invalid asset token"
+          }
+        },
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugin-assets/{asset_token}/_runtime/host.html": {
+      "get": {
+        "description": "Serve the sandboxed plugin iframe bootstrap HTML document",
+        "operationId": "getPluginRuntimeHostHtml",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "pluginId",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "plugin_id",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "asset_token",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Plugin sandbox bootstrap HTML",
+            "headers": {
+              "cache-control": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "content-security-policy": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "etag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified",
+            "headers": {
+              "etag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Disabled or invalid asset token"
+          }
+        },
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugin-assets/{asset_token}/{plugin_id}/{*}": {
+      "get": {
+        "description": "Serve an isolated static asset from an enabled UI plugin with dynamic CSP",
+        "operationId": "getPluginAsset",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "asset_token",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "plugin_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "*",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Isolated static plugin asset",
+            "headers": {
+              "cache-control": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "content-security-policy": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "etag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified",
+            "headers": {
+              "etag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Path traversal rejected"
+          },
+          "404": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Asset or enabled plugin not found"
+          }
+        },
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
     "/api/v1/plugins": {
       "get": {
         "description": "List installed plugins",
@@ -13240,11 +13740,17 @@
                     "data": {
                       "additionalProperties": false,
                       "properties": {
+                        "asset_token": {
+                          "type": "string"
+                        },
                         "plugins": {
                           "items": {
                             "$ref": "#/components/schemas/GetPluginsResponsePlugin"
                           },
                           "type": "array"
+                        },
+                        "ui_plugins_enabled": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -13288,6 +13794,9 @@
                   {
                     "additionalProperties": false,
                     "properties": {
+                      "grant_permissions": {
+                        "type": "boolean"
+                      },
                       "source": {
                         "minLength": 1,
                         "type": "string"
@@ -13308,6 +13817,9 @@
                       "expected_version": {
                         "minLength": 1,
                         "type": "string"
+                      },
+                      "grant_permissions": {
+                        "type": "boolean"
                       },
                       "marketplace_id": {
                         "minLength": 1,
@@ -13658,6 +14170,9 @@
                             },
                             "skills": {
                               "$ref": "#/components/schemas/GetPluginsResponseOkSkills"
+                            },
+                            "ui": {
+                              "$ref": "#/components/schemas/GetPluginsResponseOkUi"
                             }
                           },
                           "required": [
@@ -13690,6 +14205,886 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorPluginCatalogChanged"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/schema.json": {
+      "get": {
+        "description": "Get the dynamically generated JSON Schema for kimi.plugin.json matching this server version",
+        "operationId": "getPluginManifestSchema",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Dynamically generated JSON Schema for kimi.plugin.json"
+          }
+        },
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/sdk.md": {
+      "get": {
+        "description": "Get the dynamically generated Kimi Code Extension SDK Markdown guide matching this server version",
+        "operationId": "getPluginSdkDoc",
+        "responses": {
+          "200": {
+            "content": {
+              "text/markdown": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Dynamically generated Kimi Code Extension SDK Markdown guide"
+          }
+        },
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/{plugin_id}/governance": {
+      "get": {
+        "description": "Get UI permissions, pending permission diff, capability toggles, and masked settings for an installed plugin",
+        "operationId": "getPluginUiGovernance",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plugin_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/GetPluginsGovernanceResponseOk"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorPluginNotFound"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "plugins"
+        ]
+      },
+      "put": {
+        "description": "Approve pending UI permissions, update granted permissions, or toggle disabled capabilities for a plugin",
+        "operationId": "updatePluginUiGovernance",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plugin_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "approve_permissions": {
+                    "type": "boolean"
+                  },
+                  "disabled_capabilities": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "granted_permissions": {
+                    "properties": {
+                      "clipboard": {
+                        "type": "boolean"
+                      },
+                      "downloads": {
+                        "type": "boolean"
+                      },
+                      "kimi": {
+                        "$ref": "#/components/schemas/PutPluginsGovernanceRequestGrantedPermissionsKimi"
+                      },
+                      "media": {
+                        "type": "boolean"
+                      },
+                      "network": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "open_external": {
+                        "type": "boolean"
+                      }
+                    },
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PutPluginsGovernanceResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/{plugin_id}/kv": {
+      "get": {
+        "description": "List keys in the isolated ext:<pluginId> KV store",
+        "operationId": "listPluginKvKeys",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plugin_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "keys": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "namespace": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "namespace",
+                            "keys"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorPluginNotFound"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/{plugin_id}/kv/{key}": {
+      "delete": {
+        "description": "Delete one key from the isolated ext:<pluginId> KV store",
+        "operationId": "deletePluginKvValue",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plugin_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PutPluginsKvResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "plugins"
+        ]
+      },
+      "get": {
+        "description": "Get one key from the isolated ext:<pluginId> KV store (returns null if absent)",
+        "operationId": "getPluginKvValue",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plugin_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "key": {
+                              "type": "string"
+                            },
+                            "value": {}
+                          },
+                          "required": [
+                            "key",
+                            "value"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorPluginNotFound"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "plugins"
+        ]
+      },
+      "put": {
+        "description": "Set one key in the isolated ext:<pluginId> KV store (5 MB per-plugin quota)",
+        "operationId": "setPluginKvValue",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plugin_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "value": {}
+                },
+                "required": [
+                  "value"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PutPluginsKvResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/{plugin_id}/mcp/{server_name}/tools/{tool_name}:call": {
+      "post": {
+        "description": "Call a tool on an MCP server owned strictly by the specified enabled plugin (kimi.mcp.callTool)",
+        "operationId": "callPluginMcpTool",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plugin_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "server_name",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "tool_name",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "args": {
+                    "additionalProperties": {},
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "arguments": {
+                    "additionalProperties": {},
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "content": {
+                              "items": {
+                                "additionalProperties": {},
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "is_error": {
+                              "type": "boolean"
+                            },
+                            "structured_content": {}
+                          },
+                          "required": [
+                            "content",
+                            "is_error"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorMcpServerNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorPluginNotFound"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/{plugin_id}/net:fetch": {
+      "post": {
+        "description": "Proxy an outbound HTTP/HTTPS fetch on behalf of an enabled UI plugin strictly limited to its granted permissions.network origins",
+        "operationId": "pluginNetFetch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plugin_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "body": {
+                    "type": "string"
+                  },
+                  "headers": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "method": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "timeout_ms": {
+                    "maximum": 120000,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "url": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "url"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "body_text": {
+                              "type": "string"
+                            },
+                            "headers": {
+                              "additionalProperties": {
+                                "type": "string"
+                              },
+                              "type": "object"
+                            },
+                            "status": {
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            },
+                            "status_text": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "status",
+                            "status_text",
+                            "headers",
+                            "body_text"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorHostNotAllowed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorPluginNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorFileTooLarge"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorInternalError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorValidationFailed"
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorHostNotAllowed"
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorPluginNotFound"
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFileTooLarge"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/{plugin_id}/settings": {
+      "put": {
+        "description": "Update plugin UI settings (secret values are encrypted in ui-secrets.json and masked in the response)",
+        "operationId": "updatePluginUiSettings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plugin_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "values": {
+                    "additionalProperties": {},
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "values"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PutPluginsGovernanceResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/{plugin_id}/settings:resolve": {
+      "post": {
+        "description": "Resolve decrypted settings for an enabled UI plugin on behalf of the host bridge (requires ui_plugins enabled)",
+        "operationId": "resolvePluginUiSettings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plugin_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "plugin_id": {
+                              "type": "string"
+                            },
+                            "settings": {
+                              "additionalProperties": {},
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "plugin_id",
+                            "settings"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorPluginNotFound"
                     }
                   ]
                 }
@@ -13865,6 +15260,12 @@
                               ],
                               "type": "string"
                             },
+                            "ui": {
+                              "$ref": "#/components/schemas/GetPluginsResponseOkUi"
+                            },
+                            "ui_governance": {
+                              "$ref": "#/components/schemas/GetPluginsResponseOkUiGovernance"
+                            },
                             "updated_at": {
                               "type": "string"
                             },
@@ -13942,17 +15343,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/PutHostsResponseOk"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorValidationFailed"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorPluginNotFound"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/PutPluginsKvResponse"
                 }
               }
             },

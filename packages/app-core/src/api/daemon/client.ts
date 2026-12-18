@@ -41,8 +41,22 @@ import type {
   AppMcpAuthStatus,
   AppMcpServerLocator,
   AppPluginCapabilities,
+  AppPluginGovernancePatch,
+  AppPluginInstallInput,
+  AppPluginListState,
   AppPluginMarketplaceEntry,
+  AppPluginMcpToolCallResult,
+  AppPluginNetFetchInput,
+  AppPluginNetFetchResult,
   AppPluginSummary,
+  AppPluginUiGovernance,
+  PluginWsBridgeHandlers,
+  PluginWsHookRegisterInput,
+  PluginWsHookResultInput,
+  PluginWsHookUnregisterInput,
+  PluginWsToolRegisterInput,
+  PluginWsToolResultInput,
+  PluginWsToolUnregisterInput,
   AppSession,
   AppSessionProfileUpdate,
   UpdateSessionInput,
@@ -166,6 +180,8 @@ import {
   toAppPluginCapabilities,
   toAppPluginMarketplaceEntry,
   toAppPluginSummary,
+  toAppPluginUiGovernance,
+  toWirePluginUiPermissions,
   toAppProvider,
   toAppQueuedInput,
   toAppSession,
@@ -241,9 +257,17 @@ import type {
   WireOAuthRegionResult,
   WireWorkspaceSwitchResult,
   WirePage,
+  WireListPluginsResponse,
   WirePluginCapabilities,
+  WirePluginInfo,
+  WirePluginKvGet,
+  WirePluginKvList,
   WirePluginMarketplaceEntry,
+  WirePluginMcpToolCallResponse,
+  WirePluginNetFetchResponse,
   WirePluginSummary,
+  WirePluginUiGovernance,
+  WireResolvedPluginSettings,
   WirePromptSubmitResult,
   WirePromptSteerResult,
   WireProvider,
@@ -1232,12 +1256,21 @@ export class DaemonKimiWebApi implements KimiWebApi {
   }
 
   async listPlugins(): Promise<AppPluginSummary[]> {
-    const data = await this.http.get<{ plugins: WirePluginSummary[] }>('/plugins');
-    return (data.plugins ?? []).map(toAppPluginSummary);
+    const state = await this.listPluginsState();
+    return state.plugins;
+  }
+
+  async listPluginsState(): Promise<AppPluginListState> {
+    const data = await this.http.get<WireListPluginsResponse>('/plugins');
+    return {
+      plugins: (data.plugins ?? []).map(toAppPluginSummary),
+      uiPluginsEnabled: data.ui_plugins_enabled === true,
+      ...(data.asset_token !== undefined ? { assetToken: data.asset_token } : {}),
+    };
   }
 
   async getPluginInfo(pluginId: string, locale?: string): Promise<AppPluginCapabilities> {
-    const data = await this.http.get<WirePluginCapabilities>(`/plugins/${encodeURIComponent(pluginId)}`, { locale });
+    const data = await this.http.get<WirePluginInfo>(`/plugins/${encodeURIComponent(pluginId)}`, { locale });
     return toAppPluginCapabilities(data);
   }
 
@@ -1262,15 +1295,25 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return (data.entries ?? []).map(toAppPluginMarketplaceEntry);
   }
 
-  async installPlugin(input: string | { marketplaceId: string; expectedVersion?: string; expectedSha256?: string }): Promise<AppPluginSummary> {
+  async installPlugin(input: AppPluginInstallInput): Promise<AppPluginSummary> {
     const body: Record<string, unknown> =
       typeof input === 'string'
         ? { source: input }
-        : {
-            marketplace_id: input.marketplaceId,
-            ...(input.expectedVersion === undefined ? {} : { expected_version: input.expectedVersion }),
-            ...(input.expectedSha256 === undefined ? {} : { expected_sha256: input.expectedSha256 }),
-          };
+        : 'source' in input
+          ? {
+              source: input.source,
+              ...(input.grantPermissions === undefined
+                ? {}
+                : { grant_permissions: input.grantPermissions }),
+            }
+          : {
+              marketplace_id: input.marketplaceId,
+              ...(input.expectedVersion === undefined ? {} : { expected_version: input.expectedVersion }),
+              ...(input.expectedSha256 === undefined ? {} : { expected_sha256: input.expectedSha256 }),
+              ...(input.grantPermissions === undefined
+                ? {}
+                : { grant_permissions: input.grantPermissions }),
+            };
     const data = await this.http.post<WirePluginSummary>(
       '/plugins',
       body,
@@ -1290,6 +1333,137 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return this.http.post<{ ok: true }>(
       `/plugins/${encodeURIComponent(pluginId)}:remove`,
       {},
+    );
+  }
+
+  async getPluginGovernance(pluginId: string): Promise<AppPluginUiGovernance> {
+    const data = await this.http.get<WirePluginUiGovernance>(
+      `/plugins/${encodeURIComponent(pluginId)}/governance`,
+    );
+    return toAppPluginUiGovernance(data);
+  }
+
+  async updatePluginGovernance(
+    pluginId: string,
+    patch: AppPluginGovernancePatch,
+  ): Promise<AppPluginUiGovernance> {
+    const body: Record<string, unknown> = {};
+    if (patch.approvePermissions !== undefined) {
+      body['approve_permissions'] = patch.approvePermissions;
+    }
+    if (patch.grantedPermissions !== undefined) {
+      body['granted_permissions'] = toWirePluginUiPermissions(patch.grantedPermissions);
+    }
+    if (patch.disabledCapabilities !== undefined) {
+      body['disabled_capabilities'] = [...patch.disabledCapabilities];
+    }
+    const data = await this.http.put<WirePluginUiGovernance>(
+      `/plugins/${encodeURIComponent(pluginId)}/governance`,
+      body,
+    );
+    return toAppPluginUiGovernance(data);
+  }
+
+  async updatePluginSettings(
+    pluginId: string,
+    values: Record<string, unknown>,
+  ): Promise<AppPluginUiGovernance> {
+    const data = await this.http.put<WirePluginUiGovernance>(
+      `/plugins/${encodeURIComponent(pluginId)}/settings`,
+      { values },
+    );
+    return toAppPluginUiGovernance(data);
+  }
+
+  async resolvePluginSettings(
+    pluginId: string,
+  ): Promise<{ pluginId: string; settings: Record<string, unknown> }> {
+    const data = await this.http.post<WireResolvedPluginSettings>(
+      `/plugins/${encodeURIComponent(pluginId)}/settings:resolve`,
+      undefined,
+      { sensitive: true },
+    );
+    return {
+      pluginId: data.plugin_id,
+      settings: { ...data.settings },
+    };
+  }
+
+  async listPluginKvKeys(pluginId: string): Promise<{ namespace: string; keys: string[] }> {
+    const data = await this.http.get<WirePluginKvList>(
+      `/plugins/${encodeURIComponent(pluginId)}/kv`,
+    );
+    return { namespace: data.namespace, keys: [...data.keys] };
+  }
+
+  async getPluginKvValue(pluginId: string, key: string): Promise<{ key: string; value: unknown }> {
+    const data = await this.http.get<WirePluginKvGet>(
+      `/plugins/${encodeURIComponent(pluginId)}/kv/${encodeURIComponent(key)}`,
+    );
+    return { key: data.key, value: data.value };
+  }
+
+  async setPluginKvValue(pluginId: string, key: string, value: unknown): Promise<{ ok: true }> {
+    return this.http.put<{ ok: true }>(
+      `/plugins/${encodeURIComponent(pluginId)}/kv/${encodeURIComponent(key)}`,
+      { value },
+    );
+  }
+
+  async deletePluginKvValue(pluginId: string, key: string): Promise<{ ok: true }> {
+    return this.http.delete<{ ok: true }>(
+      `/plugins/${encodeURIComponent(pluginId)}/kv/${encodeURIComponent(key)}`,
+    );
+  }
+
+  async callPluginMcpTool(
+    pluginId: string,
+    serverName: string,
+    toolName: string,
+    args?: Record<string, unknown>,
+  ): Promise<AppPluginMcpToolCallResult> {
+    const data = await this.http.post<WirePluginMcpToolCallResponse>(
+      `/plugins/${encodeURIComponent(pluginId)}/mcp/${encodeURIComponent(serverName)}/tools/${encodeURIComponent(toolName)}:call`,
+      { arguments: args ?? {} },
+    );
+    return {
+      content: data.content,
+      isError: data.is_error,
+      ...(data.structured_content !== undefined
+        ? { structuredContent: data.structured_content }
+        : {}),
+    };
+  }
+
+  async pluginNetFetch(
+    pluginId: string,
+    input: AppPluginNetFetchInput,
+  ): Promise<AppPluginNetFetchResult> {
+    const timeoutMs = input.timeoutMs ?? 15_000;
+    const data = await this.http.post<WirePluginNetFetchResponse>(
+      `/plugins/${encodeURIComponent(pluginId)}/net:fetch`,
+      {
+        url: input.url,
+        ...(input.method !== undefined ? { method: input.method } : {}),
+        ...(input.headers !== undefined ? { headers: input.headers } : {}),
+        ...(input.body !== undefined ? { body: input.body } : {}),
+        ...(input.timeoutMs !== undefined ? { timeout_ms: input.timeoutMs } : {}),
+      },
+      { timeoutMs: Math.max(30_000, timeoutMs + 5_000) },
+    );
+    return {
+      status: data.status,
+      statusText: data.status_text,
+      headers: { ...data.headers },
+      bodyText: data.body_text,
+    };
+  }
+
+  getPluginAssetUrl(assetToken: string, assetPath: string): string {
+    const cleanPath = assetPath.replace(/^\/+/, '');
+    return buildRestUrl(
+      this.opts.origin,
+      `/plugin-assets/${encodeURIComponent(assetToken)}/${cleanPath}`,
     );
   }
 
@@ -2465,6 +2639,27 @@ export class DaemonKimiWebApi implements KimiWebApi {
       },
       backgroundTask(sessionId: string, agentId: string, taskId: string): Promise<TaskCommandResult> {
         return socket.sendTaskCommand('task.background', sessionId, agentId, taskId);
+      },
+      registerPluginTool(input: PluginWsToolRegisterInput): Promise<TaskCommandResult> {
+        return socket.registerPluginTool(input);
+      },
+      unregisterPluginTool(input: PluginWsToolUnregisterInput): Promise<TaskCommandResult> {
+        return socket.unregisterPluginTool(input);
+      },
+      sendPluginToolResult(input: PluginWsToolResultInput): void {
+        socket.sendPluginToolResult(input);
+      },
+      registerPluginHook(input: PluginWsHookRegisterInput): Promise<TaskCommandResult> {
+        return socket.registerPluginHook(input);
+      },
+      unregisterPluginHook(input: PluginWsHookUnregisterInput): Promise<TaskCommandResult> {
+        return socket.unregisterPluginHook(input);
+      },
+      sendPluginHookResult(input: PluginWsHookResultInput): void {
+        socket.sendPluginHookResult(input);
+      },
+      setPluginBridgeHandlers(pluginHandlers: PluginWsBridgeHandlers | null): void {
+        socket.setPluginBridgeHandlers(pluginHandlers);
       },
       health(): { connected: boolean; open: boolean; stale: boolean } {
         return socket.health();

@@ -23,6 +23,7 @@ import {
 } from '@moonshot-ai/app-core/lib';
 import type { SessionUrlMode } from '@moonshot-ai/app-core/lib';
 import { buildPromptContent, buildPromptMetadata, promptFromSentContent } from '../lib/browserReferenceSubmission';
+import { resolvePromptPluginReferences } from '../plugins/pluginReferences';
 import { hasUnresolvedSessionReferences, resolveSessionReferences } from '../lib/sessionReferences';
 import { markDraftPromotion } from './draftPromotion';
 import { newPromptId } from './promptId';
@@ -647,7 +648,8 @@ export function usePromptPipeline(deps: PromptPipelineDeps) {
     try {
       const api = getClientApi();
       if (hasUnresolvedSessionReferences(text)) await resolveSessionReferences(text);
-      const content = buildPromptContent(prompt);
+      const pluginReferences = await resolvePromptPluginReferences(text);
+      const content = buildPromptContent(prompt, pluginReferences);
       if (content.length === 0) return 'rejected';
 
       const expectQueued =

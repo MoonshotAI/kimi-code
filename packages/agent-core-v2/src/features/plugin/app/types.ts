@@ -2,6 +2,8 @@ import type { IWaitUntil } from '#/_base/event';
 import type { HookDefConfig } from '#/features/externalHooks/hookConfig';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
 
+import type { PluginUiManifest } from './uiContract';
+
 export type PluginDiagnosticSeverity = 'error' | 'warn' | 'info';
 
 export interface PluginDiagnostic {
@@ -59,6 +61,7 @@ export interface PluginManifest {
   readonly interface?: PluginInterface;
   readonly skillInstructions?: string;
   readonly systemPrompt?: string;
+  readonly ui?: PluginUiManifest;
 }
 
 export interface PluginMcpServerState {
@@ -82,6 +85,7 @@ export interface PluginSkillRecord extends PluginSkillInfo {
 export interface PluginCapabilities {
   readonly skills: readonly PluginSkillInfo[];
   readonly mcpServers: readonly PluginMcpServerInfo[];
+  readonly ui?: PluginUiManifest;
 }
 
 export interface PluginMcpServerInfo {
@@ -186,6 +190,7 @@ export interface PluginSummary {
   readonly installedAt: string;
   readonly originalSource?: string;
   readonly github?: PluginGithubMetadata;
+  readonly ui?: PluginUiManifest;
 }
 
 export interface PluginInfo extends PluginSummary, PluginCapabilities {

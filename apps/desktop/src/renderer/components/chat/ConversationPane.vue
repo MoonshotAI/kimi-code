@@ -595,6 +595,7 @@ const {
 useTranscriptStabilityProbe(panesRef);
 type ComposerHandle = {
   loadForEdit: (value: string, snapshot?: ComposerDocumentSnapshot) => boolean | void;
+  fillDraft?: (value: string, mode?: 'replace' | 'append') => boolean | void;
   rememberInHistory?: (text: string, snapshot?: ComposerDocumentSnapshot) => void;
   insertQuote?: (quote: string, comment?: string, source?: string) => boolean | void;
   insertPathMention?: (path: string, kind: 'file' | 'folder') => boolean | void;
@@ -621,6 +622,10 @@ function bindChatDock(el: RefArg): void {
   ) {
     dockedComposerRef.value = {
       loadForEdit: el.loadForEdit.bind(el),
+      fillDraft:
+        'fillDraft' in el && typeof el.fillDraft === 'function'
+          ? el.fillDraft.bind(el)
+          : undefined,
       rememberInHistory:
         'rememberInHistory' in el && typeof el.rememberInHistory === 'function'
           ? el.rememberInHistory.bind(el)
@@ -875,6 +880,13 @@ function focusComposer(): void {
   (dockedComposerRef.value ?? emptyComposerRef.value)?.focus();
 }
 
+function fillComposerDraft(value: string, mode: 'replace' | 'append' = 'replace'): boolean {
+  const composer = dockedComposerRef.value ?? emptyComposerRef.value;
+  if (!composer?.fillDraft) return false;
+  composer.fillDraft(value, mode);
+  return true;
+}
+
 useComposerAutoFocus({
   sessionId: () => props.sessionId,
   mobile: () => props.mobile === true,
@@ -891,7 +903,7 @@ const showEmptyToggles = computed(
   () => !props.mobile && turns.value.length === 0 && !sessionLoading.value,
 );
 
-defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMention, insertScreenshotAnnotation, addComposerFiles, hasInsertableComposer, isComposerEmpty, clearComposerAfterDispatch, focusComposer, openModelMenu: (targetSid?: string) => (dockedComposerRef.value ?? emptyComposerRef.value)?.openModelMenu?.(targetSid), notifyUndone, selectAllRegion, focusGoal, closeDockPanel, composerPopupOpen });
+defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, insertComposerPathMention, insertScreenshotAnnotation, addComposerFiles, hasInsertableComposer, isComposerEmpty, clearComposerAfterDispatch, focusComposer, openModelMenu: (targetSid?: string) => (dockedComposerRef.value ?? emptyComposerRef.value)?.openModelMenu?.(targetSid), notifyUndone, selectAllRegion, focusGoal, closeDockPanel, composerPopupOpen });
 </script>
 
 <template>

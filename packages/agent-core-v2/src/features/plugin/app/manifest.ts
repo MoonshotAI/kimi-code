@@ -9,11 +9,17 @@ import {
   PLUGIN_NAME_REGEX,
   type PluginCommandEntry,
   type PluginDiagnostic,
+  type PluginDiagnosticSeverity,
   type PluginInterface,
   type PluginInterfaceOverride,
   type PluginManifest,
   type PluginManifestKind,
 } from './types';
+import {
+  normalizeUiPermissions,
+  PluginUiManifestFileSchema,
+  type PluginUiManifest,
+} from './uiContract';
 
 export const KIMI_PLUGIN_ROOT_PATH = 'kimi.plugin.json';
 export const KIMI_PLUGIN_DIR_PATH = '.kimi-plugin/plugin.json';
@@ -43,6 +49,7 @@ export const PluginManifestFileSchema = z.object({
   skillInstructions: z.string().optional(),
   systemPrompt: z.string().optional(),
   systemPromptPath: z.string().optional(),
+  ui: PluginUiManifestFileSchema.optional(),
 });
 
 export type PluginManifestFile = z.infer<typeof PluginManifestFileSchema>;
@@ -170,6 +177,7 @@ export async function parseManifest(pluginRoot: string): Promise<ParsedManifestR
     interface: readInterface(raw['interface']),
     skillInstructions,
     systemPrompt,
+    ui: await readUiManifest(pluginRoot, raw['ui'], diagnostics),
   };
 
   const interfaceLocales = await readInterfaceLocales(pluginRoot, manifest, diagnostics);
@@ -247,10 +255,12 @@ async function resolvePluginPathField(input: {
   readonly field: string;
   readonly value: string;
   readonly diagnostics: PluginDiagnostic[];
+  readonly severity?: PluginDiagnosticSeverity;
 }): Promise<string | undefined> {
+  const severity = input.severity ?? 'warn';
   if (!input.value.startsWith('./')) {
     input.diagnostics.push({
-      severity: 'warn',
+      severity,
       message: `"${input.field}" path must start with "./" (got "${input.value}")`,
     });
     return undefined;
@@ -265,12 +275,86 @@ async function resolvePluginPathField(input: {
   const rootReal = await realpath(input.pluginRoot).catch(() => input.pluginRoot);
   if (!isWithin(real, rootReal)) {
     input.diagnostics.push({
-      severity: 'warn',
+      severity,
       message: `"${input.field}" path resolves outside the plugin (${input.value})`,
     });
     return undefined;
   }
   return real;
+}
+
+async function readUiManifest(
+  pluginRoot: string,
+  raw: unknown,
+  diagnostics: PluginDiagnostic[],
+): Promise<PluginUiManifest | undefined> {
+  if (raw === undefined) return undefined;
+  if (!isObject(raw)) {
+    diagnostics.push({ severity: 'error', message: '"ui" must be an object' });
+    return undefined;
+  }
+
+  const rawMain = typeof raw['main'] === 'string' ? raw['main'].trim() : undefined;
+  if (rawMain !== undefined && rawMain.length > 0) {
+    if (!rawMain.startsWith('./')) {
+      diagnostics.push({
+        severity: 'error',
+        message: `"ui.main" path must start with "./" (got "${rawMain}")`,
+      });
+      return undefined;
+    }
+    const resolved = await resolvePluginPathField({
+      pluginRoot,
+      field: 'ui.main',
+      value: rawMain,
+      diagnostics,
+      severity: 'error',
+    });
+    if (resolved === undefined) return undefined;
+    if (!/\.(?:m?js)$/i.test(rawMain) || !/\.(?:m?js)$/i.test(resolved)) {
+      diagnostics.push({
+        severity: 'error',
+        message: `"ui.main" must be a .js or .mjs file (${rawMain})`,
+      });
+      return undefined;
+    }
+    if (!(await isFile(resolved))) {
+      diagnostics.push({
+        severity: 'error',
+        message: `"ui.main" is not a file (${rawMain})`,
+      });
+      return undefined;
+    }
+    const parsed = PluginUiManifestFileSchema.safeParse(raw);
+    if (!parsed.success) {
+      diagnostics.push({
+        severity: 'error',
+        message: `Invalid "ui" manifest: ${parsed.error.issues.map((issue) => `${issue.path.join('.') || 'ui'}: ${issue.message}`).join('; ')}`,
+      });
+      return undefined;
+    }
+    const rootReal = await realpath(pluginRoot).catch(() => pluginRoot);
+    const entryPath = path.relative(rootReal, resolved).split(path.sep).join('/');
+    return {
+      main: `./${entryPath}`,
+      entryPath,
+      permissions:
+        parsed.data.permissions === undefined
+          ? undefined
+          : normalizeUiPermissions(parsed.data.permissions),
+      settings: parsed.data.settings,
+    };
+  }
+
+  const parsed = PluginUiManifestFileSchema.safeParse(raw);
+  const details = parsed.success
+    ? '"ui.main" is required'
+    : parsed.error.issues.map((issue) => `${issue.path.join('.') || 'ui'}: ${issue.message}`).join('; ');
+  diagnostics.push({
+    severity: 'error',
+    message: `Invalid "ui" manifest: ${details}`,
+  });
+  return undefined;
 }
 
 function readSessionStart(

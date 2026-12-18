@@ -36,6 +36,48 @@ const pluginInterfaceSchema = z.object({
   skillOverrides: z.record(z.string(), pluginInterfaceOverrideSchema).optional(),
 });
 
+const pluginUiKimiPermissionSchema = z.enum([
+  'ui:page',
+  'ui:panel',
+  'ui:session-card',
+  'session:read',
+  'session:write',
+  'session:source',
+  'workspace:read',
+  'workspace:write',
+  'workspace:all',
+  'tools:register',
+  'hooks:register',
+  'commands:register',
+  'mention:register',
+  'process:node',
+]);
+
+const pluginUiPermissionsSchema = z.object({
+  network: z.array(z.string()).optional(),
+  clipboard: z.boolean().optional(),
+  downloads: z.boolean().optional(),
+  media: z.boolean().optional(),
+  openExternal: z.boolean().optional(),
+  kimi: z.array(pluginUiKimiPermissionSchema).optional(),
+});
+
+const pluginUiSettingSchema = z.object({
+  key: z.string(),
+  title: z.string(),
+  description: z.string().optional(),
+  type: z.enum(['string', 'boolean', 'select', 'secret']),
+  default: z.union([z.string(), z.boolean()]).optional(),
+  options: z.array(z.object({ label: z.string(), value: z.string() })).optional(),
+});
+
+const pluginUiManifestSchema = z.object({
+  main: z.string(),
+  entryPath: z.string(),
+  permissions: pluginUiPermissionsSchema.optional(),
+  settings: z.array(pluginUiSettingSchema).optional(),
+});
+
 const hookDefSchema = z.object({
   event: z.enum([
     'PreToolUse',
@@ -58,6 +100,8 @@ const hookDefSchema = z.object({
     'PreCompact',
     'PostCompact',
     'Notification',
+    'PostToolBatch',
+    'CwdChanged',
   ]),
   matcher: z.string().optional(),
   command: z.string().min(1),
@@ -89,6 +133,7 @@ export const pluginManifestSchema = z.object({
   homepage: z.string().optional(),
   license: z.string().optional(),
   skills: z.array(z.string()).optional(),
+  rootSkillFallback: z.boolean().optional(),
   agents: z.array(z.string()).optional(),
   sessionStart: pluginSessionStartSchema.optional(),
   mcpServers: z.record(z.string(), mcpServerConfigSchema).optional(),
@@ -97,6 +142,7 @@ export const pluginManifestSchema = z.object({
   interface: pluginInterfaceSchema.optional(),
   skillInstructions: z.string().optional(),
   systemPrompt: z.string().optional(),
+  ui: pluginUiManifestSchema.optional(),
 });
 
 export const pluginMcpServerInfoSchema = z.object({
@@ -144,6 +190,7 @@ export const pluginSummarySchema = z.object({
   installedAt: z.string(),
   originalSource: z.string().optional(),
   github: pluginGithubMetadataSchema.optional(),
+  ui: pluginUiManifestSchema.optional(),
 });
 
 export const pluginSkillInfoSchema = z.object({
@@ -155,6 +202,7 @@ export const pluginSkillInfoSchema = z.object({
 export const pluginCapabilitiesSchema = z.object({
   skills: z.array(pluginSkillInfoSchema),
   mcpServers: z.array(pluginMcpServerInfoSchema),
+  ui: pluginUiManifestSchema.optional(),
 });
 
 export const pluginInfoSchema = pluginSummarySchema.extend({
@@ -193,7 +241,7 @@ export const pluginCommandDefSchema = z.object({
 });
 
 export const installPluginInputSchema = z.union([
-  z.object({ source: z.string() }).strict(),
+  z.object({ source: z.string(), grantPermissions: z.boolean().optional() }).strict(),
   z
     .object({
       marketplaceId: z.string(),
@@ -201,6 +249,7 @@ export const installPluginInputSchema = z.union([
       expectedSha256: z.string().optional(),
       marketplaceSource: z.string().optional(),
       migrateFrom: z.string().optional(),
+      grantPermissions: z.boolean().optional(),
     })
     .strict(),
 ]);

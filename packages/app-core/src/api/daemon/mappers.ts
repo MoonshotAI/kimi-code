@@ -17,6 +17,10 @@ import type {
   AppPluginMcpServerInfo,
   AppPluginSkillInfo,
   AppPluginSummary,
+  AppPluginUiGovernance,
+  AppPluginUiManifest,
+  AppPluginUiPermissions,
+  AppPluginUiSetting,
   AppProvider,
   AppQueuedInput,
   FsEntry,
@@ -63,10 +67,15 @@ import type {
   WireMcpAuthStatus,
   WireMcpServerLocator,
   WirePluginCapabilities,
+  WirePluginInfo,
   WirePluginMarketplaceEntry,
   WirePluginMcpServerInfo,
   WirePluginSkillInfo,
   WirePluginSummary,
+  WirePluginUiGovernance,
+  WirePluginUiManifest,
+  WirePluginUiPermissions,
+  WirePluginUiSetting,
   WireTaskState,
   WireFsEntry,
   WireImageSource,
@@ -744,7 +753,80 @@ export function toAppCapabilityStatus(wire: WireCapabilityStatus): AppCapability
   };
 }
 
+export function toAppPluginUiPermissions(
+  wire: WirePluginUiPermissions | undefined,
+): AppPluginUiPermissions {
+  if (wire === undefined) return {};
+  return {
+    ...(wire.network !== undefined ? { network: [...wire.network] } : {}),
+    ...(wire.clipboard !== undefined ? { clipboard: wire.clipboard } : {}),
+    ...(wire.downloads !== undefined ? { downloads: wire.downloads } : {}),
+    ...(wire.media !== undefined ? { media: wire.media } : {}),
+    ...(wire.open_external !== undefined ? { openExternal: wire.open_external } : {}),
+    ...(wire.kimi !== undefined ? { kimi: [...wire.kimi] } : {}),
+  };
+}
+
+export function toWirePluginUiPermissions(
+  app: AppPluginUiPermissions | undefined,
+): WirePluginUiPermissions | undefined {
+  if (app === undefined) return undefined;
+  return {
+    ...(app.network !== undefined ? { network: [...app.network] } : {}),
+    ...(app.clipboard !== undefined ? { clipboard: app.clipboard } : {}),
+    ...(app.downloads !== undefined ? { downloads: app.downloads } : {}),
+    ...(app.media !== undefined ? { media: app.media } : {}),
+    ...(app.openExternal !== undefined ? { open_external: app.openExternal } : {}),
+    ...(app.kimi !== undefined ? { kimi: [...app.kimi] } : {}),
+  };
+}
+
+function toAppPluginUiSetting(wire: WirePluginUiSetting): AppPluginUiSetting {
+  return {
+    key: wire.key,
+    title: wire.title,
+    ...(wire.description !== undefined ? { description: wire.description } : {}),
+    type: wire.type,
+    ...(wire.default !== undefined ? { default: wire.default } : {}),
+    ...(wire.options !== undefined
+      ? { options: wire.options.map((opt) => ({ label: opt.label, value: opt.value })) }
+      : {}),
+  };
+}
+
+export function toAppPluginUiManifest(
+  wire: WirePluginUiManifest | undefined,
+): AppPluginUiManifest | undefined {
+  if (wire === undefined) return undefined;
+  return {
+    main: wire.main,
+    entryPath: wire.entry_path,
+    ...(wire.permissions !== undefined
+      ? { permissions: toAppPluginUiPermissions(wire.permissions) }
+      : {}),
+    ...(wire.settings !== undefined
+      ? { settings: wire.settings.map(toAppPluginUiSetting) }
+      : {}),
+  };
+}
+
+export function toAppPluginUiGovernance(wire: WirePluginUiGovernance): AppPluginUiGovernance {
+  return {
+    pluginId: wire.plugin_id,
+    declaredPermissions: toAppPluginUiPermissions(wire.declared_permissions),
+    grantedPermissions: toAppPluginUiPermissions(wire.granted_permissions),
+    pendingPermissions: toAppPluginUiPermissions(wire.pending_permissions),
+    hasPendingPermissions: wire.has_pending_permissions,
+    disabledCapabilities: [...wire.disabled_capabilities],
+    effectivePermissions: toAppPluginUiPermissions(wire.effective_permissions),
+    settingsSchema: wire.settings_schema.map(toAppPluginUiSetting),
+    settings: { ...wire.settings },
+    secretSetKeys: [...wire.secret_set_keys],
+  };
+}
+
 export function toAppPluginSummary(wire: WirePluginSummary): AppPluginSummary {
+  const ui = toAppPluginUiManifest(wire.ui);
   return {
     id: wire.id,
     displayName: wire.display_name,
@@ -766,6 +848,10 @@ export function toAppPluginSummary(wire: WirePluginSummary): AppPluginSummary {
     origin: wire.origin,
     installedAt: wire.installed_at,
     catalogId: wire.catalog_id,
+    ...(ui !== undefined ? { ui } : {}),
+    ...(wire.ui_governance !== undefined
+      ? { uiGovernance: toAppPluginUiGovernance(wire.ui_governance) }
+      : {}),
   };
 }
 
@@ -795,10 +881,19 @@ function toAppPluginMcpServerInfo(wire: WirePluginMcpServerInfo): AppPluginMcpSe
   };
 }
 
-export function toAppPluginCapabilities(wire: WirePluginCapabilities): AppPluginCapabilities {
+export function toAppPluginCapabilities(
+  wire: WirePluginCapabilities | WirePluginInfo,
+): AppPluginCapabilities {
+  const ui = toAppPluginUiManifest(wire.ui);
+  const uiGovernance =
+    'ui_governance' in wire && wire.ui_governance !== undefined
+      ? toAppPluginUiGovernance(wire.ui_governance)
+      : undefined;
   return {
     skills: wire.skills.map(toAppPluginSkillInfo),
     mcpServers: wire.mcp_servers.map(toAppPluginMcpServerInfo),
+    ...(ui !== undefined ? { ui } : {}),
+    ...(uiGovernance !== undefined ? { uiGovernance } : {}),
   };
 }
 

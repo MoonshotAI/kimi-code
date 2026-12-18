@@ -1,11 +1,11 @@
-import { SESSION_LINK_PREFIX } from '@moonshot-ai/app-core/lib';
+import { PLUGIN_LINK_PREFIX, SESSION_LINK_PREFIX, parsePluginDeepLink } from '@moonshot-ai/app-core/lib';
 import { decodeURIComponentOrRaw, encodeWireComponent, escapeLinkDest, escapeLinkText } from './linkCodec';
 import { splitGraphemes, truncateGraphemes } from './graphemes';
 
 export { unescapeLinkText, unescapeRenderedLinkText, unescapeLinkDest } from './linkCodec';
 
 export type AttachmentKind = 'file' | 'folder' | 'image' | 'video';
-export type MentionKind = 'file' | 'folder' | 'skill' | 'session';
+export type MentionKind = 'file' | 'folder' | 'skill' | 'session' | 'plugin';
 
 export interface MentionAttrs {
   kind: MentionKind;
@@ -43,10 +43,18 @@ export function decodeSessionMention(dest: string): string | null {
   return sessionId === '' || sessionId.includes('/') ? null : sessionId;
 }
 
+export function decodePluginMention(dest: string): string | null {
+  if (!dest.startsWith(PLUGIN_LINK_PREFIX)) return null;
+  const parsed = parsePluginDeepLink(dest);
+  if (parsed === null || parsed.itemId === '') return null;
+  return dest;
+}
+
 export function classifyMentionHref(href: string): MentionKind | null {
   if (!href) return null;
   if (href.startsWith(SKILL_LINK_BASE) && href.length > SKILL_LINK_BASE.length) return 'skill';
   if (decodeSessionMention(href) !== null) return 'session';
+  if (decodePluginMention(href) !== null) return 'plugin';
   if (href.startsWith('#')) return null;
   if (href.startsWith('?')) return null;
   if (href.startsWith('//')) return null;
@@ -103,6 +111,12 @@ export function serializeMention(attrs: MentionAttrs): string {
   }
   if (attrs.kind === 'session') {
     return `[${text}](${SESSION_LINK_PREFIX}${encodeWireComponent(attrs.path)})`;
+  }
+  if (attrs.kind === 'plugin') {
+    const dest = attrs.path.startsWith(PLUGIN_LINK_PREFIX)
+      ? attrs.path
+      : `${PLUGIN_LINK_PREFIX}${attrs.path}`;
+    return `[${text}](${/\s/.test(dest) ? `<${dest}>` : dest})`;
   }
   if (attrs.rawDest !== undefined) return `[${text}](${/\s/.test(attrs.rawDest) ? `<${attrs.rawDest}>` : attrs.rawDest})`;
   const path = attrs.kind === 'folder' && !attrs.path.endsWith('/') && !attrs.path.endsWith('\\') ? `${attrs.path}/` : attrs.path;

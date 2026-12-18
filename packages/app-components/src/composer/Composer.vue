@@ -85,6 +85,7 @@ import {
 } from '@moonshot-ai/app-core/lib';
 import { openAgentSettings, openHostSettings, useInlineSlashTrigger, useInputHistory, useIsMobile, useRunningSendMode, useSlashMenu, useWorkspaceFiles, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import { useMentionMenu, type MentionEntry } from '@moonshot-ai/app-client/composables';
+import { useUiPlugins } from '@moonshot-ai/app-client/plugins';
 import { useComposerDraft } from '@moonshot-ai/app-client/composables';
 import { useAttachmentUpload, usePasteImageAutoMention } from '@moonshot-ai/app-client/composables';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
@@ -955,6 +956,18 @@ function insertMentionEntry(entry: MentionEntry, range: { start: number; end: nu
 }
 
 const { inlineSlashTrigger } = useInlineSlashTrigger();
+const {
+  slashCommands: pluginSlashCommands,
+  mentionSources: pluginMentionSources,
+  findSlashCommand: findPluginSlashCommand,
+  runSlashCommand: runPluginSlashCommand,
+  searchMentionSource: searchPluginMentionSource,
+} = useUiPlugins();
+
+const mergedExtraBuiltinCommands = computed<readonly SlashCommand[]>(() => [
+  ...(props.extraBuiltinCommands ?? []),
+  ...pluginSlashCommands.value,
+]);
 
 const {
   open: slashOpen,
@@ -978,8 +991,21 @@ const {
   inlineSlashEnabled: () => inlineSlashTrigger.value,
   insertSkillMention: insertMentionEntry,
   replaceText: (value, range) => editor?.replaceTextRange(range, value),
-  beforeExecute: (cmd) => props.sessionSubmitBlockedReason === undefined || !commandNeedsProjectTrust(cmd),
+  extraBuiltins: () => mergedExtraBuiltinCommands.value,
+  beforeExecute: (cmd) =>
+    findPluginSlashCommand(cmd) !== undefined ||
+    props.sessionSubmitBlockedReason === undefined ||
+    !commandNeedsProjectTrust(cmd),
   emitCommand: (cmd) => {
+    if (findPluginSlashCommand(cmd) !== undefined) {
+      void runPluginSlashCommand(cmd).catch((error: unknown) => {
+        client.notify({
+          severity: 'warning',
+          title: error instanceof Error ? error.message : String(error),
+        });
+      });
+      return;
+    }
     if (cmd === '/plan') {
       armPlanMode();
       return;
@@ -1001,7 +1027,6 @@ const {
   historyPush: (entry) => history.push(entry),
   clearDraft,
   towerEnabled: () => towerEnabled.value,
-  extraBuiltins: () => props.extraBuiltinCommands,
   resolveDesc: (item) => (item.isSkill ? item.desc : t(item.desc)),
 });
 
@@ -1023,6 +1048,8 @@ const {
   loading: mentionLoading,
   query: mentionQuery,
   sessionMenuOpen: mentionSessionMenuOpen,
+  pluginSubmenuSource: mentionPluginSubmenu,
+  submenuOpen: mentionSubmenuOpen,
   update: updateMentionMenu,
   close: closeMentionMenu,
   dismiss: dismissMentionMenu,
@@ -1038,6 +1065,8 @@ const {
   skills: () => skills.value,
   sessions: () => client.sessionMentionCandidates.value,
   searchSessions: client.searchSessionMentions,
+  pluginSources: () => pluginMentionSources.value,
+  searchPluginSource: searchPluginMentionSource,
   attachments: () => attachmentMentionCandidates.value,
   browsers: () => browserCaptures.value.map((capture) => ({
     captureId: capture.id, label: capture.label, title: capture.page.title, url: capture.page.url,
@@ -1052,7 +1081,10 @@ const {
   },
 });
 
-const mentionSubmenuTitle = computed(() => (mentionSessionMenuOpen.value ? t('mention.sessions') : undefined));
+const mentionSubmenuTitle = computed(() =>
+  mentionPluginSubmenu.value?.title ??
+  (mentionSessionMenuOpen.value ? t('mention.sessions') : undefined),
+);
 
 const slashSheetQuery = computed<string>({
   get: () => slashQuery.value,
@@ -1861,11 +1893,14 @@ function isBlockedByProjectTrust(decision: SubmitDecision): boolean {
 
 const canSend = computed(() => {
   if (props.submitDisabled === true) return false;
+  const trimmed = text.value.trim();
+  if (!isSideChat.value && findPluginSlashCommand(trimmed) !== undefined) {
+    return true;
+  }
   if (props.sessionSubmitBlockedReason !== undefined) {
     const decision = currentSubmitDecision();
     return decision.kind !== 'noop' && !isBlockedByProjectTrust(decision);
   }
-  const trimmed = text.value.trim();
   const assembly = submitAssembly();
   const blocked = pillGate.value.uploading || pillGate.value.errored || pillGate.value.missing;
   if (isSideChat.value) return (trimmed !== '' || assembly.promptAttachments.length > 0) && !blocked;
@@ -1946,7 +1981,27 @@ function dispatchBuiltinCommand(
   emit('command', { cmd: decision.cmd, attachments: [], restoreText: decision.restoreText, restoreEntries, snapshot, editText: decision.editText });
 }
 
+function executeInstantPluginCommandIfMatched(): boolean {
+  if (isSideChat.value) return false;
+  const trimmed = text.value.trim();
+  if (findPluginSlashCommand(trimmed) === undefined) return false;
+  const snapshot = editor?.getSnapshot();
+  history.push(trimmed, snapshot);
+  historyEntrySnapshot = null;
+  const restorePills = preserveAttachmentPills();
+  resetAfterDispatch(preserveDispatchPolicy);
+  restorePills();
+  void runPluginSlashCommand(trimmed).catch((error: unknown) => {
+    client.notify({
+      severity: 'warning',
+      title: error instanceof Error ? error.message : String(error),
+    });
+  });
+  return true;
+}
+
 function handleRunningSend(delivery: 'steer' | 'queue'): void {
+  if (executeInstantPluginCommandIfMatched()) return;
   if (sending.value) return;
   const decision = currentSubmitDecision();
   const isCompact = decision.kind === 'builtin-command' && (decision.cmd === '/compact' || decision.cmd.startsWith('/compact '));
@@ -1988,6 +2043,7 @@ function handleQueue(): void {
 }
 
 function handleSubmit(): void {
+  if (executeInstantPluginCommandIfMatched()) return;
   const decision = currentSubmitDecision();
   if (decision.kind === 'noop' || isBlockedByProjectTrust(decision)) return;
   if (decision.kind === 'invalid-command') {
@@ -2207,7 +2263,7 @@ function handleKeydown(e: KeyboardEvent): boolean {
       dismissMentionMenu();
       return true;
     }
-    if (e.key === 'Backspace' && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && mentionSessionMenuOpen.value && getMentionToken()?.token === '') {
+    if (e.key === 'Backspace' && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && mentionSubmenuOpen.value && getMentionToken()?.token === '') {
       e.preventDefault();
       leaveMentionSessionMenu();
       return true;
@@ -2458,7 +2514,15 @@ function rememberInHistory(text: string, snapshot?: ComposerDocumentSnapshot): v
   history.push(text, snapshot);
 }
 
-defineExpose({ loadForEdit, rememberInHistory, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => { if (!dropdownOpen.value) toggleDropdown(targetSid); }, closeOverlays, anyPopupOpen, isEmpty, clearAfterDispatch });
+function fillDraft(value: string, mode: 'replace' | 'append' = 'replace'): void {
+  const next =
+    mode === 'append' && text.value.length > 0
+      ? `${text.value}${text.value.endsWith(' ') || text.value.endsWith('\n') ? '' : ' '}${value}`
+      : value;
+  loadForEdit(next);
+}
+
+defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => { if (!dropdownOpen.value) toggleDropdown(targetSid); }, closeOverlays, anyPopupOpen, isEmpty, clearAfterDispatch });
 
 function hasAnyToolbarMenuOpen(): boolean {
   return dropdownOpen.value || permDropdownOpen.value || ctxCardOpen.value || addMenuOpen.value;

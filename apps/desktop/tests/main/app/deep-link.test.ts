@@ -344,6 +344,60 @@ describe('session deep links', () => {
   });
 });
 
+describe('plugin deep links and OAuth callback redaction', () => {
+  it.each([
+    'kimi-code://plugins/acme-board',
+    'kimi-code://plugins/acme-board/tasks/42',
+    'KIMI-CODE://PLUGINS/canvas-studio/board?tab=overview',
+    'kimi-code://plugins/acme-board/oauth/callback?code=secret_oauth_code_123&state=csrf_token_456',
+  ])('routes %s to openPluginDeepLink and redacts query secrets from logs', (url) => {
+    const show = vi.fn();
+    const auth = vi.fn();
+    const openWorkspace = vi.fn();
+    const openSession = vi.fn();
+    const openPrPreview = vi.fn();
+    const openPlugin = vi.fn();
+
+    expect(isKnownDeepLink(url)).toBe(true);
+    handleDeepLink(url, show, auth, openWorkspace, openSession, openPrPreview, openPlugin);
+
+    expect(show).toHaveBeenCalledOnce();
+    expect(openPlugin).toHaveBeenCalledExactlyOnceWith(url);
+    expect(show.mock.invocationCallOrder[0]).toBeLessThan(openPlugin.mock.invocationCallOrder[0]!);
+    expect(auth).not.toHaveBeenCalled();
+    expect(openWorkspace).not.toHaveBeenCalled();
+    expect(openSession).not.toHaveBeenCalled();
+    expect(openPrPreview).not.toHaveBeenCalled();
+
+    const loggedLines = [
+      ...mocks.log.info.mock.calls.flat(),
+      ...mocks.log.warn.mock.calls.flat(),
+      ...mocks.log.error.mock.calls.flat(),
+    ].join('\n');
+    expect(loggedLines).not.toContain('secret_oauth_code_123');
+    expect(loggedLines).not.toContain('csrf_token_456');
+  });
+
+  it.each([
+    'kimi-code://plugins',
+    'kimi-code://plugins/',
+    'kimi-code://plugins//acme-board',
+    'kimi-code://plugins/../acme-board',
+    'kimi-code://plugins/acme-board/../secret',
+    'kimi-code://plugins/-invalid-start/path',
+    'kimi-code://plugins/acme-board/path#fragment',
+    'kimi-code://user@plugins/acme-board/path',
+    'kimi-code-canary://plugins/acme-board/path',
+  ])('rejects malformed plugin deep link: %s', (url) => {
+    const show = vi.fn();
+    const openPlugin = vi.fn();
+    expect(isKnownDeepLink(url)).toBe(false);
+    handleDeepLink(url, show, vi.fn(), vi.fn(), vi.fn(), vi.fn(), openPlugin);
+    expect(show).not.toHaveBeenCalled();
+    expect(openPlugin).not.toHaveBeenCalled();
+  });
+});
+
 describe('canary PR preview deep links', () => {
   it.each([
     ['kimi-code-canary://pr-preview/6054', 6054],

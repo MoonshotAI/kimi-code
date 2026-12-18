@@ -11,15 +11,21 @@ export interface CreateKimiWebApiDeps {
 }
 
 export function createKimiWebApi(deps: CreateKimiWebApiDeps): KimiWebApi {
-  const clientFor = (origin: string, includeHosts = false): DaemonKimiWebApi =>
+  const clientFor = (
+    origin: string,
+    includeHosts = false,
+    credentialStore: CredentialStore = deps.credentialStore,
+  ): DaemonKimiWebApi =>
     new DaemonKimiWebApi({
       origin,
       identity: deps.identity,
       tracer: deps.tracer,
-      credentialStore: deps.credentialStore,
+      credentialStore,
       includeHosts,
     });
-  return new HostRouter(clientFor(deps.origin, true), (hostId) =>
-    clientFor(`${deps.origin}/api/v1/hosts/${encodeURIComponent(hostId)}/proxy`),
+  return new HostRouter(
+    clientFor(deps.origin, true),
+    (hostId) => clientFor(`${deps.origin}/api/v1/hosts/${encodeURIComponent(hostId)}/proxy`),
+    (origin, credentialStore) => clientFor(origin, false, credentialStore),
   ).createApi();
 }

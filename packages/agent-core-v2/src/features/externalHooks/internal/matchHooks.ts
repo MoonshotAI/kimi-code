@@ -169,6 +169,18 @@ export function hookExecutionError(hook: HookDef, result: HookResult): string | 
   return undefined;
 }
 
+export function matchesHookPattern(pattern: string, value: string): boolean {
+  return matches(pattern, value);
+}
+
+export function extractMatcherValueText(value: HookMatcherValue | undefined): string {
+  return matcherValueText(value);
+}
+
+export function formatHookInputData(input: Record<string, unknown>): Record<string, unknown> {
+  return toHookInputData(input);
+}
+
 function matches(pattern: string, value: string): boolean {
   if (pattern.length === 0) return true;
   try {

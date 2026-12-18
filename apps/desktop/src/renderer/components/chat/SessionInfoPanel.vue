@@ -3,6 +3,7 @@ import { computed, onScopeDispose, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useContextInspector } from '@moonshot-ai/app-core/composables';
 import { sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { SessionInfoPluginCards } from '@moonshot-ai/app-components';
 import { sessionWorktreeDisplay, type CompactPhase } from '@moonshot-ai/app-components/support';
 import { useSessionInfo, useWorkspaceViews, type PanelTab } from '@moonshot-ai/app-client/composables';
 import type { PanelLauncherType } from '@moonshot-ai/app-client/panel';
@@ -163,6 +164,7 @@ watch(
         @compact="emit('compact')"
         @cancel-compact="emit('cancelCompact')"
       />
+      <SessionInfoPluginCards />
       <SessionInfoTabs
         :tabs="tabs"
         :available="available"
@@ -200,14 +202,16 @@ watch(
   box-shadow: var(--shadow-menu, var(--shadow-sm));
 }
 .si-folders { position: relative; min-height: 0; padding: var(--space-3) 0 var(--space-4); }
-.si-folders::after,
-.session-info :deep(.si-context:has(+ .sit .sit-section))::after {
-  content: "";
-  position: absolute;
-  right: var(--space-4);
-  bottom: 0;
-  left: var(--space-4);
-  height: var(--p-hairline);
-  background: var(--color-line);
-}
+  .si-folders::after,
+  .session-info :deep(.si-context:has(+ .sit .sit-section))::after,
+  .session-info :deep(.si-context:has(+ .sipc))::after,
+  .session-info :deep(.sipc:has(+ .sit .sit-section) > .sipc-section:last-child)::after {
+    content: "";
+    position: absolute;
+    right: var(--space-4);
+    bottom: 0;
+    left: var(--space-4);
+    height: var(--p-hairline);
+    background: var(--color-line);
+  }
 </style>

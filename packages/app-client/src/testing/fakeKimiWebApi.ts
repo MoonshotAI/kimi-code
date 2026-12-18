@@ -95,12 +95,25 @@ function emptyDaemon(): KimiWebApi {
     installCapability: () => notScripted('installCapability'),
     requestCapabilityPermissions: () => notScripted('requestCapabilityPermissions'),
     listPlugins: async () => [],
+    listPluginsState: async () => ({ plugins: [], uiPluginsEnabled: false }),
     getPluginInfo: () => notScripted('getPluginInfo'),
     previewPlugin: () => notScripted('previewPlugin'),
     listPluginMarketplace: async () => [],
     installPlugin: () => notScripted('installPlugin'),
     setPluginEnabled: () => notScripted('setPluginEnabled'),
     removePlugin: () => notScripted('removePlugin'),
+    getPluginGovernance: () => notScripted('getPluginGovernance'),
+    updatePluginGovernance: () => notScripted('updatePluginGovernance'),
+    updatePluginSettings: () => notScripted('updatePluginSettings'),
+    resolvePluginSettings: () => notScripted('resolvePluginSettings'),
+    listPluginKvKeys: async (pluginId) => ({ namespace: `ext:${pluginId}`, keys: [] }),
+    getPluginKvValue: async (_pluginId, key) => ({ key, value: null }),
+    setPluginKvValue: async () => ({ ok: true }),
+    deletePluginKvValue: async () => ({ ok: true }),
+    callPluginMcpTool: () => notScripted('callPluginMcpTool'),
+    pluginNetFetch: () => notScripted('pluginNetFetch'),
+    getPluginAssetUrl: (assetToken, assetPath) =>
+      `http://localhost/api/v1/plugin-assets/${encodeURIComponent(assetToken)}/${assetPath.replace(/^\/+/, '')}`,
     getMcpAuthStatuses: async () => [],
     inspectMcpAuthStatuses: async () => [],
     beginMcpAuth: () => notScripted('beginMcpAuth'),
@@ -205,7 +218,16 @@ function emptyDaemon(): KimiWebApi {
 export function createFakeKimiWebApi(scripted: Partial<KimiWebApi & HostRoutingControls> = {}): KimiWebApi {
   const daemon = emptyDaemon();
   return new Proxy(scripted as KimiWebApi, {
-    get: (target, key, receiver): unknown => (key in target ? Reflect.get(target, key, receiver) : Reflect.get(daemon, key)),
+    get: (target, key, receiver): unknown => {
+      if (key in target) return Reflect.get(target, key, receiver);
+      if (key === 'listPluginsState' && 'listPlugins' in target && typeof target.listPlugins === 'function') {
+        return async () => ({
+          plugins: await target.listPlugins(),
+          uiPluginsEnabled: false,
+        });
+      }
+      return Reflect.get(daemon, key);
+    },
     has: (target, key) => key in target || key in daemon,
   });
 }

@@ -2,8 +2,15 @@
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Dialog, Input } from '@moonshot-ai/app-ui';
-import { CUSTOM_INSTALL_ROW_ID, usePlugins } from '@moonshot-ai/app-client/composables';
+import {
+  canPickLocalPluginDirectory,
+  CUSTOM_INSTALL_ROW_ID,
+  pickLocalPluginDirectory,
+  usePlugins,
+} from '@moonshot-ai/app-client/composables';
+import type { AppPluginSummary, AppPluginUiPermissions } from '@moonshot-ai/app-core/api';
 import { pluginErrorMessage } from './pluginErrorMessage';
+import PluginPermissionDialog from './PluginPermissionDialog.vue';
 
 defineProps<{ open: boolean }>();
 
@@ -13,20 +20,79 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
-const { state, installSource, busyKey } = usePlugins();
+const { state, installSource, remove, busyKey } = usePlugins();
 
 const source = ref('');
+const canBrowseFolder = canPickLocalPluginDirectory();
 const busy = computed(() => state.busy[busyKey(CUSTOM_INSTALL_ROW_ID, 'install')] === true);
 const error = computed(() => pluginErrorMessage(state.rowErrors[CUSTOM_INSTALL_ROW_ID], t));
+
+const pendingConfirm = ref<{
+  source: string;
+  installed: AppPluginSummary;
+  wasPreviouslyInstalled: boolean;
+  permissions: AppPluginUiPermissions;
+} | null>(null);
+
+async function browseLocalFolder(): Promise<void> {
+  if (busy.value) return;
+  const picked = await pickLocalPluginDirectory(t('settings.plugins.customInstall'));
+  if (picked) {
+    source.value = picked;
+  }
+}
 
 async function submit(): Promise<void> {
   const value = source.value.trim();
   if (value === '' || busy.value) return;
-  await installSource(value);
+  if (!state.uiPluginsEnabled) {
+    await installSource(value);
+    if (state.rowErrors[CUSTOM_INSTALL_ROW_ID] === undefined) {
+      source.value = '';
+      emit('installed');
+    }
+    return;
+  }
+  const preExistingIds = new Set(state.installed.map((item) => item.id));
+  const installed = await installSource(value, { grantPermissions: false });
+  if (installed === undefined || state.rowErrors[CUSTOM_INSTALL_ROW_ID] !== undefined) {
+    return;
+  }
+  const pending = installed.uiGovernance?.pendingPermissions;
+  if (installed.uiGovernance?.hasPendingPermissions && pending !== undefined) {
+    pendingConfirm.value = {
+      source: value,
+      installed,
+      wasPreviouslyInstalled: preExistingIds.has(installed.id),
+      permissions: pending,
+    };
+    return;
+  }
+  source.value = '';
+  emit('installed');
+}
+
+async function confirmPermissions(): Promise<void> {
+  const pending = pendingConfirm.value;
+  if (!pending) return;
+  await installSource(pending.source, { grantPermissions: true });
+  pendingConfirm.value = null;
   if (state.rowErrors[CUSTOM_INSTALL_ROW_ID] === undefined) {
     source.value = '';
     emit('installed');
   }
+}
+
+async function cancelPermissions(): Promise<void> {
+  const pending = pendingConfirm.value;
+  pendingConfirm.value = null;
+  if (!pending) return;
+  if (!pending.wasPreviouslyInstalled) {
+    await remove(pending.installed.id);
+    return;
+  }
+  source.value = '';
+  emit('installed');
 }
 </script>
 
@@ -37,18 +103,31 @@ async function submit(): Promise<void> {
     :title="t('settings.plugins.customInstall')"
     size="md"
     initial-focus="input"
-    :close-on-overlay="!busy"
-    :close-on-esc="!busy"
+    :close-on-overlay="!busy && pendingConfirm === null"
+    :close-on-esc="!busy && pendingConfirm === null"
     :hide-close="busy"
     @close="emit('close')"
   >
     <form id="plugin-custom-install-form" class="pp-custom-form" @submit.prevent="submit">
-      <Input
-        v-model="source"
-        :disabled="busy"
-        :placeholder="t('settings.plugins.customInstallPlaceholder')"
-        :aria-label="t('settings.plugins.customInstall')"
-      />
+      <div class="pp-input-row">
+        <Input
+          v-model="source"
+          :disabled="busy"
+          :placeholder="t('settings.plugins.customInstallPlaceholder')"
+          :aria-label="t('settings.plugins.customInstall')"
+        />
+        <Button
+          v-if="canBrowseFolder"
+          type="button"
+          variant="secondary"
+          size="sm"
+          class="pp-browse-btn"
+          :disabled="busy"
+          @click="browseLocalFolder"
+        >
+          {{ t('settings.plugins.browseFolder') }}
+        </Button>
+      </div>
       <p class="pp-custom-hint">{{ t('settings.plugins.customInstallHint') }}</p>
       <p v-if="error" class="pp-error" role="alert">{{ error }}</p>
     </form>
@@ -67,6 +146,15 @@ async function submit(): Promise<void> {
       </Button>
     </template>
   </Dialog>
+
+  <PluginPermissionDialog
+    :open="pendingConfirm !== null"
+    :plugin-name="pendingConfirm?.installed.displayName ?? ''"
+    :permissions="pendingConfirm?.permissions"
+    :loading="busy"
+    @confirm="confirmPermissions"
+    @cancel="cancelPermissions"
+  />
 </template>
 
 <style scoped>
@@ -74,6 +162,16 @@ async function submit(): Promise<void> {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+}
+
+.pp-input-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.pp-browse-btn {
+  flex: none;
 }
 
 .pp-custom-hint,
