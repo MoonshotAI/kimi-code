@@ -1,4 +1,5 @@
 import { Text, type Component, type Focusable, type Terminal } from '@moonshot-ai/pi-tui';
+import { DOM_ELEMENT } from '@moonshot-ai/pi-tui/dom';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import { expect, vi } from 'vitest';
 
@@ -134,6 +135,36 @@ export async function expectSameBothWays<TPicked>(
     before.state.ui.stop();
     after.state.ui.stop();
   }
+}
+
+export function expectElementsSameAsLines<TPicked>(
+  make: (record: (value: TPicked) => void) => Shown,
+  steps: readonly Step[] = [],
+  options: ParityOptions = {},
+): Promise<readonly TPicked[]> {
+  return expectSameBothWays<TPicked>(
+    (record, linesOnly) => {
+      const shown = make(record);
+      if (linesOnly) return asLines(shown);
+      expect(DOM_ELEMENT in shown, 'drawn as elements').toBe(true);
+      return shown;
+    },
+    steps,
+    options,
+  );
+}
+
+export async function copyRows(screen: Screen, copies: readonly string[], from: string, through: string): Promise<string> {
+  const rows = screen.vt.getViewport();
+  const top = rows.findIndex((row) => row.includes(from));
+  const below = rows.findIndex((row, index) => index >= top && row.includes(through)) + 1;
+  if (top < 0 || below === 0) throw new Error(`no "${from}" above "${through}" on the screen:\n${rows.join('\n')}`);
+  screen.vt.sendInput(`\u001B[<0;${String(rows[top]!.indexOf(from) + 1)};${String(top + 1)}M`);
+  screen.vt.sendInput(`\u001B[<32;1;${String(below + 1)}M`);
+  screen.vt.sendInput(`\u001B[<0;1;${String(below + 1)}m`);
+  const before = copies.length;
+  for (let frame = 0; frame < 20 && copies.length === before; frame++) await screen.vt.waitForRender();
+  return copies.at(-1) ?? '';
 }
 
 export const key =
