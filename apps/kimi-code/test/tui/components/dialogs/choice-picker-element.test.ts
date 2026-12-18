@@ -107,7 +107,7 @@ function lines(picker: ChoicePickerComponent): Component & Focusable {
 
 function cells(vt: VirtualTerminal): string[] {
   return Array.from({ length: HEIGHT }, (_, y) =>
-    Array.from({ length: WIDTH }, (_, x) => {
+    Array.from({ length: vt.columns }, (_, x) => {
       const cell = vt.getCell(x, y);
       if (cell.chars.trim() === '' && !cell.underline && !cell.inverse) return ` /${cell.bg}`;
       return `${cell.chars}${cell.fg}/${cell.bg}${cell.bold ? 'b' : ''}${cell.dim ? 'd' : ''}${cell.italic ? 'i' : ''}${cell.underline ? 'u' : ''}${cell.inverse ? 'r' : ''}`;
