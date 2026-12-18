@@ -1,10 +1,12 @@
 import { isViewportTUI, Text, type Terminal, type TUI } from '@moonshot-ai/pi-tui';
+import { TextBlock, themeColor, type Element } from '@moonshot-ai/pi-tui/dom';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import chalk from 'chalk';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { SlashCommandHost } from '#/tui/commands/dispatch';
 import { showMcpServers } from '#/tui/commands/info';
+import { mcpReportContent, statusReportContent, usageReportContent } from '#/tui/components/dialogs/report-content';
 import { ReportDialog } from '#/tui/components/dialogs/report-dialog';
 import { UsagePanelComponent } from '#/tui/components/messages/usage-panel';
 import { createTUIState } from '#/tui/kimi-tui';
@@ -16,7 +18,17 @@ import type { AppState } from '#/tui/types';
 const WIDTH = 70;
 const HEIGHT = 20;
 
-function appState(fullscreen: boolean): AppState {
+const copies = vi.hoisted(() => [] as string[]);
+
+vi.mock('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('#/utils/clipboard/clipboard-text')>()),
+  copyTextToClipboard: async (text: string) => {
+    copies.push(text);
+    return 'native' as const;
+  },
+}));
+
+function appState(fullscreen: boolean, copyOnSelect: boolean): AppState {
   return {
     model: 'test-model',
     workDir: '/tmp/kimi-test',
@@ -47,17 +59,17 @@ function appState(fullscreen: boolean): AppState {
     sessionTitle: null,
     mcpServersSummary: null,
     tuiMode: fullscreen ? 'fullscreen' : 'regular',
-    copyOnSelect: false,
+    copyOnSelect,
   };
 }
 
-async function start(fullscreen = true) {
+async function start(fullscreen = true, { height = HEIGHT, copyOnSelect = false } = {}) {
   const state = createTUIState({
-    initialAppState: appState(fullscreen),
+    initialAppState: appState(fullscreen, copyOnSelect),
     startup: { continueLast: false, yolo: false, auto: false, plan: false },
     tuiDom: true,
   });
-  const vt = new VirtualTerminal(WIDTH, HEIGHT);
+  const vt = new VirtualTerminal(WIDTH, height);
   (state.ui as { terminal: Terminal }).terminal = vt;
   mountFooter(state);
   state.editorContainer.addChild(state.editor);
@@ -101,8 +113,12 @@ function pointer(vt: VirtualTerminal, code: number, x: number, y: number, final:
   vt.sendInput(`\u001B[<${code};${x + 1};${y + 1}${final}`);
 }
 
-function report(lines: number): () => readonly string[] {
-  return () => Array.from({ length: lines }, (_, index) => currentTheme.fg('text', `report line ${index}`));
+function report(lines: number): () => readonly Element[] {
+  return () => {
+    const block = new TextBlock(Array.from({ length: lines }, (_, index) => `report line ${index}`).join('\n'));
+    block.style.color = themeColor('text');
+    return [block];
+  };
 }
 
 function hasSelection(ui: TUI): boolean {
@@ -123,6 +139,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
+  copies.length = 0;
   chalk.level = chalkLevel;
   currentTheme.setPalette(darkColors);
 });
@@ -324,6 +342,155 @@ describe('ReportDialog', () => {
     expect(cell(top.x, top.y).fg).toBe(hex(lightColors.primary));
     const text = find(rows(vt), 'report line 0');
     expect(cell(text.x, text.y).fg).toBe(hex(lightColors.text));
+    state.ui.stop();
+  });
+});
+
+describe('report content', () => {
+  const NOW = Date.parse('2026-12-18T04:00:00Z');
+  const inSeconds = (seconds: number) => new Date(NOW + seconds * 1000).toISOString();
+  const FIVE_HOURS = { name: '5h limit', usedRatio: 0.2, resetAt: inSeconds(4 * 3600 + 12 * 60) };
+  const WEEKLY = {
+    name: 'Weekly limit',
+    usedRatio: 0.62,
+    resetAt: inSeconds(6 * 86400 + 3 * 3600),
+    breakdown: { kimiRatio: 0.2, codeRatio: 0.42 },
+  };
+  const STATUS = {
+    version: '1.42.0',
+    model: 'kimi-k3',
+    workDir: '/work/kimi',
+    sessionId: 'sess-42',
+    sessionTitle: null,
+    thinkingEffort: 'high',
+    permissionMode: 'manual',
+    planMode: false,
+    towerMode: false,
+    towerAvailable: false,
+    contextUsage: 0.12,
+    contextTokens: 30_720,
+    maxContextTokens: 256_000,
+    availableModels: {},
+    managedUsage: { rows: [FIVE_HOURS] },
+  } as const;
+
+  async function show(title: string, build: () => readonly Element[], options: { copyOnSelect?: boolean } = {}) {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+    const shown = await start(true, { height: 40, ...options });
+    new ReportDialog(shown.state.ui as never, shown.state, title, build).open();
+    const screen = await settle(shown.vt, shows(`╭─ ${title} `));
+    return { ...shown, screen };
+  }
+
+  function inside(screen: readonly string[]): string[] {
+    const top = screen.findIndex((row) => row.includes('╭─ '));
+    const bottom = screen.findIndex((row, y) => y > top && row.includes('╰'));
+    const left = screen[top]!.indexOf('╭');
+    const right = screen[top]!.lastIndexOf('╮');
+    return screen.slice(top + 1, bottom).map((row) => row.slice(left + 3, right).trimEnd());
+  }
+
+  it('puts each plan limit on rows of its own: the name, the bar with the share, then the reset time', async () => {
+    const { state, screen } = await show('Usage', () =>
+      usageReportContent({ contextUsage: 0, contextTokens: 0, maxContextTokens: 0, managedUsage: { rows: [FIVE_HOURS, WEEKLY] } }),
+    );
+    expect(inside(screen)).toEqual([
+      '',
+      'Session usage',
+      '  No token usage recorded yet.',
+      '',
+      'Plan usage',
+      '  5h limit',
+      '  ████░░░░░░░░░░░░░░░░  20% used',
+      '  Resets in 4h 12m',
+      '',
+      '  Weekly limit',
+      '  ████████████░░░░░░░░  62% used',
+      '  kimi 20% · code 42%',
+      '  Resets in 6d 3h',
+      '',
+    ]);
+    state.ui.stop();
+  });
+
+  it('copies and highlights only the text of a report: no bars, no logo, no indent, and a tab between columns', async () => {
+    const { state, vt, screen } = await show('Status', () => statusReportContent(STATUS as never), { copyOnSelect: true });
+    const logo = find(screen, '>_ Kimi Code');
+    const end = find(screen, 'Resets in 4h 12m');
+    pointer(vt, 0, logo.x, logo.y, 'M');
+    pointer(vt, 32, end.x + 'Resets in 4h 12m'.length, end.y, 'M');
+    pointer(vt, 0, end.x + 'Resets in 4h 12m'.length, end.y, 'm');
+    await settle(vt, () => copies.length > 0);
+    expect(copies).toEqual([
+      [
+        'Kimi Code (v1.42.0)',
+        '',
+        'Model\tkimi-k3 (thinking high)',
+        'Directory\t/work/kimi',
+        'Permissions\tAlways Ask',
+        'Plan mode\toff',
+        'Session\tsess-42',
+        '',
+        'Context window',
+        '12%  (30k / 250k)',
+        '',
+        'Plan usage',
+        '5h limit',
+        '20% used',
+        'Resets in 4h 12m',
+      ].join('\n'),
+    ]);
+    const top = screen.findIndex((row) => row.includes('╭─ Status '));
+    const bottom = screen.findIndex((row, y) => y > top && row.includes('╰'));
+    const left = screen[top]!.indexOf('╭');
+    const right = screen[top]!.lastIndexOf('╮');
+    const highlighted = screen
+      .slice(top + 1, bottom)
+      .map((_, offset) =>
+        Array.from({ length: right - left - 1 }, (_, x) => vt.getCell(left + 1 + x, top + 1 + offset))
+          .filter((cell) => cell.inverse)
+          .map((cell) => cell.chars)
+          .join(''),
+      )
+      .filter((row) => row !== '');
+    expect(highlighted.slice(0, 3)).toEqual(['Kimi Code (v1.42.0)', 'Modelkimi-k3 (thinking high)', 'Directory/work/kimi']);
+    expect(highlighted.join('')).not.toMatch(/[█░]|>_/);
+    state.ui.stop();
+  });
+
+  it('wraps a status value too long for its row under the value column, and copies it whole', async () => {
+    const workDir = `/work/${'nested/'.repeat(12)}project`;
+    const { state, screen } = await show('Status', () => statusReportContent({ ...STATUS, workDir } as never));
+    const rows = inside(screen);
+    const first = rows.findIndex((row) => row.startsWith('  Directory'));
+    const valueColumn = rows[first]!.indexOf('/work/');
+    const continued = rows.slice(first + 1).findIndex((row) => !row.startsWith(' '.repeat(valueColumn)));
+    const wrapped = rows.slice(first, first + 1 + continued).map((row) => row.slice(valueColumn));
+    expect(continued).toBeGreaterThan(0);
+    expect(wrapped.join('')).toBe(workDir);
+    state.ui.stop();
+  });
+
+  it('wraps a long MCP error under its server instead of cutting it', async () => {
+    const error = 'Timed out after 30000ms while waiting for the server to answer the initialize request';
+    const { state, screen } = await show('MCP (2)', () =>
+      mcpReportContent({
+        servers: [
+          { name: 'github', status: 'connected', transport: 'stdio', toolCount: 12 },
+          { name: 'linear', status: 'failed', transport: 'http', toolCount: 0, error },
+        ],
+      } as never),
+    );
+    const rows = inside(screen);
+    expect(rows.slice(1, 5)).toEqual([
+      'Servers',
+      '  Name    Status     Transport  Tools',
+      '  linear  failed     http       0 tools',
+      expect.stringMatching(/^ {4}error: Timed out/),
+    ]);
+    expect(rows.join(' ').replaceAll(/\s+/g, ' ')).toContain(`error: ${error}`);
+    expect(rows.join('')).not.toContain('…');
     state.ui.stop();
   });
 });

@@ -8,14 +8,13 @@ import {
 import {
   Dialog,
   ScrollView,
-  spansFromAnsi,
   TextBlock,
   themeColor,
   withAlpha,
+  type Element,
   type TextBlockStyle,
 } from '@moonshot-ai/pi-tui/dom';
 
-import { currentTheme, type ColorPalette } from '#/tui/theme';
 import type { TUIState } from '#/tui/tui-state';
 
 const MIN_WIDTH = 48;
@@ -43,12 +42,11 @@ export class ReportDialog implements Component, Focusable {
   readonly capturesViewportInput = true;
   private readonly host: TuiDomScreen;
   private readonly state: Pick<TUIState, 'activeDialog'>;
-  private readonly buildLines: () => readonly string[];
+  private readonly build: () => readonly Element[];
   private readonly dialog = new Dialog();
   private readonly view = new ScrollView();
   private readonly footer = new TextBlock('');
   private readonly closeButton = new TextBlock(' Esc ');
-  private palette: ColorPalette | undefined;
   private previousFocus: Component | null = null;
   private disposeEffect: (() => void) | undefined;
 
@@ -56,15 +54,16 @@ export class ReportDialog implements Component, Focusable {
     host: TuiDomScreen,
     state: Pick<TUIState, 'activeDialog'>,
     title: string,
-    buildLines: () => readonly string[],
+    build: () => readonly Element[],
   ) {
     this.host = host;
     this.state = state;
-    this.buildLines = buildLines;
+    this.build = build;
     Object.assign(this.dialog.style, { minWidth: MIN_WIDTH, maxWidth: MAX_WIDTH });
     this.dialog.closeOnOutsideClick = true;
     Object.assign(this.view.style, {
       flexGrow: 1,
+      gap: 1,
       borderStyle: 'rounded',
       borderColor: themeColor('primary'),
       paddingTop: PADDING_Y,
@@ -100,7 +99,7 @@ export class ReportDialog implements Component, Focusable {
     host.resetTextSelection();
     if (state.activeDialog === null) state.activeDialog = 'report';
     this.previousFocus = host.getFocusedComponent();
-    this.fill();
+    this.view.replaceChildren(...this.build());
     host.document.root.append(this.dialog);
     this.dialog.showModal();
     host.setFocus(this);
@@ -148,27 +147,10 @@ export class ReportDialog implements Component, Focusable {
     this.dialog.addEventListener('close', () => this.dispose());
   }
 
-  private fill(): void {
-    this.palette = currentTheme.palette;
-    this.view.replaceChildren(
-      ...this.buildLines().map((line) => {
-        const block = new TextBlock();
-        Object.assign(block.style, { textWrap: 'nowrap', textOverflow: 'ellipsis' });
-        block.append(...spansFromAnsi(line === '' ? ' ' : line));
-        return block;
-      }),
-    );
-  }
-
   private afterLayout(): void {
     if (this.host.getFocusedComponent() !== this) {
       this.dialog.close();
       return;
-    }
-    let changed = false;
-    if (currentTheme.palette !== this.palette) {
-      this.fill();
-      changed = true;
     }
     const { view } = this;
     const hidden = Math.max(0, view.scrollHeight - view.clientHeight - view.scrollTop);
@@ -177,9 +159,8 @@ export class ReportDialog implements Component, Focusable {
     else if (view.scrollHeight > view.clientHeight) footer = ' ↑↓ scroll ';
     if (this.footer.textContent !== footer) {
       this.footer.textContent = footer;
-      changed = true;
+      this.host.requestRender();
     }
-    if (changed) this.host.requestRender();
   }
 
   private dispose(): void {

@@ -7,7 +7,9 @@ import type {
   SessionUsage,
 } from '@moonshot-ai/kimi-code-sdk';
 import { TuiDomScreen } from '@moonshot-ai/pi-tui';
+import type { Element } from '@moonshot-ai/pi-tui/dom';
 
+import { mcpReportContent, statusReportContent, usageReportContent } from '../components/dialogs/report-content';
 import { ReportDialog } from '../components/dialogs/report-dialog';
 import { buildMcpStatusReportLines } from '../components/messages/mcp-status-panel';
 import { buildStatusReportLines } from '../components/messages/status-panel';
@@ -177,7 +179,10 @@ export async function showUsage(host: SlashCommandHost): Promise<void> {
     managedUsage: managedUsage?.usage,
     managedUsageError: managedUsage?.error,
   };
-  showReport(host, ' Usage ', () => buildUsageReportLines(reportArgs));
+  showReport(host, ' Usage ', {
+    lines: () => buildUsageReportLines(reportArgs),
+    elements: () => usageReportContent(reportArgs),
+  });
 }
 
 export async function showStatusReport(host: SlashCommandHost): Promise<void> {
@@ -234,7 +239,10 @@ export async function showStatusReport(host: SlashCommandHost): Promise<void> {
       : undefined,
     managedWorkspaceError: managedWorkspace?.error,
   };
-  showReport(host, ' Status ', () => buildStatusReportLines(reportArgs));
+  showReport(host, ' Status ', {
+    lines: () => buildStatusReportLines(reportArgs),
+    elements: () => statusReportContent(reportArgs),
+  });
 }
 
 export async function showMcpServers(host: SlashCommandHost): Promise<void> {
@@ -254,16 +262,24 @@ export async function showMcpServers(host: SlashCommandHost): Promise<void> {
   }
 
   const title = servers.length > 0 ? ` MCP (${servers.length}) ` : ' MCP ';
-  showReport(host, title, () => buildMcpStatusReportLines({ servers }));
+  showReport(host, title, {
+    lines: () => buildMcpStatusReportLines({ servers }),
+    elements: () => mcpReportContent({ servers }),
+  });
 }
 
-function showReport(host: SlashCommandHost, title: string, buildLines: () => readonly string[]): void {
+interface Report {
+  readonly lines: () => readonly string[];
+  readonly elements: () => readonly Element[];
+}
+
+function showReport(host: SlashCommandHost, title: string, report: Report): void {
   const { ui } = host.state;
   if (ui instanceof TuiDomScreen) {
-    new ReportDialog(ui, host.state, title.trim(), buildLines).open();
+    new ReportDialog(ui, host.state, title.trim(), report.elements).open();
     return;
   }
-  host.state.transcriptContainer.addChild(new UsagePanelComponent(buildLines, 'primary', title));
+  host.state.transcriptContainer.addChild(new UsagePanelComponent(report.lines, 'primary', title));
   ui.requestRender();
 }
 
