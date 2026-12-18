@@ -46,6 +46,7 @@ import {
 	layoutSymbol,
 	markContainsPolled,
 	type Rect,
+	recountChildren,
 	type ScrollHooks,
 	ScrollView,
 	type UserSelect,
@@ -190,6 +191,7 @@ function setChildren(box: Box, nodes: readonly BridgeNode[]): void {
 		node.element[layoutSymbol].parent = box;
 		markContainsPolled(box, node.element);
 	}
+	recountChildren(box);
 	box[layoutSymbol].firstDirtyChild = 0;
 	invalidateLayout(box);
 }
@@ -237,7 +239,7 @@ class ScrollLayoutBox implements LayoutBox {
 		if (!contentRect) return imageLines;
 		const rows = { ...contentRect, y: contentRect.y + start, height: end - start };
 		const search: ImageLineSearch = { imageLines, contentRect };
-		forEachVisibleChild(this.mountedContent, contentRect, rows, addAnsiComponentImageLines, search);
+		forEachVisibleChild(this.mountedContent, contentRect, rows, rows, addAnsiComponentImageLines, search);
 		return imageLines;
 	}
 }
@@ -247,9 +249,15 @@ interface ImageLineSearch {
 	readonly contentRect: Rect;
 }
 
-function addAnsiComponentImageLines(element: Element, rect: Rect, clip: Rect, search: ImageLineSearch): void {
+function addAnsiComponentImageLines(
+	element: Element,
+	rect: Rect,
+	clip: Rect,
+	bound: Rect,
+	search: ImageLineSearch,
+): void {
 	if (element instanceof Box) {
-		forEachVisibleChild(element, rect, clip, addAnsiComponentImageLines, search);
+		forEachVisibleChild(element, rect, clip, bound, addAnsiComponentImageLines, search);
 		return;
 	}
 	if (!(element instanceof AnsiComponentElement)) return;
@@ -263,7 +271,7 @@ function addAnsiComponentImageLines(element: Element, rect: Rect, clip: Rect, se
 	}
 }
 
-function layoutBoxOf(node: BridgeNode, parent: LayoutBox | undefined, rect: Rect, clip: Rect): LayoutBox {
+function layoutBoxOf(node: BridgeNode, parent: LayoutBox | undefined, rect: Rect, clip: Rect, bound: Rect): LayoutBox {
 	if (node.kind === "leaf") return ansiComponentBox(node.element as LegacyLeafElement, rect, clip, parent);
 	const box: LayoutBox =
 		node.kind === "scroll"
@@ -272,7 +280,7 @@ function layoutBoxOf(node: BridgeNode, parent: LayoutBox | undefined, rect: Rect
 	if (parent) box.parent = parent;
 	switch (node.kind) {
 		case "mounted":
-			forEachVisibleChild(node.element as Box, rect, clip, addAnsiComponentBoxes, box);
+			forEachVisibleChild(node.element as Box, rect, clip, bound, addAnsiComponentBoxes, box);
 			return box;
 		case "box":
 			box.paintFrame = node.paintFrame;
@@ -286,7 +294,7 @@ function layoutBoxOf(node: BridgeNode, parent: LayoutBox | undefined, rect: Rect
 		const childRect = screenRect(content, placed);
 		const childClip = intersect(content.clip, childRect);
 		if (node.kind !== "hstack" || childRect.width > 0) {
-			box.children.push(layoutBoxOf(child, box, childRect, childClip));
+			box.children.push(layoutBoxOf(child, box, childRect, childClip, content.clip));
 			continue;
 		}
 		const insideScroll = (node.element as LegacyBoxElement).clipAtRect;
@@ -310,9 +318,9 @@ function ansiComponentBox(element: AnsiComponentElement, rect: Rect, clip: Rect,
 	return box;
 }
 
-function addAnsiComponentBoxes(element: Element, rect: Rect, clip: Rect, parent: LayoutBox): void {
+function addAnsiComponentBoxes(element: Element, rect: Rect, clip: Rect, bound: Rect, parent: LayoutBox): void {
 	if (element instanceof AnsiComponentElement) parent.children.push(ansiComponentBox(element, rect, clip, parent));
-	else if (element instanceof Box) forEachVisibleChild(element, rect, clip, addAnsiComponentBoxes, parent);
+	else if (element instanceof Box) forEachVisibleChild(element, rect, clip, bound, addAnsiComponentBoxes, parent);
 }
 
 function ownedByBridge(element: Element): boolean {
@@ -332,11 +340,11 @@ function unmount(box: Element): void {
 /** Projects the tree the bridge attached, starting from where the document root puts its children. */
 function rootBoxOf(documentRoot: Box, root: BridgeNode): LayoutBox {
 	const placed = root.element[layoutSymbol].rect;
-	if (placed === EMPTY_RECT) return layoutBoxOf(root, undefined, EMPTY_RECT, EMPTY_RECT);
+	if (placed === EMPTY_RECT) return layoutBoxOf(root, undefined, EMPTY_RECT, EMPTY_RECT, EMPTY_RECT);
 	const { rect } = documentRoot[layoutSymbol];
 	const frame = contentFrame(documentRoot, rect, rect);
 	const rootRect = screenRect(frame, placed);
-	return layoutBoxOf(root, undefined, rootRect, intersect(frame.clip, rootRect));
+	return layoutBoxOf(root, undefined, rootRect, intersect(frame.clip, rootRect), frame.clip);
 }
 
 const NO_COMPONENT: Component = { render: () => NO_LINES, invalidate: () => {} };

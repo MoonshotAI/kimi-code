@@ -12,9 +12,11 @@ import {
 	createDocumentRoot,
 	type Element,
 	EMPTY_RECT,
+	hasDisplacedChildren,
 	hooksSymbol,
 	hostOf,
 	layoutSymbol,
+	overflows,
 	type PaintContext,
 	type Rect,
 	rootOf,
@@ -23,7 +25,14 @@ import {
 	type TopLayerHooks,
 } from "./element.ts";
 import type { FrameLayer, ImagePlacement } from "./image-placement.ts";
-import { canvasHooksOf, contentFrame, intersect, screenRect, withStandaloneLayout } from "./layout.ts";
+import {
+	canvasHooksOf,
+	childScreenRect,
+	contentFrame,
+	intersect,
+	screenRect,
+	withStandaloneLayout,
+} from "./layout.ts";
 import { cellLine, paintScrollbar } from "./scrollbar.ts";
 import { inDocumentFrame, TextSweep, textSweepSymbol, withTemporaryText } from "./text.ts";
 
@@ -108,7 +117,7 @@ export function paintTree(document: TuiDocument, buffer: CellBuffer, images: Ima
 	buffer.colors = document[cellColorsSymbol];
 	const { root } = document;
 	const { rect } = root[layoutSymbol];
-	inDocumentFrame(document[textSweepSymbol], () => paintElement(root, rect, rect, frame));
+	inDocumentFrame(document[textSweepSymbol], () => paintElement(root, rect, rect, rect, frame));
 	return frame.cursor;
 }
 
@@ -142,7 +151,7 @@ export function paintTopLayer(
 			}
 			const images: ImagePlacement[] = [];
 			frame.images = images;
-			paintElement(rect.element, rect.rect, clip, frame);
+			paintElement(rect.element, rect.rect, clip, clip, frame);
 			paintOver?.(rect.element);
 			layers.push({ images, boxes: [rect.rect] });
 		}
@@ -194,11 +203,12 @@ export function renderElementToAnsiLines(element: Element, width: number): strin
 			const buffer = new CellBuffer(columns, rect.height);
 			const document = documents.get(rootOf(element));
 			if (document) buffer.colors = document[cellColorsSymbol];
-			const clip = intersect(rect, { x: 0, y: 0, width: columns, height: rect.height });
+			const area = { x: 0, y: 0, width: columns, height: rect.height };
+			const clip = intersect(rect, area);
 			const componentLines: ComponentLine[][] = [];
 			const images: ImagePlacement[] = [];
-			paintElement(element, rect, clip, { buffer, cursor: null, images });
-			collectComponentLines(element, rect, clip, componentLines);
+			paintElement(element, rect, clip, area, { buffer, cursor: null, images });
+			collectComponentLines(element, rect, clip, area, componentLines);
 			for (const { row, column, sequence } of images) {
 				const line = { line: sequence, lineWidth: 0, boxStart: column, boxEnd: column };
 				const lines = (componentLines[row] ??= []);
@@ -209,9 +219,9 @@ export function renderElementToAnsiLines(element: Element, width: number): strin
 	);
 }
 
-function collectComponentLines(element: Element, rect: Rect, clip: Rect, rows: ComponentLine[][]): void {
+function collectComponentLines(element: Element, rect: Rect, clip: Rect, bound: Rect, rows: ComponentLine[][]): void {
 	if (element instanceof Box) {
-		forEachVisibleChild(element, rect, clip, collectComponentLines, rows);
+		forEachVisibleChild(element, rect, clip, bound, collectComponentLines, rows);
 		return;
 	}
 	if (!(element instanceof AnsiComponentElement)) return;
@@ -243,17 +253,26 @@ function serializeRow(buffer: CellBuffer, y: number, componentLines: readonly Co
 	return row + serializeCells(buffer, y, column, shown);
 }
 
-function paintElement(element: Element, rect: Rect, clip: Rect, frame: Frame): void {
-	if (clip.width === 0 || clip.height === 0) return;
+/**
+ * Paints the element placed at `rect`, inside `clip`, the part of the screen it shows in. `bound` is the part its
+ * absolutely positioned descendants can show in, outside the element too: see forEachVisibleChild.
+ */
+function paintElement(element: Element, rect: Rect, clip: Rect, bound: Rect, frame: Frame): void {
+	const shows = !isEmpty(clip);
 	if (element instanceof Box) {
-		paintBorder(element[layoutSymbol].style, rect, clip, frame.buffer);
-		forEachVisibleChild(element, rect, clip, paintElement, frame);
-		if (element instanceof ScrollView) {
+		if (!shows && !overflows(element)) return;
+		if (shows) paintBorder(element[layoutSymbol].style, rect, clip, frame.buffer);
+		forEachVisibleChild(element, rect, clip, bound, paintElement, frame);
+		if (shows && element instanceof ScrollView) {
 			paintScrollbar(element, rect, clip, frame.buffer, element[scrollMetricsSymbol].dragged);
 		}
-	} else {
+	} else if (shows) {
 		canvasHooksOf(element)?.paint(paintContext(rect, clip, frame));
 	}
+}
+
+function isEmpty(rect: Rect): boolean {
+	return rect.width <= 0 || rect.height <= 0;
 }
 
 const CORNERS = {
@@ -302,44 +321,159 @@ function paintEdge(
 	buffer.writeLine(line, rect.x, y, clip.x, clip.x + clip.width);
 }
 
+/**
+ * Visits the children of a box placed at `rect` that show in `clip`, the part of the screen the box shows in, in tree
+ * order, with the screen rect each one is placed at, the part of the screen it shows in, and the part its absolutely
+ * positioned descendants can show in, its bound. A child in flow shows inside the box's content box, and so do its
+ * descendants. An absolutely positioned child of a ScrollView or of an element in the top layer shows inside the box's
+ * padding box; one of another box shows inside the bound of the box, so it can show outside the box, as can a box with
+ * such children: these are visited while their bound shows, even when their own rect does not.
+ */
 export function forEachVisibleChild<T>(
 	box: Box,
 	rect: Rect,
 	clip: Rect,
-	visit: (child: Element, rect: Rect, clip: Rect, state: T, index: number) => void,
+	bound: Rect,
+	visit: (child: Element, rect: Rect, clip: Rect, bound: Rect, state: T, index: number) => void,
 	state: T,
 ): void {
-	const { children, style, extras } = box[layoutSymbol];
+	const { children, style } = box[layoutSymbol];
 	if (children.length === 0) return;
 	const content = contentFrame(box, rect, clip);
 	const visible = content.clip;
-	if (visible.width > 0 && visible.height > 0) {
-		const column = style.flexDirection !== "row";
-		const top = visible.y - content.y;
-		const bottom = top + visible.height;
-		let index = column && children.length >= MANY_CHILDREN ? firstVisibleChild(children, top) : 0;
-		for (; index < children.length; index++) {
-			const child = children[index]!;
+	if (hasDisplacedChildren(box)) {
+		const outside = absoluteBound(box, rect, clip, bound);
+		for (const [index, child] of children.entries()) {
 			const node = child[layoutSymbol];
-			if (node.rect === EMPTY_RECT || !node.inFlow) continue;
-			if (column && node.rect.y >= bottom) break;
-			const childScreen = screenRect(content, node.rect);
-			const childClip = intersect(visible, childScreen);
-			if (childClip.width > 0 && childClip.height > 0) visit(child, childScreen, childClip, state, index);
+			if (node.rect === EMPTY_RECT || !node.placedByParent) continue;
+			const childBound = node.absolute ? outside : visible;
+			const childScreen = childScreenRect(content, node);
+			const childClip = intersect(childBound, childScreen);
+			if (!isEmpty(childClip) || (overflows(child) && !isEmpty(childBound))) {
+				visit(child, childScreen, childClip, childBound, state, index);
+			}
 		}
+		return;
 	}
-	if ((extras?.absoluteChildren ?? 0) === 0) return;
-	const padding = intersect(clip, paddingBox(box, rect));
-	for (const [index, child] of children.entries()) {
+	if (isEmpty(visible)) return;
+	const column = style.flexDirection !== "row";
+	const top = visible.y - content.y;
+	const bottom = top + visible.height;
+	let index = column && children.length >= MANY_CHILDREN ? firstVisibleChild(children, top) : 0;
+	for (; index < children.length; index++) {
+		const child = children[index]!;
 		const node = child[layoutSymbol];
-		if (!node.positioned || node.rect === EMPTY_RECT) continue;
+		if (node.rect === EMPTY_RECT || !node.inFlow) continue;
+		if (column && node.rect.y >= bottom) break;
 		const childScreen = screenRect(content, node.rect);
-		const childClip = intersect(padding, childScreen);
-		if (childClip.width > 0 && childClip.height > 0) visit(child, childScreen, childClip, state, index);
+		const childClip = intersect(visible, childScreen);
+		if (childClip.width > 0 && childClip.height > 0) visit(child, childScreen, childClip, visible, state, index);
 	}
 }
 
-/** The box inside the border of a box placed at `rect`, which its absolutely positioned children are clipped to. */
+/** Where the absolutely positioned children of a box placed at `rect` can show; see forEachVisibleChild. */
+function absoluteBound(box: Box, rect: Rect, clip: Rect, bound: Rect): Rect {
+	return overflows(box) ? bound : intersect(clip, paddingBox(box, rect));
+}
+
+/** A placed element, and the parts of the screen it and its absolutely positioned descendants show in. */
+export interface Placement {
+	readonly element: Element;
+	readonly rect: Rect;
+	readonly clip: Rect;
+	readonly bound: Rect;
+}
+
+/** Where a child of a box placed at `rect` shows; see forEachVisibleChild. */
+export function placeChild(box: Box, rect: Rect, clip: Rect, bound: Rect, child: Element): Placement {
+	const content = contentFrame(box, rect, clip);
+	const node = child[layoutSymbol];
+	const childBound = node.absolute ? absoluteBound(box, rect, clip, bound) : content.clip;
+	const childRect = childScreenRect(content, node);
+	return { element: child, rect: childRect, clip: intersect(childBound, childRect), bound: childBound };
+}
+
+/**
+ * The deepest element at a cell, among the element placed at `rect` and its descendants: the one painted there last,
+ * and where it is placed. Undefined when none of them shows at the cell. The search does not go into a descendant
+ * `opaque` accepts.
+ */
+export function elementAt(
+	element: Element,
+	rect: Rect,
+	clip: Rect,
+	bound: Rect,
+	x: number,
+	y: number,
+	opaque?: (element: Element) => boolean,
+): Placement | undefined {
+	const shows = containsCell(clip, x, y);
+	if (element instanceof Box && (shows || overflows(element))) {
+		const hit = childAt(element, rect, clip, bound, x, y, opaque);
+		if (hit) return hit;
+	}
+	return shows ? { element, rect, clip, bound } : undefined;
+}
+
+function childAt(
+	box: Box,
+	rect: Rect,
+	clip: Rect,
+	bound: Rect,
+	x: number,
+	y: number,
+	opaque: ((element: Element) => boolean) | undefined,
+): Placement | undefined {
+	const { children, style } = box[layoutSymbol];
+	if (children.length === 0) return undefined;
+	const content = contentFrame(box, rect, clip);
+	if (hasDisplacedChildren(box)) {
+		const outside = absoluteBound(box, rect, clip, bound);
+		for (let index = children.length - 1; index >= 0; index--) {
+			const child = children[index]!;
+			const node = child[layoutSymbol];
+			if (node.rect === EMPTY_RECT || !node.placedByParent) continue;
+			const childBound = node.absolute ? outside : content.clip;
+			const childRect = childScreenRect(content, node);
+			const hit = hitChild(child, childRect, intersect(childBound, childRect), childBound, x, y, opaque);
+			if (hit) return hit;
+		}
+		return undefined;
+	}
+	if (!containsCell(content.clip, x, y)) return undefined;
+	const column = style.flexDirection !== "row";
+	let index = column && children.length >= MANY_CHILDREN ? firstVisibleChild(children, y - content.y) : 0;
+	for (; index < children.length; index++) {
+		const child = children[index]!;
+		const node = child[layoutSymbol];
+		if (node.rect === EMPTY_RECT || !node.inFlow) continue;
+		const childRect = screenRect(content, node.rect);
+		if (column && childRect.y > y) break;
+		if (containsCell(childRect, x, y)) {
+			return hitChild(child, childRect, intersect(content.clip, childRect), content.clip, x, y, opaque);
+		}
+	}
+	return undefined;
+}
+
+function hitChild(
+	child: Element,
+	rect: Rect,
+	clip: Rect,
+	bound: Rect,
+	x: number,
+	y: number,
+	opaque: ((element: Element) => boolean) | undefined,
+): Placement | undefined {
+	if (!opaque?.(child)) return elementAt(child, rect, clip, bound, x, y, opaque);
+	return containsCell(clip, x, y) ? { element: child, rect, clip, bound } : undefined;
+}
+
+function containsCell(rect: Rect, x: number, y: number): boolean {
+	return x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height;
+}
+
+/** The box inside the border of a box placed at `rect`, which ScrollViews clip absolutely positioned children to. */
 export function paddingBox(box: Box, rect: Rect): Rect {
 	const borders = bordersOf(box[layoutSymbol].style);
 	return {

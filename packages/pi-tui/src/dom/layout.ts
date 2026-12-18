@@ -139,6 +139,12 @@ export function screenRect(frame: ContentFrame, rect: Rect): Rect {
 	return { x: frame.x + rect.x, y: frame.y + rect.y, width: rect.width, height: rect.height };
 }
 
+/** Where a child shows on screen, in a box whose content starts at `frame`: moved by its insets when it is in flow. */
+export function childScreenRect(frame: { readonly x: number; readonly y: number }, node: LayoutNode): Rect {
+	const { x, y, width, height } = node.rect;
+	return { x: frame.x + x + node.shiftX, y: frame.y + y + node.shiftY, width, height };
+}
+
 function innerWidth(box: Box, width: number): number {
 	const insets = insetsOf(box[layoutSymbol].style);
 	const contentWidth = box instanceof ScrollView ? box[hooksSymbol].contentWidth(width) : width;
@@ -160,7 +166,7 @@ function visibleChildren(box: Box): Element[] {
 function leftOut(child: Element): boolean {
 	const node = child[layoutSymbol];
 	if (node.inFlow) return false;
-	if (!node.topLayer && !node.positioned) clearLayout(child);
+	if (!node.topLayer && !node.placedAbsolutely) clearLayout(child);
 	return true;
 }
 
@@ -417,8 +423,12 @@ function placeContent(box: Box, from: number): void {
 	const width = innerWidth(box, rect.width);
 	if (width <= 0) {
 		node.flowWidth = -1;
-		for (const child of node.children) if (!child[layoutSymbol].topLayer) clearLayout(child);
+		for (const child of node.children) {
+			const childNode = child[layoutSymbol];
+			if (!childNode.topLayer && !childNode.placedAbsolutely) clearLayout(child);
+		}
 		if (box instanceof ScrollView) box[scrollMetricsSymbol].contentHeight = 0;
+		if ((node.extras?.absoluteChildren ?? 0) > 0) placePositioned(box);
 		return;
 	}
 	const insets = insetsOf(style);
@@ -444,7 +454,7 @@ function placePositioned(box: Box): void {
 	const height = Math.max(0, node.rect.height - borders.top - borders.bottom);
 	for (const [index, child] of node.children.entries()) {
 		const childNode = child[layoutSymbol];
-		if (!childNode.positioned) continue;
+		if (!childNode.placedAbsolutely) continue;
 		const { style } = childNode;
 		const { top, right, bottom, left } = style;
 		const ownWidth = limitSize(

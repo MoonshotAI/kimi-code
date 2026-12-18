@@ -1,6 +1,5 @@
-import { firstVisibleChild, MANY_CHILDREN, paddingBox, type TuiDocument, topLayerRects } from "./document.ts";
+import { elementAt, type TuiDocument, topLayerRects } from "./document.ts";
 import {
-	Box,
 	dispatchEvent,
 	type Element,
 	EMPTY_RECT,
@@ -10,7 +9,6 @@ import {
 	scrollMetricsSymbol,
 } from "./element.ts";
 import { type PointerButton, type PointerEventInit, TuiCancelEvent, TuiPointerEvent, TuiWheelEvent } from "./events.ts";
-import { contentFrame, intersect, screenRect } from "./layout.ts";
 import { Dialog } from "./dialog.ts";
 import { Popover } from "./popover.ts";
 import { scrollbarGeometry, scrollTopForThumb } from "./scrollbar.ts";
@@ -54,42 +52,18 @@ export function hitTest(document: TuiDocument, x: number, y: number): Hit | unde
 	const layers = topLayerRects(document);
 	for (let index = layers.length - 1; index >= 0; index--) {
 		const { element, rect, modal } = layers[index]!;
-		if (contains(rect, x, y)) return { element: hitWithin(element, rect, rect, x, y), layer: element };
+		if (contains(rect, x, y)) return { element: hitWithin(element, rect, x, y), layer: element };
 		if (modal) return { element, layer: element };
 	}
 	const { root } = document;
 	const { rect } = root[layoutSymbol];
 	if (rect === EMPTY_RECT || !contains(rect, x, y)) return undefined;
-	return { element: hitWithin(root, rect, rect, x, y), layer: undefined };
+	return { element: hitWithin(root, rect, x, y), layer: undefined };
 }
 
-function hitWithin(element: Element, rect: Rect, clip: Rect, x: number, y: number): Element {
-	if (!(element instanceof Box)) return element;
-	const { children, style, extras } = element[layoutSymbol];
-	if (children.length === 0) return element;
-	const content = contentFrame(element, rect, clip);
-	if ((extras?.absoluteChildren ?? 0) > 0) {
-		const padding = intersect(clip, paddingBox(element, rect));
-		for (let index = children.length - 1; index >= 0; index--) {
-			const node = children[index]![layoutSymbol];
-			if (!node.positioned || node.rect === EMPTY_RECT) continue;
-			const childRect = screenRect(content, node.rect);
-			const childClip = intersect(padding, childRect);
-			if (contains(childClip, x, y)) return hitWithin(children[index]!, childRect, childClip, x, y);
-		}
-	}
-	if (!contains(content.clip, x, y)) return element;
-	const column = style.flexDirection !== "row";
-	let index = column && children.length >= MANY_CHILDREN ? firstVisibleChild(children, y - content.y) : 0;
-	for (; index < children.length; index++) {
-		const child = children[index]!;
-		const node = child[layoutSymbol];
-		if (node.rect === EMPTY_RECT || !node.inFlow) continue;
-		const childRect = screenRect(content, node.rect);
-		if (column && childRect.y > y) break;
-		if (contains(childRect, x, y)) return hitWithin(child, childRect, intersect(content.clip, childRect), x, y);
-	}
-	return element;
+/** The deepest element at a cell inside the element placed at `rect`, or the element itself. */
+function hitWithin(element: Element, rect: Rect, x: number, y: number): Element {
+	return elementAt(element, rect, rect, rect, x, y)?.element ?? element;
 }
 
 function contains(rect: Rect, x: number, y: number): boolean {

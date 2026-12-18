@@ -411,13 +411,45 @@ describe("TuiDomScreen text selection", () => {
 		}
 	});
 
-	it("leaves the text of absolutely positioned elements out of what it highlights, as it leaves it out of the copy", async () => {
+	it("selects, highlights and copies the text of absolutely positioned elements in tree order, unless it is set to userSelect none", async () => {
+		const screen = new Screen(20, 3);
+		try {
+			const badge = block("badge");
+			Object.assign(badge.style, { position: "absolute", top: 0, left: 10 });
+			const frame = box({}, block("before"), badge, block("after"));
+			assert.deepStrictEqual(await screen.show(frame), ["before    badge", "after", ""]);
+			assert.strictEqual(await screen.select([0, 0], [19, 1]), "before\nbadge\nafter");
+			assert.deepStrictEqual(screen.highlighted(), ["beforebadge", "after", ""]);
+			assert.strictEqual(await screen.select([11, 0], [13, 0]), "adg");
+
+			badge.style.userSelect = "none";
+			assert.strictEqual(await screen.select([0, 0], [19, 1]), "before\nafter");
+			assert.deepStrictEqual(screen.highlighted(), ["before", "after", ""]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("selects the text of an element moved by its insets where the element shows", async () => {
+		const screen = new Screen(20, 3);
+		try {
+			const moved = block("moved");
+			moved.style.left = 4;
+			assert.deepStrictEqual(await screen.show(block("first"), moved, block("last")), ["first", "    moved", "last"]);
+			assert.strictEqual(await screen.select([4, 1], [8, 1]), "moved");
+			assert.deepStrictEqual(screen.highlighted(), ["", "moved", ""]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("leaves text set to userSelect none on a border out of what it highlights and copies", async () => {
 		const screen = new Screen(20, 5);
 		try {
 			const title = block(" Title ");
-			Object.assign(title.style, { position: "absolute", top: 0, left: 2 });
+			Object.assign(title.style, { position: "absolute", top: 0, left: 2, userSelect: "none" });
 			const hint = block(" esc ");
-			Object.assign(hint.style, { position: "absolute", bottom: 0, right: 2 });
+			Object.assign(hint.style, { position: "absolute", bottom: 0, right: 2, userSelect: "none" });
 			const frame = box({}, box({ borderStyle: "rounded" }, block("one"), block("two")), title, hint);
 			assert.deepStrictEqual(await screen.show(frame, block("after")), [
 				"╭─ Title ──────────╮",
