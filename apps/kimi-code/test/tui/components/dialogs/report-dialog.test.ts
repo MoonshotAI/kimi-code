@@ -1,5 +1,5 @@
 import { isViewportTUI, Text, type Terminal, type TUI } from '@moonshot-ai/pi-tui';
-import { TextBlock, themeColor, type Element } from '@moonshot-ai/pi-tui/dom';
+import { Box, TextBlock, themeColor, type Element } from '@moonshot-ai/pi-tui/dom';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import chalk from 'chalk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -341,6 +341,62 @@ describe('ReportDialog', () => {
     expect(cell(top.x, top.y).fg).toBe(hex(lightColors.primary));
     const text = find(rows(vt), 'report line 0');
     expect(cell(text.x, text.y).fg).toBe(hex(lightColors.text));
+    state.ui.stop();
+  });
+});
+
+describe('ReportDialog updates', () => {
+  function page(status: string): Element[] {
+    const section = new Box();
+    section.append(new TextBlock('session sess-42'), new TextBlock(status));
+    return [section];
+  }
+
+  it('keeps a drag over text that stays the same while the report shows new data, and copies that text', async () => {
+    const { state, vt } = await start(true, { copyOnSelect: true });
+    const dialog = new ReportDialog(state.ui as never, state, 'Report');
+    dialog.show([page('loading')]);
+    dialog.open();
+    const text = find(await settle(vt, shows('session sess-42')), 'session sess-42');
+    const end = text.x + 'session sess-42'.length;
+    pointer(vt, 0, text.x, text.y, 'M');
+    pointer(vt, 32, end, text.y, 'M');
+    await settle(vt, () => hasSelection(state.ui));
+    dialog.show([page('loaded')]);
+    await settle(vt, shows('loaded'));
+    pointer(vt, 0, end, text.y, 'm');
+    await settle(vt, () => copies.length > 0);
+    expect(copies).toEqual(['session sess-42']);
+    state.ui.stop();
+  });
+
+  it('shows every row when two rows of the new data are the same', async () => {
+    const { state, vt } = await start();
+    const dialog = new ReportDialog(state.ui as never, state, 'Report');
+    dialog.show([[new TextBlock('first row'), new TextBlock('same row')]]);
+    dialog.open();
+    await settle(vt, shows('first row'));
+    dialog.show([[new TextBlock('same row'), new TextBlock('same row')]]);
+    const screen = await settle(vt, hides('first row'));
+    expect(screen.filter((row) => row.includes('same row'))).toHaveLength(2);
+    state.ui.stop();
+  });
+
+  it('shows a new color when the text of a part stays the same', async () => {
+    const { state, vt } = await start();
+    const dialog = new ReportDialog(state.ui as never, state, 'Report');
+    const tinted = (color: string): Element[] => {
+      const block = new TextBlock('server one');
+      block.style.color = themeColor(color);
+      return [block];
+    };
+    dialog.show([tinted('textMuted')]);
+    dialog.open();
+    const text = find(await settle(vt, shows('server one')), 'server one');
+    const before = vt.getCell(text.x, text.y).fg;
+    dialog.show([tinted('error')]);
+    await settle(vt, () => vt.getCell(text.x, text.y).fg !== before);
+    expect(vt.getCell(text.x, text.y).fg).not.toBe(before);
     state.ui.stop();
   });
 });

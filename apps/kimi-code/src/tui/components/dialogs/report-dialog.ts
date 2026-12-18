@@ -7,6 +7,7 @@ import {
   type TuiDomScreen,
 } from '@moonshot-ai/pi-tui';
 import {
+  Box,
   Dialog,
   ScrollView,
   Span,
@@ -150,9 +151,10 @@ export class ReportDialog implements Component, Focusable {
   show(pages: readonly (readonly Element[])[]): void {
     const { width } = this.dialog.getBoundingClientRect();
     this.dialog.style.minWidth = Math.max(this.dialog.style.minWidth ?? MIN_WIDTH, width);
-    this.pages = pages;
-    this.view.replaceChildren(...(pages[this.selected] ?? []));
-    this.glyphs = pages.flat().flatMap(spinnerGlyphs);
+    const shown = reuse([...this.view.children], pages[this.selected] ?? []);
+    this.pages = pages.map((page, index) => (index === this.selected ? shown : page));
+    this.view.replaceChildren(...shown);
+    this.glyphs = this.pages.flat().flatMap(spinnerGlyphs);
     if (this.glyphs.length > 0 && !this.closed) this.ticker.start();
     else this.ticker.stop();
     this.host.requestRender();
@@ -315,6 +317,37 @@ export class ReportDialog implements Component, Focusable {
     if (this.host.getFocusedComponent() === this) this.host.setFocus(this.previousFocus);
     this.host.requestRender();
   }
+}
+
+function reuse(current: readonly Element[], next: readonly Element[]): Element[] {
+  const kept = new Set<Element>();
+  const equal = next.map((element, index) => {
+    const old = [current[index], ...current].find(
+      (candidate) => candidate !== undefined && !kept.has(candidate) && sameTree(candidate, element),
+    );
+    if (old !== undefined) kept.add(old);
+    return old;
+  });
+  return next.map((element, index) => {
+    const same = equal[index];
+    if (same !== undefined) return same;
+    const old = current[index];
+    if (old === undefined || kept.has(old) || !(old instanceof Box) || !sameNode(old, element)) return element;
+    kept.add(old);
+    old.replaceChildren(...reuse([...old.children], [...element.children]));
+    return old;
+  });
+}
+
+function sameTree(a: Element, b: Element): boolean {
+  if (!sameNode(a, b) || a.children.length !== b.children.length) return false;
+  if ((a instanceof TextBlock || a instanceof Span) && a.textContent !== (b as TextBlock | Span).textContent) return false;
+  if (a instanceof Span && a.href !== (b as Span).href) return false;
+  return a.children.every((child, index) => sameTree(child, b.children[index]!));
+}
+
+function sameNode(a: Element, b: Element): boolean {
+  return a.constructor === b.constructor && a.hidden === b.hidden && JSON.stringify(a.style) === JSON.stringify(b.style);
 }
 
 function spinnerGlyphs(element: Element): SpinnerGlyph[] {
