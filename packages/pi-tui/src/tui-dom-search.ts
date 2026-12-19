@@ -24,7 +24,7 @@ import {
 	layoutSymbol,
 	type Rect,
 	rootOf,
-	type ScrollView,
+	ScrollView,
 	type TopLayerHooks,
 	topLayerOf,
 } from "./dom/element.ts";
@@ -97,6 +97,8 @@ function barrier(col: number, endCol: number): Fragment {
 class Walk {
 	/** Each reading, followed by the column and row of the element in the content. */
 	readonly placed: (Reading | number)[] = [];
+	/** The scroll views in the content, with the row each one was scrolled to. */
+	readonly scrollTops = new Map<ScrollView, number>();
 	private readonly readings: WeakMap<Element, Reading>;
 
 	constructor(readings: WeakMap<Element, Reading>) {
@@ -162,6 +164,7 @@ function shownPart(rect: Rect, clip: Rect): Rect {
 
 function collect(element: Element, rect: Rect, clip: Rect, bound: Rect, walk: Walk): void {
 	if (element instanceof Box) {
+		if (element instanceof ScrollView) walk.scrollTops.set(element, element.scrollTop);
 		const sides = bordersAround(element);
 		if (sides !== 0) {
 			const reading = walk.current(element, sides, 0, rect, clip);
@@ -460,6 +463,7 @@ export class ElementSearchIndex implements SearchIndex {
 	private scroller: ScrollView | undefined;
 	private readAt = -1;
 	private placed: readonly (Reading | number)[] = [];
+	private scrollTops: ReadonlyMap<ScrollView, number> = new Map();
 	private corpus: ElementCorpus | undefined;
 	private normalizedQuery: string | undefined;
 	private matches: AltScreenSearchMatch[] = [];
@@ -469,7 +473,11 @@ export class ElementSearchIndex implements SearchIndex {
 	private highlightedRanges = new Map<Element, HighlightRange[]>();
 	private current = -1;
 
-	/** `contentLayouts` counts the layouts that may have changed the content, rather than only scrolled it. */
+	/**
+	 * `contentLayouts` counts the layouts that may have changed the content, rather than only scrolled it. The index
+	 * reads the elements again after one of them, or after a scroll view in the content scrolled, as that shows other
+	 * text in the rows it takes; scrolling the document's scroll view leaves the content as it was.
+	 */
 	constructor(document: TuiDocument, contentLayouts: () => number) {
 		this.document = document;
 		this.contentLayouts = contentLayouts;
@@ -480,10 +488,11 @@ export class ElementSearchIndex implements SearchIndex {
 		if (!scroller) return undefined;
 		let corpusChanged = false;
 		const layouts = this.contentLayouts();
-		if (!this.corpus || scroller !== this.scroller || layouts !== this.readAt) {
-			const placed = this.read(scroller);
+		if (!this.corpus || scroller !== this.scroller || layouts !== this.readAt || scrolledSince(this.scrollTops)) {
+			const { placed, scrollTops } = this.read(scroller);
 			this.scroller = scroller;
 			this.readAt = layouts;
+			this.scrollTops = scrollTops;
 			if (!this.corpus || !samePlaced(placed, this.placed)) {
 				this.corpus = buildCorpus(placed);
 				corpusChanged = true;
@@ -540,16 +549,23 @@ export class ElementSearchIndex implements SearchIndex {
 		return this.highlightedRanges;
 	}
 
-	private read(scroller: ScrollView): readonly (Reading | number)[] {
+	private read(scroller: ScrollView): Walk {
 		const walk = new Walk(this.readings);
 		const { rect } = scroller[layoutSymbol];
-		if (rect === EMPTY_RECT) return walk.placed;
+		if (rect === EMPTY_RECT) return walk;
 		// Rows and columns of the content: the scroll view's own offset cancels its scrollTop.
 		const content = { x: 0, y: scroller.scrollTop, width: rect.width, height: ALL_ROWS };
 		const clip = { x: 0, y: 0, width: rect.width, height: ALL_ROWS };
 		forEachVisibleChild(scroller, content, clip, clip, collect, walk);
-		return walk.placed;
+		return walk;
 	}
+}
+
+function scrolledSince(scrollTops: ReadonlyMap<ScrollView, number>): boolean {
+	for (const [view, scrollTop] of scrollTops) {
+		if (view.scrollTop !== scrollTop) return true;
+	}
+	return false;
 }
 
 function samePlaced(a: readonly (Reading | number)[], b: readonly (Reading | number)[]): boolean {

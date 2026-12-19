@@ -739,6 +739,40 @@ describe("TuiDomScreen search", () => {
 		tui.stop();
 	});
 
+	it("follows the text a legacy scroll view in the content shows as the wheel scrolls it", async () => {
+		const lines = ["in0 needle", "in1", "in2", "in3 x needle", "in4 yy needle"].join("\n");
+		const inner = new ScrollView(new Text(lines, 0, 0), { scrollbar: "hidden" });
+		const content = new VStack([new Text("alpha needle", 0, 0), { component: inner, basis: 2 }, new Text("omega", 0, 0)]);
+		const tui = new TestTui(80, 8);
+		await tui.start();
+		tui.host.setLayoutRoot(new ScrollView(content, { primary: true, scrollbar: "hidden" }));
+		await tui.draw();
+		tui.host.openSearch("needle");
+		await tui.flush();
+		tui.terminal.sendInput("\x1b[B");
+		await tui.draw();
+		// A new result in the search box asks for a frame that lays the content out again: draw it, so that the frames
+		// after the wheel only scroll.
+		await tui.draw();
+		const shown = () => tui.screen().slice(0, 4).map((line) => line.slice(0, 20).trimEnd());
+		const result = () => tui.screen()[2]?.match(/\d+\/\d+/)?.[0];
+		const current = (y: number) => columns.filter((x) => tui.cell(x, y).inverse && tui.cell(x, y).bold);
+		const other = (y: number) => columns.filter((x) => tui.cell(x, y).underline);
+		assert.deepStrictEqual(shown(), ["alpha needle", "in0 needle", "in1", "omega"]);
+		assert.strictEqual(result(), "2/2");
+		assert.deepStrictEqual([other(0), current(1)], [[6, 7, 8, 9, 10, 11], [4, 5, 6, 7, 8, 9]]);
+
+		for (let line = 0; line < 3; line++) tui.terminal.sendInput("\x1b[<65;3;2M");
+		await tui.flush();
+		assert.deepStrictEqual(shown(), ["alpha needle", "in3 x needle", "in4 yy needle", "omega"]);
+		assert.strictEqual(result(), "2/3");
+		assert.deepStrictEqual(
+			[other(0), current(1), other(2)],
+			[[6, 7, 8, 9, 10, 11], [6, 7, 8, 9, 10, 11], [7, 8, 9, 10, 11, 12]],
+		);
+		tui.stop();
+	});
+
 	it("matches across the space between two elements on a row and stops at a border", async () => {
 		const row = new Box();
 		row.style.flexDirection = "row";
