@@ -99,7 +99,7 @@ export function formatDuration(ms: number, locale: string = 'en', options: Forma
   if (selected.length === 0) return '';
 
   const chinese = isChineseLocale(locale);
-  const formatter = getDurationFormatter(locale, chinese ? 'short' : 'narrow', secondsDisplay);
+  const formatter = getDurationFormatter(locale, chinese ? 'short' : 'narrow', totalSeconds === 0 ? secondsDisplay : 'auto');
   if (formatter === null) {
     if (chinese) {
       return selected.map(([unit, value]) => `${value} ${FALLBACK_ZH_UNIT[unit]}`).join(' ');

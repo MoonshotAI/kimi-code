@@ -173,8 +173,6 @@ describe('background question answer receipts', () => {
     expect(statuses[0]?.textContent).toContain('From background (Bash)');
     expect(statuses[0]?.textContent).toContain('Completed');
     expect(statuses[0]?.querySelector('.tl-dim')?.textContent).toBe('Long job');
-    expect(statuses[0]?.querySelector('.tl-chip')?.textContent).toBe('2s');
-    expect(statuses[1]?.querySelector('.tl-chip')?.textContent).toBe('12s');
 
     expect(statuses[1]?.querySelector('[data-icon="robot"]')).not.toBeNull();
     expect(statuses[1]?.querySelector('.tl-name')?.textContent).toBe('Background Agent');

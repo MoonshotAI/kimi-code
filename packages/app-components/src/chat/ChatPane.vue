@@ -84,7 +84,7 @@ import {
   type AssistantRenderBlock,
 } from '../chatTurnRendering';
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const mediaLabels = computed(() => ({
   image: t('composer.attachmentImage'),
   video: t('composer.attachmentVideo'),
@@ -553,13 +553,13 @@ const displayRetry = computed<ChatTurnRetry | null>(() => {
   return { ...retry, delayMs: Math.max(0, retryDeadline - retryNow.value) };
 });
 const retryReason = computed(() => (displayRetry.value ? retryRawReason(displayRetry.value) : ''));
-const retryTooltip = computed(() => (displayRetry.value ? retryTooltipText(displayRetry.value, t) : ''));
+const retryTooltip = computed(() => (displayRetry.value ? retryTooltipText(displayRetry.value, t, locale.value) : ''));
 
 // The accessible status stays stable while the visual countdown ticks once per second,
 // so the `role="status"` live region does not re-announce every second.
 const workingLabelDetail = computed(() => {
   const retry = displayRetry.value;
-  return retry === null ? null : retryDelayLabel(retry, t);
+  return retry === null ? null : retryDelayLabel(retry, t, locale.value);
 });
 
 const workingLabel = computed(() => {

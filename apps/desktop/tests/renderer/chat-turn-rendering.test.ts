@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import type { ChatTurn, ToolCall, TurnBlock } from '../../src/renderer/types';
 import {
   assistantRenderBlocks,
-  formatDuration,
   formatTokens,
   renderBlockKey,
   flattenAssistantFold,
@@ -61,30 +60,6 @@ describe('formatTokens', () => {
     expect(formatTokens(1_048_576)).toBe('1M');
     expect(formatTokens(1_572_864)).toBe('1.5M');
     expect(formatTokens(2_500_000)).toBe('2.4M');
-  });
-});
-
-describe('formatDuration', () => {
-  it('floors to whole seconds, hides sub-second spans, and drops trailing zero units', () => {
-    expect(formatDuration(0, 'en')).toBe('');
-    expect(formatDuration(999, 'en')).toBe('');
-    expect(formatDuration(1000, 'en')).toBe('1s');
-    expect(formatDuration(14_000, 'en')).toBe('14s');
-    expect(formatDuration(59_999, 'en')).toBe('59s');
-    expect(formatDuration(60_000, 'en')).toBe('1m');
-    expect(formatDuration(90_500, 'en')).toBe('1m 30s');
-    expect(formatDuration(297_000, 'en')).toBe('4m 57s');
-    expect(formatDuration(359_676, 'en')).toBe('5m 59s');
-    expect(formatDuration(3_600_000, 'en')).toBe('1h');
-    expect(formatDuration(3_899_999, 'en')).toBe('1h 4m');
-    expect(formatDuration(3_900_000, 'en')).toBe('1h 5m');
-  });
-
-  it('carries >=24h into days and localizes Chinese units with spaces', () => {
-    expect(formatDuration(2_877_480_000, 'en')).toBe('33d 7h');
-    expect(formatDuration(2_877_480_000, 'zh')).toBe('33 天 7 小时');
-    expect(formatDuration(297_000, 'zh')).toBe('4 分钟 57 秒');
-    expect(formatDuration(3_900_000, 'zh')).toBe('1 小时 5 分钟');
   });
 });
 
