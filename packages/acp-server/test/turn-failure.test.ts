@@ -3,14 +3,16 @@ import { join } from 'node:path';
 
 import type { ClientCapabilities, SessionNotification } from '@agentclientprotocol/sdk';
 import {
+  CoreLoopEvent,
   getLiveSessionById,
   IAgentLifecycleService,
   IAgentLoopService,
+  IEventBus,
   MAIN_AGENT_ID,
   MAX_IMAGE_EDGE_PX,
 } from '@moonshot-ai/agent-core-v2';
 import { deferred, mergeKimiConfig, writeKimiConfig, type KimiConfig } from '@moonshot-ai/testkit/fixtures';
-import { agent, call, fakeModelConfig, finishWith, held, httpError, read, say } from '@moonshot-ai/testkit/model';
+import { agent, call, createGoal, fakeModelConfig, finishWith, held, httpError, read, say, updateGoal } from '@moonshot-ai/testkit/model';
 import {
   homeFixtures,
   modelFixtures,
@@ -178,6 +180,66 @@ describe('how session/prompt answers a turn that ended', () => {
       },
       { session: { notices: {} } },
     );
+  });
+});
+
+test('delivers each goal outcome once to its own session after both prompts end', { timeout: 30_000 }, async ({ model, testHome }) => {
+  const summary = 'The draft and the signed copy agree.';
+  const blocker = 'Which of the two conflicting dates should I use?';
+  model.script(
+    createGoal('Check the signed copy.'), updateGoal('complete'), held('summary', say(summary)),
+    createGoal('Publish on two incompatible dates.'), updateGoal('blocked'), held('blocker', say(blocker)),
+  );
+  await inAcpSession({ model, testHome }, {}, async (client, first) => {
+    const { sessionId: second } = await client.send('session/new', {
+      cwd: testHome.workspace, mcpServers: [],
+    }) as { sessionId: string };
+    expect(second).not.toBe(first);
+    client.onRequest('session/request_permission', () => ({
+      outcome: { outcome: 'selected', optionId: 'approve_once' },
+    }));
+
+    const ended = { result: { stopReason: 'end_turn' } };
+    expect(await promptAnswer(client, first, 'Set a goal to check the signed copy.')).toEqual(ended);
+    await model.hold('summary').reached();
+    expect(await promptAnswer(client, second, 'Set a goal to resolve the publication date.')).toEqual(ended);
+    await model.hold('blocker').reached();
+
+    const replies = () => [agentText(client, first), agentText(client, second)];
+    const usage = () => [first, second].map((id) => updatesOf(client, id, 'usage_update').length);
+    expect(replies()).toEqual(['', '']);
+    model.hold('blocker').release();
+    try {
+      await expect.poll(replies, { timeout: 5_000 }).toEqual(['', blocker]);
+    } finally {
+      model.hold('summary').release();
+    }
+    await expect.poll(usage, { timeout: 5_000 }).toEqual([2, 2]);
+    expect(replies()).toEqual([summary, blocker]);
+
+    model.script(say('No differences.'), say('I will use Friday.'));
+    expect(await promptAnswer(client, first, 'Any differences?')).toEqual(ended);
+    expect(await promptAnswer(client, second, 'Use Friday.')).toEqual(ended);
+    await expect.poll(usage, { timeout: 5_000 }).toEqual([3, 3]);
+    expect(replies()).toEqual([summary + 'No differences.', blocker + 'I will use Friday.']);
+    const followUps = model.requests('main').slice(-2);
+    expect(followUps.map((request) => request.texts('assistant').filter(Boolean))).toEqual([[summary], [blocker]]);
+  });
+});
+
+test('drops late output and accepts a new prompt when a notification is aborted before its first step', async ({ model, testHome }) => {
+  model.script(say('Fresh answer.'));
+  await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
+    const live = getLiveSessionById(client.server.core.accessor, sessionId)!;
+    const bus = live.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!.accessor.get(IEventBus);
+    const emit = (event: CoreLoopEvent['event']) => bus.publish(new CoreLoopEvent({ agentId: MAIN_AGENT_ID, event }));
+    const turnId = 42;
+    emit({ type: 'turn.started', turnId, trigger: 'notify', promptIds: ['wake'], message: { role: 'user', content: [] } });
+    emit({ type: 'turn.ended', turnId, promptIds: ['wake'], outcome: { type: 'aborted' } });
+    emit({ type: 'llm.delta.part', turnId, step: 1, part: { type: 'text', text: 'Stale reply.' } });
+
+    expect(await promptAnswer(client, sessionId, 'Ready?')).toEqual({ result: { stopReason: 'end_turn' } });
+    expect(agentText(client, sessionId)).toBe('Fresh answer.');
   });
 });
 

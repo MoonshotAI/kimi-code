@@ -319,6 +319,9 @@ export class AcpSession {
         });
       }),
       onCoreLoopEvent(bus, 'turn.started', (event) => {
+        if (event.trigger === 'notify' && event.message?.content.length === 0) {
+          this.agentStartedTurnIds.add(event.turnId);
+        }
         this.bindCoreTurnPromptIds(event.turnId, coreEventPromptIds(event));
       }),
       onCoreLoopEvent(bus, 'turn.resumed', (event) => {
@@ -685,6 +688,7 @@ export class AcpSession {
 
   private handleCoreTurnEnded(event: Extract<LoopEmitted, { type: 'turn.ended' }>, committed: TurnEndedPayload | undefined): void {
     if (committed !== undefined) return;
+    this.agentStartedTurnIds.delete(event.turnId);
     const driver = this.driver;
     if (driver === undefined || driver.settled) return;
     const ids = coreEventPromptIds(event);
