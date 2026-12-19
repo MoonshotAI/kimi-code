@@ -9,6 +9,7 @@ import {
 } from '@moonshot-ai/app-core/composables';
 import type {
   AppConfig,
+  AppConfigPatch,
   ExperimentalProfile,
   ServerExperimentalBeta,
   ServerExperimentalFeature,
@@ -198,7 +199,7 @@ export const useConfigStore = defineStore('kimi.config', () => {
     }
   }
 
-  async function updateConfig(patch: Partial<AppConfig>): Promise<boolean> {
+  async function updateConfig(patch: AppConfigPatch): Promise<boolean> {
     const run = configWriteQueue.then(() => updateConfigNow(patch));
     configWriteQueue = run.then(
       () => undefined,
@@ -207,7 +208,7 @@ export const useConfigStore = defineStore('kimi.config', () => {
     return run;
   }
 
-  async function updateConfigNow(patch: Partial<AppConfig>): Promise<boolean> {
+  async function updateConfigNow(patch: AppConfigPatch): Promise<boolean> {
     const generation = ++configWriteGeneration;
     try {
       const api = getClientApi();

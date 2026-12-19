@@ -1282,7 +1282,6 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       });
 
       const promptWithSkills = vi.spyOn(main.accessor.get(IAgentSkillService), 'promptWithSkills').mockResolvedValue({
-        turn_id: 3,
         prompt_id: 'prompt-skill',
         created_at: '2026-01-01T00:00:00.000Z',
         state: 'running',
@@ -1295,7 +1294,6 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
         steerIfActive: true,
         promptId: 'prompt-client-skill',
       })).resolves.toEqual({
-        turnId: 3,
         promptId: 'prompt-skill',
         createdAt: '2026-01-01T00:00:00.000Z',
         state: 'running',
@@ -1306,7 +1304,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       }));
       expect(promptWithSkills).toHaveBeenCalledWith(expect.objectContaining({
         promptId: 'prompt-client-skill',
-      }));
+      }), expect.objectContaining({ signal: expect.any(AbortSignal) }));
     } finally {
       await client.close();
     }
@@ -1351,7 +1349,9 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       }> = [
         {
           name: 'prompt',
-          rejectWith: (error) => submitSpy.mockRejectedValueOnce(error),
+          rejectWith: (error) => submitSpy.mockImplementationOnce(() => {
+            throw error;
+          }),
           call: () =>
             client.prompt({ sessionId: 'ses_lock', input: [{ type: 'text', text: 'hi' }] }),
         },
@@ -2780,6 +2780,32 @@ key = "${titleOAuthRef.key}"
     }
   });
 
+  it('excludes a removed registry provider and drops the registry with its last provider', async () => {
+    const { harness } = await makeHarness();
+    try {
+      await harness.setConfig({
+        providerRegistries: { corp: { url: 'https://corp.example.test/api.json', apiKey: 'sk-corp' } },
+        providers: {
+          a: { type: 'openai', baseUrl: 'https://a.example.test/v1', registry: 'corp' },
+          b: { type: 'openai', baseUrl: 'https://b.example.test/v1', registry: 'corp' },
+        },
+      });
+      const afterFirst = await harness.removeProvider('a');
+      expect(afterFirst.providerRegistries?.['corp']).toEqual({
+        url: 'https://corp.example.test/api.json',
+        apiKey: 'sk-corp',
+        exclude: ['a'],
+      });
+
+      await harness.removeProvider('b');
+      const reread = await harness.getConfig({ reload: true });
+      expect(reread.providers).toEqual({});
+      expect(reread.providerRegistries?.['corp']).toBeUndefined();
+    } finally {
+      await harness.close();
+    }
+  });
+
   it('leaves the secondary_model pool untouched on removeProvider', async () => {
     const { harness } = await makeHarness();
     try {
@@ -2793,30 +2819,44 @@ key = "${titleOAuthRef.key}"
           'b/m1': { provider: 'b', model: 'm1', maxContextSize: 100 },
         },
         secondaryModel: {
-          defaultModel: 'a/m1',
           models: { 'a/m1': 'fast', 'b/m1': 'smart' },
         },
       });
 
       const kept = await harness.removeProvider('b');
       expect(kept.secondaryModel).toEqual({
-        defaultModel: 'a/m1',
         models: { 'a/m1': 'fast', 'b/m1': 'smart' },
       });
 
-      await harness.setConfig({
-        secondaryModel: { defaultModel: 'a/m1' },
-      });
       const cleared = await harness.removeProvider('a');
       expect(cleared.secondaryModel).toEqual({
-        defaultModel: 'a/m1',
         models: { 'a/m1': 'fast', 'b/m1': 'smart' },
       });
       const reread = await harness.getConfig({ reload: true });
       expect(reread.secondaryModel).toEqual({
-        defaultModel: 'a/m1',
         models: { 'a/m1': 'fast', 'b/m1': 'smart' },
       });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it('merges secondaryModel patches on setConfig and deletes keys, entries, or the section set to null', async () => {
+    const { harness } = await makeHarness();
+    try {
+      await harness.setConfig({
+        secondaryModel: {
+          rule: 'Cost first.',
+          models: { 'a/m1': { description: 'fast', effort: 'low' }, 'b/m1': 'smart' },
+        },
+      });
+      await harness.setConfig({
+        secondaryModel: { rule: null, models: { 'b/m1': null } },
+      });
+      const expected = { models: { 'a/m1': { description: 'fast', effort: 'low' } } };
+      expect((await harness.getConfig({ reload: true })).secondaryModel).toEqual(expected);
+
+      expect((await harness.setConfig({ secondaryModel: null })).secondaryModel).toBeUndefined();
     } finally {
       await harness.close();
     }
@@ -2842,7 +2882,14 @@ key = "${titleOAuthRef.key}"
       });
       expect(result.modelsImported).toBe(1);
       const config = await harness.getConfig({ reload: true });
-      expect(config.providers['example']).toMatchObject({ type: 'openai', apiKey: '' });
+      expect(config.providers['example']).toEqual({
+        type: 'openai',
+        baseUrl: 'https://api.example.test/v1',
+        registry: 'registry-example-test',
+      });
+      expect(config.providerRegistries).toEqual({
+        'registry-example-test': { url: 'https://registry.example.test/api.json' },
+      });
       expect(config.models?.['example/m1']).toMatchObject({ provider: 'example', model: 'm1' });
       expect(config.defaultModel).toBeUndefined();
       expect(registry.requests('catalog').map((request) => request.path)).toEqual(['/api.json']);
@@ -2866,12 +2913,9 @@ key = "${titleOAuthRef.key}"
     const { harness } = await makeHarness();
     try {
       await harness.setConfig({
+        providerRegistries: { acme: { url: catalog.url, apiKey: 'sk-registry' } },
         providers: {
-          acme: {
-            type: 'openai',
-            apiKey: 'sk-acme',
-            source: { kind: 'apiJson', url: catalog.url, apiKey: 'sk-registry' },
-          },
+          acme: { type: 'openai', registry: 'acme' },
         },
         models: {
           'acme/current': {
@@ -2925,20 +2969,20 @@ key = "${titleOAuthRef.key}"
     try {
       await harness.setConfig({
         secondaryModel: {
-          defaultModel: 'provider/fast',
+          rule: 'Cost first.',
           models: { 'provider/fast': 'fast and cheap' },
         },
       });
 
       const toml = await readFile(join(homeDir, 'config.toml'), 'utf-8');
       expect(toml).toContain('[secondary_model]');
-      expect(toml).toContain('default_model');
+      expect(toml).toContain('rule = "Cost first."');
       expect(toml).toContain('[secondary_model.models]');
       expect(toml).not.toContain('[subagent.models]');
 
       const reread = await harness.getConfig({ reload: true });
       expect(reread.secondaryModel).toEqual({
-        defaultModel: 'provider/fast',
+        rule: 'Cost first.',
         models: { 'provider/fast': 'fast and cheap' },
       });
     } finally {

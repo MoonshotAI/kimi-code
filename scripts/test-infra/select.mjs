@@ -14,7 +14,8 @@ function testInput(path) {
       || (TEST_DIRECTORY.test(path) && /\/(?:fixtures|test-fixtures|__snapshots__|recordings)\//.test(path) && !path.endsWith('/README.md'));
   }
   return TEST_DIRECTORY.test(path) || TEST_FILE.test(path) || RUNNER_CONFIG.test(path)
-    || TEST_SCRIPT.test(path) || WORKFLOW.test(path) || path.startsWith('packages/testkit/');
+    || TEST_SCRIPT.test(path) || WORKFLOW.test(path)
+    || path.startsWith('.github/actions/setup-windows-test-bash/') || path.startsWith('packages/testkit/');
 }
 
 export function select(changed) {

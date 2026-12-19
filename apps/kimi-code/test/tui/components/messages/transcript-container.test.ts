@@ -1171,7 +1171,7 @@ describe('TranscriptGroupComponent', () => {
     ['FetchURL', { url: 'https://' }, 'Fetch'],
     ['TodoList', { todos: [{ title: '', status: 'in_progress' }] }, 'Update todos'],
     ['CustomTool', { input: '\nvalue' }, 'CustomTool'],
-  ])('titles a finished %s call with its item text', (name, args, expected) => {
+  ])('titles a finished %s call with its item text for %j', (name, args, expected) => {
     const { container } = makeContainer(options({ toolCallDensity: 'compact' }));
     container.addChild(runningTool(name, args));
 

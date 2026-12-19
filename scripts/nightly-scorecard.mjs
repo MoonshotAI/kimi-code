@@ -249,9 +249,13 @@ export function scorecard({ record: original, history, metricDocuments = [], pro
       return part !== 'e2e' || execution?.complete !== false;
     });
   }
+  const incomplete = runCatalog?.reports && !execution?.complete;
   const coverage = !map?.journeys ? undefined : featureCoverage({
     map,
-    catalog: runCatalog?.reports && !execution?.complete ? undefined : runCatalog,
+    catalog: incomplete ? undefined : runCatalog,
+    incompleteRun: incomplete
+      ? { catalog: runCatalog, night: { ...original, results: caseResults(original.results, 'e2e') } }
+      : undefined,
     nights: nights.map(night => (night.missing === true ? night : { ...night, results: caseResults(night.results, 'e2e') })),
   });
   const unregistered = missingServices(record);

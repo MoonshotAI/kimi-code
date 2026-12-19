@@ -20,7 +20,15 @@ const { appMock, ipcMainMock, menuMock } = vi.hoisted(() => ({
   ipcMainMock: { on: vi.fn() },
   menuMock: {
     setApplicationMenu: vi.fn(),
-    buildFromTemplate: vi.fn(() => ({ items: [] })),
+    buildFromTemplate: vi.fn((template: readonly unknown[] = []) => {
+      const items = [...template];
+      return {
+        items,
+        append(item: unknown) {
+          items.push(item);
+        },
+      };
+    }),
   },
 }));
 

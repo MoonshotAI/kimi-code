@@ -4,6 +4,7 @@ import { basename, dirname, join } from 'node:path';
 
 import { METRIC_PREFIX, parseMetric, type Metric } from './metrics';
 import { DEFINED_AT, RECORD_DATA, type RecordData } from './record-data';
+import { WINDOWS_CLEANUP, type DesktopCleanup } from './windows-desktop';
 import { PRODUCT_LOG, REPLAY_TYPES } from './replay';
 import {
   buildRecord,
@@ -126,8 +127,9 @@ export default class RunRecords {
   private readonly rows = new Map<string, ReadonlyMap<string, CaseRow>>();
   private readonly problems: string[] = [];
   private written = 0;
+  private readonly stepClocks = new WeakMap<ReportedStep, { started: number; elapsedMs?: number }>();
 
-  constructor(private readonly options: { readonly directory?: string } = {}) {}
+  constructor(private readonly options: { readonly directory?: string; readonly diagnostic?: (message: string) => void } = {}) {}
 
   printsToStdio(): boolean {
     return false;
@@ -139,6 +141,17 @@ export default class RunRecords {
     this.directory = configured === undefined || configured === '' ? join(this.testsRoot, 'run-records') : configured;
     this.run = environmentRun(config.shard);
     this.projects = new Map(config.projects.map((project) => [project.name, project]));
+  }
+
+  onStepBegin(_test: ReportedTest, _result: ReportedResult, step: ReportedStep): void {
+    if (step.category === 'test.step' || step.category === 'expect') {
+      this.stepClocks.set(step, { started: performance.now() });
+    }
+  }
+
+  onStepEnd(_test: ReportedTest, _result: ReportedResult, step: ReportedStep): void {
+    const clock = this.stepClocks.get(step);
+    if (clock) clock.elapsedMs = performance.now() - clock.started;
   }
 
   onTestEnd(test: ReportedTest, result: ReportedResult): void {
@@ -157,7 +170,9 @@ export default class RunRecords {
 
   onEnd(): { status: 'failed' } | undefined {
     if (this.problems.length === 0) return undefined;
-    process.stderr.write(`✗ run records: ${this.problems.length} problem(s); ${this.written} record(s) written to ${this.directory}\n`);
+    const message = `✗ run records: ${this.problems.length} problem(s); ${this.written} record(s) written to ${this.directory}\n`;
+    if (this.options.diagnostic) this.options.diagnostic(message);
+    else process.stderr.write(message);
     return { status: 'failed' };
   }
 
@@ -172,6 +187,7 @@ export default class RunRecords {
       attempt: { retry: result.retry, repeat: test.repeatEachIndex, status: result.status, startedAt: result.startTime.toISOString(), durationMs: Math.round(result.duration), worker: result.workerIndex },
       startTime: result.startTime,
       steps: result.steps,
+      elapsedMsOf: (step) => this.stepClocks.get(step)?.elapsedMs,
       errors: result.errors,
       data,
       media,
@@ -225,7 +241,10 @@ export default class RunRecords {
     const body = result.attachments.find((attachment) => attachment.name === RECORD_DATA)?.body;
     if (body === undefined) return undefined;
     try {
-      return JSON.parse(body.toString('utf8')) as RecordData;
+      const data = JSON.parse(body.toString('utf8')) as RecordData;
+      const cleanup = result.attachments.find(attachment => attachment.name === WINDOWS_CLEANUP)?.body;
+      if (data.expectsDesktopCleanup && !cleanup) problems.push('Windows Desktop cleanup evidence is missing');
+      return cleanup ? { ...data, desktopCleanup: JSON.parse(cleanup.toString('utf8')) as DesktopCleanup } : data;
     } catch (error) {
       problems.push(`the record data attachment is not JSON: ${error instanceof Error ? error.message : String(error)}`);
       return undefined;

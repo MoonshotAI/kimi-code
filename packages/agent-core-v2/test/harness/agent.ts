@@ -25,7 +25,7 @@ import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnviro
 import { IAgentEnvironmentBindingSeed, IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import type {
     LoopNotifyMessage,
-    PromptLaunchResult,
+    LoopSubmitResult,
     PromptPayload,
     SteerResult,
 } from '#/agent/loop/loop';
@@ -174,7 +174,9 @@ import {
     type ServiceIdentifier
 } from '#/index';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
+import { HostEnvironmentService } from '#/os/backends/node-local/hostEnvironmentService';
 import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
+import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 import { IHostEnvironment, type PathClass } from '#/os/interface/hostEnvironment';
 import type { IHostProcess } from '#/os/interface/hostProcess';
 import { drainQueryStoreDisposals } from '#/persistence/backends/sqlite/sqliteQueryStore';
@@ -382,14 +384,14 @@ type RpcPromise<T> = Promise<T> & {
 };
 
 interface AgentRpcPassthroughAPI {
-  prompt: (payload: PromptPayload) => Promisable<PromptLaunchResult | undefined>;
+  prompt: (payload: PromptPayload) => LoopSubmitResult;
   promptWithSkills: (payload: PromptWithSkillsInput) => Promisable<PromptWithSkillsResult>;
   steer: (payload: { readonly input: PromptPayload['input'] }) => Promisable<SteerResult>;
   cancel: (payload: CancelPayload) => void;
   undoHistory: (payload: UndoHistoryPayload) => Promisable<number>;
   setPermission: (payload: SetPermissionPayload) => void;
   cancelCompaction: (payload: EmptyPayload) => void;
-  activateSkill: (payload: SkillActivationInput) => Promisable<PromptLaunchResult>;
+  activateSkill: (payload: SkillActivationInput) => Promisable<PromptWithSkillsResult>;
   activatePluginCommand: (payload: ActivatePluginCommandPayload) => Promisable<void>;
   listCommands: (payload: EmptyPayload) => readonly AgentCommandInfo[];
   runCommand: (payload: RunCommandPayload) => Promisable<void>;
@@ -670,6 +672,28 @@ export function homeDirServices(homeDir: string | undefined): TestAgentServiceOv
       reg.define(IBlobStore, BlobStoreService);
     }
   });
+}
+
+export async function realHostServices(): Promise<TestAgentServiceOverride> {
+  const host = new HostEnvironmentService();
+  await host.ready;
+  return appService(IHostEnvironment, host);
+}
+
+function agentProcessRunner(host: IHostEnvironment, runner: IHostProcessService): IHostProcessService {
+  if (host instanceof HostEnvironmentService || !(runner instanceof HostProcessService)) return runner;
+  return {
+    _serviceBrand: undefined,
+    async spawn(command, args, options) {
+      if (command === host.shellPath) {
+        throw new Error(
+          `Cannot launch a real shell on a simulated ${host.osKind} host (${host.pathClass}, ${command}, cwd ${options?.cwd ?? process.cwd()}). `
+          + 'Use await realHostServices() or inject a processRunner with execEnvServices().',
+        );
+      }
+      return runner.spawn(command, args, options);
+    },
+  };
 }
 
 export function hostEnvironmentServices(homeDir: string, pathClass: PathClass = hostPathClass): TestAgentServiceOverride {
@@ -1458,9 +1482,11 @@ export class AgentTestContext {
               bind: (environmentId: string, cwd?: string) => ({ ...harnessBinding, environmentId, cwd }),
               rebindLocalWorkDir: async ({ cwd }) => ({ environmentId: 'local', cwd }),
             });
-            const environment = new LocalEnvironment(this.root.accessor.get(IHostEnvironment),
+            const host = this.root.accessor.get(IHostEnvironment);
+            const environment = new LocalEnvironment(
+              host,
               this.root.accessor.get(IHostFileSystem),
-              this.root.accessor.get(IHostProcessService),
+              agentProcessRunner(host, this.root.accessor.get(IHostProcessService)),
             );
             reg.defineInstance<IAgentEnvironmentService>(IAgentEnvironmentService, {
               _serviceBrand: undefined,
@@ -2674,7 +2700,12 @@ export class AgentTestContext {
 
   private createRpcPassthroughAdapters(): AgentRpcPassthroughAPI {
     return {
-      prompt: (payload) => this.get(IAgentLoopService).submit(payload),
+      prompt: (payload) =>
+        this.get(IAgentLoopService).submit({
+          role: 'user',
+          content: [...payload.input],
+          attributes: { promptId: payload.promptId, origin: { kind: 'user' } },
+        }),
       promptWithSkills: (payload) => this.get(IAgentSkillService).promptWithSkills(payload),
       steer: (payload) => this.get(IAgentLoopService).notifyClient({
         role: 'user',

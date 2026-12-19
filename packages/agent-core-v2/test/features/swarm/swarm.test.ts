@@ -139,7 +139,6 @@ function mockSwarmMode(isActive = true) {
 
 function stubConfig(section?: {
   timeoutMs?: number;
-  defaultModel?: string;
   models?: Record<string, string>;
 }): IConfigService {
   return {
@@ -248,6 +247,7 @@ function realSubagents(
   } as unknown as IAgentLifecycleService;
   const modelCatalog = {
     _serviceBrand: undefined,
+    aliases: () => [...SWARM_MODEL_ALIASES],
     get: (alias: string) => {
       if (!SWARM_MODEL_ALIASES.has(alias)) {
         throw new Error2(
@@ -387,24 +387,24 @@ describe('AgentSwarmService', () => {
       bus.publish(new CoreLoopEvent({ agentId: agent.agentId, event }), agent);
 
     swarm.enter('task');
-    emit({ type: 'turn.started', turnId: 0, trigger: 'normal' });
+    emit({ type: 'turn.started', promptIds: [], turnId: 0, trigger: 'normal' });
     emit({
-      type: 'turn.ended',
+      type: 'turn.ended', promptIds: [],
       turnId: 0,
       outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked' } },
     });
     emit({ type: 'prompt.canceled', promptId: 'p1', canceled: true, startingTurnId: 1 });
-    emit({ type: 'turn.ended', turnId: 1, outcome: { type: 'aborted' } });
+    emit({ type: 'turn.ended', promptIds: [], turnId: 1, outcome: { type: 'aborted' } });
     expect(swarm.isActive).toBe(true);
 
-    emit({ type: 'turn.started', turnId: 2, trigger: 'normal' });
+    emit({ type: 'turn.started', promptIds: [], turnId: 2, trigger: 'normal' });
     emit({ type: 'step.started', turnId: 2, step: 1, stepId: 's2' });
-    emit({ type: 'turn.ended', turnId: 2, outcome: { type: 'done' } });
+    emit({ type: 'turn.ended', promptIds: [], turnId: 2, outcome: { type: 'done' } });
     expect(swarm.isActive).toBe(false);
 
     swarm.enter('manual');
     emit({ type: 'step.started', turnId: 3, step: 1, stepId: 's3' });
-    emit({ type: 'turn.ended', turnId: 3, outcome: { type: 'done' } });
+    emit({ type: 'turn.ended', promptIds: [], turnId: 3, outcome: { type: 'done' } });
     expect(swarm.isActive).toBe(true);
   });
 
@@ -623,7 +623,7 @@ describe('AgentSwarmTool', () => {
       ]),
     });
     const swarmMode = mockSwarmMode();
-    const tool = new AgentSwarmTool(host.swarmService, makeAgentScopeContext({ agentId: host.callerAgentId, agentScope: '' }), swarmMode, stubConfig({ defaultModel: 'provider/fast', models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' } }), realSubagents(stubSwarmCatalog(), stubConfig({ defaultModel: 'provider/fast', models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' } }), stubCallerProfile()));
+    const tool = new AgentSwarmTool(host.swarmService, makeAgentScopeContext({ agentId: host.callerAgentId, agentScope: '' }), swarmMode, stubConfig({ models: { 'provider/fast': 'fast and cheap' } }), realSubagents(stubSwarmCatalog(), stubConfig({ models: { 'provider/fast': 'fast and cheap' } }), stubCallerProfile()));
     const input = {
       description: 'Review files',
       prompt_template: 'Review {{item}}',
@@ -686,7 +686,7 @@ describe('AgentSwarmTool', () => {
         runInBackground: false,
         signal: expect.any(AbortSignal),
         timeout: DEFAULT_SWARM_TIMEOUT_MS,
-        plan: { profileName: 'explore', model: 'provider/fast', modelSource: 'secondary_pool', thinking: undefined },
+        plan: { profileName: 'explore', model: 'provider/fast', modelSource: 'secondary_pool', thinking: 'off' },
       },
       {
         kind: 'spawn',
@@ -705,7 +705,7 @@ describe('AgentSwarmTool', () => {
         runInBackground: false,
         signal: expect.any(AbortSignal),
         timeout: DEFAULT_SWARM_TIMEOUT_MS,
-        plan: { profileName: 'explore', model: 'provider/fast', modelSource: 'secondary_pool', thinking: undefined },
+        plan: { profileName: 'explore', model: 'provider/fast', modelSource: 'secondary_pool', thinking: 'off' },
       },
     ] }));
     expect(result.output).toBe(
@@ -1188,12 +1188,12 @@ describe('AgentSwarmTool', () => {
     );
   });
 
-  it('resolves spawn task plans from the configured model pool default', async () => {
+  it('auto-binds a single-candidate pool and requires model when multiple candidates exist', async () => {
     const host = mockSwarmHost();
-    const tool = new AgentSwarmTool(host.swarmService, makeAgentScopeContext({ agentId: host.callerAgentId, agentScope: '' }), mockSwarmMode(), stubConfig({ defaultModel: 'provider/fast', models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' } }), realSubagents(stubSwarmCatalog(), stubConfig({ defaultModel: 'provider/fast', models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' } }), stubCallerProfile({ modelAlias: 'main-model', thinkingLevel: 'high' })));
+    const singleTool = new AgentSwarmTool(host.swarmService, makeAgentScopeContext({ agentId: host.callerAgentId, agentScope: '' }), mockSwarmMode(), stubConfig({ models: { 'provider/fast': 'fast and cheap' } }), realSubagents(stubSwarmCatalog(), stubConfig({ models: { 'provider/fast': 'fast and cheap' } }), stubCallerProfile({ modelAlias: 'main-model', thinkingLevel: 'high' })));
 
     await executeTool(
-      tool,
+      singleTool,
       context({
         description: 'Review files',
         prompt_template: 'Review {{item}}',
@@ -1205,19 +1205,31 @@ describe('AgentSwarmTool', () => {
       expect.objectContaining({
         tasks: [
           expect.objectContaining({
-            plan: { profileName: 'coder', model: 'provider/fast', modelSource: 'secondary_pool', thinking: undefined },
+            plan: { profileName: 'coder', model: 'provider/fast', modelSource: 'secondary_pool', thinking: 'off' },
           }),
           expect.objectContaining({
-            plan: { profileName: 'coder', model: 'provider/fast', modelSource: 'secondary_pool', thinking: undefined },
+            plan: { profileName: 'coder', model: 'provider/fast', modelSource: 'secondary_pool', thinking: 'off' },
           }),
         ],
       }),
     );
+
+    const multiTool = new AgentSwarmTool(host.swarmService, makeAgentScopeContext({ agentId: host.callerAgentId, agentScope: '' }), mockSwarmMode(), stubConfig({ models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' } }), realSubagents(stubSwarmCatalog(), stubConfig({ models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' } }), stubCallerProfile({ modelAlias: 'main-model', thinkingLevel: 'high' })));
+    const omitted = await executeTool(
+      multiTool,
+      context({
+        description: 'Review files',
+        prompt_template: 'Review {{item}}',
+        items: ['src/a.ts', 'src/b.ts'],
+      }),
+    );
+    expect(omitted.isError).toBe(true);
+    expect(omitted.output).toContain('The model parameter is required because multiple subagent models are configured.');
   });
 
   it('runs on the main model only when the pool lists it explicitly', async () => {
     const host = mockSwarmHost();
-    const tool = new AgentSwarmTool(host.swarmService, makeAgentScopeContext({ agentId: host.callerAgentId, agentScope: '' }), mockSwarmMode(), stubConfig({ defaultModel: 'provider/fast', models: { 'provider/fast': 'fast and cheap', 'main-model': 'hard tasks' } }), realSubagents(stubSwarmCatalog(), stubConfig({ defaultModel: 'provider/fast', models: { 'provider/fast': 'fast and cheap', 'main-model': 'hard tasks' } }), stubCallerProfile({ modelAlias: 'main-model', thinkingLevel: 'high' })));
+    const tool = new AgentSwarmTool(host.swarmService, makeAgentScopeContext({ agentId: host.callerAgentId, agentScope: '' }), mockSwarmMode(), stubConfig({ models: { 'provider/fast': 'fast and cheap', 'main-model': 'hard tasks' } }), realSubagents(stubSwarmCatalog(), stubConfig({ models: { 'provider/fast': 'fast and cheap', 'main-model': 'hard tasks' } }), stubCallerProfile({ modelAlias: 'main-model', thinkingLevel: 'high' })));
 
     await executeTool(
       tool,
@@ -1233,10 +1245,10 @@ describe('AgentSwarmTool', () => {
       expect.objectContaining({
         tasks: [
           expect.objectContaining({
-            plan: { profileName: 'coder', model: 'main-model', modelSource: 'secondary_pool', thinking: undefined },
+            plan: { profileName: 'coder', model: 'main-model', modelSource: 'secondary_pool', thinking: 'off' },
           }),
           expect.objectContaining({
-            plan: { profileName: 'coder', model: 'main-model', modelSource: 'secondary_pool', thinking: undefined },
+            plan: { profileName: 'coder', model: 'main-model', modelSource: 'secondary_pool', thinking: 'off' },
           }),
         ],
       }),
@@ -1245,7 +1257,7 @@ describe('AgentSwarmTool', () => {
 
   it('keeps model in parameters and omits Available models from description whether or not a pool is configured', () => {
     const host = mockSwarmHost();
-    const configured = new AgentSwarmTool(host.swarmService, makeAgentScopeContext({ agentId: host.callerAgentId, agentScope: '' }), mockSwarmMode(), stubConfig({ defaultModel: 'provider/fast', models: { 'provider/fast': 'fast and cheap', 'main-model': 'the main model' } }), realSubagents(stubSwarmCatalog(), stubConfig({ defaultModel: 'provider/fast', models: { 'provider/fast': 'fast and cheap', 'main-model': 'the main model' } }), stubCallerProfile({ modelAlias: 'main-model' })));
+    const configured = new AgentSwarmTool(host.swarmService, makeAgentScopeContext({ agentId: host.callerAgentId, agentScope: '' }), mockSwarmMode(), stubConfig({ models: { 'provider/fast': 'fast and cheap', 'main-model': 'the main model' } }), realSubagents(stubSwarmCatalog(), stubConfig({ models: { 'provider/fast': 'fast and cheap', 'main-model': 'the main model' } }), stubCallerProfile({ modelAlias: 'main-model' })));
 
     expect(configured.description).not.toContain('Available models');
     expect((configured.parameters['properties'] as Record<string, unknown>)['model']).toBeDefined();

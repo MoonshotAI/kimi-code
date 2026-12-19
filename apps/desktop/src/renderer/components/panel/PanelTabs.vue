@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useConfirmDialog, useFileDiffs, useIsMobile, useWarningActions, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { useConfirmDialog, useFileDiffs, useIsMobile, useIsWideMobile, useWarningActions, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import { filesStore } from '@moonshot-ai/app-client/stores';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import type { useFilePreview, usePanelTabs } from '@moonshot-ai/app-client/composables';
 import type { FilePreviewRequest } from '@moonshot-ai/app-core/client';
 import { hasDesktopBridge } from '@moonshot-ai/app-core/lib';
 import { ResizeHandle, useFileStaleness } from '@moonshot-ai/app-components';
+import { useTerminalArea } from '../../composables/terminalStartup';
 import { useNativeTerminal } from '../../composables/useNativeTerminal';
 import { createTerminalCloseGuard } from '../../lib/terminalCloseGuard';
 import { focusAfterTabClose } from './tabCloseFocus';
@@ -54,6 +55,7 @@ const emit = defineEmits<{
 const { t } = useI18n();
 const { pushOperationFailure } = useWarningActions();
 const isMobile = useIsMobile();
+const isWideMobile = useIsWideMobile();
 const client = useKimiWebClient();
 const { activeWorkspaceId } = useWorkspaceViews();
 const { loadFileDiff } = useFileDiffs();
@@ -424,6 +426,8 @@ async function browserShortcut(action: 'reload' | 'new-tab' | 'focus-address'): 
 const pfcHostEl = ref<HTMLElement | null>(null);
 defineExpose({ focusSideChatInput, openBrowserUrl, browserShortcut, requestClose, openLauncherTab: onAddTab, syncActiveBrowserBounds, rootEl, pfcHostEl });
 const pfcHostH = ref(0);
+const terminalArea = ref<HTMLElement | null>(null);
+useTerminalArea('panelTabs', terminalArea, () => !props.panel.panelVisible.value || props.layoutMoving, pfcHostH);
 let pfcHostRO: ResizeObserver | null = null;
 watch(pfcHostEl, (el, prev) => {
   pfcHostRO?.disconnect();
@@ -503,7 +507,7 @@ watch(
         :revealed-tab-id="panel.revealedTabId.value"
         :expanded="panel.panelExpanded.value"
         :visible="panel.panelVisible.value"
-        :can-expand="!isMobile && props.panel.panelCanExpand.value"
+        :can-expand="props.panel.panelCanExpand.value && (!isMobile || isWideMobile)"
         :can-open-diff="Boolean(client.activeSessionId.value)"
         :can-open-files="Boolean(activeWorkspaceId)"
         :can-open-term="canOpenTerm"
@@ -523,7 +527,7 @@ watch(
         @toggle-expanded="panel.toggleExpanded()"
         @hide="panel.hidePanel()"
       />
-      <div class="pt-body">
+      <div ref="terminalArea" class="pt-body">
         <PanelBrowserTab
           v-for="binding in browserBindings"
           @state-change="state => onBrowserStateChange(binding.tabId, state)"
@@ -626,7 +630,9 @@ watch(
   z-index: var(--z-sticky);
   width: auto;
   transition: none;
-  border-top: var(--p-hairline) solid var(--color-text);
+  box-sizing: border-box;
+  padding-top: var(--safe-top, 0px);
+  background: var(--color-bg);
 }
 .global-preview.mobile:not(.open) {
   display: none;

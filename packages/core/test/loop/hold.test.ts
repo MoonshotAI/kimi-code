@@ -111,7 +111,7 @@ describe('loop holds and quiesceAndClose', () => {
 
       let reentrantHold: ReturnType<typeof loop.tryAcquireHold>;
       const duringDispatch = loop.subscribe((event) => {
-        if (event.type !== 'message.appended' || event.source !== 'remind') return;
+        if (event.type !== 'message.appended' || event.source !== 'remind' || event.message === undefined) return;
         if (!extractText(event.message).includes('seed-flush')) return;
         loop.remind(reminder('reentrant-flush'));
         reentrantHold = loop.tryAcquireHold('quiescence');

@@ -115,6 +115,7 @@ jobs:
         id: vitest
         env:
           CI_TEST_EVIDENCE: ${{ runner.temp }}/ci-test-evidence.json
+          CI_TEST_SUMMARY: ${{ github.event_name == 'pull_request' }}
       - name: Save test diagnostics on failure or rerun
         if: always() && (steps.vitest.outcome == 'failure' || (github.run_attempt > 1 && steps.vitest.outcome == 'success'))
         continue-on-error: true

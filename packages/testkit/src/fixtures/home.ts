@@ -39,7 +39,7 @@ export interface TestHome {
   readonly home: string;
   readonly dataDir: string;
   readonly workspace: string;
-  remove(): Promise<void>;
+  remove(onFirstFailure?: (error: NodeJS.ErrnoException) => void): Promise<void>;
 }
 
 export async function createTestHome(prefix = 'testkit'): Promise<TestHome> {
@@ -53,7 +53,7 @@ export async function createTestHome(prefix = 'testkit'): Promise<TestHome> {
     home,
     dataDir,
     workspace,
-    remove: () => removeDirectory(root),
+    remove: onFirstFailure => removeDirectory(root, onFirstFailure),
   };
 }
 
@@ -115,13 +115,18 @@ export function osHomeEnv(home: string) {
   };
 }
 
-export async function removeDirectory(path: string): Promise<void> {
+export async function removeDirectory(path: string, onFirstFailure?: (error: NodeJS.ErrnoException) => void): Promise<void> {
   const deadline = Date.now() + REMOVE_RETRY_BUDGET_MS;
   for (let attempt = 1; ; attempt += 1) {
     try {
       await rm(path, { recursive: true, force: true });
       return;
     } catch (error) {
+      if (attempt === 1 && onFirstFailure) {
+        try {
+          onFirstFailure(error as NodeJS.ErrnoException);
+        } catch {}
+      }
       if (!HELD_FILE_CODES.has((error as NodeJS.ErrnoException).code ?? '')) throw error;
       if (attempt === REMOVE_ATTEMPTS || Date.now() >= deadline) {
         throw new TestkitError(

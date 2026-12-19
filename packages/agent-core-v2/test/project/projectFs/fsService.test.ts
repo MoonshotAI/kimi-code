@@ -1783,6 +1783,17 @@ describe('WorkspaceFsService.suggest', () => {
       'win32',
     );
     Object.defineProperty(fdFs, 'fdResolution', { value: { path: 'fd', source: 'system-path' } });
+    Object.defineProperty(fdFs, 'suggestRoots', {
+      value: async () => [{ dir: 'C:/repo', real: 'C:/repo', primary: true }],
+    });
+    const fdHostFs = fakeFs({ 'src/notes.md': '' });
+    Object.defineProperty(fdFs, 'hostFs', {
+      value: {
+        ...fdHostFs,
+        stat: (p: string) => fdHostFs.stat(p.replace(/^[A-Za-z]:/, '').replaceAll('\\', '/')),
+        realpath: async (p: string) => `C:${await fdHostFs.realpath(p.replace(/^[A-Za-z]:/, '').replaceAll('\\', '/'))}`,
+      },
+    });
     const fdResult = await fdFs.suggest({ query: 'src\\no', limit: 20, follow_gitignore: true, show_hidden: false });
     expect(fdResult.items.map((item) => item.path)).toEqual(['src/notes.md']);
     expect(fdCaptured.some((args) => args.includes('--base-directory') && args.some((arg) => arg.replaceAll('\\', '/').endsWith('/src')))).toBe(true);

@@ -652,9 +652,11 @@ describe('CLI options parsing', () => {
       expect(() => validateOptions(parse(['-w', '--worktree-base', ' ']))).toThrow('Worktree base cannot be empty.');
     });
 
-    it.each([['-c'], ['-r', 'ses_123'], ['-r'], ['--session', 'ses_123']])(
-      'rejects -w with %s',
-      (...resumeArgs: string[]) => {
+    it.each([['-c'], ['-r', 'ses_123'], ['-r'], ['--session', 'ses_123']].map(resumeArgs => ({
+      flags: resumeArgs.join(' '), resumeArgs,
+    })))(
+      'rejects -w with $flags',
+      ({ resumeArgs }) => {
         const opts = parse(['-w', ...resumeArgs]);
         expect(() => validateOptions(opts)).toThrow(OptionConflictError);
         expect(() => validateOptions(opts)).toThrow('Cannot combine -w/--worktree with -c/--continue or -S/--session');

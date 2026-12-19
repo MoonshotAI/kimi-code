@@ -216,7 +216,7 @@ entries:
     coverage:
       - kind: engine
         test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
-        case: keeps the tool list when the subagent model pool changes between turns, and sends the new Agent description in a reminder
+        case: keeps the tool list when the subagent model pool changes between turns, and announces the new pool without resending the Agent description
     gap: Only the main agent is covered. A subagent resumed after the switch keeps the model it was bound to, so its own requests should keep their prefix; the engine tests can show that once each subagent writes its own wire log in the test harness, because there a subagent's requests still carry the main agent's history.
 
   - id: B11
@@ -225,7 +225,7 @@ entries:
     coverage:
       - kind: engine
         test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
-        case: keeps the Read tool description when the Read limits change between turns, and sends the new description in a reminder
+        case: keeps the Read tool description when the Read limits change between turns, without a description reminder
       - kind: engine
         test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
         case: keeps the tool list when a tool is disabled and enabled again in the configuration
@@ -600,6 +600,16 @@ sources:
     file: packages/agent-core-v2/src/agent/loop/journal.ts
     affects: request
     entries: [A1, A6, A9]
+
+  - kind: record
+    name: auto_review.ancestry_recorded
+    affects: nothing
+    reason: Snapshots ancestor authorization for the separate Auto Review request; the main agent's history and tools are unchanged.
+
+  - kind: record
+    name: auto_review.decision
+    affects: nothing
+    reason: Audit record of a review outcome; the tool outcome reaches the model only through context records.
 
   - kind: record
     name: changeNotifier.snapshot
@@ -1182,6 +1192,11 @@ sources:
     entries: [B1]
 
   - kind: config
+    name: autoReview
+    affects: nothing
+    reason: Model, thinking effort, and deadline for the separate Auto Review request; main loop requests are unchanged.
+
+  - kind: config
     name: background
     affects: nothing
     reason: Background task timeouts and print-mode limits; none of it is part of a request.
@@ -1283,6 +1298,11 @@ sources:
 
   - kind: config
     name: providers
+    affects: request
+    entries: [B3]
+
+  - kind: config
+    name: providerRegistries
     affects: request
     entries: [B3]
 

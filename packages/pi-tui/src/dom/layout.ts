@@ -3,11 +3,13 @@ import type { TuiDocument } from "./document.ts";
 import {
 	Box,
 	type BoxStyle,
+	bordersOf,
 	type CanvasHooks,
 	type Element,
 	EMPTY_RECT,
 	ensureExtras,
 	hooksSymbol,
+	insetsOf,
 	invalidateLayout,
 	type LayoutExtras,
 	type LayoutHooks,
@@ -17,7 +19,11 @@ import {
 	NOT_MEASURED,
 	PlacedRect,
 	type Rect,
+	rootOf,
 	ScrollView,
+	scrollMetricsSymbol,
+	scrollIntoViewNow,
+	type TopLayerHooks,
 } from "./element.ts";
 import { inDocumentFrame, textSweepSymbol } from "./text.ts";
 
@@ -28,13 +34,6 @@ export function canvasHooksOf(element: Element): CanvasHooks | undefined {
 
 function isCanvasHooks(hooks: LayoutHooks): hooks is CanvasHooks {
 	return "paint" in hooks;
-}
-
-interface Insets {
-	readonly top: number;
-	readonly right: number;
-	readonly bottom: number;
-	readonly left: number;
 }
 
 interface RowPlan {
@@ -80,7 +79,28 @@ export function layoutDocument(document: TuiDocument, columns: number, rows: num
 	inDocumentFrame(document[textSweepSymbol], () => {
 		if (pollLeaves) poll(root);
 		placeOrForget(root, 0, 0, columns, rows);
+		layoutTopLayer(root, columns, rows);
+		applyScrollRequest(root);
 	});
+}
+
+/** Places the elements of the top layer, in the order they were shown, once the elements they anchor to are placed. */
+function layoutTopLayer(root: Box, columns: number, rows: number): void {
+	const stack = root[layoutSymbol].extras?.topLayer;
+	if (!stack) return;
+	for (const element of stack) {
+		const rect = (element[hooksSymbol] as TopLayerHooks).placeInTopLayer(columns, rows);
+		if (rect === undefined || rect.width <= 0 || rect.height <= 0) clearLayout(element);
+		else placeOrForget(element, rect.x, rect.y, rect.width, rect.height);
+	}
+}
+
+function applyScrollRequest(root: Box): void {
+	const extras = root[layoutSymbol].extras;
+	const request = extras?.scrollRequest;
+	if (!extras || !request) return;
+	extras.scrollRequest = undefined;
+	if (rootOf(request.element) === root) scrollIntoViewNow(request.element, request.block);
 }
 
 export function withStandaloneLayout<T>(element: Element, width: number, use: (rect: Rect) => T): T {
@@ -119,13 +139,10 @@ export function screenRect(frame: ContentFrame, rect: Rect): Rect {
 	return { x: frame.x + rect.x, y: frame.y + rect.y, width: rect.width, height: rect.height };
 }
 
-function insetsOf(style: BoxStyle): Insets {
-	return {
-		top: style.paddingTop ?? 0,
-		right: style.paddingRight ?? 0,
-		bottom: style.paddingBottom ?? 0,
-		left: (style.paddingLeft ?? 0) + (style.borderLeftStyle === "solid" ? 1 : 0),
-	};
+/** Where a child shows on screen, in a box whose content starts at `frame`: moved by its insets when it is in flow. */
+export function childScreenRect(frame: { readonly x: number; readonly y: number }, node: LayoutNode): Rect {
+	const { x, y, width, height } = node.rect;
+	return { x: frame.x + x + node.shiftX, y: frame.y + y + node.shiftY, width, height };
 }
 
 function innerWidth(box: Box, width: number): number {
@@ -139,7 +156,18 @@ function columnChildWidth(child: Element, width: number): number {
 }
 
 function visibleChildren(box: Box): Element[] {
-	return box[layoutSymbol].children.filter((child) => !child.hidden);
+	return box[layoutSymbol].children.filter((child) => child[layoutSymbol].inFlow);
+}
+
+/**
+ * Whether the parent leaves the child out of its flow: a hidden child loses its layout, a top-layer one keeps its own,
+ * and the parent places an absolutely positioned one after the others.
+ */
+function leftOut(child: Element): boolean {
+	const node = child[layoutSymbol];
+	if (node.inFlow) return false;
+	if (!node.topLayer && !node.placedAbsolutely) clearLayout(child);
+	return true;
 }
 
 function isVolatile(node: LayoutNode): boolean {
@@ -207,7 +235,7 @@ function flowColumn(node: LayoutNode, start: number, width: number, contentTop: 
 	let bottom = contentTop;
 	for (let index = start - 1; index >= 0; index--) {
 		const previous = children[index]!;
-		if (previous.hidden) continue;
+		if (!previous[layoutSymbol].inFlow) continue;
 		const rect = previous[layoutSymbol].rect;
 		bottom = rect.y + rect.height;
 		y = bottom + gap;
@@ -217,7 +245,7 @@ function flowColumn(node: LayoutNode, start: number, width: number, contentTop: 
 	const heights: number[] = [];
 	for (let index = start; index < children.length; index++) {
 		const child = children[index]!;
-		if (child.hidden) continue;
+		if (!child[layoutSymbol].inFlow) continue;
 		const height = flowHeight(child, columnChildWidth(child, width));
 		heights.push(height);
 		bottom = y + height;
@@ -333,7 +361,7 @@ function pollLeaf(element: Element, node: LayoutNode, extras: LayoutExtras): voi
 	}
 }
 
-function clearLayout(element: Element): void {
+export function clearLayout(element: Element): void {
 	const node = element[layoutSymbol];
 	if (node.rect === EMPTY_RECT) return;
 	node.rect = EMPTY_RECT;
@@ -395,7 +423,12 @@ function placeContent(box: Box, from: number): void {
 	const width = innerWidth(box, rect.width);
 	if (width <= 0) {
 		node.flowWidth = -1;
-		for (const child of node.children) clearLayout(child);
+		for (const child of node.children) {
+			const childNode = child[layoutSymbol];
+			if (!childNode.topLayer && !childNode.placedAbsolutely) clearLayout(child);
+		}
+		if (box instanceof ScrollView) box[scrollMetricsSymbol].contentHeight = 0;
+		if ((node.extras?.absoluteChildren ?? 0) > 0) placePositioned(box);
 		return;
 	}
 	const insets = insetsOf(style);
@@ -404,12 +437,68 @@ function placeContent(box: Box, from: number): void {
 		const height = Math.max(0, rect.height - insets.top - insets.bottom);
 		if (row) placeRow(box, width, height, insets.left, insets.top);
 		else placeColumn(box, from, width, height, insets.left, insets.top);
-		return;
+	} else {
+		const bottom = row
+			? insets.top + placeRow(box, width, undefined, insets.left, insets.top)
+			: placeColumn(box, from, width, undefined, insets.left, insets.top);
+		box[hooksSymbol].afterLayout(bottom + insets.bottom, rect.height);
 	}
-	const bottom = row
-		? insets.top + placeRow(box, width, undefined, insets.left, insets.top)
-		: placeColumn(box, from, width, undefined, insets.left, insets.top);
-	box[hooksSymbol].afterLayout(bottom + insets.bottom, rect.height);
+	if ((node.extras?.absoluteChildren ?? 0) > 0) placePositioned(box);
+}
+
+/**
+ * Places the children with position "absolute" by their insets from the box's padding box. On an axis without insets,
+ * a child goes at the start of the box's content box, lined up across the box by alignItems.
+ */
+function placePositioned(box: Box): void {
+	const node = box[layoutSymbol];
+	const { rect, style } = node;
+	const borders = bordersOf(style);
+	const insets = insetsOf(style);
+	const width = Math.max(0, rect.width - borders.left - borders.right);
+	const height = Math.max(0, rect.height - borders.top - borders.bottom);
+	const contentWidth = Math.max(0, innerWidth(box, rect.width));
+	const contentHeight = Math.max(0, rect.height - insets.top - insets.bottom);
+	const row = style.flexDirection === "row";
+	for (const [index, child] of node.children.entries()) {
+		const childNode = child[layoutSymbol];
+		if (!childNode.placedAbsolutely) continue;
+		const own = childNode.style;
+		const { top, right, bottom, left } = own;
+		const horizontal = left !== undefined || right !== undefined;
+		const vertical = top !== undefined || bottom !== undefined;
+		const ownWidth = limitSize(
+			own.width ??
+				(left !== undefined && right !== undefined
+					? width - left - right
+					: intrinsicWidth(child, horizontal ? Math.max(0, width - (left ?? 0) - (right ?? 0)) : contentWidth)),
+			own.minWidth,
+			own.maxWidth,
+		);
+		const ownHeight = limitSize(
+			own.height ??
+				(top !== undefined && bottom !== undefined ? height - top - bottom : naturalHeight(child, ownWidth)),
+			own.minHeight,
+			own.maxHeight,
+		);
+		const x = horizontal
+			? borders.left + (left ?? width - right! - ownWidth)
+			: insets.left + (row ? 0 : alignOffset(style.alignItems, contentWidth - ownWidth));
+		const y = vertical
+			? borders.top + (top ?? height - bottom! - ownHeight)
+			: insets.top + (row ? alignOffset(style.alignItems, contentHeight - ownHeight) : 0);
+		if (placeElement(child, x, y, ownWidth, ownHeight)) node.firstDirtyChild = Math.min(node.firstDirtyChild, index);
+	}
+}
+
+/** How far alignItems moves a child across its box from the start, when the child leaves `free` cells there. */
+function alignOffset(align: BoxStyle["alignItems"], free: number): number {
+	return align === "center" ? Math.floor(free / 2) : align === "end" ? free : 0;
+}
+
+/** `size` within the min and max sizes a style sets, and not below 0. */
+export function limitSize(size: number, min: number | undefined, max: number | undefined): number {
+	return Math.max(0, min ?? 0, Math.min(max ?? Number.MAX_SAFE_INTEGER, size));
 }
 
 /** Places the children of a row and returns the height they share. */
@@ -423,16 +512,12 @@ function placeRow(box: Box, width: number, height: number | undefined, left: num
 	let x = left;
 	let next = 0;
 	for (const [index, child] of children.entries()) {
-		if (child.hidden) {
-			clearLayout(child);
-			continue;
-		}
+		if (leftOut(child)) continue;
 		const childWidth = plan.widths[next]!;
 		const stretch = align === "stretch" && child[layoutSymbol].style.height === undefined;
 		const childHeight = stretch ? plan.height : Math.min(plan.height, plan.naturalHeights[next]!);
 		next++;
-		const free = plan.height - childHeight;
-		const offset = align === "center" ? Math.floor(free / 2) : align === "end" ? free : 0;
+		const offset = alignOffset(align, plan.height - childHeight);
 		if (placeElement(child, x, top + offset, childWidth, childHeight)) {
 			node.firstDirtyChild = Math.min(node.firstDirtyChild, index);
 		}
@@ -489,10 +574,7 @@ function placeColumnChildren(
 	let next = 0;
 	for (let index = start; index < children.length; index++) {
 		const child = children[index]!;
-		if (child.hidden) {
-			clearLayout(child);
-			continue;
-		}
+		if (leftOut(child)) continue;
 		const height = heights[next++]!;
 		if (placeElement(child, left, y, columnChildWidth(child, width), height)) {
 			node.firstDirtyChild = Math.min(node.firstDirtyChild, index);
@@ -507,10 +589,7 @@ function placeInFlow(node: LayoutNode, width: number, left: number, top: number,
 	let y = top;
 	let bottom = top;
 	for (const [index, child] of node.children.entries()) {
-		if (child.hidden) {
-			clearLayout(child);
-			continue;
-		}
+		if (leftOut(child)) continue;
 		const childWidth = columnChildWidth(child, width);
 		const height = flowHeight(child, childWidth);
 		if (placeElement(child, left, y, childWidth, height)) node.firstDirtyChild = Math.min(node.firstDirtyChild, index);

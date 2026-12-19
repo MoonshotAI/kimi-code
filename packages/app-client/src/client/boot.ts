@@ -2,8 +2,9 @@ import { getClientApi } from './api';
 import { ref } from 'vue';
 import type { ReadRequestOptions } from '@moonshot-ai/app-core/api';
 import type { BootStage } from '@moonshot-ai/app-core/lib';
-import { logError, logInfo, logWarn, mainViewFromLocation, readSessionIdFromLocation } from '@moonshot-ai/app-core/lib';
+import { hasDesktopBridge, logError, logInfo, logWarn, mainViewFromLocation, readSessionIdFromLocation } from '@moonshot-ai/app-core/lib';
 import { traceKeyEvent } from '../lib/trace';
+import { isMobileDeviceFamily } from '../composables/useIsMobile';
 import { authStore, type AuthCheckResult } from '../stores/auth';
 import { configStore } from '../stores/config';
 import { modelsStore } from '../stores/models';
@@ -279,7 +280,15 @@ export function createWorkspaceBoot(deps: WorkspaceBootDeps) {
       }
 
       const nextSession = sessionsStore().sessions[0];
-      if (firstLoad && !sessionsStore().activeSessionId && allowMostRecent && nextSession !== undefined) {
+      const mobileRootLanding =
+        deepLinkMainView === 'chat' &&
+        urlSessionId === undefined &&
+        isMobileDeviceFamily({
+          userAgent: typeof navigator === 'undefined' ? '' : navigator.userAgent,
+          maxTouchPoints: typeof navigator === 'undefined' ? 0 : (navigator.maxTouchPoints ?? 0),
+          hasDesktopBridge: hasDesktopBridge(),
+        });
+      if (firstLoad && !sessionsStore().activeSessionId && allowMostRecent && !mobileRootLanding && nextSession !== undefined) {
         await hydrateTarget(nextSession.id);
         if (!sessionsStore().activeSessionId && !sessionListStore().hasDeletedTombstone(nextSession.id)) {
           await trace('session', 'select', () => deps.sessionSelection.selectSession(nextSession.id, {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { browserCommandTakesControl, createBrowserCommandGate, prepareBrowserExecution } from './lib/browserExecutionReadiness';
+import { browserCommandTakesControl, browserControlTurn, createBrowserCommandGate, prepareBrowserExecution } from './lib/browserExecutionReadiness';
 import { createBrowserUiCommandQueue, createBrowserUiRequestTracker } from './lib/browserUiCommandQueue';
 import { observeBrowserPermissions } from './lib/browserPermissions';
 import { browserApprovalBrowserIds, observeBrowserPageDialogs } from './lib/browserPageDialogs';
@@ -44,9 +44,7 @@ import { AddWorkspaceDialog, WorkspaceEditDialog } from '@moonshot-ai/app-compon
 import { CliSessionImportDialog, ConfirmDialogHost, LinkCardHost, PastedTextDialog, WorktreeManageDialogHost, mountLinkCard, openPastedTextDialog, usePastedTextStats, type CliSessionImportDialogTrack } from '@moonshot-ai/app-components';
 import BrowserOverlayConfirmHost from './components/browser-overlay/BrowserOverlayConfirmHost.vue';
 import BrowserOverlayHostConfirm from './components/browser-overlay/BrowserOverlayHostConfirm.vue';
-import { StatusPanel } from '@moonshot-ai/app-components';
-import { MobileTopBar } from '@moonshot-ai/app-components';
-import MobileSwitcherSheet from './components/mobile/MobileSwitcherSheet.vue';
+import MobileAppShell from './components/mobile/MobileAppShell.vue';
 import MobileSettingsSheet from './components/mobile/MobileSettingsSheet.vue';
 import OnboardingWizard from './components/onboarding/OnboardingWizard.vue';
 import { GlobalLoading } from '@moonshot-ai/app-components';
@@ -76,12 +74,11 @@ import ServerAuthDialog from './components/ServerAuthDialog.vue';
 import { getCredential, initServerAuth, isAbsoluteLocalPath, onAuthRequired, pathRelativeTo, resolveLocalPath } from '@moonshot-ai/app-core/lib';
 import { clearEmbeddedServerCredential } from './lib/embeddedServerAuth';
 import { pickWorkspaceDirectoryWithFallback } from './lib/nativeWorkspacePicker';
-import type { AppConfig, OAuthRegion, ThinkingLevel } from './api/types';
-import { effectiveThinkingLevel } from '@moonshot-ai/app-core/lib';
+import type { AppConfig, AppConfigPatch, OAuthRegion } from './api/types';
 import { isPurePreviewFile, modelDisplayName, subagentEffortSuffix } from '@moonshot-ai/app-core/lib';
 import { stripSkillPrefix, skillCommandArgs } from '@moonshot-ai/app-core/lib';
 import { TOWER_STATUS_PROMPT, TOWER_TEARDOWN_PROMPT } from '@moonshot-ai/app-core/lib';
-import { useContextInspector, useSessionMentions } from '@moonshot-ai/app-core/composables';
+import { useSessionMentions } from '@moonshot-ai/app-core/composables';
 import { sessionDisplayStatus, type SessionDisplayStatus } from '@moonshot-ai/app-core/lib';
 import { Icon, IconButton, StatusDot } from '@moonshot-ai/app-ui';
 import { hasCustomTitleBar, hasDesktopBridge, isMacosDesktop, isWindowsDesktop } from '@moonshot-ai/app-core/lib';
@@ -243,12 +240,13 @@ const { browseFs, searchFs, getFsHome, mkdirFs, fetchWorkspaceProjectConfigDirs 
 const {
   mobileWorkspaceGroups,
   pinnedSessions,
+  pinnedEntries,
   attentionBySession,
   attentionByWorkspace,
   activeLastTurnReason,
   activeSessionTitle,
 } = useSessionViews();
-const { togglePinSession } = usePinnedOrdering();
+const { togglePinSession, togglePinWorkspace } = usePinnedOrdering();
 const { models, activeModels } = storeToRefs(modelsStore());
 const { pending: modelSwitchConfirmPending } = storeToRefs(modelSwitchConfirmStore());
 const { pending: effortSwitchConfirmPending } = storeToRefs(effortSwitchStore());
@@ -274,7 +272,6 @@ const {
   working,
   queued,
   loadMoreMessagesError,
-  sessionCost,
   config,
   serverVersion,
   colorScheme,
@@ -357,6 +354,11 @@ function togglePinFromHeader(id: string): void {
   togglePinSession(id);
 }
 
+function toggleSessionUnread(id: string): void {
+  if (client.unreadBySession.value[id]) sessionViewsStore().clearUnread(id);
+  else sessionViewsStore().markManualUnread(id);
+}
+
   const activeDisplayStatus = computed<SessionDisplayStatus>(() => {
   const id = client.activeSessionId.value;
   const session = client.sessions.value.find((s) => s.id === id);
@@ -371,13 +373,6 @@ function togglePinFromHeader(id: string): void {
 });
 
 usePageTitle({ title: desktopBridge ? 'Kimi Code' : client.documentBaseTitle });
-
-const statusPanelModel = computed(() =>
-  client.models.value.find((m) => m.id === client.status.value.modelId),
-);
-const statusPanelThinking = computed<ThinkingLevel>(() =>
-  effectiveThinkingLevel(statusPanelModel.value, client.thinking.value),
-);
 
 let appHeightRaf = 0;
 const writeAppViewportVars = createAppViewportVarsWriter(document.documentElement.style);
@@ -872,10 +867,15 @@ watch([activeSessionId, mainView], async ([sessionId, view]) => {
   if (owner && (panel.activeTab.value?.id !== owner.tabId || !panel.panelVisible.value)) panel.withoutMotion(() => showBrowserTab(panel, sessionId, sessionId, owner.tabId));
 });
 
-function browserAutomationUiState(sessionId: string): BrowserUiState {
+function browserAutomationUiState(sessionId: string, mainTurnNumber?: number): BrowserUiState {
   panel.syncBrowserControls(client.getSessionExecutionState);
   const tabs = panel.sessionBrowserTabs(sessionId);
-  const controlled = tabs.find(tab => (tab.payload as BrowserTabPayload).controlled?.status === 'running');
+  const execution = client.getSessionExecutionState(sessionId, mainTurnNumber);
+  const controlled = tabs.find(tab => {
+    const control = (tab.payload as BrowserTabPayload).controlled;
+    return control?.status === 'running' && (mainTurnNumber === undefined ||
+      (control.controller === undefined && execution.status === 'running' && control.turnId === execution.turnId));
+  });
   const controller = controlled === undefined ? undefined : (controlled.payload as BrowserTabPayload).controlled?.controller;
   const viewing = sessionId === client.activeSessionId.value;
   const active = panel.activeTab.value;
@@ -886,7 +886,7 @@ function browserAutomationUiState(sessionId: string): BrowserUiState {
       ? { controlledTabId: null, controlledLeaseId: null }
       : { controlledTabId: controlled.id, controlledLeaseId: (controlled.payload as BrowserTabPayload).controlled!.leaseId }),
     ...(controller === undefined ? {} : { controlledController: controller }),
-    turnId: client.getSessionExecutionState(sessionId).turnId,
+    turnId: execution.turnId,
     tabs: tabs.map(tab => ({ tabId: tab.id, browserId: (tab.payload as BrowserTabPayload).browserId })),
     workspaceRoot: client.sessions.value.find(session => session.id === sessionId)?.cwd ?? null,
     permissionMode: permissionsStore().forSession(sessionId) ?? 'manual',
@@ -895,6 +895,7 @@ function browserAutomationUiState(sessionId: string): BrowserUiState {
 
 const enqueueBrowserUiCommand = createBrowserUiCommandQueue();
 const browserUiRequests = createBrowserUiRequestTracker();
+const blockedBrowserSessions = new Set<string>();
 const sessionResolving = (sessionId: string): boolean => client.getSessionExecutionState(sessionId).resolving === true;
 const browserCommandGate = createBrowserCommandGate({
   watchResolving: (sessionId, ended) => watch(() => sessionResolving(sessionId), resolving => { if (!resolving) ended(); }, { flush: 'sync' }),
@@ -906,7 +907,11 @@ async function handleBrowserAutomationUiRequest(request: BrowserUiCommandRequest
   let releaseExecution: (() => void) | undefined;
   try {
     await panel.browserPersistenceReady;
-    const { command, sessionId, controller } = request;
+    const { command, sessionId } = request;
+    const controller = 'controller' in request ? request.controller : undefined;
+    const mainTurnNumber = 'mainTurnNumber' in request ? request.mainTurnNumber : undefined;
+    const signal = browserUiRequests.signal(request.requestId);
+    if (!signal) return;
     if (sessionId === undefined) throw new Error('Browser request has no session identity.');
     releaseExecution = await browserCommandGate.enter(command.action, sessionId, {
       receivedAt,
@@ -915,32 +920,33 @@ async function handleBrowserAutomationUiRequest(request: BrowserUiCommandRequest
       prepare: timeoutMs => prepareBrowserExecution(
         () => client.retainSessionExecution(sessionId),
         timeoutMs,
-        remainingMs => client.awaitSessionExecutionState(sessionId, remainingMs),
+        remainingMs => client.awaitSessionExecutionState(sessionId, remainingMs, mainTurnNumber, signal),
+        signal,
       ),
     }, controller !== undefined);
     if (!browserUiRequests.isLive(request.requestId)) return;
     panel.syncBrowserControls(client.getSessionExecutionState);
-    const execution = client.getSessionExecutionState(sessionId);
-    if (controller === undefined && browserCommandTakesControl(command.action)) {
-      if (execution.status !== 'running' || execution.turnId === null) throw new Error('Browser control requires a running turn.');
-    }
-    const turnId = controller === undefined ? execution.turnId! : String(controller.run.turnId);
+    const controlTurn = () => controller === undefined
+      ? browserControlTurn(mainTurnNumber, client.getSessionExecutionState(sessionId, mainTurnNumber), blockedBrowserSessions.has(sessionId))
+      : String(controller.run.turnId);
     if (command.action === 'activate_panel' || command.action === 'switch_tab') {
       showBrowserTab(panel, sessionId, client.activeSessionId.value, command.action === 'switch_tab' ? command.tabId : undefined);
       await nextTick();
       await layoutMotion.whenLayoutSettled();
       panelTabsRef.value?.syncActiveBrowserBounds();
     } else if (command.action === 'create_tab') {
+      const turnId = controlTurn();
       const tab = panel.addSessionBrowserTab(sessionId, { browserId: createBrowserId() });
       panel.controlBrowserTab(sessionId, tab.id, turnId, controller);
     } else if (command.action !== 'get_state') {
       const target = panel.sessionBrowserTabs(sessionId).find(tab => tab.id === command.tabId);
       if (target === undefined) throw new Error(`Browser tab "${command.tabId}" does not exist.`);
       if (command.action === 'activate_tab') {
-        panel.controlBrowserTab(sessionId, target.id, turnId, controller);
+        panel.controlBrowserTab(sessionId, target.id, controlTurn(), controller);
         await getNativeBrowserBridge()?.getBrowserState((target.payload as BrowserTabPayload).browserId);
       }
       else if (command.action === 'release_tab' || command.action === 'close_tab') {
+        controlTurn();
         const completed = command.action === 'release_tab'
           ? panel.releaseBrowserTab(sessionId, target.id, command.expectedLeaseId)
           : panel.closeSessionBrowserTab(sessionId, target.id, command.expectedLeaseId);
@@ -948,8 +954,15 @@ async function handleBrowserAutomationUiRequest(request: BrowserUiCommandRequest
       }
     }
     await nextTick();
-    bridge.browserAutomationUiRespond({ requestId: request.requestId, ok: true, state: browserAutomationUiState(sessionId) });
+    if (!browserUiRequests.isLive(request.requestId)) return;
+    const state = browserAutomationUiState(sessionId, mainTurnNumber);
+    if (browserCommandTakesControl(command.action) && (state.controlledTabId === null ||
+      (command.action === 'activate_tab' && state.controlledTabId !== command.tabId))) {
+      throw new Error('Browser control changed; request a new operation under the current control.');
+    }
+    bridge.browserAutomationUiRespond({ requestId: request.requestId, ok: true, state });
   } catch (error) {
+    if (!browserUiRequests.isLive(request.requestId)) return;
     bridge.browserAutomationUiRespond({ requestId: request.requestId, ok: false, error: error instanceof Error ? error.message : String(error) });
   } finally {
     browserUiRequests.cancel(request.requestId);
@@ -998,7 +1011,9 @@ const stopBrowserControlPresentation = watchBrowserControlPresentation(() => {
     };
   }));
 }, t, state => {
+  blockedBrowserSessions.clear();
   for (const sessionId of state.sessionIds) {
+    blockedBrowserSessions.add(sessionId);
     if (panel.controlledBrowserSessions().includes(sessionId)) panel.releaseBrowserMainControl(sessionId);
   }
   for (const { sessionId, run } of state.runs) panel.releaseBrowserRun(sessionId, run);
@@ -1165,6 +1180,7 @@ function openFileTarget(request: FilePreviewRequest): void {
 
 function openTermTab(): Promise<void> | void {
   if (!canOpenTermTab.value) return;
+  if (!panel.panelVisible.value) panel.showPanel();
   const sessionAtCall = client.activeSessionId.value;
   const workspaceAtCall = activeWorkspaceId.value;
   const interactionAtCall = panel.panelInteractionVersion.value;
@@ -1266,10 +1282,6 @@ provide(panelApiKey, {
   openAgent: (id) => {
     closeDockWorkPanel();
     panel.openAgentPanel(id);
-  },
-  openContext: () => {
-    closeDockWorkPanel();
-    panel.openTab('context', {});
   },
   openTurnDiff: (payload) => {
     closeDockWorkPanel();
@@ -1437,14 +1449,6 @@ function openSessionInfoTab(type: PanelLauncherType): void {
   void panelTabsRef.value?.openLauncherTab(type);
 }
 
-const { contextInspectorEnabled } = useContextInspector();
-const disabledContextTabIds = computed(() =>
-  contextInspectorEnabled.value
-    ? []
-    : panel.panelTabs.value.filter((tab) => tab.type === 'context').map((tab) => tab.id),
-);
-watch(disabledContextTabIds, reapPanelTabs, { immediate: true });
-
 function armSideChatFocus(): { acted: () => boolean; focusWhenReady: () => void } {
   let userActed = false;
   const onUserAction = (e: Event): void => {
@@ -1485,11 +1489,9 @@ function onMobileFocusGoal(): void {
 
 const {
   showOnboarding,
-  showMobileSwitcher,
   showMobileSettings,
   showLogin,
   showAddWorkspace,
-  showStatusPanel,
   showSettings,
   authRequired,
   showServerAuth,
@@ -1786,7 +1788,7 @@ async function confirmDeleteWorkspace(id: string): Promise<void> {
   terminalStore.destroySession(terminalBucketKey('', id));
 }
 
-async function handleUpdateConfig(patch: Partial<AppConfig>): Promise<void> {
+async function handleUpdateConfig(patch: AppConfigPatch): Promise<void> {
   configSaving.value = true;
   try {
     const saved = await client.updateConfig(patch);
@@ -2142,7 +2144,7 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
       if (payload.delivery === 'steer') {
         const generation = ++sendGeneration;
         const outcome = await client.steerPrompt(prompt, payload.editText, originSid ?? undefined);
-        if (outcome === 'rejected') restoreDraftAfterFailedSend(generation, originSid ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
+        if (outcome === 'rejected' || outcome === 'stopped') restoreDraftAfterUnsentPrompt(generation, originSid ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
         return;
       }
       const forceQueue = payload.delivery === 'queue';
@@ -2156,7 +2158,7 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
         payload.editText,
         forceQueue ? { recoverConflicts: true, forceQueue: true } : undefined,
       );
-      if (outcome === 'rejected') restoreDraftAfterFailedSend(generation, sid ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
+      if (outcome === 'rejected' || outcome === 'stopped') restoreDraftAfterUnsentPrompt(generation, sid ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
     }
     else void client.toggleSwarmMode();
     return;
@@ -2198,8 +2200,8 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
           ? { delivery: payload.delivery, editText: payload.editText }
           : undefined,
       );
-      if (started.promptRejected || started.sessionId === null) {
-        restoreDraftAfterFailedSend(generation, started.sessionId ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
+      if (started.promptRejected || started.promptStopped === true || started.sessionId === null) {
+        restoreDraftAfterUnsentPrompt(generation, started.sessionId ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
       }
     }
     else client.toggleGoalMode();
@@ -2223,14 +2225,13 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
       const generation = ++sendGeneration;
       try {
         const result = await panel.openSideChatTab(commandPromptContent(cmd, attachments, snapshot));
-        if (!result.sent) restoreDraftAfterFailedSend(generation, result.sessionId ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
+        if (!result.sent) restoreDraftAfterUnsentPrompt(generation, result.sessionId ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
       } finally { sideChatFocus.focusWhenReady(); }
     }
     return;
   }
   switch (cmd) {
     case '/new':
-    case '/clear':
       setSessionIntent('slash_command');
       handleCreateSession();
       break;
@@ -2246,12 +2247,6 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
       break;
     case '/undo':
       void client.undo();
-      break;
-    case '/status':
-      showStatusPanel.value = true;
-      break;
-    case '/login':
-      openLogin();
       break;
     default: {
       const space = cmd.indexOf(' ');
@@ -2275,13 +2270,13 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
           payload.skillPath,
         );
         if (!activated && (createdId !== null || activeWorkspaceId.value === workspaceId)) {
-          restoreDraftAfterFailedSend(generation, createdId ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
+          restoreDraftAfterUnsentPrompt(generation, createdId ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
         }
       } else {
         const sid = client.activeSessionId.value;
         void client.activateSkill(name, args, attachments, undefined, { snapshot, skillPath: payload.skillPath }).then((ok) => {
           if (ok) return;
-          restoreDraftAfterFailedSend(generation, sid ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
+          restoreDraftAfterUnsentPrompt(generation, sid ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
         });
       }
       break;
@@ -2328,7 +2323,7 @@ async function handleSteerDispatch(payload: { text: string; attachments: PromptA
   releasePromptDispatch(owner);
   conversationPaneRef.value?.clearComposerAfterDispatch(payload.snapshot);
   const outcome = await client.steerPrompt(prompt, payload.editText ?? payload.restoreText);
-  if (outcome === 'rejected') restoreDraftAfterFailedSend(generation, gateSid ?? undefined, payload.text, payload.attachments, payload.restoreText, payload.restoreEntries, payload.snapshot);
+  if (outcome === 'rejected' || outcome === 'stopped') restoreDraftAfterUnsentPrompt(generation, gateSid ?? undefined, payload.text, payload.attachments, payload.restoreText, payload.restoreEntries, payload.snapshot);
 }
 
 async function handleSteerQueued(promptId: string): Promise<void> {
@@ -2357,7 +2352,7 @@ function restoreDraftAtOrigin(originSid: string | undefined, text: string, attac
   });
 }
 
-function restoreDraftAfterFailedSend(generation: number, originSid: string | undefined, text: string, attachments: PromptAttachment[], restoreText?: string, restoreEntries?: AttachmentEntry[], snapshot?: ComposerDocumentSnapshot): void {
+function restoreDraftAfterUnsentPrompt(generation: number, originSid: string | undefined, text: string, attachments: PromptAttachment[], restoreText?: string, restoreEntries?: AttachmentEntry[], snapshot?: ComposerDocumentSnapshot): void {
   if (generation !== sendGeneration) return;
   restoreDraftAtOrigin(originSid, text, attachments, restoreText, restoreEntries, snapshot);
 }
@@ -2395,8 +2390,8 @@ async function handleSubmitDispatch(payload: SubmitPayload, owner: number): Prom
     releasePromptDispatch(owner);
     conversationPaneRef.value?.clearComposerAfterDispatch(payload.snapshot);
     const started = await client.startSessionAndSendPrompt(wsId, prompt);
-    if (started.promptRejected || (started.sessionId === null && started.concurrent !== true)) {
-      restoreDraftAfterFailedSend(generation, started.sessionId ?? undefined, payload.text, payload.attachments, payload.restoreText, payload.restoreEntries, payload.snapshot);
+    if (started.promptRejected || started.promptStopped === true || (started.sessionId === null && started.concurrent !== true)) {
+      restoreDraftAfterUnsentPrompt(generation, started.sessionId ?? undefined, payload.text, payload.attachments, payload.restoreText, payload.restoreEntries, payload.snapshot);
     }
     return;
   }
@@ -2428,7 +2423,7 @@ async function handleSubmitDispatch(payload: SubmitPayload, owner: number): Prom
     payload.editText ?? payload.restoreText,
     { recoverConflicts: true, forceQueue: payload.forceQueue },
   );
-  if (outcome === 'rejected') restoreDraftAfterFailedSend(generation, sid ?? undefined, payload.text, payload.attachments, payload.restoreText, payload.restoreEntries, payload.snapshot);
+  if (outcome === 'rejected' || outcome === 'stopped') restoreDraftAfterUnsentPrompt(generation, sid ?? undefined, payload.text, payload.attachments, payload.restoreText, payload.restoreEntries, payload.snapshot);
 }
 
 type WorkspaceDialogState =
@@ -2600,6 +2595,30 @@ function handleSelectSession(selection: {
   });
 }
 
+const mobileChatVisible = ref(false);
+const mobileAppShellRef = ref<InstanceType<typeof MobileAppShell> | null>(null);
+const mobileAddWorkspaceError = ref<string | null>(null);
+
+function handleMobileSelectSession(sessionId: string): void {
+  handleSelectSession({ sessionId, source: 'sidebar' });
+}
+
+function handleMobileNewSession(): void {
+  runShortcutAction('newSession', 'button');
+}
+
+async function handleMobileAddWorkspaces(paths: string[]): Promise<boolean> {
+  mobileAddWorkspaceError.value = null;
+  for (const root of paths) {
+    const added = await addWorkspace(root);
+    if (!added) {
+      mobileAddWorkspaceError.value = t('workspace.addFailed');
+      return false;
+    }
+  }
+  return true;
+}
+
 function openPr(url: string): void {
   if (!url) return;
   window.open(url, '_blank', 'noopener');
@@ -2667,19 +2686,55 @@ function openPr(url: string): void {
       />
     </template>
 
-    <!-- Mobile navigation: slim top bar (switcher + settings sheets). -->
-    <MobileTopBar
+    <MobileAppShell
       v-else
-      :workspace="visibleWorkspace"
+      ref="mobileAppShellRef"
+      :groups="mobileWorkspaceGroups"
+      :flat-sessions="flatSessions"
+      :pinned-sessions="pinnedSessions"
+      :pinned-entries="pinnedEntries"
+      :flat-has-more="flatSessionsHasMore"
+      :flat-loading-more="flatSessionsLoadingMore"
+      :active-workspace-id="activeWorkspaceId"
+      :active-id="activeSessionId"
+      :main-view="mainView"
+      :attention-by-session="attentionBySession"
+      :unread-by-session="client.unreadBySession.value"
+      :pinned-ids="pinnedSessionIds"
+      :status="status"
       :session-title="activeSessionTitle"
-      :status="activeDisplayStatus"
-      @open-switcher="showMobileSwitcher = true"
-      @open-settings="runShortcutAction('openSettings', 'button')"
+      :workspace-name="visibleWorkspace?.name ?? ''"
+      :user-avatar="managedUserInfo?.avatar ?? ''"
+      :add-project-error="mobileAddWorkspaceError"
+      :add-workspaces="handleMobileAddWorkspaces"
+      :browse-fs="(path, signal) => browseFs(path, signal)"
+      :search-fs="(root, query, signal) => searchFs(root, query, signal)"
+      :get-fs-home="getFsHome"
+      :mkdir-fs="mkdirFs"
+      @update:chat-visible="mobileChatVisible = $event"
+      @select-session="handleMobileSelectSession"
+      @new-session="handleMobileNewSession"
+      @create-in-workspace="handleCreateSessionInWorkspace"
+      @rename-session="(id, title) => renameSession(id, title)"
+      @archive-session="(id) => void archiveSessionWithToast(id)"
+      @delete-session="(id) => void deleteSessionWithToast(id)"
+      @delete-workspace="(id) => void confirmDeleteWorkspace(id)"
+      @rename-workspace="(id, name) => void saveWorkspace({ id, name })"
+      @load-more="(id) => void loadMoreSessions(id)"
+      @ensure-flat-sessions="void ensureFlatSessions()"
+      @load-more-flat-sessions="void loadMoreFlatSessions()"
+      @open-settings="showMobileSettings = true"
+      @set-permission="setPermission($event)"
+      @toggle-pin="togglePinFromHeader($event)"
+      @toggle-pin-workspace="togglePinWorkspace"
+      @toggle-unread="toggleSessionUnread"
+      @fork="void client.forkSession()"
+      @open-side-chat="toggleBtwPanel"
     />
 
     <ConversationPane
       ref="conversationPaneRef"
-      v-show="mainView === 'chat'"
+      v-show="mainView === 'chat' && (!isMobile || mobileChatVisible)"
       :mobile="isMobile"
       :right-panel-open="panel.panelVisible.value"
       :conversation-width="panel.conversationWidth.value"
@@ -2697,7 +2752,7 @@ function openPr(url: string): void {
       :panel-tabs="panel.panelTabs.value"
       :available-tabs="sessionInfoAvailableTabs"
       @select-workspace="handleDraftWorkspaceSelect($event)"
-      @add-workspace="requestWorkspaceDialog()"
+      @add-workspace="isMobile ? mobileAppShellRef?.openAddProject() : requestWorkspaceDialog()"
       @open-pr="openPr"
       @open-diff="panel.openDiffDetail"
       @activate-tab="panel.activateTab"
@@ -2835,7 +2890,12 @@ function openPr(url: string): void {
         @update:height="terminalHeight = $event"
         @update:dragging="terminalDragging = $event"
       />
-      <TerminalPanel :cwd="terminalCwd" @quote-action="handleQuoteAction" @move-to-panel="moveTerminalToPanel" />
+      <TerminalPanel
+        :cwd="terminalCwd"
+        :moving="layoutMotion.terminalMoving.value || layoutMotion.layoutMoving.value"
+        @quote-action="handleQuoteAction"
+        @move-to-panel="moveTerminalToPanel"
+      />
     </section>
 
     <TerminalDropZone v-if="terminalStore.available && !isMobile" />
@@ -2894,22 +2954,6 @@ function openPr(url: string): void {
       @close="showSettings = false; settingsInitialTab = undefined; settingsBrowserSection = 'settings'"
     />
     </ErrorBoundary>
-
-    <!-- Status panel overlay (/status) — renders current client state -->
-    <StatusPanel
-      v-if="showStatusPanel"
-      :status="status"
-      :session-id="client.activeSessionId.value"
-      :thinking="statusPanelThinking"
-      :model="statusPanelModel"
-      :plan-mode="planMode"
-      :swarm-mode="swarmMode"
-      :tower-mode="client.towerMode.value"
-      :tower-enabled="towerEnabled"
-      :cost-usd="sessionCost"
-      @close="showStatusPanel = false"
-      @set-thinking="setThinking($event)"
-    />
 
     <WorkspaceEditDialog
       v-if="workspaceDialog"
@@ -2974,33 +3018,6 @@ function openPr(url: string): void {
     <PastedTextDialog />
     <LinkCardHost />
 
-    <!-- Mobile switcher bottom-sheet: workspace groups + sessions (mirrors the
-         desktop sidebar) -->
-    <MobileSwitcherSheet
-      v-if="isMobile"
-      v-model="showMobileSwitcher"
-      :groups="mobileWorkspaceGroups"
-      :flat-sessions="flatSessions"
-      :pinned-sessions="pinnedSessions"
-      :flat-has-more="flatSessionsHasMore"
-      :flat-loading-more="flatSessionsLoadingMore"
-      :active-workspace-id="activeWorkspaceId"
-      :active-id="activeSessionId"
-      :attention-by-session="attentionBySession"
-      :attention-by-workspace="attentionByWorkspace"
-      @select="handleSelectSession($event)"
-      @create="runShortcutAction('newSession', 'button')"
-      @create-in-workspace="handleCreateSessionInWorkspace($event)"
-      @add-workspace="requestWorkspaceDialog()"
-      @rename="(id, title) => renameSession(id, title)"
-      @archive="void archiveSessionWithToast($event)"
-      @delete="void deleteSessionWithToast($event)"
-      @delete-workspace="confirmDeleteWorkspace($event)"
-      @load-more="(id) => void loadMoreSessions(id)"
-      @ensure-flat-sessions="void ensureFlatSessions()"
-      @load-more-flat-sessions="void loadMoreFlatSessions()"
-    />
-
     <!-- Mobile settings bottom-sheet: session controls + app prefs + auth -->
     <MobileSettingsSheet
       v-if="isMobile"
@@ -3031,6 +3048,9 @@ function openPr(url: string): void {
       @set-permission="setPermission($event)"
       @set-color-scheme="setColorSchemeFromSettings($event, 'mobile_settings')"
       @set-font-scale="setFontScaleFromSettings($event, 'mobile_settings')"
+      :notify="notifyEnabled"
+      :notify-permission="notifyPermission"
+      @set-notify="setNotifyEnabled($event)"
       @login="() => { showMobileSettings = false; openLogin(); }"
       @logout="confirmLogout"
     />
@@ -3239,7 +3259,7 @@ function openPr(url: string): void {
 
 .app.mobile {
   grid-template-columns: 1fr;
-  grid-template-rows: auto 1fr;
+  grid-template-rows: minmax(0, 1fr);
 }
 
 .terminal-panel {

@@ -36,6 +36,7 @@ export { default as AgentDetailPanel } from './chat/AgentDetailPanel.vue';
 export { default as AgentPanel } from './chat/AgentPanel.vue';
 export { default as AuthMedia } from './chat/AuthMedia.vue';
 export { default as ChatPane } from './chat/ChatPane.vue';
+export { default as TurnFailedCard } from './chat/TurnFailedCard.vue';
 export { default as ConversationToc, type ConversationTocItem } from './chat/ConversationToc.vue';
 export { default as CronNotice } from './chat/CronNotice.vue';
 export { default as DiffView } from './chat/DiffView.vue';
@@ -58,7 +59,6 @@ export { default as TableSelectionContextMenu } from './chat/TableSelectionConte
 export { default as SideChatPanel } from './chat/SideChatPanel.vue';
 export { default as JumpToBottomPill } from './chat/JumpToBottomPill.vue';
 export { default as StatusGlyph, type StatusGlyphStatus } from './chat/StatusGlyph.vue';
-export { default as StatusPanel } from './chat/StatusPanel.vue';
 export { default as ThinkingBlock } from './chat/ThinkingBlock.vue';
 export { default as CompactionPanel } from './chat/CompactionPanel.vue';
 export { default as ToolCall } from './chat/ToolCall.vue';
@@ -157,7 +157,7 @@ export { pluginErrorMessage } from './extensions/plugins/pluginErrorMessage';
 export { default as HostsPanel } from './settings/HostsPanel.vue';
 export { default as WorktreesPanel } from './settings/WorktreesPanel.vue';
 export { default as WorktreeManageDialogHost } from './worktree/ManageDialogHost.vue';
-export { default as SecondaryModelPicker } from './settings/SecondaryModelPicker.vue';
+export { default as SecondaryModelSettings } from './settings/SecondaryModelSettings.vue';
 
 export * from './chatTurnRendering';
 export * from './chat/tool-calls/toolArgs';

@@ -10,34 +10,46 @@ import {
   type IConfigService,
 } from '#/app/config/config';
 import { registerConfigSection } from '#/app/config/configSectionContributions';
-import { THINKING_SECTION } from '#/features/providerCatalog/config/configSection';
 import type { Model } from '#/features/providerCatalog/catalog/model/catalog';
 import {
-  declaredDefaultEffortForModel,
+  defaultThinkingEffortForModel,
   modelSupportsThinking,
   modelSupportsThinkingEffort,
   normalizeRequestedThinkingEffort,
 } from '@moonshot-ai/core/llm/thinking';
-import type { ThinkingConfig } from '#/features/providerCatalog/catalog/model/thinking';
 import type { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
+import { drivesThinkingThroughTraits } from '#/features/providerCatalog/catalog/model/thinking';
+
+import {
+  mergeSecondaryModelPatch,
+  SecondaryModelConfigSchema,
+  SecondaryModelEntryObjectSchema,
+  SecondaryModelEntrySchema,
+  secondaryModelFromToml,
+  secondaryModelToToml,
+  type SecondaryModelConfig,
+  type SecondaryModelEntry,
+  type SecondaryModelEntryObject,
+} from './secondaryModelSchema';
+
+export {
+  SecondaryModelConfigSchema,
+  SecondaryModelEntryObjectSchema,
+  SecondaryModelEntrySchema,
+  type SecondaryModelConfig,
+  type SecondaryModelEntry,
+  type SecondaryModelEntryObject,
+};
 
 export const SUBAGENT_SECTION = 'subagent';
 export const SECONDARY_MODEL_SECTION = 'secondaryModel';
+export const INHERIT_SUBAGENT_MODEL = 'inherit';
 
 export const SubagentConfigSchema = z.object({
   timeoutMs: z.number().int().min(0).optional(),
 });
 
 export type SubagentConfig = z.infer<typeof SubagentConfigSchema>;
-
-export const SecondaryModelConfigSchema = z.object({
-  defaultModel: z.string().min(1).optional(),
-  models: z.record(z.string(), z.string()).optional(),
-  model: z.string().min(1).optional(),
-  defaultEffort: z.string().optional(),
-});
-
-export type SecondaryModelConfig = z.infer<typeof SecondaryModelConfigSchema>;
 
 export const DEFAULT_SUBAGENT_TIMEOUT_MS = 2 * 60 * 60 * 1000;
 
@@ -63,9 +75,6 @@ registerConfigSection(SUBAGENT_SECTION, SubagentConfigSchema, {
   stripEnv: stripSubagentEnv,
 });
 
-export const SECONDARY_MODEL_FORCE_REMOVED_MESSAGE =
-  "[secondary_model] 'force' is no longer supported and is ignored: a lone default_model already pins every Agent and AgentSwarm subagent to that model, and a [secondary_model.models] table only offers its own entries. Remove the key; run /update-config to fix it.";
-
 const REMOVED_SECONDARY_MODEL_TUNING_KEYS = [
   'max_context_size',
   'max_input_size',
@@ -84,21 +93,24 @@ export function secondaryModelRemovedKeysMessage(keys: readonly string[]): strin
 
 function collectRemovedSecondaryModelKeys(rawSection: unknown): ConfigDiagnostic[] {
   if (!isPlainObject(rawSection)) return [];
-  const messages: string[] = [];
-  if (rawSection['force'] !== undefined) messages.push(SECONDARY_MODEL_FORCE_REMOVED_MESSAGE);
   const tuningKeys = REMOVED_SECONDARY_MODEL_TUNING_KEYS.filter(
     (key) => rawSection[key] !== undefined,
   );
-  if (tuningKeys.length > 0) messages.push(secondaryModelRemovedKeysMessage(tuningKeys));
-  return messages.map((message) => ({
-    domain: SECONDARY_MODEL_SECTION,
-    severity: 'warning',
-    message,
-  }));
+  if (tuningKeys.length === 0) return [];
+  return [
+    {
+      domain: SECONDARY_MODEL_SECTION,
+      severity: 'warning',
+      message: secondaryModelRemovedKeysMessage(tuningKeys),
+    },
+  ];
 }
 
 registerConfigSection(SECONDARY_MODEL_SECTION, SecondaryModelConfigSchema, {
+  merge: mergeSecondaryModelPatch,
   collectDiagnostics: collectRemovedSecondaryModelKeys,
+  fromToml: secondaryModelFromToml,
+  toToml: (value, rawSnake) => secondaryModelToToml(value, rawSnake, { dropRemovedKeys: true }),
 });
 
 export function resolveSubagentTimeoutMs(config: IConfigService): number {
@@ -108,143 +120,249 @@ export function resolveSubagentTimeoutMs(config: IConfigService): number {
   );
 }
 
+export interface NormalizedSubagentModelEntry {
+  readonly description: string;
+  readonly effort?: string;
+}
+
+const UNANNOTATED_ENTRY: NormalizedSubagentModelEntry = { description: '' };
+
+function normalizeSecondaryModelEntry(
+  entry: SecondaryModelEntry,
+): NormalizedSubagentModelEntry {
+  if (typeof entry === 'string') return { description: entry };
+  const effort = entry.effort !== undefined && entry.effort.length > 0 ? entry.effort : undefined;
+  return {
+    description: entry.description ?? '',
+    ...(effort !== undefined ? { effort } : {}),
+  };
+}
+
+function normalizeSecondaryModelEntries(
+  models: SecondaryModelConfig['models'],
+): Record<string, NormalizedSubagentModelEntry> {
+  const out: Record<string, NormalizedSubagentModelEntry> = {};
+  for (const [alias, entry] of Object.entries(models ?? {})) {
+    out[alias] = normalizeSecondaryModelEntry(entry);
+  }
+  return out;
+}
+
 export interface SubagentModelPool {
-  readonly defaultModel?: string;
-  readonly models: Record<string, string>;
+  readonly models: Record<string, NormalizedSubagentModelEntry>;
+  readonly followMain?: boolean;
+  readonly rule?: string;
 }
 
-export function resolveSubagentModelPool(config: IConfigService): SubagentModelPool | undefined {
-  const section = config.get<SecondaryModelConfig | undefined>(SECONDARY_MODEL_SECTION);
-  if (section?.models !== undefined) {
-    return { defaultModel: section.defaultModel, models: section.models };
-  }
-  if (section?.defaultModel !== undefined) {
-    return { defaultModel: section.defaultModel, models: { [section.defaultModel]: '' } };
-  }
-  if (section?.model !== undefined) {
-    return { defaultModel: section.model, models: { [section.model]: '' } };
-  }
-  return undefined;
+function normalizedRule(rule: string | undefined): string | undefined {
+  if (rule === undefined) return undefined;
+  const trimmed = rule.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
 }
 
-export const SECONDARY_MODEL_DEFAULT_MODEL_REQUIRED_MESSAGE =
-  '[secondary_model].default_model is required when [secondary_model.models] is configured';
-
-export function assertValidSubagentModelPool(
-  pool: SubagentModelPool,
+function expandSectionModels(
+  section: SecondaryModelConfig,
   modelCatalog: IProviderCatalogService,
-): void {
-  const aliases = Object.keys(pool.models);
-  if (pool.defaultModel === undefined) {
-    throw new Error2(ErrorCodes.CONFIG_INVALID, SECONDARY_MODEL_DEFAULT_MODEL_REQUIRED_MESSAGE, {
-      details: { section: SECONDARY_MODEL_SECTION, field: 'defaultModel' },
-    });
-  }
-  if (!Object.hasOwn(pool.models, pool.defaultModel)) {
-    throw new Error2(
-      ErrorCodes.CONFIG_INVALID,
-      `[secondary_model].default_model "${pool.defaultModel}" is not a [secondary_model.models] key. Available models: ${aliases.join(', ')}.`,
-      { details: { model: pool.defaultModel, availableModels: aliases } },
-    );
-  }
-  for (const alias of aliases) {
-    try {
-      modelCatalog.get(alias);
-    } catch (error) {
-      throw new Error2(
-        ErrorCodes.CONFIG_INVALID,
-        `[secondary_model.models] entry "${alias}" could not be resolved: ${error instanceof Error ? error.message : String(error)}`,
-        { cause: error, details: { model: alias } },
-      );
+): Record<string, NormalizedSubagentModelEntry> {
+  const listed = normalizeSecondaryModelEntries(section.models);
+  const providers = new Set(section.providers ?? []);
+  const models: Record<string, NormalizedSubagentModelEntry> = {};
+  for (const alias of modelCatalog.aliases()) {
+    if (Object.hasOwn(listed, alias)) {
+      models[alias] = listed[alias]!;
+    } else if (providers.size > 0) {
+      const provider = modelCatalog.lookup(alias)?.spec.provider;
+      if (provider !== undefined && providers.has(provider)) models[alias] = UNANNOTATED_ENTRY;
     }
   }
+  for (const [alias, entry] of Object.entries(listed)) {
+    if (!Object.hasOwn(models, alias)) models[alias] = entry;
+  }
+  return models;
 }
 
-export function assertValidSubagentModelConfig(
+function poolFromSection(
+  section: SecondaryModelConfig | null | undefined,
+  modelCatalog: IProviderCatalogService,
+): SubagentModelPool | undefined {
+  if (!section) return undefined;
+  const models = expandSectionModels(section, modelCatalog);
+  if (Object.keys(models).length === 0 && (section.providers?.length ?? 0) === 0) {
+    return undefined;
+  }
+  const rule = normalizedRule(section.rule);
+  return {
+    models,
+    ...(section.followMain === true ? { followMain: true } : {}),
+    ...(rule !== undefined ? { rule } : {}),
+  };
+}
+
+export function resolveSubagentModelPool(
   config: IConfigService,
   modelCatalog: IProviderCatalogService,
-): void {
-  const section = config.get<SecondaryModelConfig | undefined>(SECONDARY_MODEL_SECTION);
-  const pool = resolveSubagentModelPool(config);
-  if (pool !== undefined) assertValidSubagentModelPool(pool, modelCatalog);
-  assertValidSubagentDefaultEffort(section, pool, modelCatalog);
+): SubagentModelPool | undefined {
+  return poolFromSection(
+    config.get<SecondaryModelConfig | null | undefined>(SECONDARY_MODEL_SECTION),
+    modelCatalog,
+  );
 }
 
-function assertValidSubagentDefaultEffort(
-  section: SecondaryModelConfig | undefined,
-  pool: SubagentModelPool | undefined,
+export function resolvePoolEntryThinking(
+  entry: NormalizedSubagentModelEntry,
+  modelSpec: Model['spec'] | undefined,
+): string {
+  return normalizeRequestedThinkingEffort(entry.effort) ?? defaultThinkingEffortForModel(modelSpec);
+}
+
+export function subagentModelCandidates(pool: SubagentModelPool): string[] {
+  const aliases = Object.keys(pool.models);
+  return pool.followMain === true ? [INHERIT_SUBAGENT_MODEL, ...aliases] : aliases;
+}
+
+export const SECONDARY_MODEL_RESERVED_INHERIT_MESSAGE = `Model alias "${INHERIT_SUBAGENT_MODEL}" is reserved for [secondary_model].follow_main and cannot be configured as a pool entry.`;
+
+function unknownProviders(
+  providers: readonly string[],
   modelCatalog: IProviderCatalogService,
-): void {
-  const effort =
-    section?.defaultEffort === undefined
-      ? undefined
-      : normalizeRequestedThinkingEffort(section.defaultEffort);
-  if (effort === undefined || pool === undefined) return;
-  for (const alias of Object.keys(pool.models)) {
-    const model = modelCatalog.get(alias);
-    if (effort === 'off' && model.spec.thinking?.alwaysThinking === true) {
+): string[] {
+  const known = new Set(modelCatalog.providerIds());
+  for (const alias of modelCatalog.aliases()) {
+    const provider = modelCatalog.lookup(alias)?.spec.provider;
+    if (provider !== undefined) known.add(provider);
+  }
+  return providers.filter((provider) => !known.has(provider));
+}
+
+function usablePoolFromSection(
+  section: SecondaryModelConfig | null | undefined,
+  modelCatalog: IProviderCatalogService,
+): SubagentModelPool | undefined {
+  const pool = poolFromSection(section, modelCatalog);
+  if (pool === undefined) return undefined;
+  if (Object.hasOwn(pool.models, INHERIT_SUBAGENT_MODEL)) {
+    throw new Error2(ErrorCodes.CONFIG_INVALID, SECONDARY_MODEL_RESERVED_INHERIT_MESSAGE, {
+      details: { section: SECONDARY_MODEL_SECTION, model: INHERIT_SUBAGENT_MODEL },
+    });
+  }
+  if (subagentModelCandidates(pool).length === 0) {
+    const providers = section?.providers ?? [];
+    const unknown = unknownProviders(providers, modelCatalog);
+    if (unknown.length > 0) {
+      const names = unknown.map((provider) => `"${provider}"`).join(', ');
       throw new Error2(
         ErrorCodes.CONFIG_INVALID,
-        `[secondary_model].default_effort "off" cannot disable thinking for model "${alias}", which always reasons. Choose a concrete thinking effort instead of "off".`,
-        {
-          details: {
-            section: SECONDARY_MODEL_SECTION,
-            field: 'defaultEffort',
-            model: alias,
-            effort,
-          },
-        },
-      );
-    }
-    if (modelSupportsThinkingEffort(effort, model.spec, true)) continue;
-    if (!modelSupportsThinking(model.spec)) {
-      throw new Error2(
-        ErrorCodes.CONFIG_INVALID,
-        `[secondary_model].default_effort "${effort}" is set but model "${alias}" does not support thinking.`,
-        {
-          details: {
-            section: SECONDARY_MODEL_SECTION,
-            field: 'defaultEffort',
-            model: alias,
-            effort,
-          },
-        },
+        `[secondary_model].providers ${names} ${unknown.length === 1 ? 'is not a configured provider' : 'are not configured providers'}, and follow_main is not enabled, so no subagent model is available; fix or remove ${unknown.length === 1 ? 'it' : 'them'} in [secondary_model], or enable follow_main.`,
+        { details: { section: SECONDARY_MODEL_SECTION, field: 'providers', providers: unknown } },
       );
     }
     throw new Error2(
       ErrorCodes.CONFIG_INVALID,
-      `[secondary_model].default_effort "${effort}" is not supported by model "${alias}". Supported efforts: ${model.spec.thinking?.supportEfforts?.join(', ')}.`,
-      {
-        details: {
-          section: SECONDARY_MODEL_SECTION,
-          field: 'defaultEffort',
-          model: alias,
-          effort,
-        },
-      },
+      `[secondary_model].providers (${providers.join(', ')}) currently expand to no models in [models], and follow_main is not enabled; add a model under the provider, enable follow_main, or remove it from [secondary_model].`,
+      { details: { section: SECONDARY_MODEL_SECTION, field: 'providers' } },
     );
   }
+  return pool;
+}
+
+function assertModelSupportsEntryEffort(configured: string, alias: string, model: Model): void {
+  const effort = normalizeRequestedThinkingEffort(configured);
+  if (effort === undefined) return;
+  const key = `[secondary_model.models]."${alias}".effort`;
+  const details = { section: SECONDARY_MODEL_SECTION, field: 'models', model: alias, effort };
+  if (effort === 'off') {
+    if (model.spec.thinking?.alwaysThinking === true) {
+      throw new Error2(
+        ErrorCodes.CONFIG_INVALID,
+        `${key} "off" cannot disable thinking for model "${alias}", which always reasons. Choose a concrete thinking effort instead of "off".`,
+        { details },
+      );
+    }
+    const usesReasoningEffort =
+      model.protocol === 'openai_responses' ||
+      (model.protocol === 'openai' && !drivesThinkingThroughTraits(model.providerType));
+    if (
+      usesReasoningEffort &&
+      model.spec.thinking?.supportEfforts !== undefined &&
+      model.spec.thinking.offEffort === undefined
+    ) {
+      throw new Error2(
+        ErrorCodes.CONFIG_INVALID,
+        `${key} "off" requires model "${alias}" to declare off_effort (for example "none") because it reasons by default and its protocol has no thinking toggle.`,
+        { details },
+      );
+    }
+    return;
+  }
+  if (modelSupportsThinkingEffort(effort, model.spec, true)) return;
+  if (!modelSupportsThinking(model.spec)) {
+    throw new Error2(
+      ErrorCodes.CONFIG_INVALID,
+      `${key} "${effort}" is set but model "${alias}" does not support thinking.`,
+      { details },
+    );
+  }
+  throw new Error2(
+    ErrorCodes.CONFIG_INVALID,
+    `${key} "${effort}" is not supported by model "${alias}". Supported efforts: ${model.spec.thinking?.supportEfforts?.join(', ')}.`,
+    { details },
+  );
+}
+
+export interface ConfiguredEffortSetting {
+  readonly section: string;
+  readonly field: string;
+  readonly key: string;
+}
+
+export function assertModelSupportsConfiguredEffort(
+  setting: ConfiguredEffortSetting,
+  configured: string,
+  alias: string,
+  model: Model,
+): void {
+  const effort = normalizeRequestedThinkingEffort(configured);
+  if (effort === undefined) return;
+  const details = { section: setting.section, field: setting.field, model: alias, effort };
+  if (effort === 'off' && model.spec.thinking?.alwaysThinking === true) {
+    throw new Error2(
+      ErrorCodes.CONFIG_INVALID,
+      `${setting.key} "off" cannot disable thinking for model "${alias}", which always reasons. Choose a concrete thinking effort instead of "off".`,
+      { details },
+    );
+  }
+  if (modelSupportsThinkingEffort(effort, model.spec, true)) return;
+  if (!modelSupportsThinking(model.spec)) {
+    throw new Error2(
+      ErrorCodes.CONFIG_INVALID,
+      `${setting.key} "${effort}" is set but model "${alias}" does not support thinking.`,
+      { details },
+    );
+  }
+  throw new Error2(
+    ErrorCodes.CONFIG_INVALID,
+    `${setting.key} "${effort}" is not supported by model "${alias}". Supported efforts: ${model.spec.thinking?.supportEfforts?.join(', ')}.`,
+    { details },
+  );
 }
 
 export type SubagentModelSource = 'inherited' | 'secondary_pool';
 
-type SubagentBinding = { model: string; thinking?: string; modelSource: SubagentModelSource };
+type SubagentBinding = { model: string; thinking: string; modelSource: SubagentModelSource };
 
 export function resolveSubagentBinding(
   config: IConfigService,
+  modelCatalog: IProviderCatalogService,
   own: { modelAlias: string; thinkingLevel: string },
   requested?: string,
 ): SubagentBinding {
-  return bindSubagentModel(config, own, requested);
-}
-
-function bindSubagentModel(
-  config: IConfigService,
-  own: { modelAlias: string; thinkingLevel: string },
-  requested: string | undefined,
-): SubagentBinding {
-  const section = config.get<SecondaryModelConfig | undefined>(SECONDARY_MODEL_SECTION);
-  const pool = resolveSubagentModelPool(config);
+  const section = config.get<SecondaryModelConfig | null | undefined>(SECONDARY_MODEL_SECTION);
+  const pool = usablePoolFromSection(section, modelCatalog);
+  const inherited: SubagentBinding = {
+    model: own.modelAlias,
+    thinking: own.thinkingLevel,
+    modelSource: 'inherited',
+  };
   if (pool === undefined) {
     if (requested !== undefined) {
       throw new Error2(
@@ -253,33 +371,40 @@ function bindSubagentModel(
         { details: { model: requested } },
       );
     }
-    return { model: own.modelAlias, thinking: own.thinkingLevel, modelSource: 'inherited' };
+    return inherited;
   }
-  const choice = requested ?? pool.defaultModel;
+  const available = subagentModelCandidates(pool);
+  const choice = requested ?? (available.length === 1 ? available[0] : undefined);
   if (choice === undefined) {
-    throw new Error2(ErrorCodes.CONFIG_INVALID, SECONDARY_MODEL_DEFAULT_MODEL_REQUIRED_MESSAGE, {
-      details: { section: SECONDARY_MODEL_SECTION, field: 'defaultModel' },
-    });
+    throw new Error2(
+      ErrorCodes.VALIDATION_FAILED,
+      `The model parameter is required because multiple subagent models are configured. Available models: ${available.join(', ')}.`,
+      { details: { availableModels: available } },
+    );
+  }
+  if (pool.followMain === true && choice === INHERIT_SUBAGENT_MODEL) {
+    return inherited;
   }
   if (!Object.hasOwn(pool.models, choice)) {
-    const available = Object.keys(pool.models);
     throw new Error2(
       ErrorCodes.CONFIG_INVALID,
       `Invalid model "${choice}". Available models: ${available.join(', ')}.`,
       { details: { model: choice, availableModels: available } },
     );
   }
-  return { model: choice, thinking: section?.defaultEffort, modelSource: 'secondary_pool' };
-}
-
-export function resolveSubagentThinking(
-  config: IConfigService,
-  model: Model | undefined,
-  explicit: string | undefined,
-): string | undefined {
-  if (explicit !== undefined) return explicit;
-  if (config.get<ThinkingConfig>(THINKING_SECTION)?.enabled === false) return undefined;
-  return declaredDefaultEffortForModel(model?.spec);
+  const entry = pool.models[choice]!;
+  let model: Model;
+  try {
+    model = modelCatalog.get(choice);
+  } catch (error) {
+    throw wrapSubagentModelError(error, choice, own.modelAlias);
+  }
+  if (entry.effort !== undefined) assertModelSupportsEntryEffort(entry.effort, choice, model);
+  return {
+    model: choice,
+    thinking: resolvePoolEntryThinking(entry, model.spec),
+    modelSource: 'secondary_pool',
+  };
 }
 
 export function wrapSubagentModelError(

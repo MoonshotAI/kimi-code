@@ -20,7 +20,6 @@ import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnviro
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import type { Environment } from '#/environment/environment';
 import { IConfigService } from '#/app/config/config';
-import { type Model } from '#/features/providerCatalog/catalog/model/catalog';
 import { ILogService } from '#/_base/log/log';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
@@ -35,11 +34,8 @@ import {
   type RunAgentOptions,
 } from './subagent';
 import { runAgentTurn } from './runAgentTurn';
-import {
-  resolveSubagentBinding,
-  resolveSubagentThinking,
-  wrapSubagentModelError,
-} from './configSection';
+import { resolveSubagentBinding, wrapSubagentModelError } from './configSection';
+import { trackSubagentSpawnFailed } from './secondaryModelTelemetry';
 import {
   DEFAULT_PROFILE_NAME,
   type SpawnSubagentOptions,
@@ -123,22 +119,42 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
         details: { agentId: input.callerAgentId },
       });
     }
-    const binding = resolveSubagentBinding(
-      this.configService,
-      { modelAlias: own.modelAlias, thinkingLevel: own.thinkingLevel },
-      input.model,
-    );
-    let model: Model;
+    let binding: ReturnType<typeof resolveSubagentBinding>;
     try {
-      model = this.modelCatalog.get(binding.model);
+      binding = resolveSubagentBinding(
+        this.configService,
+        this.modelCatalog,
+        { modelAlias: own.modelAlias, thinkingLevel: own.thinkingLevel },
+        input.model,
+      );
     } catch (error) {
-      throw wrapSubagentModelError(error, binding.model, own.modelAlias);
+      trackSubagentSpawnFailed(
+        caller,
+        this.configService,
+        this.modelCatalog,
+        { profileName: requestedProfileName, callerModel: own.modelAlias, requestedModel: input.model },
+        error,
+      );
+      throw error;
+    }
+    try {
+      this.modelCatalog.get(binding.model);
+    } catch (error) {
+      const wrapped = wrapSubagentModelError(error, binding.model, own.modelAlias);
+      trackSubagentSpawnFailed(
+        caller,
+        this.configService,
+        this.modelCatalog,
+        { profileName: requestedProfileName, callerModel: own.modelAlias, boundModel: binding.model },
+        error,
+      );
+      throw wrapped;
     }
     return {
       profileName: profile.name,
       model: binding.model,
       modelSource: binding.modelSource,
-      thinking: resolveSubagentThinking(this.configService, model, binding.thinking),
+      thinking: binding.thinking,
     };
   }
 
@@ -162,11 +178,15 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
         });
         created = this.agentLifecycle.handleOf(createdContext.agentId)!;
       } catch (error) {
-        throw wrapSubagentModelError(
+        const callerModel = caller.accessor.get(IAgentLoopService).data().modelAlias;
+        trackSubagentSpawnFailed(
+          caller,
+          this.configService,
+          this.modelCatalog,
+          { profileName: plan.profileName, callerModel, boundModel: plan.model },
           error,
-          plan.model,
-          caller.accessor.get(IAgentLoopService).data().modelAlias,
         );
+        throw wrapSubagentModelError(error, plan.model, callerModel);
       }
       created.accessor
         .get(IAgentPermissionModeService)

@@ -13,8 +13,14 @@ export class SecondTab implements SecondClientDriver {
     this.surface = surface;
   }
 
-  static async open(page: Page, address: string, workspace: string, conversationSize: number): Promise<SecondTab> {
-    const surface = new RendererSurface(page, workspace, () => Promise.resolve(page), undefined, undefined);
+  static async open(
+    page: Page,
+    address: string,
+    workspace: string,
+    conversationSize: number,
+    original?: RendererSurface,
+  ): Promise<SecondTab> {
+    const surface = new RendererSurface(page, workspace, () => Promise.resolve(page), undefined, undefined, original);
     await page.goto(address, { timeout: TIMEOUTS.server });
     await page.getByRole('status', { name: 'Connecting…' }).first().waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
     try {

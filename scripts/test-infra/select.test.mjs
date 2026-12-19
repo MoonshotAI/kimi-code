@@ -22,6 +22,7 @@ await test('selects the changed test layer, including test-specific metadata and
   for (const path of ['scripts/select-vitest-targets.mjs', 'vitest.config.ts', 'apps/desktop/tests/main/example.ts', 'pkg/__snapshots__/a.snap', 'test/fixtures/SKILL.md']) {
     assert.ok(select([path]), path);
   }
+  assert.ok(select(['.github/actions/setup-windows-test-bash/action.yml']));
   assert.equal(select(['packages/testkit/src/fixtures/home.ts']).native, true);
   assert.equal(select(['packages/testkit/test-fixtures/a.json']).model, true);
   assert.equal(select(['scripts/test-infra/select.mjs']).drivers, true);
