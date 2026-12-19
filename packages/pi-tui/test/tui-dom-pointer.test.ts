@@ -3,6 +3,7 @@ import { after, before, describe, it, type TestContext } from "node:test";
 import { ScrollView as LegacyScrollView } from "../src/components/scroll-view.ts";
 import { VStack } from "../src/components/v-stack.ts";
 import { AnsiComponentElement, DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-element.ts";
+import { Dialog } from "../src/dom/dialog.ts";
 import { Box, type Element, ScrollView } from "../src/dom/element.ts";
 import type { TuiPointerEvent, TuiWheelEvent } from "../src/dom/events.ts";
 import { Popover } from "../src/dom/popover.ts";
@@ -816,6 +817,62 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 			// Beside them, the same turn scrolls the view under the pointer sideways.
 			await turnAfterRest([2, 1], 69);
 			assert.deepStrictEqual([view.scrollTop, strips[top + 1]!.scrollLeft], [top, 2]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("keeps a dialog that closes on a click outside it open after a drag from inside it to its backdrop that selects its text, and after one the other way, and clicks the dialog", async () => {
+		const screen = new Screen(30, 8);
+		const dialog = new Dialog();
+		dialog.closeOnOutsideClick = true;
+		const text = block("alpha beta gamma");
+		dialog.append(text);
+		const names = new Map<Element, string>([
+			[dialog, "dialog"],
+			[text, "text"],
+		]);
+		const events: string[] = [];
+		try {
+			await screen.show(page(column(...lines(8))));
+			screen.root.append(dialog);
+			dialog.showModal();
+			await screen.tui.draw();
+			record(events, "root", screen.root, names, { types: ["click"] });
+			const [x, y] = screen.locate("alpha");
+
+			await screen.input(press([x + 6, y]), drag([x + 9, y]), drag([29, 7]), release([29, 7]));
+			assert.deepStrictEqual([dialog.open, screen.copied], [true, ["beta gamma"]]);
+			await screen.input(press([0, 0]), drag([x + 2, y]), release([x + 2, y]));
+			assert.strictEqual(dialog.open, true);
+			await screen.click([0, 0]);
+			assert.strictEqual(dialog.open, false);
+			assert.deepStrictEqual(events, [
+				"root click dialog 29,7 1",
+				`root click dialog ${x + 2},${y} 1`,
+				"root click dialog 0,0 1",
+			]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("keeps a popover that closes on a click outside it open after a drag from inside it that ends outside it", async () => {
+		const screen = new Screen(30, 6);
+		const popover = new Popover();
+		Object.assign(popover.style, { top: 1, left: 12 });
+		popover.closeOnOutsideClick = true;
+		popover.append(block("menu item"));
+		try {
+			await screen.show(page(column(...lines(6))));
+			screen.root.append(popover);
+			popover.show();
+			await screen.tui.draw();
+			const at = screen.locate("menu");
+			await screen.input(press(at), drag([at[0], at[1] + 2]), drag([2, 4]), release([2, 4]));
+			assert.strictEqual(popover.open, true);
+			await screen.click([2, 4]);
+			assert.strictEqual(popover.open, false);
 		} finally {
 			screen.stop();
 		}
