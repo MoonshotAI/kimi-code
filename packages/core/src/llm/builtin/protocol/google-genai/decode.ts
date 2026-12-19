@@ -1,7 +1,7 @@
 import { ApiError as RawGoogleGenAISDKApiError } from '@google/genai';
 import { v4 as randomUUID } from 'uuid';
 
-import { parseRetryAfterMs, requestIdFromHeader } from '#/llm/protocol/kit/http';
+import { parseRetryAfterMs, parseRetryInfoDelayMs, requestIdFromHeader } from '#/llm/protocol/kit/http';
 import {
   isTransientHttpStatus,
   isUnreachableConnection,
@@ -203,7 +203,7 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
     const requestId =
       (capturedHeaders === undefined ? undefined : readRequestIdHeader(capturedHeaders)) ??
       bodyRequestId;
-    const retryAfterMs = parseRetryInfoDelayMs(body) ?? parseRetryAfterMs(capturedHeaders);
+    const retryAfterMs = parseRetryInfoDelayMs(body?.error?.details) ?? parseRetryAfterMs(capturedHeaders);
     const headers =
       capturedHeaders ?? (bodyRequestId === null ? null : { 'x-request-id': bodyRequestId });
     if (code === 429 || status === 'RESOURCE_EXHAUSTED') {
@@ -286,22 +286,4 @@ function parseGoogleGenAIErrorBody(message: string): GoogleGenAIErrorBody | unde
   } catch {
     return undefined;
   }
-}
-
-function parseRetryInfoDelayMs(body: GoogleGenAIErrorBody | undefined): number | null {
-  const details = body?.error?.details;
-  if (!Array.isArray(details)) return null;
-  for (const detail of details) {
-    if (typeof detail !== 'object' || detail === null) continue;
-    const type = (detail as { '@type'?: unknown })['@type'];
-    if (typeof type !== 'string' || !type.endsWith('google.rpc.RetryInfo')) continue;
-    const retryDelay = (detail as { retryDelay?: unknown }).retryDelay;
-    if (typeof retryDelay !== 'string') continue;
-    const match = /^(\d+(?:\.\d+)?)s$/.exec(retryDelay.trim());
-    if (match?.[1] === undefined) continue;
-    const seconds = Number.parseFloat(match[1]);
-    if (!Number.isFinite(seconds) || seconds < 0) continue;
-    return Math.round(seconds * 1000);
-  }
-  return null;
 }
