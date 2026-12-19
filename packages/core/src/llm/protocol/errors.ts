@@ -1,4 +1,36 @@
-import type { LlmErrorMessage, LlmRemoteErrorMessage } from '#/llm/response';
+import {
+  llmStatusErrorMessage,
+  type LlmErrorMessage,
+  type LlmRemoteErrorMessage,
+  type LlmStatusErrorKind,
+} from '#/llm/response';
+
+import type { ErrorWording, ErrorWordingKind } from './protocol';
+
+const ERROR_WORDING_ORDER: readonly ErrorWordingKind[] = ['quota_exhausted', 'overloaded', 'rate_limit'];
+
+const ERROR_WORDING_RETRYABLE: Readonly<Record<ErrorWordingKind, boolean>> = {
+  quota_exhausted: false,
+  overloaded: true,
+  rate_limit: true,
+};
+
+const ERROR_WORDING_REFINABLE_KINDS: ReadonlySet<LlmStatusErrorKind> = new Set(['status', 'auth', 'rate_limit']);
+
+export function applyErrorWording(
+  error: LlmRemoteErrorMessage,
+  wording: ErrorWording | undefined,
+): LlmRemoteErrorMessage {
+  if (wording === undefined) return error;
+  const status = llmStatusErrorMessage(error);
+  if (status === null || !ERROR_WORDING_REFINABLE_KINDS.has(status.kind)) return error;
+  const message = status.message.toLowerCase();
+  const kind = ERROR_WORDING_ORDER.find((candidate) =>
+    wording[candidate]?.some((pattern) => pattern.test(message)),
+  );
+  if (kind === undefined || kind === status.kind) return error;
+  return { ...status, kind, retryable: ERROR_WORDING_RETRYABLE[kind] };
+}
 
 export function sanitizeStatusErrorMessage(message: string): string {
   const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(message);

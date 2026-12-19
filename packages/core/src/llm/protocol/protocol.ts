@@ -44,6 +44,10 @@ export interface Decoder<TChunk = unknown> {
   end(): void;
 }
 
+export type ErrorWordingKind = 'quota_exhausted' | 'overloaded' | 'rate_limit';
+
+export type ErrorWording = Partial<Record<ErrorWordingKind, readonly RegExp[]>>;
+
 export interface ProtocolReply<TBody> {
   readonly body: TBody;
   readonly headers?: Record<string, string>;
@@ -76,6 +80,7 @@ export interface Protocol<
   readonly replay: (response: TResponse) => Iterable<TChunk>;
   readonly requestId?: (headers: Readonly<Record<string, string>>) => string | undefined;
   readonly decodeError: (error: unknown, source?: 'stream') => LlmRemoteErrorMessage;
+  readonly errorWording?: ErrorWording;
   readonly diagnoseError?: (input: LlmErrorDiagnosticsInput) => LlmErrorDiagnostics;
 }
 

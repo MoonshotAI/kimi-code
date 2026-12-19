@@ -3,7 +3,7 @@ import { BASELINE_IMAGE_MIMES, type ProviderImagePolicy } from '#/llm/protocol/k
 import { requestIdFromHeader } from '#/llm/protocol/kit/http';
 import type { LlmErrorDiagnosticsInput } from '#/llm/protocol/protocol';
 import type { LlmModelSpec, ThinkingRequestOptions } from '#/llm/request';
-import { llmStatusErrorMessage, type LlmRemoteErrorMessage } from '#/llm/response';
+import { llmStatusErrorMessage } from '#/llm/response';
 import {
   anthropicProtocol,
   CONTEXT_MANAGEMENT_BETA,
@@ -24,7 +24,7 @@ import {
   openAIResponsesProtocol,
 } from '#/llm/builtin/protocol/openai-responses/index';
 
-import { classifyKimiQuotaError } from './errors';
+import { KIMI_ERROR_WORDING } from './errors';
 import { normalizeKimiToolSchema } from './schema';
 
 export const KIMI_DEFAULT_BASE_URL = 'https://api.moonshot.ai/v1';
@@ -125,15 +125,6 @@ export const KIMI_IMAGE_POLICY: ProviderImagePolicy = {
   inlineByteBudget: 5 * 1024 * 1024,
 };
 
-function withKimiErrors(base: {
-  readonly decodeError: (error: unknown, source?: 'stream') => LlmRemoteErrorMessage;
-}) {
-  return (error: unknown, source?: 'stream') =>
-    source === 'stream'
-      ? base.decodeError(error, source)
-      : (classifyKimiQuotaError(error) ?? base.decodeError(error, source));
-}
-
 function diagnoseKimiError({ error, headers }: LlmErrorDiagnosticsInput) {
   const currentHeaders = headers ?? llmStatusErrorMessage(error)?.headers ?? undefined;
   const requestId =
@@ -144,6 +135,7 @@ function diagnoseKimiError({ error, headers }: LlmErrorDiagnosticsInput) {
 export const kimiOpenAIProtocol = openAIProtocol.with((base) => ({
   requestId: requestIdFromHeader('x-trace-id'),
   diagnoseError: diagnoseKimiError,
+  errorWording: KIMI_ERROR_WORDING,
   legality: {
     ...openAIModelLegality,
     fillMaxOutputTokens: fillKimiMaxOutputTokens,
@@ -175,12 +167,12 @@ export const kimiOpenAIProtocol = openAIProtocol.with((base) => ({
     const options = { ...module.options, extras: { ...extras, ...extraBody } };
     return base.flatten(native, { ...module, options });
   },
-  decodeError: withKimiErrors(base),
 }));
 
-export const kimiAnthropicProtocol = anthropicProtocol.with((base) => ({
+export const kimiAnthropicProtocol = anthropicProtocol.with({
   requestId: requestIdFromHeader('x-trace-id'),
   diagnoseError: diagnoseKimiError,
+  errorWording: KIMI_ERROR_WORDING,
   thinking: (thinking) =>
     thinking === undefined
       ? undefined
@@ -192,16 +184,15 @@ export const kimiAnthropicProtocol = anthropicProtocol.with((base) => ({
             betaFeatures: [CONTEXT_MANAGEMENT_BETA],
           },
   message: (message) => lowerAnthropicMessage(message, KIMI_IMAGE_POLICY.acceptedMimes),
-  decodeError: withKimiErrors(base),
-}));
+});
 
-export const kimiResponsesProtocol = openAIResponsesProtocol.with((base) => ({
+export const kimiResponsesProtocol = openAIResponsesProtocol.with({
   requestId: requestIdFromHeader('x-trace-id'),
   diagnoseError: diagnoseKimiError,
+  errorWording: KIMI_ERROR_WORDING,
   legality: {
     ...openAIResponsesModelLegality,
     fillMaxOutputTokens: fillKimiMaxOutputTokens,
   },
-  decodeError: withKimiErrors(base),
-}));
+});
 
