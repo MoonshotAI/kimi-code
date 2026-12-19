@@ -2,6 +2,7 @@ import { TextSelection } from "./alt-screen-selection.ts";
 import type { TerminalColorMode } from "./colors.ts";
 import { applyEscapeCodes, type ParsedLine, type Pen, parseAnsiLine } from "./dom/ansi-line.ts";
 import { CellBuffer, CONTINUATION, SPACE } from "./dom/cell-buffer.ts";
+import { Dialog } from "./dom/dialog.ts";
 import {
 	endDocumentFrame,
 	paintTopLayer,
@@ -10,7 +11,7 @@ import {
 	TuiDocument,
 	topLayerRects,
 } from "./dom/document.ts";
-import type { Element, Rect } from "./dom/element.ts";
+import { type Element, type Rect, topLayerOf } from "./dom/element.ts";
 import { FramePresenter } from "./dom/frame-presenter.ts";
 import { type FrameLayer, type ImagePlacement, placeImageLine, uncoveredImages } from "./dom/image-placement.ts";
 import { LegacyComponentBridge } from "./dom/legacy-bridge.ts";
@@ -161,6 +162,14 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	 */
 	elementOf(component: Component): Element | undefined {
 		return this.bridge.elementOf(component);
+	}
+
+	/** Closes the open modal dialogs first, top one first: they make the page inert, and the search is for the page. */
+	override openSearch(query?: string): void {
+		for (const element of topLayerOf(this.document.root).toReversed()) {
+			if (element instanceof Dialog) element.close();
+		}
+		super.openSearch(query);
 	}
 
 	protected override handleDocumentPointer(event: TuiMouseEvent, hostBusy: boolean): PointerRoute {

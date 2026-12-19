@@ -391,6 +391,20 @@ describe('/status on the DOM host', () => {
     expect(screen.join('\n')).not.toContain('Loading workspace…');
     state.ui.stop();
   });
+
+  it('gives the keys back to the input when Escape closes a search opened over it with Ctrl+F', async () => {
+    const { state, vt } = await start();
+    void showStatusReport(reportHost(state));
+    await settle(vt, shows('╭─ Status ─ Usage '));
+    vt.sendInput('\u0006');
+    await settle(vt, (screen) => shows('Find in transcript')(screen) && hides('╭─ Status ─ Usage ')(screen));
+    vt.sendInput('\u001B');
+    await settle(vt, hides('Find in transcript'));
+    vt.sendInput('hello');
+    await settle(vt, shows('│ > hello'));
+    expect(state.editor.getText()).toBe('hello');
+    state.ui.stop();
+  });
 });
 
 describe('the Status and Usage tabs on the DOM host', () => {

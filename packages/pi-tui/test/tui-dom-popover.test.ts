@@ -30,6 +30,20 @@ class Lines implements Component {
 	}
 }
 
+class Keys implements Component {
+	readonly keys: string[] = [];
+
+	render(): readonly string[] {
+		return ["keys"];
+	}
+
+	invalidate(): void {}
+
+	handleInput(data: string): void {
+		this.keys.push(data);
+	}
+}
+
 class Mounted implements DomComponent {
 	readonly box = new Box();
 
@@ -116,6 +130,42 @@ describe("TuiDomScreen top layer", () => {
 		dialog.close();
 		await tui.draw();
 		assert.match(lastFrame(), /\x1b\[3;7H/);
+		tui.stop();
+	});
+
+	it("closes the modal dialogs before Ctrl+F opens the search, so Escape gives the keys to the component they gave them back to", async () => {
+		const tui = new TestTui(40, 12);
+		const input = new Keys();
+		const owner = new Keys();
+		tui.host.addChild(input);
+		tui.host.setFocus(input);
+		await tui.start();
+		const popover = new Popover();
+		popover.append(new TextBlock("menu"));
+		const dialog = new Dialog();
+		dialog.append(new TextBlock("ok"));
+		tui.document.root.append(popover, dialog);
+		popover.show();
+		dialog.showModal();
+		tui.host.setFocus(owner);
+		let focusedOnClose: Component | null = null;
+		dialog.addEventListener("close", () => {
+			focusedOnClose = tui.host.getFocusedComponent();
+			if (focusedOnClose === owner) tui.host.setFocus(input);
+		});
+		await tui.draw();
+
+		tui.terminal.sendInput("\x06");
+		assert.strictEqual(dialog.open, false);
+		assert.strictEqual(focusedOnClose, owner);
+		assert.strictEqual(popover.open, true);
+		assert.ok((await tui.draw()).some((row) => row.includes("Find in transcript")));
+		tui.terminal.sendInput("x");
+		tui.terminal.sendInput("\x1b");
+		tui.terminal.sendInput("a");
+		await tui.flush();
+		assert.deepStrictEqual(input.keys, ["a"]);
+		assert.deepStrictEqual(owner.keys, []);
 		tui.stop();
 	});
 
