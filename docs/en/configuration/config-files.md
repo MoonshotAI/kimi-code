@@ -853,7 +853,7 @@ thinking = "grouped" # "grouped" | "ungrouped"
 # command = "~/.kimi-code/statusline.sh"
 ```
 
-Changes apply on the next start, or immediately with `/reload-tui` (which reloads only `tui.toml`); `/reload` reloads both `config.toml` and `tui.toml`.
+When file watching is enabled (the default, controlled by `[watch] enabled` in `config.toml` and `KIMI_CODE_WATCH`), saving external edits to `tui.toml` applies them immediately with a brief status hint; malformed TOML keeps the current settings and shows a warning, then applies automatically once fixed. You can still run `/reload-tui` at any time to reload only `tui.toml`; `/reload` reloads both `config.toml` and `tui.toml`.
 
 ## Project-local configuration
 

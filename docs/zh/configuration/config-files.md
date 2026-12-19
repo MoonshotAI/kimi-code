@@ -852,7 +852,7 @@ thinking = "grouped" # "grouped" | "ungrouped"
 # command = "~/.kimi-code/statusline.sh"
 ```
 
-修改在下次启动时生效，或用 `/reload-tui` 立即生效（只重载 `tui.toml`）；`/reload` 会同时重载 `config.toml` 和 `tui.toml`。
+开启文件监听时（默认开启，受 `config.toml` 的 `[watch] enabled` 与 `KIMI_CODE_WATCH` 控制），外部修改 `tui.toml` 保存后立即生效并给出轻量提示；若写入内容不是合法 TOML，则保留当前生效配置并告警，修复后自动生效。也可以随时用 `/reload-tui` 手动重载（只重载 `tui.toml`）；`/reload` 会同时重载 `config.toml` 和 `tui.toml`。
 
 ## 项目级本地配置
 
