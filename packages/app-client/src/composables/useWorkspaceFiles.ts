@@ -9,7 +9,7 @@ import {
   type SuggestFilesOptions,
 } from '@moonshot-ai/app-core/api';
 import type { FileItem } from '@moonshot-ai/app-core/client';
-import { expandWorkspacePathTilde, fileUrlPath, isAbsoluteLocalPath, logWarn, pathRelativeTo, workspaceRootKey } from '@moonshot-ai/app-core/lib';
+import { createImageObjectUrl, expandWorkspacePathTilde, fileUrlPath, isAbsoluteLocalPath, logWarn, pathRelativeTo, releaseImageObjectUrl, workspaceRootKey } from '@moonshot-ai/app-core/lib';
 import { getClientApi, getDeviceApi } from '../client/api';
 import { filesStore, type FileTreeWorkspaceScope } from '../stores/files';
 import { sessionsStore } from '../stores/sessions';
@@ -43,7 +43,9 @@ async function streamImageBlob(key: string, load: () => Promise<Blob>): Promise<
   try {
     const blob = await load();
     if (blob.size > IMAGE_STREAM_MAX_BYTES) return null;
-    const url = URL.createObjectURL(blob);
+    const existing = imageBlobCache.get(key);
+    if (existing) return existing.url;
+    const url = createImageObjectUrl(blob);
     imageBlobCache.set(key, { url, bytes: blob.size });
     imageBlobCacheBytes += blob.size;
     while (imageBlobCache.size > IMAGE_BLOB_CACHE_MAX_ENTRIES || (imageBlobCacheBytes > IMAGE_BLOB_CACHE_MAX_BYTES && imageBlobCache.size > 1)) {
@@ -51,7 +53,7 @@ async function streamImageBlob(key: string, load: () => Promise<Blob>): Promise<
       if (oldest === undefined) break;
       imageBlobCache.delete(oldest[0]);
       imageBlobCacheBytes -= oldest[1].bytes;
-      URL.revokeObjectURL(oldest[1].url);
+      releaseImageObjectUrl(oldest[1].url);
     }
     return url;
   } catch {
