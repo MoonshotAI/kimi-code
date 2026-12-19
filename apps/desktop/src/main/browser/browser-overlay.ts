@@ -3,14 +3,14 @@ import { browserCaptureBindingId } from '@moonshot-ai/app-core/browser-reference
 import { app, WebContentsView } from 'electron';
 import type { Rectangle, WebContents } from 'electron';
 import type { MainWindow } from '../window/main-window';
+import { windowViewStack } from '../window/window-view-stack';
 import {
   onBrowserAnnotationOverlayRefresh,
   onBrowserOverlayOutsidePointer,
-  setBrowserOverlayView,
 } from './browser-overlay-state';
 import { join } from 'node:path';
 
-export { isBrowserOverlayView, observeBrowserOverlayOutsidePointer } from './browser-overlay-state';
+export { observeBrowserOverlayOutsidePointer } from './browser-overlay-state';
 
 import {
   BROWSER_OVERLAY_GUTTER,
@@ -153,7 +153,6 @@ function destroyEntry(entry: BrowserOverlayEntry | null = overlayEntry, reason: 
   entry.disposed = true;
   if (overlayEntry === entry) {
     overlayEntry = null;
-    setBrowserOverlayView(null);
   }
   if (
     entry.current !== null &&
@@ -166,7 +165,7 @@ function destroyEntry(entry: BrowserOverlayEntry | null = overlayEntry, reason: 
   entry.closingRequestId = null;
   entry.visible = false;
   entry.view.setVisible(false);
-  if (!entry.host.isDestroyed()) entry.host.contentView.removeChildView(entry.view);
+  windowViewStack(entry.host).removeOverlayView(entry.view);
   if (!entry.view.webContents.isDestroyed()) entry.view.webContents.close();
 }
 
@@ -231,7 +230,7 @@ function ensureEntry(): BrowserOverlayEntry {
   browserOverlayView.setBackgroundColor('#00000000');
   browserOverlayView.setVisible(false);
   browserOverlayView.setBounds({ x: 0, y: 0, width: 1, height: 1 });
-  host.contentView.addChildView(browserOverlayView);
+  windowViewStack(host).setOverlayView(browserOverlayView);
 
   const entry: BrowserOverlayEntry = {
     host,
@@ -247,7 +246,6 @@ function ensureEntry(): BrowserOverlayEntry {
     initialUrl,
   };
   overlayEntry = entry;
-  setBrowserOverlayView(entry.view);
 
   browserOverlayView.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   browserOverlayView.webContents.on('will-navigate', (event, url) => {
@@ -504,8 +502,6 @@ export function showBrowserOverlayRendered(
   if (entry.view.webContents !== contents || current.requestId !== rendered.requestId) return;
   if (current.kind === 'dialog' && current.annotation && current.anchor !== undefined) {
     if (entry.visible) return;
-    entry.host.contentView.removeChildView(entry.view);
-    entry.host.contentView.addChildView(entry.view);
     entry.visible = true;
     entry.view.setVisible(true);
     if (!current.preserveFocus) entry.view.webContents.focus();
@@ -514,8 +510,6 @@ export function showBrowserOverlayRendered(
   }
   if (current.kind === 'dialog' && current.anchor === undefined) {
     const contentSize = hostContentSize(entry.host, current.viewport);
-    entry.host.contentView.removeChildView(entry.view);
-    entry.host.contentView.addChildView(entry.view);
     entry.view.setBounds(current.boundary ?? { x: 0, y: 0, width: contentSize[0], height: contentSize[1] });
     entry.visible = true;
     entry.view.setVisible(true);
@@ -549,10 +543,6 @@ export function showBrowserOverlayRendered(
       previousBounds.width !== nextBounds.width ||
       previousBounds.height !== nextBounds.height;
     if (wasVisible && !boundsChanged) return;
-    if (!wasVisible) {
-      entry.host.contentView.removeChildView(entry.view);
-      entry.host.contentView.addChildView(entry.view);
-    }
     entry.view.setBounds(nextBounds);
     entry.visible = true;
     entry.view.setVisible(true);
@@ -578,10 +568,6 @@ export function showBrowserOverlayRendered(
     cardWidth: rendered.width,
     cardHeight: rendered.height,
   });
-  if (!wasVisible || (current.kind === 'menu' ? !current.preserveFocus : !current.annotation)) {
-    entry.host.contentView.removeChildView(entry.view);
-    entry.host.contentView.addChildView(entry.view);
-  }
   const { x, y, width, height } = layout.bounds;
   const zoom = entry.zoom;
   entry.view.setBounds({ x: Math.floor(x * zoom) + (boundary?.x ?? 0), y: Math.floor(y * zoom) + (boundary?.y ?? 0), width: Math.ceil((x + width) * zoom) - Math.floor(x * zoom), height: Math.ceil((y + height) * zoom) - Math.floor(y * zoom) });

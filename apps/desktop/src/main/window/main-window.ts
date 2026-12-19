@@ -54,8 +54,10 @@ import { attachBrowserWindow, isBrowserOccluded } from '../browser/browser-view'
 import { attachBrowserAutomationWindow } from '../browser/browser-automation';
 import { attachBrowserOverlayWindow } from '../browser/browser-overlay';
 import { isPreviewVersion, windowsAppId } from '../release/release-channel';
+import { WindowViewStack, windowViewStack } from './window-view-stack';
 
 export * from './window-registry';
+export { WindowViewStack, windowViewStack };
 
 const HOST_VIEW_RESIZE_EVENTS = ['resize', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen', 'restore'] as const;
 
@@ -68,12 +70,15 @@ function fitHostView(win: MainWindow): void {
 export function createMainWindow(options: BaseWindowConstructorOptions, webPreferences: WebPreferences): MainWindow {
   const hostView = new WebContentsView({ webPreferences });
   hostView.setBackgroundColor('#00000000');
-  const win = Object.defineProperties(new BaseWindow(options), {
+  const baseWindow = new BaseWindow(options);
+  const viewStack = windowViewStack(baseWindow);
+  const win = Object.defineProperties(baseWindow, {
     hostView: { value: hostView },
+    viewStack: { value: viewStack },
     webContents: { get: () => hostView.webContents },
     loadURL: { value: (url: string) => hostView.webContents.loadURL(url) },
   }) as MainWindow;
-  win.contentView.addChildView(hostView);
+  viewStack.setHostView(hostView);
   const fit = (): void => fitHostView(win);
   fit();
   win.contentView.on('bounds-changed', fit);
@@ -89,7 +94,7 @@ export function focusMainRendererOnWindowFocus(win: MainWindow, occluded: () => 
     const contents = win.webContents;
     if (contents.isDestroyed()) return;
     const focused = electronWebContents.getFocusedWebContents();
-    const ownsFocus = focused !== null && focused !== contents && win.contentView.children.some(child => (child as WebContentsView).webContents === focused && child.getVisible());
+    const ownsFocus = focused !== null && focused !== contents && windowViewStack(win).ownsVisibleChildFocus(focused);
     if (occluded() || !ownsFocus) contents.focus();
   };
   win.on('focus', focusRenderer);

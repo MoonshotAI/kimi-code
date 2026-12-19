@@ -500,7 +500,7 @@
   },
   "typescript/no-unnecessary-boolean-literal-compare": {
     "apps/desktop/src/main/browser/browser-page.ts": 2,
-    "apps/desktop/src/main/browser/browser-view.ts": 4,
+    "apps/desktop/src/main/browser/browser-view.ts": 3,
     "apps/desktop/src/renderer/composables/useFullscreen.ts": 2,
     "apps/desktop/src/renderer/composables/useRemoteControl.ts": 1,
     "apps/desktop/src/renderer/lib/localHtmlFiles.ts": 1,
