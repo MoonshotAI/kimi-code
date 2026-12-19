@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { expect, it } from 'vitest';
 
-import { input, withRenderer } from './browser';
+import { input, switchTo, withRenderer } from './browser';
 import { appendTurn, seed, withSession } from './fixture';
 import { paired } from './paired';
 
@@ -36,16 +36,6 @@ async function scroll(page: Page) {
   expect(anchor.mounted).toBeGreaterThan(0);
   expect(anchor.drift).not.toBeNull();
   return { samples, offsets, anchor };
-}
-
-async function switchTo(page: Page, id: string, message: string) {
-  const row = page.locator(`[data-session-id="${id}"] .t`);
-  await row.waitFor();
-  const start = performance.now();
-  await row.click();
-  await page.waitForURL(url => url.pathname.includes(id) || url.hash.includes(id));
-  await page.getByText(message, { exact: false }).last().waitFor();
-  return performance.now() - start;
 }
 
 it('reads a long review, scrolls up and comes back to the draft after switching sessions', async () => {

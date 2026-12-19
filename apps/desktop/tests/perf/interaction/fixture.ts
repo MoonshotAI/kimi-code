@@ -1,6 +1,8 @@
 import { createTestHome, kimiCliCommand, writeKimiConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import { KapProcess } from '@moonshot-ai/testkit/kap';
-import { createFakeModel, fakeModelConfig, say, type FakeModel } from '@moonshot-ai/testkit/model';
+import { createFakeModel, fakeModelConfig, say, type FakeModel, type FakeProviderOptions } from '@moonshot-ai/testkit/model';
+
+import { offlineStubs } from '../../../../../tests/e2e/surfaces/offline';
 
 export interface Session {
   readonly entry: string;
@@ -12,7 +14,7 @@ export interface Session {
 
 export const current = kimiCliCommand('dist').entry;
 
-export async function withSession<T>(entry: string, run: (session: Session) => Promise<T>): Promise<T> {
+export async function withSession<T>(entry: string, run: (session: Session) => Promise<T>, config: FakeProviderOptions = {}): Promise<T> {
   const home = await createTestHome('interaction');
   const emitted = new Map<number, number[]>();
   const model = createFakeModel({
@@ -24,12 +26,12 @@ export async function withSession<T>(entry: string, run: (session: Session) => P
   });
   try {
     await model.listen();
-    await writeKimiConfig(home.dataDir, fakeModelConfig(model));
+    await writeKimiConfig(home.dataDir, fakeModelConfig(model, config));
     const server = await KapProcess.start({
       home,
       env: { KIMI_CODE_PERSISTENCE_MINIDB_READMODEL: undefined },
       command: { entry },
-      fetchStubs: [{ method: 'GET', url: 'https://models.dev/api.json', status: 404 }],
+      fetchStubs: offlineStubs(),
     });
     try {
       const result = await run({ home, model, server, emitted, entry });

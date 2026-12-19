@@ -1,7 +1,7 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { agent, bash, batch, held, paced, say } from '@moonshot-ai/testkit/model';
+import { agent, bash, batch, held, paced, say, unitsOf } from '@moonshot-ai/testkit/model';
 import type { Page } from '@playwright/test';
 import { expect, it } from 'vitest';
 
@@ -41,13 +41,12 @@ it('keeps the draft responsive while two background agents write their reviews',
     model.script(batch(agent(first), agent(second)), say('Two reviewers started.'), say('Layout checked.'), say('Shortcuts checked.'));
     const lanes = [first, second].map(task => {
       const reply = say(Array.from({ length: 80 }, (_, j) => `Component ${j}: ${task.description} complete.\n`));
-      return model.scriptFor(task.prompt, held(task.description, paced(50, reply), 0));
+      return model.scriptFor(task.prompt, held(task.description, paced(60, reply), unitsOf(reply)));
     });
     return withRenderer(session, async page => {
       await start(session, page, 'Review the project with two helpers.');
       await page.getByText('Two reviewers started.', { exact: true }).first().waitFor();
       const gates = [model.hold(first.description), model.hold(second.description)];
-      await Promise.all(gates.map(gate => gate.reached()));
       const pill = page.getByRole('button', { name: /^Background Agent\b/ }).first();
       const clicked = performance.now();
       await pill.click();
@@ -56,12 +55,14 @@ it('keeps the draft responsive while two background agents write their reviews',
       await pill.click();
       await input(page).click();
       const read = await observe(page);
-      for (const gate of gates) gate.release();
       await expect.poll(() => lanes.every(lane => lane.requests()[0]?.state === 'streaming')).toBe(true);
       const strokes = await typeDraft(page);
       const sample = await read(strokes);
       expect(lanes.map(lane => lane.requests()[0]?.state)).toEqual(['streaming', 'streaming']);
+      await Promise.all(gates.map(gate => gate.reached()));
+      gates[0]!.release();
       await page.getByText('Layout checked.', { exact: true }).last().waitFor();
+      gates[1]!.release();
       await page.getByText('Shortcuts checked.', { exact: true }).last().waitFor();
       await server.waitIdle(id);
       await finish(session, page, id);

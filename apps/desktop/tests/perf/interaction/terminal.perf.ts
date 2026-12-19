@@ -2,12 +2,14 @@ import { join } from 'node:path';
 
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import {
-  childProcessTree, kimiCliEnv, kimiServiceStubs, NETWORK_GUARD_PRELOAD, networkGuardEnv,
+  childProcessTree, kimiCliEnv, NETWORK_GUARD_PRELOAD, networkGuardEnv,
   readNetworkViolations, stopLeftoverProcesses, TIMEOUTS, until,
 } from '@moonshot-ai/testkit/fixtures';
 import { FAKE_PROVIDER_DEFAULTS, held, paced, say } from '@moonshot-ai/testkit/model';
 import { spawn } from 'node-pty-for-tests';
 import { expect, it } from 'vitest';
+
+import { offlineStubs } from '../../../../../tests/e2e/surfaces/offline';
 
 import { withSession, type Session } from './fixture';
 import { paired } from './paired';
@@ -22,7 +24,7 @@ async function terminal(entry: string, { home, model }: Session) {
     name, cols: screen.columns, rows: screen.rows, cwd: home.workspace,
     env: {
       ...kimiCliEnv(home, { TERM: name, TERM_PROGRAM: undefined, TMUX: undefined, KIMI_CODE_PERSISTENCE_MINIDB_READMODEL: undefined }),
-      ...networkGuardEnv(log, [...kimiServiceStubs(), { method: 'GET', url: 'https://models.dev/api.json', status: 404 }]),
+      ...networkGuardEnv(log, offlineStubs()),
     },
   });
   let exited = false;
