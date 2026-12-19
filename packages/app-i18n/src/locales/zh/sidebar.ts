@@ -124,7 +124,7 @@ export default {
   forcedUpgradeTitle: '需要升级',
   forcedUpgradeProgressTitle: '正在升级 Kimi Code',
   forcedUpgradeBody: '需要升级到 Kimi Code v{version} 或更高版本才能继续使用。',
-  forcedUpgradeSkipIn: '本次跳过（{seconds}s）',
+  forcedUpgradeSkipIn: '本次跳过（{duration}）',
   forcedUpgradeChecking: '正在检查所需的更新…',
   forcedUpgradeDownloading: '正在下载 Kimi Code v{version}…',
   forcedUpgradeReady: 'Kimi Code v{version} 已就绪，可以安装。',

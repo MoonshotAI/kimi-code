@@ -20,10 +20,6 @@ const zhStrings: Record<string, string> = {
   'settings.planUsage.monthlyLimit': '每月上限',
   'settings.planUsage.resetsIn': '{duration}后重置',
   'settings.planUsage.resetDone': '已重置',
-  'settings.planUsage.durationDay': '{n} 天',
-  'settings.planUsage.durationHour': '{n} 小时',
-  'settings.planUsage.durationMinute': '{n} 分钟',
-  'settings.planUsage.durationSecond': '{n} 秒',
 };
 
 function t(key: string, params?: Record<string, unknown>): string {
@@ -114,11 +110,12 @@ describe('formatResetAt', () => {
     return new Date(NOW + ms).toISOString();
   }
 
-  it('breaks the remaining time down like the TUI duration format', () => {
-    expect(formatResetAt(after((5 * 86400 + 12 * 3600 + 57 * 60) * 1000), t)).toBe('5 天 12 小时 57 分钟后重置');
-    expect(formatResetAt(after((3 * 3600 + 8 * 60) * 1000), t)).toBe('3 小时 8 分钟后重置');
-    expect(formatResetAt(after(30 * 60 * 1000), t)).toBe('30 分钟后重置');
-    expect(formatResetAt(after(45 * 1000), t)).toBe('45 秒后重置');
+  it('formats the remaining time, omitting zero units and capping day-scale spans at two units', () => {
+    expect(formatResetAt(after((5 * 86400 + 12 * 3600 + 57 * 60) * 1000), t, 'zh')).toBe('5 天 12 小时后重置');
+    expect(formatResetAt(after((3 * 86400 + 5 * 60) * 1000), t, 'zh')).toBe('3 天 5 分钟后重置');
+    expect(formatResetAt(after((3 * 3600 + 8 * 60) * 1000), t, 'zh')).toBe('3 小时 8 分钟后重置');
+    expect(formatResetAt(after(30 * 60 * 1000), t, 'zh')).toBe('30 分钟后重置');
+    expect(formatResetAt(after(45 * 1000), t, 'zh')).toBe('45 秒后重置');
   });
 
   it('reads an already-passed timestamp as reset', () => {
