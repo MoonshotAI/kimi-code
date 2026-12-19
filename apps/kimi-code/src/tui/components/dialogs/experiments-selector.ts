@@ -1,15 +1,12 @@
 import {
-  Container,
   Key,
   matchesKey,
   truncateToWidth,
   visibleWidth,
-  type Focusable,
-  type TuiMouseDispatchResult,
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
-import { Box, DOM_ELEMENT, Span, TextBlock, themeColor, type DomComponent } from '@moonshot-ai/pi-tui/dom';
+import { Box, Span, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
 import {
   BETA_MASTER_CONFIG_KEY,
   MASTER_ENV,
@@ -17,7 +14,6 @@ import {
   type ExperimentalFeatureState,
 } from '@moonshot-ai/kimi-code-sdk/lite';
 
-import { mouseTarget } from '#/tui/components/chrome/dock-section';
 import { SELECT_POINTER } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
 import {
@@ -30,11 +26,12 @@ import { renderSearchableListStatus, SearchableList } from '#/tui/utils/searchab
 
 import {
   blankRow,
+  choiceLine,
+  ElementDialog,
   indented,
-  pointerSpan,
   rowRegions,
   ruledFrame,
-  showPointer,
+  showChoice,
   singleLine,
   span,
   wrapped,
@@ -81,9 +78,7 @@ type SelectorItem =
       readonly feature: ExperimentalFeatureState;
     };
 
-export class ExperimentsSelectorComponent extends Container implements DomComponent, Focusable {
-  focused = false;
-
+export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
   private readonly opts: ExperimentsSelectorOptions;
   private readonly betaState: BetaMasterSwitchState;
   private readonly items: readonly SelectorItem[];
@@ -91,7 +86,6 @@ export class ExperimentsSelectorComponent extends Container implements DomCompon
   private readonly draft = new Map<string, boolean>();
   private readonly shownAt = Date.now();
   private readonly buttons = new ElementButtons();
-  private elements: LabElements | undefined;
 
   constructor(opts: ExperimentsSelectorOptions) {
     super();
@@ -141,12 +135,7 @@ export class ExperimentsSelectorComponent extends Container implements DomCompon
     });
   }
 
-  handleInput(data: string): void {
-    this.applyInput(data);
-    this.updateElements();
-  }
-
-  private applyInput(data: string): void {
+  protected applyInput(data: string): void {
     if (matchesKey(data, Key.escape)) {
       if (this.list.clearQuery()) return;
       this.opts.onCancel();
@@ -165,12 +154,7 @@ export class ExperimentsSelectorComponent extends Container implements DomCompon
     this.list.handleKey(data);
   }
 
-  override handleMouse(event: TuiMouseEvent): TuiMouseDispatchResult | undefined {
-    const result = this.handleElementMouse(event);
-    return result === undefined ? undefined : { ...result, handled: true, target: mouseTarget(this, event) };
-  }
-
-  private handleElementMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
     const elements = this.elements;
     if (elements?.root.isConnected !== true) return undefined;
     if (!this.focused) return focusOnUnfocusedMouse(event);
@@ -195,11 +179,7 @@ export class ExperimentsSelectorComponent extends Container implements DomCompon
     return result;
   }
 
-  [DOM_ELEMENT](): Box {
-    return this.ensureElements().root;
-  }
-
-  override render(width: number): string[] {
+  render(width: number): string[] {
     const view = this.list.view();
     const titleSuffix =
       view.query.length === 0 ? currentTheme.fg('textMuted', '  (type to search)') : '';
@@ -262,8 +242,7 @@ export class ExperimentsSelectorComponent extends Container implements DomCompon
     if (changes.length > 0) this.opts.onApply(changes);
   }
 
-  private ensureElements(): LabElements {
-    if (this.elements !== undefined) return this.elements;
+  protected createElements(): LabElements {
     const searchHint = span('  (type to search)', { color: themeColor('textMuted') });
     const title = singleLine('');
     title.append(span('Lab', { color: themeColor('primary'), bold: true }), searchHint);
@@ -305,14 +284,10 @@ export class ExperimentsSelectorComponent extends Container implements DomCompon
     this.buttons.set('apply', applyButton, () => {
       this.apply();
     });
-    this.elements = elements;
-    this.updateElements();
     return elements;
   }
 
-  private updateElements(): void {
-    const elements = this.elements;
-    if (elements === undefined) return;
+  protected syncElements(elements: LabElements): void {
     const view = this.list.view();
     const hintParts = ['↑↓ navigate'];
     if (view.page.pageCount > 1) hintParts.push('PgUp/PgDn page');
@@ -350,11 +325,9 @@ export class ExperimentsSelectorComponent extends Container implements DomCompon
   }
 
   private itemRow(item: SelectorItem): LabItemRow {
-    const pointer = pointerSpan();
-    const title = new Span(item.title);
+    const { line, pointer, label: title } = choiceLine(item.title);
     const status = new Span('');
-    const line = singleLine('');
-    line.append(pointer, title, '  ', status);
+    line.append('  ', status);
     const detail = singleLine('', { color: themeColor('textMuted') });
     const element = new Box();
     element.append(line, indented(4, detail));
@@ -364,8 +337,7 @@ export class ExperimentsSelectorComponent extends Container implements DomCompon
   }
 
   private showItem(row: LabItemRow, selected: boolean): void {
-    showPointer(row.pointer, selected);
-    Object.assign(row.title.style, { color: themeColor(selected ? 'primary' : 'text'), bold: selected });
+    showChoice(row.pointer, row.title, selected);
     const enabled = this.effectiveItemEnabled(row.item);
     row.status.textContent = enabled ? 'enabled' : 'disabled';
     row.status.style.color = themeColor(enabled ? 'success' : 'textDim');

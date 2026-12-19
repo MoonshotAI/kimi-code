@@ -5,13 +5,12 @@ import {
   matchesKey,
   truncateToWidth,
   visibleWidth,
-  wrapTextWithAnsi,
-  type Focusable,
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
-import { Box, DOM_ELEMENT, Span, TextBlock, themeColor, type DomComponent } from '@moonshot-ai/pi-tui/dom';
+import { Box, Span, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
 
+import { warningLines } from '#/tui/components/chrome/dock-section';
 import { CURRENT_MARK, SELECT_POINTER } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
 import { rowIndexAt } from '#/tui/utils/mouse-hit-test';
@@ -20,12 +19,13 @@ import { isSettlingClick } from '#/tui/utils/terminal-focus';
 
 import {
   blankRow,
+  choiceLine,
+  ElementDialog,
   fadeUnlessFocused,
   indented,
-  pointerSpan,
   rowRegions,
   ruledFrame,
-  showPointer,
+  showChoice,
   showText,
   singleLine,
   span,
@@ -91,17 +91,16 @@ interface SelectorElements {
   firstRow: number;
 }
 
-export class WorkspaceSelectorComponent implements DomComponent, Focusable {
+export class WorkspaceSelectorComponent extends ElementDialog<SelectorElements> {
   private readonly opts: WorkspaceSelectorOptions;
   private readonly list: SearchableList<WorkspaceChoice>;
   private readonly totalCount: number;
   private readonly shownAt = Date.now();
   private choiceRegions: readonly ChoiceRegion[] = [];
   private warning: string | undefined;
-  private isFocused = false;
-  private elements: SelectorElements | undefined;
 
   constructor(opts: WorkspaceSelectorOptions) {
+    super();
     this.opts = opts;
     const choices = buildWorkspaceChoices(opts.workspaces);
     this.totalCount = choices.length;
@@ -115,23 +114,7 @@ export class WorkspaceSelectorComponent implements DomComponent, Focusable {
     });
   }
 
-  get focused(): boolean {
-    return this.isFocused;
-  }
-
-  set focused(focused: boolean) {
-    this.isFocused = focused;
-    this.updateElements();
-  }
-
-  invalidate(): void {}
-
-  handleInput(data: string): void {
-    this.applyInput(data);
-    this.updateElements();
-  }
-
-  private applyInput(data: string): void {
+  protected applyInput(data: string): void {
     if (matchesKey(data, Key.escape)) {
       this.warning = undefined;
       if (this.list.clearQuery()) return;
@@ -279,15 +262,9 @@ export class WorkspaceSelectorComponent implements DomComponent, Focusable {
       border,
       currentTheme.boldFg('primary', ' Switch workspace') + titleSuffix,
       currentTheme.fg('textMuted', ' ' + this.hint()),
+      ...warningLines(this.warning, width),
+      '',
     ];
-
-    if (this.warning !== undefined) {
-      for (const line of wrapTextWithAnsi(this.warning, Math.max(1, width - 1))) {
-        lines.push(currentTheme.fg('warning', ` ${line}`));
-      }
-    }
-
-    lines.push('');
 
     if (view.query.length > 0) {
       lines.push(currentTheme.fg('primary', ' Search: ') + currentTheme.fg('text', view.query));
@@ -322,11 +299,6 @@ export class WorkspaceSelectorComponent implements DomComponent, Focusable {
     return this.focused ? rendered : rendered.map((line) => currentTheme.fade(line));
   }
 
-  [DOM_ELEMENT](): Box {
-    this.elements ??= this.createElements();
-    return this.elements.root;
-  }
-
   private hint(): string {
     const view = this.list.view();
     const hintParts: string[] = ['↑↓ navigate'];
@@ -343,7 +315,7 @@ export class WorkspaceSelectorComponent implements DomComponent, Focusable {
     return remainingBelow > 0 ? `▼ ${String(remainingBelow)} more` : undefined;
   }
 
-  private createElements(): SelectorElements {
+  protected createElements(): SelectorElements {
     const searchHint = span('  (type to search)', { color: themeColor('textMuted') });
     const title = singleLine('');
     title.append(span('Switch workspace', { color: themeColor('primary'), bold: true }), searchHint);
@@ -381,14 +353,10 @@ export class WorkspaceSelectorComponent implements DomComponent, Focusable {
       footer,
       blankRow(),
     );
-    this.elements = elements;
-    this.updateElements();
     return elements;
   }
 
-  private updateElements(): void {
-    const elements = this.elements;
-    if (elements === undefined) return;
+  protected syncElements(elements: SelectorElements): void {
     const view = this.list.view();
     const shown = view.items.slice(view.page.start, view.page.end);
     elements.searchHint.hidden = view.query.length > 0;
@@ -407,23 +375,22 @@ export class WorkspaceSelectorComponent implements DomComponent, Focusable {
     }
     elements.firstRow = view.page.start;
     elements.choices.forEach((row, offset) => {
-      const selected = view.page.start + offset === view.selectedIndex;
-      showPointer(row.pointer, selected);
-      const tone = selected ? 'primary' : row.choice.workspace.disabled ? 'textDim' : 'text';
-      Object.assign(row.name.style, { color: themeColor(tone), bold: selected });
+      showChoice(
+        row.pointer,
+        row.name,
+        view.page.start + offset === view.selectedIndex,
+        row.choice.workspace.disabled ? 'textDim' : 'text',
+      );
     });
     const footerNote = this.footerNote();
     elements.footer.hidden = footerNote === undefined;
     showText(elements.footerNote, footerNote ?? '');
-    fadeUnlessFocused(elements.root, this.isFocused);
+    fadeUnlessFocused(elements.root, this.focused);
   }
 }
 
 function choiceRow(choice: WorkspaceChoice, nameWidth: number): ChoiceRow {
-  const pointer = pointerSpan();
-  const name = new Span(choice.name);
-  const nameCell = singleLine('');
-  nameCell.append(pointer, name);
+  const { line: nameCell, pointer, label: name } = choiceLine(choice.name);
   Object.assign(nameCell.style, { width: 4 + nameWidth, minWidth: 4 + Math.min(NAME_KEPT_WHOLE, nameWidth) });
   const details = singleLine(choice.secondaryLabel, { color: themeColor('textMuted') });
   if (choice.workspace.disabled) details.append(span('  disabled', { color: themeColor('textDim') }));

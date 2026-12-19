@@ -38,9 +38,10 @@ import { SearchableList } from '#/tui/utils/searchable-list';
 
 import {
   blankRow,
+  choiceLine,
   fadeUnlessFocused,
   indented,
-  pointerSpan,
+  indentedLine,
   rowRegions,
   ruledFrame,
   showPointer,
@@ -441,10 +442,7 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
   }
 
   private optionRow(option: ChoiceOption): OptionRow {
-    const pointer = pointerSpan();
-    const label = new Span(option.label);
-    const line = singleLine('');
-    line.append(pointer, label);
+    const { line, pointer, label } = choiceLine(option.label);
     if (option.value === this.opts.currentValue) {
       line.append(span(` ${CURRENT_MARK}`, { color: themeColor('success'), userSelect: 'none' }));
     }
@@ -473,11 +471,6 @@ interface PickerElements {
   hint: string | undefined;
   hintSuffix: string;
   firstRow: number;
-}
-
-function previewLabelElement(text: string): Box {
-  const label = text.trimStart();
-  return indented(text.length - label.length, singleLine(label, { color: themeColor('textMuted') }));
 }
 
 interface OptionRow {
@@ -606,7 +599,7 @@ export class PreviewChoicePickerComponent extends DockSection implements Focusab
     Object.assign(part.style, { borderTopStyle: 'solid', borderColor: themeColor('primary') });
     part.append(
       this.picker.headElement(part),
-      previewLabelElement(this.opts.previewLabel ?? PREVIEW_LABEL[0]),
+      indentedLine(this.opts.previewLabel ?? PREVIEW_LABEL[0], { color: themeColor('textMuted') }),
       blankRow(),
     );
     this.headPart = part;

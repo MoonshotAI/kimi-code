@@ -2,11 +2,10 @@ import {
   Key,
   matchesKey,
   visibleWidth,
-  type Focusable,
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
-import { Box, DOM_ELEMENT, Span, themeColor, type DomComponent } from '@moonshot-ai/pi-tui/dom';
+import { Box, Span, themeColor } from '@moonshot-ai/pi-tui/dom';
 
 import { finishDialogLines } from '#/tui/components/chrome/dock-section';
 import { SELECT_POINTER } from '#/tui/constant/symbols';
@@ -16,12 +15,13 @@ import { SearchableList } from '#/tui/utils/searchable-list';
 
 import {
   blankRow,
+  choiceLine,
+  ElementDialog,
   fadeUnlessFocused,
   indented,
-  pointerSpan,
   rowRegions,
   ruledFrame,
-  showPointer,
+  showChoice,
   singleLine,
   span,
   wrapped,
@@ -68,20 +68,19 @@ export function noteLines(text: string | undefined, tone: ColorToken, bold = fal
   return text.split(/\r\n|\r|\n/).map((line) => ({ text: line, tone, bold }));
 }
 
-export abstract class AlignedChoiceDialogComponent<TValue extends string>
-  implements DomComponent, Focusable
-{
+export abstract class AlignedChoiceDialogComponent<
+  TValue extends string,
+> extends ElementDialog<ChoiceElements<TValue>> {
   private readonly list: SearchableList<AlignedChoiceItem<TValue>>;
   private readonly shownAt = Date.now();
   private choiceRegions: readonly MouseRowRegion[] = [];
-  private isFocused = false;
-  private elements: ChoiceElements<TValue> | undefined;
 
   protected constructor(
     items: readonly AlignedChoiceItem<TValue>[],
     private readonly onSelect: (value: TValue) => void,
     private readonly onCancel: () => void,
   ) {
+    super();
     this.list = new SearchableList({
       items,
       toSearchText: (option) => option.label,
@@ -90,23 +89,7 @@ export abstract class AlignedChoiceDialogComponent<TValue extends string>
     });
   }
 
-  get focused(): boolean {
-    return this.isFocused;
-  }
-
-  set focused(focused: boolean) {
-    this.isFocused = focused;
-    this.updateElements();
-  }
-
-  invalidate(): void {}
-
-  handleInput(data: string): void {
-    this.applyInput(data);
-    this.updateElements();
-  }
-
-  private applyInput(data: string): void {
+  protected applyInput(data: string): void {
     if (matchesKey(data, Key.escape)) {
       this.onCancel();
       return;
@@ -158,11 +141,6 @@ export abstract class AlignedChoiceDialogComponent<TValue extends string>
     return finishDialogLines(lines, width, this.focused);
   }
 
-  [DOM_ELEMENT](): Box {
-    this.elements ??= this.createElements();
-    return this.elements.root;
-  }
-
   private appendOptionRows(lines: string[]): readonly MouseRowRegion[] {
     const view = this.list.view();
     const maxLabelWidth = labelWidth(view.items);
@@ -186,7 +164,7 @@ export abstract class AlignedChoiceDialogComponent<TValue extends string>
     return regions;
   }
 
-  private createElements(): ChoiceElements<TValue> {
+  protected createElements(): ChoiceElements<TValue> {
     const header = this.header();
     const title = singleLine('');
     title.append(span(header.title, { color: themeColor('primary'), bold: true }));
@@ -203,15 +181,10 @@ export abstract class AlignedChoiceDialogComponent<TValue extends string>
       rows,
       blankRow(),
     );
-    const elements: ChoiceElements<TValue> = { root, rows, options: [], firstRow: 0 };
-    this.elements = elements;
-    this.updateElements();
-    return elements;
+    return { root, rows, options: [], firstRow: 0 };
   }
 
-  private updateElements(): void {
-    const elements = this.elements;
-    if (elements === undefined) return;
+  protected syncElements(elements: ChoiceElements<TValue>): void {
     const view = this.list.view();
     const shown = view.items.slice(view.page.start, view.page.end);
     if (
@@ -224,11 +197,9 @@ export abstract class AlignedChoiceDialogComponent<TValue extends string>
     }
     elements.firstRow = view.page.start;
     elements.options.forEach((row, offset) => {
-      const selected = view.page.start + offset === view.selectedIndex;
-      showPointer(row.pointer, selected);
-      Object.assign(row.label.style, { color: themeColor(selected ? 'primary' : 'text'), bold: selected });
+      showChoice(row.pointer, row.label, view.page.start + offset === view.selectedIndex);
     });
-    fadeUnlessFocused(elements.root, this.isFocused);
+    fadeUnlessFocused(elements.root, this.focused);
   }
 
   protected abstract header(): AlignedChoiceHeader;
@@ -246,10 +217,7 @@ function noteElement(note: AlignedChoiceNote): Box {
 }
 
 function optionRow<TValue extends string>(item: AlignedChoiceItem<TValue>, width: number): ChoiceRow<TValue> {
-  const pointer = pointerSpan();
-  const label = new Span(item.label);
-  const labelCell = singleLine('');
-  labelCell.append(pointer, label);
+  const { line: labelCell, pointer, label } = choiceLine(item.label);
   Object.assign(labelCell.style, { width: POINTER_WIDTH + width, flexShrink: 0 });
   const element = new Box();
   Object.assign(element.style, { flexDirection: 'row', gap: DESCRIPTION_GAP });

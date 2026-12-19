@@ -2,21 +2,20 @@ import {
   Key,
   matchesKey,
   visibleWidth,
-  wrapTextWithAnsi,
-  type Focusable,
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
-import { Box, DOM_ELEMENT, Span, TextBlock, themeColor, type DomComponent } from '@moonshot-ai/pi-tui/dom';
+import { Box, Span, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
 
 import type { ThinkingEffort } from '@moonshot-ai/kimi-code-sdk';
 
-import { finishDialogLines } from '#/tui/components/chrome/dock-section';
+import { finishDialogLines, warningLines } from '#/tui/components/chrome/dock-section';
 import { currentTheme } from '#/tui/theme';
 import { handleSegmentedMouse, type MouseColRegion } from '#/tui/utils/mouse-hit-test';
 
 import {
   blankRow,
+  ElementDialog,
   fadeUnlessFocused,
   indented,
   ruledFrame,
@@ -51,38 +50,21 @@ interface EffortElements {
   readonly description: TextBlock | undefined;
 }
 
-export class EffortSelectorComponent implements DomComponent, Focusable {
+export class EffortSelectorComponent extends ElementDialog<EffortElements> {
   private readonly opts: EffortSelectorOptions;
   private activeIndex: number;
   private readonly shownAt = Date.now();
   private segmentRow = -1;
   private segmentRegions: readonly MouseColRegion[] = [];
-  private isFocused = false;
-  private elements: EffortElements | undefined;
 
   constructor(opts: EffortSelectorOptions) {
+    super();
     this.opts = opts;
     const idx = opts.efforts.indexOf(opts.currentValue);
     this.activeIndex = Math.max(idx, 0);
   }
 
-  get focused(): boolean {
-    return this.isFocused;
-  }
-
-  set focused(focused: boolean) {
-    this.isFocused = focused;
-    this.updateElements();
-  }
-
-  invalidate(): void {}
-
-  handleInput(data: string): void {
-    this.applyInput(data);
-    this.updateElements();
-  }
-
-  private applyInput(data: string): void {
+  protected applyInput(data: string): void {
     if (matchesKey(data, Key.escape)) {
       this.opts.onCancel();
       return;
@@ -138,13 +120,9 @@ export class EffortSelectorComponent implements DomComponent, Focusable {
       currentTheme.fg('primary', '─'.repeat(width)),
       currentTheme.boldFg('primary', ` ${this.title()}`),
       currentTheme.fg('textMuted', ` ${this.hint()}`),
+      ...warningLines(this.opts.warning, width),
+      '',
     ];
-    if (this.opts.warning !== undefined) {
-      for (const line of wrapTextWithAnsi(this.opts.warning, Math.max(1, width - 1))) {
-        lines.push(currentTheme.fg('warning', ` ${line}`));
-      }
-    }
-    lines.push('');
 
     const regions: MouseColRegion[] = [];
     let col = 2;
@@ -171,11 +149,6 @@ export class EffortSelectorComponent implements DomComponent, Focusable {
     return finishDialogLines(lines, width, this.focused);
   }
 
-  [DOM_ELEMENT](): Box {
-    this.elements ??= this.createElements();
-    return this.elements.root;
-  }
-
   private title(): string {
     return this.opts.title ?? 'Select thinking effort';
   }
@@ -195,7 +168,7 @@ export class EffortSelectorComponent implements DomComponent, Focusable {
     return this.opts.descriptions?.[this.opts.efforts[this.activeIndex]!] ?? '';
   }
 
-  private createElements(): EffortElements {
+  protected createElements(): EffortElements {
     const segments = this.opts.efforts.map((effort) => {
       const open = span('', { userSelect: 'none' });
       const close = span('', { userSelect: 'none' });
@@ -221,15 +194,10 @@ export class EffortSelectorComponent implements DomComponent, Focusable {
       ...(description === undefined ? [] : [indented(1, description)]),
       blankRow(),
     );
-    const elements = { root, row, segments, description };
-    this.elements = elements;
-    this.updateElements();
-    return elements;
+    return { root, row, segments, description };
   }
 
-  private updateElements(): void {
-    const elements = this.elements;
-    if (elements === undefined) return;
+  protected syncElements(elements: EffortElements): void {
     elements.segments.forEach((segment, index) => {
       const active = index === this.activeIndex;
       showText(segment.open, active ? '[ ' : '  ');
@@ -237,7 +205,7 @@ export class EffortSelectorComponent implements DomComponent, Focusable {
       Object.assign(segment.whole.style, { color: themeColor(active ? 'primary' : 'text'), bold: active });
     });
     if (elements.description !== undefined) showText(elements.description, this.description());
-    fadeUnlessFocused(elements.root, this.isFocused);
+    fadeUnlessFocused(elements.root, this.focused);
   }
 }
 

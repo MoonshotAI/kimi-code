@@ -2,13 +2,12 @@ import {
   matchesKey,
   Key,
   decodeKittyPrintable,
-  type Focusable,
   type TuiMode,
   type TuiMouseEvent,
   type TuiMouseEventResult,
   truncateToWidth,
 } from '@moonshot-ai/pi-tui';
-import { Box, DOM_ELEMENT, ScrollView, TextBlock, themeColor, type DomComponent } from '@moonshot-ai/pi-tui/dom';
+import { Box, ScrollView, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
 import {
   DEFAULT_FOLLOW_UP_BEHAVIOR,
   FOLLOW_UP_KEYMAP,
@@ -17,7 +16,15 @@ import {
 } from '#/tui/config';
 import { currentTheme, type ColorToken } from '#/tui/theme';
 
-import { blankRow, indented, ruledFrame, showText, singleLine, span } from './dialog-elements';
+import {
+  blankRow,
+  ElementDialog,
+  indented,
+  ruledFrame,
+  showText,
+  singleLine,
+  span,
+} from './dialog-elements';
 
 export interface KeyboardShortcut {
   readonly keys: string;
@@ -78,21 +85,13 @@ interface HelpElements {
   readonly scrollNote: TextBlock;
 }
 
-export class HelpPanelComponent implements DomComponent, Focusable {
-  focused = false;
+export class HelpPanelComponent extends ElementDialog<HelpElements> {
   private readonly opts: HelpPanelOptions;
   private scrollTop = 0;
-  private elements: HelpElements | undefined;
 
   constructor(opts: HelpPanelOptions) {
+    super();
     this.opts = opts;
-  }
-
-  invalidate(): void {}
-
-  handleInput(data: string): void {
-    this.applyInput(data);
-    this.updateElements();
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
@@ -103,7 +102,7 @@ export class HelpPanelComponent implements DomComponent, Focusable {
     return { handled: true, render: this.scrollTop !== before };
   }
 
-  private applyInput(data: string): void {
+  protected applyInput(data: string): void {
     const printable = decodeKittyPrintable(data) ?? data;
     if (
       matchesKey(data, Key.escape) ||
@@ -177,11 +176,6 @@ export class HelpPanelComponent implements DomComponent, Focusable {
     return lines.map((line) => truncateToWidth(line, width));
   }
 
-  [DOM_ELEMENT](): Box {
-    this.elements ??= this.createElements();
-    return this.elements.root;
-  }
-
   private shortcuts(): readonly KeyboardShortcut[] {
     return this.opts.shortcuts ?? DEFAULT_KEYBOARD_SHORTCUTS;
   }
@@ -202,7 +196,7 @@ export class HelpPanelComponent implements DomComponent, Focusable {
     return this.contentRows() > this.maxVisible();
   }
 
-  private createElements(): HelpElements {
+  protected createElements(): HelpElements {
     const shortcuts = this.shortcuts();
     const commands = this.sortedCommands();
     const labels = commands.map(commandLabel);
@@ -227,14 +221,10 @@ export class HelpPanelComponent implements DomComponent, Focusable {
     const scrollNote = singleLine('', { color: themeColor('textMuted') });
     const elements: HelpElements = { root: ruledFrame(), content, scrollRow: indented(1, scrollNote), scrollNote };
     elements.root.append(content, elements.scrollRow);
-    this.elements = elements;
-    this.updateElements();
     return elements;
   }
 
-  private updateElements(): void {
-    const elements = this.elements;
-    if (elements === undefined) return;
+  protected syncElements(elements: HelpElements): void {
     const rows = this.contentRows();
     const maxVisible = this.maxVisible();
     const scrolls = this.scrolls();

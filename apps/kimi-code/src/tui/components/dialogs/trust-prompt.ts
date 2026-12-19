@@ -3,11 +3,10 @@ import {
   matchesKey,
   truncateToWidth,
   wrapTextWithAnsi,
-  type Focusable,
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
-import { Box, DOM_ELEMENT, ScrollView, Span, TextBlock, themeColor, type DomComponent } from '@moonshot-ai/pi-tui/dom';
+import { Box, ScrollView, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
 import type { WorkspaceTrustInfo } from '@moonshot-ai/kimi-code-sdk';
 
 import { SELECT_POINTER } from '#/tui/constant/symbols';
@@ -15,7 +14,18 @@ import { currentTheme, type ColorToken } from '#/tui/theme';
 import { pageView, type PageView } from '#/tui/utils/paging';
 import { isSettlingClick } from '#/tui/utils/terminal-focus';
 
-import { blankRow, indented, pointerSpan, ruledFrame, showPointer, showText, singleLine, wrappedText } from './dialog-elements';
+import {
+  blankRow,
+  choiceLine,
+  ElementDialog,
+  indented,
+  ruledFrame,
+  showChoice,
+  showText,
+  singleLine,
+  wrappedText,
+  type ChoiceLine,
+} from './dialog-elements';
 
 export type TrustPromptChoice = 'trust' | 'distrust';
 
@@ -48,12 +58,6 @@ interface Paging {
   readonly page: PageView;
 }
 
-interface OptionRow {
-  readonly row: TextBlock;
-  readonly pointer: Span;
-  readonly label: Span;
-}
-
 interface PromptElements {
   readonly root: Box;
   readonly title: Box;
@@ -64,27 +68,20 @@ interface PromptElements {
   readonly spacer: Box;
   readonly pageRow: Box;
   readonly pageNote: TextBlock;
-  readonly options: readonly OptionRow[];
+  readonly options: readonly ChoiceLine[];
 }
 
-export class TrustPromptComponent implements DomComponent, Focusable {
-  focused = false;
+export class TrustPromptComponent extends ElementDialog<PromptElements> {
   private selectedIndex = 0;
   private disclosureIndex = 0;
   private disclosurePageSize = 1;
   private canConfirm = true;
   private optionRows: readonly number[] = [];
   private readonly shownAt = Date.now();
-  private elements: PromptElements | undefined;
   private laidOut: { readonly width: number; readonly rows: number; readonly bodyRows: number } | undefined;
 
-  constructor(private readonly opts: TrustPromptOptions) {}
-
-  invalidate(): void {}
-
-  handleInput(data: string): void {
-    this.applyInput(data);
-    this.updateElements();
+  constructor(private readonly opts: TrustPromptOptions) {
+    super();
   }
 
   consumeLayoutChange(): boolean {
@@ -101,7 +98,7 @@ export class TrustPromptComponent implements DomComponent, Focusable {
     return true;
   }
 
-  private applyInput(data: string): void {
+  protected applyInput(data: string): void {
     if (matchesKey(data, Key.escape)) {
       this.opts.onSelect('distrust');
       return;
@@ -200,11 +197,6 @@ export class TrustPromptComponent implements DomComponent, Focusable {
     return lines.map((line) => truncateToWidth(line, width));
   }
 
-  [DOM_ELEMENT](): Box {
-    this.elements ??= this.createElements();
-    return this.elements.root;
-  }
-
   private availableRows(): number {
     return Math.max(0, Math.floor(this.opts.getAvailableRows?.() ?? Infinity));
   }
@@ -236,7 +228,7 @@ export class TrustPromptComponent implements DomComponent, Focusable {
     if (elements?.root.isConnected !== true) return this.optionRows;
     if (elements.full.hidden) return [];
     const top = elements.root.getBoundingClientRect().y;
-    return elements.options.map(({ row }) => row.getBoundingClientRect().y - top);
+    return elements.options.map(({ line }) => line.getBoundingClientRect().y - top);
   }
 
   private bodyLines(width: number): string[] {
@@ -325,7 +317,7 @@ export class TrustPromptComponent implements DomComponent, Focusable {
     return rows;
   }
 
-  private createElements(): PromptElements {
+  protected createElements(): PromptElements {
     const content = new Box();
     content.append(
       paragraph(1, this.opts.info.projectRoot, 'textStrong'),
@@ -337,13 +329,7 @@ export class TrustPromptComponent implements DomComponent, Focusable {
     body.style.scrollbarWidth = 'none';
     body.append(content, spacer);
     const pageNote = singleLine('', { color: themeColor('textMuted') });
-    const options = OPTIONS.map(({ label }) => {
-      const pointer = pointerSpan();
-      const text = new Span(label);
-      const row = singleLine('');
-      row.append(pointer, text);
-      return { row, pointer, label: text };
-    });
+    const options = OPTIONS.map(({ label }) => choiceLine(label));
     const full = new Box();
     const pageRow = indented(1, pageNote);
     full.append(
@@ -353,7 +339,7 @@ export class TrustPromptComponent implements DomComponent, Focusable {
       pageRow,
       ...FOOTER_NOTES.flatMap((note) => wrappedText(1, note, 'textMuted')),
       blankRow(),
-      ...options.map(({ row }) => row),
+      ...options.map(({ line }) => line),
     );
     const elements: PromptElements = {
       root: ruledFrame(),
@@ -368,14 +354,10 @@ export class TrustPromptComponent implements DomComponent, Focusable {
       options,
     };
     elements.root.append(elements.title, elements.enlarge, full);
-    this.elements = elements;
-    this.updateElements();
     return elements;
   }
 
-  private updateElements(): void {
-    const elements = this.elements;
-    if (elements === undefined) return;
+  protected syncElements(elements: PromptElements): void {
     const paging = this.shownPaging();
     const canConfirm = paging?.canConfirm ?? true;
     const availableRows = this.availableRows();
@@ -395,9 +377,7 @@ export class TrustPromptComponent implements DomComponent, Focusable {
     elements.body.scrollTop = paged ? paging.page.start : 0;
     showText(elements.pageNote, paged ? `←→ page · ${paging.page.page + 1} / ${paging.page.pageCount}` : '');
     elements.options.forEach(({ pointer, label }, index) => {
-      const selected = index === this.selectedIndex;
-      showPointer(pointer, selected);
-      Object.assign(label.style, { color: themeColor(selected ? 'primary' : 'text'), bold: selected });
+      showChoice(pointer, label, index === this.selectedIndex);
     });
   }
 }
