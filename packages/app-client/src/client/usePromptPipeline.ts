@@ -26,7 +26,7 @@ import { buildPromptContent, buildPromptMetadata, promptFromSentContent } from '
 import { hasUnresolvedSessionReferences, resolveSessionReferences } from '../lib/sessionReferences';
 import { markDraftPromotion } from './draftPromotion';
 import { newPromptId } from './promptId';
-import { createSendFailureNotifier, PromptFailedError } from './sendFailure';
+import { createSendFailureNotifier } from './sendFailure';
 import { retryWhileOccupied } from './sessionOccupancy';
 import { sideChatDrafts } from './sideChatDrafts';
 import { submitWithNetworkRetry } from './submitRetry';
@@ -51,6 +51,7 @@ import type {
   PromptEnvelope,
   PromptEnvelopeContent,
   PromptSkillActivation,
+  SendOutcome,
 } from './types';
 
 const MAIN_AGENT_ID = 'main';
@@ -438,7 +439,7 @@ export function usePromptPipeline(deps: PromptPipelineDeps) {
   async function startSessionAndSendPrompt(
     workspaceId: string,
     prompt: PromptEnvelope,
-  ): Promise<{ sessionId: string | null; promptRejected: boolean; concurrent?: boolean }> {
+  ): Promise<{ sessionId: string | null; promptRejected: boolean; promptStopped?: boolean; concurrent?: boolean }> {
     if (!promptStore().tryBeginStartingFirstPrompt(workspaceId)) {
       return { sessionId: null, promptRejected: false, concurrent: true };
     }
@@ -448,7 +449,7 @@ export function usePromptPipeline(deps: PromptPipelineDeps) {
       if (!sid) return { sessionId: null, promptRejected: false };
       createdId = sid;
       const outcome = await submitPromptInternal(sid, prompt, { throughWorktreeHold: true });
-      return { sessionId: sid, promptRejected: outcome === 'rejected' };
+      return { sessionId: sid, promptRejected: outcome === 'rejected', ...(outcome === 'stopped' ? { promptStopped: true } : {}) };
     } catch (err) {
       pushOperationFailure('startSessionAndSendPrompt', err);
       return { sessionId: createdId, promptRejected: false };
@@ -625,7 +626,7 @@ export function usePromptPipeline(deps: PromptPipelineDeps) {
       editText?: string;
       followTowerMode?: boolean;
     },
-  ): Promise<'ok' | 'rejected' | 'queued'> {
+  ): Promise<SendOutcome> {
     if (opts?.throughWorktreeHold === true ? worktreeBlocksSend(sid) : queueHeld(sid)) return 'rejected';
     const { sessionGenAtEntry, endFlight } = beginSubmitFlight(sid);
     const { text, skills } = prompt;
@@ -634,7 +635,7 @@ export function usePromptPipeline(deps: PromptPipelineDeps) {
     const promptId = newPromptId();
     const unsent = { stopped: false };
     unsentPrompts.set(promptId, unsent);
-    let outcome: 'ok' | 'rejected' | 'queued' | null = null;
+    let outcome: SendOutcome | null = null;
     const withdraw = (): 'ok' | 'rejected' => {
       rollBackSubmit(sid, tempId);
       outcome = unsent.stopped ? 'ok' : 'rejected';
@@ -708,7 +709,11 @@ export function usePromptPipeline(deps: PromptPipelineDeps) {
         ? await retryWhileOccupied(sid, attempt)
         : await attempt();
       if (result === null) return withdraw();
-      if (result.status === 'failed') throw new PromptFailedError(promptId);
+      if (result.aborted === true) {
+        rollBackSubmit(sid, tempId);
+        outcome = 'stopped';
+        return outcome;
+      }
       if (opts?.throughWorktreeHold === true) {
         sentToWorktreeHold.set(sid, { promptId, prompt });
         outcome = 'ok';
@@ -749,7 +754,7 @@ export function usePromptPipeline(deps: PromptPipelineDeps) {
     } finally {
       unsentPrompts.delete(promptId);
       endFlight();
-      if (outcome === 'ok') resumeQueueIfIdle(sid);
+      if (outcome === 'ok' || outcome === 'stopped') resumeQueueIfIdle(sid);
     }
   }
 
@@ -795,7 +800,7 @@ export function usePromptPipeline(deps: PromptPipelineDeps) {
     prompt: PromptEnvelope,
     editText?: string,
     opts?: { recoverConflicts?: boolean; forceQueue?: boolean },
-  ): Promise<'ok' | 'rejected' | 'queued'> {
+  ): Promise<SendOutcome> {
     const sid = sessionsStore().activeSessionId;
     if (!sid) return 'rejected';
 
@@ -839,7 +844,7 @@ export function usePromptPipeline(deps: PromptPipelineDeps) {
     prompt: PromptEnvelope,
     editText?: string,
     targetSid?: string,
-  ): Promise<'ok' | 'rejected' | 'queued'> {
+  ): Promise<SendOutcome> {
     const sid = targetSid ?? sessionsStore().activeSessionId;
     if (!sid) return 'rejected';
     if (worktreeBlocksSend(sid)) return 'rejected';

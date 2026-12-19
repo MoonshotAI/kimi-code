@@ -76,6 +76,12 @@ function groupFailures(rows) {
   return groups;
 }
 
+function failedJobDiagnostics(report) {
+  if (!report) return 'missing';
+  if (!report.results) return 'partial';
+  return report.results.reason === 'passed' ? 'conflict' : report.results.reason;
+}
+
 function classifyJob(rows, groups, evidence) {
   const { runId, attempt, jobId, job, branch, latestAttempt, event } = rows[0];
   if (![runId, attempt, jobId].every(positive) ||
@@ -90,7 +96,7 @@ function classifyJob(rows, groups, evidence) {
   const failures = rows.map(row => {
     const group = groups.get(signature(row));
     const id = caseId(row.title ?? '');
-    const observed = first?.statuses.get(id) === 'failed';
+    const observed = Boolean(row.title) && first?.statuses.get(id) === 'failed';
     const compared = observed ? comparable.filter(r => r.statuses.has(id)) : [];
     const comparedOn = compared.map(r => r.attempt);
     const passedOn = compared.filter(r => r.statuses.get(id) === 'passed').map(r => r.attempt);
@@ -101,6 +107,8 @@ function classifyJob(rows, groups, evidence) {
       timeout: /timed out|ETIMEDOUT|exceeded timeout/i.test(row.message ?? ''),
     };
   });
+  const result = first?.results;
+  const comparableAttempts = new Set(failures.flatMap(f => f.comparedOn));
   let category = 'unknown';
   if (failures.some(f => f.passedOn.length)) category = 'case-flip';
   else if (failures.some(f => f.mainCommits >= 2)) category = 'main-cluster';
@@ -111,9 +119,11 @@ function classifyJob(rows, groups, evidence) {
     runId, attempt, jobId, job, branch, category,
     url: `https://github.com/MoonshotAI/kimi-code/actions/runs/${runId}/job/${jobId}`,
     checkout: first?.sha ?? null, mergeBase: first?.mergeBase ?? null,
-    diagnostics: !first ? 'missing' : first.results ? first.results.reason : 'partial',
+    diagnostics: failedJobDiagnostics(first),
+    reportedReason: result?.vitestReason ?? result?.reason ?? null,
+    exitCode: result?.exitCode ?? null, unhandled: result?.unhandled ?? null, counts: result?.counts ?? null,
     laterRunAttempt: latestAttempt > attempt, rerunReports: retries.length,
-    comparableReports: comparable.length, failures,
+    comparableReports: comparableAttempts.size, failures,
   };
 }
 
@@ -134,6 +144,7 @@ export function classify(rows, reports = []) {
       withRerunReport: count(job => job.rerunReports > 0),
       withCaseComparison: count(job => job.failures.some(f => f.comparedOn.length)),
       withCaseFlip: count(job => job.failures.some(f => f.passedOn.length)),
+      conflictingDiagnostics: count(job => job.diagnostics === 'conflict'),
       partialDiagnostics: count(job => job.diagnostics === 'partial'),
       missingDiagnostics: count(job => job.diagnostics === 'missing'),
       byCategory: Object.fromEntries([...Map.groupBy(jobs, job => job.category)].map(([label, values]) => [label, values.length])),

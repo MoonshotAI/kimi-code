@@ -33,6 +33,7 @@ export class ExitPlanModeReview {
       context,
       {
         kind: 'ask',
+        reviewable: 'never',
         reason: {
           has_options: display.options !== undefined,
         },

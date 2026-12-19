@@ -948,4 +948,3 @@ export function fromPersistentWireRecord(record: WireRecord): WireRecord {
 function recordsMatch(a: WireRecord, b: WireRecord): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
-

@@ -1,8 +1,9 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable, type Writable } from 'node:stream';
-import { nodeShellCommand, slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { nodeShellCommand, slashPathOf, TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import { createControlledPromise } from '@antfu/utils';
 import { LifecycleScope } from '#/app/scopes';
 import { type IAgentScopeHandle } from '#/_base/di/scope';
@@ -28,6 +29,7 @@ import { ToolAccesses, type AnyNativeExecutableTool } from '#/tool/toolContract'
 import { textToolReturn } from '#/agent/toolExecutor/toolPrepared';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
+import { historyEntryFromContext } from '#/agent/loop/history';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { agentContextOf, IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentUserToolService, type UserToolRegistration } from '#/agent/userTool/userTool';
@@ -74,6 +76,7 @@ import type { Event2 } from '#/app/event/event2';
 import { IConfigService } from '#/app/config/config';
 import { IFlagService } from '#/app/flag/flag';
 import { IWebSearchProviderService } from '#/features/web/app/webSearch/webSearch';
+import { MODELS_SECTION } from '#/features/providerCatalog/config/configSection';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 import { ISessionNotify } from '#/features/notify/sessionNotify';
 import { normalizeAgentProfile, type AgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
@@ -103,8 +106,10 @@ import {
   externalHookServices,
   homeDirServices,
   lastModelInput,
+  modelInputs,
   modelProviderServices,
   openTestAgent,
+  realHostServices,
   sessionService,
   swarmServices,
   useTestkitModel,
@@ -195,34 +200,53 @@ function noopDisposable() {
   return { dispose: () => {} };
 }
 
-function modelCatalogResolving(...aliases: readonly string[]): IProviderCatalogService {
+function modelCatalogWithThinking(
+  specs: Readonly<
+    Record<
+      string,
+      {
+        readonly capabilities?: Model['spec']['capability'];
+        readonly supportEfforts?: readonly string[];
+      }
+    >
+  >,
+): IProviderCatalogService {
+  const buildModel = (alias: string): Model => {
+    const entry = specs[alias];
+    if (entry === undefined) {
+      throw new Error2(
+        ErrorCodes.CONFIG_INVALID,
+        `Model "${alias}" is not configured in config.toml.`,
+        { details: { model: alias } },
+      );
+    }
+    return {
+      id: alias,
+      protocol: 'openai',
+      spec: {
+        provider: 'test',
+        name: alias,
+        capability: entry.capabilities,
+        ...(entry.supportEfforts !== undefined
+          ? { thinking: { supportEfforts: [...entry.supportEfforts] } }
+          : {}),
+      },
+      endpoint: {},
+    } as Model;
+  };
   return {
     _serviceBrand: undefined,
-    get: (alias: string) => {
-      if (!aliases.includes(alias)) {
-        throw new Error2(
-          ErrorCodes.CONFIG_INVALID,
-          `Model "${alias}" is not configured in config.toml.`,
-          { details: { model: alias } },
-        );
-      }
-      return {
-        id: alias,
-        protocol: 'openai',
-        spec: { provider: 'test', name: alias },
-        endpoint: {},
-      } as Model;
-    },
+    get: buildModel,
     getRequester: (alias: string) => ({
-      model: {
-        id: alias,
-        spec: { provider: 'test', name: alias },
-        endpoint: {},
-      } as Model,
+      model: buildModel(alias),
       request: async function* () {},
     }),
     notifyConfigChanged: () => {},
   } as unknown as IProviderCatalogService;
+}
+
+function modelCatalogResolving(...aliases: readonly string[]): IProviderCatalogService {
+  return modelCatalogWithThinking(Object.fromEntries(aliases.map((alias) => [alias, {}])));
 }
 
 interface AgentLifecycleStubOptions {
@@ -420,7 +444,6 @@ function createAgentLifecycleStub(options: AgentLifecycleStubOptions = {}): Agen
         Promise.resolve({ summary: 'child result' });
       return {
         agentId: agent.agentId,
-        turn: {} as AgentRunHandle['turn'],
         completion,
         partialOutput: () => options.partialOutput?.(agent.agentId) ?? '',
       };
@@ -551,7 +574,7 @@ function sessionMetadataStub(agents: Readonly<Record<string, AgentMeta>>): ISess
     }),
     update: async () => {},
     updateSnapshot: async () => {},
-    applyPromptMetadata: async () => false,
+    applyPromptMetadata: () => undefined,
     addVisibleClients: async () => undefined,
     setTitle: async () => {},
     setGeneratedTitleIfUncustomized: async () => false,
@@ -773,7 +796,7 @@ describe('Agent tool description', () => {
     ctx = await openTestAgent(
       {
         initialConfig: {
-          secondaryModel: { defaultModel: 'provider/child' },
+          secondaryModel: { models: { 'provider/child': '' } },
           models: {
             'provider/child': {
               provider: 'test-provider',
@@ -881,7 +904,6 @@ describe('Agent tool description', () => {
     ctx = await openTestAgent({
       initialConfig: {
         secondaryModel: {
-          defaultModel: 'provider/vision',
           models: { 'provider/vision': 'vision-capable model' },
         },
         models: {
@@ -900,12 +922,43 @@ describe('Agent tool description', () => {
     expect(description).toContain('ReadMediaFile');
   });
 
+  it('lists ReadMediaFile when follow_main offers a vision-capable caller model', async () => {
+    ctx = await openTestAgent({
+      initialConfig: {
+        secondaryModel: {
+          followMain: true,
+          models: { 'provider/plain': 'text-only model' },
+        },
+        models: {
+          'provider/plain': {
+            provider: 'test-provider',
+            model: 'plain-model',
+            maxContextSize: 262_144,
+            capabilities: [],
+          },
+        },
+      },
+    });
+    ctx.configure({
+      modelCapabilities: {
+        image_in: true,
+        video_in: false,
+        audio_in: false,
+        thinking: false,
+        tool_use: true,
+        maxContextSize: 0,
+      },
+    });
+    await ctx.get(IEventDispatcher).flush();
+
+    expect(agentDescription()).toContain('ReadMediaFile');
+  });
+
   it('omits ReadMediaFile from subagent types in a new session with read_media_merged enabled', async () => {
     ctx = await openTestAgent(
       {
         initialConfig: {
           secondaryModel: {
-            defaultModel: 'provider/vision',
             models: { 'provider/vision': 'vision-capable model' },
           },
           models: {
@@ -930,7 +983,6 @@ describe('Agent tool description', () => {
     ctx = await openTestAgent({
       initialConfig: {
         secondaryModel: {
-          defaultModel: 'provider/vision',
           models: { 'provider/vision': 'vision-capable model' },
         },
         models: {
@@ -953,7 +1005,7 @@ describe('Agent tool description', () => {
   it('omits caller-only ReadMediaFile from subagent types', async () => {
     ctx = await openTestAgent({
       initialConfig: {
-        secondaryModel: { defaultModel: 'provider/text' },
+        secondaryModel: { models: { 'provider/text': '' } },
         models: {
           'provider/text': {
             provider: 'test-provider',
@@ -1333,15 +1385,13 @@ describe('Agent tool description', () => {
 
   it.each([
     { name: 'no secondary_model section', secondaryModel: undefined },
-    { name: 'a pool-less default_model', secondaryModel: { defaultModel: 'provider/fast' } },
     {
       name: 'a single-entry pool table',
-      secondaryModel: { defaultModel: 'provider/fast', models: { 'provider/fast': 'fast' } },
+      secondaryModel: { models: { 'provider/fast': 'fast' } },
     },
     {
       name: 'a multi-entry pool table',
       secondaryModel: {
-        defaultModel: 'provider/fast',
         models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
       },
     },
@@ -1390,11 +1440,37 @@ describe('subagent models reminder', () => {
     await ctx.untilTurnEnd();
   }
 
-  it('stays silent without a pool, including across main model switches', async () => {
+  function notice(...body: string[]): string {
+    return [
+      '<system-reminder>',
+      'Subagent model notice (replaces any earlier one).',
+      '',
+      ...body,
+      '</system-reminder>',
+    ].join('\n');
+  }
+
+  const PINNED_HEADER =
+    'Every new subagent runs on this model, bound automatically (omit the model parameter):';
+  const CHOICE_HEADER = 'Available subagent models (pass one via model for every new subagent):';
+  const INHERITING_NOTICE = notice(
+    'No subagent model is configured now: new subagents inherit your model and thinking effort. Omit the model parameter.',
+  );
+  const UNAVAILABLE_NOTICE = notice(
+    'No subagent model is currently available from [secondary_model]: spawning subagents will fail until a candidate model is added or follow_main is enabled.',
+  );
+
+  it.each([
+    { name: 'without a pool', secondaryModel: undefined },
+    {
+      name: 'when follow_main is the only candidate',
+      secondaryModel: { followMain: true, providers: ['empty-provider'] },
+    },
+  ])('stays silent $name, including across main model switches', async ({ secondaryModel }) => {
     ctx = await openTestAgent(
       { model: model() },
       modelProviderServices(modelCatalogResolving('mock-model', 'provider/smart')),
-      { initialConfig: { models: POOL_MODEL_ENTRIES } },
+      { initialConfig: { secondaryModel, models: POOL_MODEL_ENTRIES } },
     );
     await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
 
@@ -1404,34 +1480,121 @@ describe('subagent models reminder', () => {
     expect(subagentModelReminders()).toEqual([]);
   });
 
-  it('announces a pool added mid-session and dedups unchanged turns', async () => {
-    ctx = await openTestAgent(
-      { model: model() },
-      modelProviderServices(modelCatalogResolving('mock-model', 'provider/fast')),
-      { initialConfig: { models: POOL_MODEL_ENTRIES } },
-    );
-    await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
-
-    await runTurn('turn 1');
-    await (ctx.get(IConfigService) as StubConfigService).replace(SECONDARY_MODEL_SECTION, {
-      defaultModel: 'provider/fast',
-      models: { 'provider/fast': 'fast and cheap' },
-    });
-    await runTurn('turn 2');
-    await runTurn('turn 3');
-    expect(subagentModelReminders()).toEqual([
-      '<system-reminder>\nAvailable subagent models (pass via model):\n- provider/fast [default]: fast and cheap\n</system-reminder>',
-    ]);
-  });
-
-  it('renders the pool with default first and descriptions, and updates live when secondary_model changes without mutating tool definitions', async () => {
+  it('announces a single pinned model as bound automatically, then the list once multiple candidates exist', async () => {
     ctx = await openTestAgent(
       { model: model() },
       modelProviderServices(modelCatalogResolving('mock-model', 'provider/fast', 'provider/smart')),
       {
         initialConfig: {
           secondaryModel: {
-            defaultModel: 'provider/smart',
+            rule: 'Prefer fast.',
+            models: { 'provider/fast': 'fast and cheap' },
+          },
+          models: POOL_MODEL_ENTRIES,
+        },
+      },
+    );
+    await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
+
+    await runTurn('turn 1');
+    expect(subagentModelReminders()).toEqual([
+      notice(PINNED_HEADER, '- provider/fast: fast and cheap'),
+    ]);
+
+    await (ctx.get(IConfigService) as StubConfigService).replace(SECONDARY_MODEL_SECTION, {
+      rule: 'Prefer fast.',
+      models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
+    });
+    await runTurn('turn 2');
+    await runTurn('turn 3');
+    expect(subagentModelReminders().slice(1)).toEqual([
+      notice(
+        CHOICE_HEADER,
+        '- provider/fast: fast and cheap',
+        '- provider/smart: hard tasks',
+        '',
+        'Selection rule:',
+        'Prefer fast.',
+      ),
+    ]);
+  });
+
+  it('announces every binding change between a pinned model, inheritance, and an unavailable pool', async () => {
+    ctx = await openTestAgent(
+      { model: model() },
+      modelProviderServices(modelCatalogResolving('mock-model', 'provider/fast', 'provider/smart')),
+      {
+        initialConfig: {
+          secondaryModel: { models: { 'provider/fast': 'fast and cheap' } },
+          models: POOL_MODEL_ENTRIES,
+        },
+      },
+    );
+    await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
+    const config = ctx.get(IConfigService) as StubConfigService;
+
+    await runTurn('turn 1');
+    await config.replace(SECONDARY_MODEL_SECTION, { models: { 'provider/smart': 'hard tasks' } });
+    await runTurn('turn 2');
+    await config.replace(SECONDARY_MODEL_SECTION, null);
+    await runTurn('turn 3');
+    await config.replace(SECONDARY_MODEL_SECTION, { providers: ['empty-provider'] });
+    await runTurn('turn 4');
+    await config.replace(SECONDARY_MODEL_SECTION, {
+      followMain: true,
+      providers: ['empty-provider'],
+    });
+    await runTurn('turn 5');
+    await runTurn('turn 6');
+
+    expect(subagentModelReminders()).toEqual([
+      notice(PINNED_HEADER, '- provider/fast: fast and cheap'),
+      notice(PINNED_HEADER, '- provider/smart: hard tasks'),
+      INHERITING_NOTICE,
+      UNAVAILABLE_NOTICE,
+      INHERITING_NOTICE,
+    ]);
+  });
+
+  it('replaces a list recorded by an older version once after the session is restored', async () => {
+    ctx = await openTestAgent(
+      { model: model() },
+      modelProviderServices(modelCatalogResolving('mock-model', 'provider/fast')),
+      {
+        initialConfig: {
+          secondaryModel: { models: { 'provider/fast': '' } },
+          models: POOL_MODEL_ENTRIES,
+        },
+      },
+    );
+    const loop = ctx.get(IAgentLoopService);
+    await loop.bindProfile({ profile: 'agent', model: 'mock-model' });
+    const recorded =
+      '<system-reminder>\nAvailable subagent models (pass via model):\n- provider/fast [default]\n</system-reminder>';
+    loop.remind(
+      historyEntryFromContext({
+        role: 'user',
+        content: [{ type: 'text', text: recorded }],
+        origin: {
+          kind: 'injection',
+          variant: 'subagent_models',
+          disclosure: { defaultModel: 'provider/fast', models: { 'provider/fast': '' } },
+        },
+      }),
+    );
+
+    await runTurn('turn 1');
+    await runTurn('turn 2');
+    expect(subagentModelReminders()).toEqual([recorded, notice(PINNED_HEADER, '- provider/fast')]);
+  });
+
+  it('renders the pool in catalog order with descriptions, and updates live when secondary_model changes without mutating tool definitions', async () => {
+    ctx = await openTestAgent(
+      { model: model() },
+      modelProviderServices(modelCatalogResolving('mock-model', 'provider/fast', 'provider/smart')),
+      {
+        initialConfig: {
+          secondaryModel: {
             models: {
               'provider/fast': 'fast and cheap',
               'mock-model': 'the main model, great at hard things',
@@ -1447,56 +1610,88 @@ describe('subagent models reminder', () => {
     await runTurn('turn 1');
     const initialTools = JSON.stringify(ctx.toolsData());
     expect(subagentModelReminders()).toEqual([
-      [
-        '<system-reminder>',
-        'Available subagent models (pass via model):',
-        '- provider/smart [default]',
-        '- provider/fast: fast and cheap',
+      notice(
+        CHOICE_HEADER,
         '- mock-model: the main model, great at hard things',
-        '</system-reminder>',
-      ].join('\n'),
+        '- provider/fast: fast and cheap',
+        '- provider/smart',
+      ),
     ]);
 
     await (ctx.get(IConfigService) as StubConfigService).replace(SECONDARY_MODEL_SECTION, {
-      defaultModel: 'provider/fast',
       models: {
         'provider/fast': 'updated fast description',
+        'provider/smart': 'updated smart description',
       },
     });
     await runTurn('turn 2');
     expect(JSON.stringify(ctx.toolsData())).toBe(initialTools);
     expect(subagentModelReminders()).toHaveLength(2);
     expect(subagentModelReminders()[1]).toBe(
-      [
-        '<system-reminder>',
-        'The available subagent models changed; the list below replaces any earlier subagent model list.',
-        '',
-        'Available subagent models (pass via model):',
-        '- provider/fast [default]: updated fast description',
-        '</system-reminder>',
-      ].join('\n'),
+      notice(
+        CHOICE_HEADER,
+        '- provider/fast: updated fast description',
+        '- provider/smart: updated smart description',
+      ),
     );
 
     await (ctx.get(IConfigService) as StubConfigService).replace(SECONDARY_MODEL_SECTION, null);
     await runTurn('turn 3');
     expect(subagentModelReminders()).toHaveLength(3);
-    expect(subagentModelReminders()[2]).toBe(
-      [
-        '<system-reminder>',
-        'The subagent model list was withdrawn: no [secondary_model] pool is configured now. Omit the model parameter; subagents inherit your model.',
-        '</system-reminder>',
-      ].join('\n'),
-    );
+    expect(subagentModelReminders()[2]).toBe(INHERITING_NOTICE);
 
     await runTurn('turn 4');
     expect(subagentModelReminders()).toHaveLength(3);
+  });
+
+  it('stays silent when a model leaves and rejoins the catalog in a new position, and lists the new order at the next real change', async () => {
+    ctx = await openTestAgent(
+      { model: model() },
+      modelProviderServices(modelCatalogResolving('mock-model', 'provider/fast', 'provider/smart')),
+      {
+        initialConfig: {
+          secondaryModel: {
+            models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
+          },
+          models: POOL_MODEL_ENTRIES,
+        },
+      },
+    );
+    await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
+
+    await runTurn('turn 1');
+    expect(subagentModelReminders()).toEqual([
+      notice(CHOICE_HEADER, '- provider/fast: fast and cheap', '- provider/smart: hard tasks'),
+    ]);
+
+    const config = ctx.get(IConfigService) as StubConfigService;
+    const mainRecord = ctx.get(IProviderCatalogService).getModelRecord('mock-model')!;
+    const withoutFast = {
+      'mock-model': mainRecord,
+      'provider/smart': POOL_MODEL_ENTRIES['provider/smart'],
+    };
+    await config.replace(MODELS_SECTION, withoutFast);
+    await config.replace(MODELS_SECTION, {
+      ...withoutFast,
+      'provider/fast': POOL_MODEL_ENTRIES['provider/fast'],
+    });
+    await runTurn('turn 2');
+    expect(subagentModelReminders()).toHaveLength(1);
+
+    await config.replace(SECONDARY_MODEL_SECTION, {
+      models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hardest tasks' },
+    });
+    await runTurn('turn 3');
+    expect(subagentModelReminders()).toHaveLength(2);
+    expect(subagentModelReminders()[1]).toContain(
+      '- provider/smart: hardest tasks\n- provider/fast: fast and cheap\n',
+    );
   });
 
   it('skips leaf profiles that have no active subagent-spawning tools', async () => {
     ctx = await openTestAgent({ model: model() }, {
       initialConfig: {
         secondaryModel: {
-          defaultModel: 'provider/fast',
           models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
         },
         models: POOL_MODEL_ENTRIES,
@@ -1506,6 +1701,113 @@ describe('subagent models reminder', () => {
 
     await runTurn('explore turn');
     expect(subagentModelReminders()).toEqual([]);
+  });
+
+  it('lists inherit with the current main model for follow_main, re-announcing on catalog, config, and main-model changes while staying silent without follow_main', async () => {
+    ctx = await openTestAgent(
+      { model: model() },
+      modelProviderServices(modelCatalogResolving('mock-model', 'provider/fast', 'provider/smart')),
+      {
+        initialConfig: {
+          secondaryModel: {
+            followMain: true,
+            providers: ['test-provider'],
+            rule: 'Use fast for search, smart for hard bugs.',
+            models: {
+              'mock-model': 'deep reasoning',
+              'provider/fast': { description: 'fast and cheap', effort: 'low' },
+            },
+          },
+          models: { 'provider/fast': POOL_MODEL_ENTRIES['provider/fast'] },
+        },
+      },
+    );
+    await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
+
+    await runTurn('turn 1');
+    expect(subagentModelReminders()).toEqual([
+      notice(
+        CHOICE_HEADER,
+        '- inherit: inherits your current model (mock-model) and thinking effort',
+        '- mock-model: deep reasoning',
+        '- provider/fast [effort: low]: fast and cheap',
+        '',
+        'Selection rule:',
+        'Use fast for search, smart for hard bugs.',
+      ),
+    ]);
+
+    const config = ctx.get(IConfigService) as StubConfigService;
+    const mainRecord = ctx.get(IProviderCatalogService).getModelRecord('mock-model')!;
+    await config.replace(MODELS_SECTION, { 'mock-model': mainRecord, ...POOL_MODEL_ENTRIES });
+    await runTurn('turn 2');
+    expect(subagentModelReminders()).toHaveLength(2);
+    expect(subagentModelReminders()[1]).toContain('- provider/smart\n');
+
+    await ctx.get(IAgentLoopService).setModel('provider/smart');
+    await runTurn('turn 3');
+    expect(subagentModelReminders()).toHaveLength(3);
+    expect(subagentModelReminders()[2]).toContain(
+      '- inherit: inherits your current model (provider/smart) and thinking effort\n',
+    );
+
+    await config.replace(SECONDARY_MODEL_SECTION, {
+      followMain: true,
+      models: {
+        'provider/smart': { description: 'deep', effort: 'high' },
+        'provider/fast': 'fast and cheap',
+      },
+    });
+    await runTurn('turn 4');
+    expect(subagentModelReminders()[3]).toContain(
+      '- inherit: inherits your current model (provider/smart) and thinking effort\n- provider/fast: fast and cheap\n- provider/smart [effort: high]: deep',
+    );
+
+    await config.replace(SECONDARY_MODEL_SECTION, {
+      followMain: true,
+      models: {
+        'provider/smart': { description: 'deep', effort: 'off' },
+        'provider/fast': 'fast and cheap',
+      },
+    });
+    await runTurn('turn 5');
+    expect(subagentModelReminders()[4]).toContain(
+      '- inherit: inherits your current model (provider/smart) and thinking effort\n- provider/fast: fast and cheap\n- provider/smart [effort: off]: deep',
+    );
+
+    await ctx.get(IAgentLoopService).setModel('mock-model');
+    await runTurn('turn 6');
+    expect(subagentModelReminders()).toHaveLength(6);
+    expect(subagentModelReminders()[5]).toContain(
+      '- inherit: inherits your current model (mock-model) and thinking effort\n',
+    );
+
+    await config.replace(SECONDARY_MODEL_SECTION, { models: { 'provider/fast': '' } });
+    await runTurn('turn 7');
+    await ctx.get(IAgentLoopService).setModel('provider/smart');
+    await runTurn('turn 8');
+    expect(subagentModelReminders()).toHaveLength(7);
+    expect(subagentModelReminders()[6]).toBe(notice(PINNED_HEADER, '- provider/fast'));
+  });
+
+  it('announces spawn failure when a multi-candidate pool is replaced by providers with no models', async () => {
+    ctx = await openTestAgent({ model: model() }, modelProviderServices(modelCatalogResolving('mock-model')), {
+      initialConfig: {
+        secondaryModel: {
+          models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
+        },
+        models: POOL_MODEL_ENTRIES,
+      },
+    });
+    await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
+
+    await runTurn('turn 1');
+    expect(subagentModelReminders()).toHaveLength(1);
+
+    const config = ctx.get(IConfigService) as StubConfigService;
+    await config.replace(SECONDARY_MODEL_SECTION, { providers: ['empty-provider'] });
+    await runTurn('turn 2');
+    expect(subagentModelReminders()[1]).toBe(UNAVAILABLE_NOTICE);
   });
 });
 
@@ -2151,35 +2453,97 @@ describe('Agent tool execution contract', () => {
     });
   });
 
-  it('spawns the subagent on the pool default model when the tool call omits model', async () => {
+  it('auto-binds a single pool candidate when model is omitted and rejects omitting model when multiple candidates exist', async () => {
+    const singleLifecycle = createAgentLifecycleStub({ createAgentIds: ['agent-child'] });
+    const singleContext = await createAgentToolContext(singleLifecycle, {
+      initialConfig: {
+        secondaryModel: {
+          models: { 'provider/fast': 'fast and cheap' },
+        },
+      },
+    });
+    const singleResult = await executeAgentTool(singleContext, {
+      prompt: 'Investigate',
+      description: 'Find cause',
+    });
+    expect(singleResult.isError).toBeFalsy();
+    expect(singleLifecycle.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        binding: expect.objectContaining({ model: 'provider/fast', thinking: 'off' }),
+      }),
+    );
+    await singleContext.dispose();
+
     const lifecycle = createAgentLifecycleStub({ createAgentIds: ['agent-child'] });
     const context = await createAgentToolContext(lifecycle, {
       initialConfig: {
         secondaryModel: {
-          defaultModel: 'provider/fast',
           models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
         },
       },
     });
 
-    await executeAgentTool(context, {
+    const result = await executeAgentTool(context, {
       prompt: 'Investigate',
       description: 'Find cause',
     });
 
-    expect(lifecycle.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        binding: expect.objectContaining({
-          model: 'provider/fast',
-          thinking: undefined,
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain(
+      'The model parameter is required because multiple subagent models are configured. Available models: provider/fast, provider/smart.',
+    );
+    expect(lifecycle.create).not.toHaveBeenCalled();
+  });
+
+  it('keeps follow_main via inherit orthogonal to a same-alias pool entry with a different effort', async () => {
+    const lifecycle = createAgentLifecycleStub({
+      createAgentIds: ['agent-inherit', 'agent-pool-default'],
+    });
+    const context = await createAgentToolContext(
+      lifecycle,
+      modelProviderServices(
+        modelCatalogWithThinking({
+          'mock-model': { capabilities: { thinking: true }, supportEfforts: ['low', 'high'] },
+          'provider/fast': {},
         }),
+      ),
+      {
+        initialConfig: {
+          secondaryModel: {
+            followMain: true,
+            models: { 'mock-model': 'the main model', 'provider/fast': 'fast and cheap' },
+          },
+        },
+      },
+    );
+    context.get(IAgentLoopService).update({ thinkingLevel: 'low' });
+
+    await executeAgentTool(context, {
+      prompt: 'Investigate',
+      description: 'Find cause',
+      model: 'inherit',
+    });
+    expect(lifecycle.create).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        binding: expect.objectContaining({ model: 'mock-model', thinking: 'low' }),
       }),
     );
     expect(lifecycle.publishedEvents).toContainEqual(
       expect.objectContaining({
         type: 'subagent.spawned',
-        subagentId: 'agent-child',
-        model: 'provider/fast',
+        subagentId: 'agent-inherit',
+        model: 'mock-model',
+      }),
+    );
+
+    await executeAgentTool(context, {
+      prompt: 'Investigate',
+      description: 'Find cause',
+      model: 'mock-model',
+    });
+    expect(lifecycle.create).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        binding: expect.objectContaining({ model: 'mock-model', thinking: 'high' }),
       }),
     );
   });
@@ -2189,7 +2553,6 @@ describe('Agent tool execution contract', () => {
     const context = await createAgentToolContext(lifecycle, {
       initialConfig: {
         secondaryModel: {
-          defaultModel: 'provider/fast',
           models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
         },
       },
@@ -2208,16 +2571,16 @@ describe('Agent tool execution contract', () => {
     expect(lifecycle.create).not.toHaveBeenCalled();
   });
 
-  it('binds the caller-in-pool alias like any pool entry, without inheriting thinking', async () => {
+  it('binds the caller-in-pool alias like any pool entry, resolving thinking from that model', async () => {
     const lifecycle = createAgentLifecycleStub({ createAgentIds: ['agent-child'] });
     const context = await createAgentToolContext(lifecycle, {
       initialConfig: {
         secondaryModel: {
-          defaultModel: 'provider/fast',
           models: { 'provider/fast': 'fast and cheap', 'mock-model': 'the main model' },
         },
       },
     });
+    context.get(IAgentLoopService).update({ thinkingLevel: 'high' });
 
     await executeAgentTool(context, {
       prompt: 'Investigate',
@@ -2227,7 +2590,7 @@ describe('Agent tool execution contract', () => {
 
     expect(lifecycle.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        binding: expect.objectContaining({ model: 'mock-model', thinking: undefined }),
+        binding: expect.objectContaining({ model: 'mock-model', thinking: 'off' }),
       }),
     );
   });
@@ -2237,7 +2600,6 @@ describe('Agent tool execution contract', () => {
     const context = await createAgentToolContext(lifecycle, {
       initialConfig: {
         secondaryModel: {
-          defaultModel: 'provider/fast',
           models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
         },
       },
@@ -2253,7 +2615,7 @@ describe('Agent tool execution contract', () => {
       expect.objectContaining({
         binding: expect.objectContaining({
           model: 'provider/smart',
-          thinking: undefined,
+          thinking: 'off',
         }),
       }),
     );
@@ -2264,7 +2626,6 @@ describe('Agent tool execution contract', () => {
     const context = await createAgentToolContext(lifecycle, {
       initialConfig: {
         secondaryModel: {
-          defaultModel: 'provider/fast',
           models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
         },
       },
@@ -2322,20 +2683,19 @@ describe('Agent tool execution contract', () => {
       {
         initialConfig: {
           secondaryModel: {
-            defaultModel: 'provider/fast',
             models: { 'provider/fast': 'fast and cheap' },
           },
         },
       },
     );
     await (context.get(IConfigService) as StubConfigService).replace(SECONDARY_MODEL_SECTION, {
-      defaultModel: 'primary',
       models: { primary: 'ordinary alias' },
     });
 
     const result = await executeAgentTool(context, {
       prompt: 'Investigate',
       description: 'Find cause',
+      model: 'primary',
     });
 
     expect(result.isError).toBeFalsy();
@@ -2359,7 +2719,7 @@ describe('Agent tool execution contract', () => {
       modelProviderServices(modelCatalogResolving('mock-model', 'provider/bad')),
       {
         initialConfig: {
-          secondaryModel: { defaultModel: 'provider/bad', models: { 'provider/bad': 'broken' } },
+          secondaryModel: { models: { 'provider/bad': 'broken' } },
         },
       },
     );
@@ -2367,6 +2727,7 @@ describe('Agent tool execution contract', () => {
     const result = await executeAgentTool(context, {
       prompt: 'Investigate',
       description: 'Find cause',
+      model: 'provider/bad',
     });
 
     expect(result.isError).toBe(true);
@@ -2380,13 +2741,14 @@ describe('Agent tool execution contract', () => {
     });
     const context = await createAgentToolContext(lifecycle, {
       initialConfig: {
-        secondaryModel: { defaultModel: 'provider/fast', models: { 'provider/fast': 'fast and cheap' } },
+        secondaryModel: { models: { 'provider/fast': 'fast and cheap' } },
       },
     });
 
     const result = await executeAgentTool(context, {
       prompt: 'Investigate',
       description: 'Find cause',
+      model: 'provider/fast',
     });
 
     expect(result.isError).toBe(true);
@@ -2408,7 +2770,7 @@ describe('Agent tool execution contract', () => {
     lifecycle.addHandle(
       'agent-child',
       'explore',
-      new Map([
+      new Map<unknown, unknown>([
         [
           ISessionTokenCountingService,
           {
@@ -2416,6 +2778,18 @@ describe('Agent tool execution contract', () => {
             get: () => ({ size: 321, measured: 300, estimated: 21 }),
             measured: () => {},
             statusSize: () => 321,
+          },
+        ],
+        [
+          IAgentLoopService,
+          {
+            ...stubLoopWithHooks(),
+            data: () => ({
+              ...stubLoopWithHooks().data(),
+              profileName: 'explore',
+              modelAlias: 'provider/secondary',
+            }),
+            getEffectiveThinkingLevel: () => 'off',
           },
         ],
       ]),
@@ -2427,6 +2801,17 @@ describe('Agent tool execution contract', () => {
         eventBus.publish(event);
       },
     } as unknown as IEventDispatcher;
+    const secondaryConfig = new StubConfigService({
+      secondaryModel: {
+        followMain: true,
+        models: { 'provider/secondary': 'fast' },
+      },
+    });
+    const secondaryCatalog = {
+      ...modelCatalogResolving('provider/main', 'provider/secondary'),
+      aliases: () => ['provider/main', 'provider/secondary'],
+      lookup: (id: string) => ({ id, spec: { provider: 'test', name: id } }),
+    };
     const requester = {
       id: 'main',
       kind: LifecycleScope.Agent,
@@ -2434,6 +2819,11 @@ describe('Agent tool execution contract', () => {
         get: ((serviceId: unknown) => {
           if (serviceId === IEventBus) return eventBus;
           if (serviceId === IEventDispatcher) return dispatcher;
+          if (serviceId === IConfigService) return secondaryConfig;
+          if (serviceId === IProviderCatalogService) return secondaryCatalog;
+          if (serviceId === IAgentLoopService) {
+            return { data: () => ({ modelAlias: 'provider/main' }) };
+          }
           if (serviceId === IAgentStateService) {
             agentStateService ??= new AgentStateService();
             return agentStateService;
@@ -2464,8 +2854,10 @@ describe('Agent tool execution contract', () => {
       requester,
       {
         agentId: 'agent-child',
-        turn: {} as AgentRunHandle['turn'],
-        completion: Promise.resolve({ summary: 'child result' }),
+        completion: Promise.resolve({
+          summary: 'child result',
+          usage: { inputOther: 100, inputCacheRead: 40, inputCacheCreation: 10, output: 25 },
+        }),
         partialOutput: () => '',
       },
       {
@@ -2489,8 +2881,29 @@ describe('Agent tool execution contract', () => {
         agent_id: 'agent-child',
         model: 'provider/secondary',
         model_source: 'secondary_pool',
+        caller_model: 'provider/main',
+        pool_models: 'inherit,provider/secondary',
+        pool_size: 2,
+        follow_main: true,
+        in_pool: true,
         parent_agent_id: 'main',
         parent_tool_call_id: 'call_agent',
+      },
+    });
+    expect(telemetryRecords).toContainEqual({
+      event: 'subagent_finished',
+      properties: {
+        subagent_name: 'explore',
+        agent_id: 'agent-child',
+        parent_agent_id: 'main',
+        model: 'provider/secondary',
+        thinking_effort: 'off',
+        outcome: 'completed',
+        duration_ms: expect.any(Number),
+        input_tokens: 150,
+        input_cache_read: 40,
+        input_cache_creation: 10,
+        output_tokens: 25,
       },
     });
     expect(events.find((event) => event.type === 'subagent.completed')).toMatchObject({
@@ -3941,11 +4354,10 @@ describe('AgentSwarm tool description', () => {
 
   it.each([
     { name: 'no secondary_model section', secondaryModel: undefined },
-    { name: 'a single-model pool', secondaryModel: { defaultModel: 'provider/fast' } },
+    { name: 'a single-model pool', secondaryModel: { models: { 'provider/fast': '' } } },
     {
       name: 'a multi-model pool',
       secondaryModel: {
-        defaultModel: 'provider/fast',
         models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
       },
     },
@@ -4051,7 +4463,7 @@ describe('AgentSwarm tool execution contract', () => {
     expect(result.isError).toBeUndefined();
   });
 
-  it('threads the pool default model into spawn task plans', async () => {
+  it('threads the chosen pool model into spawn task plans', async () => {
     const runSwarm = vi.fn(
       async (
         args: SessionSwarmRunArgs,
@@ -4075,7 +4487,6 @@ describe('AgentSwarm tool execution contract', () => {
       {
         initialConfig: {
           secondaryModel: {
-            defaultModel: 'provider/fast',
             models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
           },
           models: POOL_MODEL_ENTRIES,
@@ -4091,6 +4502,7 @@ describe('AgentSwarm tool execution contract', () => {
         prompt_template: 'Review {{item}}',
         items: ['src/a.ts', 'src/b.ts'],
         subagent_type: 'explore',
+        model: 'provider/smart',
       },
       signal,
     });
@@ -4100,11 +4512,11 @@ describe('AgentSwarm tool execution contract', () => {
         tasks: [
           expect.objectContaining({
             kind: 'spawn',
-            plan: { profileName: 'explore', model: 'provider/fast', modelSource: 'secondary_pool', thinking: undefined },
+            plan: { profileName: 'explore', model: 'provider/smart', modelSource: 'secondary_pool', thinking: 'off' },
           }),
           expect.objectContaining({
             kind: 'spawn',
-            plan: { profileName: 'explore', model: 'provider/fast', modelSource: 'secondary_pool', thinking: undefined },
+            plan: { profileName: 'explore', model: 'provider/smart', modelSource: 'secondary_pool', thinking: 'off' },
           }),
         ],
       }),
@@ -4135,7 +4547,6 @@ describe('AgentSwarm tool execution contract', () => {
       {
         initialConfig: {
           secondaryModel: {
-            defaultModel: 'provider/fast',
             models: { 'provider/fast': 'fast and cheap' },
           },
           models: POOL_MODEL_ENTRIES,
@@ -4651,7 +5062,6 @@ describe('Agent tools', () => {
   let context: IAgentLoopService;
   let ctx: TestAgentContext;
   let profile: IAgentLoopService;
-  let tools: IAgentToolRegistryService;
   let tempHomeDirs: string[] = [];
 
   afterEach(async () => {
@@ -4992,36 +5402,82 @@ describe('Agent tools', () => {
 
   describe('Bash background mode', () => {
     beforeEach(async () => {
-      ctx = await openTestAgent({ model: model() });
+      const cwd = mkdtempSync(join(tmpdir(), 'kimi background 测-'));
+      tempHomeDirs.push(cwd);
+      ctx = await openTestAgent({ model: model(), cwd }, await realHostServices());
       profile = ctx.get(IAgentLoopService);
-      tools = ctx.get(IAgentToolRegistryService);
       profile.update({ activeToolNames: ['Bash'] });
+      await ctx.rpc.setPermission({ mode: 'yolo' });
     });
 
-    it('disables Bash background mode unless task management tools are active', async () => {
+    it('supports Bash background mode without task management tools', async () => {
       const bashOnly = ctx.toolsData().find((tool) => tool.name === 'Bash');
-      const bashTool = tools.resolve('Bash');
       expect(bashOnly).toBeDefined();
-      expect(bashTool).toBeDefined();
-      if (bashTool === undefined) throw new Error('expected a registered Bash tool');
-      await expect(
-        runNativeTool(bashTool, {
-          turnId: 0,
-          toolCallId: 'call_bash',
-          args: { command: 'sleep 10', run_in_background: true, description: 'watch' },
-          signal,
-        }),
-      ).resolves.toMatchObject({
-        isError: true,
-        output:
-          'Background execution is not available for this agent because TaskOutput and TaskStop are not enabled.',
+      expect(bashOnly!.description).toContain('run_in_background=true');
+      expect(bashOnly!.description).toContain('moved to the background instead of being killed');
+
+      const connected = deferred<void>();
+      const sockets = new Set<Socket>();
+      const server = createServer((socket) => {
+        sockets.add(socket);
+        connected.resolve();
+        socket.on('close', () => sockets.delete(socket));
       });
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const address = server.address();
+      if (address === null || typeof address === 'string') throw new Error('expected TCP address');
 
-      await ctx.rpc.setActiveTools({ names: ['Bash', 'TaskList', 'TaskOutput', 'TaskStop'] });
+      try {
+        const command = nodeShellCommand(
+          `const net = require('node:net');` +
+          `const socket = net.connect(${address.port}, '127.0.0.1');` +
+          `socket.pipe(process.stdout);`,
+        );
+        model().script(
+          reply(
+            say('Starting in background.'),
+            call('Bash', { command, run_in_background: true, description: 'gated task' }, { id: 'call_bg' }),
+          ),
+        );
+        model().script(say('Started.'));
+        model().script(say('Background task finished.'));
+        await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Start a background command.' }] });
+        await ctx.untilTurnEnd();
 
-      const managedBash = ctx.toolsData().find((tool) => tool.name === 'Bash');
-      expect(managedBash).toBeDefined();
-      expect(managedBash!.description).toContain('run_in_background=true');
+        const tasks = ctx.get(IAgentTaskService);
+        const result = model().requests('main')[1]?.view.messages.find(
+          (message) => message.role === 'tool' && message.callId === 'call_bg',
+        )?.text;
+        const environment = ctx.get(IAgentEnvironmentService);
+        const diagnostics = () => JSON.stringify({
+          shell: environment.inspect().host?.shellPath,
+          cwd: environment.workspaceRoots().workDir,
+          result,
+          tasks: tasks.list(false),
+          connections: sockets.size,
+        });
+        const active = tasks.list(true);
+        expect(active, diagnostics()).toHaveLength(1);
+        const taskId = active[0]!.taskId;
+        expect(active[0], diagnostics()).toMatchObject({ kind: 'process', status: 'running', detached: true });
+        expect(result?.split('\n'), diagnostics()).toContain(`task_id: ${taskId}`);
+
+        const completion = tasks.wait(taskId, TIMEOUTS.wait);
+        await Promise.race([connected.promise, completion]);
+        expect(sockets.size, diagnostics()).toBe(1);
+        for (const socket of sockets) socket.end('done');
+        await expect(completion).resolves.toMatchObject({ status: 'completed', exitCode: 0 });
+        await expect(tasks.readOutput(taskId)).resolves.toContain('done');
+
+        await ctx.untilTurnEnd();
+        expect(JSON.stringify(modelInputs(model()))).toContain('task.completed');
+        const notification = model().requests('main')[2]?.userTextsSinceReply.join('\n');
+        expect(notification).toContain('type="task.completed"');
+        expect(notification).toContain(`source_id="${taskId}"`);
+      } finally {
+        for (const socket of sockets) socket.destroy();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
     });
   });
 
@@ -5073,10 +5529,10 @@ describe('Agent tools', () => {
         [wire] tools.register_user_tool    { "name": "Lookup", "description": "Look up a short test value.", "parameters": { "type": "object", "properties": { "query": { "type": "string" } }, "required": [ "query" ], "additionalProperties": false }, "agentId": "main", "time": "<time>" }
         [emit] prompt.submitted            { "time": "<time>", "agentId": "main", "promptId": "<msg-1>", "userMessageId": "<msg-1>", "status": "running", "content": [ { "type": "text", "text": "Look up moon" } ], "origin": { "kind": "user" }, "createdAt": "<time>" }
         [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "prompt.submitted", "message": { "role": "user", "content": [ { "type": "text", "text": "Look up moon" } ], "attributes": { "promptId": "<msg-1>", "origin": { "kind": "user" }, "createdAt": "<time>", "userMessageId": "<msg-1>" } } } }
-        [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "turn.started", "turnId": 0, "trigger": "normal", "message": { "role": "user", "content": [ { "type": "text", "text": "Look up moon" } ], "attributes": { "promptId": "<msg-1>", "origin": { "kind": "user" }, "createdAt": "<time>", "userMessageId": "<msg-1>" } } } }
-        [wire] turn.prompt                 { "agentId": "main", "input": [ { "type": "text", "text": "Look up moon" } ], "origin": { "kind": "user" }, "promptId": "<msg-1>", "turnId": 0, "trigger": "normal", "time": "<time>" }
-        [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 0, "step": 0, "source": "normal", "message": { "role": "user", "content": [ { "type": "text", "text": "Look up moon" } ], "attributes": { "promptId": "<msg-1>", "origin": { "kind": "user" }, "createdAt": "<time>", "userMessageId": "<msg-1>" } } } }
+        [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "turn.started", "turnId": 0, "trigger": "normal", "message": { "role": "user", "content": [ { "type": "text", "text": "Look up moon" } ], "attributes": { "promptId": "<msg-1>", "origin": { "kind": "user" }, "createdAt": "<time>", "userMessageId": "<msg-1>" } }, "origin": { "kind": "user" }, "promptId": "<msg-1>", "promptIds": [ "<msg-1>" ] } }
+        [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 0, "source": "normal", "promptId": "<msg-1>", "message": { "role": "user", "content": [ { "type": "text", "text": "Look up moon" } ], "attributes": { "promptId": "<msg-1>", "origin": { "kind": "user" }, "createdAt": "<time>", "userMessageId": "<msg-1>" } } } }
         [emit] context.spliced             { "time": "<time>", "agentId": "main", "start": 0, "deleteCount": 0, "messages": [ { "role": "user", "content": [ { "type": "text", "text": "Look up moon" } ], "id": "<msg-1>", "origin": { "kind": "user" } } ] }
+        [wire] turn.prompt                 { "agentId": "main", "input": [ { "type": "text", "text": "Look up moon" } ], "origin": { "kind": "user" }, "promptId": "<msg-1>", "turnId": 0, "trigger": "normal", "time": "<time>" }
         [wire] context.append_message      { "agentId": "main", "message": { "role": "user", "content": [ { "type": "text", "text": "Look up moon" } ], "toolCalls": [], "id": "<msg-1>", "origin": { "kind": "user" } }, "time": "<time>" }
         [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "step.started", "turnId": 0, "step": 1, "stepId": "<uuid-1>" } }
         [emit] prompt.started              { "time": "<time>", "agentId": "main", "promptId": "<msg-1>" }
@@ -5096,7 +5552,7 @@ describe('Agent tools', () => {
         [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.message_id", "messageId": "testkit-0", "turnId": 0, "step": 1 } }
         [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.part", "part": { "type": "text", "text": "I will look it up." }, "block": 0, "turnId": 0, "step": 1 } }
         [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.part", "part": { "type": "function", "id": "call_lookup", "name": "Lookup", "arguments": "", "_streamIndex": 0 }, "turnId": 0, "step": 1 } }
-        [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.part", "part": { "type": "tool_call_part", "argumentsPart": "{\\"query\\":\\"moon\\"}", "index": 0 }, "turnId": 0, "step": 1 } }
+        [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.part", "part": { "type": "tool_call_part", "argumentsPart": "{\\"query\\":\\"moon\\"}", "index": 0, "toolCallId": "call_lookup" }, "turnId": 0, "step": 1 } }
         [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.usage", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>", "raw": { "prompt_tokens": "<tokens>", "completion_tokens": "<tokens>", "total_tokens": "<tokens>", "cached_tokens": "<tokens>", "prompt_tokens_details": { "cached_tokens": "<tokens>" } } }, "turnId": 0, "step": 1 } }
         [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.tool_call_end", "index": 0, "toolCall": { "type": "function", "id": "call_lookup", "name": "Lookup", "arguments": "{\\"query\\":\\"moon\\"}" }, "turnId": 0, "step": 1 } }
         [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.finish", "finish": { "finishReason": "tool_calls", "rawFinishReason": "tool_calls" }, "turnId": 0, "step": 1 } }
@@ -5153,7 +5609,7 @@ describe('Agent tools', () => {
         [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "step.ended", "turnId": 0, "step": 2, "outcome": { "type": "done" }, "timing": {}, "llmTiming": {} } }
         [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-4>", "turnId": "0", "step": 2, "finishReason": "end_turn", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "testkit-1", "providerFinishReason": "completed", "rawFinishReason": "stop", "provider": "openai", "model": "mock-model" }, "time": "<time>" }
         [wire] turn.ended                  { "agentId": "main", "turnId": 0, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" }, { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 2, "role": "step" } ], "continuation": "none", "time": "<time>" }
-        [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "turn.ended", "turnId": 0, "outcome": { "type": "done" }, "continuation": "none", "stopReason": "completed" }, "committed": { "type": "turn.ended", "time": "<time>", "agentId": "main", "turnId": 0, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" }, { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 2, "role": "step" } ], "continuation": "none" } }
+        [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "turn.ended", "turnId": 0, "outcome": { "type": "done" }, "promptIds": [ "<msg-1>" ], "stopReason": "completed", "origin": { "kind": "user" }, "promptId": "<msg-1>", "continuation": "none" }, "committed": { "type": "turn.ended", "time": "<time>", "agentId": "main", "turnId": 0, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" }, { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 2, "role": "step" } ], "continuation": "none" } }
       `);
       expect(lastModelInput(model())).toMatchInlineSnapshot(`
         messages:
@@ -5171,10 +5627,10 @@ describe('Agent tools', () => {
         [wire] tools.unregister_user_tool   { "agentId": "main", "name": "Lookup", "time": "<time>" }
         [emit] prompt.submitted             { "time": "<time>", "agentId": "main", "promptId": "<msg-2>", "userMessageId": "<msg-2>", "status": "running", "content": [ { "type": "text", "text": "Can you still use Lookup?" } ], "origin": { "kind": "user" }, "createdAt": "<time>" }
         [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "prompt.submitted", "message": { "role": "user", "content": [ { "type": "text", "text": "Can you still use Lookup?" } ], "attributes": { "promptId": "<msg-2>", "origin": { "kind": "user" }, "createdAt": "<time>", "userMessageId": "<msg-2>" } } } }
-        [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "turn.started", "turnId": 1, "trigger": "normal", "message": { "role": "user", "content": [ { "type": "text", "text": "Can you still use Lookup?" } ], "attributes": { "promptId": "<msg-2>", "origin": { "kind": "user" }, "createdAt": "<time>", "userMessageId": "<msg-2>" } } } }
-        [wire] turn.prompt                  { "agentId": "main", "input": [ { "type": "text", "text": "Can you still use Lookup?" } ], "origin": { "kind": "user" }, "promptId": "<msg-2>", "turnId": 1, "trigger": "normal", "time": "<time>" }
-        [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 1, "step": 0, "source": "normal", "message": { "role": "user", "content": [ { "type": "text", "text": "Can you still use Lookup?" } ], "attributes": { "promptId": "<msg-2>", "origin": { "kind": "user" }, "createdAt": "<time>", "userMessageId": "<msg-2>" } } } }
+        [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "turn.started", "turnId": 1, "trigger": "normal", "message": { "role": "user", "content": [ { "type": "text", "text": "Can you still use Lookup?" } ], "attributes": { "promptId": "<msg-2>", "origin": { "kind": "user" }, "createdAt": "<time>", "userMessageId": "<msg-2>" } }, "origin": { "kind": "user" }, "promptId": "<msg-2>", "promptIds": [ "<msg-2>" ] } }
+        [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 1, "source": "normal", "promptId": "<msg-2>", "message": { "role": "user", "content": [ { "type": "text", "text": "Can you still use Lookup?" } ], "attributes": { "promptId": "<msg-2>", "origin": { "kind": "user" }, "createdAt": "<time>", "userMessageId": "<msg-2>" } } } }
         [emit] context.spliced              { "time": "<time>", "agentId": "main", "start": 5, "deleteCount": 0, "messages": [ { "role": "user", "content": [ { "type": "text", "text": "Can you still use Lookup?" } ], "id": "<msg-2>", "origin": { "kind": "user" } } ] }
+        [wire] turn.prompt                  { "agentId": "main", "input": [ { "type": "text", "text": "Can you still use Lookup?" } ], "origin": { "kind": "user" }, "promptId": "<msg-2>", "turnId": 1, "trigger": "normal", "time": "<time>" }
         [wire] context.append_message       { "agentId": "main", "message": { "role": "user", "content": [ { "type": "text", "text": "Can you still use Lookup?" } ], "toolCalls": [], "id": "<msg-2>", "origin": { "kind": "user" } }, "time": "<time>" }
         [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "step.started", "turnId": 1, "step": 1, "stepId": "<uuid-6>" } }
         [emit] prompt.started               { "time": "<time>", "agentId": "main", "promptId": "<msg-2>" }
@@ -5202,7 +5658,7 @@ describe('Agent tools', () => {
         [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "step.ended", "turnId": 1, "step": 1, "outcome": { "type": "done" }, "timing": {}, "llmTiming": {} } }
         [wire] context.append_loop_event    { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-6>", "turnId": "1", "step": 1, "finishReason": "end_turn", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "testkit-2", "providerFinishReason": "completed", "rawFinishReason": "stop", "provider": "openai", "model": "mock-model" }, "time": "<time>" }
         [wire] turn.ended                   { "agentId": "main", "turnId": 1, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none", "time": "<time>" }
-        [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "turn.ended", "turnId": 1, "outcome": { "type": "done" }, "continuation": "none", "stopReason": "completed" }, "committed": { "type": "turn.ended", "time": "<time>", "agentId": "main", "turnId": 1, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none" } }
+        [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "turn.ended", "turnId": 1, "outcome": { "type": "done" }, "promptIds": [ "<msg-2>" ], "stopReason": "completed", "origin": { "kind": "user" }, "promptId": "<msg-2>", "continuation": "none" }, "committed": { "type": "turn.ended", "time": "<time>", "agentId": "main", "turnId": 1, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none" } }
       `);
       expect(lastModelInput(model())).toMatchInlineSnapshot(`
         messages:

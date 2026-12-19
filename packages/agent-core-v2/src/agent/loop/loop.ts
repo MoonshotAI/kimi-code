@@ -4,12 +4,11 @@ import { Error2, isError2, type Error2Options } from '#/_base/errors/errors';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import type { AgentTaskInfo } from '#/features/task/agent/types';
 import type { FinishReason, LlmTiming } from '@moonshot-ai/core/llm/response';
-import type { ContentPart, Message, TextPart, ToolCall, ToolDescription as Tool, UserMessage } from '@moonshot-ai/core/llm/message';
+import type { ContentPart, Message, ToolCall, ToolDescription as Tool, UserMessage } from '@moonshot-ai/core/llm/message';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 import type { LlmRequestModel } from '@moonshot-ai/core/llm/request';
 import type { FullLoopLlmRequester } from '@moonshot-ai/core/loop/request';
 import type { HookImplementerRegistration, HookRegistration } from '@moonshot-ai/core/hook/registry';
-import type { PromptSubmitHookSlot } from './promptSubmitHooks';
 import type {
   BindAgentInput,
   EffectiveProfileReader,
@@ -24,6 +23,7 @@ import { LoopErrors } from './errors';
 import type { ToolCompletionFactory } from '@moonshot-ai/core/loop/tool/outcome';
 import type { ToolCallOutcome } from '@moonshot-ai/core/loop/contract/outcome';
 import type { LoopHooks } from '@moonshot-ai/core/loop/contract/hook';
+import type { ContextCheckpoint } from '@moonshot-ai/core/loop/contract/emitted';
 import type { LoopGate, LoopHold, LoopHoldKind, QuiesceAndCloseOptions } from '@moonshot-ai/core/loop/contract/hold';
 import type { Loop } from '@moonshot-ai/core/loop/create-loop';
 export interface AgentActivityRetrySnapshot {
@@ -120,21 +120,17 @@ export type LoopRunResult =
       readonly error: unknown;
     }
   | {
+      readonly type: 'blocked';
+      readonly steps: number;
+      readonly error: unknown;
+    }
+  | {
       readonly type: 'cancelled';
       readonly steps: number;
       readonly reason: unknown;
     };
 
 export type TurnResult = LoopRunResult;
-
-export interface Turn {
-  readonly id?: number;
-  readonly state?: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
-  readonly signal: AbortSignal;
-  readonly ready: Promise<void>;
-  readonly result: Promise<LoopRunResult>;
-  cancel(reason?: unknown): boolean;
-}
 
 export interface LoopSubmitResult {
   readonly id: string;
@@ -185,46 +181,17 @@ export interface PromptSnapshot {
   readonly result?: TurnResult;
 }
 
-export interface PromptLaunchOutcome {
-  readonly snapshot: PromptSnapshot;
-  readonly turn?: Turn;
-}
-
-export type PromptWaitMode = 'launched' | 'completed' | 'settled' | 'launched-or-completed';
-
-export interface PromptWaitOptions {
-  readonly signal?: AbortSignal;
-}
-
 export interface PromptPayload {
   readonly input: readonly ContentPart[];
   readonly promptId?: string;
   readonly rejectIfBusy?: boolean;
 }
 
-export interface PromptAdmission {
-  readonly cancellation?: unknown;
-  dispose(): void;
-}
-
-export interface PromptLaunchResult {
-  readonly turn_id: number;
-}
-
 export interface SteerResult {
-  readonly turn_id?: number;
   readonly prompt_id: string;
   readonly created_at: string;
   readonly state: 'running' | 'queued' | 'blocked';
   readonly steered?: boolean;
-}
-
-export interface PromptSubmitContext {
-  readonly promptMessage: ContextMessage;
-  readonly isSteer: boolean;
-  readonly hookParts: TextPart[];
-  readonly signal: AbortSignal;
-  block: boolean;
 }
 
 export interface LoopNotify {
@@ -310,11 +277,15 @@ export interface IAgentLoopService extends EffectiveProfileReader {
 
   historyRevision(): number;
 
-  replaceHistory(messages: readonly Message[], reason?: string, onAccepted?: () => void): boolean;
+  replaceHistory(
+    messages: readonly Message[],
+    reason?: string,
+    onAccepted?: () => void,
+    checkpoint?: ContextCheckpoint,
+  ): boolean;
 
   initializeHistory(messages: readonly Message[]): Promise<void>;
 
-  submit(payload: PromptPayload): Promise<PromptLaunchResult | undefined>;
   submit(input: UserMessage): LoopSubmitResult;
 
   steer(promptIds: readonly string[]): Promise<void>;
@@ -353,8 +324,6 @@ export interface IAgentLoopService extends EffectiveProfileReader {
 
   acquireGate(): LoopGate | undefined;
 
-  beginPromptAdmission(promptId?: string): PromptAdmission;
-
   quiesceAndClose(options?: QuiesceAndCloseOptions): Promise<void>;
 
   notifyClient(input: LoopNotifyMessage): Promise<SteerResult>;
@@ -368,19 +337,6 @@ export interface IAgentLoopService extends EffectiveProfileReader {
   flushReminders(): void;
 
   promptSnapshot(id: string): PromptSnapshot | undefined;
-
-  waitPrompt(id: string, mode: 'launched', options?: PromptWaitOptions): Promise<Turn | undefined>;
-  waitPrompt(id: string, mode: 'completed' | 'settled', options?: PromptWaitOptions): Promise<PromptCompletion>;
-  waitPrompt(id: string, mode: 'launched-or-completed', options?: PromptWaitOptions): Promise<PromptLaunchOutcome>;
-  waitPrompt(
-    id: string,
-    mode: PromptWaitMode,
-    options?: PromptWaitOptions,
-  ): Promise<Turn | PromptCompletion | PromptLaunchOutcome | undefined>;
-
-  readonly hooks: {
-    readonly onBeforeSubmitPrompt: PromptSubmitHookSlot;
-  };
 }
 
 export const IAgentLoopService = createDecorator<IAgentLoopService>('agentLoopService');

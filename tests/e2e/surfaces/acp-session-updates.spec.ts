@@ -1,36 +1,48 @@
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
 
-import { EditorSessionUpdates } from './acp';
+import { test } from '../probes/acp-editor';
 
-function commands(name: string) {
-  return { sessionUpdate: 'available_commands_update' as const, availableCommands: [{ name, description: name }] };
-}
-
-test('keeps the command list of a new session when it arrives before the editor switches sessions', () => {
-  const updates = new EditorSessionUpdates();
-  updates.record('previous', commands('skill:handoff'));
-  updates.record('new', commands('skill:handoff'));
-  updates.record('previous', commands('skill:other'));
-  expect(updates.forSession('new')).toEqual([commands('skill:handoff')]);
-  expect(updates.count).toBe(3);
+test('keeps the command list of a new session when it arrives before the editor switches sessions', async ({ editor }) => {
+  editor.onCreate = (id) => editor.commands(id, 'skill:handoff');
+  await editor.driver.open(undefined);
+  editor.onCreate = (id) => {
+    editor.commands(id, 'skill:handoff');
+    editor.commands('a', 'skill:other');
+  };
+  await editor.driver.newSession();
+  await editor.driver.useSkill('handoff');
+  await editor.driver.waitIdle();
+  expect(editor.requests).toEqual(['b']);
 });
 
-test('does not borrow a command offered only by the previous session', () => {
-  const updates = new EditorSessionUpdates();
-  updates.record('previous', commands('skill:handoff'));
-  expect(updates.forSession('new')).toEqual([]);
-  updates.record('new', commands('tasks'));
-  expect(updates.forSession('new')).toEqual([commands('tasks')]);
+test('does not borrow a command offered only by the previous session', async ({ editor }) => {
+  editor.onCreate = (id) => editor.commands(id, 'skill:handoff');
+  await editor.driver.open(undefined);
+  editor.onCreate = (id) => editor.commands(id, 'tasks');
+  await editor.driver.newSession();
+  await expect(editor.driver.useSkill('handoff')).rejects.toThrow('found no /skill:handoff');
+  expect(editor.requests).toEqual([]);
+  editor.onPrompt = (id) => editor.reply(id, 'No background tasks.');
+  await editor.driver.listEditorTasks([]);
+  expect(editor.requests).toEqual(['b']);
 });
 
-test('starts replay with a clean transcript while still counting earlier notifications', () => {
-  const updates = new EditorSessionUpdates();
-  updates.record('first', commands('skill:original'));
-  updates.record('other', commands('tasks'));
-  updates.beginReplay('first');
-  expect(updates.forSession('first')).toEqual([]);
-  updates.record('first', commands('skill:reloaded'));
-  expect(updates.forSession('first')).toEqual([commands('skill:reloaded')]);
-  expect(updates.forSession('other')).toEqual([commands('tasks')]);
-  expect(updates.count).toBe(3);
+test('starts replay with a clean transcript while still counting earlier notifications', async ({ editor }) => {
+  editor.onCreate = (id) => editor.commands(id, 'skill:original');
+  await editor.driver.open(undefined);
+  editor.onPrompt = (id) => editor.reply(id, 'before reload');
+  await editor.driver.useSkill('original');
+  await editor.driver.waitIdle();
+  await editor.driver.newSession();
+  editor.onLoad = (id) => {
+    editor.commands(id, 'skill:reloaded');
+    editor.replay(id);
+  };
+  await editor.driver.openSession('question');
+  await editor.driver.expectReply('earlier answer');
+  await editor.driver.expectAbsent('before reload');
+  await expect(editor.driver.useSkill('original')).rejects.toThrow('found no /skill:original');
+  await editor.driver.useSkill('reloaded');
+  await editor.driver.waitIdle();
+  expect(editor.requests).toEqual(['a', 'a']);
 });

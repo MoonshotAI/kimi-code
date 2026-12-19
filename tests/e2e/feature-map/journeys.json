@@ -294,7 +294,7 @@
         {
           "dimension": "cancel-undo-compact",
           "scenarios": [
-            "turn/blocked-prompt-allows-compact-and-carries-reminder.spec.ts"
+            "turn/blocked-prompt-allows-compact-and-stays-out-of-requests.spec.ts"
           ]
         }
       ]

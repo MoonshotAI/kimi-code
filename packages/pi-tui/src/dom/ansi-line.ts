@@ -1,6 +1,16 @@
+import { ansi256ToAnsi16, rgbToAnsi256, type TerminalColorMode } from "../colors.ts";
 import { CURSOR_MARKER } from "../tui.ts";
 import { ansiCodeLength, graphemesOf, graphemeWidth, normalizeTerminalOutput, parseOsc8Hyperlink } from "../utils.ts";
-import { CellAttr, ColorMode, CONTINUATION, packColor } from "./cell-buffer.ts";
+import {
+	CellAttr,
+	type CellBuffer,
+	ColorMode,
+	CONTINUATION,
+	colorMode,
+	colorValue,
+	packColor,
+	SPACE,
+} from "./cell-buffer.ts";
 
 export interface ParsedLine {
 	readonly width: number;
@@ -12,7 +22,7 @@ export interface ParsedLine {
 	readonly cursorColumn: number | null;
 }
 
-export const SGR_ATTRIBUTES: ReadonlyMap<number, number> = new Map([
+const SGR_ATTRIBUTES: ReadonlyMap<number, number> = new Map([
 	[1, CellAttr.Bold],
 	[2, CellAttr.Dim],
 	[3, CellAttr.Italic],
@@ -46,7 +56,7 @@ interface EscapeCode {
 	readonly code: string;
 }
 
-export function parseAnsiLine(line: string): ParsedLine {
+export function parseAnsiLine(line: string, stopColumn = Number.POSITIVE_INFINITY): ParsedLine {
 	const { text, codes } = separateEscapeCodes(normalizeTerminalOutput(line));
 	const pen: Pen = { fg: 0, bg: 0, attrs: 0, link: "" };
 	const chars: string[] = [];
@@ -66,6 +76,9 @@ export function parseAnsiLine(line: string): ParsedLine {
 
 	let offset = 0;
 	for (const grapheme of graphemesOf(text)) {
+		// Checks where a grapheme starts rather than where it ends, so a wide one that starts in the last column stays
+		// whole: TuiDomScreen tells a grapheme cut at the screen edge by the continuation cell past that column.
+		if (chars.length >= stopColumn) break;
 		applyCodesUpTo(offset);
 		offset += grapheme.length;
 		const width = graphemeWidth(grapheme);
@@ -79,7 +92,7 @@ export function parseAnsiLine(line: string): ParsedLine {
 			links.push(pen.link);
 		}
 	}
-	applyCodesUpTo(Number.POSITIVE_INFINITY);
+	applyCodesUpTo(offset);
 
 	return {
 		width: chars.length,
@@ -111,12 +124,21 @@ function separateEscapeCodes(line: string): { text: string; codes: EscapeCode[] 
 	return { text: text + line.slice(copyFrom), codes };
 }
 
-function applyEscapeCode(pen: Pen, code: string): void {
+export function applyEscapeCode(pen: Pen, code: string): void {
 	const hyperlink = parseOsc8Hyperlink(code);
 	if (hyperlink !== undefined) {
 		pen.link = hyperlink === null ? "" : code;
 	} else if (code.endsWith("m")) {
 		applySgr(pen, code);
+	}
+}
+
+export function applyEscapeCodes(pen: Pen, text: string): void {
+	let index = text.indexOf("\x1b");
+	while (index !== -1) {
+		const length = ansiCodeLength(text, index);
+		if (length > 0) applyEscapeCode(pen, text.slice(index, index + length));
+		index = text.indexOf("\x1b", index + Math.max(1, length));
 	}
 }
 
@@ -175,4 +197,108 @@ function setColor(pen: Pen, param: 38 | 48, color: number): void {
 /** Terminals keep the low byte of an out-of-range color component, and read an empty one as 0. */
 function byte(part: string | undefined): number {
 	return Number.parseInt(part ?? "", 10) & 0xff;
+}
+
+export function shownWidth(buffer: CellBuffer, y: number): number {
+	const row = y * buffer.width;
+	let end = buffer.width;
+	while (end > 0 && isErased(buffer, row + end - 1)) end--;
+	return end;
+}
+
+/** Writes cells `from` to `to` of row `y`, with each color as `mode` shows it. */
+export function serializeCells(
+	buffer: CellBuffer,
+	y: number,
+	from: number,
+	to: number,
+	mode: TerminalColorMode = "truecolor",
+): string {
+	const row = y * buffer.width;
+	const pen: Pen = { fg: 0, bg: 0, attrs: 0, link: "" };
+	let output = "";
+	for (let index = row + from; index < row + to; index++) {
+		if (buffer.chars[index] === CONTINUATION) continue;
+		output += penTransition(pen, buffer, index, mode) + buffer.chars[index];
+	}
+	return output + resetPen(pen);
+}
+
+/** The color a terminal with `mode` shows for `color`, picked as chalk picks it. */
+function colorIn(mode: TerminalColorMode, color: number): number {
+	if (mode === "truecolor") return color;
+	if (mode === "none") return 0;
+	const kind = colorMode(color);
+	if (kind === ColorMode.Default || kind === ColorMode.Palette16) return color;
+	const value = colorValue(color);
+	const index = kind === ColorMode.Rgb ? rgbToAnsi256(value >> 16, (value >> 8) & 0xff, value & 0xff) : value;
+	if (mode === "256color") return packColor(ColorMode.Palette256, index);
+	return packColor(ColorMode.Palette16, ansi256ToAnsi16(index));
+}
+
+function isErased(buffer: CellBuffer, index: number): boolean {
+	return (
+		buffer.chars[index] === SPACE &&
+		buffer.fg[index] === 0 &&
+		buffer.bg[index] === 0 &&
+		buffer.attrs[index] === 0 &&
+		buffer.links[index] === ""
+	);
+}
+
+function penTransition(pen: Pen, buffer: CellBuffer, index: number, mode: TerminalColorMode): string {
+	let output = "";
+	const link = buffer.links[index]!;
+	if (link !== pen.link) {
+		if (pen.link !== "") output += closeLink(pen.link);
+		output += link;
+		pen.link = link;
+	}
+
+	const fg = colorIn(mode, buffer.fg[index]!);
+	const bg = colorIn(mode, buffer.bg[index]!);
+	const attrs = buffer.attrs[index]!;
+	if (fg === pen.fg && bg === pen.bg && attrs === pen.attrs) return output;
+	const params: string[] = [];
+	if ((pen.attrs & ~attrs) !== 0) {
+		params.push("0");
+		pen.fg = 0;
+		pen.bg = 0;
+		pen.attrs = 0;
+	}
+	for (const [param, attr] of SGR_ATTRIBUTES) {
+		if ((attrs & attr) !== 0 && (pen.attrs & attr) === 0) params.push(String(param));
+	}
+	if (fg !== pen.fg) params.push(colorParams(fg, 30));
+	if (bg !== pen.bg) params.push(colorParams(bg, 40));
+	pen.fg = fg;
+	pen.bg = bg;
+	pen.attrs = attrs;
+	return `${output}\x1b[${params.join(";")}m`;
+}
+
+function colorParams(color: number, base: 30 | 40): string {
+	const value = colorValue(color);
+	switch (colorMode(color)) {
+		case ColorMode.Default:
+			return String(base + 9);
+		case ColorMode.Palette16:
+			return String(value < 8 ? base + value : base + 60 + value - 8);
+		case ColorMode.Palette256:
+			return `${base + 8};5;${value}`;
+		case ColorMode.Rgb:
+			return `${base + 8};2;${value >> 16};${(value >> 8) & 0xff};${value & 0xff}`;
+	}
+}
+
+function resetPen(pen: Pen): string {
+	let output = "";
+	if (pen.fg !== 0 || pen.bg !== 0 || pen.attrs !== 0) output += "\x1b[0m";
+	if (pen.link !== "") output += closeLink(pen.link);
+	return output;
+}
+
+/** Close a link with the terminator its open sequence used; some terminals only make BEL-terminated links clickable. */
+function closeLink(open: string): string {
+	return open.endsWith("\x07") ? "\x1b]8;;\x07" : "\x1b]8;;\x1b\\";
 }

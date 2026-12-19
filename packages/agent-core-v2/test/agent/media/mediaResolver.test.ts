@@ -2918,12 +2918,12 @@ describe('AgentMediaResolverService blobref hydration', () => {
   });
 
   it.each([
-    { kind: 'image', part: { type: 'image_url', imageUrl: { url: `blobref:image/png;${'a'.repeat(64)}` } } },
-    { kind: 'video', part: { type: 'video_url', videoUrl: { url: `blobref:video/mp4;${'b'.repeat(64)}` } } },
-    { kind: 'audio', part: { type: 'audio_url', audioUrl: { url: `blobref:audio/wav;${'c'.repeat(64)}` } } },
-    { kind: 'image', part: { type: 'image_url', imageUrl: { url: 'blobref:image/png;../../escape' } } },
-    { kind: 'image', part: { type: 'image_url', imageUrl: { url: '[media missing]' } } },
-  ] as const)('replaces unreadable media $part with an unavailable placeholder', async ({ kind, part }) => {
+    { reason: 'missing blob', kind: 'image', part: { type: 'image_url', imageUrl: { url: `blobref:image/png;${'a'.repeat(64)}` } } },
+    { reason: 'missing blob', kind: 'video', part: { type: 'video_url', videoUrl: { url: `blobref:video/mp4;${'b'.repeat(64)}` } } },
+    { reason: 'missing blob', kind: 'audio', part: { type: 'audio_url', audioUrl: { url: `blobref:audio/wav;${'c'.repeat(64)}` } } },
+    { reason: 'invalid blob reference', kind: 'image', part: { type: 'image_url', imageUrl: { url: 'blobref:image/png;../../escape' } } },
+    { reason: 'missing media marker', kind: 'image', part: { type: 'image_url', imageUrl: { url: '[media missing]' } } },
+  ] as const)('replaces unreadable $kind with an unavailable placeholder for a $reason', async ({ kind, part }) => {
     const service = resolver(new Map(), sessionDir, diskMediaStore(sessionDir));
     const message: Message = {
       role: 'tool',

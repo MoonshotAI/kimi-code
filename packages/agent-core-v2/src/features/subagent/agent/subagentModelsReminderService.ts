@@ -4,7 +4,14 @@ import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IConfigService } from '#/app/config/config';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import type { ContextInjectionContext, ContextInjectionResult } from '#/features/reminder/types';
-import { resolveSubagentModelPool } from '#/features/subagent/session/configSection';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
+import {
+  INHERIT_SUBAGENT_MODEL,
+  resolveSubagentModelPool,
+  subagentModelCandidates,
+  type NormalizedSubagentModelEntry,
+  type SubagentModelPool,
+} from '#/features/subagent/session/configSection';
 
 import {
   IAgentSubagentModelsReminderService,
@@ -24,6 +31,7 @@ export class AgentSubagentModelsReminderService
     @IAgentLoopService private readonly profile: IAgentLoopService,
     @IAgentToolPolicyService private readonly toolPolicy: IAgentToolPolicyService,
     @IConfigService private readonly config: IConfigService,
+    @IProviderCatalogService private readonly modelCatalog: IProviderCatalogService,
   ) {
     super();
     this._register(
@@ -39,18 +47,15 @@ export class AgentSubagentModelsReminderService
   }: ContextInjectionContext<SubagentModelsDisclosure>):
     | ContextInjectionResult<SubagentModelsDisclosure>
     | undefined {
-    if (this.profile.data().profileName === undefined) return undefined;
+    const loopData = this.profile.data();
+    if (loopData.profileName === undefined) return undefined;
     if (!this.hasActiveSubagentTool()) return undefined;
-    const current = currentDisclosure(this.config);
-    const unchanged =
-      lastDisclosure === undefined
-        ? !offersModels(current)
-        : sameDisclosure(lastDisclosure, current);
-    if (unchanged) return undefined;
-    return {
-      content: renderSubagentModelsReminder(current, lastDisclosure !== undefined),
-      disclosure: current,
-    };
+    const current = currentDisclosure(
+      resolveSubagentModelPool(this.config, this.modelCatalog),
+      loopData.modelAlias,
+    );
+    if (sameDisclosure(lastDisclosure ?? INHERITING, current)) return undefined;
+    return { content: renderSubagentModelsReminder(current), disclosure: current };
   }
 
   private hasActiveSubagentTool(): boolean {
@@ -62,57 +67,86 @@ export class AgentSubagentModelsReminderService
   }
 }
 
-const NO_SUBAGENT_MODELS: SubagentModelsDisclosure = { models: {} };
+const INHERITING: SubagentModelsDisclosure = { models: {} };
 
-function currentDisclosure(config: IConfigService): SubagentModelsDisclosure {
-  const pool = resolveSubagentModelPool(config);
-  if (pool === undefined || Object.keys(pool.models).length === 0) return NO_SUBAGENT_MODELS;
-  return { defaultModel: pool.defaultModel, models: { ...pool.models } };
+function inheritedCallerEntry(callerModelAlias: string | undefined): NormalizedSubagentModelEntry {
+  return {
+    description:
+      callerModelAlias !== undefined && callerModelAlias.length > 0
+        ? `inherits your current model (${callerModelAlias}) and thinking effort`
+        : 'inherits your model and thinking effort',
+  };
 }
 
-function offersModels(disclosure: SubagentModelsDisclosure): boolean {
-  return Object.keys(disclosure.models).length > 0;
+function currentDisclosure(
+  pool: SubagentModelPool | undefined,
+  callerModelAlias: string | undefined,
+): SubagentModelsDisclosure {
+  if (pool === undefined) return INHERITING;
+  if (Object.keys(pool.models).length === 0) {
+    return pool.followMain === true ? INHERITING : { unavailable: true, models: {} };
+  }
+  const candidates = subagentModelCandidates(pool);
+  const inheritedEntry = inheritedCallerEntry(callerModelAlias);
+  const models: Record<string, NormalizedSubagentModelEntry> = {};
+  for (const alias of candidates) {
+    models[alias] = alias === INHERIT_SUBAGENT_MODEL ? inheritedEntry : pool.models[alias]!;
+  }
+  return {
+    ...(candidates.length > 1 && pool.rule !== undefined ? { rule: pool.rule } : {}),
+    models,
+  };
+}
+
+function sameEntry(
+  left: NormalizedSubagentModelEntry | undefined,
+  right: NormalizedSubagentModelEntry | undefined,
+): boolean {
+  return left?.description === right?.description && left?.effort === right?.effort;
 }
 
 function sameDisclosure(
   left: SubagentModelsDisclosure,
   right: SubagentModelsDisclosure,
 ): boolean {
-  if (left.defaultModel !== right.defaultModel) return false;
+  if (left.rule !== right.rule) return false;
+  if ((left.unavailable === true) !== (right.unavailable === true)) return false;
   const leftKeys = Object.keys(left.models);
-  const rightKeys = Object.keys(right.models);
   return (
-    leftKeys.length === rightKeys.length &&
-    leftKeys.every((key, index) => rightKeys[index] === key && right.models[key] === left.models[key])
+    leftKeys.length === Object.keys(right.models).length &&
+    leftKeys.every(
+      (key) => Object.hasOwn(right.models, key) && sameEntry(left.models[key], right.models[key]),
+    )
   );
 }
 
-function orderedAliases(disclosure: SubagentModelsDisclosure): string[] {
-  const aliases = Object.keys(disclosure.models);
-  const { defaultModel } = disclosure;
-  if (defaultModel === undefined || !Object.hasOwn(disclosure.models, defaultModel)) {
-    return aliases;
-  }
-  return [defaultModel, ...aliases.filter((alias) => alias !== defaultModel)];
-}
-
 function formatModelLine(label: string, description: string): string {
-  return description === '' ? `- ${label}` : `- ${label}: ${description}`;
+  const singleLine = description.replaceAll(/\s*\r?\n\s*/g, ' ').trim();
+  return singleLine === '' ? `- ${label}` : `- ${label}: ${singleLine}`;
 }
 
-function renderSubagentModelsReminder(
-  disclosure: SubagentModelsDisclosure,
-  changed: boolean,
-): string {
-  if (!offersModels(disclosure)) {
-    return 'The subagent model list was withdrawn: no [secondary_model] pool is configured now. Omit the model parameter; subagents inherit your model.';
+function renderSubagentModelsReminder(disclosure: SubagentModelsDisclosure): string {
+  const entries = Object.entries(disclosure.models);
+  const lines = ['Subagent model notice (replaces any earlier one).', ''];
+  if (disclosure.unavailable === true) {
+    lines.push(
+      'No subagent model is currently available from [secondary_model]: spawning subagents will fail until a candidate model is added or follow_main is enabled.',
+    );
+  } else if (entries.length === 0) {
+    lines.push(
+      'No subagent model is configured now: new subagents inherit your model and thinking effort. Omit the model parameter.',
+    );
+  } else {
+    lines.push(
+      entries.length === 1
+        ? 'Every new subagent runs on this model, bound automatically (omit the model parameter):'
+        : 'Available subagent models (pass one via model for every new subagent):',
+    );
+    for (const [alias, entry] of entries) {
+      const effortMarker = entry.effort !== undefined ? ` [effort: ${entry.effort}]` : '';
+      lines.push(formatModelLine(`${alias}${effortMarker}`, entry.description));
+    }
+    if (disclosure.rule !== undefined) lines.push('', 'Selection rule:', disclosure.rule);
   }
-  const lines = ['Available subagent models (pass via model):'];
-  for (const alias of orderedAliases(disclosure)) {
-    const marker = alias === disclosure.defaultModel ? ' [default]' : '';
-    lines.push(formatModelLine(`${alias}${marker}`, disclosure.models[alias] ?? ''));
-  }
-  const listing = lines.join('\n');
-  if (!changed) return listing;
-  return `The available subagent models changed; the list below replaces any earlier subagent model list.\n\n${listing}`;
+  return lines.join('\n');
 }

@@ -153,7 +153,7 @@ kimi
 | `KIMI_CODE_PASSWORD` | 为 `kimi web` 本地服务设置并列鉴权密码；绑到非本机地址时建议设置，见 [安全注意](../guides/web.md#安全注意) | 任意非空字符串；未设置时仅 token 有效 |
 | `KIMI_CODE_SESSION_IDLE_RECLAIM_MS` | `kimi web` 会话空闲多久（毫秒）后从内存卸载；之后访问会自动恢复（默认 `1800000`；`0` 表示不卸载） | 非负整数；非法值会立即失败 |
 | `KIMI_CODE_BACKGROUND_KEEP_ALIVE_ON_EXIT` | 会话关闭时是否保留后台任务，优先级高于 `config.toml`。默认会在退出时停止后台任务 | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
-| `KIMI_CODE_BACKGROUND_BASH_TASK_TIMEOUT_S` | 后台 `Bash` 任务的默认超时（秒），也用于前台命令转入后台后的重新计时，优先级高于 `[task] bash_task_timeout_s`；`0` 表示无超时 | 非负整数；非法值被忽略 |
+| `KIMI_CODE_BACKGROUND_BASH_TASK_TIMEOUT_S` | 后台 `Bash` 任务的默认超时（秒），也用于前台命令转入后台后的重新计时，优先级高于 `[task] bash_task_timeout_s`；`0` 或未设置表示无超时 | 非负整数；非法值被忽略 |
 | `KIMI_CODE_BACKGROUND_PRINT_BACKGROUND_MODE` | `kimi -p` 主轮次结束后仍有后台任务待处理时的行为，优先级高于 `[task] print_background_mode` | `exit`、`drain` 或 `steer`；非法值被忽略 |
 | `KIMI_CODE_BACKGROUND_PRINT_WAIT_CEILING_S` | print 模式 drain/steer 等待的时长上限（秒），优先级高于 `[task] print_wait_ceiling_s` | 正整数；非法值被忽略 |
 | `KIMI_CODE_BACKGROUND_PRINT_MAX_TURNS` | print 模式下由后台任务完成触发的新轮次上限，优先级高于 `[task] print_max_turns` | 正整数；非法值被忽略 |
@@ -171,6 +171,7 @@ kimi
 | `KIMI_CODE_BUILTIN_PRODUCT_SKILLS` | 是否向模型提供介绍 Kimi Code 自身的内置 Skills，优先级高于 `config.toml` 的 `builtin_product_skills` | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
 | `KIMI_CODE_REPEAT_BREAKER` | 同一工具调用连续重复多次时，是否注入提醒并最终强制停止该轮。未设置时保持开启 | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off`；其他值忽略 |
 | `KIMI_CODE_SESSION_LOCK` | 本进程是否使用跨进程会话锁，防止两个 Kimi Code 进程同时写同一会话。未设置时保持开启；锁记录的 hostname 与当前环境不一致时会自动回收该锁。跨机器或容器共享同一会话目录时，应保证只有一个实例写入，或关闭此开关；关闭后回到加锁前的行为，多个进程同时写入时会话历史可能交错 | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off`；其他值忽略 |
+| `KIMI_CODE_EXPERIMENTAL_AUTO_REVIEW` | 在 "Ask When Needed" 和 "Never Ask" 模式下启用实验性工具审批复核，审查 "Always Ask" 模式下会请你审批的 `Bash` 和 MCP 工具调用（持久配置等价于在 `config.toml` 的 `[experimental.cli]` 或 `[experimental.desktop]` 下设置 `auto_review = true`），详见 [`auto_review` 配置](./config-files.md#auto-review) | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
 | `KIMI_CODE_EXPERIMENTAL_CONTEXT_INSPECTOR` | 在桌面端和 Web UI 中启用 Beta 阶段的上下文用量圆环与组成查看（持久配置等价于在 `config.toml` 的 `[experimental.desktop]` 或 `[experimental.cli]` 下设置 `context_inspector = true`；桌面端不会读取登录 Shell 启动脚本中导出的 `KIMI_CODE_EXPERIMENTAL_*`） | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
 | `KIMI_CODE_EXPERIMENTAL_NOTIFY_USER` | 在 TUI `Updates` 面板、桌面端和 Web UI 中启用实验性的 `NotifyUser` 进展更新（持久配置等价于在 `config.toml` 的 `[experimental.cli]`（`kimi` / `kimi web`）或 `[experimental.desktop]`（桌面端）下设置 `notify_user = true`，对新建会话生效） | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
 | `KIMI_CODE_EXPERIMENTAL_PROMPT_PREDICTION` | 在 TUI、桌面端和 Web UI 中启用 Beta 阶段的下一条提示词预测，在轮次正常完成后显示建议（持久配置等价于在 `config.toml` 的 `[experimental.cli]` 或 `[experimental.desktop]` 下设置 `prompt_prediction = true`），详见[提示词预测](../guides/interaction.md#提示词预测（beta）) | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |

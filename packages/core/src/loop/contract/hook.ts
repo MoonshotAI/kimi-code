@@ -18,7 +18,7 @@ export interface TurnStartingEvent {
 
 export interface MessageAppendingEvent {
   readonly turnId: number;
-  readonly step: number;
+  readonly step?: number;
   readonly item: QueuedItem;
 }
 

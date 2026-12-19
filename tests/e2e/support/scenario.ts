@@ -61,6 +61,8 @@ import { checkBrowserToolResults } from './browser';
 import { Diagnostics } from './diagnostics';
 import { attachMetric } from './metrics';
 import { checkPastedImage } from './pasted-image';
+import type { DesktopShutdown } from './desktop-shutdown';
+import { WindowsDesktop, WINDOWS_CLEANUP } from './windows-desktop';
 import { CLOSING_TITLE, DEFINED_AT, EXCLUSIONS, fullRequests, plainValue, RECORD_DATA, requestSummaries, scenarioLocation, type ClosingChecks, type DiskChange, type RecordData, type SourceLocation, type StepRequests } from './record-data';
 import { keepsRecordings, PRODUCT_LOG, recordMode, type Recording, type RecordingStart } from './replay';
 import { REBUILD_COVERAGE, rebuildCoverage, uncomparedRebuilds, type Rebuild } from './rebuilds';
@@ -192,6 +194,7 @@ export interface Workspace {
   path(path: string): string;
   read(path: string): Promise<string>;
   write(path: string, content: string): Promise<void>;
+  holdUntilShutdown(path: string): Promise<void>;
   expectFile(path: string, content: string): Promise<void>;
   expectMissing(path: string): Promise<void>;
   git(args: readonly string[]): Promise<string>;
@@ -671,6 +674,10 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   startGoal: assertObjective,
 };
 
+export function observedMismatch(message: string) {
+  return { name: 'ObservedMismatch', message: expect.stringContaining(message) };
+}
+
 export function checkActionArguments(verb: Verb, args: readonly unknown[]): void {
   (PRECHECKS[verb] as ((...values: readonly unknown[]) => void) | undefined)?.(...args);
 }
@@ -704,9 +711,14 @@ interface RunningProduct {
 }
 
 class ScenarioSession {
+  private browserSignal?: AbortSignal;
+
   private readonly diagnostics = new Diagnostics();
   private readonly surface: Surface;
   private readonly variant: Variant | undefined;
+  private readonly desktopShutdown: DesktopShutdown[] = [];
+  private windowsDesktop: WindowsDesktop | undefined;
+  private readonly holds = new Set<string>();
   private readonly declared = new Map<string, string | undefined>();
   private home: TestHome | undefined;
   private model: FakeModel | undefined;
@@ -762,6 +774,13 @@ class ScenarioSession {
     this.variant = variant;
   }
 
+  async runBrowser(context: RunningContext, body: RunningBody, timeout: number): Promise<void> {
+    await checkBrowserToolResults(context.model, timeout, async scope => {
+      this.browserSignal = scope.signal;
+      await body(scope.context(context));
+    });
+  }
+
   async start(options: ScenarioOptions, frames: FramePolicy, kind: CaseKind, testInfo: TestInfo): Promise<RunningContext> {
     this.frames = frames;
     this.kind = kind;
@@ -777,6 +796,7 @@ class ScenarioSession {
     this.workspaceTrust = options.workspaceTrust;
     const home = await createTestHome(`e2e-${this.surface}`);
     this.home = home;
+    if (this.surface === 'desktop' && process.platform === 'win32') this.windowsDesktop = new WindowsDesktop(home.root);
     const site = options.browserSite === true ? await startBrowserSite() : undefined;
     this.site = site;
     assertOutsideGitWorkTree(home.workspace);
@@ -1026,6 +1046,16 @@ class ScenarioSession {
   }
 
   async finish(testInfo: TestInfo): Promise<void> {
+    const windows = this.windowsDesktop;
+    if (!windows) return this.finishSession(testInfo);
+    await windows.finish(
+      () => this.finishSession(testInfo),
+      this.desktopShutdown,
+      report => this.diagnostics.attach(testInfo, WINDOWS_CLEANUP, { body: JSON.stringify(report), contentType: 'application/json' }),
+    );
+  }
+
+  private async finishSession(testInfo: TestInfo): Promise<void> {
     const { home, model } = this;
     if (home === undefined) return;
     let clean = false;
@@ -1080,8 +1110,10 @@ class ScenarioSession {
       for (const startup of this.mcpStartups) startup.open();
       for (const server of this.mcpServers.values()) await server.close();
       await this.site?.close();
-      if (clean) await home.remove();
-      else testInfo.annotations.push({ type: 'test home', description: home.root });
+      if (clean) {
+        if (this.windowsDesktop) await this.windowsDesktop.remove(home, this.launches);
+        else await home.remove();
+      } else testInfo.annotations.push({ type: 'test home', description: home.root });
     }
     if (externalFailure) throw externalFailure;
   }
@@ -1108,6 +1140,7 @@ class ScenarioSession {
           if ((verb === 'signIn' || verb === 'signOut') && this.kimi === undefined) {
             throw new Error(`${verb}() signs in to or out of the fake Kimi account; give the scenario the kimiAccount option.`);
           }
+          this.browserSignal?.throwIfAborted();
           await this.dispatch(verb, args, client);
         } catch (error) {
           this.diagnostics.error(error);
@@ -1173,7 +1206,16 @@ class ScenarioSession {
     const copied = verb === 'pasteImage' ? String(args[0]) : verb === 'pasteWindowsImage' ? this.options.windowsClipboard : undefined;
     const png = copied && /\.png$/i.test(copied) && this.home ? join(this.home.workspace, workspaceKey(copied)) : undefined;
     const image = png && existsSync(png) && this.model ? { source: await readFile(png), index: this.model.requests('main').length } : undefined;
-    await Reflect.apply(method, target, args);
+    const windows = client === undefined ? this.windowsDesktop : undefined;
+    if (windows && verb === 'stopTask') await windows.sample(this.launches, 'before-stop', this.driver?.processId(), this.steps);
+    try {
+      await Reflect.apply(method, target, args);
+    } finally {
+      if (windows && verb === 'stopTask') await windows.sample(this.launches, 'after-stop', this.driver?.processId(), this.steps);
+    }
+    if (windows && (verb === 'background' || verb === 'openTask' || (verb === 'expectTask' && (args[0] as { status: string }).status === 'running'))) {
+      await windows.sample(this.launches, 'running', this.driver?.processId(), this.steps);
+    }
     if (image) this.pastedImages.push(image);
     const conversation = client?.kind === 'terminal' ? client.conversation : this.conversation;
     if (verb === 'renameSession') conversation.title = String(args[0]);
@@ -1339,7 +1381,8 @@ class ScenarioSession {
     const problems: string[] = [];
     let running: readonly ProcessEntry[] = [];
     try {
-      running = await childProcessTree(driver.processId());
+      const capture = driver === this.driver ? this.windowsDesktop?.listing(this.launches, 'before-close') : undefined;
+      running = await childProcessTree(driver.processId(), capture);
     } catch (error) {
       problems.push(`The product's processes could not be listed before it closed:\n${problemOf(error)}`);
     }
@@ -1348,13 +1391,20 @@ class ScenarioSession {
     } catch (error) {
       problems.push(`The product did not shut down cleanly:\n${problemOf(error)}`);
     }
+    if (driver === this.driver) problems.push(...(await this.releaseHolds()));
     if (driver.processId() === undefined) {
       try {
-        const left = await stopLeftoverProcesses(running);
+        const windows = driver === this.driver ? this.windowsDesktop : undefined;
+        const left = await stopLeftoverProcesses(running, windows?.observeExit(this.launches, 'after-exit'));
         if (left !== undefined) problems.push(`The product exited but left processes it had started still running: ${left}`);
       } catch (error) {
         problems.push(`The processes the product had started could not be checked after it exited:\n${problemOf(error)}`);
       }
+    }
+    const shutdown = await driver.finishShutdown?.();
+    if (shutdown) {
+      this.desktopShutdown.push(shutdown.evidence);
+      if (shutdown.problem) problems.push(shutdown.problem);
     }
     try {
       const violations = await driver.networkViolations();
@@ -1369,17 +1419,37 @@ class ScenarioSession {
     return problems;
   }
 
+  private async releaseHolds(): Promise<string[]> {
+    const problems: string[] = [];
+    if (!this.home) return problems;
+    for (const key of this.holds) {
+      const path = join(this.home.workspace, key);
+      try {
+        if ((await readIfPresent(path)) !== '') problems.push(`The background command's hold file ${key} was changed or removed before shutdown.`);
+        await rm(path, { force: true });
+        this.declared.set(key, undefined);
+        this.holds.delete(key);
+      } catch (error) {
+        problems.push(`Could not release the background command's hold file ${key}: ${problemOf(error)}`);
+      }
+    }
+    return problems;
+  }
+
   private async killProduct(driver: SurfaceDriver<Surface>): Promise<string[]> {
     const problems: string[] = [];
     let running: readonly ProcessEntry[] = [];
     try {
-      running = await childProcessTree(driver.processId());
+      const capture = driver === this.driver ? this.windowsDesktop?.listing(this.launches, 'before-kill') : undefined;
+      running = await childProcessTree(driver.processId(), capture);
     } catch (error) {
       problems.push(`The product's processes could not be listed before it was killed:\n${problemOf(error)}`);
     }
     await driver.kill();
+    if (driver === this.driver) problems.push(...(await this.releaseHolds()));
     try {
-      const left = await stopLeftoverProcesses(running, { timeoutMs: LEFTOVER_AFTER_KILL_MS });
+      const windows = driver === this.driver ? this.windowsDesktop : undefined;
+      const left = await stopLeftoverProcesses(running, { timeoutMs: LEFTOVER_AFTER_KILL_MS, ...windows?.observeExit(this.launches, 'after-kill') });
       if (left !== undefined) problems.push(`Processes the product had started were still running after it was killed: ${left}`);
     } catch (error) {
       problems.push(`The processes the product had started could not be checked after it was killed:\n${problemOf(error)}`);
@@ -1420,6 +1490,12 @@ class ScenarioSession {
           },
           stepOptions({ action: 'workspace.write', args: [path, content] }, callerLocation()),
         ),
+      holdUntilShutdown: async (path) => {
+        const key = workspaceKey(path);
+        await writeFile(join(root, key), '', { flag: 'wx' });
+        this.holds.add(key);
+        this.declared.set(key, contentDigest(''));
+      },
       expectFile: (path, content) =>
         base.step(
           DISK_TITLES.file(path, content),
@@ -1524,6 +1600,12 @@ class ScenarioSession {
       disk = null;
     }
     const options = this.options;
+    for (const shutdown of this.desktopShutdown) {
+      if (shutdown.context !== 'pending') continue;
+      const description = `Playwright close still pending after ${shutdown.observedMs} ms on Desktop launch ${shutdown.launch}.`;
+      testInfo.annotations.push({ type: 'unfinished close', description });
+      console.warn(`[Desktop] ${testInfo.title} — ${description}`);
+    }
     const data: RecordData = {
       timeOrigin: Date.now() - performance.now(),
       launches: this.launches,
@@ -1549,6 +1631,8 @@ class ScenarioSession {
       },
       disk,
       closing: this.closing,
+      ...(this.desktopShutdown.length ? { desktopShutdown: this.desktopShutdown } : {}),
+      ...(this.windowsDesktop ? { expectsDesktopCleanup: true } : {}),
       recordings: this.kept,
     };
     await this.diagnostics.attach(testInfo, RECORD_DATA, { body: JSON.stringify(data), contentType: 'application/json' });
@@ -1848,7 +1932,7 @@ function register(title: string, options: ScenarioOptions, body: RunningBody, fr
     const needsExternalServer = surface === 'desktop' && (selfTestVerb === 'stopServer' || selfTestVerb === 'startServer' || selfTestVerb === 'sendWithoutServer');
     const context = await session.start(needsExternalServer ? { ...options, serverToken: 'typed' } : options, frames, kind, testInfo);
     if (options.browserSite === true) {
-      await checkBrowserToolResults(context.model, testInfo.timeout, () => body(context));
+      await session.runBrowser(context, body, testInfo.timeout);
     } else {
       await body(context);
     }

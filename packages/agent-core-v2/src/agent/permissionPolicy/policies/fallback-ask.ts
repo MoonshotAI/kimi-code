@@ -13,6 +13,6 @@ export class FallbackAskPermissionPolicyService implements PermissionPolicy {
     state?: PermissionPolicyEvaluationState,
   ): PermissionPolicyResult {
     const reason = context.toolCall.name === 'Bash' ? state?.fallbackReason : undefined;
-    return { kind: 'ask', ...(reason === undefined ? {} : { reason }) };
+    return { kind: 'ask', reviewable: 'always', ...(reason === undefined ? {} : { reason }) };
   }
 }

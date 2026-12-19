@@ -12,6 +12,11 @@ import { ExternalFileBody } from '@moonshot-ai/core/tool/output-store';
 import { createMapFs, stubPlanEnvironment } from '../../features/plan/stubs';
 import { IAgentTaskService, type AgentTaskInfo } from '#/features/task/agent/task';
 import { TaskOutputTool } from '#/features/task/tools/task-output/taskOutputTool';
+import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
+import { AgentTaskOutputService } from '#/features/task/agent/taskOutput';
+import type { ProcessTaskInfo } from '#/features/task/agent/types';
+import { ILogService } from '#/_base/log/log';
+import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import {
   AgentTaskRequestService,
   AgentTaskService,
@@ -33,6 +38,9 @@ import {
   toolResultText,
   type TestNativeToolContext,
 } from '../../tools/fixtures/execute-tool';
+
+const loopStub = { history: () => [] };
+const reminderStub = { register: () => ({ dispose: () => {} }) };
 
 interface TaskServiceFixture {
   readonly channel: TaskChannel;
@@ -58,7 +66,7 @@ function restoredTaskService(channel: TaskChannel, infos: readonly AgentTaskInfo
   };
   return {
     history,
-    manager: new AgentTaskRequestService(channel.toolExecutor, history, channel.outputs),
+    manager: new AgentTaskRequestService(channel.toolExecutor, history, channel.outputs, loopStub as never, reminderStub as never),
   };
 }
 
@@ -453,3 +461,85 @@ async function startExternalFileTask(
   const taskId = await ready;
   return { taskId, logPath: fixture.persistence.taskOutputPhysicalPath(taskId), release };
 }
+
+
+describe('completion notification inline output', () => {
+  const taskId = 'bash-a1b2c3d4';
+  const cases: ReadonlyArray<{
+    readonly label: string;
+    readonly payload: string;
+    readonly contains: readonly string[];
+    readonly absent: readonly string[];
+  }> = [
+    {
+      label: 'small text',
+      payload: 'small result value\n',
+      contains: ['<output-preview', 'truncated="false"', 'small result value'],
+      absent: ['<output-file', 'Read the output file'],
+    },
+    {
+      label: 'xml special chars',
+      payload: 'a < b & c\n',
+      contains: ['<output-preview', 'a &lt; b &amp; c'],
+      absent: ['<output-file'],
+    },
+    {
+      label: 'exactly 2048 bytes',
+      payload: 'x'.repeat(2_048),
+      contains: ['<output-preview'],
+      absent: ['<output-file'],
+    },
+    {
+      label: '2049 bytes',
+      payload: 'x'.repeat(2_049),
+      contains: ['<output-file'],
+      absent: ['<output-preview', 'x'.repeat(64)],
+    },
+    {
+      label: 'multibyte text over 2048 bytes',
+      payload: '字'.repeat(683),
+      contains: ['<output-file'],
+      absent: ['<output-preview', '字字'],
+    },
+    {
+      label: 'empty output',
+      payload: '',
+      contains: ['task.completed'],
+      absent: ['<output-preview'],
+    },
+  ];
+
+  it.each(cases)('$label chooses inline vs file for completion notification', async ({ payload, contains, absent }) => {
+    const dir = mkdtempSync(join(tmpdir(), 'task-notify-inline-'));
+    try {
+      const service = new AgentTaskOutputService(
+        new FileStorageService(dir),
+        { sessionDir: dir, scope: () => 'session' } as unknown as ISessionContext,
+        { agentId: 'main', scope: () => 'agent' } as unknown as IAgentScopeContext,
+        undefined,
+        { error: vi.fn() } as unknown as ILogService,
+      );
+      await service.appendTaskOutput(taskId, payload);
+      const info: ProcessTaskInfo = {
+        kind: 'process',
+        taskId,
+        description: 'test task',
+        status: 'completed',
+        detached: true,
+        startedAt: 100,
+        endedAt: 200,
+        command: 'echo test',
+        pid: 42,
+        exitCode: 0,
+        parentToolCallId: 'call-1',
+      };
+      const entry = await service.createCompletion(info, 'call-1');
+      const text = entry.content.map((part) => ('text' in part ? part.text : '')).join('');
+      expect(text).toContain('task.completed');
+      expect(contains.every((snippet) => text.includes(snippet))).toBe(true);
+      expect(absent.every((snippet) => !text.includes(snippet))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

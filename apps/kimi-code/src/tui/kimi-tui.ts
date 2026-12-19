@@ -47,7 +47,7 @@ import {
 
 import { resolveAdditionalDirs, resolveLaunchPaths } from '#/cli/launch-paths';
 import type { CLIOptions } from '#/cli/options';
-import { signalExitCode } from '#/cli/run-prompt';
+import { raceWithTimeout, signalExitCode } from '#/cli/run-prompt';
 import { MigrationScreenComponent, type MigrationScreenResult } from '#/migration/index';
 import { TuiModePromptController } from '#/tui/controllers/tui-mode-prompt';
 import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
@@ -222,7 +222,7 @@ import { formatErrorMessage } from './utils/event-payload';
 import { isGitBashMissingError } from './utils/git-bash-error';
 import { pickForegroundTasks } from './utils/foreground-task';
 import { findInlineSkillTokens, rebaseInlineSkillActivations } from './utils/inline-skill-tokens';
-import { ImageAttachmentStore, type ImageAttachment, type MediaAttachment } from './utils/image-attachment-store';
+import type { ImageAttachment, ImageAttachmentStore, MediaAttachment } from './utils/image-attachment-store';
 import {
   extractMediaAttachments,
   omitExpiredVideoFileRefs,
@@ -456,12 +456,12 @@ export class KimiTUI {
   private readonly skillVariantPaths = new Map<number, { commandName: string; path: string }>();
   private pluginCommands: readonly KimiSlashCommand[] = [];
   readonly pluginCommandMap = new Map<string, string>();
-  private readonly imageStore = new ImageAttachmentStore();
   private fdPath: string | null = null;
   private fdDownloadStarted = false;
   sessionEventUnsubscribe: (() => void) | undefined;
   cancelInFlight: (() => void) | undefined;
   private promptBeforeTurn: { readonly promptId: string; cancelRequested: boolean } | undefined;
+  private latestPromptEntries: { readonly promptId: string; readonly entries: readonly TranscriptEntry[] } | undefined;
   deferUserMessages = false;
   aborted = false;
   lastCompactionTrigger: CompactionStartedEvent['trigger'] | undefined;
@@ -541,6 +541,10 @@ export class KimiTUI {
       return;
     }
     this.harness.trackWithContext(event, properties, { sessionId: context.sessionId });
+  }
+
+  private get imageStore(): ImageAttachmentStore {
+    return this.state.imageStore;
   }
 
   constructor(harness: KimiHarness, startupInput: KimiTUIStartupInput) {
@@ -1446,10 +1450,7 @@ export class KimiTUI {
       return { consume: true };
     });
     if (this.backgroundRefreshPromise !== undefined) {
-      await Promise.race([
-        this.backgroundRefreshPromise,
-        new Promise((resolve) => setTimeout(resolve, 1500)),
-      ]);
+      await raceWithTimeout(this.backgroundRefreshPromise, 1500);
     }
     this.streamingUI.discardPending();
     this.tasksBrowserController.close();
@@ -2066,6 +2067,7 @@ export class KimiTUI {
     const skills = prepared.skills;
     const promptId = randomUUID();
     this.promptBeforeTurn = { promptId, cancelRequested: false };
+    this.latestPromptEntries = { promptId, entries: [entry] };
     const request = this.trackPendingEntries(
       [entry],
       session.promptWithSkills(input, skills, { promptId }),
@@ -2556,6 +2558,7 @@ export class KimiTUI {
     }
     const promptId = submissionId ?? randomUUID();
     this.promptBeforeTurn = { promptId, cancelRequested: false };
+    this.latestPromptEntries = { promptId, entries: [entry] };
     const request = this.trackPendingEntries(
       [entry],
       session.prompt(sdkInput, { promptId }),
@@ -2898,6 +2901,13 @@ export class KimiTUI {
     return true;
   }
 
+  withdrawBlockedPrompt(promptId: string): void {
+    const latest = this.latestPromptEntries;
+    if (latest?.promptId !== promptId) return;
+    this.latestPromptEntries = undefined;
+    this.removeTranscriptEntries(latest.entries);
+  }
+
   notePromptTurnStarted(promptId?: string): void {
     if (this.promptBeforeTurn?.promptId !== promptId) return;
     this.promptBeforeTurn = undefined;
@@ -3107,6 +3117,9 @@ export class KimiTUI {
       steerPending: startsNewTurn ? undefined : true,
     }));
     for (const entry of steeredEntries) this.appendTranscriptEntry(entry);
+    if (startsNewTurn && skillPromptId !== undefined) {
+      this.latestPromptEntries = { promptId: skillPromptId, entries: steeredEntries };
+    }
     const mediaAttachmentIds = input.flatMap((item) => [
       ...new Set([...(item.imageAttachmentIds ?? []), ...(item.videoAttachmentIds ?? [])]),
     ]);
@@ -5171,7 +5184,7 @@ export class KimiTUI {
   refreshTerminalThemeTracking(): void {
     this.stopTerminalThemeTracking();
     this.terminalThemeTrackingDispose = installTerminalThemeTracking(
-      this.state,
+      this.state.ui,
       (resolved) => {
         void this.applyResolvedAutoTheme(resolved);
       },

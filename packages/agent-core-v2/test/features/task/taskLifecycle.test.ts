@@ -59,12 +59,18 @@ function stubHandler(options: {
     taskId: options.info.taskId,
     snapshot,
     fields: () => snapshot().fields,
-    output: () => ({
-      path: `/tmp/${options.info.taskId}.log`,
-      totalBytes: 4,
-      preview: options.preview ?? 'done',
-      truncated: false,
-    }),
+    output: (maxBytes = 32 * 1024) => {
+      const raw = options.preview ?? 'done';
+      const totalBytes = Buffer.byteLength(raw);
+      const truncated = totalBytes > maxBytes;
+      const preview = truncated ? raw.slice(Math.max(0, raw.length - maxBytes)) : raw;
+      return {
+        path: `/tmp/${options.info.taskId}.log`,
+        totalBytes,
+        preview,
+        truncated,
+      };
+    },
     wait: options.wait,
     stop: async () => ({ toolCallId: 'call-1', content: [], outcome: { type: 'aborted', error: { outcome: 'aborted', type: 'stopped', phase: 'execute', reason: 'stop' } } }),
     detach: () => undefined,
@@ -135,6 +141,23 @@ describe('AgentTaskLifecycleBridge', () => {
     });
     expect(release).toHaveBeenCalledTimes(1);
     expect(release).toHaveBeenCalledWith('bash-abcd1234');
+  });
+
+  it.each([
+    { label: 'small complete output', preview: 'short-ok', contains: ['<output-preview', 'short-ok'], absent: ['<output-file'] },
+    { label: 'large output over 2 KiB', preview: 'x'.repeat(2_049), contains: ['<output-file'], absent: ['<output-preview', 'x'.repeat(64)] },
+  ])('handles $label by inline or file block', async ({ preview, contains, absent }) => {
+    const { bridge, notified, call } = setup();
+    const handler = stubHandler({
+      info: processInfo('bash-a1111111', 'completed'),
+      preview,
+      wait: async () => ({ toolCallId: 'call-1', content: [], outcome: { type: 'success' } }),
+    });
+    bridge.trackDetachedTool(call, handler as AgentToolExecutionHandler);
+    await vi.waitFor(() => expect(notified).toHaveLength(1));
+    const text = notified[0]!.content.map((part) => ('text' in part ? part.text : '')).join('');
+    expect(contains.every((snippet) => text.includes(snippet))).toBe(true);
+    expect(absent.every((snippet) => !text.includes(snippet))).toBe(true);
   });
 
   it('suppresses model notifications for cancelled subagent tasks while still terminating the task once', async () => {

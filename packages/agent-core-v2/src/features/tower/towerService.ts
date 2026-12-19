@@ -1,7 +1,5 @@
 import { isAbsolute, join, resolve } from 'node:path';
 
-import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
-
 import { ref, type LiveRef } from '#/_base/di/instantiation';
 import { Disposable, toDisposable } from '#/_base/di/lifecycle';
 import { type ISessionScopeHandle } from '#/_base/di/scope';
@@ -9,9 +7,9 @@ import { ILogService } from '#/_base/log/log';
 import { userCancellationReason } from '#/_base/utils/abort';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
-import { lastUserMessage, onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
+import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService, type LoopNotifyHandle } from '#/agent/loop/loop';
-import { ToolsSettled } from '#/agent/loop/turnOps';
+import { ToolsSettled, TurnEnded } from '#/agent/loop/turnOps';
 import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
 import { WarningIssued } from '#/agent/profile/profileOps';
 import { PromptSubmitted } from '#/agent/prompt/promptEvents';
@@ -243,28 +241,29 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
             this.wakeTurnBatch = this.inboxWakeLastNotified;
             this.consecutiveAutoWakes += 1;
           },
-          onEnded: (event, envelope) => {
-            if (this.agentCtx.agentId !== 'main') return;
-            if (envelope.agentId !== this.agentCtx.agentId) return;
-            if (event.turnId === this.wakeTurnId) {
-              this.wakeTurnId = undefined;
-              if (!this.wakeAbortedForUserPrompt) {
-                this.wakeTurnBatch = undefined;
-                this.settleWakeTurnOutcome(event);
-              }
-              return;
-            }
-            if (!this.wakeAbortedForUserPrompt) return;
-            if (this.loop === undefined || this.loop.snapshot().queue.length > 0) return;
-            this.wakeAbortedForUserPrompt = false;
-            const batch = this.wakeTurnBatch;
-            this.wakeTurnBatch = undefined;
-            if (batch !== undefined) this.requeueInboxWake(batch);
-            this.scheduleInboxWake();
-          },
         },
-        { fallbackMessage: () => lastUserMessage(this.loop.rawHistory()) },
       ),
+    );
+    this._register(
+      this.dispatcher.onDidDispatch(TurnEnded, (ended) => {
+        if (this.agentCtx.agentId !== 'main') return;
+        if (ended.agentId !== this.agentCtx.agentId) return;
+        if (ended.turnId === this.wakeTurnId) {
+          this.wakeTurnId = undefined;
+          if (!this.wakeAbortedForUserPrompt) {
+            this.wakeTurnBatch = undefined;
+            this.settleWakeTurnOutcome(ended);
+          }
+          return;
+        }
+        if (!this.wakeAbortedForUserPrompt) return;
+        if (this.loop === undefined || this.loop.snapshot().queue.length > 0) return;
+        this.wakeAbortedForUserPrompt = false;
+        const batch = this.wakeTurnBatch;
+        this.wakeTurnBatch = undefined;
+        if (batch !== undefined) this.requeueInboxWake(batch);
+        this.scheduleInboxWake();
+      }),
     );
     this._register(
       eventBus.subscribe(PromptSubmitted, (event) => {
@@ -843,14 +842,14 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     return this.wakePause !== undefined && Date.now() < this.wakePause.until;
   }
 
-  private settleWakeTurnOutcome(event: Extract<LoopEmitted, { type: 'turn.ended' }>): void {
+  private settleWakeTurnOutcome(ended: TurnEnded): void {
     if (!this.isActive) return;
-    if (event.outcome.type === 'done') {
+    if (ended.reason === 'completed') {
       this.clearWakePause();
       return;
     }
-    if (event.outcome.type !== 'failed') return;
-    const failure = readTowerWakeFailure(event.outcome.error);
+    if (ended.reason !== 'failed') return;
+    const failure = readTowerWakeFailure(ended.error);
     if (failure === undefined) return;
     this.consecutiveAutoWakes = Math.max(0, this.consecutiveAutoWakes - 1);
     let backoffMs: number;

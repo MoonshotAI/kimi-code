@@ -80,7 +80,7 @@ function makeContext(
 function ask(
   overrides: Partial<Extract<PermissionPolicyResult, { kind: 'ask' }>> = {},
 ): Extract<PermissionPolicyResult, { kind: 'ask' }> {
-  return { kind: 'ask', ...overrides };
+  return { kind: 'ask', reviewable: 'never', ...overrides };
 }
 
 describe('AgentToolApprovalService', () => {
@@ -558,24 +558,6 @@ describe('AgentToolApprovalService', () => {
           error: 'approval transport closed',
         }),
       );
-    });
-
-    it('folds resolveError continuations into the result instead of rethrowing', async () => {
-      useBroker(() => new Promise<ApprovalResponse>(() => {}));
-      const svc = make();
-      const controller = new AbortController();
-
-      const promise = svc.requestToolApproval(
-        makeContext('ExitPlanMode', {}, { signal: controller.signal }),
-        ask({ resolveError: () => ({ kind: 'deny', message: 'review unavailable' }) }),
-        'exit-plan-mode-review-ask',
-      );
-      controller.abort(new Error('approval transport closed'));
-
-      await expect(promise).resolves.toEqual({
-        kind: 'deny',
-        result: { output: 'review unavailable', isError: true },
-      });
     });
 
     it('rethrows user cancellations without telemetry or resolution events', async () => {

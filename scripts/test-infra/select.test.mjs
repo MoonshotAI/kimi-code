@@ -22,11 +22,18 @@ await test('selects the changed test layer, including test-specific metadata and
   for (const path of ['scripts/select-vitest-targets.mjs', 'vitest.config.ts', 'apps/desktop/tests/main/example.ts', 'pkg/__snapshots__/a.snap', 'test/fixtures/SKILL.md']) {
     assert.ok(select([path]), path);
   }
+  assert.ok(select(['.github/actions/setup-windows-test-bash/action.yml']));
   assert.equal(select(['packages/testkit/src/fixtures/home.ts']).native, true);
   assert.equal(select(['packages/testkit/test-fixtures/a.json']).model, true);
   assert.equal(select(['scripts/test-infra/select.mjs']).drivers, true);
   assert.equal(select(['apps/kimi-code/test/cli/login.test.ts']).fixtures, true);
   assert.equal(select(['.github/workflows/test-infra.yml']).fixtures, true);
+});
+
+await test('the image paste fixture runs on native platforms when its test changes', () => {
+  const selection = select(['apps/kimi-code/test/tui/components/editor/image-preview.test.ts']);
+  assert.ok(selection.fixtures && selection.native);
+  assert.equal(select(['apps/kimi-code/src/tui/components/editor/image-preview.ts']), null);
 });
 
 await test('only driver inputs and the five pilot actions need the browser probes', () => {
