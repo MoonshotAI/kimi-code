@@ -3,6 +3,8 @@ import { KapProcess } from '@moonshot-ai/testkit/kap';
 import { createFakeModel, fakeModelConfig, say, type FakeModel } from '@moonshot-ai/testkit/model';
 
 export interface Session {
+  readonly entry: string;
+  readonly emitted: ReadonlyMap<number, readonly number[]>;
   readonly home: TestHome;
   readonly server: KapProcess;
   readonly model: FakeModel;
@@ -12,17 +14,25 @@ export const current = kimiCliCommand('dist').entry;
 
 export async function withSession<T>(entry: string, run: (session: Session) => Promise<T>): Promise<T> {
   const home = await createTestHome('interaction');
-  const model = createFakeModel();
+  const emitted = new Map<number, number[]>();
+  const model = createFakeModel({
+    onStreamUnit(request, unit) {
+      const chunks = emitted.get(request.index) ?? [];
+      chunks[unit] = performance.now();
+      emitted.set(request.index, chunks);
+    },
+  });
   try {
     await model.listen();
     await writeKimiConfig(home.dataDir, fakeModelConfig(model));
     const server = await KapProcess.start({
       home,
+      env: { KIMI_CODE_PERSISTENCE_MINIDB_READMODEL: undefined },
       command: { entry },
       fetchStubs: [{ method: 'GET', url: 'https://models.dev/api.json', status: 404 }],
     });
     try {
-      const result = await run({ home, model, server });
+      const result = await run({ home, model, server, emitted, entry });
       model.verify();
       return result;
     } finally {
@@ -37,11 +47,15 @@ export async function withSession<T>(entry: string, run: (session: Session) => P
   }
 }
 
-export async function seed({ server, model }: Session, title: string, reply: string) {
-  const session = await server.createSession({ title });
+export async function appendTurn({ server, model }: Session, id: string, prompt: string, reply: string) {
   model.script(say(reply));
-  await server.prompt(session.id, title);
-  const end = await server.waitIdle(session.id);
+  await server.prompt(id, prompt);
+  const end = await server.waitIdle(id);
   if (end.last_turn_outcome !== 'completed') throw new Error('Failed to create a completed conversation');
+}
+
+export async function seed(product: Session, title: string, reply: string) {
+  const session = await product.server.createSession({ title });
+  await appendTurn(product, session.id, title, reply);
   return session.id;
 }

@@ -1,33 +1,72 @@
-import { chromium, type Page } from '@playwright/test';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { kimiCliEnv, kimiServiceStubs, NETWORK_GUARD_PRELOAD, networkGuardEnv, readNetworkViolations, until, TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
+import { _electron, chromium, type Page } from '@playwright/test';
 import { expect } from 'vitest';
 
 import type { Session } from './fixture';
+
+const offline = '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost';
 
 export function input(page: Page) {
   return page.getByRole('combobox', { name: 'Message input' });
 }
 
-export async function withWeb<T>({ server }: Session, run: (page: Page) => Promise<T>): Promise<T> {
-  const browser = await chromium.launch({
-    args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost', '--proxy-server=direct://'],
+async function interact<T>(page: Page, run: (page: Page) => Promise<T>) {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.name));
+  page.setDefaultTimeout(TIMEOUTS.server);
+  const skip = page.getByRole('button', { name: 'Skip', exact: true });
+  await skip.click();
+  await skip.waitFor({ state: 'hidden' });
+  await input(page).waitFor();
+  await page.bringToFront();
+  await page.waitForFunction(() => document.visibilityState === 'visible' && document.hasFocus());
+  const result = await run(page);
+  expect(errors).toEqual([]);
+  return result;
+}
+
+async function desktop<T>({ server, home, entry }: Session, run: (page: Page) => Promise<T>) {
+  const root = resolve(entry, '../../../desktop');
+  const log = join(home.root, 'desktop-network.log');
+  const app = await _electron.launch({
+    args: ['-r', fileURLToPath(NETWORK_GUARD_PRELOAD), '--disable-gpu', root, `--user-data-dir=${join(home.root, 'profile')}`,
+      '--lang=en-US', `--workspace=${home.workspace}`, offline],
+    cwd: home.workspace,
+    env: {
+      ...kimiCliEnv(home, {
+        KIMI_SERVER_URL: server.origin, KIMI_DESKTOP_E2E: '1', KIMI_DESKTOP_NO_SHELL_ENV: '1',
+        ELECTRON_RUN_AS_NODE: undefined, LANG: 'en_US.UTF-8',
+      }),
+      ...networkGuardEnv(log, kimiServiceStubs()),
+    },
+    timeout: TIMEOUTS.server,
   });
   try {
+    const page = await until('the desktop workspace', () => app.windows().find(window =>
+      window.url().startsWith('app://renderer/') && !/^app:\/\/renderer\/(browser-|screenshot|pin|capture-host)/.test(window.url())),
+    { timeoutMs: TIMEOUTS.server });
+    return await interact(page, run);
+  } finally {
+    await app.close();
+    expect(await readNetworkViolations(log)).toEqual([]);
+  }
+}
+
+export async function withRenderer<T>(session: Session, run: (page: Page) => Promise<T>): Promise<T> {
+  if (process.env['PERF_SURFACE'] === 'desktop') return desktop(session, run);
+  const { server } = session;
+  const browser = await chromium.launch({ args: [offline, '--proxy-server=direct://'] });
+  try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1180 }, locale: 'en-US' });
-    const errors: string[] = [];
-    page.on('pageerror', error => errors.push(error.name));
-    page.setDefaultTimeout(30_000);
     await page.route('**/*', route => {
       const url = new URL(route.request().url());
       return url.origin === server.origin || ['blob:', 'data:'].includes(url.protocol) ? route.continue() : route.abort();
     });
     await page.goto(`${server.origin}/#token=${server.token}`);
-    const skip = page.getByRole('button', { name: 'Skip', exact: true });
-    await skip.click();
-    await skip.waitFor({ state: 'hidden' });
-    await input(page).waitFor();
-    const result = await run(page);
-    expect(errors).toEqual([]);
-    return result;
+    return await interact(page, run);
   } finally {
     await browser.close();
   }

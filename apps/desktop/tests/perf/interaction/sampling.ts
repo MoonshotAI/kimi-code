@@ -22,7 +22,7 @@ export async function typeDraft(page: Page) {
   return keys;
 }
 
-export async function observe(page: Page) {
+export async function observe(page: Page, markers: string[] = []) {
   const samples = await Promise.all(Array.from({ length: 4 }, async () => {
     const before = performance.now();
     const now = await page.evaluate(() => performance.now());
@@ -30,7 +30,8 @@ export async function observe(page: Page) {
     return { offset: (before + after) / 2 - now, uncertainty: (after - before) / 2 };
   }));
   const clock = samples.toSorted((a, b) => a.uncertainty - b.uncertainty)[0]!;
-  const observer = await page.evaluateHandle((text) => {
+  const observer = await page.evaluateHandle(({ text, milestones }) => {
+    const output: number[] = [];
     const times: number[] = [];
     const keys: number[] = [];
     const loads: number[] = [];
@@ -52,6 +53,10 @@ export async function observe(page: Page) {
       const now = performance.now();
       maxGap = Math.max(maxGap, now - lastFrame);
       lastFrame = now;
+      if (output.length < milestones.length) {
+        const content = document.querySelector('.panes.chat-scroll')?.textContent ?? '';
+        while (output.length < milestones.length && content.includes(milestones[output.length]!)) output.push(now);
+      }
       const value = document.querySelector('[role="combobox"][aria-label="Message input"]')?.textContent ?? '';
       while (times.length < text.length && value.startsWith(text.slice(0, times.length + 1))) times.push(now);
       token = requestAnimationFrame(frame);
@@ -64,9 +69,9 @@ export async function observe(page: Page) {
       document.removeEventListener('load', loaded, true);
       cancelAnimationFrame(token);
       tasks?.disconnect();
-      return { times, keys, loads, maxGap, longestTask: tasks ? Math.max(0, ...longTasks) : null, visible: document.visibilityState };
+      return { times, output, keys, loads, maxGap, longestTask: tasks ? Math.max(0, ...longTasks) : null, visible: document.visibilityState };
     };
-  }, draft);
+  }, { text: draft, milestones: markers });
   return async (strokes: Awaited<ReturnType<typeof typeDraft>>) => {
     await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     const snapshot = await observer.evaluate(stop => stop());
@@ -74,12 +79,14 @@ export async function observe(page: Page) {
     expect(snapshot.visible).toBe('visible');
     expect(snapshot.keys).toHaveLength(draft.length);
     expect(snapshot.times).toHaveLength(draft.length);
+    expect(snapshot.output).toHaveLength(markers.length);
     const keys = strokes.map(({ sent, due, done }, index) => {
       const frame = snapshot.times[index]! + clock.offset;
       return { sent, late: sent - due, roundTrip: done - sent, feedback: frame - sent, scheduled: frame - due };
     });
     return {
       keys, maxGap: snapshot.maxGap, longestTask: snapshot.longestTask, uncertainty: clock.uncertainty,
+      output: snapshot.output.map(t => t + clock.offset),
       loads: snapshot.loads.map(t => t + clock.offset),
       worst: Math.max(...keys.map(k => k.feedback)),
     };

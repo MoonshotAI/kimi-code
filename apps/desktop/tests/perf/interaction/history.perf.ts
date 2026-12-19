@@ -1,13 +1,10 @@
-import { mkdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
-
 import { say } from '@moonshot-ai/testkit/model';
 import { expect, it } from 'vitest';
 
-import { input, withWeb } from './browser';
-import { compare, orders } from './compare';
-import { current, seed, withSession } from './fixture';
+import { input, withRenderer } from './browser';
+import { seed, withSession } from './fixture';
 import { imageCount, lastLine, review, screenshots } from './images';
+import { paired } from './paired';
 import { draft, observe, typeDraft } from './sampling';
 
 async function measure(entry: string, files: Buffer[]) {
@@ -16,7 +13,7 @@ async function measure(entry: string, files: Buffer[]) {
     const id = await review(session, files);
     await seed(session, 'Check project', 'Welcome note.');
     await server.restart();
-    return withWeb(session, async page => {
+    return withRenderer(session, async page => {
       const welcome = page.getByText('Welcome note.', { exact: true }).first();
       if (!(await welcome.isVisible())) await page.getByText('Check project', { exact: true }).first().click();
       await welcome.waitFor();
@@ -49,30 +46,35 @@ async function measure(entry: string, files: Buffer[]) {
       expect(requests[0]!.texts('assistant').some(value => value.includes(lastLine))).toBe(true);
       expect(await server.turns(id)).toHaveLength(2);
       const overlap = sample.keys.filter(key => key.sent + key.feedback >= reads[0]! && key.sent < sample.loads.at(-1)!).length;
-      return { ...sample, overlap, first: sample.keys[0]!.sent + sample.keys[0]!.feedback - open };
+      return {
+        durations: {
+          first: sample.keys[0]!.sent + sample.keys[0]!.feedback - open,
+          feedback: sample.worst,
+          frame: sample.maxGap,
+          loaded: sample.loads.at(-1)! - open,
+        },
+        details: { ...sample, overlap },
+      };
     });
   });
 }
 
 it('shows the draft while a conversation loads seven screenshots and sends it once', async () => {
-  const reference = process.env['PERF_REFERENCE_ENTRY'] ?? current;
-  const candidate = process.env['PERF_CANDIDATE_ENTRY'] ?? current;
-  const entries = { reference, candidate };
   const files = screenshots(true);
-  const dir = process.env['PERF_SAMPLES_DIR'];
-  if (dir) await mkdir(dir, { recursive: true });
-  const pairs = [];
-  for (const sides of orders) {
-    const pair = { reference: 0, candidate: 0 };
-    for (const side of sides) {
-      const sample = await measure(entries[side], files);
-      if (dir) await writeFile(join(dir, `history-${pairs.length}-${side}.json`), JSON.stringify(sample));
-      process.stdout.write(`history ${side} overlap=${sample.overlap} first=${sample.first} worst=${sample.worst} frame=${sample.maxGap}\n`);
-      pair[side] = sample.worst;
+  const warm = new Set<string>();
+  await paired('history', {
+    first: { extraMs: 250, ratio: 1.5 },
+    feedback: { extraMs: 150, ratio: 1.5 },
+    frame: { extraMs: 250, ratio: 1.5 },
+    loaded: { extraMs: 500, ratio: 1.5 },
+  }, async (entry, side) => {
+    if (!warm.has(side)) {
+      const light = await measure(entry, screenshots(false));
+      process.stdout.write(`history light ${side} ${JSON.stringify(light.durations)}\n`);
+      warm.add(side);
     }
-    pairs.push(pair);
-  }
-  const result = compare(pairs, { extraMs: 150, ratio: 1.5 });
-  process.stdout.write(`paired ${JSON.stringify(result)}\n`);
-  if (dir) await writeFile(join(dir, 'history.json'), JSON.stringify({ pairs, result }));
+    const sample = await measure(entry, files);
+    if (!sample.details.overlap) throw new Error('No key overlapped image loading. Inspect first input and load completion before comparing.');
+    return sample;
+  });
 });

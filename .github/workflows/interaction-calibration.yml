@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        control: [same-a, same-b, old-images]
+        control: [web, desktop, terminal, old-images, same-images]
     runs-on: ubuntu-latest
     timeout-minutes: 17
     steps:
@@ -31,16 +31,39 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @moonshot-ai/kimi-code run build
       - run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium --only-shell
+      - if: matrix.control == 'desktop'
+        run: |
+          pnpm --filter kimi-code-app run build
+          bash scripts/test-infra/install-desktop-deps.sh
+          pnpm --filter kimi-code-app exec node -e "require('electron')"
       - if: matrix.control == 'old-images'
         run: |
           npm install --prefix "$RUNNER_TEMP/slow" --ignore-scripts --no-audit --no-fund @moonshot-ai/kimi-code@2.10.1
           echo "PERF_CANDIDATE_ENTRY=$RUNNER_TEMP/slow/node_modules/@moonshot-ai/kimi-code/dist/main.mjs" >> "$GITHUB_ENV"
-      - name: Compare time from key dispatch to draft feedback
+      - name: Check the interaction probes
         run: |
           git rev-parse HEAD
           export PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright"
-          pnpm exec vitest run --config apps/desktop/tests/perf/interaction/vitest.config.ts history
+          run_suite() {
+            pnpm exec vitest run --config apps/desktop/tests/perf/interaction/vitest.config.ts "$@"
+          }
+          case "$CONTROL" in
+            web) run_suite stream reading background ;;
+            desktop)
+              export PERF_SURFACE=desktop
+              xvfb-run --auto-servernum --server-args="-screen 0 1600x1200x24" pnpm exec vitest run --config apps/desktop/tests/perf/interaction/vitest.config.ts history stream reading ;;
+            terminal) run_suite terminal ;;
+            same-images) run_suite history ;;
+            old-images)
+              export PERF_MODE=compare PERF_REFERENCE_ENTRY="$PWD/apps/kimi-code/dist/main.mjs"
+              status=0
+              run_suite history || status=$?
+              test "$status" -eq 1
+              node -e "const rows = require(process.env.PERF_SAMPLES_DIR + '/history.json').results; if (!rows.some(r => r.key === 'feedback' && r.result.suspect)) process.exit(1)" ;;
+          esac
         env:
+          CONTROL: ${{ matrix.control }}
+          PERF_MODE: self
           PERF_SAMPLES_DIR: ${{ runner.temp }}/samples
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
