@@ -108,6 +108,13 @@ import { createAuthTokenService, type IAuthTokenService } from './services/auth/
 import { createCredentialValidator } from './services/auth/credentials';
 import { resolvePasswordHash } from './services/auth/password';
 import { createTokenStore } from './services/auth/tokenStore';
+import {
+  createHostSessions,
+  registerHostExtension,
+  type HostExtension,
+  type HostDisposable,
+  type HostSessions,
+} from './hostExtension';
 
 export interface ServerHostIdentity extends KimiHostIdentity {
   readonly displayName?: string;
@@ -147,12 +154,15 @@ export interface ServerStartOptions {
   readonly managedBy?: string;
   readonly managedIdleExitMs?: number;
   readonly feedbackProxy?: FeedbackProxyResolver;
+  readonly hostExtension?: HostExtension;
 }
 
 export interface RunningServer {
   readonly app: FastifyInstance;
   readonly core: Scope;
   readonly connectionRegistry: IConnectionRegistry;
+  readonly sessions: HostSessions;
+  registerHostExtension(extension: HostExtension): HostDisposable;
   readonly authTokenService: IAuthTokenService;
   readonly hostBridges: HostBridgeManager;
   readonly host: string;
@@ -252,6 +262,20 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     },
     [...logSeed(logging), ...(opts.seeds ?? [])],
   );
+  const hostSessions = createHostSessions(core);
+  const hostExtensions = new Set<HostDisposable>();
+  const registerExtension = (extension: HostExtension): HostDisposable => {
+    const registration = registerHostExtension(core, extension, hostSessions);
+    const disposable = {
+      dispose: () => {
+        registration.dispose();
+        hostExtensions.delete(disposable);
+      },
+    };
+    hostExtensions.add(disposable);
+    return disposable;
+  };
+  if (opts.hostExtension !== undefined) registerExtension(opts.hostExtension);
   const featureManager = core.accessor.get(IFeatureManager);
   for (const feature of opts.features ?? []) featureManager.provideUnit(feature);
   const environments = core.accessor.get(IEnvironmentService);
@@ -408,6 +432,15 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   const appendLogStore = core.accessor.get(IAppendLogStore);
 
   const close = async (): Promise<void> => {
+    const disposalErrors: unknown[] = [];
+    for (const extension of hostExtensions) {
+      try {
+        extension.dispose();
+      } catch (error) {
+        disposalErrors.push(error);
+      }
+    }
+    hostExtensions.clear();
     await rpcServer?.close();
     configChangedPublisher.close();
     await remoteControlManager.close();
@@ -456,6 +489,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
         process.off('uncaughtException', onUncaughtException);
       }
     }
+    if (disposalErrors.length > 0) throw new AggregateError(disposalErrors, 'Host extension disposal failed');
   };
 
   const connectionRegistry = new ConnectionRegistry();
@@ -753,7 +787,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   process.on('unhandledRejection', onUnhandledRejection);
   process.on('uncaughtException', onUncaughtException);
 
-  return { app, core, connectionRegistry, authTokenService, hostBridges, host, port: boundPort, close };
+  return { app, core, connectionRegistry, sessions: hostSessions, registerHostExtension: registerExtension, authTokenService, hostBridges, host, port: boundPort, close };
 }
 
 export const PORT_RETRY_LIMIT = 100;
