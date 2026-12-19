@@ -84,6 +84,8 @@ Sessions created or restored with Plan mode active report Plan in both mode pick
 | `elicitation/create` | Yes | Ask-user questions go through the native form when the client advertises `elicitation.form`; RPC failures fall back to `session/request_permission` |
 | `elicitation/complete` | No | |
 
+If the editor returns an error or an unrecognized option during tool approval, Kimi Code reports an approval failure. It skips the tool and saves no session permission. The [PermissionResult hook](../customization/hooks.md) receives `decision: "error"`. If plan approval fails, the turn ends and Plan mode stays active.
+
 ### Extension methods
 
 | Method | Implemented | Description |

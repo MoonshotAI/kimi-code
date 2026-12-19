@@ -30,3 +30,8 @@ export interface ApprovalResponse {
   readonly feedback?: string;
   readonly selectedLabel?: string;
 }
+
+/** An unavailable approval is not a decision and must never enter session permission rules. */
+export type ApprovalResult =
+  | ApprovalResponse
+  | { readonly decision: 'error'; readonly error: 'request_failed' | 'invalid_option' };

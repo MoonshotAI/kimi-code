@@ -5,6 +5,7 @@
     {"file": "account/signs-out-and-back-in-and-keeps-the-conversation.spec.ts", "features": ["02", "K020", "K091", "K092", "T37", "T38"]},
     {"file": "agents/background-agent-conversations-open-from-the-dock-and-after-restart.spec.ts", "features": ["38", "47", "K032", "K046", "K152", "L18"]},
     {"file": "agents/background-agents-run-side-by-side-and-report-back.spec.ts", "features": ["32", "47", "125", "K104", "L06", "L18", "T57", "T67"]},
+    {"file": "agents/editor-stops-parallel-agents.spec.ts", "features": ["A17", "L18"]},
     {"file": "agents/extra-agent-directory-selects-the-helper.spec.ts", "features": ["G09"]},
     {"file": "agents/swarm-card-shows-each-member-while-it-runs.spec.ts", "features": ["50", "K152", "L19"]},
     {"file": "approval/terminal-permission-shortcuts.spec.ts", "features": ["T01", "T02"]},

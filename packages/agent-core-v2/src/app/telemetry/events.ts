@@ -256,6 +256,7 @@ export interface PlanSubmittedEvent {
 
 export interface PlanResolvedEvent {
   outcome:
+    | 'error'
     | 'approved'
     | 'dismissed'
     | 'rejected_and_exited'
