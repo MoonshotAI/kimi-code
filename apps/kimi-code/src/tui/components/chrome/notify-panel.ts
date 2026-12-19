@@ -1,3 +1,5 @@
+import { stripVTControlCharacters } from 'node:util';
+
 import {
   Key,
   matchesKey,
@@ -8,15 +10,18 @@ import {
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
+import { Box, Span, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
 
 import { Markdown } from '#/tui/components/markdown/markdown';
 
 import { MAIN_AGENT_ID } from '#/tui/constant/kimi-tui';
 import { UPDATES_PROMPT_FOLD_SCREEN_ROWS } from '#/tui/constant/rendering';
-import { currentTheme } from '#/tui/theme';
+import { currentTheme, type ColorToken } from '#/tui/theme';
 import { createMarkdownTheme } from '#/tui/theme/pi-tui-theme';
 import { createMarkdownOptions } from '#/tui/utils/markdown-options';
 
+import { singleLine, span } from '../dialogs/dialog-elements';
+import { ElementButtons } from '../dialogs/element-button';
 import { normalizeCapsLockedCtrl } from '../editor/custom-editor';
 
 import { DockSection, type DockLayout, type DockPart } from './dock-section';
@@ -57,7 +62,8 @@ type HeadAction =
 
 interface HeadSegment {
   readonly text: string;
-  readonly style: (text: string) => string;
+  readonly color: ColorToken;
+  readonly bold?: boolean;
   readonly action?: HeadAction;
 }
 
@@ -67,7 +73,13 @@ interface HitTarget {
   readonly action: HeadAction;
 }
 
+interface HeadElements {
+  readonly box: Box;
+  key: string;
+}
+
 const BODY_INDENT = '  ';
+const EXPAND: HeadAction = { kind: 'expand' };
 
 export class NotifyPanelComponent extends DockSection implements Focusable {
   private readonly channels: NotifyChannel[] = [];
@@ -79,6 +91,8 @@ export class NotifyPanelComponent extends DockSection implements Focusable {
   private promptPending = false;
   private screenRows: (() => number) | undefined;
   private hitTargets: readonly HitTarget[] = [];
+  private readonly buttons = new ElementButtons();
+  private head: HeadElements | undefined;
   onReturnFocus: ((key: string | undefined) => void) | undefined;
 
   constructor(layout?: NotifyPanelLayout) {
@@ -285,10 +299,81 @@ export class NotifyPanelComponent extends DockSection implements Focusable {
     return [this.paintSegments(segments, width)];
   }
 
+  override consumeOverflowChange(): boolean {
+    const changed = super.consumeOverflowChange();
+    this.syncHead();
+    return changed;
+  }
+
+  protected override partElement(part: DockPart): (() => Box) | undefined {
+    if (part !== 'head' || this.layout === undefined) return undefined;
+    return () => this.ensureHead().box;
+  }
+
+  private ensureHead(): HeadElements {
+    if (this.head !== undefined) return this.head;
+    const box = new Box();
+    Object.assign(box.style, { height: 1, userSelect: 'none' });
+    this.head = { box, key: '' };
+    this.syncHead();
+    return this.head;
+  }
+
+  private syncHead(): void {
+    const { head } = this;
+    if (head === undefined) return;
+    const width = head.box.getBoundingClientRect().width;
+    const folded = this.isFolded();
+    const segments =
+      this.channels.length === 0 || width <= 0
+        ? []
+        : folded
+          ? this.stubSegments(width)
+          : this.headSegments(width);
+    const key = `${String(this.channels.length)} ${String(width)} ${String(folded)}\n${segments
+      .map((segment) => `${segment.text}\t${segment.color}\t${String(segment.bold === true)}\t${actionKey(segment.action)}`)
+      .join('\n')}`;
+    if (key === head.key) return;
+    head.key = key;
+    head.box.hidden = this.channels.length === 0;
+    this.buttons.clear();
+    if (folded) {
+      const stub = singleLine('');
+      stub.append(...segments.flatMap(segmentSpans));
+      const targets = hitTargetsOf(segments, width);
+      this.buttons.set('stub', stub, (event) => {
+        const column = event.screenX - stub.getBoundingClientRect().x;
+        const target = targets.find((hit) => column >= hit.from && column < hit.to);
+        return this.runAction(target?.action ?? EXPAND) ? { focus: true } : undefined;
+      });
+      head.box.replaceChildren(stub);
+      return;
+    }
+    const row = new Box();
+    row.style.flexDirection = 'row';
+    for (const [index, run] of runsOf(segments).entries()) {
+      const block = new TextBlock('');
+      Object.assign(block.style, { textWrap: 'nowrap', flexShrink: 0 });
+      block.append(...run.flatMap(segmentSpans));
+      row.append(block);
+      const action = run[0]!.action;
+      if (action === undefined) continue;
+      this.buttons.set(`${String(index)} ${actionKey(action)}`, block, () =>
+        this.runAction(action) ? { focus: true } : undefined,
+      );
+    }
+    head.box.replaceChildren(row);
+  }
+
   protected override handlePartMouse(
     part: DockPart,
     event: TuiMouseEvent,
   ): TuiMouseEventResult | undefined {
+    if (this.head?.box.isConnected === true) {
+      const result = this.buttons.handleMouse(event);
+      if (result !== undefined) return result;
+      return event.button === 'left' && event.type === 'click' ? { handled: true, focus: true } : undefined;
+    }
     if (event.button !== 'left') return undefined;
     const target =
       part === 'head' && event.y === 0
@@ -351,37 +436,34 @@ export class NotifyPanelComponent extends DockSection implements Focusable {
   }
 
   private paintSegments(segments: readonly HeadSegment[], width: number): string {
-    const targets: HitTarget[] = [];
-    let x = 0;
-    let line = '';
-    for (const segment of segments) {
-      const segmentWidth = visibleWidth(segment.text);
-      line += segment.style(segment.text);
-      if (segment.action !== undefined) {
-        targets.push({ from: x, to: x + segmentWidth, action: segment.action });
-      }
-      x += segmentWidth;
-    }
-    this.hitTargets = targets.filter((target) => target.to <= width);
-    return truncateToWidth(line, width);
+    this.hitTargets = hitTargetsOf(segments, width);
+    return truncateToWidth(
+      segments
+        .map((segment) =>
+          segment.bold === true
+            ? currentTheme.boldFg(segment.color, segment.text)
+            : currentTheme.fg(segment.color, segment.text),
+        )
+        .join(''),
+      width,
+    );
   }
 
   private headSegments(width: number): HeadSegment[] {
-    const rule = (text: string) => currentTheme.fg(this.hasFocus ? 'primary' : 'border', text);
-    const dim = (text: string) => currentTheme.fg('textDim', text);
+    const ruleColor: ColorToken = this.hasFocus ? 'primary' : 'border';
     const ch = this.activeChannel();
     const label = (tabs: HeadSegment[], hint: string): HeadSegment[] => {
-      const segments: HeadSegment[] = [{ text: '─ ', style: rule }, ...tabs];
-      if (hint.length > 0) segments.push({ text: ` · ${hint}`, style: dim });
-      segments.push({ text: ' ', style: rule });
+      const segments: HeadSegment[] = [{ text: '─ ', color: ruleColor }, ...tabs];
+      if (hint.length > 0) segments.push({ text: ` · ${hint}`, color: 'textDim' });
+      segments.push({ text: ' ', color: ruleColor });
       return segments;
     };
     const leave = (text: string): HeadSegment[] => {
       if (!this.hasFocus && !this.keptOpen) return [];
       return [
-        { text: ' ', style: rule },
-        { text: this.hasFocus ? text : 'close', style: dim, action: { kind: 'close' } },
-        { text: ' ─', style: rule },
+        { text: ' ', color: ruleColor },
+        { text: this.hasFocus ? text : 'close', color: 'textDim', action: { kind: 'close' } },
+        { text: ' ─', color: ruleColor },
       ];
     };
     const focusedHints: string[] = [];
@@ -397,32 +479,31 @@ export class NotifyPanelComponent extends DockSection implements Focusable {
     ];
     for (const [left, right] of candidates) {
       const fill = width - segmentsWidth(left) - segmentsWidth(right);
-      if (fill >= 1) return [...left, { text: '─'.repeat(fill), style: rule }, ...right];
+      if (fill >= 1) return [...left, { text: '─'.repeat(fill), color: ruleColor }, ...right];
     }
-    return [{ text: '─'.repeat(width), style: rule }];
+    return [{ text: '─'.repeat(width), color: ruleColor }];
   }
 
   private stubSegments(width: number): HeadSegment[] {
-    const dim = (text: string) => currentTheme.fg('textDim', text);
-    const expand: HeadAction = { kind: 'expand' };
-    const marker: HeadSegment = {
-      text: ' ▸ ',
-      style: (text) => currentTheme.fg('primary', text),
-      action: expand,
-    };
+    const marker: HeadSegment = { text: ' ▸ ', color: 'primary', action: EXPAND };
     const total = this.channels.reduce((sum, ch) => sum + ch.entries.length, 0);
     const count = `${String(total)} ${total === 1 ? 'update' : 'updates'}`;
-    const tail: HeadSegment = { text: ' · ctrl+n to expand', style: dim, action: expand };
-    const head = [marker, ...this.tabSegments(), { text: ` · ${count}`, style: dim, action: expand }];
+    const tail: HeadSegment = { text: ' · ctrl+n to expand', color: 'textDim', action: EXPAND };
+    const head: HeadSegment[] = [
+      marker,
+      ...this.tabSegments(),
+      { text: ` · ${count}`, color: 'textDim', action: EXPAND },
+    ];
     const preview = this.previewText(this.currentEntry());
     if (preview !== undefined) {
       const budget = width - segmentsWidth(head) - segmentsWidth([tail]) - 3;
       if (budget >= 12) {
-        return [...head, { text: ` · ${truncateToWidth(preview, budget)}`, style: dim, action: expand }, tail];
+        const text = ` · ${truncateToWidth(preview, budget)}`;
+        return [...head, { text, color: 'textDim', action: EXPAND }, tail];
       }
     }
     if (segmentsWidth(head) + segmentsWidth([tail]) <= width) return [...head, tail];
-    return [marker, { text: `${count} · ctrl+n to expand`, style: dim, action: expand }];
+    return [marker, { text: `${count} · ctrl+n to expand`, color: 'textDim', action: EXPAND }];
   }
 
   private tabSegments(
@@ -430,43 +511,35 @@ export class NotifyPanelComponent extends DockSection implements Focusable {
     channels: readonly NotifyChannel[] = this.channels,
   ): HeadSegment[] {
     const segments: HeadSegment[] = [];
+    const strong: ColorToken = this.hasFocus ? 'primary' : 'textDim';
     for (const [index, channel] of channels.entries()) {
-      if (index > 0) segments.push({ text: ' · ', style: (text) => currentTheme.fg('textDim', text) });
+      if (index > 0) segments.push({ text: ' · ', color: 'textDim' });
       const active = channel.key === this.activeKey;
-      segments.push(this.tabSegment(channel, active));
+      segments.push(...this.tabSegment(channel, active));
       if (withPager && active && channel.entries.length > 1) {
-        const strong = (text: string) =>
-          this.hasFocus ? currentTheme.boldFg('primary', text) : currentTheme.boldFg('textDim', text);
         segments.push(
-          { text: ' ', style: strong },
-          { text: '<', style: strong, action: { kind: 'prev' } },
-          { text: ` ${String(channel.page + 1)}/${String(channel.entries.length)} `, style: strong },
-          { text: '>', style: strong, action: { kind: 'next' } },
+          { text: ' ', color: strong, bold: true },
+          { text: '<', color: strong, bold: true, action: { kind: 'prev' } },
+          {
+            text: ` ${String(channel.page + 1)}/${String(channel.entries.length)} `,
+            color: strong,
+            bold: true,
+          },
+          { text: '>', color: strong, bold: true, action: { kind: 'next' } },
         );
       }
     }
     return segments;
   }
 
-  private tabSegment(channel: NotifyChannel, active: boolean): HeadSegment {
+  private tabSegment(channel: NotifyChannel, active: boolean): HeadSegment[] {
     const action: HeadAction = { kind: 'channel', key: channel.key };
     if (active) {
-      return {
-        text: channel.label,
-        style: (text) =>
-          this.hasFocus ? currentTheme.boldFg('primary', text) : currentTheme.boldFg('textDim', text),
-        action,
-      };
+      return [{ text: channel.label, color: this.hasFocus ? 'primary' : 'textDim', bold: true, action }];
     }
-    if (channel.unreadIds.size === 0) {
-      return { text: channel.label, style: (text) => currentTheme.fg('textDim', text), action };
-    }
-    return {
-      text: `${channel.label}●`,
-      style: (text) =>
-        currentTheme.fg('textDim', text.slice(0, -1)) + currentTheme.fg('primary', '●'),
-      action,
-    };
+    const label: HeadSegment = { text: channel.label, color: 'textDim', action };
+    if (channel.unreadIds.size === 0) return [label];
+    return [label, { text: '●', color: 'primary', action }];
   }
 
   private previewText(entry: NotifyEntry): string | undefined {
@@ -522,4 +595,37 @@ export class NotifyPanelComponent extends DockSection implements Focusable {
 
 function segmentsWidth(segments: readonly HeadSegment[]): number {
   return segments.reduce((sum, segment) => sum + visibleWidth(segment.text), 0);
+}
+
+function hitTargetsOf(segments: readonly HeadSegment[], width: number): HitTarget[] {
+  const targets: HitTarget[] = [];
+  let x = 0;
+  for (const segment of segments) {
+    const segmentWidth = visibleWidth(segment.text);
+    if (segment.action !== undefined) targets.push({ from: x, to: x + segmentWidth, action: segment.action });
+    x += segmentWidth;
+  }
+  return targets.filter((target) => target.to <= width);
+}
+
+function actionKey(action: HeadAction | undefined): string {
+  if (action === undefined) return '';
+  return action.kind === 'channel' ? `channel ${action.key}` : action.kind;
+}
+
+function runsOf(segments: readonly HeadSegment[]): HeadSegment[][] {
+  const runs: HeadSegment[][] = [];
+  for (const segment of segments) {
+    const last = runs.at(-1);
+    if (last !== undefined && actionKey(last[0]!.action) === actionKey(segment.action)) last.push(segment);
+    else runs.push([segment]);
+  }
+  return runs;
+}
+
+function segmentSpans(segment: HeadSegment): Span[] {
+  const style = { color: themeColor(segment.color), bold: segment.bold === true };
+  const reset = segment.text.indexOf('\u001B[0m');
+  if (reset < 0) return [span(segment.text, style)];
+  return [span(segment.text.slice(0, reset), style), new Span(stripVTControlCharacters(segment.text.slice(reset)))];
 }
