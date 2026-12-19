@@ -12,8 +12,6 @@ on:
         type: choice
         options: [daily, web, desktop, sessions, macos, windows, all]
         default: daily
-  pull_request:
-    types: [opened, synchronize, reopened]
 
 permissions:
   contents: read
@@ -24,7 +22,6 @@ env:
 jobs:
   plan:
     name: Performance plan
-    if: github.event_name != 'pull_request' || (github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/interaction-performance')
     runs-on: ubuntu-latest
     timeout-minutes: 3
     outputs:
@@ -40,7 +37,7 @@ jobs:
           package-manager-cache: false
       - id: plan
         env:
-          PROFILE: ${{ github.event_name == 'pull_request' && 'all' || inputs.profile || 'scheduled' }}
+          PROFILE: ${{ inputs.profile || 'scheduled' }}
           DAY: ${{ inputs.day || '0' }}
         run: node scripts/interaction-perf.mjs plan "$PROFILE" "$DAY"
 
@@ -134,6 +131,7 @@ jobs:
         env:
           FILES: ${{ matrix.files }}
           PERF_MODE: compare
+          PERF_PROFILE: ${{ matrix.name }}
           PERF_SAMPLES_DIR: ${{ runner.temp }}/interaction
           PERF_METRICS_DIR: ${{ runner.temp }}/nightly-metrics
           NIGHTLY_RESULTS_FILE: ${{ runner.temp }}/e2e-results/interaction.json
@@ -168,4 +166,5 @@ jobs:
         with:
           name: interaction-samples-${{ matrix.name }}
           path: ${{ runner.temp }}/interaction
+          if-no-files-found: error
           retention-days: 7

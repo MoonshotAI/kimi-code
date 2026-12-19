@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 
 import { PerfReport } from '../../../../../tests/scenarios/support/perf-metrics';
 import { median } from '../../../../../tests/scenarios/support/perf-stats';
@@ -22,9 +22,14 @@ async function save(name: string, value: unknown) {
   await writeFile(join(samples, `${name}.json`), JSON.stringify(value));
 }
 
-async function fingerprint(entry: string) {
+async function fingerprint(entry: string, surface: string) {
   if (!isAbsolute(entry)) throw new Error('Use an absolute path to a built CLI');
-  return createHash('sha256').update(await readFile(entry)).digest('hex');
+  const assets = [entry];
+  if (surface === 'web') assets.push(resolve(entry, '../../web-dist/index.html'));
+  if (surface === 'desktop') assets.push(resolve(entry, '../../../desktop/desktop-dist/index.html'), resolve(entry, '../../../desktop/out/main.cjs'));
+  const hash = createHash('sha256');
+  for (const bytes of await Promise.all(assets.map(file => readFile(file)))) hash.update(bytes);
+  return hash.digest('hex');
 }
 
 export async function paired(name: string, limits: Readonly<Record<string, Limit>>, measure: (entry: string, side: Side) => Promise<Sample>) {
@@ -41,14 +46,19 @@ export async function paired(name: string, limits: Readonly<Record<string, Limit
   if (mode !== 'compare' && mode !== 'self') throw new Error(`Unknown PERF_MODE: ${mode}`);
   if (mode === 'compare' && !reference) throw new Error('Set PERF_REFERENCE_ENTRY or explicitly choose PERF_MODE=self');
   const entries = { reference: mode === 'self' ? candidate : reference!, candidate };
-  const hashes = { reference: await fingerprint(entries.reference), candidate: await fingerprint(candidate) };
+  const surface = ['terminal', 'editor', 'long'].includes(name) ? name : process.env['PERF_SURFACE'] ?? 'web';
+  const [baseHash, headHash] = await Promise.all([fingerprint(entries.reference, surface), fingerprint(candidate, surface)]);
+  const hashes = { reference: baseHash, candidate: headHash };
+  const identity = { hashes, surface, name, commit: process.env['GITHUB_SHA'], run: process.env['GITHUB_RUN_ID'], attempt: process.env['GITHUB_RUN_ATTEMPT'], node: process.version, platform: process.platform };
   const metrics = new PerfReport(`interaction-${name}`);
   const measurements = { reference: [] as Sample[], candidate: [] as Sample[] };
   const keys = Object.keys(limits);
   for (const [index, order] of orders.entries()) {
     for (const side of order) {
+      const file = `${name}-${index}-${side}`;
+      await save(file, { ...identity, index, side, status: 'started' });
       const sample = await measure(entries[side], side);
-      await save(`${name}-${index}-${side}`, { name, index, side, hashes, sample });
+      await save(file, { ...identity, index, side, status: 'measured', sample });
       process.stdout.write(`${name} ${index + 1} ${side} ${JSON.stringify(sample.durations)}\n`);
       for (const key of keys) {
         const value = sample.durations[key];
@@ -59,10 +69,9 @@ export async function paired(name: string, limits: Readonly<Record<string, Limit
   }
   const results = [];
   const alerts = [];
-  const surface = ['terminal', 'editor', 'long'].includes(name) ? name : process.env['PERF_SURFACE'] ?? 'web';
   const labels = {
     mode, reference: hashes.reference, candidate: hashes.candidate,
-    profile: process.env['PROFILE'] ?? 'local', surface,
+    profile: process.env['PERF_PROFILE'] ?? 'local', surface,
     rule: '1', pairs: String(orders.length),
   };
   for (const key of keys) {
@@ -94,7 +103,7 @@ export async function paired(name: string, limits: Readonly<Record<string, Limit
       kind: 'count', unit: counter.split('_').at(-1)!, labels,
     });
   }
-  await save(name, { hashes, mode, results, labels });
+  await save(name, { ...identity, mode, results, labels });
   await metrics.write();
   if (alerts.length) throw new Error(`Possible slowdown in ${name}: ${alerts.join(', ')}. Repeat on a clean runner.`);
 }

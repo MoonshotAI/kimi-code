@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { checkMeasurements, indicators, interactionJobs } from './interaction-perf.mjs';
+import { scorecard, scorecardMarkdown } from './nightly-scorecard.mjs';
+import { checkMeasurements, indicators, interactionJobs, interactionProblems, interactionSummary } from './interaction-evidence.mjs';
 
 await test('runs the daily comparison on every UTC day and covers all profiles in any week', () => {
   const names = offset => Array.from({ length: 7 }, (_, index) => interactionJobs(offset + index));
@@ -17,7 +18,7 @@ await test('runs the daily comparison on every UTC day and covers all profiles i
 await test('requires unskipped results and current measurements even for a successful performance job', () => {
   const results = {
     suite: 'perf', platform: 'linux', status: 'passed',
-    files: ['stream', 'terminal'].map(name => ({ file: name + '.perf.ts', project: 'interaction-perf', passed: 1, failed: 0, skipped: 0 })),
+    files: ['stream', 'terminal'].map(name => ({ file: name + '.perf.ts', project: 'interaction-perf-daily', passed: 1, failed: 0, skipped: 0 })),
   };
   const documents = ['stream', 'terminal'].map(name => ({
     source: 'perf', platform: 'linux', commit: 'today',
@@ -29,6 +30,27 @@ await test('requires unskipped results and current measurements even for a succe
   }));
   const verify = () => checkMeasurements('daily', 'today', results, { documents, problems: [] }, 'linux');
   assert.equal(verify().length, indicators.stream.length + indicators.terminal.length);
+  const record = {
+    run: { sha: 'today' }, jobs: [{ name: 'Performance (interaction) / Performance (daily)', conclusion: 'success' }],
+    results: [{ ...results, source: 'e2e-results-interaction-daily' }],
+  };
+  assert.deepEqual(interactionProblems(record, documents), []);
+  assert.match(interactionProblems(record, documents.slice(1))[0], /stream/);
+  assert.match(interactionProblems({ ...record, results: [] }, documents)[0], /daily/);
+  const summary = interactionSummary(documents.flatMap(doc => doc.metrics)).join(' ');
+  assert.match(summary, /疑似回归 无/);
+  assert.match(summary, /stream.dispatch 1\/4/);
+  const completed = {
+    ...record,
+    run: { ...record.run, id: 1, createdAt: '2026-12-19T20:07:00Z', url: 'https://example.org/1' },
+    results: record.results.map(row => ({ ...row, failures: [], errors: [] })),
+  };
+  const merged = scorecard({ record: completed, history: [], metricDocuments: documents });
+  assert.ok(!merged.problems.some(p => p.includes('交互性能')));
+  assert.match(scorecardMarkdown(merged), /交互性能/);
+  const missing = scorecard({ record: completed, history: [], metricDocuments: documents.slice(1) });
+  assert.ok(missing.problems.some(p => p.includes('证据不完整')));
+  assert.doesNotMatch(scorecardMarkdown(missing), /疑似回归 无/);
   results.files[0].skipped++;
   assert.throws(verify, /stream/);
   results.files[0].skipped--;

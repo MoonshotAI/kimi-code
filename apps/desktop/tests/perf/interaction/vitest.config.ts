@@ -3,7 +3,7 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   root: import.meta.dirname,
   test: {
-    name: 'interaction-perf',
+    name: `interaction-perf-${process.env['PERF_PROFILE'] ?? 'local'}`,
     include: ['*.perf.ts'],
     setupFiles: ['./setup.ts'],
     fileParallelism: false,

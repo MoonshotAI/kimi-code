@@ -60,7 +60,7 @@ it('compares requests on the same OS including platform-specific tool descriptio
     const before = await costs(reference, type);
     const after = await costs(current, type);
     const total = (rows: RequestCost[]) => rows.reduce((n, row) => n + row.bytes, 0);
-    report.add({ name: 'interaction.cost.bytes', kind: 'count', unit: 'bytes', value: total(after), baseline: total(before), labels: { type } });
+    report.add({ name: 'interaction.cost.bytes', kind: 'count', unit: 'bytes', value: total(after), baseline: total(before), labels: { type, profile: process.env['PERF_PROFILE'] ?? 'local' } });
     verify(before, after);
   }
   await report.write();
