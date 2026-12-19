@@ -1,4 +1,6 @@
 import {
+  resetCapabilitiesCache,
+  setCapabilities,
   Text,
   TuiDomScreen,
   type Component,
@@ -8,7 +10,7 @@ import {
 import { Box, DOM_ELEMENT, type DomComponent, renderElementToAnsiLines, TextBlock } from '@moonshot-ai/pi-tui/dom';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import chalk from 'chalk';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AssistantMessageComponent } from '#/tui/components/messages/assistant-message';
 import { ThinkingComponent } from '#/tui/components/messages/thinking';
@@ -21,9 +23,14 @@ import type { AppState } from '#/tui/types';
 import { beginScreenTakeover, endScreenTakeover } from '#/tui/utils/screen-takeover';
 import { markTranscriptComponent } from '#/tui/utils/transcript-component-metadata';
 import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
+import { openUrl } from '#/utils/open-url';
 
 vi.mock('#/utils/clipboard/clipboard-text', () => ({
   copyTextToClipboard: vi.fn(async () => 'osc52'),
+}));
+
+vi.mock('#/utils/open-url', () => ({
+  openUrl: vi.fn(),
 }));
 
 const WIDTH = 80;
@@ -916,6 +923,138 @@ describe('transcript elements on the DOM host', () => {
     await vt.waitForRender();
     expect(screenRows(vt).join('\n')).toContain('log line 29 streamed');
     expect(screenRows(vt).join('\n')).not.toContain('Jump to bottom');
+    screen.stop();
+  });
+});
+
+type Cell = readonly [x: number, y: number];
+
+async function pointer(vt: VirtualTerminal, code: number, final: 'M' | 'm', [x, y]: Cell): Promise<void> {
+  vt.sendInput(`\u001B[<${String(code)};${String(x + 1)};${String(y + 1)}${final}`);
+  await vt.waitForRender();
+}
+
+class LinkedFold implements Component {
+  expanded = false;
+
+  render(): string[] {
+    const link = '\u001B]8;;https://example.test/authorize\u001B\\the link\u001B]8;;\u001B\\';
+    return [`open ${link} to sign in`, 'second line of the item', ...(this.expanded ? ['shown when open'] : [])];
+  }
+
+  invalidate(): void {}
+
+  setExpanded(expanded: boolean): void {
+    this.expanded = expanded;
+  }
+
+  isExpanded(): boolean {
+    return this.expanded;
+  }
+
+  hasHiddenContent(): boolean {
+    return true;
+  }
+}
+
+function readTools(count: number): ToolCallComponent[] {
+  return Array.from({ length: count }, (_, index) =>
+    new ToolCallComponent(
+      { id: `read-${String(index)}`, name: 'Read', args: { path: `/work/r${String(index)}.ts` } },
+      { tool_call_id: `read-${String(index)}`, output: 'x', is_error: false },
+      undefined,
+      '/work',
+    ));
+}
+
+describe('pointer events in the transcript on the DOM host', () => {
+  let chalkLevel = chalk.level;
+
+  beforeEach(() => {
+    chalkLevel = chalk.level;
+    chalk.level = 3;
+    setCapabilities({ images: null, trueColor: true, hyperlinks: true });
+  });
+
+  afterEach(() => {
+    chalk.level = chalkLevel;
+    resetCapabilitiesCache();
+    vi.mocked(openUrl).mockClear();
+  });
+
+  async function mountGroup(): Promise<Awaited<ReturnType<typeof mount>>> {
+    const mounted = await mount();
+    const { state, vt, screen } = mounted;
+    hostTranscript(state);
+    state.transcriptContainer.setPresentationOptions({ fullscreen: true, toolCallDensity: 'compact', thinking: 'grouped' });
+    addUser(state, 'u1', 'read the files');
+    for (const tool of readTools(3)) state.transcriptContainer.addChild(tool);
+    screen.renderNow();
+    await vt.flush();
+    return mounted;
+  }
+
+  it('folds and expands items and groups on the click the document sends, even after a listener cancelled the press', async () => {
+    const { state, vt, screen } = await mountGroup();
+    const fold = new LinkedFold();
+    state.transcriptContainer.addChild(fold);
+    screen.renderNow();
+    await vt.flush();
+    screen.document.root.addEventListener('pointerdown', (event) => event.preventDefault(), { capture: true });
+
+    await click(vt, rowOf(vt, 'Read 3 files'), CHROME_GUTTER + 4);
+    expect(rowOf(vt, '├ Read r0.ts')).toBeGreaterThan(0);
+    await click(vt, rowOf(vt, 'second line of the item'), CHROME_GUTTER + 4);
+    expect(fold.expanded).toBe(true);
+    await click(vt, rowOf(vt, 'second line of the item'), 0);
+    expect(fold.expanded).toBe(false);
+    screen.stop();
+  });
+
+  it('keeps an item folded after a drag across it and after a click on a link in it, which opens the link', async () => {
+    const { state, vt, screen } = await mount();
+    const fold = new LinkedFold();
+    state.transcriptContainer.addChild(fold);
+    addBody(state, 'tail', 3);
+    screen.renderNow();
+    await vt.flush();
+    const row = rowOf(vt, 'second line of the item');
+
+    expect(await drag(vt, [CHROME_GUTTER + 2, row], [CHROME_GUTTER + 8, row])).toBe('cond li');
+    expect(fold.expanded).toBe(false);
+    await pointer(vt, 0, 'M', [CHROME_GUTTER + 2, row]);
+    await pointer(vt, 32, 'M', [CHROME_GUTTER + 6, row]);
+    await pointer(vt, 32, 'M', [CHROME_GUTTER + 2, row]);
+    await pointer(vt, 0, 'm', [CHROME_GUTTER + 2, row]);
+    expect(fold.expanded).toBe(false);
+
+    const link = rowOf(vt, 'the link');
+    await click(vt, link, screenRows(vt)[link]!.indexOf('the link') + 2);
+    expect(vi.mocked(openUrl).mock.calls).toEqual([['https://example.test/authorize']]);
+    expect(fold.expanded).toBe(false);
+
+    await click(vt, row, CHROME_GUTTER + 2);
+    expect(fold.expanded).toBe(true);
+    screen.stop();
+  });
+
+  it('keeps an item open on a double click that selects a word in it', async () => {
+    const { state, vt, screen } = await mount();
+    const fold = new LinkedFold();
+    state.transcriptContainer.addChild(fold);
+    addBody(state, 'tail', 3);
+    screen.renderNow();
+    await vt.flush();
+    const word: Cell = [CHROME_GUTTER + 3, rowOf(vt, 'second line of the item')];
+
+    const copied = vi.mocked(copyTextToClipboard);
+    copied.mockClear();
+    await click(vt, word[1], word[0]);
+    expect(fold.expanded).toBe(true);
+    expect(rowOf(vt, 'second line of the item')).toBe(word[1]);
+    await click(vt, word[1], word[0]);
+    expect(fold.expanded).toBe(true);
+    expect(copied.mock.calls.map(([text]) => text)).toEqual(['second']);
     screen.stop();
   });
 });
