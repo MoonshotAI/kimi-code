@@ -116,3 +116,23 @@ it('keeps the real source of a local Markdown and HTML image next to an external
   host.querySelector('img')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   expect(open).toHaveBeenCalledWith(expect.objectContaining({ src: url, path: 'docs/pic.png' }));
 });
+
+it('keeps the working preview when another file is missing and retries it with a new resolver', async () => {
+  const text = '![Cover](cover.png)\n\n![Details](details.png)';
+  const cover = 'data:image/png;base64,Y292ZXI=';
+  const details = 'data:image/png;base64,ZGV0YWlscw==';
+  const open = vi.fn<OpenMarkdownImage>();
+  const resolver = shallowRef(async (path: string) => path === 'cover.png' ? cover : path);
+  app = createApp({ render: () => h(Markdown, { text, resolveImage: resolver.value }) });
+  app.use(createKimiI18n({ locale: 'en' }));
+  app.provide(OpenMarkdownImageKey, open);
+  app.mount(host);
+  const source = (alt: string) => host.querySelector(`img[alt="${alt}"]`)?.getAttribute('src');
+  await vi.waitFor(() => expect(source('Cover')).toBe(cover));
+  host.querySelector('img[alt="Cover"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  expect(open).toHaveBeenCalledWith(expect.objectContaining({ src: cover, path: 'cover.png' }));
+
+  resolver.value = async (path) => path === 'cover.png' ? cover : details;
+  await vi.waitFor(() => expect(source('Details')).toBe(details));
+  expect(source('Cover')).toBe(cover);
+});
