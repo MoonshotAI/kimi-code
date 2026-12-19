@@ -2,12 +2,12 @@
   "anthropic": {
     "a first turn": [
       {
-        "bytes": 54747,
+        "bytes": 54941,
         "lane": "main",
-        "messageBytes": 393,
+        "messageBytes": 409,
         "messageCount": 1,
-        "systemBytes": 11222,
-        "toolBytes": 42914,
+        "systemBytes": 10887,
+        "toolBytes": 43427,
         "toolCount": 23
       }
     ]
@@ -15,12 +15,12 @@
   "google-genai": {
     "a first turn": [
       {
-        "bytes": 55357,
+        "bytes": 55551,
         "lane": "main",
-        "messageBytes": 326,
+        "messageBytes": 342,
         "messageCount": 1,
-        "systemBytes": 11197,
-        "toolBytes": 43061,
+        "systemBytes": 10862,
+        "toolBytes": 43574,
         "toolCount": 23
       }
     ]
@@ -28,90 +28,90 @@
   "kimi": {
     "a compaction and the turn after it": [
       {
-        "bytes": 55336,
+        "bytes": 55530,
         "lane": "main",
-        "messageBytes": 346,
+        "messageBytes": 362,
         "messageCount": 2,
-        "systemBytes": 11190,
-        "toolBytes": 43544,
+        "systemBytes": 10855,
+        "toolBytes": 44057,
         "toolCount": 23
       },
       {
-        "bytes": 60113,
+        "bytes": 60307,
         "lane": "compaction",
-        "messageBytes": 5121,
+        "messageBytes": 5137,
         "messageCount": 4,
-        "systemBytes": 11190,
-        "toolBytes": 43544,
+        "systemBytes": 10855,
+        "toolBytes": 44057,
         "toolCount": 23
       },
       {
-        "bytes": 58646,
+        "bytes": 58892,
         "lane": "main",
-        "messageBytes": 3653,
+        "messageBytes": 3721,
         "messageCount": 5,
-        "systemBytes": 11190,
-        "toolBytes": 43544,
+        "systemBytes": 10855,
+        "toolBytes": 44057,
         "toolCount": 23
       }
     ],
     "a first turn": [
       {
-        "bytes": 55323,
+        "bytes": 55517,
         "lane": "main",
-        "messageBytes": 333,
+        "messageBytes": 349,
         "messageCount": 2,
-        "systemBytes": 11190,
-        "toolBytes": 43544,
+        "systemBytes": 10855,
+        "toolBytes": 44057,
         "toolCount": 23
       }
     ],
     "a turn that reads a file": [
       {
-        "bytes": 55343,
+        "bytes": 55537,
         "lane": "main",
-        "messageBytes": 352,
+        "messageBytes": 368,
         "messageCount": 2,
-        "systemBytes": 11191,
-        "toolBytes": 43544,
+        "systemBytes": 10856,
+        "toolBytes": 44057,
         "toolCount": 23
       },
       {
-        "bytes": 55589,
+        "bytes": 55783,
         "lane": "main",
-        "messageBytes": 596,
+        "messageBytes": 612,
         "messageCount": 4,
-        "systemBytes": 11191,
-        "toolBytes": 43544,
+        "systemBytes": 10856,
+        "toolBytes": 44057,
         "toolCount": 23
       }
     ],
     "a turn with a subagent": [
       {
-        "bytes": 55334,
+        "bytes": 55528,
         "lane": "main",
-        "messageBytes": 344,
+        "messageBytes": 360,
         "messageCount": 2,
-        "systemBytes": 11190,
-        "toolBytes": 43544,
+        "systemBytes": 10855,
+        "toolBytes": 44057,
         "toolCount": 23
       },
       {
-        "bytes": 38203,
+        "bytes": 38254,
         "lane": "subagent",
-        "messageBytes": 357,
+        "messageBytes": 373,
         "messageCount": 2,
-        "systemBytes": 11498,
-        "toolBytes": 26100,
+        "systemBytes": 11435,
+        "toolBytes": 26198,
         "toolCount": 15
       },
       {
-        "bytes": 55931,
+        "bytes": 56125,
         "lane": "main",
-        "messageBytes": 939,
+        "messageBytes": 955,
         "messageCount": 4,
-        "systemBytes": 11190,
-        "toolBytes": 43544,
+        "systemBytes": 10855,
+        "toolBytes": 44057,
         "toolCount": 23
       }
     ]
@@ -119,12 +119,12 @@
   "openai": {
     "a first turn": [
       {
-        "bytes": 55261,
+        "bytes": 55455,
         "lane": "main",
-        "messageBytes": 333,
+        "messageBytes": 349,
         "messageCount": 2,
-        "systemBytes": 11190,
-        "toolBytes": 43544,
+        "systemBytes": 10855,
+        "toolBytes": 44057,
         "toolCount": 23
       }
     ]
@@ -132,12 +132,12 @@
   "openai_responses": {
     "a first turn": [
       {
-        "bytes": 55361,
+        "bytes": 55555,
         "lane": "main",
-        "messageBytes": 429,
+        "messageBytes": 445,
         "messageCount": 2,
-        "systemBytes": 11162,
-        "toolBytes": 43590,
+        "systemBytes": 10827,
+        "toolBytes": 44103,
         "toolCount": 23
       }
     ]

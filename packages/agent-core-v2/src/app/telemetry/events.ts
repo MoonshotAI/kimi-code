@@ -414,6 +414,16 @@ export interface ModelSwitchEvent {
   model: string;
 }
 
+export interface ModelSystemPromptAppliedEvent {
+  model: string;
+  config_version?: number;
+}
+
+export interface ModelSystemPromptRefreshEvent {
+  outcome: 'success' | 'http_error' | 'timeout' | 'network_error' | 'invalid_schema';
+  duration_ms: number;
+}
+
 export interface ThinkingToggleEvent {
   enabled: boolean;
   effort: string;
@@ -1445,6 +1455,24 @@ export const telemetryEventDefinitions = {
     owner: 'kimi-code',
     comment: 'The active model is bound or switched.',
     properties: { model: 'Model alias' },
+  }),
+  model_system_prompt_applied: defineAgentTelemetryEvent<ModelSystemPromptAppliedEvent>({
+    owner: 'kimi-code',
+    comment:
+      'The main agent system prompt uses cloud built-in instructions from the model_system_prompt client config, at session bind or model switch.',
+    properties: {
+      model: 'Model alias',
+      config_version: 'version field of the model_system_prompt config; absent when the config omits it',
+    },
+  }),
+  model_system_prompt_refresh: defineTelemetryEvent<ModelSystemPromptRefreshEvent>({
+    owner: 'kimi-code',
+    comment: 'A network fetch of the model_system_prompt client config finished.',
+    properties: {
+      outcome:
+        'How the fetch ended: success, http_error for a non-OK status, timeout, network_error for other transport failures, or invalid_schema for an unusable payload',
+      duration_ms: 'Fetch duration in milliseconds',
+    },
   }),
   thinking_toggle: defineAgentTelemetryEvent<ThinkingToggleEvent>({
     owner: 'kimi-code',
