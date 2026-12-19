@@ -53,7 +53,7 @@ import { renderPrompt } from '#/_base/utils/render-prompt';
 import {
   IReadTool,
   READ_TOOL_NAME,
-  ReadInputSchema,
+  ReadPublishedInputSchema,
   TRANSCODE_MAX_BYTES,
   type ReadInput,
 } from './read';
@@ -232,7 +232,7 @@ async function* decodedLines(lines: readonly string[]): AsyncGenerator<string> {
   yield* lines;
 }
 
-const READ_PARAMETERS: Record<string, unknown> = toInputJsonSchema(ReadInputSchema);
+const READ_PARAMETERS: Record<string, unknown> = toInputJsonSchema(ReadPublishedInputSchema);
 
 function notReadableFileOutput(path: string, mediaMerged: boolean): string {
   return mediaMerged
@@ -452,6 +452,10 @@ export class ReadTool implements IReadTool {
     eventLog: boolean,
     signal?: AbortSignal,
   ): Promise<ToolReturn> {
+    // The published schema accepts any integer, so the range is checked here.
+    if (args.line_offset === 0) {
+      return failedToolReturn('line_offset must be 1 or a negative number. Use 1 to read from the first line.');
+    }
     try {
       let head: HostFileHead;
       try {
