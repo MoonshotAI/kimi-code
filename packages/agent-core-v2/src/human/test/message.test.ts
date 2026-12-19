@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { fromCoreMessage, fromCorePart, toCoreMessage, toCorePart } from '#/message';
+import { fromCoreMessage, fromCorePart, mergeInPlace, toCoreMessage, toCorePart } from '#/message';
 
 describe('core message conversion', () => {
   it('preserves MIME parameters on media data URLs', () => {
@@ -32,5 +32,33 @@ describe('core message conversion', () => {
 
     expect(toCoreMessage(message)).toEqual(message);
     expect(fromCoreMessage(message)).toEqual(message);
+  });
+
+  it('preserves the redacted thinking marker across core conversion and keeps redacted blocks unmerged', () => {
+    const redacted = fromCorePart({
+      type: 'think',
+      think: '',
+      encrypted: 'redacted-data',
+      redacted: true,
+    });
+    expect(redacted).toEqual({
+      type: 'think',
+      think: '',
+      encrypted: 'redacted-data',
+      redacted: true,
+    });
+    expect(toCorePart(redacted as Extract<typeof redacted, { type: 'think' }>)).toMatchObject({
+      type: 'think',
+      think: '',
+      encrypted: 'redacted-data',
+      redacted: true,
+    });
+
+    const signed = fromCorePart({ type: 'think', think: 'reason', encrypted: 'sig-1' });
+    expect(signed).toEqual({ type: 'think', think: 'reason', encrypted: 'sig-1' });
+
+    const pending = { type: 'think' as const, think: 'reason' };
+    expect(mergeInPlace(pending, { type: 'think', think: '', encrypted: 'redacted-data', redacted: true })).toBe(false);
+    expect(pending).toEqual({ type: 'think', think: 'reason' });
   });
 });
