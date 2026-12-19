@@ -181,9 +181,11 @@ function promptPrefix(body: unknown): PromptPrefix {
         const fromModel = message['role'] === 'assistant';
         return [
           promptSegment('messages', label, { ...message, content: undefined }, fromModel),
-          ...contentBlocks(message['content']).map((block, position) =>
-            promptSegment('messages', `${label} content[${position}]`, blockWithoutCacheMarkers(block), fromModel),
-          ),
+          ...contentBlocks(message['content']).map((block, position) => {
+            const entry = asRecord(block);
+            const resultId = entry['type'] === 'tool_result' ? optionalString(entry['tool_use_id']) : undefined;
+            return promptSegment('messages', `${label} content[${position}]`, blockWithoutCacheMarkers(block), fromModel, resultId);
+          }),
         ];
       }),
     ],
