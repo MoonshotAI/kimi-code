@@ -6,7 +6,8 @@ import { CellBuffer } from "../src/dom/cell-buffer.ts";
 import { paintDocument, TuiDocument } from "../src/dom/document.ts";
 import { Box, type Element, ScrollView, type ScrollStyle, type TextBlockStyle } from "../src/dom/element.ts";
 import { layoutDocument } from "../src/dom/layout.ts";
-import { hitTest } from "../src/dom/pointer.ts";
+import { DocumentPointer, hitTest, scrollByWheel } from "../src/dom/pointer.ts";
+import { Popover } from "../src/dom/popover.ts";
 import { TextBlock } from "../src/dom/text.ts";
 import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
 import { TestTui } from "./test-tui.ts";
@@ -34,6 +35,22 @@ function scrollView(style: Partial<ScrollStyle>, ...children: Element[]): Scroll
 	Object.assign(view.style, style);
 	view.append(...children);
 	return view;
+}
+
+/** A popover at the top left corner of the document, `width` by `height`, that shows `children`. */
+function shownPopover(document: TuiDocument, width: number, height: number, ...children: Element[]): Popover {
+	const popover = new Popover();
+	Object.assign(popover.style, { top: 0, left: 0, width, height });
+	popover.append(...children);
+	document.root.append(popover);
+	popover.show();
+	return popover;
+}
+
+/** Turns the wheel at a cell, `deltaX` columns across and `deltaY` rows down, and returns where the event went. */
+function turn(pointer: DocumentPointer, x: number, y: number, deltaX: number, deltaY: number) {
+	const input = { type: "wheel", x, y, button: "none", shift: false, alt: false, ctrl: false } as const;
+	return pointer.handle({ ...input, wheelDeltaX: deltaX, wheelDelta: deltaY }, false);
 }
 
 /** Mounts `root` as the content of the primary scroll view of a TuiDomScreen `columns` by `rows`. */
@@ -175,6 +192,162 @@ describe("ScrollView scrolled sideways", () => {
 				[0, 1, 8, 9].map((x) => tui.cell(x, 1).bold),
 				[false, true, true, false],
 			);
+			tui.stop();
+		});
+	});
+});
+
+describe("The wheel over a ScrollView", () => {
+	it("scrolls the view sideways where its overflowX is auto, and up and down unless its overflowY is hidden", () => {
+		const { document, render } = createDocument(10, 4);
+		const rows = Array.from({ length: 5 }, (_, index) => text(`row ${index} `.repeat(3), { width: 18 }));
+		const view = scrollView({ flexGrow: 1, flexBasis: 0, scrollbarWidth: "none" }, ...rows);
+		shownPopover(document, 8, 3, view);
+		render();
+		const pointer = new DocumentPointer(document);
+
+		assert.strictEqual(turn(pointer, 1, 1, 3, 0), "document");
+		assert.strictEqual(view.scrollLeft, 0);
+		view.style.overflowX = "auto";
+		render();
+		turn(pointer, 1, 1, 3, 0);
+		assert.strictEqual(view.scrollLeft, 3);
+		assert.deepStrictEqual(render().slice(0, 3), [" 0 row 0", " 1 row 1", " 2 row 2"]);
+		turn(pointer, 1, 1, 0, 1);
+		assert.strictEqual(view.scrollTop, 1);
+
+		view.style.overflowY = "hidden";
+		render();
+		turn(pointer, 1, 1, 0, 1);
+		assert.deepStrictEqual([view.scrollLeft, view.scrollTop], [3, 1]);
+	});
+
+	it("goes to the closest view that can scroll the way it turns, which keeps all of the turn, as in Chrome", () => {
+		const { document, render } = createDocument(10, 5);
+		const lines = ["a0", "a1", "a2", "a3", "a4"].map((row) => text(row));
+		const inner = scrollView({ height: 2, scrollbarWidth: "none" }, ...lines);
+		const strip = scrollView(
+			{ height: 1, overflowX: "auto", overflowY: "hidden", scrollbarWidth: "none" },
+			text("s".repeat(20), { width: 20 }),
+		);
+		const wide = Array.from({ length: 4 }, (_, index) => text(`${index}`.repeat(16), { width: 16 }));
+		const outerStyle = { flexGrow: 1, flexBasis: 0, overflowX: "auto", scrollbarWidth: "none" } as const;
+		const outer = scrollView(outerStyle, inner, strip, ...wide);
+		shownPopover(document, 8, 4, outer);
+		render();
+		const pointer = new DocumentPointer(document);
+		const positions = () => [outer, inner, strip].map((view) => [view.scrollLeft, view.scrollTop]);
+		const wheel = (x: number, y: number, deltaX: number, deltaY: number) => {
+			turn(pointer, x, y, deltaX, deltaY);
+			render();
+		};
+
+		// The inner view scrolls only up and down, so a sideways turn over it scrolls the outer one.
+		wheel(1, 0, 3, 0);
+		assert.deepStrictEqual(positions(), [[3, 0], [0, 0], [0, 0]]);
+		wheel(1, 0, 0, 2);
+		assert.deepStrictEqual(positions(), [[3, 0], [0, 2], [0, 0]]);
+		// The inner view has one row left: it scrolls that far, and the rest of the turn is lost.
+		wheel(1, 0, 0, 5);
+		assert.deepStrictEqual(positions(), [[3, 0], [0, 3], [0, 0]]);
+		wheel(1, 0, 0, 1);
+		assert.deepStrictEqual(positions(), [[3, 1], [0, 3], [0, 0]]);
+		// The strip, on row 1 now, scrolls only sideways.
+		wheel(1, 1, 0, 1);
+		assert.deepStrictEqual(positions(), [[3, 2], [0, 3], [0, 0]]);
+		wheel(1, 0, 2, 0);
+		assert.deepStrictEqual(positions(), [[3, 2], [0, 3], [2, 0]]);
+	});
+
+	it("keeps a turn either way in a view whose overscrollBehavior is contain, though it cannot scroll that way", () => {
+		const { document, render } = createDocument(10, 4);
+		const inner = scrollView(
+			{ height: 2, scrollbarWidth: "none", overscrollBehavior: "contain" },
+			...["a0", "a1", "a2"].map((row) => text(row)),
+		);
+		const outer = scrollView(
+			{ flexGrow: 1, flexBasis: 0, overflowX: "auto", scrollbarWidth: "none" },
+			inner,
+			text("w".repeat(16), { width: 16 }),
+		);
+		shownPopover(document, 8, 3, outer);
+		render();
+		const pointer = new DocumentPointer(document);
+
+		turn(pointer, 1, 0, 3, 0);
+		render();
+		assert.deepStrictEqual([outer.scrollLeft, inner.scrollLeft], [0, 0]);
+		inner.style.overscrollBehavior = "auto";
+		render();
+		turn(pointer, 1, 0, 3, 0);
+		assert.strictEqual(outer.scrollLeft, 3);
+	});
+
+	it("tells the listeners the columns and the rows of the turn, and scrolls nothing when one cancels it", () => {
+		const { document, render } = createDocument(10, 4);
+		const view = scrollView(
+			{ flexGrow: 1, flexBasis: 0, overflowX: "auto", scrollbarWidth: "none" },
+			...Array.from({ length: 5 }, () => text("x".repeat(16), { width: 16 })),
+		);
+		shownPopover(document, 8, 3, view);
+		render();
+		const pointer = new DocumentPointer(document);
+		const turns: number[][] = [];
+		view.addEventListener("wheel", (event) => turns.push([event.deltaX, event.deltaY]));
+		turn(pointer, 1, 1, -2, 0);
+		turn(pointer, 1, 1, 4, 0);
+		turn(pointer, 1, 1, 0, 1);
+		assert.deepStrictEqual(turns, [[-2, 0], [4, 0], [0, 1]]);
+		assert.deepStrictEqual([view.scrollLeft, view.scrollTop], [4, 1]);
+
+		view.addEventListener("wheel", (event) => event.preventDefault());
+		turn(pointer, 1, 1, 1, 0);
+		assert.strictEqual(view.scrollLeft, 4);
+	});
+
+	it("scrolls the document's scrolling element sideways when nothing in the popover takes the turn", () => {
+		const { document, render } = createDocument(10, 6);
+		const lines = ["a0", "a1", "a2"].map((row) => text(row));
+		const view = scrollView({ flexGrow: 1, flexBasis: 0, scrollbarWidth: "none" }, ...lines);
+		shownPopover(document, 6, 2, view);
+		const page = scrollView(
+			{ flexGrow: 1, flexBasis: 0, overflowX: "auto", scrollbarWidth: "none" },
+			...Array.from({ length: 8 }, () => text("p".repeat(20), { width: 20 })),
+		);
+		document.root.append(page);
+		document.scrollingElement = page;
+		render();
+
+		assert.strictEqual(scrollByWheel(document, view, view.parent!, 3, 0), true);
+		assert.strictEqual(page.scrollLeft, 3);
+		assert.strictEqual(scrollByWheel(document, view, view.parent!, -5, 0), true);
+		assert.strictEqual(scrollByWheel(document, view, view.parent!, -5, 0), false);
+		assert.strictEqual(page.scrollLeft, 0);
+		page.style.overflowX = "hidden";
+		assert.strictEqual(scrollByWheel(document, view, view.parent!, 3, 0), false);
+		assert.strictEqual(page.scrollLeft, 0);
+	});
+
+	describe("on TuiDomScreen", () => {
+		before(() => setCapabilities({ images: null, trueColor: true, hyperlinks: true }));
+		after(() => resetCapabilitiesCache());
+
+		it("scrolls the legacy scroll views around an element of the page by as many rows as they have left", async () => {
+			const blocks = Array.from({ length: 12 }, (_, index) => text(`row ${index}`));
+			const root = new Box();
+			root.append(...blocks);
+			const tui = await mount(root, 10, 4);
+			const page = tui.document.scrollingElement!;
+			page.scrollTop = 5;
+			await tui.draw();
+			assert.strictEqual(page.scrollTop, 5);
+
+			assert.strictEqual(scrollByWheel(tui.document, blocks[6]!, undefined, 0, -2), true);
+			assert.strictEqual(page.scrollTop, 3);
+			assert.strictEqual(scrollByWheel(tui.document, blocks[6]!, undefined, 4, 0), false);
+			assert.strictEqual(scrollByWheel(tui.document, blocks[6]!, undefined, 0, -9), true);
+			assert.strictEqual(page.scrollTop, 0);
+			assert.strictEqual(scrollByWheel(tui.document, blocks[6]!, undefined, 0, -1), false);
 			tui.stop();
 		});
 	});

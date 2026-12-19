@@ -917,16 +917,27 @@ export interface ScrollStyle extends BoxStyle {
 	 */
 	scrollbarWidth?: "auto" | "thin" | "none";
 	/**
-	 * "auto", the default, lets the wheel scroll the document's scrolling element when it is over a popover in which
-	 * nothing scrolls that way, as scroll chaining does in a browser. "contain" keeps the wheel over the view in it, as
-	 * overscroll-behavior: contain does, even when the view has nothing to scroll.
+	 * "auto", the default, passes a turn of the wheel the view cannot scroll by at all, either way, on to the views
+	 * around it, and then to the document's scrolling element, as scroll chaining does in a browser. "contain" keeps
+	 * the wheel over the view in it, as overscroll-behavior: contain does, even when the view has nothing to scroll.
 	 */
 	overscrollBehavior?: "auto" | "contain";
+	/**
+	 * "auto" lets the wheel scroll the view sideways, as overflow-x: auto does in a browser. "hidden", the default, lets
+	 * only scrollLeft and scrollIntoView() scroll it that way, as overflow-x: hidden does. The default differs from a
+	 * browser, where a box with overflow-y: auto that does not set overflow-x scrolls sideways too.
+	 */
+	overflowX?: "auto" | "hidden";
+	/**
+	 * "auto", the default, lets the wheel scroll the view up and down, as overflow-y: auto does in a browser. "hidden"
+	 * lets only scrollTop and scrollIntoView() scroll it that way, as overflow-y: hidden does.
+	 */
+	overflowY?: "auto" | "hidden";
 }
 
 /**
- * A box that shows its children through a window it scrolls up and down, as a browser box with overflow-y: auto does.
- * The wheel scrolls it, and its scroll bar can be dragged.
+ * A box that shows its children through a window it scrolls, as a browser box with overflow: auto does: up and down,
+ * and sideways where its overflowX is "auto". The wheel scrolls it, and its scroll bar can be dragged.
  */
 export class ScrollView extends Box {
 	declare readonly style: ScrollStyle;

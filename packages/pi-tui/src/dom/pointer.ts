@@ -11,6 +11,7 @@ import {
 } from "./element.ts";
 import { type PointerButton, type PointerEventInit, TuiCancelEvent, TuiPointerEvent, TuiWheelEvent } from "./events.ts";
 import { Dialog } from "./dialog.ts";
+import { scrollViewComponentOf } from "./legacy-bridge.ts";
 import { Popover } from "./popover.ts";
 import { scrollbarGeometry, scrollTopForThumb } from "./scrollbar.ts";
 
@@ -25,6 +26,8 @@ export interface PointerInput {
 	readonly ctrl: boolean;
 	/** Rows to scroll for a wheel event; negative scrolls up. */
 	readonly wheelDelta?: number;
+	/** Columns to scroll for a wheel event; negative scrolls left. */
+	readonly wheelDeltaX?: number;
 }
 
 /**
@@ -180,9 +183,10 @@ export class DocumentPointer {
 				dispatchEvent(target, new TuiPointerEvent("pointermove", init, { cancelable: true }), true);
 				break;
 			case "wheel": {
-				const delta = input.wheelDelta ?? 0;
-				const wheel = new TuiWheelEvent({ ...init, deltaY: delta });
-				if (dispatchEvent(target, wheel, true)) scrollBy(this.document, target, layer, delta);
+				const deltaX = input.wheelDeltaX ?? 0;
+				const deltaY = input.wheelDelta ?? 0;
+				const wheel = new TuiWheelEvent({ ...init, deltaX, deltaY });
+				if (dispatchEvent(target, wheel, true)) scrollByWheel(this.document, target, layer, deltaX, deltaY);
 				break;
 			}
 		}
@@ -350,25 +354,57 @@ function commonAncestor(a: Element, b: Element): Element | undefined {
 	return undefined;
 }
 
-function scrollBy(document: TuiDocument, target: Element, layer: Element, delta: number): void {
+/**
+ * Scrolls by a turn of the wheel over `target`, `deltaX` columns across and `deltaY` rows down, and returns whether
+ * anything scrolled. As in Chrome, the turn goes to the closest view around the target that can scroll by some of it,
+ * on either axis, and that view scrolls by as much as it can: the rest is lost rather than passed on. The views looked
+ * at are those up to `layer`, the element of the top layer the target is in, or up to the root when it is undefined. A
+ * view whose overscrollBehavior is "contain", or a legacy one whose overscroll is, keeps the turn though it cannot
+ * scroll by it. A turn no view takes scrolls the document's scrolling element, unless it was one of the views or a
+ * modal dialog is open.
+ */
+export function scrollByWheel(
+	document: TuiDocument,
+	target: Element,
+	layer: Element | undefined,
+	deltaX: number,
+	deltaY: number,
+): boolean {
+	const page = document.scrollingElement;
 	for (let element: Element | null = target; element; element = element.parent) {
 		if (element instanceof ScrollView) {
-			const { contentHeight, viewportHeight } = element[scrollMetricsSymbol];
-			const max = Math.max(0, contentHeight - viewportHeight);
-			const next = Math.max(0, Math.min(max, element.scrollTop + delta));
-			if (next !== element.scrollTop) {
-				element.scrollTop = next;
-				return;
-			}
-			if (element.style.overscrollBehavior === "contain") return;
+			if (scrollOnce(element, deltaX, deltaY)) return true;
+			if (element === page) return false;
+			const contains = element.style.overscrollBehavior === "contain";
+			if (contains || scrollViewComponentOf(element)?.overscroll === "contain") return false;
 		}
 		if (element === layer) break;
 	}
 	// While a modal dialog is open, the wheel scrolls nothing under it, so the faded content under the backdrop stays
 	// still, even from a popover shown over the dialog.
-	if (topLayerRects(document).some((rect) => rect.modal)) return;
-	const page = document.scrollingElement;
-	if (page) page.scrollTop += delta;
+	if (!page || topLayerRects(document).some((rect) => rect.modal)) return false;
+	return scrollOnce(page, deltaX, deltaY);
+}
+
+/** Scrolls the view by as much of a turn of the wheel as it can, and returns whether it scrolled. */
+function scrollOnce(view: ScrollView, deltaX: number, deltaY: number): boolean {
+	// A legacy scroll view scrolls only up and down, by its own state, as the host's wheel scrolls it.
+	const legacy = scrollViewComponentOf(view);
+	if (legacy) return deltaY !== 0 && legacy.scrollBy(deltaY) !== deltaY;
+	const metrics = view[scrollMetricsSymbol];
+	const { scrollLeft, scrollTop } = view;
+	const left = view.style.overflowX === "auto" ? scrollLeft + deltaX : scrollLeft;
+	const top = view.style.overflowY === "hidden" ? scrollTop : scrollTop + deltaY;
+	const nextLeft = left === scrollLeft ? left : clamp(left, metrics.contentWidth - metrics.viewportWidth);
+	const nextTop = top === scrollTop ? top : clamp(top, metrics.contentHeight - metrics.viewportHeight);
+	if (nextLeft === scrollLeft && nextTop === scrollTop) return false;
+	view.scrollLeft = nextLeft;
+	view.scrollTop = nextTop;
+	return true;
+}
+
+function clamp(scroll: number, max: number): number {
+	return Math.max(0, Math.min(max, scroll));
 }
 
 /** Whether the pointer is outside `layer`, on its backdrop, when the layer is a dialog. */
