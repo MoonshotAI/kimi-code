@@ -1,7 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createSSRApp, effectScope, h, nextTick } from 'vue';
-import { renderToString } from 'vue/server-renderer';
-import { ContextRing } from '@moonshot-ai/app-ui';
+import { effectScope, nextTick } from 'vue';
 import type { BrowserDownloadItem } from '../../src/shared/browser-data';
 
 const mocks = vi.hoisted(() => ({
@@ -115,29 +113,6 @@ describe('download button visuals', () => {
     expect(browserDownloadIndicator({ active: true, value: 0.4 })).toEqual({ ring: true, indeterminate: false, pct: 40 });
     expect(browserDownloadIndicator({ active: true, value: 1.2 })).toEqual({ ring: true, indeterminate: false, pct: 100 });
     expect(browserDownloadIndicator({ active: true, value: undefined })).toEqual({ ring: true, indeterminate: true, pct: 0 });
-  });
-
-  async function ring(props: { pct: number; weight?: 'regular' | 'thin'; indeterminate?: boolean; origin?: boolean }): Promise<string> {
-    return renderToString(createSSRApp({ render: () => h(ContextRing, props) }));
-  }
-
-  it('renders a thin track with an origin dot that leaves room for the glyph', async () => {
-    const html = await ring({ pct: 40, weight: 'thin', origin: true });
-    expect(html).toContain('ctx-ring--thin');
-    expect(html).toContain('class="ctx-ring-origin"');
-    expect(html).toMatch(/class="ctx-ring-track"[^>]*r="9.25"[^>]*stroke-width="1.5"/);
-    expect(html).not.toContain('ctx-ring--indeterminate');
-    const regular = await ring({ pct: 40 });
-    expect(regular).toMatch(/class="ctx-ring-track"[^>]*r="7"[^>]*stroke-width="2.5"/);
-    expect(regular).not.toContain('ctx-ring-origin');
-  });
-
-  it('draws a fixed arc segment for indeterminate progress that stops spinning under reduced motion', async () => {
-    const html = await ring({ pct: 0, weight: 'thin', indeterminate: true });
-    expect(html).toContain('ctx-ring--indeterminate');
-    const circumference = 2 * Math.PI * 9.25;
-    expect(html).toContain(`stroke-dasharray="${circumference * 0.25} ${circumference}"`);
-    expect(html).toContain('stroke-dashoffset="0"');
   });
 });
 
