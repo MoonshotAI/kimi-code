@@ -31,6 +31,7 @@ import { UserMessageComponent } from '#/tui/components/messages/user-message';
 import * as userMessages from '#/tui/components/messages/user-message';
 import { ActivityPaneComponent } from '#/tui/components/panes/activity-pane';
 import { BtwPanelComponent } from '#/tui/components/panes/btw-panel';
+import { SurveyPanelComponent } from '#/tui/components/panes/survey-panel';
 import { CHROME_GUTTER } from '#/tui/constant/rendering';
 import { ENABLE_TERMINAL_FOCUS_REPORTING } from '#/tui/constant/terminal';
 import { TRANSCRIPT_GROUPING_TIP } from '#/tui/constant/tips';
@@ -1843,7 +1844,7 @@ describe('fullscreen layout', () => {
   });
 
   it.skipIf(TuiAltScreen.prototype instanceof TuiDomScreen)(
-    'lays out the line host once per frame while a trust prompt is shown',
+    'lays out the line host once per frame while a trust prompt and a survey are shown',
     async () => {
       const { state, vt } = await mountFullscreen();
       const alt = state.ui as TuiAltScreen;
@@ -1861,9 +1862,11 @@ describe('fullscreen layout', () => {
         warnings: [],
       };
       setEditorSlot(state, new TrustPromptComponent({ info, onSelect: vi.fn() }));
+      state.surveyContainer.addChild(new SurveyPanelComponent({ phase: 'open' }));
       alt.renderNow();
       await vt.flush();
       expect(screenRows(vt).join('\n')).toContain('Trust this project?');
+      expect(screenRows(vt).join('\n')).toContain('How is Kimi doing this session?');
       expect(passes).toBe(1);
       passes = 0;
       vt.resize(WIDTH - 20, HEIGHT - 4);
