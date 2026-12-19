@@ -186,6 +186,8 @@ export const showSearchBoxSymbol = Symbol("pi-tui.showSearchBox");
 /** Keys of the methods through which TuiDomScreen scrolls its document sideways. The package does not export them. */
 export const canScrollSidewaysSymbol = Symbol("pi-tui.canScrollSideways");
 export const scrollSidewaysSymbol = Symbol("pi-tui.scrollSideways");
+/** Key of the method through which TuiDomScreen tells that a listener cancelled the click of a release. */
+export const clickCancelledSymbol = Symbol("pi-tui.clickCancelled");
 
 class ScrollContentSearchIndex implements SearchIndex {
 	private readonly lines = new AltScreenSearchIndex();
@@ -1374,7 +1376,8 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 					!this.mousePressMoved &&
 					this.mousePressPoint !== undefined &&
 					raw.y === this.mousePressPoint.y &&
-					Math.abs(raw.x - this.mousePressPoint.x) <= 1
+					Math.abs(raw.x - this.mousePressPoint.x) <= 1 &&
+					!this[clickCancelledSymbol]()
 				) {
 					const clickX = this.mousePressPoint.x;
 					const clickY = this.mousePressPoint.y;
@@ -1503,6 +1506,14 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 
 	/** Called when the terminal loses focus, so the pointer is no longer over the screen. */
 	protected pointerLeftTerminal(): void {}
+
+	/**
+	 * @internal Whether a listener cancelled the click a host with a document of its own sent for the release being
+	 * handled, so the release opens no link and sends the components no click.
+	 */
+	[clickCancelledSymbol](): boolean {
+		return false;
+	}
 
 	private pointerGestureActive(): boolean {
 		return (
@@ -1702,7 +1713,8 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 			const release = selection.releaseAt(event.x, event.y);
 			if (!release) return;
 			this.stopSelectionAutoScroll();
-			if (release.url && this.openUrl) {
+			const clicked = !this[clickCancelledSymbol]();
+			if (release.url && this.openUrl && clicked) {
 				selection.clear();
 				try {
 					this.openUrl(release.url);
@@ -1712,7 +1724,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 				this.requestRender();
 				return;
 			}
-			if (release.click && !inDocument) {
+			if (release.click && !inDocument && clicked) {
 				const clickEvent = this.createMouseEvent("click", event.button, event.x, event.y, {
 					clickCount: release.clickCount,
 				});
