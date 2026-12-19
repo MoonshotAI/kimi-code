@@ -1048,7 +1048,7 @@ export class KimiTUI {
     void this.loadBanner();
     void this.authFlow.refreshManagedWorkspaceInBackground();
     this.setupAutocomplete();
-    await this.loadPersistedInputHistory();
+    void this.loadPersistedInputHistory();
     setEditorSlot(this.state, this.state.editor);
     this.state.ui.setFocus(this.state.editor);
     this.applyRecommendedEffortInBackground();
