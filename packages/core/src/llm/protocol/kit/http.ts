@@ -35,3 +35,33 @@ export function parseRetryAfterMs(headers: unknown): number | null {
   if (!Number.isFinite(seconds) || seconds < 0) return null;
   return seconds * 1000;
 }
+
+const RETRY_IN_SECONDS_PATTERN = /\bretry in\s+(\d+(?:\.\d+)?)s\b/i;
+
+function secondsToMs(secondsText: string): number | null {
+  const seconds = Number.parseFloat(secondsText);
+  if (!Number.isFinite(seconds) || seconds < 0) return null;
+  return Math.round(seconds * 1000);
+}
+
+export function parseRetryInfoDelayMs(details: unknown): number | null {
+  if (!Array.isArray(details)) return null;
+  for (const detail of details) {
+    if (typeof detail !== 'object' || detail === null) continue;
+    const type = (detail as { '@type'?: unknown })['@type'];
+    if (typeof type !== 'string' || !type.endsWith('google.rpc.RetryInfo')) continue;
+    const retryDelay = (detail as { retryDelay?: unknown }).retryDelay;
+    if (typeof retryDelay !== 'string') continue;
+    const match = /^(\d+(?:\.\d+)?)s$/.exec(retryDelay.trim());
+    if (match?.[1] === undefined) continue;
+    const delayMs = secondsToMs(match[1]);
+    if (delayMs !== null) return delayMs;
+  }
+  return null;
+}
+
+export function parseRetryInMessageMs(message: string): number | null {
+  const match = RETRY_IN_SECONDS_PATTERN.exec(message);
+  if (match?.[1] === undefined) return null;
+  return secondsToMs(match[1]);
+}

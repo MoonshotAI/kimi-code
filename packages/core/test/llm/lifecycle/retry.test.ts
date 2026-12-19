@@ -75,6 +75,103 @@ describe('LLM retry boundaries', () => {
     expect(server().llm.getRequests()).toHaveLength(2);
   });
 
+  it('as a Gemini OpenAI-compatible user, I want 429 RetryInfo body delays to drive backoff', async () => {
+    let sends = 0;
+    server().llm.on({ predicate: () => true }, () => {
+      sends += 1;
+      if (sends === 1) {
+        return rawMockResponse('openai-chat', {
+          status: 429,
+          json: {
+            error: {
+              code: 429,
+              status: 'RESOURCE_EXHAUSTED',
+              message: 'Quota exceeded. Please retry in 0.049s.',
+              details: [{ '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '0.05s' }],
+            },
+          },
+        });
+      }
+      return rawMockResponse('openai-chat', {
+        sse: {
+          events: [openAIChunk(
+            { content: 'ok' },
+            { finishReason: 'stop', usage: { prompt_tokens: 1, completion_tokens: 1 } },
+          )],
+        },
+      });
+    });
+
+    const result = await runGenerate(openAIProtocol, {
+      module: testModule(),
+      endpoint: aimockEndpoint(server().url),
+      policy: { retry: { maxAttemptsPerStep: 2 } },
+    });
+
+    expect(doneOutcome(result.outcome).message.content).toEqual([{ type: 'text', text: 'ok' }]);
+    expect(result.events.find((event) => event.type === 'llm.retry')).toMatchObject({
+      reason: 'backoff',
+      delayMs: 50,
+    });
+    expect(server().llm.getRequests()).toHaveLength(2);
+  });
+
+  it('as a user, I want exhausted 429 retries to report retry count and suggested wait', async () => {
+    server().llm.on({ predicate: () => true }, rawMockResponse('openai-chat', {
+      status: 429,
+      json: {
+        error: {
+          code: 429,
+          status: 'RESOURCE_EXHAUSTED',
+          message: 'Quota exceeded.',
+          details: [{ '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '0.001s' }],
+        },
+      },
+    }));
+
+    const result = await runGenerate(openAIProtocol, {
+      module: testModule(),
+      endpoint: aimockEndpoint(server().url),
+      policy: { retry: { maxAttemptsPerStep: 2 } },
+    });
+
+    expect(result.outcome.type).toBe('failed');
+    if (result.outcome.type !== 'failed') throw new Error('expected failure');
+    expect(result.outcome.error).toMatchObject({
+      kind: 'rate_limit',
+      statusCode: 429,
+      retryAfterMs: 1,
+    });
+    expect(result.outcome.error.message).toContain('Quota exceeded.');
+    expect(result.outcome.error.message).toContain('2 attempts (1 retry)');
+    expect(result.outcome.error.message).toContain('1s');
+    expect(server().llm.getRequests()).toHaveLength(2);
+  });
+
+  it('as a user, I want non-retried quota errors left without a retry-exhaustion hint', async () => {
+    server().llm.on({ predicate: () => true }, rawMockResponse('openai-chat', {
+      status: 429,
+      json: {
+        error: {
+          message: 'billing quota exhausted',
+          code: 'insufficient_quota',
+          type: 'insufficient_quota',
+        },
+      },
+    }));
+
+    const quota = await runGenerate(openAIProtocol, {
+      module: testModule(),
+      endpoint: aimockEndpoint(server().url),
+      policy: { retry: { maxAttemptsPerStep: 2 } },
+    });
+
+    expect(quota.outcome.type).toBe('failed');
+    if (quota.outcome.type !== 'failed') throw new Error('expected quota failure');
+    expect(quota.outcome.error.message).toBe('billing quota exhausted');
+    expect(server().llm.getRequests()).toHaveLength(1);
+  });
+
   it('as a user, I want recovery to rewrite the next real request and start a fresh delta segment', async () => {
     const recovery: LlmRecovery = {
       propose: ({ appliedRecoveries }) => appliedRecoveries.length > 0
