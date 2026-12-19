@@ -3,7 +3,7 @@ import { themeColor, withAlpha, type AlphaColor, type Element } from '@moonshot-
 
 type ButtonLook = 'idle' | 'hovered' | 'pressed';
 
-export type ButtonAction = () => TuiMouseEventResult | void;
+export type ButtonAction = (event: TuiMouseEvent) => TuiMouseEventResult | void;
 
 const BACKGROUNDS: Readonly<Record<ButtonLook, AlphaColor | undefined>> = {
   idle: undefined,
@@ -113,7 +113,7 @@ export class ElementButtons {
     if (button.pressed) button.show(inside ? 'hovered' : 'idle');
     const main = event.button === 'left' || event.button === 'none';
     if (!main || !inside || button.disabled) return { handled: true };
-    return { handled: true, render: true, ...button.action() };
+    return { handled: true, render: true, ...button.action(event) };
   }
 
   private click(event: TuiMouseEvent): TuiMouseEventResult | undefined {
