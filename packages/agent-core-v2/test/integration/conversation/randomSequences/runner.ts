@@ -15,6 +15,7 @@ import {
   type Hold,
   type BuiltInLaneName,
   type CacheBreakPart,
+  type PromptBoundary,
   type Lane,
   type ModelRequest,
   type RequestFacts,
@@ -1076,7 +1077,7 @@ export class Conversation {
     });
   }
 
-  private compactionCutoff(baseline: ModelRequest, prefix: readonly ContextMessage[]): { readonly position: number; readonly kept?: string } | undefined {
+  private compactionCutoff(baseline: ModelRequest, prefix: readonly ContextMessage[]): { readonly position: number; readonly kept?: PromptBoundary } | undefined {
     const last = prefix.at(-1);
     if (last?.role !== 'assistant' && last?.role !== 'tool') return undefined;
     const messages = baseline.view.messages;
@@ -1101,7 +1102,7 @@ export class Conversation {
     const omitted = messages[position];
     if (omitted === undefined) return undefined;
     if (omitted.role === 'tool' && omitted.callId && anchor.toolCalls.some(call => (call.rawId ?? call.id) === omitted.callId)) {
-      return { position, kept: omitted.callId };
+      return { position, kept: { toolResultFor: omitted.callId } };
     }
     for (const part of omitted.parts) {
       if (part.type === 'text' && part.text !== '' && !messages.some((message, offset) => offset !== position && message.text.includes(part.text))) {
