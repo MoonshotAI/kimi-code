@@ -1,6 +1,7 @@
 import { chromium } from '@playwright/test';
 import { expect, it } from 'vitest';
 
+import { switchTo } from './browser';
 import { compare, orders } from './compare';
 import { observe, typeDraft } from './sampling';
 
@@ -35,6 +36,23 @@ it('detects feedback deferred until a later frame even when each key has returne
     const result = compare(pairs, { extraMs: 150, ratio: 1.5 });
     process.stdout.write(`Deferred render comparison: ${JSON.stringify({ pairs, result })}\n`);
     expect(result.suspect).toBe(true);
+  } finally {
+    await browser.close();
+  }
+});
+
+it('includes a late draft when timing the return to a conversation with an already visible transcript', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent('<div data-session-id="review"><a class="t" href="#review">Review</a></div><p>Review complete</p><div role="combobox" aria-label="Message input"></div>');
+    await page.evaluate(() => {
+      document.querySelector('a')!.addEventListener('click', () => {
+        setTimeout(() => { document.querySelector('[role="combobox"]')!.textContent = 'Saved notes'; }, 400);
+      });
+    });
+    const elapsed = await switchTo(page, 'review', 'Review complete', 'Saved notes');
+    expect(elapsed).toBeGreaterThanOrEqual(390);
   } finally {
     await browser.close();
   }

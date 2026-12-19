@@ -20,6 +20,8 @@ export const indicators = {
   output: ['panel', 'feedback'],
 };
 
+const casesPerFile = { background: 3, instrument: 2 };
+
 const weekly = ['web', 'desktop', 'sessions', 'windows', 'web', 'macos', 'sessions'];
 
 export function interactionJobs(day, selection = 'scheduled') {
@@ -43,7 +45,7 @@ export function checkMeasurements(profile, commit, results, metrics, platform = 
   const problems = [];
   for (const test of expected) {
     const records = results.files.filter(row => row.project === `interaction-perf-${profile}` && row.file === `${test}.perf.ts`);
-    if (records.length !== 1 || records[0].skipped || records[0].failed || records[0].passed !== (test === 'background' ? 3 : 1)) problems.push(test);
+    if (records.length !== 1 || records[0].skipped || records[0].failed || records[0].passed !== (casesPerFile[test] ?? 1)) problems.push(test);
   }
   const cases = expected.filter(name => name !== 'instrument').flatMap(name => name === 'background' ? ['agents', 'output', 'command'] : [name]);
   const lines = [];

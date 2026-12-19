@@ -59,10 +59,8 @@ it('reads a long review, scrolls up and comes back to the draft after switching 
       const text = 'Please add these notes';
       await input(page).click();
       await page.keyboard.insertText(text);
-      await switchTo(page, small, short);
-      expect((await input(page).innerText()).trim()).toBe('');
-      const restore = await switchTo(page, long.id, end);
-      await expect.poll(async () => (await input(page).innerText()).trim()).toBe(text);
+      await switchTo(page, small, short, '');
+      const restore = await switchTo(page, long.id, end, text);
       return {
         durations: { open, scroll: Math.max(...details.samples), restore },
         counters: { mounted_rows: details.anchor.mounted, drift_pixels: details.anchor.drift!, rebound_pixels: details.anchor.rebound },

@@ -84,12 +84,20 @@ export async function withRenderer<T>(session: Session, run: (page: Page) => Pro
   }
 }
 
-export async function switchTo(page: Page, id: string, message: string) {
+export async function switchTo(page: Page, id: string, message: string, expectedDraft?: string) {
   const row = page.locator(`[data-session-id="${id}"] .t`);
   await row.waitFor();
   const start = performance.now();
   await row.click();
   await page.waitForURL(url => url.pathname.includes(id) || url.hash.includes(id));
   await page.getByText(message, { exact: false }).last().waitFor();
+  if (expectedDraft !== undefined) {
+    await page.waitForFunction(text => {
+      const editor = document.querySelector<HTMLElement>('[role="combobox"][aria-label="Message input"]');
+      return editor !== null && editor.getClientRects().length > 0 && editor.innerText.trim() === text;
+    }, expectedDraft);
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
+    expect((await input(page).innerText()).trim()).toBe(expectedDraft);
+  }
   return performance.now() - start;
 }
