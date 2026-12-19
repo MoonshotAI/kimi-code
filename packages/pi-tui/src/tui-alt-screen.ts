@@ -167,6 +167,7 @@ export interface SearchIndex {
  * export them, so the hosts it exports have no such methods for others to call or override.
  */
 export const createSearchIndexSymbol = Symbol("pi-tui.createSearchIndex");
+export const openedSearchSymbol = Symbol("pi-tui.openedSearch");
 
 class ScrollContentSearchIndex implements SearchIndex {
 	private readonly lines = new AltScreenSearchIndex();
@@ -471,8 +472,8 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	private refocusMouseGuardUntil?: number;
 	private readonly wheelScroll: WheelScrollAccelerator;
 	private readonly refocusMouseGuardMs: number;
-	protected readonly searchMatchStyle: (text: string) => string;
-	protected readonly searchCurrentMatchStyle: (text: string) => string;
+	private readonly searchMatchStyle: (text: string) => string;
+	private readonly searchCurrentMatchStyle: (text: string) => string;
 	private readonly searchNavigationButtonStyle: (text: string, hovered: boolean) => string;
 	private readonly scrollToEndIndicator?: () => string;
 	private readonly openUrl?: (url: string) => void;
@@ -839,6 +840,17 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	/** @internal Searches the rendered lines of the primary scroll view's content. */
 	[createSearchIndexSymbol](): SearchIndex {
 		return new ScrollContentSearchIndex();
+	}
+
+	/**
+	 * @internal The open search: the index that found its matches, the matches, and the index of the current one, -1 for
+	 * none. Undefined while no search is open.
+	 */
+	[openedSearchSymbol]():
+		| { readonly index: SearchIndex; readonly matches: readonly AltScreenSearchMatch[]; readonly current: number }
+		| undefined {
+		const search = this.activeSearch;
+		return search && { index: search.index, matches: search.matches, current: search.selectedIndex };
 	}
 
 	private toggleSearch(): void {

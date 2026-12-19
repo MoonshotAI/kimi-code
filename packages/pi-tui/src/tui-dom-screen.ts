@@ -13,6 +13,7 @@ import {
 } from "./dom/document.ts";
 import { type Element, type Rect, topLayerOf } from "./dom/element.ts";
 import { FramePresenter } from "./dom/frame-presenter.ts";
+import { paintHighlights, setHighlights } from "./dom/highlight.ts";
 import { type FrameLayer, type ImagePlacement, placeImageLine, uncoveredImages } from "./dom/image-placement.ts";
 import { LegacyComponentBridge } from "./dom/legacy-bridge.ts";
 import { DocumentPointer, type PointerRoute } from "./dom/pointer.ts";
@@ -33,8 +34,8 @@ import { type Component, CURSOR_MARKER, type ScreenPatch, type TuiMouseEvent, ty
 import {
 	AltScreenTuiBase,
 	createSearchIndexSymbol,
+	openedSearchSymbol,
 	type ScreenFrame,
-	type SearchHighlightRange,
 	type SearchIndex,
 	type TuiAltScreenOptions,
 } from "./tui-alt-screen.ts";
@@ -124,12 +125,13 @@ class FrameCache<T> {
  *
  * The component tree the TUI itself holds - the layout root, or its children inside a scrolling viewport - is
  * projected onto elements of the document, which lay it out into the frame TuiAltScreen lays out for the same tree.
- * Everything else works as in TuiAltScreen, on that frame, except text selection: it selects the text of the elements,
- * as a browser selects the text of a page, and of a dialog. Each frame paints the rows of the components, then the
- * document's own elements over them, then the scroll bars, search highlights and selection, then the jump-to-end label
- * and overlays, then the document's top layer, with the selection in a dialog right over the dialog, and the flash
- * messages over all of them. Pointer events over the top layer go to the document; the others go to the components as
- * in TuiAltScreen.
+ * Everything else works as in TuiAltScreen, on that frame, except text selection and search. Selection selects the
+ * text of the elements, as a browser selects the text of a page, and of a dialog. Search finds matches in the text of
+ * the elements in the primary scroll view and highlights them where the elements show that text. Each frame paints
+ * the rows of the components, then the document's own elements over them and the search highlights on their text,
+ * then the scroll bars and selection, then the jump-to-end label and overlays, then the document's top layer, with
+ * the selection in a dialog right over the dialog, and the flash messages over all of them. Pointer events over the
+ * top layer go to the document; the others go to the components as in TuiAltScreen.
  */
 export class TuiDomScreen extends AltScreenTuiBase {
 	readonly document: TuiDocument;
@@ -142,7 +144,6 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	private contentRows = new FrameCache(parseAnsiLine);
 	private readonly patchLines = new FrameCache(parseWithPaddingCell);
 	private readonly scrollbarGlyphs = new FrameCache(parseScrollbarGlyph);
-	private searchStyles: { readonly match: StyleCodes; readonly current: StyleCodes } | undefined;
 	private images: readonly ImagePlacement[] = [];
 	private contentOffset = 0;
 	/** Counts the layouts that read the content anew, rather than the output of the frame before. */
@@ -268,10 +269,16 @@ export class TuiDomScreen extends AltScreenTuiBase {
 			const row = image.row - contentOffset;
 			contentImages.push({ ...image, row, covers: { ...covers, y: covers.y - contentOffset } });
 		}
+		const search = this[openedSearchSymbol]();
+		const index = search?.index;
+		setHighlights(
+			this.document,
+			search && index instanceof ElementSearchIndex ? index.highlights(search.matches, search.current) : undefined,
+		);
+		paintHighlights(this.document, buffer);
 		for (const paint of scrollbars) this.paintScrollbar(buffer, paint, frame.content);
 
 		moveRowsUp(buffer, contentOffset);
-		this.highlightSearchCells(buffer, frame.searchHighlights);
 		const selected = this.textSelection.range();
 		const selectedLayer = selected && this.selectionModel.layerOf(selected);
 		if (selected && !selectedLayer) this.selectionModel.highlight(selected, buffer, contentOffset);
@@ -372,25 +379,6 @@ export class TuiDomScreen extends AltScreenTuiBase {
 			const cell = base + paint.column;
 			buffer.chars[cell] = glyph.char;
 			glyph.style.restyle(buffer, cell);
-		}
-	}
-
-	private highlightSearchCells(
-		buffer: CellBuffer,
-		highlights: ReadonlyMap<number, readonly SearchHighlightRange[]>,
-	): void {
-		if (highlights.size === 0) return;
-		this.searchStyles ??= {
-			match: new StyleCodes(leadingCodes(this.searchMatchStyle("x"))),
-			current: new StyleCodes(leadingCodes(this.searchCurrentMatchStyle("x"))),
-		};
-		for (const [row, ranges] of highlights) {
-			for (const range of ranges) {
-				const style = range.current ? this.searchStyles.current : this.searchStyles.match;
-				const base = row * buffer.width;
-				const end = base + Math.min(range.endCol, buffer.width);
-				for (let index = base + Math.max(0, range.startCol); index < end; index++) style.restyle(buffer, index);
-			}
 		}
 	}
 

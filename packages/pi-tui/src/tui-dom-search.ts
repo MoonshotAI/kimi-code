@@ -5,11 +5,14 @@ import {
 	normalizeQuery,
 	type SearchCorpus,
 	SearchCorpusBuilder,
+	type SearchSourceSpan,
 	scanSearchLine,
 } from "./alt-screen-search.ts";
 import { AnsiComponentElement, renderedSymbol } from "./dom/ansi-component-element.ts";
+import { CellAttr } from "./dom/cell-buffer.ts";
 import { forEachVisibleChild, type TuiDocument } from "./dom/document.ts";
 import { Box, bordersOf, type Element, EMPTY_RECT, layoutSymbol, type Rect, type ScrollView } from "./dom/element.ts";
+import type { HighlightRange } from "./dom/highlight.ts";
 import { Image } from "./dom/image.ts";
 import { canvasHooksOf } from "./dom/layout.ts";
 import { selectableText, TextBlock, textChangesOf, withTemporaryText } from "./dom/text.ts";
@@ -28,6 +31,8 @@ interface Fragment {
 	readonly endCol: number;
 	readonly text: string;
 	readonly linear: boolean;
+	/** Where the text starts in the text of a TextBlock, as a UTF-16 offset; -1 in other elements. */
+	readonly offset: number;
 }
 
 /** The fragments of a row, in the order of their columns. */
@@ -38,6 +43,9 @@ type RowFragments = readonly Fragment[];
  * cut off. A frame that finds the same state, size and cut reuses it rather than reading the element again.
  */
 interface Reading {
+	readonly element: Element;
+	/** The index of the first line a legacy component shows, or 0 for an image; -1 for other elements. */
+	readonly line: number;
 	source: unknown;
 	readonly version: unknown;
 	readonly width: number;
@@ -55,16 +63,16 @@ const ALL_ROWS = 0x3fffffff;
 const PRINTABLE = /^[\x21-\x7e]$/;
 const WHITESPACE = /^\s+$/u;
 
-function text(col: number, endCol: number, value: string, linear: boolean): Fragment {
-	return { kind: TEXT, col, endCol, text: value, linear };
+function text(col: number, endCol: number, value: string, linear: boolean, offset = -1): Fragment {
+	return { kind: TEXT, col, endCol, text: value, linear, offset };
 }
 
 function space(col: number): Fragment {
-	return { kind: SPACE, col, endCol: col, text: "", linear: false };
+	return { kind: SPACE, col, endCol: col, text: "", linear: false, offset: -1 };
 }
 
 function barrier(col: number, endCol: number): Fragment {
-	return { kind: BARRIER, col, endCol, text: "", linear: false };
+	return { kind: BARRIER, col, endCol, text: "", linear: false, offset: -1 };
 }
 
 /** The elements of the content of a scroll view that show text or stop a match, with where they show it. */
@@ -106,9 +114,17 @@ class Walk {
 		return reading;
 	}
 
-	/** Keeps a reading of the element for the frames after, and places it. */
-	read(element: Element, source: unknown, version: unknown, rect: Rect, shown: Rect, rows: Reading["rows"]): Reading {
-		const reading: Reading = { source, version, width: rect.width, height: rect.height, shown, rows };
+	/** Keeps a reading of the element for the frames after. */
+	read(
+		element: Element,
+		line: number,
+		source: unknown,
+		version: unknown,
+		rect: Rect,
+		shown: Rect,
+		rows: Reading["rows"],
+	): Reading {
+		const reading: Reading = { element, line, source, version, width: rect.width, height: rect.height, shown, rows };
 		this.readings.set(element, reading);
 		return reading;
 	}
@@ -134,7 +150,7 @@ function collect(element: Element, rect: Rect, clip: Rect, bound: Rect, walk: Wa
 			if (reading) walk.place(reading, rect);
 			else {
 				const shown = shownPart(rect, clip);
-				walk.place(walk.read(element, sides, 0, rect, shown, readBorders(sides, rect, shown)), rect);
+				walk.place(walk.read(element, -1, sides, 0, rect, shown, readBorders(sides, rect, shown)), rect);
 			}
 		}
 		forEachVisibleChild(element, rect, clip, bound, collect, walk);
@@ -144,7 +160,7 @@ function collect(element: Element, rect: Rect, clip: Rect, bound: Rect, walk: Wa
 		if (reading) walk.place(reading, rect);
 		else {
 			const shown = shownPart(rect, clip);
-			walk.place(walk.read(element, changes, 0, rect, shown, readText(element, rect, shown)), rect);
+			walk.place(walk.read(element, -1, changes, 0, rect, shown, readText(element, rect, shown)), rect);
 		}
 	} else if (element instanceof AnsiComponentElement) {
 		const { lines, lineOffset } = element[renderedSymbol];
@@ -153,7 +169,7 @@ function collect(element: Element, rect: Rect, clip: Rect, bound: Rect, walk: Wa
 		else {
 			const shown = shownPart(rect, clip);
 			const read = readLines(lines, lineOffset, shown, walk.previous(element));
-			const fresh = walk.read(element, lines, lineOffset, rect, shown, read.rows);
+			const fresh = walk.read(element, lineOffset, lines, lineOffset, rect, shown, read.rows);
 			walk.place(Object.assign(fresh, { lines: read.lines }), rect);
 		}
 	} else if (element instanceof Image) {
@@ -163,7 +179,7 @@ function collect(element: Element, rect: Rect, clip: Rect, bound: Rect, walk: Wa
 		else {
 			const shown = shownPart(rect, clip);
 			const fragments = shown.y === 0 && alt ? readLine(stripTerminalSequences(alt), shown) : [];
-			walk.place(walk.read(element, alt, 0, rect, shown, fragments.length > 0 ? [fragments] : []), rect);
+			walk.place(walk.read(element, 0, alt, 0, rect, shown, fragments.length > 0 ? [fragments] : []), rect);
 		}
 	} else if (canvasHooksOf(element)) {
 		const reading = walk.current(element, 0, 0, rect, clip);
@@ -173,7 +189,7 @@ function collect(element: Element, rect: Rect, clip: Rect, bound: Rect, walk: Wa
 			const rows: RowFragments[] = [];
 			const row = [barrier(shown.x, shown.x + shown.width)];
 			for (let y = shown.y; y < shown.y + shown.height; y++) rows[y] = row;
-			walk.place(walk.read(element, 0, 0, rect, shown, rows), rect);
+			walk.place(walk.read(element, -1, 0, 0, rect, shown, rows), rect);
 		}
 	}
 }
@@ -241,7 +257,7 @@ function readText(block: TextBlock, rect: Rect, shown: Rect): RowFragments[] {
 			let runCol = 0;
 			const endRun = (end: number): void => {
 				if (runStart < 0) return;
-				fragments.push(text(runCol, runCol + end - runStart, source.slice(runStart, end), true));
+				fragments.push(text(runCol, runCol + end - runStart, source.slice(runStart, end), true, runStart));
 				runStart = -1;
 			};
 			for (let grapheme = layout.graphemeIndexAt(line.start); layout.graphemeStart(grapheme) < line.end; grapheme++) {
@@ -271,7 +287,7 @@ function readText(block: TextBlock, rect: Rect, shown: Rect): RowFragments[] {
 					continue;
 				}
 				endRun(start);
-				if (visible && !WHITESPACE.test(value)) fragments.push(text(col, x, value, false));
+				if (visible && !WHITESPACE.test(value)) fragments.push(text(col, x, value, false, start));
 			}
 			endRun(line.end);
 			if (fragments.length > 0) rows[row] = fragments;
@@ -325,63 +341,93 @@ function readLine(line: string, shown: Rect): RowFragments {
 	return fragments;
 }
 
+/** Where a span of the corpus comes from: a fragment on a row of an element. */
+interface SpanSource {
+	readonly reading: Reading;
+	readonly row: number;
+	readonly fragment: Fragment;
+}
+
+interface ElementCorpus extends SearchCorpus {
+	/** The source of each span, at the same index. */
+	readonly sources: readonly SpanSource[];
+}
+
 /**
  * Joins what the elements show into the text a search looks in, row by row and column by column, as TuiAltScreen
  * joins the lines a scroll view renders: whitespace and empty cells between two runs of text become one space.
  */
-function buildCorpus(placed: readonly (Reading | number)[]): SearchCorpus {
-	// For each row of the content: the column of an element, then the fragments it shows on the row, and so on.
-	const rows: (number | RowFragments)[][] = [];
+function buildCorpus(placed: readonly (Reading | number)[]): ElementCorpus {
+	// For each row of the content, an entry for each element on it.
+	const rows: RowEntry[][] = [];
 	for (let index = 0; index < placed.length; index += 3) {
 		const reading = placed[index] as Reading;
 		const x = placed[index + 1] as number;
 		const y = placed[index + 2] as number;
 		reading.rows.forEach((fragments, row) => {
-			if (fragments) (rows[y + row] ??= []).push(x, fragments);
+			if (fragments) (rows[y + row] ??= []).push({ x, fragments, reading, row });
 		});
 	}
 	const corpus = new SearchCorpusBuilder();
+	const sources: SpanSource[] = [];
 	for (let row = 0; row < rows.length; row++) {
 		const entries = rows[row];
-		if (entries) addRow(corpus, row, entries);
+		if (entries) addRow(corpus, sources, row, entries);
 		corpus.space();
 	}
-	return corpus.build();
+	return { ...corpus.build(), sources };
 }
 
-function addRow(corpus: SearchCorpusBuilder, row: number, entries: readonly (number | RowFragments)[]): void {
+/** The fragments an element shows on a row of the content, from column `x`. */
+interface RowEntry {
+	readonly x: number;
+	readonly fragments: RowFragments;
+	readonly reading: Reading;
+	readonly row: number;
+}
+
+function addRow(corpus: SearchCorpusBuilder, sources: SpanSource[], row: number, entries: readonly RowEntry[]): void {
 	if (!inColumnOrder(entries)) {
-		const sorted: [number, Fragment][] = [];
-		for (let index = 0; index < entries.length; index += 2) {
-			const x = entries[index] as number;
-			for (const fragment of entries[index + 1] as RowFragments) sorted.push([x, fragment]);
-		}
-		sorted.sort((a, b) => a[0] + a[1].col - (b[0] + b[1].col));
-		entries = sorted.flatMap(([x, fragment]) => [x, [fragment]]);
+		entries = entries
+			.flatMap((entry) => entry.fragments.map((fragment) => ({ ...entry, fragments: [fragment] })))
+			.sort((a, b) => a.x + a.fragments[0]!.col - (b.x + b.fragments[0]!.col));
 	}
 	let column = 0;
-	for (let index = 0; index < entries.length; index += 2) {
-		const x = entries[index] as number;
-		for (const fragment of entries[index + 1] as RowFragments) {
+	for (const { x, fragments, reading, row: elementRow } of entries) {
+		for (const fragment of fragments) {
 			const col = x + fragment.col;
 			const endCol = x + fragment.endCol;
 			if (fragment.kind === BARRIER) corpus.barrier();
 			else if (fragment.kind === SPACE || col > column) corpus.space();
-			if (fragment.kind === TEXT) corpus.text(fragment.text, row, col, endCol, fragment.linear);
+			if (fragment.kind === TEXT) {
+				corpus.text(fragment.text, row, col, endCol, fragment.linear);
+				sources.push({ reading, row: elementRow, fragment });
+			}
 			column = Math.max(column, endCol);
 		}
 	}
 }
 
 /** Whether the elements on a row each show their fragments after those of the element before. */
-function inColumnOrder(entries: readonly (number | RowFragments)[]): boolean {
-	for (let index = 2; index < entries.length; index += 2) {
-		const before = entries[index - 1] as RowFragments;
-		const after = entries[index + 1] as RowFragments;
-		const end = (entries[index - 2] as number) + before[before.length - 1]!.endCol;
-		if ((entries[index] as number) + after[0]!.col < end) return false;
+function inColumnOrder(entries: readonly RowEntry[]): boolean {
+	for (let index = 1; index < entries.length; index++) {
+		const before = entries[index - 1]!;
+		const after = entries[index]!;
+		if (after.x + after.fragments[0]!.col < before.x + before.fragments[before.fragments.length - 1]!.endCol) {
+			return false;
+		}
 	}
 	return true;
+}
+
+/** The text of an element that a match takes: the part from `start` to `end` of the corpus text of a span. */
+function rangeOf(source: SpanSource, span: SearchSourceSpan, start: number, end: number): HighlightRange {
+	const { reading, row, fragment } = source;
+	const from = fragment.linear ? start - span.textStart : 0;
+	const to = fragment.linear ? end - span.textStart : fragment.text.length;
+	if (reading.line < 0) return { line: -1, start: fragment.offset + from, end: fragment.offset + to, attrs: 0 };
+	const endCol = fragment.linear ? fragment.col + to : fragment.endCol;
+	return { line: reading.line + row, start: fragment.col + from, end: endCol, attrs: 0 };
 }
 
 /**
@@ -396,9 +442,14 @@ export class ElementSearchIndex implements SearchIndex {
 	private scroller: ScrollView | undefined;
 	private readAt = -1;
 	private placed: readonly (Reading | number)[] = [];
-	private corpus: SearchCorpus | undefined;
+	private corpus: ElementCorpus | undefined;
 	private normalizedQuery: string | undefined;
 	private matches: AltScreenSearchMatch[] = [];
+	/** The text each match takes, by the element it is in. */
+	private matchRanges: [Element, HighlightRange][][] = [];
+	private highlighted: readonly AltScreenSearchMatch[] | undefined;
+	private highlightedRanges = new Map<Element, HighlightRange[]>();
+	private current = -1;
 
 	/** `contentLayouts` counts the layouts that may have changed the content, rather than only scrolled it. */
 	constructor(document: TuiDocument, contentLayouts: () => number) {
@@ -425,9 +476,50 @@ export class ElementSearchIndex implements SearchIndex {
 		const changed = corpusChanged || normalizedQuery !== this.normalizedQuery;
 		if (changed) {
 			this.normalizedQuery = normalizedQuery;
-			this.matches = findSearchCorpusMatches(this.corpus, normalizedQuery);
+			const { spans, sources } = this.corpus;
+			const ranges: [Element, HighlightRange][][] = [];
+			this.matches = findSearchCorpusMatches(this.corpus, normalizedQuery, (match, span, start, end) => {
+				const source = sources[span]!;
+				const range = rangeOf(source, spans[span]!, start, end);
+				const element = source.reading.element;
+				const taken = (ranges[match] ??= []);
+				const last = taken.at(-1);
+				if (last?.[0] === element && last[1].line === range.line && last[1].end === range.start) {
+					last[1] = { ...last[1], end: range.end };
+				} else {
+					taken.push([element, range]);
+				}
+			});
+			this.matchRanges = ranges;
 		}
 		return { matches: this.matches, changed };
+	}
+
+	/**
+	 * The text of the elements to highlight for these matches, when they are the last this index found: the current
+	 * match in bold and inverse, the others underlined. Undefined for no current match.
+	 */
+	highlights(matches: readonly AltScreenSearchMatch[], current: number): ReadonlyMap<Element, HighlightRange[]> | undefined {
+		if (matches !== this.matches || current < 0) return undefined;
+		if (this.highlighted !== matches) {
+			this.highlighted = matches;
+			this.highlightedRanges = new Map();
+			this.current = -1;
+			for (const taken of this.matchRanges) {
+				for (const [element, range] of taken) {
+					range.attrs = CellAttr.Underline;
+					let ranges = this.highlightedRanges.get(element);
+					if (!ranges) this.highlightedRanges.set(element, (ranges = []));
+					ranges.push(range);
+				}
+			}
+		}
+		if (current !== this.current) {
+			for (const [, range] of this.matchRanges[this.current] ?? []) range.attrs = CellAttr.Underline;
+			for (const [, range] of this.matchRanges[current] ?? []) range.attrs = CellAttr.Bold | CellAttr.Inverse;
+			this.current = current;
+		}
+		return this.highlightedRanges;
 	}
 
 	private read(scroller: ScrollView): readonly (Reading | number)[] {
