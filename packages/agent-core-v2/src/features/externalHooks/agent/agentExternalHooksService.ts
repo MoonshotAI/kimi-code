@@ -160,7 +160,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
   private hookFailureWarned = false;
 
   private withSessionFacts(inputData: Record<string, unknown>): Record<string, unknown> {
-    return { sessionTitle: this.sessionTitle, ...inputData };
+    return { sessionTitle: this.sessionTitle, agentId: this.scopeContext.agentId, ...inputData };
   }
 
   private async hookCwd(): Promise<string> {

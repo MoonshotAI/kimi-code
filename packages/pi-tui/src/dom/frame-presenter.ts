@@ -1,4 +1,4 @@
-import { resetAfter, serializeCells, shownWidth } from "./ansi-line.ts";
+import { serializeCells, shownWidth } from "./ansi-line.ts";
 import { CellBuffer } from "./cell-buffer.ts";
 
 const BEGIN_SYNCHRONIZED_OUTPUT = "\x1b[?2026h";
@@ -6,12 +6,18 @@ const END_SYNCHRONIZED_OUTPUT = "\x1b[?2026l";
 const CLEAR_SCREEN = "\x1b[2J";
 const CLEAR_LINE = "\x1b[2K";
 
+export interface PresentedImage {
+	readonly row: number;
+	readonly column: number;
+	readonly sequence: string;
+}
+
 export interface PresentOptions {
 	readonly fullRedraw: boolean;
 	readonly rewriteRows?: boolean;
 	readonly before?: string;
-	readonly rawLines?: ReadonlyMap<number, string>;
-	readonly rawLinesLast?: boolean;
+	readonly images?: readonly PresentedImage[];
+	readonly imagesLast?: boolean;
 	readonly cursor: { readonly row: number; readonly col: number } | null;
 	readonly showHardwareCursor: boolean;
 }
@@ -23,17 +29,17 @@ export class FramePresenter {
 		const previous = this.previousFrameFor(next, options.fullRedraw);
 		let output = BEGIN_SYNCHRONIZED_OUTPUT + (options.before ?? "");
 		if (options.fullRedraw && !options.rewriteRows) output += CLEAR_SCREEN;
-		let lastLines = "";
+		const images = imageCommandsByRow(options.images ?? []);
+		let lastImages = "";
 		for (let y = 0; y < next.height; y++) {
 			if (!options.rewriteRows && !rowChanged(previous, next, y)) continue;
 			output += writeRow(next, y);
-			const raw = options.rawLines?.get(y);
-			if (raw === undefined) continue;
-			const line = `\x1b[${y + 1};1H${raw}${resetAfter(raw)}`;
-			if (options.rawLinesLast) lastLines += line;
-			else output += line;
+			const commands = images.get(y);
+			if (commands === undefined) continue;
+			if (options.imagesLast) lastImages += commands;
+			else output += commands;
 		}
-		output += lastLines;
+		output += lastImages;
 		const { cursor } = options;
 		if (cursor) {
 			output += `\x1b[${cursor.row + 1};${Math.min(next.width, cursor.col) + 1}H`;
@@ -63,6 +69,14 @@ export class FramePresenter {
 		this.previous = new CellBuffer(next.width, next.height);
 		return this.previous;
 	}
+}
+
+function imageCommandsByRow(images: readonly PresentedImage[]): Map<number, string> {
+	const rows = new Map<number, string>();
+	for (const { row, column, sequence } of images) {
+		rows.set(row, `${rows.get(row) ?? ""}\x1b[${row + 1};${column + 1}H${sequence}`);
+	}
+	return rows;
 }
 
 function rowChanged(previous: CellBuffer, next: CellBuffer, y: number): boolean {

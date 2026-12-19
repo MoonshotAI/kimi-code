@@ -130,6 +130,34 @@ describe('ChatPane with the transcript list', () => {
     expect(host.querySelector('button[aria-label="Poor response"]')).not.toBeNull();
   });
 
+  it('keeps a finished reply folded when the next turn starts before its prompt arrives', async () => {
+    const active = ref(false);
+    app = createApp({
+      render: () => h(ChatPane, { turns, sessionId: 's1', turnActive: active.value, working: active.value }),
+    });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.mount(host);
+    await nextTick();
+
+    active.value = true;
+    await nextTick();
+
+    expect(host.querySelector('.turn-fold')!.className).toBe('turn-fold');
+    expect(host.querySelector('.tf-head')!.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('streams the fold of a reply whose turn is still running', async () => {
+    const running = [turns[0]!, { ...turns[1]!, daemonTurnState: 'running' }] as ChatTurn[];
+    app = createApp({
+      render: () => h(ChatPane, { turns: running, sessionId: 's1', turnActive: true, working: true }),
+    });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.mount(host);
+    await nextTick();
+
+    expect(host.querySelector('.turn-fold')!.classList).toContain('streaming');
+  });
+
   it('renders one virtual list with static block lists and row and block keys', async () => {
     mount(true);
     await nextTick();

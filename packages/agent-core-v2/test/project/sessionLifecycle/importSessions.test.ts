@@ -83,7 +83,10 @@ describe('importSessionsBatch', () => {
   it('imports a cold CLI session without materializing it, widening its project and preserving timestamps', async () => {
     const sessions = accessor.get(ISessionManager);
     await sessions.create({ workDir, sessionId: 'cli-cold', clientKind: 'cli' });
-    await getLiveSessionById(accessor, 'cli-cold')!.accessor.get(ISessionMetadata).applyPromptMetadata('fix the build', 'fix the build');
+    const coldMetadata = getLiveSessionById(accessor, 'cli-cold')!.accessor.get(ISessionMetadata);
+    await coldMetadata.ready;
+    coldMetadata.applyPromptMetadata('fix the build');
+    await drainSessionMetadataWrites();
     await sessions.close('cli-cold');
     await accessor.get(ISessionIndexMirror).drain();
     expect((await accessor.get(ISessionIndex).listByDirectory(importableQuery)).total).toBe(1);

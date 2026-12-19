@@ -17,6 +17,8 @@ import { agent as subagent, call, createFakeModel, held, reply, say, thinkSigned
 import { verifyModelOnce } from '@moonshot-ai/testkit/vitest';
 import { expect, test as base, vi } from 'vitest';
 
+import { IAgentTaskService } from '#/features/task/agent/task';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentUserToolService } from '#/agent/userTool/userTool';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
@@ -396,6 +398,178 @@ test('allows manual compaction after stopping a turn whose background task just 
     expect(userTexts).toContain('What happened?');
     expect(userTexts).toContain('task.completed');
   });
+});
+
+const REMINDER_MARKER = 'Background tasks are still running after context compaction';
+
+async function withHeldBackgroundTask(
+  run: (context: {
+    readonly agent: ReturnType<typeof createTestAgent>;
+    readonly model: ReturnType<typeof createFakeModel>;
+    readonly taskId: string;
+    readonly finishBg: (text: string) => void;
+  }) => Promise<void>,
+): Promise<void> {
+  const bgStarted = deferred();
+  const bgExit = deferred<number>();
+  const stdout = new PassThrough();
+  let exitCode: number | null = null;
+  const heldProcess: IHostProcess = {
+    _serviceBrand: undefined,
+    pid: 202,
+    get exitCode() {
+      return exitCode;
+    },
+    stdin: new PassThrough(),
+    stdout,
+    stderr: Readable.from(['']),
+    wait: () => bgExit.promise,
+    kill: async () => {
+      if (exitCode !== null) return;
+      exitCode = 137;
+      bgExit.resolve(137);
+    },
+    dispose: () => {},
+  };
+  const immediate = createCommandRunner('ok');
+  const model = createFakeModel();
+  const agent = createTestAgent(
+    { model },
+    permissionModeServices('yolo'),
+    execEnvServices({
+      processRunner: {
+        _serviceBrand: undefined,
+        spawn: (command, args, options) => {
+          if (args?.some((arg) => arg.includes('hold-background-task')) !== true) {
+            return immediate.spawn(command, args, options);
+          }
+          bgStarted.resolve();
+          return Promise.resolve(heldProcess);
+        },
+      },
+    }),
+  );
+  try {
+    agent.configure({
+      modelCapabilities: { image_in: false, video_in: false, tool_use: true, thinking: false, maxContextSize: 131_072 },
+    });
+    model.script(
+      reply(call('Bash', { command: 'hold-background-task', description: 'Hold background task', run_in_background: true }, { id: 'call_bg' })),
+      say('Background task started.'),
+    );
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Start a background task.' }] });
+    expect(await agent.untilTurnEnd()).toContainEqual(completed);
+    await bgStarted.promise;
+    const taskId = agent.get(IAgentTaskService).list(true).find((task) => task.detached !== false)?.taskId;
+    if (taskId === undefined) throw new Error('Expected a running background task');
+    const finishBg = (text: string): void => {
+      stdout.end(text);
+      exitCode = 0;
+      bgExit.resolve(0);
+    };
+    await run({ agent, model, taskId, finishBg });
+    verifyModelOnce(model);
+  } finally {
+    await agent.dispose();
+    await model.close();
+  }
+}
+
+test('includes small completed background output inline in its completion notification', async () => {
+  await withHeldBackgroundTask(async ({ agent, model, finishBg }) => {
+    model.script(say('Handled small result.'));
+    const noticeTurn = agent.untilTurnEnd();
+    finishBg('small-inline-ok\n');
+    expect(await noticeTurn).toContainEqual(completed);
+
+    const noticeRequests = model.requests('main').filter((request) =>
+      request.texts('user').some((text) => text.includes('task.completed'))
+    );
+    expect(noticeRequests).toHaveLength(1);
+    const noticeText = noticeRequests[0]!.texts('user').join('\n');
+    expect(noticeText).toContain('<output-preview');
+    expect(noticeText).toContain('small-inline-ok');
+    expect(noticeText).not.toContain('<output-file');
+    expect(noticeText).not.toContain('Read the output file');
+  });
+});
+
+test('uses output-file reference when completed background output exceeds 2 KiB', async () => {
+  await withHeldBackgroundTask(async ({ agent, model, finishBg }) => {
+    model.script(say('Handled large result.'));
+    const noticeTurn = agent.untilTurnEnd();
+    finishBg('x'.repeat(3_000));
+    expect(await noticeTurn).toContainEqual(completed);
+
+    const noticeRequests = model.requests('main').filter((request) =>
+      request.texts('user').some((text) => text.includes('task.completed'))
+    );
+    expect(noticeRequests).toHaveLength(1);
+    const noticeText = noticeRequests[0]!.texts('user').join('\n');
+    expect(noticeText).toContain('<output-file');
+    expect(noticeText).not.toContain('x'.repeat(64));
+  });
+});
+
+test('reminds about still-running background tasks after compaction without repeating on later turns', async () => {
+  await withHeldBackgroundTask(async ({ agent, model, taskId }) => {
+    const beforeCompact = model.requests('main').length;
+    model.lane('compaction').script(say('Summary while task is running.'));
+    const compacted = agent.once('compaction.completed');
+    await agent.rpc.beginCompaction({});
+    await compacted;
+
+    model.script(say('Post compaction reply.'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'What background tasks are running?' }] });
+    await agent.untilTurnEnd();
+
+    const postCompactRequests = model.requests('main').slice(beforeCompact);
+    expect(postCompactRequests.some((request) =>
+      request.texts('user').some((text) => text.includes(REMINDER_MARKER) && text.includes(taskId) && text.includes('Hold background task'))
+    )).toBe(true);
+
+    const reminderMessages = (): number => agent.get(IAgentLoopService).history().filter(
+      (message) => message.origin?.kind === 'injection' && message.origin.variant === 'background_tasks_after_compaction',
+    ).length;
+    expect(reminderMessages()).toBe(1);
+
+    model.script(say('Next turn reply.'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Anything else?' }] });
+    await agent.untilTurnEnd();
+    expect(reminderMessages()).toBe(1);
+  });
+});
+
+test('does not remind after compaction when no background tasks are running', async () => {
+  const model = createFakeModel();
+  const agent = createTestAgent({ model }, permissionModeServices('yolo'));
+  try {
+    agent.configure({
+      modelCapabilities: { image_in: false, video_in: false, tool_use: true, thinking: false, maxContextSize: 131_072 },
+    });
+    model.script(say('Plain turn finished.'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Just chat a bit.' }] });
+    await agent.untilTurnEnd();
+
+    model.lane('compaction').script(say('Plain summary.'));
+    const compacted = agent.once('compaction.completed');
+    await agent.rpc.beginCompaction({});
+    await compacted;
+
+    model.script(say('After plain compaction.'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Continue.' }] });
+    await agent.untilTurnEnd();
+    expect(
+      agent.get(IAgentLoopService).history().filter(
+        (message) => message.origin?.kind === 'injection' && message.origin.variant === 'background_tasks_after_compaction',
+      ),
+    ).toEqual([]);
+    expect(model.requests('main').slice(-1)[0]!.texts('user').some((text) => text.includes(REMINDER_MARKER))).toBe(false);
+    verifyModelOnce(model);
+  } finally {
+    await agent.dispose();
+    await model.close();
+  }
 });
 
 base('fails an engine test whose agent sends a request without a model', async () => {

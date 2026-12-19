@@ -278,12 +278,6 @@ function resetPen(pen: Pen): string {
 	return output;
 }
 
-export function resetAfter(line: string): string {
-	const pen: Pen = { fg: 0, bg: 0, attrs: 0, link: "" };
-	applyEscapeCodes(pen, line);
-	return resetPen(pen);
-}
-
 /** Close a link with the terminator its open sequence used; some terminals only make BEL-terminated links clickable. */
 function closeLink(open: string): string {
 	return open.endsWith("\x07") ? "\x1b]8;;\x07" : "\x1b]8;;\x1b\\";

@@ -2464,7 +2464,7 @@ describe('FullCompaction', () => {
     await ctx.get(IAgentToolSelectService).prepareForRequest();
     registry.unregister('mcp__demo__alpha');
     registry.register(
-      { ...mcpTool('mcp__demo__alpha', {}), description: 'mcp__demo__alpha desc v2' },
+      mcpTool('mcp__demo__alpha', { type: 'object', properties: { query: { type: 'string' } } }),
       { source: 'mcp' },
     );
     ctx.appendExchange(1, 'old user one', 'old assistant one', 20);

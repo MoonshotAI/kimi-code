@@ -423,7 +423,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	private readonly implicitScrollView: ScrollView;
 	private readonly flashes: AltScreenFlashContainer;
 	private readonly modes: AltScreenModes;
-	private imageProtocol: ImageProtocol = null;
+	protected imageProtocol: ImageProtocol = null;
 	private savedCapabilities?: TerminalCapabilities;
 	private readonly uploadedKittyImages = new Map<number, CachedKittyImage>();
 	private selectionDragPointer?: { x: number; y: number };
@@ -696,7 +696,10 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 				}
 				return false;
 			});
-		const imagesNeedRedraw = imageAnchorsNeedRedraw || imageCellsNeedRedraw;
+		return this.imageFrame(screen, fullRedraw, imageAnchorsNeedRedraw || imageCellsNeedRedraw);
+	}
+
+	protected imageFrame(screen: readonly string[], fullRedraw: boolean, imagesNeedRedraw: boolean): ImageFrame {
 		const redrawImages = fullRedraw || imagesNeedRedraw;
 		const hadUploadedKittyImages = this.uploadedKittyImages.size > 0;
 		const preparedKittyScreen =

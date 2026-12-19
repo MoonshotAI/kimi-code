@@ -25,6 +25,7 @@ export {
 	TuiPointerEvent,
 	TuiWheelEvent,
 } from "./events.ts";
+export { Image } from "./image.ts";
 export { setLegacyUserSelect } from "./legacy-bridge.ts";
 export { type Placement, Popover, type PopoverEventMap, type PopoverStyle, type VirtualAnchor } from "./popover.ts";
 export { Span, TextBlock } from "./text.ts";

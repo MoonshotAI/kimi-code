@@ -222,7 +222,7 @@ import { formatErrorMessage } from './utils/event-payload';
 import { isGitBashMissingError } from './utils/git-bash-error';
 import { pickForegroundTasks } from './utils/foreground-task';
 import { findInlineSkillTokens, rebaseInlineSkillActivations } from './utils/inline-skill-tokens';
-import { ImageAttachmentStore, type ImageAttachment, type MediaAttachment } from './utils/image-attachment-store';
+import type { ImageAttachment, ImageAttachmentStore, MediaAttachment } from './utils/image-attachment-store';
 import {
   extractMediaAttachments,
   omitExpiredVideoFileRefs,
@@ -456,7 +456,6 @@ export class KimiTUI {
   private readonly skillVariantPaths = new Map<number, { commandName: string; path: string }>();
   private pluginCommands: readonly KimiSlashCommand[] = [];
   readonly pluginCommandMap = new Map<string, string>();
-  private readonly imageStore = new ImageAttachmentStore();
   private fdPath: string | null = null;
   private fdDownloadStarted = false;
   sessionEventUnsubscribe: (() => void) | undefined;
@@ -541,6 +540,10 @@ export class KimiTUI {
       return;
     }
     this.harness.trackWithContext(event, properties, { sessionId: context.sessionId });
+  }
+
+  private get imageStore(): ImageAttachmentStore {
+    return this.state.imageStore;
   }
 
   constructor(harness: KimiHarness, startupInput: KimiTUIStartupInput) {

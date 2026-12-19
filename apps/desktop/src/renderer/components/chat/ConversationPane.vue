@@ -1173,6 +1173,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
         :mode="sessionInfoMode"
         :ctx-used="status.ctxUsed"
         :ctx-max="status.ctxMax"
+        :loop-control="client.config?.value?.loopControl"
         :model-id="status.modelId"
         :running="client.activity.value !== 'idle'"
         :has-messages="turns.length > 0 || Boolean(working)"
@@ -1338,6 +1339,11 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
   display: flex;
   flex-direction: column;
   position: relative;
+}
+@container (width < 320px) {
+  .con:not(.mobile):not(:has(> .conversation-toc)) .chat-main {
+    --transcript-gutter: 0px;
+  }
 }
 .chat-layout > .session-info-slide-enter-active.is-sidebar,
 .chat-layout > .session-info-slide-leave-active.is-sidebar {

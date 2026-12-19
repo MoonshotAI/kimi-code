@@ -125,7 +125,6 @@ import { persistComposerDraftSnapshot } from '../lib/composerDraftLifecycle';
 import { configureWorkspaceHooks } from '../lib/workspaceHooks';
 import { workspaceModeActions } from '../lib/workspaceModeActions';
 import { closeSessionBusyWindow, openSessionBusyWindow } from '../lib/perfTracking';
-import { waitForSessionExecution, type SessionExecutionState } from '../lib/sessionExecutionReadiness';
 import { useSessionAdmin } from './useSessionAdmin';
 import { sessionsStore } from '../stores/sessions';
 import { sessionListStore, setSessionListHooks } from '../stores/sessionList';
@@ -258,6 +257,7 @@ const {
   isMainCompactingOrStarting,
   activeMainConversation,
   sessionExecutionState,
+  awaitSessionExecutionState,
   mainWaitForWaiting,
   openerPromptId,
   hasLoadedMessages,
@@ -2938,16 +2938,8 @@ export function useKimiWebClient() {
       };
       return Object.assign(release, { ready: mainConversations.whenLoaded(entry) });
     },
-    getSessionExecutionState(sessionId: string): SessionExecutionState {
-      return sessionExecutionState(sessionId);
-    },
-    awaitSessionExecutionState(sessionId: string, timeoutMs: number): Promise<SessionExecutionState> {
-      return waitForSessionExecution({
-        read: () => sessionExecutionState(sessionId),
-        turnActive: () => isMainTurnActive(sessionId),
-        timeoutMs,
-      });
-    },
+    getSessionExecutionState: sessionExecutionState,
+    awaitSessionExecutionState,
     connection,
     loading,
     sessionLoading,

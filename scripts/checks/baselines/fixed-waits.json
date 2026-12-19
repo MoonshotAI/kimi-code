@@ -26,7 +26,6 @@
     "apps/desktop/tests/perf/layout-jitter/client.mjs": 1,
     "apps/desktop/tests/perf/layout-jitter/replay.mjs": 1,
     "apps/desktop/tests/renderer/browser-address-bar.test.ts": 1,
-    "apps/desktop/tests/renderer/contextPanel.test.ts": 1,
     "apps/desktop/tests/renderer/local-html-files.test.ts": 6,
     "apps/desktop/tests/renderer/screenshot-overlay.test.ts": 3,
     "apps/desktop/tests/renderer/sidechat-snapshot.test.ts": 1,

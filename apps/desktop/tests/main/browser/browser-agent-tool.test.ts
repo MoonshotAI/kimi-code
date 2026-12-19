@@ -846,3 +846,39 @@ it('answers browser calls the user has taken over without asking for approval fi
     await harness.dispose();
   }
 }, 30000);
+
+it('binds main browser calls to the live engine turn, including turn zero, and retires old work', async () => {
+  const harness = await startBrowserTestServer('desktop-browser-turn-binding-', createControl());
+  try {
+    const session = await harness.sessions.create({ workDir: harness.home });
+    const main = await agentOf(session, 'main', false);
+    main.accessor.get(IAgentPermissionModeService).setMode('yolo');
+    const events = main.accessor.get(IEventBus);
+    const context = session.accessor.get(IAgentLifecycleService).get('main')!;
+    const start = (turnId: number) => events.publish(
+      new CoreLoopEvent({ agentId: 'main', event: { type: 'step.started', turnId, step: 1, stepId: `step-${turnId}` } }), context,
+    );
+    const end = (turnId: number) => events.publish(
+      new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId, outcome: { type: 'done' } } }), context,
+    );
+    const latest = () => vi.mocked(runBrowserAutomation).mock.calls.at(-1)!;
+    start(0);
+    await call(main, 0);
+    expect(latest()[3]).toEqual({ mainTurnNumber: 0 });
+    const first = latest()[1]!;
+    expect(first.aborted).toBe(false);
+    start(1);
+    expect(first.aborted).toBe(true);
+    await call(main, 1);
+    expect(latest()[3]).toEqual({ mainTurnNumber: 1 });
+    const next = latest()[1]!;
+    end(0);
+    expect(next.aborted).toBe(false);
+    end(1);
+    expect(next.aborted).toBe(true);
+    await call(main, 1);
+    expect(latest()[1]!.aborted).toBe(true);
+  } finally {
+    await harness.dispose();
+  }
+}, 30000);

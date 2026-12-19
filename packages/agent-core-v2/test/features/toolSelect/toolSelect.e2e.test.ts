@@ -560,9 +560,8 @@ describe('progressive tool disclosure end-to-end', () => {
       expect(historical).toHaveLength(1);
       expect(historical[0]?.description).toBe(`${inlineName} desc`);
     }
-    expect(viewText(beforeInlineCall)).toContain('has an updated description');
-    expect(viewText(beforeInlineCall)).toContain(`${inlineName} updated desc`);
-    expect(viewText(beforeInlineCall)).not.toContain('not applied in this session');
+    expect(viewText(beforeInlineCall)).not.toContain('has an updated description');
+    expect(viewText(beforeInlineCall)).not.toContain(`${inlineName} updated desc`);
     expect(previousRegistry.resolve(inlineName)).toBe(updatedInlineTool);
     const currentInlineSchema = previousToolSelect.shapeTools(previousRegistry.list())
       .find((tool) => tool.name === inlineName);
@@ -570,7 +569,7 @@ describe('progressive tool disclosure end-to-end', () => {
     expect(currentInlineSchema).not.toHaveProperty('deferred');
     expect(previousLoop.history().filter(
       (message) => message.origin?.kind === 'injection' && message.origin.variant === 'tool_update_pending',
-    )).toHaveLength(1);
+    )).toHaveLength(0);
 
     const addedWire = priorCalls[5]!;
     const removedWire = priorCalls[6]!;

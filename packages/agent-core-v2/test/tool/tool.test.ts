@@ -1,4 +1,5 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable, type Writable } from 'node:stream';
@@ -105,6 +106,7 @@ import {
   externalHookServices,
   homeDirServices,
   lastModelInput,
+  modelInputs,
   modelProviderServices,
   openTestAgent,
   sessionService,
@@ -572,7 +574,7 @@ function sessionMetadataStub(agents: Readonly<Record<string, AgentMeta>>): ISess
     }),
     update: async () => {},
     updateSnapshot: async () => {},
-    applyPromptMetadata: async () => false,
+    applyPromptMetadata: () => undefined,
     addVisibleClients: async () => undefined,
     setTitle: async () => {},
     setGeneratedTitleIfUncustomized: async () => false,
@@ -5061,7 +5063,6 @@ describe('Agent tools', () => {
   let context: IAgentLoopService;
   let ctx: TestAgentContext;
   let profile: IAgentLoopService;
-  let tools: IAgentToolRegistryService;
   let tempHomeDirs: string[] = [];
 
   afterEach(async () => {
@@ -5404,34 +5405,61 @@ describe('Agent tools', () => {
     beforeEach(async () => {
       ctx = await openTestAgent({ model: model() });
       profile = ctx.get(IAgentLoopService);
-      tools = ctx.get(IAgentToolRegistryService);
       profile.update({ activeToolNames: ['Bash'] });
+      await ctx.rpc.setPermission({ mode: 'yolo' });
     });
 
-    it('disables Bash background mode unless task management tools are active', async () => {
+    it('supports Bash background mode without task management tools', async () => {
       const bashOnly = ctx.toolsData().find((tool) => tool.name === 'Bash');
-      const bashTool = tools.resolve('Bash');
       expect(bashOnly).toBeDefined();
-      expect(bashTool).toBeDefined();
-      if (bashTool === undefined) throw new Error('expected a registered Bash tool');
-      await expect(
-        runNativeTool(bashTool, {
-          turnId: 0,
-          toolCallId: 'call_bash',
-          args: { command: 'sleep 10', run_in_background: true, description: 'watch' },
-          signal,
-        }),
-      ).resolves.toMatchObject({
-        isError: true,
-        output:
-          'Background execution is not available for this agent because TaskOutput and TaskStop are not enabled.',
+      expect(bashOnly!.description).toContain('run_in_background=true');
+      expect(bashOnly!.description).toContain('moved to the background instead of being killed');
+
+      const sockets = new Set<Socket>();
+      const server = createServer((socket) => {
+        sockets.add(socket);
+        socket.on('close', () => sockets.delete(socket));
       });
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const address = server.address();
+      if (address === null || typeof address === 'string') throw new Error('expected TCP address');
 
-      await ctx.rpc.setActiveTools({ names: ['Bash', 'TaskList', 'TaskOutput', 'TaskStop'] });
+      try {
+        const command = nodeShellCommand(
+          `const net = require('node:net');` +
+          `const socket = net.connect(${address.port}, '127.0.0.1');` +
+          `socket.pipe(process.stdout);`,
+        );
+        model().script(
+          reply(
+            say('Starting in background.'),
+            call('Bash', { command, run_in_background: true, description: 'gated task' }, { id: 'call_bg' }),
+          ),
+        );
+        model().script(say('Started.'));
+        model().script(say('Background task finished.'));
+        await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Start a background command.' }] });
+        await ctx.untilTurnEnd();
 
-      const managedBash = ctx.toolsData().find((tool) => tool.name === 'Bash');
-      expect(managedBash).toBeDefined();
-      expect(managedBash!.description).toContain('run_in_background=true');
+        const tasks = ctx.get(IAgentTaskService);
+        const active = tasks.list(true);
+        expect(active).toHaveLength(1);
+        const taskId = active[0]!.taskId;
+        expect(active[0]).toMatchObject({ kind: 'process', status: 'running', detached: true });
+
+        await vi.waitFor(() => {
+          expect(sockets.size).toBe(1);
+        });
+        for (const socket of sockets) socket.end('done');
+        await expect(tasks.wait(taskId)).resolves.toMatchObject({ status: 'completed' });
+        await expect(tasks.readOutput(taskId)).resolves.toContain('done');
+
+        await ctx.untilTurnEnd();
+        expect(JSON.stringify(modelInputs(model()))).toContain('task.completed');
+      } finally {
+        for (const socket of sockets) socket.destroy();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
     });
   });
 

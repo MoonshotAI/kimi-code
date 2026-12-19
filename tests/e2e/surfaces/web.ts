@@ -297,8 +297,9 @@ class WebDriver extends PageDriver {
 
   async openSecondClient(): Promise<SecondClientDriver> {
     const address = this.shownAddress();
-    const size = await this.window().conversationSize();
-    return SecondTab.open(await this.context.newPage(), address, this.home.workspace, size);
+    const original = this.window();
+    const size = await original.conversationSize();
+    return SecondTab.open(await this.context.newPage(), address, this.home.workspace, size, original);
   }
 
   private async prepare(address: string): Promise<void> {

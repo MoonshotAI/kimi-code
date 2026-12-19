@@ -4,6 +4,7 @@ import { basename, dirname, join } from 'node:path';
 
 import { METRIC_PREFIX, parseMetric, type Metric } from './metrics';
 import { DEFINED_AT, RECORD_DATA, type RecordData } from './record-data';
+import { WINDOWS_CLEANUP, type DesktopCleanup } from './windows-desktop';
 import { PRODUCT_LOG, REPLAY_TYPES } from './replay';
 import {
   buildRecord,
@@ -240,7 +241,10 @@ export default class RunRecords {
     const body = result.attachments.find((attachment) => attachment.name === RECORD_DATA)?.body;
     if (body === undefined) return undefined;
     try {
-      return JSON.parse(body.toString('utf8')) as RecordData;
+      const data = JSON.parse(body.toString('utf8')) as RecordData;
+      const cleanup = result.attachments.find(attachment => attachment.name === WINDOWS_CLEANUP)?.body;
+      if (data.expectsDesktopCleanup && !cleanup) problems.push('Windows Desktop cleanup evidence is missing');
+      return cleanup ? { ...data, desktopCleanup: JSON.parse(cleanup.toString('utf8')) as DesktopCleanup } : data;
     } catch (error) {
       problems.push(`the record data attachment is not JSON: ${error instanceof Error ? error.message : String(error)}`);
       return undefined;
