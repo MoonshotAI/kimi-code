@@ -513,12 +513,9 @@ describe("TuiDomScreen scroll content lines", () => {
 		assert.deepStrictEqual(await tui.draw(), ["status 3", "third", "fourth"]);
 		assert.strictEqual(mounted.renders, 0);
 
-		tui.host.openSearch("third");
+		tui.terminal.sendInput("\x1b[1;6A");
 		await tui.flush();
 		assert.ok(mounted.renders > 0);
-		assert.ok(tui.screen().some((line) => line.includes("1/1")));
-		tui.terminal.sendInput("\x1b");
-		await tui.flush();
 		const renders = mounted.renders;
 		status.setLines("status 4");
 		await tui.draw();
@@ -550,10 +547,19 @@ describe("TuiDomScreen scroll content lines", () => {
 	it("highlights a search match at the columns where a mounted tree paints it", async () => {
 		const lines = ["one needle", "two", "needle three"];
 		const box = new Box();
-		box.append(...lines.map((line) => new RightAligned(line)));
+		box.append(
+			...lines.map((line) => {
+				const row = new Box();
+				row.style.flexDirection = "row";
+				const spacer = new Box();
+				spacer.style.flexGrow = 1;
+				row.append(spacer, new TextBlock(line));
+				return row;
+			}),
+		);
 		const body: DomComponent = {
 			[DOM_ELEMENT]: () => box,
-			render: (width) => lines.map((line) => line.padStart(width)),
+			render: () => [],
 			invalidate: () => {},
 		};
 		const tui = new TestTui(20, 6);
@@ -569,8 +575,8 @@ describe("TuiDomScreen scroll content lines", () => {
 
 	it("highlights search matches over the text a mounted tree paints, which keeps its colors", async () => {
 		const lines = ["\x1b[31mone needle\x1b[39m", "a", "b", "c", "d", "two needle"];
-		const mounted = new Mounted(...lines);
-		mounted.box.append(new TextCanvas(...lines));
+		const mounted = new Mounted();
+		mounted.box.append(new AnsiComponentElement(new Lines(...lines)));
 		const tui = new TestTui(20, 6);
 		await tui.start();
 		tui.host.setLayoutRoot(new ScrollView(mounted, { primary: true, scrollbar: "always" }));
@@ -634,27 +640,131 @@ describe("TuiDomScreen scroll content lines", () => {
 	});
 });
 
-class RightAligned extends CellCanvas {
-	static override readonly reportsLayoutChanges = true;
-	private readonly text: string;
+describe("TuiDomScreen search", () => {
+	before(() => setCapabilities({ images: null, trueColor: true, hyperlinks: true }));
+	after(() => resetCapabilitiesCache());
 
-	constructor(text: string) {
-		super();
-		this.text = text;
-	}
+	const columns = [...Array(40).keys()];
 
-	protected override measureWidth(width: number): number {
-		return width;
-	}
+	it("finds matches in the text of the elements, not in the lines the component renders", async () => {
+		const mounted = new Mounted("stale lines");
+		mounted.box.append(new TextBlock("alpha needle"), new AnsiComponentElement(new Lines("legacy \x1b[1mneedle\x1b[22m")));
+		const tui = new TestTui(80, 8);
+		await tui.start();
+		tui.host.setLayoutRoot(new ScrollView(mounted, { primary: true, scrollbar: "hidden" }));
+		await tui.draw();
+		tui.host.openSearch("needle");
+		await tui.flush();
 
-	protected override measureHeight(): number {
-		return 1;
-	}
+		assert.ok(tui.screen().some((line) => line.includes(" 1/2 ")));
+		assert.deepStrictEqual(
+			columns.filter((x) => tui.cell(x, 0).inverse && tui.cell(x, 0).bold),
+			[6, 7, 8, 9, 10, 11],
+		);
+		assert.deepStrictEqual(
+			columns.filter((x) => tui.cell(x, 1).underline),
+			[7, 8, 9, 10, 11, 12],
+		);
+		tui.host.openSearch("stale");
+		await tui.flush();
+		assert.ok(tui.screen().some((line) => line.includes(" No matches ")));
+		assert.strictEqual(mounted.renders, 0);
+		tui.stop();
+	});
 
-	protected override paint(context: PaintContext): void {
-		context.writeLine(parseAnsiLine(this.text.padStart(context.width)), 0, 0);
-	}
-}
+	it("leaves a zero-width character of a TextBlock out of the text it searches, as the screen shows none", async () => {
+		const mounted = new Mounted();
+		mounted.box.append(new TextBlock("a\u200Bb c"), new TextBlock("x\uFEFFy"));
+		const tui = new TestTui(40, 8);
+		await tui.start();
+		tui.host.setLayoutRoot(new ScrollView(mounted, { primary: true, scrollbar: "hidden" }));
+		await tui.draw();
+		assert.deepStrictEqual(tui.screen().slice(0, 2), ["ab c", "xy"]);
+		const find = async (query: string, y: number) => {
+			tui.host.openSearch(query);
+			await tui.flush();
+			const result = tui.screen().join("\n").match(/\d+\/\d+|No matches/)?.[0];
+			return [result, columns.filter((x) => tui.cell(x, y).inverse)];
+		};
+
+		assert.deepStrictEqual(await find("b c", 0), ["1/1", [1, 3]]);
+		assert.deepStrictEqual(await find("bc", 0), ["No matches", []]);
+		assert.deepStrictEqual(await find("ab", 0), ["1/1", [0, 1]]);
+		assert.deepStrictEqual(await find("xy", 1), ["1/1", [0, 1]]);
+		assert.deepStrictEqual(await find("x y", 1), ["No matches", []]);
+		tui.stop();
+	});
+
+	it("follows text that changes, moves and wraps again while the search is open", async () => {
+		const block = new TextBlock("alpha");
+		const legacy = new Lines("one");
+		const mounted = new Mounted();
+		// Rows 1 to 3 show the search box.
+		mounted.box.style.paddingTop = 4;
+		mounted.box.append(block, new AnsiComponentElement(legacy));
+		const tui = new TestTui(40, 10);
+		await tui.start();
+		tui.host.setLayoutRoot(new ScrollView(mounted, { primary: true, scrollbar: "hidden" }));
+		await tui.draw();
+		tui.host.openSearch("needle");
+		await tui.flush();
+		const result = () => tui.screen()[2]?.match(/\d+\/\d+|No matches/)?.[0];
+		const marked = (y: number) => columns.filter((x) => tui.cell(x, y).underline || tui.cell(x, y).inverse);
+		assert.strictEqual(result(), "No matches");
+
+		block.textContent = "alpha needle";
+		await tui.flush();
+		assert.strictEqual(result(), "1/1");
+		assert.deepStrictEqual(marked(4), [6, 7, 8, 9, 10, 11]);
+
+		legacy.setLines("one needle");
+		await tui.draw();
+		assert.strictEqual(result(), "1/2");
+		assert.deepStrictEqual(marked(5), [4, 5, 6, 7, 8, 9]);
+
+		block.textContent = "first\nalpha needle";
+		await tui.flush();
+		assert.strictEqual(result(), "1/2");
+		assert.deepStrictEqual([marked(4), marked(5), marked(6)], [[], [6, 7, 8, 9, 10, 11], [4, 5, 6, 7, 8, 9]]);
+
+		await tui.resize(10, 10);
+		assert.deepStrictEqual(tui.screen().slice(4, 8), ["first", "alpha", "needle", "one needle"]);
+		assert.deepStrictEqual([marked(5), marked(6), marked(7)], [[], [0, 1, 2, 3, 4, 5], [4, 5, 6, 7, 8, 9]]);
+		tui.stop();
+	});
+
+	it("matches across the space between two elements on a row and stops at a border", async () => {
+		const row = new Box();
+		row.style.flexDirection = "row";
+		row.style.alignItems = "center";
+		const framed = new Box();
+		framed.style.borderStyle = "solid";
+		framed.append(new TextBlock("gamma"));
+		row.append(new TextBlock("alpha "), new TextBlock("beta"), framed, new TextBlock("delta"));
+		const mounted = new Mounted();
+		mounted.box.append(row);
+		const tui = new TestTui(80, 8);
+		await tui.start();
+		tui.host.setLayoutRoot(new ScrollView(mounted, { primary: true, scrollbar: "hidden" }));
+		await tui.draw();
+		assert.deepStrictEqual(tui.screen().slice(0, 3), ["          ┌─────┐", "alpha beta│gamma│delta", "          └─────┘"]);
+
+		tui.host.openSearch("alpha beta");
+		await tui.flush();
+		assert.ok(tui.screen().some((line) => line.includes(" 1/1 ")));
+		assert.deepStrictEqual(
+			columns.filter((x) => tui.cell(x, 1).inverse),
+			[0, 1, 2, 3, 4, 6, 7, 8, 9],
+		);
+		tui.host.openSearch("beta gamma");
+		await tui.flush();
+		assert.ok(tui.screen().some((line) => line.includes(" No matches ")));
+		tui.host.openSearch("betagamma");
+		await tui.flush();
+		assert.ok(tui.screen().some((line) => line.includes(" No matches ")));
+		tui.stop();
+	});
+});
 
 class Ruler extends CellCanvas {
 	static override readonly reportsLayoutChanges = true;
