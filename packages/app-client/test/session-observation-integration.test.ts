@@ -40,6 +40,11 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+async function flushMicrotasks(): Promise<void> {
+  for (let round = 0; round < 10; round++) await Promise.resolve();
+  await nextTick();
+}
+
 const cleanups: (() => void)[] = [];
 
 beforeAll(async () => {
@@ -150,7 +155,7 @@ async function setup() {
     if (state === 'running') handlers.onAgentState?.('a', 'main', agentState('running'));
     handlers.onConversation?.('a', 'main', { type: state === 'running' ? 'turn.started' : 'turn.ended', turn: header });
     if (state === 'completed') handlers.onAgentState?.('a', 'main', agentState('idle'));
-    await new Promise(resolve => setTimeout(resolve, 60));
+    await flushMicrotasks();
   };
   const conversation = (sid: string, frame: ConversationFrame, agentId = 'main') => {
     handlers.onConversation?.(sid, agentId, frame);
@@ -511,7 +516,7 @@ it.each(['revisit', 'stay-offscreen'] as const)('owns background turn-end sideca
   oldSkills.resolve(backgroundSkills);
   oldWarnings.resolve([{ code: 'background', message: 'background', severity: 'warning' }]);
   await Promise.all([oldGit.promise, oldSkills.promise, oldWarnings.promise]);
-  await new Promise(resolve => setTimeout(resolve, 0));
+  await flushMicrotasks();
   expect(h.filesStore().gitStatusBySession.a).toEqual(action === 'revisit' ? freshGit : backgroundGit);
   expect(h.modelsStore().skillsBySession.a).toEqual(action === 'revisit' ? freshSkills : backgroundSkills);
   expect(h.warningsStore().warnings.map(w => typeof w === 'string' ? w : w.title)).toContain(`warnings.noteLabel: ${action === 'revisit' ? 'current' : 'background'}`);
@@ -572,7 +577,7 @@ it('keeps sends queued while the main agent’s WaitFor waits and steers only on
   promptStore().setQueue('a', [{ promptId: 'p_note', content: [{ type: 'text', text: 'queued note' }], createdAt: AT }]);
 
   h.waitFor('a', 'call-wait', true);
-  await new Promise(resolve => setTimeout(resolve, 20));
+  await flushMicrotasks();
   expect(api.steerPrompts).not.toHaveBeenCalled();
 
   expect(await h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'later note' }))).toBe('queued');
@@ -865,7 +870,7 @@ it('refreshes skills once when a local save responds before its workspace event'
     expect(h.api.listSkills).toHaveBeenCalledTimes(1);
   });
   h.event('a', { type: 'workspaceUpdated', workspace: updated });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await flushMicrotasks();
 
   expect(h.api.listSkillsForWorkspace).toHaveBeenCalledTimes(1);
   expect(h.api.listSkills).toHaveBeenCalledTimes(1);
@@ -897,7 +902,7 @@ it('refreshes skills once when a workspace event precedes a local primary respon
   });
   response.resolve(updated);
   await expect(saving).resolves.toBe(true);
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await flushMicrotasks();
 
   expect(h.api.listSkillsForWorkspace).toHaveBeenCalledTimes(1);
   expect(h.api.listSkills).toHaveBeenCalledTimes(1);
@@ -988,7 +993,7 @@ it('reloads stale workspace and session skills when revisiting a background work
       additionalDirs: ['/background'],
     },
   });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await flushMicrotasks();
   expect(h.api.listSkillsForWorkspace).not.toHaveBeenCalledWith('ws1', expect.anything());
   expect(h.api.listSkills).not.toHaveBeenCalledWith('a', expect.anything());
 
@@ -1029,7 +1034,7 @@ it('retries stale workspace skills after a roots refresh is cancelled by a works
   h.client.selectWorkspace('ws2');
   await vi.waitFor(() => expect(h.activeWorkspaceId.value).toBe('ws2'));
   workspaceRequest.resolve([]);
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await flushMicrotasks();
   h.api.listSkillsForWorkspace.mockClear();
 
   h.client.selectWorkspace('ws1');
@@ -1064,7 +1069,7 @@ it('retries stale session skills after a roots refresh is cancelled by a session
   await h.client.selectSession('b');
   await vi.waitFor(() => expect(cancelledOptions.signal?.aborted).toBe(true));
   sessionRequest.resolve([]);
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await flushMicrotasks();
   h.api.listSkills.mockClear();
 
   await h.client.selectSession('a');
@@ -1109,7 +1114,7 @@ it('does not reuse stale in-flight skills requests after roots change', async ()
   oldWorkspaceRequest.resolve([{ name: 'stale-workspace' } as AppSkill]);
   oldSessionRequest.resolve([{ name: 'stale-session' } as AppSkill]);
   await Promise.all([oldWorkspaceLoad, oldSessionLoad]);
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await flushMicrotasks();
 
   expect(h.api.listSkillsForWorkspace).toHaveBeenCalledTimes(2);
   expect(h.api.listSkills).toHaveBeenCalledTimes(2);
@@ -1144,7 +1149,7 @@ it('retries failed skills refreshes for the same roots and dedupes after success
     expect(h.api.listSkillsForWorkspace).toHaveBeenCalledTimes(1);
     expect(h.api.listSkills).toHaveBeenCalledTimes(1);
   });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await flushMicrotasks();
 
   h.event('a', { type: 'workspaceUpdated', workspace: updated });
   await vi.waitFor(() => {
@@ -1155,7 +1160,7 @@ it('retries failed skills refreshes for the same roots and dedupes after success
   expect(Object.prototype.hasOwnProperty.call(h.modelsStore().skillsBySession, 'a')).toBe(true);
 
   h.event('a', { type: 'workspaceUpdated', workspace: updated });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await flushMicrotasks();
   expect(h.api.listSkillsForWorkspace).toHaveBeenCalledTimes(2);
   expect(h.api.listSkills).toHaveBeenCalledTimes(2);
 });
@@ -1177,7 +1182,7 @@ it('refreshes the active session after trusting a workspace with invalidated roo
     additionalDirs: ['/pending-trust'],
   };
   h.event('a', { type: 'workspaceUpdated', workspace: updated });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await flushMicrotasks();
   expect(h.api.listSkillsForWorkspace).not.toHaveBeenCalled();
   expect(h.api.listSkills).not.toHaveBeenCalled();
 
@@ -1207,7 +1212,7 @@ it('does not refresh skills for metadata-only workspace updates', async () => {
       sessionCount: 4,
     },
   });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await flushMicrotasks();
 
   expect(h.api.listSkillsForWorkspace).not.toHaveBeenCalled();
   expect(h.api.listSkills).not.toHaveBeenCalled();
@@ -1236,7 +1241,7 @@ it('does not refresh skills for untrusted or non-current workspaces', async () =
       additionalDirs: ['/additional'],
     },
   });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await flushMicrotasks();
   expect(h.api.listSkillsForWorkspace).not.toHaveBeenCalled();
   expect(h.api.listSkills).not.toHaveBeenCalled();
 
@@ -1256,7 +1261,7 @@ it('does not refresh skills for untrusted or non-current workspaces', async () =
       additionalDirs: ['/additional'],
     },
   });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await flushMicrotasks();
   expect(h.api.listSkillsForWorkspace).not.toHaveBeenCalled();
   expect(h.api.listSkills).not.toHaveBeenCalled();
 });
