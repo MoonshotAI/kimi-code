@@ -1,0 +1,51 @@
+name: Calibrate interaction timings
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+concurrency:
+  group: calibrate-interactions-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  sample:
+    if: >-
+      github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'codex/interaction-performance'
+    strategy:
+      fail-fast: false
+      matrix:
+        control: [same-a, same-b, old-images]
+    runs-on: ubuntu-latest
+    timeout-minutes: 17
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @moonshot-ai/kimi-code run build
+      - run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium --only-shell
+      - if: matrix.control == 'old-images'
+        run: |
+          npm install --prefix "$RUNNER_TEMP/slow" --ignore-scripts --no-audit --no-fund @moonshot-ai/kimi-code@2.10.1
+          echo "PERF_CANDIDATE_ENTRY=$RUNNER_TEMP/slow/node_modules/@moonshot-ai/kimi-code/dist/main.mjs" >> "$GITHUB_ENV"
+      - name: Compare time from key dispatch to draft feedback
+        run: |
+          git rev-parse HEAD
+          export PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright"
+          pnpm exec vitest run --config apps/desktop/tests/perf/interaction/vitest.config.ts history
+        env:
+          PERF_SAMPLES_DIR: ${{ runner.temp }}/samples
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: timings-${{ matrix.control }}
+          path: ${{ runner.temp }}/samples
+          if-no-files-found: error
+          retention-days: 7
