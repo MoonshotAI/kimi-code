@@ -10,7 +10,7 @@ import { browserFaviconSignature, createBrowserFaviconSource } from './lib/brows
 import { setBrowserSeeThroughCovered } from './lib/browserSeeThrough';
 import { commandArgumentText, commandPromptContent, composerSnapshotFromMetadata } from '@moonshot-ai/app-client/lib';
 import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
-import { BrowserFaviconSourceKey, BrowserLiveViewKey, BrowserReceiptReaderKey, ComposerBrowserReferenceHostKey, ComposerNativeMenuHostKey } from '@moonshot-ai/app-components';
+import { BrowserFaviconSourceKey, BrowserLiveViewKey, BrowserReceiptReaderKey, ComposerBrowserReferenceHostKey, NativeMenuHostKey } from '@moonshot-ai/app-components';
 import { registerBrowserOverlayMenu } from './lib/browserOverlayMenu';
 import { createBrowserAnnotationHost } from './lib/browserAnnotationHost';
 import type { BrowserAnnotationContextRequest } from '../shared/browser-annotation';
@@ -171,7 +171,7 @@ const prPreview = usePrPreview();
 const desktopBridge = hasDesktopBridge();
 const { sessionMentions } = useSessionMentions();
 const sessionViews = sessionViewsStore();
-provide(ComposerNativeMenuHostKey, { register: registerBrowserOverlayMenu });
+provide(NativeMenuHostKey, { register: registerBrowserOverlayMenu });
 const browserAnnotationHost = createBrowserAnnotationHost({
   context: () => JSON.stringify([client.activeSessionId.value, activeWorkspaceId.value]),
   t: (key, values) => t(key, values ?? {}),
