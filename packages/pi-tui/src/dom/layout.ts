@@ -68,7 +68,8 @@ export function intersect(a: Rect, b: Rect): Rect {
 /**
  * Lays out the elements that changed since the last layout, and those that cannot say whether they changed. Polled
  * leaves are measured again first, unless `pollLeaves` is false because nothing they show can have changed since the
- * last layout. A ScrollView lays its content out as if it were not scrolled; painting subtracts its scrollTop.
+ * last layout. A ScrollView lays its content out as if it were not scrolled; painting subtracts its scrollLeft and
+ * scrollTop.
  */
 export function layoutDocument(document: TuiDocument, columns: number, rows: number, pollLeaves = true): void {
 	const { root } = document;
@@ -118,18 +119,24 @@ export function withStandaloneLayout<T>(element: Element, width: number, use: (r
 	}
 }
 
-/** Where the box puts its children, from the box's own place on screen and the part of it that shows. */
+/**
+ * Where the box puts its children, from the box's own place on screen and the part of it that shows. The children
+ * show inside its content box, which in a ScrollView leaves out the column it keeps for a scroll bar.
+ */
 export function contentFrame(box: Box, rect: Rect, clip: Rect): ContentFrame {
-	const y = box instanceof ScrollView ? rect.y - box.scrollTop : rect.y;
-	if (box[hooksSymbol]?.clipsAtRect?.()) return { x: rect.x, y, clip };
+	const scrolls = box instanceof ScrollView;
+	const x = scrolls ? rect.x - box.scrollLeft : rect.x;
+	const y = scrolls ? rect.y - box.scrollTop : rect.y;
+	if (box[hooksSymbol]?.clipsAtRect?.()) return { x, y, clip };
 	const insets = insetsOf(box[layoutSymbol].style);
+	const width = scrolls ? box[hooksSymbol].contentWidth(rect.width) : rect.width;
 	return {
-		x: rect.x,
+		x,
 		y,
 		clip: intersect(clip, {
 			x: rect.x + insets.left,
 			y: rect.y + insets.top,
-			width: rect.width - insets.left - insets.right,
+			width: width - insets.left - insets.right,
 			height: rect.height - insets.top - insets.bottom,
 		}),
 	};
@@ -427,7 +434,11 @@ function placeContent(box: Box, from: number): void {
 			const childNode = child[layoutSymbol];
 			if (!childNode.topLayer && !childNode.placedAbsolutely) clearLayout(child);
 		}
-		if (box instanceof ScrollView) box[scrollMetricsSymbol].contentHeight = 0;
+		if (box instanceof ScrollView) {
+			const metrics = box[scrollMetricsSymbol];
+			metrics.contentWidth = 0;
+			metrics.contentHeight = 0;
+		}
 		if ((node.extras?.absoluteChildren ?? 0) > 0) placePositioned(box);
 		return;
 	}

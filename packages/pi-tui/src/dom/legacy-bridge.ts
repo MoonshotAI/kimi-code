@@ -23,7 +23,8 @@ import {
 	type StackLayoutNode,
 } from "../layout-node.ts";
 import { isImageLine } from "../terminal-image.ts";
-import type { Component } from "../tui.ts";
+import { type Component, SEGMENT_RESET } from "../tui.ts";
+import { sliceWithWidth } from "../utils.ts";
 import {
 	AnsiComponentElement,
 	DOM_ELEMENT,
@@ -146,7 +147,8 @@ class LegacyBoxElement extends Box {
 
 /**
  * Its hooks report the layout to the bridge rather than to ScrollView, so it keeps no scroll metrics and draws no
- * scroll bar of its own: the host draws the bars of legacy scroll views.
+ * scroll bar of its own: the host draws the bars of legacy scroll views. Its content is laid out at its width, so it
+ * does not scroll sideways.
  */
 class LegacyScrollElement extends ScrollView {
 	override readonly [hooksSymbol]: ScrollHooks = {
@@ -172,6 +174,12 @@ class LegacyScrollElement extends ScrollView {
 		this.content = node.component;
 		this.state = node.state as LegacyScrollView;
 	}
+
+	override get scrollLeft(): number {
+		return 0;
+	}
+
+	override set scrollLeft(_scrollLeft: number) {}
 
 	override get scrollTop(): number {
 		return this.state.scrollTop;
@@ -380,8 +388,36 @@ function ansiComponentBox(element: AnsiComponentElement, rect: Rect, clip: Rect,
 	return box;
 }
 
+/**
+ * The box of the lines of a legacy component in an element tree. The legacy compositor paints the lines of a box from
+ * the left edge of its rect to its right edge, so when the element shows only some of its columns, as in a view
+ * scrolled sideways, a child box paints those columns instead, and the element's own box only places the pointer
+ * events of its component.
+ */
+function elementLinesBox(element: AnsiComponentElement, rect: Rect, clip: Rect, parent: LayoutBox): LayoutBox {
+	if (clip.width <= 0 || (clip.x === rect.x && clip.width === rect.width)) {
+		return ansiComponentBox(element, rect, clip, parent);
+	}
+	const { lines, lineOffset } = element[renderedSymbol];
+	const box: LayoutBox = { component: element.component, rect, clip, children: [], parent, lineOffset, layer: 0 };
+	const start = clip.x - rect.x;
+	const shown: string[] = [];
+	for (let y = Math.max(rect.y, clip.y); y < Math.min(rect.y + rect.height, clip.y + clip.height); y++) {
+		const index = lineOffset + y - rect.y;
+		const line = lines[index];
+		// An image cannot be cut. A wide character the left edge cuts leaves its other half blank.
+		if (line === undefined || isImageLine(line)) continue;
+		const gap = Math.max(0, sliceWithWidth(line, 0, start).width - start);
+		shown[index] = " ".repeat(gap) + sliceWithWidth(line, start + gap, clip.width - gap, true).text + SEGMENT_RESET;
+	}
+	const shownRect = { x: clip.x, y: rect.y, width: clip.width, height: rect.height };
+	const shownBox = { component: NO_COMPONENT, rect: shownRect, clip, children: [], lines: shown, lineOffset, layer: 0 };
+	box.children.push({ ...shownBox, parent: box });
+	return box;
+}
+
 function addAnsiComponentBoxes(element: Element, rect: Rect, clip: Rect, bound: Rect, parent: LayoutBox): void {
-	if (element instanceof AnsiComponentElement) parent.children.push(ansiComponentBox(element, rect, clip, parent));
+	if (element instanceof AnsiComponentElement) parent.children.push(elementLinesBox(element, rect, clip, parent));
 	else if (element instanceof Box) forEachVisibleChild(element, rect, clip, bound, addAnsiComponentBoxes, parent);
 }
 

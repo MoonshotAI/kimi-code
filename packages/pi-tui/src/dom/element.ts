@@ -81,7 +81,7 @@ export interface FlexItemStyle {
 	 * - A Box clips its children in flow, wherever their insets move them, to its content box.
 	 * - A ScrollView shows its content only inside its padding, where CSS scrolls content into the padding.
 	 * - Neither absolutely positioned descendants nor the offsets of relatively positioned ones count toward a
-	 *   ScrollView's scrollHeight, so what they put past the end of its content cannot be scrolled to.
+	 *   ScrollView's scrollWidth or scrollHeight, so what they put past the end of its content cannot be scrolled to.
 	 * - An absolutely positioned element without a width or both horizontal insets is as wide as its widest line, where
 	 *   CSS wraps its text to the room the parent leaves it.
 	 */
@@ -832,7 +832,10 @@ export abstract class Element {
 				if (extras?.host) return { x, y, width, height };
 				break;
 			}
-			if (parent instanceof ScrollView) y -= parent.scrollTop;
+			if (parent instanceof ScrollView) {
+				x -= parent.scrollLeft;
+				y -= parent.scrollTop;
+			}
 			element = parent;
 		}
 		return { x: 0, y: 0, width: 0, height: 0 };
@@ -880,9 +883,16 @@ export class Box extends Element {
 export const scrollMetricsSymbol = Symbol("pi-tui.dom.scrollMetrics");
 
 export interface ScrollMetrics {
-	/** The height of the content, padding included, as of the last layout. */
+	/** The width of the content, padding and border included, as of the last layout. */
+	contentWidth: number;
+	/** The height of the content, padding and border included, as of the last layout. */
 	contentHeight: number;
-	/** The height the view shows the content in, as of the last layout. */
+	/**
+	 * The width the view shows the content in, as of the last layout: its border included, and the column it keeps for a
+	 * scroll bar left out.
+	 */
+	viewportWidth: number;
+	/** The height the view shows the content in, border included, as of the last layout. */
 	viewportHeight: number;
 	/** Whether the pointer is dragging the scroll bar. */
 	dragged: boolean;
@@ -914,11 +924,37 @@ export class ScrollView extends Box {
 	/** @internal */
 	override readonly [hooksSymbol]: ScrollHooks = {
 		contentWidth: (width) => this.contentWidth(width),
-		afterLayout: (contentHeight, viewportHeight) => this.afterLayout(contentHeight, viewportHeight),
+		afterLayout: (contentHeight, viewportHeight) => {
+			this.layOutAcross();
+			this.afterLayout(contentHeight, viewportHeight);
+		},
 	};
 	/** @internal */
-	readonly [scrollMetricsSymbol]: ScrollMetrics = { contentHeight: 0, viewportHeight: 0, dragged: false };
+	readonly [scrollMetricsSymbol]: ScrollMetrics = {
+		contentWidth: 0,
+		contentHeight: 0,
+		viewportWidth: 0,
+		viewportHeight: 0,
+		dragged: false,
+	};
+	private currentScrollLeft = 0;
 	private currentScrollTop = 0;
+
+	/**
+	 * The columns the view is scrolled by from the left edge of its content, as Element.scrollLeft is in a browser: from
+	 * 0, which shows that edge, to scrollWidth - clientWidth, which shows the right edge. Setting it scrolls the view,
+	 * which moves what the view shows over its content, as setting scrollTop does. Unlike a browser, which keeps what is
+	 * set in that range at once, the view keeps it as it is until its next layout brings it into the range.
+	 */
+	get scrollLeft(): number {
+		return this.currentScrollLeft;
+	}
+
+	set scrollLeft(scrollLeft: number) {
+		if (scrollLeft === this.currentScrollLeft) return;
+		this.currentScrollLeft = scrollLeft;
+		invalidateLayout(this)?.requestRender();
+	}
 
 	get scrollTop(): number {
 		return this.currentScrollTop;
@@ -931,9 +967,27 @@ export class ScrollView extends Box {
 		invalidateLayout(this)?.requestRender();
 	}
 
+	/**
+	 * The columns of its content, padding included, as of the last layout, as Element.scrollWidth is in a browser. The
+	 * content reaches as far right as its children in flow do. Unlike a browser, where it is never less than
+	 * clientWidth, it is less while they end before the right edge of the view, as scrollHeight is while they end
+	 * above its bottom.
+	 */
+	get scrollWidth(): number {
+		return Math.max(0, this[scrollMetricsSymbol].contentWidth - this.borderColumns());
+	}
+
 	/** The rows of its content, padding included, as of the last layout. */
 	get scrollHeight(): number {
 		return Math.max(0, this[scrollMetricsSymbol].contentHeight - this.borderRows());
+	}
+
+	/**
+	 * The columns it shows its content in, inside its border and without the column it keeps for a scroll bar, as of
+	 * the last layout, as Element.clientWidth is in a browser.
+	 */
+	get clientWidth(): number {
+		return Math.max(0, this[scrollMetricsSymbol].viewportWidth - this.borderColumns());
 	}
 
 	/** The rows it shows its content in, inside its border, as of the last layout. */
@@ -946,9 +1000,30 @@ export class ScrollView extends Box {
 		return scrollbarWidth === "none" || scrollbarWidth === "thin" ? width : Math.max(0, width - 1);
 	}
 
+	private borderColumns(): number {
+		const borders = bordersOf(this[layoutSymbol].style);
+		return borders.left + borders.right;
+	}
+
 	private borderRows(): number {
 		const borders = bordersOf(this[layoutSymbol].style);
 		return borders.top + borders.bottom;
+	}
+
+	/** Measures how wide the content and the view are, once the content is laid out, and keeps scrollLeft in range. */
+	private layOutAcross(): void {
+		const node = this[layoutSymbol];
+		const metrics = this[scrollMetricsSymbol];
+		const insets = insetsOf(node.style);
+		let right = insets.left;
+		for (const child of node.children) {
+			const { rect, inFlow } = child[layoutSymbol];
+			if (inFlow && rect !== EMPTY_RECT) right = Math.max(right, rect.x + rect.width);
+		}
+		metrics.contentWidth = right + insets.right;
+		metrics.viewportWidth = this.contentWidth(node.rect.width);
+		const maxScrollLeft = metrics.contentWidth - metrics.viewportWidth;
+		this.currentScrollLeft = Math.max(0, Math.min(this.currentScrollLeft, maxScrollLeft));
 	}
 
 	protected afterLayout(contentHeight: number, viewportHeight: number): void {

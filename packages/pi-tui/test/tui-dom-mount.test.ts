@@ -10,7 +10,14 @@ import { AnsiComponentElement, DOM_ELEMENT, type DomComponent } from "../src/dom
 import { CellBuffer } from "../src/dom/cell-buffer.ts";
 import { Dialog } from "../src/dom/dialog.ts";
 import { paintDocument, TuiDocument, topLayerRects } from "../src/dom/document.ts";
-import { Box, CellCanvas, type Element, type PaintContext, topLayerOf } from "../src/dom/element.ts";
+import {
+	Box,
+	CellCanvas,
+	type Element,
+	type PaintContext,
+	ScrollView as ScrollViewElement,
+	topLayerOf,
+} from "../src/dom/element.ts";
 import { LegacyComponentBridge } from "../src/dom/legacy-bridge.ts";
 import { Popover } from "../src/dom/popover.ts";
 import { TextBlock } from "../src/dom/text.ts";
@@ -646,6 +653,34 @@ describe("TuiDomScreen scroll content lines", () => {
 	});
 });
 
+/** A TuiDomScreen showing, on row 4, 20 columns of a 30-column line in a scroll view scrolled `scrollLeft` sideways. */
+async function sideways(scrollLeft: number) {
+	const mounted = new Mounted();
+	// Rows 1 to 3 show the search box.
+	mounted.box.style.paddingTop = 4;
+	const view = new ScrollViewElement();
+	Object.assign(view.style, { width: 20, height: 1, scrollbarWidth: "none" });
+	const line = new TextBlock("alpha needle beta needle omega");
+	line.style.width = 30;
+	view.append(line);
+	view.scrollLeft = scrollLeft;
+	mounted.box.append(view);
+	const tui = new TestTui(40, 8);
+	await tui.start();
+	tui.host.setLayoutRoot(new ScrollView(mounted, { primary: true, scrollbar: "hidden" }));
+	await tui.draw();
+	return { tui, view };
+}
+
+/** The columns of row `y` that show the current search match, and those that show the others. */
+function searchMarks(tui: TestTui, y: number): { current: number[]; other: number[] } {
+	const columns = [...Array(tui.terminal.columns).keys()];
+	return {
+		current: columns.filter((x) => tui.cell(x, y).inverse && tui.cell(x, y).bold),
+		other: columns.filter((x) => tui.cell(x, y).underline),
+	};
+}
+
 describe("TuiDomScreen search", () => {
 	before(() => setCapabilities({ images: null, trueColor: true, hyperlinks: true }));
 	after(() => resetCapabilitiesCache());
@@ -770,6 +805,31 @@ describe("TuiDomScreen search", () => {
 			[other(0), current(1), other(2)],
 			[[6, 7, 8, 9, 10, 11], [6, 7, 8, 9, 10, 11], [7, 8, 9, 10, 11, 12]],
 		);
+		tui.stop();
+	});
+
+	it("finds and highlights matches where a scroll view in the content scrolled them sideways", async () => {
+		const { tui } = await sideways(6);
+		assert.strictEqual(tui.screen()[4], "needle beta needle o");
+		tui.host.openSearch("needle");
+		await tui.flush();
+		assert.match(tui.screen()[2] ?? "", / 1\/2 /);
+		assert.deepStrictEqual(searchMarks(tui, 4), { current: [0, 1, 2, 3, 4, 5], other: [12, 13, 14, 15, 16, 17] });
+		tui.stop();
+	});
+
+	it("reads the content again after a scroll view in it scrolls sideways", async () => {
+		const { tui, view } = await sideways(0);
+		tui.host.openSearch("needle");
+		await tui.flush();
+		assert.match(tui.screen()[2] ?? "", / 1\/1 /);
+		assert.deepStrictEqual(searchMarks(tui, 4), { current: [6, 7, 8, 9, 10, 11], other: [] });
+
+		view.scrollLeft = 6;
+		await tui.draw();
+		assert.strictEqual(tui.screen()[4], "needle beta needle o");
+		assert.match(tui.screen()[2] ?? "", / 1\/2 /);
+		assert.deepStrictEqual(searchMarks(tui, 4), { current: [0, 1, 2, 3, 4, 5], other: [12, 13, 14, 15, 16, 17] });
 		tui.stop();
 	});
 
