@@ -389,13 +389,16 @@ export function isBlockingPromptPending(state: Pick<TUIState, 'livePane' | 'acti
 function consumeDockOverflowChange(
   state: Pick<
     TUIState,
-    'notifyPanel' | 'queuePane' | 'btwPanelContainer' | 'editorContainer' | 'editorSlot'
+    'notifyPanel' | 'queuePane' | 'btwPanelContainer' | 'surveyContainer' | 'editorContainer' | 'editorSlot'
   >,
 ): boolean {
   let changed = state.notifyPanel.consumeOverflowChange();
   if (state.queuePane.consumeOverflowChange()) changed = true;
   for (const child of state.btwPanelContainer.children) {
     if (child instanceof BtwPanelComponent && child.consumeOverflowChange()) changed = true;
+  }
+  for (const child of state.surveyContainer.children) {
+    if (consumesLayoutChange(child) && child.consumeLayoutChange()) changed = true;
   }
   const active = editorSlotComponent(state);
   if (active instanceof DockSection && active.consumeOverflowChange()) changed = true;
