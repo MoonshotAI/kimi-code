@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
 
 import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -33,12 +35,19 @@ import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageSe
 import { FileProjectLocalConfigService } from '#/persistence/backends/node-fs/projectLocalConfigService';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
-import { IFileSystemStorageService } from '#/persistence/interface/storage';
+import {
+    IFileSystemStorageService,
+    isStorageError,
+    StorageError,
+    StorageErrors,
+    toStorageLockError,
+} from '#/persistence/interface/storage';
 import { IProjectTrustStore, ProjectTrustStore } from '#/project/projectTrust/projectTrustStore';
 import { promises as fsp, mkdirSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import { join } from 'node:path';
 import { normalize } from 'pathe';
+import lockfile from 'proper-lockfile';
 import { stubHostEnvironment } from '../../stubs';
 import { stubBootstrap } from '../bootstrap/stubs';
 import { stubConfigService } from '../config/stubs';
@@ -465,6 +474,118 @@ describe('WorkspaceService (file-backed)', () => {
 
     await writeProjectsJson({});
     expect(await registry.update(a.id, { name: 'whatever' })).toBeUndefined();
+  });
+
+  it('touch returns undefined and emits no update when a concurrent commit deletes the project during a retry', async () => {
+    const hostFs = new HostFileSystem();
+    let gateArmed = false;
+    let statEntered!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      statEntered = resolve;
+    });
+    let releaseGate!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseGate = resolve;
+    });
+    const gated = Object.create(hostFs) as IHostFileSystem;
+    gated.stat = async (path: string) => {
+      if (gateArmed && normalize(path) === normalize(homeDir)) {
+        gateArmed = false;
+        statEntered();
+        await gate;
+      }
+      return hostFs.stat(path);
+    };
+    const registry = build(gated);
+    const created = await registry.resolveImplicit(homeDir);
+    published = [];
+    gateArmed = true;
+
+    const touching = registry.touch(created.id);
+    await entered;
+    await writeProjectsJson({});
+    releaseGate();
+
+    await expect(touching).resolves.toBeUndefined();
+    expect(published).toEqual([]);
+  });
+
+  it('update returns undefined and emits no update when a concurrent commit deletes the project during a retry', async () => {
+    const extra = join(homeDir, 'extra-dir');
+    await fsp.mkdir(extra, { recursive: true });
+    const registry = build();
+    const created = await registry.resolveImplicit(homeDir);
+    const localConfig = currentHost!.app.accessor.get(IProjectLocalConfigService);
+    const resolveDirs = localConfig.resolveAdditionalDirs.bind(localConfig);
+    let releaseGate!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseGate = resolve;
+    });
+    let resolveEntered!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      resolveEntered = resolve;
+    });
+    let gateArmed = true;
+    vi.spyOn(localConfig, 'resolveAdditionalDirs').mockImplementation(async (root, dirs) => {
+      if (gateArmed) {
+        gateArmed = false;
+        resolveEntered();
+        await gate;
+      }
+      return resolveDirs(root, dirs);
+    });
+    published = [];
+
+    const updating = registry.update(created.id, { name: 'renamed', additionalDirs: [extra] });
+    await entered;
+    await writeProjectsJson({});
+    releaseGate();
+
+    await expect(updating).resolves.toBeUndefined();
+    expect(published).toEqual([]);
+  });
+
+  it('reviveImplicit emits no duplicate create event when a concurrent commit recreates the project during a retry', async () => {
+    const storage = new FileStorageService(homeDir);
+    const read = storage.read.bind(storage);
+    let gateArmed = false;
+    let readEntered!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      readEntered = resolve;
+    });
+    let releaseGate!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseGate = resolve;
+    });
+    vi.spyOn(storage, 'read').mockImplementation(async (scope, key) => {
+      if (gateArmed && key === 'session_index.jsonl') {
+        gateArmed = false;
+        readEntered();
+        await gate;
+      }
+      return read(scope, key);
+    });
+    const registry = build(new HostFileSystem(), storage);
+    await registry.list();
+    const id = encodeWorkDirKey(homeDir);
+    published = [];
+    gateArmed = true;
+
+    const reviving = registry.reviveImplicit(id, homeDir);
+    await entered;
+    await writeProjectsJson({
+      [id]: {
+        root: homeDir,
+        name: 'recreated-externally',
+        kind: 'implicit',
+        created_at: '2026-01-01T00:00:00.000Z',
+        last_opened_at: '2026-01-01T00:00:00.000Z',
+      },
+    });
+    releaseGate();
+
+    await expect(reviving).resolves.toMatchObject({ id, name: 'recreated-externally' });
+    expect(published).toEqual([]);
   });
 
   it('writes through on update and delete', async () => {
@@ -2145,6 +2266,224 @@ describe('projects.json migration and patch', () => {
       first.dispose();
       second.dispose();
     }
+  });
+
+  it('reads an existing catalog without acquiring the write lock while another holder owns it', async () => {
+    const id = encodeWorkDirKey(homeDir);
+    await writeProjects({
+      schema_version: 2,
+      projects: {
+        [id]: {
+          root: homeDir,
+          name: 'existing',
+          kind: 'implicit',
+          created_at: '2026-01-01T00:00:00.000Z',
+          last_opened_at: '2026-01-01T00:00:00.000Z',
+        },
+      },
+      deleted_project_ids: [],
+    });
+    const lockTarget = join(homeDir, '.projects-write-lock');
+    await fsp.writeFile(lockTarget, '', 'utf8');
+    const release = await lockfile.lock(lockTarget, { stale: 60_000, realpath: false });
+    const persistence = createPersistence();
+    try {
+      expect((await persistence.load())?.workspaces.map((workspace) => workspace.id)).toEqual([id]);
+    } finally {
+      persistence.dispose();
+      await release();
+    }
+  }, 2_000);
+
+  it('runs slow async mutators outside the cross-process lock and rebases on concurrent commits', async () => {
+    const idA = 'wd_slow';
+    const idB = 'wd_other';
+    await writeProjects({
+      schema_version: 2,
+      projects: {
+        [idA]: {
+          root: '/slow',
+          name: 'slow',
+          kind: 'implicit',
+          additional_dirs: [],
+          created_at: '2026-01-01T00:00:00.000Z',
+          last_opened_at: '2026-01-01T00:00:00.000Z',
+        },
+      },
+      deleted_project_ids: [],
+    });
+    const first = createPersistence();
+    const lockTarget = join(homeDir, '.projects-write-lock');
+    await fsp.writeFile(lockTarget, '', 'utf8');
+    let releaseGate!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseGate = resolve;
+    });
+    let mutatorRuns = 0;
+    const lockModule = JSON.stringify(createRequire(import.meta.url).resolve('proper-lockfile'));
+    const childScript = `
+      const fs = require('node:fs/promises');
+      const path = require('node:path');
+      const lockfile = require(${lockModule});
+      (async () => {
+        const home = process.argv[1];
+        const release = await lockfile.lock(path.join(home, '.projects-write-lock'), {
+          retries: { retries: 40, factor: 1, minTimeout: 50, maxTimeout: 50 },
+          stale: 5000,
+          realpath: false,
+        });
+        try {
+          const file = path.join(home, 'projects.json');
+          const data = JSON.parse(await fs.readFile(file, 'utf8'));
+          data.projects['wd_other'] = {
+            root: '/other', name: 'other', kind: 'implicit', additional_dirs: [],
+            created_at: '2026-01-01T00:00:00.000Z', last_opened_at: '2026-01-01T00:00:00.000Z',
+          };
+          const tmp = path.join(home, 'projects.child.tmp');
+          await fs.writeFile(tmp, JSON.stringify(data), 'utf8');
+          await fs.rename(tmp, file);
+        } finally {
+          await release();
+        }
+      })().catch((error) => { console.error(error); process.exit(1); });
+    `;
+    const runChild = (): Promise<void> =>
+      new Promise<void>((resolve, reject) => {
+        const child = spawn(process.execPath, ['-e', childScript, homeDir], { stdio: ['ignore', 'ignore', 'pipe'] });
+        let stderr = '';
+        child.stderr.on('data', (chunk) => (stderr += chunk));
+        child.once('exit', (code) => (code === 0 ? resolve() : reject(new Error(`child failed (${code}): ${stderr}`))));
+      });
+
+    try {
+      await first.load();
+      const slowUpdate = first.update(async (catalog) => {
+        mutatorRuns += 1;
+        if (mutatorRuns === 1) await gate;
+        return {
+          ...catalog,
+          workspaces: catalog.workspaces.map((workspace) =>
+            workspace.id === idA ? { ...workspace, name: 'slow-renamed' } : workspace,
+          ),
+        };
+      });
+      await vi.waitFor(() => {
+        expect(mutatorRuns).toBe(1);
+      });
+      expect(await fsp.stat(`${lockTarget}.lock`).then(() => true, () => false)).toBe(false);
+
+      await runChild();
+      releaseGate();
+      await slowUpdate;
+
+      expect(mutatorRuns).toBe(2);
+      const saved = await readProjects();
+      expect(saved.projects[idA]?.name).toBe('slow-renamed');
+      expect(saved.projects[idB]?.name).toBe('other');
+    } finally {
+      releaseGate();
+      first.dispose();
+    }
+  }, 15_000);
+
+  it('returns a structured storage.locked error on lock timeout and recovers after release', async () => {
+    await writeProjects({ schema_version: 2, projects: {}, deleted_project_ids: [] });
+    const lockTarget = join(homeDir, '.projects-write-lock');
+    await fsp.writeFile(lockTarget, '', 'utf8');
+    const release = await lockfile.lock(lockTarget, { stale: 5_000, update: 1_000, realpath: false });
+    const persistence = createPersistence();
+    try {
+      await persistence.load();
+      const error = await persistence
+        .update((catalog) => ({ ...catalog, deletedIds: ['wd_locked'] }))
+        .then(
+          () => undefined,
+          (caught: unknown) => caught,
+        );
+
+      expect(error).toBeDefined();
+      expect(isStorageError(error, StorageErrors.codes.STORAGE_LOCKED)).toBe(true);
+      if (!(error instanceof StorageError)) throw error;
+      expect(error.code).toBe(StorageErrors.codes.STORAGE_LOCKED);
+      expect(error.details).toMatchObject({
+        op: 'update',
+        path: normalize(lockTarget),
+        waitedMs: expect.any(Number),
+        retries: 120,
+        errno: 'ELOCKED',
+      });
+      expect((error.cause as NodeJS.ErrnoException | undefined)?.code).toBe('ELOCKED');
+      expect((await readProjects()).deleted_project_ids).toEqual([]);
+
+      await release();
+      await persistence.update((catalog) => ({ ...catalog, deletedIds: ['wd_recovered'] }));
+      expect((await readProjects()).deleted_project_ids).toEqual(['wd_recovered']);
+    } finally {
+      persistence.dispose();
+      await release().catch(() => undefined);
+    }
+  }, 15_000);
+
+  it('serializes same-process lock acquisition across instances without lock contention', async () => {
+    await writeProjects({ schema_version: 2, projects: {}, deleted_project_ids: [] });
+    const storage = new FileStorageService(homeDir);
+    let activeAppends = 0;
+    let maxActiveAppends = 0;
+    const append = storage.append.bind(storage);
+    vi.spyOn(storage, 'append').mockImplementation(async (scope, key, data, options) => {
+      if (key === '.projects-write-lock') {
+        activeAppends += 1;
+        maxActiveAppends = Math.max(maxActiveAppends, activeAppends);
+      }
+      try {
+        await append(scope, key, data, options);
+      } finally {
+        if (key === '.projects-write-lock') activeAppends -= 1;
+      }
+    });
+    const clients = [createPersistence(storage), createPersistence(storage), createPersistence(storage)];
+    try {
+      await Promise.all(clients.map((client) => client.load()));
+      await Promise.all(
+        Array.from({ length: 18 }, (_, index) =>
+          clients[index % clients.length]!.update((catalog) => ({
+            ...catalog,
+            deletedIds: [...new Set([...catalog.deletedIds, `wd_${index}`])],
+          })),
+        ),
+      );
+      expect(maxActiveAppends).toBe(1);
+      expect((await readProjects()).deleted_project_ids).toHaveLength(18);
+    } finally {
+      for (const client of clients) client.dispose();
+    }
+  });
+
+  it('maps ELOCKED to a structured StorageError and keeps non-lock errors as I/O errors', () => {
+    const elocked = Object.assign(new Error('Lock file is already being held'), { code: 'ELOCKED' });
+    const mapped = toStorageLockError(elocked, {
+      op: 'update',
+      path: '/tmp/example/.projects-write-lock',
+      waitedMs: 6_000,
+      retries: 120,
+    });
+    expect(mapped.code).toBe(StorageErrors.codes.STORAGE_LOCKED);
+    expect(mapped.cause).toBe(elocked);
+    expect(mapped.details).toEqual({
+      op: 'update',
+      path: '/tmp/example/.projects-write-lock',
+      waitedMs: 6_000,
+      retries: 120,
+      errno: 'ELOCKED',
+    });
+
+    const denied = toStorageLockError(Object.assign(new Error('denied'), { code: 'EACCES' }), {
+      op: 'update',
+      path: '/tmp/example/.projects-write-lock',
+      waitedMs: 0,
+      retries: 120,
+    });
+    expect(denied.code).toBe(StorageErrors.codes.STORAGE_PERMISSION_DENIED);
   });
 
   it('retries migration after transient snapshot conflicts', async () => {

@@ -1,20 +1,16 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import { registerErrorDomain, type ErrorDomain } from '#/_base/errors/codes';
 import { Error2, type Error2Options } from '#/_base/errors/errors';
-import type { Storage } from '@moonshot-ai/core/store/storage';
+import {
+  StorageErrors as CoreStorageErrors,
+  toStorageIoError as toCoreStorageIoError,
+  type Storage,
+} from '@moonshot-ai/core/store/storage';
 
 export type { StorageAppendOptions, StorageReadRange, StorageWriteOptions } from '@moonshot-ai/core/store/storage';
 
 export const StorageErrors = {
-  codes: {
-    STORAGE_NOT_FOUND: 'storage.not_found',
-    STORAGE_DECODE_FAILED: 'storage.decode_failed',
-    STORAGE_CORRUPTED: 'storage.corrupted',
-    STORAGE_IO_FAILED: 'storage.io_failed',
-    STORAGE_LOCKED: 'storage.locked',
-    STORAGE_PERMISSION_DENIED: 'storage.permission_denied',
-    STORAGE_DISK_FULL: 'storage.disk_full',
-  },
+  codes: { ...CoreStorageErrors.codes },
   retryable: ['storage.io_failed', 'storage.locked'],
   info: {
     'storage.not_found': {
@@ -77,47 +73,37 @@ export function isStorageError(error: unknown, code: StorageErrorCode): boolean 
   return error instanceof StorageError && error.code === code;
 }
 
-function readErrno(error: unknown): string | undefined {
-  if (error === null || typeof error !== 'object' || !('code' in error)) return undefined;
-  const code = (error as { code: unknown }).code;
-  return typeof code === 'string' ? code : undefined;
-}
-
-type StorageIoErrorCode =
-  | typeof StorageErrors.codes.STORAGE_NOT_FOUND
-  | typeof StorageErrors.codes.STORAGE_IO_FAILED
-  | typeof StorageErrors.codes.STORAGE_PERMISSION_DENIED
-  | typeof StorageErrors.codes.STORAGE_DISK_FULL;
-
-const REASONS: Record<StorageIoErrorCode, string> = {
-  'storage.not_found': 'path does not exist',
-  'storage.io_failed': 'unrecognized I/O error',
-  'storage.permission_denied': 'permission denied',
-  'storage.disk_full': 'no space left on device',
-};
-
-function mapErrno(errno: string | undefined): StorageIoErrorCode {
-  switch (errno) {
-    case 'ENOENT':
-      return StorageErrors.codes.STORAGE_NOT_FOUND;
-    case 'EACCES':
-    case 'EPERM':
-      return StorageErrors.codes.STORAGE_PERMISSION_DENIED;
-    case 'ENOSPC':
-      return StorageErrors.codes.STORAGE_DISK_FULL;
-    default:
-      return StorageErrors.codes.STORAGE_IO_FAILED;
-  }
-}
-
 export function toStorageIoError(error: unknown, ctx: { path: string; op: string }): StorageError {
   if (error instanceof StorageError) return error;
-  const errno = readErrno(error);
-  const code = mapErrno(errno);
-  return new StorageError(code, `storage ${ctx.op} failed: ${REASONS[code]}`, {
-    details: { path: ctx.path, op: ctx.op, errno },
+  const mapped = toCoreStorageIoError(error, ctx);
+  return new StorageError(mapped.code, mapped.message, {
+    details: mapped.details,
     cause: error,
   });
+}
+
+export function toStorageLockError(
+  error: unknown,
+  ctx: { readonly op: string; readonly path: string; readonly waitedMs: number; readonly retries: number },
+): StorageError {
+  if (error instanceof StorageError) return error;
+  if ((error as { readonly code?: unknown } | null | undefined)?.code !== 'ELOCKED') {
+    return toStorageIoError(error, { path: ctx.path, op: ctx.op });
+  }
+  return new StorageError(
+    StorageErrors.codes.STORAGE_LOCKED,
+    `storage ${ctx.op} timed out waiting for lock after ${ctx.waitedMs}ms: another process holds ${ctx.path}`,
+    {
+      details: {
+        path: ctx.path,
+        op: ctx.op,
+        waitedMs: ctx.waitedMs,
+        retries: ctx.retries,
+        errno: 'ELOCKED',
+      },
+      cause: error,
+    },
+  );
 }
 
 export interface IFileSystemStorageService extends Storage {
