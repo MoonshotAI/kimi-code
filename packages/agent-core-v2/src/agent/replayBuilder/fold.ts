@@ -5,6 +5,7 @@ import type { CompactionResult } from '#/features/compaction/types';
 import type { PermissionApprovalResultRecord } from '#/agent/permissionRules/permissionRules';
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import type { AgentConfigUpdateData } from '#/agent/profile/profile';
+import { isValidUndoCount } from '#/agent/undo/undoAnchor';
 import type { TurnEndReason } from '#/agent/loop/turnEvents';
 import type { ErrorCode } from '#/errors';
 import type {
@@ -167,6 +168,7 @@ class WireReplayFoldState {
   private readonly openCallIndexes = new Map<string, number[] | undefined>();
   private readonly pendingToolResultIds = new Set<string>();
   private deferred: DeferredReplayEntry[] = [];
+  private requestingStep: { readonly uuid: string; readonly message: ContextMessage } | undefined;
   private goal: FoldGoalState | undefined;
   private readonly turnClock = new WireTurnClock();
 
@@ -183,14 +185,16 @@ class WireReplayFoldState {
       case 'context.append_loop_event':
         this.appendLoopEvent(record['event'] as LoopRecordedEvent, time);
         return;
-      case 'context.undo':
-        this.undo(record['count'] as number);
+      case 'context.undo': {
+        const count = readNumber(record, 'count');
+        if (count !== undefined) this.undo(count, time);
         return;
+      }
       case 'context.clear':
         this.clearContext();
         return;
       case 'context.apply_compaction':
-        this.applyCompaction(record);
+        this.applyCompaction(record, time);
         return;
       case 'turn.prompt':
         this.updateTurnId(record);
@@ -315,33 +319,66 @@ class WireReplayFoldState {
     this.deferred = [];
   }
 
-  private closePendingToolResults(time: number): void {
+  private closePendingToolResults(time: number, step?: ContextMessage): void {
     if (this.pendingToolResultIds.size === 0) return;
-    const messages: ContextMessage[] = [];
+    const orderedToolCallIds: string[] = [];
+    const steps = step === undefined ? this.openSteps.values() : [step];
+    for (const candidate of steps) {
+      if (candidate.role !== 'assistant') continue;
+      for (const call of candidate.toolCalls) {
+        if (this.pendingToolResultIds.delete(call.id)) {
+          orderedToolCallIds.push(call.id);
+        }
+      }
+    }
     for (const toolCallId of this.pendingToolResultIds) {
-      messages.push({
-        ...createToolMessage(toolCallId, TOOL_INTERRUPTED_ON_RESUME_OUTPUT),
-        isError: true,
-      });
+      orderedToolCallIds.push(toolCallId);
     }
     this.pendingToolResultIds.clear();
+    const messages: ContextMessage[] = [];
+    for (const toolCallId of orderedToolCallIds) {
+      const hasRecordedResult = this.deferred.some(
+        (entry) =>
+          entry.kind === 'message' &&
+          entry.message.role === 'tool' &&
+          entry.message.toolCallId === toolCallId,
+      );
+      if (!hasRecordedResult) {
+        messages.push({
+          ...createToolMessage(toolCallId, TOOL_INTERRUPTED_ON_RESUME_OUTPUT),
+          isError: true,
+        });
+      }
+    }
     this.pushHistory(messages, time);
     this.flushDeferred(time);
   }
 
+  private openAssistantStep(uuid: string, time: number): void {
+    const message: ContextMessage = { role: 'assistant', content: [], toolCalls: [] };
+    this.pushHistory([message], time);
+    this.openSteps.set(uuid, message);
+    this.openCallIndexes.set(uuid, []);
+    this.requestingStep = { uuid, message };
+  }
+
   private appendLoopEvent(event: LoopRecordedEvent, time: number): void {
+    if (event.type !== 'step.begin') {
+      this.requestingStep = undefined;
+    }
     switch (event.type) {
       case 'step.begin': {
         this.closePendingToolResults(time);
-        const message: ContextMessage = { role: 'assistant', content: [], toolCalls: [] };
-        this.pushHistory([message], time);
-        this.openSteps.set(event.uuid, message);
-        this.openCallIndexes.set(event.uuid, []);
+        this.openAssistantStep(event.uuid, time);
         return;
       }
       case 'step.end': {
+        const openStep = this.openSteps.get(event.uuid);
         this.openSteps.delete(event.uuid);
         this.openCallIndexes.delete(event.uuid);
+        if (openStep !== undefined || this.openSteps.size === 0) {
+          this.closePendingToolResults(time, openStep);
+        }
         this.flushDeferred(time);
         return;
       }
@@ -400,20 +437,27 @@ class WireReplayFoldState {
     }
   }
 
-  private undo(count: number): void {
-    if (count <= 0 || this.history.length === 0) return;
+  private undo(count: number, time: number): void {
+    if (!isValidUndoCount(count)) return;
+    this.closePendingToolResults(time);
+    if (this.history.length === 0) return;
+    const removedIndices: number[] = [];
     const removed = new Set<ContextMessage>();
     let removedUserCount = 0;
     for (let i = this.history.length - 1; i >= 0; i--) {
       const message = this.history[i]!;
       if (message.origin?.kind === 'injection') continue;
       if (message.origin?.kind === 'compaction_summary') break;
+      removedIndices.push(i);
       removed.add(message);
-      this.history.splice(i, 1);
       if (isRealUserInput(message)) {
         removedUserCount++;
         if (removedUserCount >= count) break;
       }
+    }
+    if (removedUserCount < count) return;
+    for (const index of removedIndices) {
+      this.history.splice(index, 1);
     }
     const removedFrom = this.replay.findIndex(
       (record) => record.type === 'message' && removed.has(record.message),
@@ -430,6 +474,7 @@ class WireReplayFoldState {
     this.openCallIndexes.clear();
     this.pendingToolResultIds.clear();
     this.deferred = [];
+    this.requestingStep = undefined;
   }
 
   private clearContext(): void {
@@ -438,9 +483,19 @@ class WireReplayFoldState {
     this.openCallIndexes.clear();
     this.pendingToolResultIds.clear();
     this.deferred = [];
+    this.requestingStep = undefined;
   }
 
-  private applyCompaction(record: WireRecord): void {
+  private applyCompaction(record: WireRecord, time: number): void {
+    const requestingStep = this.requestingStep;
+    if (requestingStep !== undefined) {
+      const historyIndex = this.history.lastIndexOf(requestingStep.message);
+      if (historyIndex >= 0) this.history.splice(historyIndex, 1);
+      const replayIndex = this.replay.findLastIndex(
+        (entry) => entry.type === 'message' && entry.message === requestingStep.message,
+      );
+      if (replayIndex >= 0) this.replay.splice(replayIndex, 1);
+    }
     const summary = readCompactionSummary(record);
     const contextSummary = readString(record, 'contextSummary') ?? summary;
     const compactedCount = readNumber(record, 'compactedCount') ?? readNumber(record, 'count') ?? 0;
@@ -472,6 +527,10 @@ class WireReplayFoldState {
     this.openCallIndexes.clear();
     this.pendingToolResultIds.clear();
     this.deferred = [];
+    this.requestingStep = undefined;
+    if (requestingStep !== undefined) {
+      this.openAssistantStep(requestingStep.uuid, time);
+    }
   }
 
   private patchLastCompaction(patch: { readonly result: CompactionResult | 'cancelled' }): void {
