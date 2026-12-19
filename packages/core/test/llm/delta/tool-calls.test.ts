@@ -30,32 +30,42 @@ describe('LLM streamed tool-call boundaries', () => {
   const server = useAimockServer();
 
   it('as a user, I want every streamed tool call to emit one complete tool_call_end', async () => {
-    server().llm.on({ predicate: () => true }, rawMockResponse('openai-chat', {
-      sse: {
-        events: [
-          openAIChunk({
-            tool_calls: [{
-              index: 0,
-              id: 'call_1',
-              type: 'function',
-              function: { name: 'weather', arguments: '{"city":"Paris"}' },
-            }],
-          }),
-          openAIChunk({
-            tool_calls: [{
-              index: 1,
-              id: 'call_2',
-              type: 'function',
-              function: { name: 'search', arguments: '{"query":"news"}' },
-            }],
-          }),
-          openAIChunk({}, {
-            finishReason: 'tool_calls',
-            usage: { prompt_tokens: 2, completion_tokens: 4 },
-          }),
-        ],
-      },
-    }));
+    server().llm.on(
+      { predicate: () => true },
+      rawMockResponse('openai-chat', {
+        sse: {
+          events: [
+            openAIChunk({
+              tool_calls: [
+                {
+                  index: 0,
+                  id: 'call_1',
+                  type: 'function',
+                  function: { name: 'weather', arguments: '{"city":"Paris"}' },
+                },
+              ],
+            }),
+            openAIChunk({
+              tool_calls: [
+                {
+                  index: 1,
+                  id: 'call_2',
+                  type: 'function',
+                  function: { name: 'search', arguments: '{"query":"news"}' },
+                },
+              ],
+            }),
+            openAIChunk(
+              {},
+              {
+                finishReason: 'tool_calls',
+                usage: { prompt_tokens: 2, completion_tokens: 4 },
+              },
+            ),
+          ],
+        },
+      }),
+    );
     const result = await runGenerate(openAIProtocol, {
       module: testModule({
         profile: {
@@ -63,12 +73,18 @@ describe('LLM streamed tool-call boundaries', () => {
             {
               name: 'weather',
               description: 'Get weather',
-              parameters: { type: 'object', properties: { city: { type: 'string' } } },
+              parameters: {
+                type: 'object',
+                properties: { city: { type: 'string' } },
+              },
             },
             {
               name: 'search',
               description: 'Search',
-              parameters: { type: 'object', properties: { query: { type: 'string' } } },
+              parameters: {
+                type: 'object',
+                properties: { query: { type: 'string' } },
+              },
             },
           ],
         },
@@ -76,12 +92,82 @@ describe('LLM streamed tool-call boundaries', () => {
       endpoint: aimockEndpoint(server().url),
     });
 
-    expect(doneOutcome(result.outcome).message.toolCalls.map((call) => call.id)).toEqual(['call_1', 'call_2']);
-    expect(result.events.filter((event) => event.type === 'llm.delta.tool_call_end').map((event) => event.toolCall.id)).toEqual([
+    expect(doneOutcome(result.outcome).message.toolCalls.map((call) => call.id)).toEqual([
       'call_1',
       'call_2',
     ]);
-    expect(result.events.filter((event) => event.type === 'llm.delta.tool_call_end').map((event) => event.index)).toEqual([0, 1]);
+    expect(
+      result.events
+        .filter((event) => event.type === 'llm.delta.tool_call_end')
+        .map((event) => event.toolCall.id),
+    ).toEqual(['call_1', 'call_2']);
+    expect(
+      result.events
+        .filter((event) => event.type === 'llm.delta.tool_call_end')
+        .map((event) => event.index),
+    ).toEqual([0, 1]);
+  });
+
+  it('preserves tool-call id from early id-only delta without function object', async () => {
+    server().llm.on(
+      { predicate: () => true },
+      rawMockResponse('openai-chat', {
+        sse: {
+          events: [
+            openAIChunk({
+              tool_calls: [
+                {
+                  index: 0,
+                  id: 'call_expected',
+                  type: 'function',
+                },
+              ],
+            }),
+            openAIChunk({
+              tool_calls: [
+                {
+                  index: 0,
+                  function: { name: 'weather', arguments: '{"city":"Paris"}' },
+                },
+              ],
+            }),
+            openAIChunk(
+              {},
+              {
+                finishReason: 'tool_calls',
+                usage: { prompt_tokens: 2, completion_tokens: 4 },
+              },
+            ),
+          ],
+        },
+      }),
+    );
+    const result = await runGenerate(openAIProtocol, {
+      module: testModule({
+        profile: {
+          tools: [
+            {
+              name: 'weather',
+              description: 'Get weather',
+              parameters: {
+                type: 'object',
+                properties: { city: { type: 'string' } },
+              },
+            },
+          ],
+        },
+      }),
+      endpoint: aimockEndpoint(server().url),
+    });
+
+    expect(doneOutcome(result.outcome).message.toolCalls.map((call) => call.id)).toEqual([
+      'call_expected',
+    ]);
+    expect(
+      result.events
+        .filter((event) => event.type === 'llm.delta.tool_call_end')
+        .map((event) => event.toolCall.id),
+    ).toEqual(['call_expected']);
   });
 });
 
@@ -347,32 +433,39 @@ describe('OpenAI passthrough fields', () => {
 
   it('preserves passthrough fields from single-chunk parallel tool calls', async () => {
     const key = `${server().url}/v1#test-model`;
-    server().llm.on({ predicate: () => true }, rawMockResponse('openai-chat', {
-      sse: {
-        events: [
-          openAIChunk({
-            role: 'assistant',
-            tool_calls: [{
-              index: 0,
-              id: 'call_1',
-              type: 'function',
-              function: { name: 'first', arguments: '{"city":"Paris"}' },
-              extra_content: { google: { thought_signature: 'sig-1' } },
-            }],
-          }),
-          openAIChunk({
-            role: 'assistant',
-            tool_calls: [{
-              index: 1,
-              id: 'call_2',
-              type: 'function',
-              function: { name: 'second', arguments: '{"city":"Tokyo"}' },
-            }],
-          }),
-          openAIChunk({ content: '', role: 'assistant' }, { finishReason: 'tool_calls' }),
-        ],
-      },
-    }));
+    server().llm.on(
+      { predicate: () => true },
+      rawMockResponse('openai-chat', {
+        sse: {
+          events: [
+            openAIChunk({
+              role: 'assistant',
+              tool_calls: [
+                {
+                  index: 0,
+                  id: 'call_1',
+                  type: 'function',
+                  function: { name: 'first', arguments: '{"city":"Paris"}' },
+                  extra_content: { google: { thought_signature: 'sig-1' } },
+                },
+              ],
+            }),
+            openAIChunk({
+              role: 'assistant',
+              tool_calls: [
+                {
+                  index: 1,
+                  id: 'call_2',
+                  type: 'function',
+                  function: { name: 'second', arguments: '{"city":"Tokyo"}' },
+                },
+              ],
+            }),
+            openAIChunk({ content: '', role: 'assistant' }, { finishReason: 'tool_calls' }),
+          ],
+        },
+      }),
+    );
     const result = await runGenerate(openAIProtocol, {
       module: testModule({ profile: { tools } }),
       endpoint: aimockEndpoint(server().url),
@@ -383,34 +476,43 @@ describe('OpenAI passthrough fields', () => {
       { [key]: { extra_content: { google: { thought_signature: 'sig-1' } } } },
       undefined,
     ]);
-    expect(result.events.filter((event) => event.type === 'llm.delta.part').map((event) => event.part.type)).toEqual([
-      'function',
-      'function',
-    ]);
-    expect(result.events.filter((event) => event.type === 'llm.delta.tool_call_end').map((event) => event.toolCall.id)).toEqual([
-      'call_1',
-      'call_2',
-    ]);
+    expect(
+      result.events
+        .filter((event) => event.type === 'llm.delta.part')
+        .map((event) => event.part.type),
+    ).toEqual(['function', 'function']);
+    expect(
+      result.events
+        .filter((event) => event.type === 'llm.delta.tool_call_end')
+        .map((event) => event.toolCall.id),
+    ).toEqual(['call_1', 'call_2']);
   });
 
   it('preserves passthrough fields from single-chunk indexless tool calls', async () => {
     const key = `${server().url}/v1#test-model`;
-    server().llm.on({ predicate: () => true }, rawMockResponse('openai-chat', {
-      sse: {
-        events: [
-          openAIChunk({
-            role: 'assistant',
-            tool_calls: [{
-              id: 'call_no_index',
-              type: 'function',
-              function: { name: 'first', arguments: '{}' },
-              extra_content: { google: { thought_signature: 'sig-no-index' } },
-            }],
-          }),
-          openAIChunk({ role: 'assistant' }, { finishReason: 'tool_calls' }),
-        ],
-      },
-    }));
+    server().llm.on(
+      { predicate: () => true },
+      rawMockResponse('openai-chat', {
+        sse: {
+          events: [
+            openAIChunk({
+              role: 'assistant',
+              tool_calls: [
+                {
+                  id: 'call_no_index',
+                  type: 'function',
+                  function: { name: 'first', arguments: '{}' },
+                  extra_content: {
+                    google: { thought_signature: 'sig-no-index' },
+                  },
+                },
+              ],
+            }),
+            openAIChunk({ role: 'assistant' }, { finishReason: 'tool_calls' }),
+          ],
+        },
+      }),
+    );
     const result = await runGenerate(openAIProtocol, {
       module: testModule({ profile: { tools } }),
       endpoint: aimockEndpoint(server().url),
@@ -420,28 +522,41 @@ describe('OpenAI passthrough fields', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]?.id).toBe('call_no_index');
     expect(calls[0]?.passthrough).toEqual({
-      [key]: { extra_content: { google: { thought_signature: 'sig-no-index' } } },
+      [key]: {
+        extra_content: { google: { thought_signature: 'sig-no-index' } },
+      },
     });
   });
 
   it('replays passthrough fields only to the same base URL and model and keeps them when switching back', async () => {
-    server().llm.on({ predicate: () => true }, rawMockResponse('openai-chat', {
-      sse: {
-        events: [
-          openAIChunk({
-            content: [{ type: 'text', text: '', extra_content: { google: { thought_signature: 'sig-part' } } }],
-            tool_calls: [{
-              index: 0,
-              id: 'call_1',
-              type: 'function',
-              function: { name: 'first', arguments: '{}' },
-              extra_content: { google: { thought_signature: 'sig-tool' } },
-            }],
-          }),
-          openAIChunk({}, { finishReason: 'tool_calls' }),
-        ],
-      },
-    }));
+    server().llm.on(
+      { predicate: () => true },
+      rawMockResponse('openai-chat', {
+        sse: {
+          events: [
+            openAIChunk({
+              content: [
+                {
+                  type: 'text',
+                  text: '',
+                  extra_content: { google: { thought_signature: 'sig-part' } },
+                },
+              ],
+              tool_calls: [
+                {
+                  index: 0,
+                  id: 'call_1',
+                  type: 'function',
+                  function: { name: 'first', arguments: '{}' },
+                  extra_content: { google: { thought_signature: 'sig-tool' } },
+                },
+              ],
+            }),
+            openAIChunk({}, { finishReason: 'tool_calls' }),
+          ],
+        },
+      }),
+    );
     const endpoint = aimockEndpoint(server().url);
     const first = await runGenerate(openAIProtocol, {
       module: testModule({ profile: { tools } }),
@@ -451,24 +566,47 @@ describe('OpenAI passthrough fields', () => {
     const followUpMessages = [
       createUserMessage('hi'),
       assistant,
-      { role: 'tool' as const, toolCallId: 'call_1', content: [{ type: 'text' as const, text: 'ok' }] },
+      {
+        role: 'tool' as const,
+        toolCallId: 'call_1',
+        content: [{ type: 'text' as const, text: 'ok' }],
+      },
     ];
-    server().llm.on({ predicate: () => true }, rawMockResponse('openai-chat', {
-      sse: { events: [openAIChunk({ content: 'done' }), openAIChunk({}, { finishReason: 'stop' })] },
-    }));
+    server().llm.on(
+      { predicate: () => true },
+      rawMockResponse('openai-chat', {
+        sse: {
+          events: [openAIChunk({ content: 'done' }), openAIChunk({}, { finishReason: 'stop' })],
+        },
+      }),
+    );
 
     await runGenerate(openAIProtocol, {
       module: testModule({ profile: { tools }, messages: followUpMessages }),
       endpoint,
     });
-    const otherModel = { ...TEST_MODEL, spec: { ...TEST_MODEL.spec, name: 'other-model' } };
+    const otherModel = {
+      ...TEST_MODEL,
+      spec: { ...TEST_MODEL.spec, name: 'other-model' },
+    };
     await runGenerate(openAIProtocol, {
-      module: testModule({ model: otherModel, profile: { tools }, messages: followUpMessages }),
+      module: testModule({
+        model: otherModel,
+        profile: { tools },
+        messages: followUpMessages,
+      }),
       endpoint,
     });
-    const kimiModel = { ...TEST_MODEL, spec: { ...TEST_MODEL.spec, provider: 'kimi', name: 'kimi-for-coding' } };
+    const kimiModel = {
+      ...TEST_MODEL,
+      spec: { ...TEST_MODEL.spec, provider: 'kimi', name: 'kimi-for-coding' },
+    };
     await runGenerate(kimiOpenAIProtocol, {
-      module: testModule({ model: kimiModel, profile: { tools }, messages: followUpMessages }),
+      module: testModule({
+        model: kimiModel,
+        profile: { tools },
+        messages: followUpMessages,
+      }),
       endpoint,
     });
     await runGenerate(openAIProtocol, {
@@ -476,28 +614,41 @@ describe('OpenAI passthrough fields', () => {
       endpoint,
     });
 
-    const outbound = server().llm.getRequests().slice(1).map((request) => {
-      const body = request.body as { messages: { role: string }[] };
-      return body.messages.find((message) => message.role === 'assistant');
-    });
+    const outbound = server()
+      .llm.getRequests()
+      .slice(1)
+      .map((request) => {
+        const body = request.body as { messages: { role: string }[] };
+        return body.messages.find((message) => message.role === 'assistant');
+      });
     const signed = {
       role: 'assistant',
-      content: [{ type: 'text', text: '', extra_content: { google: { thought_signature: 'sig-part' } } }],
-      tool_calls: [{
-        id: 'call_1',
-        type: 'function',
-        function: { name: 'first', arguments: '{}' },
-        extra_content: { google: { thought_signature: 'sig-tool' } },
-      }],
+      content: [
+        {
+          type: 'text',
+          text: '',
+          extra_content: { google: { thought_signature: 'sig-part' } },
+        },
+      ],
+      tool_calls: [
+        {
+          id: 'call_1',
+          type: 'function',
+          function: { name: 'first', arguments: '{}' },
+          extra_content: { google: { thought_signature: 'sig-tool' } },
+        },
+      ],
     };
     const stripped = {
       role: 'assistant',
       content: null,
-      tool_calls: [{
-        id: 'call_1',
-        type: 'function',
-        function: { name: 'first', arguments: '{}' },
-      }],
+      tool_calls: [
+        {
+          id: 'call_1',
+          type: 'function',
+          function: { name: 'first', arguments: '{}' },
+        },
+      ],
     };
     const { content: _content, ...kimiStripped } = stripped;
     expect(outbound).toEqual([signed, stripped, kimiStripped, signed]);
