@@ -157,8 +157,9 @@ class FrameCache<T> {
  * layer first; then the root under an overlay, the scrolling element under the jump-to-end label, and a scroll view's
  * element under its scroll bar, where TuiAltScreen gives the event to them; then the rest of the document. Those over
  * the rest then go on as in TuiAltScreen, unless a listener cancelled them: a press selects text and goes to the
- * components, a click opens a link, and the wheel scrolls up and down. Over a view of the document that scrolls
- * sideways, in the top layer or not, the sideways wheel and the wheel with Shift held scroll it sideways.
+ * components, a click opens a link, and the wheel scrolls up and down. In the top layer or not, a press on the scroll
+ * bar of a view of the document drags the bar instead, unless a listener cancelled its pointerdown, and over a view
+ * that scrolls sideways, the sideways wheel and the wheel with Shift held scroll it sideways.
  */
 export class TuiDomScreen extends AltScreenTuiBase {
 	readonly document: TuiDocument;

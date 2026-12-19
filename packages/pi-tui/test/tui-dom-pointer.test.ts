@@ -60,6 +60,14 @@ function strip(width: number): ScrollView {
 	return view;
 }
 
+/** A view `height` rows tall down which `count` items scroll, with a scroll bar down its side. */
+function list(count: number, height: number): ScrollView {
+	const view = new ScrollView();
+	view.style.height = height;
+	view.append(...lines(count, "item"));
+	return view;
+}
+
 /** The content of a primary legacy scroll view, as the transcript is. */
 function page(content: Box): Component {
 	return new LegacyScrollView(mounted(content), { primary: true, scrollbar: "hidden" });
@@ -435,6 +443,86 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 			await screen.input(press([19, 0]), drag([19, 3]), release([19, 3]));
 			assert.strictEqual(view.scrollTop, 0);
 			assert.deepStrictEqual(events, ["root pointerdown line 0 19,0"]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("drags the scroll bar down a view in the rest of the document from its thumb, and selects no text", async () => {
+		const screen = new Screen(20, 8);
+		const view = list(20, 5);
+		const tops: number[] = [];
+		try {
+			await screen.show(mounted(column(block("above"), view, ...lines(2, "below"))));
+			assert.match(screen.tui.screen()[1]!, /^item 0 +┃$/);
+			await screen.input(press([19, 1]));
+			for (const row of [2, 4, 1]) {
+				await screen.input(drag([19, row]));
+				tops.push(view.scrollTop);
+			}
+			await screen.input(release([19, 1]), move([19, 4]));
+			assert.deepStrictEqual([...tops, view.scrollTop, screen.copied], [5, 15, 0, 0, []]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("drags the scroll bar across a view in the transcript from its thumb, as across the viewport of a wide diagram", async () => {
+		const screen = new Screen(20, 6);
+		const view = strip(60);
+		Object.assign(view.style, { height: 2, scrollbarWidth: "auto" });
+		const columns: number[] = [];
+		try {
+			await screen.show(page(column(...lines(2), view, ...lines(10, "below"))));
+			assert.strictEqual(screen.tui.screen()[3], `${"━".repeat(7)}${"─".repeat(13)}`);
+			await screen.input(press([1, 3]));
+			for (const x of [7, 19, 0]) {
+				await screen.input(drag([x, 3]));
+				columns.push(view.scrollLeft);
+			}
+			await screen.input(release([0, 3]));
+			const { scrollTop } = screen.tui.document.scrollingElement!;
+			assert.deepStrictEqual([...columns, scrollTop, screen.copied], [18, 40, 0, 0, []]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("drags no scroll bar of a view in the rest of the document from a press whose pointerdown was cancelled", async () => {
+		const screen = new Screen(20, 8);
+		const view = list(20, 5);
+		const names = new Map<Element, string>([[view, "list"]]);
+		const events: string[] = [];
+		try {
+			await screen.show(mounted(column(block("above"), view, ...lines(2, "below"))));
+			record(events, "root", screen.root, names, { types: ["pointerdown"] });
+			const uncancel = cancel(screen.root, "pointerdown");
+			await screen.input(press([19, 1]), drag([19, 4]), release([19, 4]));
+			assert.strictEqual(view.scrollTop, 0);
+			uncancel();
+			await screen.input(press([19, 1]), drag([19, 4]), release([19, 4]));
+			assert.strictEqual(view.scrollTop, 15);
+			assert.deepStrictEqual(events, ["root pointerdown list 19,1", "root pointerdown list 19,1"]);
+			assert.deepStrictEqual(screen.copied, []);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("keeps dragging the scroll bar of a view in the rest of the document while the pointer passes over other elements, until the release", async () => {
+		const screen = new Screen(20, 8);
+		const view = list(20, 5);
+		const tops: number[] = [];
+		try {
+			await screen.show(mounted(column(block("above"), view, ...lines(2, "below"))));
+			await screen.input(press([19, 1]));
+			// Over an item of the view, then a line below the view, then the line above it.
+			for (const cell of [[5, 3], [5, 7], [5, 0]] satisfies Cell[]) {
+				await screen.input(drag(cell));
+				tops.push(view.scrollTop);
+			}
+			await screen.input(release([5, 0]), move([19, 4]));
+			assert.deepStrictEqual([...tops, view.scrollTop, screen.copied], [10, 15, 0, 0, []]);
 		} finally {
 			screen.stop();
 		}

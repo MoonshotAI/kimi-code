@@ -126,9 +126,10 @@ export type PointerCover = (x: number, y: number) => Element | undefined;
  * press selects text and goes to the components under it, a click opens a link, and the wheel scrolls up and down. The
  * host does none of that for a press whose pointerdown a listener cancelled, until its release, nor for a wheel event
  * a listener cancelled, and opens no link and sends the components no click for a release whose click a listener
- * cancelled. A turn of the wheel sideways scrolls the views around the element, as in the top layer. As in a browser,
- * a press with the main button in a dialog that no pointerdown listener cancelled selects the dialog's text, and one
- * on its backdrop ends the selection there is; the host does both.
+ * cancelled. As in the top layer, a turn of the wheel sideways scrolls the views around the element, and a press on the
+ * scroll bar of a view drags the bar, in place of what the host does with the press. As in a browser, a press with the
+ * main button in a dialog that no pointerdown listener cancelled selects the dialog's text, and one on its backdrop
+ * ends the selection there is; the host does both.
  *
  * As Chrome does without pointer capture, the moves and the release of a press go to the element under the pointer,
  * and a release of the main button clicks the closest element around both the pressed element and the released one,
@@ -178,10 +179,10 @@ export class DocumentPointer {
 
 	/**
 	 * Takes a pointer event, sends it to the elements, and returns where it goes then. The document takes one over the
-	 * top layer, one other than the wheel that goes on with a press that started there, and a turn of the wheel
-	 * sideways; one over the rest of the document goes to the host as well, unless a listener cancelled what the host
-	 * would do with it. `hostBusy` tells that the host is in the middle of a gesture the document did not see start,
-	 * which the document leaves alone in turn.
+	 * top layer, a press on the scroll bar of a view, one other than the wheel that goes on with a press that started
+	 * in either, and a turn of the wheel sideways; one over the rest of the document goes to the host as well, unless a
+	 * listener cancelled what the host would do with it. `hostBusy` tells that the host is in the middle of a gesture the
+	 * document did not see start, which the document leaves alone in turn.
 	 */
 	handle(input: PointerInput, hostBusy: boolean): PointerRoute {
 		this.position = { x: input.x, y: input.y };
@@ -213,7 +214,11 @@ export class DocumentPointer {
 		switch (input.type) {
 			case "press": {
 				const allowed = dispatchEvent(target, new TuiPointerEvent("pointerdown", init, { cancelable: true }), true);
-				if (layer && allowed && this.startScrollbarDrag(target, input)) break;
+				// The host draws no scroll bar of an element, so the document drags those outside the top layer too.
+				if (allowed && this.startScrollbarDrag(target, input)) {
+					route = "document";
+					break;
+				}
 				const outside = layer !== undefined && onBackdrop(layer, input);
 				const selects = allowed && input.button === "left" && layer instanceof Dialog;
 				this.pressed = { target, layer, button: input.button, onBackdrop: outside, selects, cancelled: !allowed };
