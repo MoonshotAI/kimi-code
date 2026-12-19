@@ -13,6 +13,7 @@ import {
   type WheelScrollLines,
 } from '@moonshot-ai/pi-tui';
 import type { WorkspaceTrustInfo } from '@moonshot-ai/kimi-code-sdk';
+import chalk from 'chalk';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { currentTuiConfig, showSettingsSelector } from '#/tui/commands/config';
@@ -132,6 +133,13 @@ async function mountFullscreen(height = HEIGHT): Promise<{
 
 function screenRows(vt: VirtualTerminal): string[] {
   return vt.getViewport().map((row) => stripAnsi(row).trimEnd());
+}
+
+function sameBackgrounds(vt: VirtualTerminal, a: number, b: number): boolean {
+  return Array.from({ length: vt.columns }, (_, x) => vt.getCell(x, a)).every((cell, x) => {
+    const other = vt.getCell(x, b);
+    return cell.bgMode === other.bgMode && cell.bg === other.bg;
+  });
 }
 
 function editorReplacementHost(state: ReturnType<typeof createTUIState>): SlashCommandHost {
@@ -1323,11 +1331,15 @@ describe('fullscreen layout', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(10_000);
     currentTheme.setTerminalBackground('#282C34');
+    const chalkLevel = chalk.level;
+    chalk.level = 3;
     onTestFinished(() => {
+      chalk.level = chalkLevel;
       currentTheme.setTerminalBackground(undefined);
       vi.useRealTimers();
     });
     const { state, vt } = await mountFullscreen(24);
+    const domHost = state.ui instanceof TuiDomScreen;
     vt.resize(80, 24);
     const onSelect = vi.fn();
     const panel = new GoalStartPermissionPromptComponent({
@@ -1354,7 +1366,11 @@ describe('fullscreen layout', () => {
     await vt.waitForRender();
     rows = screenRows(vt);
     expect(rows.findIndex((row) => row.includes('Switch to Ask When Needed and start'))).toBe(secondChoice);
-    expect(rows[secondChoice - 1]).toContain('❯ Switch to Never Ask and start');
+    expect(rows[domHost ? secondChoice : secondChoice - 1]).toContain(
+      domHost ? '❯ Switch to Ask When Needed and start' : '❯ Switch to Never Ask and start',
+    );
+    expect(!domHost || !rows[secondChoice - 1]!.includes('❯')).toBe(true);
+    expect(!domHost || sameBackgrounds(vt, secondChoice, secondChoice - 1)).toBe(true);
     expect(rows.join('\n')).toContain('Tools are approved automatically. Kimi Code may still ask you questions.');
     expect(rows.join('\n')).not.toContain('Best if you want Kimi Code to keep working while you are away');
 
