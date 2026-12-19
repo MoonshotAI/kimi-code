@@ -302,9 +302,10 @@ test('keeps the prefix when a model catalog refresh changes the thinking support
 
 for (const { capability, tool } of [
   { capability: 'image_in', tool: 'ReadMediaFile' },
+  { capability: 'video_in', tool: 'ReadMediaFile' },
   { capability: 'dynamically_loaded_tools', tool: 'select_tools' },
 ]) {
-  test(`issue 125: a model catalog refresh that gives the session model ${capability} puts ${tool} into the tool list`, async ({
+  test(`breaks the prefix once when a catalog refresh adds ${tool} for ${capability}`, async ({
     agent,
     model,
   }) => {
@@ -317,15 +318,14 @@ for (const { capability, tool } of [
       capabilities: [...(record.capabilities ?? []), capability],
     }));
     await runTurn(agent, 'second');
-    model.expectCacheBreak(
-      `issue 125: the catalog refresh gave the session model ${capability}, and the request tool list gained ${tool}`,
-      { at: 'header' },
-    );
+    model.expectCacheBreak('a model catalog refresh added a tool to the request', { at: 'header' });
     await runTurn(agent, 'third');
 
     const [first, second, third] = model.requests('main');
     expect(toolNames(first!)).not.toContain(tool);
     expect(second!.view.tools).toEqual(first!.view.tools);
     expect(toolNames(third!)).toContain(tool);
+    expect(model.promptCache().filter((entry) => entry.role === 'main').map((entry) => entry.break?.part))
+      .toEqual([undefined, undefined, 'header']);
   });
 }
