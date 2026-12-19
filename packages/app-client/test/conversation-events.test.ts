@@ -20,6 +20,7 @@ import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { initClientApi, resetClientApi } from '../src/client/api';
 import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
+import { heldPromptFixture, sessionWorktree } from '../src/testing/worktreeFixtures';
 import { agentState } from './agentFrames';
 import { networkError } from './daemonErrors';
 
@@ -252,6 +253,55 @@ async function boot(
 }
 
 describe('conversation events in the client', () => {
+  it.each(['before', 'after'] as const)('releases the worktree prompt when its echo arrives %s the local-mode snapshot', async (order) => {
+    const h = await boot();
+    const heldPrompt = heldPromptFixture();
+    const local = { ...session('s1'), worktree: sessionWorktree('local', { heldPrompt }) };
+    const snapshot = () => h.event('s1', { type: 'sessionWorkChanged', sessionId: 's1', busy: false, mainTurnActive: false, session: local });
+    const users = () => h.client.turns.value.filter(turn => turn.role === 'user').map(turn => turn.text);
+    if (order === 'after') snapshot();
+    await Promise.resolve();
+    expect(users()).toEqual(order === 'after' ? ['hello'] : []);
+    h.startTurn('s1', 0, heldPrompt.promptId, 'hello');
+    h.endTurn('s1', 0);
+    if (order === 'before') snapshot();
+    await Promise.resolve();
+
+    expect(users()).toEqual(['hello']);
+    await expect(h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'next' }))).resolves.toBe('ok');
+    expect(h.submitPrompt).toHaveBeenCalledTimes(1);
+    expect(h.submitPrompt.mock.calls[0]![1].content).toEqual([{ type: 'text', text: 'next' }]);
+  });
+
+  it('sends a follow-up queued behind a held first prompt exactly once after the matching turn ends', async () => {
+    const h = await boot();
+    const heldPrompt = heldPromptFixture();
+    const local = { ...session('s1'), worktree: sessionWorktree('local', { heldPrompt }) };
+    h.event('s1', { type: 'sessionWorkChanged', sessionId: 's1', busy: false, mainTurnActive: false, session: local });
+    await expect(h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'next' }))).resolves.toBe('queued');
+    h.startTurn('s1', 0, heldPrompt.promptId, 'hello');
+    await Promise.resolve();
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+    h.endTurn('s1', 0);
+    await vi.waitFor(() => expect(h.submitPrompt).toHaveBeenCalledTimes(1));
+    expect(h.submitPrompt.mock.calls[0]![1].content).toEqual([{ type: 'text', text: 'next' }]);
+    expect(h.client.queued.value).toEqual([]);
+  });
+
+  it('keeps a distinct worktree prompt held when the same text or a different session echoes', async () => {
+    const h = await boot({ sessionIds: ['s1', 's2'] });
+    const heldPrompt = heldPromptFixture();
+    const local = { ...session('s1'), worktree: sessionWorktree('local', { heldPrompt }) };
+    h.event('s1', { type: 'sessionWorkChanged', sessionId: 's1', busy: false, mainTurnActive: false, session: local });
+    await Promise.resolve();
+    h.startTurn('s2', 0, heldPrompt.promptId, 'hello');
+    h.endTurn('s2', 0);
+    h.startTurn('s1', 0, 'other-id', 'hello');
+    h.endTurn('s1', 0);
+    await expect(h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'next' }))).resolves.toBe('queued');
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+  });
+
   it('opens a live MCP wait only for the foreground client that sent the prompt, never for a snapshot or a greeting alone', async () => {
     const h = await boot();
     const openExternal = vi.fn(async () => {});
