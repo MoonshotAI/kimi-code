@@ -1,6 +1,6 @@
 import { execFile, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
@@ -47,6 +47,20 @@ function versionOf(command, { cwd, env }) {
   return execFileSync(command, ['--version'], { cwd, env, encoding: 'utf8', timeout: 30000 }).trim();
 }
 
+export function legacyBackup(fixture) {
+  const backup = join(fixture.legacy, 'kimi-legacy');
+  const stat = lstatSync(backup, { throwIfNoEntry: false });
+  if (!stat) return false;
+  const found = execFileSync('/bin/sh', ['-c', 'command -v kimi-legacy || :'], {
+    env: fixture.env, cwd: fixture.cwd, encoding: 'utf8',
+  }).trim();
+  if (!stat.isFile() || found !== backup || readFileSync(backup, 'utf8') !== legacyCommand ||
+      versionOf('kimi-legacy', fixture) !== 'legacy-fixture') {
+    throw new Error('Legacy backup exists but is not the original, runnable command');
+  }
+  return true;
+}
+
 function digest(file) {
   return createHash('sha256').update(readFileSync(file)).digest('hex');
 }
@@ -88,7 +102,6 @@ async function observe(row, npm, spec, reference, policy) {
     const fixture = installEnvironment(home, npm);
     const { prefix, legacy, env, cwd } = fixture;
     const old = join(legacy, 'kimi');
-    const backup = join(legacy, 'kimi-legacy');
     if (row.migration) writeFileSync(old, legacyCommand, { mode: 0o755 });
     row.before = resolveCommand(fixture);
     if (row.before !== (row.migration ? 'legacy' : 'missing')) throw new Error('Unexpected initial PATH');
@@ -114,11 +127,12 @@ async function observe(row, npm, spec, reference, policy) {
     row.after = resolveCommand(fixture);
     if (row.after === 'missing') throw new Error('No kimi entry on PATH');
     row.byName = versionOf('kimi', fixture);
-    row.backup = existsSync(backup) && readFileSync(backup, 'utf8') === legacyCommand;
+    row.backup = legacyBackup(fixture);
     if (row.migration && row.after === 'legacy' && row.byName === 'legacy-fixture' && !row.backup) {
       row.status = 'legacy-first';
       return;
     }
+    if (row.migration && policy === 'ignore') throw new Error('Legacy command changed with install scripts disabled');
     if (row.after !== 'installed' || row.byName !== reference.version ||
         (row.migration && (!row.backup || existsSync(old)))) throw new Error('Wrong command or missing legacy backup');
     if (!row.migration) {

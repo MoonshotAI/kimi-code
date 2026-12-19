@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { test } from 'node:test';
 
 import { parse } from 'yaml';
 import { globalInstallProblem, installedBin, installedPackageDir, POSTINSTALL_WARNING } from './cli.mjs';
-import { installEnvironment, observationExitCode, resolveCommand } from './install-path.mjs';
+import { installEnvironment, legacyBackup, observationExitCode, resolveCommand } from './install-path.mjs';
 
 await test('a warning naming the hook is not an execution record', () => {
   const warning = 'npm warn install-scripts   @moonshot-ai/kimi-code@2.10.1 (postinstall: node scripts/postinstall.mjs)';
@@ -45,6 +45,20 @@ await test('a working absolute bin does not guarantee a migration on PATH', { sk
   assert.equal(version('kimi'), 'current');
   symlinkSync(process.execPath, old);
   assert.throws(() => resolveCommand(f), /Refusing/);
+});
+
+await test('the preserved command must still run by name', { skip: process.platform === 'win32' }, t => {
+  const root = mkdtempSync(join(tmpdir(), 'npm backup 测-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const f = installEnvironment({ root, home: root, workspace: root, dataDir: root }, process.execPath);
+  const backup = join(f.legacy, 'kimi-legacy');
+  assert.equal(legacyBackup(f), false);
+  writeFileSync(backup, '#!/bin/sh\n# kimi_cli migration fixture\necho legacy-fixture\n', { mode: 0o644 });
+  assert.throws(() => legacyBackup(f));
+  chmodSync(backup, 0o755);
+  assert.equal(legacyBackup(f), true);
+  writeFileSync(backup, '#!/bin/sh\necho legacy-fixture\n');
+  assert.throws(() => legacyBackup(f), /Legacy backup/);
 });
 
 await test('the known npm 12 observation cannot hide a broken clean install or a missing result', () => {
