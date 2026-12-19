@@ -172,7 +172,7 @@ describe('managed policy delivery (instructions, hooks, mcp)', () => {
 
         writeTree(managedDir, { 'AGENTS.md': 'Org baseline v2.' });
         await managed.reload();
-        model.expectCacheBreak('managed instructions updated');
+        model.expectCacheBreak('managed instructions updated', { at: 'header' });
 
         const resumed = createTestAgent(
           {
