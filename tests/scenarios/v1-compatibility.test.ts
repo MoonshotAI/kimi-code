@@ -90,7 +90,7 @@ test('compact rejects empty history and publishes a summary after an exchange', 
   const after = socket.mark();
   await kap.compact(id, 'Preserve the code word.');
   await socket.waitFor(frame => frame.type === 'turn.ended' && frame['session_id'] === id &&
-    (frame['turn'] as { kind?: string })?.kind === 'system', { after, timeoutMs: model ? undefined : 120_000 });
+    (frame['turn'] as { kind?: string })?.kind === 'system', { after, timeoutMs: v1.turnTimeoutMs });
   await kap.waitIdle(id);
   expect((await kap.turns(id)).flatMap(turn => turn.items)).toContainEqual(
     expect.objectContaining({ type: 'system', kind: 'compaction', summary: expect.stringMatching(model ? /BLUE/ : /\S/) }),
@@ -191,7 +191,7 @@ test('a prompt changes session activity from idle to turn and back to idle', asy
   } finally {
     model?.hold('busy').release();
   }
-  await socket.waitFor(frame => frame.type === 'turn.ended' && frame['session_id'] === session.id, { after: mark });
+  await socket.waitFor(frame => frame.type === 'turn.ended' && frame['session_id'] === session.id, { after: mark, timeoutMs: v1.turnTimeoutMs });
   expect((await kap.waitIdle(session.id)).activity).toBe('idle');
   expect((await kap.session(session.id)).activity).toBe('idle');
 });

@@ -14,6 +14,7 @@ export interface V1Case {
   readonly kap: KapClient;
   readonly workspace: string;
   readonly model?: FakeModel;
+  readonly turnTimeoutMs?: number;
 }
 
 type Fixture = (context: ScenarioFixtures & TestContext, use: Use<V1Case>) => Promise<void>;
@@ -36,9 +37,10 @@ export const v1Fixture: Fixture = target === undefined
   ? async ({ task, kap, model }, use) => exercise(task, { kap, model, workspace: kap.home.workspace }, use)
   : async ({ task }, use) => {
       const workspace = process.env['TESTKIT_V1_CWD'] ?? process.cwd();
-      const kap = new KapClient({ origin: () => target, token: () => process.env['TESTKIT_V1_TOKEN'] ?? '' }, { workspace, idleTimeoutMs: 120_000 });
+      const turnTimeoutMs = 120_000;
+      const kap = new KapClient({ origin: () => target, token: () => process.env['TESTKIT_V1_TOKEN'] ?? '' }, { workspace, idleTimeoutMs: turnTimeoutMs });
       try {
-        await exercise(task, { kap, workspace }, use);
+        await exercise(task, { kap, workspace, turnTimeoutMs }, use);
       } finally {
         await Promise.all(kap.createdSessionIds.map(id => kap.rest.post('/api/v1/sessions/' + encodeURIComponent(id) + ':archive')));
       }
