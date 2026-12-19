@@ -7,6 +7,7 @@ import {
   ENGINE_HARNESS_IMPORTERS,
   formatReport,
   isCheckedFile,
+  retiredTestPath,
   KIMI_CLIENT_PROTOCOL_TESTS,
   MODEL_CATALOG_CLIENT_PROTOCOL_TESTS,
   PLUGIN_MARKETPLACE_CLIENT_PROTOCOL_TESTS,
@@ -108,17 +109,15 @@ await test('a hand-written Remote Control relay counts everywhere except the tun
   assert.match(added, /instead: start the testkit fake Remote Control relay/);
 });
 
-await test('a new legacy double fails with the testkit alternative, and a migrated one asks to lower the baseline', () => {
+await test('a legacy double fails with the testkit alternative and cannot get a new allowance', () => {
   const baseline = { 'inline-openai-stream': { 'packages/klient/test/a.test.ts': 2 } };
   const added = formatReport(compareCounts(baseline, {
     'inline-openai-stream': { 'packages/klient/test/a.test.ts': 2, 'packages/klient/test/b.test.ts': 1 },
   })).join('\n');
   assert.match(added, /inline-openai-stream in packages\/klient\/test\/b\.test\.ts: 0 → 1/);
   assert.match(added, /instead: script the reply with the testkit fake model/);
-  const removed = formatReport(compareCounts(baseline, {})).join('\n');
-  assert.match(removed, /allows more legacy doubles than the tests use/);
-  assert.match(removed, /inline-openai-stream in packages\/klient\/test\/a\.test\.ts: 2 → 0/);
-  assert.deepEqual(formatReport(compareCounts(baseline, baseline)), []);
+  assert.deepEqual(formatReport(compareCounts({}, {})), []);
+  assert.equal(retiredTestPath('scripts/checks/baselines/test-doubles.json'), true);
 });
 
 await test('a hand-built MCP server counts in every test, while spying on the SDK classes does not', () => {
@@ -201,4 +200,20 @@ await test('a hand-built response counts in a test that feeds the models.dev ups
   for (const reason of MODEL_CATALOG_CLIENT_PROTOCOL_TESTS.values()) assert.ok(reason.length > 0);
   const added = formatReport(compareCounts({}, counts)).join('\n');
   assert.match(added, /instead: serve models.dev or custom registry catalogs with the testkit fake model catalog/);
+});
+
+await test('retired runners, their helpers and frozen allowances cannot return', () => {
+  for (const file of [
+    'packages/server-e2e/package.json',
+    'packages/klient/test/e2e/harness/client.ts',
+    'apps/kimi-code/test/e2e/new.test.ts',
+    'apps/desktop/e2e/one.spec.ts',
+    'apps/desktop/test/e2e/support.ts',
+    '.github/workflows/desktop-e2e.yml',
+    'scripts/checks/baselines/test-doubles.json',
+    'tests/quarantine.yaml',
+  ]) assert.equal(retiredTestPath(file), true, file);
+  for (const file of ['tests/e2e/scenarios/turn/send.spec.ts', 'packages/klient/test/invalid-input-matrix.test.ts', 'packages/migration-legacy/test/import.test.ts']) {
+    assert.equal(retiredTestPath(file), false, file);
+  }
 });

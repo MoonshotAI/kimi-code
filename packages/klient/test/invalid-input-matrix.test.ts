@@ -15,31 +15,16 @@ import {
   type ModelRequest,
 } from '@moonshot-ai/testkit/model';
 
-import { TEST_CLIENT_IDENTITY } from '../helpers/engine.js';
+import { TEST_CLIENT_IDENTITY } from './helpers/engine.js';
 import type { ContentPart } from '@moonshot-ai/agent-core-v2/human/message';
 
-import type { Klient } from '../../src/index.js';
-import type { AgentHandle } from '../../src/core/klient.js';
-import type { KlientEvents } from '../../src/core/events/hub.js';
-import { KlientValidationError } from '../../src/core/validation.js';
-import { createKlient as createMemoryKlient } from '../../src/transports/memory/index.js';
+import type { Klient } from '../src/index.js';
+import type { AgentHandle } from '../src/core/klient.js';
+import type { KlientEvents } from '../src/core/events/hub.js';
+import { KlientValidationError } from '../src/core/validation.js';
+import { createKlient as createMemoryKlient } from '../src/transports/memory/index.js';
 import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
-import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
-
-async function waitFor(
-  predicate: () => Promise<boolean> | boolean,
-  timeoutMs: number,
-  intervalMs = 100,
-): Promise<void> {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    if (await predicate()) return;
-    await new Promise((resolve) => {
-      setTimeout(resolve, intervalMs);
-    });
-  }
-  throw new Error(`waitFor timed out after ${timeoutMs}ms`);
-}
+import { removeDirectory, until } from '@moonshot-ai/testkit/fixtures';
 
 function onceEvent<TPayloadMap extends object, E extends keyof TPayloadMap & string>(
   events: KlientEvents<TPayloadMap>,
@@ -591,12 +576,12 @@ describe('video blocks', () => {
 
     const promptAborted = onceEvent(ctx.agent.events, 'prompt.aborted', 10_000);
     await ctx.agent.prompt({ input: [{ type: 'text', text: 'watch clip.mp4' }] });
-    await waitFor(() => ctx.model.uploads().length === 1, 10_000);
+    await until('one file upload', () => ctx.model.uploads().length === 1, { timeoutMs: 10_000 });
 
     await ctx.agent.cancel();
     await promptAborted;
 
-    await waitFor(() => ctx.model.uploads()[0]?.state === 'aborted', 2_000);
+    await until('the file upload to abort', () => ctx.model.uploads()[0]?.state === 'aborted', { timeoutMs: 2_000 });
     expect(ctx.payloads('turn.ended')[0]?.['reason']).toBe('cancelled');
   }, 15_000);
 
@@ -739,7 +724,7 @@ describe('tool exchange structure', () => {
 
     const firstSettled = onceEvent(ctx.agent.events, 'prompt.aborted', 30_000);
     await ctx.agent.prompt({ input: [{ type: 'text', text: 'first message' }] });
-    await waitFor(() => ctx.model.requests().length === 1, 10_000);
+    await until('one model request', () => ctx.model.requests().length === 1, { timeoutMs: 10_000 });
     await ctx.agent.cancel();
     await firstSettled;
 

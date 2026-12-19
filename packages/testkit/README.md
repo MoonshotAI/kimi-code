@@ -96,6 +96,8 @@ Call `verifyKapInvariants(kap)`, `verifyKapSchemas(kap)`, `model.verify()` and `
 
 The network guard allows local TCP connections. It checks both numeric ports and port strings accepted by Node, and passes Unix socket paths and Windows named pipes through to Node. For IPv4, use a valid address in the loopback range (`127.0.0.0/8`). When guards overlap, their `allowHosts` lists combine. Uninstalling one guard removes its list.
 
+The [KAP v1 cases](../../tests/scenarios/v1-compatibility.test.ts) use `KapClient.uploadFile(name, bytes, mediaType, expiresInSec?)` and `deleteFile(id)` for multipart uploads. A case can attach a new `KapTrace` to `client.trace` before its first request. Share that trace only between clients in the same case. Call `client.closeSockets()` to drain connections, including pending opens. `writeKapReport(directory, traces)` writes JSON and an HTML timeline in a fresh subdirectory for each run. The [runner](../klient/README.md#kap-v1-regression-cases) shows how to check a dedicated local server.
+
 Failed KAP tests also print summaries of the most recent 32 WebSocket frames and 32 server log entries. Pass the server package’s `createServerLogger` to collect info-level logs in memory for that test. The scenario suite does this by default. Frames show their type, IDs and error code. Logs show their level, message and request ID. The fixture respects an explicit `serverOptions.logger` or `serverOptions.logLevel` and reports when the diagnostic log stream is unavailable.
 
 ## The fake model

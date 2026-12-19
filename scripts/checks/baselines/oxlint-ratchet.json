@@ -78,7 +78,7 @@
     "packages/agent-core-v2/test/remote/protocol.test.ts": 1,
     "packages/app-client/test/panel-tabs.test.ts": 6,
     "packages/app-core/test/daemon-client.test.ts": 1,
-    "packages/klient/test/e2e/invalid-input-matrix.test.ts": 2
+    "packages/klient/test/invalid-input-matrix.test.ts": 2
   },
   "eslint/no-unused-vars": {
     "apps/desktop/src/main/app/lifecycle.ts": 1,
