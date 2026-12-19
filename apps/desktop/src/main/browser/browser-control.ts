@@ -1,5 +1,6 @@
 import { WebContentsView, type Rectangle, type WebContents } from 'electron';
 import type { MainWindow } from '../window/main-window';
+import { windowViewStack } from '../window/window-view-stack';
 import { join } from 'node:path';
 import { release } from 'node:os';
 import { browserValidators, type BrowserControlActivity, type BrowserControlConfig, type BrowserControlDialogs, type BrowserControlPresentation, type BrowserControlPointer, type BrowserControlSurface } from '../../shared/browser-control';
@@ -222,7 +223,6 @@ function ensureOverlay(): WebContentsView | null {
   view.setBackgroundColor('#00000000');
   view.setBounds({ x: 0, y: 0, width: 1, height: 1 });
   view.setVisible(false);
-  host.contentView.addChildView(view);
   overlay = view;
   ready = false;
   const base = rendererDevBase(process.env['KIMI_RENDERER_DEV_URL']);
@@ -249,7 +249,7 @@ function destroyOverlay(): void {
   current = null;
   ready = false;
   if (!view) return;
-  if (host && !host.isDestroyed()) host.contentView.removeChildView(view);
+  if (host) windowViewStack(host).removeControlView(view);
   if (!view.webContents.isDestroyed()) view.webContents.close();
 }
 
@@ -315,9 +315,8 @@ export function refreshBrowserControlSurface(): void {
   if (changed) {
     revision++;
     page.pointer = null;
-    const index = host.contentView.children.findIndex(child => (child as WebContentsView).webContents === page.contents);
-    host.contentView.addChildView(view, index < 0 ? undefined : index + 1);
   }
+  windowViewStack(host).setControlView(view, page.contents);
   const bounds = page.geometry().bounds;
   const [width = 0, height = 0] = host.getContentSize();
   const windowState = { fullScreen: host.isFullScreen(), maximized: host.isMaximized() };
