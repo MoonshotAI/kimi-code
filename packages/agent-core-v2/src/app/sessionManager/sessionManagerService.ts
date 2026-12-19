@@ -8,7 +8,11 @@ import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { Emitter, type Event, type IWaitUntil } from '#/_base/event';
 import { type ISessionScopeHandle } from '#/_base/di/scope';
 import { Error2, ErrorCodes, isError2, SessionErrors, unwrapErrorCause } from '#/errors';
-import { ISessionIndex, type SessionSummary } from '#/app/sessionIndex/sessionIndex';
+import {
+  ISessionIndex,
+  isContainmentSafeSessionId,
+  type SessionSummary,
+} from '#/app/sessionIndex/sessionIndex';
 import { IAgentCronService } from '#/features/cron/cronService';
 import type { SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
 import { ISessionLockService, type SessionLockLease } from '#/persistence/interface/sessionLock';
@@ -87,6 +91,9 @@ export class SessionManager implements ISessionManager {
   ) {}
 
   async resolveCreationEnvironment(options: CreateManagedSessionOptions) {
+    if (options.sessionId !== undefined && !isContainmentSafeSessionId(options.sessionId)) {
+      throw new Error2(ErrorCodes.SESSION_ID_INVALID, `Invalid session id "${options.sessionId}"`);
+    }
     const opened = await this.openCreation(options);
     opened.lease.dispose();
     return {
@@ -97,6 +104,9 @@ export class SessionManager implements ISessionManager {
   }
 
   async create(options: CreateManagedSessionOptions): Promise<ISessionScopeHandle> {
+    if (options.sessionId !== undefined && !isContainmentSafeSessionId(options.sessionId)) {
+      throw new Error2(ErrorCodes.SESSION_ID_INVALID, `Invalid session id "${options.sessionId}"`);
+    }
     const opened = await this.openCreation(options);
     try {
       const effective = {
@@ -433,6 +443,12 @@ export class SessionManager implements ISessionManager {
   }
 
   async fork(options: ForkSessionOptions): Promise<SessionMeta> {
+    if (!isContainmentSafeSessionId(options.sourceSessionId)) {
+      throw new Error2(ErrorCodes.SESSION_ID_INVALID, `Invalid session id "${options.sourceSessionId}"`);
+    }
+    if (options.newSessionId !== undefined && !isContainmentSafeSessionId(options.newSessionId)) {
+      throw new Error2(ErrorCodes.SESSION_ID_INVALID, `Invalid session id "${options.newSessionId}"`);
+    }
     return this.serializeLifecycleForKeys(
       this.lifecycleKeys(options.sourceSessionId, options.newSessionId),
       async () => {
@@ -449,6 +465,12 @@ export class SessionManager implements ISessionManager {
   }
 
   async createChild(options: CreateChildSessionOptions): Promise<SessionMeta> {
+    if (!isContainmentSafeSessionId(options.sourceSessionId)) {
+      throw new Error2(ErrorCodes.SESSION_ID_INVALID, `Invalid session id "${options.sourceSessionId}"`);
+    }
+    if (options.newSessionId !== undefined && !isContainmentSafeSessionId(options.newSessionId)) {
+      throw new Error2(ErrorCodes.SESSION_ID_INVALID, `Invalid session id "${options.newSessionId}"`);
+    }
     return this.serializeLifecycleForKeys(
       this.lifecycleKeys(options.sourceSessionId, options.newSessionId),
       async () => {

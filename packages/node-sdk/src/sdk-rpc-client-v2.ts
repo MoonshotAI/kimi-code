@@ -159,6 +159,7 @@ import {
   drainQueryStoreDisposals,
   drainSessionIndexMirror,
   ensureKimiHome,
+  isContainmentSafeSessionId,
   ensureMainAgent,
   getOrRestoreAgent,
   reloadOnStale,
@@ -1804,6 +1805,12 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       throw new KimiError(ErrorCodes.REQUEST_INVALID, 'createSession environmentCwd requires environmentId');
     }
     if (input.id !== undefined) {
+      if (!isContainmentSafeSessionId(input.id)) {
+        throw new KimiError(
+          ErrorCodes.SESSION_ID_INVALID,
+          `Invalid session id "${input.id}"`,
+        );
+      }
       const existing =
         this.liveSession(input.id) ??
         (await this.engineAccessor.get(ISessionIndex).get(input.id));
@@ -1898,6 +1905,15 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * identical results.
    */
   override async forkSession(input: ForkSessionInput): Promise<SessionSummary> {
+    if (!isContainmentSafeSessionId(input.id)) {
+      throw SDKRpcClientV2.sessionNotFound(input.id);
+    }
+    if (input.forkId !== undefined && !isContainmentSafeSessionId(input.forkId)) {
+      throw new KimiError(
+        ErrorCodes.SESSION_ID_INVALID,
+        `Invalid session id "${input.forkId}"`,
+      );
+    }
     return this.runSessionAccessAll(
       input.forkId === undefined ? [input.id] : [input.id, input.forkId],
       async () => {
