@@ -186,6 +186,7 @@ describe('ModelSelectMenu states', () => {
     await nextTick();
     expect(document.querySelector('.ui-tip__bubble')?.textContent).toBe(longLabel);
     names[1]!.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: actionValue }));
+    await vi.advanceTimersByTimeAsync(250);
     await nextTick();
     expect(document.querySelector('.ui-tip__bubble')).toBeNull();
 

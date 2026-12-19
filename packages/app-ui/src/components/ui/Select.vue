@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, useAttrs, watch } from
 import Icon from './Icon.vue';
 import { computeSelectMenuLayout, shouldBlockBehindScroll } from '../../lib/selectMenu';
 import { trackMenuSurface } from '../../composables/menuStack';
+import { ensurePointerTracking, isSyntheticPointerMove } from '../../composables/pointerMovement';
 
 defineOptions({ inheritAttrs: false });
 
@@ -246,6 +247,7 @@ function maybeRemoveScrollLock(): void {
 }
 
 onMounted(() => {
+  ensurePointerTracking();
   document.addEventListener('pointerdown', onDocumentPointerDown, { passive: true });
   document.addEventListener('pointerup', onDocumentPointerUp, { passive: true });
   document.addEventListener('pointercancel', onDocumentPointerUp, { passive: true });
@@ -261,6 +263,12 @@ onUnmounted(() => {
   document.removeEventListener('scroll', onDocumentScroll, true);
   window.removeEventListener('resize', onWindowResize);
 });
+
+function onOptionPointerMove(event: PointerEvent, index: number): void {
+  if (event.pointerType !== 'mouse' || isSyntheticPointerMove(event)) return;
+  if (props.options[index]?.disabled) return;
+  activeIndex.value = index;
+}
 </script>
 
 <template>
@@ -316,7 +324,7 @@ onUnmounted(() => {
             role="option"
             :aria-selected="index === selectedIndex"
             :disabled="option.disabled"
-            @mouseenter="activeIndex = index"
+            @pointermove="onOptionPointerMove($event, index)"
             @click="selectOption(option)"
           >
             <Icon class="ui-select__check" name="check" size="sm" />

@@ -3,9 +3,10 @@ import { useHistoryState } from './historyState';
 import { computed, inject, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon } from '@moonshot-ai/app-ui';
-import { formatDuration } from '@moonshot-ai/app-core/lib';
 import { track } from '@moonshot-ai/app-client/contracts';
 import { PinScrollKey } from '@moonshot-ai/app-core/contracts';
+import { useScrollFade } from './useScrollFade';
+import './scrollFade.css';
 
 const props = withDefaults(
   defineProps<{
@@ -29,35 +30,21 @@ watch(
   },
 );
 
-const nowMs = ref(Date.now());
-watch(
-  () => [props.streaming, props.startedAt] as const,
-  ([streaming, startedAt], _prev, onCleanup) => {
-    if (!streaming || !startedAt) return;
-    nowMs.value = Date.now();
-    const timer = setInterval(() => {
-      nowMs.value = Date.now();
-    }, 1000);
-    onCleanup(() => clearInterval(timer));
-  },
-  { immediate: true },
-);
-
-const elapsedLabel = computed(() => {
-  if (props.streaming && props.startedAt) {
-    const startMs = Date.parse(props.startedAt);
-    return Number.isFinite(startMs) ? formatDuration(nowMs.value - startMs) : '';
-  }
-  if (props.durationMs !== undefined) {
-    const span = formatDuration(props.durationMs);
-    return span ? `· ${span}` : '';
-  }
-  return '';
-});
-
 const pinScroll = inject(PinScrollKey, () => {});
 const headEl = ref<HTMLElement | null>(null);
 const bodyInnerEl = ref<HTMLElement | null>(null);
+const { fade, scrollable, followToEnd, resetToStart, measure } = useScrollFade(bodyInnerEl, open);
+
+watch(
+  () => props.text,
+  () => {
+    if (!open.value) return;
+    nextTick(() => {
+      if (props.streaming) followToEnd();
+      else measure();
+    });
+  },
+);
 
 const instant = ref(false);
 
@@ -69,6 +56,12 @@ function onHeadClick(): void {
     instant.value = props.instantReveal || (props.streaming && tall);
   }
   open.value = !open.value;
+  if (open.value) {
+    nextTick(() => {
+      if (props.streaming) followToEnd(true);
+      else resetToStart();
+    });
+  }
   track('ui_element_toggled', { element: 'thinking_block', expanded: open.value, sample_rate: 1 });
   if (props.streaming) return;
   const el = headEl.value;
@@ -81,17 +74,25 @@ function onHeadClick(): void {
     <button
       ref="headEl"
       class="think-head"
+      :class="{ 'tool-shimmer-text': streaming }"
       type="button"
       :aria-expanded="open"
       @click="onHeadClick"
     >
       <span class="think-ic" aria-hidden="true"><Icon name="thinking" size="sm" /></span>
       <span class="think-title">{{ streaming ? t('thinking.streaming') : t('thinking.panelTitle') }}</span>
-      <span v-if="elapsedLabel" class="think-time">{{ elapsedLabel }}</span>
       <Icon class="think-car" name="chevron-right" size="sm" />
     </button>
     <div class="think-body" :class="{ open, instant }" :inert="!open">
-      <div ref="bodyInnerEl" class="think-body-inner">
+      <div
+        ref="bodyInnerEl"
+        class="think-body-inner"
+        :class="{ 'scroll-fade-region': open }"
+        :data-fade="fade || undefined"
+        :tabindex="scrollable ? 0 : undefined"
+        :role="scrollable ? 'region' : undefined"
+        :aria-label="scrollable ? t('thinking.panelTitle') : undefined"
+      >
         <pre class="think-text">{{ text }}</pre>
       </div>
     </div>
@@ -111,13 +112,14 @@ function onHeadClick(): void {
   align-items: center;
   gap: var(--think-gap);
   width: 100%;
-  min-height: var(--think-gutter);
+  height: var(--tool-row-line-height);
+  min-height: var(--tool-row-line-height);
   padding: 0;
   border: none;
   background: transparent;
-  color: var(--color-text-muted);
+  color: var(--color-text-faint);
   font-family: var(--font-ui);
-  font-size: var(--text-base);
+  font-size: var(--tool-row-font-size);
   line-height: var(--think-gutter);
   text-align: left;
   cursor: pointer;
@@ -125,7 +127,7 @@ function onHeadClick(): void {
   transition: color var(--duration-base) var(--ease-out);
 }
 .think-head:hover {
-  color: var(--color-text);
+  color: var(--color-text-muted);
 }
 .think-head:focus-visible {
   outline: none;
@@ -140,11 +142,11 @@ function onHeadClick(): void {
   flex: none;
   width: var(--think-gutter);
   height: var(--think-gutter);
-  color: var(--color-text-faint);
+  color: inherit;
 }
 .think-ic :deep(.kw-icon) {
-  width: 18px;
-  height: 18px;
+  width: var(--tool-row-icon-size);
+  height: var(--tool-row-icon-size);
 }
 
 .think-title {
@@ -152,26 +154,24 @@ function onHeadClick(): void {
   flex: none;
 }
 
-.think-time {
-  color: var(--color-text-faint);
-  font-weight: var(--weight-regular);
-  flex: none;
+.think.streaming .think-head .think-title {
+  color: transparent;
 }
-
-.think.streaming .think-title {
-  animation: ui-breathe 1.6s var(--ease-in-out) infinite;
+.think.streaming .think-head .think-car,
+.think.streaming .think-head .think-ic {
+  color: var(--color-text-faint);
 }
 @media (prefers-reduced-motion: reduce) {
   .think {
     transition: none;
   }
-  .think.streaming .think-title {
-    animation: none;
+  .think.streaming .think-head .think-title {
+    color: inherit;
   }
 }
 
 .think-car {
-  color: var(--color-text-faint);
+  color: inherit;
   flex: none;
   width: 12px;
   height: 12px;
@@ -179,6 +179,9 @@ function onHeadClick(): void {
 }
 .think.open .think-car {
   transform: rotate(90deg);
+}
+.think:not(.open) .think-car {
+  display: none;
 }
 
 .think-body {
@@ -199,22 +202,14 @@ function onHeadClick(): void {
   overflow: hidden;
   padding-left: calc(var(--think-gutter) + var(--think-gap));
 }
-.think-body-inner::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: calc((var(--think-gutter) - var(--p-hairline)) / 2);
-  width: var(--p-hairline);
-  background-image: repeating-linear-gradient(
-    to bottom,
-    var(--color-line) 0 2px,
-    transparent 2px 4px
-  );
+.think-body.open > .think-body-inner {
+  max-height: min(18rem, 50dvh);
+  overflow-y: auto;
+  overflow-x: hidden;
 }
-
 .think-text {
-  font: var(--text-base)/var(--leading-normal) var(--font-ui);
+  position: relative;
+  font: var(--weight-regular) var(--tool-panel-font-size)/var(--tool-panel-line-height) var(--font-ui);
   font-weight: var(--weight-regular);
   color: var(--color-text-muted);
   white-space: pre-wrap;
@@ -222,8 +217,18 @@ function onHeadClick(): void {
   margin: 0;
   padding: 6px 0 0;
 }
+.think-text::before {
+  content: '';
+  position: absolute;
+  top: 6px;
+  bottom: 4px;
+  left: calc(9.75px - var(--think-gutter) - var(--think-gap));
+  width: 0.5px;
+  background: var(--color-line);
+  pointer-events: none;
+}
 
 .mob .think-text {
-  color: var(--color-text-faint);
+  color: var(--color-text-muted);
 }
 </style>

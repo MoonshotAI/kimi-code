@@ -217,14 +217,13 @@ describe('ConversationToc adaptive layout', () => {
     nav()!.dispatchEvent(new MouseEvent('mouseleave'));
     await nextTick();
     expect(container.querySelector('.toc-directory')).not.toBeNull();
-    await vi.advanceTimersByTimeAsync(250);
-    expect(container.querySelector('.toc-directory')).toBeNull();
+    await vi.waitFor(() => expect(container.querySelector('.toc-directory')).toBeNull());
     rows()[0]!.focus();
     await nextTick();
     expect(container.querySelectorAll('.toc-title')).toHaveLength(3);
     rows()[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await nextTick();
-    expect(container.querySelector('.toc-directory')).toBeNull();
+    await vi.waitFor(() => expect(container.querySelector('.toc-directory')).toBeNull());
     expect(rows()[0]!.getAttribute('aria-expanded')).toBe('false');
   });
 
@@ -243,7 +242,7 @@ describe('ConversationToc adaptive layout', () => {
 
     nav()!.dispatchEvent(new MouseEvent('mouseleave'));
     await vi.advanceTimersByTimeAsync(250);
-    expect(container.querySelector('.toc-directory')).toBeNull();
+    await vi.waitFor(() => expect(container.querySelector('.toc-directory')).toBeNull());
   });
 
   it('shows edge fades only where content remains and updates after resizing', async () => {
@@ -427,7 +426,7 @@ describe('ConversationToc adaptive layout', () => {
     expect(container.querySelector('.toc-directory')).not.toBeNull();
     sessionId.value = 'session-b';
     await nextTick();
-    expect(container.querySelector('.toc-directory')).toBeNull();
+    await vi.waitFor(() => expect(container.querySelector('.toc-directory')).toBeNull());
     expect(rows()[0]!.getAttribute('aria-expanded')).toBe('false');
   });
 
@@ -440,7 +439,7 @@ describe('ConversationToc adaptive layout', () => {
     expect(container.querySelector('.toc-directory')).not.toBeNull();
     container.querySelector<HTMLButtonElement>('.toc-link')!.blur();
     await nextTick();
-    expect(container.querySelector('.toc-directory')).toBeNull();
+    await vi.waitFor(() => expect(container.querySelector('.toc-directory')).toBeNull());
   });
 
   it('stays away while the session is loading and reappears once loaded', async () => {

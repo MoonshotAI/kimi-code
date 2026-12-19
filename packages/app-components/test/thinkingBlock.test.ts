@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { shallowRef } from 'vue';
 import { createConversationProjector, type ConversationProjector, type TurnBlock } from '@moonshot-ai/app-core/client';
@@ -70,7 +73,7 @@ function elapsedText(host: HTMLElement): string | null {
   return host.querySelector('.think-time')?.textContent ?? null;
 }
 
-describe('ThinkingBlock live elapsed clock', () => {
+describe('ThinkingBlock duration display', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(LOCAL_AT);
@@ -81,43 +84,17 @@ describe('ThinkingBlock live elapsed clock', () => {
     vi.useRealTimers();
   });
 
-  it('shows no 30s jump on the first frame and counts up from 1s when the daemon clock is 30s behind', async () => {
+  it('does not tick a live clock while streaming', async () => {
     const projector = createConversationProjector();
     const block = thinkingBlockOf([liveTurn([reasoning('r0', 'Checking the workspace', 'running')])], projector);
     const { host } = mountThinking(block);
 
     expect(elapsedText(host)).toBeNull();
-
-    await vi.advanceTimersByTimeAsync(1100);
-    expect(elapsedText(host)).toBe('1s');
-
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(elapsedText(host)).toBe('2s');
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(elapsedText(host)).toBeNull();
   });
 
-  it('keeps counting across remounts and adjacent streaming merges without resetting', async () => {
-    const projector = createConversationProjector();
-    const first = thinkingBlockOf([liveTurn([reasoning('r0', 'Step one', 'running')])], projector);
-    const initial = mountThinking(first);
-
-    await vi.advanceTimersByTimeAsync(2500);
-    expect(elapsedText(initial.host)).toBe('2s');
-    initial.unmount();
-
-    const merged = thinkingBlockOf([
-      liveTurn([
-        reasoning('r0', 'Step one continued', 'running'),
-        reasoning('r1', 'Step two', 'running', { started_at: '2026-01-01T00:00:02.000Z' }),
-      ]),
-    ], projector);
-    const remounted = mountThinking(merged);
-
-    expect(elapsedText(remounted.host)).toBe('2s');
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(elapsedText(remounted.host)).toBe('3s');
-  });
-
-  it('switches to the engine durationMs once streaming ends', async () => {
+  it('does not show duration after streaming ends', async () => {
     const projector = createConversationProjector();
     const live = thinkingBlockOf([liveTurn([reasoning('r0', 'Done thinking', 'running')])], projector);
     const state = shallowRef<Thinking>(live);
@@ -129,7 +106,7 @@ describe('ThinkingBlock live elapsed clock', () => {
     }), { locale: 'zh' });
 
     await vi.advanceTimersByTimeAsync(4200);
-    expect(elapsedText(host)).toBe('4s');
+    expect(elapsedText(host)).toBeNull();
 
     state.value = thinkingBlockOf([
       {
@@ -139,30 +116,51 @@ describe('ThinkingBlock live elapsed clock', () => {
       },
     ], projector);
     await vi.advanceTimersByTimeAsync(0);
-    expect(elapsedText(host)).toBe('· 3s');
+    expect(elapsedText(host)).toBeNull();
+  });
+});
+
+describe('ThinkingBlock scroll fade', () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
   });
 
-  it('restarts from zero when a retry replaces the live reasoning item with the same id', async () => {
+  it('caps long expanded traces with keyboard-scrollable fade edges and no floating buttons', async () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
     const projector = createConversationProjector();
-    const first = thinkingBlockOf([liveTurn([reasoning('s1:0', 'First attempt', 'running')])], projector);
-    const state = shallowRef<Thinking>(first);
-    const { host } = render(ThinkingBlock, () => ({
-      text: state.value.thinking,
-      streaming: state.value.streaming,
-      startedAt: state.value.startedAt,
-      durationMs: state.value.durationMs,
-    }), { locale: 'zh' });
-
-    await vi.advanceTimersByTimeAsync(20_000);
-    expect(elapsedText(host)).toBe('20s');
-
-    state.value = thinkingBlockOf([
-      liveTurn([reasoning('s1:0', 'Retried attempt', 'running', { started_at: '2026-01-01T00:00:15.000Z' })]),
+    const block = thinkingBlockOf([
+      {
+        ...liveTurn([reasoning('r0', Array.from({ length: 40 }, (_, i) => `step ${i}`).join('\n'), 'ended')]),
+        status: 'ended' as const,
+        outcome: 'completed' as const,
+      },
     ], projector);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(elapsedText(host)).toBeNull();
+    const { host } = mountThinking(block);
+    const inner = host.querySelector<HTMLElement>('.think-body-inner')!;
+    Object.defineProperty(inner, 'scrollHeight', { value: 900, configurable: true });
+    Object.defineProperty(inner, 'clientHeight', { value: 288, configurable: true });
+    host.querySelector<HTMLButtonElement>('.think-head')!.click();
+    await vi.waitFor(() => {
+      expect(inner.classList.contains('scroll-fade-region')).toBe(true);
+      expect(inner.dataset.fade).toBe('bottom');
+      expect(inner.getAttribute('tabindex')).toBe('0');
+    });
+    inner.scrollTop = 300;
+    inner.dispatchEvent(new Event('scroll'));
+    await vi.waitFor(() => expect(inner.dataset.fade).toBe('both'));
+    inner.scrollTop = 612;
+    inner.dispatchEvent(new Event('scroll'));
+    await vi.waitFor(() => expect(inner.dataset.fade).toBe('top'));
+    expect(host.querySelector('.t3-jump-latest, .jump-latest')).toBeNull();
+  });
 
-    await vi.advanceTimersByTimeAsync(1100);
-    expect(elapsedText(host)).toBe('1s');
+  it('overrides the collapsed overflow hidden in the open scoped selector', () => {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const read = (rel: string) => readFileSync(resolve(here, rel), 'utf8');
+    const sfc = read('../src/chat/ThinkingBlock.vue');
+    const openBlock = /\.think-body\.open > \.think-body-inner \{([^}]*)\}/.exec(sfc)?.[1] ?? '';
+    expect(openBlock).toContain('overflow-y: auto;');
+    expect(read('../src/chat/scrollFade.css')).not.toContain('overflow-y:');
   });
 });

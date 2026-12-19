@@ -9,6 +9,7 @@ import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
 import HighlightedCode from '../../HighlightedCode.vue';
 import OutputPanel from './OutputPanel.vue';
+import ToolCopyButton from './ToolCopyButton.vue';
 import { useToolCard, useToolCardExpansion, type ToolCardProps } from './useToolCard';
 
 const props = withDefaults(defineProps<ToolCardProps>(), { mobile: false });
@@ -41,7 +42,6 @@ const lineNumbers = computed(() => parsed.value?.lineNumbers);
 
 const lineCount = computed(() => parsed.value?.contents.length ?? props.tool.output?.length ?? 0);
 
-const panelTitle = computed(() => fileName.value || path.value);
 const copyText = computed(() => (parsed.value ? contentRows.value.join('\n') : (props.tool.output ?? []).join('\n')));
 
 const canExpand = computed(() => parsed.value !== null || hasOutput.value);
@@ -59,21 +59,33 @@ function openFile(): void {
 </script>
 
 <template>
-  <ToolDisclosure :status="status" :open="open" :expandable="canExpand" @toggle="open = !open">
+  <ToolDisclosure v-model:open="open" :status="status" :expandable="canExpand">
     <template #leading><Icon name="file-text" size="sm" /></template>
     <span class="tl-name">{{ t('tools.label.read') }}</span>
     <Tooltip v-if="fileName" :text="path">
       <button class="tl-file" type="button" :data-file-path="path" @click.stop="openFile">{{ fileName }}</button>
+      <span v-if="range" class="tl-faint">{{ range }}</span>
     </Tooltip>
-    <span v-if="range" class="tl-faint">{{ range }}</span>
     <span v-if="!fileName && (path || argText)" class="tl-dim">{{ path || argText }}</span>
-    <span v-if="lineCount > 0" class="tl-faint">{{ t('tools.chip.lines', { count: lineCount }) }}</span>
+    <template #trailing>
+      <span v-if="lineCount > 0" class="tl-faint">{{ t('tools.chip.lines', { count: lineCount }) }}</span>
+      <ToolCopyButton :text="copyText" />
+    </template>
     <template #body>
-      <ToolPanel :title="panelTitle" :copy-text="copyText" scroll>
+      <ToolPanel class="read-panel" scroll>
         <HighlightedCode v-if="parsed && everOpened" :code="contentRows" :path="path" :line-numbers="lineNumbers" :framed="false" />
         <OutputPanel v-else :lines="tool.output" :empty-text="t('tools.output.waiting')" />
       </ToolPanel>
     </template>
   </ToolDisclosure>
 </template>
+
+<style scoped>
+.read-panel {
+  gap: 0;
+}
+.read-panel :deep(.hl-body) {
+  padding: 0;
+}
+</style>
 

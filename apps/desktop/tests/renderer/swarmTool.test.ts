@@ -199,7 +199,7 @@ describe('swarm tool row', () => {
     expect(html.match(/aria-expanded/g)).toHaveLength(1);
   });
 
-  it('keeps rows minimal: no agent type in the title, no activity text, type moves to the header', async () => {
+  it('keeps rows minimal without a redundant panel header, agent type suffix, or activity text', async () => {
     const html = await renderSwarm(swarmTool({ description: 'd' }), [
       member('a', 'working', {
         name: '12 路代码审查 #3 (explore)',
@@ -209,7 +209,7 @@ describe('swarm tool row', () => {
     ]);
     expect(html).toContain('12 路代码审查 #3');
     expect(html).not.toContain('(explore)');
-    expect(html.match(/explore/g)).toHaveLength(1);
+    expect(html).not.toContain('explore');
     expect(html).not.toContain('The user manually');
     expect(html).not.toContain('sw-act');
     expect(html).not.toContain('sw-body');

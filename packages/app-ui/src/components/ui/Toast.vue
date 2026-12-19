@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onUnmounted, ref } from 'vue';
+import { onMounted, onUnmounted, ref } from 'vue';
 import { useKimiI18n } from '@moonshot-ai/app-i18n';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
 import IconButton from './IconButton.vue';
@@ -36,6 +36,24 @@ function resume(): void {
   timer.resume();
 }
 
+function onFocusOut(event: FocusEvent): void {
+  const current = event.currentTarget;
+  if (current instanceof HTMLElement && event.relatedTarget instanceof Node && current.contains(event.relatedTarget)) return;
+  timer.release('focus');
+}
+
+function onPress(): void {
+  timer.hold('press');
+}
+function releasePress(): void {
+  timer.release('press');
+}
+
+onMounted(() => {
+  window.addEventListener('pointerup', releasePress);
+  window.addEventListener('pointercancel', releasePress);
+});
+
 function toggleDetails(): void {
   detailsOpen.value = !detailsOpen.value;
   if (detailsOpen.value) timer.pause();
@@ -66,6 +84,8 @@ function copyDetails(): void {
 
 onUnmounted(() => {
   if (copiedTimer !== null) clearTimeout(copiedTimer);
+  window.removeEventListener('pointerup', releasePress);
+  window.removeEventListener('pointercancel', releasePress);
 });
 </script>
 
@@ -77,6 +97,9 @@ onUnmounted(() => {
     role="status"
     @pointerenter="timer.pause"
     @pointerleave="resume"
+    @pointerdown="onPress"
+    @focusin="timer.hold('focus')"
+    @focusout="onFocusOut"
   >
     <span v-if="variant === 'success' || running" class="ui-toast__icon" aria-hidden="true">
       <Spinner v-if="running" size="sm" />
@@ -110,6 +133,9 @@ onUnmounted(() => {
     role="status"
     @pointerenter="timer.pause"
     @pointerleave="resume"
+    @pointerdown="onPress"
+    @focusin="timer.hold('focus')"
+    @focusout="onFocusOut"
   >
     <span class="ui-toast__icon" aria-hidden="true">
       <slot name="icon">

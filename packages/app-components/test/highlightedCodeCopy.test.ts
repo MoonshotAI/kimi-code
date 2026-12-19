@@ -58,6 +58,49 @@ function mountCode(code: string | string[], lineNumbers: number[] = [1, 2, 3, 4,
   return wrapper;
 }
 
+function gutterWidthOf(wrapper: HTMLElement): string {
+  return (wrapper.querySelector('.hl-code') as HTMLElement).style.getPropertyValue('--gutter-ch');
+}
+
+describe('HighlightedCode line-number gutter width', () => {
+  it.each([
+    { label: 'single-digit files', numbers: [1, 2, 3, 4, 5, 6, 7], expected: '1ch' },
+    { label: 'two-digit files', numbers: Array.from({ length: 80 }, (_, i) => i + 1), expected: '2ch' },
+    { label: 'four-digit files', numbers: [1, 4200], expected: '4ch' },
+    { label: 'five-digit files', numbers: [1, 20000], expected: '5ch' },
+  ])('sizes the gutter by the actual digit count for $label', ({ numbers, expected }) => {
+    const wrapper = mountCode(numbers.map(() => 'const x = 1;'), numbers);
+    expect(gutterWidthOf(wrapper)).toBe(expected);
+  });
+
+  it('sizes diff gutters by the larger of old and new line numbers without a 4ch floor', () => {
+    const wrapper = document.createElement('div');
+    host.append(wrapper);
+    app = createApp({
+      render: () => h(HighlightedCode, {
+        lines: [
+          { type: 'del', oldNo: 87, text: 'old' },
+          { type: 'add', newNo: 104, text: 'new' },
+        ],
+        lineNumbers: true,
+        framed: false,
+      }),
+    });
+    app.mount(wrapper);
+    expect(gutterWidthOf(wrapper)).toBe('3ch');
+  });
+
+  it('lets callers lock the width upfront with expectedMaxLine while lines are still arriving', () => {
+    const wrapper = document.createElement('div');
+    host.append(wrapper);
+    app = createApp({
+      render: () => h(HighlightedCode, { code: ['a', 'b'], lineNumbers: [1, 2], expectedMaxLine: 1200, framed: false }),
+    });
+    app.mount(wrapper);
+    expect(gutterWidthOf(wrapper)).toBe('4ch');
+  });
+});
+
 function selectAllAndCopy(wrapper: HTMLElement): ClipboardPayload {
   window.getSelection()!.selectAllChildren(wrapper);
   return dispatchCopy(wrapper.querySelector('.hl-text')!);

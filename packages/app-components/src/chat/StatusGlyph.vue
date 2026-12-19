@@ -21,23 +21,27 @@ const props = defineProps<{ status: StatusGlyphStatus }>();
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
+  width: 14px;
+  height: 14px;
   user-select: none;
 }
-.status-glyph :deep(.kw-icon) {
-  width: 18px;
-  height: 18px;
+.status-glyph :deep(.kw-icon),
+.status-glyph :deep(.ui-spinner) {
+  width: 14px !important;
+  height: 14px !important;
 }
 .status-glyph :deep(.ui-spinner) {
   color: inherit;
+}
+.status-glyph :deep(.ui-spinner__arc) {
+  animation: none !important;
 }
 .status-glyph :deep(.ui-spinner__track),
 .status-glyph :deep(.ui-spinner__arc) {
   stroke-width: 1.8;
 }
-.status-glyph.s-run { color: var(--color-accent); }
-.status-glyph.s-done { color: var(--color-fill-4); }
+.status-glyph.s-run { color: var(--color-text-muted); }
+.status-glyph.s-done { color: var(--color-text-faint); }
 .status-glyph.s-fail { color: var(--color-danger); }
-.status-glyph.s-pending { color: var(--color-fill-4); }
+.status-glyph.s-pending { color: var(--color-text-faint); }
 </style>

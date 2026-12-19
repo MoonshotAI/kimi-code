@@ -46,7 +46,7 @@ function openPath(path: string): void {
           <button
             v-for="(file, i) in files"
             :key="i"
-            class="file-row"
+            class="file-row tp-mono-row"
             type="button"
             :data-file-path="file.trim()"
             @click="openPath(file)"
@@ -61,30 +61,25 @@ function openPath(path: string): void {
 </template>
 
 <style scoped>
+.tp:has(.file-list) {
+  padding-left: var(--space-2);
+  padding-right: var(--space-2);
+}
 .file-list {
   display: flex;
   flex-direction: column;
+  gap: 2px;
 }
 .file-row {
   width: 100%;
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  padding: 0;
-  font-family: var(--font-mono);
-  font-size: var(--content-font-size);
-  line-height: 1.571;
-  font-feature-settings: "liga" 0, "calt" 0;
-  font-variant-ligatures: none;
-  color: var(--color-text);
-  text-align: left;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
 }
 .file-row:hover {
-  color: var(--color-accent);
+  background: var(--color-fill-2);
+  color: var(--color-text);
 }
 .file-row:focus-visible {
   outline: none;

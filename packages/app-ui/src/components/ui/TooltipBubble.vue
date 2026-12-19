@@ -1,3 +1,8 @@
+<script lang="ts">
+// Module-scoped so sweeping across neighboring triggers shares one skip-delay window.
+let lastTooltipActiveAt = Number.NEGATIVE_INFINITY;
+</script>
+
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { anyMenuOpen, isInOpenMenuSurface } from '../../composables/menuStack';
@@ -31,10 +36,12 @@ const props = withDefaults(
 const GAP = 6;
 const MARGIN = 8;
 const SHOW_DELAY = 150;
+const SKIP_DELAY_WINDOW_MS = 300;
 
 const bubble = ref<HTMLElement>();
 const open = ref(false);
 const positioned = ref(false);
+const instant = ref(false);
 const side = ref<Placement>(props.placement);
 const bubbleStyle = ref<Record<string, string>>({ maxWidth: `${props.maxWidth}px` });
 
@@ -105,23 +112,33 @@ function show(): void {
   const anchorEl = anchor();
   if (!anchorEl) return;
   window.clearTimeout(showTimer);
+  const withinSkipWindow = (): boolean => {
+    const elapsed = Date.now() - lastTooltipActiveAt;
+    return elapsed >= 0 && elapsed < SKIP_DELAY_WINDOW_MS;
+  };
+  const inSkipWindow = withinSkipWindow();
+  const delay = inSkipWindow ? 0 : SHOW_DELAY;
   showTimer = window.setTimeout(() => {
     if (!anchorEl.isConnected || tooltipSuppressed()) return;
     bubbleStyle.value = { maxWidth: `${props.maxWidth}px` };
+    instant.value = inSkipWindow;
     open.value = true;
+    lastTooltipActiveAt = Date.now();
     positioned.value = false;
     void nextTick(() => {
       position(anchorEl);
       positioned.value = true;
     });
-  }, SHOW_DELAY);
+  }, delay);
 }
 
 function hide(): void {
   window.clearTimeout(showTimer);
   hovering = false;
+  if (open.value) lastTooltipActiveAt = Date.now();
   open.value = false;
   positioned.value = false;
+  instant.value = false;
 }
 
 function hoverBlocked(event: PointerEvent): boolean {
@@ -265,12 +282,15 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <Teleport v-if="open" to="body">
+  <Teleport to="body">
+    <Transition name="ui-tip">
     <div
+      v-if="open"
       ref="bubble"
       class="ui-tip-surface ui-tip__bubble"
       :class="{ positioned, 'ui-tip__bubble--keys': keys.length > 0, 'ui-tip__bubble--arrow': arrow }"
-      :data-side="arrow ? side : undefined"
+      :data-side="side"
+      :data-instant="instant ? '' : undefined"
       :style="[bubbleStyle, { '--tip-lines': maxLines }]"
       role="tooltip"
     >
@@ -280,6 +300,7 @@ onBeforeUnmount(() => {
       </template>
       <template v-else>{{ text }}</template>
     </div>
+    </Transition>
   </Teleport>
 </template>
 
@@ -294,9 +315,28 @@ onBeforeUnmount(() => {
   overflow: hidden;
   pointer-events: none;
   opacity: 0;
-  transition: opacity var(--duration-fast) var(--ease-out);
+  transform-origin: bottom center;
 }
 .ui-tip__bubble.positioned { opacity: 1; }
+.ui-tip__bubble[data-side='top'] { transform-origin: bottom center; }
+.ui-tip__bubble[data-side='bottom'] { transform-origin: top center; }
+.ui-tip__bubble[data-side='left'] { transform-origin: right center; }
+.ui-tip__bubble[data-side='right'] { transform-origin: left center; }
+.ui-tip-enter-active {
+  transition: opacity var(--duration-fast) var(--ease-out),
+    scale var(--duration-fast) var(--ease-out);
+}
+.ui-tip-enter-from { scale: 0.97; }
+.ui-tip-leave-active {
+  transition: opacity 80ms ease-in;
+  pointer-events: none;
+}
+.ui-tip__bubble[data-instant].ui-tip-enter-active,
+.ui-tip__bubble[data-instant].ui-tip-leave-active { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .ui-tip-enter-from { scale: 1; }
+  .ui-tip-enter-active { transition: opacity var(--duration-fast) var(--ease-out); }
+}
 .ui-tip__bubble--arrow {
   overflow: visible;
   padding: 8px 12px;

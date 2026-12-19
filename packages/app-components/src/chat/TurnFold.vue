@@ -161,7 +161,7 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
     <button
       v-if="!streaming"
       ref="headEl"
-      class="tf-head"
+      class="tf-head stream-fold-head"
       type="button"
       :aria-expanded="open"
       @click="toggle"
@@ -226,28 +226,6 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
   flex-direction: column;
 }
 
-.tf-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  width: 100%;
-  min-height: 20px;
-  padding: 0;
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-text-muted);
-  font-family: var(--font-ui);
-  font-size: var(--text-base);
-  line-height: 20px;
-  text-align: left;
-  cursor: pointer;
-  user-select: none;
-  transition: color var(--duration-base) var(--ease-out);
-}
-.tf-head:hover {
-  color: var(--color-text);
-}
 .tf-head:focus-visible {
   outline: none;
   box-shadow: inset 0 0 0 2px var(--color-accent-soft);
@@ -261,7 +239,7 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
   font-weight: var(--weight-regular);
 }
 .tf-car {
-  color: var(--color-text-faint);
+  color: inherit;
   flex: none;
   width: 12px;
   height: 12px;
@@ -269,6 +247,9 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
 }
 .turn-fold.open .tf-car {
   transform: rotate(90deg);
+}
+.turn-fold:not(.open) .tf-car {
+  display: none;
 }
 
 .tf-body {

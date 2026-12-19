@@ -133,15 +133,26 @@ describe('summarizeLive', () => {
   it('composes the plain text from current + done', () => {
     const current = tool('bash', { arg: '{"command":"pnpm test"}', status: 'running' });
     const s = summarizeLive(t, [tool('read'), current], current);
-    expect(s.plain).toBe('正在运行命令 · 已读取了 1 个文件');
+    expect(s.plain).toBe('正在运行 pnpm · 已读取了 1 个文件');
   });
 
   it('uses a generic label for a running command without the command line', () => {
-    const current = tool('bash', { arg: '{"command":"find / -name HANDOVER"}', status: 'running' });
+    const current = tool('bash', { arg: '{}', status: 'running' });
     expect(render([summarizeLive(t, [current], current).current!])).toBe('正在运行命令');
     i18n.global.locale.value = 'en';
     try {
       expect(render([summarizeLive(t, [current], current).current!])).toBe('Running a command');
+    } finally {
+      i18n.global.locale.value = 'zh';
+    }
+  });
+
+  it('names the extracted program for wrapped in-flight commands', () => {
+    const current = tool('bash', { arg: '{"command":"bash -lc \\"cd /repo && pnpm exec vitest run\\""}', status: 'running' });
+    expect(render([summarizeLive(t, [current], current).current!])).toBe('正在运行 vitest');
+    i18n.global.locale.value = 'en';
+    try {
+      expect(render([summarizeLive(t, [current], current).current!])).toBe('Running vitest');
     } finally {
       i18n.global.locale.value = 'zh';
     }

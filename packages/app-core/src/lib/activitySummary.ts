@@ -3,7 +3,8 @@ import type { Translator } from '../contracts';
 import { BROWSER_TOOL_NAME } from './browserToolName';
 import { formatDuration } from './formatDuration';
 import { normalizeToolName } from './normalizeToolName';
-import { activityToolSummary } from './toolText';
+import { parseShellCommandLabel } from './shellCommandLabel';
+import { activityToolSummary, parsePartialArg } from './toolText';
 
 export interface ActivitySummaryTool {
   name: string;
@@ -158,7 +159,13 @@ function currentClause(
   const provided = providerFor(providers, kind)?.doing?.(current.tool, finished.get(kind)?.tools ?? []);
   if (provided) return { fragments: [{ text: provided, tone: 'normal' }] };
   if (kind === 'browser') return { fragments: [{ text: t('tools.activity.doing.browser'), tone: 'normal' }] };
-  if (kind === 'bash') return { fragments: [{ text: t('tools.activity.doing.bash'), tone: 'normal' }] };
+  if (kind === 'bash') {
+    const record = parsePartialArg(current.tool.arg);
+    const cmd = record?.command ?? record?.cmd ?? record?.script;
+    const program = typeof cmd === 'string' && cmd.trim() ? parseShellCommandLabel(cmd).program : '';
+    const text = program ? t('tools.activity.doing.bashProgram', { program }) : t('tools.activity.doing.bash');
+    return { fragments: [{ text, tone: 'normal' }] };
+  }
   const stripCreatedChip = (value: string): string => {
     if (kind !== 'write') return value;
     const chip = t('tools.chip.created');

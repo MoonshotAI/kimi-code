@@ -1,51 +1,160 @@
+<script lang="ts">
+import { ref as vueRef } from 'vue';
+
+// Shared across tool rows so off-screen or backgrounded shimmer loops stop painting.
+const windowInactive = vueRef(false);
+let rowObserver: IntersectionObserver | null = null;
+const visibilityCallbacks = new Map<Element, (visible: boolean) => void>();
+let lifecycleRefs = 0;
+
+function observeRowVisibility(el: Element, cb: (visible: boolean) => void): () => void {
+  if (typeof IntersectionObserver === 'undefined') return () => {};
+  if (!rowObserver) {
+    rowObserver = new IntersectionObserver((entries) => {
+      for (const entry of entries) visibilityCallbacks.get(entry.target)?.(entry.isIntersecting);
+    });
+  }
+  const obs = rowObserver;
+  visibilityCallbacks.set(el, cb);
+  obs.observe(el);
+  return () => {
+    visibilityCallbacks.delete(el);
+    obs.unobserve(el);
+  };
+}
+
+function syncWindowInactive(): void {
+  windowInactive.value = document.hidden || !document.hasFocus();
+}
+function onWindowBlur(): void {
+  windowInactive.value = true;
+}
+function onWindowFocus(): void {
+  windowInactive.value = document.hidden;
+}
+</script>
+
 <script setup lang="ts">
-import { computed, inject, nextTick, ref } from 'vue';
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, StatusDot, Tooltip } from '@moonshot-ai/app-ui';
 import { track } from '@moonshot-ai/app-client/contracts';
 import { PinScrollKey } from '@moonshot-ai/app-core/contracts';
+import './toolPanel.css';
+import { RecoveredToolKey } from './toolStatusContext';
 
 const props = withDefaults(
   defineProps<{
     status: 'running' | 'ok' | 'error' | 'suspended' | 'cancelled';
     open?: boolean;
     expandable?: boolean;
+    soft?: boolean;
   }>(),
-  { open: false, expandable: false },
+  { open: false, expandable: false, soft: false },
 );
 
 const emit = defineEmits<{ toggle: [] }>();
+const openModel = defineModel<boolean>('open');
 
 const { t } = useI18n();
+const effectiveOpen = computed(() => openModel.value ?? props.open);
 
 const pinScroll = inject(PinScrollKey, () => {});
 const headEl = ref<HTMLElement | null>(null);
+const rootEl = ref<HTMLElement | null>(null);
+const offscreen = ref(false);
+let stopObserving: (() => void) | undefined;
+
+watch(
+  [rootEl, () => props.status === 'running'],
+  ([el, running]) => {
+    stopObserving?.();
+    stopObserving = undefined;
+    if (!el || !running) {
+      offscreen.value = false;
+      return;
+    }
+    stopObserving = observeRowVisibility(el, (visible) => {
+      offscreen.value = !visible;
+    });
+  },
+  { flush: 'post' },
+);
+
+onMounted(() => {
+  if (lifecycleRefs++ === 0 && typeof window !== 'undefined') {
+    windowInactive.value = document.hidden;
+    document.addEventListener('visibilitychange', syncWindowInactive);
+    window.addEventListener('blur', onWindowBlur);
+    window.addEventListener('focus', onWindowFocus);
+  }
+});
+
+onBeforeUnmount(() => {
+  stopObserving?.();
+  if (--lifecycleRefs === 0 && typeof window !== 'undefined') {
+    document.removeEventListener('visibilitychange', syncWindowInactive);
+    window.removeEventListener('blur', onWindowBlur);
+    window.removeEventListener('focus', onWindowFocus);
+  }
+});
+
+const recoveredTool = inject(RecoveredToolKey, undefined);
+const effectiveSoft = computed(() => props.soft || (props.status === 'error' && recoveredTool?.() === true));
 
 function toggle(): void {
   if (!props.expandable) return;
-  track('ui_element_toggled', { element: 'tool_call', expanded: !props.open, sample_rate: 1 });
+  const next = !effectiveOpen.value;
+  if (openModel.value !== undefined) openModel.value = next;
+  track('ui_element_toggled', { element: 'tool_call', expanded: next, sample_rate: 1 });
   emit('toggle');
   const el = headEl.value;
   if (el) nextTick(() => pinScroll(el));
 }
 
 const chevronLabel = computed(() =>
-  props.open ? t('tools.disclosure.collapse') : t('tools.disclosure.expand'),
+  effectiveOpen.value ? t('tools.disclosure.collapse') : t('tools.disclosure.expand'),
 );
 </script>
 
 <template>
-  <div class="tool-line" :class="{ open, expandable, err: status === 'error' }">
+  <div
+    ref="rootEl"
+    class="tool-line"
+    :data-motion-paused="status === 'running' && (offscreen || windowInactive) ? '' : undefined"
+    :class="{
+      open: effectiveOpen,
+      expandable,
+      soft: effectiveSoft,
+      err: status === 'error' && !effectiveSoft,
+      'is-running': status === 'running',
+      'is-cancelled': status === 'cancelled',
+    }"
+  >
     <div ref="headEl" class="tl-head" :class="{ clickable: expandable }" @click="toggle">
       <span class="tl-ic" aria-hidden="true"><slot name="leading" /></span>
       <span class="tl-main">
         <span class="tl-lead">
           <slot />
+          <slot name="status">
+            <span
+              v-if="status === 'error' && !effectiveSoft"
+              class="tl-status error tl-status-err"
+              role="status"
+              :aria-label="status"
+            >· {{ t('tools.agent.status.error') }}</span>
+            <span
+              v-else-if="status === 'cancelled'"
+              class="tl-status cancelled tl-status-dim"
+              role="status"
+              :aria-label="status"
+            >· {{ t('tools.agent.status.cancelled') }}</span>
+          </slot>
           <Tooltip v-if="expandable" :text="chevronLabel">
             <button
               class="tl-car"
               type="button"
-              :aria-expanded="open"
+              :aria-expanded="effectiveOpen"
               :aria-label="chevronLabel"
               @click.stop="toggle"
             >
@@ -55,15 +164,13 @@ const chevronLabel = computed(() =>
         </span>
         <span class="tl-tail">
           <slot name="trailing" />
-          <span v-if="status !== 'ok'" class="tl-status" :class="status" role="status" :aria-label="status">
-            <Icon v-if="status === 'error' || status === 'cancelled'" name="close" size="sm" />
-            <StatusDot v-else-if="status === 'suspended'" status="suspended" />
-            <StatusDot v-else status="running" />
+          <span v-if="status === 'suspended'" class="tl-status suspended" role="status" :aria-label="status">
+            <StatusDot status="suspended" />
           </span>
         </span>
       </span>
     </div>
-    <div v-if="expandable" class="tl-body" :class="{ open }" :inert="!open">
+    <div v-if="expandable" class="tl-body" :class="{ open: effectiveOpen }" :inert="!effectiveOpen">
       <div class="tl-body-inner">
         <div class="tl-body-content">
           <slot name="body" />
@@ -78,12 +185,6 @@ const chevronLabel = computed(() =>
   --tl-gutter: 20px;
   --tl-gap: var(--space-2);
   --tl-indent: calc(var(--tl-gutter) + var(--tl-gap));
-  transition: margin-top var(--duration-base) var(--ease-out);
-}
-@media (prefers-reduced-motion: reduce) {
-  .tool-line {
-    transition: none;
-  }
 }
 
 .tl-head {
@@ -91,16 +192,22 @@ const chevronLabel = computed(() =>
   align-items: center;
   gap: var(--tl-gap);
   width: 100%;
-  min-height: var(--tl-gutter);
-  color: var(--color-text-muted);
+  height: var(--tool-row-line-height);
+  min-height: var(--tool-row-line-height);
+  overflow: hidden;
+  color: var(--color-text-faint);
   font-family: var(--font-ui);
-  font-size: var(--text-base);
+  font-size: var(--tool-row-font-size);
   line-height: var(--tl-gutter);
   text-align: left;
+  transition: color var(--duration-base) var(--ease-out);
 }
 .tl-head.clickable {
   cursor: pointer;
   user-select: none;
+}
+.tl-head.clickable:hover {
+  color: var(--color-text-muted);
 }
 
 .tl-ic {
@@ -110,11 +217,11 @@ const chevronLabel = computed(() =>
   flex: none;
   width: var(--tl-gutter);
   height: var(--tl-gutter);
-  color: var(--color-text-faint);
+  color: inherit;
 }
 .tl-ic :deep(.kw-icon) {
-  width: 18px;
-  height: 18px;
+  width: var(--tool-row-icon-size);
+  height: var(--tool-row-icon-size);
 }
 
 .tl-main {
@@ -131,8 +238,9 @@ const chevronLabel = computed(() =>
   display: flex;
   flex: 1 1 8em;
   align-items: center;
-  gap: var(--tl-gap);
+  gap: var(--space-1);
   min-width: 0;
+  overflow: hidden;
 }
 
 .tl-tail {
@@ -162,37 +270,50 @@ const chevronLabel = computed(() =>
   align-items: center;
   justify-content: center;
   align-self: center;
-  width: 14px;
-  height: 14px;
+  width: 12px;
+  height: 12px;
+  padding: 0;
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--color-text-faint);
+  color: inherit;
   cursor: pointer;
   flex: none;
 }
 .tl-car:hover {
-  color: var(--color-text);
+  color: var(--color-text-muted);
 }
 .tl-car:focus-visible {
   outline: none;
   box-shadow: var(--p-focus-ring);
 }
 .tl-car-ic {
+  width: 12px;
+  height: 12px;
   transition: transform var(--duration-base) var(--ease-out);
 }
 .tool-line.open .tl-car-ic {
   transform: rotate(90deg);
+}
+.tool-line:not(.open) .tl-car {
+  display: none;
 }
 
 .tl-body {
   display: grid;
   grid-template-rows: minmax(0, 0fr);
   overflow: hidden;
-  transition: grid-template-rows var(--duration-base) var(--ease-out);
+  transition: grid-template-rows var(--duration-base) var(--ease-in-out);
 }
 .tl-body.open {
   grid-template-rows: minmax(0, 1fr);
+}
+.tool-line.is-running .tl-body {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tl-body,
+  .tl-car-ic { transition: none; }
 }
 .tl-body-inner {
   position: relative;
@@ -203,42 +324,40 @@ const chevronLabel = computed(() =>
 .tl-body-inner::before {
   content: '';
   position: absolute;
-  top: 0;
-  bottom: 0;
-  left: calc((var(--tl-gutter) - var(--p-hairline)) / 2);
-  width: var(--p-hairline);
-  background-image: repeating-linear-gradient(
-    to bottom,
-    var(--color-line) 0 2px,
-    transparent 2px 4px
-  );
+  top: 6px;
+  bottom: 4px;
+  left: 9.75px;
+  width: 0.5px;
+  background: var(--color-line);
 }
 .tl-body-content {
-  padding-top: 6px;
-  padding-bottom: var(--space-1);
+  padding-top: var(--tool-panel-top-gap);
+  padding-bottom: 0;
 }
 
 .tl-lead :slotted(.tl-name) {
   font-weight: var(--weight-regular);
-  color: var(--color-text-muted);
+  color: inherit;
   flex: none;
 }
 .tl-lead :slotted(.tl-dim) {
-  color: var(--color-text-muted);
+  color: inherit;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .tl-lead :slotted(.tl-faint) {
-  color: var(--color-text-faint);
+  color: var(--color-text-quaternary);
+  font-size: inherit;
+  line-height: inherit;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .tl-lead :slotted(.tl-mono) {
-  color: var(--color-text-muted);
+  color: inherit;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -246,7 +365,7 @@ const chevronLabel = computed(() =>
 }
 .tl-lead :deep(.tl-file) {
   font-weight: var(--weight-regular);
-  color: var(--color-text-muted);
+  color: inherit;
   flex: 0 1 auto;
   min-width: 0;
   max-width: 100%;
@@ -255,17 +374,17 @@ const chevronLabel = computed(() =>
   white-space: nowrap;
   border: none;
   border-radius: var(--radius-xs);
-  background: transparent;
-  padding: 0;
-  font-family: inherit;
-  font-size: inherit;
-  line-height: inherit;
+  background: var(--color-fill-1);
+  padding: 1px 4px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 16px;
   cursor: pointer;
 }
 .tl-lead :deep(.tl-file):hover {
-  color: var(--color-accent);
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  color: var(--color-text-muted);
+  background: var(--color-fill-2);
+  text-decoration: none;
 }
 .tl-lead :deep(.tl-file):focus-visible {
   outline: none;
@@ -294,7 +413,7 @@ const chevronLabel = computed(() =>
 }
 .tl-tail :slotted(.tl-chip) {
   color: var(--color-text-faint);
-  font-size: var(--text-xs);
+  font-size: inherit;
   flex: none;
   white-space: nowrap;
 }

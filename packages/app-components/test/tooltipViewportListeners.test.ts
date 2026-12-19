@@ -46,6 +46,7 @@ afterEach(() => {
   app?.unmount();
   app = null;
   host.remove();
+  document.body.innerHTML = '';
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
@@ -84,6 +85,7 @@ describe('tooltip viewport listeners', () => {
     expect(typeCalls(remove, 'resize')).toBe(0);
 
     window.dispatchEvent(new Event('resize'));
+    await vi.advanceTimersByTimeAsync(250);
     await settle();
 
     expect(document.body.querySelector('.ui-tip__bubble')).toBeNull();
@@ -200,8 +202,36 @@ describe('tooltip hover input', () => {
     expect(document.body.querySelector('.ui-tip__bubble')).not.toBeNull();
 
     move(button, 12, 9, 'touch');
+    await vi.advanceTimersByTimeAsync(250);
     await settle();
 
     expect(document.body.querySelector('.ui-tip__bubble')).toBeNull();
+  });
+
+  it('skips the show delay when sweeping to a neighboring trigger within 300ms', async () => {
+    mountButtons(2);
+    await settle();
+
+    const [first, second] = Array.from(host.querySelectorAll('button'));
+    move(first, 5, 5);
+    move(first, 12, 9);
+    await vi.advanceTimersByTimeAsync(149);
+    await settle();
+    expect(document.body.querySelector('.ui-tip__bubble')).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(1);
+    await settle();
+    expect(document.body.querySelector('.ui-tip__bubble')?.textContent).toBe('tip 0');
+    expect(document.body.querySelector('.ui-tip__bubble')?.hasAttribute('data-instant')).toBe(false);
+
+    first.dispatchEvent(new MouseEvent('mouseleave'));
+    await vi.advanceTimersByTimeAsync(200);
+    move(second, 20, 9);
+    move(second, 30, 12);
+    await vi.runOnlyPendingTimersAsync();
+    await settle();
+    const secondTip = [...document.body.querySelectorAll('.ui-tip__bubble')].find((el) => el.textContent === 'tip 1');
+    expect(secondTip).toBeDefined();
+    expect(secondTip?.hasAttribute('data-instant')).toBe(true);
   });
 });

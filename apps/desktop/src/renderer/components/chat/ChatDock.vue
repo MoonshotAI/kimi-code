@@ -731,8 +731,8 @@ defineExpose({ loadForEdit, rememberInHistory, insertQuote, insertScreenshotAnno
 
 <style scoped>
 .chat-dock {
-  --dock-inline-left: 16px;
-  --dock-inline-right: 16px;
+  --dock-inline-left: var(--space-5);
+  --dock-inline-right: var(--space-5);
   box-sizing: border-box;
   width: 100%;
   max-width: calc(var(--read-max) + var(--panes-scrollbar-width, 0px));
@@ -881,7 +881,7 @@ defineExpose({ loadForEdit, rememberInHistory, insertQuote, insertScreenshotAnno
   align-items: center;
   flex-wrap: wrap;
   gap: var(--space-1);
-  padding: var(--space-1) calc(var(--dock-inline-right) + var(--space-4)) 0 calc(var(--dock-inline-left) + var(--space-4));
+  padding: var(--space-1) var(--dock-inline-right) 0 var(--dock-inline-left);
 }
 .dock-workbar ~ :deep(.composer) {
   padding-top: var(--space-1);

@@ -3,14 +3,13 @@ import { useHistoryState } from '../historyState';
 import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { ToolCall } from '@moonshot-ai/app-core/client/types';
-import { ModelDisplayKey, ResolveSwarmMembersKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
+import { ResolveSwarmMembersKey } from '@moonshot-ai/app-client/contracts';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import { toolLabel } from '../../lib/toolMeta';
 import { parseSwarmResult } from '@moonshot-ai/app-core/lib';
 import { buildSwarmCardRows, type SwarmCardRow } from '@moonshot-ai/app-core/client';
 import { Icon, ScrollArea, Spinner, Tooltip } from '@moonshot-ai/app-ui';
 import ToolDisclosure from './ToolDisclosure.vue';
-import ToolPanel from './ToolPanel.vue';
 
 const { t } = useI18n();
 
@@ -46,33 +45,6 @@ const description = computed(() => input.value.description ?? '');
 const members = computed(() => resolveSwarmMembers?.(props.tool.id) ?? []);
 const result = computed(() => parseSwarmResult(props.tool.output));
 
-const modelDisplay = inject(ModelDisplayKey, undefined);
-const subagentEffort = inject(SubagentEffortKey, undefined);
-const swarmModelLabel = computed(() => {
-  let label: string | undefined;
-  for (const member of members.value) {
-    const display = modelDisplay?.(member.model);
-    const effort = subagentEffort?.(member.thinkingEffort);
-    const parts = [display, effort].filter((part) => part !== undefined);
-    if (parts.length === 0) continue;
-    const current = parts.join(' · ');
-    if (label === undefined) {
-      label = current;
-    } else if (label !== current) {
-      return undefined;
-    }
-  }
-  return label;
-});
-const swarmAgentType = computed(() => {
-  const list = members.value;
-  if (list.length === 0) return undefined;
-  const first = list[0]?.subagentType;
-  if (first === undefined) return undefined;
-  return list.every((member) => member.subagentType === first) ? first : undefined;
-});
-const headerMeta = computed(() => [swarmAgentType.value, swarmModelLabel.value].filter(Boolean).join(' · '));
-
 const status = computed<'running' | 'ok' | 'error'>(() => props.tool.status as 'running' | 'ok' | 'error');
 const aggregateStatus = computed<'running' | 'ok' | 'error'>(() => {
   if (status.value === 'running') return 'running';
@@ -100,7 +72,14 @@ const counts = computed<PhaseCounts>(() => {
 const total = computed(() => Math.max(rows.value.length, input.value.itemCount ?? 0));
 const done = computed(() => counts.value.completed + counts.value.failed + counts.value.cancelled);
 
-const open = useHistoryState(`tool:${props.tool.id}:open`, true);
+const open = useHistoryState(
+  `tool:${props.tool.id}:open`,
+  props.tool.defaultExpanded === true || aggregateStatus.value === 'running',
+);
+const interacting = ref(false);
+watch(aggregateStatus, (now, prev) => {
+  if (prev === 'running' && now !== 'running' && !interacting.value) open.value = false;
+});
 function toggle(): void {
   open.value = !open.value;
 }
@@ -249,24 +228,25 @@ function statusIcon(status: RowStatus): string | undefined {
 </script>
 
 <template>
-  <ToolDisclosure :status="aggregateStatus" :open="open" expandable @toggle="toggle">
+  <ToolDisclosure
+    :status="aggregateStatus"
+    :open="open"
+    expandable
+    @toggle="toggle"
+    @pointerenter="interacting = true"
+    @pointerleave="interacting = false"
+    @focusin="interacting = true"
+    @focusout="interacting = false"
+  >
     <template #leading><Icon name="sparkles" size="sm" /></template>
     <span class="tl-name">{{ label }}</span>
     <span v-if="description" class="tl-dim">{{ description }}</span>
     <span v-if="total > 0" class="tl-faint">{{ done }} / {{ total }}</span>
+    <template #status>
+      <span v-if="aggregateStatus === 'error'" class="tl-status-err">· {{ t('tools.agent.status.error') }}</span>
+    </template>
     <template #body>
       <div class="sw-content">
-        <ToolPanel>
-          <div class="sw-head">
-            <span class="sw-avatar" aria-hidden="true"><Icon name="robot" size="lg" /></span>
-            <span class="sw-text">
-              <span class="sw-title">{{ description || label }}</span>
-              <span v-if="headerMeta" class="sw-model">{{ headerMeta }}</span>
-            </span>
-            <span v-if="total > 0" class="sw-count">{{ done }} / {{ total }}</span>
-          </div>
-        </ToolPanel>
-
         <div v-if="rows.length > 0" class="sw-wrap">
           <ScrollArea ref="membersArea" class="sw-area" overscroll="auto">
             <div class="sw-members">
@@ -286,7 +266,7 @@ function statusIcon(status: RowStatus): string | undefined {
                 <span class="sw-tail">
                   <Tooltip v-if="rowStatus(row) === 'error'" :text="errorDetail(row) || statusLabel('error')" :max-lines="20">
                     <span
-                      class="sw-state sw-err"
+                      class="sw-state sw-err tp-mono-meta"
                       :tabindex="isOperable(row) ? undefined : 0"
                       :role="isOperable(row) ? undefined : 'note'"
                       :aria-label="isOperable(row) ? undefined : errorDetail(row) || statusLabel('error')"
@@ -296,12 +276,12 @@ function statusIcon(status: RowStatus): string | undefined {
                     </span>
                   </Tooltip>
                   <Tooltip v-else-if="pausedReason(row)" :text="pausedReason(row)" :max-lines="20">
-                    <span class="sw-state sw-paused">
+                    <span class="sw-state sw-paused tp-mono-meta">
                       <Icon name="pause" size="sm" aria-hidden="true" />
                       <span>{{ statusLabel('suspended') }}</span>
                     </span>
                   </Tooltip>
-                  <span v-else class="sw-state">
+                  <span v-else class="sw-state tp-mono-meta">
                     <Spinner v-if="rowStatus(row) === 'running'" class="sw-spin" size="sm" />
                     <Icon v-else :name="statusIcon(rowStatus(row))!" size="sm" aria-hidden="true" />
                     <span>{{ statusLabel(rowStatus(row)) }}</span>
@@ -338,54 +318,8 @@ function statusIcon(status: RowStatus): string | undefined {
 .sw-content {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 0;
   min-width: 0;
-}
-
-.sw-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  width: 100%;
-  min-width: 0;
-}
-.sw-avatar {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  width: 40px;
-  height: 40px;
-  border-radius: var(--radius-md);
-  background: var(--color-fill-1);
-  color: var(--color-text);
-}
-.sw-text {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-width: 0;
-  font-family: var(--font-ui);
-  font-size: var(--text-base);
-  line-height: var(--leading-normal);
-}
-.sw-title {
-  color: var(--color-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.sw-model {
-  color: var(--color-text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.sw-count {
-  flex: none;
-  color: var(--color-accent);
-  font-size: var(--text-base);
-  line-height: var(--leading-normal);
 }
 
 .sw-wrap {
@@ -394,19 +328,24 @@ function statusIcon(status: RowStatus): string | undefined {
   flex-direction: column;
   min-width: 0;
   max-height: 300px;
+  padding: var(--tool-panel-padding-y) var(--space-2);
+  border: var(--p-hairline) solid var(--color-line);
+  border-radius: var(--tool-panel-radius);
+  background: transparent;
 }
 .sw-area {
   flex: 1;
   min-height: 0;
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-lg);
-  --ui-scroll-area-track-inset: var(--radius-lg);
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
 }
 .sw-members {
   display: flex;
   flex-direction: column;
-  gap: 0;
-  padding: var(--space-1);
+  gap: var(--tool-panel-gap-item);
+  padding: 0;
 }
 
 @property --sw-edge-top {
@@ -423,7 +362,7 @@ function statusIcon(status: RowStatus): string | undefined {
   position: absolute;
   inset: 0;
   z-index: 1;
-  border-radius: var(--radius-lg);
+  border-radius: var(--tool-panel-radius);
   overflow: hidden;
   pointer-events: none;
   transition:
@@ -466,18 +405,22 @@ function statusIcon(status: RowStatus): string | undefined {
   gap: var(--space-2);
   width: 100%;
   min-width: 0;
-  padding: var(--space-1) var(--space-2);
+  height: 24px;
+  min-height: 24px;
+  margin: 0;
+  padding: 0 var(--space-1);
+  box-sizing: border-box;
   border: none;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   background: transparent;
   text-align: left;
-  font-family: var(--font-ui);
-  font-size: var(--text-base);
-  line-height: var(--leading-normal);
+  font-family: var(--font-mono);
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
   cursor: pointer;
 }
 button.sw-row:hover {
-  background: var(--color-hover);
+  background: var(--color-fill-2);
 }
 div.sw-row {
   cursor: default;
@@ -494,8 +437,11 @@ div.sw-row {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  color: var(--color-text);
+  color: var(--color-text-muted);
   white-space: nowrap;
+}
+.sw-row:hover .sw-name {
+  color: var(--color-text);
 }
 .sw-tail {
   margin-left: auto;
@@ -509,7 +455,11 @@ div.sw-row {
   align-items: center;
   flex: none;
   gap: var(--space-1);
-  color: var(--color-text-faint);
+}
+.sw-state :deep(.kw-icon),
+.sw-state :deep(.ui-spinner) {
+  width: 12px !important;
+  height: 12px !important;
 }
 .sw-err {
   color: var(--color-danger);
@@ -526,12 +476,21 @@ div.sw-row {
 .sw-idx {
   min-width: 20px;
   text-align: right;
-  color: var(--color-text);
+  color: var(--color-text-quaternary);
+  font-family: var(--font-mono);
+  font-size: var(--tool-panel-font-size);
   font-variant-numeric: tabular-nums;
 }
 .sw-go {
+  width: 12px;
+  height: 12px;
   color: var(--color-text-faint);
+  opacity: 0;
   transition: transform var(--duration-base) var(--ease-out);
+}
+.sw-row:hover .sw-go,
+.sw-row:focus-visible .sw-go {
+  opacity: 1;
 }
 
 .sw-body {
@@ -545,16 +504,25 @@ div.sw-row {
 }
 
 .sw-fallback {
+  padding: var(--tool-panel-padding-y) var(--tool-panel-padding-x);
+  border: var(--p-hairline) solid var(--color-line);
+  border-radius: var(--tool-panel-radius);
+  background: transparent;
   color: var(--color-text-muted);
   font-family: var(--font-mono);
-  font-size: var(--content-font-size);
-  line-height: 1.571;
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
   white-space: pre-wrap;
   word-break: break-word;
 }
 .sw-waiting {
+  padding: var(--tool-panel-padding-y) var(--tool-panel-padding-x);
+  border: var(--p-hairline) solid var(--color-line);
+  border-radius: var(--tool-panel-radius);
+  background: transparent;
   color: var(--color-text-faint);
   font-family: var(--font-ui);
-  font-size: var(--text-base);
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
 }
 </style>

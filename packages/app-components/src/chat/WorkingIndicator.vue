@@ -2,20 +2,21 @@
 defineProps<{
   label?: string;
   labelDetail?: string | null;
+  ariaLabel?: string;
   idle?: boolean;
   staticLabel?: boolean;
 }>();
 </script>
 
 <template>
-  <div class="working-indicator" :class="{ idle, 'static-label': staticLabel }" role="status">
+  <div class="working-indicator" :class="{ idle, 'static-label': staticLabel }" role="status" :aria-label="ariaLabel">
     <span class="wi-face" aria-hidden="true">
       <span class="wi-eyes">
         <span class="wi-eye wi-eye--left" />
         <span class="wi-eye wi-eye--right" />
       </span>
     </span>
-    <span v-if="label || labelDetail" class="wi-label">
+    <span v-if="label || labelDetail" class="wi-label" aria-hidden="true">
       {{ label }}<span v-if="labelDetail" aria-hidden="true"> · {{ labelDetail }}</span>
     </span>
     <slot />
@@ -67,7 +68,11 @@ defineProps<{
 }
 
 .wi-label {
-  animation: ui-breathe 1.6s var(--ease-in-out) infinite;
+  font-family: var(--font-ui);
+  font-size: var(--tool-row-font-size);
+  line-height: var(--tool-row-line-height);
+  color: var(--color-text-faint);
+  font-variant-numeric: tabular-nums;
 }
 
 .working-indicator.idle .wi-eyes,

@@ -50,7 +50,7 @@ function toggle(index: number): void {
   <span v-if="parts === undefined" class="burl-plain">{{ url }}</span>
   <span v-else class="burl">
     <span class="burl-origin"><span class="burl-scheme">{{ parts.scheme }}</span><span class="burl-host">{{ parts.host }}</span><span class="burl-path">{{ parts.path }}</span></span>
-    <span v-for="(param, index) in parts.params" :key="index" class="burl-param">
+    <span v-for="(param, index) in parts.params" :key="index" class="burl-param tp-mono-meta">
       <span class="burl-key">{{ param.key }}</span><template v-if="param.value !== undefined">=<span class="burl-value">{{ param.long && !expanded.has(index) ? `${param.value.slice(0, HEAD)}…` : param.value }}</span></template>
       <button v-if="param.long" class="burl-toggle" type="button" :aria-expanded="expanded.has(index)" @click.stop="toggle(index)">
         {{ t(expanded.has(index) ? 'tools.browser.detail.urlCollapse' : 'tools.browser.detail.urlExpand') }}
@@ -64,7 +64,10 @@ function toggle(index: number): void {
 .burl,
 .burl-plain {
   min-width: 0;
-  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
+  color: var(--color-text-muted);
   text-autospace: no-autospace;
 }
 .burl-plain {
@@ -84,7 +87,8 @@ function toggle(index: number): void {
   color: var(--color-text-faint);
 }
 .burl-host {
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-regular);
+  color: var(--color-text-muted);
 }
 .burl-path,
 .burl-hash {
@@ -96,16 +100,11 @@ function toggle(index: number): void {
   flex-wrap: wrap;
   align-items: baseline;
   max-width: 100%;
-  padding: 0 var(--space-1);
-  border-radius: var(--radius-xs);
-  background: var(--color-fill-2);
-  color: var(--color-text-muted);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  line-height: var(--leading-normal);
+  padding: 0;
+  background: transparent;
 }
 .burl-key {
-  color: var(--color-text);
+  color: var(--color-text-faint);
 }
 .burl-value {
   min-width: 0;
