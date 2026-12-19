@@ -26,6 +26,7 @@ export interface KapEndpoint {
 
 export interface KapClientOptions {
   readonly workspace?: string;
+  readonly idleTimeoutMs?: number;
   readonly onFrame?: (frame: KapFrame) => void;
 }
 
@@ -206,7 +207,7 @@ export class KapClient {
   }
 
   async waitIdle(sessionId: string, options: WaitIdleOptions = {}): Promise<KapSession> {
-    const timeoutMs = options.timeoutMs ?? TIMEOUTS.request;
+    const timeoutMs = options.timeoutMs ?? this.clientOptions.idleTimeoutMs ?? TIMEOUTS.request;
     const deadline = Date.now() + timeoutMs;
     let last: KapSession | undefined;
     for (;;) {

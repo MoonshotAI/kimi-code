@@ -24,24 +24,17 @@ import type { KlientEvents } from '../src/core/events/hub.js';
 import { KlientValidationError } from '../src/core/validation.js';
 import { createKlient as createMemoryKlient } from '../src/transports/memory/index.js';
 import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
-import { removeDirectory, until } from '@moonshot-ai/testkit/fixtures';
+import { removeDirectory, until, waitForEvent } from '@moonshot-ai/testkit/fixtures';
 
-function onceEvent<TPayloadMap extends object, E extends keyof TPayloadMap & string>(
+function waitForPrompt<TPayloadMap extends object>(
   events: KlientEvents<TPayloadMap>,
-  name: E,
-  timeoutMs = 60_000,
-): Promise<TPayloadMap[E]> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      sub.dispose();
-      reject(new Error(`timed out waiting for event ${name}`));
-    }, timeoutMs);
-    const sub = events.on(name, (payload) => {
-      clearTimeout(timer);
-      sub.dispose();
-      resolve(payload);
-    });
-  });
+  names: readonly (keyof TPayloadMap & string)[],
+  timeoutMs: number,
+): Promise<void> {
+  return waitForEvent<void>((settle) => {
+    const subscriptions = names.map(name => events.on(name, () => settle()));
+    return () => subscriptions.forEach(sub => sub.dispose());
+  }, { timeoutMs, describe: () => names.join(' or ') });
 }
 
 type ProviderKind = 'openai' | 'openai-vision' | 'kimi' | 'anthropic' | 'google';
@@ -197,10 +190,7 @@ function requestAt(model: FakeModel, callIndex: number): ModelRequest {
 }
 
 async function promptAndWait(ctx: CaseContext, input: readonly ContentPart[]): Promise<void> {
-  const settled = Promise.race([
-    onceEvent(ctx.agent.events, 'prompt.completed', 60_000),
-    onceEvent(ctx.agent.events, 'prompt.aborted', 60_000),
-  ]);
+  const settled = waitForPrompt(ctx.agent.events, ['prompt.completed', 'prompt.aborted'], 60_000);
   await ctx.agent.prompt({ input });
   await settled;
 }
@@ -574,7 +564,7 @@ describe('video blocks', () => {
     ctx.model.holdUploads();
     ctx.lane.script(call('ReadMediaFile', { path: 'clip.mp4' }));
 
-    const promptAborted = onceEvent(ctx.agent.events, 'prompt.aborted', 10_000);
+    const promptAborted = waitForPrompt(ctx.agent.events, ['prompt.aborted'], 10_000);
     await ctx.agent.prompt({ input: [{ type: 'text', text: 'watch clip.mp4' }] });
     await until('one file upload', () => ctx.model.uploads().length === 1, { timeoutMs: 10_000 });
 
@@ -722,7 +712,7 @@ describe('tool exchange structure', () => {
     const ctx = await newCase('openai', 'abort-merge');
     ctx.lane.unscripted('hang');
 
-    const firstSettled = onceEvent(ctx.agent.events, 'prompt.aborted', 30_000);
+    const firstSettled = waitForPrompt(ctx.agent.events, ['prompt.aborted'], 30_000);
     await ctx.agent.prompt({ input: [{ type: 'text', text: 'first message' }] });
     await until('one model request', () => ctx.model.requests().length === 1, { timeoutMs: 10_000 });
     await ctx.agent.cancel();

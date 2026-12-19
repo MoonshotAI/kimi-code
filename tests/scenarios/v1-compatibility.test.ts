@@ -89,7 +89,8 @@ test('compact rejects empty history and publishes a summary after an exchange', 
   expect(await kap.turns(id)).toHaveLength(1);
   const after = socket.mark();
   await kap.compact(id, 'Preserve the code word.');
-  await socket.waitFor(frame => frame.type === 'turn.ended' && frame['session_id'] === id, { after });
+  await socket.waitFor(frame => frame.type === 'turn.ended' && frame['session_id'] === id &&
+    (frame['turn'] as { kind?: string })?.kind === 'system', { after, timeoutMs: model ? undefined : 120_000 });
   await kap.waitIdle(id);
   expect((await kap.turns(id)).flatMap(turn => turn.items)).toContainEqual(
     expect.objectContaining({ type: 'system', kind: 'compaction', summary: expect.stringMatching(model ? /BLUE/ : /\S/) }),

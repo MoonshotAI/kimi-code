@@ -99,3 +99,31 @@ test('uploads named bytes with expiry, sends authentication, then deletes by fil
   expect(part.type).toBe('image/png');
   expect(await part.bytes()).toEqual(new Uint8Array([1, 2, 3]));
 });
+
+test('sends the session action suffixes and preserves the compaction error envelope', async () => {
+  const requests: { method: string; path: string; body: unknown }[] = [];
+  const fetcher: typeof fetch = async (input, init) => {
+    const request = new Request(input, init);
+    const path = new URL(request.url).pathname;
+    requests.push({ method: request.method, path, body: await request.json() });
+    if (path.endsWith(':compact')) return Response.json({ code: 40910, msg: 'No prefix', request_id: 'req_empty', data: null });
+    return Response.json({ code: 0, data: { id: 'forked' } });
+  };
+  vi.stubGlobal('fetch', fetcher);
+  const client = new KapClient({ origin: () => 'http://example.test', token: () => 'tok' });
+  const fork = { title: 'Fork title', metadata: { child: true } };
+  expect((await client.fork('parent', fork)).id).toBe('forked');
+  await expect(client.compact('parent', '  decisions  ')).rejects.toMatchObject({
+    code: 40910, body: { request_id: 'req_empty', data: null, msg: 'No prefix' },
+  });
+  await client.undo('parent', 't1', 'main');
+  await client.cancel('parent', { includeBackground: true });
+  await client.answer('parent', 'q1', { kind: 'question', dismissed: true });
+  expect(requests).toEqual([
+    { method: 'POST', path: '/api/v1/sessions/parent:fork', body: fork },
+    { method: 'POST', path: '/api/v1/sessions/parent:compact', body: { instruction: '  decisions  ' } },
+    { method: 'POST', path: '/api/v1/sessions/parent:undo', body: { turn_id: 't1', agent_id: 'main' } },
+    { method: 'POST', path: '/api/v1/sessions/parent:cancel', body: { include_background: true } },
+    { method: 'POST', path: '/api/v1/sessions/parent/interactions/q1', body: { kind: 'question', dismissed: true } },
+  ]);
+});
