@@ -46,6 +46,7 @@ describe('terminal focus tracking', () => {
       editor: {
         focused: true,
         terminalFocused: false,
+        onTerminalFocusRestored: undefined as (() => void) | undefined,
       },
       terminal: {
         write: vi.fn(),
@@ -59,11 +60,13 @@ describe('terminal focus tracking', () => {
       },
     } as unknown as TUIState;
 
-    const dispose = installTerminalFocusTracking(state);
+    const onFocusIn = vi.fn();
+    const dispose = installTerminalFocusTracking(state, onFocusIn);
 
     expect(state.terminalState.focused).toBe(true);
     expect(state.terminal.write).toHaveBeenCalledWith(ENABLE_TERMINAL_FOCUS_REPORTING);
     expect(listeners).toHaveLength(1);
+    expect(state.editor.onTerminalFocusRestored).toBeTypeOf('function');
 
     listeners[0]?.(TERMINAL_FOCUS_OUT);
     expect(state.terminalState.focused).toBe(false);
@@ -71,13 +74,21 @@ describe('terminal focus tracking', () => {
     expect(state.editor.focused).toBe(true);
     expect(state.ui.requestRender).toHaveBeenCalledOnce();
 
+    state.editor.terminalFocused = true;
+    state.editor.onTerminalFocusRestored?.();
+    expect(state.terminalState.focused).toBe(true);
+    expect(state.editor.terminalFocused).toBe(true);
+    expect(onFocusIn).toHaveBeenCalledOnce();
+    expect(state.ui.requestRender).toHaveBeenCalledTimes(2);
+
     listeners[0]?.(TERMINAL_FOCUS_IN);
     expect(state.editor.terminalFocused).toBe(true);
-    expect(state.ui.requestRender).toHaveBeenCalledTimes(2);
+    expect(state.ui.requestRender).toHaveBeenCalledTimes(3);
 
     dispose();
 
     expect(removeInputListener).toHaveBeenCalledOnce();
+    expect(state.editor.onTerminalFocusRestored).toBeUndefined();
     expect(state.terminal.write).toHaveBeenCalledWith(DISABLE_TERMINAL_FOCUS_REPORTING);
     expect(state.terminalState.focused).toBe(true);
   });

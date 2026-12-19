@@ -755,6 +755,36 @@ describe('CustomEditor shortcut telemetry hooks', () => {
 
 });
 
+describe('CustomEditor terminal focus restoration', () => {
+  it('restores the terminal focus state on input and notifies once', () => {
+    const editor = makeEditor();
+    const onTerminalFocusRestored = vi.fn();
+    editor.onTerminalFocusRestored = onTerminalFocusRestored;
+    editor.terminalFocused = false;
+
+    editor.handleInput('a');
+
+    expect(editor.terminalFocused).toBe(true);
+    expect(onTerminalFocusRestored).toHaveBeenCalledOnce();
+    expect(editor.getText()).toBe('a');
+
+    editor.handleInput('b');
+
+    expect(onTerminalFocusRestored).toHaveBeenCalledOnce();
+    expect(editor.getText()).toBe('ab');
+  });
+
+  it('does not report a restore when the terminal is already focused', () => {
+    const editor = makeEditor();
+    const onTerminalFocusRestored = vi.fn();
+    editor.onTerminalFocusRestored = onTerminalFocusRestored;
+
+    editor.handleInput('a');
+
+    expect(onTerminalFocusRestored).not.toHaveBeenCalled();
+  });
+});
+
 describe('CustomEditor bash mode border label', () => {
   const stripAnsi = (s: string): string => s.replaceAll(/\u001B\[[0-9;]*m/g, '');
 
