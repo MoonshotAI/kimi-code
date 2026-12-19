@@ -12,6 +12,7 @@ export interface ChangeNotifierSnapshotState {
   readonly agentsMdFiles?: Readonly<Record<string, string>>;
   readonly skillsHash?: string;
   readonly subagentNames?: readonly string[];
+  readonly subagentProfiles?: Readonly<Record<string, string>>;
   readonly modelPool?: SubagentModelPoolSnapshot;
   readonly workspacePrimaryByWorkspace?: Readonly<Record<string, string>>;
   readonly workspaceAdditionalDirs?: readonly string[];
@@ -28,6 +29,7 @@ const changeNotifierSnapshotSchema = z.object({
   agentsMdFiles: z.record(z.string(), z.string()).nullable().optional(),
   skillsHash: z.string().nullable(),
   subagentNames: z.array(z.string()).readonly().nullable(),
+  subagentProfiles: z.record(z.string(), z.string()).nullable().optional(),
   modelPool: subagentModelPoolSchema.nullable().optional(),
   workspacePrimaryByWorkspace: z.record(z.string(), z.string()).nullable().optional(),
   workspaceAdditionalDirs: z.array(z.string()).readonly().nullable().optional(),
@@ -46,6 +48,7 @@ export interface ChangeNotifierSnapshotEvent {
   readonly agentsMdFiles?: Record<string, string> | null;
   readonly skillsHash: string | null;
   readonly subagentNames: readonly string[] | null;
+  readonly subagentProfiles?: Readonly<Record<string, string>> | null;
   readonly modelPool?: SubagentModelPoolSnapshot | null;
   readonly workspacePrimaryByWorkspace?: Readonly<Record<string, string>> | null;
   readonly workspaceAdditionalDirs?: readonly string[] | null;
@@ -70,6 +73,7 @@ export const changeNotifierSnapshotKey = defineState(
     agentsMdFiles: e.agentsMdFiles ?? undefined,
     skillsHash: e.skillsHash ?? undefined,
     subagentNames: e.subagentNames ?? undefined,
+    subagentProfiles: e.subagentProfiles ?? undefined,
     modelPool: e.modelPool ?? undefined,
     workspacePrimaryByWorkspace: e.workspacePrimaryByWorkspace ?? undefined,
     workspaceAdditionalDirs: e.workspaceAdditionalDirs ?? undefined,
