@@ -4,6 +4,8 @@ import { delimiter, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
+import { inspectArchive, integrityOf, stageArchive, verifyInstalled } from './cli-archive.mjs';
+import { exerciseInstalled } from './cli-exercise.mjs';
 import { outputTail, report, resultsOf, run } from './results.mjs';
 
 export const PACKAGE = '@moonshot-ai/kimi-code';
@@ -13,7 +15,7 @@ export const POSTINSTALL_COMMAND = 'node scripts/postinstall.mjs';
 const REPO = resolve(import.meta.dirname, '../..');
 const APP = join(REPO, 'apps', 'kimi-code');
 const SMOKE = join(APP, 'scripts', 'smoke.mjs');
-const USAGE = 'Usage: node scripts/release-smoke/cli.mjs --work <dir outside the repository> [--global] [--previous <npm spec>] [--export-entry] [--results <file>]\n--export-entry writes TESTKIT_CLI_ENTRY to $GITHUB_ENV once the installed package passes the bundle smoke, even if a later check fails.';
+const USAGE = 'Usage: node scripts/release-smoke/cli.mjs --work <dir outside the repository> [--tarball <file> --expected-version <version> --integrity <sha512-SRI>] [--exercise] [--global] [--previous <npm spec>] [--export-entry] [--results <file>]\n--export-entry writes TESTKIT_CLI_ENTRY to $GITHUB_ENV once the installed package passes the bundle smoke, even if a later check fails.';
 
 export function installedPackageDir(prefix, layout, platform = process.platform) {
   const modules = layout === 'global' && platform !== 'win32' ? join(prefix, 'lib', 'node_modules') : join(prefix, 'node_modules');
@@ -59,7 +61,7 @@ function isolatedHome(work) {
 function versionCheck(title, command, args, expected, options) {
   const result = run(command, args, options);
   if (!result.ok) return { title, passed: false, note: result.note };
-  const passed = result.output.includes(expected);
+  const passed = result.stdout.trim() === expected;
   return { title, passed, note: passed ? '' : `printed ${JSON.stringify(outputTail(result.output, 5))} instead of version ${expected}` };
 }
 
@@ -90,36 +92,79 @@ function globalInstallChecks({ work, tarball, version, localEntry, previous }) {
   return checks;
 }
 
-function packAndInstall({ work, global, previous }) {
+function packAndInstall({ work, global, previous, tarball: source, integrity, exercise, 'expected-version': expected }) {
   const checks = [];
-  const packDir = join(work, 'pack');
-  mkdirSync(packDir, { recursive: true });
-  const packed = run('pnpm', ['pack', '--pack-destination', packDir], { cwd: APP });
-  checks.push({ title: 'pnpm pack', passed: packed.ok, note: packed.note });
-  if (!packed.ok) return { checks };
-  const tarball = onlyTarball(packDir);
-  const version = JSON.parse(readFileSync(join(APP, 'package.json'), 'utf8')).version;
+  let tarball;
+  const version = expected ?? JSON.parse(readFileSync(join(APP, 'package.json'), 'utf8')).version;
+  if (source !== undefined) {
+    tarball = stageArchive(resolve(source), work, integrity);
+  } else {
+    const packDir = join(work, 'pack');
+    mkdirSync(packDir, { recursive: true });
+    const packed = run('pnpm', ['pack', '--pack-destination', packDir], { cwd: APP });
+    checks.push({ title: 'pnpm pack', passed: packed.ok, note: packed.note });
+    if (!packed.ok) return { checks };
+    tarball = onlyTarball(packDir);
+  }
+  const inspection = { source: source === undefined ? 'workspace' : 'archive', integrity: integrity ?? integrityOf(readFileSync(tarball)) };
+  const outcome = { checks, tarball, version, inspection };
+  const strict = source !== undefined || exercise;
+  let archive;
+  try {
+    archive = inspectArchive(tarball, PACKAGE, version);
+    inspection.missingIcons = archive.missingIcons;
+  } catch (error) {
+    inspection.error = error.message;
+    if (strict) {
+      checks.push({ title: 'packed CLI files', passed: false, note: error.message });
+      return outcome;
+    }
+  }
   const localPrefix = join(work, 'local');
-  mkdirSync(localPrefix, { recursive: true });
-  const installed = run('npm', ['install', '--prefix', localPrefix, '--no-audit', '--no-fund', tarball], { cwd: work });
+  mkdirSync(localPrefix);
+  const installed = run('npm', ['install', '--prefix', localPrefix, '--no-audit', '--no-fund', tarball], {
+    cwd: work,
+    env: { ...process.env, ...isolatedHome(work), NODE_PATH: '' },
+  });
   checks.push({ title: 'npm install of the packed tarball', passed: installed.ok, note: installed.note });
-  if (!installed.ok) return { checks, tarball, version };
+  if (!installed.ok) return outcome;
+  if (archive) {
+    try {
+      verifyInstalled(installedPackageDir(localPrefix, 'local'), archive.required);
+      inspection.verified = archive.required.size;
+    } catch (error) {
+      inspection.error = error.message;
+      if (strict) {
+        checks.push({ title: 'installed CLI matches the archive', passed: false, note: error.message });
+        return outcome;
+      }
+    }
+  }
   const entry = join(installedPackageDir(localPrefix, 'local'), 'dist', 'main.mjs');
   if (!existsSync(entry)) {
     checks.push({ title: 'installed package has dist/main.mjs', passed: false, note: `${entry} is missing` });
-    return { checks, tarball, version };
+    return outcome;
   }
   const smoke = run(process.execPath, [SMOKE, '--entry', entry], { cwd: work });
   checks.push({ title: 'installed package passes the bundle smoke (--version, --help, export --help, web --help)', passed: smoke.ok, note: smoke.note });
-  checks.push(versionCheck('installed bin shim prints the packed version', installedBin(localPrefix, 'local'), ['--version'], version, { cwd: work }));
+  const installedBinCheck = versionCheck('installed bin shim prints the packed version', installedBin(localPrefix, 'local'), ['--version'], version, { cwd: work });
+  checks.push(installedBinCheck);
+  if (smoke.ok && (!strict || (installedBinCheck.passed && !inspection.error))) {
+    outcome.entry = entry;
+    if (exercise) checks.push(...exerciseInstalled(work, entry));
+  }
   if (global) checks.push(...globalInstallChecks({ work, tarball, version, localEntry: entry, previous }));
-  return { checks, tarball, entry: smoke.ok ? entry : undefined, version };
+  return outcome;
 }
 
 async function main() {
   const { values } = parseArgs({
     options: {
       work: { type: 'string' },
+      tarball: { type: 'string' },
+      integrity: { type: 'string' },
+      'expected-version': { type: 'string' },
+      exercise: { type: 'boolean', default: false },
       results: { type: 'string' },
       global: { type: 'boolean', default: false },
       previous: { type: 'string' },
@@ -133,12 +178,26 @@ async function main() {
   const errors = [];
   let outcome = { checks: [] };
   try {
-    outcome = packAndInstall({ work, global: values.global, previous: values.previous });
+    const inputs = [values.tarball, values.integrity, values['expected-version']];
+    if (inputs.some(value => value !== undefined) && !inputs.every(value => value?.trim())) {
+      throw new Error('Provide --tarball, --integrity and --expected-version together');
+    }
+    if (values.previous && !values.global) throw new Error('--previous requires --global');
+    if ((values.exercise || values['export-entry']) && process.env.TESTKIT_CLI_BUILD) {
+      throw new Error('Unset TESTKIT_CLI_BUILD when using an installed CLI');
+    }
+    outcome = packAndInstall({ ...values, work });
   } catch (error) {
     errors.push(error instanceof Error ? error.message : String(error));
   }
   for (const check of outcome.checks.filter((entry) => entry.passed)) console.log(`PASS ${check.title}`);
   const artifact = { kind: 'cli', version: outcome.version ?? null, file: outcome.tarball === undefined ? null : relative(work, outcome.tarball) };
+  if (outcome.inspection) {
+    artifact.inspection = outcome.inspection;
+    console.log(`CLI archive ${outcome.inspection.integrity}`);
+    if (outcome.inspection.error) console.warn('::warning::CLI archive inspection: ' + outcome.inspection.error);
+    if (outcome.inspection.missingIcons?.length) console.warn('::warning::Missing Web icons: ' + outcome.inspection.missingIcons.join(', '));
+  }
   const results = resultsOf({ project: 'cli-package', platform: process.platform, artifact, errors, checks: outcome.checks });
   report(results, values.results);
   if (values['export-entry'] && outcome.entry !== undefined && process.env.GITHUB_ENV) appendFileSync(process.env.GITHUB_ENV, `TESTKIT_CLI_ENTRY=${outcome.entry}\n`);
