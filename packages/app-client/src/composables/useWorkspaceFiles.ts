@@ -1,5 +1,6 @@
 import { watch } from 'vue';
 import {
+  FS_DIRECTORY_NOT_FOUND_CODE,
   isDaemonApiError,
   isFileTooLargeError,
   type AppSession,
@@ -127,8 +128,21 @@ export function useWorkspaceFiles() {
   async function loadGitStatus(sessionId: string, options?: ReadRequestOptions & { root?: string }): Promise<void> {
     if (options?.signal?.aborted) return;
     const root = options?.root;
-    const requestKey = root === undefined ? undefined : `${sessionId}\0${root}`;
-    const requestSeq = requestKey === undefined ? 0 : store.nextGitStatusRequestSeq(requestKey);
+    const requestKey = root === undefined ? sessionId : `${sessionId}\0${root}`;
+    const requestSeq = store.nextGitStatusRequestSeq(requestKey);
+    const isCurrent = () => !options?.signal?.aborted && store.isGitStatusRequestCurrent(requestKey, requestSeq);
+    const checkout = root === undefined ? sessionsStore().sessions.find((s) => s.id === sessionId)?.worktree : undefined;
+
+    function updateAvailability(missing: boolean, branchMissing = false): void {
+      if (checkout?.setup.status !== 'ready' || !checkout.path || !isCurrent()) return;
+      sessionsStore().updateSession(sessionId, (session) => {
+        const worktree = session.worktree;
+        if (worktree?.setup !== checkout.setup || worktree.path !== checkout.path) return session;
+        if (!!worktree.missing === missing && !!worktree.branchMissing === branchMissing) return session;
+        return { ...session, worktree: { ...worktree, missing, branchMissing } };
+      });
+    }
+
     try {
       const api = getClientApi();
       const result = await (options === undefined
@@ -136,18 +150,24 @@ export function useWorkspaceFiles() {
         : options.root === undefined
           ? api.getGitStatus(sessionId, undefined, options)
           : api.getGitStatus(sessionId, { root: options.root }, options));
-      if (options?.signal?.aborted) return;
-      if (requestKey !== undefined && !store.isGitStatusRequestCurrent(requestKey, requestSeq)) return;
+      if (!isCurrent()) return;
       if (options?.root !== undefined) {
         store.setSessionRootGitStatus(sessionId, options.root, result);
         return;
       }
       store.setSessionGitStatus(sessionId, result);
+      if (checkout?.missing || checkout?.branchMissing) updateAvailability(false);
       const pr = toSessionPullRequest(result.pullRequest);
       sessionsStore().updateSession(sessionId, (s) =>
         samePullRequest(s.pullRequest, pr) ? s : { ...s, pullRequest: pr },
       );
-    } catch {}
+    } catch (error) {
+      if (!isDaemonApiError(error) || error.code !== FS_DIRECTORY_NOT_FOUND_CODE || !isCurrent()) return;
+      if (checkout?.setup.status !== 'ready' || !checkout.path) return;
+      const fresh = await getClientApi().getSession(sessionId, options).catch(() => undefined);
+      if (fresh?.id !== sessionId || fresh.worktree?.setup.status !== 'ready' || fresh.worktree.path !== checkout.path) return;
+      updateAvailability(fresh.worktree.missing === true, fresh.worktree.branchMissing);
+    }
   }
 
   async function loadFileTreeChildren(sessionId: string, path: string, workspace?: FileTreeWorkspaceScope): Promise<void> {

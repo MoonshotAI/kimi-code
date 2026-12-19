@@ -1311,10 +1311,10 @@ function unechoedOptimisticMessages(sid: string): AppMessage[] {
 }
 
 function pruneEchoedPrompts(sid: string): void {
+  const prompts = promptStore();
+  if (prompts.hasHeldFirstPrompt(sid)) promptPipeline.syncWorktreeHold(sid);
   const unechoed = unechoedOptimisticMessages(sid);
-  if (unechoed.length !== (promptStore().optimisticMessagesBySession[sid]?.length ?? 0)) {
-    promptStore().setOptimisticMessages(sid, unechoed);
-  }
+  if (unechoed.length !== (prompts.optimisticMessagesBySession[sid]?.length ?? 0)) prompts.setOptimisticMessages(sid, unechoed);
 }
 
 function pendingTranscriptOptimisticMessages(sid: string): AppMessage[] {

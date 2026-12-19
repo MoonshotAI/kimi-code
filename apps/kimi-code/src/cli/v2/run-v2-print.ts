@@ -724,6 +724,10 @@ async function runNativeTurn(
           ceilingS: taskConfig?.printWaitCeilingS ?? PRINT_WAIT_CEILING_S_DEFAULT,
           maxTurns: taskConfig?.printMaxTurns ?? PRINT_MAX_TURNS_DEFAULT,
           countPending: () => countPendingBackgroundTasks(session),
+          suppressTaskNotifications: () => {
+            const active = agent.accessor.get(IAgentTaskService).list(true);
+            loop.suppressTaskNotifications(active.map((task) => task.taskId), { onRestore: true });
+          },
           drain: () => drainBackgroundTasks(session, taskConfig?.printWaitCeilingS),
           turnEndings,
           skipTurnId,
@@ -975,6 +979,7 @@ export interface PrintBackgroundPolicyInput {
   readonly ceilingS: number;
   readonly maxTurns: number;
   readonly countPending: () => number;
+  readonly suppressTaskNotifications?: () => void;
   readonly drain: () => Promise<void>;
   readonly turnEndings: PrintTurnEndings;
   readonly skipTurnId: number;
@@ -1038,9 +1043,9 @@ export async function applyPrintBackgroundPolicy(
       }
     }
 
-    if (input.mode === 'exit') return;
-    if (input.mode === 'drain') {
-      await input.drain();
+    if (input.mode !== 'steer') {
+      input.suppressTaskNotifications?.();
+      if (input.mode === 'drain') await input.drain();
       return;
     }
 

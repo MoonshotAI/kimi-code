@@ -2115,6 +2115,25 @@ describe('task config section', () => {
     return { config, disposables };
   }
 
+  it.each([
+    { legacy: false, current: undefined, expected: false },
+    { legacy: false, current: true, expected: true },
+    { legacy: true, current: false, expected: false },
+  ])('merges foreground timeout settings (background=$legacy, task=$current)', async ({ legacy, current, expected }) => {
+    const { config, disposables } = await createTaskConfig({}, [
+      '[background]',
+      `bash_auto_background_on_timeout = ${legacy}`,
+      '[task]',
+      'bash_task_timeout_s = 0',
+      current === undefined ? '' : `bash_auto_background_on_timeout = ${current}`,
+    ].join('\n'));
+    try {
+      expect(resolveAgentTaskConfig(config)).toEqual({ bashAutoBackgroundOnTimeout: expected, bashTaskTimeoutS: 0 });
+    } finally {
+      disposables.dispose();
+    }
+  });
+
   it('parses print policy fields and merges legacy background with task overrides', async () => {
     const { config, disposables } = await createTaskConfig(
       {},

@@ -57,6 +57,7 @@ import {
   type ChangedLines,
   type ApproveOptions,
   type Diagnostic,
+  type EditorTask,
   type Frame,
   type KimiAccount,
   type SignInEnding,
@@ -1075,6 +1076,21 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
       throw new Error(`waitIdle() found a pending approval; answer it with approve() or reject() first.\n${this.describe()}`);
     }
     this.assertPromptValid();
+  }
+
+  async listEditorTasks(expected: readonly EditorTask[]): Promise<void> {
+    const offered = await this.wait('the editor to receive its slash commands', () => this.availableCommands());
+    if (!offered.includes('tasks')) throw new Error('listEditorTasks() found no /tasks command in the editor.');
+    await this.send('/tasks');
+    await this.waitIdle();
+    if (this.turn?.stopReason !== 'end_turn') throw new Error(`/tasks did not finish normally.\n${this.describe()}`);
+    const replies = repliesOf(this.turnUpdates());
+    const [header, ...rows] = replies[0]?.trim().split(/\r?\n/) ?? [];
+    const title = expected.length === 0 ? 'No background tasks.' : `Background tasks (${expected.length}):`;
+    const wanted = expected.map(({ id, description }) => `- ${id}: ${description} (running)`).toSorted();
+    if (replies.length !== 1 || header !== title || JSON.stringify(rows.toSorted()) !== JSON.stringify(wanted)) {
+      throw new Error(`listEditorTasks() expected ${JSON.stringify([title, ...wanted])} but /tasks returned ${JSON.stringify(replies)}.`);
+    }
   }
 
   async waitForUsageUpdates(count: number): Promise<void> {
