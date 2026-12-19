@@ -598,6 +598,9 @@ function onLogoClick(): void {
 }
 .side.macos-desktop .ch-tail {
   flex: 0 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  row-gap: var(--space-1);
   max-width: calc(100% - 36px);
 }
 .side.macos-desktop.history-nav .ch-tail {
