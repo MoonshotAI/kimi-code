@@ -552,6 +552,7 @@ export function toAppInteractionEvent(interaction: WireInteraction): AppEvent {
         toolName: interaction.request.tool_name,
         action: interaction.request.action,
         display: interaction.request.tool_input_display,
+        approvalDetail: interaction.request.approval_detail,
       },
     };
   }
@@ -996,6 +997,15 @@ export function toAppProvider(wire: WireProvider): AppProvider {
     hasApiKey: wire.has_api_key,
     status: wire.status,
     models: wire.models,
+    ...(wire.registry === undefined
+      ? {}
+      : {
+          registry: {
+            id: wire.registry.id,
+            url: wire.registry.url,
+            excluded: [...wire.registry.excluded],
+          },
+        }),
   };
 }
 
@@ -1038,6 +1048,7 @@ export function toAppConfig(wire: WireConfig): AppConfig {
     defaultProvider: wire.default_provider,
     defaultModel: wire.default_model,
     secondaryModel: wire.secondary_model as AppConfig['secondaryModel'],
+    autoReview: isPlainAutoReview(wire['auto_review']),
     models: wire.models,
     thinking: wire.thinking as { enabled?: boolean; effort?: string } | undefined,
     planMode: wire.plan_mode,
@@ -1058,6 +1069,21 @@ export function toAppConfig(wire: WireConfig): AppConfig {
     updateChannel: wire.update_channel,
     raw: wire.raw,
     warnings: wire.warnings,
+  };
+}
+
+function isPlainAutoReview(raw: unknown): AppConfig['autoReview'] {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined;
+  const record = raw as Record<string, unknown>;
+  const model = typeof record['model'] === 'string' ? record['model'] : undefined;
+  const effort = typeof record['effort'] === 'string' ? record['effort'] : undefined;
+  const timeoutRaw = record['timeoutMs'] ?? record['timeout_ms'];
+  const timeoutMs = typeof timeoutRaw === 'number' ? timeoutRaw : undefined;
+  if (model === undefined && effort === undefined && timeoutMs === undefined) return {};
+  return {
+    ...(model === undefined ? {} : { model }),
+    ...(effort === undefined ? {} : { effort }),
+    ...(timeoutMs === undefined ? {} : { timeoutMs }),
   };
 }
 

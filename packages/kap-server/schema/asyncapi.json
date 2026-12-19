@@ -347,6 +347,33 @@
                     "action": {
                       "type": "string"
                     },
+                    "approval_detail": {
+                      "properties": {
+                        "outcome": {
+                          "enum": [
+                            "escalated",
+                            "failed"
+                          ],
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string"
+                        },
+                        "risk": {
+                          "enum": [
+                            "low",
+                            "medium",
+                            "high"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "outcome",
+                        "reason"
+                      ],
+                      "type": "object"
+                    },
                     "expires_at": {
                       "type": "string"
                     },
@@ -2341,6 +2368,13 @@
                   ],
                   "type": "string"
                 },
+                "prompt_ids": {
+                  "items": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "retry": {
                   "$ref": "#/components/schemas/TurnsTurnRetry"
                 },
@@ -2511,6 +2545,13 @@
                       "failed"
                     ],
                     "type": "string"
+                  },
+                  "prompt_ids": {
+                    "items": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "type": "array"
                   },
                   "retry": {
                     "$ref": "#/components/schemas/TurnsTurnRetry"

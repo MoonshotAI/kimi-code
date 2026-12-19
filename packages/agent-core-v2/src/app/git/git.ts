@@ -51,6 +51,7 @@ export interface GitStatusOptions {
   scopeToCwd?: boolean;
   includePullRequest?: boolean;
   includeUntracked?: boolean;
+  includeStats?: boolean;
 }
 
 export interface FsGitStatusResponse {

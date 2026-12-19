@@ -393,3 +393,28 @@ describe('bash tool command', () => {
     expect(/\.tp-head \{([^}]*)\}/.exec(css)![1]).toContain('align-items: center');
   });
 });
+
+describe('mobile default wrap for bash commands and output', () => {
+  const originalUA = window.navigator.userAgent;
+  afterEach(() => {
+    Object.defineProperty(window.navigator, 'userAgent', { configurable: true, value: originalUA });
+  });
+
+  it('enables command and output wrap by default on phones while keeping toggles working', async () => {
+    Object.defineProperty(window.navigator, 'userAgent', {
+      configurable: true,
+      value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+    });
+    const root = mount(tool(LONG_COMMAND, { output: [LONG_COMMAND] }));
+    await expand(root);
+
+    expect(root.querySelector('.bash-cmd .hl-code')?.classList.contains('wrap')).toBe(true);
+    expect(root.querySelector('.bash-boxes')?.classList.contains('bash-out-nowrap')).toBe(false);
+
+    const btns = root.querySelectorAll<HTMLButtonElement>('button[aria-label="Disable word wrap"]');
+    expect(btns.length).toBe(2);
+    btns[0]!.click();
+    await nextTick();
+    expect(root.querySelector('.bash-cmd .hl-code')?.classList.contains('wrap')).toBe(false);
+  });
+});

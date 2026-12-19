@@ -11,7 +11,7 @@ import { IAgentTaskService, type AgentTaskInfo } from '#/features/task/agent/tas
 import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { runAgentTurn } from '#/features/subagent/session/runAgentTurn';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { lastUserMessage, onCoreTurnLifecycle, type CoreTurnStart } from '#/agent/loop/coreLoopEvent';
+import { onCoreTurnLifecycle, type CoreTurnStart } from '#/agent/loop/coreLoopEvent';
 import {
   subscribeLegacyTurnEvents,
   type ProjectedTurnEvent,
@@ -19,7 +19,6 @@ import {
 import { IEventBus } from '#/app/event/eventBus';
 import {
   ISessionSubagentService,
-  type AgentRunHandle,
 } from '#/features/subagent/session/subagent';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -51,7 +50,6 @@ function mockSubagentRuns(
     if (completion === undefined) throw new Error(`Unexpected subagent prompt: ${prompt}`);
     return {
       agentId: agent.agentId,
-      turn: {} as AgentRunHandle['turn'],
       completion: completion.then(({ result }) => ({ summary: result })),
       partialOutput: () => '',
     };
@@ -124,7 +122,6 @@ describe('task notification → main agent (real Agent instance)', () => {
             turnStarted.push(started);
           },
         },
-        { fallbackMessage: () => lastUserMessage(loop.rawHistory()) },
       );
       const promptSubscription = subscribeLegacyTurnEvents(ctx.get(IEventBus), {
         agentId: 'main',
@@ -149,7 +146,7 @@ describe('task notification → main agent (real Agent instance)', () => {
       expect(flatHistoryText).toContain('<notification');
       expect(flatHistoryText).toContain('task.completed');
       expect(flatHistoryText).toContain(taskId);
-      expect(flatHistoryText).toContain('<output-file');
+      expect(flatHistoryText).toContain('background agent finished its job');
       const notificationTurn = turnStarted.find((event) => event.origin?.kind === 'task');
       expect(notificationTurn?.origin).toMatchObject({ kind: 'task', taskId, status: 'completed' });
       expect(notificationTurn?.prompt).toContain('<notification');
@@ -160,7 +157,7 @@ describe('task notification → main agent (real Agent instance)', () => {
         )?.input,
       );
       expect(notificationPromptText).toContain('<notification');
-      expect(notificationPromptText).toContain('<output-file');
+      expect(notificationPromptText).toContain('background agent finished its job');
       subscription.dispose();
       promptSubscription.dispose();
     });
@@ -197,7 +194,7 @@ describe('task notification → main agent (real Agent instance)', () => {
       expect(flatContext).toContain('<notification');
       expect(flatContext).toContain('task.completed');
       expect(flatContext).toContain(taskId);
-      expect(flatContext).toContain('<output-file');
+      expect(flatContext).toContain('busy-state bg result');
     });
 
     it('IDLE × N: a GROUP of bg agents completes — the first notification launches one turn, the rest fold in', async () => {
@@ -229,7 +226,7 @@ describe('task notification → main agent (real Agent instance)', () => {
       for (const id of taskIds) expect(flatHistoryText).toContain(id);
       const notifications = ctx.context.history().filter((message) => message.origin?.kind === 'task');
       expect(notifications).toHaveLength(3);
-      expect(JSON.stringify(notifications).match(/<output-file/g)).toHaveLength(3);
+      expect(JSON.stringify(notifications).match(/<notification /g)).toHaveLength(3);
       expect(flatHistoryText).toContain('<notification');
     });
 
@@ -256,7 +253,7 @@ describe('task notification → main agent (real Agent instance)', () => {
       const flatHistoryText = JSON.stringify(model().requests().at(-1)!.view.messages);
       expect(flatHistoryText).toContain('<notification');
       expect(flatHistoryText).toContain(taskId);
-      expect(flatHistoryText).toContain('<output-file');
+      expect(flatHistoryText).toContain('post-turn bg result');
     });
   });
 
@@ -397,7 +394,6 @@ describe('task notification → main agent (real Agent instance)', () => {
             launches.push(started);
           },
         },
-        { fallbackMessage: () => lastUserMessage(loop.rawHistory()) },
       );
 
       await restoreTaskHistory(ctx, previousTasks);
@@ -411,8 +407,8 @@ describe('task notification → main agent (real Agent instance)', () => {
       expect(loop.snapshot().hasPendingRequests).toBe(false);
 
       const flatContext = JSON.stringify(ctx.contextData());
-      expect(flatContext).toContain('<output-file');
-      expect(flatContext).not.toContain('previous bash output');
+      expect(flatContext).toContain('<output-preview');
+      expect(flatContext).toContain('previous bash output');
       expect(flatContext).toContain('agent-prev0000');
       expect(flatContext).toContain('bash-prev0000');
       expect(flatContext).toMatch(/task\.completed/);

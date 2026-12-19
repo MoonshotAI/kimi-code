@@ -33,6 +33,7 @@ import {
   describeChanges,
   missingChanges,
   type ApprovalExpectation,
+  type Control,
   type ChangedLines,
   type TargetedToolExpectation,
   type TaskExpectation,
@@ -61,6 +62,7 @@ import {
   type ToolStatus,
   type WindowSize,
 } from '../support/verbs';
+import { mismatch, observe, ObservedMismatch, sameRows } from './observation';
 import { CastRecorder, recordMode, REPLAY_TYPES, SECOND_TERMINAL_CAST, type Recording } from '../support/replay';
 import { productEnv } from './environment';
 import { hasTaskAbove, lastEntryStopsTheTurn, mayRead, pinnedProvesSent, rowsSince, squash, taskDetails, TURN_STOPPED, WORKTREE_FORM_HINT, WORKTREE_FORM_TITLE, worktreeForm, worktreeLayer, worktreePanel, type WorktreeRow } from './tui-evidence';
@@ -182,7 +184,7 @@ const ACTIVITY = /^[\u{1F311}-\u{1F318}\u2800-\u28FF]/u;
 const READ_GROUP = /^Read(?:ing)? \d+ files?…?(?: · .*)?$/;
 const TOOL_CARD =
   /^(?:(?:Used|Using|Truncated) [A-Za-z][\w.-]*(?: \(.*\))?|Ran a command|Running a command|Read(?:ing)? \d+ files?…?|Collected your answers|Waiting for your input|Could not collect your input|Start(?:ed|ing) background question|(?:Waiting for (?:any )?background task|Waited for (?:a )?background task|Wait interrupted by new input|Wait timed out)(?: \([^)]*\))?|No background tasks running)(?: · .*)?$/;
-const MENTION_CHOICE = /^(?:│\s*)?(→ )?(\S+)\s{2,}([^\s│]+(?: [^\s│]+)*)\s*│?$/;
+const MENTION_CHOICE = /^│\s*(→ )?([^\s│]+)(?:\s{2,}([^\s│]+(?: [^\s│]+)*))?\s*│$/;
 const READ_GROUP_FILE = /^[├└]─ (.+?)(?: · (.+))?$/;
 const READ_GROUP_PENDING = 'reading…';
 const READ_GROUP_FAILED = 'failed';
@@ -337,7 +339,8 @@ const EFFORT_SEGMENT = /\[ ([^\]]+?) \]|(\S+)/g;
 const EFFORT_SET = 'Thinking set to ';
 const SUBAGENT_MODEL_COMMAND = '/secondary-model';
 const SUBAGENT_MODEL_PICKER = 'Select a secondary model (subagents)';
-const SUBAGENT_MODEL_SET = 'Secondary model set to ';
+const SUBAGENT_POOL_PICKER = 'Select a subagent model (replaces current pool)';
+const SUBAGENT_MODEL_SET = 'Subagents now run only on ';
 const PLUGINS_COMMAND = '/plugins';
 const PLUGINS_PANEL = 'Plugins';
 const PLUGINS_INSTALLED_HINT = 'Space toggle';
@@ -651,28 +654,32 @@ interface MentionChoice {
   readonly selected: boolean;
 }
 
-function showsPath(shown: string, path: string): boolean {
-  const full = `/${path}`;
-  if (shown === path) return true;
-  const named = full.lastIndexOf('/') + 2;
-  for (let end = full.length; end >= named; end -= 1) {
-    if (shown.endsWith(full.slice(0, end))) return true;
-  }
-  return false;
-}
-
-function mentionChoices(screen: Screen): readonly MentionChoice[] {
+export function mentionChoices(screen: Screen, floating: boolean): readonly MentionChoice[] | undefined {
   const lines = screen.viewport.map((row) => row.trim());
   const top = lines.findLastIndex((line, index) => EDITOR_TOP.test(line) && lines[index + 1]?.startsWith(EDITOR_PROMPT) === true);
   const bottom = lines.findIndex((line, index) => index > top && EDITOR_BOTTOM.test(line));
-  if (top < 0 || bottom < 0) return [];
-  const choices: MentionChoice[] = [];
-  for (const line of lines.slice(bottom + 1)) {
-    const choice = MENTION_CHOICE.exec(line);
-    if (choice?.[2] === undefined || choice[3] === undefined) break;
-    choices.push({ label: choice[2], path: choice[3], selected: choice[1] !== undefined });
+  if (top < 0 || bottom < 0) return undefined;
+
+  let rows: string[];
+  if (floating) {
+    if (!EDITOR_BOTTOM.test(lines[top - 1] ?? '')) return [];
+    const start = lines.findLastIndex((line, index) => index < top && EDITOR_TOP.test(line));
+    if (start < 0 || start === top - 2) return undefined;
+    rows = lines.slice(start + 1, top - 1);
+  } else {
+    rows = [];
+    for (const line of lines.slice(bottom + 1)) {
+      if (!line.startsWith('│')) break;
+      rows.push(line);
+    }
   }
-  return choices;
+  const choices: MentionChoice[] = [];
+  for (const line of rows) {
+    const match = MENTION_CHOICE.exec(line);
+    if (match?.[2] === undefined || (!floating && match[3] === undefined)) return undefined;
+    choices.push({ label: match[2], path: match[3] ?? match[2], selected: match[1] !== undefined });
+  }
+  return choices.length === 0 || choices.filter((choice) => choice.selected).length === 1 ? choices : undefined;
 }
 
 function showsAddDirChoice(screen: Screen, path: string): boolean {
@@ -1137,7 +1144,7 @@ function groupsOf(lines: readonly string[]): string[][] {
 }
 
 function modelPicker(screen: Screen, title = MODEL_PICKER): ModelPicker | undefined {
-  const region = pickerRegion(screen, (line) => line.startsWith(title));
+  const region = pickerRegion(screen, (line) => line.startsWith(title) || (title === SUBAGENT_MODEL_PICKER && line.startsWith(SUBAGENT_POOL_PICKER)));
   const rows = groupsOf(region ?? []).find((group) => group.some((line) => line.startsWith(PICKER_CURSOR)));
   if (rows === undefined) return undefined;
   const items = rows.map((line) => ({ cursor: line.startsWith(PICKER_CURSOR), match: MODEL_PICKER_ROW.exec(line) }));
@@ -1178,7 +1185,7 @@ function effortPicker(screen: Screen): EffortPicker | undefined {
   return active === undefined ? undefined : { efforts: segments.map((segment) => segment.effort), active };
 }
 
-function switchNotices(screen: Screen): string[] {
+export function switchNotices(screen: Screen): string[] {
   return [...screen.transcript, ...screen.status].map((row) => row.trim()).filter((row) => SWITCH_NOTICES.some((prefix) => row.startsWith(prefix)));
 }
 
@@ -1317,10 +1324,18 @@ function noGroups(): boolean {
 
 const PLAIN_VIEW: ReadingView = { isGroup: noGroups, whole: (shown) => Promise.resolve(shown) };
 
-function markedHeads(screen: Screen): string[] {
+export function markedHeads(screen: Screen): string[] {
   return blocksOf(screen)
     .filter((block) => block.mark === DONE_MARK)
     .map((block) => block.head);
+}
+
+export function expandedGroup(marked: ReadonlySet<string>): IsGroup {
+  return block => block.mark === DONE_MARK && isGroupTitle(block.head) && !marked.has(block.head);
+}
+
+export function toolGroupsFolded(screen: Screen, isGroup: IsGroup): boolean {
+  return screen.input !== 'none' && screen.transcript.some(row => row.trim() !== '') && !blocksOf(screen).some(isGroup);
 }
 
 function shownGroups(blocks: readonly Block[], isGroup: IsGroup): ShownGroup[] {
@@ -1546,6 +1561,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   private received = 0;
   private readonly kitty: boolean;
   private readonly fullscreen: boolean;
+  private readonly floatingMenu: boolean;
   private readonly models: readonly string[];
   private readonly clipboard: string | undefined;
   private readonly account: KimiAccount | undefined;
@@ -1569,7 +1585,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     pty: IPty,
     networkLog: string,
     exitMarker: string | undefined,
-    { workspace, lastPrompt, size, kitty, fullscreen, models, clipboard, account, browser, terminalLagMs, cast, castFile }: {
+    { workspace, lastPrompt, size, kitty, fullscreen, floatingMenu, models, clipboard, account, browser, terminalLagMs, cast, castFile }: {
       readonly cast: CastRecorder | undefined;
       readonly castFile: string;
       readonly workspace: string;
@@ -1577,6 +1593,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       readonly size: WindowSize;
       readonly kitty: boolean;
       readonly fullscreen: boolean;
+      readonly floatingMenu: boolean;
       readonly models: readonly string[];
       readonly clipboard: string | undefined;
       readonly account: KimiAccount | undefined;
@@ -1593,6 +1610,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     this.browser = browser;
     this.kitty = kitty;
     this.fullscreen = fullscreen;
+    this.floatingMenu = floatingMenu;
     this.size = size;
     this.terminal.resize(TERMINAL_SIZES[size].columns, TERMINAL_SIZES[size].rows);
     this.networkLog = networkLog;
@@ -1804,7 +1822,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     await this.closeSessionPicker();
   }
 
-  async expectSessions(titles: readonly string[]): Promise<void> {
+  async expectSessions(titles: readonly string[], control?: Control<readonly string[]>): Promise<void> {
     const deadline = Date.now() + TIMEOUTS.server;
     for (;;) {
       const cards = await this.openSessionPicker('expectSessions()');
@@ -1819,6 +1837,9 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       }
       const mismatch = sessionMismatch(titles, cards.map((card) => card.title));
       if (mismatch === undefined) return;
+      if (control && !sessionMismatch(control.against, mismatch.listed)) {
+        throw new ObservedMismatch(this.failure(`expectSessions() wanted /sessions to list ${JSON.stringify(mismatch.wanted)}, but it listed ${JSON.stringify(mismatch.listed)}.`, shown).message);
+      }
       if (Date.now() >= deadline) {
         const { wanted, listed } = mismatch;
         throw this.failure(`expectSessions() wanted /sessions to list ${JSON.stringify(wanted)}, but it still listed ${JSON.stringify(listed)} after ${TIMEOUTS.server} ms.`, shown);
@@ -2188,22 +2209,25 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       );
     }
     const name = path.slice(path.lastIndexOf('/') + 1);
-    const names = (choice: MentionChoice): boolean => choice.label === name && showsPath(choice.path, path);
+    const menu = (current: Screen) => mentionChoices(current, this.floatingMenu);
+    const names = (choice: MentionChoice): boolean => choice.label === name && choice.path.replaceAll('\\', '/') === path;
     for (const key of `@${name}`) this.write(key);
     let offered: readonly MentionChoice[];
     try {
       offered = await this.wait(`the @ menu to offer ${JSON.stringify(path)}`, (current) => {
         if (composerText(current) !== `@${name}`) return undefined;
-        const choices = mentionChoices(current);
-        return choices.some(names) ? choices : undefined;
+        const choices = menu(current);
+        return choices?.some(names) ? choices : undefined;
       });
     } catch (error) {
       if (!(error instanceof Error && error.cause instanceof WaitTimeoutError) || error.cause.cause !== undefined || this.exitCode() !== undefined) throw error;
       const current = await this.readPainted();
       if (!this.turnOver(current) || composerText(current) !== `@${name}` || this.exitCode() !== undefined) throw error;
-      offered = mentionChoices(current);
+      const choices = menu(current);
+      if (choices === undefined) throw this.failure('mention() could not identify the file menu and a unique cursor.', current);
+      offered = choices;
       if (!offered.some(names)) {
-        throw this.failure(`mention() typed @${name}, but the @ menu does not offer ${JSON.stringify(path)} once. It offers: ${JSON.stringify(offered)}.`, current);
+        throw this.failure(`mention() typed @${name}, but the @ menu does not offer ${JSON.stringify(path)} once. ${offered.length === 0 ? 'No file menu is visible.' : `It offers: ${JSON.stringify(offered)}.`}`, current);
       }
     }
     const target = offered.findIndex(names);
@@ -2213,12 +2237,12 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     const selected = offered.findIndex((choice) => choice.selected);
     const step = target > selected ? KEYS.down : KEYS.up;
     for (let moves = Math.abs(target - selected); moves > 0; moves -= 1) this.write(step);
-    await this.wait(`${JSON.stringify(name)} to be selected in the @ menu`, (current) => (mentionChoices(current).find(names)?.selected === true ? true : undefined));
+    await this.wait(`${JSON.stringify(name)} to be selected in the @ menu`, (current) => (menu(current)?.find(names)?.selected === true ? true : undefined));
     this.write(KEYS.complete);
     let held: string | undefined;
     const picked = await this.wait(`the input box to hold the mention of ${JSON.stringify(path)}`, (current) => {
       held = composerText(current);
-      return held?.startsWith('@') === true && !mentionChoices(current).some(names) ? held : undefined;
+      return held?.startsWith('@') === true && menu(current)?.length === 0 ? held : undefined;
     });
     if (picked !== `@${path}`) {
       throw this.failure(`mention() picked ${JSON.stringify(name)} in the @ menu, but the input box holds ${JSON.stringify(held)} instead of ${JSON.stringify(`@${path}`)}.`, await this.read());
@@ -2525,18 +2549,23 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       );
     }
     this.write(KEYS.up);
+    let readable = false;
     try {
       this.recalled = await until(
         'an earlier prompt to appear in the input box',
         async () => {
+          readable = false;
           const now = composerText(await this.read());
+          readable = now === before;
           return now !== undefined && now !== '' && now !== before ? now : undefined;
         },
         { timeoutMs: TIMEOUTS.wait },
       );
     } catch (cause) {
-      if (!(cause instanceof WaitTimeoutError)) throw cause;
-      throw this.failure('recallPrevious() found no earlier prompt: the input box did not change.', await this.read());
+      if (!(cause instanceof WaitTimeoutError) || cause.cause !== undefined) throw cause;
+      const screen = await this.read();
+      if (!readable || this.exitCode() !== undefined || composerText(screen) !== before) throw cause;
+      throw new ObservedMismatch(this.failure('recallPrevious() found no earlier prompt: the input box did not change.', screen).message, { cause });
     }
   }
 
@@ -2642,24 +2671,25 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     if (settled.found === 'refused') throw this.failure('background() found no running command to move to the background.', await this.read());
   }
 
-  async expectTodos(todos: readonly TodoItem[]): Promise<void> {
+  async expectTodos(todos: readonly TodoItem[], control?: Control<readonly TodoItem[]>): Promise<void> {
     if (this.fullscreen) {
-      await this.inExpandedView(() => this.checkTodos(todos));
+      await this.inExpandedView(() => this.checkTodos(todos, control));
       return;
     }
-    await this.checkTodos(todos);
+    await this.checkTodos(todos, control);
   }
 
-  private async checkTodos(todos: readonly TodoItem[]): Promise<void> {
+  private async checkTodos(todos: readonly TodoItem[], control?: Control<readonly TodoItem[]>): Promise<void> {
     const wanted = JSON.stringify(todos.map(({ title, status }) => `${TUI_TODO_MARK[status]} ${title}`));
     const settled = await this.settleConversation(describeTodos(todos), (screen) => (JSON.stringify(todosShown(screen)) === wanted ? true : undefined));
     if ('found' in settled) return;
     const shown = todosShown(settled.over);
     const got = shown === null ? 'the latest to-do card shows no items' : shown.length === 0 ? 'the conversation shows no to-do list' : `the latest to-do card shows:\n${shown.join('\n')}`;
-    throw this.failure(`expectTodos() wanted ${describeTodos(todos)}, but ${got}`, settled.over);
+    const expected = control?.against.map(({ title, status }) => `${TUI_TODO_MARK[status]} ${title}`);
+    throw mismatch(this.failure(`expectTodos() wanted ${describeTodos(todos)}, but ${got}`, settled.over).message, !!expected && !!shown && sameRows(shown, expected));
   }
 
-  async expectTask({ description, status, output }: TaskExpectation): Promise<void> {
+  async expectTask({ description, status, output }: TaskExpectation, control?: Control<readonly string[]>): Promise<void> {
     const screen = await this.read();
     if (showsQuestion(screen)) throw this.failure(`expectTask() cannot open the task browser: ${QUESTION_PENDING}.`, screen);
     if (showsApproval(screen)) throw this.failure('expectTask() cannot open the task browser while an approval is pending; answer it with approve() or reject() first.', screen);
@@ -2680,7 +2710,8 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       throw this.failure(`expectTask() found ${JSON.stringify(description)} ${browser.status ?? 'without a status'}, not ${TUI_TASK_STATUS[status]}.`, shown);
     }
     if (output !== undefined && !browser.output.includes(output)) {
-      throw this.failure(`expectTask() found ${JSON.stringify(description)}, but its output has no line ${JSON.stringify(output)}; it shows:\n${browser.output.join('\n')}`, shown);
+      const error = this.failure(`expectTask() found ${JSON.stringify(description)}, but its output has no line ${JSON.stringify(output)}; it shows:\n${browser.output.join('\n')}`, shown);
+      throw mismatch(error.message, !!control && sameRows(browser.output, control.against));
     }
   }
 
@@ -2842,26 +2873,20 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     );
   }
 
-  async expectPlanReview(text: string): Promise<void> {
+  async expectPlanReview(text: string, control?: Control<readonly string[]>): Promise<void> {
     await this.pendingPlanReview('expectPlanReview()');
-    let plan: string[] = [];
-    try {
-      await until(
-        `the plan review to show ${JSON.stringify(text)}`,
-        async () => {
-          const screen = await this.read();
-          plan = shownPlan(screen);
-          return showsPlanReview(screen) && squash(plan.join(' ')).includes(squash(text)) ? true : undefined;
-        },
-        { timeoutMs: TIMEOUTS.wait },
-      );
-    } catch (cause) {
-      if (!(cause instanceof WaitTimeoutError)) throw cause;
-      throw this.failure(
+    await observe(`the plan review to show ${JSON.stringify(text)}`, {
+      read: async () => {
+        const screen = await this.read();
+        return showsPlanReview(screen) ? shownPlan(screen) : undefined;
+      },
+      matches: plan => squash(plan.join(' ')).includes(squash(text)),
+      alternative: control && (plan => control.against.every(line => squash(plan.join(' ')).includes(squash(line)))),
+      difference: async plan => this.failure(
         `expectPlanReview() found the plan review, but the plan above it does not show ${JSON.stringify(text)}. The plan shows:\n${plan.length === 0 ? '(no plan box on screen)' : plan.join('\n')}`,
         await this.read(),
-      );
-    }
+      ).message,
+    });
   }
 
   async answer(option: string): Promise<void> {
@@ -2964,6 +2989,10 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     this.write(paste(SUBAGENT_MODEL_COMMAND));
     this.write(KEYS.enter);
     let picker = await this.wait('the subagent model picker to open', (current) => modelPicker(current, SUBAGENT_MODEL_PICKER));
+    if (picker.names.indexOf(name) !== picker.names.lastIndexOf(name)) {
+      this.write(KEYS.escape);
+      throw this.failure(`setSubagentModel() found more than one model named ${JSON.stringify(name)}.`, screen);
+    }
     if (picker.current === name || !picker.names.includes(name)) {
       this.write(KEYS.escape);
       await this.wait('the subagent model picker to close', (current) => (current.input === 'editor' && modelPicker(current, SUBAGENT_MODEL_PICKER) === undefined ? true : undefined));
@@ -3601,11 +3630,11 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     let markedWhole = false;
     let unfolded = false;
     const view: ReadingView = {
-      isGroup: (block) => block.mark === DONE_MARK && isGroupTitle(block.head) && !marked.has(block.head),
+      isGroup: expandedGroup(marked),
       whole: async (shown, reached) => {
         if (reached(shown) && settledBefore) return shown;
         if (!markedWhole) {
-          await this.toggleDetails('the tool calls to fold for a look at the whole transcript', shown);
+          await this.toggleDetails('the tool calls to fold for a look at the whole transcript', shown, view.isGroup);
           unfolded = false;
           for (const head of markedHeads(await this.readAcrossPages(await this.read(), reached))) marked.add(head);
           markedWhole = true;
@@ -3618,21 +3647,31 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     await this.toggleDetails('the folded tool calls to unfold', collapsed);
     unfolded = true;
     const folded = async (): Promise<void> => {
-      if (unfolded) await this.toggleDetails('the tool calls to fold again', await this.read());
+      if (unfolded) await this.toggleDetails('the tool calls to fold again', await this.read(), view.isGroup);
     };
     let result: T;
     try {
       result = await use(view);
     } catch (error) {
-      await folded().catch(() => undefined);
+      try {
+        await folded();
+      } catch (cleanup) {
+        throw new AggregateError([error, cleanup], 'The action failed and tool details could not be folded again.', { cause: cleanup });
+      }
       throw error;
     }
     await folded();
     return result;
   }
 
-  private async toggleDetails(label: string, shown: Screen): Promise<void> {
-    await this.pressAndSettle(KEYS.toggleDetails, label, shown, (screen) => rowsAfterLatestUserMessage(screen).join('\n'), this.turnOver(shown));
+  private async toggleDetails(label: string, shown: Screen, folding?: IsGroup): Promise<void> {
+    const idle = this.turnOver(shown);
+    if (folding && !idle && blocksOf(shown).some(folding)) {
+      this.write(KEYS.toggleDetails);
+      await this.wait(label, screen => toolGroupsFolded(screen, folding) ? true : undefined);
+      return;
+    }
+    await this.pressAndSettle(KEYS.toggleDetails, label, shown, (screen) => rowsAfterLatestUserMessage(screen).join('\n'), idle);
   }
 
   private async pressAndSettle(key: string, label: string, shown: Screen, rowsOf: (screen: Screen) => string, idle: boolean): Promise<Screen | undefined> {
@@ -4103,7 +4142,7 @@ export async function startTui({ home, reopen, variant, workspaceTrust, kimiAcco
   }
   const flagged = modelFlag(cliArgs);
   const models = [...(reopen?.state.models ?? []), ...(flagged === undefined ? [] : [flagged]), ...(configuredModel === undefined ? [] : [configuredModel])];
-  const driver = new TuiDriver(pty, networkLog, exitMarker, { workspace: home.workspace, lastPrompt: reopen?.lastPrompt, size, kitty: variant === 'kitty-keyboard', fullscreen: variant !== 'regular', models, clipboard: clipboard?.file, account: kimiAccount, browser, terminalLagMs, cast, castFile: join(home.root, secondTerminal ? SECOND_TERMINAL_CAST : `tui-${launch}.cast`) });
+  const driver = new TuiDriver(pty, networkLog, exitMarker, { workspace: home.workspace, lastPrompt: reopen?.lastPrompt, size, kitty: variant === 'kitty-keyboard', fullscreen: variant !== 'regular', floatingMenu: variant === 'dom', models, clipboard: clipboard?.file, account: kimiAccount, browser, terminalLagMs, cast, castFile: join(home.root, secondTerminal ? SECOND_TERMINAL_CAST : `tui-${launch}.cast`) });
   try {
     await driver.ready(reopen === undefined ? workspaceTrust : undefined, typeof reopen?.relaunch === 'object' ? reopen.relaunch.pick : undefined, reopen === undefined ? kimiCliMigration : undefined);
   } catch (error) {

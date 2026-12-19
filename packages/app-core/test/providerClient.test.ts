@@ -246,6 +246,27 @@ describe('DaemonKimiWebApi.updateProvider', () => {
   });
 });
 
+describe('DaemonKimiWebApi provider registries', () => {
+  it('maps the registry a provider belongs to', async () => {
+    const registry = { id: 'corp', url: 'https://corp.example.test/api.json', excluded: ['corp-b'] };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(envelope({ ...wireProvider, registry })));
+
+    const result = await makeApi().getProvider('my-openai');
+    expect(result.registry).toEqual(registry);
+  });
+
+  it('DELETEs a provider registry by encoded id', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await makeApi().deleteProviderRegistry('corp example');
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('http://test.local/api/v1/provider_registries/corp%20example');
+    expect(init.method).toBe('DELETE');
+  });
+});
+
 describe('DaemonKimiWebApi.deleteProvider', () => {
   it('treats a bare 204 (empty body) as a plain delete', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));

@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch, type Ref } from 'vue';
 import { STORAGE_KEYS, safeGetJson, safeSetJson } from '@moonshot-ai/app-core/lib';
 import type { TextFieldLike } from '@moonshot-ai/app-composer/runtime';
 import { composerSnapshotDocument, docToText, parseComposerSnapshot, type ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
+import { getDraftPromotion } from '../client/draftPromotion';
 
 const MAX_HISTORY = 100;
 const MAX_HISTORY_BYTES = 1024 * 1024;
@@ -11,6 +12,7 @@ export interface InputHistoryDeps {
   text: Ref<string>;
   editorRef: Ref<TextFieldLike | null>;
   sessionId: () => string | undefined;
+  workspaceId?: () => string | undefined;
   hasAttachments?: () => boolean;
   getSnapshot?: () => ComposerDocumentSnapshot | undefined;
   onRecall?: (text: string, snapshot: ComposerDocumentSnapshot | undefined, sessionId: string | undefined) => void;
@@ -64,6 +66,42 @@ function loadMap(sessionId: string | undefined): Record<string, InputHistoryEntr
   return {};
 }
 
+function appendEntry(list: InputHistoryEntry[], entry: InputHistoryEntry): InputHistoryEntry[] {
+  if (JSON.stringify(list.at(-1)) === JSON.stringify(entry)) return list;
+  const next = [...list, entry];
+  return next.length > MAX_HISTORY ? next.slice(-MAX_HISTORY) : next;
+}
+
+const DRAFT_WITHOUT_WORKSPACE = '';
+const draftEntriesByWorkspace = new Map<string, InputHistoryEntry[]>();
+
+export function settleDraftInputHistory(
+  activeSessionId: string | undefined,
+  draft?: { workspaceId?: string; starting?: boolean },
+): void {
+  if (!activeSessionId) {
+    if (draft?.starting !== true && draft?.workspaceId !== undefined) {
+      draftEntriesByWorkspace.delete(draft.workspaceId);
+    }
+    return;
+  }
+  if (draftEntriesByWorkspace.size === 0) return;
+  const promotion = getDraftPromotion();
+  if (promotion?.sessionId !== activeSessionId) {
+    if (draft?.starting !== true) draftEntriesByWorkspace.clear();
+    return;
+  }
+  const entries = [
+    ...(draftEntriesByWorkspace.get(DRAFT_WITHOUT_WORKSPACE) ?? []),
+    ...(draftEntriesByWorkspace.get(promotion.workspaceId) ?? []),
+  ];
+  draftEntriesByWorkspace.delete(DRAFT_WITHOUT_WORKSPACE);
+  draftEntriesByWorkspace.delete(promotion.workspaceId);
+  if (entries.length === 0) return;
+  const { [activeSessionId]: previous = [], ...others } = loadMap(activeSessionId);
+  safeSetJson(STORAGE_KEYS.inputHistory, boundedHistory({ ...others, [activeSessionId]: entries.reduce(appendEntry, previous) }));
+}
+
 export function forgetInputHistory(sid: string): void {
   const map = loadMap(sid);
   if (!(sid in map)) return;
@@ -84,7 +122,6 @@ export function useInputHistory(deps: InputHistoryDeps) {
   function push(entry: string, snapshot?: ComposerDocumentSnapshot): void {
     const sid = sessionId();
     resetBrowsing();
-    if (!sid) return;
     const trimmed = entry.trim();
     if (!trimmed && (snapshot?.attachmentOrder.length ?? 0) === 0) return;
     const compact = snapshot === undefined ? undefined : { ...snapshot, attachments: snapshot.attachments.map(entry => {
@@ -93,13 +130,17 @@ export function useInputHistory(deps: InputHistoryDeps) {
     }) };
     const parsed = compact === undefined ? null : parseComposerSnapshot(compact);
     const stored: InputHistoryEntry = parsed === null ? trimmed : { text: trimmed, snapshot: parsed };
+    if (!sid) {
+      const workspaceId = deps.workspaceId?.() ?? DRAFT_WITHOUT_WORKSPACE;
+      draftEntriesByWorkspace.set(workspaceId, appendEntry(draftEntriesByWorkspace.get(workspaceId) ?? [], stored));
+      return;
+    }
     const persisted = loadMap(sid);
     const list = persisted[sid] ?? historyMap.value[sid] ?? [];
-    if (JSON.stringify(list.at(-1)) === JSON.stringify(stored)) return;
-    const next = [...list, stored];
-    const capped = next.length > MAX_HISTORY ? next.slice(-MAX_HISTORY) : next;
+    const next = appendEntry(list, stored);
+    if (next === list) return;
     const { [sid]: _previous, ...others } = persisted;
-    historyMap.value = boundedHistory({ ...others, [sid]: capped });
+    historyMap.value = boundedHistory({ ...others, [sid]: next });
     safeSetJson(STORAGE_KEYS.inputHistory, historyMap.value);
   }
 
@@ -176,7 +217,8 @@ export function useInputHistory(deps: InputHistoryDeps) {
     return currentList.value.length > 0;
   }
 
-  watch(sessionId, () => {
+  watch(sessionId, (sid) => {
+    if (sid) historyMap.value = boundedHistory(loadMap(sid));
     if (historyIndex !== -1) {
       historyIndex = -1;
       applyHistoryText(draftBeforeHistory);

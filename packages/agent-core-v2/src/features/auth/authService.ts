@@ -938,6 +938,7 @@ export class AuthSummaryService implements IAuthSummaryService {
         model,
         provider,
         providerName,
+        registry: this.providerService.getProviderRegistry(provider?.registry),
       });
       if (auth.apiKey !== undefined) return;
       if (auth.aws !== undefined) return;

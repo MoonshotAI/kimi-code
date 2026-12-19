@@ -783,6 +783,63 @@ describe('follow()', () => {
     expect(s.controller.state.following).toBe(true);
   });
 
+  it('slides a row appended after a smooth follow into view from where the previous rows stood', () => {
+    const s = setup();
+    s.controller.follow({ smooth: true });
+    s.frame();
+    const anchor = s.rowEl('r11');
+    const before = s.visualTop(anchor);
+    s.insertRows(12, textRows(1, 120, 'sent'));
+    s.flushResize();
+    expect(s.visualTop(anchor)).toBe(before);
+    const start = s.scrollTop;
+    const tops: number[] = [];
+    for (let i = 0; i < 40 && s.hasPendingFrame(); i++) {
+      s.frame();
+      tops.push(s.scrollTop);
+    }
+    expect(tops).toEqual(tops.toSorted((a, b) => a - b));
+    expect(tops.some(top => top > start + 1 && top < s.maxTop - 1)).toBe(true);
+    expect(s.distanceFromBottom()).toBeLessThan(1);
+    expect(s.controller.state.following).toBe(true);
+  });
+
+  it('keeps the previous rows in place when content above grows as the appended row arrives', () => {
+    const s = setup();
+    s.controller.follow({ smooth: true });
+    s.frame();
+    const anchor = s.rowEl('r11');
+    const before = s.visualTop(anchor);
+    s.insertRows(12, textRows(1, 120, 'sent'));
+    s.setBlockHeight('r0', 'head', 1800);
+    s.flushResize();
+    expect(s.visualTop(anchor)).toBe(before);
+    for (let i = 0; i < 40 && s.hasPendingFrame(); i++) s.frame();
+    expect(s.distanceFromBottom()).toBeLessThan(1);
+    expect(s.controller.state.following).toBe(true);
+  });
+
+  it('jumps to a row appended after a smooth follow when reduced motion is preferred', () => {
+    const s = setup();
+    s.reducedMotion = true;
+    s.controller.follow({ smooth: true });
+    s.insertRows(12, textRows(1, 120, 'sent'));
+    s.flushResize();
+    expect(s.distanceFromBottom()).toBe(0);
+  });
+
+  it('pins rows appended after the first slide to the bottom at once', () => {
+    const s = setup();
+    s.controller.follow({ smooth: true });
+    s.frame();
+    s.insertRows(12, textRows(1, 120, 'sent'));
+    s.flushResize();
+    for (let i = 0; i < 40 && s.hasPendingFrame(); i++) s.frame();
+    s.insertRows(13, textRows(1, 200, 'reply'));
+    s.flushResize();
+    expect(s.distanceFromBottom()).toBe(0);
+  });
+
   it('jumps immediately without smooth', () => {
     const s = setup();
     scrollUserTo(s, 500);

@@ -445,3 +445,215 @@ describe('MobileSettingsSheet enterprise workspace behavior', () => {
     expect(el.querySelectorAll('.mobile-ws-row')).toHaveLength(4);
   });
 });
+
+describe('mobile settings appearance cards', () => {
+  it('renders three theme preview cards and emits the picked scheme', async () => {
+    host = document.createElement('div');
+    document.body.append(host);
+    const open = ref(true);
+    const onSetColorScheme = vi.fn();
+    app = createApp({
+      render: () =>
+        h(MobileSettingsSheet, {
+          modelValue: open.value,
+          'onUpdate:modelValue': (v: boolean) => {
+            open.value = v;
+          },
+          status: baseStatus,
+          colorScheme: 'dark',
+          onSetColorScheme,
+        }),
+    });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.use(clientPinia);
+    app.provide(IconResolverKey, (name: string) =>
+      defineComponent({
+        setup: () => () => h('svg', { 'data-icon': name }),
+      }),
+    );
+    app.mount(host);
+    await nextTick();
+    await nextTick();
+
+    const row = [...document.querySelectorAll<HTMLButtonElement>('.pref-line-btn')].find((btn) =>
+      btn.textContent?.includes('外观'),
+    );
+    expect(row).toBeDefined();
+    row!.click();
+    await nextTick();
+
+    const cards = [...document.querySelectorAll<HTMLButtonElement>('.pref-scheme-card')];
+    expect(cards).toHaveLength(3);
+    expect(cards.map((c) => c.textContent?.trim())).toEqual(['月之亮面', '月之暗面', '跟随系统']);
+    expect(cards[1]?.classList.contains('on')).toBe(true);
+    expect(cards[1]?.getAttribute('aria-checked')).toBe('true');
+    expect(cards[0]?.classList.contains('on')).toBe(false);
+
+    cards[0]!.click();
+    expect(onSetColorScheme).toHaveBeenCalledExactlyOnceWith('light');
+  });
+});
+
+describe('mobile settings conversation subpage and version footer', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function mountMainSettings(): void {
+    host = document.createElement('div');
+    document.body.append(host);
+    const open = ref(true);
+    app = createApp({
+      render: () =>
+        h(MobileSettingsSheet, {
+          modelValue: open.value,
+          'onUpdate:modelValue': (v: boolean) => {
+            open.value = v;
+          },
+          status: baseStatus,
+        }),
+    });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.use(clientPinia);
+    app.provide(IconResolverKey, (name: string) =>
+      defineComponent({
+        setup: () => () => h('svg', { 'data-icon': name }),
+      }),
+    );
+    app.mount(host);
+  }
+
+  it('groups the four conversation settings into a Chats subpage and walks back step by step', async () => {
+    mountMainSettings();
+    await nextTick();
+    await nextTick();
+
+    const home = document.querySelector<HTMLElement>('.pref-home')!;
+    const entry = home.querySelector<HTMLButtonElement>('.pref-conversation-entry');
+    expect(entry).not.toBeNull();
+    const card = entry!.closest('.pref-card');
+    expect(card).not.toBeNull();
+    expect(card!.textContent).not.toContain('外观');
+    expect(card!.textContent).not.toContain('语言');
+    expect(home.querySelector('.pref-conversation-sub')).toBeNull();
+
+    entry!.click();
+    await nextTick();
+    await nextTick();
+
+    const sub = document.querySelector<HTMLElement>('.pref-conversation-sub');
+    expect(sub).not.toBeNull();
+    const text = sub!.textContent || '';
+    for (const label of ['消息自动折叠', '工具调用汇总', '运行中发送消息', '标签页标题']) {
+      expect(text).toContain(label);
+    }
+
+    const runningBtn = [...sub!.querySelectorAll<HTMLButtonElement>('button.pref-line-btn')].find((b) =>
+      b.textContent?.includes('运行中发送消息'),
+    );
+    expect(runningBtn).toBeDefined();
+    runningBtn!.click();
+    await nextTick();
+    expect(document.querySelector('.pref-conversation-sub')).toBeNull();
+    expect(document.querySelector('.pref-radio-list')).not.toBeNull();
+
+    document.querySelector<HTMLButtonElement>('.sheet-back')!.click();
+    await nextTick();
+    expect(document.querySelector('.pref-conversation-sub')).not.toBeNull();
+
+    document.querySelector<HTMLButtonElement>('.sheet-back')!.click();
+    await nextTick();
+    expect(document.querySelector('.pref-conversation-sub')).toBeNull();
+    expect(document.querySelector<HTMLElement>('.pref-home')!.style.display).not.toBe('none');
+  });
+
+  it('shows only the version number in the footer without commit information', async () => {
+    vi.stubGlobal('__KIMI_COMMIT_SHA__', 'cafebabe1234');
+    mountMainSettings();
+    await nextTick();
+    await nextTick();
+
+    const ver = document.querySelector('.m-pref-version');
+    expect(ver).not.toBeNull();
+    expect(ver!.querySelector('.m-pref-ver-num')?.textContent?.trim()).toBeTruthy();
+    expect(ver!.querySelector('.m-pref-ver-sha')).toBeNull();
+  });
+});
+
+describe('mobile settings static profile header', () => {
+  it('does not make the signed-in profile row clickable to an account detail page', async () => {
+    host = document.createElement('div');
+    document.body.append(host);
+    const open = ref(true);
+    app = createApp({
+      render: () =>
+        h(MobileSettingsSheet, {
+          modelValue: open.value,
+          'onUpdate:modelValue': (v: boolean) => {
+            open.value = v;
+          },
+          status: baseStatus,
+          managedProviderStatus: 'authenticated',
+          managedUserInfo: baseUserInfo,
+        }),
+    });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.use(clientPinia);
+    app.provide(IconResolverKey, (name: string) =>
+      defineComponent({
+        setup: () => () => h('svg', { 'data-icon': name }),
+      }),
+    );
+    app.mount(host);
+    await nextTick();
+    await nextTick();
+
+    const card = document.querySelector<HTMLElement>('.pref-card.pref-acct')!;
+    const row = card.querySelector<HTMLElement>('.pref-acct-row')!;
+    expect(row).not.toBeNull();
+    expect(row.tagName).not.toBe('BUTTON');
+    expect(row.textContent).toContain('Alice');
+    expect(row.querySelector('.pref-chev')).toBeNull();
+
+    row.click();
+    await nextTick();
+
+    const home = document.querySelector<HTMLElement>('.pref-home')!;
+    expect(home.style.display).not.toBe('none');
+  });
+});
+
+describe('MobileSettingsSheet workspace switcher entry', () => {
+  it('opens the workspace switcher from the settings home entry when the user belongs to a business workspace', async () => {
+    mockManagedWorkspaces.value = [personalWorkspace, businessWorkspace];
+    mockSwitchManagedWorkspace.mockResolvedValueOnce({ ok: true });
+
+    const { el } = mountMobileSettingsSheet('zh');
+    await nextTick();
+    await nextTick();
+
+    const home = el.querySelector<HTMLElement>('.pref-home')!;
+    expect(home.style.display).toBe('');
+
+    const entry = home.querySelector<HTMLButtonElement>('.pref-workspace-entry');
+    if (!entry) throw new Error('Expected a reachable workspace entry on the settings home page for business workspaces');
+    expect(entry.textContent?.trim()).toContain('工作空间');
+
+    entry.click();
+    await nextTick();
+
+    expect(home.style.display).toBe('none');
+
+    const workspaceRows = [...el.querySelectorAll<HTMLButtonElement>('.mobile-ws-row')];
+    const businessRow = workspaceRows.find((row) => row.textContent?.includes('Acme Studio'));
+    if (!businessRow) throw new Error('Expected business workspace row in the opened workspace subpage');
+    businessRow.click();
+    await Promise.resolve();
+    await nextTick();
+
+    expect(mockSwitchManagedWorkspace).toHaveBeenCalledExactlyOnceWith(
+      { kind: 'business', businessId: 'biz_acme_991' },
+      'Acme Studio',
+    );
+  });
+});

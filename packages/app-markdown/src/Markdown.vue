@@ -13,7 +13,7 @@ import { MarkdownRender, enableKatex, enableMermaid, languageMap } from 'markstr
 import { ensureMarkdownWorkers } from './lib/markdownWorkers';
 import { useIsDark } from '@moonshot-ai/app-core/composables';
 import { HistoryStateKey, OpenFileLinkKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, PinScrollKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
-import { fileUrlPath, isAbsoluteLocalPath } from '@moonshot-ai/app-core/lib';
+import { fileUrlPath, hasDesktopBridge, isAbsoluteLocalPath } from '@moonshot-ai/app-core/lib';
 import { classifyMentionHref, decodeSessionMention, decodeSkillMention, mentionActionLine, mentionActionPath, mentionActionSuffix, unescapeLinkDest, unescapeRenderedLinkText } from '@moonshot-ai/app-composer/model';
 import { mentionHrefToPath, mentionIconSvg, truncateMentionName } from '@moonshot-ai/app-composer/features/mention';
 import { collectFilePathAliases, findFilePathLinks, isRelativeLinkCandidate, type FilePathResolution } from './lib/filePathLinks';
@@ -198,10 +198,21 @@ const allowBatchRender = computed(() => !props.streaming && !historyState);
 const resolvedImages = reactive(new Map<string, string>(imageKey ? imageCache?.get(imageKey, props.text) : undefined));
 const pendingImages = new Set<string>();
 const staleImages = new Set<string>();
-const blobImageUrls = new Map<string, string>();
-provide(MarkdownImageUrlsKey, (src) => blobImageUrls.get(src));
 
 const images = computed(() => imageSources(markdownBody.value));
+
+function isDirectImage(url: string): boolean {
+  return url.startsWith('blob:') || /^data:image\/(?:png|gif|jpe?g|webp|avif|bmp);base64,/i.test(url);
+}
+
+provide(MarkdownImageUrlsKey, (token) => {
+  const index = pendingImageIndex(token);
+  if (index === null) return;
+  const original = images.value[index]?.src;
+  if (!original || !isLocalImageSrc(original)) return;
+  const url = resolvedImages.get(original);
+  if (url && isDirectImage(url)) return { url, path: localImagePath(original) };
+});
 
 function isLocalImageSrc(src: string): boolean {
   return !/^(https?:|data:|blob:)/i.test(src);
@@ -238,7 +249,7 @@ function queueImageResolution(): void {
         resolvedImages.set(src, '');
       })
       .finally(() => {
-        pendingImages.delete(src);
+        if (epoch === imageResolutionEpoch) pendingImages.delete(src);
       });
   }
 }
@@ -255,18 +266,13 @@ watch(resolveImageFn, () => {
 function rewriteImageSrcs(text: string): string {
   const resolveImage = resolveImageFn.value;
   if (!resolveImage) return text;
-  const sub = (src: string): string | null => {
+  const sub = (src: string, index: number): string | null => {
     if (!isLocalImageSrc(src)) return null;
     const resolved = resolvedImages.get(src);
-    const index = images.value.findIndex(image => image.src === src);
     if (resolved === undefined) return pendingImageSrc(index);
-    if (resolved === '') return null;
-    if (resolved.startsWith('blob:')) {
-      const token = `https://example.invalid/blob/${index}/${encodeURIComponent(resolved)}`;
-      blobImageUrls.set(token, resolved);
-      return token;
-    }
-    return resolved;
+    // Raw HTML bypasses the custom Markdown image node and needs its real URL.
+    if (!images.value[index]?.html && isDirectImage(resolved)) return pendingImageSrc(index);
+    return resolved || null;
   };
   return rewriteImageSources(text, images.value, sub);
 }
@@ -283,10 +289,12 @@ historyState?.set(imageSizesKey, imageSizes);
 
 function imageSourceOf(src: string): { key: string; pending: boolean } {
   const index = pendingImageIndex(src);
-  if (index !== null) return { key: images.value[index]?.src ?? src, pending: true };
-  const target = blobImageUrls.get(src) ?? src;
+  if (index !== null) {
+    const key = images.value[index]?.src ?? src;
+    return { key, pending: !resolvedImages.has(key) };
+  }
   for (const [original, resolved] of resolvedImages) {
-    if (resolved === target) return { key: original, pending: false };
+    if (resolved === src) return { key: original, pending: false };
   }
   return { key: src, pending: false };
 }
@@ -600,10 +608,24 @@ function codeBlockToggleLabels(): CodeBlockToggleLabels {
   };
 }
 
+const isMobileDevice = (() => {
+  if (typeof navigator === 'undefined' || hasDesktopBridge()) return false;
+  const ua = navigator.userAgent ?? '';
+  if (/iPad/i.test(ua)) return false;
+  if (/Macintosh/i.test(ua) && (navigator.maxTouchPoints ?? 0) > 1) return false;
+  if (/iPhone|iPod/i.test(ua)) return true;
+  return /Android/i.test(ua) && /Mobile/i.test(ua);
+})();
+const defaultWrapApplied = new WeakSet<Element>();
+
 function processCodeBlockToggles(): void {
   if (!mdRef.value || props.streaming) return;
   const labels = codeBlockToggleLabels();
   for (const container of mdRef.value.querySelectorAll<HTMLElement>('.code-block-container')) {
+    if (isMobileDevice && !defaultWrapApplied.has(container) && !restoredElements.has(container)) {
+      defaultWrapApplied.add(container);
+      container.classList.add('md-code-wrap');
+    }
     ensureCodeBlockToggles(container, labels);
   }
 }
@@ -625,7 +647,8 @@ interface CodePreview {
   plan: ReturnType<typeof markdownRenderPlan>;
 }
 const codePreviews = shallowRef<CodePreview[]>([]);
-const previewSources = computed(() => props.streaming ? [] : markdownFenceSources(rewriteImageSrcs(markdownBody.value)));
+const displayBody = computed(() => rewriteImageSrcs(markdownBody.value));
+const previewSources = computed(() => props.streaming ? [] : markdownFenceSources(displayBody.value));
 const previewedCode = reactive(new Set<number>());
 let nextPreviewId = 0;
 
@@ -820,7 +843,7 @@ const codeBlockProps = {
   showTooltips: false,
 };
 
-const segments = computed(() => splitDiffFences(rewriteImageSrcs(markdownBody.value)));
+const segments = computed(() => splitDiffFences(displayBody.value));
 
 type DiffRowType = 'add' | 'del' | 'hunk' | 'ctx';
 interface DiffRow {
@@ -854,10 +877,15 @@ const numberedDiffs = reactive(new Set<string>(retained?.numbers));
 const diffKeys = computed(() =>
   diffWrapKeys(segments.value.map((seg) => (seg.kind === 'diff' ? seg.code : ''))),
 );
-watch(diffKeys, (keys) => {
+watch(diffKeys, (keys, prevKeys) => {
+  if (isMobileDevice && !retained) {
+    for (const key of keys) {
+      if (!prevKeys?.includes(key)) wrappedDiffs.add(key);
+    }
+  }
   pruneWrapKeys(wrappedDiffs, keys);
   pruneWrapKeys(numberedDiffs, keys);
-});
+}, { immediate: true });
 function isDiffWrapped(i: number): boolean {
   const key = diffKeys.value[i];
   return key !== undefined && wrappedDiffs.has(key);

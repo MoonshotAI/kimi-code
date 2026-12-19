@@ -132,6 +132,7 @@ describe('ExternalHooksRunnerService', () => {
   });
 
   it('adds sessionId, cwd, and hookEventName from runner context', async () => {
+    const runnerCwd = realpathSync(tmpdir());
     const runner = makeHookRunner(
       [
         {
@@ -147,11 +148,11 @@ describe('ExternalHooksRunnerService', () => {
           timeout: 5,
         },
       ],
-      { cwd: '/tmp' },
+      { cwd: runnerCwd },
     );
 
     const results = await runner.trigger('SessionStart', { sessionId: 'ses_123' });
-    expect(results[0]?.stdout?.trim()).toBe('SessionStart ses_123 /tmp');
+    expect(results[0]?.stdout?.trim()).toBe(`SessionStart ses_123 ${runnerCwd}`);
   });
 
   it('runs hooks with per-hook cwd and env overrides', async () => {

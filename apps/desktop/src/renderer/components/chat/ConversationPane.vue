@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n';
 import type { ChatTurn, ConversationStatus, OpenMediaRequest, QueuedPromptView, TaskItem, TurnAttachment, UIQuestion } from '../../types';
 import type { QuestionResponse } from '../../api/types';
 import { useSidebarTabs } from '@moonshot-ai/app-core/composables';
-import { ChatPane, JumpToBottomPill } from '@moonshot-ai/app-components';
+import { BottomSheet, ChatPane, JumpToBottomPill, TurnFailedCard } from '@moonshot-ai/app-components';
 import { HostNotice, resolveCompactPhase, WorkspaceIcon } from '@moonshot-ai/app-components/support';
 import { hostsStore } from '@moonshot-ai/app-client/stores';
 import { ErrorBoundary } from '@moonshot-ai/app-components';
@@ -247,7 +247,7 @@ watch(wsPickOpen, async (open) => {
     return;
   }
   await nextTick();
-  wsSearchRef.value?.focus();
+  if (!props.mobile) wsSearchRef.value?.focus();
 });
 
 function closeWsPick(restoreFocus = false): void {
@@ -283,6 +283,11 @@ function onWsPanelKeydown(event: KeyboardEvent): void {
 }
 
 function toggleWsPick(event: MouseEvent): void {
+  if (props.mobile) {
+    if (wsPickOpen.value) closeWsPick();
+    else wsPickOpen.value = true;
+    return;
+  }
   if (wsPickOpen.value) {
     closeWsPick();
     return;
@@ -757,10 +762,17 @@ const interruptedTurnId = computed<string | null>(() => {
 const turnFailed = computed<boolean>(
   () =>
     turnEnd.value?.outcome === 'failed' &&
-    turnEnd.value.end_reason !== 'blocked' &&
     !props.working &&
     !turnActive.value &&
     turns.value.length > 0,
+);
+
+const emptyTurnBlocked = computed<boolean>(
+  () =>
+    turnEnd.value?.outcome === 'failed' &&
+    turnEnd.value.end_reason === 'blocked' &&
+    !props.working &&
+    !turnActive.value,
 );
 
 function handleResumeTurn(): void {
@@ -970,7 +982,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
                   </button>
                 </Tooltip>
                 <Menu
-                  v-if="wsPickOpen"
+                  v-if="wsPickOpen && !mobile"
                   ref="wsPanelRef"
                   class="ws-panel"
                   :class="{ up: wsPickUp }"
@@ -1026,6 +1038,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
               <HostNotice class="empty-host-notice" :host-id="activeHostId" />
               <KimiMascotPeek ref="mascotRef" class="ws-mascot" />
             </div>
+            <TurnFailedCard v-if="emptyTurnBlocked && !starting" class="empty-turn-failed" :error="turnError" />
             <Composer
               ref="emptyComposerRef"
               :interrupt-armed="escInterruptArmed"
@@ -1048,7 +1061,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
             />
             <!-- Backdrop must live outside the composer card (container-type
                  captures position:fixed). -->
-            <div v-if="wsPickOpen" class="ws-backdrop" @click="closeWsPick()" />
+            <div v-if="wsPickOpen && !mobile" class="ws-backdrop" @click="closeWsPick()" />
             <!-- The lower spacer hosts the recent sessions: the hero keeps its
                  fixed vertical middle whether or not the list exists. -->
             <div class="empty-spacer empty-tail">
@@ -1168,6 +1181,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
         :mode="sessionInfoMode"
         :ctx-used="status.ctxUsed"
         :ctx-max="status.ctxMax"
+        :loop-control="client.config?.value?.loopControl"
         :model-id="status.modelId"
         :running="client.activity.value !== 'idle'"
         :has-messages="turns.length > 0 || Boolean(working)"
@@ -1202,6 +1216,54 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
       :reveal="revealTranscriptRange"
       @close="closeTranscriptSearch"
     />
+
+    <Teleport to="body">
+      <BottomSheet
+        class="m-ws-sheet"
+        :model-value="Boolean(mobile) && wsPickOpen"
+        :title="t('conversation.switchWorkspace')"
+        @update:model-value="(open) => { if (!open) closeWsPick(); }"
+      >
+        <div class="m-ws-body">
+          <label class="m-ws-search">
+            <Icon name="search" size="sm" class="m-ws-search-icon" aria-hidden="true" />
+            <input
+              v-model="workspaceQuery"
+              type="search"
+              class="m-ws-search-input"
+              :placeholder="t('workspace.projectSearchPlaceholder')"
+              :aria-label="t('workspace.projectSearchPlaceholder')"
+            />
+          </label>
+          <div class="m-ws-list" role="listbox" :aria-label="t('conversation.switchWorkspace')">
+            <button
+              v-for="w in filteredWorkspaces"
+              :key="w.id"
+              type="button"
+              class="m-ws-row"
+              role="option"
+              :aria-selected="w.id === activeWorkspaceId"
+              :disabled="hostsStore().blocked(w.hostId)"
+              @click.stop="pickWorkspace(w.id)"
+            >
+              <Icon name="folder-closed" size="lg" class="m-ws-folder" />
+              <span class="m-ws-main">
+                <span class="m-ws-name">{{ w.name }}</span>
+                <span class="m-ws-path">{{ hostsStore().workspacePathLabel(w, t) }}</span>
+              </span>
+              <Icon v-if="w.id === activeWorkspaceId" name="check" size="md" class="m-ws-check" />
+            </button>
+            <div v-if="filteredWorkspaces.length === 0" class="m-ws-empty">
+              {{ t('workspace.projectSearchNoResults') }}
+            </div>
+          </div>
+          <button type="button" class="m-ws-add" @click.stop="closeWsPick(); emit('addWorkspace')">
+            <Icon name="folder-plus" size="md" class="m-ws-add-icon" />
+            <span>{{ t('conversation.addWorkspace') }}</span>
+          </button>
+        </div>
+      </BottomSheet>
+    </Teleport>
   </section>
 </template>
 
@@ -1285,6 +1347,11 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
   display: flex;
   flex-direction: column;
   position: relative;
+}
+@container (width < 320px) {
+  .con:not(.mobile):not(:has(> .conversation-toc)) .chat-main {
+    --transcript-gutter: 0px;
+  }
 }
 .chat-layout > .session-info-slide-enter-active.is-sidebar,
 .chat-layout > .session-info-slide-leave-active.is-sidebar {
@@ -1393,6 +1460,14 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
   width: min(304px, 62vw);
 }
 .empty-composer { padding-top: 0; }
+.empty-turn-failed {
+  margin: 0 var(--dock-inline-right, 16px) var(--space-2) var(--dock-inline-left, 16px);
+}
+@media (max-width: 640px) {
+  .empty-turn-failed {
+    margin-inline: var(--dock-inline-left, max(12px, var(--safe-left))) var(--dock-inline-right, max(12px, var(--safe-right)));
+  }
+}
 .empty-host-notice {
   flex: 0 1 auto;
   min-width: 0;
@@ -1484,4 +1559,132 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
 }
 
 .con { background: var(--color-bg); }
+</style>
+
+<style>
+.m-ws-sheet .m-ws-body {
+  display: flex;
+  flex-direction: column;
+  padding: 0 var(--space-4) calc(var(--space-3) + var(--safe-bottom, 0px));
+  font-family: var(--font-ui);
+}
+.m-ws-sheet .m-ws-search {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 38px;
+  padding: 0 var(--space-3);
+  margin-bottom: var(--space-2);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-sunken);
+}
+.m-ws-sheet .m-ws-search-icon {
+  flex: none;
+  color: var(--color-text-faint);
+}
+.m-ws-sheet .m-ws-search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: 15px;
+}
+.m-ws-sheet .m-ws-search-input::-webkit-search-cancel-button {
+  display: none;
+}
+.m-ws-sheet .m-ws-search-input::placeholder {
+  color: var(--color-text-faint);
+}
+.m-ws-sheet .m-ws-list {
+  max-height: 46vh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.m-ws-sheet .m-ws-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: 60px;
+  padding: var(--space-2) var(--space-2);
+  border: none;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--color-text);
+  text-align: left;
+  cursor: pointer;
+  font-family: var(--font-ui);
+}
+.m-ws-sheet .m-ws-row:active {
+  background: var(--color-hover);
+}
+.m-ws-sheet .m-ws-row:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.m-ws-sheet .m-ws-folder {
+  flex: none;
+  color: var(--color-accent);
+}
+.m-ws-sheet .m-ws-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.m-ws-sheet .m-ws-name {
+  font-size: 15px;
+  font-weight: var(--weight-medium);
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.m-ws-sheet .m-ws-path {
+  font-size: var(--text-xs);
+  color: var(--color-text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.m-ws-sheet .m-ws-check {
+  flex: none;
+  color: var(--color-accent);
+}
+.m-ws-sheet .m-ws-empty {
+  padding: var(--space-5) var(--space-3);
+  text-align: center;
+  font-size: var(--text-sm);
+  color: var(--color-text-faint);
+}
+.m-ws-sheet .m-ws-add {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  height: 50px;
+  margin-top: var(--space-2);
+  padding: 0 var(--space-2);
+  border: none;
+  border-top: var(--p-hairline) solid var(--color-line);
+  border-radius: 0;
+  background: transparent;
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: 15px;
+  cursor: pointer;
+  text-align: left;
+}
+.m-ws-sheet .m-ws-add:active {
+  background: var(--color-hover);
+}
+.m-ws-sheet .m-ws-add-icon {
+  color: var(--color-text-muted);
+}
 </style>

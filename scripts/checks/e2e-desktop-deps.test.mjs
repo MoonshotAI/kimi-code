@@ -3,21 +3,31 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { test } from 'node:test';
 
-function install(missing = '', failAt = '') {
+function install(missing = '', failAt = '', glyph = 'present') {
   return spawnSync('bash', ['-c', `
     PATH=/nonexistent
+    fc-list() {
+      [[ "$1" == ':charset=6d4b' && "$2" == family ]] || return 2
+      case "$GLYPH" in
+        present) echo 'Already installed' ;;
+        missing) [[ "$installed" == yes ]] && echo 'Noto Sans CJK SC' || true ;;
+        unavailable) return 127 ;;
+      esac
+    }
+    installed=no
     dpkg-query() {
       if [[ -n "$MISSING" && "$*" == *" $MISSING" ]]; then return 1; fi
       echo installed
     }
     sudo() {
       echo "$*"
+      if [[ " $* " == *" install "* && " $* " == *" fonts-noto-cjk "* ]]; then installed=yes; fi
       if [[ -n "$FAIL_AT" && " $* " == *" $FAIL_AT "* ]]; then return 100; fi
     }
     source ./install-desktop-deps.sh
   `], {
     cwd: new URL('../test-infra/', import.meta.url),
-    env: { ...process.env, MISSING: missing, FAIL_AT: failAt },
+    env: { ...process.env, MISSING: missing, FAIL_AT: failAt, GLYPH: glyph },
     encoding: 'utf8',
   });
 }
@@ -41,6 +51,24 @@ await test('a missing Desktop dependency triggers one update and installation wi
     assert.match(calls[0], /^apt-get .*--no-list-cleanup update$/);
     assert.match(calls[1], /^apt-get .*install .*--no-upgrade /);
     assert.ok(calls[1].split(' ').includes(name));
+  }
+});
+
+await test('Desktop setup provisions the workspace glyph even when the display libraries are present', () => {
+  const result = install('fonts-noto-cjk', '', 'missing');
+  assert.equal(result.status, 0, result.stderr);
+  const calls = result.stdout.trim().split('\n');
+  assert.equal(calls.length, 2);
+  assert.match(calls[1], / install .*--no-upgrade .*fonts-noto-cjk/);
+  assert.doesNotMatch(install('xvfb').stdout, /fonts-noto-cjk/);
+});
+
+await test('Desktop setup fails if Fontconfig still cannot find the workspace glyph', () => {
+  for (const glyph of ['missing', 'unavailable']) {
+    const result = install('', '', glyph);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /U\+6D4B/);
+    assert.equal(result.stdout, '');
   }
 });
 

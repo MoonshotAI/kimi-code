@@ -16,6 +16,7 @@ import {
 } from "./alt-screen-search.ts";
 import { AltScreenFlashContainer } from "./components/alt-screen-flash.ts";
 import { ScrollView } from "./components/scroll-view.ts";
+import type { PointerRoute } from "./dom/pointer.ts";
 import { getKeybindings } from "./keybindings.ts";
 import { isKeyRelease } from "./keys.ts";
 import {
@@ -423,7 +424,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	private readonly implicitScrollView: ScrollView;
 	private readonly flashes: AltScreenFlashContainer;
 	private readonly modes: AltScreenModes;
-	private imageProtocol: ImageProtocol = null;
+	protected imageProtocol: ImageProtocol = null;
 	private savedCapabilities?: TerminalCapabilities;
 	private readonly uploadedKittyImages = new Map<number, CachedKittyImage>();
 	private selectionDragPointer?: { x: number; y: number };
@@ -696,7 +697,10 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 				}
 				return false;
 			});
-		const imagesNeedRedraw = imageAnchorsNeedRedraw || imageCellsNeedRedraw;
+		return this.imageFrame(screen, fullRedraw, imageAnchorsNeedRedraw || imageCellsNeedRedraw);
+	}
+
+	protected imageFrame(screen: readonly string[], fullRedraw: boolean, imagesNeedRedraw: boolean): ImageFrame {
 		const redrawImages = fullRedraw || imagesNeedRedraw;
 		const hadUploadedKittyImages = this.uploadedKittyImages.size > 0;
 		const preparedKittyScreen =
@@ -969,6 +973,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 			this.stopScrollbarDrag();
 			this.clearComponentMouseGesture();
 			this.lastComponentClick = undefined;
+			this.pointerLeftTerminal();
 			if (droppedSelection) this.requestRender();
 			// Do not consume focus reports: app-level input listeners (terminal
 			// focus tracking for notifications, clipboard-image hints) rely on
@@ -987,6 +992,10 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 			const wheelDelta =
 				wheelEvent.direction * ((wheelEvent.button & 8) !== 0 ? lines * ALT_WHEEL_SCROLL_MULTIPLIER : lines);
 			const event = this.createMouseEvent("wheel", wheelEvent.button, wheelEvent.x, wheelEvent.y, { wheelDelta });
+			if (this.handleDocumentPointer(event, this.pointerGestureActive()) !== "host") {
+				this.stopScrollbarHover();
+				return { consume: true };
+			}
 			const overlay = this.dispatchMouseToOverlay(event);
 			const result = overlay.result ?? (overlay.hit ? undefined : this.dispatchMouseToLayout(event));
 			if (result) {
@@ -1202,6 +1211,12 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 					: "drag"
 				: "press";
 		const event = this.createMouseEvent(type, raw.button, raw.x, raw.y);
+		const route = this.handleDocumentPointer(event, this.pointerGestureActive());
+		if (route !== "host") {
+			this.stopScrollbarHover();
+			if (route === "selection") this.handleSelectionMouseEvent(raw, false, true);
+			return;
+		}
 
 		if (this.mouseCapture || this.mousePressTarget) {
 			const target = this.mouseCapture ?? this.mousePressTarget!;
@@ -1314,11 +1329,35 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		this.requestViewRender();
 	}
 
+	/**
+	 * Lets a host with a document of its own take a pointer event before the components do, and returns where the event
+	 * goes then. `hostBusy` tells that a press, a drag or a selection is going on.
+	 */
+	protected handleDocumentPointer(_event: TuiMouseEvent, _hostBusy: boolean): PointerRoute {
+		return "host";
+	}
+
+	/** Called when the terminal loses focus, so the pointer is no longer over the screen. */
+	protected pointerLeftTerminal(): void {}
+
+	private pointerGestureActive(): boolean {
+		return (
+			this.mouseCapture !== undefined ||
+			this.mousePressTarget !== undefined ||
+			this.scrollbarDrag !== undefined ||
+			this.textSelection.pressing
+		);
+	}
+
 	private parseSgrMouseEvent(data: string): SgrMouseEvent | undefined {
 		const match = /^\x1b\[<(\d+);(\d+);(\d+)([Mm])$/.exec(data);
 		if (!match) return undefined;
+		const button = Number.parseInt(match[1]!, 10);
+		// Wheel reports have no release, so they must never start a press. Sideways ones reach this point and are
+		// dropped, as nothing scrolls sideways.
+		if ((button & 64) !== 0) return undefined;
 		return {
-			button: Number.parseInt(match[1]!, 10),
+			button,
 			x: Number.parseInt(match[2]!, 10) - 1,
 			y: Number.parseInt(match[3]!, 10) - 1,
 			release: match[4] === "m",
@@ -1491,7 +1530,8 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		this.selectionDragPointer = undefined;
 	}
 
-	private handleSelectionMouseEvent(event: SgrMouseEvent, overOverlay: boolean): void {
+	/** `inDocument` tells that the document took the event, so a click goes to its elements and to no component. */
+	private handleSelectionMouseEvent(event: SgrMouseEvent, overOverlay: boolean, inDocument = false): void {
 		const button = event.button & 3;
 		if (button !== 0 && !(event.release && button === 3)) return;
 		const selection = this.textSelection;
@@ -1509,7 +1549,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 				this.requestRender();
 				return;
 			}
-			if (release.click) {
+			if (release.click && !inDocument) {
 				const clickEvent = this.createMouseEvent("click", event.button, event.x, event.y, {
 					clickCount: release.clickCount,
 				});

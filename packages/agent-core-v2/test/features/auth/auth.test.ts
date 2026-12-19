@@ -1653,6 +1653,7 @@ describe('WebSearchProviderService', () => {
           getDefaultProviderId: (() => defaultProvider) as IProviderCatalogService['getDefaultProviderId'],
           getModelRecord: ((id: string) => models[id]) as IProviderCatalogService['getModelRecord'],
           getDefaultModelId: (() => defaultModel) as IProviderCatalogService['getDefaultModelId'],
+          getProviderRegistry: (() => undefined) as IProviderCatalogService['getProviderRegistry'],
         });
         reg.definePartialInstance(IOAuthService, {
           resolveTokenProvider:
@@ -1870,6 +1871,7 @@ describe('WebSearchProviderService', () => {
         getProviderConfig: ((name: string) => providers[name]) as IProviderCatalogService['getProviderConfig'],
         getModelRecord: ((id: string) => models[id]) as IProviderCatalogService['getModelRecord'],
         getDefaultModelId: (() => defaultModel) as IProviderCatalogService['getDefaultModelId'],
+        getProviderRegistry: (() => undefined) as IProviderCatalogService['getProviderRegistry'],
       } as unknown as IProviderCatalogService,
       {
         resolveTokenProvider:
@@ -2157,6 +2159,7 @@ describe('AuthSummaryService', () => {
           getModelRecord: ((id: string) => models[id]) as IProviderCatalogService['getModelRecord'],
           listModelRecords: (() => models) as IProviderCatalogService['listModelRecords'],
           getDefaultModelId: (() => defaultModel) as IProviderCatalogService['getDefaultModelId'],
+          getProviderRegistry: (() => undefined) as IProviderCatalogService['getProviderRegistry'],
         });
         reg.definePartialInstance(IConfigService, {
           get: ((domain: string) => {

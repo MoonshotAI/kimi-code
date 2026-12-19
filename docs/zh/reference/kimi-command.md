@@ -405,7 +405,7 @@ kimi provider <action> [options]
 
 #### `kimi provider add <url>`
 
-从自定义 registry（`api.json`）批量导入所有供应商。命令会拉取 registry，为每个条目创建 `[providers.<id>]` 和 `[models.<alias>]`，并写入 `source` 元数据，使 TUI 下次启动时自动刷新同一 registry 地址下的供应商和模型。当 registry 条目声明了 `env` 字段时，命令会打印一条提示，指明声明的变量名——想用就在 `config.toml` 里设置 `api_key_env`，详见[平台与模型](../configuration/providers.md)。
+从自定义 registry（`api.json`）批量导入所有供应商。命令会拉取 registry，把它的地址和密钥存进 `[provider_registries.<id>]`，再为每个条目创建指向它的 `[providers.<id>]` 和 `[models.<alias>]`，使 TUI 下次启动时自动刷新同一 registry 下的供应商和模型。用同一个地址再次导入时复用这一项，传了 `--api-key` 就替换其中的密钥。当 registry 条目声明了 `env` 字段时，命令会打印一条提示，指明声明的变量名——想用就在 `config.toml` 里给这个 registry 条目设置 `api_key_env`，详见[平台与模型](../configuration/providers.md)。
 
 | 参数 / 选项 | 说明 |
 | --- | --- |

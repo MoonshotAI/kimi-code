@@ -24,10 +24,11 @@ import {
   type GoalSnapshot,
   type Session,
 } from '@moonshot-ai/kimi-code-sdk';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { call, held, say, startFakeModel } from '@moonshot-ai/testkit/model';
-import { useKimiServices } from '@moonshot-ai/testkit/vitest';
+import { checkReportedFailures, useKimiServices } from '@moonshot-ai/testkit/vitest';
 import chalk from 'chalk';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { ApprovalPanelComponent } from '#/tui/components/dialogs/approval-panel';
 import {
@@ -105,6 +106,7 @@ import {
   type ExtractionResult,
 } from '#/tui/utils/image-placeholder';
 
+import { baseAgentState } from '../helpers/resume-agent';
 import { textStyle } from '../helpers/terminal-cells';
 
 vi.mock('#/tui/commands/prompts', async (importOriginal) => {
@@ -161,6 +163,7 @@ async function stubModelSwitchConfirmRule(sessionType: 'old' | 'new'): Promise<(
 }
 
 interface MessageDriver {
+  showError: KimiTUI['showError'];
   state: TUIState;
   btwPanelController: KimiTUI['btwPanelController'];
   surveyController: SurveyController;
@@ -291,29 +294,24 @@ function makeSession(overrides: Record<string, unknown> = {}) {
     }),
     setPermission: vi.fn(async () => {}),
     setPlanMode: vi.fn(async () => {}),
+    getPlan: vi.fn(async () => null),
     setSwarmMode: vi.fn(async () => {}),
     onEvent: vi.fn((_listener: (event: Event) => void) => vi.fn()),
     listMcpServers: vi.fn(async () => []),
     listSkills: vi.fn(async () => []),
-    getResumeState: vi.fn(() => ({
-      sessionMetadata: {},
-      agents: {
-        main: {
-          status: {
-            model: 'k2',
-            thinkingEffort: 'off',
-            permission: 'manual',
-            planMode: false,
-            contextTokens: 0,
-            maxContextTokens: 100,
-            contextUsage: 0,
+    getResumeState: vi.fn(() => {
+      const main = baseAgentState([]);
+      return {
+        sessionMetadata: {},
+        agents: {
+          main: {
+            ...main,
+            config: { ...main.config, modelAlias: model, thinkingEffort },
+            userTurnCount: 0,
           },
-          context: { history: [] },
-          replay: [],
-          userTurnCount: 0,
         },
-      },
-    })),
+      };
+    }),
     close: vi.fn(async () => {}),
     listPlugins: vi.fn(async () => []),
     installPlugin: vi.fn(async () => ({
@@ -496,6 +494,17 @@ function makeActiveGoalSnapshot(): GoalSnapshot {
   };
 }
 
+function checkUserErrors(driver: MessageDriver) {
+  const { report, expectFailure } = checkReportedFailures();
+  const showError = driver.showError.bind(driver);
+  const observer = vi.spyOn(driver, 'showError').mockImplementation((message) => {
+    report('TUI', message);
+    showError(message);
+  });
+  onTestFinished(() => observer.mockRestore());
+  return (message: string) => expectFailure('TUI', message);
+}
+
 function renderTranscript(driver: MessageDriver): string {
   return driver.state.transcriptContainer.render(120).join('\n');
 }
@@ -633,13 +642,19 @@ afterEach(async () => {
   resetModelSwitchConfirmConfigCache();
   resetEffortSwitchConfigCache();
   for (const dir of tempDirs.splice(0)) {
-    await rm(dir, { recursive: true, force: true });
+    await removeDirectory(dir);
   }
 });
 
 const kimiServices = useKimiServices();
 
 describe('KimiTUI message flow', () => {
+  beforeEach(() => {
+    vi.mocked(promptFeedbackInput).mockReset();
+    vi.mocked(promptFeedbackAttachment).mockReset();
+    vi.mocked(openUrl).mockReset();
+  });
+
   it('tracks editor shortcut and paste hooks', async () => {
     const { driver, harness } = await makeDriver();
     harness.track.mockClear();
@@ -1494,6 +1509,7 @@ describe('KimiTUI message flow', () => {
     });
     driver.handleUserInput('queued while reloading');
     driver.state.editor.setText('typed during reload');
+    checkUserErrors(driver);
 
     await staleReload();
 
@@ -1529,6 +1545,7 @@ describe('KimiTUI message flow', () => {
       });
 
       session.workDir = movedDir;
+      checkUserErrors(driver);
       await staleReload();
 
       expect(driver.state.appState.workDir).toBe(movedDir);
@@ -1566,7 +1583,7 @@ describe('KimiTUI message flow', () => {
   it.each([
     ['two words', '/plug:cmd two words'],
     ['', '/plug:cmd'],
-  ])('shows a wrapped occupied notice and restores the plugin command after cancellation', async (args, expected) => {
+  ])('shows a wrapped occupied notice and restores $1 after cancellation', async (args, expected) => {
     const message =
       'This session is in use by another Kimi Code process. Stop the session in that process or exit it, then try again.';
     const session = makeSession({
@@ -2822,7 +2839,7 @@ describe('KimiTUI message flow', () => {
     expect(driver.state.editor.getText()).toBe(expectedText);
     expect(suggestFilesStream).toHaveBeenCalledWith(workDir, expect.objectContaining({
       query: 'cold-start-needle',
-      additionalDirs: [extraDir],
+      additionalDirs: [extraDir.replaceAll('\\', '/')],
     }));
     expect(driver.state.appState.sessionId).toBe('');
     expect(harness.createSession).not.toHaveBeenCalled();
@@ -3306,7 +3323,6 @@ command = "vim"
     harness.feedbackAvailability.mockResolvedValueOnce({ kind: 'needs-login' });
     const feedbackDriver = driver as unknown as FeedbackDriver;
     vi.mocked(promptFeedbackInput).mockImplementation(async () => ({ value: 'useful feedback' }));
-    vi.mocked(openUrl).mockClear();
 
     await handleFeedbackCommand(feedbackDriver as any);
 
@@ -3323,8 +3339,6 @@ command = "vim"
     const { driver, harness } = await makeDriver(makeSession());
     harness.feedbackAvailability.mockRejectedValueOnce(new Error('token storage unavailable'));
     const feedbackDriver = driver as unknown as FeedbackDriver;
-    vi.mocked(promptFeedbackInput).mockClear();
-    vi.mocked(openUrl).mockClear();
 
     await handleFeedbackCommand(feedbackDriver as any);
 
@@ -3439,7 +3453,6 @@ command = "vim"
       feedbackId: 3,
       attachmentFailed: true,
     });
-    vi.mocked(openUrl).mockClear();
 
     await handleFeedbackCommand(feedbackDriver as any);
 
@@ -3485,7 +3498,6 @@ command = "vim"
     vi.mocked(promptFeedbackInput).mockImplementation(async () => ({ value: 'useful feedback' }));
     vi.mocked(promptFeedbackAttachment).mockImplementation(async () => 'logs');
     harness.submitFeedback.mockRejectedValueOnce(new Error('socket hangup'));
-    vi.mocked(openUrl).mockClear();
 
     await expect(handleFeedbackCommand(feedbackDriver as any)).rejects.toThrow('socket hangup');
 
@@ -3612,11 +3624,14 @@ command = "vim"
     const { driver, session, harness } = await makeDriver();
     harness.track.mockClear();
 
+    checkUserErrors(driver);
     driver.state.editor.onShiftTab?.();
 
     await vi.waitFor(() => {
+      expect(stripSgr(renderTranscript(driver))).toContain('Plan mode: ON');
       expect(session.setPlanMode).toHaveBeenCalledWith(true);
     });
+    expect(driver.state.appState.planMode).toBe(true);
     expect(harness.track).toHaveBeenCalledWith('shortcut_plan_toggle', { enabled: true });
     expect(harness.track).toHaveBeenCalledWith('shortcut_mode_switch', { to_mode: 'plan' });
   });
@@ -4295,6 +4310,30 @@ command = "vim"
     }
   });
 
+  it('replays the selected session into the transcript without submitting the old question again', async () => {
+    const { driver } = await makeDriver();
+    checkUserErrors(driver);
+    const resumed = makeSession({ id: 'ses-resumed' });
+    const state = resumed.getResumeState();
+    state.agents.main = {
+      ...state.agents.main,
+      userTurnCount: 1,
+      replay: [
+        { type: 'message', time: 1, message: { role: 'user', content: [{ type: 'text', text: 'List my tasks' }], toolCalls: [], origin: { kind: 'user' } } },
+        { type: 'message', time: 2, message: { role: 'assistant', content: [{ type: 'text', text: 'Read the release notes' }], toolCalls: [] } },
+      ],
+    };
+    resumed.getResumeState.mockReturnValue(state);
+
+    await driver.switchToSession(resumed as unknown as Session, 'Resumed session');
+
+    expect(driver.getCurrentSessionId()).toBe(resumed.id);
+    const transcript = stripSgr(renderTranscript(driver));
+    expect(transcript).toContain('List my tasks');
+    expect(transcript).toContain('Read the release notes');
+    expect(resumed.prompt).not.toHaveBeenCalled();
+  });
+
   it.each(['new', 'switch'] as const)('forgets recorded turns when the session changes (%s)', async (action) => {
     const nextSession = makeSession({ id: 'ses-next' });
     const { driver } = await makeDriver(makeSession(), { createSession: vi.fn(async () => nextSession) });
@@ -4302,6 +4341,7 @@ command = "vim"
     driver.handleUserInput('hello');
     emitTurn(driver, 1);
     expect(timeline.turn()).toMatchObject({ kind: 'ended' });
+    checkUserErrors(driver);
 
     if (action === 'new') driver.handleUserInput('/new');
     else await (
@@ -4872,6 +4912,8 @@ command = "vim"
     driver.state.editor.setText(`/skill:review ${attachment.placeholder}`);
     driver.state.editor.handleInput('\r');
     expect(session.promptWithSkills).not.toHaveBeenCalled();
+    const expectError = checkUserErrors(driver);
+    expectError('Session changed while preparing media attachment; skill prompt not sent.');
     if (action === 'new') driver.handleUserInput('/new');
     else await (
       driver as unknown as { switchToSession(s: unknown, status: string): Promise<void> }
@@ -5150,6 +5192,28 @@ command = "vim"
     emitTurn(driver, 1);
     await driver.closeSession('test');
     expect(harness.deleteFile).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['finished', 'pending'])('bounds a %s background model refresh during shutdown without keeping the process alive', async (state) => {
+    const { driver, harness } = await makeDriver();
+    const refresh = Promise.withResolvers<void>();
+    const tui = driver as unknown as { backgroundRefreshPromise: Promise<void>; stop(): Promise<void> };
+    tui.backgroundRefreshPromise = refresh.promise;
+    vi.spyOn(driver.state.terminal, 'drainInput').mockResolvedValue(undefined);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const stopped = tui.stop();
+      await vi.advanceTimersByTimeAsync(state === 'finished' ? 0 : 1499);
+      expect(harness.close).not.toHaveBeenCalled();
+      if (state === 'finished') refresh.resolve();
+      await vi.advanceTimersByTimeAsync(state === 'finished' ? 0 : 1);
+      expect(harness.close).toHaveBeenCalledOnce();
+      await stopped;
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      refresh.resolve();
+      vi.useRealTimers();
+    }
   });
 
   it('stops transcript group timers during shutdown', async () => {
@@ -5504,32 +5568,103 @@ command = "vim"
     expect(stripSgr(renderTranscript(driver))).not.toContain('Old skill request cancelled');
   });
 
-  it('settles a prompt-hook block as an OSC error when no turn starts', async () => {
-    const { driver } = await makeDriver();
+  it('withdraws a hook-blocked prompt from the transcript and goes idle when its turn ends blocked', async () => {
+    const { driver, session } = await makeDriver();
+    driver.state.appState.loopLifecycleEvents = true;
     const statusWrites = vi.spyOn(driver.state.terminal, 'setProgramStatus').mockImplementation(() => {});
     const rootStatus = () => statusWrites.mock.calls
       .findLast(([status]) => status.id === undefined)?.[0];
 
-    driver.handleUserInput('block root');
-    expect(driver.state.appState.streamingPhase).toBe('waiting');
+    driver.handleUserInput('BLOCKED_PROMPT_TEXT');
+    await vi.waitFor(() => { expect(session.prompt).toHaveBeenCalledOnce(); });
+    const promptId = (session.prompt.mock.calls[0] as unknown as [unknown, { promptId: string }])[1].promptId;
+    expect(stripSgr(renderTranscript(driver))).toContain('BLOCKED_PROMPT_TEXT');
 
-    driver.sessionEventHandler.handleEvent(
-      {
-        type: 'prompt.completed',
-        agentId: 'main',
-        sessionId: 'ses-1',
-        promptId: 'prompt-blocked',
-        finishedAt: '2026-01-01T00:00:00.000Z',
-        reason: 'blocked',
-      } as Event,
-      () => {},
-    );
+    const handle = (event: Event) => driver.sessionEventHandler.handleEvent(event, () => {});
+    handle({ type: 'turn.started', agentId: 'main', sessionId: 'ses-1', turnId: 3, promptId, origin: { kind: 'user' } } as Event);
+    handle({
+      type: 'turn.ended',
+      agentId: 'main',
+      sessionId: 'ses-1',
+      turnId: 3,
+      reason: 'blocked',
+      error: { code: 'prompt.blocked', message: 'Policy gate: keep the logs.', name: 'Error2', retryable: false },
+      interruptReason: 'blocked',
+      continuation: 'none',
+      promptIds: [promptId],
+    } as Event);
+    handle({
+      type: 'prompt.completed',
+      agentId: 'main',
+      sessionId: 'ses-1',
+      promptId,
+      finishedAt: '2026-01-01T00:00:00.000Z',
+      reason: 'blocked',
+    } as Event);
 
     expect(driver.state.appState.streamingPhase).toBe('idle');
-    expect(rootStatus()).toMatchObject({
-      state: 'error',
-      message: 'Turn blocked by a prompt hook',
-    });
+    expect(driver.state.transcriptEntries.some((entry) => entry.kind === 'user')).toBe(false);
+    const transcript = stripSgr(renderTranscript(driver));
+    expect(transcript).not.toContain('BLOCKED_PROMPT_TEXT');
+    expect(transcript.match(/Turn stopped: prompt hook blocked the request\./g)).toHaveLength(1);
+    expect(rootStatus()).toMatchObject({ state: 'error', message: 'Policy gate: keep the logs.' });
+  });
+
+  it('withdraws a prompt whose hook gate failed, shows the hook error, and goes idle when its turn ends failed', async () => {
+    const { driver, session } = await makeDriver();
+    driver.state.appState.loopLifecycleEvents = true;
+    const statusWrites = vi.spyOn(driver.state.terminal, 'setProgramStatus').mockImplementation(() => {});
+    const rootStatus = () => statusWrites.mock.calls
+      .findLast(([status]) => status.id === undefined)?.[0];
+
+    driver.handleUserInput('GATE_FAILED_PROMPT_TEXT');
+    await vi.waitFor(() => { expect(session.prompt).toHaveBeenCalledOnce(); });
+    const promptId = (session.prompt.mock.calls[0] as unknown as [unknown, { promptId: string }])[1].promptId;
+
+    const handle = (event: Event) => driver.sessionEventHandler.handleEvent(event, () => {});
+    handle({ type: 'turn.started', agentId: 'main', sessionId: 'ses-1', turnId: 5, promptId, origin: { kind: 'user' } } as Event);
+    handle({
+      type: 'turn.ended',
+      agentId: 'main',
+      sessionId: 'ses-1',
+      turnId: 5,
+      reason: 'failed',
+      error: { code: 'internal', message: 'Prompt hook failed: gate exploded', name: 'Error2', retryable: false },
+      interruptReason: 'error',
+      continuation: 'none',
+      promptIds: [promptId],
+    } as Event);
+
+    expect(driver.state.appState.streamingPhase).toBe('idle');
+    expect(driver.state.transcriptEntries.some((entry) => entry.kind === 'user')).toBe(false);
+    const transcript = stripSgr(renderTranscript(driver));
+    expect(transcript).not.toContain('GATE_FAILED_PROMPT_TEXT');
+    expect(transcript.match(/Prompt hook failed: gate exploded/g)).toHaveLength(1);
+    expect(rootStatus()).toMatchObject({ state: 'error', message: 'Prompt hook failed: gate exploded' });
+  });
+
+  it('closes a blocked notification turn without a stop notice or touching the transcript', async () => {
+    const { driver } = await makeDriver();
+    driver.state.appState.loopLifecycleEvents = true;
+    driver.handleUserInput('REAL_PROMPT_TEXT');
+    const handle = (event: Event) => driver.sessionEventHandler.handleEvent(event, () => {});
+    handle({ type: 'turn.started', agentId: 'main', sessionId: 'ses-1', turnId: 4, origin: { kind: 'system_trigger', name: 'notification' } } as Event);
+    handle({
+      type: 'turn.ended',
+      agentId: 'main',
+      sessionId: 'ses-1',
+      turnId: 4,
+      reason: 'blocked',
+      error: { code: 'prompt.blocked', message: 'Policy gate: keep the logs.', name: 'Error2', retryable: false },
+      interruptReason: 'blocked',
+      continuation: 'none',
+      promptIds: [],
+    } as Event);
+
+    expect(driver.state.appState.streamingPhase).toBe('idle');
+    const transcript = stripSgr(renderTranscript(driver));
+    expect(transcript).toContain('REAL_PROMPT_TEXT');
+    expect(transcript).not.toContain('Turn stopped: prompt hook blocked the request.');
   });
 
   it('keeps a goal continuation active while a queued skill rejection settles', async () => {
@@ -5900,7 +6035,6 @@ command = "vim"
             createdAt: '2026-01-01T00:00:00.000Z',
             state: 'running',
             steered: true,
-            turnId: 1,
           });
         })),
       });
@@ -17614,6 +17748,7 @@ describe('activity bar', () => {
       emit({ type: 'turn.ended', reason: 'completed' });
       expect(activityRows()).toEqual(['', 'Worked for 3s · done 4:31 AM']);
 
+      checkUserErrors(driver);
       if (action === 'clear') driver.handleUserInput('/clear');
       else await (
         driver as unknown as { switchToSession(s: unknown, status: string): Promise<void> }
@@ -17672,6 +17807,7 @@ describe('KimiTUI session rating survey', () => {
           { listSessions: vi.fn(async () => [{ id: 'ses-1', workDir: '/tmp/proj-a' }]) },
           mount === 'startup' ? startup : undefined,
         );
+        checkUserErrors(driver);
         if (mount === 'switch') {
           emitTurn(driver, 1);
           await driver.switchToSession(session as unknown as Session, 'Resumed session.');
