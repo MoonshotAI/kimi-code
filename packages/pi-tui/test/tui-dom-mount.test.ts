@@ -1,5 +1,5 @@
 import assert from "node:assert";
-import { after, before, describe, it } from "node:test";
+import { after, before, describe, it, type TestContext } from "node:test";
 import { Box as LegacyBox } from "../src/components/box.ts";
 import { HStack } from "../src/components/h-stack.ts";
 import { ScrollView } from "../src/components/scroll-view.ts";
@@ -830,6 +830,38 @@ describe("TuiDomScreen search", () => {
 		assert.strictEqual(tui.screen()[4], "needle beta needle o");
 		assert.match(tui.screen()[2] ?? "", / 1\/2 /);
 		assert.deepStrictEqual(searchMarks(tui, 4), { current: [0, 1, 2, 3, 4, 5], other: [12, 13, 14, 15, 16, 17] });
+		tui.stop();
+	});
+
+	it("follows the text a view in the content shows after the wheel scrolls it sideways, with Shift held or not", async (t: TestContext) => {
+		let now = 1000;
+		t.mock.method(performance, "now", () => now);
+		const { tui, view } = await sideways(0);
+		Object.assign(view.style, { overflowX: "auto", overflowY: "hidden" });
+		await tui.draw();
+		tui.host.openSearch("needle");
+		await tui.flush();
+		assert.match(tui.screen()[2] ?? "", / 1\/1 /);
+		/** Sends `count` wheel reports with button code `button` over the view, 16 ms apart. */
+		const turn = async (button: number, count: number) => {
+			for (let sent = 0; sent < count; sent++) {
+				now += 16;
+				tui.terminal.sendInput(`\x1b[<${button};3;5M`);
+			}
+			await tui.draw();
+		};
+
+		// The sideways wheel scrolls a column a report, and shows the second needle whole.
+		await turn(67, 4);
+		assert.strictEqual(tui.screen()[4], "a needle beta needle");
+		assert.match(tui.screen()[2] ?? "", / 1\/2 /);
+		assert.deepStrictEqual(searchMarks(tui, 4), { current: [2, 3, 4, 5, 6, 7], other: [14, 15, 16, 17, 18, 19] });
+
+		// Shift and the wheel down scroll two columns a report, and cut the first needle.
+		await turn(69, 2);
+		assert.strictEqual(tui.screen()[4], "edle beta needle ome");
+		assert.match(tui.screen()[2] ?? "", / 1\/1 /);
+		assert.deepStrictEqual(searchMarks(tui, 4), { current: [10, 11, 12, 13, 14, 15], other: [] });
 		tui.stop();
 	});
 

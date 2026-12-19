@@ -123,11 +123,12 @@ export type PointerCover = (x: number, y: number) => Element | undefined;
  * scrolls, and scroll bars drag.
  *
  * Elements outside the top layer get the same events, while the host still does what it did with them before: a
- * press selects text and goes to the components under it, a click opens a link, and the wheel scrolls. The host does
- * none of that for a press whose pointerdown a listener cancelled, until its release, nor for a wheel event a listener
- * cancelled, and opens no link and sends the components no click for a release whose click a listener cancelled. As
- * in a browser, a press with the main button in a dialog that no pointerdown listener cancelled selects the dialog's
- * text, and one on its backdrop ends the selection there is; the host does both.
+ * press selects text and goes to the components under it, a click opens a link, and the wheel scrolls up and down. The
+ * host does none of that for a press whose pointerdown a listener cancelled, until its release, nor for a wheel event
+ * a listener cancelled, and opens no link and sends the components no click for a release whose click a listener
+ * cancelled. A turn of the wheel sideways scrolls the views around the element, as in the top layer. As in a browser,
+ * a press with the main button in a dialog that no pointerdown listener cancelled selects the dialog's text, and one
+ * on its backdrop ends the selection there is; the host does both.
  *
  * As Chrome does without pointer capture, the moves and the release of a press go to the element under the pointer,
  * and a release of the main button clicks the closest element around both the pressed element and the released one,
@@ -177,10 +178,10 @@ export class DocumentPointer {
 
 	/**
 	 * Takes a pointer event, sends it to the elements, and returns where it goes then. The document takes one over the
-	 * top layer, and one other than the wheel that goes on with a press that started there; one over the rest of the
-	 * document goes to the host as well, unless a listener cancelled what the host would do with it. `hostBusy` tells
-	 * that the host is in the middle of a gesture the document did not see start, which the document leaves alone in
-	 * turn.
+	 * top layer, one other than the wheel that goes on with a press that started there, and a turn of the wheel
+	 * sideways; one over the rest of the document goes to the host as well, unless a listener cancelled what the host
+	 * would do with it. `hostBusy` tells that the host is in the middle of a gesture the document did not see start,
+	 * which the document leaves alone in turn.
 	 */
 	handle(input: PointerInput, hostBusy: boolean): PointerRoute {
 		this.position = { x: input.x, y: input.y };
@@ -231,9 +232,13 @@ export class DocumentPointer {
 				const deltaX = input.wheelDeltaX ?? 0;
 				const deltaY = input.wheelDelta ?? 0;
 				const wheel = new TuiWheelEvent({ ...init, deltaX, deltaY });
-				const allowed = dispatchEvent(target, wheel, true);
-				if (!allowed) route = "document";
-				else if (layer) scrollByWheel(this.document, target, layer, deltaX, deltaY);
+				if (!dispatchEvent(target, wheel, true)) route = "document";
+				// The host scrolls the rest of the document up and down, by its legacy scroll views, which do not scroll
+				// sideways; the views of the document do.
+				else if (layer || deltaX !== 0) {
+					scrollByWheel(this.document, target, layer, deltaX, deltaY);
+					route = "document";
+				}
 				break;
 			}
 		}
@@ -248,6 +253,22 @@ export class DocumentPointer {
 	afterFrame(): void {
 		if (this.lastClick && !this.lastClick.target.isConnected) this.lastClick = undefined;
 		this.updateHover();
+	}
+
+	/**
+	 * Whether the element a pointer event at a cell goes to is in a view that can scroll sideways, at an edge or not:
+	 * one whose overflowX is "auto" and whose content is wider than it. The views looked at are those around the element
+	 * up to the element of the top layer it is in, or up to the root, so that none under what the host draws over the
+	 * rest of the document counts.
+	 */
+	canScrollSidewaysAt(x: number, y: number): boolean {
+		const hit = this.hitAt(x, y);
+		for (let element = hit?.element ?? null; element; element = element === hit?.layer ? null : element.parent) {
+			if (element instanceof ScrollView && element.style.overflowX === "auto") {
+				if (element.scrollWidth > element.clientWidth) return true;
+			}
+		}
+		return false;
 	}
 
 	/** Forgets the pointer when it leaves the terminal, and ends whatever it was doing. */
@@ -421,21 +442,6 @@ function insideAnchor(anchor: Popover["anchor"], x: number, y: number): boolean 
 function commonAncestor(a: Element, b: Element): Element | undefined {
 	for (let element: Element | null = a; element; element = element.parent) if (element.contains(b)) return element;
 	return undefined;
-}
-
-/**
- * Whether the element at a cell is in a view that can scroll sideways, at an edge or not: one whose overflowX is "auto"
- * and whose content is wider than it. The views looked at are those around the element up to the element of the top
- * layer it is in, or up to the root.
- */
-export function canScrollSidewaysAt(document: TuiDocument, x: number, y: number): boolean {
-	const hit = hitTest(document, x, y);
-	for (let element = hit?.element ?? null; element; element = element === hit?.layer ? null : element.parent) {
-		if (element instanceof ScrollView && element.style.overflowX === "auto") {
-			if (element.scrollWidth > element.clientWidth) return true;
-		}
-	}
-	return false;
 }
 
 /**

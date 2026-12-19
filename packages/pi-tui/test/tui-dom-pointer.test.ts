@@ -1,9 +1,9 @@
 import assert from "node:assert";
-import { after, before, describe, it } from "node:test";
+import { after, before, describe, it, type TestContext } from "node:test";
 import { ScrollView as LegacyScrollView } from "../src/components/scroll-view.ts";
 import { VStack } from "../src/components/v-stack.ts";
 import { AnsiComponentElement, DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-element.ts";
-import { Box, type Element } from "../src/dom/element.ts";
+import { Box, type Element, ScrollView } from "../src/dom/element.ts";
 import type { TuiPointerEvent, TuiWheelEvent } from "../src/dom/events.ts";
 import { Popover } from "../src/dom/popover.ts";
 import { TextBlock } from "../src/dom/text.ts";
@@ -19,6 +19,8 @@ const drag = ([x, y]: Cell) => `\x1b[<32;${x + 1};${y + 1}M`;
 const move = ([x, y]: Cell) => `\x1b[<35;${x + 1};${y + 1}M`;
 const release = ([x, y]: Cell) => `\x1b[<0;${x + 1};${y + 1}m`;
 const wheel = (direction: "up" | "down", [x, y]: Cell) => `\x1b[<${direction === "up" ? 64 : 65};${x + 1};${y + 1}M`;
+/** A wheel report with SGR button code `button`: 64 up, 65 down, 66 left and 67 right, plus 4 with Shift held. */
+const turn = (button: number, [x, y]: Cell) => `\x1b[<${button};${x + 1};${y + 1}M`;
 
 const POINTER_EVENTS = ["pointerdown", "pointermove", "pointerup", "click", "wheel"] as const;
 type PointerEventType = (typeof POINTER_EVENTS)[number];
@@ -46,6 +48,32 @@ function column(...children: Element[]): Box {
 
 function lines(count: number, name = "line"): TextBlock[] {
 	return Array.from({ length: count }, (_, index) => block(`${name} ${index}`));
+}
+
+/** A row that scrolls only sideways, over `width` columns of text, as a wide diagram's viewport does. */
+function strip(width: number): ScrollView {
+	const view = new ScrollView();
+	Object.assign(view.style, { height: 1, overflowX: "auto", overflowY: "hidden", scrollbarWidth: "none" });
+	const text = block("s".repeat(width));
+	text.style.width = width;
+	view.append(text);
+	return view;
+}
+
+/** The content of a primary legacy scroll view, as the transcript is. */
+function page(content: Box): Component {
+	return new LegacyScrollView(mounted(content), { primary: true, scrollbar: "hidden" });
+}
+
+/** Lets the times the screen reads go on by hand, so that runs of wheel reports start and end where a test says. */
+function clock(t: TestContext): { tick(ms: number): void } {
+	let now = 1000;
+	t.mock.method(performance, "now", () => now);
+	return {
+		tick(ms: number) {
+			now += ms;
+		},
+	};
 }
 
 /** A component that is not an element tree, which records the mouse events it gets in its own coordinates. */
@@ -132,11 +160,12 @@ function record(
 			type,
 			(event: TuiPointerEvent | TuiWheelEvent) => {
 				const target = names.get(event.target as Element) ?? "other";
+				const { deltaX = 0, deltaY = 0 } = event as Partial<TuiWheelEvent>;
 				const extra =
 					event.type === "click"
 						? ` ${event.detail}`
 						: event.type === "wheel"
-							? ` ${(event as TuiWheelEvent).deltaY}`
+							? ` ${deltaX === 0 ? "" : `${deltaX},`}${deltaY}`
 							: "";
 				events.push(`${where} ${event.type} ${target} ${event.x},${event.y}${extra}`);
 			},
@@ -578,6 +607,127 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 				"root pointerdown root 11,1",
 				"root pointerdown line 3 1,3",
 			]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("scrolls a view in the rest of the document sideways with the sideways wheel and with Shift and the wheel, unless the wheel event was cancelled", async (t) => {
+		const time = clock(t);
+		const screen = new Screen(20, 6);
+		const view = strip(40);
+		const names = new Map<Element, string>([[view.children[0]!, "strip"]]);
+		const events: string[] = [];
+		const columns: number[] = [];
+		const at: Cell = [2, 1];
+		const turns = async (...buttons: number[]) => {
+			for (const button of buttons) {
+				time.tick(16);
+				await screen.input(turn(button, at));
+				columns.push(view.scrollLeft);
+			}
+		};
+		try {
+			await screen.show(page(column(block("above"), view, ...lines(10))));
+			record(events, "root", screen.root, names, { types: ["wheel"] });
+			// Right, right, left, Shift and down, Shift and up.
+			await turns(67, 67, 66, 69, 68);
+			const uncancel = cancel(screen.root, "wheel");
+			await turns(67, 69);
+			uncancel();
+			assert.deepStrictEqual(columns, [1, 2, 1, 3, 1, 1, 1]);
+			assert.strictEqual(screen.tui.document.scrollingElement?.scrollTop, 0);
+			assert.deepStrictEqual(events, [
+				"root wheel strip 2,1 1,0",
+				"root wheel strip 2,1 1,0",
+				"root wheel strip 2,1 -1,0",
+				"root wheel strip 2,1 2,0",
+				"root wheel strip 2,1 -2,0",
+				"root wheel strip 2,1 1,0",
+				"root wheel strip 2,1 2,0",
+			]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("keeps a swipe up and down on the rest of the document through a few sideways reports, while a view in it that scrolls sideways slides past under the pointer", async (t) => {
+		const time = clock(t);
+		const screen = new Screen(20, 6);
+		const view = strip(40);
+		const turns = async (at: Cell, ...buttons: number[]) => {
+			for (const button of buttons) {
+				time.tick(16);
+				await screen.input(turn(button, at));
+			}
+		};
+		try {
+			await screen.show(page(column(...lines(3), view, ...lines(20, "below"))));
+			const scrolling = screen.tui.document.scrollingElement!;
+			// The view comes under the pointer after two rows, while the terminal sends sideways reports among the others.
+			await turns([2, 1], 65, 67, 65, 67, 67, 65, 67);
+			assert.deepStrictEqual([scrolling.scrollTop, view.scrollLeft], [3, 0]);
+			assert.deepStrictEqual(screen.locate("ssss"), [0, 0]);
+
+			// The wheel rests, and a sideways turn over the view scrolls it.
+			time.tick(250);
+			await turns([2, 0], 67, 67);
+			assert.deepStrictEqual([scrolling.scrollTop, view.scrollLeft], [3, 2]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("takes the wheel with Shift held over a legacy overlay as a turn up or down, though a view under the overlay scrolls sideways", async (t) => {
+		const time = clock(t);
+		const screen = new Screen(20, 6);
+		const view = strip(40);
+		const overlay = new Legacy(["menu"], (event) => (event.type === "wheel" ? { handled: true } : undefined));
+		try {
+			await screen.show(page(column(view, ...lines(10))));
+			screen.tui.host.showOverlay(overlay, { row: 0, col: 0, width: 4, nonCapturing: true });
+			await screen.tui.draw();
+			time.tick(16);
+			await screen.input(turn(69, [1, 0]));
+			assert.deepStrictEqual([view.scrollLeft, overlay.mouse], [0, ["wheel 1,0"]]);
+
+			// Beside the overlay, after the wheel rests, the same turn scrolls the view sideways.
+			time.tick(250);
+			await screen.input(turn(69, [8, 0]));
+			assert.deepStrictEqual([view.scrollLeft, overlay.mouse], [2, ["wheel 1,0"]]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("takes the wheel with Shift held over the jump-to-end label and over a legacy scroll bar as a turn up or down, though the views under them scroll sideways", async (t) => {
+		const time = clock(t);
+		const screen = new Screen(20, 4, { scrollToEndIndicator: () => "[end]" });
+		const strips = Array.from({ length: 20 }, () => strip(40));
+		const view = new LegacyScrollView(mounted(column(...strips)), {
+			primary: true,
+			follow: "end",
+			scrollbar: "auto",
+			scrollbarHideDelayMs: 60_000,
+		});
+		const turnAfterRest = async (at: Cell, button: number) => {
+			time.tick(250);
+			await screen.input(turn(button, at));
+		};
+		try {
+			await screen.show(view);
+			await screen.input(wheel("up", [0, 0]));
+			const label = screen.locate("[end]");
+			const top = view.scrollTop;
+			await turnAfterRest([label[0] + 1, label[1]], 68);
+			assert.strictEqual(view.scrollTop, top - 1);
+			await turnAfterRest([19, 1], 69);
+			assert.strictEqual(view.scrollTop, top);
+			assert.deepStrictEqual(strips.filter((each) => each.scrollLeft !== 0), []);
+
+			// Beside them, the same turn scrolls the view under the pointer sideways.
+			await turnAfterRest([2, 1], 69);
+			assert.deepStrictEqual([view.scrollTop, strips[top + 1]!.scrollLeft], [top, 2]);
 		} finally {
 			screen.stop();
 		}
