@@ -258,7 +258,9 @@ export class LayoutExtras {
 	/** On a document root: the elements shown in its top layer, the last shown on top. */
 	topLayer: Element[] | undefined = undefined;
 	/** On a document root: the last scrollIntoView() call on an element that was not laid out yet. */
-	scrollRequest: { readonly element: Element; readonly block: ScrollBlock } | undefined = undefined;
+	scrollRequest:
+		| { readonly element: Element; readonly block: ScrollLogicalPosition; readonly inline: ScrollLogicalPosition }
+		| undefined = undefined;
 }
 
 const HIDDEN = 1;
@@ -781,15 +783,22 @@ export abstract class Element {
 	}
 
 	/**
-	 * Scrolls the closest ScrollView around the element so that the element shows, as a browser does for a vertical
-	 * scroller. "nearest", the default, scrolls only when the element does not show yet, and only as far as it takes.
+	 * Scrolls the closest ScrollView around the element so that the element shows, as a browser does: `block` says where
+	 * it goes up and down, and `inline` where it goes across. "nearest" scrolls only when the element does not show yet,
+	 * and only as far as it takes. Both default to "nearest", as inline does in a browser, where block defaults to
+	 * "start". Unlike a browser, which scrolls each scrolling ancestor in turn, it scrolls only the closest ScrollView.
 	 * An element that is not laid out yet is scrolled to after the next layout.
 	 */
-	scrollIntoView(options: { readonly block?: ScrollBlock } = {}): void {
+	scrollIntoView(
+		options: { readonly block?: ScrollLogicalPosition; readonly inline?: ScrollLogicalPosition } = {},
+	): void {
 		const block = options.block ?? "nearest";
-		if (!scrollIntoViewNow(this, block)) {
+		const inline = options.inline ?? "nearest";
+		if (!scrollIntoViewNow(this, block, inline)) {
 			const root = rootOf(this);
-			if (root[layoutSymbol].extras?.host) ensureExtras(root[layoutSymbol]).scrollRequest = { element: this, block };
+			if (root[layoutSymbol].extras?.host) {
+				ensureExtras(root[layoutSymbol]).scrollRequest = { element: this, block, inline };
+			}
 		}
 		hostOf(this)?.requestRender();
 	}
@@ -1034,43 +1043,57 @@ export class ScrollView extends Box {
 	}
 }
 
-export type ScrollBlock = "start" | "center" | "end" | "nearest";
+/** Where scrollIntoView() puts an element in the view on one axis, as in a browser. */
+export type ScrollLogicalPosition = "start" | "center" | "end" | "nearest";
 
 /** Scrolls the closest ScrollView around a laid-out element to show it; false when the element is not laid out. */
-export function scrollIntoViewNow(element: Element, block: ScrollBlock): boolean {
+export function scrollIntoViewNow(
+	element: Element,
+	block: ScrollLogicalPosition,
+	inline: ScrollLogicalPosition,
+): boolean {
 	const node = element[layoutSymbol];
 	if (node.rect === EMPTY_RECT || node.hidden) return false;
+	let left = 0;
 	let top = 0;
 	for (let child: Element = element; ; ) {
 		const { rect, parent } = child[layoutSymbol];
+		left += rect.x + child[layoutSymbol].shiftX;
 		top += rect.y + child[layoutSymbol].shiftY;
 		if (!parent || child[layoutSymbol].topLayer) return true;
 		if (parent instanceof ScrollView) {
-			const { contentHeight, viewportHeight } = parent[scrollMetricsSymbol];
+			const { contentWidth, contentHeight, viewportWidth, viewportHeight } = parent[scrollMetricsSymbol];
 			const insets = insetsOf(parent[layoutSymbol].style);
-			const shown = viewportHeight - insets.top - insets.bottom;
-			const height = node.rect.height;
-			const current = parent.scrollTop;
-			const start = top - insets.top;
-			const end = start + height - shown;
-			const target =
-				block === "start"
-					? start
-					: block === "end"
-						? end
-						: block === "center"
-							? Math.round(start + height / 2 - shown / 2)
-							: current > start
-								? start
-								: current < end
-									? Math.min(start, end)
-									: current;
-			parent.scrollTop = Math.max(0, Math.min(contentHeight - viewportHeight, target));
+			const shownWidth = viewportWidth - insets.left - insets.right;
+			const shownHeight = viewportHeight - insets.top - insets.bottom;
+			const scrollLeft = scrollTarget(inline, parent.scrollLeft, left - insets.left, node.rect.width, shownWidth);
+			const scrollTop = scrollTarget(block, parent.scrollTop, top - insets.top, node.rect.height, shownHeight);
+			parent.scrollLeft = Math.max(0, Math.min(contentWidth - viewportWidth, scrollLeft));
+			parent.scrollTop = Math.max(0, Math.min(contentHeight - viewportHeight, scrollTop));
 			return true;
 		}
 		if (parent[layoutSymbol].rect === EMPTY_RECT) return false;
 		child = parent;
 	}
+}
+
+/**
+ * Where to scroll a view that shows `shown` cells of its content on an axis, and is scrolled to `current`, to put an
+ * item there `size` cells long, which starts `start` cells into the content.
+ */
+function scrollTarget(
+	position: ScrollLogicalPosition,
+	current: number,
+	start: number,
+	size: number,
+	shown: number,
+): number {
+	const end = start + size - shown;
+	if (position === "start") return start;
+	if (position === "end") return end;
+	if (position === "center") return Math.round(start + size / 2 - shown / 2);
+	if (current > start) return start;
+	return current < end ? Math.min(start, end) : current;
 }
 
 export abstract class CellCanvas extends Element {

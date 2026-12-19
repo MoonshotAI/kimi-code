@@ -101,7 +101,7 @@ function applyScrollRequest(root: Box): void {
 	const request = extras?.scrollRequest;
 	if (!extras || !request) return;
 	extras.scrollRequest = undefined;
-	if (rootOf(request.element) === root) scrollIntoViewNow(request.element, request.block);
+	if (rootOf(request.element) === root) scrollIntoViewNow(request.element, request.block, request.inline);
 }
 
 export function withStandaloneLayout<T>(element: Element, width: number, use: (rect: Rect) => T): T {

@@ -94,6 +94,44 @@ describe("ScrollView scrolled sideways", () => {
 		);
 	});
 
+	it("scrolls sideways to show an element, as little as it takes by default, now or after the next layout", () => {
+		const { document, render } = createDocument(10, 1);
+		const blocks = Array.from({ length: 6 }, (_, index) => text(`b${index}`, { width: 4, flexShrink: 0 }));
+		const view = scrollView({ flexDirection: "row", height: 1, scrollbarWidth: "none" }, ...blocks);
+		document.root.append(view);
+		render();
+
+		blocks[3]!.scrollIntoView();
+		assert.strictEqual(view.scrollLeft, 6);
+		blocks[1]!.scrollIntoView({ inline: "nearest" });
+		assert.strictEqual(view.scrollLeft, 4);
+		blocks[4]!.scrollIntoView({ inline: "center" });
+		assert.strictEqual(view.scrollLeft, 13);
+		blocks[2]!.scrollIntoView({ inline: "end" });
+		assert.strictEqual(view.scrollLeft, 2);
+		blocks[5]!.scrollIntoView({ inline: "start" });
+		assert.strictEqual(view.scrollLeft, 14);
+		assert.deepStrictEqual(render(), ["  b4  b5"]);
+
+		const late = text("late", { width: 4, flexShrink: 0 });
+		view.append(late);
+		late.scrollIntoView({ inline: "start" });
+		assert.deepStrictEqual(render(), ["  b5  late"]);
+		assert.strictEqual(view.scrollLeft, 18);
+	});
+
+	it("scrolls both ways at once to show an element in a view that scrolls both ways", () => {
+		const { document, render } = createDocument(6, 3);
+		const rows = Array.from({ length: 5 }, (_, index) => text(`${index}`.repeat(9) + `${index}`, { width: 10 }));
+		const view = scrollView({ height: 3, scrollbarWidth: "none" }, ...rows);
+		document.root.append(view);
+		render();
+
+		rows[4]!.scrollIntoView({ block: "end", inline: "end" });
+		assert.deepStrictEqual([view.scrollLeft, view.scrollTop], [4, 2]);
+		assert.deepStrictEqual(render(), ["222222", "333333", "444444"]);
+	});
+
 	describe("on TuiDomScreen", () => {
 		before(() => setCapabilities({ images: null, trueColor: true, hyperlinks: true }));
 		after(() => resetCapabilitiesCache());
