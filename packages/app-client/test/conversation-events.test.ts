@@ -218,6 +218,7 @@ async function boot(
     status: outcome === undefined ? 'running' : 'ended',
     outcome,
     started_at: AT,
+    ended_at: outcome === undefined ? undefined : new Date().toISOString(),
     steps: [],
     ...extra,
   });
@@ -247,7 +248,7 @@ async function boot(
     canceledPromptIds?: Parameters<NonNullable<KimiEventHandlers['onAgentQueue']>>[3],
   ) => handlers!.onAgentQueue?.(sid, 'main', inputs, canceledPromptIds);
 
-  return { api, client, connection, submitPrompt, frame, startTurn, endTurn, agentStatus, event, queue, sentPromptId, warningsStore, turnEndReads };
+  return { api, client, connection, submitPrompt, frame, header, startTurn, endTurn, agentStatus, event, queue, sentPromptId, warningsStore, turnEndReads };
 }
 
 describe('conversation events in the client', () => {
@@ -810,6 +811,37 @@ describe('conversation events in the client', () => {
     safeRemove(draftStorageKey('s1'));
     expect(predict).toHaveBeenCalledTimes(3);
 
+    const staleEndedAt = new Date(Date.now() - 4 * 60 * 60 * 1000).toISOString();
+    h.frame('s1', {
+      type: 'turns',
+      turns: [{ ...h.header(4, 'completed', 't_stale_snapshot', { ended_at: staleEndedAt }), items: [] }],
+      has_more: false,
+    });
+    h.frame('s1', { type: 'turn.started', turn: h.header(4, undefined, 't_stale_replay') });
+    h.frame('s1', { type: 'turn.ended', turn: h.header(4, 'completed', 't_stale_replay', { ended_at: staleEndedAt }) });
+    h.agentStatus('s1', 'idle');
+    expect(h.client.acceptPromptPrediction('tab')).toBeNull();
+    await Promise.resolve();
+    expect(predict).toHaveBeenCalledTimes(3);
+    expect(h.client.promptPredictionHasTurn.value).toBe(false);
+
+    const freshSnapshotEndedAt = new Date(Date.now() - 30_000).toISOString();
+    predict.mockResolvedValueOnce('from fresh snapshot');
+    h.frame('s1', {
+      type: 'turns',
+      turns: [{ ...h.header(5, 'completed', 't_fresh_snapshot', { ended_at: freshSnapshotEndedAt }), items: [] }],
+      has_more: false,
+    });
+    await vi.waitFor(() => expect(predict).toHaveBeenCalledTimes(4));
+    expect(predict).toHaveBeenLastCalledWith('s1', {
+      predictionId: expect.any(String),
+      expectedTurnId: 5,
+    });
+    h.frame('s1', { type: 'turn.started', turn: h.header(5, undefined, 't_fresh_snapshot') });
+    h.frame('s1', { type: 'turn.ended', turn: h.header(5, 'completed', 't_fresh_snapshot', { ended_at: freshSnapshotEndedAt }) });
+    h.agentStatus('s1', 'idle');
+    expect(predict).toHaveBeenCalledTimes(4);
+
     const { createPromptPrediction } = await import('../src/client/promptPrediction');
     let activeSession = 's1';
     let emptyInput = true;
@@ -821,6 +853,7 @@ describe('conversation events in the client', () => {
       api: () => ({
         predictNextPrompt: directPredict,
       }),
+      activeSessionId: () => activeSession,
       isActiveSession: (sessionId) => sessionId === activeSession,
       canPredict: (sessionId) => sessionId === activeSession,
       hasEmptyInput: () => emptyInput,
@@ -835,7 +868,7 @@ describe('conversation events in the client', () => {
     await Promise.resolve();
     await Promise.resolve();
     directController.handleTurnStarted('s2');
-    directController.handleTurnEnded('s2', 'background', 99, true);
+    directController.handleTurnEnded('s2', 'background', 0, true);
     expect(directController.suggestion.value).toMatchObject({ text: 'first result' });
     expect(directPredict).toHaveBeenCalledTimes(1);
     emptyInput = false;

@@ -2794,6 +2794,21 @@ describe('server-v2 /api/v1/sessions', () => {
     await new Promise<void>((resolve) => {
       setImmediate(resolve);
     });
+
+    const coldCreated = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });
+    const coldId = coldCreated.body.data.id;
+    await closeSessionById((server as RunningServer).core.accessor, coldId);
+    const coldPredicted = await postJson<{ prediction: string | null }>(`/api/v1/sessions/${coldId}:predict-prompt`, {
+      prediction_id: 'cold-prediction',
+      expected_turn_id: 0,
+    });
+    expect(coldPredicted.body.data).toEqual({ prediction: null });
+    expect(getLiveSessionById((server as RunningServer).core.accessor, coldId)).toBeUndefined();
+    const coldCancelled = await postJson<{ cancelled: boolean }>(`/api/v1/sessions/${coldId}:cancel-prompt-prediction`, {
+      prediction_id: 'cold-prediction',
+    });
+    expect(coldCancelled.body.data).toEqual({ cancelled: false });
+    expect(getLiveSessionById((server as RunningServer).core.accessor, coldId)).toBeUndefined();
   });
 
   it('cold-loads a persisted session on :undo and reports an unknown turn instead of 40401', async () => {

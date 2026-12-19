@@ -1112,19 +1112,20 @@ async function btwSessionAction(ctx: SessionActionCtx): Promise<void> {
   reply.send(okEnvelope({ agent_id: agentId }, req.id));
 }
 
-async function resumePromptPredictionService(core: Scope, id: string): Promise<ISessionPromptPredictionService> {
-  const session = await resumeSessionById(core.accessor, id);
-  if (session === undefined) {
-    throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} does not exist`);
-  }
-  return session.accessor.get(ISessionPromptPredictionService);
+function loadedPromptPredictionService(core: Scope, id: string): ISessionPromptPredictionService | undefined {
+  const session = getLiveSessionById(core.accessor, id);
+  return session?.accessor.get(ISessionPromptPredictionService);
 }
 
 async function predictPromptAction(
   ctx: SessionActionCtx<z.infer<typeof predictPromptRequestSchema>>,
 ): Promise<void> {
   const { core, req, reply, id, body } = ctx;
-  const service = await resumePromptPredictionService(core, id);
+  const service = loadedPromptPredictionService(core, id);
+  if (service === undefined) {
+    reply.send(okEnvelope(predictPromptResponseSchema.parse({ prediction: null }), req.id));
+    return;
+  }
   const disconnected = (): boolean => req.raw?.aborted === true || reply.raw?.destroyed === true;
   const onAborted = (): void => {
     service.cancel(body.prediction_id, 'disconnect');
@@ -1150,8 +1151,8 @@ async function cancelPromptPredictionAction(
   ctx: SessionActionCtx<z.infer<typeof cancelPromptPredictionRequestSchema>>,
 ): Promise<void> {
   const { core, req, reply, id, body } = ctx;
-  const service = await resumePromptPredictionService(core, id);
-  const cancelled = service.cancel(body.prediction_id, body.reason);
+  const service = loadedPromptPredictionService(core, id);
+  const cancelled = service?.cancel(body.prediction_id, body.reason) ?? false;
   reply.send(okEnvelope(cancelPromptPredictionResponseSchema.parse({ cancelled }), req.id));
 }
 
