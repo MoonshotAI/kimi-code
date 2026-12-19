@@ -15,7 +15,6 @@ import {
   themeColor,
   type DomComponent,
   type SpanStyle,
-  type TextBlockStyle,
 } from '@moonshot-ai/pi-tui/dom';
 import {
   DockSection,
@@ -37,7 +36,20 @@ import {
 import { printableChar } from '#/tui/utils/printable-key';
 import { SearchableList } from '#/tui/utils/searchable-list';
 
-const UNFOCUSED_OPACITY = 0.55;
+import {
+  blankRow,
+  choiceLine,
+  fadeUnlessFocused,
+  indented,
+  indentedLine,
+  rowRegions,
+  ruledFrame,
+  showPointer,
+  singleLine,
+  span,
+  wrapped,
+  wrappedText,
+} from './dialog-elements';
 
 export interface ChoiceOption {
   readonly value: string;
@@ -181,7 +193,7 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
             focused: this.focused,
             shownAt: this.shownAt,
             regions:
-              elements?.origin?.isConnected === true ? elementRegions(elements, elements.origin) : this.choiceRegions,
+              elements?.origin?.isConnected === true ? rowRegions(elements.rows.children, elements.origin, elements.firstRow) : this.choiceRegions,
             activate: (chosen) => {
               this.opts.onSelect(chosen.value);
             },
@@ -306,13 +318,7 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
   [DOM_ELEMENT](): Box {
     const elements = this.ensureElements();
     if (elements.root === undefined) {
-      const root = new Box();
-      Object.assign(root.style, {
-        borderTopStyle: 'solid',
-        borderBottomStyle: 'solid',
-        borderColor: themeColor('primary'),
-        flexShrink: 0,
-      });
+      const root = ruledFrame();
       root.append(elements.head, elements.foot);
       elements.root = root;
       elements.origin = root;
@@ -404,7 +410,7 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
     elements.firstRow = page.start;
     elements.page.hidden = page.pageCount <= 1;
     elements.page.textContent = `Page ${String(page.page + 1)}/${String(page.pageCount)}`;
-    if (elements.root !== undefined) elements.root.style.opacity = this.isFocused ? undefined : UNFOCUSED_OPACITY;
+    if (elements.root !== undefined) fadeUnlessFocused(elements.root, this.isFocused);
   }
 
   private hintElements(hint: string): Box[] {
@@ -436,10 +442,7 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
   }
 
   private optionRow(option: ChoiceOption): OptionRow {
-    const pointer = span('', { userSelect: 'none' });
-    const label = new Span(option.label);
-    const line = singleLine('');
-    line.append(pointer, label);
+    const { line, pointer, label } = choiceLine(option.label);
     if (option.value === this.opts.currentValue) {
       line.append(span(` ${CURRENT_MARK}`, { color: themeColor('success'), userSelect: 'none' }));
     }
@@ -449,14 +452,6 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
     if (description !== undefined) element.append(indented(4, description));
     return { element, option, pointer, label, description };
   }
-}
-
-function elementRegions({ rows, firstRow }: PickerElements, origin: Box): MouseRowRegion[] {
-  const top = origin.getBoundingClientRect().y;
-  return rows.children.map((row, offset) => {
-    const rect = row.getBoundingClientRect();
-    return { start: rect.y - top, end: rect.y + rect.height - top, index: firstRow + offset };
-  });
 }
 
 interface PickerElements {
@@ -478,49 +473,6 @@ interface PickerElements {
   firstRow: number;
 }
 
-function previewLabelElement(text: string): Box {
-  const label = text.trimStart();
-  return indented(text.length - label.length, singleLine(label, { color: themeColor('textMuted') }));
-}
-
-function span(text: string, style: SpanStyle): Span {
-  const node = new Span(text);
-  Object.assign(node.style, style);
-  return node;
-}
-
-function singleLine(text: string, style: Partial<TextBlockStyle> = {}): TextBlock {
-  const block = new TextBlock(text);
-  Object.assign(block.style, { textWrap: 'nowrap', textOverflow: 'ellipsis' }, style);
-  return block;
-}
-
-function blankRow(): Box {
-  const box = new Box();
-  box.style.height = 1;
-  return box;
-}
-
-function wrappedText(indent: number, text: string, tone: ColorToken): Box[] {
-  const block = wrapped(text, tone);
-  return block === undefined ? [] : [indented(indent, block)];
-}
-
-function wrapped(text: string, tone: ColorToken): TextBlock | undefined {
-  const words = text.trim().split(/\s+/).join(' ');
-  if (words.length === 0) return undefined;
-  const block = new TextBlock(words);
-  block.style.color = themeColor(tone);
-  return block;
-}
-
-function indented(indent: number, block: TextBlock): Box {
-  const box = new Box();
-  box.style.paddingLeft = indent;
-  box.append(block);
-  return box;
-}
-
 interface OptionRow {
   readonly element: Box;
   readonly option: ChoiceOption;
@@ -530,9 +482,7 @@ interface OptionRow {
 }
 
 function showSelected({ option, pointer, label, description }: OptionRow, selected: boolean): void {
-  const mark = `  ${selected ? SELECT_POINTER : ' '} `;
-  if (pointer.textContent !== mark) pointer.textContent = mark;
-  pointer.style.color = themeColor(selected ? 'primary' : 'textDim');
+  showPointer(pointer, selected);
   Object.assign(label.style, optionLabelSpanStyle(option, selected));
   if (description !== undefined) {
     const tone = selected && option.descriptionTone !== undefined ? option.descriptionTone : 'textMuted';
@@ -649,7 +599,7 @@ export class PreviewChoicePickerComponent extends DockSection implements Focusab
     Object.assign(part.style, { borderTopStyle: 'solid', borderColor: themeColor('primary') });
     part.append(
       this.picker.headElement(part),
-      previewLabelElement(this.opts.previewLabel ?? PREVIEW_LABEL[0]),
+      indentedLine(this.opts.previewLabel ?? PREVIEW_LABEL[0], { color: themeColor('textMuted') }),
       blankRow(),
     );
     this.headPart = part;
@@ -668,9 +618,8 @@ export class PreviewChoicePickerComponent extends DockSection implements Focusab
   }
 
   private fadeParts(): void {
-    const opacity = this.focused ? undefined : UNFOCUSED_OPACITY;
-    if (this.headPart !== undefined) this.headPart.style.opacity = opacity;
-    if (this.footPart !== undefined) this.footPart.style.opacity = opacity;
+    if (this.headPart !== undefined) fadeUnlessFocused(this.headPart, this.focused);
+    if (this.footPart !== undefined) fadeUnlessFocused(this.footPart, this.focused);
   }
 
   private hintSuffix(width: number | undefined): string {
