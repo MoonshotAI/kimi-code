@@ -13,7 +13,6 @@ export default {
   close: '关闭',
   moreActions: '更多操作',
   refresh: '刷新',
-  assumedResolution: '此链接按当前项目解析：{path}',
   truncatedNotice: '文件过大，仅显示前 {shown}（完整大小 {total}），可下载后查看全文',
   metadata: '元数据',
   markdownCode: '代码',

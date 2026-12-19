@@ -207,7 +207,6 @@ function onOpenFile(target: FilePreviewRequest): void {
         :download-url="previewDownloadUrl"
         :media-url="previewMediaUrl"
         :display-path="previewAbsolutePath ?? undefined"
-        :assumed="previewTarget?.assumed === true"
         :closable="true"
         :external-actions="sessionId !== null && previewExternalActions"
         :refreshing="previewRefreshing"

@@ -13,7 +13,6 @@ export default {
   close: 'Close',
   moreActions: 'More actions',
   refresh: 'Refresh',
-  assumedResolution: 'Resolved against the current project: {path}',
   truncatedNotice: 'Large file: showing only the first {shown} of {total}. Download it to view the full content',
   metadata: 'Metadata',
   markdownCode: 'Code',
