@@ -11,6 +11,7 @@ import {
   type PreviewChoicePickerOptions,
 } from '#/tui/components/dialogs/choice-picker';
 import type { DockPart } from '#/tui/components/chrome/dock-section';
+import { createWorktreeDeletePrompt } from '#/tui/components/dialogs/worktree-choices';
 import { CLICK_GUARD_MS } from '#/tui/constant/terminal';
 import { createTUIState } from '#/tui/kimi-tui';
 import { currentTheme } from '#/tui/theme';
@@ -300,6 +301,43 @@ describe('ChoicePickerComponent on the new host', () => {
       ]);
     } finally {
       for (const screen of shown) screen.state.ui.stop();
+    }
+  });
+
+  it('shows all of a list that breaks a word onto more rows than its lines take, down to its bottom border', async () => {
+    const prompt = createWorktreeDeletePrompt({
+      removal: {
+        repoRoot: '/work/kimi-code',
+        path: '/work/kimi-code/.worktrees/a-long-feature-branch-name/with-a-nested-directory',
+        name: 'a-long-feature-branch-name',
+        branch: undefined,
+        uncommittedFiles: 0,
+        commitsLostWithWorktree: 0,
+        commitsLostWithBranch: 0,
+        openSessionIds: [],
+        closedSessionCount: 0,
+      },
+      onChoose: vi.fn(),
+    });
+    const screen = await show(prompt, WIDTH);
+    try {
+      const rows = screen.vt.getViewport().map((row) => row.trimEnd());
+      const top = rows.findIndex((row) => row.includes('Delete worktree a-long-feature-branch-name?')) - 1;
+      expect(rows.slice(top, top + 11)).toEqual([
+        ` ${'─'.repeat(58)}`,
+        '  Delete worktree a-long-feature-branch-name?',
+        '  ↑↓ navigate · Enter select · Esc cancel',
+        '',
+        '  /work/kimi-code/.worktrees/a-long-feature-branch-name/wit',
+        '  h-a-nested-directory',
+        '',
+        '   ❯ Keep it',
+        '     Delete worktree',
+        '',
+        ` ${'─'.repeat(58)}`,
+      ]);
+    } finally {
+      screen.state.ui.stop();
     }
   });
 
