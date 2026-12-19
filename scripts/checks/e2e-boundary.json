@@ -45,6 +45,16 @@
   ],
   "testSwitches": [
     {
+      "name": "KIMI_STARTUP_TRACE",
+      "files": ["tests/e2e/surfaces/windows-console.ts", "tests/e2e/probes/tui-launch.spec.ts"],
+      "reason": "The Windows console launcher requests the CLI's existing startup timing log. This only adds diagnostic file writes. The driver still waits for the editor and model on the terminal."
+    },
+    {
+      "name": "KIMI_STARTUP_TRACE_LOG",
+      "files": ["tests/e2e/surfaces/windows-console.ts", "tests/e2e/probes/tui-launch.spec.ts"],
+      "reason": "Each PowerShell launch writes timings to a separate file in its own test home. Only known startup phase names and times appear in failure diagnostics."
+    },
+    {
       "name": "KIMI_CODE_CORS_ORIGINS",
       "files": ["tests/e2e/surfaces/web.ts"],
       "reason": "Only the test-owned external server listens for Desktop on loopback. It admits the one renderer origin the embedded server normally admits."

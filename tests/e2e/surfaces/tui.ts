@@ -68,6 +68,7 @@ import { productEnv } from './environment';
 import { hasTaskAbove, lastEntryStopsTheTurn, mayRead, pinnedProvesSent, rowsSince, squash, taskDetails, TURN_STOPPED, WORKTREE_FORM_HINT, WORKTREE_FORM_TITLE, worktreeForm, worktreeLayer, worktreePanel, type WorktreeRow } from './tui-evidence';
 import { offlineStubs } from './offline';
 import { windowsLauncher } from './windows-console';
+import type { WindowsStartup } from './tui-startup';
 import { MissingPlugin } from './plugin-list';
 import { sessionMismatch } from './session-list';
 import { approveAuthorizationPage, authorizationPageTitle, loadSignInPage, standInBrowser, type StandInBrowser } from './system-browser';
@@ -85,6 +86,7 @@ const SCROLLBACK_LINES = 1000;
 const OUTPUT_TAIL = 64 * 1024;
 const RECENT_INPUTS = 12;
 const RAW_OUTPUT_TAIL = 8 * 1024;
+const MISSING_EXIT_MARKER = 'The launcher exited without reporting the CLI exit code.';
 
 const FULL_REDRAW = '\x1b[2J\x1b[H\x1b[3J';
 const FRAME_END = '\x1b[?2026l';
@@ -1535,7 +1537,7 @@ function latestTurnEntries(screen: Screen): string {
   return entries.length === 0 ? '(nothing after the last user message)' : entries.join('\n');
 }
 
-class TuiDriver implements SurfaceDriver<'tui'> {
+export class TuiDriver implements SurfaceDriver<'tui'> {
   private readonly pty: IPty;
   private readonly networkLog: string;
   private readonly exitStatus: RegExp | undefined;
@@ -1600,6 +1602,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       readonly browser: StandInBrowser | undefined;
       readonly terminalLagMs: number | undefined;
     },
+    private readonly startup?: WindowsStartup,
   ) {
     this.pty = pty;
     this.cast = cast;
@@ -1616,9 +1619,10 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     this.networkLog = networkLog;
     this.workspace = workspace;
     this.lastPrompt = lastPrompt;
-    this.exitStatus = exitMarker === undefined ? undefined : new RegExp(`${exitMarker}(\\d+)`);
+    this.exitStatus = exitMarker === undefined ? undefined : new RegExp(`${exitMarker}(-?[1-9]\\d*|0)(?=\\s|\\x1b|$)`);
     const arrive = lagged(terminalLagMs);
     pty.onData((text) => {
+      startup?.mark('first PTY output');
       cast?.output(text);
       arrive(() => {
         this.received += text.length;
@@ -1666,9 +1670,11 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       this.write(KEYS.enter);
     }
     if (pick !== undefined) await this.pickStartupSession(pick);
-    await this.wait('the TUI to show its editor and the session model', (screen) =>
-      screen.input === 'editor' && screen.viewport.some((line) => namesSessionModel(line, this.models) || (this.account?.only === true && line.includes(NO_MODEL))) ? true : undefined,
-    );
+    await this.wait('the TUI to show its editor and the session model', (screen) => {
+      if (this.startup && screen.viewport.some(line => line.trim())) this.startup.mark('first nonblank screen');
+      return screen.input === 'editor' && screen.viewport.some((line) => namesSessionModel(line, this.models) || (this.account?.only === true && line.includes(NO_MODEL))) ? true : undefined;
+    });
+    this.startup?.mark('editor and model ready');
     this.assertKeyboard();
     const { lastPrompt } = this;
     if (lastPrompt !== undefined) {
@@ -3502,7 +3508,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   }
 
   async quitDuringTurn(): Promise<void> {
-    if (this.exitCode() !== undefined) throw new Error(`The CLI exited before the user quit it.\n${await this.describe()}`);
+    await this.requireRunning('the user quit it');
     const screen = await this.read();
     if (showsQuestion(screen) || showsApproval(screen)) {
       throw this.failure(
@@ -3516,10 +3522,15 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     await this.waitForExit('Ctrl+D was pressed twice');
   }
 
+  private async requireRunning(before: string): Promise<void> {
+    const code = this.exitCode();
+    if (code === undefined) return;
+    const reason = code === 'unreported' ? MISSING_EXIT_MARKER : `The CLI exited before ${before}.`;
+    throw new Error(`${reason}\n${await this.describe()}`);
+  }
+
   private async leave(who: string): Promise<void> {
-    if (this.exitCode() !== undefined) {
-      throw new Error(`The CLI exited before ${who} closed it.\n${await this.describe()}`);
-    }
+    await this.requireRunning(`${who} closed it`);
     const screen = await this.read();
     if (!this.turnOver(screen)) {
       throw this.failure(`${who} left while a turn was running or an approval was pending; end the turn with waitIdle() first.`, screen);
@@ -3537,7 +3548,9 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     } catch (cause) {
       throw new Error(`The CLI did not exit cleanly after ${action}.\n${await this.describe()}`, { cause });
     }
-    if (this.exitCode() !== 0) throw new Error(`The CLI exited with status ${String(this.exitCode())}.\n${await this.describe()}`);
+    const code = this.exitCode();
+    if (code === 'unreported') throw new Error(`${MISSING_EXIT_MARKER} The test requested exit by ${action}.\n${await this.describe()}`);
+    if (code !== 0) throw new Error(`The CLI exited with status ${String(code)}.\n${await this.describe()}`);
     this.resumeCommand = printedResumeCommand(await this.read());
     this.left = true;
   }
@@ -3582,11 +3595,12 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     const screen = await this.read();
     return [
       { name: 'tui-screen', body: screen.text },
+      ...(this.startup ? [{ name: 'tui-startup', body: await this.startup.describe() }] : []),
       { name: 'tui-output', body: JSON.stringify(this.output.slice(-RAW_OUTPUT_TAIL)).replaceAll('\\n', '\\n\n') },
       {
         name: 'tui-session',
         body: [
-          `exit status: ${String(this.exitCode() ?? 'still running')}`,
+          `exit status: ${this.exitDescription()}`,
           `recent input: ${JSON.stringify(this.inputs)}`,
           `driver notes:\n${this.notes === '' ? '(none)' : this.notes}`,
         ].join('\n'),
@@ -3897,12 +3911,14 @@ class TuiDriver implements SurfaceDriver<'tui'> {
         label,
         async () => {
           const screen = await this.read();
+          const code = this.exitCode();
+          if (code === 'unreported') return { halted: MISSING_EXIT_MARKER };
           const value = check(screen);
           if (value !== undefined) return { value };
           if (screen.height >= SCROLLBACK_LINES + ROWS) {
             return { halted: `The transcript outgrew the ${SCROLLBACK_LINES} lines the virtual terminal keeps, so evidence counted from the screen is no longer reliable.` };
           }
-          return this.exitCode() === undefined ? undefined : { halted: 'The CLI exited.' };
+          return code === undefined ? undefined : { halted: 'The CLI exited.' };
         },
         { timeoutMs: TIMEOUTS.server },
       );
@@ -4027,10 +4043,19 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     this.pty.write(encoded);
   }
 
-  private exitCode(): number | undefined {
+  private exitCode(): number | 'unreported' | undefined {
     if (this.exitStatus === undefined) return this.ptyExit;
-    const match = this.exitStatus.exec(this.output);
-    return match?.[1] === undefined ? undefined : Number(match[1]);
+    const code = this.exitStatus.exec(this.output)?.[1];
+    if (code !== undefined) return Number(code);
+    return this.released ? 'unreported' : undefined;
+  }
+
+  private exitDescription(): string {
+    const code = this.exitCode();
+    if (code === 'unreported') return `unknown (launcher exit ${this.ptyExit}, missing CLI exit marker)`;
+    if (this.closed && !this.released) return 'terminal closed, final output pending';
+    if (code === undefined) return 'still running';
+    return this.exitStatus === undefined ? String(code) : `${code} (launcher exit ${this.ptyExit ?? 'pending'})`;
   }
 
   private failure(message: string, screen: Screen): Error {
@@ -4043,7 +4068,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     return [
       `Screen:\n${screen.viewport.join('\n').trimEnd()}`,
       `Recent input: ${JSON.stringify(this.inputs)}`,
-      `Exit status: ${String(this.exitCode() ?? 'still running')}`,
+      `Exit status: ${this.exitDescription()}`,
       ...(unsent.length === 0 ? [] : [`Queued but not yet in the transcript as a user message: ${JSON.stringify(unsent)}`]),
     ].join('\n');
   }
@@ -4126,12 +4151,14 @@ export async function startTui({ home, reopen, variant, workspaceTrust, kimiAcco
   };
   const cast = recordMode() === 'off' ? undefined : new CastRecorder({ cols: options.cols, rows: options.rows, type: TERMINAL_NAME });
   let exitMarker: string | undefined;
+  let startup: WindowsStartup | undefined;
   let pty: IPty;
   if (process.platform === 'win32') {
     if (windowsConsole || windowsClipboard) {
       exitMarker = `WIN_EXIT_${randomUUID()}=`;
       const probe = await windowsLauncher(home, args, exitMarker, windowsClipboard);
-      pty = spawn('pwsh.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-File', probe], options);
+      startup = probe.startup;
+      pty = spawn('pwsh.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-File', probe.file], options);
     } else {
       pty = spawn(process.execPath, args, options);
     }
@@ -4142,13 +4169,15 @@ export async function startTui({ home, reopen, variant, workspaceTrust, kimiAcco
   }
   const flagged = modelFlag(cliArgs);
   const models = [...(reopen?.state.models ?? []), ...(flagged === undefined ? [] : [flagged]), ...(configuredModel === undefined ? [] : [configuredModel])];
-  const driver = new TuiDriver(pty, networkLog, exitMarker, { workspace: home.workspace, lastPrompt: reopen?.lastPrompt, size, kitty: variant === 'kitty-keyboard', fullscreen: variant !== 'regular', floatingMenu: variant === 'dom', models, clipboard: clipboard?.file, account: kimiAccount, browser, terminalLagMs, cast, castFile: join(home.root, secondTerminal ? SECOND_TERMINAL_CAST : `tui-${launch}.cast`) });
+  const driver = new TuiDriver(pty, networkLog, exitMarker, { workspace: home.workspace, lastPrompt: reopen?.lastPrompt, size, kitty: variant === 'kitty-keyboard', fullscreen: variant !== 'regular', floatingMenu: variant === 'dom', models, clipboard: clipboard?.file, account: kimiAccount, browser, terminalLagMs, cast, castFile: join(home.root, secondTerminal ? SECOND_TERMINAL_CAST : `tui-${launch}.cast`) }, startup);
   try {
     await driver.ready(reopen === undefined ? workspaceTrust : undefined, typeof reopen?.relaunch === 'object' ? reopen.relaunch.pick : undefined, reopen === undefined ? kimiCliMigration : undefined);
   } catch (error) {
     const diagnostics = await driver.diagnostics();
     await driver.kill();
-    throw new StartupFailure(error, diagnostics, undefined, await driver.recordings());
+    const timeline = diagnostics.find(item => item.name === 'tui-startup');
+    const message = timeline && 'body' in timeline ? `${error instanceof Error ? error.message : String(error)}\n${timeline.body}` : undefined;
+    throw new StartupFailure(error, diagnostics, message, await driver.recordings());
   }
   return driver;
 }
