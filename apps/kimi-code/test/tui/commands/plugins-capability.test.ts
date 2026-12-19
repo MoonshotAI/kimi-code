@@ -697,8 +697,8 @@ describe('plugins command capability surface', () => {
     expect(rendered).toContain('Chrome Web Store');
     expect(rendered).toContain('Edge Add-ons');
     expect(rendered).toContain('Manual installation guide');
-    expect(rendered).toContain('/reload');
-    expect(rendered).toContain('/new');
+    expect(rendered).not.toContain('/reload');
+    expect(rendered).not.toContain('/new');
   });
 
   it('renders full store URLs after WebBridge installs in a terminal without hyperlinks', async () => {
@@ -741,19 +741,15 @@ describe('plugins command capability surface', () => {
     const lines = visibleLines(transcriptEntries, 180);
     const installed = lines.findIndex((line) => line.includes('Kimi Browser Extension is installed.'));
     const intro = lines.findIndex((line) =>
-      line.includes('Two steps left to use Kimi Browser Extension:'),
+      line.includes('One step left to use Kimi Browser Extension: install the browser extension.'),
     );
-    const firstStep = lines.findIndex((line) =>
-      line.includes('Install the browser extension'),
-    );
-    const secondStep = lines.findIndex((line) => line.includes('Run /reload or /new to apply it.'));
+    const firstLink = lines.findIndex((line) => line.includes('Chrome Web Store'));
     expect(lines.slice(installed + 1, intro)).toEqual(['']);
-    expect(firstStep).toBe(intro + 1);
-    expect(lines[firstStep]).toContain('1.');
-    expect(lines.find((line) => line.includes('Chrome Web Store'))).toContain('•');
+    expect(firstLink).toBe(intro + 2);
+    expect(lines[firstLink]).toContain('•');
     expect(lines.find((line) => line.includes('Edge Add-ons'))).toContain('•');
     expect(lines.find((line) => line.includes('Manual installation guide'))).toContain('•');
-    expect(lines[secondStep]).toContain('2.');
+    expect(lines.some((line) => line.includes('/reload') || line.includes('/new'))).toBe(false);
   });
 
   it('shows the engine error when a background capability install fails', async () => {
@@ -805,6 +801,7 @@ describe('plugins command capability surface', () => {
 
     expect(statuses.some((s) => s.includes('Grant Accessibility and Screen Recording'))).toBe(true);
     expect(statuses.some((s) => s.includes('screenRecording'))).toBe(false);
+    expect(statuses.some((s) => s.includes('/reload') || s.includes('/new'))).toBe(false);
     expect(log.warn).toHaveBeenCalledWith(
       'capability needs attention',
       expect.objectContaining({
