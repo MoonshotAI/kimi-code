@@ -3,7 +3,15 @@ import { SEGMENT_RESET } from "../tui.ts";
 import { sliceByColumn, visibleWidth } from "../utils.ts";
 import { type ParsedLine, serializeCells, shownWidth } from "./ansi-line.ts";
 import { AnsiComponentElement, renderedSymbol } from "./ansi-component-element.ts";
-import { CellBuffer, CellColors, cellColor, PLAIN_CELL_COLORS, paintBackdrop } from "./cell-buffer.ts";
+import {
+	CellBuffer,
+	CellColors,
+	cellColor,
+	coveredCells,
+	fadeOver,
+	PLAIN_CELL_COLORS,
+	paintBackdrop,
+} from "./cell-buffer.ts";
 import type { Theme } from "./color.ts";
 import {
 	Box,
@@ -261,11 +269,16 @@ function paintElement(element: Element, rect: Rect, clip: Rect, bound: Rect, fra
 	const shows = !isEmpty(clip);
 	if (element instanceof Box) {
 		if (!shows && !overflows(element)) return;
-		if (shows) paintBorder(element[layoutSymbol].style, rect, clip, frame.buffer);
+		const { style } = element[layoutSymbol];
+		const { buffer } = frame;
+		const { opacity = 1 } = style;
+		const covered = opacity < 1 ? coveredCells(buffer, overflows(element) ? bound : clip) : undefined;
+		if (shows) paintBorder(style, rect, clip, buffer);
 		forEachVisibleChild(element, rect, clip, bound, paintElement, frame);
 		if (shows && element instanceof ScrollView) {
-			paintScrollbar(element, rect, clip, frame.buffer, element[scrollMetricsSymbol].dragged);
+			paintScrollbar(element, rect, clip, buffer, element[scrollMetricsSymbol].dragged);
 		}
+		if (covered) fadeOver(buffer, covered, Math.max(0, opacity));
 	} else if (shows) {
 		canvasHooksOf(element)?.paint(paintContext(rect, clip, frame));
 	}

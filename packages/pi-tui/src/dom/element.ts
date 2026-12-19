@@ -131,6 +131,13 @@ export interface BoxStyle extends FlexItemStyle {
 	borderBottomColor?: StyleColor;
 	borderLeftColor?: StyleColor;
 	/**
+	 * How much of what the box paints shows, from 0 to 1, as CSS opacity: the rest is what was under it. What the box
+	 * paints includes its descendants, and absolutely positioned ones that show outside it too. A terminal cannot blend,
+	 * so each cell's colors are mixed with the background under it, and until the terminal reported its background the
+	 * cells are made faint instead. Lines of an AnsiComponentElement and images in the box show in full.
+	 */
+	opacity?: number;
+	/**
 	 * "contain" works as CSS user-select: contain does: a selection started in the box cannot extend outside it, and
 	 * one started outside it ends at its edge instead of in it, while one that extends across it includes its content.
 	 * A drag that leaves the box keeps its end on the part of the box that shows.
@@ -571,6 +578,7 @@ const REPAINT_ONLY_STYLES: ReadonlySet<PropertyKey> = new Set([
 	"inverse",
 	"strikethrough",
 	"borderColor",
+	"opacity",
 	"borderTopColor",
 	"borderRightColor",
 	"borderBottomColor",
