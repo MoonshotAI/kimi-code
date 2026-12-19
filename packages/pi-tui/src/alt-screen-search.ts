@@ -6,7 +6,7 @@ import { getGraphemeSegmenter, stripTerminalSequences, truncateToWidth, visibleW
 
 const segmenter = getGraphemeSegmenter();
 
-interface SearchSourceSpan {
+export interface SearchSourceSpan {
 	textStart: number;
 	textEnd: number;
 	row: number;
@@ -15,7 +15,7 @@ interface SearchSourceSpan {
 	linearColumns: boolean;
 }
 
-interface SearchCorpus {
+export interface SearchCorpus {
 	text: string;
 	spans: SearchSourceSpan[];
 }
@@ -32,81 +32,92 @@ export interface AltScreenSearchMatch {
 
 const PRINTABLE_ASCII = /^[\x20-\x7e]*$/;
 
-function buildSearchCorpus(lines: readonly string[]): SearchCorpus {
-	const chunks: string[] = [];
-	const spans: SearchSourceSpan[] = [];
-	let textLength = 0;
-	let pendingSeparator = false;
+/**
+ * Joins the text a search looks in. Each run of text keeps the cells it came from. Whitespace between two runs becomes
+ * one space, so a query can match across it. A barrier, such as a border between two runs, becomes a line break, which
+ * no normalized query contains, so no match crosses it.
+ */
+export class SearchCorpusBuilder {
+	private readonly chunks: string[] = [];
+	private readonly spans: SearchSourceSpan[] = [];
+	private length = 0;
+	private pending = "";
 
-	const appendSeparator = (): void => {
-		if (!pendingSeparator) return;
-		chunks.push(" ");
-		textLength += 1;
-		pendingSeparator = false;
-	};
-
-	for (let row = 0; row < lines.length; row++) {
-		const line = stripTerminalSequences(lines[row] ?? "");
-		let column = 0;
-
-		// Rendered transcripts are overwhelmingly ASCII. Index complete non-space
-		// runs at once instead of segmenting and allocating one mapping per cell.
-		if (PRINTABLE_ASCII.test(line)) {
-			let index = 0;
-			while (index < line.length) {
-				if (line.charCodeAt(index) === 0x20) {
-					if (textLength > 0) pendingSeparator = true;
-					column += 1;
-					index += 1;
-					continue;
-				}
-				let end = index + 1;
-				while (end < line.length && line.charCodeAt(end) !== 0x20) end += 1;
-				appendSeparator();
-				const text = line.slice(index, end);
-				chunks.push(text);
-				spans.push({
-					textStart: textLength,
-					textEnd: textLength + text.length,
-					row,
-					startCol: column,
-					endCol: column + text.length,
-					linearColumns: true,
-				});
-				textLength += text.length;
-				column += text.length;
-				index = end;
-			}
-		} else {
-			for (const grapheme of segmenter.segment(line)) {
-				const text = grapheme.segment;
-				const width = visibleWidth(text);
-				if (/^\s+$/u.test(text)) {
-					if (textLength > 0) pendingSeparator = true;
-					column += width;
-					continue;
-				}
-				appendSeparator();
-				chunks.push(text);
-				spans.push({
-					textStart: textLength,
-					textEnd: textLength + text.length,
-					row,
-					startCol: column,
-					endCol: column + width,
-					linearColumns: false,
-				});
-				textLength += text.length;
-				column += width;
-			}
-		}
-		if (textLength > 0) pendingSeparator = true;
+	space(): void {
+		if (this.length > 0 && this.pending === "") this.pending = " ";
 	}
 
-	return { text: chunks.join(""), spans };
+	barrier(): void {
+		if (this.length > 0) this.pending = "\n";
+	}
+
+	text(text: string, row: number, startCol: number, endCol: number, linearColumns: boolean): void {
+		if (this.pending !== "") {
+			this.chunks.push(this.pending);
+			this.length += 1;
+			this.pending = "";
+		}
+		this.chunks.push(text);
+		this.spans.push({ textStart: this.length, textEnd: this.length + text.length, row, startCol, endCol, linearColumns });
+		this.length += text.length;
+	}
+
+	build(): SearchCorpus {
+		return { text: this.chunks.join(""), spans: this.spans };
+	}
 }
 
-function normalizeQuery(query: string): string {
+export interface SearchLineScan {
+	/** Whitespace `width` columns wide at `column`. */
+	space(column: number, width: number): void;
+	/** A run of text from `startCol` to `endCol`, with one column per UTF-16 unit when `linearColumns` is true. */
+	text(text: string, startCol: number, endCol: number, linearColumns: boolean): void;
+}
+
+/** Reads a line without escape codes into runs of text and the whitespace between them. */
+export function scanSearchLine(line: string, scan: SearchLineScan): void {
+	let column = 0;
+	// Rendered transcripts are overwhelmingly ASCII. Index complete non-space
+	// runs at once instead of segmenting and allocating one mapping per cell.
+	if (PRINTABLE_ASCII.test(line)) {
+		let index = 0;
+		while (index < line.length) {
+			if (line.charCodeAt(index) === 0x20) {
+				scan.space(column, 1);
+				column += 1;
+				index += 1;
+				continue;
+			}
+			let end = index + 1;
+			while (end < line.length && line.charCodeAt(end) !== 0x20) end += 1;
+			scan.text(line.slice(index, end), column, column + end - index, true);
+			column += end - index;
+			index = end;
+		}
+		return;
+	}
+	for (const grapheme of segmenter.segment(line)) {
+		const text = grapheme.segment;
+		const width = visibleWidth(text);
+		if (/^\s+$/u.test(text)) scan.space(column, width);
+		else scan.text(text, column, column + width, false);
+		column += width;
+	}
+}
+
+function buildSearchCorpus(lines: readonly string[]): SearchCorpus {
+	const corpus = new SearchCorpusBuilder();
+	for (let row = 0; row < lines.length; row++) {
+		scanSearchLine(stripTerminalSequences(lines[row] ?? ""), {
+			space: () => corpus.space(),
+			text: (text, startCol, endCol, linearColumns) => corpus.text(text, row, startCol, endCol, linearColumns),
+		});
+		corpus.space();
+	}
+	return corpus.build();
+}
+
+export function normalizeQuery(query: string): string {
 	return query.replace(/\s+/gu, " ").trim();
 }
 
@@ -114,7 +125,7 @@ function escapeRegExp(text: string): string {
 	return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function findSearchCorpusMatches(corpus: SearchCorpus, normalizedQuery: string): AltScreenSearchMatch[] {
+export function findSearchCorpusMatches(corpus: SearchCorpus, normalizedQuery: string): AltScreenSearchMatch[] {
 	if (!normalizedQuery) return [];
 	const expression = new RegExp(escapeRegExp(normalizedQuery), "giu");
 	const matches: AltScreenSearchMatch[] = [];

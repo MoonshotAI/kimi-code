@@ -32,10 +32,13 @@ import type { Terminal } from "./terminal.ts";
 import { type Component, CURSOR_MARKER, type ScreenPatch, type TuiMouseEvent, type TuiStopOptions } from "./tui.ts";
 import {
 	AltScreenTuiBase,
+	createSearchIndexSymbol,
 	type ScreenFrame,
 	type SearchHighlightRange,
+	type SearchIndex,
 	type TuiAltScreenOptions,
 } from "./tui-alt-screen.ts";
+import { ElementSearchIndex } from "./tui-dom-search.ts";
 import { ansiCodeLength } from "./utils.ts";
 
 export interface TuiDomScreenOptions
@@ -142,6 +145,8 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	private searchStyles: { readonly match: StyleCodes; readonly current: StyleCodes } | undefined;
 	private images: readonly ImagePlacement[] = [];
 	private contentOffset = 0;
+	/** Counts the layouts that read the content anew, rather than the output of the frame before. */
+	private contentLayouts = 0;
 	private readonly selectionModel: ElementSelectionModel;
 	private readonly pointer: DocumentPointer;
 	protected override readonly textSelection: TextSelection<ElementPoint>;
@@ -222,8 +227,14 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		height: number,
 		reusableOutput: LayoutRenderCache | undefined,
 	): LayoutFrame {
+		if (reusableOutput === undefined) this.contentLayouts++;
 		const projected = this.getLayoutRoot() === undefined && this.children.length === 0 ? undefined : root;
 		return this.bridge.layout(this.document, projected, width, height, reusableOutput);
+	}
+
+	/** @internal Searches the text of the elements in the primary scroll view, rather than lines rendered for it. */
+	override [createSearchIndexSymbol](): SearchIndex {
+		return new ElementSearchIndex(this.document, () => this.contentLayouts);
 	}
 
 	protected override drawFrame(frame: ScreenFrame): void {

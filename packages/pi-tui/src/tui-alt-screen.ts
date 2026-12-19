@@ -12,6 +12,7 @@ import {
 	AltScreenSearchComponent,
 	AltScreenSearchIndex,
 	type AltScreenSearchMatch,
+	type AltScreenSearchResult,
 	getAltScreenSearchMatchKey,
 } from "./alt-screen-search.ts";
 import { AltScreenFlashContainer } from "./components/alt-screen-flash.ts";
@@ -24,6 +25,7 @@ import {
 	getScrollbarGeometry,
 	getScrollViewBox,
 	getScrollViewsAt,
+	type LayoutBox,
 	type LayoutFrame,
 	type LayoutRenderCache,
 	OSC133_ZONE_PREFIX,
@@ -159,9 +161,30 @@ interface ScrollToEndIndicatorRect {
 
 type SearchSelectionMode = "query" | "retain" | "next" | "previous";
 
+/** Finds a query in the content of the primary scroll view, in its content rows and columns. */
+export interface SearchIndex {
+	/** Undefined when the scroll view has no content to search. */
+	search(scrollBox: LayoutBox, query: string): AltScreenSearchResult | undefined;
+}
+
+/**
+ * Keys of the methods through which TuiDomScreen searches and shows an open search its own way. The package does not
+ * export them, so the hosts it exports have no such methods for others to call or override.
+ */
+export const createSearchIndexSymbol = Symbol("pi-tui.createSearchIndex");
+
+class ScrollContentSearchIndex implements SearchIndex {
+	private readonly lines = new AltScreenSearchIndex();
+
+	search(scrollBox: LayoutBox, query: string): AltScreenSearchResult | undefined {
+		const lines = scrollBox.scrollContentLines?.();
+		return lines && this.lines.search(lines, query);
+	}
+}
+
 interface ActiveSearch {
 	component: AltScreenSearchComponent;
-	index: AltScreenSearchIndex;
+	index: SearchIndex;
 	overlay?: OverlayHandle;
 	query: string;
 	matches: AltScreenSearchMatch[];
@@ -837,7 +860,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		}
 		const search: ActiveSearch = {
 			component,
-			index: new AltScreenSearchIndex(),
+			index: this[createSearchIndexSymbol](),
 			query: sanitized ?? "",
 			matches: [],
 			selectedIndex: -1,
@@ -852,6 +875,11 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 			margin: 1,
 		});
 		this.requestRender();
+	}
+
+	/** @internal Searches the rendered lines of the primary scroll view's content. */
+	[createSearchIndexSymbol](): SearchIndex {
+		return new ScrollContentSearchIndex();
 	}
 
 	private toggleSearch(): void {
@@ -918,8 +946,8 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		if (!search) return false;
 		const scrollView = layout.primaryScrollView ?? this.implicitScrollView;
 		const box = getScrollViewBox(layout, scrollView);
-		const lines = box?.scrollContentLines?.();
-		if (!lines || !search.query.trim()) {
+		const result = box && search.query.trim() ? search.index.search(box, search.query) : undefined;
+		if (!result) {
 			search.matches = [];
 			search.selectedIndex = -1;
 			search.selectedKey = undefined;
@@ -929,7 +957,6 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		}
 
 		const shouldRevealSelection = options.revealSelection || search.selectionMode !== "retain";
-		const result = search.index.search(lines, search.query);
 		const matches = result.matches;
 		search.matches = matches;
 		if (!result.changed && search.selectionMode === "retain" && !shouldRevealSelection) return false;
