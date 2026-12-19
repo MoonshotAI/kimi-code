@@ -64,8 +64,11 @@ entries:
     promise: breaks
     break:
       at: history
-      reason: the compaction request was too long, so the product retries it without the oldest messages
+      reason: the provider rejected the compaction as too long, and the retry leaves out the oldest message
     coverage:
+      - kind: engine
+        test: packages/agent-core-v2/test/features/compaction/fullCompaction.test.ts
+        case: shrinks and compacts a single-turn history after the provider rejects the first summary attempt
       - kind: engine
         test: packages/agent-core-v2/test/features/compaction/fullCompaction.test.ts
         case: auto-compacts over-window context by shrinking after the provider rejects the full history
