@@ -1,6 +1,6 @@
 # 检查已打包的 CLI
 
-在仓库根安装依赖后，选择空的仓库外工作目录。沿用 CI 的方式可以从已构建的工作区打包并安装：
+在仓库根安装依赖后，选择空的仓库外工作目录。安装和冒烟使用临时 HOME、npm 配置与工具目录。全局安装脚本能扫描 PATH 上的其他旧命令，因此不继承个人 PATH 或登录 shell。沿用 CI 的方式可以从已构建的工作区打包并安装：
 
 ```sh
 node scripts/release-smoke/cli.mjs --work "$(mktemp -d)" --global

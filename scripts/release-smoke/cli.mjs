@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync } from 'node:fs';
 import { delimiter, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -52,10 +52,34 @@ function digestOf(file) {
   return existsSync(file) ? createHash('sha256').update(readFileSync(file)).digest('hex') : undefined;
 }
 
-function isolatedHome(work) {
+export function installTools(work) {
+  const windows = process.platform === 'win32';
+  const found = windows ? run('where.exe', ['npm.cmd']) : run('/bin/sh', ['-c', 'command -v npm']);
+  if (!found.ok) throw new Error(found.note);
+  const npm = resolve(found.stdout.trim().split(/\r?\n/)[0]);
+  const tools = join(work, 'tools');
+  mkdirSync(tools);
+  if (windows) {
+    copyFileSync(process.execPath, join(tools, 'node.exe'));
+  } else {
+    symlinkSync(process.execPath, join(tools, 'node'));
+    symlinkSync('/bin/sh', join(tools, 'sh'));
+  }
   const home = join(work, 'home');
   mkdirSync(home, { recursive: true });
-  return { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: join(home, '.config'), XDG_DATA_HOME: join(home, '.local', 'share') };
+  const env = {
+    HOME: home, USERPROFILE: home, TMPDIR: work, TEMP: work, TMP: work, PATH: tools, NODE_PATH: '',
+    KIMI_CODE_HOME: join(home, 'kimi-code'), KIMI_DISABLE_TELEMETRY: '1', KIMI_CODE_NO_AUTO_UPDATE: '1',
+    npm_config_userconfig: join(home, '.npmrc'), npm_config_globalconfig: join(home, 'global.npmrc'),
+    npm_config_update_notifier: 'false',
+  };
+  if (windows) {
+    Object.assign(env, {
+      SystemRoot: process.env.SystemRoot, ComSpec: process.env.ComSpec, PATHEXT: process.env.PATHEXT,
+      APPDATA: home, LOCALAPPDATA: home,
+    });
+  }
+  return { npm, env };
 }
 
 function versionCheck(title, command, args, expected, options) {
@@ -72,15 +96,15 @@ export function globalInstallProblem(result) {
   return '';
 }
 
-function globalInstallChecks({ work, tarball, version, localEntry, previous }) {
+function globalInstallChecks({ work, tarball, version, localEntry, previous, tools }) {
   const prefix = join(work, 'global');
   mkdirSync(prefix, { recursive: true });
-  const env = withPathFirst({ ...process.env, NODE_PATH: '', ...isolatedHome(work) }, globalBinDir(prefix));
+  const env = withPathFirst(tools.env, globalBinDir(prefix));
   const installs = previous === undefined ? [] : [{ title: `global install of ${previous}`, spec: previous }];
   installs.push({ title: previous === undefined ? 'global install' : `global install over ${previous}`, spec: tarball });
   const checks = [];
   for (const install of installs) {
-    const result = run('npm', ['install', '-g', '--prefix', prefix, '--no-audit', '--no-fund', '--foreground-scripts', '--dangerously-allow-all-scripts', install.spec], { cwd: work, env });
+    const result = run(tools.npm, ['install', '-g', '--prefix', prefix, '--no-audit', '--no-fund', '--foreground-scripts', '--dangerously-allow-all-scripts', install.spec], { cwd: work, env });
     const note = globalInstallProblem(result);
     checks.push({ title: install.title, passed: note === '', note });
     if (!result.ok) return checks;
@@ -124,9 +148,10 @@ function packAndInstall({ work, global, previous, tarball: source, integrity, ex
   }
   const localPrefix = join(work, 'local');
   mkdirSync(localPrefix);
-  const installed = run('npm', ['install', '--prefix', localPrefix, '--no-audit', '--no-fund', tarball], {
+  const tools = installTools(work);
+  const installed = run(tools.npm, ['install', '--prefix', localPrefix, '--no-audit', '--no-fund', tarball], {
     cwd: work,
-    env: { ...process.env, ...isolatedHome(work), NODE_PATH: '' },
+    env: tools.env,
   });
   checks.push({ title: 'npm install of the packed tarball', passed: installed.ok, note: installed.note });
   if (!installed.ok) return outcome;
@@ -147,15 +172,15 @@ function packAndInstall({ work, global, previous, tarball: source, integrity, ex
     checks.push({ title: 'installed package has dist/main.mjs', passed: false, note: `${entry} is missing` });
     return outcome;
   }
-  const smoke = run(process.execPath, [SMOKE, '--entry', entry], { cwd: work });
+  const smoke = run(process.execPath, [SMOKE, '--entry', entry], { cwd: work, env: tools.env });
   checks.push({ title: 'installed package passes the bundle smoke (--version, --help, export --help, web --help)', passed: smoke.ok, note: smoke.note });
-  const installedBinCheck = versionCheck('installed bin shim prints the packed version', installedBin(localPrefix, 'local'), ['--version'], version, { cwd: work });
+  const installedBinCheck = versionCheck('installed bin shim prints the packed version', installedBin(localPrefix, 'local'), ['--version'], version, { cwd: work, env: tools.env });
   checks.push(installedBinCheck);
   if (smoke.ok && (!strict || (installedBinCheck.passed && !inspection.error))) {
     outcome.entry = entry;
     if (exercise) checks.push(...exerciseInstalled(work, entry));
   }
-  if (global) checks.push(...globalInstallChecks({ work, tarball, version, localEntry: entry, previous }));
+  if (global) checks.push(...globalInstallChecks({ work, tarball, version, localEntry: entry, previous, tools }));
   return outcome;
 }
 

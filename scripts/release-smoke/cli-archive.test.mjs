@@ -2,13 +2,28 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { create } from 'tar';
 import { inspectArchive, integrityOf, stageArchive, verifyInstalled, webReferences } from './cli-archive.mjs';
+import { globalBinDir, installTools, withPathFirst } from './cli.mjs';
 import { onePass } from './cli-exercise.mjs';
+
+await test('the global hook cannot discover the caller’s launchers or login shell', t => {
+  const work = mkdtempSync(join(tmpdir(), 'cli install 测-'));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const tools = installTools(work);
+  const bin = globalBinDir(join(work, 'global'));
+  const env = withPathFirst(tools.env, bin);
+  assert.deepEqual(env.PATH.split(delimiter), [bin, join(work, 'tools')]);
+  assert.equal(env.SHELL, undefined);
+  assert.equal(env.HOME, join(work, 'home'));
+  assert.equal(env.npm_config_userconfig, join(work, 'home', '.npmrc'));
+  const node = spawnSync('node', ['--version'], { cwd: work, env, encoding: 'utf8' });
+  assert.equal(node.stdout.trim(), process.version);
+});
 
 const version = '2.10.1';
 const name = '@moonshot-ai/kimi-code';
