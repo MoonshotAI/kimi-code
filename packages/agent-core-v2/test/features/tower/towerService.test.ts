@@ -5363,15 +5363,77 @@ describe('TowerModeInjection', () => {
     expect(towerReminderMessages(context)).toHaveLength(1);
   });
 
-  it('refreshes the full reminder when a user message follows at least one assistant turn', async () => {
+  it('keeps the reminder cadence independent of user messages', async () => {
     await injectDynamic(ctx);
     appendAssistantTurn(ctx, context, 'assistant one');
     ctx.appendUserMessage([{ type: 'text', text: 'next task' }]);
+    appendAssistantTurn(ctx, context, 'assistant two');
     await injectDynamic(ctx);
 
     const text = lastTowerReminder(context);
-    expect(text).toContain('Tower mode is active');
-    expect(text).not.toContain('Tower mode still active');
+    expect(text).toContain('Tower mode still active');
+    expect(text).not.toContain('Tower mode is active');
+  });
+
+  it('refreshes the full reminder after sparse reminders once the long threshold is reached', async () => {
+    await injectDynamic(ctx);
+    let reminderCount = towerReminderMessages(context).length;
+    const added: string[] = [];
+    for (let index = 0; index < 5; index += 1) {
+      appendAssistantTurn(ctx, context, `assistant ${String(index)}`);
+      await injectDynamic(ctx);
+      const messages = towerReminderMessages(context);
+      if (messages.length > reminderCount) added.push(lastTowerReminder(context));
+      reminderCount = messages.length;
+    }
+
+    expect(added).toHaveLength(3);
+    expect(added[0]).toContain('Tower mode still active');
+    expect(added[1]).toContain('Tower mode still active');
+    expect(added[2]).toContain('Tower mode is active');
+  });
+
+  it('does not refresh the full reminder for a task notification', async () => {
+    await injectDynamic(ctx);
+    appendAssistantTurn(ctx, context, 'assistant one');
+    ctx.appendSystemReminder('task done', {
+      kind: 'task',
+      taskId: 'task-1',
+      status: 'completed',
+      notificationId: 'task:task-1:completed',
+    });
+    appendAssistantTurn(ctx, context, 'assistant two');
+    await injectDynamic(ctx);
+
+    const text = lastTowerReminder(context);
+    expect(text).toContain('Tower mode still active');
+    expect(text).not.toContain('Tower mode is active');
+  });
+
+  it('treats a legacy reminder without disclosure as a full boundary', async () => {
+    ctx.appendSystemReminder('legacy tower reminder', {
+      kind: 'injection',
+      variant: 'tower_mode',
+    });
+    for (let index = 0; index < 5; index += 1) {
+      appendAssistantTurn(ctx, context, `assistant ${String(index)}`);
+    }
+    await injectDynamic(ctx);
+
+    expect(lastTowerReminder(context)).toContain('Tower mode is active');
+  });
+
+  it('restores the full reminder when only a sparse reminder survives compaction', async () => {
+    ctx.appendSystemReminder('sparse tower reminder', {
+      kind: 'injection',
+      variant: 'tower_mode',
+      disclosure: 'sparse',
+    });
+    appendAssistantTurn(ctx, context, 'assistant one');
+    await injectDynamic(ctx);
+
+    expect(lastTowerReminder(context)).toContain('Tower mode is active');
+    expect(lastTowerReminder(context)).not.toContain('Tower mode still active');
   });
 
   it('does not duplicate the full reminder when the first objective follows activation directly', async () => {
