@@ -995,6 +995,14 @@ jobs:
           path: ${{ runner.temp }}/e2e-results/
           retention-days: 7
 
+  interaction:
+    name: Performance (interaction)
+    needs: [gate, build]
+    if: ${{ needs.gate.outputs.run == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    uses: ./.github/workflows/interaction-performance.yml
+    with:
+      day: ${{ needs.gate.outputs.day }}
+
   windows-unit:
     name: Windows unit tests
     needs: gate
@@ -1279,7 +1287,7 @@ jobs:
 
   notify:
     name: Notify Feishu about nightly failures
-    needs: [gate, build, tui, acp, desktop, web, windows, macos, engine-random, perf, windows-unit, macos-unit, node-unit, unit-coverage, code-coverage, code-coverage-report, repeat, artifacts, macos-artifacts]
+    needs: [gate, build, tui, acp, desktop, web, windows, macos, engine-random, perf, interaction, windows-unit, macos-unit, node-unit, unit-coverage, code-coverage, code-coverage-report, repeat, artifacts, macos-artifacts]
     if: ${{ always() && (github.event_name == 'schedule' || inputs.notify || inputs.notify_run_id != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
