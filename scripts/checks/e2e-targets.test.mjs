@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
 import { parse } from 'yaml';
@@ -83,6 +84,24 @@ await test('observe the checked out merge, including old paths, independently of
   assert.throws(() => observe({ merge: head }), /checkout/);
   assert.throws(() => observe({ head: merge }), /expected PR merge/);
   assert.throws(() => observe({ run: '' }), /decision/);
+
+  const script = fileURLToPath(new URL('../e2e-targets.mjs', import.meta.url));
+  for (const [eventHead, decision] of [[head, 'candidate'], [merge, 'unknown']]) {
+    const summary = join(cwd, decision);
+    const log = execFileSync(process.execPath, [script], {
+      cwd, encoding: 'utf8',
+      env: {
+        PATH: process.env.PATH, GITHUB_STEP_SUMMARY: summary, PR_NUMBER: '42', E2E_COMMIT: eventHead,
+        GITHUB_SHA: merge, GITHUB_RUN_ID: '101', GITHUB_RUN_ATTEMPT: '2', SUITE_SELECTED: 'false',
+      },
+    });
+    assert.match(log, /^E2E_TARGETS_V1 /);
+    const record = JSON.parse(log.slice('E2E_TARGETS_V1 '.length));
+    assert.deepEqual([record.pr, record.runId, record.attempt, record.head, record.merge, record.decision],
+      [42, '101', 2, eventHead, merge, decision]);
+    assert.equal(readFileSync(summary, 'utf8'), markdown(record));
+    assert.deepEqual(record.targets, decision === 'candidate' ? result.targets : undefined);
+  }
 });
 
 await test('preview cannot set gate outputs and reports unavailable checkouts as unknown', t => {

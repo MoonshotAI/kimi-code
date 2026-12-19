@@ -30,8 +30,6 @@ const rules = [
   },
 ];
 
-// Each rule owns one Linux project/file pair. Two paths can explain the same
-// selection, and one scenario can exercise different UIs in different projects.
 export function targetCases(files) {
   const changed = new Set(files);
   return rules.flatMap(({ project, file, paths }) => {
