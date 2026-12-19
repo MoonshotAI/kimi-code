@@ -1,10 +1,12 @@
-import { readFile, mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import * as zlib from 'node:zlib';
 
 import { Command } from 'commander';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { until } from '@moonshot-ai/testkit/fixtures';
+import { FAKE_PROVIDER_DEFAULTS } from '@moonshot-ai/testkit/model';
+import { homeFixtures, modelFixtures, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
+import { expect, test as base, vi } from 'vitest';
 
 import { registerExportCommand } from '#/cli/sub/export';
 import { createKimiCodeHostIdentity } from '#/cli/host-identity';
@@ -12,77 +14,54 @@ import { createKimiHarness } from '@moonshot-ai/kimi-code-sdk';
 
 const GLOBAL_LOG = 'logs/global/kimi-code.log';
 const MAIN_WIRE = 'agents/main/wire.jsonl';
-const ENABLED = process.env['KIMI_E2E'] === '1';
+const test = base.extend<HomeFixtures & ModelFixtures>({ ...homeFixtures(), ...modelFixtures() });
 
-let homeDir: string;
-let workDir: string;
-
-beforeEach(async () => {
-  homeDir = await mkdtemp(join(tmpdir(), 'kimi-cli-log-home-'));
-  workDir = await mkdtemp(join(tmpdir(), 'kimi-cli-log-work-'));
+test('exports the main wire and global log by default, and allows skipping global log', async ({ testHome, model }) => {
+  const { dataDir: homeDir, workspace: workDir } = testHome;
   vi.stubEnv('KIMI_CODE_HOME', homeDir);
   vi.stubEnv('KIMI_LOG_LEVEL', 'info');
-});
-
-afterEach(async () => {
-  await rm(homeDir, { recursive: true, force: true });
-  await rm(workDir, { recursive: true, force: true });
-});
-
-describe.skipIf(!ENABLED)('local logging export e2e', () => {
-  it('exports the main wire and global log by default, and allows skipping global log', async () => {
-    const harness = createKimiHarness({
-      homeDir,
-      identity: createKimiCodeHostIdentity('0.1.1'),
+  await model.listen();
+  const { alias, apiKey, modelName, maxContextSize } = FAKE_PROVIDER_DEFAULTS;
+  const harness = createKimiHarness({
+    homeDir,
+    identity: createKimiCodeHostIdentity('0.1.1'),
+  });
+  try {
+    await harness.setConfig({
+      providers: { [alias]: { type: 'openai', baseUrl: model.baseUrl, apiKey } },
+      models: { [alias]: { provider: alias, model: modelName, maxContextSize } },
+      defaultModel: alias,
     });
-    try {
-      await harness.setConfig({
-        providers: {
-          local: {
-            type: 'openai',
-            baseUrl: 'https://model.example.test/v1',
-            apiKey: 'sk-test',
-          },
-        },
-        models: {
-          'fake-model': {
-            provider: 'local',
-            model: 'fake-model',
-            maxContextSize: 262144,
-          },
-        },
-        defaultModel: 'fake-model',
-      });
-      const session = await harness.createSession({
-        id: 'ses_cli_logging_export',
-        workDir,
-        model: 'fake-model',
-      });
+    const session = await harness.createSession({
+      id: 'ses_cli_logging_export',
+      workDir,
+      model: alias,
+    });
 
-      const defaultZip = join(workDir, 'default.zip');
-      await runKimiExport([session.id, '-o', defaultZip]);
-      const defaultEntries = readZipEntries(await readFile(defaultZip));
-      expect(defaultEntries.has(MAIN_WIRE)).toBe(true);
-      expect(defaultEntries.has(GLOBAL_LOG)).toBe(true);
-      expect(defaultEntries.get(GLOBAL_LOG)!.toString('utf-8').length).toBeGreaterThan(0);
-      const defaultManifest = JSON.parse(
-        defaultEntries.get('manifest.json')!.toString('utf-8'),
-      ) as Record<string, unknown>;
-      expect(defaultManifest['globalLogPath']).toBe(GLOBAL_LOG);
+    await until('the active global log to contain diagnostics', async () => (await stat(join(homeDir, 'logs', 'kimi-code.log'))).size > 0);
+    const defaultZip = join(workDir, 'default.zip');
+    await runKimiExport([session.id, '-o', defaultZip]);
+    const defaultEntries = readZipEntries(await readFile(defaultZip));
+    expect(defaultEntries.has(MAIN_WIRE)).toBe(true);
+    expect(defaultEntries.has(GLOBAL_LOG)).toBe(true);
+    expect(defaultEntries.get(GLOBAL_LOG)!.toString('utf-8').length).toBeGreaterThan(0);
+    const defaultManifest = JSON.parse(
+      defaultEntries.get('manifest.json')!.toString('utf-8'),
+    ) as Record<string, unknown>;
+    expect(defaultManifest['globalLogPath']).toBe(GLOBAL_LOG);
 
-      const noGlobalZip = join(workDir, 'no-global.zip');
-      await runKimiExport([session.id, '-o', noGlobalZip, '--no-include-global-log']);
-      const noGlobalEntries = readZipEntries(await readFile(noGlobalZip));
-      expect(noGlobalEntries.has(GLOBAL_LOG)).toBe(false);
-      const noGlobalManifest = JSON.parse(
-        noGlobalEntries.get('manifest.json')!.toString('utf-8'),
-      ) as Record<string, unknown>;
-      expect(noGlobalManifest['globalLogPath']).toBeUndefined();
-    } finally {
-      await harness.close().catch(() => {});
-    }
-  }, 15_000);
-});
+    const noGlobalZip = join(workDir, 'no-global.zip');
+    await runKimiExport([session.id, '-o', noGlobalZip, '--no-include-global-log']);
+    const noGlobalEntries = readZipEntries(await readFile(noGlobalZip));
+    expect(noGlobalEntries.has(GLOBAL_LOG)).toBe(false);
+    const noGlobalManifest = JSON.parse(
+      noGlobalEntries.get('manifest.json')!.toString('utf-8'),
+    ) as Record<string, unknown>;
+    expect(noGlobalManifest['globalLogPath']).toBeUndefined();
+  } finally {
+    await harness.close();
+  }
+}, 15_000);
 
 async function runKimiExport(args: string[]): Promise<void> {
   const program = new Command('kimi');
