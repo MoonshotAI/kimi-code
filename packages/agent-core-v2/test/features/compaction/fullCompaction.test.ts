@@ -1875,18 +1875,18 @@ describe('FullCompaction', () => {
       states.set(fullCompactionConsecutiveOverflowCompactionsKey, 1);
       states.set(fullCompactionActiveTurnIdKey, 7);
 
-      bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId: 0, trigger: 'normal' } }));
+      bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', promptIds: [], turnId: 0, trigger: 'normal' } }));
       bus.publish(new CoreLoopEvent({
         agentId: 'main',
         event: {
-          type: 'turn.ended',
+          type: 'turn.ended', promptIds: [],
           turnId: 0,
           outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'gate', reason: 'blocked' } },
         },
       }));
       bus.publish(new CoreLoopEvent({
         agentId: 'main',
-        event: { type: 'turn.ended', turnId: 1, outcome: { type: 'aborted' } },
+        event: { type: 'turn.ended', promptIds: [], turnId: 1, outcome: { type: 'aborted' } },
       }));
 
       expect(states.get(fullCompactionCompactionCountInTurnKey)).toBe(2);
@@ -1896,7 +1896,7 @@ describe('FullCompaction', () => {
 
       bus.publish(new CoreLoopEvent({
         agentId: 'main',
-        event: { type: 'turn.started', turnId: 2, trigger: 'notify', promptOnly: true },
+        event: { type: 'turn.started', promptIds: [], turnId: 2, trigger: 'notify', promptOnly: true },
       }));
       expect(states.get(fullCompactionCompactionCountInTurnKey)).toBe(0);
       expect(states.get(fullCompactionLastCompactedTokenCountKey)).toBeNull();
@@ -1905,7 +1905,7 @@ describe('FullCompaction', () => {
 
       bus.publish(new CoreLoopEvent({
         agentId: 'main',
-        event: { type: 'turn.ended', turnId: 2, outcome: { type: 'done' } },
+        event: { type: 'turn.ended', promptIds: [], turnId: 2, outcome: { type: 'done' } },
       }));
       expect(states.get(fullCompactionActiveTurnIdKey)).toBeUndefined();
     },

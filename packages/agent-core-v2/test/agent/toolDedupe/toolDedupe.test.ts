@@ -661,7 +661,7 @@ describe('AgentToolDedupeService', () => {
       telemetryEvents.length = 0;
 
       h.bus.publish(
-        new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: 7, outcome: { type: 'done' } } }),
+        new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', promptIds: [], turnId: 7, outcome: { type: 'done' } } }),
         h.agent,
       );
       await runStep(h, 7, 4, [toolCall('c4', 'Read', { path: '/b' })]);
@@ -682,14 +682,14 @@ describe('AgentToolDedupeService', () => {
       telemetryEvents.length = 0;
 
       h.bus.publish(
-        new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId: 8, trigger: 'normal' } }),
+        new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', promptIds: [], turnId: 8, trigger: 'normal' } }),
         h.agent,
       );
       h.bus.publish(
         new CoreLoopEvent({
           agentId: 'main',
           event: {
-            type: 'turn.ended',
+            type: 'turn.ended', promptIds: [],
             turnId: 8,
             outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'gate', reason: 'blocked' } },
           },
@@ -697,7 +697,7 @@ describe('AgentToolDedupeService', () => {
         h.agent,
       );
       h.bus.publish(
-        new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: 9, outcome: { type: 'aborted' } } }),
+        new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', promptIds: [], turnId: 9, outcome: { type: 'aborted' } } }),
         h.agent,
       );
       await runStep(h, 7, 3, [toolCall('c3', 'Read', { path: '/a' })]);

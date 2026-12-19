@@ -1135,10 +1135,13 @@ export function defineKlientConformance(
       const loop = lifecycle.handleOf(agentId)!.accessor.get(IAgentLoopService);
       const entered = deferred();
       const release = deferred();
-      const hold = loop.hooks.onBeforeSubmitPrompt.register('hold-test-prompt', async (_context, next) => {
-        entered.resolve();
-        await release.promise;
-        await next();
+      const hold = loop.addLoopHook({
+        id: 'hold-test-prompt',
+        point: 'turn.starting',
+        hook: async () => {
+          entered.resolve();
+          await release.promise;
+        },
       });
       const first = agent.prompt({ input: [{ type: 'text', text: 'Start a turn.' }] });
       try {

@@ -98,6 +98,7 @@ const MENU_BUTTON = 'button[aria-haspopup="menu"]';
 const TO_BACKGROUND = 'To background';
 const SESSION_ID = 'data-session-id';
 const SESSION_TITLE = '.t';
+const SESSION_UNTITLED = 'untitled';
 const UNREAD_MARK = 'session-unread';
 const SESSION_BUSY = 'Loading';
 const PROJECT_ID = 'data-ws-id';
@@ -576,11 +577,13 @@ export async function readSidebar(sidebar: Locator): Promise<SessionRowReading[]
         [...element.querySelectorAll(`[${selectors.id}]`)].map((row) => ({
           id: row.getAttribute(selectors.id) ?? '',
           ...(row.classList.contains('on') ? { active: true } : {}),
-          title: (row.querySelector(selectors.title)?.textContent ?? '').trim(),
+          title: row.querySelector(selectors.title)?.classList.contains(selectors.untitled) === true
+            ? ''
+            : (row.querySelector(selectors.title)?.textContent ?? '').trim(),
         })),
       );
     },
-    { id: SESSION_ID, title: SESSION_TITLE },
+    { id: SESSION_ID, title: SESSION_TITLE, untitled: SESSION_UNTITLED },
   );
   if (read === undefined) return undefined;
   const byId = new Map<string, SessionRowReading>();

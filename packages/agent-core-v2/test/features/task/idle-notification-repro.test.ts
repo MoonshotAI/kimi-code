@@ -11,7 +11,7 @@ import { IAgentTaskService, type AgentTaskInfo } from '#/features/task/agent/tas
 import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { runAgentTurn } from '#/features/subagent/session/runAgentTurn';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { lastUserMessage, onCoreTurnLifecycle, type CoreTurnStart } from '#/agent/loop/coreLoopEvent';
+import { onCoreTurnLifecycle, type CoreTurnStart } from '#/agent/loop/coreLoopEvent';
 import {
   subscribeLegacyTurnEvents,
   type ProjectedTurnEvent,
@@ -124,7 +124,6 @@ describe('task notification → main agent (real Agent instance)', () => {
             turnStarted.push(started);
           },
         },
-        { fallbackMessage: () => lastUserMessage(loop.rawHistory()) },
       );
       const promptSubscription = subscribeLegacyTurnEvents(ctx.get(IEventBus), {
         agentId: 'main',
@@ -397,7 +396,6 @@ describe('task notification → main agent (real Agent instance)', () => {
             launches.push(started);
           },
         },
-        { fallbackMessage: () => lastUserMessage(loop.rawHistory()) },
       );
 
       await restoreTaskHistory(ctx, previousTasks);

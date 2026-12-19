@@ -603,22 +603,19 @@ describe('server-v2 /api/v1 prompts', () => {
   });
 
   it.each([
-    ['blocked', async (ctx: { block: boolean }) => {
-      ctx.block = true;
-    }],
-    ['failed', async () => {
-      throw new Error('prompt hook crashed');
-    }],
-  ] as const)('reports an idle submission whose prompt gate ends it without a turn as %s', async (status, gate) => {
+    ['blocked', 'blocked'],
+    ['failed', 'prompt_hook_failed'],
+  ] as const)('reports an idle submission whose prompt gate ends it without a turn as %s', async (status, reason) => {
     const id = await createSession(home as string);
     await createMainAgent(id);
     const loop = getLiveSessionById(server!.core.accessor, id)!
       .accessor.get(IAgentLifecycleService)
       .handleOf('main')!
       .accessor.get(IAgentLoopService);
-    const hook = loop.hooks.onBeforeSubmitPrompt.register('prompts-test-gate', async (ctx, next) => {
-      await gate(ctx);
-      await next();
+    const hook = loop.addLoopHook({
+      id: 'prompts-test-gate',
+      point: 'turn.starting',
+      hook: () => ({ type: 'blocked' as const, cause: { by: 'prompt', reason } }),
     });
     try {
       const submitted = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {

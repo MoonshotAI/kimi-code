@@ -52,9 +52,10 @@ describe('SessionActivityView and SessionOutcomeMirror (testkit engine)', () => 
       expect(activity.state()).toMatchObject({ busy: false, mainTurnActive: false, lastTurnReason: 'cancelled' });
       await expect(mirrored()).resolves.toBeUndefined();
 
-      const gate = loop.hooks.onBeforeSubmitPrompt.register('test-gate-block', async (ctx, next) => {
-        ctx.block = true;
-        await next();
+      const gate = loop.addLoopHook({
+        id: 'test-gate-block',
+        point: 'turn.starting',
+        hook: () => ({ type: 'blocked' as const, cause: { by: 'prompt', reason: 'blocked' } }),
       });
       try {
         await expect(
@@ -64,6 +65,7 @@ describe('SessionActivityView and SessionOutcomeMirror (testkit engine)', () => 
       } finally {
         gate.dispose();
       }
+      await agent.untilTurnEnd();
       expect(activity.state()).toMatchObject({ busy: false, mainTurnActive: false, lastTurnReason: 'cancelled' });
       await expect(mirrored()).resolves.toBeUndefined();
 

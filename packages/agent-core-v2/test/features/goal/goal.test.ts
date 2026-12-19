@@ -7,7 +7,7 @@ import { checkReportedFailures, modelFixtures, type ModelFixtures } from '@moons
 import { resetUnexpectedErrorHandler, setUnexpectedErrorHandler } from '#/_base/errors/unexpectedError';
 import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
 import { isUserCancellation } from '#/_base/utils/abort';
-import { CoreLoopEvent, lastUserMessage, onCoreTurnLifecycle, turnOutcomeResult } from '#/agent/loop/coreLoopEvent';
+import { CoreLoopEvent, onCoreTurnLifecycle, turnOutcomeReason } from '#/agent/loop/coreLoopEvent';
 import { createToolMessage } from '@moonshot-ai/core/llm/message';
 import type { TurnOutcome } from '@moonshot-ai/core/loop/index';
 import { runStepEnding, runStepStarting } from '@moonshot-ai/core/hook/loop/run';
@@ -30,6 +30,7 @@ import {
   IAgentLoopService,
   type LoopStepTool,
 } from '#/agent/loop/loop';
+import { TurnEnded } from '#/agent/loop/turnOps';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { IAgentSwarmService } from '#/features/swarm/agent/swarm';
@@ -45,7 +46,7 @@ import { IEventBus } from '#/app/event/eventBus';
 import { APIConnectionError, APIStatusError } from '#/features/providerCatalog/catalog/errors';
 import type { ToolCall } from '#human/message';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
-import { ErrorCodes, errorInfo } from '#/errors';
+import { ErrorCodes, errorInfo, toKimiErrorPayload } from '#/errors';
 import type { AgentCoreTool } from '#/agent/toolExecutor/toolExecutor';
 import type { AgentToolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
@@ -271,7 +272,7 @@ function publishCoreTurnStarted(eventBus: IEventBus, turnId: number, origin: Pro
     new CoreLoopEvent({
       agentId: 'main',
       event: {
-        type: 'turn.started',
+        type: 'turn.started', promptIds: [],
         turnId,
         trigger: 'normal',
         message: {
@@ -538,10 +539,9 @@ describe('AgentGoalService', () => {
           },
           onEnded: (event) => {
             endedTurnIds.push(event.turnId);
-            endedTurnReasons.push(turnOutcomeResult(event.outcome).reason);
+            endedTurnReasons.push(turnOutcomeReason(event.outcome));
           },
         },
-        { fallbackMessage: () => lastUserMessage(ctx.get(IAgentLoopService).rawHistory()) },
       );
       eventBus.subscribe(PromptSubmitted, (event) => promptLifecycle.push(`submitted:${event.promptId}`));
       eventBus.subscribe(PromptStarted, (event) => promptLifecycle.push(`started:${event.promptId}`));
@@ -966,6 +966,7 @@ describe('AgentGoalService core workflow hooks', () => {
   let toolExecutor: IAgentToolExecutorService;
   let usageService: TestAgentContext['usage'];
   let eventBus: IEventBus;
+  let turnEndDispatcher: IEventDispatcher;
   let clock: ManualGoalDeadlineScheduler;
 
   beforeEach(async () => {
@@ -997,6 +998,7 @@ describe('AgentGoalService core workflow hooks', () => {
     activity = ctx.get(ISessionActivityView);
     usageService = ctx.usage;
     eventBus = ctx.get(IEventBus);
+    turnEndDispatcher = ctx.get(IEventDispatcher);
     await ctx.restorePersisted();
   });
 
@@ -1021,7 +1023,17 @@ describe('AgentGoalService core workflow hooks', () => {
       else loopService.settleActive();
     }
     eventBus.publish(
-      new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: turn.id, outcome } }),
+      new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', promptIds: [], turnId: turn.id, outcome } }),
+    );
+    void turnEndDispatcher.dispatch(
+      new TurnEnded({
+        agentId: 'main',
+        turnId: turn.id,
+        reason: result.reason,
+        ...(result.reason === 'failed'
+          ? { error: toKimiErrorPayload(result.error ?? new Error('Turn failed')) }
+          : {}),
+      }),
     );
   }
 
@@ -1038,7 +1050,7 @@ describe('AgentGoalService core workflow hooks', () => {
     await goals.markBlocked({ reason: 'need credentials' });
     await goals.resumeGoal({ continueIfBlocked: true });
     await Promise.resolve();
-    publishCoreTurnStarted(eventBus, turn.id, USER_PROMPT_ORIGIN);
+    publishCoreTurnStarted(eventBus, turn.id, { kind: 'system_trigger', name: 'goal_continuation' });
     return cancel;
   }
 
@@ -1819,13 +1831,13 @@ describe('AgentGoalService core workflow hooks', () => {
     await goals.createGoal({ objective: 'finish the task' });
 
     eventBus.publish(
-      new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId: 5, trigger: 'normal' } }),
+      new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', promptIds: [], turnId: 5, trigger: 'normal' } }),
     );
     eventBus.publish(
       new CoreLoopEvent({
         agentId: 'main',
         event: {
-          type: 'turn.ended',
+          type: 'turn.ended', promptIds: [],
           turnId: 5,
           outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked' } },
         },
@@ -2788,7 +2800,7 @@ describe('AgentGoalService WaitFor background scenarios', () => {
         }
       },
       onEnded: (event) => {
-        endedReasons.push(turnOutcomeResult(event.outcome).reason);
+        endedReasons.push(turnOutcomeReason(event.outcome));
       },
     });
     return { continuationTurnIds, endedReasons };

@@ -16947,6 +16947,13 @@
                                     ],
                                     "type": "string"
                                   },
+                                  "prompt_ids": {
+                                    "items": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "type": "array"
+                                  },
                                   "retry": {
                                     "additionalProperties": false,
                                     "properties": {

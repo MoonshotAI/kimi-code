@@ -42,6 +42,7 @@ export default {
   turnInterrupted: 'Manually stopped',
   turnFailed: 'Model request failed — this turn was interrupted',
   turnFailedMaxSteps: 'Step limit reached — this turn was interrupted',
+  turnBlocked: 'Prompt blocked by a hook',
   turnFailedResume: 'Continue',
   turnFailedResumeText: 'Continue',
   sessionRatingQuestion: 'How’s Kimi doing in this session?',

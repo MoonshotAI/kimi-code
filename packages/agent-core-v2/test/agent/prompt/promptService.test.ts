@@ -117,7 +117,6 @@ describe('prompt queue', () => {
     return new Promise((resolve) => {
       const subscription = subscribeLegacyTurnEvents(ctx.get(IEventBus), {
         agentId: 'main',
-        fallbackMessage: () => loop.rawHistory().findLast((entry) => entry.role === 'user'),
         isTurnEnding: () => loop.snapshot().turn?.ending === true,
         onEvent: (event) => {
           if (event.type !== type) return;
@@ -556,6 +555,11 @@ describe('prompt queue', () => {
     await loop.sendNow([steered.id]);
     await loop.sendNow([steered.id]);
     const pending = ctx.rpc.steer({ input: [{ type: 'text', text: 'direct steer' }] });
+    await vi.waitFor(() => {
+      expect(loop.loop.state.inbox.notify.some((entry) =>
+        entry.content.some((part) => part.type === 'text' && part.text === 'direct steer'),
+      )).toBe(true);
+    });
     hold.release();
     const result = await pending;
     await loop.settled();
@@ -708,10 +712,7 @@ describe('prompt queue', () => {
     await setup();
     const completed: PromptCompleted[] = [];
     ctx.get(IEventBus).subscribe(PromptCompleted, (event) => completed.push(event));
-    loop.hooks.onBeforeSubmitPrompt.register('block', async (hookCtx, next) => {
-      hookCtx.block = true;
-      await next();
-    });
+    loop.addLoopHook({ id: 'block', point: 'turn.starting', hook: () => ({ type: 'blocked' as const, cause: { by: 'prompt', reason: 'blocked' } }) });
 
     const handle = await enqueue(loop, { message: message('blocked') });
     await expect(loop.waitPrompt(handle.id, 'settled')).resolves.toMatchObject({ state: 'blocked' });
@@ -720,10 +721,7 @@ describe('prompt queue', () => {
 
   it('returns the prompt identity when a steer is blocked by the prompt hook', async () => {
     await setup();
-    loop.hooks.onBeforeSubmitPrompt.register('block', async (hookCtx, next) => {
-      hookCtx.block = true;
-      await next();
-    });
+    loop.addLoopHook({ id: 'block', point: 'turn.starting', hook: () => ({ type: 'blocked' as const, cause: { by: 'prompt', reason: 'blocked' } }) });
 
     const result = await ctx.rpc.steer({ input: [{ type: 'text', text: 'blocked steer' }] });
 
@@ -749,17 +747,36 @@ describe('prompt queue', () => {
         if (event.prompt !== undefined) started.push(event.prompt);
       },
     });
-    loop.hooks.onBeforeSubmitPrompt.register('gate', async (hookCtx, next) => {
-      markEntered();
-      hookCtx.hookParts.push({
-        type: 'text',
-        text: '<hook_result hook_event="UserPromptSubmit">\nfrom hook\n</hook_result>',
-        meta: { contentType: 'text/xml', source: 'user prompt submit hook' },
-      });
-      await new Promise<void>((resolve) => {
-        releaseHook = resolve;
-      });
-      await next();
+    const gateHold = loop.addLoopHook({
+      id: 'gate',
+      point: 'turn.starting',
+      hook: async () => {
+        markEntered();
+        await new Promise<void>((resolve) => {
+          releaseHook = resolve;
+        });
+        return undefined;
+      },
+    });
+    const gate = loop.addLoopHook({
+      id: 'gate-parts',
+      point: 'message.appending',
+      hook: (event) => {
+        if (event.item.kind !== 'normal') return undefined;
+        return {
+          message: {
+            ...event.item.message,
+            content: [
+              {
+                type: 'text',
+                text: '<hook_result hook_event="UserPromptSubmit">\nfrom hook\n</hook_result>',
+                meta: { contentType: 'text/xml', source: 'user prompt submit hook' },
+              },
+              ...event.item.message.content,
+            ],
+          },
+        };
+      },
     });
 
     const bundled = bundledMessage('review', 'launching');
@@ -800,15 +817,13 @@ describe('prompt queue', () => {
       { type: 'text', text: '<skill>review</skill>', meta: { activationId: 'act-review', source: 'skill activation' } },
       { type: 'text', text: 'launching' },
     ]);
-    loop.hooks.onBeforeSubmitPrompt.delete('gate');
+    gateHold.dispose();
+    gate.dispose();
   });
 
-  it('delivers a blocked prompt’s compression captions inline in their host message', async () => {
+  it('keeps a blocked prompt and its compression captions out of history', async () => {
     await setup();
-    loop.hooks.onBeforeSubmitPrompt.register('block', async (hookCtx, next) => {
-      hookCtx.block = true;
-      await next();
-    });
+    loop.addLoopHook({ id: 'block', point: 'turn.starting', hook: () => ({ type: 'blocked' as const, cause: { by: 'prompt', reason: 'blocked' } }) });
 
     const handle = await enqueue(loop, {
       id: 'prompt-caption',
@@ -816,27 +831,25 @@ describe('prompt queue', () => {
     });
     await expect(loop.waitPrompt(handle.id, 'settled')).resolves.toMatchObject({ state: 'blocked' });
 
-    const history = ctx.context.history();
-    expect(history).toHaveLength(1);
-    expect(history[0]?.origin).toEqual({ kind: 'user' });
-    expect(history[0]?.content).toEqual([
-      {
-        type: 'text',
-        text: '<system>Image compressed to fit model limits: 800x600</system>look at this',
-      },
-    ]);
+    expect(ctx.context.history()).toEqual([]);
   });
 
   it('settles the prompt as failed when the launch pipeline throws', async () => {
     await setup();
-    loop.hooks.onBeforeSubmitPrompt.register('explode', () => {
-      throw new Error('boom');
+    loop.addLoopHook({
+      id: 'explode',
+      point: 'turn.starting',
+      onFailure: 'block',
+      hook: () => {
+        throw new Error('boom');
+      },
     });
 
     const handle = await enqueue(loop, { id: 'prompt-x', message: message('hello') });
     expect(handle.state).toBe('failed');
     await expect(loop.waitPrompt(handle.id, 'launched')).resolves.toBeUndefined();
     await expect(loop.waitPrompt(handle.id, 'settled')).resolves.toMatchObject({ state: 'failed', result: undefined });
+    expect(ctx.context.history()).toEqual([]);
     expect(loop.snapshot().queue).toEqual([]);
     expect(loop.snapshot().activePromptId).toBeUndefined();
   });

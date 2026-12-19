@@ -304,6 +304,34 @@ describe('conversation events in the client', () => {
     await expect(sent).resolves.toBe('ok');
   });
 
+  it.each(['before', 'after'] as const)('drops the optimistic bubble of a prompt whose turn ended blocked when the turn arrives %s the submit response', async (order) => {
+    const h = await boot();
+    let answer!: () => void;
+    h.submitPrompt.mockImplementationOnce((_sid, input) => new Promise((resolve) => {
+      answer = () => resolve({ promptId: input.promptId!, userMessageId: input.promptId!, status: 'queued', acceptedAs: 'turn' });
+    }));
+    const sent = h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'blocked work' }));
+    await vi.waitFor(() => expect(h.submitPrompt).toHaveBeenCalledTimes(1));
+    const blockedTurn = () => {
+      h.agentStatus('s1', 'running');
+      h.agentStatus('s1', 'idle');
+      h.frame('s1', {
+        type: 'turns',
+        has_more: false,
+        turns: [endedTurn(0, { outcome: 'failed', end_reason: 'blocked', prompt_ids: [h.sentPromptId(0)], items: [] })],
+      });
+    };
+
+    if (order === 'before') blockedTurn();
+    answer();
+    await expect(sent).resolves.toBe('ok');
+    if (order === 'after') blockedTurn();
+
+    await vi.waitFor(() => expect(h.client.working.value).toBe(false));
+    expect(h.client.turns.value.filter((turn) => turn.role === 'user')).toEqual([]);
+    expect(h.client.inFlight.value).toBe(false);
+  });
+
   it('runs the turn-end effects of a local prompt whose turn already ended on the first page', async () => {
     const h = await boot({ deferPages: true });
     const { sessionRatingStore } = await import('../src/stores/sessionRating');

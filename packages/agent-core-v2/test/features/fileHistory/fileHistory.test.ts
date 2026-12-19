@@ -234,7 +234,7 @@ describe('AgentFileHistoryService', () => {
     eventBus.publish(
       new CoreLoopEvent({
         agentId: 'main',
-        event: { type: 'turn.ended', turnId, outcome: { type: 'done' } },
+        event: { type: 'turn.ended', promptIds: [], turnId, outcome: { type: 'done' } },
       }),
       scopeCtx.agentContext,
     );
@@ -851,9 +851,10 @@ describe('AgentFileHistoryService turn lifecycle (testkit engine)', () => {
           { path: slashPathOf(notes), status: 'modified', additions: 1, deletions: 1 },
         ]);
 
-        const gate = loop.hooks.onBeforeSubmitPrompt.register('test-block-file-history', async (ctx, next) => {
-          ctx.block = true;
-          await next();
+        const gate = loop.addLoopHook({
+          id: 'test-block-file-history',
+          point: 'turn.starting',
+          hook: () => ({ type: 'blocked' as const, cause: { by: 'prompt', reason: 'blocked' } }),
         });
         try {
           await expect(
@@ -863,6 +864,7 @@ describe('AgentFileHistoryService turn lifecycle (testkit engine)', () => {
         } finally {
           gate.dispose();
         }
+        await agent.untilTurnEnd();
         await service.settled();
         expect(service.history().checkpoints.some((c) => c.turnId === 1)).toBe(false);
 

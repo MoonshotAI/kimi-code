@@ -220,7 +220,7 @@ describe('AgentTodoService', () => {
       const endWith = (turnId: number, outcome: TurnOutcome) =>
         bus.publish(new CoreLoopEvent({
           agentId: 'main',
-          event: { type: 'turn.ended', turnId, outcome },
+          event: { type: 'turn.ended', promptIds: [], turnId, outcome },
         }));
 
       startStep(1);
@@ -241,7 +241,7 @@ describe('AgentTodoService', () => {
 
       bus.publish(new CoreLoopEvent({
         agentId: 'main',
-        event: { type: 'turn.started', turnId: 5, trigger: 'normal' },
+        event: { type: 'turn.started', promptIds: [], turnId: 5, trigger: 'normal' },
       }));
       await todo.replace([{ title: 'blocked edit', status: 'pending' }]);
       endWith(5, { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked' } });
@@ -334,9 +334,10 @@ describe('AgentTodoService turn lifecycle (testkit engine)', () => {
       expect(loop.cancel()).toBe(true);
       await agent.untilTurnEnd();
 
-      const gate = loop.hooks.onBeforeSubmitPrompt.register('test-block-todo-turn', async (ctx, next) => {
-        ctx.block = true;
-        await next();
+      const gate = loop.addLoopHook({
+        id: 'test-block-todo-turn',
+        point: 'turn.starting',
+        hook: () => ({ type: 'blocked' as const, cause: { by: 'prompt', reason: 'blocked' } }),
       });
       try {
         await todo.replace([{ title: 'write tests', status: 'done' }]);
@@ -347,6 +348,7 @@ describe('AgentTodoService turn lifecycle (testkit engine)', () => {
       } finally {
         gate.dispose();
       }
+      await agent.untilTurnEnd();
       expect(endedEvents()).toHaveLength(2);
 
       model.script(say('Final answer.'));

@@ -50,10 +50,9 @@ import {
 } from '@moonshot-ai/core/llm/message';
 import { BugIndicatingError, ErrorCodes, Error2, isError2 } from '#/errors';
 import type { HookImplementerRegistration, HookRegistration } from '@moonshot-ai/core/hook/registry';
-import { PromptSubmitHookSlot } from './promptSubmitHooks';
 import { ContextSpliced } from '#/agent/contextMemory/contextEvents';
 import { newMessageId } from '#/agent/contextMemory/messageId';
-import { type ContextMessage, type PromptOrigin } from '#/agent/contextMemory/types';
+import { type ContextMessage } from '#/agent/contextMemory/types';
 import { gateImageFormatParts } from '#/agent/media/image-compress';
 import { daemonFileRefFromPart } from '#/agent/media/mediaRef';
 import { materializePromptDaemonRefs } from '#/agent/media/promptMediaIntake';
@@ -125,7 +124,6 @@ import {
   type PromptLaunchResult,
   type PromptPayload,
   type PromptSnapshot,
-  type PromptSubmitContext,
   type PromptWaitMode,
   type PromptWaitOptions,
   type SteerResult,
@@ -182,10 +180,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   private readonly requesterExecution = createLlmRequesterExecution();
   private readonly observer: AgentLoopRequestObserver;
   private readonly requestMetadata: RequestMetadataTracker;
-  readonly hooks: IAgentLoopService['hooks'] = {
-    onBeforeSubmitPrompt: new PromptSubmitHookSlot(),
-  };
-
   private readonly clientPromptAdmissions: ClientPromptAdmission[] = [];
   private readonly suppressedTaskNotifications = new Set<string>();
   private readonly promptWaitListeners = new Set<() => void>();
@@ -292,7 +286,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     ));
     this.loopHooks.addLoopHook({
       point: 'turn.starting',
-      hook: (event, signal) => this.turnStarting(event, signal),
+      hook: (event) => this.turnStarting(event),
     });
     this.loopHooks.addLoopHook({
       point: 'message.appending',
@@ -360,7 +354,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this.startupGate = loop.acquireGate();
     loop.subscribe((event) => {
       const enriched = this.turns.enrich(event, this.toolExecutor);
-      if (enriched.type !== 'turn.ended' || !this.turns.isActive(enriched.turnId)) {
+      if (enriched.type !== 'turn.ended' || !this.turns.commitsTurnEnded(enriched)) {
         this.publishCoreEvent(enriched);
       }
       this.notifications.project(event);
@@ -726,7 +720,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     const previous = this.taskReconciliation?.catch(() => undefined) ?? Promise.resolve();
     const current = previous.then(() => this.reconcileTasks(seededMessages));
     this.taskReconciliation = current;
-    void current.catch((error) => {
+    void current.catch((error: unknown) => {
       this.logger.error('background task reconciliation failed', { error });
     });
   }
@@ -1231,41 +1225,13 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     await materializePromptDaemonRefs(message.content, { files, mediaStore, signal });
   }
 
-  private async turnStarting(event: TurnStartingEvent, signal: AbortSignal) {
-    const pending = this.prompts.prepareTurn(event);
-    if (pending === undefined) return undefined;
-    const promptMessage: ContextMessage = {
-      role: 'user',
-      content: [...pending.entry.content],
-      id: pending.entry.attributes?.promptId,
-      origin: pending.entry.attributes?.origin as PromptOrigin | undefined,
-    };
-    const ctx: PromptSubmitContext = { promptMessage, isSteer: false, hookParts: [], signal, block: false };
-    try {
-      await this.hooks.onBeforeSubmitPrompt.run(ctx);
-      if (ctx.block) return { type: 'blocked' as const, cause: { by: 'prompt', reason: 'blocked' } };
-      await this.materializeDaemonRefs(promptMessage, signal);
-      pending.message = {
-        ...pending.entry,
-        content: [
-          ...ctx.hookParts,
-          ...gateImageFormatParts(promptMessage.content, this.getModelProviderType()),
-        ],
-      };
-      return undefined;
-    } catch (error) {
-      if (signal.aborted) return { type: 'blocked' as const, cause: { by: 'prompt', reason: 'aborted', message: toErrorMessage(error) } };
-      return { type: 'blocked' as const, cause: { by: 'prompt', reason: 'gate_failed', message: toErrorMessage(error) } };
-    }
+  private turnStarting(event: TurnStartingEvent): undefined {
+    this.prompts.prepareTurn(event);
+    return undefined;
   }
 
   private async messageAppending(event: MessageAppendingEvent, signal: AbortSignal) {
-    if (event.item.kind === 'normal') {
-      const pending = this.prompts.pending(event.turnId);
-      if (pending !== undefined) return { message: { ...event.item.message, content: pending.message.content } };
-      return undefined;
-    }
-    if (event.item.kind === 'notify') {
+    if (event.item.kind === 'normal' || event.item.kind === 'notify') {
       await this.materializeDaemonRefs(event.item.message, signal);
       return {
         message: {
@@ -1294,6 +1260,10 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     }
     const { promptId } = target;
     if (this.prompts.isActive(promptId)) return this.cancelActiveTurn(undefined, cancellation, options);
+    const runningTurnId = this.loop.state.turn?.id;
+    if (runningTurnId !== undefined && this.prompts.isAnnouncedPrompt(runningTurnId, promptId)) {
+      return this.cancelActiveTurn(undefined, cancellation, options);
+    }
     for (const barrier of this.suspensionBarriers) {
       if (barrier.ownsPrompt(promptId)) return barrier.cancel(promptId, cancellation);
     }
@@ -1322,7 +1292,10 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   private promptAwaitingItsTurn(): string | undefined {
     const state = this.loop.state;
     const turnId = state.turn?.id;
-    if (turnId !== undefined) return this.prompts.pending(turnId)?.entry.attributes?.promptId;
+    if (turnId !== undefined) {
+      if (this.prompts.isAnnounced(turnId)) return undefined;
+      return this.prompts.pending(turnId)?.entry.attributes?.promptId;
+    }
     for (const barrier of this.suspensionBarriers) {
       if (barrier.hasPendingWork()) return undefined;
     }

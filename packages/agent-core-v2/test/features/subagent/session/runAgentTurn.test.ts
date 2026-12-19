@@ -82,7 +82,9 @@ function pendingTurn(
           ? { type: 'done' as const }
           : value.type === 'failed'
             ? { type: 'failed' as const, error: value.error }
-            : { type: 'aborted' as const, reason: value.reason };
+            : value.type === 'blocked'
+              ? { type: 'blocked' as const, at: 'turn.starting' as const, cause: { reason: 'blocked' } }
+              : { type: 'aborted' as const, reason: value.reason };
         events.emit(turnEnded(id, 'none', outcome));
       }
       result.resolve(value);
@@ -214,7 +216,7 @@ interface TaskFixture {
 function turnStarted(turnId: number): CoreLoopEvent {
   return new CoreLoopEvent({
     agentId: 'agent-child',
-    event: { type: 'turn.started', turnId, trigger: 'notify' },
+    event: { type: 'turn.started', promptIds: [], turnId, trigger: 'notify' },
   });
 }
 
@@ -225,7 +227,7 @@ function turnEnded(
 ): CoreLoopEvent {
   return new CoreLoopEvent({
     agentId: 'agent-child',
-    event: { type: 'turn.ended', turnId, outcome, continuation },
+    event: { type: 'turn.ended', promptIds: [], turnId, outcome, continuation },
   });
 }
 

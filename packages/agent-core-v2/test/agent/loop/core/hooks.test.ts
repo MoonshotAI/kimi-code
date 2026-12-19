@@ -757,10 +757,9 @@ describe('notify turn handoff', () => {
     expect(events.find((event) => event.type === 'turn.ended' && event.turnId === 0)).toMatchObject({
       outcome: { type: 'done', cause: { by: 'loop', reason: 'notify' } },
     });
-    expect(events.find((event) => event.type === 'message.appended' && event.source === 'notify')).toMatchObject({
-      turnId: 1,
-      step: 0,
-    });
+    const notifyAppend = events.find((event) => event.type === 'message.appended' && event.source === 'notify');
+    expect(notifyAppend).toMatchObject({ turnId: 1 });
+    expect(notifyAppend).not.toHaveProperty('step');
 
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
@@ -994,11 +993,9 @@ describe('notify turn handoff', () => {
     await followup;
     expect(model.requests().map((request) => request.state)).toEqual(['aborted', 'finished']);
     expect(events.filter((event) => event.type === 'turn.started').map((event) => event.turnId)).toEqual([0, 1]);
-    expect(events.find((event) => event.type === 'message.appended' && event.source === 'notify')).toMatchObject({
-      turnId: 1,
-      step: 0,
-      message: prompt('new input'),
-    });
+    const notifyAppend = events.find((event) => event.type === 'message.appended' && event.source === 'notify');
+    expect(notifyAppend).toMatchObject({ turnId: 1, message: prompt('new input') });
+    expect(notifyAppend).not.toHaveProperty('step');
     await loop.close();
   });
 

@@ -67,7 +67,7 @@ import {
   sessionPlansOf,
 } from '@moonshot-ai/app-core/client';
 import {
-  findPromptMessage,
+  findPromptTurn,
   turnResult,
   undoableOpener,
   type CompactionItem,
@@ -1305,7 +1305,7 @@ function unechoedOptimisticMessages(sid: string): AppMessage[] {
   const turns = entry?.view.turns ?? [];
   return optimistic.filter((message) => {
     const promptId = promptIdOf(message);
-    return promptId === undefined || findPromptMessage(turns, promptId) === undefined;
+    return promptId === undefined || findPromptTurn(turns, promptId) === undefined;
   });
 }
 
@@ -1353,7 +1353,7 @@ function pruneSettledOptimisticPrompts(sid: string): void {
     const promptId = promptIdOf(message);
     if (promptId === undefined) return false;
     if (queued.has(promptId) || isAwaitingServerQueue(message) || isUnlaunchedAcceptedSteer(message)) return true;
-    return findPromptMessage(turns, promptId) !== undefined;
+    return findPromptTurn(turns, promptId) !== undefined;
   });
   if (remaining.length !== current.length) promptStore().setOptimisticMessages(sid, remaining);
 }
@@ -2377,7 +2377,7 @@ const promptPipeline = usePromptPipeline({
   mapSendAuthFailure,
   isMainTurnRunning: mainTurnRunning,
   hasUnechoedPrompt: (sessionId) => unechoedOptimisticMessages(sessionId).length > 0,
-  transcriptHasPrompt: (sessionId, promptId) => findPromptMessage(mainTurnsOf(sessionId), promptId) !== undefined,
+  transcriptHasPrompt: (sessionId, promptId) => findPromptTurn(mainTurnsOf(sessionId), promptId) !== undefined,
   isCompacting: isMainCompactingOrStarting,
   isQueueHeld: (sessionId) => modelSwitchConfirmStore().holdsPromptQueue(sessionId),
   isMainWaitForWaiting: mainWaitForWaiting,
