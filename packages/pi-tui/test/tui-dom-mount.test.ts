@@ -764,6 +764,72 @@ describe("TuiDomScreen search", () => {
 		assert.ok(tui.screen().some((line) => line.includes(" No matches ")));
 		tui.stop();
 	});
+
+	it("leaves the cells of a scroll bar without highlights, and highlights the last column while the bar is hidden", async () => {
+		const mounted = new Mounted();
+		// Rows 1 to 3 show the search box.
+		mounted.box.style.paddingTop = 4;
+		const rows = Array.from({ length: 12 }, (_, index) => (index === 2 ? `${"x".repeat(14)}needle` : `row ${index}`));
+		mounted.box.append(...rows.map((row) => new TextBlock(row)));
+		const view = new ScrollView(mounted, { primary: true, scrollbar: "auto" });
+		const tui = new TestTui(20, 10);
+		await tui.start();
+		tui.host.setLayoutRoot(view);
+		await tui.draw();
+		tui.host.openSearch("needle");
+		await tui.flush();
+		const marked = (y: number) =>
+			[...Array(20).keys()].filter((x) => tui.cell(x, y).underline || tui.cell(x, y).inverse);
+		assert.strictEqual(tui.screen()[6], `${"x".repeat(14)}needle`);
+		assert.deepStrictEqual(marked(6), [14, 15, 16, 17, 18, 19]);
+
+		// Scrolling shows the bar over the last column for a while.
+		view.scrollBy(1);
+		await tui.flush();
+		assert.match(tui.cell(19, 5).chars, /^[│┃█]$/);
+		assert.deepStrictEqual(marked(5), [14, 15, 16, 17, 18]);
+		tui.stop();
+	});
+
+	it("finds and highlights text where its insets move it, in flow and positioned absolutely", async () => {
+		const mounted = new Mounted();
+		// Rows 1 to 3 show the search box.
+		mounted.box.style.paddingTop = 4;
+		const holder = new Box();
+		const placed = new TextBlock("beta needle");
+		Object.assign(placed.style, { position: "absolute", top: 2, left: 20 });
+		holder.append(new TextBlock("holder"), placed);
+		const gap = new Box();
+		gap.style.height = 3;
+		const moved = new TextBlock("alpha needle");
+		Object.assign(moved.style, { top: -1, left: 6 });
+		mounted.box.append(new TextBlock("first row"), holder, gap, moved, new TextBlock("last row"));
+		const tui = new TestTui(40, 12);
+		await tui.start();
+		tui.host.setLayoutRoot(new ScrollView(mounted, { primary: true, scrollbar: "hidden" }));
+		await tui.draw();
+		// Laid out on rows 5 and 9, the blocks show on rows 7 and 8.
+		assert.deepStrictEqual(
+			tui.screen().slice(4, 11),
+			["first row", "holder", "", `${" ".repeat(20)}beta needle`, `${" ".repeat(6)}alpha needle`, "", "last row"],
+		);
+
+		tui.host.openSearch("needle");
+		await tui.flush();
+		const current = (y: number) => columns.filter((x) => tui.cell(x, y).inverse && tui.cell(x, y).bold);
+		const other = (y: number) => columns.filter((x) => tui.cell(x, y).underline);
+		assert.match(tui.screen()[2] ?? "", / 1\/2 /);
+		assert.deepStrictEqual(current(7), [25, 26, 27, 28, 29, 30]);
+		assert.deepStrictEqual(other(8), [12, 13, 14, 15, 16, 17]);
+
+		tui.terminal.sendInput("\x1b[B");
+		await tui.flush();
+		assert.match(tui.screen()[2] ?? "", / 2\/2 /);
+		assert.deepStrictEqual(current(8), [12, 13, 14, 15, 16, 17]);
+		assert.deepStrictEqual(other(7), [25, 26, 27, 28, 29, 30]);
+		for (const y of [5, 9]) assert.deepStrictEqual([...current(y), ...other(y)], []);
+		tui.stop();
+	});
 });
 
 class Ruler extends CellCanvas {

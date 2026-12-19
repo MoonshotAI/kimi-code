@@ -125,7 +125,15 @@ function escapeRegExp(text: string): string {
 	return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-export function findSearchCorpusMatches(corpus: SearchCorpus, normalizedQuery: string): AltScreenSearchMatch[] {
+/**
+ * Finds the query in the corpus. `inSpan`, when given, learns each run of text a match takes, as the index of the span
+ * and the part of the corpus text it takes from it.
+ */
+export function findSearchCorpusMatches(
+	corpus: SearchCorpus,
+	normalizedQuery: string,
+	inSpan?: (match: number, span: number, start: number, end: number) => void,
+): AltScreenSearchMatch[] {
 	if (!normalizedQuery) return [];
 	const expression = new RegExp(escapeRegExp(normalizedQuery), "giu");
 	const matches: AltScreenSearchMatch[] = [];
@@ -141,6 +149,7 @@ export function findSearchCorpusMatches(corpus: SearchCorpus, normalizedQuery: s
 			const span = corpus.spans[index]!;
 			if (span.textStart >= end) break;
 			if (span.textEnd <= start) continue;
+			inSpan?.(matches.length, index, Math.max(start, span.textStart), Math.min(end, span.textEnd));
 			const startCol = span.linearColumns
 				? span.startCol + Math.max(start, span.textStart) - span.textStart
 				: span.startCol;
