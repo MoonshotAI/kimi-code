@@ -43,6 +43,7 @@ import {
   type KimiAccount,
   type KimiSignIn,
   type SignInEnding,
+  type PermissionMenuLayoutExpectation,
   type PermissionMode,
   type GoalAction,
   type GoalState,
@@ -241,6 +242,21 @@ const PROVIDER_SWITCH = 'Provider';
 const PROVIDER_FLYOUT = '[role="menu"] [role="menu"]';
 const MODEL_SUFFIX = ' · ';
 const CLOSE_SETTINGS = 'Close (Esc)';
+const PERMISSION_PILL = '.perm-pill';
+const PERMISSION_DESCRIPTIONS = '.overlay-menu-description, .pd-desc';
+const PERMISSION_MENU_CAP = 416;
+const UI_FONT_SIZES = {
+  normal: { en: 'Normal', zh: '标准', permissionMenuCap: PERMISSION_MENU_CAP },
+  large: { en: 'Large', zh: '大', permissionMenuCap: 485 },
+  xlarge: { en: 'Extra Large', zh: '特大', permissionMenuCap: 555 },
+} as const;
+const SETTINGS_IN = {
+  en: { settings: SETTINGS, general: 'General', close: CLOSE_SETTINGS, language: 'English' },
+  zh: { settings: '设置', general: '通用', close: '关闭 (Esc)', language: '简体中文' },
+} as const;
+const SETTINGS_DIALOG = /^(?:Settings|设置)$/;
+const LANGUAGE_ROW = '.language-row';
+const FONT_SIZE_ROW = '.font-size-row';
 const BROWSER_SETTINGS = 'Browser';
 const AGENT_BROWSER_CONTROL = 'Let agents control the built-in browser';
 const TERMINAL_PANEL = 'Terminal';
@@ -1531,6 +1547,35 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const choice = (await this.menus()).getByRole('menuitemradio', { name: startingWith(name) });
     await this.press('setPermissionMode()', name, choice);
     await this.wait(`the permission mode button to show ${name}`, async () => ((await this.modeButton(name).isVisible()) && !(await choice.isVisible()) ? true : undefined));
+  }
+
+  async expectPermissionMenuLayout(expectation: PermissionMenuLayoutExpectation = {}): Promise<void> {
+    const verb = 'expectPermissionMenuLayout()';
+    if (!(await this.idle())) {
+      throw new Error(`${verb} needs an idle product, but a turn is running or an approval is pending.\n${await this.describe()}`);
+    }
+    const fontScale = expectation.fontScale ?? 'normal';
+    const maxWidth = expectation.maxWidth ?? UI_FONT_SIZES[fontScale].permissionMenuCap;
+    const minWidth = fontScale === 'normal' ? undefined : PERMISSION_MENU_CAP + 1;
+    const startIndex = expectation.includeChinese === true ? await this.checkedPermissionIndex(verb) : undefined;
+    let locale: keyof typeof SETTINGS_IN = 'en';
+    try {
+      if (fontScale !== 'normal') await this.setUiFontSize(verb, fontScale, locale);
+      const singleLineHeight = await this.checkPermissionMenu(verb, { maxWidth, minWidth, requireWrapping: expectation.includeChinese === true });
+      if (expectation.includeChinese !== true) return;
+      await this.setUiLanguage(verb, 'zh');
+      locale = 'zh';
+      for (let index = 0; index < Object.keys(PERMISSION_MODE_NAMES).length; index += 1) {
+        await this.choosePermissionIndex(verb, index);
+        await this.checkPermissionMenu(verb, { maxWidth, minWidth, singleLineHeight, selectedIndex: index });
+      }
+    } finally {
+      if (!this.page.isClosed()) {
+        if (locale === 'zh') await this.setUiLanguage(verb, 'en');
+        if (startIndex !== undefined) await this.choosePermissionIndex(verb, startIndex);
+        if (fontScale !== 'normal') await this.setUiFontSize(verb, 'normal', 'en');
+      }
+    }
   }
 
   async switchModel(name: string): Promise<void> {
@@ -3720,6 +3765,133 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
 
   private pinnedSection(): Locator {
     return this.page.getByRole('button', { name: PINNED_SECTION });
+  }
+
+  private async openPermissionMenu(verb: string): Promise<Locator> {
+    await this.press(verb, 'the permission mode button', this.page.locator(PERMISSION_PILL).first());
+    const menuPage = await this.menus();
+    const menu = menuPage.getByRole('menu').filter({ has: menuPage.getByRole('menuitemradio') }).filter({ visible: true }).last();
+    await this.wait('the permission menu to open', async () => ((await menu.isVisible()) ? true : undefined));
+    return menu;
+  }
+
+  private async closePermissionMenu(verb: string, menu: Locator): Promise<void> {
+    await this.press(verb, 'the permission mode button to close the menu', this.page.locator(PERMISSION_PILL).first());
+    await this.wait('the permission menu to close', async () => ((await menu.isVisible()) ? undefined : true));
+  }
+
+  private async checkedPermissionIndex(verb: string): Promise<number> {
+    const menu = await this.openPermissionMenu(verb);
+    const checked = await menu.getByRole('menuitemradio').evaluateAll((rows) => rows.findIndex((row) => row.getAttribute('aria-checked') === 'true'));
+    await this.closePermissionMenu(verb, menu);
+    return Math.max(0, checked);
+  }
+
+  private async choosePermissionIndex(verb: string, index: number): Promise<void> {
+    const menu = await this.openPermissionMenu(verb);
+    await this.press(verb, `permission option ${index + 1}`, menu.getByRole('menuitemradio').nth(index));
+    await this.wait('the permission menu to close after choosing an option', async () => ((await menu.isVisible()) ? undefined : true));
+  }
+
+  private async checkPermissionMenu(
+    verb: string,
+    options: { readonly maxWidth: number; readonly minWidth?: number; readonly requireWrapping?: boolean; readonly singleLineHeight?: number; readonly selectedIndex?: number },
+  ): Promise<number> {
+    const menu = await this.openPermissionMenu(verb);
+    const menuPage = await this.menus();
+    const samePage = menuPage === this.page;
+    const viewportWidth = menuPage.viewportSize()?.width ?? Number.POSITIVE_INFINITY;
+    const pill = await this.page.locator(PERMISSION_PILL).first().boundingBox({ timeout: TIMEOUTS.wait });
+    const rows = menu.getByRole('menuitemradio');
+    const descriptions = menu.locator(PERMISSION_DESCRIPTIONS);
+    let previous = '';
+    let stablePolls = 0;
+    let failure: Error | undefined;
+    let firstHeight = 0;
+    try {
+      const problem = await this.wait(`the permission menu to settle within ${options.maxWidth}px`, async () => {
+        const box = await menu.boundingBox().catch(() => null);
+        if (box === null) return undefined;
+        const texts = [];
+        for (const description of await descriptions.all()) {
+          const rect = await description.boundingBox().catch(() => null);
+          if (rect === null) return undefined;
+          texts.push({ text: squashed(await description.textContent()), left: rect.x, right: rect.x + rect.width, height: rect.height });
+        }
+        const checked = (await rows.evaluateAll((elements) => elements.map((element) => element.getAttribute('aria-checked')))).indexOf('true');
+        const reading = { left: box.x, right: box.x + box.width, width: box.width, checked, descriptions: texts };
+        const key = JSON.stringify(reading);
+        stablePolls = key === previous ? stablePolls + 1 : 1;
+        previous = key;
+        if (stablePolls < 4) return undefined;
+        if (options.selectedIndex !== undefined && reading.checked !== options.selectedIndex) {
+          return `${verb} expected permission option ${options.selectedIndex + 1} to be selected before measuring, but option ${reading.checked + 1} is.`;
+        }
+        if (reading.width > options.maxWidth + 0.5) return `${verb} expected the permission menu width <= ${options.maxWidth}px, got ${reading.width}px.`;
+        if (options.minWidth !== undefined && reading.width < options.minWidth - 0.5) {
+          return `${verb} expected the permission menu width >= ${options.minWidth}px at this font size, got ${reading.width}px.`;
+        }
+        if (reading.left < -0.5 || reading.right > viewportWidth + 0.5) {
+          return `${verb} expected the permission menu inside the ${viewportWidth}px window, but it spans ${reading.left}px to ${reading.right}px.`;
+        }
+        if (samePage && pill !== null && Math.abs(reading.left - pill.x) >= 1) {
+          return `${verb} expected the permission menu to line up with the left edge of the permission button, but it is off by ${reading.left - pill.x}px.`;
+        }
+        if (reading.descriptions.length === 0) return `${verb} found no descriptions in the permission menu.`;
+        const outside = reading.descriptions.filter((text) => text.left < reading.left - 1 || text.right > reading.right + 1);
+        if (outside.length > 0) return `${verb} expected every description inside the permission menu without clipping, but ${JSON.stringify(outside.map((text) => text.text))} spill out.`;
+        const heights = reading.descriptions.map((text) => text.height);
+        firstHeight = heights[0]!;
+        if (options.requireWrapping === true && !(firstHeight > 0 && Math.max(...heights) > firstHeight * 1.5)) {
+          return `${verb} expected the first English description on one line and the longer ones wrapped, got heights ${heights.join(', ')}px.`;
+        }
+        if (options.singleLineHeight !== undefined && heights.some((height) => height > options.singleLineHeight! + 1)) {
+          return `${verb} expected every Chinese description on one line (<= ${options.singleLineHeight + 1}px), got heights ${heights.join(', ')}px.`;
+        }
+        return null;
+      });
+      if (problem !== null) failure = new Error(`${problem}\n${await this.describe()}`);
+    } catch (cause) {
+      failure = cause instanceof Error ? cause : new Error(String(cause));
+    }
+    await this.closePermissionMenu(verb, menu).catch((cause: unknown) => {
+      failure ??= cause instanceof Error ? cause : new Error(String(cause));
+    });
+    if (failure !== undefined) throw failure;
+    return firstHeight;
+  }
+
+  private async openSettingsIn(verb: string, locale: keyof typeof SETTINGS_IN): Promise<Locator> {
+    const words = SETTINGS_IN[locale];
+    await this.press(verb, `the ${words.settings} button`, this.page.getByRole('button', { name: words.settings, exact: true }).first());
+    const settings = this.page.getByRole('dialog', { name: SETTINGS_DIALOG });
+    await this.press(verb, `the ${words.general} tab`, settings.getByRole('tab', { name: words.general, exact: true }));
+    return settings;
+  }
+
+  private async closeSettingsIn(verb: string, settings: Locator, locale: keyof typeof SETTINGS_IN): Promise<void> {
+    const close = SETTINGS_IN[locale].close;
+    await this.press(verb, `the ${JSON.stringify(close)} button`, settings.getByRole('button', { name: close, exact: true }));
+    await this.wait('the settings to close', async () => ((await settings.isVisible()) ? undefined : true));
+  }
+
+  private async setUiLanguage(verb: string, locale: keyof typeof SETTINGS_IN): Promise<void> {
+    const from = locale === 'zh' ? 'en' : 'zh';
+    const settings = await this.openSettingsIn(verb, from);
+    const language = SETTINGS_IN[locale].language;
+    await this.press(verb, `the ${language} language option`, settings.locator(LANGUAGE_ROW).getByRole('tab', { name: language, exact: true }));
+    const close = settings.getByRole('button', { name: SETTINGS_IN[locale].close, exact: true });
+    await this.wait(`the settings to switch to ${language}`, async () => ((await close.isVisible()) ? true : undefined));
+    await this.closeSettingsIn(verb, settings, locale);
+  }
+
+  private async setUiFontSize(verb: string, size: keyof typeof UI_FONT_SIZES, locale: keyof typeof SETTINGS_IN): Promise<void> {
+    const settings = await this.openSettingsIn(verb, locale);
+    const label = UI_FONT_SIZES[size][locale];
+    const option = settings.locator(FONT_SIZE_ROW).getByRole('tab', { name: label, exact: true });
+    await this.press(verb, `the ${label} font size option`, option);
+    await this.wait(`the UI font size to switch to ${label}`, async () => ((await option.getAttribute('aria-selected')) === 'true' ? true : undefined));
+    await this.closeSettingsIn(verb, settings, locale);
   }
 
   private modeButton(name: string): Locator {
