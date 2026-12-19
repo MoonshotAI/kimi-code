@@ -68,6 +68,9 @@ export function matchWireTurnInputRecords(
     appends.push({ record, index, visibleTurnIndex });
     visibleTurnIndex += 1;
   }
+  if (allUserMessages) {
+    return matchAllUserWireTurnInputs(records, inputIndices, appends, turnIds);
+  }
   const unused = [...inputIndices];
   const matches: WireTurnInputMatch[] = [];
   for (const append of appends) {
@@ -92,6 +95,144 @@ export function matchWireTurnInputRecords(
     });
   }
   return matches;
+}
+
+interface WireTurnAppendEntry {
+  readonly record: WireRecord;
+  readonly index: number;
+  readonly visibleTurnIndex: number;
+}
+
+interface MatchCandidateBucket {
+  readonly items: number[];
+  head: number;
+}
+
+function matchAllUserWireTurnInputs(
+  records: readonly WireRecord[],
+  inputIndices: readonly number[],
+  appends: readonly WireTurnAppendEntry[],
+  turnIds: ReadonlyMap<number, number>,
+): WireTurnInputMatch[] {
+  const kindAll = new Map<unknown, MatchCandidateBucket>();
+  const kindNoId = new Map<unknown, MatchCandidateBucket>();
+  const contentAll = new Map<unknown, Map<string | undefined, MatchCandidateBucket>>();
+  const contentNoId = new Map<unknown, Map<string | undefined, MatchCandidateBucket>>();
+  const byId = new Map<string, MatchCandidateBucket>();
+
+  for (const index of inputIndices) {
+    const record = records[index]!;
+    const kind = wireTurnInputOriginKind(record['origin']);
+    const contentKey = JSON.stringify(record['input']);
+    pushCandidate(kindAll, kind, index);
+    pushNestedCandidate(contentAll, kind, contentKey, index);
+    const inputId = wireInputId(record);
+    if (inputId !== undefined) {
+      pushCandidateToMap(byId, inputId, index);
+    } else {
+      pushCandidate(kindNoId, kind, index);
+      pushNestedCandidate(contentNoId, kind, contentKey, index);
+    }
+  }
+
+  const used = new Uint8Array(records.length);
+  const matches: WireTurnInputMatch[] = [];
+  for (const append of appends) {
+    const message = wireRecordObject(append.record['message'])!;
+    const messageId = typeof message['id'] === 'string' ? message['id'] : undefined;
+    const kind = wireTurnInputOriginKind(message['origin']);
+    let matchedIndex: number;
+    if (messageId === undefined) {
+      matchedIndex = nextCandidate(records, contentAll.get(kind)?.get(JSON.stringify(message['content'])), append.index, used);
+      if (matchedIndex === -1) {
+        matchedIndex = nextCandidate(records, kindAll.get(kind), append.index, used);
+      }
+    } else {
+      const byIdCandidate = nextCandidate(records, byId.get(messageId), append.index, used);
+      const contentCandidate = nextCandidate(
+        records,
+        contentNoId.get(kind)?.get(JSON.stringify(message['content'])),
+        append.index,
+        used,
+      );
+      matchedIndex =
+        byIdCandidate !== -1 && contentCandidate !== -1
+          ? Math.min(byIdCandidate, contentCandidate)
+          : Math.max(byIdCandidate, contentCandidate);
+      if (matchedIndex === -1) {
+        matchedIndex = nextCandidate(records, kindNoId.get(kind), append.index, used);
+      }
+    }
+    const inputIndex = matchedIndex === -1 ? undefined : matchedIndex;
+    if (inputIndex !== undefined) used[inputIndex] = 1;
+    matches.push({
+      appendIndex: append.index,
+      inputIndex,
+      visibleTurnIndex: append.visibleTurnIndex,
+      turnId: inputIndex === undefined ? undefined : turnIds.get(inputIndex),
+    });
+  }
+  return matches;
+}
+
+function wireInputId(record: WireRecord): string | undefined {
+  if (record.type === 'turn.steer') {
+    return typeof record['messageId'] === 'string' ? record['messageId'] : undefined;
+  }
+  return typeof record['promptId'] === 'string' ? record['promptId'] : undefined;
+}
+
+function pushCandidate(
+  map: Map<unknown, MatchCandidateBucket>,
+  kind: unknown,
+  index: number,
+): void {
+  const bucket = map.get(kind) ?? { items: [], head: 0 };
+  map.set(kind, bucket);
+  bucket.items.push(index);
+}
+
+function pushCandidateToMap(
+  map: Map<string, MatchCandidateBucket>,
+  id: string,
+  index: number,
+): void {
+  const bucket = map.get(id) ?? { items: [], head: 0 };
+  map.set(id, bucket);
+  bucket.items.push(index);
+}
+
+function pushNestedCandidate(
+  map: Map<unknown, Map<string | undefined, MatchCandidateBucket>>,
+  kind: unknown,
+  contentKey: string | undefined,
+  index: number,
+): void {
+  const byContent = map.get(kind) ?? new Map<string | undefined, MatchCandidateBucket>();
+  map.set(kind, byContent);
+  const bucket = byContent.get(contentKey) ?? { items: [], head: 0 };
+  byContent.set(contentKey, bucket);
+  bucket.items.push(index);
+}
+
+function nextCandidate(
+  records: readonly WireRecord[],
+  bucket: MatchCandidateBucket | undefined,
+  appendIndex: number,
+  used: Uint8Array,
+): number {
+  if (bucket === undefined) return -1;
+  const items = bucket.items;
+  let head = bucket.head;
+  while (head < items.length && used[items[head]!] === 1) head += 1;
+  bucket.head = head;
+  for (let i = head; i < items.length; i += 1) {
+    const index = items[i]!;
+    if (used[index] === 1) continue;
+    if (records[index]!.type === 'turn.prompt' && index >= appendIndex) continue;
+    return index;
+  }
+  return -1;
 }
 
 function isVisibleWireTurnInput(record: WireRecord): boolean {
