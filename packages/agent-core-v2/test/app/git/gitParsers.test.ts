@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { parseNumstat, parsePorcelain, parsePullRequest } from '#/app/git/gitParsers';
+import { parseHeadBranch, parseNumstat, parsePorcelain, parsePullRequest } from '#/app/git/gitParsers';
 
 describe('parsePorcelain', () => {
   it('parses branch header and ahead/behind', () => {
@@ -43,6 +43,19 @@ describe('parsePorcelain', () => {
     const out = 'R  dir/新名字.md\0dir/旧名字.md\0';
     const result = parsePorcelain(out, undefined);
     expect(result.entries).toEqual({ 'dir/新名字.md': 'renamed' });
+  });
+});
+
+describe('parseHeadBranch', () => {
+  it.each([
+    { head: 'ref: refs/heads/main\n', branch: 'main' },
+    { head: 'ref: refs/heads/feature/x\r\n', branch: 'feature/x' },
+    { head: 'ref:refs/heads/main', branch: 'main' },
+    { head: '3f786850e387550fdab836ed7e6dc881de23001b\n', branch: '' },
+    { head: 'ref: refs/remotes/origin/main\n', branch: '' },
+    { head: '', branch: '' },
+  ])('reads $head as branch "$branch"', ({ head, branch }) => {
+    expect(parseHeadBranch(head)).toBe(branch);
   });
 });
 
