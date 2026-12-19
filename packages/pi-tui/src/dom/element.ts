@@ -1,4 +1,5 @@
-import type { Color, TextAttributes } from "../colors.ts";
+import type { TextAttributes } from "../colors.ts";
+import type { StyleColor } from "./color.ts";
 import type { StackSizing } from "../components/stack.ts";
 import type { ParsedLine } from "./ansi-line.ts";
 import type { DocumentHost } from "./document.ts";
@@ -39,7 +40,7 @@ export class PlacedRect implements Rect {
 
 export const EMPTY_RECT: Rect = new PlacedRect(0, 0, 0, 0);
 
-/** How an element is sized as a child of a Box. */
+/** How an element is sized and placed as a child of a Box. */
 export interface FlexItemStyle {
 	/**
 	 * The element's width, padding and border included. In a row it is the flex basis when flexBasis is not a
@@ -59,12 +60,50 @@ export interface FlexItemStyle {
 	maxWidth?: number;
 	minHeight?: number;
 	maxHeight?: number;
+	/**
+	 * Every element is positioned as an element with CSS position: relative is, so it is the containing block of its
+	 * absolutely positioned children.
+	 *
+	 * "relative", the default, keeps the element in its parent's flow. Its insets move it from its place there, which
+	 * stays taken: it paints, takes the pointer and is selected where they move it to. When both insets of an axis are
+	 * set, top or left moves it.
+	 *
+	 * "absolute" takes the element out of its parent's flow, so it takes no room there, and places it by its insets from
+	 * the parent's padding box. With both insets of an axis set, it stretches between them, unless it sets its size on
+	 * that axis, and then top or left places it. On an axis without insets, it goes at the start of the parent's content
+	 * box, or, across the parent's flexDirection, where the parent's alignItems puts it, with "stretch" at the start. It
+	 * can paint over the parent's border and outside the parent, unless the parent is a ScrollView, a Dialog or a
+	 * Popover, which clip it to their padding box, as overflow: auto does.
+	 *
+	 * Children paint in tree order, a later one over an earlier one, and the pointer hits a later one first.
+	 *
+	 * Unlike CSS:
+	 * - A Box clips its children in flow, wherever their insets move them, to its content box.
+	 * - A ScrollView shows its content only inside its padding, where CSS scrolls content into the padding.
+	 * - Neither absolutely positioned descendants nor the offsets of relatively positioned ones count toward a
+	 *   ScrollView's scrollHeight, so what they put past the end of its content cannot be scrolled to.
+	 * - An absolutely positioned element without a width or both horizontal insets is as wide as its widest line, where
+	 *   CSS wraps its text to the room the parent leaves it.
+	 */
+	position?: "relative" | "absolute";
+	/** Rows from the top of the parent's padding box for "absolute", or to move down for "relative". */
+	top?: number;
+	/** Columns from the right of the parent's padding box for "absolute", or to move left for "relative". */
+	right?: number;
+	/** Rows from the bottom of the parent's padding box for "absolute", or to move up for "relative". */
+	bottom?: number;
+	/** Columns from the left of the parent's padding box for "absolute", or to move right for "relative". */
+	left?: number;
 }
 
 export interface BoxStyle extends FlexItemStyle {
 	flexDirection?: "column" | "row";
 	gap?: number;
-	/** Where children of a row sit across it. Children of a column span its content width unless they set a width. */
+	/**
+	 * Where children of a row sit across it. Children of a column span its content width unless they set a width. An
+	 * absolutely positioned child without insets across the box, in a row or a column, sits where alignItems puts it,
+	 * with "stretch" at the start.
+	 */
 	alignItems?: "stretch" | "start" | "center" | "end";
 	paddingTop?: number;
 	paddingRight?: number;
@@ -75,10 +114,10 @@ export interface BoxStyle extends FlexItemStyle {
 	 * ┌─┐ corners, "rounded" with ╭─╮ corners. borderLeftStyle and borderLeftColor, when set, take over the left side.
 	 */
 	borderStyle?: "none" | "solid" | "rounded";
-	borderColor?: Color;
+	borderColor?: StyleColor;
 	/** "solid" draws │ down the left column of the box, which its content then starts after, as a CSS border does. */
 	borderLeftStyle?: "none" | "solid";
-	borderLeftColor?: Color;
+	borderLeftColor?: StyleColor;
 	/**
 	 * "contain" works as CSS user-select: contain does: a selection started in the box cannot extend outside it, and
 	 * one started outside it ends at its edge instead of in it, while one that extends across it includes its content.
@@ -123,8 +162,8 @@ export function insetsOf(style: BoxStyle): Insets {
 
 /** How text looks. A span takes what its TextBlock and outer spans set, and overrides what it sets itself. */
 export interface CharStyle extends TextAttributes {
-	color?: Color;
-	backgroundColor?: Color;
+	color?: StyleColor;
+	backgroundColor?: StyleColor;
 }
 
 export interface TextBlockStyle extends FlexItemStyle, CharStyle {
@@ -173,6 +212,14 @@ export class LayoutExtras {
 	layoutChanges: "reported" | "polled" | "volatile" = "reported";
 	/** Whether a descendant may be polled; set when one is inserted, and cleared by the layout that finds none. */
 	containsPolled = false;
+	/** How many children outside the top layer have position "absolute", which the box places by their insets. */
+	absoluteChildren = 0;
+	/**
+	 * How many children outside the top layer can show away from their place in the flow, or outside their box, so that
+	 * painting and hit testing look through all the children of the box: an absolutely positioned child, a child its
+	 * insets move, and a box with absolutely positioned children that can show outside it.
+	 */
+	displacedChildren = 0;
 	intrinsicWidthAt = NOT_MEASURED;
 	intrinsicWidth = 0;
 	/**
@@ -191,6 +238,8 @@ const HIDDEN = 1;
 const INLINE = 2;
 const DIRTY = 4;
 const TOP_LAYER = 8;
+const ABSOLUTE = 16;
+const INSET = 32;
 
 export class LayoutNode {
 	parent: Element | null = null;
@@ -239,9 +288,51 @@ export class LayoutNode {
 		this.flags = topLayer ? this.flags | TOP_LAYER : this.flags & ~TOP_LAYER;
 	}
 
+	/** Whether style.position is "absolute", which the parent counts in its absoluteChildren. */
+	get absolute(): boolean {
+		return (this.flags & ABSOLUTE) !== 0;
+	}
+
+	set absolute(absolute: boolean) {
+		this.flags = absolute ? this.flags | ABSOLUTE : this.flags & ~ABSOLUTE;
+	}
+
+	/** Whether the style sets top, right, bottom or left. */
+	get inset(): boolean {
+		return (this.flags & INSET) !== 0;
+	}
+
+	set inset(inset: boolean) {
+		this.flags = inset ? this.flags | INSET : this.flags & ~INSET;
+	}
+
 	/** Whether the parent lays the element out among its other children. */
 	get inFlow(): boolean {
+		return (this.flags & (HIDDEN | TOP_LAYER | ABSOLUTE)) === 0;
+	}
+
+	/** Whether the parent places the element by its insets from the parent's padding box, out of its flow. */
+	get placedAbsolutely(): boolean {
+		return (this.flags & (HIDDEN | TOP_LAYER | ABSOLUTE)) === ABSOLUTE;
+	}
+
+	/** Whether the parent places, paints and hit tests the element, which is neither hidden nor in the top layer. */
+	get placedByParent(): boolean {
 		return (this.flags & (HIDDEN | TOP_LAYER)) === 0;
+	}
+
+	/** The columns the insets of an element in flow move it right by, from where its parent placed it. */
+	get shiftX(): number {
+		if ((this.flags & (TOP_LAYER | ABSOLUTE | INSET)) !== INSET) return 0;
+		const { left, right } = this.style;
+		return left ?? (right === undefined ? 0 : -right);
+	}
+
+	/** The rows the insets of an element in flow move it down by, from where its parent placed it. */
+	get shiftY(): number {
+		if ((this.flags & (TOP_LAYER | ABSOLUTE | INSET)) !== INSET) return 0;
+		const { top, bottom } = this.style;
+		return top ?? (bottom === undefined ? 0 : -bottom);
 	}
 
 	/** The element or a descendant changed since the element was last laid out. */
@@ -257,6 +348,61 @@ export class LayoutNode {
 export function ensureExtras(node: LayoutNode): LayoutExtras {
 	node.extras ??= new LayoutExtras();
 	return node.extras;
+}
+
+/**
+ * Whether absolutely positioned children of the element can show outside it: it has some, and it is neither a
+ * ScrollView nor in the top layer, which clip them to their padding box.
+ */
+export function overflows(element: Element): boolean {
+	const node = element[layoutSymbol];
+	return (node.extras?.absoluteChildren ?? 0) > 0 && !node.topLayer && !(element instanceof ScrollView);
+}
+
+/** Whether a child of the box can show away from its place in the flow, or outside its box; see displacedChildren. */
+export function hasDisplacedChildren(box: Element): boolean {
+	return (box[layoutSymbol].extras?.displacedChildren ?? 0) > 0;
+}
+
+const ABSOLUTE_CHILD = 1;
+const DISPLACED_CHILD = 2;
+
+/** Which counts of its parent the element is in: ABSOLUTE_CHILD and DISPLACED_CHILD bits. */
+function childKinds(element: Element): number {
+	const node = element[layoutSymbol];
+	if (node.topLayer) return 0;
+	if (node.absolute) return ABSOLUTE_CHILD | DISPLACED_CHILD;
+	return node.inset || overflows(element) ? DISPLACED_CHILD : 0;
+}
+
+/** Moves a child of the box from the counts of its `from` kinds to those of its `to` kinds. */
+function recount(box: Element, from: number, to: number): void {
+	if (from === to) return;
+	const before = childKinds(box);
+	const node = box[layoutSymbol];
+	const extras = ensureExtras(node);
+	extras.absoluteChildren += Number((to & ABSOLUTE_CHILD) !== 0) - Number((from & ABSOLUTE_CHILD) !== 0);
+	extras.displacedChildren += Number((to & DISPLACED_CHILD) !== 0) - Number((from & DISPLACED_CHILD) !== 0);
+	if (node.parent) recount(node.parent, before, childKinds(box));
+}
+
+/** Counts the children of the box again, for a caller that put them in its array itself. */
+export function recountChildren(box: Box): void {
+	const node = box[layoutSymbol];
+	let absolute = 0;
+	let displaced = 0;
+	for (const child of node.children) {
+		const kinds = childKinds(child);
+		if ((kinds & ABSOLUTE_CHILD) !== 0) absolute++;
+		if ((kinds & DISPLACED_CHILD) !== 0) displaced++;
+	}
+	const { extras } = node;
+	if (absolute === (extras?.absoluteChildren ?? 0) && displaced === (extras?.displacedChildren ?? 0)) return;
+	const before = childKinds(box);
+	const counted = ensureExtras(node);
+	counted.absoluteChildren = absolute;
+	counted.displacedChildren = displaced;
+	if (node.parent) recount(node.parent, before, childKinds(box));
 }
 
 export interface LayoutHooks {
@@ -284,6 +430,8 @@ export interface ScrollHooks extends BoxHooks {
 }
 
 export interface TopLayerHooks extends BoxHooks {
+	/** Whether the element makes everything under it inert and fades it while it shows, as a modal dialog does. */
+	readonly modal?: boolean;
 	/** Where the element goes in a viewport of `columns` by `rows`, or undefined when it does not show this frame. */
 	placeInTopLayer(columns: number, rows: number): Rect | undefined;
 	/**
@@ -314,6 +462,24 @@ export function topLayerOf(root: Element): Element[] {
 	const extras = ensureExtras(root[layoutSymbol]);
 	extras.topLayer ??= [];
 	return extras.topLayer;
+}
+
+/**
+ * Whether the element and its ancestors are shown: in a document, none of them hidden, and none above it a top-layer
+ * element that is not shown.
+ */
+export function rendered(element: Element): boolean {
+	let top = element;
+	for (let current: Element | null = element; current; current = current.parent) {
+		if (current.hidden) return false;
+		if (current !== element && current[layoutSymbol].topLayer && !inTopLayer(current)) return false;
+		top = current;
+	}
+	return top[layoutSymbol].extras?.host !== undefined;
+}
+
+function inTopLayer(element: Element): boolean {
+	return rootOf(element)[layoutSymbol].extras?.topLayer?.includes(element) === true;
 }
 
 /** Takes the elements that are no longer in the document out of its top layer, after a removal from it. */
@@ -390,6 +556,9 @@ const REPAINT_ONLY_STYLES: ReadonlySet<PropertyKey> = new Set([
 	"textOverflow",
 ]);
 
+/** Styles that decide how the parent places and paints the element; see FlexItemStyle.position. */
+const POSITION_STYLES: ReadonlySet<PropertyKey> = new Set(["position", "top", "right", "bottom", "left"]);
+
 export const styleChangedSymbol = Symbol("pi-tui.dom.styleChanged");
 
 const ownerSymbol = Symbol("pi-tui.dom.owner");
@@ -434,6 +603,7 @@ export function detach(element: Element): DocumentHost | undefined {
 	siblings.splice(index, 1);
 	node.parent = null;
 	node.rect = EMPTY_RECT;
+	recount(parent, childKinds(element), 0);
 	const host = childrenChanged(parent, index);
 	leaveTopLayerIfRemoved(rootOf(parent));
 	return host;
@@ -446,6 +616,7 @@ export function insertChild(box: Box, element: Element, index: number): Document
 	else ensureChildArray(box).splice(index, 0, element);
 	element[layoutSymbol].parent = box;
 	markContainsPolled(box, element);
+	recount(box, 0, childKinds(element));
 	return childrenChanged(box, index);
 }
 
@@ -465,6 +636,7 @@ export function appendChildren(box: Box, elements: readonly Element[]): Document
 	for (const element of elements) {
 		element[layoutSymbol].parent = box;
 		markContainsPolled(box, element);
+		recount(box, 0, childKinds(element));
 	}
 	return childrenChanged(box, index);
 }
@@ -580,7 +752,16 @@ export abstract class Element {
 			hostOf(this)?.requestRender();
 			return;
 		}
-		this[layoutSymbol].firstDirtyChild = 0;
+		const node = this[layoutSymbol];
+		if (POSITION_STYLES.has(key)) {
+			const kinds = childKinds(this);
+			const { style } = node;
+			node.absolute = style.position === "absolute";
+			node.inset =
+				style.top !== undefined || style.right !== undefined || style.bottom !== undefined || style.left !== undefined;
+			if (node.parent) recount(node.parent, kinds, childKinds(this));
+		}
+		node.firstDirtyChild = 0;
 		invalidateLayout(this)?.requestRender();
 	}
 
@@ -596,8 +777,8 @@ export abstract class Element {
 			const node = element[layoutSymbol];
 			const { rect, hidden, parent, extras } = node;
 			if (rect === EMPTY_RECT || hidden) break;
-			x += rect.x;
-			y += rect.y;
+			x += rect.x + node.shiftX;
+			y += rect.y + node.shiftY;
 			if (node.topLayer) return { x, y, width, height };
 			if (!parent) {
 				if (extras?.host) return { x, y, width, height };
@@ -637,6 +818,7 @@ export class Box extends Element {
 		for (const element of elements) assertCanContain(this, element);
 		const children = this[layoutSymbol].children;
 		for (const child of children) {
+			recount(this, childKinds(child), 0);
 			child[layoutSymbol].parent = null;
 			child[layoutSymbol].rect = EMPTY_RECT;
 		}
@@ -661,9 +843,11 @@ export interface ScrollMetrics {
 export interface ScrollStyle extends BoxStyle {
 	/**
 	 * "auto", the default, keeps the last column inside the border for a scroll bar, as scrollbar-gutter: stable does,
-	 * and draws the bar there while the content is taller than the view. "none" keeps no column and draws no bar.
+	 * and draws the bar there while the content is taller than the view. "thin" keeps no column and draws only the
+	 * thumb, in the border color, on the right border or, without one, over the view's last column, where the thumb
+	 * takes the pointer before the content under it. "none" keeps no column and draws no bar.
 	 */
-	scrollbarWidth?: "auto" | "none";
+	scrollbarWidth?: "auto" | "thin" | "none";
 	/**
 	 * "auto", the default, lets the wheel scroll the document's scrolling element when it is over a popover in which
 	 * nothing scrolls that way, as scroll chaining does in a browser. "contain" keeps the wheel over the view in it, as
@@ -698,8 +882,24 @@ export class ScrollView extends Box {
 		invalidateLayout(this)?.requestRender();
 	}
 
+	/** The rows of its content, padding included, as of the last layout. */
+	get scrollHeight(): number {
+		return Math.max(0, this[scrollMetricsSymbol].contentHeight - this.borderRows());
+	}
+
+	/** The rows it shows its content in, inside its border, as of the last layout. */
+	get clientHeight(): number {
+		return Math.max(0, this[scrollMetricsSymbol].viewportHeight - this.borderRows());
+	}
+
 	protected contentWidth(width: number): number {
-		return this[layoutSymbol].style.scrollbarWidth === "none" ? width : Math.max(0, width - 1);
+		const { scrollbarWidth } = this[layoutSymbol].style;
+		return scrollbarWidth === "none" || scrollbarWidth === "thin" ? width : Math.max(0, width - 1);
+	}
+
+	private borderRows(): number {
+		const borders = bordersOf(this[layoutSymbol].style);
+		return borders.top + borders.bottom;
 	}
 
 	protected afterLayout(contentHeight: number, viewportHeight: number): void {
@@ -719,7 +919,7 @@ export function scrollIntoViewNow(element: Element, block: ScrollBlock): boolean
 	let top = 0;
 	for (let child: Element = element; ; ) {
 		const { rect, parent } = child[layoutSymbol];
-		top += rect.y;
+		top += rect.y + child[layoutSymbol].shiftY;
 		if (!parent || child[layoutSymbol].topLayer) return true;
 		if (parent instanceof ScrollView) {
 			const { contentHeight, viewportHeight } = parent[scrollMetricsSymbol];

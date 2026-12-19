@@ -5184,7 +5184,7 @@ export class KimiTUI {
   refreshTerminalThemeTracking(): void {
     this.stopTerminalThemeTracking();
     this.terminalThemeTrackingDispose = installTerminalThemeTracking(
-      this.state,
+      this.state.ui,
       (resolved) => {
         void this.applyResolvedAutoTheme(resolved);
       },
