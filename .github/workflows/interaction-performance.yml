@@ -89,7 +89,11 @@ jobs:
         uses: actions/checkout@v6
         with:
           ref: ${{ env.REFERENCE_COMMIT }}
-          path: .tmp/interaction-reference
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/packages/testkit/corpus/
+          path: .tmp/ref
           persist-credentials: false
       - name: Reuse only the reference build
         id: reference
@@ -97,13 +101,13 @@ jobs:
         with:
           key: interaction-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.desktop }}-${{ env.REFERENCE_COMMIT }}-${{ hashFiles('.nvmrc') }}
           path: |
-            .tmp/interaction-reference/apps/kimi-code/dist
-            .tmp/interaction-reference/apps/kimi-code/web-dist
-            .tmp/interaction-reference/apps/kimi-code/native
-            .tmp/interaction-reference/apps/desktop/out
-            .tmp/interaction-reference/apps/desktop/desktop-dist
+            .tmp/ref/apps/kimi-code/dist
+            .tmp/ref/apps/kimi-code/web-dist
+            .tmp/ref/apps/kimi-code/native
+            .tmp/ref/apps/desktop/out
+            .tmp/ref/apps/desktop/desktop-dist
       - name: Install dependencies and build missing reference assets
-        working-directory: .tmp/interaction-reference
+        working-directory: .tmp/ref
         env:
           REUSED: ${{ steps.reference.outputs.cache-hit }}
         run: |

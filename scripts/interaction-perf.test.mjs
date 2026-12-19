@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { checkMeasurements, interactionJobs } from './interaction-perf.mjs';
+import { checkMeasurements, indicators, interactionJobs } from './interaction-perf.mjs';
 
 await test('runs the daily comparison on every UTC day and covers all profiles in any week', () => {
   const names = offset => Array.from({ length: 7 }, (_, index) => interactionJobs(offset + index));
@@ -21,21 +21,26 @@ await test('requires unskipped results and current measurements even for a succe
   };
   const documents = ['stream', 'terminal'].map(name => ({
     source: 'perf', platform: 'linux', commit: 'today',
-    metrics: ['', '.hits', '.ratio'].map(suffix => ({
-      name: `interaction.${name}.feedback${suffix}`, kind: suffix ? 'ratio' : 'wallclock',
-      baseline: 10, value: suffix ? 1 : 11, labels: { mode: 'compare' },
-    })),
+    metrics: indicators[name].flatMap(key => ['', '.hits', '.ratio', '.delta', '.stalls'].map(suffix => ({
+      name: `interaction.${name}.${key}${suffix}`, kind: suffix ? 'ratio' : 'wallclock',
+      baseline: 10, value: suffix ? 1 : 11,
+      labels: { mode: 'compare', profile: 'daily', pairs: '4', reference: 'base', candidate: 'head' },
+    }))),
   }));
   const verify = () => checkMeasurements('daily', 'today', results, { documents, problems: [] }, 'linux');
-  assert.equal(verify().length, 2);
+  assert.equal(verify().length, indicators.stream.length + indicators.terminal.length);
   results.files[0].skipped++;
   assert.throws(verify, /stream/);
   results.files[0].skipped--;
   documents[0].commit = 'yesterday';
   assert.throws(verify, /stream/);
   documents[0].commit = 'today';
+  const metric = documents[0].metrics[0];
+  documents[0].metrics.push(metric);
+  assert.throws(verify, /ready/);
   documents[0].metrics.pop();
-  assert.throws(verify, /feedback/);
+  documents[0].metrics.splice(0, 5);
+  assert.throws(verify, /ready/);
   documents.pop();
   assert.throws(verify, /terminal/);
 });

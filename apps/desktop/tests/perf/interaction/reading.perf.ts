@@ -63,7 +63,11 @@ it('reads a long review, scrolls up and comes back to the draft after switching 
       expect((await input(page).innerText()).trim()).toBe('');
       const restore = await switchTo(page, long.id, end);
       await expect.poll(async () => (await input(page).innerText()).trim()).toBe(text);
-      return { durations: { open, scroll: Math.max(...details.samples), restore }, details };
+      return {
+        durations: { open, scroll: Math.max(...details.samples), restore },
+        counters: { mounted_rows: details.anchor.mounted, drift_pixels: details.anchor.drift!, rebound_pixels: details.anchor.rebound },
+        details,
+      };
     });
   }));
 });

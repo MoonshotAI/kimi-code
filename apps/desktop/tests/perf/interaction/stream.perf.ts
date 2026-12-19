@@ -28,26 +28,30 @@ async function stream(page: Page, { model, emitted }: Session) {
   ]);
   const before = model.requests('main').length;
   model.script(paced(40, say(chunks)));
-  const start = await submit(page, 'Write a review checklist.');
+  const prompt = 'Write a review checklist.';
+  const finish = await observe(page, [prompt, ...markers]);
+  const start = await submit(page, prompt);
   await page.getByText(markers[0]!, { exact: false }).first().waitFor();
-  const first = performance.now() - start;
   await input(page).click();
-  const finish = await observe(page, markers);
   const keys = await typeDraft(page);
   await page.getByText(markers.at(-1)!, { exact: false }).first().waitFor();
   await interrupt(page).waitFor({ state: 'hidden' });
   const sample = await finish(keys);
+  const sent = sample.output[0]! - start;
+  const shown = sample.output.slice(1);
+  const first = shown[0]! - start;
   const requests = model.requests('main').slice(before);
   expect(requests).toHaveLength(1);
   const request = requests[0]!;
   expect(request.state).toBe('finished');
   const stamps = emitted.get(request.index)!;
   expect(stamps).toHaveLength(chunks.length);
-  const overlap = sample.output.filter(t => t > keys[0]!.sent && t < keys.at(-1)!.done).length;
+  const overlap = shown.filter(t => t > keys[0]!.sent && t < keys.at(-1)!.done).length;
   expect(overlap).toBeGreaterThan(0);
-  const delays = sample.output.slice(1).map((t, i) => t - stamps[(i + 1) * 10]!);
+  const delays = shown.map((t, i) => t - stamps[i * 10]!);
+  expect(delays.every(t => Number.isFinite(t) && t >= -sample.uncertainty)).toBe(true);
   return {
-    durations: { first, dispatch: request.receivedAt - start, feedback: sample.worst, output: Math.max(...delays) },
+    durations: { sent, first, dispatch: request.receivedAt - start, feedback: sample.worst, output: Math.max(...delays) },
     details: { ...sample, overlap, delays, stamps },
   };
 }
@@ -87,20 +91,25 @@ async function stop(page: Page, { model, home, server }: Session, id: string) {
 
 it('keeps up with streamed text, accepts typing and stops before a pending edit', async () => {
   await paired('stream', {
+    sent: { extraMs: 200, ratio: 1.5 },
     first: { extraMs: 300, ratio: 1.5 },
+    ready: { extraMs: 500, ratio: 1.4 },
     dispatch: { extraMs: 200, ratio: 1.5 },
     feedback: { extraMs: 150, ratio: 1.5 },
     output: { extraMs: 250, ratio: 1.5 },
     stop: { extraMs: 250, ratio: 1.5 },
     abort: { extraMs: 250, ratio: 1.5 },
+    draft_dispatch: { extraMs: 200, ratio: 1.5 },
     resume: { extraMs: 250, ratio: 1.5 },
   }, entry => withSession(entry, async session => {
     const id = await seed(session, 'Get started', 'Ready for review.');
+    const start = performance.now();
     return withRenderer(session, async page => {
       await page.getByText('Ready for review.', { exact: true }).first().waitFor();
+      const ready = performance.now() - start;
       const sample = await stream(page, session);
       const stopped = await stop(page, session, id);
-      return { ...sample, durations: { ...sample.durations, ...stopped } };
+      return { ...sample, durations: { ...sample.durations, ...stopped, ready } };
     });
   }));
 });

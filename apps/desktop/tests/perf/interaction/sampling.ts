@@ -4,6 +4,7 @@ import type { Page } from '@playwright/test';
 import { expect } from 'vitest';
 
 import { input } from './browser';
+import { feedbackTimes } from './compare';
 
 export const draft = 'Check the layout.';
 
@@ -18,28 +19,37 @@ export async function typeDraft(page: Page) {
     await page.keyboard.press(ch === ' ' ? 'Space' : ch);
     keys.push({ due, sent, done: performance.now() });
   }
-  expect((await input(page).innerText()).trim()).toBe(draft);
+  await expect.poll(async () => (await input(page).innerText()).trim()).toBe(draft);
   return keys;
 }
 
-export async function observe(page: Page, markers: string[] = []) {
-  const samples = await Promise.all(Array.from({ length: 4 }, async () => {
+async function syncClock(page: Page) {
+  const samples = [];
+  for (let i = 0; i < 4; i++) {
     const before = performance.now();
     const now = await page.evaluate(() => performance.now());
     const after = performance.now();
-    return { offset: (before + after) / 2 - now, uncertainty: (after - before) / 2 };
-  }));
-  const clock = samples.toSorted((a, b) => a.uncertainty - b.uncertainty)[0]!;
+    samples.push({ offset: (before + after) / 2 - now, uncertainty: (after - before) / 2 });
+  }
+  return samples.toSorted((a, b) => a.uncertainty - b.uncertainty)[0]!;
+}
+
+export async function observe(page: Page, markers: string[] = []) {
+  const clock = await syncClock(page);
   const observer = await page.evaluateHandle(({ text, milestones }) => {
     const output: number[] = [];
     const times: number[] = [];
     const keys: number[] = [];
     const loads: number[] = [];
     const longTasks: number[] = [];
+    const started = performance.now();
+    let hidden = document.hidden;
+    const changed = () => { hidden ||= document.hidden; };
+    document.addEventListener('visibilitychange', changed);
     let lastFrame = performance.now();
     let maxGap = 0;
     const tasks = PerformanceObserver.supportedEntryTypes.includes('longtask')
-      ? new PerformanceObserver(list => { for (const event of list.getEntries()) longTasks.push(event.duration); })
+      ? new PerformanceObserver(list => { for (const event of list.getEntries()) if (event.startTime >= started) longTasks.push(event.duration); })
       : undefined;
     tasks?.observe({ type: 'longtask' });
     const key = (event: KeyboardEvent) => {
@@ -65,11 +75,12 @@ export async function observe(page: Page, markers: string[] = []) {
     document.addEventListener('load', loaded, true);
     let token = requestAnimationFrame(frame);
     return () => {
+      document.removeEventListener('visibilitychange', changed);
       document.removeEventListener('keydown', key, true);
       document.removeEventListener('load', loaded, true);
       cancelAnimationFrame(token);
       tasks?.disconnect();
-      return { times, output, keys, loads, maxGap, longestTask: tasks ? Math.max(0, ...longTasks) : null, visible: document.visibilityState };
+      return { times, output, keys, loads, hidden, maxGap, longestTask: tasks ? Math.max(0, ...longTasks) : null, visible: document.visibilityState };
     };
   }, { text: draft, milestones: markers });
   return async (strokes: Awaited<ReturnType<typeof typeDraft>>) => {
@@ -80,15 +91,14 @@ export async function observe(page: Page, markers: string[] = []) {
     expect(snapshot.keys).toHaveLength(draft.length);
     expect(snapshot.times).toHaveLength(draft.length);
     expect(snapshot.output).toHaveLength(markers.length);
-    const keys = strokes.map(({ sent, due, done }, index) => {
-      const frame = snapshot.times[index]! + clock.offset;
-      return { sent, late: sent - due, roundTrip: done - sent, feedback: frame - sent, scheduled: frame - due };
-    });
+    expect(snapshot.hidden).toBe(false);
+    const end = await syncClock(page);
+    const uncertainty = Math.max(clock.uncertainty, end.uncertainty, Math.abs(clock.offset - end.offset));
+    const timing = feedbackTimes(strokes, snapshot.keys.map(t => t + clock.offset), snapshot.times.map(t => t + clock.offset), uncertainty);
     return {
-      keys, maxGap: snapshot.maxGap, longestTask: snapshot.longestTask, uncertainty: clock.uncertainty,
+      ...timing, maxGap: snapshot.maxGap, longestTask: snapshot.longestTask, uncertainty,
       output: snapshot.output.map(t => t + clock.offset),
       loads: snapshot.loads.map(t => t + clock.offset),
-      worst: Math.max(...keys.map(k => k.feedback)),
     };
   };
 }

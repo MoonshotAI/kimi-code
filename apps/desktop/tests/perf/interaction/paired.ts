@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 
 import { PerfReport } from '../../../../../tests/scenarios/support/perf-metrics';
+import { median } from '../../../../../tests/scenarios/support/perf-stats';
 
 import { compare, orders, type Limit, type Side } from './compare';
 import { current } from './fixture';
@@ -10,6 +11,7 @@ import { current } from './fixture';
 interface Sample {
   readonly durations: Record<string, number>;
   readonly details?: unknown;
+  readonly counters?: Readonly<Record<string, number>>;
 }
 
 const samples = process.env['PERF_SAMPLES_DIR'];
@@ -57,7 +59,12 @@ export async function paired(name: string, limits: Readonly<Record<string, Limit
   }
   const results = [];
   const alerts = [];
-  const labels = { mode, reference: hashes.reference, candidate: hashes.candidate };
+  const surface = ['terminal', 'editor', 'long'].includes(name) ? name : process.env['PERF_SURFACE'] ?? 'web';
+  const labels = {
+    mode, reference: hashes.reference, candidate: hashes.candidate,
+    profile: process.env['PROFILE'] ?? 'local', surface,
+    rule: '1', pairs: String(orders.length),
+  };
   for (const key of keys) {
     const pairs = measurements.candidate.map((sample, i) => ({
       reference: measurements.reference[i]!.durations[key]!,
@@ -65,14 +72,29 @@ export async function paired(name: string, limits: Readonly<Record<string, Limit
     }));
     const limit = limits[key]!;
     const result = compare(pairs, limit);
+    const stalls = pairs.filter(item => item.candidate >= 1000).length;
     const metric = `interaction.${name}.${key}`;
-    results.push({ key, limit, pairs, result });
+    results.push({ key, limit, pairs, result, stalls });
     metrics.add({ name: metric, kind: 'wallclock', unit: 'ms', value: result.candidate, baseline: result.reference, labels });
     metrics.add({ name: `${metric}.ratio`, kind: 'ratio', unit: 'ratio', value: result.ratio, baseline: limit.ratio, labels });
     metrics.add({ name: `${metric}.hits`, kind: 'count', unit: 'pairs', value: result.hits, labels });
+    metrics.add({ name: `${metric}.delta`, kind: 'wallclock', unit: 'ms', value: result.delta, baseline: limit.extraMs, labels });
+    metrics.add({ name: `${metric}.stalls`, kind: 'count', unit: 'samples', value: stalls, labels });
     if (result.suspect) alerts.push(`${key}: ${result.reference.toFixed(0)} to ${result.candidate.toFixed(0)} ms, ${result.hits}/4 pairs`);
   }
-  await save(name, { hashes, mode, results });
+  const counters = new Set([...measurements.candidate, ...measurements.reference].flatMap(s => Object.keys(s.counters ?? {})));
+  for (const counter of counters) {
+    const count = (side: Side) => median(measurements[side].map(sample => {
+      const result = sample.counters?.[counter];
+      if (result === undefined || !Number.isFinite(result)) throw new Error(`Incomplete ${name}.${counter} sample`);
+      return result;
+    }));
+    metrics.add({
+      name: `interaction.${name}.${counter}`, value: count('candidate'), baseline: count('reference'),
+      kind: 'count', unit: counter.split('_').at(-1)!, labels,
+    });
+  }
+  await save(name, { hashes, mode, results, labels });
   await metrics.write();
   if (alerts.length) throw new Error(`Possible slowdown in ${name}: ${alerts.join(', ')}. Repeat on a clean runner.`);
 }

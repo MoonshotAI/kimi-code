@@ -36,3 +36,35 @@ export function compare(pairs: readonly Pair[], limit: Limit) {
     suspect: hits >= 3,
   };
 }
+
+export interface Keystroke {
+  readonly due: number;
+  readonly sent: number;
+  readonly done: number;
+}
+
+export function feedbackTimes(strokes: readonly Keystroke[], received: readonly number[], frames: readonly number[], uncertainty: number) {
+  if (strokes.length === 0 || strokes.length !== received.length || received.length !== frames.length) {
+    throw new Error('Incomplete key delivery or rendering');
+  }
+  if (!Number.isFinite(uncertainty) || uncertainty < 0 || uncertainty > 25) throw new Error('Unreliable browser clock alignment');
+  let blockedUntil = 0;
+  let blockedMs = 0;
+  const keys = strokes.map(({ due, sent, done }, i) => {
+    const event = received[i]!;
+    const frame = frames[i]!;
+    if (![due, sent, done, event, frame].every(Number.isFinite) || done < sent || event + uncertainty + 1 < sent ||
+        frame < event || (i > 0 && (frame < frames[i - 1]! || sent < strokes[i - 1]!.sent))) {
+      throw new Error(`Invalid timing for key ${i + 1}`);
+    }
+    blockedMs += Math.max(0, frame - Math.max(blockedUntil, sent + 100));
+    blockedUntil = frame;
+    return { sent, late: sent - due, roundTrip: done - sent, dispatch: event - sent, render: frame - event, feedback: frame - sent, scheduled: frame - due };
+  });
+  return {
+    keys, blockedMs,
+    worst: Math.max(...keys.map(k => k.feedback)),
+    overdue: Math.max(...keys.map(k => k.scheduled)),
+    stalls: keys.filter(k => k.feedback >= 1_000).length,
+  };
+}

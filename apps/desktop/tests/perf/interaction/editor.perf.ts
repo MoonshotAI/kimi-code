@@ -4,7 +4,7 @@ import { expect, it } from 'vitest';
 
 import { offlineStubs } from '../../../../../tests/e2e/surfaces/offline';
 
-import { withSession } from './fixture';
+import { withWorkload } from './fixture';
 import { paired } from './paired';
 
 interface Message {
@@ -31,7 +31,7 @@ it('reports editor progress and cancels two active reviews before the next reque
     progress: { extraMs: 300, ratio: 1.5 },
     stop: { extraMs: 250, ratio: 1.5 },
     resume: { extraMs: 250, ratio: 1.5 },
-  }, entry => withSession(entry, async ({ home, model }) => {
+  }, entry => withWorkload(entry, async ({ home, model }) => {
     const child = TestProcess.start({
       label: 'interaction editor', command: { entry }, args: ['acp'], stdin: true,
       cwd: home.workspace, env: kimiCliEnv(home), logDir: home.root, fetchStubs: offlineStubs(),

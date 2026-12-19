@@ -6,11 +6,24 @@ import { readMetricDocuments } from './nightly-scorecard.mjs';
 
 const groups = {
   daily: ['stream', 'terminal'],
-  web: ['history', 'reading', 'background', 'recovery'],
+  web: ['history', 'reading', 'background', 'recovery', 'instrument'],
   desktop: ['history', 'stream', 'reading', 'background', 'recovery'],
   sessions: ['long', 'editor'],
   windows: ['cost', 'stream'],
   macos: ['terminal', 'history'],
+};
+
+export const indicators = {
+  stream: ['ready', 'sent', 'dispatch', 'first', 'feedback', 'output', 'stop', 'abort', 'resume', 'draft_dispatch'],
+  terminal: ['ready', 'first', 'feedback', 'stop', 'resume'],
+  editor: ['progress', 'stop', 'resume'],
+  history: ['first', 'feedback', 'frame', 'loaded'],
+  reading: ['open', 'scroll', 'restore'],
+  recovery: ['input', 'switch'],
+  long: ['request', 'turn', 'reopen', 'recovery'],
+  agents: ['panel', 'feedback'],
+  command: ['stop', 'resume'],
+  output: ['panel', 'feedback'],
 };
 
 const weekly = ['web', 'desktop', 'sessions', 'windows', 'web', 'macos', 'sessions'];
@@ -36,9 +49,9 @@ export function checkMeasurements(profile, commit, results, metrics, platform = 
   const problems = [];
   for (const test of expected) {
     const records = results.files.filter(row => row.project === 'interaction-perf' && row.file === `${test}.perf.ts`);
-    if (records.length !== 1 || records[0].skipped || records[0].failed || records[0].passed !== (test === 'background' ? 2 : 1)) problems.push(test);
+    if (records.length !== 1 || records[0].skipped || records[0].failed || records[0].passed !== (test === 'background' ? 3 : 1)) problems.push(test);
   }
-  const cases = expected.flatMap(name => name === 'background' ? ['agents', 'output'] : [name]);
+  const cases = expected.filter(name => name !== 'instrument').flatMap(name => name === 'background' ? ['agents', 'output', 'command'] : [name]);
   const lines = [];
   for (const name of cases) {
     const prefix = `interaction.${name}.`;
@@ -51,20 +64,31 @@ export function checkMeasurements(profile, commit, results, metrics, platform = 
     const rows = matches[0].metrics;
     if (name === 'cost') {
       const types = new Set(rows.filter(item => item.name === 'interaction.cost.bytes' && item.value > 0 && item.baseline > 0).map(item => item.labels.type));
-      if (types.size !== 5) problems.push(name);
+      if (rows.length !== 5 || !['kimi', 'openai', 'openai_responses', 'anthropic', 'google-genai'].every(type => types.has(type))) problems.push(name);
       lines.push(`${types.size} providers compared on ${platform}`);
       continue;
     }
-    const timings = rows.filter(item => item.kind === 'wallclock' && item.name.startsWith(prefix));
-    if (!timings.length) problems.push(name);
-    for (const timing of timings) {
-      const hits = rows.find(row => row.name === timing.name + '.hits');
-      const ratio = rows.find(row => row.name === timing.name + '.ratio');
-      if (!hits || !ratio || timing.baseline <= 0 || timing.value <= 0 || timing.labels.mode !== 'compare' || hits.value > 2) {
-        problems.push(timing.name);
+    for (const indicator of indicators[name]) {
+      const metric = prefix + indicator;
+      const find = suffix => {
+        const fields = rows.filter(row => row.name === metric + suffix);
+        return fields.length === 1 ? fields[0] : undefined;
+      };
+      const timing = find('');
+      const hits = find('.hits');
+      const ratio = find('.ratio');
+      const stalls = find('.stalls');
+      const delta = find('.delta');
+      const fields = [timing, hits, ratio, stalls, delta];
+      if (fields.some(item => !item || !Number.isFinite(item.value) || item.labels.mode !== 'compare' ||
+          item.labels.profile !== profile || item.labels.pairs !== '4' || !item.labels.reference || !item.labels.candidate) ||
+          timing.kind !== 'wallclock' || timing.baseline <= 0 || timing.value <= 0 || ratio.value <= 0 ||
+          !Number.isInteger(hits.value) || hits.value < 0 || hits.value > 2 || !Number.isInteger(stalls.value) || stalls.value < 0 || stalls.value > 4) {
+        problems.push(metric);
         continue;
       }
-      lines.push(`${timing.name}: ${timing.baseline.toFixed(1)} → ${timing.value.toFixed(1)} ms (${ratio.value.toFixed(2)}×, ${hits.value}/4 over both limits)`);
+      const note = stalls.value ? `, ${stalls.value}/4 at least 1 s` : '';
+      lines.push(`${metric}: ${timing.baseline.toFixed(1)} → ${timing.value.toFixed(1)} ms (${ratio.value.toFixed(2)}×, ${hits.value}/4 over both limits${note})`);
     }
   }
   if (problems.length) throw new Error(`Missing, incomplete or suspect interaction evidence: ${problems.join(', ')}`);

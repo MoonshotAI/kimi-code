@@ -110,3 +110,34 @@ it('keeps typing responsive while a background command fills its output panel', 
     });
   }));
 });
+
+it('interrupts a running build without losing its earlier output or blocking the next question', async () => {
+  await paired('command', {
+    stop: { extraMs: 300, ratio: 1.5 },
+    resume: { extraMs: 300, ratio: 1.5 },
+  }, entry => withSession(entry, async session => {
+    const { model, server } = session;
+    const id = await seed(session, 'Review build', 'Begin the audit.');
+    model.script(bash({ command: "printf 'worker-%s\\n' online; sleep 60", description: 'Launch worker' }), say('The worker started.'));
+    return withRenderer(session, async page => {
+      await start(session, page, 'Check the running worker.');
+      await page.getByRole('button', { name: 'Approve', exact: true }).click();
+      await page.getByText('worker-online', { exact: false }).first().waitFor();
+      const click = performance.now();
+      await page.getByRole('button', { name: /^Interrupt$/ }).click();
+      await page.getByText('Manually stopped', { exact: true }).last().waitFor();
+      const ready = performance.now();
+      await input(page).click();
+      await page.keyboard.insertText('What did it print?');
+      await page.keyboard.press('Enter');
+      await page.getByText('The worker started.', { exact: true }).last().waitFor();
+      expect((await server.waitIdle(id)).last_turn_outcome).toBe('completed');
+      const requests = model.requests('main');
+      expect(requests).toHaveLength(3);
+      const next = requests.at(-1)!;
+      expect(next.userTextsSinceReply.at(-1)).toBe('What did it print?');
+      expect(next.texts('tool').join('\\n')).toContain('worker-online');
+      return { durations: { stop: ready - click, resume: next.receivedAt - ready } };
+    });
+  }));
+});

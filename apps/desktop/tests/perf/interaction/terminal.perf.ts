@@ -11,10 +11,10 @@ import { expect, it } from 'vitest';
 
 import { offlineStubs } from '../../../../../tests/e2e/surfaces/offline';
 
-import { withSession, type Session } from './fixture';
+import { withWorkload, type Workload } from './fixture';
 import { paired } from './paired';
 
-async function terminal(entry: string, { home, model }: Session) {
+async function terminal(entry: string, { home, model }: Workload) {
   const paste = (text: string) => `\x1b[200~${text}\x1b[201~`;
   const log = join(home.root, 'pty-network.log');
   const screen = new VirtualTerminal(120, 40);
@@ -29,7 +29,7 @@ async function terminal(entry: string, { home, model }: Session) {
   });
   let exited = false;
   let bytes = 0;
-  let frames = 0;
+  let writes = 0;
   const closed = new Promise<number>(resolve => child.onExit(event => {
     exited = true;
     resolve(event.exitCode);
@@ -37,7 +37,7 @@ async function terminal(entry: string, { home, model }: Session) {
   screen.onReply(reply => { if (!exited) child.write(reply); });
   child.onData(text => {
     bytes += Buffer.byteLength(text);
-    frames++;
+    writes++;
     screen.write(text);
   });
   async function visible(text: string, editor = false) {
@@ -86,10 +86,9 @@ async function terminal(entry: string, { home, model }: Session) {
     expect(requests[2]!.userTextsSinceReply.at(-1)).toBe('Next question');
     return {
       durations: { ready, first, feedback: Math.max(...delays), stop: stopped - interrupt, resume: requests[2]!.receivedAt - stopped },
-      details: { bytes, frames, delays },
+      details: { bytes, writes, delays },
     };
   } finally {
-
     model.releaseHeld();
     if (!exited) {
       const tree = await childProcessTree(child.pid);
@@ -113,5 +112,5 @@ it('echoes input during TUI output and accepts a new prompt after Escape', async
     feedback: { extraMs: 150, ratio: 1.5 },
     stop: { extraMs: 250, ratio: 1.5 },
     resume: { extraMs: 250, ratio: 1.5 },
-  }, entry => withSession(entry, session => terminal(entry, session)));
+  }, entry => withWorkload(entry, session => terminal(entry, session)));
 });

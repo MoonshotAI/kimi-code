@@ -4,17 +4,20 @@ import { createFakeModel, fakeModelConfig, say, type FakeModel, type FakeProvide
 
 import { offlineStubs } from '../../../../../tests/e2e/surfaces/offline';
 
-export interface Session {
+export interface Workload {
   readonly entry: string;
   readonly emitted: ReadonlyMap<number, readonly number[]>;
   readonly home: TestHome;
-  readonly server: KapProcess;
   readonly model: FakeModel;
+}
+
+export interface Session extends Workload {
+  readonly server: KapProcess;
 }
 
 export const current = kimiCliCommand('dist').entry;
 
-export async function withSession<T>(entry: string, run: (session: Session) => Promise<T>, config: FakeProviderOptions = {}): Promise<T> {
+export async function withWorkload<T>(entry: string, run: (session: Workload) => Promise<T>, config: FakeProviderOptions = {}): Promise<T> {
   const home = await createTestHome('interaction');
   const emitted = new Map<number, number[]>();
   const model = createFakeModel({
@@ -27,19 +30,9 @@ export async function withSession<T>(entry: string, run: (session: Session) => P
   try {
     await model.listen();
     await writeKimiConfig(home.dataDir, fakeModelConfig(model, config));
-    const server = await KapProcess.start({
-      home,
-      env: { KIMI_CODE_PERSISTENCE_MINIDB_READMODEL: undefined },
-      command: { entry },
-      fetchStubs: offlineStubs(),
-    });
-    try {
-      const result = await run({ home, model, server, emitted, entry });
-      model.verify();
-      return result;
-    } finally {
-      await server.close();
-    }
+    const result = await run({ home, model, emitted, entry });
+    model.verify();
+    return result;
   } finally {
     try {
       await model.close();
@@ -47,6 +40,25 @@ export async function withSession<T>(entry: string, run: (session: Session) => P
       await home.remove();
     }
   }
+}
+
+export async function withSession<T>(entry: string, run: (session: Session) => Promise<T>, config: FakeProviderOptions = {}) {
+  return withWorkload(entry, async workload => {
+    const server = await KapProcess.start({
+      home: workload.home,
+      env: {
+        KIMI_CODE_PERSISTENCE_MINIDB_READMODEL: undefined,
+        ...(process.env['PERF_SURFACE'] === 'desktop' ? { KIMI_CODE_CORS_ORIGINS: 'app://renderer' } : {}),
+      },
+      command: { entry },
+      fetchStubs: offlineStubs(),
+    });
+    try {
+      return await run({ ...workload, server });
+    } finally {
+      await server.close();
+    }
+  }, config);
 }
 
 export async function appendTurn({ server, model }: Session, id: string, prompt: string, reply: string) {

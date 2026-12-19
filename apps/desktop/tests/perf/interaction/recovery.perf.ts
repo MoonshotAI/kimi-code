@@ -13,6 +13,7 @@ async function echo(page: Page) {
   const start = performance.now();
   await page.keyboard.press('x');
   await page.waitForFunction(() => document.querySelector('[aria-label="Message input"]')?.textContent === 'x');
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
   const elapsed = performance.now() - start;
   await page.keyboard.press('Backspace');
   await expect.poll(async () => (await editor.innerText()).trim()).toBe('');
@@ -34,11 +35,15 @@ it('recovers after repeatedly opening and leaving an image review', async () => 
       const devtools = await page.context().newCDPSession(page);
       await devtools.send('Performance.enable');
       try {
+        const rendererUsage = async () => {
+          const { metrics } = await devtools.send('Performance.getMetrics');
+          const values = Object.fromEntries(metrics.filter(m => ['JSHeapUsedSize', 'TaskDuration', 'Nodes'].includes(m.name)).map(m => [m.name, m.value]));
+          if (!values['JSHeapUsedSize'] || !values['Nodes']) throw new Error('Missing renderer heap and node counts');
+          return { heap: values['JSHeapUsedSize'], nodes: values['Nodes'], taskSeconds: values['TaskDuration'] };
+        };
         const sample = async (iteration: number, switchMs: number) => {
           const feedback = await echo(page);
-          const { metrics } = await devtools.send('Performance.getMetrics');
-          const renderer = Object.fromEntries(metrics.filter(m => ['JSHeapUsedSize', 'TaskDuration', 'Nodes'].includes(m.name)).map(m => [m.name, m.value]));
-          return { iteration, switchMs, feedback, renderer, server: await resources(session.server.pid) };
+          return { iteration, switchMs, feedback, renderer: await rendererUsage(), server: await resources(session.server.pid) };
         };
         const usage = [await sample(0, 0)];
         for (let i = 1; i <= 10; i++) {
@@ -49,7 +54,13 @@ it('recovers after repeatedly opening and leaving an image review', async () => 
           if (i === 1 || i === 5 || i === 10) usage.push(await sample(i, back));
         }
         const last = usage.at(-1)!;
-        return { durations: { input: last.feedback, switch: last.switchMs }, details: usage };
+        await devtools.send('HeapProfiler.collectGarbage');
+        const retained = await rendererUsage();
+        return {
+          durations: { input: last.feedback, switch: last.switchMs },
+          counters: { heap_bytes: last.renderer.heap, retained_bytes: retained.heap, retained_nodes: retained.nodes },
+          details: { usage, retained },
+        };
       } finally {
         await devtools.detach();
       }
