@@ -2,4 +2,4 @@
 "kimi-code-app": patch
 ---
 
-Fix native browser menus and dialogs appearing behind the agent control overlay.
+Fix menus, submenus, and dialogs appearing behind the browser panel or agent control overlay.

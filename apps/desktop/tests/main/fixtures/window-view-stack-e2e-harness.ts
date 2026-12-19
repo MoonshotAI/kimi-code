@@ -5,10 +5,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { app, BaseWindow, ipcMain, type Rectangle, type WebContentsView } from 'electron';
 
+import type { ModelSelectMenuPayload } from '@moonshot-ai/app-core/model-select-menu';
+import type { BrowserState } from '../../../src/shared/browser';
 import type { BrowserAnnotationDetails } from '../../../src/shared/browser-annotation-details';
 import type { BrowserControlConfig, BrowserControlSurface } from '../../../src/shared/browser-control';
 import type { BrowserOverlayShown } from '../../../src/shared/browser-overlay';
-import type { ModelSelectMenuPayload } from '@moonshot-ai/app-core/model-select-menu';
 import { attachBrowserAnnotationWindow } from '../../../src/main/browser/browser-annotations';
 import { setBrowserControls } from '../../../src/main/browser/browser-control';
 import { attachBrowserOverlayWindow, destroyBrowserOverlay } from '../../../src/main/browser/browser-overlay';
@@ -25,6 +26,7 @@ import {
   setMainWindow,
   type MainWindow,
 } from '../../../src/main/window/main-window';
+import type { HostInspectorSnapshot, HostSurfaceKind } from './window-view-stack-e2e-host-app';
 
 const bundleDir = process.argv[2]!;
 const serverOrigin = process.argv[3]!;
@@ -80,6 +82,19 @@ function rectCenter(rect: Rectangle): { x: number; y: number } {
   };
 }
 
+function cssRectToDip(rect: Rectangle, zoom: number): Rectangle {
+  const x = Math.round(rect.x * zoom);
+  const y = Math.round(rect.y * zoom);
+  const right = Math.round((rect.x + rect.width) * zoom);
+  const bottom = Math.round((rect.y + rect.height) * zoom);
+  return {
+    x,
+    y,
+    width: Math.max(1, right - x),
+    height: Math.max(1, bottom - y),
+  };
+}
+
 function classifyView(win: MainWindow, view: WebContentsView): string {
   if (view === win.hostView) return 'host';
   const url = !view.webContents.isDestroyed() ? view.webContents.getURL() : '';
@@ -91,13 +106,86 @@ function classifyView(win: MainWindow, view: WebContentsView): string {
   return `unknown:${url}`;
 }
 
-function topmostVisibleAt(win: MainWindow, x: number, y: number): string {
+function resolveCompositeInteractiveTopAt(
+  win: MainWindow,
+  snapshot: HostInspectorSnapshot,
+  dipX: number,
+  dipY: number,
+  zoom: number,
+): string {
   const children = win.contentView.children as WebContentsView[];
   for (let i = children.length - 1; i >= 0; i--) {
     const child = children[i]!;
-    if (child.getVisible() && containsPoint(child.getBounds(), x, y)) {
-      return classifyView(win, child);
+    if (!child.getVisible() || !containsPoint(child.getBounds(), dipX, dipY)) continue;
+    const role = classifyView(win, child);
+    if (role !== 'host') return role;
+    const cssX = dipX / zoom;
+    const cssY = dipY / zoom;
+    if (
+      snapshot.submenuRect !== null &&
+      containsPoint(snapshot.submenuRect, cssX, cssY) &&
+      snapshot.submenuHit !== null &&
+      !snapshot.submenuHit.clippedByAppMask
+    ) {
+      return `host:${snapshot.submenuHit.role}`;
     }
+    if (
+      snapshot.primaryTargetRect !== null &&
+      snapshot.primaryTargetRole !== null &&
+      containsPoint(snapshot.primaryTargetRect, cssX, cssY)
+    ) {
+      return `host:${snapshot.primaryTargetRole}`;
+    }
+    if (snapshot.parentRect !== null && containsPoint(snapshot.parentRect, cssX, cssY)) {
+      return 'host:parent-surface';
+    }
+    return 'host:backdrop';
+  }
+  return 'none';
+}
+
+function resolveCompositeVisualPixelOwnerAt(
+  win: MainWindow,
+  snapshot: HostInspectorSnapshot,
+  dipX: number,
+  dipY: number,
+  zoom: number,
+): string {
+  const children = win.contentView.children as WebContentsView[];
+  for (let i = children.length - 1; i >= 0; i--) {
+    const child = children[i]!;
+    if (!child.getVisible() || !containsPoint(child.getBounds(), dipX, dipY)) continue;
+    const role = classifyView(win, child);
+    if (role !== 'host') return role;
+    const cssX = dipX / zoom;
+    const cssY = dipY / zoom;
+    if (
+      snapshot.submenuRect !== null &&
+      containsPoint(snapshot.submenuRect, cssX, cssY) &&
+      snapshot.submenuHit !== null &&
+      !snapshot.submenuHit.clippedByAppMask
+    ) {
+      return `host:${snapshot.submenuHit.role}`;
+    }
+    if (
+      snapshot.primaryTargetRect !== null &&
+      snapshot.primaryTargetRole !== null &&
+      containsPoint(snapshot.primaryTargetRect, cssX, cssY)
+    ) {
+      return `host:${snapshot.primaryTargetRole}`;
+    }
+    if (snapshot.parentRect !== null && containsPoint(snapshot.parentRect, cssX, cssY)) {
+      return 'host:parent-surface';
+    }
+    if (
+      snapshot.hasSeeThroughClass &&
+      snapshot.appHasMaskImage &&
+      snapshot.holeRect !== null &&
+      containsPoint(snapshot.holeRect, cssX, cssY)
+    ) {
+      continue;
+    }
+    return 'host:app';
   }
   return 'none';
 }
@@ -186,8 +274,8 @@ function buildAnnotationDetails(pageUrl: string): BrowserAnnotationDetails {
         bounds: { x: 320, y: 140, width: 120, height: 36 },
       },
       viewport: {
-        width: 720,
-        height: 560,
+        width: 700,
+        height: 520,
         scrollX: 0,
         scrollY: 0,
         zoomFactor: 1,
@@ -227,6 +315,31 @@ function buildModelSelectPayload(): ModelSelectMenuPayload {
   };
 }
 
+const WINDOW_ENVIRONMENTS = [
+  'normal-zoom-100',
+  'zoomed-125',
+  'narrow-chat-wide-browser',
+  'lent-capture-restored',
+] as const;
+
+const PAGE_MODES = [
+  'parked-unseen',
+  'single-desktop-page',
+  'multi-tab-device-emulation',
+] as const;
+
+const CONTROL_STATES = ['control-idle', 'control-running'] as const;
+
+const HOST_SURFACES: readonly HostSurfaceKind[] = [
+  'host-clean',
+  'host-table-context-parent',
+  'host-table-context-submenu',
+  'host-file-context-flipped-submenu',
+  'host-teleport-popover-select',
+  'host-modal-dialog',
+  'host-modal-with-nested-flyout',
+];
+
 const MENU_SURFACES = [
   'none',
   'toolbar-zoom-menu',
@@ -241,22 +354,26 @@ const MENU_SURFACES = [
   'full-window-global-confirm-dialog',
 ] as const;
 
-const WINDOW_ENVIRONMENTS = [
-  'normal-zoom-100',
-  'zoomed-125',
-  'lent-capture-restored',
-] as const;
+function panelBoundsForEnv(windowEnv: (typeof WINDOW_ENVIRONMENTS)[number]): Rectangle {
+  if (windowEnv === 'narrow-chat-wide-browser') {
+    return { x: 180, y: 56, width: 820, height: 540 };
+  }
+  if (windowEnv === 'zoomed-125') {
+    return { x: 260, y: 56, width: 700, height: 520 };
+  }
+  return { x: 320, y: 56, width: 700, height: 540 };
+}
 
-const PAGE_MODES = [
-  'parked-unseen',
-  'single-desktop-page',
-  'multi-tab-device-emulation',
-] as const;
-
-const CONTROL_STATES = ['control-idle', 'control-running'] as const;
-const OCCLUSION_STATES = ['host-unoccluded', 'host-occluded'] as const;
-
-const PANEL_BOUNDS: Rectangle = { x: 260, y: 56, width: 720, height: 560 };
+function isNativeOverlayMenuSurface(surface: (typeof MENU_SURFACES)[number]): boolean {
+  return (
+    surface === 'toolbar-zoom-menu' ||
+    surface === 'address-suggestions-menu' ||
+    surface === 'site-permissions-choices-menu' ||
+    surface === 'device-toolbar-flip-menu' ||
+    surface === 'panel-tab-and-downloads-menu' ||
+    surface === 'composer-model-select-menu'
+  );
+}
 
 interface OverlayActionEvent {
   itemId: string;
@@ -268,6 +385,7 @@ interface OverlayDialogActionEvent {
 }
 
 async function run(): Promise<void> {
+  const startedAt = Date.now();
   await app.whenReady();
   registerBrowserIpc();
   ipcMain.on('kimi:browser-overlay-hidden', (_event, payload: unknown) => {
@@ -330,50 +448,16 @@ async function run(): Promise<void> {
   const overlayEval = <T = unknown>(code: string): Promise<T> =>
     overlayView.webContents.executeJavaScript(code, true) as Promise<T>;
 
-  await hostEval(`(() => {
-    window.__overlayActions = [];
-    window.__overlayActionWaiters = [];
-    window.__overlayDialogActions = [];
-    window.__overlayDialogWaiters = [];
-    window.__waitOverlayAction = (targetCount) => {
-      if (window.__overlayActions.length >= targetCount) return Promise.resolve(window.__overlayActions.at(-1));
-      return new Promise((resolve) => {
-        window.__overlayActionWaiters.push({ targetCount, resolve });
-      });
-    };
-    window.__waitOverlayDialogAction = (targetCount) => {
-      if (window.__overlayDialogActions.length >= targetCount) return Promise.resolve(window.__overlayDialogActions.at(-1));
-      return new Promise((resolve) => {
-        window.__overlayDialogWaiters.push({ targetCount, resolve });
-      });
-    };
-    window.kimiDesktop.onBrowserOverlayAction((payload) => {
-      window.__overlayActions.push(payload);
-      const remaining = [];
-      for (const waiter of window.__overlayActionWaiters) {
-        if (window.__overlayActions.length >= waiter.targetCount) waiter.resolve(payload);
-        else remaining.push(waiter);
-      }
-      window.__overlayActionWaiters = remaining;
-    });
-    window.kimiDesktop.onBrowserOverlayDialogAction((payload) => {
-      window.__overlayDialogActions.push(payload);
-      const remaining = [];
-      for (const waiter of window.__overlayDialogWaiters) {
-        if (window.__overlayDialogActions.length >= waiter.targetCount) waiter.resolve(payload);
-        else remaining.push(waiter);
-      }
-      window.__overlayDialogWaiters = remaining;
-    });
-  })()`);
-
   const counts = {
     totalCells: 0,
     byWindowEnv: {} as Record<string, number>,
     byPageMode: {} as Record<string, number>,
     byControlState: {} as Record<string, number>,
-    byOcclusionState: {} as Record<string, number>,
+    byHostSurface: {} as Record<string, number>,
     byMenuSurface: {} as Record<string, number>,
+    submenuCollapseReopenChecks: 0,
+    seeThroughMaskEscapeChecks: 0,
+    externalMenuNonOcclusionChecks: 0,
     actionRoundTrips: 0,
     preserveFocusChecks: 0,
     flippedPlacements: 0,
@@ -383,18 +467,37 @@ async function run(): Promise<void> {
   let activeMenuKind: 'none' | 'menu' | 'dialog' = 'none';
   let activeMenuId = '';
 
+  let externalFlagState = false;
+
   async function closeActiveOverlayToNone(): Promise<void> {
-    if (activeMenuKind === 'none') return;
+    if (activeMenuKind === 'none') {
+      if (externalFlagState) {
+        externalFlagState = false;
+        await hostEval(`window.__hostHarness.setExternalNativeMenuOpen(false)`);
+      }
+      return;
+    }
     if (!overlayView!.getVisible()) {
+      if (externalFlagState) {
+        externalFlagState = false;
+        await hostEval(`window.__hostHarness.setExternalNativeMenuOpen(false)`);
+      }
       activeMenuKind = 'none';
       activeMenuId = '';
       return;
     }
     const waitHidden = waitForSignal('overlay-hidden', () => true);
+    externalFlagState = false;
     if (activeMenuKind === 'dialog') {
-      await hostEval(`window.kimiDesktop.browserOverlayCloseDialog(${JSON.stringify(activeMenuId)})`);
+      await hostEval(`(async () => {
+        await window.__hostHarness.setExternalNativeMenuOpen(false);
+        window.kimiDesktop.browserOverlayCloseDialog(${JSON.stringify(activeMenuId)});
+      })()`);
     } else {
-      await hostEval(`window.kimiDesktop.browserOverlayCloseMenu(${JSON.stringify(activeMenuId)})`);
+      await hostEval(`(async () => {
+        await window.__hostHarness.setExternalNativeMenuOpen(false);
+        window.kimiDesktop.browserOverlayCloseMenu(${JSON.stringify(activeMenuId)});
+      })()`);
     }
     await waitHidden;
     activeMenuKind = 'none';
@@ -405,16 +508,25 @@ async function run(): Promise<void> {
     surface: (typeof MENU_SURFACES)[number],
     activeTabId: string,
     fgPageBounds: Rectangle | null,
+    verifyRoundTrip: boolean,
   ): Promise<{ receipt?: BrowserOverlayShown; boundary?: Rectangle }> {
     if (surface === 'none') {
       await closeActiveOverlayToNone();
       return {};
     }
 
+    const isExternalMenu = isNativeOverlayMenuSurface(surface);
+    externalFlagState = isExternalMenu;
+    const runWithExternalFlag = (stmt: string): Promise<unknown> =>
+      hostEval(`(async () => {
+        await window.__hostHarness.setExternalNativeMenuOpen(${isExternalMenu});
+        ${stmt};
+      })()`);
+
     const zoom = win.webContents.getZoomFactor();
     const overlapAnchor = fgPageBounds
       ? {
-          x: Math.round((fgPageBounds.x + 24) / zoom),
+          x: Math.round((fgPageBounds.x + 20) / zoom),
           y: Math.round((fgPageBounds.y + 16) / zoom),
           width: 120,
           height: 32,
@@ -426,7 +538,7 @@ async function run(): Promise<void> {
       const shown = waitForSignal<BrowserOverlayShown>('overlay-shown', (p) => p.requestId >= targetId);
       activeMenuKind = 'menu';
       activeMenuId = `browser.toolbar.${activeTabId}`;
-      await hostEval(`window.kimiDesktop.browserOverlayOpenMenu(${JSON.stringify({
+      await runWithExternalFlag(`window.kimiDesktop.browserOverlayOpenMenu(${JSON.stringify({
         menuId: activeMenuId,
         anchor: overlapAnchor,
         placement: 'bottom-end',
@@ -451,12 +563,14 @@ async function run(): Promise<void> {
         ],
       })})`);
       const receipt = await shown;
-      const nextCount = (await hostEval<number>(`window.__overlayActions.length`)) + 1;
-      const deliveredPromise = hostEval<OverlayActionEvent>(`window.__waitOverlayAction(${nextCount})`);
-      await overlayEval(`window.kimiBrowserOverlay.activate({ requestId: ${receipt.requestId}, itemId: 'zoom-in' })`);
-      const delivered = await deliveredPromise;
-      assert.equal(delivered.itemId, 'zoom-in', 'Toolbar zoom action did not reach host renderer');
-      counts.actionRoundTrips += 1;
+      if (verifyRoundTrip) {
+        const nextCount = (await hostEval<number>(`window.__overlayActions.length`)) + 1;
+        const deliveredPromise = hostEval<OverlayActionEvent>(`window.__waitOverlayAction(${nextCount})`);
+        await overlayEval(`window.kimiBrowserOverlay.activate({ requestId: ${receipt.requestId}, itemId: 'zoom-in' })`);
+        const delivered = await deliveredPromise;
+        assert.equal(delivered.itemId, 'zoom-in', 'Toolbar zoom action did not reach host renderer');
+        counts.actionRoundTrips += 1;
+      }
       return { receipt };
     }
 
@@ -466,12 +580,12 @@ async function run(): Promise<void> {
       const shown1 = waitForSignal<BrowserOverlayShown>('overlay-shown', (p) => p.requestId >= targetId);
       activeMenuKind = 'menu';
       activeMenuId = `browser.address.${activeTabId}`;
-      const addressAnchor = { ...overlapAnchor, width: 420 };
-      await hostEval(`window.kimiDesktop.browserOverlayOpenMenu(${JSON.stringify({
+      const addressAnchor = { ...overlapAnchor, width: 380 };
+      await runWithExternalFlag(`window.kimiDesktop.browserOverlayOpenMenu(${JSON.stringify({
         menuId: activeMenuId,
         anchor: addressAnchor,
         placement: 'bottom-start',
-        width: 420,
+        width: 380,
         preserveFocus: true,
         query: 'exam',
         items: [
@@ -484,11 +598,11 @@ async function run(): Promise<void> {
       const firstReceipt = await shown1;
 
       const shown2 = waitForSignal<BrowserOverlayShown>('overlay-shown', (p) => p.requestId === firstReceipt.requestId);
-      await hostEval(`window.kimiDesktop.browserOverlayOpenMenu(${JSON.stringify({
+      await runWithExternalFlag(`window.kimiDesktop.browserOverlayOpenMenu(${JSON.stringify({
         menuId: activeMenuId,
         anchor: addressAnchor,
         placement: 'bottom-start',
-        width: 420,
+        width: 380,
         preserveFocus: true,
         refresh: true,
         query: 'example/d',
@@ -507,7 +621,7 @@ async function run(): Promise<void> {
       const shown = waitForSignal<BrowserOverlayShown>('overlay-shown', (p) => p.requestId >= targetId);
       activeMenuKind = 'menu';
       activeMenuId = `browser.site.${activeTabId}`;
-      await hostEval(`window.kimiDesktop.browserOverlayOpenMenu(${JSON.stringify({
+      await runWithExternalFlag(`window.kimiDesktop.browserOverlayOpenMenu(${JSON.stringify({
         menuId: activeMenuId,
         anchor: overlapAnchor,
         placement: 'bottom-start',
@@ -530,12 +644,14 @@ async function run(): Promise<void> {
         ],
       })})`);
       const receipt = await shown;
-      const nextCount = (await hostEval<number>(`window.__overlayActions.length`)) + 1;
-      const deliveredPromise = hostEval<OverlayActionEvent>(`window.__waitOverlayAction(${nextCount})`);
-      await overlayEval(`window.kimiBrowserOverlay.activate({ requestId: ${receipt.requestId}, itemId: 'allow' })`);
-      const delivered = await deliveredPromise;
-      assert.equal(delivered.itemId, 'allow', 'Site permission choice action did not reach host renderer');
-      counts.actionRoundTrips += 1;
+      if (verifyRoundTrip) {
+        const nextCount = (await hostEval<number>(`window.__overlayActions.length`)) + 1;
+        const deliveredPromise = hostEval<OverlayActionEvent>(`window.__waitOverlayAction(${nextCount})`);
+        await overlayEval(`window.kimiBrowserOverlay.activate({ requestId: ${receipt.requestId}, itemId: 'allow' })`);
+        const delivered = await deliveredPromise;
+        assert.equal(delivered.itemId, 'allow', 'Site permission choice action did not reach host renderer');
+        counts.actionRoundTrips += 1;
+      }
       return { receipt };
     }
 
@@ -553,7 +669,7 @@ async function run(): Promise<void> {
       const shown = waitForSignal<BrowserOverlayShown>('overlay-shown', (p) => p.requestId >= targetId);
       activeMenuKind = 'menu';
       activeMenuId = `browser.device.${activeTabId}`;
-      await hostEval(`window.kimiDesktop.browserOverlayOpenMenu(${JSON.stringify({
+      await runWithExternalFlag(`window.kimiDesktop.browserOverlayOpenMenu(${JSON.stringify({
         menuId: activeMenuId,
         anchor: bottomEdgeAnchor,
         placement: 'bottom-start',
@@ -576,7 +692,7 @@ async function run(): Promise<void> {
       const shown = waitForSignal<BrowserOverlayShown>('overlay-shown', (p) => p.requestId >= targetId);
       activeMenuKind = 'menu';
       activeMenuId = 'panel.downloads.and.tab';
-      await hostEval(`window.kimiDesktop.browserOverlayOpenMenu(${JSON.stringify({
+      await runWithExternalFlag(`window.kimiDesktop.browserOverlayOpenMenu(${JSON.stringify({
         menuId: activeMenuId,
         anchor: overlapAnchor,
         placement: 'bottom-end',
@@ -611,7 +727,7 @@ async function run(): Promise<void> {
       const shown = waitForSignal<BrowserOverlayShown>('overlay-shown', (p) => p.requestId >= targetId);
       activeMenuKind = 'menu';
       activeMenuId = 'composer.model.picker';
-      await hostEval(`window.kimiDesktop.browserOverlayOpenMenu(${JSON.stringify({
+      await runWithExternalFlag(`window.kimiDesktop.browserOverlayOpenMenu(${JSON.stringify({
         menuId: activeMenuId,
         anchor: composerAnchor,
         placement: 'top-end',
@@ -621,12 +737,14 @@ async function run(): Promise<void> {
       const receipt = await shown;
       assert.equal(receipt.placement, 'top-end', 'Model select menu must use top-end placement');
       assert.ok(receipt.menuOffset && receipt.menuFrame, 'Model select menu must report flyout offset and frame');
-      const nextCount = (await hostEval<number>(`window.__overlayActions.length`)) + 1;
-      const deliveredPromise = hostEval<OverlayActionEvent>(`window.__waitOverlayAction(${nextCount})`);
-      await overlayEval(`window.kimiBrowserOverlay.activate({ requestId: ${receipt.requestId}, itemId: 'model-menu', modelAction: { type: 'select-effort', effort: 'high' } })`);
-      const delivered = await deliveredPromise;
-      assert.equal(delivered.modelAction?.type, 'select-effort', 'Model select action did not reach host renderer');
-      counts.actionRoundTrips += 1;
+      if (verifyRoundTrip) {
+        const nextCount = (await hostEval<number>(`window.__overlayActions.length`)) + 1;
+        const deliveredPromise = hostEval<OverlayActionEvent>(`window.__waitOverlayAction(${nextCount})`);
+        await overlayEval(`window.kimiBrowserOverlay.activate({ requestId: ${receipt.requestId}, itemId: 'model-menu', modelAction: { type: 'select-effort', effort: 'high' } })`);
+        const delivered = await deliveredPromise;
+        assert.equal(delivered.modelAction?.type, 'select-effort', 'Model select action did not reach host renderer');
+        counts.actionRoundTrips += 1;
+      }
       counts.modelFlyoutLayouts += 1;
       return { receipt };
     }
@@ -636,7 +754,7 @@ async function run(): Promise<void> {
       const shown = waitForSignal<BrowserOverlayShown>('overlay-shown', (p) => p.requestId >= targetId);
       activeMenuKind = 'dialog';
       activeMenuId = 'browser.anchored.popover';
-      await hostEval(`window.kimiDesktop.browserOverlayOpenDialog(${JSON.stringify({
+      await runWithExternalFlag(`window.kimiDesktop.browserOverlayOpenDialog(${JSON.stringify({
         dialogId: activeMenuId,
         title: 'Clear site cookies?',
         message: 'This signs you out of the current site.',
@@ -657,7 +775,7 @@ async function run(): Promise<void> {
       const shown = waitForSignal<BrowserOverlayShown>('overlay-shown', (p) => p.requestId >= targetId);
       activeMenuKind = 'dialog';
       activeMenuId = 'browser.annotation.card';
-      await hostEval(`window.kimiDesktop.browserOverlayOpenDialog(${JSON.stringify({
+      await runWithExternalFlag(`window.kimiDesktop.browserOverlayOpenDialog(${JSON.stringify({
         dialogId: activeMenuId,
         title: 'Captured Element',
         confirmLabel: 'Add to chat',
@@ -679,8 +797,8 @@ async function run(): Promise<void> {
       const shown = waitForSignal<BrowserOverlayShown>('overlay-shown', (p) => p.requestId >= targetId);
       activeMenuKind = 'dialog';
       activeMenuId = 'browser.page.confirm.dialog';
-      const boundary: Rectangle = fgPageBounds ?? { x: 260, y: 56, width: 720, height: 560 };
-      await hostEval(`window.kimiDesktop.browserOverlayOpenDialog(${JSON.stringify({
+      const boundary: Rectangle = fgPageBounds ?? { x: 260, y: 56, width: 700, height: 520 };
+      await runWithExternalFlag(`window.kimiDesktop.browserOverlayOpenDialog(${JSON.stringify({
         dialogId: activeMenuId,
         title: 'Confirm navigation',
         message: 'Changes you made may not be saved.',
@@ -694,12 +812,14 @@ async function run(): Promise<void> {
         agent: { label: 'Agent in control', hint: 'You can answer directly' },
       })})`);
       const receipt = await shown;
-      const nextDialogs = (await hostEval<number>(`window.__overlayDialogActions.length`)) + 1;
-      const dialogPromise = hostEval<OverlayDialogActionEvent>(`window.__waitOverlayDialogAction(${nextDialogs})`);
-      await overlayEval(`window.kimiBrowserOverlay.submitForm({ requestId: ${receipt.requestId}, action: 'confirm', value: 'Docs Updated', checked: true })`);
-      const dialogDelivered = await dialogPromise;
-      assert.equal(dialogDelivered.value, 'Docs Updated', 'Modal overlay form submission did not reach host renderer');
-      counts.actionRoundTrips += 1;
+      if (verifyRoundTrip) {
+        const nextDialogs = (await hostEval<number>(`window.__overlayDialogActions.length`)) + 1;
+        const dialogPromise = hostEval<OverlayDialogActionEvent>(`window.__waitOverlayDialogAction(${nextDialogs})`);
+        await overlayEval(`window.kimiBrowserOverlay.submitForm({ requestId: ${receipt.requestId}, action: 'confirm', value: 'Docs Updated', checked: true })`);
+        const dialogDelivered = await dialogPromise;
+        assert.equal(dialogDelivered.value, 'Docs Updated', 'Modal overlay form submission did not reach host renderer');
+        counts.actionRoundTrips += 1;
+      }
       return { receipt, boundary };
     }
 
@@ -707,7 +827,7 @@ async function run(): Promise<void> {
     const shown = waitForSignal<BrowserOverlayShown>('overlay-shown', (p) => p.requestId >= targetId);
     activeMenuKind = 'dialog';
     activeMenuId = 'global.restart.confirm';
-    await hostEval(`window.kimiDesktop.browserOverlayOpenDialog(${JSON.stringify({
+    await runWithExternalFlag(`window.kimiDesktop.browserOverlayOpenDialog(${JSON.stringify({
       dialogId: activeMenuId,
       title: 'Restart application?',
       message: 'Active browser tabs will be restored on relaunch.',
@@ -724,10 +844,16 @@ async function run(): Promise<void> {
     showQuiet(win);
     const targetZoom = windowEnv === 'zoomed-125' ? 1.25 : 1;
     win.webContents.setZoomFactor(targetZoom);
+    await hostEval(`window.kimiE2eSetZoom(${targetZoom})`);
+    const activeZoom = win.webContents.getZoomFactor();
+    const panelBounds = panelBoundsForEnv(windowEnv);
 
     for (const pageMode of PAGE_MODES) {
       const sessionId = `sess-${windowEnv}-${pageMode}`;
       await closeActiveOverlayToNone();
+      await hostEval(`window.__hostHarness.applyHostSurface('host-clean')`);
+      await hostEval(`window.__hostHarness.bindBrowserViewport(null, null, undefined)`);
+
       const waitClearedControl = latestControlSurface !== null
         ? waitForSignal<BrowserControlSurface | null>('control-surface', (payload) => payload === null)
         : Promise.resolve(null);
@@ -740,7 +866,6 @@ async function run(): Promise<void> {
       await waitClearedControl;
 
       for (const id of ['tab-unseen', 'tab-fg', 'tab-bg']) {
-        await hostEval(`window.kimiDesktop.browserSetOccluded(${JSON.stringify(id)}, false)`);
         await hostEval(`window.kimiDesktop.browserClose(${JSON.stringify(id)})`);
       }
 
@@ -748,32 +873,35 @@ async function run(): Promise<void> {
       if (pageMode === 'parked-unseen') {
         activeTabId = 'tab-unseen';
         await hostEval(`window.kimiDesktop.browserNavigate('tab-unseen', ${JSON.stringify(`${serverOrigin}page-unseen`)})`);
+        await hostEval(`window.__hostHarness.bindBrowserViewport('tab-unseen', null, undefined)`);
       } else if (pageMode === 'single-desktop-page') {
         activeTabId = 'tab-fg';
         await hostEval(`window.kimiDesktop.browserNavigate('tab-fg', ${JSON.stringify(`${serverOrigin}page-fg`)})`);
         await hostEval(`(() => {
-          window.kimiDesktop.browserSetBounds('tab-fg', ${JSON.stringify(PANEL_BOUNDS)});
+          window.kimiDesktop.browserSetBounds('tab-fg', ${JSON.stringify(panelBounds)});
           window.kimiDesktop.browserSetVisible('tab-fg', true);
         })()`);
+        await hostEval(`window.__hostHarness.bindBrowserViewport('tab-fg', ${JSON.stringify(panelBounds)}, undefined)`);
       } else {
         activeTabId = 'tab-fg';
         await hostEval(`window.kimiDesktop.browserNavigate('tab-bg', ${JSON.stringify(`${serverOrigin}page-bg`)})`);
         await hostEval(`(() => {
-          window.kimiDesktop.browserSetBounds('tab-bg', ${JSON.stringify(PANEL_BOUNDS)});
+          window.kimiDesktop.browserSetBounds('tab-bg', ${JSON.stringify(panelBounds)});
           window.kimiDesktop.browserSetVisible('tab-bg', true);
         })()`);
         await hostEval(`window.kimiDesktop.browserNavigate('tab-fg', ${JSON.stringify(`${serverOrigin}page-fg`)})`);
         await hostEval(`(() => {
           window.kimiDesktop.browserSetVisible('tab-bg', false);
-          window.kimiDesktop.browserSetBounds('tab-fg', ${JSON.stringify(PANEL_BOUNDS)});
+          window.kimiDesktop.browserSetBounds('tab-fg', ${JSON.stringify(panelBounds)});
           window.kimiDesktop.browserSetVisible('tab-fg', true);
         })()`);
-        await hostEval(`window.kimiDesktop.browserSetDeviceMode('tab-fg', {
+        const deviceState = await hostEval<BrowserState>(`window.kimiDesktop.browserSetDeviceMode('tab-fg', {
           enabled: true,
           profileId: 'iphone-14-pro',
           orientation: 'portrait',
           scaleMode: 'fit',
         })`);
+        await hostEval(`window.__hostHarness.bindBrowserViewport('tab-fg', ${JSON.stringify(panelBounds)}, ${JSON.stringify(deviceState.device)})`);
       }
 
       for (const controlState of CONTROL_STATES) {
@@ -821,20 +949,104 @@ async function run(): Promise<void> {
           await waitSurface;
         }
 
-        for (const occlusionState of OCCLUSION_STATES) {
-          const isOccluded = occlusionState === 'host-occluded';
-          await hostEval(`window.kimiDesktop.browserSetOccluded(${JSON.stringify(activeTabId)}, ${isOccluded})`);
+        for (const hostSurface of HOST_SURFACES) {
+          await closeActiveOverlayToNone();
+          let hostSnapshot = await hostEval<HostInspectorSnapshot>(
+            `window.__hostHarness.applyHostSurface(${JSON.stringify(hostSurface)})`,
+          );
+          const expectsOccluded = hostSurface !== 'host-clean';
+          const setupTag = `[env=${windowEnv} | page=${pageMode} | ctrl=${controlState} | host=${hostSurface}]`;
+
+          assert.equal(
+            hostSnapshot.computedOccluded,
+            expectsOccluded,
+            `${setupTag} isBrowserHostOccluded mismatch`,
+          );
+          assert.equal(
+            isBrowserOccluded(),
+            expectsOccluded,
+            `${setupTag} main-process isBrowserOccluded() did not sync automatically from renderer state`,
+          );
+
+          if (pageMode !== 'parked-unseen') {
+            assert.equal(hostSnapshot.hasSeeThroughClass, true, `${setupTag} missing browser-see-through class on <html>`);
+            assert.equal(hostSnapshot.appHasMaskImage, true, `${setupTag} #app missing browser-see-through CSS mask-image`);
+            if (hostSnapshot.uncoveredHoleHit !== null) {
+              assert.equal(
+                hostSnapshot.uncoveredHoleHit.clippedByAppMask,
+                true,
+                `${setupTag} uncovered #app hole point must be clipped transparent by CSS mask`,
+              );
+            }
+          } else {
+            assert.equal(hostSnapshot.hasSeeThroughClass, false, `${setupTag} unseen tab must not punch browser-see-through hole`);
+          }
+
+          if (hostSnapshot.parentHit !== null) {
+            assert.equal(hostSnapshot.parentHit.insideAppTree, false, `${setupTag} parent surface must Teleport outside #app`);
+            assert.equal(hostSnapshot.parentHit.clippedByAppMask, false, `${setupTag} parent surface must escape #app see-through mask`);
+            counts.seeThroughMaskEscapeChecks += 1;
+          }
+          if (hostSnapshot.submenuHit !== null) {
+            const expectedSubRole = hostSurface === 'host-modal-with-nested-flyout' ? 'nested-flyout' : 'submenu';
+            assert.equal(hostSnapshot.submenuHit.role, expectedSubRole, `${setupTag} 2nd-level submenu lost DOM hit-test`);
+            assert.equal(hostSnapshot.submenuHit.insideAppTree, false, `${setupTag} 2nd-level submenu must Teleport outside #app`);
+            assert.equal(hostSnapshot.submenuHit.clippedByAppMask, false, `${setupTag} 2nd-level submenu must escape #app see-through mask`);
+            counts.seeThroughMaskEscapeChecks += 1;
+          }
+
+          if (
+            hostSurface === 'host-table-context-submenu' ||
+            hostSurface === 'host-file-context-flipped-submenu' ||
+            hostSurface === 'host-modal-with-nested-flyout'
+          ) {
+            const transition = await hostEval<{
+              whileCollapsed: HostInspectorSnapshot;
+              afterReopen: HostInspectorSnapshot;
+            }>(`window.__hostHarness.collapseAndReopenSecondaryLayer(${JSON.stringify(hostSurface)})`);
+            assert.equal(
+              transition.whileCollapsed.computedOccluded,
+              true,
+              `${setupTag} closing 2nd-level submenu prematurely dropped computedOccluded while parent remained open`,
+            );
+            assert.equal(
+              isBrowserOccluded(),
+              true,
+              `${setupTag} closing 2nd-level submenu prematurely lowered hostView in main process`,
+            );
+            const rolesMid = (win.contentView.children as WebContentsView[]).map((c) => classifyView(win, c));
+            assert.equal(
+              rolesMid.indexOf('host'),
+              rolesMid.indexOf('overlay') - 1,
+              `${setupTag} hostView dropped below page/control when 2nd-level submenu closed`,
+            );
+            hostSnapshot = transition.afterReopen;
+            counts.submenuCollapseReopenChecks += 1;
+          }
+
+          const verifyRoundTrip =
+            controlState === 'control-running' &&
+            (hostSurface === 'host-clean' || hostSurface === 'host-table-context-submenu');
 
           for (const menuSurface of MENU_SURFACES) {
             const currentChildren = win.contentView.children as WebContentsView[];
             const fgPageView = currentChildren.find((child) => classifyView(win, child) === 'page:tab-fg') ?? null;
             const fgPageBounds = fgPageView ? fgPageView.getBounds() : null;
 
-            const menuOutcome = await applyMenuSurface(menuSurface, activeTabId, fgPageBounds);
+            const menuOutcome = await applyMenuSurface(menuSurface, activeTabId, fgPageBounds, verifyRoundTrip);
+
+            if (hostSurface === 'host-clean' && isNativeOverlayMenuSurface(menuSurface)) {
+              assert.equal(
+                isBrowserOccluded(),
+                false,
+                `[env=${windowEnv} | page=${pageMode} | ctrl=${controlState} | menu=${menuSurface}] registerExternalMenuSurface must not occlude hostView`,
+              );
+              counts.externalMenuNonOcclusionChecks += 1;
+            }
 
             const childrenAfter = win.contentView.children as WebContentsView[];
             const roles = childrenAfter.map((child) => classifyView(win, child));
-            const contextTag = `[env=${windowEnv} | page=${pageMode} | ctrl=${controlState} | occ=${occlusionState} | menu=${menuSurface}]`;
+            const contextTag = `[env=${windowEnv} | page=${pageMode} | ctrl=${controlState} | host=${hostSurface} | menu=${menuSurface}]`;
 
             assert.equal(
               roles.some((role) => role.startsWith('unknown:')),
@@ -860,7 +1072,7 @@ async function run(): Promise<void> {
               .filter((idx) => idx !== -1);
 
             assert.ok(hostIdx >= 0, `${contextTag} hostView missing`);
-            if (!isOccluded) {
+            if (!expectsOccluded) {
               assert.equal(hostIdx, 0, `${contextTag} hostView must be at index 0 when unoccluded, got [${roles.join(', ')}]`);
               for (const pIdx of pageIndices) {
                 assert.ok(pIdx > hostIdx && pIdx < overlayIdx, `${contextTag} page index out of bounds in [${roles.join(', ')}]`);
@@ -875,7 +1087,7 @@ async function run(): Promise<void> {
               assert.equal(
                 hostIdx,
                 overlayIdx - 1,
-                `${contextTag} hostView must sit immediately below overlayView when occluded, got [${roles.join(', ')}]`,
+                `${contextTag} hostView must sit immediately below overlayView when host menu/submenu/modal is open, got [${roles.join(', ')}]`,
               );
               for (const pIdx of pageIndices) {
                 assert.ok(pIdx < hostIdx, `${contextTag} page must stay below occluded hostView in [${roles.join(', ')}]`);
@@ -914,7 +1126,7 @@ async function run(): Promise<void> {
               assert.equal(fgPageView?.getVisible(), true, `${contextTag} active device-mode tab must be visible`);
               assert.equal(bgTabView?.getVisible(), false, `${contextTag} inactive resident tab must have visible=false`);
               assert.ok(
-                fgPageView !== null && fgPageView.getBounds().width < Math.ceil(PANEL_BOUNDS.width * targetZoom),
+                fgPageView !== null && fgPageView.getBounds().width < Math.ceil(panelBounds.width * activeZoom),
                 `${contextTag} iPhone device emulation must narrow page bounds inside panel`,
               );
               assert.equal(bgRoles.length, 0, `${contextTag} backgroundWindow must be empty`);
@@ -933,17 +1145,72 @@ async function run(): Promise<void> {
               assert.equal(controlView.getVisible(), false, `${contextTag} controlView must be hidden when idle or page is unseen`);
             }
 
+            if (fgPageView !== null && hostSnapshot.primaryTargetRect !== null && hostSnapshot.primaryTargetRole !== null) {
+              const targetDipRect = cssRectToDip(hostSnapshot.primaryTargetRect, activeZoom);
+              const targetCenter = rectCenter(targetDipRect);
+              assert.equal(
+                containsPoint(fgPageView.getBounds(), targetCenter.x, targetCenter.y),
+                true,
+                `${contextTag} host surface/submenu target center (${targetCenter.x},${targetCenter.y}) must overlap pageView bounds ${JSON.stringify(fgPageView.getBounds())}`,
+              );
+              const interactiveHit = resolveCompositeInteractiveTopAt(
+                win,
+                hostSnapshot,
+                targetCenter.x,
+                targetCenter.y,
+                activeZoom,
+              );
+              const visualOwner = resolveCompositeVisualPixelOwnerAt(
+                win,
+                hostSnapshot,
+                targetCenter.x,
+                targetCenter.y,
+                activeZoom,
+              );
+              const coveredByNativeOverlay: boolean =
+                overlayView.getVisible() && containsPoint(overlayView.getBounds(), targetCenter.x, targetCenter.y);
+              const expectedSurfaceWinner: string = coveredByNativeOverlay
+                ? 'overlay'
+                : `host:${hostSnapshot.primaryTargetRole}`;
+              assert.equal(
+                interactiveHit,
+                expectedSurfaceWinner,
+                `${contextTag} wrong interactive hit winner at host menu/submenu center over browser page`,
+              );
+              assert.equal(
+                visualOwner,
+                expectedSurfaceWinner,
+                `${contextTag} wrong visual pixel owner at host menu/submenu center over browser page`,
+              );
+            }
+
+            if (fgPageView !== null && hostSnapshot.uncoveredHoleHit !== null && menuSurface === 'none') {
+              const uncoveredDipX = Math.round(hostSnapshot.uncoveredHoleHit.x * activeZoom);
+              const uncoveredDipY = Math.round(hostSnapshot.uncoveredHoleHit.y * activeZoom);
+              if (containsPoint(fgPageView.getBounds(), uncoveredDipX, uncoveredDipY)) {
+                const visualHoleOwner = resolveCompositeVisualPixelOwnerAt(
+                  win,
+                  hostSnapshot,
+                  uncoveredDipX,
+                  uncoveredDipY,
+                  activeZoom,
+                );
+                const expectedUnderlying = expectsVisibleControl ? 'control' : 'page:tab-fg';
+                assert.equal(
+                  visualHoleOwner,
+                  expectedUnderlying,
+                  `${contextTag} uncovered #app see-through hole must visually reveal ${expectedUnderlying} underneath raised hostView`,
+                );
+              }
+            }
+
             if (menuSurface === 'none') {
               assert.equal(overlayView.getVisible(), false, `${contextTag} overlayView must be hidden when menu=none`);
-              if (fgPageView !== null) {
+              if (fgPageView !== null && hostSurface === 'host-clean') {
                 const center = rectCenter(fgPageView.getBounds());
-                const hit = topmostVisibleAt(win, center.x, center.y);
-                const expectedTop = isOccluded
-                  ? 'host'
-                  : expectsVisibleControl
-                    ? 'control'
-                    : 'page:tab-fg';
-                assert.equal(hit, expectedTop, `${contextTag} wrong topmost visible layer at page center`);
+                const hit = resolveCompositeInteractiveTopAt(win, hostSnapshot, center.x, center.y, activeZoom);
+                const expectedTop = expectsVisibleControl ? 'control' : 'page:tab-fg';
+                assert.equal(hit, expectedTop, `${contextTag} wrong topmost interactive layer at page center`);
               }
             } else {
               assert.equal(overlayView.getVisible(), true, `${contextTag} overlayView must be visible for ${menuSurface}`);
@@ -958,7 +1225,7 @@ async function run(): Promise<void> {
               }
               const menuCenter = rectCenter(ob);
               assert.equal(
-                topmostVisibleAt(win, menuCenter.x, menuCenter.y),
+                resolveCompositeInteractiveTopAt(win, hostSnapshot, menuCenter.x, menuCenter.y, activeZoom),
                 'overlay',
                 `${contextTag} overlayView must win hit-top over every other layer at its center`,
               );
@@ -974,7 +1241,7 @@ async function run(): Promise<void> {
             counts.byWindowEnv[windowEnv] = (counts.byWindowEnv[windowEnv] ?? 0) + 1;
             counts.byPageMode[pageMode] = (counts.byPageMode[pageMode] ?? 0) + 1;
             counts.byControlState[controlState] = (counts.byControlState[controlState] ?? 0) + 1;
-            counts.byOcclusionState[occlusionState] = (counts.byOcclusionState[occlusionState] ?? 0) + 1;
+            counts.byHostSurface[hostSurface] = (counts.byHostSurface[hostSurface] ?? 0) + 1;
             counts.byMenuSurface[menuSurface] = (counts.byMenuSurface[menuSurface] ?? 0) + 1;
           }
         }
@@ -983,12 +1250,21 @@ async function run(): Promise<void> {
   }
 
   await closeActiveOverlayToNone();
+  await hostEval(`window.__hostHarness.applyHostSurface('host-clean')`);
   setBrowserControls(null);
   destroyBrowserOverlay();
   destroyBrowserView();
   win.destroy();
 
-  console.log(JSON.stringify({ ok: true, overlayRemoveCountAfterDestroy: overlayRemoveCount, counts }));
+  const harnessElapsedMs = Date.now() - startedAt;
+  console.log(
+    JSON.stringify({
+      ok: true,
+      harnessElapsedMs,
+      overlayRemoveCountAfterDestroy: overlayRemoveCount,
+      counts,
+    }),
+  );
   app.exit(0);
 }
 

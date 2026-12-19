@@ -3,7 +3,9 @@ import { nextTick, ref } from 'vue';
 
 import {
   anyMenuOpen,
+  inAppMenuOpen,
   isInOpenMenuSurface,
+  openInAppMenuCount,
   openMenuCount,
   registerExternalMenuSurface,
   registerMenuSurface,
@@ -46,14 +48,36 @@ describe('registerMenuSurface', () => {
     expect(openMenuCount.value).toBe(0);
   });
 
-  it('tracks an external native menu without a local containing surface', () => {
+  it('tracks an external native menu without a local containing surface or raising inAppMenuOpen', () => {
     const release = registerExternalMenuSurface();
     expect(openMenuCount.value).toBe(1);
     expect(anyMenuOpen.value).toBe(true);
+    expect(openInAppMenuCount.value).toBe(0);
+    expect(inAppMenuOpen.value).toBe(false);
     expect(isInOpenMenuSurface(fakeEl())).toBe(false);
     release();
     release();
     expect(openMenuCount.value).toBe(0);
+    expect(openInAppMenuCount.value).toBe(0);
+  });
+
+  it('keeps inAppMenuOpen true across parent menu and submenu transitions until the parent menu closes', () => {
+    expect(inAppMenuOpen.value).toBe(false);
+    const releaseParent = registerMenuSurface(fakeEl());
+    expect(openInAppMenuCount.value).toBe(1);
+    expect(inAppMenuOpen.value).toBe(true);
+
+    const releaseSubmenu = registerMenuSurface(fakeEl());
+    expect(openInAppMenuCount.value).toBe(2);
+    expect(inAppMenuOpen.value).toBe(true);
+
+    releaseSubmenu();
+    expect(openInAppMenuCount.value).toBe(1);
+    expect(inAppMenuOpen.value).toBe(true);
+
+    releaseParent();
+    expect(openInAppMenuCount.value).toBe(0);
+    expect(inAppMenuOpen.value).toBe(false);
   });
 });
 

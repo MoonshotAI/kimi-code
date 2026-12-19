@@ -11,8 +11,24 @@ const HOLE_PROPERTIES = ['--browser-hole-x', '--browser-hole-y', '--browser-hole
 
 const holes = new Map<string, BrowserSeeThroughHole>();
 
+interface SeeThroughElement {
+  classList: {
+    add: (name: string) => void;
+    remove: (name: string) => void;
+  };
+  style: {
+    setProperty: (name: string, value: string) => void;
+    removeProperty: (name: string) => void;
+  };
+}
+
+function documentRoot(): SeeThroughElement | undefined {
+  return (globalThis as { document?: { documentElement?: SeeThroughElement } }).document?.documentElement;
+}
+
 function render(): void {
-  const root = document.documentElement;
+  const root = documentRoot();
+  if (root === undefined) return;
   const hole = [...holes.values()].at(-1);
   if (hole === undefined) {
     root.classList.remove(BROWSER_SEE_THROUGH_CLASS);

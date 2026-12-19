@@ -1,5 +1,7 @@
-import { createRenderer, defineComponent, nextTick, reactive, ssrContextKey } from 'vue';
+import { createRenderer, defineComponent, effectScope, nextTick, reactive, ssrContextKey, watchEffect } from 'vue';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { inAppMenuOpen, registerExternalMenuSurface, registerMenuSurface } from '@moonshot-ai/app-ui';
+import { isBrowserHostOccluded } from '../../src/renderer/lib/browserHostOcclusion';
 import { asBrowserBounds, EMPTY_BROWSER_STATE, type BrowserState } from '../../src/shared/browser';
 import { browserDeviceViewBounds } from '../../src/shared/browser-device';
 
@@ -315,5 +317,50 @@ it('waits for the native page to become renderable before punching the hole', as
   publish({ ...restoring, renderable: true });
   await settle();
   expect(hole()).toEqual(VIEWPORT_HOLE);
+  app.unmount();
+});
+
+it('raises the host renderer over the browser hole for in-app parent menus and submenus without raising for native overlay menus', async () => {
+  const { app, props, bridge, holeAtRaise, release } = mountTab();
+  await settle();
+  const scope = effectScope();
+  scope.run(() => {
+    watchEffect(() => {
+      props.occluded = isBrowserHostOccluded({
+        interruptiveOverlayOpen: false,
+        globalFeedbackOpen: false,
+        inAppMenuOpen: inAppMenuOpen.value,
+      });
+    });
+  });
+  await settle();
+  expect(bridge.browserSetOccluded).not.toHaveBeenCalled();
+
+  const closeNativeMenu = registerExternalMenuSurface();
+  await settle();
+  expect(bridge.browserSetOccluded).not.toHaveBeenCalled();
+  closeNativeMenu();
+  await settle();
+
+  const closeParentMenu = registerMenuSurface({ contains: () => false });
+  await settle();
+  expect(bridge.browserSetOccluded).toHaveBeenCalledExactlyOnceWith('browser-1', true);
+  expect(holeAtRaise).toEqual([VIEWPORT_HOLE]);
+
+  const closeSubmenu = registerMenuSurface({ contains: () => false });
+  await settle();
+  expect(bridge.browserSetOccluded).toHaveBeenCalledTimes(1);
+
+  closeSubmenu();
+  await settle();
+  expect(bridge.browserSetOccluded).toHaveBeenCalledTimes(1);
+  expect(root.classes.has('browser-see-through')).toBe(true);
+
+  closeParentMenu();
+  await settle();
+  expect(bridge.browserSetOccluded).toHaveBeenLastCalledWith('browser-1', false);
+  release();
+  await settle();
+  scope.stop();
   app.unmount();
 });

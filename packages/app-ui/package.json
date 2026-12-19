@@ -5,6 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./menu-stack": "./src/composables/menuStack.ts",
+    "./dialog-stack": "./src/composables/dialogStack.ts",
     "./icons": "./src/icons/icons.ts",
     "./style.css": "./src/style.css",
     "./package.json": "./package.json"
