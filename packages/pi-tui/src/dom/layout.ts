@@ -21,6 +21,7 @@ import {
 	type Rect,
 	rootOf,
 	ScrollView,
+	scrollbarRows,
 	scrollMetricsSymbol,
 	scrollIntoViewNow,
 	type TopLayerHooks,
@@ -121,7 +122,7 @@ export function withStandaloneLayout<T>(element: Element, width: number, use: (r
 
 /**
  * Where the box puts its children, from the box's own place on screen and the part of it that shows. The children
- * show inside its content box, which in a ScrollView leaves out the column it keeps for a scroll bar.
+ * show inside its content box, which in a ScrollView leaves out the column and the row it keeps for scroll bars.
  */
 export function contentFrame(box: Box, rect: Rect, clip: Rect): ContentFrame {
 	const scrolls = box instanceof ScrollView;
@@ -130,6 +131,7 @@ export function contentFrame(box: Box, rect: Rect, clip: Rect): ContentFrame {
 	if (box[hooksSymbol]?.clipsAtRect?.()) return { x, y, clip };
 	const insets = insetsOf(box[layoutSymbol].style);
 	const width = scrolls ? box[hooksSymbol].contentWidth(rect.width) : rect.width;
+	const height = scrolls ? rect.height - scrollbarRows(box) : rect.height;
 	return {
 		x,
 		y,
@@ -137,7 +139,7 @@ export function contentFrame(box: Box, rect: Rect, clip: Rect): ContentFrame {
 			x: rect.x + insets.left,
 			y: rect.y + insets.top,
 			width: width - insets.left - insets.right,
-			height: rect.height - insets.top - insets.bottom,
+			height: height - insets.top - insets.bottom,
 		}),
 	};
 }

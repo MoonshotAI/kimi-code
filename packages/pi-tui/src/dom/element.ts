@@ -901,19 +901,25 @@ export interface ScrollMetrics {
 	 * scroll bar left out.
 	 */
 	viewportWidth: number;
-	/** The height the view shows the content in, border included, as of the last layout. */
+	/**
+	 * The height the view shows the content in, as of the last layout: its border included, and the row it keeps for a
+	 * scroll bar left out.
+	 */
 	viewportHeight: number;
-	/** Whether the pointer is dragging the scroll bar. */
-	dragged: boolean;
+	/** The scroll bar whose thumb the pointer drags: "x" the one across the view, "y" the one down its side. */
+	dragged: "x" | "y" | undefined;
 }
 
 export interface ScrollStyle extends BoxStyle {
 	/**
-	 * "auto", the default, keeps the last column inside the border for a scroll bar, as scrollbar-gutter: stable does,
-	 * and draws the bar there while the content is taller than the view. "thin" keeps no column and draws only the
-	 * thumb. A view that draws the right side of its border gets the thumb on that side, in that side's color, and any
-	 * other view over its last column, in borderColor, where the thumb takes the pointer before the content under it.
-	 * "none" keeps no column and draws no bar.
+	 * The scroll bars of the view, both the one down its side and the one across it, as scrollbar-width sets both in a
+	 * browser. "auto", the default, keeps the last column inside the border for the bar down the side, as
+	 * scrollbar-gutter: stable does, though unlike it not where overflowY is "hidden", and draws the bar there while
+	 * the content is taller than the view. The bar across takes the last row inside the border while the content is
+	 * wider than the view, as a browser's classic scroll bar does, and the view shows its content in one row less.
+	 * "thin" keeps no room and draws only the thumbs. A view that draws the right or the bottom side of its border gets
+	 * the thumb on that side, in that side's color, and any other view over its last column or row, in borderColor,
+	 * where the thumb takes the pointer before the content under it. "none" keeps no room and draws no bar.
 	 */
 	scrollbarWidth?: "auto" | "thin" | "none";
 	/**
@@ -923,14 +929,16 @@ export interface ScrollStyle extends BoxStyle {
 	 */
 	overscrollBehavior?: "auto" | "contain";
 	/**
-	 * "auto" lets the wheel scroll the view sideways, as overflow-x: auto does in a browser. "hidden", the default, lets
-	 * only scrollLeft and scrollIntoView() scroll it that way, as overflow-x: hidden does. The default differs from a
-	 * browser, where a box with overflow-y: auto that does not set overflow-x scrolls sideways too.
+	 * "auto" lets the wheel scroll the view sideways, and shows a scroll bar across it while its content is wider than
+	 * the view, as overflow-x: auto does in a browser. "hidden", the default, lets only scrollLeft and scrollIntoView()
+	 * scroll it that way, and shows no bar, as overflow-x: hidden does. The default differs from a browser, where a box
+	 * with overflow-y: auto that does not set overflow-x scrolls sideways too.
 	 */
 	overflowX?: "auto" | "hidden";
 	/**
-	 * "auto", the default, lets the wheel scroll the view up and down, as overflow-y: auto does in a browser. "hidden"
-	 * lets only scrollTop and scrollIntoView() scroll it that way, as overflow-y: hidden does.
+	 * "auto", the default, lets the wheel scroll the view up and down, and shows a scroll bar down its side while its
+	 * content is taller than the view, as overflow-y: auto does in a browser. "hidden" lets only scrollTop and
+	 * scrollIntoView() scroll it that way, and shows no bar, as overflow-y: hidden does.
 	 */
 	overflowY?: "auto" | "hidden";
 }
@@ -946,7 +954,7 @@ export class ScrollView extends Box {
 		contentWidth: (width) => this.contentWidth(width),
 		afterLayout: (contentHeight, viewportHeight) => {
 			this.layOutAcross();
-			this.afterLayout(contentHeight, viewportHeight);
+			this.afterLayout(contentHeight, viewportHeight - scrollbarRows(this));
 		},
 	};
 	/** @internal */
@@ -955,7 +963,7 @@ export class ScrollView extends Box {
 		contentHeight: 0,
 		viewportWidth: 0,
 		viewportHeight: 0,
-		dragged: false,
+		dragged: undefined,
 	};
 	private currentScrollLeft = 0;
 	private currentScrollTop = 0;
@@ -1010,14 +1018,17 @@ export class ScrollView extends Box {
 		return Math.max(0, this[scrollMetricsSymbol].viewportWidth - this.borderColumns());
 	}
 
-	/** The rows it shows its content in, inside its border, as of the last layout. */
+	/**
+	 * The rows it shows its content in, inside its border and above the row it keeps for a scroll bar, as of the last
+	 * layout.
+	 */
 	get clientHeight(): number {
 		return Math.max(0, this[scrollMetricsSymbol].viewportHeight - this.borderRows());
 	}
 
 	protected contentWidth(width: number): number {
-		const { scrollbarWidth } = this[layoutSymbol].style;
-		return scrollbarWidth === "none" || scrollbarWidth === "thin" ? width : Math.max(0, width - 1);
+		const { scrollbarWidth = "auto", overflowY } = this[layoutSymbol].style;
+		return scrollbarWidth === "auto" && overflowY !== "hidden" ? Math.max(0, width - 1) : width;
 	}
 
 	private borderColumns(): number {
@@ -1052,6 +1063,17 @@ export class ScrollView extends Box {
 		metrics.viewportHeight = viewportHeight;
 		this.currentScrollTop = Math.max(0, Math.min(this.currentScrollTop, contentHeight - viewportHeight));
 	}
+}
+
+/**
+ * The rows a view keeps across its bottom for a scroll bar, as of its last layout: 1 while its scrollbarWidth "auto"
+ * draws a bar there, as its content is wider than it, and 0 otherwise.
+ */
+export function scrollbarRows(view: ScrollView): number {
+	const { style } = view[layoutSymbol];
+	const { contentWidth, viewportWidth } = view[scrollMetricsSymbol];
+	const auto = style.scrollbarWidth === undefined || style.scrollbarWidth === "auto";
+	return auto && style.overflowX === "auto" && contentWidth > viewportWidth ? 1 : 0;
 }
 
 /** Where scrollIntoView() puts an element in the view on one axis, as in a browser. */

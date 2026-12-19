@@ -13,7 +13,7 @@ import { type PointerButton, type PointerEventInit, TuiCancelEvent, TuiPointerEv
 import { Dialog } from "./dialog.ts";
 import { scrollViewComponentOf } from "./legacy-bridge.ts";
 import { Popover } from "./popover.ts";
-import { scrollbarGeometry, scrollTopForThumb } from "./scrollbar.ts";
+import { type ScrollAxis, type ScrollbarGeometry, scrollbarGeometry, scrollForThumb } from "./scrollbar.ts";
 
 /** A pointer event as the host reads it from the terminal, at a cell of the document. */
 export interface PointerInput {
@@ -45,6 +45,8 @@ export interface Hit {
 }
 
 const DOUBLE_CLICK_MS = 500;
+/** The scroll bars of a view, the one painted last, which is on top where they meet, first. */
+const SCROLL_AXES: readonly ScrollAxis[] = ["x", "y"];
 const BUTTON_BITS: Readonly<Record<PointerButton, number>> = { left: 1, right: 2, middle: 4, none: 0 };
 
 /**
@@ -70,23 +72,38 @@ export function hitTest(document: TuiDocument, x: number, y: number): Hit | unde
 function hitWithin(element: Element, rect: Rect, x: number, y: number): Element {
 	const hit = elementAt(element, rect, rect, rect, x, y)?.element ?? element;
 	let over = hit;
-	// A view draws its bar after all that is inside it, so the outermost thumb on the cell is on top.
+	// A view draws its bars after all that is inside it, so the outermost thumb on the cell is on top.
 	for (let at: Element | null = hit; at; at = at === element ? null : at.parent) {
-		if (at instanceof ScrollView && thumbOverContent(at) && thumbCovers(at, x, y)) over = at;
+		if (at instanceof ScrollView && thumbCovers(at, x, y)) over = at;
 	}
 	return over;
 }
 
-/** Whether the view's thin bar draws its thumb, and no track, over its last column, as it has no right border. */
-function thumbOverContent(view: ScrollView): boolean {
+/**
+ * Whether the view's thin bar along `axis` draws its thumb, and no track, over its last column or row, as it has no
+ * border on that side.
+ */
+function thumbOverContent(view: ScrollView, axis: ScrollAxis): boolean {
 	const { style } = view[layoutSymbol];
-	return style.scrollbarWidth === "thin" && bordersOf(style).right === 0;
+	const borders = bordersOf(style);
+	return style.scrollbarWidth === "thin" && (axis === "x" ? borders.bottom : borders.right) === 0;
 }
 
+/** Whether a thumb the view draws over its content is on the cell. */
 function thumbCovers(view: ScrollView, x: number, y: number): boolean {
-	const geometry = scrollbarGeometry(view, view.getBoundingClientRect());
-	if (!geometry || x !== geometry.column) return false;
-	return y >= geometry.thumbTop && y < geometry.thumbTop + geometry.thumbHeight;
+	const rect = view.getBoundingClientRect();
+	return SCROLL_AXES.some((axis) => {
+		const geometry = thumbOverContent(view, axis) ? scrollbarGeometry(view, rect, axis) : undefined;
+		return geometry !== undefined && onTrack(geometry, x, y) === "thumb";
+	});
+}
+
+/** Where a cell is on a scroll bar: on its thumb, on the rest of its track, or off it. */
+function onTrack(geometry: ScrollbarGeometry, x: number, y: number): "thumb" | "track" | undefined {
+	const [along, across] = geometry.axis === "x" ? [x, y] : [y, x];
+	if (across !== geometry.line) return undefined;
+	if (along < geometry.trackStart || along >= geometry.trackStart + geometry.trackLength) return undefined;
+	return along >= geometry.thumbStart && along < geometry.thumbStart + geometry.thumbLength ? "thumb" : "track";
 }
 
 function contains(rect: Rect, x: number, y: number): boolean {
@@ -118,7 +135,7 @@ export class DocumentPointer {
 				readonly selects: boolean;
 		  }
 		| undefined;
-	private dragged: { readonly view: ScrollView; readonly grabOffset: number } | undefined;
+	private dragged: { readonly view: ScrollView; readonly axis: ScrollAxis; readonly grabOffset: number } | undefined;
 	private lastClick:
 		| {
 				readonly target: Element;
@@ -209,7 +226,7 @@ export class DocumentPointer {
 	private continueGesture(input: PointerInput): void {
 		if (this.dragged) {
 			if (input.type === "release") this.endGesture();
-			else if (input.type === "drag" || input.type === "move") this.dragTo(input.y);
+			else if (input.type === "drag" || input.type === "move") this.dragTo(input.x, input.y);
 			return;
 		}
 		const pressed = this.pressed!;
@@ -250,28 +267,34 @@ export class DocumentPointer {
 
 	private startScrollbarDrag(target: Element, input: PointerInput): boolean {
 		if (input.button !== "left" || !(target instanceof ScrollView)) return false;
-		const geometry = scrollbarGeometry(target, target.getBoundingClientRect());
-		if (!geometry || input.x !== geometry.column) return false;
-		if (input.y < geometry.trackTop || input.y >= geometry.trackTop + geometry.trackHeight) return false;
-		const onThumb = input.y >= geometry.thumbTop && input.y < geometry.thumbTop + geometry.thumbHeight;
-		if (!onThumb && thumbOverContent(target)) return false;
-		const grabOffset = onThumb ? input.y - geometry.thumbTop : Math.floor(geometry.thumbHeight / 2);
-		this.dragged = { view: target, grabOffset };
-		target[scrollMetricsSymbol].dragged = true;
-		if (!onThumb) this.dragTo(input.y);
-		this.document.root[layoutSymbol].extras?.host?.requestRender();
-		return true;
+		const rect = target.getBoundingClientRect();
+		for (const axis of SCROLL_AXES) {
+			const geometry = scrollbarGeometry(target, rect, axis);
+			const on = geometry && onTrack(geometry, input.x, input.y);
+			if (!on) continue;
+			if (on === "track" && thumbOverContent(target, axis)) return false;
+			const pressed = axis === "x" ? input.x : input.y;
+			const grabOffset = on === "thumb" ? pressed - geometry.thumbStart : Math.floor(geometry.thumbLength / 2);
+			this.dragged = { view: target, axis, grabOffset };
+			target[scrollMetricsSymbol].dragged = axis;
+			if (on === "track") this.dragTo(input.x, input.y);
+			this.document.root[layoutSymbol].extras?.host?.requestRender();
+			return true;
+		}
+		return false;
 	}
 
-	private dragTo(y: number): void {
-		const { view, grabOffset } = this.dragged!;
-		const geometry = scrollbarGeometry(view, view.getBoundingClientRect());
-		if (geometry) view.scrollTop = scrollTopForThumb(geometry, y, grabOffset);
+	private dragTo(x: number, y: number): void {
+		const { view, axis, grabOffset } = this.dragged!;
+		const geometry = scrollbarGeometry(view, view.getBoundingClientRect(), axis);
+		if (!geometry) return;
+		if (axis === "x") view.scrollLeft = scrollForThumb(geometry, x, grabOffset);
+		else view.scrollTop = scrollForThumb(geometry, y, grabOffset);
 	}
 
 	private endGesture(): void {
 		if (this.dragged) {
-			this.dragged.view[scrollMetricsSymbol].dragged = false;
+			this.dragged.view[scrollMetricsSymbol].dragged = undefined;
 			this.document.root[layoutSymbol].extras?.host?.requestRender();
 		}
 		this.dragged = undefined;

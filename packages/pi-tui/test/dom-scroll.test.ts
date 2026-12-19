@@ -1,12 +1,13 @@
 import assert from "node:assert";
 import { after, before, describe, it } from "node:test";
+import { indexedColor } from "../src/colors.ts";
 import { ScrollView as LegacyScrollView } from "../src/components/scroll-view.ts";
 import { AnsiComponentElement, DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-element.ts";
-import { CellBuffer } from "../src/dom/cell-buffer.ts";
+import { CellAttr, CellBuffer, cellColor } from "../src/dom/cell-buffer.ts";
 import { paintDocument, TuiDocument } from "../src/dom/document.ts";
 import { Box, type Element, ScrollView, type ScrollStyle, type TextBlockStyle } from "../src/dom/element.ts";
 import { layoutDocument } from "../src/dom/layout.ts";
-import { DocumentPointer, hitTest, scrollByWheel } from "../src/dom/pointer.ts";
+import { DocumentPointer, hitTest, type PointerInput, scrollByWheel } from "../src/dom/pointer.ts";
 import { Popover } from "../src/dom/popover.ts";
 import { TextBlock } from "../src/dom/text.ts";
 import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
@@ -45,6 +46,10 @@ function shownPopover(document: TuiDocument, width: number, height: number, ...c
 	document.root.append(popover);
 	popover.show();
 	return popover;
+}
+
+function input(type: PointerInput["type"], x: number, y: number): PointerInput {
+	return { type, x, y, button: type === "move" ? "none" : "left", shift: false, alt: false, ctrl: false };
 }
 
 /** Turns the wheel at a cell, `deltaX` columns across and `deltaY` rows down, and returns where the event went. */
@@ -350,5 +355,115 @@ describe("The wheel over a ScrollView", () => {
 			assert.strictEqual(scrollByWheel(tui.document, blocks[6]!, undefined, 0, -1), false);
 			tui.stop();
 		});
+	});
+});
+
+describe("ScrollView scroll bars", () => {
+	/** `count` rows of `width` columns, each its index and then letters. */
+	function wideRows(count: number, width: number): TextBlock[] {
+		const letters = "abcdefghijklmnopqrstuvwxyz";
+		return Array.from({ length: count }, (_, index) => text(`${index}${letters}`.slice(0, width), { width }));
+	}
+
+	it("takes the last row for a bar across while the content is wider than the view, and shows one row less", () => {
+		const { document, render, buffer } = createDocument(10, 4);
+		const view = scrollView({ height: 4, overflowX: "auto" }, ...wideRows(2, 18));
+		document.root.append(view);
+		assert.deepStrictEqual(render(), ["0abcdefgh", "1abcdefgh", "", "━━━━━────"]);
+		assert.deepStrictEqual([view.scrollWidth, view.clientWidth, view.clientHeight], [18, 9, 3]);
+		const [thumb, track] = [buffer().fg[3 * 10], buffer().fg[3 * 10 + 8]];
+		assert.deepStrictEqual([thumb, track], [cellColor(indexedColor(7)), cellColor(indexedColor(8))]);
+		view.scrollLeft = 9;
+		assert.deepStrictEqual(render(), ["ijklmnopq", "ijklmnopq", "", "────━━━━━"]);
+
+		view.replaceChildren(...wideRows(2, 9));
+		assert.deepStrictEqual(render(), ["0abcdefgh", "1abcdefgh", "", ""]);
+		assert.strictEqual(view.clientHeight, 4);
+		view.replaceChildren(...wideRows(2, 18));
+		view.style.overflowX = "hidden";
+		assert.deepStrictEqual(render(), ["0abcdefgh", "1abcdefgh", "", ""]);
+		assert.strictEqual(view.clientHeight, 4);
+		Object.assign(view.style, { overflowX: "auto", scrollbarWidth: "none" });
+		assert.deepStrictEqual(render(), ["0abcdefghi", "1abcdefghi", "", ""]);
+		assert.strictEqual(view.clientHeight, 4);
+	});
+
+	it("leaves the corner blank where the bars meet, and lets the content scroll a row further down", () => {
+		const { document, render } = createDocument(10, 4);
+		const rows = wideRows(6, 18);
+		const view = scrollView({ height: 4, overflowX: "auto" }, ...rows);
+		document.root.append(view);
+		assert.deepStrictEqual(render(), ["0abcdefgh┃", "1abcdefgh┃", "2abcdefgh│", "━━━━━────"]);
+		assert.deepStrictEqual([hitTest(document, 1, 2)?.element, hitTest(document, 1, 3)?.element], [rows[2], view]);
+		view.scrollTop = 9;
+		assert.deepStrictEqual(render(), ["3abcdefgh│", "4abcdefgh┃", "5abcdefgh┃", "━━━━━────"]);
+		assert.strictEqual(view.scrollTop, 3);
+	});
+
+	it("draws a thin bar's thumb across the bottom border in its color, bold, and takes no row for it", () => {
+		const { document, render, buffer } = createDocument(10, 5);
+		const style = { height: 5, borderStyle: "rounded", borderColor: indexedColor(4) } as const;
+		const view = scrollView({ ...style, overflowX: "auto", scrollbarWidth: "thin" }, ...wideRows(2, 16));
+		document.root.append(view);
+		const shown = ["╭────────╮", "│0abcdefg│", "│1abcdefg│", "│        │", "╰━━━━────╯"];
+		assert.deepStrictEqual(render(), shown);
+		assert.deepStrictEqual([view.scrollWidth, view.clientWidth, view.clientHeight], [16, 8, 3]);
+		const thumb = 4 * 10 + 1;
+		assert.deepStrictEqual([buffer().fg[thumb], buffer().attrs[thumb]], [cellColor(indexedColor(4)), CellAttr.Bold]);
+		view.style.borderBottomColor = indexedColor(2);
+		render();
+		assert.strictEqual(buffer().fg[thumb], cellColor(indexedColor(2)));
+		view.scrollLeft = 8;
+		assert.deepStrictEqual(render()[4], "╰────━━━━╯");
+	});
+
+	it("draws no bar, and keeps no column for one, down a view whose overflowY is hidden", () => {
+		const { document, render } = createDocument(6, 3);
+		const view = scrollView({ flexGrow: 1, flexBasis: 0, overflowY: "hidden" }, ...wideRows(9, 6));
+		document.root.append(view);
+		assert.deepStrictEqual(render(), ["0abcde", "1abcde", "2abcde"]);
+		assert.strictEqual(view.clientWidth, 6);
+		view.style.scrollbarWidth = "thin";
+		assert.deepStrictEqual(render(), ["0abcde", "1abcde", "2abcde"]);
+	});
+
+	it("drags the thumb of a bar across, draws it solid while it is dragged, and jumps to a press on the track", () => {
+		const { document, render } = createDocument(10, 4);
+		const view = scrollView({ flexGrow: 1, flexBasis: 0, overflowX: "auto" }, ...wideRows(2, 18));
+		shownPopover(document, 10, 3, view);
+		const pointer = new DocumentPointer(document);
+		assert.deepStrictEqual(render().slice(0, 3), ["0abcdefgh", "1abcdefgh", "━━━━━────"]);
+		pointer.handle(input("press", 1, 2), false);
+		assert.deepStrictEqual(render()[2], "█████────");
+		pointer.handle(input("drag", 5, 2), false);
+		assert.strictEqual(view.scrollLeft, 9);
+		assert.deepStrictEqual(render().slice(0, 3), ["ijklmnopq", "ijklmnopq", "────█████"]);
+		pointer.handle(input("release", 5, 2), false);
+		assert.deepStrictEqual(render()[2], "────━━━━━");
+
+		pointer.handle(input("press", 1, 2), false);
+		pointer.handle(input("release", 1, 2), false);
+		assert.strictEqual(view.scrollLeft, 0);
+	});
+
+	it("drags a thin thumb drawn across the content's last row, and leaves the rest of the row to the content", () => {
+		const { document, render } = createDocument(10, 4);
+		const rows = wideRows(3, 20);
+		const view = scrollView({ flexGrow: 1, flexBasis: 0, overflowX: "auto", scrollbarWidth: "thin" }, ...rows);
+		shownPopover(document, 10, 3, view);
+		const pointer = new DocumentPointer(document);
+		const pressed: unknown[] = [];
+		view.addEventListener("pointerdown", (event) => pressed.push(event.target));
+		assert.deepStrictEqual(render().slice(0, 3), ["0abcdefghi", "1abcdefghi", "━━━━━efghi"]);
+		pointer.handle(input("press", 2, 2), false);
+		pointer.handle(input("drag", 7, 2), false);
+		pointer.handle(input("release", 7, 2), false);
+		assert.strictEqual(view.scrollLeft, 10);
+		assert.deepStrictEqual(render().slice(0, 3), ["jklmnopqrs", "jklmnopqrs", "jklmn━━━━━"]);
+		assert.deepStrictEqual(pressed, [view]);
+
+		pointer.handle(input("press", 2, 2), false);
+		pointer.handle(input("release", 2, 2), false);
+		assert.deepStrictEqual([view.scrollLeft, pressed], [10, [view, rows[2]]]);
 	});
 });

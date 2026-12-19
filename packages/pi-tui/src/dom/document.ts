@@ -41,7 +41,7 @@ import {
 	screenRect,
 	withStandaloneLayout,
 } from "./layout.ts";
-import { cellLine, paintScrollbar } from "./scrollbar.ts";
+import { cellLine, paintScrollbars } from "./scrollbar.ts";
 import { inDocumentFrame, TextSweep, textSweepSymbol, withTemporaryText } from "./text.ts";
 
 export interface DocumentHost {
@@ -276,7 +276,7 @@ function paintElement(element: Element, rect: Rect, clip: Rect, bound: Rect, fra
 		if (shows) paintBorder(style, rect, clip, buffer);
 		forEachVisibleChild(element, rect, clip, bound, paintElement, frame);
 		if (shows && element instanceof ScrollView) {
-			paintScrollbar(element, rect, clip, buffer, element[scrollMetricsSymbol].dragged);
+			paintScrollbars(element, rect, clip, buffer, element[scrollMetricsSymbol].dragged);
 		}
 		if (covered) fadeOver(buffer, covered, Math.max(0, opacity));
 	} else if (shows) {
