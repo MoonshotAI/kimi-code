@@ -152,6 +152,7 @@ async function main() {
   const report = {
     version: pkg.version, previous: values.previous, bundle: digest(entry), source: values.registry ? 'registry' : 'tarball',
     policy: values.policy, platform: process.platform, arch: process.arch, node: process.version,
+    run: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT, sha: process.env.GITHUB_SHA,
     npm: JSON.parse(readFileSync(join(dirname(npm), '..', 'package.json'), 'utf8')).version, rows,
   };
   for (const migration of [false, true]) {
@@ -160,6 +161,7 @@ async function main() {
     try {
       await observe(row, npm, spec, report, values.policy);
     } catch (error) {
+      row.status = 'incomplete';
       row.error = error.code ?? error.name;
       console.error(`${row.stage}: ${error.message.split('\n')[0]}`);
     }
@@ -171,6 +173,7 @@ async function main() {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, ['### npm command resolution', ...lines, ''].join('\n'));
   }
   process.exitCode = observationExitCode(report);
+  if (process.exitCode === 2) console.warn('::warning::The new bin works, but PATH still selects the old kimi command');
 }
 
 export function observationExitCode({ npm, policy, rows }) {

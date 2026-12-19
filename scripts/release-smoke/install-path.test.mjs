@@ -66,8 +66,15 @@ await test('the observation reuses the Linux nightly artifact and stays out of t
   const probe = steps.find(step => step.id === 'npm-command');
   assert.match(probe.if, /inputs.id == 'linux'/);
   assert.equal(probe['continue-on-error'], true);
-  assert.match(probe.run, /--entry "\$TESTKIT_CLI_ENTRY"/);
-  assert.match(probe.run, /--tarball .*kimi-cli\/pack/);
-  assert.doesNotMatch(probe.run, /dangerously-allow|--policy|e2e-results/);
+  const ci = parse(readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8'));
+  assert.equal(probe.run, 'bash scripts/release-smoke/observe-npm.sh');
+  const pr = ci.jobs.build.steps.find(step => step.run?.includes(probe.run));
+  assert.equal(pr.if, "github.event_name == 'pull_request'");
+  assert.equal(pr['continue-on-error'], true);
+  assert.match(pr.run, /git diff .*HEAD\^ HEAD/);
+  const observer = readFileSync(new URL('./observe-npm.sh', import.meta.url), 'utf8');
+  assert.match(observer, /TESTKIT_CLI_ENTRY/);
+  assert.match(observer, /--tarball/);
+  assert.doesNotMatch(observer, /dangerously-allow|--policy|e2e-results/);
   assert.equal(steps.some(step => step.with?.path?.endsWith('/cli-command.json')), true);
 });

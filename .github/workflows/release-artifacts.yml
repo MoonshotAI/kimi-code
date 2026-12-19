@@ -95,14 +95,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 4
         shell: bash
-        run: |
-          set -euo pipefail
-          npm install --prefix "$RUNNER_TEMP/cli-npm12" --ignore-scripts --no-audit --no-fund npm@12.2.3
-          node --import tsx scripts/release-smoke/install-path.mjs \
-            --npm "$RUNNER_TEMP/cli-npm12/node_modules/npm/bin/npm-cli.js" \
-            --entry "$TESTKIT_CLI_ENTRY" \
-            --tarball "$RUNNER_TEMP"/kimi-cli/pack/*.tgz \
-            --results "$RUNNER_TEMP/cli-command.json"
+        run: bash scripts/release-smoke/observe-npm.sh
       - name: Save npm command observations separately from the artifact scorecard
         if: ${{ !cancelled() && inputs.id == 'linux' && steps.npm-command.outcome != 'skipped' }}
         continue-on-error: true
