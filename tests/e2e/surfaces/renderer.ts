@@ -98,6 +98,7 @@ const MENU_BUTTON = 'button[aria-haspopup="menu"]';
 const TO_BACKGROUND = 'To background';
 const SESSION_ID = 'data-session-id';
 const SESSION_TITLE = '.t';
+const SESSION_UNTITLED = 'untitled';
 const UNREAD_MARK = 'session-unread';
 const SESSION_BUSY = 'Loading';
 const PROJECT_ID = 'data-ws-id';
@@ -220,8 +221,8 @@ const MANUALLY_STOPPED = 'Manually stopped';
 const STOP_MARK_QUIET_MS = 200;
 const CONTINUE = 'Continue';
 const QUEUE_WAITING = /\d+ waiting to send$/;
-const STEER_RECEIPT = /^(?:Unread|Read)$/;
-const SENDING_BUBBLE = '[data-turn-id^="msg_opt_"]';
+const STEER_RECEIPT = '.u-steer-receipt';
+const COMMITTED_BUBBLE = '[data-turn-id]:not([data-turn-id=""], [data-turn-id^="msg_opt_"])';
 const RUNNING_STEER_TIP = 'Messages sent while running now steer into the current turn by default.';
 const QUESTION_MAIN = /^(?:Submit|Next question)$/;
 const QUESTION_STEPS = /^(?:Next question|Back)$/;
@@ -576,11 +577,13 @@ export async function readSidebar(sidebar: Locator): Promise<SessionRowReading[]
         [...element.querySelectorAll(`[${selectors.id}]`)].map((row) => ({
           id: row.getAttribute(selectors.id) ?? '',
           ...(row.classList.contains('on') ? { active: true } : {}),
-          title: (row.querySelector(selectors.title)?.textContent ?? '').trim(),
+          title: row.querySelector(selectors.title)?.classList.contains(selectors.untitled) === true
+            ? ''
+            : (row.querySelector(selectors.title)?.textContent ?? '').trim(),
         })),
       );
     },
-    { id: SESSION_ID, title: SESSION_TITLE },
+    { id: SESSION_ID, title: SESSION_TITLE, untitled: SESSION_UNTITLED },
   );
   if (read === undefined) return undefined;
   const byId = new Map<string, SessionRowReading>();
@@ -1008,18 +1011,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.press('steer()', 'the message input', this.composer());
     await this.page.keyboard.type(text);
     await this.page.keyboard.press('Enter');
-    this.steered.push(text);
-    const reached = async (): Promise<boolean> => {
-      const message = this.userMessages(latest + 1, text).last();
-      if ((await message.count()) === 0 || (await this.queuedMessage(text).count()) > 0) return false;
-      const receipt = message.getByRole('status').and(this.page.locator(SHOWN)).filter({ hasText: STEER_RECEIPT });
-      const continuation = message.locator('xpath=following-sibling::*[@role="listitem"]');
-      if ((await receipt.count()) > 0 || (await continuation.count()) > 0) return true;
-      return (await message.locator(SENDING_BUBBLE).count()) === 0 && (await message.locator('.u-steer-receipt').count()) === 0;
-    };
-    if ((await this.settle(`the message ${JSON.stringify(text)} to reach the running turn`, reached)) === 'over') {
-      throw new Error(`steer() did not see ${JSON.stringify(text)} reach the turn before it ended.\n${await this.describe()}`);
-    }
+    await this.waitForSteer('steer()', latest, text);
   }
 
   async expectComposerLayout(): Promise<void> {
@@ -1407,16 +1399,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const latest = await this.latestUserPosition();
     await this.press('steerQueued()', 'the message input', this.composer());
     await this.page.keyboard.press('ControlOrMeta+s');
-    this.steered.push(text);
-    const reached = async (): Promise<boolean> => {
-      if (await this.queueShown()) return false;
-      const message = this.userMessages(latest + 1, text).last();
-      if ((await message.count()) === 0) return false;
-      return (await message.locator(`.u-steer-receipt${SHOWN}.is-sending`).count()) === 0;
-    };
-    if ((await this.settle(`the queued message ${JSON.stringify(text)} to reach the running turn`, reached)) === 'over') {
-      throw new Error(`steerQueued() did not see ${JSON.stringify(text)} reach the turn before it ended.\n${await this.describe()}`);
-    }
+    await this.waitForSteer('steerQueued()', latest, text);
   }
 
   approve(options?: ApproveOptions): Promise<void> {
@@ -4045,6 +4028,27 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       .locator(`xpath=./*[@role="listitem" and number(@aria-posinset) >= ${from}]`)
       .filter({ hasNot: this.page.locator(REPLY_LIST) })
       .filter({ has: this.page.getByText(text, { exact: true }) });
+  }
+
+  private async waitForSteer(verb: 'steer()' | 'steerQueued()', latest: number, text: string): Promise<void> {
+    const message = this.userMessages(latest + 1, text).last().filter({ visible: true });
+    const receipt = this.page.getByRole('status')
+      .and(this.page.locator(`${STEER_RECEIPT}:is(.is-accepted, .is-injected)${SHOWN}`))
+      .filter({ hasText: /^(?:Unread|Read)$/ });
+    const confirmed = message.filter({ has: receipt });
+    const committed = message.filter({
+      has: this.page.locator(COMMITTED_BUBBLE).filter({ visible: true }),
+      hasNot: this.page.locator(STEER_RECEIPT),
+    });
+    const delivered = confirmed.or(committed);
+    const reached = async (): Promise<boolean> => {
+      const queued = verb === 'steerQueued()' ? await this.queueShown() : (await this.queuedMessage(text).count()) > 0;
+      return !queued && (await delivered.count()) === 1;
+    };
+    if ((await this.settle(`the message ${JSON.stringify(text)} to reach the running turn`, reached)) === 'over') {
+      throw new Error(`${verb} did not see ${JSON.stringify(text)} reach the turn before it ended.\n${await this.describe()}`);
+    }
+    this.steered.push(text);
   }
 
   private async latestUserPosition(): Promise<number> {

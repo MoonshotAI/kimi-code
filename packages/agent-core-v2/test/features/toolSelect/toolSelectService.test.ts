@@ -7,7 +7,6 @@ import { createLoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
 import { runStepStarting } from '@moonshot-ai/core/hook/loop/run';
 import type { HookImplementerRegistration, HookRegistration } from '@moonshot-ai/core/hook/registry';
 import type { LoopHooks } from '@moonshot-ai/core/loop/contract/hook';
-import { PromptSubmitHookSlot } from '#/agent/loop/promptSubmitHooks';
 import { IEventBus } from '#/app/event/eventBus';
 import type { Event2, Event2Class } from '#/app/event/event2';
 import type { LlmRequest, ModelCapability } from '@moonshot-ai/core/llm/request';
@@ -25,7 +24,6 @@ import {
   type LoopRequestContent,
   type LoopSnapshot,
   type LoopStepTool,
-  type Turn,
 } from '#/agent/loop/loop';
 import { createToolSelectResolver } from '#/features/toolSelect/toolSelectPolicy';
 import { toActiveToolDescriptions } from '#/agent/toolActivation/toolActivationService';
@@ -327,9 +325,6 @@ class FakeLoopService extends StubEffectiveProfileReader implements IAgentLoopSe
 
   async initializeHistory(_entries: readonly Message[]): Promise<void> {}
 
-  readonly hooks: IAgentLoopService['hooks'] = {
-    onBeforeSubmitPrompt: new PromptSubmitHookSlot(),
-  };
   readonly loopHooks = createLoopHookRegistry();
 
   submit(): never {
@@ -386,10 +381,6 @@ class FakeLoopService extends StubEffectiveProfileReader implements IAgentLoopSe
     throw new Error('unused in this suite');
   }
 
-  waitPrompt(): never {
-    throw new Error('unused in this suite');
-  }
-
   notifyClient(): never {
     throw new Error('unused in this suite');
   }
@@ -415,7 +406,7 @@ class FakeLoopService extends StubEffectiveProfileReader implements IAgentLoopSe
 
   readonly tryAcquireHold = () => ({ kind: 'quiescence' as const, dispose: () => {} });
 
-  readonly beginPromptAdmission = () => ({ dispose: () => {} });
+
 
   async settled(): Promise<undefined> {}
 

@@ -36,6 +36,7 @@ import { resolveCommandPath } from '#/utils/process/resolve-command';
 
 import type { CLIOptions } from './options';
 import { resolveAgentProfileSelection } from './agent-selection';
+import { finalizeHeadlessRun } from './headless-exit';
 import { resolveAdditionalDirs, resolveLaunchPaths } from './launch-paths';
 import { createCliTelemetryBootstrap, initializeCliTelemetry } from './telemetry';
 import { detectNativeInstall } from './update/source';
@@ -274,6 +275,13 @@ export async function runShell(
     restoreStty();
     if (tui.exitForegroundTask !== undefined) {
       await tui.exitForegroundTask(exitCode);
+      return;
+    }
+    if (process.platform === 'win32' && exitCode === 0) {
+      process.exitCode = exitCode;
+      await finalizeHeadlessRun(process, [process.stdout, process.stderr], () => exitCode, {
+        drainTimeoutMs: CLI_SHUTDOWN_TIMEOUT_MS,
+      });
       return;
     }
     process.exit(exitCode);

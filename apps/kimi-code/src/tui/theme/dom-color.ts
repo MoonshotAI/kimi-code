@@ -1,9 +1,17 @@
-import type { Color } from '@moonshot-ai/pi-tui';
-import { spansFromAnsi } from '@moonshot-ai/pi-tui/dom';
+import { parseColor } from '@moonshot-ai/pi-tui';
+import { Theme as DocumentTheme } from '@moonshot-ai/pi-tui/dom';
 
-import { currentTheme, type ColorToken } from './theme';
+import type { ColorPalette } from './colors';
+import type { ColorToken } from './theme';
 
-export function themeColor(token: ColorToken): Color | undefined {
-  const [node] = spansFromAnsi(currentTheme.fg(token, 'x'));
-  return node === undefined || typeof node === 'string' ? undefined : node.style.color;
+const documentThemes = new WeakMap<ColorPalette, DocumentTheme>();
+
+export function documentTheme(palette: ColorPalette): DocumentTheme {
+  let theme = documentThemes.get(palette);
+  if (theme === undefined) {
+    const tokens = Object.keys(palette) as ColorToken[];
+    theme = new DocumentTheme(Object.fromEntries(tokens.map((token) => [token, parseColor(palette[token])])));
+    documentThemes.set(palette, theme);
+  }
+  return theme;
 }

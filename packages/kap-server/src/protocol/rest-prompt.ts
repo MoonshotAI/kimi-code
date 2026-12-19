@@ -74,8 +74,10 @@ export const promptListResponseSchema = z.object({
 export type PromptListResponse = z.infer<typeof promptListResponseSchema>;
 
 export const promptSubmitResultSchema = promptItemSchema.extend({
-  accepted_as: z.enum(['turn', 'steer', 'queue']),
-  turn_id: z.string().optional(),
+  status: z.literal('queued').optional(),
+  accepted_as: z.enum(['turn', 'steer', 'queue']).optional(),
+  submitted: z.boolean(),
+  aborted: z.literal(true).optional(),
 });
 export type PromptSubmitResult = z.infer<typeof promptSubmitResultSchema>;
 

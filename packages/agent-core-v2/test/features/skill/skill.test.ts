@@ -53,7 +53,7 @@ describe('AgentSkillService', () => {
     model().script(say('done'));
 
     const launched = await ctx.get(IAgentSkillService).activate({ name: 'commit' });
-    expect(launched.turn_id).toBe(0);
+    expect(launched.prompt_id).toBeTruthy();
     await ctx.untilTurnEnd();
 
     const activation = ctx.context.history().find((m) => m.origin?.kind === 'skill_activation');
@@ -338,13 +338,13 @@ describe('AgentSkillService busy delivery (harness)', () => {
     const busyPromise = ctx.get(IAgentSkillService).activate({ name: 'tower', args: 'mission-1' });
     firstTurn.release();
     const busyResult = await busyPromise;
-    expect(busyResult.turn_id).toBe(1);
+    expect(busyResult.prompt_id).toBeTruthy();
 
     await promptPromise;
     await ctx.get(IAgentLoopService).settled();
 
     const idleResult = await ctx.get(IAgentSkillService).activate({ name: 'tower', args: 'mission-2' });
-    expect(idleResult.turn_id).toBe(2);
+    expect(idleResult.prompt_id).toBeTruthy();
     await ctx.get(IAgentLoopService).settled();
     expect(model().requests()).toHaveLength(3);
 

@@ -1,12 +1,21 @@
 import { TextSelection } from "./alt-screen-selection.ts";
+import type { TerminalColorMode } from "./colors.ts";
 import { applyEscapeCodes, type ParsedLine, type Pen, parseAnsiLine } from "./dom/ansi-line.ts";
 import { CellBuffer, CONTINUATION, SPACE } from "./dom/cell-buffer.ts";
-import { endDocumentFrame, paintTopLayer, paintTree, TuiDocument, topLayerRects } from "./dom/document.ts";
-import type { Element, Rect } from "./dom/element.ts";
+import { Dialog } from "./dom/dialog.ts";
+import {
+	endDocumentFrame,
+	paintTopLayer,
+	paintTree,
+	setTerminalColors,
+	TuiDocument,
+	topLayerRects,
+} from "./dom/document.ts";
+import { type Element, type Rect, topLayerOf } from "./dom/element.ts";
 import { FramePresenter } from "./dom/frame-presenter.ts";
 import { type FrameLayer, type ImagePlacement, placeImageLine, uncoveredImages } from "./dom/image-placement.ts";
 import { LegacyComponentBridge } from "./dom/legacy-bridge.ts";
-import { DocumentPointer } from "./dom/pointer.ts";
+import { DocumentPointer, type PointerRoute } from "./dom/pointer.ts";
 import { type ElementPoint, ElementSelectionModel } from "./dom/selection.ts";
 import {
 	getScrollbarPaint,
@@ -17,7 +26,8 @@ import {
 	type ScrollbarPaint,
 	scrollbarGlyph,
 } from "./layout.ts";
-import { isImageLine } from "./terminal-image.ts";
+import type { TerminalColors } from "./terminal-colors.ts";
+import { getTerminalColorMode, isImageLine } from "./terminal-image.ts";
 import type { Terminal } from "./terminal.ts";
 import { type Component, CURSOR_MARKER, type ScreenPatch, type TuiMouseEvent, type TuiStopOptions } from "./tui.ts";
 import {
@@ -28,16 +38,23 @@ import {
 } from "./tui-alt-screen.ts";
 import { ansiCodeLength } from "./utils.ts";
 
-export type TuiDomScreenOptions = Pick<
-	TuiAltScreenOptions,
-	| "openUrl"
-	| "refocusMouseGuardMs"
-	| "copyOnSelect"
-	| "wheelScrollLines"
-	| "onRightClickPaste"
-	| "scrollToEndIndicator"
-	| "copySelection"
->;
+export interface TuiDomScreenOptions
+	extends Pick<
+		TuiAltScreenOptions,
+		| "openUrl"
+		| "refocusMouseGuardMs"
+		| "copyOnSelect"
+		| "wheelScrollLines"
+		| "onRightClickPaste"
+		| "scrollToEndIndicator"
+		| "copySelection"
+	> {
+	/** The colors the terminal shows, which colors are written down to. Defaults to what the environment reports. */
+	colorMode?: TerminalColorMode;
+}
+
+/** How long a terminal has to report its colors before frames are painted without the ones it has not reported. */
+const TERMINAL_COLORS_TIMEOUT_MS = 1000;
 
 class StyleCodes {
 	private readonly codes: string;
@@ -105,14 +122,15 @@ class FrameCache<T> {
  * The component tree the TUI itself holds - the layout root, or its children inside a scrolling viewport - is
  * projected onto elements of the document, which lay it out into the frame TuiAltScreen lays out for the same tree.
  * Everything else works as in TuiAltScreen, on that frame, except text selection: it selects the text of the elements,
- * as a browser selects the text of a page. Each frame paints the rows of the components, then the document's own
- * elements over them, then the scroll bars, search highlights and selection, then the jump-to-end label and overlays,
- * then the document's top layer, and the flash messages over all of them. Pointer events over the top layer go to the
- * document; the others go to the components as in TuiAltScreen.
+ * as a browser selects the text of a page, and of a dialog. Each frame paints the rows of the components, then the
+ * document's own elements over them, then the scroll bars, search highlights and selection, then the jump-to-end label
+ * and overlays, then the document's top layer, with the selection in a dialog right over the dialog, and the flash
+ * messages over all of them. Pointer events over the top layer go to the document; the others go to the components as
+ * in TuiAltScreen.
  */
 export class TuiDomScreen extends AltScreenTuiBase {
 	readonly document: TuiDocument;
-	private readonly presenter = new FramePresenter();
+	private readonly presenter: FramePresenter;
 	private readonly bridge = new LegacyComponentBridge({ requestViewRender: () => this.requestViewRender() });
 	private buffer: CellBuffer | undefined;
 	private previousBuffer: CellBuffer | undefined;
@@ -130,7 +148,9 @@ export class TuiDomScreen extends AltScreenTuiBase {
 
 	constructor(terminal: Terminal, options: TuiDomScreenOptions = {}) {
 		super(terminal, undefined, undefined, options);
+		this.presenter = new FramePresenter(options.colorMode ?? getTerminalColorMode());
 		this.document = new TuiDocument({ requestRender: () => this.requestRender() });
+		this.onTerminalColorSchemeChange(() => this.queryDocumentColors());
 		this.selectionModel = new ElementSelectionModel(this.document, () => this.buffer);
 		this.textSelection = new TextSelection(this.selectionModel);
 		this.pointer = new DocumentPointer(this.document);
@@ -144,8 +164,16 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		return this.bridge.elementOf(component);
 	}
 
-	protected override handleDocumentPointer(event: TuiMouseEvent, hostBusy: boolean): boolean {
-		if (event.type === "click") return false;
+	/** Closes the open modal dialogs first, top one first: they make the page inert, and the search is for the page. */
+	override openSearch(query?: string): void {
+		for (const element of topLayerOf(this.document.root).toReversed()) {
+			if (element instanceof Dialog) element.close();
+		}
+		super.openSearch(query);
+	}
+
+	protected override handleDocumentPointer(event: TuiMouseEvent, hostBusy: boolean): PointerRoute {
+		if (event.type === "click") return "host";
 		return this.pointer.handle(
 			{
 				type: event.type,
@@ -163,6 +191,17 @@ export class TuiDomScreen extends AltScreenTuiBase {
 
 	protected override pointerLeftTerminal(): void {
 		this.pointer.leave();
+	}
+
+	protected override afterTerminalStart(): void {
+		super.afterTerminalStart();
+		this.queryDocumentColors();
+	}
+
+	/** Asks the terminal for the colors that colors with an opacity are mixed with. */
+	private queryDocumentColors(): void {
+		const update = (colors: TerminalColors) => setTerminalColors(this.document, colors);
+		void this.queryTerminalColors({ timeoutMs: TERMINAL_COLORS_TIMEOUT_MS, onLateReply: update }).then(update);
 	}
 
 	protected override beforeTerminalStop(options: TuiStopOptions): void {
@@ -223,12 +262,16 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		moveRowsUp(buffer, contentOffset);
 		this.highlightSearchCells(buffer, frame.searchHighlights);
 		const selected = this.textSelection.range();
-		if (selected) this.selectionModel.highlight(selected, buffer, contentOffset);
+		const selectedLayer = selected && this.selectionModel.layerOf(selected);
+		if (selected && !selectedLayer) this.selectionModel.highlight(selected, buffer, contentOffset);
 		const layers: FrameLayer[] = [{ images: contentImages, boxes: [] }];
 		if (frame.scrollToEndIndicator) this.drawPatch(buffer, frame.scrollToEndIndicator);
 		for (const overlay of frame.overlays) layers.push(this.drawPatch(buffer, overlay));
-		const popovers = topLayerRects(this.document, contentOffset).map(({ rect }) => rect);
-		const topLayerCursor = paintTopLayer(this.document, buffer, contentOffset, layers);
+		const screen = { x: 0, y: 0, width, height };
+		const popovers = topLayerRects(this.document, contentOffset).map(({ rect, modal }) => (modal ? screen : rect));
+		const topLayerCursor = paintTopLayer(this.document, buffer, contentOffset, layers, (element) => {
+			if (selected && element === selectedLayer) this.selectionModel.highlight(selected, buffer, contentOffset);
+		});
 		endDocumentFrame(this.document);
 		for (const flash of frame.flashes) this.drawPatch(buffer, flash);
 		const images = uncoveredImages(layers);

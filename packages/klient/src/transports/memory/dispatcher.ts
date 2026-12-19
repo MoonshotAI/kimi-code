@@ -19,7 +19,7 @@ import {
 } from '@moonshot-ai/agent-core-v2/human/interaction/interaction';
 import { interactions } from '@moonshot-ai/agent-core-v2/human/interaction/facade';
 import { IAgentLoopService, type LoopNotifyMessage, type PromptPayload } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
-import { CoreLoopEvent, lastUserMessage } from '@moonshot-ai/agent-core-v2/agent/loop/coreLoopEvent';
+import { CoreLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/coreLoopEvent';
 import { subscribeLegacyTurnEvents } from '@moonshot-ai/agent-core-v2/agent/loop/legacyTurnEventProjector';
 import type { LlmRequestContent, LlmRequestModel, LlmRequestProfile } from '@moonshot-ai/core/llm/request';
 import type { InitializedLlmRequestPart } from '@moonshot-ai/core/llm/requester';
@@ -38,6 +38,11 @@ import type {
 } from '@moonshot-ai/agent-core-v2/features/skill/skill';
 import { IAgentSkillService } from '@moonshot-ai/agent-core-v2/features/skill/skillService';
 import { IEventBus } from '@moonshot-ai/agent-core-v2/app/event/eventBus';
+import { recordPromptVisibility } from '@moonshot-ai/agent-core-v2/session/sessionMetadata/promptMetadata';
+import { ISessionMetadata } from '@moonshot-ai/agent-core-v2/session/sessionMetadata/sessionMetadata';
+import { ISessionContext } from '@moonshot-ai/agent-core-v2/session/sessionContext/sessionContext';
+import { IBootstrapService } from '@moonshot-ai/agent-core-v2/app/bootstrap/bootstrap';
+import { visibilityClientKind } from '@moonshot-ai/agent-core-v2/app/clientKind/clientKind';
 import type {
   FileMeta,
   GetResult,
@@ -200,12 +205,56 @@ type LegacyPromptWithSkillsInput = Omit<PromptWithSkillsInput, 'input'> & {
   readonly input: readonly LegacyContentPart[];
 };
 
+interface SkillSubmission {
+  readonly promptId?: string;
+  readonly controller: AbortController;
+}
+
+const skillSubmissionsByLoop = new WeakMap<object, Set<SkillSubmission>>();
+
+function skillSubmissionsOf(agent: IAgentScopeHandle): Set<SkillSubmission> {
+  const loop = agent.accessor.get(IAgentLoopService);
+  let submissions = skillSubmissionsByLoop.get(loop);
+  if (submissions === undefined) {
+    submissions = new Set();
+    skillSubmissionsByLoop.set(loop, submissions);
+  }
+  return submissions;
+}
+
+async function trackSkillSubmission<T>(
+  agent: IAgentScopeHandle,
+  promptId: string | undefined,
+  submit: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const submissions = skillSubmissionsOf(agent);
+  const submission: SkillSubmission = { promptId, controller: new AbortController() };
+  submissions.add(submission);
+  try {
+    return await submit(submission.controller.signal);
+  } finally {
+    submissions.delete(submission);
+  }
+}
+
+function stopSkillSubmission(agent: IAgentScopeHandle, promptId?: string): boolean {
+  for (const submission of skillSubmissionsOf(agent)) {
+    if (submission.controller.signal.aborted) continue;
+    if (promptId !== undefined && submission.promptId !== promptId) continue;
+    submission.controller.abort();
+    return true;
+  }
+  return false;
+}
+
 function agentSkillServiceView(agent: IAgentScopeHandle): Record<string, unknown> {
   const skill = agent.accessor.get(IAgentSkillService);
   return {
-    activate: (input: SkillActivationInput) => skill.activate(input),
+    activate: (input: SkillActivationInput) =>
+      trackSkillSubmission(agent, input.promptId, (signal) => skill.activate(input, { signal })),
     promptWithSkills: (input: LegacyPromptWithSkillsInput) =>
-      skill.promptWithSkills({ ...input, input: input.input.map(toCorePart) }),
+      trackSkillSubmission(agent, input.promptId, (signal) =>
+        skill.promptWithSkills({ ...input, input: input.input.map(toCorePart) }, { signal })),
     recordModelToolActivation: (origin: SkillActivationOrigin) => {
       skill.recordModelToolActivation(origin);
     },
@@ -215,8 +264,32 @@ function agentSkillServiceView(agent: IAgentScopeHandle): Record<string, unknown
 function agentLoopServiceView(agent: IAgentScopeHandle): Record<string, unknown> {
   const loop = agent.accessor.get(IAgentLoopService);
   return {
-    submit: (input: LegacyPromptPayload) =>
-      loop.submit({ ...input, input: input.input.map(toCorePart) }),
+    submit: (input: LegacyPromptPayload) => {
+      if (input.rejectIfBusy === true && !loop.canDispatchImmediately()) {
+        throw new Error2(ErrorCodes.TURN_AGENT_BUSY, 'another turn is already in progress');
+      }
+      const result = loop.submit({
+        role: 'user',
+        content: input.input.map(toCorePart),
+        attributes: {
+          origin: { kind: 'user' },
+          ...(input.promptId === undefined ? {} : { promptId: input.promptId }),
+        },
+      });
+      if (agentContextOf(agent).agentId === MAIN_AGENT_ID) {
+        void recordPromptVisibility({
+          metadata: agent.accessor.get(ISessionMetadata),
+          eventService: agent.accessor.get(IEventService),
+          sessionId: agent.accessor.get(ISessionContext).sessionId,
+          clientKind: visibilityClientKind(agent.accessor.get(IBootstrapService).clientKind),
+        });
+      }
+      return {
+        prompt_id: result.id,
+        submitted: true as const,
+        accepted_as: result.acceptedAs,
+      };
+    },
     notifyClient: (input: LegacySteerEntry) =>
       loop.notifyClient({
         ...input,
@@ -231,10 +304,15 @@ function agentLoopServiceView(agent: IAgentScopeHandle): Record<string, unknown>
           request_id: snapshot.activeRequestId,
         });
       }
-      loop.cancel(turnId === undefined ? undefined : { turnId });
+      if (loop.cancel(turnId === undefined ? undefined : { turnId }) || turnId !== undefined) return;
+      stopSkillSubmission(agent);
     },
     cancelPrompt: (promptId: string) => {
-      loop.cancel({ promptId });
+      try {
+        loop.cancel({ promptId });
+      } catch (error) {
+        if (!(error instanceof Error2) || error.code !== ErrorCodes.PROMPT_NOT_FOUND || !stopSkillSubmission(agent, promptId)) throw error;
+      }
     },
   };
 }
@@ -396,7 +474,6 @@ export function createMemoryDispatcher(root: ScopeLike): MemoryDispatcher {
       const loop = agent.accessor.get(IAgentLoopService) as IAgentLoopService | undefined;
       const legacy = subscribeLegacyTurnEvents(bus, {
         agentId: agent.id,
-        fallbackMessage: () => (loop === undefined ? undefined : lastUserMessage(loop.rawHistory())),
         isTurnEnding: () => loop?.snapshot().turn?.ending === true,
         snapshot: () => loop?.snapshot(),
         onEvent: (event) => {

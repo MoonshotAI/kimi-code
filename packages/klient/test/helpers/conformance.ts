@@ -14,6 +14,7 @@ import { IFeatureManager } from '@moonshot-ai/agent-core-v2/app/feature/featureM
 import { getLiveSessionById } from '@moonshot-ai/agent-core-v2/app/sessionManager/sessionLookup';
 import { ITelemetryService } from '@moonshot-ai/agent-core-v2/app/telemetry/telemetry';
 import { IAgentLoopService } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
+import { ISessionSkillCatalog } from '@moonshot-ai/agent-core-v2/features/skill/session/skillCatalog';
 import { IAgentLifecycleService } from '@moonshot-ai/agent-core-v2/session/agentLifecycle/agentLifecycle';
 import { IWireService } from '@moonshot-ai/agent-core-v2/wire/wire';
 import { streamLlmRequest } from '@moonshot-ai/core/llm/stream';
@@ -45,6 +46,17 @@ export interface KlientConformanceTarget {
   readonly call: KlientChannel['call'];
   readonly stream: KlientChannel['stream'];
   cleanup(): Promise<void>;
+}
+
+async function createConfSkillWorkDir(prefix: string): Promise<string> {
+  const workDir = await mkdtemp(join(tmpdir(), prefix));
+  const skillDir = join(workDir, '.kimi-code', 'skills', 'conf-skill');
+  await mkdir(skillDir, { recursive: true });
+  await writeFile(
+    join(skillDir, 'SKILL.md'),
+    '---\nname: conf-skill\ndescription: conformance fixture skill\n---\n\n# Conf body\n',
+  );
+  return workDir;
 }
 
 async function waitFor(predicate: () => boolean, timeoutMs: number): Promise<void> {
@@ -297,6 +309,50 @@ export function defineKlientConformance(
       }
     });
 
+    it('stops a skill prompt by prompt id while the session skill catalog is still loading without queueing it', async () => {
+      const workDir = await createConfSkillWorkDir('klient-conf-skill-cancel-');
+      try {
+        const created = await target.klient.global.sessions.create({ workDir });
+        try {
+          const agent = target.klient.session(created.id).agent('main');
+          await agent.getContext();
+          const live = getLiveSessionById(target.app.accessor, created.id)!;
+          const catalog = live.accessor.get(ISessionSkillCatalog);
+          await catalog.ready;
+          const loaded = catalog.ready;
+          const entered = deferred();
+          const release = deferred();
+          Object.defineProperty(catalog, 'ready', {
+            get: () => {
+              entered.resolve();
+              return release.promise;
+            },
+            configurable: true,
+          });
+          try {
+            const launching = agent.promptWithSkills({
+              input: [{ type: 'text', text: 'Run the fixture skill.' }],
+              skills: [{ name: 'conf-skill' }],
+              promptId: 'conf-skill-cancelled',
+            });
+            await entered.promise;
+            await agent.cancel({ promptId: 'conf-skill-cancelled' });
+            release.resolve();
+            await expect(launching).rejects.toThrow();
+            const loop = live.accessor.get(IAgentLifecycleService).handleOf('main')!.accessor.get(IAgentLoopService);
+            expect(loop.promptSnapshot('conf-skill-cancelled')).toBeUndefined();
+          } finally {
+            release.resolve();
+            Object.defineProperty(catalog, 'ready', { value: loaded, configurable: true, writable: true });
+          }
+        } finally {
+          await target.klient.session(created.id).close();
+        }
+      } finally {
+        await rm(workDir, { recursive: true, force: true });
+      }
+    });
+
     it('promptWithSkills submits skills, args, and steerIfActive on every transport', async () => {
       const workDir = await mkdtemp(join(tmpdir(), 'klient-conf-skill-submit-'));
       try {
@@ -321,24 +377,27 @@ export function defineKlientConformance(
             skills: [{ name: 'conf-skill', args: 'src/app.ts' }],
             steerIfActive: true,
           });
-          expect(launched).toMatchObject({ turn_id: 0, state: 'running' });
+          expect(launched).toMatchObject({ state: 'running', steered: false });
+          expect(launched).not.toHaveProperty('turn_id');
           expect(launched.prompt_id.length).toBeGreaterThan(0);
           expect(launched.created_at.length).toBeGreaterThan(0);
 
-          const { history } = await agent.getContext();
-          const bundled = history.find(
-            (message) => message.role === 'user' && message.origin?.kind === 'user',
-          );
-          expect(bundled?.origin).toMatchObject({
-            kind: 'user',
-            skillActivations: [{ skillName: 'conf-skill', skillArgs: 'src/app.ts' }],
+          await vi.waitFor(async () => {
+            const { history } = await agent.getContext();
+            const bundled = history.find(
+              (message) => message.role === 'user' && message.origin?.kind === 'user',
+            );
+            expect(bundled?.origin).toMatchObject({
+              kind: 'user',
+              skillActivations: [{ skillName: 'conf-skill', skillArgs: 'src/app.ts' }],
+            });
+            const texts = bundled?.content
+              .filter((part) => part.type === 'text')
+              .map((part) => part.text);
+            expect(texts?.[0]).toContain('# Conf body');
+            expect(texts?.[0]).toContain('ARGUMENTS: src/app.ts');
+            expect(texts?.[1]).toBe('Run the fixture skill.');
           });
-          const texts = bundled?.content
-            .filter((part) => part.type === 'text')
-            .map((part) => part.text);
-          expect(texts?.[0]).toContain('# Conf body');
-          expect(texts?.[0]).toContain('ARGUMENTS: src/app.ts');
-          expect(texts?.[1]).toBe('Run the fixture skill.');
         } finally {
           await target.klient.session(created.id).close();
         }
@@ -1135,10 +1194,13 @@ export function defineKlientConformance(
       const loop = lifecycle.handleOf(agentId)!.accessor.get(IAgentLoopService);
       const entered = deferred();
       const release = deferred();
-      const hold = loop.hooks.onBeforeSubmitPrompt.register('hold-test-prompt', async (_context, next) => {
-        entered.resolve();
-        await release.promise;
-        await next();
+      const hold = loop.addLoopHook({
+        id: 'hold-test-prompt',
+        point: 'turn.starting',
+        hook: async () => {
+          entered.resolve();
+          await release.promise;
+        },
       });
       const first = agent.prompt({ input: [{ type: 'text', text: 'Start a turn.' }] });
       try {
@@ -1147,9 +1209,7 @@ export function defineKlientConformance(
           input: [{ type: 'text', text: 'Reject this while active.' }],
           rejectIfBusy: true,
         })).rejects.toMatchObject({ code: 40001, details: { code: 'turn.agent_busy' } });
-        expect(loop.snapshot().queue).toMatchObject([
-          { role: 'user', content: [{ type: 'text', text: 'Start a turn.' }] },
-        ]);
+        expect(loop.canDispatchImmediately()).toBe(false);
       } finally {
         hold.dispose();
         release.resolve();
@@ -1172,12 +1232,13 @@ export function defineKlientConformance(
           input: [{ type: 'text', text: 'first' }],
           promptId: 'submission-1',
         });
-        expect(first).toEqual({ turn_id: 0 });
+        expect(first).toEqual({ prompt_id: 'submission-1', submitted: true, accepted_as: 'turn' });
         const second = await agent.prompt({
           input: [{ type: 'text', text: 'duplicate' }],
           promptId: 'submission-1',
         });
-        expect(second === undefined || typeof second.turn_id === 'number').toBe(true);
+        expect(second.submitted).toBe(true);
+        expect(typeof second.prompt_id).toBe('string');
       } finally {
         await target.klient.session(created.id).close();
       }

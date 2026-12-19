@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 
 import {
+  CoreLoopEvent,
   IAgentCronService,
   IAgentGoalService,
   IAgentLifecycleService,
@@ -32,7 +33,6 @@ import {
   reloadOnStale,
   ErrorCodes,
   isError2,
-  lastUserMessage,
   resumeSessionById,
   parseAgentFileText,
   resolveAgentPath,
@@ -630,7 +630,6 @@ async function runNativeTurn(
   const loop = agent.accessor.get(IAgentLoopService);
   const projectedSubscription = subscribeLegacyTurnEvents(bus, {
     agentId: agent.id,
-    fallbackMessage: () => lastUserMessage(loop.rawHistory()),
     isTurnEnding: () => loop.snapshot().turn?.ending === true,
     snapshot: () => loop.snapshot(),
     onEvent: (event) => {
@@ -641,27 +640,77 @@ async function runNativeTurn(
   const subscription = bus.subscribe((event: Event2<any>) => {
     dispatchNativeEvent(writer, event, stderr, toolStatuses);
   });
+  let promptId: string | undefined;
+  let turnId: number | undefined;
+  let sawOutputStep = false;
+  let finishTurnOutcome!: (outcome: LoopRunResult) => void;
+  let failTurnOutcome!: (error: Error) => void;
+  const turnOutcome = new Promise<LoopRunResult>((resolve, reject) => {
+    finishTurnOutcome = resolve;
+    failTurnOutcome = reject;
+  });
+  const promptSubscription = bus.subscribe(CoreLoopEvent, (envelope) => {
+    if (envelope.agentId !== agent.id || promptId === undefined) return;
+    const { event } = envelope;
+    if (event.type === 'turn.started') {
+      if (event.promptId === promptId || event.promptIds.includes(promptId)) turnId = event.turnId;
+      return;
+    }
+    if (event.type === 'step.started' && turnId !== undefined && event.turnId === turnId) {
+      sawOutputStep = true;
+      return;
+    }
+    if (event.type === 'turn.ended') {
+      const mine = turnId !== undefined
+        ? event.turnId === turnId
+        : event.promptId === promptId || event.promptIds.includes(promptId);
+      if (!mine) return;
+      if (event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting') {
+        failTurnOutcome(new Error(
+          event.outcome.cause.reason === 'blocked'
+            ? 'Prompt hook blocked the request.'
+            : 'Prompt turn could not be started',
+        ));
+        return;
+      }
+      if (!sawOutputStep && (event.outcome.type === 'blocked' || event.outcome.type === 'failed')) {
+        failTurnOutcome(new Error('Prompt turn could not be started'));
+        return;
+      }
+      if (event.outcome.type === 'done') {
+        finishTurnOutcome({ type: 'completed', steps: 0, truncated: false });
+      } else if (event.outcome.type === 'aborted') {
+        finishTurnOutcome({ type: 'cancelled', steps: 0, reason: event.outcome.reason });
+      } else if (event.outcome.type === 'failed') {
+        finishTurnOutcome({
+          type: 'failed',
+          steps: 0,
+          error: envelope.committed?.error ?? event.outcome.error,
+        });
+      } else {
+        finishTurnOutcome({
+          type: 'failed',
+          steps: 0,
+          error: new Error(event.outcome.cause.message ?? event.outcome.cause.reason),
+        });
+      }
+      return;
+    }
+    if (event.type === 'prompt.canceled' && event.canceled && turnId === undefined && event.promptId === promptId) {
+      finishTurnOutcome({ type: 'cancelled', steps: 0, reason: undefined });
+    }
+  });
   try {
-    const { id } = loop.submit({
+    ({ id: promptId } = loop.submit({
       role: 'user',
       content: [{ type: 'text', text: prompt }],
       attributes: { origin: { kind: 'user' } },
-    });
-    const turn = await loop.waitPrompt(id, 'launched');
-    if (turn === undefined) {
-      writer.finish();
-      const completion = await loop.waitPrompt(id, 'completed');
-      throw new Error(
-        completion.state === 'blocked'
-          ? 'Prompt hook blocked the request.'
-          : 'Prompt turn could not be started',
-      );
-    }
-    const result = await turn.result;
+    }));
+    const result = await turnOutcome;
 
     writer.flushAssistant();
     if (result.type === 'completed') {
-      const skipTurnId = turn.id;
+      const skipTurnId = turnId;
       if (skipTurnId === undefined) {
         throw new Error('Prompt turn ended before it started');
       }
@@ -704,6 +753,7 @@ async function runNativeTurn(
     writer.finish();
     throw error instanceof Error ? error : new Error(String(error));
   } finally {
+    promptSubscription.dispose();
     projectedSubscription.dispose();
     subscription.dispose();
   }

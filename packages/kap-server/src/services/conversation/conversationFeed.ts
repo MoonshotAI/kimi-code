@@ -564,11 +564,11 @@ export class ConversationFeed implements IDisposable {
   }
 
   private onLlmRetry(event: Extract<LoopEmitted, { type: 'llm.retry' }>): void {
-    const { turnId, step } = event;
+    const { turnId } = event;
     if (this.beforeReplay !== undefined || !this.started) return;
     this.flushPending();
     const target = this.liveTarget(turnId);
-    if (target?.stepIndex === step) {
+    if (target !== undefined) {
       const stepId = target.stepId;
       this.dropLive((entry) => entry.stepId === stepId);
     }

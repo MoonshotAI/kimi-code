@@ -16,6 +16,7 @@ import {
 } from "./alt-screen-search.ts";
 import { AltScreenFlashContainer } from "./components/alt-screen-flash.ts";
 import { ScrollView } from "./components/scroll-view.ts";
+import type { PointerRoute } from "./dom/pointer.ts";
 import { getKeybindings } from "./keybindings.ts";
 import { isKeyRelease } from "./keys.ts";
 import {
@@ -991,7 +992,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 			const wheelDelta =
 				wheelEvent.direction * ((wheelEvent.button & 8) !== 0 ? lines * ALT_WHEEL_SCROLL_MULTIPLIER : lines);
 			const event = this.createMouseEvent("wheel", wheelEvent.button, wheelEvent.x, wheelEvent.y, { wheelDelta });
-			if (this.handleDocumentPointer(event, this.pointerGestureActive())) {
+			if (this.handleDocumentPointer(event, this.pointerGestureActive()) !== "host") {
 				this.stopScrollbarHover();
 				return { consume: true };
 			}
@@ -1210,8 +1211,10 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 					: "drag"
 				: "press";
 		const event = this.createMouseEvent(type, raw.button, raw.x, raw.y);
-		if (this.handleDocumentPointer(event, this.pointerGestureActive())) {
+		const route = this.handleDocumentPointer(event, this.pointerGestureActive());
+		if (route !== "host") {
 			this.stopScrollbarHover();
+			if (route === "selection") this.handleSelectionMouseEvent(raw, false, true);
 			return;
 		}
 
@@ -1327,11 +1330,11 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	}
 
 	/**
-	 * Lets a host with a document of its own take a pointer event before the components do. Returns whether it took
-	 * it. `hostBusy` tells that a press, a drag or a selection of the components is going on.
+	 * Lets a host with a document of its own take a pointer event before the components do, and returns where the event
+	 * goes then. `hostBusy` tells that a press, a drag or a selection is going on.
 	 */
-	protected handleDocumentPointer(_event: TuiMouseEvent, _hostBusy: boolean): boolean {
-		return false;
+	protected handleDocumentPointer(_event: TuiMouseEvent, _hostBusy: boolean): PointerRoute {
+		return "host";
 	}
 
 	/** Called when the terminal loses focus, so the pointer is no longer over the screen. */
@@ -1527,7 +1530,8 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		this.selectionDragPointer = undefined;
 	}
 
-	private handleSelectionMouseEvent(event: SgrMouseEvent, overOverlay: boolean): void {
+	/** `inDocument` tells that the document took the event, so a click goes to its elements and to no component. */
+	private handleSelectionMouseEvent(event: SgrMouseEvent, overOverlay: boolean, inDocument = false): void {
 		const button = event.button & 3;
 		if (button !== 0 && !(event.release && button === 3)) return;
 		const selection = this.textSelection;
@@ -1545,7 +1549,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 				this.requestRender();
 				return;
 			}
-			if (release.click) {
+			if (release.click && !inDocument) {
 				const clickEvent = this.createMouseEvent("click", event.button, event.x, event.y, {
 					clickCount: release.clickCount,
 				});

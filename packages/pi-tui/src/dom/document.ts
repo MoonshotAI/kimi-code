@@ -1,8 +1,10 @@
+import type { TerminalColors } from "../terminal-colors.ts";
 import { SEGMENT_RESET } from "../tui.ts";
 import { sliceByColumn, visibleWidth } from "../utils.ts";
 import { type ParsedLine, serializeCells, shownWidth } from "./ansi-line.ts";
 import { AnsiComponentElement, renderedSymbol } from "./ansi-component-element.ts";
-import { CellBuffer, cellColor } from "./cell-buffer.ts";
+import { CellBuffer, CellColors, cellColor, PLAIN_CELL_COLORS, paintBackdrop } from "./cell-buffer.ts";
+import type { Theme } from "./color.ts";
 import {
 	Box,
 	type BoxStyle,
@@ -10,14 +12,27 @@ import {
 	createDocumentRoot,
 	type Element,
 	EMPTY_RECT,
+	hasDisplacedChildren,
+	hooksSymbol,
+	hostOf,
 	layoutSymbol,
+	overflows,
 	type PaintContext,
 	type Rect,
+	rootOf,
 	ScrollView,
 	scrollMetricsSymbol,
+	type TopLayerHooks,
 } from "./element.ts";
 import type { FrameLayer, ImagePlacement } from "./image-placement.ts";
-import { canvasHooksOf, contentFrame, intersect, screenRect, withStandaloneLayout } from "./layout.ts";
+import {
+	canvasHooksOf,
+	childScreenRect,
+	contentFrame,
+	intersect,
+	screenRect,
+	withStandaloneLayout,
+} from "./layout.ts";
 import { cellLine, paintScrollbar } from "./scrollbar.ts";
 import { inDocumentFrame, TextSweep, textSweepSymbol, withTemporaryText } from "./text.ts";
 
@@ -46,6 +61,11 @@ interface ComponentLine {
 /** A column with this many children looks its first visible child up instead of walking to it. */
 export const MANY_CHILDREN = 32;
 
+export const cellColorsSymbol = Symbol("pi-tui.dom.cellColors");
+
+/** The document of each document root, so an element can find the colors it is painted with. */
+const documents = new WeakMap<Element, TuiDocument>();
+
 export class TuiDocument {
 	/**
 	 * Created with the document and never replaced. Its box is always the viewport, so its own size and flex item
@@ -56,10 +76,31 @@ export class TuiDocument {
 	scrollingElement: ScrollView | null = null;
 	/** @internal */
 	readonly [textSweepSymbol] = new TextSweep();
+	/** @internal The theme and the colors the terminal reported, which the cells of the document are painted with. */
+	[cellColorsSymbol] = PLAIN_CELL_COLORS;
 
 	constructor(host: DocumentHost) {
 		this.root = createDocumentRoot(host);
+		documents.set(this.root, this);
 	}
+
+	/** The colors that elements name with themeColor(). Assigning another theme repaints the document. */
+	get theme(): Theme | null {
+		return this[cellColorsSymbol].theme;
+	}
+
+	set theme(theme: Theme | null) {
+		const colors = this[cellColorsSymbol];
+		if (theme === colors.theme) return;
+		this[cellColorsSymbol] = new CellColors(theme, colors.terminal);
+		hostOf(this.root)?.requestRender();
+	}
+}
+
+/** Sets the colors the terminal reported, which colors with an opacity are mixed with, and repaints the document. */
+export function setTerminalColors(document: TuiDocument, terminal: TerminalColors): void {
+	document[cellColorsSymbol] = new CellColors(document.theme, terminal);
+	hostOf(document.root)?.requestRender();
 }
 
 /** Paints the document, its top layer over the rest, and ends its frame. */
@@ -73,26 +114,35 @@ export function paintDocument(document: TuiDocument, buffer: CellBuffer): Cursor
 /** Paints the document without its top layer, for a host that paints more between the two. */
 export function paintTree(document: TuiDocument, buffer: CellBuffer, images: ImagePlacement[]): CursorPosition | null {
 	const frame: Frame = { buffer, cursor: null, images };
+	buffer.colors = document[cellColorsSymbol];
 	const { root } = document;
 	const { rect } = root[layoutSymbol];
-	inDocumentFrame(document[textSweepSymbol], () => paintElement(root, rect, rect, frame));
+	inDocumentFrame(document[textSweepSymbol], () => paintElement(root, rect, rect, rect, frame));
 	return frame.cursor;
 }
 
 /**
  * Paints the elements of the top layer, the last shown on top, `rowOffset` rows higher than they are laid out. Each
- * one first blanks the cells under its box, so nothing under it shows through.
+ * one first blanks the cells under its box, so nothing under it shows through. A modal one first paints its backdrop
+ * over all that is under it, and covers the screen so no image under it shows. `paintOver` paints what goes over an
+ * element, such as the selection in it, before the elements above it.
  */
 export function paintTopLayer(
 	document: TuiDocument,
 	buffer: CellBuffer,
 	rowOffset: number,
 	layers: FrameLayer[],
+	paintOver?: (element: Element) => void,
 ): CursorPosition | null {
 	const frame: Frame = { buffer, cursor: null, images: [] };
+	buffer.colors = document[cellColorsSymbol];
 	const viewport = { x: 0, y: 0, width: buffer.width, height: buffer.height };
 	inDocumentFrame(document[textSweepSymbol], () => {
 		for (const rect of topLayerRects(document, rowOffset)) {
+			if (rect.modal) {
+				paintBackdrop(buffer);
+				layers.push({ images: [], boxes: [viewport] });
+			}
 			const clip = intersect(rect.rect, viewport);
 			if (clip.width === 0 || clip.height === 0) continue;
 			const blank = cellLine(" ".repeat(clip.width), 0);
@@ -101,24 +151,34 @@ export function paintTopLayer(
 			}
 			const images: ImagePlacement[] = [];
 			frame.images = images;
-			paintElement(rect.element, rect.rect, clip, frame);
+			paintElement(rect.element, rect.rect, clip, clip, frame);
+			paintOver?.(rect.element);
 			layers.push({ images, boxes: [rect.rect] });
 		}
 	});
 	return frame.cursor;
 }
 
+/** An element the top layer shows, and its box. */
+export interface TopLayerRect {
+	readonly element: Element;
+	readonly rect: Rect;
+	/** Whether it makes everything under it inert, as a modal dialog does. */
+	readonly modal: boolean;
+}
+
 /** The boxes of the elements the top layer shows, bottom first, `rowOffset` rows higher than they are laid out. */
-export function topLayerRects(
-	document: TuiDocument,
-	rowOffset = 0,
-): { readonly element: Element; readonly rect: Rect }[] {
+export function topLayerRects(document: TuiDocument, rowOffset = 0): TopLayerRect[] {
 	const stack = document.root[layoutSymbol].extras?.topLayer ?? [];
-	const rects: { element: Element; rect: Rect }[] = [];
+	const rects: TopLayerRect[] = [];
 	for (const element of stack) {
 		const { rect } = element[layoutSymbol];
 		if (rect === EMPTY_RECT) continue;
-		rects.push({ element, rect: { x: rect.x, y: rect.y - rowOffset, width: rect.width, height: rect.height } });
+		rects.push({
+			element,
+			rect: { x: rect.x, y: rect.y - rowOffset, width: rect.width, height: rect.height },
+			modal: (element[hooksSymbol] as TopLayerHooks).modal === true,
+		});
 	}
 	return rects;
 }
@@ -141,11 +201,14 @@ export function renderElementToAnsiLines(element: Element, width: number): strin
 	return withTemporaryText(() =>
 		withStandaloneLayout(element, columns, (rect) => {
 			const buffer = new CellBuffer(columns, rect.height);
-			const clip = intersect(rect, { x: 0, y: 0, width: columns, height: rect.height });
+			const document = documents.get(rootOf(element));
+			if (document) buffer.colors = document[cellColorsSymbol];
+			const area = { x: 0, y: 0, width: columns, height: rect.height };
+			const clip = intersect(rect, area);
 			const componentLines: ComponentLine[][] = [];
 			const images: ImagePlacement[] = [];
-			paintElement(element, rect, clip, { buffer, cursor: null, images });
-			collectComponentLines(element, rect, clip, componentLines);
+			paintElement(element, rect, clip, area, { buffer, cursor: null, images });
+			collectComponentLines(element, rect, clip, area, componentLines);
 			for (const { row, column, sequence } of images) {
 				const line = { line: sequence, lineWidth: 0, boxStart: column, boxEnd: column };
 				const lines = (componentLines[row] ??= []);
@@ -156,9 +219,9 @@ export function renderElementToAnsiLines(element: Element, width: number): strin
 	);
 }
 
-function collectComponentLines(element: Element, rect: Rect, clip: Rect, rows: ComponentLine[][]): void {
+function collectComponentLines(element: Element, rect: Rect, clip: Rect, bound: Rect, rows: ComponentLine[][]): void {
 	if (element instanceof Box) {
-		forEachVisibleChild(element, rect, clip, collectComponentLines, rows);
+		forEachVisibleChild(element, rect, clip, bound, collectComponentLines, rows);
 		return;
 	}
 	if (!(element instanceof AnsiComponentElement)) return;
@@ -190,17 +253,26 @@ function serializeRow(buffer: CellBuffer, y: number, componentLines: readonly Co
 	return row + serializeCells(buffer, y, column, shown);
 }
 
-function paintElement(element: Element, rect: Rect, clip: Rect, frame: Frame): void {
-	if (clip.width === 0 || clip.height === 0) return;
+/**
+ * Paints the element placed at `rect`, inside `clip`, the part of the screen it shows in. `bound` is the part its
+ * absolutely positioned descendants can show in, outside the element too: see forEachVisibleChild.
+ */
+function paintElement(element: Element, rect: Rect, clip: Rect, bound: Rect, frame: Frame): void {
+	const shows = !isEmpty(clip);
 	if (element instanceof Box) {
-		paintBorder(element[layoutSymbol].style, rect, clip, frame.buffer);
-		forEachVisibleChild(element, rect, clip, paintElement, frame);
-		if (element instanceof ScrollView) {
+		if (!shows && !overflows(element)) return;
+		if (shows) paintBorder(element[layoutSymbol].style, rect, clip, frame.buffer);
+		forEachVisibleChild(element, rect, clip, bound, paintElement, frame);
+		if (shows && element instanceof ScrollView) {
 			paintScrollbar(element, rect, clip, frame.buffer, element[scrollMetricsSymbol].dragged);
 		}
-	} else {
+	} else if (shows) {
 		canvasHooksOf(element)?.paint(paintContext(rect, clip, frame));
 	}
+}
+
+function isEmpty(rect: Rect): boolean {
+	return rect.width <= 0 || rect.height <= 0;
 }
 
 const CORNERS = {
@@ -249,31 +321,167 @@ function paintEdge(
 	buffer.writeLine(line, rect.x, y, clip.x, clip.x + clip.width);
 }
 
+/**
+ * Visits the children of a box placed at `rect` that show in `clip`, the part of the screen the box shows in, in tree
+ * order, with the screen rect each one is placed at, the part of the screen it shows in, and the part its absolutely
+ * positioned descendants can show in, its bound. A child in flow shows inside the box's content box, and so do its
+ * descendants. An absolutely positioned child of a ScrollView or of an element in the top layer shows inside the box's
+ * padding box; one of another box shows inside the bound of the box, so it can show outside the box, as can a box with
+ * such children: these are visited while their bound shows, even when their own rect does not.
+ */
 export function forEachVisibleChild<T>(
 	box: Box,
 	rect: Rect,
 	clip: Rect,
-	visit: (child: Element, rect: Rect, clip: Rect, state: T, index: number) => void,
+	bound: Rect,
+	visit: (child: Element, rect: Rect, clip: Rect, bound: Rect, state: T, index: number) => void,
 	state: T,
 ): void {
 	const { children, style } = box[layoutSymbol];
 	if (children.length === 0) return;
 	const content = contentFrame(box, rect, clip);
 	const visible = content.clip;
-	if (visible.width === 0 || visible.height === 0) return;
+	if (hasDisplacedChildren(box)) {
+		const outside = absoluteBound(box, rect, clip, bound);
+		for (const [index, child] of children.entries()) {
+			const node = child[layoutSymbol];
+			if (node.rect === EMPTY_RECT || !node.placedByParent) continue;
+			const childBound = node.absolute ? outside : visible;
+			const childScreen = childScreenRect(content, node);
+			const childClip = intersect(childBound, childScreen);
+			if (!isEmpty(childClip) || (overflows(child) && !isEmpty(childBound))) {
+				visit(child, childScreen, childClip, childBound, state, index);
+			}
+		}
+		return;
+	}
+	if (isEmpty(visible)) return;
 	const column = style.flexDirection !== "row";
 	const top = visible.y - content.y;
 	const bottom = top + visible.height;
 	let index = column && children.length >= MANY_CHILDREN ? firstVisibleChild(children, top) : 0;
 	for (; index < children.length; index++) {
 		const child = children[index]!;
-		const childRect = child[layoutSymbol].rect;
-		if (childRect === EMPTY_RECT || child[layoutSymbol].topLayer) continue;
-		if (column && childRect.y >= bottom) break;
-		const childScreen = screenRect(content, childRect);
+		const node = child[layoutSymbol];
+		if (node.rect === EMPTY_RECT || !node.inFlow) continue;
+		if (column && node.rect.y >= bottom) break;
+		const childScreen = screenRect(content, node.rect);
 		const childClip = intersect(visible, childScreen);
-		if (childClip.width > 0 && childClip.height > 0) visit(child, childScreen, childClip, state, index);
+		if (childClip.width > 0 && childClip.height > 0) visit(child, childScreen, childClip, visible, state, index);
 	}
+}
+
+/** Where the absolutely positioned children of a box placed at `rect` can show; see forEachVisibleChild. */
+function absoluteBound(box: Box, rect: Rect, clip: Rect, bound: Rect): Rect {
+	return overflows(box) ? bound : intersect(clip, paddingBox(box, rect));
+}
+
+/** A placed element, and the parts of the screen it and its absolutely positioned descendants show in. */
+export interface Placement {
+	readonly element: Element;
+	readonly rect: Rect;
+	readonly clip: Rect;
+	readonly bound: Rect;
+}
+
+/** Where a child of a box placed at `rect` shows; see forEachVisibleChild. */
+export function placeChild(box: Box, rect: Rect, clip: Rect, bound: Rect, child: Element): Placement {
+	const content = contentFrame(box, rect, clip);
+	const node = child[layoutSymbol];
+	const childBound = node.absolute ? absoluteBound(box, rect, clip, bound) : content.clip;
+	const childRect = childScreenRect(content, node);
+	return { element: child, rect: childRect, clip: intersect(childBound, childRect), bound: childBound };
+}
+
+/**
+ * The deepest element at a cell, among the element placed at `rect` and its descendants: the one painted there last,
+ * and where it is placed. Undefined when none of them shows at the cell. The search does not go into a descendant
+ * `opaque` accepts.
+ */
+export function elementAt(
+	element: Element,
+	rect: Rect,
+	clip: Rect,
+	bound: Rect,
+	x: number,
+	y: number,
+	opaque?: (element: Element) => boolean,
+): Placement | undefined {
+	const shows = containsCell(clip, x, y);
+	if (element instanceof Box && (shows || overflows(element))) {
+		const hit = childAt(element, rect, clip, bound, x, y, opaque);
+		if (hit) return hit;
+	}
+	return shows ? { element, rect, clip, bound } : undefined;
+}
+
+function childAt(
+	box: Box,
+	rect: Rect,
+	clip: Rect,
+	bound: Rect,
+	x: number,
+	y: number,
+	opaque: ((element: Element) => boolean) | undefined,
+): Placement | undefined {
+	const { children, style } = box[layoutSymbol];
+	if (children.length === 0) return undefined;
+	const content = contentFrame(box, rect, clip);
+	if (hasDisplacedChildren(box)) {
+		const outside = absoluteBound(box, rect, clip, bound);
+		for (let index = children.length - 1; index >= 0; index--) {
+			const child = children[index]!;
+			const node = child[layoutSymbol];
+			if (node.rect === EMPTY_RECT || !node.placedByParent) continue;
+			const childBound = node.absolute ? outside : content.clip;
+			const childRect = childScreenRect(content, node);
+			const hit = hitChild(child, childRect, intersect(childBound, childRect), childBound, x, y, opaque);
+			if (hit) return hit;
+		}
+		return undefined;
+	}
+	if (!containsCell(content.clip, x, y)) return undefined;
+	const column = style.flexDirection !== "row";
+	let index = column && children.length >= MANY_CHILDREN ? firstVisibleChild(children, y - content.y) : 0;
+	for (; index < children.length; index++) {
+		const child = children[index]!;
+		const node = child[layoutSymbol];
+		if (node.rect === EMPTY_RECT || !node.inFlow) continue;
+		const childRect = screenRect(content, node.rect);
+		if (column && childRect.y > y) break;
+		if (containsCell(childRect, x, y)) {
+			return hitChild(child, childRect, intersect(content.clip, childRect), content.clip, x, y, opaque);
+		}
+	}
+	return undefined;
+}
+
+function hitChild(
+	child: Element,
+	rect: Rect,
+	clip: Rect,
+	bound: Rect,
+	x: number,
+	y: number,
+	opaque: ((element: Element) => boolean) | undefined,
+): Placement | undefined {
+	if (!opaque?.(child)) return elementAt(child, rect, clip, bound, x, y, opaque);
+	return containsCell(clip, x, y) ? { element: child, rect, clip, bound } : undefined;
+}
+
+function containsCell(rect: Rect, x: number, y: number): boolean {
+	return x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height;
+}
+
+/** The box inside the border of a box placed at `rect`, which ScrollViews clip absolutely positioned children to. */
+export function paddingBox(box: Box, rect: Rect): Rect {
+	const borders = bordersOf(box[layoutSymbol].style);
+	return {
+		x: rect.x + borders.left,
+		y: rect.y + borders.top,
+		width: Math.max(0, rect.width - borders.left - borders.right),
+		height: Math.max(0, rect.height - borders.top - borders.bottom),
+	};
 }
 
 /** The first child of a column that reaches past `top`, or an earlier one whose siblings are not all laid out. */
@@ -293,8 +501,8 @@ export function firstVisibleChild(children: readonly Element[], top: number): nu
 /** The bottom of the last child up to `index` that is laid out, looking back no further than `from`. */
 function bottomAt(children: readonly Element[], index: number, from: number): number | undefined {
 	for (let at = index; at >= from; at--) {
-		const { rect, topLayer } = children[at]![layoutSymbol];
-		if (rect !== EMPTY_RECT && !topLayer) return rect.y + rect.height;
+		const node = children[at]![layoutSymbol];
+		if (node.rect !== EMPTY_RECT && node.inFlow) return node.rect.y + node.rect.height;
 	}
 	return undefined;
 }

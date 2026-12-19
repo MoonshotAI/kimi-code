@@ -639,7 +639,7 @@ it('passes trusted subagent runs through dynamic and direct tools without weaken
       workerContext,
     );
     worker.agent.accessor.get(IEventBus).publish(
-      new CoreLoopEvent({ agentId: 'worker', event: { type: 'turn.ended', turnId: 7, outcome: { type: 'done' } } }),
+      new CoreLoopEvent({ agentId: 'worker', event: { type: 'turn.ended', turnId: 7, promptIds: [], outcome: { type: 'done' } } }),
       workerContext,
     );
     expect(revoked).toHaveBeenCalledWith(session.id, { agentId: 'worker', generation: workerContext.generation, turnId: 7 });
@@ -859,7 +859,7 @@ it('binds main browser calls to the live engine turn, including turn zero, and r
       new CoreLoopEvent({ agentId: 'main', event: { type: 'step.started', turnId, step: 1, stepId: `step-${turnId}` } }), context,
     );
     const end = (turnId: number) => events.publish(
-      new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId, outcome: { type: 'done' } } }), context,
+      new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId, promptIds: [], outcome: { type: 'done' } } }), context,
     );
     const latest = () => vi.mocked(runBrowserAutomation).mock.calls.at(-1)!;
     start(0);
