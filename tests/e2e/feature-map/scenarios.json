@@ -131,6 +131,7 @@
     {"file": "flags/plan-flag-starts-in-plan-mode.spec.ts", "features": ["C16"]},
     {"file": "flags/yolo-flag-asks-only-for-risky-actions.spec.ts", "features": ["C14", "L06", "T57"]},
     {"file": "goal/cancelled-goal-stops-its-turn.spec.ts", "features": ["49", "K105", "T26"]},
+    {"file": "goal/editor-receives-goal-summary.spec.ts", "features": ["A02", "A13", "L24", "L25", "L27"]},
     {"file": "goal/goal-runs-until-the-agent-completes-it.spec.ts", "features": ["38", "49", "C12", "K032", "K046", "K105", "L27", "T26"]},
     {"file": "layout/narrow-window-keeps-steer-tip-aligned.spec.ts", "features": ["36", "117", "K111", "L06"]},
     {"file": "layout/narrow-window-keeps-the-reply-whole.spec.ts", "features": ["19", "117", "T61"]},
