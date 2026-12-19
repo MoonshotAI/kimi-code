@@ -277,6 +277,19 @@ test('keeps the tool list when a tool is disabled and enabled again in the confi
   expect(third!.view.tools).toEqual(first!.view.tools);
 });
 
+function expectRefreshConversation(model: TestkitAgentFixtures['model']): void {
+  const requests = model.requests('main');
+  const cache = model.promptCache().filter((entry) => entry.role === 'main');
+  expect(requests).toHaveLength(3);
+  const [first, second, third] = requests;
+  expect(cache[0]?.cacheKey).toBeTruthy();
+  expect(cache.map((entry) => entry.baseline)).toEqual([undefined, first!.index, second!.index]);
+  expect(requests.map((request) => request.userTextsSinceReply)).toEqual([['first'], ['second'], ['third']]);
+  expect(second!.texts('assistant')).toEqual(['turn one']);
+  expect(third!.texts('assistant')).toEqual(['turn one', 'turn two']);
+  expect(third!.view.messages.slice(0, second!.view.messages.length)).toEqual(second!.view.messages);
+}
+
 test('keeps the prefix when a model catalog refresh changes the thinking support or the context window of the session model', async ({
   agent,
   model,
@@ -294,6 +307,7 @@ test('keeps the prefix when a model catalog refresh changes the thinking support
   await runTurn(agent, 'third');
 
   const [first, second, third] = model.requests('main');
+  expectRefreshConversation(model);
   expect(maxOutputTokens(first!)).toBeGreaterThan(64_000);
   expect(maxOutputTokens(third!)).toBeLessThan(64_000);
   expect(second!.view.tools).toEqual(first!.view.tools);
@@ -325,6 +339,11 @@ for (const { capability, tool } of [
     expect(toolNames(first!)).not.toContain(tool);
     expect(second!.view.tools).toEqual(first!.view.tools);
     expect(toolNames(third!)).toContain(tool);
+    expectRefreshConversation(model);
+    expect(third!.view.tools).toHaveLength(second!.view.tools.length + 1);
+    expect(third!.view.tools.filter((item) => item.name !== tool)).toEqual(second!.view.tools);
+    expect(third!.view.system).toBe(second!.view.system);
+    expect(model.promptCache().find((entry) => entry.request === third!.index)?.break?.region).toBe('tools');
     expect(model.promptCache().filter((entry) => entry.role === 'main').map((entry) => entry.break?.part))
       .toEqual([undefined, undefined, 'header']);
   });
