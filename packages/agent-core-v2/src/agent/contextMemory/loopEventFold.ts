@@ -105,11 +105,13 @@ export interface LoopEventFold {
 export function recordedToolCall(
   event: Extract<LoopRecordedEvent, { type: 'tool.call' }>,
 ): ToolCall {
+  // Older journals used an empty string for a call with no argument deltas.
+  const legacyArgs = event.args === '' ? {} : event.args;
   return {
     type: 'function',
     id: event.toolCallId,
     name: event.name,
-    arguments: event.argsRaw ?? (event.args === undefined ? null : JSON.stringify(event.args)),
+    arguments: event.argsRaw ?? (legacyArgs === undefined ? null : JSON.stringify(legacyArgs)),
     ...(event.argumentsError === undefined ? {} : { argumentsError: event.argumentsError }),
     extras: event.extras,
     ...(event.passthrough === undefined ? {} : { passthrough: event.passthrough }),
