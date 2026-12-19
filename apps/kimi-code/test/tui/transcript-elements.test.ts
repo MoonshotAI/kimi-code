@@ -7,7 +7,15 @@ import {
   type Terminal,
   type TuiMouseEvent,
 } from '@moonshot-ai/pi-tui';
-import { Box, DOM_ELEMENT, type DomComponent, renderElementToAnsiLines, TextBlock } from '@moonshot-ai/pi-tui/dom';
+import {
+  Box,
+  DOM_ELEMENT,
+  type DomComponent,
+  renderElementToAnsiLines,
+  TextBlock,
+  themeColor,
+  withAlpha,
+} from '@moonshot-ai/pi-tui/dom';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import chalk from 'chalk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,6 +26,7 @@ import { ToolCallComponent } from '#/tui/components/messages/tool-call';
 import { UserMessageComponent } from '#/tui/components/messages/user-message';
 import { CHROME_GUTTER } from '#/tui/constant/rendering';
 import { createTUIState } from '#/tui/kimi-tui';
+import { currentTheme } from '#/tui/theme';
 import { mountFooter } from '#/tui/tui-state';
 import type { AppState } from '#/tui/types';
 import { beginScreenTakeover, endScreenTakeover } from '#/tui/utils/screen-takeover';
@@ -934,6 +943,33 @@ async function pointer(vt: VirtualTerminal, code: number, final: 'M' | 'm', [x, 
   await vt.waitForRender();
 }
 
+function backgroundAt(vt: VirtualTerminal, [x, y]: Cell): string {
+  const cell = vt.getCell(x, y);
+  return `${String(cell.bgMode)}:${String(cell.bg)}`;
+}
+
+class Swatches implements DomComponent {
+  private readonly box = new Box();
+
+  constructor() {
+    for (const [label, alpha] of [['hovered swatch', 0.08], ['pressed swatch', 0.14]] as const) {
+      const block = new TextBlock(label);
+      block.style.backgroundColor = withAlpha(themeColor('text'), alpha);
+      this.box.append(block);
+    }
+  }
+
+  [DOM_ELEMENT](): Box {
+    return this.box;
+  }
+
+  render(width: number): string[] {
+    return renderElementToAnsiLines(this.box, width);
+  }
+
+  invalidate(): void {}
+}
+
 class LinkedFold implements Component {
   expanded = false;
 
@@ -979,6 +1015,7 @@ describe('pointer events in the transcript on the DOM host', () => {
   afterEach(() => {
     chalk.level = chalkLevel;
     resetCapabilitiesCache();
+    currentTheme.setTerminalBackground(undefined);
     vi.mocked(openUrl).mockClear();
   });
 
@@ -989,10 +1026,59 @@ describe('pointer events in the transcript on the DOM host', () => {
     state.transcriptContainer.setPresentationOptions({ fullscreen: true, toolCallDensity: 'compact', thinking: 'grouped' });
     addUser(state, 'u1', 'read the files');
     for (const tool of readTools(3)) state.transcriptContainer.addChild(tool);
+    state.transcriptContainer.addChild(new Swatches());
     screen.renderNow();
     await vt.flush();
     return mounted;
   }
+
+  it('lights a tool group row under the pointer as buttons do, darker while pressed, and folds and expands the group on click as before', async () => {
+    currentTheme.setTerminalBackground('#1E1E1E');
+    const { vt, screen } = await mountGroup();
+    vt.sendInput('\u001B]11;rgb:1e1e/1e1e/1e1e\u0007');
+    vt.sendInput('\u001B[?1;2c');
+    for (let frame = 0; frame < 3; frame++) await vt.waitForRender();
+    const hovered = backgroundAt(vt, [CHROME_GUTTER, rowOf(vt, 'hovered swatch')]);
+    const pressed = backgroundAt(vt, [CHROME_GUTTER, rowOf(vt, 'pressed swatch')]);
+    const title: Cell = [CHROME_GUTTER + 4, rowOf(vt, 'Read 3 files')];
+    const idle = backgroundAt(vt, title);
+    const user: Cell = [CHROME_GUTTER + 4, rowOf(vt, 'read the files')];
+    expect(new Set([hovered, pressed, idle]).size).toBe(3);
+
+    const looks: string[] = [];
+    await pointer(vt, 35, 'M', title);
+    looks.push(backgroundAt(vt, title), backgroundAt(vt, [WIDTH - CHROME_GUTTER - 1, title[1]]));
+    await pointer(vt, 0, 'M', title);
+    looks.push(backgroundAt(vt, title));
+    await pointer(vt, 0, 'm', title);
+    looks.push(backgroundAt(vt, title));
+    expect(looks).toEqual([hovered, hovered, pressed, hovered]);
+    expect(rowOf(vt, '├ Read r0.ts')).toBeGreaterThan(title[1]);
+
+    const member: Cell = [CHROME_GUTTER + 4, rowOf(vt, '├ Read r1.ts')];
+    await pointer(vt, 35, 'M', member);
+    expect([backgroundAt(vt, member), backgroundAt(vt, title)]).toEqual([hovered, idle]);
+    await pointer(vt, 35, 'M', user);
+    expect([backgroundAt(vt, member), backgroundAt(vt, title)]).toEqual([idle, idle]);
+
+    await pointer(vt, 35, 'M', title);
+    await pointer(vt, 0, 'M', title);
+    await pointer(vt, 0, 'm', title);
+    expect(rowOf(vt, '├ Read r0.ts')).toBe(-1);
+    expect(backgroundAt(vt, title)).toBe(hovered);
+    screen.stop();
+  });
+
+  it('draws no light under the pointer while the terminal background is unknown', async () => {
+    const { vt, screen } = await mountGroup();
+    const title: Cell = [CHROME_GUTTER + 4, rowOf(vt, 'Read 3 files')];
+    const idle = backgroundAt(vt, title);
+    await pointer(vt, 35, 'M', title);
+    const hovered = backgroundAt(vt, title);
+    await pointer(vt, 0, 'M', title);
+    expect([hovered, backgroundAt(vt, title)]).toEqual([idle, idle]);
+    screen.stop();
+  });
 
   it('folds and expands items and groups on the click the document sends, even after a listener cancelled the press', async () => {
     const { state, vt, screen } = await mountGroup();
