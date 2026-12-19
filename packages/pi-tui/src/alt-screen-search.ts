@@ -233,6 +233,17 @@ function formatSearchNavigationLabel(direction: -1 | 1, key: KeyId | undefined):
 	return `${direction < 0 ? "↑" : "↓"} ${formatKey(key)}`;
 }
 
+/** What the search box shows at a width; see AltScreenSearchComponent.layoutBox(). */
+export interface AltScreenSearchBoxLayout {
+	/** The columns inside the border. */
+	readonly innerWidth: number;
+	readonly inputWidth: number;
+	/** The result to show after the query, such as "2/5" or "No matches"; empty for none. */
+	readonly result: string;
+	/** The labels of the navigation buttons, or undefined when they do not fit. */
+	readonly navigation: { readonly previous: string; readonly separator: string; readonly next: string } | undefined;
+}
+
 export class AltScreenSearchComponent implements Component, Focusable {
 	private readonly input = new Input({
 		prompt: " ",
@@ -250,6 +261,8 @@ export class AltScreenSearchComponent implements Component, Focusable {
 	private inputAreaWidth = 0;
 	private hoveredNavigationDirection: -1 | 1 | undefined;
 	private _focused = false;
+	/** False when the host draws the box itself and shows the component only to give it the keyboard focus. */
+	rendersBox = true;
 
 	constructor(
 		onQueryChange: (query: string) => void,
@@ -315,54 +328,75 @@ export class AltScreenSearchComponent implements Component, Focusable {
 		this.input.invalidate();
 	}
 
-	render(width: number): string[] {
-		const safeWidth = Math.max(1, width);
-		const innerWidth = Math.max(0, safeWidth - 2);
-		const keybindings = getKeybindings();
+	/**
+	 * What the box shows at `width`, its border included: the result after the query, the width left for the query,
+	 * and the labels of the navigation buttons, which stand on the bottom border when they fit.
+	 */
+	layoutBox(width: number): AltScreenSearchBoxLayout {
+		const innerWidth = Math.max(0, Math.max(1, width) - 2);
 		const query = this.input.getValue();
 		const result = !query.trim()
 			? ""
 			: this.resultCount === 0
 				? "No matches"
 				: `${this.resultIndex + 1}/${this.resultCount}`;
-		const resultSpace = Math.max(0, innerWidth - 3);
-		const visibleResult = truncateToWidth(result, resultSpace, "");
-		const resultText = visibleResult ? `\x1b[2m ${visibleResult} \x1b[22m` : "";
-		const inputWidth = Math.max(0, innerWidth - visibleWidth(resultText));
+		const visibleResult = truncateToWidth(result, Math.max(0, innerWidth - 3), "");
+		const inputWidth = Math.max(0, innerWidth - (visibleResult ? visibleWidth(visibleResult) + 2 : 0));
 		this.inputAreaWidth = inputWidth;
-		const inputLine = truncateToWidth(this.input.render(Math.max(1, inputWidth))[0] ?? "", inputWidth, "");
+
+		const keybindings = getKeybindings();
+		let previous = formatSearchNavigationLabel(-1, keybindings.getKeys("tui.altScreen.searchPrevious")[0]);
+		let next = formatSearchNavigationLabel(1, keybindings.getKeys("tui.altScreen.searchNext")[0]);
+		let separator = " · ";
+		// One column of rule at each end, and a space at each side of the buttons.
+		const controlsSpace = Math.max(0, innerWidth - 3);
+		if (visibleWidth(previous) + visibleWidth(separator) + visibleWidth(next) > controlsSpace) {
+			previous = "↑";
+			next = "↓";
+			separator = " ";
+		}
+		const fits = visibleWidth(previous) + visibleWidth(separator) + visibleWidth(next) <= controlsSpace;
+		return {
+			innerWidth,
+			inputWidth,
+			result: visibleResult,
+			navigation: fits ? { previous, separator, next } : undefined,
+		};
+	}
+
+	/** The query input at `width`, on one line. */
+	renderInput(width: number): string {
+		return truncateToWidth(this.input.render(Math.max(1, width))[0] ?? "", width, "");
+	}
+
+	/** Renders the box at a width, or no lines when the host draws the box itself. */
+	render(width: number): string[] {
+		if (!this.rendersBox) return [];
+		const safeWidth = Math.max(1, width);
+		const { innerWidth, inputWidth, result, navigation } = this.layoutBox(width);
+		const resultText = result ? `\x1b[2m ${result} \x1b[22m` : "";
+		const inputLine = this.renderInput(inputWidth);
 		const inputPadding = " ".repeat(Math.max(0, inputWidth - visibleWidth(inputLine)));
 		const content = `${inputLine}${inputPadding}${resultText}`;
 
-		let previousButton = formatSearchNavigationLabel(-1, keybindings.getKeys("tui.altScreen.searchPrevious")[0]);
-		let nextButton = formatSearchNavigationLabel(1, keybindings.getKeys("tui.altScreen.searchNext")[0]);
-		let separator = " · ";
-		const outerGapWidth = 1;
-		const availableControlsWidth = Math.max(0, innerWidth - outerGapWidth * 2 - 1);
-		let controlsWidth = visibleWidth(previousButton) + visibleWidth(separator) + visibleWidth(nextButton);
-		if (controlsWidth > availableControlsWidth) {
-			previousButton = "↑";
-			nextButton = "↓";
-			separator = " ";
-			controlsWidth = visibleWidth(previousButton) + visibleWidth(separator) + visibleWidth(nextButton);
-		}
-		const showButtons = controlsWidth <= availableControlsWidth;
-		const renderedButtons = showButtons
+		const previousButton = navigation?.previous ?? "";
+		const nextButton = navigation?.next ?? "";
+		const separator = navigation?.separator ?? "";
+		const controlsWidth = visibleWidth(previousButton) + visibleWidth(separator) + visibleWidth(nextButton);
+		const renderedButtons = navigation
 			? this.navigationButtonStyle(previousButton, this.hoveredNavigationDirection === -1) +
 				separator +
 				this.navigationButtonStyle(nextButton, this.hoveredNavigationDirection === 1)
 			: "";
-		const outerGapsWidth = showButtons ? outerGapWidth * 2 : 0;
+		const outerGapWidth = 1;
+		const outerGapsWidth = navigation ? outerGapWidth * 2 : 0;
 		const rightRuleWidth = renderedButtons && innerWidth > controlsWidth + outerGapsWidth ? 1 : 0;
-		const leftRuleWidth = Math.max(
-			0,
-			innerWidth - (showButtons ? controlsWidth : 0) - outerGapsWidth - rightRuleWidth,
-		);
+		const leftRuleWidth = Math.max(0, innerWidth - controlsWidth - outerGapsWidth - rightRuleWidth);
 		const previousStart = 1 + leftRuleWidth + outerGapWidth;
-		this.previousButtonStart = showButtons ? previousStart : -1;
-		this.previousButtonEnd = showButtons ? previousStart + visibleWidth(previousButton) : -1;
-		this.nextButtonStart = showButtons ? this.previousButtonEnd + visibleWidth(separator) : -1;
-		this.nextButtonEnd = showButtons ? this.nextButtonStart + visibleWidth(nextButton) : -1;
+		this.previousButtonStart = navigation ? previousStart : -1;
+		this.previousButtonEnd = navigation ? previousStart + visibleWidth(previousButton) : -1;
+		this.nextButtonStart = navigation ? this.previousButtonEnd + visibleWidth(separator) : -1;
+		this.nextButtonEnd = navigation ? this.nextButtonStart + visibleWidth(nextButton) : -1;
 
 		if (safeWidth === 1) return ["┌", "│", "└"];
 		return [

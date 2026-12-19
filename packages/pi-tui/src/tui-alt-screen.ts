@@ -54,7 +54,7 @@ import {
 	compositeTuiLine,
 	dispatchMouseEvent,
 	type LayoutEffect,
-	type OverlayHandle,
+	type OverlayBounds,
 	overlayViewportStart,
 	retargetMouseEvent,
 	SEGMENT_RESET,
@@ -173,6 +173,7 @@ export interface SearchIndex {
  */
 export const createSearchIndexSymbol = Symbol("pi-tui.createSearchIndex");
 export const openedSearchSymbol = Symbol("pi-tui.openedSearch");
+export const showSearchBoxSymbol = Symbol("pi-tui.showSearchBox");
 
 class ScrollContentSearchIndex implements SearchIndex {
 	private readonly lines = new AltScreenSearchIndex();
@@ -183,10 +184,36 @@ class ScrollContentSearchIndex implements SearchIndex {
 	}
 }
 
+/** The box an open search shows its query and result in. */
+export interface SearchBox {
+	/** Gives the box the keyboard focus and puts it on top. */
+	focus(): void;
+	isFocused(): boolean;
+	/** Closes the box, and gives the focus back to where it was if the box has it. */
+	hide(): void;
+	/** Where the box is on screen, when the host gives the pointer events over it to the search; undefined otherwise. */
+	getBounds(): OverlayBounds | undefined;
+	/**
+	 * Shows what the search found after it ran in a layout pass, and returns whether the frame has to be laid out again
+	 * for that. A box that renders its lines with the frame, as an overlay does, has none.
+	 */
+	update?(): boolean;
+}
+
+/** What a press on the search box does, for a host that takes the presses on the box itself. */
+export interface SearchBoxActions {
+	/** Goes to the next match, or to the previous one for -1. */
+	navigate(direction: -1 | 1): void;
+	/** Ends the text selection, as a press on an overlay does. */
+	clearSelection(): void;
+	/** Pastes the clipboard as a press of the right button does elsewhere on the screen; returns whether it pasted. */
+	pasteOnRightClick(): boolean;
+}
+
 interface ActiveSearch {
 	component: AltScreenSearchComponent;
 	index: SearchIndex;
-	overlay?: OverlayHandle;
+	box?: SearchBox;
 	query: string;
 	matches: AltScreenSearchMatch[];
 	selectedIndex: number;
@@ -837,7 +864,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		const sanitized = query === undefined ? undefined : sanitizeSearchQuery(query);
 		const existing = this.activeSearch;
 		if (existing) {
-			existing.overlay?.focus();
+			existing.box?.focus();
 			if (sanitized !== undefined) {
 				existing.component.setQuery(sanitized);
 				if (sanitized !== existing.query) {
@@ -869,13 +896,25 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 			selectionMode: "query",
 		};
 		this.activeSearch = search;
-		search.overlay = this.showOverlay(component, {
+		search.box = this[showSearchBoxSymbol](component, {
+			navigate: (direction) => this.navigateSearch(direction),
+			clearSelection: () => this.clearTextSelection(),
+			pasteOnRightClick: () => this.pasteOnRightClick(),
+		});
+		this.requestRender();
+	}
+
+	/**
+	 * @internal Shows the search box as an overlay at the top right of the screen, and focuses it. Presses on the overlay
+	 * go through the mouse handling of this host, so it leaves `actions` unused.
+	 */
+	[showSearchBoxSymbol](component: AltScreenSearchComponent, _actions: SearchBoxActions): SearchBox {
+		return this.showOverlay(component, {
 			anchor: "top-right",
 			width: "40%",
 			minWidth: 32,
 			margin: 1,
 		});
-		this.requestRender();
 	}
 
 	/** @internal Searches the rendered lines of the primary scroll view's content. */
@@ -906,7 +945,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		const search = this.activeSearch;
 		if (!search) return;
 		this.activeSearch = undefined;
-		search.overlay?.hide();
+		search.box?.hide();
 		this.requestRender();
 	}
 
@@ -930,7 +969,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 
 	private getSearchNavigationDirectionAt(x: number, y: number): -1 | 1 | undefined {
 		const search = this.activeSearch;
-		const bounds = search?.overlay?.getBounds();
+		const bounds = search?.box?.getBounds();
 		if (!search || !bounds) return undefined;
 		if (x < bounds.col || x >= bounds.col + bounds.width || y < bounds.row || y >= bounds.row + bounds.height) {
 			return undefined;
@@ -1031,7 +1070,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	/** Focused overlays and components that capture viewport input receive viewport keys instead of the transcript. */
 	private shouldDeferViewportInput(): boolean {
 		if (this.getFocusedComponent()?.capturesViewportInput) return true;
-		return this.isOverlayFocused() && this.activeSearch?.overlay?.isFocused() !== true;
+		return this.isOverlayFocused() && this.activeSearch?.box?.isFocused() !== true;
 	}
 
 	private clearComponentMouseGesture(): void {
@@ -1105,7 +1144,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 			if (!isRelease) this.toggleSearch();
 			return { consume: true };
 		}
-		if (this.activeSearch?.overlay?.isFocused()) {
+		if (this.activeSearch?.box?.isFocused()) {
 			if (keybindings.matches(data, "tui.altScreen.searchNext")) {
 				if (!isRelease) this.navigateSearch(1);
 				return { consume: true };
@@ -1445,15 +1484,15 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	}
 
 	private handleRightClickPaste(event: SgrMouseEvent): boolean {
-		if (
-			!this.onRightClickPaste ||
-			process.platform !== "win32" ||
-			terminalPastesOnRightClick() ||
-			event.release ||
-			event.button !== 2
-		) {
-			return false;
-		}
+		return !event.release && event.button === 2 && this.pasteOnRightClick();
+	}
+
+	/**
+	 * Pastes the clipboard into the focused component for a press of the right button without modifiers, on Windows,
+	 * in terminals that do not paste on a right click themselves. Returns whether it pasted.
+	 */
+	private pasteOnRightClick(): boolean {
+		if (!this.onRightClickPaste || process.platform !== "win32" || terminalPastesOnRightClick()) return false;
 		try {
 			this.onRightClickPaste();
 		} catch {
@@ -1950,7 +1989,8 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 			layout: (pass) => {
 				const root = this.layoutRoot ?? this.implicitScrollView;
 				let layout = this.layoutFrame(root, width, height, passReusableOutput);
-				if (this.refreshSearch(layout, { retainIndex: pass > 0, revealSelection })) {
+				const scrolled = this.refreshSearch(layout, { retainIndex: pass > 0, revealSelection });
+				if (this.activeSearch?.box?.update?.() || scrolled) {
 					layout = this.layoutFrame(root, width, height, layout.renderCache);
 				}
 				if (pass > 0) this.textSelection.afterEffects(layout);

@@ -1,4 +1,5 @@
 import {
+	type AltScreenSearchComponent,
 	type AltScreenSearchMatch,
 	type AltScreenSearchResult,
 	findSearchCorpusMatches,
@@ -8,15 +9,32 @@ import {
 	type SearchSourceSpan,
 	scanSearchLine,
 } from "./alt-screen-search.ts";
+import { parseAnsiLine } from "./dom/ansi-line.ts";
 import { AnsiComponentElement, renderedSymbol } from "./dom/ansi-component-element.ts";
 import { CellAttr } from "./dom/cell-buffer.ts";
 import { forEachVisibleChild, type TuiDocument } from "./dom/document.ts";
-import { Box, bordersOf, type Element, EMPTY_RECT, layoutSymbol, type Rect, type ScrollView } from "./dom/element.ts";
+import {
+	Box,
+	bordersOf,
+	type Element,
+	EMPTY_RECT,
+	hooksSymbol,
+	hostOf,
+	invalidateLayout,
+	layoutSymbol,
+	type Rect,
+	rootOf,
+	type ScrollView,
+	type TopLayerHooks,
+	topLayerOf,
+} from "./dom/element.ts";
+import type { TuiPointerEvent } from "./dom/events.ts";
 import type { HighlightRange } from "./dom/highlight.ts";
 import { Image } from "./dom/image.ts";
-import { canvasHooksOf } from "./dom/layout.ts";
+import { canvasHooksOf, clearLayout } from "./dom/layout.ts";
 import { selectableText, TextBlock, textChangesOf, withTemporaryText } from "./dom/text.ts";
 import type { LayoutBox } from "./layout.ts";
+import type { Component } from "./tui.ts";
 import type { SearchIndex } from "./tui-alt-screen.ts";
 import { stripTerminalSequences } from "./utils.ts";
 
@@ -540,4 +558,154 @@ function samePlaced(a: readonly (Reading | number)[], b: readonly (Reading | num
 		if (a[index] !== b[index]) return false;
 	}
 	return true;
+}
+
+/** The part of the search box a press is on. */
+export type SearchBoxPart = "previous" | "next" | "input" | "box";
+
+/**
+ * The query input of the search box: a legacy component that renders it on one line. Unlike the legacy components in
+ * the rest of the document, whose lines the host draws, it paints its lines itself, as the top layer has no lines.
+ */
+class SearchInputElement extends AnsiComponentElement {
+	constructor(component: Component) {
+		super(component);
+		this[hooksSymbol].paint = (context) => {
+			const { lines, lineOffset } = this[renderedSymbol];
+			for (let y = 0; y < context.height && lineOffset + y < lines.length; y++) {
+				const cells = parseAnsiLine(lines[lineOffset + y]!, context.width);
+				context.writeLine(cells, 0, y);
+				if (cells.cursorColumn !== null) context.setHardwareCursor(cells.cursorColumn, y);
+			}
+		};
+	}
+}
+
+/**
+ * The width of the search box on a screen `columns` wide, as TuiAltScreen sizes its search overlay: 40% of the screen,
+ * rounded down, and at least 32 columns, within the screen less a column at each side.
+ */
+function searchBoxWidth(columns: number): number {
+	return Math.max(1, Math.min(Math.max(Math.floor((columns * 40) / 100), 32), Math.max(1, columns - 2)));
+}
+
+/**
+ * The box of an open search on TuiDomScreen, in the document's top layer, where TuiAltScreen shows its search
+ * overlay: at the top right of the screen, a row below the top and a column left of the right edge, three rows high.
+ * A border frames the query input and the result, and the navigation buttons stand on the bottom border. The host
+ * keeps it above whatever the top layer shows after it.
+ */
+export class SearchBoxElement extends Box {
+	/** @internal */
+	override readonly [hooksSymbol]: TopLayerHooks = {
+		placeInTopLayer: (columns) => {
+			const width = searchBoxWidth(columns);
+			return { x: Math.max(1, columns - 1 - width), y: 1, width, height: 3 };
+		},
+		leaveTopLayer: () => {
+			this.isShown = false;
+			clearLayout(this);
+		},
+	};
+	private readonly search: AltScreenSearchComponent;
+	private readonly input: SearchInputElement;
+	private readonly result = new TextBlock();
+	private readonly navigation = new Box();
+	private readonly previous = new TextBlock();
+	private readonly separator = new TextBlock();
+	private readonly next = new TextBlock();
+	private isShown = false;
+
+	/**
+	 * `renderInput` renders the query input of `search` on one line at a width; `onPress` takes a press on the box and
+	 * the part of it the press is on.
+	 */
+	constructor(
+		search: AltScreenSearchComponent,
+		renderInput: (width: number) => string,
+		onPress: (event: TuiPointerEvent, part: SearchBoxPart) => void,
+	) {
+		super();
+		this[layoutSymbol].topLayer = true;
+		this.search = search;
+		this.input = new SearchInputElement({ render: (width) => [renderInput(width)], invalidate: () => {} });
+		this.result.style.dim = true;
+		const frame = new Box();
+		Object.assign(frame.style, { borderStyle: "solid", flexDirection: "row", flexGrow: 1 });
+		frame.append(this.input, this.result);
+		Object.assign(this.navigation.style, { position: "absolute", right: 2, bottom: 0, flexDirection: "row" });
+		this.navigation.append(new TextBlock(" "), this.previous, this.separator, this.next, new TextBlock(" "));
+		this.append(frame, this.navigation);
+		this.addEventListener("pointerdown", (event) => {
+			const { target } = event;
+			const part =
+				target === this.previous ? "previous" : target === this.next ? "next" : target === this.input ? "input" : "box";
+			onPress(event, part);
+		});
+	}
+
+	/** Puts the box in the document and shows it on top of its top layer. */
+	show(document: TuiDocument): void {
+		if (this.isShown) return;
+		document.root.append(this);
+		this.isShown = true;
+		topLayerOf(document.root).push(this);
+		invalidateLayout(this)?.requestRender();
+	}
+
+	/** Takes the box out of the top layer and the document. */
+	hide(): void {
+		if (!this.isShown) return;
+		const stack = topLayerOf(rootOf(this));
+		stack.splice(stack.indexOf(this), 1);
+		hostOf(this)?.requestRender();
+		this.isShown = false;
+		clearLayout(this);
+		this.remove();
+	}
+
+	/** Puts the box back on top of the top layer, over what the top layer showed after it. */
+	raise(): void {
+		if (!this.isShown) return;
+		const stack = topLayerOf(rootOf(this));
+		if (stack.at(-1) === this) return;
+		stack.splice(stack.indexOf(this), 1);
+		stack.push(this);
+	}
+
+	/**
+	 * Shows the result and the navigation buttons of the search as the box is laid out on a screen `columns` wide, and
+	 * gives the rest of the row to the query input. Returns whether any of it changed.
+	 */
+	update(columns: number): boolean {
+		const { inputWidth, result, navigation } = this.search.layoutBox(searchBoxWidth(columns));
+		let changed = false;
+		if (this.input.style.width !== inputWidth) {
+			this.input.style.width = inputWidth;
+			changed = true;
+		}
+		changed = show(this.result, result ? ` ${result} ` : "") || changed;
+		changed = show(this.previous, navigation?.previous ?? "") || changed;
+		changed = show(this.separator, navigation?.separator ?? "") || changed;
+		changed = show(this.next, navigation?.next ?? "") || changed;
+		if (this.navigation.hidden !== !navigation) {
+			this.navigation.hidden = !navigation;
+			changed = true;
+		}
+		return changed;
+	}
+}
+
+/** Shows `text` in the block, or hides the block for no text; returns whether that changed it. */
+function show(block: TextBlock, text: string): boolean {
+	let changed = false;
+	if (block.hidden !== (text === "")) {
+		block.hidden = text === "";
+		changed = true;
+	}
+	if (text !== "" && block.textContent !== text) {
+		block.textContent = text;
+		changed = true;
+	}
+	return changed;
 }
