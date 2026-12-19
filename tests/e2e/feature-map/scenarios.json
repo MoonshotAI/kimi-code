@@ -129,6 +129,7 @@
     {"file": "model/custom-headers-follow-the-selected-provider.spec.ts", "features": ["G21", "07", "A10", "T08", "K105"]},
     {"file": "model/custom-provider-answers-until-deleted.spec.ts", "features": ["06", "07", "116", "G19", "G21", "K063", "K098", "K105", "K019"]},
     {"file": "model/edited-provider-keeps-then-replaces-its-key.spec.ts", "features": ["06", "K149"]},
+    {"file": "model/model-menu-width-fits-model-names.spec.ts", "features": ["07"]},
     {"file": "model/editor-resume-keeps-the-configured-subagent-model.spec.ts", "features": ["A03", "G23", "L18"]},
     {"file": "model/subagents-use-the-model-picked-for-them.spec.ts", "features": ["09", "G23", "K072", "L18", "T09"]},
     {"file": "model/switched-model-and-thinking-reach-the-request.spec.ts", "features": ["07", "08", "A10", "A11", "G28", "K105", "T08", "T10"]},

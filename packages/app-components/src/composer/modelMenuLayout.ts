@@ -1,4 +1,5 @@
-export const MODEL_MENU_WIDTH = 240;
+export const MODEL_MENU_MIN_WIDTH = 240;
+export const MODEL_MENU_MAX_WIDTH = 360;
 export const MODEL_MENU_FLYOUT_WIDTH = 200;
 export const MODEL_MENU_MAX_HEIGHT = 480;
 export const MODEL_MENU_ROW_HEIGHT = 28;
@@ -6,6 +7,13 @@ export const MODEL_MENU_TWO_LINE_ROW_HEIGHT = 46;
 export const SEARCH_MENU_MAX_ITEMS = 8;
 export const VIEWPORT_EDGE_GAP = 8;
 export const SUBMENU_GAP = 4;
+
+export function clampModelMenuWidth(contentWidth: number, viewportWidth?: number): number {
+  const viewportCap = viewportWidth === undefined
+    ? MODEL_MENU_MAX_WIDTH
+    : Math.max(1, Math.floor(viewportWidth - VIEWPORT_EDGE_GAP * 2));
+  return Math.min(MODEL_MENU_MAX_WIDTH, viewportCap, Math.max(MODEL_MENU_MIN_WIDTH, Math.ceil(contentWidth)));
+}
 
 export function clampModelMenuMaxHeight(availableAboveAnchor: number): number {
   return Math.max(

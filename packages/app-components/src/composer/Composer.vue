@@ -64,7 +64,7 @@ import type { BrowserCapture, BrowserReference } from '@moonshot-ai/app-core/bro
 import { newAttId } from '@moonshot-ai/app-composer/features/attachment';
 import { composerSnapshotDocument, docToText } from '@moonshot-ai/app-composer/model';
 import type { NativeMenuItem } from '@moonshot-ai/app-core/native-menu';
-import { measureNaturalWidth, prepareWithSegments } from '@chenglou/pretext';
+import { clearTextWidthCache, cssPx, measureTextWidth } from './measureTextWidth';
 import { v4 as randomUUID } from 'uuid';
 import { computed, h, nextTick, onMounted, onUnmounted, ref, shallowRef, useId, watch, watchEffect } from 'vue';
 import { useI18n } from 'vue-i18n';
@@ -157,7 +157,7 @@ import MentionMenu from './MentionMenu.vue';
 import SlashMenu from './SlashMenu.vue';
 import ModelSelectMenu from './ModelSelectMenu.vue';
 import ModelSelectSheet from './ModelSelectSheet.vue';
-import { clampModelMenuMaxHeight } from './modelMenuLayout';
+import { MODEL_MENU_MIN_WIDTH, clampModelMenuMaxHeight } from './modelMenuLayout';
 
 const props = defineProps<{
   variant?: 'full' | 'side-chat';
@@ -2952,27 +2952,6 @@ function updateModelMenuPosition(): void {
 }
 let menuMeasureFrame: number | null = null;
 
-function cssPx(value: string): number {
-  const n = Number.parseFloat(value);
-  return Number.isFinite(n) ? n : 0;
-}
-
-function canvasFont(style: CSSStyleDeclaration): string {
-  return `${style.fontStyle || 'normal'} ${style.fontWeight || '400'} ${style.fontSize} ${style.fontFamily}`;
-}
-
-function letterSpacingPx(style: CSSStyleDeclaration): number {
-  return style.letterSpacing === 'normal' ? 0 : cssPx(style.letterSpacing);
-}
-
-function measureTextWidth(text: string, style: CSSStyleDeclaration): number {
-  if (!text) return 0;
-  const prepared = prepareWithSegments(text, canvasFont(style), {
-    letterSpacing: letterSpacingPx(style),
-  });
-  return measureNaturalWidth(prepared);
-}
-
 function measureMenuDescriptions(): void {
   const probe = menuMeasureRef.value?.querySelector<HTMLElement>('.pd-desc');
   if (!probe) return;
@@ -3008,7 +2987,10 @@ watch(
 
 onMounted(() => {
   scheduleMenuDescriptionMeasure();
-  void document.fonts?.ready.then(scheduleMenuDescriptionMeasure);
+  void document.fonts?.ready.then(() => {
+    clearTextWidthCache();
+    scheduleMenuDescriptionMeasure();
+  });
 });
 
 onUnmounted(() => {
@@ -3554,7 +3536,7 @@ const nativePermissionMenu = nativeMenuHost?.register({
   onSelect: id => { if (PERM_MODES.some(option => option.mode === id)) choosePermission(id as PermissionMode); },
 });
 const nativeModelMenu = nativeMenuHost?.register({
-  id: `${nativeMenuId}-models`, width: 240, maxHeight: 480, placement: 'top-end',
+  id: `${nativeMenuId}-models`, width: MODEL_MENU_MIN_WIDTH, maxHeight: 480, placement: 'top-end',
   items: () => [],
   modelMenu: () => modelSelectMenuPayload.value,
   onSelect: () => {},

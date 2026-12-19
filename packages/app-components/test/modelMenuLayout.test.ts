@@ -1,8 +1,36 @@
 import { describe, expect, it } from 'vitest';
 import {
   clampModelMenuMaxHeight,
+  clampModelMenuWidth,
   computeAnchoredFlyoutPosition,
 } from '../src/composer/modelMenuLayout';
+
+describe('clampModelMenuWidth', () => {
+  it('keeps short content at the 240px floor', () => {
+    expect(clampModelMenuWidth(120)).toBe(240);
+    expect(clampModelMenuWidth(0, 1200)).toBe(240);
+  });
+
+  it('follows medium content, rounding fractional widths up', () => {
+    expect(clampModelMenuWidth(300)).toBe(300);
+    expect(clampModelMenuWidth(287.2, 1200)).toBe(288);
+  });
+
+  it('caps long content at 360px', () => {
+    expect(clampModelMenuWidth(900)).toBe(360);
+    expect(clampModelMenuWidth(900, 1200)).toBe(360);
+  });
+
+  it('shrinks below the floor to keep an 8px margin on each side of a narrow viewport', () => {
+    expect(clampModelMenuWidth(300, 316)).toBe(300);
+    expect(clampModelMenuWidth(300, 250)).toBe(234);
+    expect(clampModelMenuWidth(120, 200.6)).toBe(184);
+  });
+
+  it('never returns less than 1px', () => {
+    expect(clampModelMenuWidth(300, 10)).toBe(1);
+  });
+});
 
 describe('clampModelMenuMaxHeight', () => {
   it('caps at 480px and subtracts 16px viewport margin from the space above the anchor', () => {

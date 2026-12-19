@@ -48,6 +48,10 @@ const NO_SESSION_BADGES = {
   tui: 'The terminal UI shows one session at a time; /sessions lists no unread or approval marks.',
   acp: 'An ACP editor keeps its own list of sessions; the agent sends no marks for them.',
 };
+const NO_MODEL_MENU_LAYOUT = {
+  tui: 'The terminal UI renders menus as terminal cells rather than positioned popups with a pixel width.',
+  acp: 'An ACP editor renders its own interface; the agent has no model menu to measure.',
+};
 const NO_TASK_STOP_OVER_ACP = 'An editor cannot stop one background task over ACP; it can only cancel the whole turn.';
 const NO_PAGE_TO_RELOAD = {
   tui: 'A terminal shows the CLI itself; there is no page to reload.',
@@ -292,6 +296,7 @@ export const VERBS = {
   init: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_INITS, checksInterface: false },
   useSkill: { on: SURFACES, checksInterface: false },
   switchModel: { on: SURFACES, checksInterface: false },
+  expectModelMenuLayout: { on: ['desktop', 'web'], absentBecause: NO_MODEL_MENU_LAYOUT, checksInterface: true },
   setSubagentModel: {
     on: ['tui', 'desktop', 'web'],
     absentBecause: 'An ACP editor picks only the model of the session it shows; ACP offers no option for the model subagents use.',
@@ -572,6 +577,12 @@ export type PageDialogAnswerer = 'agent' | 'user';
 export type SitePermissionSetting = 'Ask' | 'Allow' | 'Block';
 export type PlanModeState = 'on' | 'off';
 
+export interface ModelMenuLayoutExpectation {
+  readonly minWidth?: number;
+  readonly maxWidth?: number;
+  readonly search?: string;
+}
+
 export type SwarmModeState = 'on' | 'off';
 
 export type SwarmMemberStatus = 'running' | 'finished';
@@ -702,6 +713,7 @@ interface VerbSignatures {
   init(): Promise<void>;
   useSkill(name: string): Promise<void>;
   switchModel(name: string): Promise<void>;
+  expectModelMenuLayout(expectation?: ModelMenuLayoutExpectation): Promise<void>;
   setSubagentModel(name: string): Promise<void>;
   setThinkingEffort(effort: string): Promise<void>;
   installPlugin(name: string): Promise<void>;
