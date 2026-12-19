@@ -8,9 +8,11 @@ import { VStack } from "../src/components/v-stack.ts";
 import { parseAnsiLine } from "../src/dom/ansi-line.ts";
 import { AnsiComponentElement, DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-element.ts";
 import { CellBuffer } from "../src/dom/cell-buffer.ts";
-import { paintDocument, TuiDocument } from "../src/dom/document.ts";
-import { Box, CellCanvas, type PaintContext } from "../src/dom/element.ts";
+import { Dialog } from "../src/dom/dialog.ts";
+import { paintDocument, TuiDocument, topLayerRects } from "../src/dom/document.ts";
+import { Box, CellCanvas, type Element, type PaintContext, topLayerOf } from "../src/dom/element.ts";
 import { LegacyComponentBridge } from "../src/dom/legacy-bridge.ts";
+import { Popover } from "../src/dom/popover.ts";
 import { TextBlock } from "../src/dom/text.ts";
 import { getScrollViewBox } from "../src/layout.ts";
 import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
@@ -22,6 +24,10 @@ async function click(tui: TestTui, x: number, y: number): Promise<void> {
 	tui.terminal.sendInput(`\x1b[<0;${x + 1};${y + 1}M`);
 	tui.terminal.sendInput(`\x1b[<0;${x + 1};${y + 1}m`);
 	await tui.flush();
+}
+
+function descendants(element: Element): Element[] {
+	return [element, ...(element instanceof Box ? element.children.flatMap(descendants) : [])];
 }
 
 class TextCanvas extends CellCanvas {
@@ -828,6 +834,98 @@ describe("TuiDomScreen search", () => {
 		assert.deepStrictEqual(current(8), [12, 13, 14, 15, 16, 17]);
 		assert.deepStrictEqual(other(7), [25, 26, 27, 28, 29, 30]);
 		for (const y of [5, 9]) assert.deepStrictEqual([...current(y), ...other(y)], []);
+		tui.stop();
+	});
+
+	it("shows the search box in the top layer, at the top right, 40% of the screen wide and at least 32 columns", async () => {
+		const mounted = new Mounted();
+		mounted.box.append(new TextBlock("alpha needle"));
+		const tui = new TestTui(60, 8);
+		await tui.start();
+		tui.host.setLayoutRoot(new ScrollView(mounted, { primary: true, scrollbar: "hidden" }));
+		await tui.draw();
+		tui.terminal.sendInput("\x06");
+		await tui.flush();
+		const boxes = () => topLayerRects(tui.document).map(({ rect }) => ({ ...rect }));
+		assert.deepStrictEqual(boxes(), [{ x: 27, y: 1, width: 32, height: 3 }]);
+		assert.deepStrictEqual(tui.screen()[1], `${" ".repeat(27)}┌${"─".repeat(30)}┐`);
+		const [layer] = topLayerOf(tui.document.root);
+		assert.ok(layer && descendants(layer).some((element) => element instanceof AnsiComponentElement));
+
+		await tui.resize(80, 8);
+		assert.deepStrictEqual(boxes(), [{ x: 47, y: 1, width: 32, height: 3 }]);
+		await tui.resize(120, 8);
+		assert.deepStrictEqual(boxes(), [{ x: 71, y: 1, width: 48, height: 3 }]);
+		assert.deepStrictEqual(tui.screen()[1], `${" ".repeat(71)}┌${"─".repeat(46)}┐`);
+
+		tui.terminal.sendInput("\x1b");
+		await tui.flush();
+		assert.deepStrictEqual(boxes(), []);
+		assert.strictEqual(tui.screen()[1], "");
+		tui.stop();
+	});
+
+	it("keeps the search in the overlay stack, which gives it the focus back from an overlay shown over it", async () => {
+		const mounted = new Mounted();
+		mounted.box.append(new TextBlock("alpha needle"));
+		const tui = new TestTui(80, 8);
+		await tui.start();
+		tui.host.setLayoutRoot(new ScrollView(mounted, { primary: true, scrollbar: "hidden" }));
+		await tui.draw();
+		tui.terminal.sendInput("\x06");
+		await tui.flush();
+		const search = tui.host.getFocusedComponent();
+		assert.ok(tui.host.hasOverlayEntries);
+		assert.deepStrictEqual(tui.screen()[1], `${" ".repeat(47)}┌${"─".repeat(30)}┐`);
+
+		const prompt = new Lines("prompt");
+		const handle = tui.host.showOverlay(prompt, { anchor: "bottom-left" });
+		await tui.flush();
+		assert.strictEqual(tui.host.getFocusedComponent(), prompt);
+		handle.hide();
+		assert.strictEqual(tui.host.getFocusedComponent(), search);
+		tui.terminal.sendInput("needle");
+		await tui.flush();
+		assert.match(tui.screen()[2] ?? "", /│ needle +1\/1 │$/);
+
+		tui.terminal.sendInput("\x1b");
+		await tui.flush();
+		assert.strictEqual(tui.host.hasOverlayEntries, false);
+		tui.stop();
+	});
+
+	it("keeps the search box over a dialog and a popover shown after it", async () => {
+		const mounted = new Mounted();
+		mounted.box.append(new TextBlock("needle one"), new TextBlock("needle two"));
+		const tui = new TestTui(80, 12);
+		await tui.start();
+		tui.host.setLayoutRoot(new ScrollView(mounted, { primary: true, scrollbar: "hidden" }));
+		await tui.draw();
+		tui.host.openSearch("needle");
+		await tui.flush();
+		const box = () => tui.screen().slice(1, 4).map((line) => line.slice(47));
+		const shown = box();
+		assert.match(shown[1] ?? "", / 1\/2 │$/);
+
+		const dialog = new Dialog();
+		Object.assign(dialog.style, { width: 76, height: 10 });
+		dialog.append(new TextBlock("dialog"));
+		mounted.box.append(dialog);
+		dialog.showModal();
+		await tui.flush();
+		assert.deepStrictEqual(box(), shown);
+
+		const popover = new Popover();
+		Object.assign(popover.style, { top: 0, right: 0, width: 50, height: 6 });
+		popover.append(new TextBlock("popover"));
+		mounted.box.append(popover);
+		popover.show();
+		await tui.flush();
+		assert.deepStrictEqual(box(), shown);
+
+		const next = (tui.screen()[3] ?? "").indexOf("↓ Next");
+		await click(tui, next, 3);
+		assert.match(box()[1] ?? "", / 2\/2 │$/);
 		tui.stop();
 	});
 });
