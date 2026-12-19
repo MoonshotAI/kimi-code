@@ -8,6 +8,7 @@ import {
   formatReport,
   isCheckedFile,
   retiredTestPath,
+  retiredTestReference,
   KIMI_CLIENT_PROTOCOL_TESTS,
   MODEL_CATALOG_CLIENT_PROTOCOL_TESTS,
   PLUGIN_MARKETPLACE_CLIENT_PROTOCOL_TESTS,
@@ -209,6 +210,9 @@ await test('retired runners, their helpers and frozen allowances cannot return',
     'apps/kimi-code/test/e2e/new.test.ts',
     'apps/desktop/e2e/one.spec.ts',
     'apps/desktop/test/e2e/support.ts',
+    'apps/desktop/scripts/e2e-lint-plugin.mjs',
+    'packages/agent-core-v2/test/harness/scripted-generate.ts',
+    'packages/klient/test/legacy-server-settings.test.ts',
     '.github/workflows/desktop-e2e.yml',
     'scripts/checks/baselines/test-doubles.json',
     'tests/quarantine.yaml',
@@ -216,4 +220,27 @@ await test('retired runners, their helpers and frozen allowances cannot return',
   for (const file of ['tests/e2e/scenarios/turn/send.spec.ts', 'packages/klient/test/invalid-input-matrix.test.ts', 'packages/migration-legacy/test/import.test.ts']) {
     assert.equal(retiredTestPath(file), false, file);
   }
+});
+
+await test('moving a retired client, startup flag or model outside its old directory still fails', () => {
+  for (const [file, text, match] of [
+    ['apps/kimi-code/test/cli/export.test.ts', "process.env['KIMI_E2E'] === '1'", 'KIMI_E2E'],
+    ['apps/kimi-code/package.json', '{"scripts":{"smoke":"KIMI_E2E_REAL=1 vitest run"}}', 'KIMI_E2E_REAL'],
+    ['packages/klient/test/sessions.test.ts', 'new DaemonClient({ baseUrl })', 'DaemonClient'],
+    ['packages/klient/test/resume.test.ts', 'const reachable = await daemonReachable()', 'daemonReachable'],
+    ['packages/klient/vitest.config.ts', "reporters: ['./test/e2e/legacy/report/vitest-reporter.ts']", 'test/e2e/legacy'],
+    ['.github/workflows/ci.yml', 'run: pnpm vitest run packages/klient/test/e2e/legacy/client.test.ts', 'test/e2e/legacy'],
+    ['packages/agent-core-v2/test/harness/agent.ts', 'this.scriptedGenerate.mockNextProviderResponse(input)', 'mockNextProviderResponse'],
+    ['packages/agent-core-v2/test/agent/turn.test.ts', 'agent.mockNextResponse(step)', 'mockNextResponse'],
+    ['apps/desktop/package.json', '{"scripts":{"e2e":"node e2e/run.mjs"}}', 'e2e/run.mjs'],
+    ['apps/desktop/tests/main/model.test.ts', 'const model = await startStubModel()', 'startStubModel'],
+  ]) assert.equal(retiredTestReference(file, text), match, file);
+  for (const [file, text] of [
+    ['apps/kimi-code/test/cli/live-harness-turn.ts', 'process.env.KIMI_E2E_MODEL ?? process.env.KIMI_E2E_PROMPT'],
+    ['tests/scenarios/run-v1.mjs', 'const target = env.KIMI_SERVER_URL'],
+    ['packages/agent-core-v2/test/agent/turn.test.ts', 'model.script(say("hi"))'],
+    ['apps/desktop/tests/main/model.test.ts', 'const stubModelService = vi.fn()'],
+    ['.github/workflows/e2e.yml', 'run: pnpm exec playwright test tests/e2e/scenarios'],
+    ['packages/klient/src/other.ts', 'class DaemonClient {}'],
+  ]) assert.equal(retiredTestReference(file, text), undefined, file);
 });

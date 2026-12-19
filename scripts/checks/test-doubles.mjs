@@ -11,15 +11,32 @@ const RETIRED_FILES = new Set([
   'tests/protected.yaml', 'tests/quarantine.yaml',
   '.github/workflows/desktop-e2e.yml', '.github/workflows/e2e-smoke.yml', '.github/workflows/layered-qa.yml',
   'scripts/checks/baselines/test-doubles.json',
+  'apps/desktop/scripts/e2e-lint-plugin.mjs',
+  'packages/klient/test/legacy-server-settings.test.ts',
+  'packages/agent-core-v2/test/harness/scripted-generate.ts',
 ]);
 
 export function retiredTestPath(file) {
   return RETIRED.test(file) || RETIRED_FILES.has(file);
 }
+
 const SOURCE_FILE = /\.(?:[cm]?[jt]sx?)$/;
 const TEST_FILE = /(?:^|\/)(?:test|tests|e2e|__tests__)\/|\.(?:test|spec|e2e)\.[cm]?[jt]sx?$/;
+const TEST_ENTRY = /(?:^|\/)(?:package\.json|vitest(?:\.[\w-]+)?\.config\.[cm]?[jt]s)$|^\.github\/workflows\/[^/]+\.ya?ml$/;
+const RETIRED_REFERENCE = /\b(?:DaemonClient|daemonReachable|KIMI_E2E(?:_REAL|_HEADED|_HEADLESS)?|startStubModel|StubModel|mockNext(?:Provider)?Response)\b|\btest\/e2e\/(?:harness|legacy)\b/;
+
+function isTestSource(file) {
+  if (file.startsWith('scripts/checks/') || file.includes('node_modules/')) return false;
+  return SOURCE_FILE.test(file) && TEST_FILE.test(file);
+}
+
+export function retiredTestReference(file, text) {
+  if (!isTestSource(file) && !TEST_ENTRY.test(file)) return undefined;
+  if (file === 'apps/desktop/package.json' && text.includes('e2e/run.mjs')) return 'e2e/run.mjs';
+  return text.match(RETIRED_REFERENCE)?.[0];
+}
+
 const EXCLUDED_PREFIXES = [
-  'scripts/checks/',
   'packages/testkit/',
   'packages/agent-core-v2/test/harness/',
 ];
@@ -117,7 +134,7 @@ export const LEGACY_DOUBLES = [
 ];
 
 export function isCheckedFile(file) {
-  return SOURCE_FILE.test(file) && TEST_FILE.test(file) && !file.includes('node_modules/') && !EXCLUDED_PREFIXES.some((prefix) => file.startsWith(prefix));
+  return isTestSource(file) && !EXCLUDED_PREFIXES.some((prefix) => file.startsWith(prefix));
 }
 
 export function countLegacyDoubles(files) {
@@ -158,16 +175,25 @@ export function main(args) {
     process.stderr.write('test-doubles takes no arguments. Retired test systems cannot be re-enabled with a baseline.\n');
     return 2;
   }
-  const files = trackedFiles(ROOT, (file) => isCheckedFile(file) || retiredTestPath(file));
-  const retired = files.filter(retiredTestPath);
-  const doubles = countLegacyDoubles(files.filter(isCheckedFile).map(file => ({ file, text: readFileSync(join(ROOT, file), 'utf8') })));
-  const problems = formatReport(compareCounts({}, doubles));
-  if (retired.length || problems.length) {
-    for (const file of retired) process.stderr.write(`Retired test path: ${file}. Use testkit and the test placement guide in tests/AGENTS.md.\n`);
-    if (problems.length) process.stderr.write(problems.join('\n') + '\n');
+  const files = trackedFiles(ROOT, (file) => isTestSource(file) || TEST_ENTRY.test(file) || retiredTestPath(file));
+  const problems = [];
+  const sources = [];
+  for (const file of files) {
+    if (retiredTestPath(file)) {
+      problems.push(`Retired test path: ${file}. Use testkit and the test placement guide in tests/AGENTS.md.`);
+      continue;
+    }
+    const text = readFileSync(join(ROOT, file), 'utf8');
+    const reference = retiredTestReference(file, text);
+    if (reference) problems.push(`Retired test reference: ${reference} in ${file}. Use testkit and the test placement guide in tests/AGENTS.md.`);
+    if (isCheckedFile(file)) sources.push({ file, text });
+  }
+  problems.push(...formatReport(compareCounts({}, countLegacyDoubles(sources))));
+  if (problems.length) {
+    process.stderr.write(problems.join('\n') + '\n');
     return 1;
   }
-  process.stdout.write('✓ test-doubles: no retired test paths or legacy doubles\n');
+  process.stdout.write('✓ test-doubles: no retired test paths, references or legacy doubles\n');
   return 0;
 }
 
