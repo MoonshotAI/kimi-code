@@ -48,6 +48,7 @@ export interface TuiDomScreenOptions
 		| "onRightClickPaste"
 		| "scrollToEndIndicator"
 		| "copySelection"
+		| "mouseTrackingAfterTerminalStart"
 	> {
 	/** The colors the terminal shows, which colors are written down to. Defaults to what the environment reports. */
 	colorMode?: TerminalColorMode;

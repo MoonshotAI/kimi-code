@@ -67,6 +67,7 @@ describe('createInteractiveTui', () => {
       ...(tuiDom ? ['colorMode'] : []),
       'copyOnSelect',
       'copySelection',
+      'mouseTrackingAfterTerminalStart',
       'onRightClickPaste',
       'openUrl',
       'refocusMouseGuardMs',
@@ -74,7 +75,13 @@ describe('createInteractiveTui', () => {
       'wheelScrollLines',
     ]);
     expect(options?.colorMode).toBe(tuiDom ? ['none', '16color', '256color', 'truecolor'][chalk.level] : undefined);
-    expect(options).toMatchObject({ openUrl, refocusMouseGuardMs: CLICK_GUARD_MS, copyOnSelect: false, wheelScrollLines: 'auto' });
+    expect(options).toMatchObject({
+      openUrl,
+      refocusMouseGuardMs: CLICK_GUARD_MS,
+      mouseTrackingAfterTerminalStart: true,
+      copyOnSelect: false,
+      wheelScrollLines: 'auto',
+    });
     expect(options?.scrollToEndIndicator?.()).toContain('↓ Jump to bottom');
     await expect(options?.copySelection?.('selected text')).resolves.toBe('Copied via terminal');
     expect(clipboardText.copyTextToClipboard).toHaveBeenLastCalledWith('selected text');
