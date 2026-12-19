@@ -12,6 +12,7 @@ import type {
   ToolInputDisplay,
   WorkLocation,
 } from '@moonshot-ai/kimi-code-sdk';
+import type { ClientBanner } from '@moonshot-ai/kimi-code-product/resource-configs/node';
 
 export type { WorkLocation };
 
@@ -20,16 +21,7 @@ import type { PendingApproval, PendingQuestion } from './reverse-rpc/types';
 import type { ColorToken, ThemeName } from './theme';
 import type { MediaAttachment, VideoAttachment } from './utils/image-attachment-store';
 
-export type BannerDisplay = 'always' | 'once' | 'cooldown';
-
-export interface BannerState {
-  key: string;
-  tag: string | null;
-  mainText: string | null;
-  subText: string | null;
-  display: BannerDisplay;
-  ttlHours?: number;
-}
+export type BannerState = ClientBanner;
 
 export interface EnvironmentSlotState {
   readonly environmentId: string;

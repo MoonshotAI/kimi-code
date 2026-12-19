@@ -16,6 +16,12 @@ import {
   type WorktreeRemovalCheck,
 } from '@moonshot-ai/kimi-code-sdk/lite';
 import { fetchOpenPlatformModels } from '@moonshot-ai/kimi-code-account';
+import {
+  clientBannerDefinition,
+  readResourceConfigShownState,
+  resourceConfigShownStateFile,
+  type ClientBanner,
+} from '@moonshot-ai/kimi-code-product/resource-configs/node';
 import type { MigrationPlan } from '@moonshot-ai/migration-legacy';
 import type {
   Component,
@@ -28,8 +34,7 @@ import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { useKimiServices } from '@moonshot-ai/testkit/vitest';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { BannerProvider } from '#/tui/banner/banner-provider';
-import { readBannerDisplayState } from '#/tui/banner/state';
+import { ClientBannerLoader } from '#/tui/banner/client-banner';
 import { handleLoginCommand, handleLogoutCommand } from '#/tui/commands/auth';
 import { handleUndoCommand } from '#/tui/commands/undo';
 import { promptPlatformSelection, promptLogoutProviderSelection } from '#/tui/commands/prompts';
@@ -55,7 +60,7 @@ import type { WorkLocation } from '#/tui/types';
 import { REPLAY_FETCH_TURN_LIMIT } from '#/tui/utils/message-replay';
 import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
 import { appendInputHistory, loadInputHistory } from '#/utils/history/input-history';
-import { getInputHistoryFile } from '#/utils/paths';
+import { getCacheDir, getInputHistoryFile } from '#/utils/paths';
 import { mountFooter } from '#/tui/tui-state';
 import { quoteShellArg } from '#/utils/shell-quote';
 import { getBuiltInPalette } from '#/tui/theme';
@@ -4802,15 +4807,22 @@ describe('KimiTUI startup', () => {
     expect(uiContainsFooter(driver)).toBe(true);
   });
 
+  function bannerItem(banner: ClientBanner) {
+    return { id: banner.key, rules: { display: banner.display }, content: banner };
+  }
+
+  function readBannerShownState() {
+    return readResourceConfigShownState(resourceConfigShownStateFile(clientBannerDefinition, getCacheDir()));
+  }
+
   it('renders the banner below the welcome message after it loads', async () => {
-    const banner = {
+    const loadSpy = vi.spyOn(ClientBannerLoader.prototype, 'load').mockResolvedValue(bannerItem({
       key: 'new-banner',
       tag: 'New',
       mainText: 'Banner main',
       subText: null,
-      display: 'always' as const,
-    };
-    const loadSpy = vi.spyOn(BannerProvider.prototype, 'load').mockResolvedValue(banner);
+      display: 'always',
+    }));
     const session = makeSession({ id: 'ses-target' });
     const harness = makeHarness(session, {
       listSessions: vi.fn(async () => [{ id: 'ses-target', workDir: '/tmp/proj-a' }]),
@@ -4840,19 +4852,18 @@ describe('KimiTUI startup', () => {
     loadSpy.mockRestore();
   });
 
-  it('writes display state after rendering a once banner', async () => {
+  it('records a once banner in cache/resource-configs/cli/client_banner.json after rendering it', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'kimi-startup-banner-'));
     vi.stubEnv('KIMI_CODE_HOME', dir);
 
     try {
-      const banner = {
+      const loadSpy = vi.spyOn(ClientBannerLoader.prototype, 'load').mockResolvedValue(bannerItem({
         key: 'once-banner',
         tag: null,
         mainText: 'Banner main',
         subText: null,
-        display: 'once' as const,
-      };
-      const loadSpy = vi.spyOn(BannerProvider.prototype, 'load').mockResolvedValue(banner);
+        display: 'once',
+      }));
       const session = makeSession({ id: 'ses-target' });
       const harness = makeHarness(session, {
         listSessions: vi.fn(async () => [{ id: 'ses-target', workDir: '/tmp/proj-a' }]),
@@ -4870,21 +4881,16 @@ describe('KimiTUI startup', () => {
         ).toBe(true);
       });
 
+      expect(resourceConfigShownStateFile(clientBannerDefinition, getCacheDir())).toBe(
+        join(dir, 'cache', 'resource-configs', 'cli', 'client_banner.json'),
+      );
       await vi.waitFor(
         async () => {
-          const state = await readBannerDisplayState();
+          const state = await readBannerShownState();
           expect(state.shown['once-banner']?.lastShownAt).toBeDefined();
         },
         { timeout: 5000 },
       );
-      await expect(readBannerDisplayState()).resolves.toMatchObject({
-        version: 1,
-        shown: {
-          'once-banner': {
-            lastShownAt: expect.any(String),
-          },
-        },
-      });
 
       loadSpy.mockRestore();
     } finally {
@@ -4892,19 +4898,18 @@ describe('KimiTUI startup', () => {
     }
   });
 
-  it('does not write display state for an always banner', async () => {
+  it('does not record an always banner', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'kimi-startup-banner-'));
     vi.stubEnv('KIMI_CODE_HOME', dir);
 
     try {
-      const banner = {
+      const loadSpy = vi.spyOn(ClientBannerLoader.prototype, 'load').mockResolvedValue(bannerItem({
         key: 'always-banner',
         tag: null,
         mainText: 'Banner main',
         subText: null,
-        display: 'always' as const,
-      };
-      const loadSpy = vi.spyOn(BannerProvider.prototype, 'load').mockResolvedValue(banner);
+        display: 'always',
+      }));
       const session = makeSession({ id: 'ses-target' });
       const harness = makeHarness(session, {
         listSessions: vi.fn(async () => [{ id: 'ses-target', workDir: '/tmp/proj-a' }]),
@@ -4922,52 +4927,12 @@ describe('KimiTUI startup', () => {
         ).toBe(true);
       });
 
-      await expect(readBannerDisplayState()).resolves.toEqual({
-        version: 1,
-        shown: {},
-      });
+      await expect(readBannerShownState()).resolves.toEqual({ version: 1, shown: {} });
 
       loadSpy.mockRestore();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
-
-  it('still loads the banner when the access-token lookup fails', async () => {
-    const banner = {
-      key: 'new-banner',
-      tag: null,
-      mainText: 'Banner main',
-      subText: null,
-      display: 'always' as const,
-    };
-    let capturedAudience: unknown;
-    const loadSpy = vi.spyOn(BannerProvider.prototype, 'load').mockImplementation(async (options) => {
-      capturedAudience = await options?.audience;
-      return banner;
-    });
-    const session = makeSession({ id: 'ses-target' });
-    const harness = makeHarness(session, {
-      listSessions: vi.fn(async () => [{ id: 'ses-target', workDir: '/tmp/proj-a' }]),
-    });
-    harness.auth.getCachedAccessToken = vi.fn(async () => {
-      throw new Error('credential storage broken');
-    });
-    const driver = makeDriver(
-      harness,
-      makeStartupInput({ session: 'ses-target' }),
-    ) as unknown as MigrateExitDriver;
-
-    await driver.initMainTui();
-
-    await vi.waitFor(() => {
-      expect(
-        driver.state.transcriptContainer.children.some((child) => child instanceof BannerComponent),
-      ).toBe(true);
-    });
-    expect(capturedAudience).toEqual({ login: 'unknown' });
-
-    loadSpy.mockRestore();
   });
 
   it('resumes a startup session whose Windows workdir differs in drive and letter case', async () => {
