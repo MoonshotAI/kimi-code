@@ -5175,6 +5175,35 @@ kapTest('continues a failed turn woken by an injection prompt', { timeout: 30_00
   expect((await kap.turns(session.id)).at(-1)).toMatchObject({ status: 'ended', outcome: 'completed' });
 });
 
+kapTest('mirrors only the prompts waiting behind the first prompt while a new session starts its main agent', { timeout: 30_000 }, async ({ kap, model }) => {
+  model.script(say('first done'), say('second done'));
+  const session = await kap.createSession();
+  const socket = await kap.connect();
+  await socket.subscribe(session.id);
+  const agent = await ensureMainAgent((await resumeSessionById(kap.server.core.accessor, session.id))!);
+  const loop = agent.accessor.get(IAgentLoopService);
+  const starting = deferred();
+  onTestFinished(() => starting.resolve());
+  loop.beforeStart('test.hold-start', () => starting.promise);
+  const mark = socket.mark();
+
+  const first = kap.prompt(session.id, 'first', { promptId: 'p-first' });
+  await until('the first prompt waits for the main agent to start', () => loop.loop.state.inbox.normal.length === 1);
+  await expect(kap.prompt(session.id, 'second', { promptId: 'p-second' })).resolves.toMatchObject({ accepted_as: 'queue' });
+  const queue = await socket.waitFor(
+    (frame) =>
+      frame.type === 'queue' &&
+      frame['session_id'] === session.id &&
+      (frame['inputs'] as readonly { readonly prompt_id: string }[]).some((input) => input.prompt_id === 'p-second'),
+    { after: mark },
+  );
+  expect((queue['inputs'] as readonly { readonly prompt_id: string }[]).map((input) => input.prompt_id)).toEqual(['p-second']);
+
+  starting.resolve();
+  await expect(first).resolves.toMatchObject({ accepted_as: 'turn' });
+  await kap.waitIdle(session.id);
+});
+
 kapTest('loads a persisted subagent only when the Agent tool resumes it after a restart', { timeout: 30_000 }, async ({ kap, model }) => {
   model.script(agent({ prompt: 'remember the token', description: 'child' }), say('noted'));
   model.lane('subagent').script(say('remembered'));

@@ -250,7 +250,7 @@ export const queueEventOperation = {
   kind: 'event',
   messageSchema: queueEventMessageSchema,
   description:
-    'Waiting prompt queue of one subscribed agent, sent when a connection starts receiving that agent and on every change; it replaces the client list. Manual compactions are scheduled at the turn boundary and reported on the agent frame as pending_compaction instead of queue items. Live updates also carry canceled_prompt_ids for prompts withdrawn since the previous frame (distinct from prompts that left the queue to start a turn).',
+    'Waiting prompt queue of one subscribed agent, sent when a connection starts receiving that agent and on every change; it replaces the client list. A prompt accepted as a turn is not a queue item, even while it waits for the agent to start. Manual compactions are scheduled at the turn boundary and reported on the agent frame as pending_compaction instead of queue items. Live updates also carry canceled_prompt_ids for prompts withdrawn since the previous frame (distinct from prompts that left the queue to start a turn).',
 } as const satisfies WsOperationDefinition;
 
 export const conversationEventOperations = [

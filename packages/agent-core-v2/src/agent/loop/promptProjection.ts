@@ -43,6 +43,7 @@ export interface PendingTurn {
 export interface PromptRecord {
   readonly id: string;
   submitted?: boolean;
+  admittedAsTurn?: boolean;
   entry?: UserMessage;
   failedEntry?: UserMessage;
   launchedTurn?: Turn;
@@ -89,7 +90,7 @@ export class AgentPromptProjection {
         userMessageId: attributes?.userMessageId ?? id,
       },
     };
-    const record: PromptRecord = { id, entry, submitted: true };
+    const record: PromptRecord = { id, entry, submitted: true, admittedAsTurn: !queued };
     this.records.set(id, record);
     this.terminalStates.delete(id);
     this.steered.delete(id);
@@ -138,6 +139,10 @@ export class AgentPromptProjection {
       ...(turnId === undefined ? {} : { turnId }),
       ...(result === undefined ? {} : { result }),
     };
+  }
+
+  admittedAsTurn(id: string): boolean {
+    return this.records.get(id)?.admittedAsTurn === true;
   }
 
   launchedTurn(id: string): Turn | undefined {

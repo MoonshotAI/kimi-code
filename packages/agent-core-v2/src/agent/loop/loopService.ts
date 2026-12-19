@@ -943,6 +943,13 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     return { id, acceptedAs: queued ? 'queue' : 'turn' };
   }
 
+  queuedPrompts(): readonly UserMessage[] {
+    return this.loop.state.inbox.normal.filter((entry) => {
+      const id = entry.attributes?.promptId;
+      return id === undefined || !this.prompts.admittedAsTurn(id);
+    });
+  }
+
   canDispatchImmediately(): boolean {
     if (this.disposing) return false;
     const state = this.loop.state;
