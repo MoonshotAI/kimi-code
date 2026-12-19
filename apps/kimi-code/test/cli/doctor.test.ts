@@ -23,6 +23,10 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
+function forwardSlashes(path: string): string {
+  return path.replaceAll('\\', '/');
+}
+
 function makeDeps(): {
   deps: DoctorDeps;
   stdout: string[];
@@ -128,7 +132,25 @@ max_context_size = 262144
 
     expect(code).toBe(0);
     expect(stderr.join('')).toBe('');
-    expect(stdout.join('')).toContain(`OK config.toml  ${configPath}`);
+    expect(stdout.join('')).toContain(`OK config.toml  ${forwardSlashes(configPath)}`);
+  });
+
+  it('shows every config path with forward slashes in one doctor run', async () => {
+    await writeFile(join(dir, 'config.toml'), 'default_model = "kimi"\n', 'utf-8');
+    await writeFile(join(dir, 'tui.toml'), 'theme = "dark"\n', 'utf-8');
+    const { deps, stdout, stderr } = makeDeps();
+
+    const code = await handleDoctor(deps, {});
+
+    expect(code).toBe(0);
+    expect(stderr.join('')).toBe('');
+    const out = stdout.join('');
+    const configLine = out.split('\n').find((line) => line.includes('config.toml')) ?? '';
+    const tuiLine = out.split('\n').find((line) => line.includes('tui.toml')) ?? '';
+    expect(configLine).toContain(forwardSlashes(join(dir, 'config.toml')));
+    expect(tuiLine).toContain(forwardSlashes(join(dir, 'tui.toml')));
+    expect(configLine).not.toContain('\\');
+    expect(tuiLine).not.toContain('\\');
   });
 
   it('reports schema-invalid sections', async () => {
@@ -185,7 +207,7 @@ max_context_size = "large"
     expect(stdout.join('')).toBe('');
     const err = stderr.join('');
     expect(err).toContain('Kimi doctor found 1 issue.');
-    expect(err).toContain(`ERROR config.toml  ${resolve(dir, 'missing.toml')}`);
+    expect(err).toContain(`ERROR config.toml  ${forwardSlashes(resolve(dir, 'missing.toml'))}`);
     expect(err).toContain('File does not exist.');
     expect(err).not.toContain('tui.toml');
   });
@@ -202,7 +224,7 @@ max_context_size = "large"
     expect(exitCodes).toEqual([]);
     expect(stderr.join('')).toBe('');
     const out = stdout.join('');
-    expect(out).toContain(`OK config.toml  ${configPath}`);
+    expect(out).toContain(`OK config.toml  ${forwardSlashes(configPath)}`);
     expect(out).not.toContain('tui.toml');
     expect(out).toContain('All checked config files are valid.');
   });
@@ -224,7 +246,7 @@ max_context_size = "large"
 
     expect(code).toBe(0);
     expect(stderr.join('')).toBe('');
-    expect(stdout.join('')).toContain(`OK config.toml  ${configPath}`);
+    expect(stdout.join('')).toContain(`OK config.toml  ${forwardSlashes(configPath)}`);
   });
 
   it('checks a valid explicit tui path routed through commander', async () => {
@@ -239,7 +261,7 @@ max_context_size = "large"
     expect(exitCodes).toEqual([]);
     expect(stderr.join('')).toBe('');
     const out = stdout.join('');
-    expect(out).toContain(`OK tui.toml     ${tuiConfigPath}`);
+    expect(out).toContain(`OK tui.toml     ${forwardSlashes(tuiConfigPath)}`);
     expect(out).not.toContain('config.toml');
     expect(out).toContain('All checked config files are valid.');
   });
@@ -267,10 +289,21 @@ max_context_size = 0
     expect(stdout.join('')).toBe('');
     const err = stderr.join('');
     expect(err).toContain('Kimi doctor found 2 issues.');
-    expect(err).toContain(`ERROR config.toml  ${join(dir, 'config.toml')}`);
+    expect(err).toContain(`ERROR config.toml  ${forwardSlashes(join(dir, 'config.toml'))}`);
     expect(err).toContain('max_context_size');
-    expect(err).toContain(`ERROR tui.toml     ${join(dir, 'tui.toml')}`);
+    expect(err).toContain(`ERROR tui.toml     ${forwardSlashes(join(dir, 'tui.toml'))}`);
     expect(err).toContain('editor');
+  });
+
+  it('uses forward slashes inside the diagnostic message of the same file', async () => {
+    await writeFile(join(dir, 'tui.toml'), 'editor = 123\n', 'utf-8');
+    const { deps, stderr } = makeDeps();
+
+    const code = await handleDoctor(deps, { target: 'tui' });
+
+    expect(code).toBe(1);
+    const err = stderr.join('');
+    expect(err).toContain(`Invalid configuration in ${forwardSlashes(join(dir, 'tui.toml'))}.`);
   });
 
   it('formats Zod validation issues with field paths for tui.toml', async () => {
@@ -345,7 +378,7 @@ max_context_size = 262144
 
     expect(code).toBe(0);
     expect(stderr.join('')).toBe('');
-    expect(stdout.join('')).toContain(`OK config.toml  ${join(dir, 'config.toml')}`);
+    expect(stdout.join('')).toContain(`OK config.toml  ${forwardSlashes(join(dir, 'config.toml'))}`);
   });
 
   it('validates config.toml without loading the agent engine', async () => {
@@ -395,7 +428,7 @@ type = "kimi"
     expect(code).toBe(0);
     expect(stderr.join('')).toBe('');
     const out = stdout.join('');
-    expect(out).toContain(`OK config.toml  ${join(dir, 'config.toml')}`);
+    expect(out).toContain(`OK config.toml  ${forwardSlashes(join(dir, 'config.toml'))}`);
     expect(out).toContain('Unknown top-level key ignored by the v2 engine: providrs.');
   });
 
@@ -427,7 +460,7 @@ max_retries_per_step = 3
     expect(code).toBe(0);
     expect(stderr.join('')).toBe('');
     const out = stdout.join('');
-    expect(out).toContain(`OK config.toml  ${join(dir, 'config.toml')}`);
+    expect(out).toContain(`OK config.toml  ${forwardSlashes(join(dir, 'config.toml'))}`);
     expect(out).toContain("'max_retries_per_step' is deprecated");
     expect(out).toContain("rename it to 'max_attempts_per_step'");
   });
