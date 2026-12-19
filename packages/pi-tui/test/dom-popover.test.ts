@@ -316,7 +316,7 @@ describe("Popover", () => {
 		assert.deepStrictEqual(render(), ["", ""]);
 	});
 
-	it("draws a border on all four sides in its color, with the left side in its own color when set", () => {
+	it("draws a border on all four sides in its color, each side in its own color when set, corners as top or bottom", () => {
 		const { document, render, buffer } = createDocument(8, 4);
 		const box = new Box();
 		Object.assign(box.style, { borderStyle: "rounded", borderColor: indexedColor(4), width: 6, paddingLeft: 1 });
@@ -326,15 +326,78 @@ describe("Popover", () => {
 		assert.strictEqual(buffer().fg[5], cellColor(indexedColor(4)));
 		assert.strictEqual(buffer().fg[8], cellColor(indexedColor(4)));
 
-		Object.assign(box.style, { borderStyle: "solid", borderLeftColor: indexedColor(2) });
+		Object.assign(box.style, {
+			borderStyle: "solid",
+			borderTopColor: indexedColor(1),
+			borderRightColor: indexedColor(2),
+			borderBottomColor: indexedColor(3),
+			borderLeftColor: indexedColor(5),
+		});
 		assert.deepStrictEqual(render(), ["┌────┐", "│ hi │", "└────┘", ""]);
-		assert.strictEqual(buffer().fg[0], cellColor(indexedColor(2)));
-		assert.strictEqual(buffer().fg[8], cellColor(indexedColor(2)));
-		assert.strictEqual(buffer().fg[8 + 5], cellColor(indexedColor(4)));
+		const fg = buffer().fg;
+		const at = (x: number, y: number) => fg[y * 8 + x];
+		assert.deepStrictEqual(
+			[at(0, 0), at(3, 0), at(5, 0), at(5, 1), at(0, 2), at(3, 2), at(5, 2), at(0, 1)],
+			[1, 1, 1, 2, 3, 3, 3, 5].map((index) => cellColor(indexedColor(index))),
+		);
 
 		box.style.borderLeftStyle = "none";
 		assert.deepStrictEqual(render(), ["─────┐", " hi  │", "─────┘", ""]);
+		assert.strictEqual(buffer().fg[0], cellColor(indexedColor(1)));
+	});
+
+	it("draws only the sides that are set, with a corner only where both of its sides are, around the content", () => {
+		const { document, render } = createDocument(8, 4);
+		const box = new Box();
+		Object.assign(box.style, { width: 6, height: 3, borderTopStyle: "solid", borderBottomStyle: "solid" });
+		box.append(new TextBlock("hi"));
+		document.root.append(box);
+		assert.deepStrictEqual(render(), ["──────", "hi", "──────", ""]);
+
+		Object.assign(box.style, { borderStyle: "rounded", borderTopStyle: "none" });
+		assert.deepStrictEqual(render(), ["│hi  │", "│    │", "╰────╯", ""]);
+
+		box.style.borderStyle = "none";
+		box.style.borderRightStyle = "solid";
+		assert.deepStrictEqual(render(), ["hi   │", "     │", "     │", ""]);
+
+		Object.assign(box.style, { borderRightStyle: "none", borderTopStyle: "solid", borderLeftStyle: "solid" });
+		assert.deepStrictEqual(render(), ["┌─────", "│hi", "│", ""]);
+	});
+
+	it("draws a lone top or bottom side on a box one row tall, and only the top side when both are set", () => {
+		const { document, render } = createDocument(6, 2);
+		const box = new Box();
+		box.style.borderBottomStyle = "solid";
+		document.root.append(box);
+		assert.deepStrictEqual(render(), ["──────", ""]);
+
+		Object.assign(box.style, { borderTopStyle: "solid", borderBottomStyle: "none" });
+		assert.deepStrictEqual(render(), ["──────", ""]);
+
+		Object.assign(box.style, { height: 1, borderBottomStyle: "solid", borderLeftStyle: "solid" });
+		assert.deepStrictEqual(render(), ["┌─────", ""]);
+	});
+
+	it("clears the sides' styles when borderStyle is set and their colors when borderColor is, as CSS shorthands do", () => {
+		const { document, render, buffer } = createDocument(4, 3);
+		const box = new Box();
+		Object.assign(box.style, { width: 4, height: 3, borderStyle: "solid", borderLeftStyle: "none" });
+		document.root.append(box);
+		assert.deepStrictEqual(render(), ["───┐", "   │", "───┘"]);
+		box.style.borderStyle = "solid";
+		assert.deepStrictEqual(render(), ["┌──┐", "│  │", "└──┘"]);
+
+		Object.assign(box.style, { borderColor: indexedColor(4), borderTopColor: indexedColor(2), borderStyle: "rounded" });
+		assert.deepStrictEqual(render(), ["╭──╮", "│  │", "╰──╯"]);
+		assert.deepStrictEqual([buffer().fg[0], buffer().fg[4]], [cellColor(indexedColor(2)), cellColor(indexedColor(4))]);
+		box.style.borderColor = indexedColor(4);
+		render();
 		assert.strictEqual(buffer().fg[0], cellColor(indexedColor(4)));
+
+		box.style.borderTopStyle = "solid";
+		delete box.style.borderStyle;
+		assert.deepStrictEqual(render(), ["", "", ""]);
 	});
 });
 
@@ -368,7 +431,7 @@ describe("ScrollView scroll bar", () => {
 		assert.deepStrictEqual(render(), ["abcdef", "", ""]);
 	});
 
-	it("draws a thin bar's thumb on the right border in the border color, bold, and keeps no column for it", () => {
+	it("draws a thin bar's thumb on the right border in its color, bold, and keeps no column for it", () => {
 		const { document, render, buffer } = createDocument(8, 5);
 		const view = new ScrollView();
 		Object.assign(view.style, {
@@ -383,6 +446,9 @@ describe("ScrollView scroll bar", () => {
 		const thumb = 8 + 7;
 		assert.deepStrictEqual([buffer().fg[thumb], buffer().attrs[thumb]], [cellColor(indexedColor(4)), CellAttr.Bold]);
 		assert.strictEqual(buffer().attrs[3 * 8 + 7], 0);
+		view.style.borderRightColor = indexedColor(2);
+		render();
+		assert.strictEqual(buffer().fg[thumb], cellColor(indexedColor(2)));
 
 		view.scrollTop = 6;
 		assert.deepStrictEqual(render().slice(1, 4), ["│row 6+│", "│row 7+┃", "│row 8+┃"]);
@@ -785,6 +851,42 @@ describe("DocumentPointer", () => {
 		pointer.handle(input("press", 7, 0), false);
 		pointer.handle(input("release", 7, 0), false);
 		assert.deepStrictEqual([view.scrollTop, pressed], [4, [view, rows[4], view]]);
+	});
+
+	it("draws and drags a thin bar's thumb over the content, in borderColor, when borderRightStyle is none", () => {
+		const { document, render, buffer } = createDocument(8, 5);
+		const popover = new Popover();
+		Object.assign(popover.style, { top: 0, left: 0, width: 8, height: 5 });
+		const view = new ScrollView();
+		Object.assign(view.style, {
+			flexGrow: 1,
+			borderStyle: "rounded",
+			borderRightStyle: "none",
+			borderColor: indexedColor(4),
+			borderRightColor: indexedColor(2),
+			scrollbarWidth: "thin",
+		});
+		const rows = Array.from({ length: 9 }, (_, index) => new TextBlock(`row ${index}abc`));
+		for (const row of rows) row.style.textWrap = "nowrap";
+		view.append(...rows);
+		popover.append(view);
+		document.root.append(popover);
+		popover.show();
+		const pointer = new DocumentPointer(document);
+		const pressed: unknown[] = [];
+		view.addEventListener("pointerdown", (event) => pressed.push(event.target));
+		assert.deepStrictEqual(render(), ["╭───────", "│row 0a┃", "│row 1a┃", "│row 2ab", "╰───────"]);
+		assert.deepStrictEqual([buffer().fg[8 + 7], buffer().attrs[8 + 7]], [cellColor(indexedColor(4)), CellAttr.Bold]);
+
+		pointer.handle(input("press", 7, 1), false);
+		pointer.handle(input("drag", 7, 3), false);
+		pointer.handle(input("release", 7, 3), false);
+		assert.strictEqual(view.scrollTop, 6);
+		assert.deepStrictEqual(render().slice(1, 4), ["│row 6ab", "│row 7a┃", "│row 8a┃"]);
+
+		pointer.handle(input("press", 7, 1), false);
+		pointer.handle(input("release", 7, 1), false);
+		assert.deepStrictEqual([view.scrollTop, pressed], [6, [view, rows[6]]]);
 	});
 
 	it("scrolls with the wheel while a button is held, as Chrome does, and clicks where the press and release meet", () => {
