@@ -8,9 +8,11 @@ import {
   type TuiMouseEvent,
   type Terminal,
   TuiAltScreen,
+  TuiDomScreen,
   TuiMainScreen,
   type WheelScrollLines,
 } from '@moonshot-ai/pi-tui';
+import type { WorkspaceTrustInfo } from '@moonshot-ai/kimi-code-sdk';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { currentTuiConfig, showSettingsSelector } from '#/tui/commands/config';
@@ -36,6 +38,7 @@ import { ApprovalPanelComponent } from '#/tui/components/dialogs/approval-panel'
 import { ChoicePickerComponent } from '#/tui/components/dialogs/choice-picker';
 import { GoalStartPermissionPromptComponent } from '#/tui/components/dialogs/goal-start-permission-prompt';
 import { SettingsSelectorComponent } from '#/tui/components/dialogs/settings-selector';
+import { TrustPromptComponent } from '#/tui/components/dialogs/trust-prompt';
 import { WorkspaceSelectorComponent } from '#/tui/components/dialogs/workspace-selector';
 import { NotifyController } from '#/tui/controllers/notify';
 import {
@@ -1822,6 +1825,39 @@ describe('fullscreen layout', () => {
     expect(onSelect).toHaveBeenCalledTimes(1);
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ businessId: 'biz-active' }));
   });
+
+  it.skipIf(TuiAltScreen.prototype instanceof TuiDomScreen)(
+    'lays out the line host once per frame while a trust prompt is shown',
+    async () => {
+      const { state, vt } = await mountFullscreen();
+      const alt = state.ui as TuiAltScreen;
+      let passes = 0;
+      const dispose = alt.addLayoutEffect(() => {
+        passes++;
+      });
+      const info: WorkspaceTrustInfo = {
+        trusted: false,
+        projectRoot: '/tmp/example-project',
+        gatedMcpServers: [{ name: 'github', transport: 'stdio', command: 'npx', origin: '/tmp/example-project/.mcp.json' }],
+        gatedAdditionalDirs: [],
+        additionalDirSources: [],
+        instructionSources: { agentsMdPaths: [], skills: [], agentProfiles: [], paths: [] },
+        warnings: [],
+      };
+      setEditorSlot(state, new TrustPromptComponent({ info, onSelect: vi.fn() }));
+      alt.renderNow();
+      await vt.flush();
+      expect(screenRows(vt).join('\n')).toContain('Trust this project?');
+      expect(passes).toBe(1);
+      passes = 0;
+      vt.resize(WIDTH - 20, HEIGHT - 4);
+      alt.renderNow();
+      await vt.flush();
+      expect(passes).toBe(1);
+      dispose();
+      alt.stop();
+    },
+  );
 });
 
 describe('runtime TUI mode switching', () => {

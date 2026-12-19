@@ -399,5 +399,14 @@ function consumeDockOverflowChange(
   }
   const active = editorSlotComponent(state);
   if (active instanceof DockSection && active.consumeOverflowChange()) changed = true;
+  if (consumesLayoutChange(active) && active.consumeLayoutChange()) changed = true;
   return changed;
+}
+
+interface LayoutChangeConsumer {
+  consumeLayoutChange(): boolean;
+}
+
+function consumesLayoutChange(component: Component | undefined): component is Component & LayoutChangeConsumer {
+  return component !== undefined && 'consumeLayoutChange' in component;
 }
