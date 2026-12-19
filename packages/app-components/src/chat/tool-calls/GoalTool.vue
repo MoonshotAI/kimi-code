@@ -16,7 +16,7 @@ const { status, kind, hasOutput, toolNameLabel, objective, criterion, headline, 
     <template #leading><Icon name="target" size="sm" /></template>
     <span class="tl-name">{{ toolNameLabel }}</span>
     <span v-if="headline" class="tl-dim">{{ headline }}</span>
-    <span v-if="kind === GOAL_TOOL_KIND.create" class="tl-faint">{{ t('status.goalStatusActive') }}</span>
+    <span v-if="kind === GOAL_TOOL_KIND.create && status === 'ok'" class="tl-faint">{{ t('status.goalStatusActive') }}</span>
     <template #body>
       <ToolPanel scroll>
         <div v-if="objective" class="goal-block">
