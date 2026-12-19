@@ -80,7 +80,7 @@
     {"file": "config/stop-hook-continuation-reaches-acp-editor.spec.ts", "features": ["A27", "G11"]},
     {"file": "config/stop-hook-continues-each-turn-once.spec.ts", "features": ["128", "G11", "T69"]},
     {"file": "config/subagent-runs-with-its-timeout-turned-off.spec.ts", "features": ["130", "A34", "G25", "L18", "T71"]},
-    {"file": "conversation/terminal-history-after-restart.spec.ts", "features": ["T51"]},
+    {"file": "conversation/terminal-history-sends-the-selected-prompt.spec.ts", "features": ["T51"]},
     {"file": "conversation/links-in-opposite-directions-open-the-sessions-received-by-the-model.spec.ts", "features": ["56", "67", "126"]},
     {"file": "conversation/pasted-session-link-opens-the-referenced-conversation.spec.ts", "features": ["67", "126"]},
     {"file": "conversation/edited-paste-replaces-the-original-text.spec.ts", "features": ["20", "38", "K032", "K046"]},
