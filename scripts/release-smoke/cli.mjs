@@ -113,6 +113,8 @@ function packAndInstall({ work, global, previous, tarball: source, integrity, ex
   try {
     archive = inspectArchive(tarball, PACKAGE, version);
     inspection.missingIcons = archive.missingIcons;
+    inspection.node = archive.node;
+    inspection.contentDigest = archive.contentDigest;
   } catch (error) {
     inspection.error = error.message;
     if (strict) {
@@ -195,6 +197,9 @@ async function main() {
   if (outcome.inspection) {
     artifact.inspection = outcome.inspection;
     console.log(`CLI archive ${outcome.inspection.integrity}`);
+    if (outcome.inspection.node?.agreement === false) {
+      console.warn(`::warning::CLI README requires Node ${outcome.inspection.node.readmeMinimum} but package.json declares ${outcome.inspection.node.engines}`);
+    }
     if (outcome.inspection.error) console.warn('::warning::CLI archive inspection: ' + outcome.inspection.error);
     if (outcome.inspection.missingIcons?.length) console.warn('::warning::Missing Web icons: ' + outcome.inspection.missingIcons.join(', '));
   }

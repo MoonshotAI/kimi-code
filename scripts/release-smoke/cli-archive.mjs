@@ -32,7 +32,7 @@ function archiveFiles(file) {
         throw new Error(`Unexpected CLI archive member: ${entry.path}`);
       }
       const hash = createHash('sha256');
-      const capture = name === 'package.json' || /^(?:web-dist|dist-web)\/index\.html$/.test(name);
+      const capture = name === 'package.json' || name === 'README.md' || /^(?:web-dist|dist-web)\/index\.html$/.test(name);
       const chunks = [];
       const record = { mode: entry.mode, bytes: entry.size };
       files.set(name, record);
@@ -74,6 +74,18 @@ export function webReferences(html) {
   return { required, icons };
 }
 
+function contentDigest(files, manifest) {
+  const pkg = { ...manifest };
+  if (pkg.devDependencies) {
+    pkg.devDependencies = Object.fromEntries(Object.keys(pkg.devDependencies).toSorted().map(key => [key, pkg.devDependencies[key]]));
+  }
+  const rows = [...files.keys()].toSorted((a, b) => a < b ? -1 : a > b ? 1 : 0).map(path => {
+    const { mode, digest } = files.get(path);
+    return [path, mode, path === 'package.json' ? pkg : digest];
+  });
+  return createHash('sha256').update(JSON.stringify(rows)).digest('hex');
+}
+
 export function inspectArchive(file, name, version) {
   const files = archiveFiles(file);
   const required = new Map();
@@ -96,7 +108,11 @@ export function inspectArchive(file, name, version) {
   const { required: assets, icons } = webReferences(need(`${web}/index.html`).text);
   for (const path of assets) need(`${web}/${path}`);
   const missingIcons = [...icons].filter(path => !files.get(`${web}/${path}`)?.bytes);
-  return { required, missingIcons };
+  const engines = manifest.engines?.node;
+  const readmeMinimum = files.get('README.md')?.text?.match(/Node\.js (\d+\.\d+\.\d+) or later/)?.[1];
+  const declaredMinimum = engines?.match(/^>=(\d+\.\d+\.\d+)$/)?.[1];
+  const node = { engines, readmeMinimum, agreement: declaredMinimum && readmeMinimum ? declaredMinimum === readmeMinimum : null };
+  return { required, missingIcons, node, contentDigest: contentDigest(files, manifest) };
 }
 
 export function verifyInstalled(root, required) {

@@ -72,6 +72,29 @@ await test('HTML comments, remote URLs, and icons cannot satisfy a local module 
   assert.deepEqual([...page.required], ['boot.js', 'assets/main.js', 'assets/main.css', 'foo bar.js']);
 });
 
+await test('repacking can reorder development dependencies but not conditional exports or runtime assets', t => {
+  const check = (deps, conditions, script = 'start()') => {
+    const manifest = {
+      name, version, bin: { kimi: 'dist/main.mjs' }, scripts: { postinstall: 'node scripts/postinstall.mjs' },
+      devDependencies: deps, exports: conditions, engines: { node: '>=24.15.0' },
+    };
+    const { file } = fixture(t, {
+      'package.json': JSON.stringify(manifest),
+      'README.md': 'If you prefer npm, use Node.js 22.19.0 or later:',
+      'web-dist/assets/main.js': script,
+    });
+    return inspectArchive(file, name, version);
+  };
+  const first = { import: './a', default: './b' };
+  const a = check({ foo: '1', bar: '2' }, first);
+  const b = check({ bar: '2', foo: '1' }, first);
+  assert.equal(a.node.agreement, false);
+  assert.notEqual(a.required.get('package.json'), b.required.get('package.json'));
+  assert.equal(a.contentDigest, b.contentDigest);
+  assert.notEqual(a.contentDigest, check({ foo: '1', bar: '2' }, { default: './b', import: './a' }).contentDigest);
+  assert.notEqual(a.contentDigest, check({ foo: '1', bar: '2' }, first, 'changed()').contentDigest);
+});
+
 await test('a missing module stops explicit verification before installation or entry export', t => {
   const { work, file, integrity } = fixture(t, { 'web-dist/assets/main.js': null });
   const envFile = join(work, 'env');
