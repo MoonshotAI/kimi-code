@@ -92,7 +92,9 @@ function versionCheck(title, command, args, expected, options) {
 export function globalInstallProblem(result) {
   if (!result.ok) return result.note;
   if (result.output.includes(POSTINSTALL_WARNING)) return `postinstall warned:\n${outputTail(result.output)}`;
-  if (!result.output.includes(POSTINSTALL_COMMAND)) return `npm did not run the postinstall:\n${outputTail(result.output)}`;
+  const ran = result.output.split(/\r?\n/).some(line =>
+    line.trim() === `> ${POSTINSTALL_COMMAND}` || line.trim() === `npm notice run ${POSTINSTALL_COMMAND}`);
+  if (!ran) return `npm did not run the postinstall:\n${outputTail(result.output)}`;
   return '';
 }
 
