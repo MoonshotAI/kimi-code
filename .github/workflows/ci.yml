@@ -180,6 +180,8 @@ jobs:
       - run: pnpm run lint
       - run: node --test 'scripts/checks/*.test.mjs'
       - run: node --test 'scripts/check-*.test.mjs'
+      - name: Check npm command resolution and installation evidence
+        run: node --test scripts/release-smoke/install-path.test.mjs
       - name: Validate changed desktop update notes
         if: github.event_name == 'pull_request' || github.event_name == 'push'
         env:
