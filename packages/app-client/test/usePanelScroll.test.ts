@@ -169,7 +169,6 @@ afterEach(() => {
   app = null;
   document.body.innerHTML = '';
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
   for (const key of ['scrollHeight', 'clientHeight', 'scrollTop']) delete (HTMLElement.prototype as unknown as Record<string, unknown>)[key];
 });
 

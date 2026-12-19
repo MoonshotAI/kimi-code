@@ -90,14 +90,6 @@ export async function readImportMeta(home: string, importId: string): Promise<Im
   }
 }
 
-export async function deleteImported(home: string, importId: string): Promise<boolean> {
-  if (!isImportId(importId)) return false;
-  const dir = importedDirOf(home, importId);
-  if (!(await pathExists(dir))) return false;
-  await rm(dir, { recursive: true, force: true });
-  return true;
-}
-
 async function readManifest(dir: string): Promise<ImportManifest | null> {
   try {
     return sanitizeManifest(JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8')));

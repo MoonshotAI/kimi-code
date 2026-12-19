@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => {
       limit: 4096 * 1024 * 1024,
     })),
     getMainWindow: vi.fn((): unknown => null),
+    readDescendantProcesses: vi.fn(async (): Promise<unknown[]> => []),
     getAppMetrics: vi.fn(() => [
       { type: 'Browser', pid: 1, cpu: { percentCPUUsage: 1 }, memory: { workingSetSize: 100_000 } },
       { type: 'Tab', pid: 77, cpu: { percentCPUUsage: 2 }, memory: { workingSetSize: 300 * 1024 } },
@@ -68,6 +69,7 @@ vi.mock('../../../src/main/diagnostics/log-retention', () => ({ scheduleDiagnost
 vi.mock('../../../src/main/diagnostics/system-metrics', async (importOriginal) => ({
   aggregateProcessMetrics: (await importOriginal<typeof import('../../../src/main/diagnostics/system-metrics')>()).aggregateProcessMetrics,
   readRendererJsHeap: mocks.readRendererJsHeap,
+  readDescendantProcesses: mocks.readDescendantProcesses,
 }));
 vi.mock('../../../src/main/app/ui-state', () => ({ isVibrancyEnabled: () => true, isLinuxNativeTitleBar: () => false }));
 vi.mock('../../../src/main/window/window-registry', () => ({ getMainWindow: mocks.getMainWindow }));
@@ -75,6 +77,7 @@ vi.mock('../../../src/main/window/window-registry', () => ({ getMainWindow: mock
 import {
   bitmapStats,
   capturePageStats,
+  describeDescendantProcesses,
   describeDisplay,
   gpuFeatureSummary,
   installAppDiagnostics,
@@ -280,5 +283,25 @@ describe('page probes', () => {
     expect(image.resize).toHaveBeenCalledWith({ width: 64 });
     expect(await capturePageStats(contents({ capturePage: async () => ({ isEmpty: () => true }) }))).toEqual({ error: 'empty' });
     expect(await capturePageStats(contents({ isDestroyed: () => true }))).toEqual({ error: 'unavailable' });
+  });
+});
+
+describe('describeDescendantProcesses', () => {
+  it('lists descendants largest first with pid, ppid, RSS and executable name only', async () => {
+    mocks.readDescendantProcesses.mockResolvedValueOnce([
+      { pid: 20, ppid: 10, rssBytes: 1024, binary: 'npm', command: 'npm exec @scope/mcp --token=SECRET' },
+      { pid: 21, ppid: 20, rssBytes: 4096, binary: 'node', args: ['--api-key', 'SECRET'] },
+    ]);
+    const listed = await describeDescendantProcesses();
+    expect(listed).toEqual([
+      { pid: 21, ppid: 20, rssBytes: 4096, binary: 'node' },
+      { pid: 20, ppid: 10, rssBytes: 1024, binary: 'npm' },
+    ]);
+    expect(JSON.stringify(listed)).not.toContain('SECRET');
+  });
+
+  it('reports why the list is missing instead of failing the export', async () => {
+    mocks.readDescendantProcesses.mockRejectedValueOnce(new Error('unsupported on win32'));
+    expect(await describeDescendantProcesses()).toEqual({ error: 'unsupported on win32' });
   });
 });

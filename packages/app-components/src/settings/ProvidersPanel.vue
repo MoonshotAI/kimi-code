@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppProvider } from '@moonshot-ai/app-core/api';
 import { MANAGED_KIMI_CODE_PROVIDER_ID } from '@moonshot-ai/app-core/api';
-import { providerDisplayName, providerModelRows } from '@moonshot-ai/app-core/lib';
+import { providerDisplayName, providerModelRows, providerRegistryHost } from '@moonshot-ai/app-core/lib';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { Badge, Button, Icon, Spinner } from '@moonshot-ai/app-ui';
 import AddProviderPage from './AddProviderPage.vue';
@@ -47,7 +47,11 @@ const managedModelCount = computed(() => {
   return p === undefined ? 0 : providerModelRows(p, client.config.value?.models).length;
 });
 
-const editingProvider = computed(() => (view.value.kind === 'edit' ? view.value.provider : undefined));
+const editingProvider = computed(() => {
+  if (view.value.kind !== 'edit') return undefined;
+  const id = view.value.provider.id;
+  return client.providers.value.find((p) => p.id === id) ?? view.value.provider;
+});
 
 function modelCountFor(p: AppProvider): number {
   return providerModelRows(p, client.config.value?.models).length;
@@ -102,7 +106,7 @@ function onManagedRow(): void {
     <template v-if="view.kind === 'list'">
       <div class="pp-head">
         <h3 class="sec-title">{{ t('settings.tabs.providers') }}</h3>
-        <Button variant="secondary" size="sm" @click="navigate({ kind: 'add' })">
+        <Button variant="secondary" @click="navigate({ kind: 'add' })">
           <Icon name="plus" size="sm" />
           {{ t('providers.addProvider') }}
         </Button>
@@ -149,6 +153,9 @@ function onManagedRow(): void {
             <div class="grow">
               <span class="pp-id">{{ providerDisplayName(p.id, t, [p]) }}</span>
               <Badge variant="neutral" size="sm">{{ p.type }}</Badge>
+              <Badge v-if="p.registry !== undefined" variant="neutral" size="sm">
+                {{ t('providers.registry.badge', { host: providerRegistryHost(p.registry.url) }) }}
+              </Badge>
             </div>
             <span v-if="p.hasApiKey" class="pp-count">
               {{ t('providers.modelCount', { count: modelCountFor(p) }) }}

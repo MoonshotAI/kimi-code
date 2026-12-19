@@ -45,20 +45,27 @@ export function projectHistoryToSessionUpdates(
 ): SessionNotification[] {
   const out: SessionNotification[] = [];
   let turnId = 0;
+  let userIndex = 0;
   const toolCallTurnIds = new Map<string, number>();
   const skillCommandMap = context.skillCommandMap ?? new Map<string, string>();
 
   for (const message of messages) {
     switch (message.role) {
-      case 'user':
+      case 'user': {
+        userIndex += 1;
+        const messageId =
+          message.id !== undefined && message.id.length > 0 ? message.id : `replay_user_${userIndex}`;
         for (const text of typedTexts(message, skillCommandMap)) {
-          out.push(userMessageChunk(sessionId, text));
+          out.push(userMessageChunk(sessionId, text, messageId));
         }
         break;
+      }
       case 'assistant': {
         turnId += 1;
+        let thinkIndex = 0;
         for (const part of message.content) {
-          const update = assistantContentPartToUpdate(part, sessionId, turnId);
+          const update = assistantContentPartToUpdate(part, sessionId, turnId, message.id, thinkIndex);
+          if (part.type === 'think') thinkIndex += 1;
           if (update !== null) out.push(update);
         }
         for (const toolCall of message.toolCalls ?? []) {
@@ -148,11 +155,12 @@ function slashCommandText(name: string, args: string | undefined): string {
   return trimmed.length > 0 ? `/${name} ${trimmed}` : `/${name}`;
 }
 
-function userMessageChunk(sessionId: string, text: string): SessionNotification {
+function userMessageChunk(sessionId: string, text: string, messageId?: string): SessionNotification {
   return {
     sessionId,
     update: {
       sessionUpdate: 'user_message_chunk',
+      ...(messageId !== undefined && messageId.length > 0 ? { messageId } : {}),
       content: { type: 'text', text },
     },
   };
@@ -162,20 +170,23 @@ function assistantContentPartToUpdate(
   part: ContentPart,
   sessionId: string,
   turnId: number,
+  persistedId: string | undefined,
+  thinkIndex: number,
 ): SessionNotification | null {
+  const baseId = persistedId !== undefined && persistedId.length > 0 ? persistedId : `replay_msg_${turnId}`;
   if (part.type === 'text' && part.text) {
     return assistantDeltaToSessionUpdate(sessionId, {
       type: 'assistant.delta',
       turnId,
       delta: part.text,
-    });
+    }, baseId);
   }
   if (part.type === 'think' && part.think && part.hidden !== true) {
     return thinkingDeltaToSessionUpdate(sessionId, {
       type: 'thinking.delta',
       turnId,
       delta: part.think,
-    });
+    }, `${baseId}:thought:${thinkIndex}`);
   }
   return null;
 }

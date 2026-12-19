@@ -1,0 +1,35 @@
+{
+  "private-color-token": {
+    "apps/desktop/src/renderer/components/feedback/TurnFeedbackPopover.vue": 2,
+    "apps/desktop/src/renderer/components/feedback/global-feedback.css": 2,
+    "apps/desktop/src/renderer/screenshot/screenshot.css": 5
+  },
+  "raw-chromatic-color": {
+    "apps/desktop/src/renderer/components/browser-overlay/BrowserOverlayMenu.vue": 1,
+    "apps/desktop/src/renderer/components/feedback/assets/checked-option.svg": 1,
+    "apps/desktop/src/renderer/components/feedback/assets/drop-media.svg": 2,
+    "apps/desktop/src/renderer/components/feedback/assets/like.svg": 1,
+    "apps/desktop/src/renderer/components/onboarding/OnboardingWizard.vue": 2,
+    "apps/desktop/tests/main/browser/browser-annotations.test.ts": 5,
+    "apps/desktop/tests/main/diagnostics/collector.test.ts": 1,
+    "apps/desktop/tests/main/fixtures/local-file-probe/site/index.html": 1,
+    "apps/desktop/tests/main/fixtures/local-file-probe/site/style.css": 1,
+    "apps/desktop/tests/main/ipc/register.test.ts": 3,
+    "apps/desktop/tests/main/release/pr-preview.test.ts": 6,
+    "apps/desktop/tests/main/screenshot/screenshot-lifecycle.test.ts": 7,
+    "apps/desktop/tests/main/screenshot/screenshot-preload.test.ts": 6,
+    "apps/desktop/tests/perf/history-window/stability.mjs": 2,
+    "apps/desktop/tests/renderer/canary-titlebar-logo.test.ts": 12,
+    "apps/desktop/tests/renderer/debugMenu.test.ts": 1,
+    "apps/desktop/tests/renderer/screenshot-editor.browser.ts": 15,
+    "apps/desktop/tests/renderer/screenshot-loupe.test.ts": 11,
+    "apps/desktop/tests/renderer/screenshot-overlay.test.ts": 7,
+    "apps/desktop/tests/renderer/sessionInfoPanel.test.ts": 1,
+    "packages/app-client/src/composables/usePageTitle.ts": 1,
+    "packages/app-components/src/chat/DiffView.vue": 2,
+    "packages/app-markdown/src/MarkdownLinkStyles.test.ts": 2,
+    "packages/app-markdown/src/lib/codeSelection.test.ts": 14,
+    "packages/app-markdown/src/lib/inlineMath.test.ts": 3,
+    "packages/app-ui/src/components/ui/Dialog.vue": 1
+  }
+}

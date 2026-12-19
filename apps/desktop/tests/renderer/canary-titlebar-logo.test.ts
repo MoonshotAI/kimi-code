@@ -15,6 +15,9 @@ vi.mock('@moonshot-ai/app-ui', () => ({
 vi.mock('../../src/renderer/composables/useShortcuts', () => ({
   shortcutTooltip: (label: string) => ({ text: label, keys: [] }),
 }));
+vi.mock('../../src/renderer/components/DebugMenu.vue', () => ({
+  default: { template: '<span />' },
+}));
 vi.mock('../../src/renderer/components/UpdateIndicator.vue', () => ({
   default: { template: '<span />' },
 }));

@@ -4,8 +4,8 @@ import {
   IEventBus,
   type IDisposable,
 } from '@moonshot-ai/agent-core-v2';
-import { TaskStarted, TaskTerminatedNotice } from '@moonshot-ai/agent-core-v2/agent/task/taskOps';
-import type { AgentTaskInfo } from '@moonshot-ai/agent-core-v2/agent/task/types';
+import { TaskStarted, TaskTerminatedNotice } from '@moonshot-ai/agent-core-v2/features/task/agent/taskOps';
+import type { AgentTaskInfo } from '@moonshot-ai/agent-core-v2/features/task/agent/types';
 
 import type { TaskState } from '../../../protocol/ws-task';
 import { optionalService } from './agentState';

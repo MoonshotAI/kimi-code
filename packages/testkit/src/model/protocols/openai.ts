@@ -1,3 +1,4 @@
+import { openaiRequestProblems } from '#/model/acceptance/openai';
 import { emissionsOf, type Emission } from '#/model/emission';
 import {
   jsonResponse,
@@ -16,6 +17,7 @@ export const openaiCodec: ProtocolCodec = {
   name: 'openai',
   matches: (path) => path.endsWith('/chat/completions'),
   parseRequest,
+  requestProblems: openaiRequestProblems,
   promptPrefix,
   encodeStream(step, context) {
     const emissions = emissionsOf(step, (callIndex, call) => context.callId(callIndex, call));
@@ -159,7 +161,13 @@ function promptPrefix(body: unknown): PromptPrefix {
       ...asArray(record['tools']).map((tool, index) =>
         promptSegment('tools', `tools[${index}] ${stringOf(asRecord(asRecord(tool)['function'])['name'])}`, tool),
       ),
-      ...messages.slice(systemCount).map((message, offset) => promptSegment('messages', labelOf(message, systemCount + offset), message)),
+      ...messages
+        .slice(systemCount)
+        .map((message, offset) => {
+          const entry = asRecord(message);
+          const resultId = entry['role'] === 'tool' ? optionalString(entry['tool_call_id']) : undefined;
+          return promptSegment('messages', labelOf(message, systemCount + offset), message, entry['role'] === 'assistant', resultId);
+        }),
     ],
   };
 }
@@ -227,6 +235,6 @@ function contentParts(content: unknown): ViewPart[] {
   });
 }
 
-function extrasOf(call: ToolCallSpec): { readonly extras?: Readonly<Record<string, unknown>> } {
-  return call.extras === undefined ? {} : { extras: call.extras };
+function extrasOf(call: ToolCallSpec): Readonly<Record<string, unknown>> {
+  return { ...call.extensions, ...(call.extras === undefined ? {} : { extras: call.extras }) };
 }

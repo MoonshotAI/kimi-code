@@ -7,7 +7,7 @@ import { describe, expect, it, vi, type TestContext } from 'vitest';
 import type { ISessionScopeHandle } from '#/_base/di/scope';
 import { Event } from '#/_base/event';
 import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
-import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
+import { TowerStore } from '#/features/tower/protocol/index';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { IEventBus } from '#/app/event/eventBus';
 import { IFlagService } from '#/app/flag/flag';
@@ -156,6 +156,7 @@ describe('AgentModeMutexService integration', () => {
       { type: 'swarm_mode.enter', agentId: 'main', trigger: 'manual', time: 3 },
       { type: 'goal.create', agentId: 'main', goalId: 'g1', objective: 'legacy goal', time: 4 },
     ];
+    const persistence = new InMemoryWireRecordPersistence(records);
     await withAgent(
       context,
       async (agent) => {
@@ -163,9 +164,16 @@ describe('AgentModeMutexService integration', () => {
         expect(await agent.get(IAgentPlanService).status()).toBeNull();
         expect(agent.get(IAgentSwarmService).isActive).toBe(false);
         expect(agent.get(IAgentGoalService).getGoal().goal?.status).toBe('paused');
+        const appended = persistence.records.slice(records.length);
+        expect(appended.filter((record) => record.type === 'goal.update')).toEqual([
+          expect.objectContaining({ status: 'paused', reason: 'Paused after agent resume', actor: 'runtime' }),
+        ]);
+        expect(appended.filter((record) => record.type === 'plan_mode.exit')).toHaveLength(1);
+        expect(appended.filter((record) => record.type === 'swarm_mode.exit')).toHaveLength(1);
+        expect(appended.filter((record) => record.type === 'tower_mode.exit')).toHaveLength(0);
       },
       { autoStart: false },
-      wireRecordPersistenceServices(new InMemoryWireRecordPersistence(records)),
+      wireRecordPersistenceServices(persistence),
     );
   });
 
@@ -184,12 +192,13 @@ describe('AgentModeMutexService integration', () => {
         expect(await agent.get(IAgentPlanService).status()).toMatchObject({ id: 'fork-plan' });
         expect(agent.get(IAgentSwarmService).isActive).toBe(true);
         expect(agent.get(IAgentGoalService).getGoal().goal?.status).toBe('paused');
-        const goalUpdates = persistence.records.filter(
-          (record) => record.type === 'goal.update',
-        );
-        expect(goalUpdates).toEqual([
-          expect.objectContaining({ reason: 'Paused after agent resume', actor: 'runtime' }),
+        const appended = persistence.records.slice(records.length);
+        expect(appended.filter((record) => record.type === 'goal.update')).toEqual([
+          expect.objectContaining({ status: 'paused', reason: 'Paused after agent resume', actor: 'runtime' }),
         ]);
+        expect(appended.filter((record) => record.type === 'tower_mode.exit')).toHaveLength(1);
+        expect(appended.filter((record) => record.type === 'plan_mode.exit')).toHaveLength(0);
+        expect(appended.filter((record) => record.type === 'swarm_mode.exit')).toHaveLength(0);
       },
       { autoStart: false },
       wireRecordPersistenceServices(persistence),
@@ -203,22 +212,22 @@ describe('AgentModeMutexService integration', () => {
     );
   });
 
-  it('leaves existing modes intact when tower tool registration fails', async (context) => {
+  it('leaves existing modes intact when tower roster adoption fails before applying mutex', async (context) => {
     await withAgent(context, async (agent) => {
       await agent.get(IAgentPlanService).enter();
       await agent.get(IAgentGoalService).createGoal({ objective: 'keep it' });
-      const register = vi
-        .spyOn(agent.get(IAgentToolRegistryService), 'register')
-        .mockImplementationOnce(() => {
-          throw new Error('Tool "TowerStatus" is already registered');
-        });
+      const adopt = vi
+        .spyOn(TowerStore.prototype, 'adopt')
+        .mockRejectedValueOnce(new Error('roster lock failed'));
       try {
-        await expect(agent.get(IAgentTowerService).enter()).rejects.toThrow('already registered');
+        await expect(agent.get(IAgentTowerService).enter()).rejects.toThrow(
+          'roster lock failed',
+        );
         expect(agent.get(IAgentTowerService).isActive).toBe(false);
         expect(await agent.get(IAgentPlanService).status()).not.toBeNull();
         expect(agent.get(IAgentGoalService).getGoal().goal?.status).toBe('active');
       } finally {
-        register.mockRestore();
+        adopt.mockRestore();
       }
     });
   });

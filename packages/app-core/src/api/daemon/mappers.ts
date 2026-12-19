@@ -18,15 +18,34 @@ import type {
   AppPluginSkillInfo,
   AppPluginSummary,
   AppProvider,
+  AppQueuedInput,
   FsEntry,
+  ImageSource,
   AppMessageContent,
   AppSession,
   AppSessionRatingReport,
   AppSessionRatingOffer,
   AppSessionUsage,
+  AppSessionWorktree,
   AppWorkspace,
+  AppWorktree,
+  AppWorktreeHeldPrompt,
+  AppWorktreeRisk,
+  AppWorktreeSessionRef,
+  AppWorktreeSetupRequest,
   ApprovalResponse,
+  DeleteSessionResult,
+  GitStatusBatchResult,
+  GitStatusEntry,
   PromptSubmission,
+  PullRequestBatchResult,
+  PullRequestResult,
+  SessionWorktreeAction,
+  SessionWorktreeRetryInput,
+  WorkspaceGitBranches,
+  WorktreeInspection,
+  WorktreeList,
+  WorktreeLookup,
   QuestionAnswer,
   QuestionItem,
   QuestionOption,
@@ -39,7 +58,7 @@ import type {
   WireCapabilityInstallProgress,
   WireCapabilityStatus,
   WireCatalogProvider,
-  WireAgentStateFrame,
+  WireAgentState,
   WireMcpAuthBeginResult,
   WireMcpAuthStatus,
   WireMcpServerLocator,
@@ -51,10 +70,12 @@ import type {
   WireTaskState,
   WireFsEntry,
   WireImageSource,
+  WireWorktreeHeldPrompt,
   WireMessageContent,
   WireModel,
   WirePromptSubmission,
   WireProvider,
+  WireQueuedInput,
   WireQuestionAnswer,
   WireQuestionItem,
   WireQuestionOption,
@@ -62,7 +83,22 @@ import type {
   WireSession,
   WireSessionRatingReport,
   WireSessionRatingResult,
+  WireSessionWorktree,
   WireWorkspace,
+  WireWorkspaceGitBranches,
+  WireWorktree,
+  WireWorktreeRisk,
+  WireWorktreeSessionRef,
+  WireWorktreeSetupRequest,
+  WireDeleteSessionResponse,
+  WireGitStatusBatchResult,
+  WireGitStatusResult,
+  WireInspectWorktreesResponse,
+  WireListWorktreesResponse,
+  WireLookupWorktreeResponse,
+  WirePullRequest,
+  WirePullRequestBatchResult,
+  WirePullRequestLookupStatus,
   WireEvent,
   WireHost,
   WireConfig,
@@ -112,7 +148,211 @@ export function toAppSession(wire: WireSession): AppSession {
         : undefined,
     pullRequest: wire.git === undefined ? undefined : (wire.git.pull_request ?? null),
     hostId: wire.host_id,
+    ...(wire.worktree === undefined ? {} : { worktree: toAppSessionWorktree(wire.worktree) }),
+    clientKind: wire.client_kind,
+    visibility: wire.visibility,
   };
+}
+
+export function toAppWorktreeSetupRequest(wire: WireWorktreeSetupRequest): AppWorktreeSetupRequest {
+  return {
+    sourceBranch: wire.source_branch,
+    includeLocalChanges: wire.include_local_changes,
+    useRemote: wire.use_remote,
+  };
+}
+
+export function toWireWorktreeSetupRequest(app: AppWorktreeSetupRequest): WireWorktreeSetupRequest {
+  const wire: WireWorktreeSetupRequest = { source_branch: app.sourceBranch };
+  if (app.includeLocalChanges !== undefined) wire.include_local_changes = app.includeLocalChanges;
+  if (app.useRemote !== undefined) wire.use_remote = app.useRemote;
+  return wire;
+}
+
+export function toAppSessionWorktree(wire: WireSessionWorktree): AppSessionWorktree {
+  const setup = wire.setup;
+  return {
+    path: wire.path,
+    branch: wire.branch,
+    base: wire.base === undefined ? undefined : { ref: wire.base.ref, remote: wire.base.remote, commit: wire.base.commit },
+    includedLocalChanges: wire.included_local_changes,
+    missing: wire.missing,
+    branchMissing: wire.branch_missing,
+    setup: {
+      status: setup.status,
+      purpose: setup.purpose,
+      request: toAppWorktreeSetupRequest(setup.request),
+      steps: setup.steps.map((step) => ({
+        kind: step.kind,
+        state: step.state,
+        ref: step.ref,
+        command: step.command,
+        output: step.output,
+        timedOut: step.timed_out,
+      })),
+      commandsRan: setup.commands_ran,
+      startedAt: setup.started_at,
+      endedAt: setup.ended_at,
+      stoppedStep: setup.stopped_step,
+      failure:
+        setup.failure === undefined
+          ? undefined
+          : {
+              kind: setup.failure.kind,
+              remoteRef: setup.failure.remote_ref,
+              conflictFiles: setup.failure.conflict_files,
+              timeoutSeconds: setup.failure.timeout_seconds,
+            },
+    },
+    ...(wire.held_prompt === undefined ? {} : { heldPrompt: toAppWorktreeHeldPrompt(wire.held_prompt) }),
+  };
+}
+
+const SESSION_WORKTREE_ACTION_SEGMENTS: Record<SessionWorktreeAction, string> = {
+  retry: 'retry',
+  cancel: 'cancel',
+  useLocal: 'use_local',
+  recreate: 'recreate',
+};
+
+export function sessionWorktreeActionSegment(action: SessionWorktreeAction): string {
+  return SESSION_WORKTREE_ACTION_SEGMENTS[action];
+}
+
+export function toWireSessionWorktreeRetry(input: SessionWorktreeRetryInput | undefined): Record<string, unknown> {
+  const body: Record<string, unknown> = {};
+  if (input?.includeLocalChanges !== undefined) body['include_local_changes'] = input.includeLocalChanges;
+  if (input?.useRemote !== undefined) body['use_remote'] = input.useRemote;
+  return body;
+}
+
+function toAppWorktreeSessionRef(wire: WireWorktreeSessionRef): AppWorktreeSessionRef {
+  return { id: wire.id, title: wire.title, archived: wire.archived, busy: wire.busy };
+}
+
+export function toAppWorktree(wire: WireWorktree): AppWorktree {
+  return {
+    path: wire.path,
+    name: wire.name,
+    repoRoot: wire.repo_root,
+    workspaceId: wire.workspace_id,
+    workspaceName: wire.workspace_name,
+    branch: wire.branch,
+    origin: wire.origin,
+    sizeBytes: wire.size_bytes,
+    sessions: (wire.sessions ?? []).map(toAppWorktreeSessionRef),
+  };
+}
+
+export function toWorktreeList(wire: WireListWorktreesResponse): WorktreeList {
+  return {
+    items: (wire.items ?? []).map(toAppWorktree),
+    totalSizeBytes: wire.total_size_bytes,
+  };
+}
+
+export function toAppWorktreeRisk(wire: WireWorktreeRisk): AppWorktreeRisk {
+  return {
+    path: wire.path,
+    branch: wire.branch,
+    uncommittedFiles: wire.uncommitted_files,
+    unpushedCommits: wire.unpushed_commits,
+    sessions: (wire.sessions ?? []).map(toAppWorktreeSessionRef),
+  };
+}
+
+export function toWorktreeInspection(wire: WireInspectWorktreesResponse): WorktreeInspection {
+  return {
+    items: (wire.items ?? []).map(toAppWorktreeRisk),
+    errors: wire.errors ?? {},
+  };
+}
+
+export function toWorktreeLookup(wire: WireLookupWorktreeResponse): WorktreeLookup | null {
+  const found = wire.worktree;
+  if (found === null || found === undefined) return null;
+  return {
+    repoRoot: found.repo_root,
+    branch: found.branch,
+    workspace: found.workspace === undefined ? undefined : toAppWorkspace(found.workspace),
+    sessionCount: found.session_count,
+  };
+}
+
+export function toWorkspaceGitBranches(wire: WireWorkspaceGitBranches): WorkspaceGitBranches {
+  return {
+    isRepo: wire.is_repo,
+    headBranch: wire.head_branch,
+    dirty: wire.dirty,
+    remotes: wire.remotes,
+    branches: (wire.branches ?? []).map((branch) => ({
+      name: branch.name,
+      committedAt: branch.committed_at,
+      remoteRef: branch.remote_ref,
+      remote: branch.remote,
+      remoteSource: branch.remote_source,
+    })),
+    ...(wire.worktree_unavailable_reason === undefined
+      ? {}
+      : { worktreeUnavailableReason: wire.worktree_unavailable_reason }),
+  };
+}
+
+export function toDeleteSessionResult(wire: WireDeleteSessionResponse): DeleteSessionResult {
+  if (wire.worktree === undefined) return { deleted: true };
+  return {
+    deleted: true,
+    worktree: {
+      outcome: wire.worktree.outcome,
+      branchDeleted: wire.worktree.branch_deleted,
+      otherSessions: wire.worktree.other_sessions,
+      reason: wire.worktree.reason,
+      output: wire.worktree.output,
+    },
+  };
+}
+
+export function toGitStatusEntry(wire: WireGitStatusResult): GitStatusEntry {
+  const entry: GitStatusEntry = {
+    branch: wire.branch,
+    ahead: wire.ahead,
+    behind: wire.behind,
+    entries: wire.entries,
+    additions: wire.additions,
+    deletions: wire.deletions,
+    pullRequest: wire.pullRequest ?? null,
+  };
+  if (wire.upstream !== undefined) entry.upstream = wire.upstream;
+  if (wire.head !== undefined) entry.head = wire.head;
+  if (wire.detached !== undefined) entry.detached = wire.detached;
+  if (wire.stats_error !== undefined) entry.statsError = wire.stats_error;
+  if (wire.pull_request_status !== undefined) entry.pullRequestStatus = wire.pull_request_status;
+  if (wire.pull_request_error !== undefined) entry.pullRequestError = wire.pull_request_error;
+  return entry;
+}
+
+export function toGitStatusBatchResult(wire: WireGitStatusBatchResult): GitStatusBatchResult {
+  const results: GitStatusBatchResult['results'] = {};
+  for (const [root, value] of Object.entries(wire.results ?? {})) results[root] = toGitStatusEntry(value);
+  return { results, errors: wire.errors ?? {} };
+}
+
+export function toPullRequestResult(data: WirePullRequest | null | undefined, details: unknown): PullRequestResult {
+  const result: PullRequestResult = {
+    pullRequest: data === null || data === undefined ? null : { number: data.number, state: data.state, url: data.url },
+  };
+  const lookup = (typeof details === 'object' && details !== null ? details : {}) as Partial<WirePullRequestLookupStatus>;
+  if (lookup.pull_request_status !== undefined) result.status = lookup.pull_request_status;
+  if (lookup.pull_request_error !== undefined) result.error = lookup.pull_request_error;
+  return result;
+}
+
+export function toPullRequestBatchResult(wire: WirePullRequestBatchResult): PullRequestBatchResult {
+  const statuses: PullRequestBatchResult['statuses'] = {};
+  for (const [root, lookup] of Object.entries(wire.statuses ?? {})) {
+    statuses[root] = { status: lookup.pull_request_status, error: lookup.pull_request_error };
+  }
+  return { results: wire.results ?? {}, statuses, errors: wire.errors ?? {} };
 }
 
 export function toAppWorkspace(wire: WireWorkspace): AppWorkspace {
@@ -124,7 +364,55 @@ export function toAppWorkspace(wire: WireWorkspace): AppWorkspace {
     additionalDirs: wire.additional_dirs,
     lastOpenedAt: wire.last_opened_at,
     sessionCount: wire.session_count,
+    clientKind: wire.client_kind,
+    visibility: wire.visibility,
     ...(wire.host_id === undefined ? {} : { hostId: wire.host_id }),
+  };
+}
+
+function toAppImageSource(wire: WireImageSource): ImageSource {
+  switch (wire.kind) {
+    case 'base64':
+      return { kind: 'base64', mediaType: wire.media_type, data: wire.data };
+    case 'file':
+      return { kind: 'file', fileId: wire.file_id };
+    case 'session_media':
+      return { kind: 'sessionMedia', fileId: wire.file_id };
+    case 'url':
+      return { kind: 'url', url: wire.url };
+  }
+}
+
+export function toAppPromptContent(wire: WireMessageContent): AppMessageContent {
+  switch (wire.type) {
+    case 'text':
+      return { type: 'text', text: wire.text };
+    case 'image':
+    case 'video':
+      return {
+        type: wire.type,
+        source: toAppImageSource(wire.source),
+        ...(wire.name === undefined ? {} : { name: wire.name }),
+      };
+    case 'file':
+      return { type: 'file', fileId: wire.file_id, name: wire.name, mediaType: wire.media_type, size: wire.size };
+    case 'tool_use':
+    case 'tool_result':
+    case 'thinking':
+      return { type: 'unknown', raw: wire };
+  }
+}
+
+export function toAppWorktreeHeldPrompt(wire: WireWorktreeHeldPrompt): AppWorktreeHeldPrompt {
+  return {
+    promptId: wire.prompt_id,
+    kind: wire.kind,
+    createdAt: wire.created_at,
+    content: wire.content.map(toAppPromptContent),
+    ...(wire.skill === undefined ? {} : { skill: wire.skill }),
+    ...(wire.skills === undefined ? {} : { skills: wire.skills }),
+    ...(wire.metadata === undefined ? {} : { metadata: wire.metadata }),
+    ...(wire.failure === undefined ? {} : { failure: wire.failure }),
   };
 }
 
@@ -182,7 +470,7 @@ export function toWireMessageContent(app: AppMessageContent): WireMessageContent
 
 export function toWirePromptSubmission(input: PromptSubmission): WirePromptSubmission {
   return {
-    prompt_id: input.promptId,
+    delivery: input.delivery,
     content: input.content.map(toWireMessageContent),
     metadata: input.metadata,
     agent_id: input.agentId,
@@ -192,8 +480,18 @@ export function toWirePromptSubmission(input: PromptSubmission): WirePromptSubmi
     plan_mode: input.planMode,
     swarm_mode: input.swarmMode,
     goal_objective: input.goalObjective,
-    goal_control: input.goalControl,
+    goal_control: input.goalControl === 'edit' ? undefined : input.goalControl,
     skills: input.skills,
+  };
+}
+
+export function toAppQueuedInput(wire: WireQueuedInput): AppQueuedInput {
+  return {
+    promptId: wire.prompt_id,
+    content: (wire.content ?? []).map(toAppPromptContent),
+    ...(wire.skills === undefined ? {} : { skills: wire.skills }),
+    ...(wire.client_metadata === undefined ? {} : { clientMetadata: wire.client_metadata }),
+    createdAt: wire.created_at,
   };
 }
 
@@ -254,6 +552,7 @@ export function toAppInteractionEvent(interaction: WireInteraction): AppEvent {
         toolName: interaction.request.tool_name,
         action: interaction.request.action,
         display: interaction.request.tool_input_display,
+        approvalDetail: interaction.request.approval_detail,
       },
     };
   }
@@ -363,16 +662,26 @@ export function toWireSessionRatingReport(report: AppSessionRatingReport): WireS
     : { op: report.op, appearance_id: report.appearanceId };
 }
 
-export function toAppAgentState(frame: WireAgentStateFrame): AppAgentState {
+export function toAppAgentState(state: WireAgentState): AppAgentState {
   return {
-    status: frame.status,
-    compacting: frame.compacting,
-    model: frame.model,
-    thinking: frame.thinking,
-    permissionMode: frame.permission_mode,
-    planMode: frame.plan_mode,
-    swarmMode: frame.swarm_mode,
-    towerMode: frame.tower_mode,
+    status: state.status,
+    compacting: state.compacting,
+    ...(state.compacting_started_at === undefined ? {} : { compactingStartedAt: Date.parse(state.compacting_started_at) }),
+    ...(state.pending_compaction === undefined
+      ? {}
+      : {
+          pendingCompaction: {
+            promptId: state.pending_compaction.prompt_id,
+            ...(state.pending_compaction.instruction === undefined ? {} : { instruction: state.pending_compaction.instruction }),
+          },
+        }),
+    model: state.model,
+    thinking: state.thinking,
+    permissionMode: state.permission_mode,
+    planMode: state.plan_mode,
+    swarmMode: state.swarm_mode,
+    towerMode: state.tower_mode,
+    profileRevision: state.profile_revision,
   };
 }
 
@@ -451,6 +760,7 @@ export function toAppPluginSummary(wire: WirePluginSummary): AppPluginSummary {
     hookCount: wire.hook_count,
     commandCount: wire.command_count,
     hasErrors: wire.has_errors,
+    managed: wire.managed,
     source: wire.source,
     originalSource: wire.original_source,
     origin: wire.origin,
@@ -687,6 +997,15 @@ export function toAppProvider(wire: WireProvider): AppProvider {
     hasApiKey: wire.has_api_key,
     status: wire.status,
     models: wire.models,
+    ...(wire.registry === undefined
+      ? {}
+      : {
+          registry: {
+            id: wire.registry.id,
+            url: wire.registry.url,
+            excluded: [...wire.registry.excluded],
+          },
+        }),
   };
 }
 
@@ -707,6 +1026,9 @@ export function toAppCatalogProvider(wire: WireCatalogProvider): AppCatalogProvi
       maxContextSize: model.max_context_size,
       capabilities: model.capabilities,
       reasoning: model.reasoning,
+      ...(model.max_output_size !== undefined ? { maxOutputSize: model.max_output_size } : {}),
+      ...(model.support_efforts !== undefined ? { supportEfforts: model.support_efforts } : {}),
+      ...(model.off_effort !== undefined ? { offEffort: model.off_effort } : {}),
     })),
   };
 }
@@ -726,6 +1048,7 @@ export function toAppConfig(wire: WireConfig): AppConfig {
     defaultProvider: wire.default_provider,
     defaultModel: wire.default_model,
     secondaryModel: wire.secondary_model as AppConfig['secondaryModel'],
+    autoReview: isPlainAutoReview(wire['auto_review']),
     models: wire.models,
     thinking: wire.thinking as { enabled?: boolean; effort?: string } | undefined,
     planMode: wire.plan_mode,
@@ -743,7 +1066,24 @@ export function toAppConfig(wire: WireConfig): AppConfig {
     experimental: wire.experimental,
     telemetry: wire.telemetry,
     disableFeedbackSurvey: wire.disable_feedback_survey,
+    updateChannel: wire.update_channel,
     raw: wire.raw,
+    warnings: wire.warnings,
+  };
+}
+
+function isPlainAutoReview(raw: unknown): AppConfig['autoReview'] {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined;
+  const record = raw as Record<string, unknown>;
+  const model = typeof record['model'] === 'string' ? record['model'] : undefined;
+  const effort = typeof record['effort'] === 'string' ? record['effort'] : undefined;
+  const timeoutRaw = record['timeoutMs'] ?? record['timeout_ms'];
+  const timeoutMs = typeof timeoutRaw === 'number' ? timeoutRaw : undefined;
+  if (model === undefined && effort === undefined && timeoutMs === undefined) return {};
+  return {
+    ...(model === undefined ? {} : { model }),
+    ...(effort === undefined ? {} : { effort }),
+    ...(timeoutMs === undefined ? {} : { timeoutMs }),
   };
 }
 

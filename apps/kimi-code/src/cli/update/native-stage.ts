@@ -54,10 +54,6 @@ export function matchesStagedUpdateRequest(
   return request.manual === true && staged.manual === true && staged.intent === 'switch-channel';
 }
 
-export function stagedExeFileName(version: string, platform: NodeJS.Platform): string {
-  return platform === 'win32' ? `kimi-${version}.exe` : `kimi-${version}`;
-}
-
 let stageTempCounter = 0;
 
 function uniqueStagedExeFileName(version: string, platform: NodeJS.Platform): string {
@@ -315,7 +311,7 @@ export async function stageNativeUpdate(
   if (options.intent === 'switch-channel' && options.manual !== true) {
     throw new Error('channel switch staging requires manual confirmation');
   }
-  const channel = options.channel ?? 'stable';
+  const channel = options.channel ?? 'latest';
   if (valid(options.version) === null) {
     throw new Error(`invalid semver for native staging: ${JSON.stringify(options.version)}`);
   }

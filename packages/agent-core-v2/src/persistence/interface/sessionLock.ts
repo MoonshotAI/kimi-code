@@ -30,7 +30,7 @@ export interface ISessionLockService {
 
   readonly onDidHold: Event<SessionLockHeldEvent>;
 
-  hold(sessionId: string): void;
+  hold(sessionId: string, options?: { required?: boolean }): void;
   tryHold(sessionId: string): boolean;
   release(sessionId: string): void;
   lease(sessionId: string): SessionLockLease;
@@ -63,12 +63,12 @@ export abstract class SessionLockHolds extends Disposable implements ISessionLoc
   private readonly holdEmitter = this._register(new Emitter<SessionLockHeldEvent>());
   readonly onDidHold: Event<SessionLockHeldEvent> = this.holdEmitter.event;
 
-  protected abstract publish(sessionId: string): string;
+  protected abstract publish(sessionId: string, required?: boolean): string;
   protected abstract unpublish(sessionId: string, token: string): void;
   protected abstract evict(sessionId: string): void;
 
-  hold(sessionId: string): void {
-    this.stateFor(sessionId).held = true;
+  hold(sessionId: string, options?: { required?: boolean }): void {
+    this.stateFor(sessionId, options?.required === true).held = true;
   }
 
   tryHold(sessionId: string): boolean {
@@ -127,10 +127,10 @@ export abstract class SessionLockHolds extends Disposable implements ISessionLoc
     for (const [sessionId, state] of held) this.unpublish(sessionId, state.token);
   }
 
-  private stateFor(sessionId: string): HeldState {
+  private stateFor(sessionId: string, required = false): HeldState {
     let state = this.heldSessions.get(sessionId);
     if (state === undefined) {
-      state = { token: this.publish(sessionId), held: false, leases: 0 };
+      state = { token: this.publish(sessionId, required), held: false, leases: 0 };
       this.heldSessions.set(sessionId, state);
       this.holdEmitter.fire({ sessionId });
     }

@@ -16,6 +16,10 @@ The config file path then becomes `$KIMI_CODE_HOME/config.toml`. Regardless of w
 TOML field names always use snake_case, for example `default_model` and `max_context_size`. If a key contains `.`, you must quote it (for example `[models."gpt-4.1"]`); otherwise TOML treats `.` as a nested table separator.
 :::
 
+### When a section is invalid
+
+If a section fails validation, for example `rules` under `[permission]` is a string instead of a list of rules, Kimi Code ignores what that whole section now says and keeps running. Which values apply depends on when the section broke: if it was already invalid at startup, the section uses its defaults; if you break a section that was valid while Kimi Code is running, it keeps using the last valid version of that section until you fix the file. After a restart, a section that is still invalid uses its defaults. A warning names the section and the key at fault, such as `Ignored invalid config section [permission]: rules[0]: Invalid input: expected object, received string`. The terminal UI prints it in the conversation at startup and when you break the file while it is running; the desktop app and the web UI show it as a notice that stays until you close it.
+
 ## Complete example
 
 The following example covers the most commonly used configuration fields. You can copy it and adjust as needed:
@@ -104,12 +108,15 @@ Fields in the config file fall into two categories: **top-level scalars** that d
 | `telemetry` | `boolean` | `true` | Whether anonymous telemetry is enabled; disabled only when explicitly set to `false` |
 | `auto_session_title` | `boolean` | `true` | Whether clients may automatically generate session titles; disabled only when explicitly set to `false` |
 | `disable_feedback_survey` | `boolean` | `false` | Turn off the occasional session rating prompt in the CLI and the desktop app |
+| `update_channel` | `"latest" \| "canary" \| "stable"` | — | Update channel; `stable` receives verified releases on a slower cadence and never downgrades automatically when the installed version is newer |
 | [`providers`](#providers) | `table` | `{}` | API provider table |
 | [`models`](#models) | `table` | — | Model alias table |
 | [`thinking`](#thinking) | `table` | — | Default parameters for Thinking mode |
 | [`loop_control`](#loop-control) | `table` | — | Agent loop control parameters |
+| [`auto_review`](#auto-review) | `table` | — | Experimental LLM review in Ask When Needed and Never Ask modes |
 | [`task`](#task) | `table` | — | Background task and Tower agent runtime parameters; `background` is the legacy section name |
 | [`tools`](#tools) | `table` | — | Global tool switch |
+| [`skills`](#skills) | `table` | — | Disable Skills by name or path |
 | [`image`](#image) | `table` | — | Image compression parameters |
 | [`workspace`](#workspace-trust) | `table` | — | Workspace settings, including the trust gate |
 | [`services`](#services) | `table` | — | Built-in external service configuration |
@@ -134,6 +141,7 @@ Each entry in the `providers` table defines an API provider, keyed by a unique n
 | `oauth` | `table` | No | OAuth credential reference (`storage` and `key` fields); injected automatically by the login flow, so you normally never write this by hand |
 | `env` | `table<string, string>` | No | Fallback source for provider credentials; see the `env` sub-table |
 | `custom_headers` | `table<string, string>` | No | Custom HTTP headers attached to each request |
+| `registry` | `string` | No | Id of the [`provider_registries`](#provider-registries) entry this provider was imported from. Written by the api.json import; the provider then reads its credential from that registry. Its own `api_key` and `api_key_env` are only a copy for older versions and are ignored; it must not set `oauth` |
 
 **`env` sub-table**: You can write provider-conventional key names (such as `KIMI_API_KEY`) inside `[providers.<name>.env]` as a fallback source for `api_key` / `base_url`. This sub-table is **read only from the config file** and does not modify the shell environment:
 
@@ -144,6 +152,30 @@ KIMI_BASE_URL = "https://api.moonshot.ai/v1"
 ```
 
 Priority: `api_key` or `api_key_env` (mutually exclusive alternatives — set exactly one) > `env` sub-table key (only when neither is present) > if all are absent, startup fails with an error. During a `/models` refresh, a provider whose declared variable is unset or empty is reported as failed without affecting other providers.
+
+## `provider_registries`
+
+Each entry describes one custom registry (an `api.json` document listing several providers) imported with `kimi provider add`, the TUI or the desktop settings. The import creates the entry and points every provider it lists at it through `registry`. The registry key here is the one that counts, so rotating it once updates every provider of the registry. Importing, refreshing and changing the key in the desktop settings also copy the same key onto each provider's `api_key` (or `api_key_env`) for older versions that have not been upgraded; the current version ignores that copy, so editing it by hand has no effect.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `url` | `string` | Yes | Registry URL. Importing the same URL again reuses this entry |
+| `api_key` | `string` | No | Key sent as a Bearer token when fetching the registry, and used by every provider of the registry for requests |
+| `api_key_env` | `string` | No | Name of a shell environment variable to read that key from instead. Mutually exclusive with `api_key` |
+| `exclude` | `string[]` | No | Ids of providers you deleted from this registry; refreshes skip them. Importing the same URL again clears the list |
+
+```toml
+[provider_registries.llm-corp-example-com]
+url = "https://llm.corp.example.com/api.json"
+api_key = "sk-xxx"
+
+[providers.corp-openai]
+type = "openai"
+base_url = "https://llm.corp.example.com/openai/v1"
+registry = "llm-corp-example-com"
+```
+
+The entry id is derived from the registry host. Deleting one provider of a registry in the desktop settings adds it to `exclude`; deleting its last provider, or choosing **Remove api.json source**, removes the whole entry together with its providers. Configurations written by earlier versions, where each imported provider carried its own `api_key` and a `source` table, are migrated to this layout automatically on the next startup or refresh. Earlier versions cannot read the migrated layout; after downgrading, import the registry again.
 
 ## `models`
 
@@ -196,63 +228,85 @@ You can also switch models temporarily without touching the config file: setting
 
 ## `secondary_model`
 
-Subagents inherit the model the main agent is running by default. The `[secondary_model]` section makes this configurable: it offers subagents a pool of candidate models plus a default binding. Typically that is a cheaper model for subtasks that do not need the main model's capability.
+Subagents inherit the model the main agent is running by default. The `[secondary_model]` section makes this configurable: pin all subagents to one model, or offer a pool of candidate models for the main agent to pick from on each spawn. Typically that is a cheaper model for subtasks that do not need the main model's capability.
 
 ### Subagent model pool
 
 The pool is always available and needs no opt-in; with no `[secondary_model]` keys configured, subagents simply inherit the caller's model.
 
-The minimal configuration is one line. A lone `default_model` is a pool with a single entry:
+The minimal configuration lists a single entry in `[secondary_model.models]`, pinning every subagent to that model:
 
 ```toml
-[secondary_model]
-default_model = "kimi-code/kimi-for-coding-highspeed"
+[secondary_model.models]
+"kimi-code/kimi-for-coding-highspeed" = ""
 ```
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `default_model` | `string` | — | The default model for subagents |
-| `models` | `table<string, string>` | — | Subagent model pool; each key is the alias of a configured [`[models]`](#models) entry, each value a selection hint |
-| `default_effort` | `string` | — | The thinking effort every spawned subagent binds with; outranks the bound model entry's own `default_effort` |
+| `models` | `table<string, string \| table>` | — | Candidate models with their selection hints and efforts; each key is the alias of a configured [`[models]`](#models) entry, each value a hint string or a `{ description, effort }` inline table |
+| `providers` | `string[]` | — | Add every model currently configured under these providers in [`[models]`](#models) to the candidates, following provider catalog refreshes automatically; an alias also listed in `models` uses its `models` entry |
+| `follow_main` | `boolean` | — | When `true`, the reserved candidate `inherit` joins the pool; a subagent that picks it inherits the caller's current model and thinking effort |
+| `rule` | `string` | — | Overall selection rule, injected into the main agent's context alongside the available model list when there are at least two candidates |
 
 Constraints between the fields:
 
-- `default_model`: required when a `models` table is configured, and must be one of its keys.
-- `models`: values may be Chinese or English; an empty string lists the alias with no hint.
-- `default_effort` is section-wide: every spawn binds it regardless of the chosen pool entry. For per-entry efforts, leave it unset and use model variants (see below).
+- The candidates are the `models` keys and every configured model under `providers`; with `follow_main`, the reserved candidate `inherit` joins them. The available model list shows candidates in the order of their [`[models]`](#models) entries (`inherit` first, aliases that are not configured in `[models]` last), regardless of the order they are written in this section.
+- `models`: a string value is shorthand for `description` and may be Chinese or English; an empty string lists the alias with no hint. Entries without `effort` are still written as plain strings on save; only entries with an explicit `effort` are written as `{ description, effort }` tables. The inline form and a `[secondary_model.models."<alias>"]` sub-table are equivalent.
+- `providers`: expands dynamically to the `[models]` entries under each listed provider ID; when a provider refresh adds or retires models, the available model list updates on the next turn. A provider with no configured models contributes no candidates; if every source expands to zero candidates and `follow_main` is not enabled, spawning fails with a configuration error instead of silently inheriting the main model. Listing one of its models in `models` overrides that model's description or `effort` without copying the whole group.
+- `follow_main`: takes effect only alongside pool entries (`models` or `providers`); `follow_main = true` on its own is the same as leaving the section unset.
+- `rule`: not injected while there is only one candidate, because the main agent has nothing to choose between; the rule stays in the configuration and applies again once there are two or more candidates.
+- Per-entry `effort`: every candidate model must support the effort written on its own entry; a model without an entry `effort` uses its own default effort.
 
-Pool aliases reference the current `[models]` table: if a provider is later deleted or logged out, or its refreshed model list no longer contains an alias, session startup fails with a configuration error naming the broken alias. Fix or remove the entry to recover. The `[secondary_model]` section itself is never rewritten automatically.
-
-In the interactive TUI, the [`/secondary-model`](../reference/slash-commands.md) command (alias `/subagent-model`) opens a model selector: the choice is written to `default_model` (when a models table exists and the picked alias is not in it, an entry with an empty description is added), and newly spawned subagents pick up the new default immediately, no session restart needed.
-
-When `[secondary_model]` is configured, subagents only run on models listed in the pool. A lone `default_model` or a `models` table with a single entry pins every subagent to that model. Tower reviewers instead inherit Tower's current model by default; passing the pool alias explicitly keeps the pool model. A pool with two or more entries lets the main agent choose per spawn via the `model` parameter on `Agent`, `AgentSwarm`, and `TowerSpawn`. The available models, with the default marked `[default]`, are injected into context via a system reminder, keeping tool definitions static when `[secondary_model]` changes mid-session. Pool keys can only reference configured [`[models]`](#models) entries. The `kimi-code/*` aliases below are provisioned by `/login`:
+The following configuration adds every configured model from the Kimi subscription to the candidates and writes a custom hint for one of them:
 
 ```toml
 [secondary_model]
-default_model = "kimi-code/kimi-for-coding-highspeed"
+follow_main = true
+providers = ["managed:kimi-code"]
+rule = "Prefer lightweight models for routine search and summaries, and higher-tier models for complex tasks."
+
 [secondary_model.models]
-"kimi-code/k3" = "Pick this for hard problems. Strong at complex reasoning, algorithm design, deep debugging, math, and systematic challenges."
+"kimi-code/kimi-for-coding-highspeed" = "Fast, good for small edits and summaries."
+```
+
+Pool aliases and `providers` reference the current provider and `[models]` configuration: if a provider is later deleted or logged out, or its refreshed model list no longer contains an alias listed in `models`, sessions still start and the main agent keeps working, but every spawn that binds the broken alias fails with a configuration error naming it; when it is the only candidate, that is every spawn. Fix or remove the entry to recover. The `[secondary_model]` section itself is never rewritten automatically. In the Desktop or Web settings, a model that no longer resolves is marked Unavailable and a deleted provider stays listed under Available models, so either can be removed there.
+
+In the interactive TUI, the [`/secondary-model`](../reference/slash-commands.md) command (alias `/subagent-model`) makes subagents use a single model: run it with no argument or a model alias to open the model selector; picking a model sets `[secondary_model.models]` to that model alone and removes the other candidates (with their descriptions), `providers`, and `follow_main`. The picked model's own description and effort and the `rule` are kept. When several candidates are configured, the selector title warns that picking one replaces the candidate pool, and Esc cancels. Run `/secondary-model follow` (synonyms `reset`, `clear`, `off`) to clear the section and follow the primary model.
+
+In Desktop or Web settings under "Agent & Sessions → Subagents", the "Available models" multi-select lets you check "Follow current session" (which maps to `follow_main`) together with concrete models. Each provider group also has an "All models" option: checking it adds the provider's current and future refreshed models to the candidates and checks every model in that group. You can still edit a row's description and thinking effort (saved as an override in `models`); unchecking "All models" removes all models in that provider group. Removing one model of an "All models" provider (with a confirmation prompt when removing from the list below for a multi-model provider) turns the provider checkbox indeterminate and keeps its other models selected individually with their descriptions and efforts, while models the provider adds later are no longer included automatically. Each concrete model row lets you pick the effective thinking effort (models without Thinking support show "Thinking not supported"; single-effort models show a static effort label; a row without its own effort shows the model's own default). Removing a model or a provider group takes effect immediately and removes its descriptions with it; removing the last concrete model from the list below switches back to following the current session only and keeps an existing rule, while inside the dropdown you can uncheck every item before picking new candidates (pressing Esc or leaving the tab while nothing is checked discards the empty state and keeps the previous selection). Description and rule edits are saved when the editor loses focus or the settings close; press Esc or click Cancel to discard them. The peer "Model selection rule" card is always visible and editable, so you can add, click to edit, or clear the rule at any time; the rule takes effect when at least two candidates are selected (including "Follow current session" plus one concrete model). When SSH hosts are configured, the section notes that these settings apply to projects on this machine only. Changes take effect immediately for the next spawn in the current session, with no restart needed.
+
+Once a pool is configured, subagents only run on the candidates: when there is only one effective candidate, new subagents bind that model automatically, and the system reminder only tells the main agent which model that is (with its description and effort) without asking for `model`; when there are two or more candidates, the available models are injected into context via a system reminder and the main agent must name one through the `model` parameter of `Agent`, `AgentSwarm` (with `items`), and Tower's `tower.spawn` (inside `TowerExec`, for workers) for every new subagent (Tower reviewers may omit `model` and then inherit Tower's current model). In the system reminder, `follow_main` is listed as the `inherit` entry (naming the main agent's current model), per-entry efforts are marked `[effort: ...]`, and `rule` is appended under `Selection rule:`, keeping tool definitions static when `[secondary_model]` changes mid-session. Pool keys can only reference configured [`[models]`](#models) entries. The `kimi-code/*` aliases below are provisioned by `/login`:
+
+```toml
+[secondary_model]
+follow_main = true
+rule = "Prefer lightweight models for search, reading, summaries, and small edits; keep the main model for complex reasoning, architecture, and deep debugging."
+[secondary_model.models]
 "kimi-code/kimi-for-coding-highspeed" = "Fast but priced higher. Good for latency-sensitive tasks: daily refactoring, code explanation, small edits, and summaries."
 "kimi-code/kimi-for-coding" = "A balanced coding workhorse. Good for most feature development and code-change tasks."
 ```
 
-A spawn resolves the subagent's model in this order:
-
-1. An explicit `model` passed in the tool call
-2. `default_model`
-
 Rules for the `model` parameter:
 
-- When `[secondary_model]` is configured, it accepts pool aliases only. The main agent's own model is not an implicit choice: to let it run hard subtasks on the main model, list that model's alias in the pool explicitly.
-- When neither `default_model` nor `models` is configured, subagents inherit the caller's model and thinking, no model list is announced, and passing any `model` is rejected.
-- Binding a pool alias does not inherit the caller's thinking effort, even when the alias is the caller's own model. The section's `default_effort` wins when set. Otherwise, `[thinking].enabled = false` keeps Thinking off; when Thinking is enabled, resolution continues with the bound model entry's `default_effort`, the global `[thinking].effort`, then the middle of the bound model's `support_efforts`.
+- Without a pool, subagents inherit the caller's model and thinking, no model list is announced, and passing any `model` is rejected.
+- With a single candidate, the system reminder only names that model, and omitting `model` binds that sole candidate automatically (passing that candidate's alias explicitly is also accepted; Tower reviewers still inherit Tower's current model when `model` is omitted).
+- With two or more candidates, only the candidates are accepted, and omitting `model` fails the spawn with an error listing them. With `follow_main`, `inherit` is always one of the candidates, and passing it inherits the main session's current model and live thinking effort. Passing a pool alias always binds the pool entry's own effort, even when that alias is the main session's current model. Without `follow_main`, the main agent's own model is not a candidate: to let hard subtasks run on the main model, enable `follow_main` or list that model's alias in the pool.
+- Binding a pool alias uses the entry's `effort` as the thinking effort. When it is not set, the bound model's own default applies (its declared `default_effort` when listed in `support_efforts`, else the middle of `support_efforts`). The global `[thinking]` section, both `enabled` and `effort`, applies only to the main agent and does not affect pool models; to turn Thinking off for a pool model, set `effort = "off"` on its entry.
 - Any value outside the available subagent models fails the spawn with an error listing the available choices. Passing `model` when resuming an existing subagent or calling `AgentSwarm` without `items` also fails with an error.
-
-The former `force` key has been removed: a lone `default_model` already pins Agent and AgentSwarm subagents and tower workers to one model. A configuration that still sets `force` loads with a warning and the key is ignored.
 
 ### Different thinking efforts per pool entry
 
-Binding a pool alias lands the subagent on the bound model's default effort. You can exploit this by registering a "variant" entry for the same underlying model, so the main agent picks the thinking level together with the alias:
+Write a pool entry as a `{ description, effort }` inline table to pin a thinking effort on a single model. Entries without `effort` use the bound model's own default effort:
+
+```toml
+[secondary_model.models]
+"kimi-code/kimi-for-coding-highspeed" = "Everyday search and small edits."
+"kimi-code/k3" = { description = "Hardest subtasks, pinned to max effort.", effort = "max" }
+```
+
+An entry's `effort` must be one of the model's `support_efforts` (or `off` for models whose Thinking can be disabled); under `managed:kimi-code`, only the k3 family currently declares `support_efforts`. A spawn that binds an entry with an unsupported `effort` fails with an error naming the alias; the other pool entries are unaffected.
+
+If you want to package an effort level as a standalone alias shared by both the main agent and subagents, you can still register a "variant" entry for the same underlying model, so the main agent picks the thinking level together with the alias:
 
 1. Register a second entry for the same underlying model in [`[models]`](#models), overriding only `default_effort` via [`[models."<alias>".overrides]`](#model-overrides).
 2. List both the original alias and the variant alias in the pool.
@@ -270,24 +324,50 @@ support_efforts = [ "low", "high", "max" ]
 [models.k3-max.overrides]
 default_effort = "max"
 
-[secondary_model]
-default_model = "kimi-code/k3"
 [secondary_model.models]
 "kimi-code/k3" = "Default high effort. Good for most implementation, analysis, and multi-turn interaction tasks."
 k3-max = "The same model at max thinking effort. Good for the hardest subtasks."
 ```
 
-Two prerequisites:
+Two prerequisites for variants:
 
-- The underlying model must declare `support_efforts` (under `managed:kimi-code` only the k3 family currently declares effort levels).
+- The underlying model must declare `support_efforts`.
 - The variant is a standalone entry and does not inherit fields from the entry it points at: copy `capabilities`, `support_efforts`, and the other metadata over in full, otherwise `default_effort` has no effect (it must be a member of `support_efforts`).
 
-Note the asymmetry between the main agent and pool-bound subagents: for the main agent, a configured global `[thinking].effort` overrides the variant's `default_effort`; for subagents the variant's `default_effort` wins over the global value, and only `[secondary_model].default_effort` outranks it. Value and fallback rules follow the [`[models]` entry's `default_effort`](#models).
+Note the asymmetry between the main agent and pool-bound subagents: for the main agent, a configured global `[thinking].effort` overrides the variant's `default_effort`; for pool-bound subagents, the global `[thinking]` section does not apply, and the effort comes only from the entry's `effort` or the variant's own `default_effort`. Value and fallback rules follow the [`[models]` entry's `default_effort`](#models).
 
 ::: warning Note
-Configuration errors fail loudly instead of falling back silently. Session creation, resume, and fork all fail at startup when:
+Configuration errors fail loudly instead of falling back silently. They do not block creating, resuming, or forking a session; a spawn fails with a configuration error naming the entry when:
 
-- `default_model` is missing, is not a pool key, or a pool key does not resolve to a configured [`[models]`](#models) entry.
+- The alias it binds does not resolve to a configured [`[models]`](#models) entry.
+- The model it binds does not support the `effort` written on that entry.
+- The reserved alias `inherit` becomes a pool candidate (written in `models` or expanded from `providers`).
+- `follow_main` is not enabled and `models` and `providers` expand to zero candidates (for example, every selected provider currently has no configured models); the error names any `providers` entry that is not a configured provider.
+
+Every spawn checks the current configuration, so an edit made mid-session applies from the next spawn. A `providers` entry that is not a configured provider is otherwise skipped; in the Desktop or Web settings it stays listed under Available models so it can be unchecked.
+:::
+
+## `model_overrides`
+
+`model_overrides` overrides request parameters for the active model across every request sent to it (chat turns, subagents, context compaction, and so on); unset fields keep their defaults. Writing the table as `[modelOverrides]` is equivalent.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `temperature` | `number` | — | Sampling temperature for every request |
+| `top_p` | `number` | — | Nucleus-sampling `top_p` for every request |
+| `thinking_keep` | `string` | — | Preserved-thinking policy for subsequent requests; overrides `[thinking] keep` |
+| `max_completion_tokens` | `integer` | — | Hard cap on completion tokens per request |
+| `stream` | `boolean` | `true` | Whether to stream model requests; set to `false` for non-streaming requests (each request waits for one complete response instead of incremental chunks) on the OpenAI, Anthropic, OpenAI Responses, and Google GenAI protocols |
+
+```toml
+[model_overrides]
+stream = false
+```
+
+Each field has a higher-priority environment-variable counterpart: `stream` maps to `KIMI_CODE_MODEL_STREAM`, and the rest map to `KIMI_MODEL_TEMPERATURE`, `KIMI_MODEL_TOP_P`, `KIMI_MODEL_THINKING_KEEP`, and `KIMI_MODEL_MAX_COMPLETION_TOKENS` — see [Environment variables](./env-vars.md#environment-switches).
+
+::: warning Note
+The official Anthropic SDK rejects non-streaming requests expected to run longer than 10 minutes (for example when `max_tokens` exceeds roughly `21333` or the model's non-streaming limit). When enabling `stream = false` for the Anthropic protocol, keep the output budget within the allowed range via the model's `max_output_size` or `max_completion_tokens`; for long thinking requests, also see `KIMI_CODE_LLM_HEADERS_TIMEOUT_MS`.
 :::
 
 ## `thinking`
@@ -320,11 +400,34 @@ Configuration errors fail loudly instead of falling back silently. Session creat
 | `max_steps_per_turn` | `integer` | — | Maximum steps per turn; unset or `0` means unlimited |
 | `max_attempts_per_step` | `integer` | `10` | Maximum total attempts for a failing step, including the initial attempt |
 | `reserved_context_size` | `integer` | — | Number of tokens reserved for model output; automatic compaction is triggered when the remaining context window falls below this value |
+| `compaction_trigger_ratio` | `number` | `0.85` | Context usage ratio that triggers automatic compaction; accepts values from `0.5` to `0.99` inclusive |
 | `compaction_max_attempts` | `integer` | `5` | Maximum total attempts for a failing compaction request, including the initial attempt |
 
-`max_steps_per_turn` can be overridden by the `KIMI_LOOP_MAX_STEPS_PER_TURN` environment variable, and `max_attempts_per_step` by `KIMI_LOOP_MAX_ATTEMPTS_PER_STEP`; both take higher priority than the config file. The former `KIMI_LOOP_MAX_RETRIES_PER_STEP` variable is deprecated but still honored (with a startup warning) when the new one is unset.
+`max_steps_per_turn` can be overridden by the `KIMI_LOOP_MAX_STEPS_PER_TURN` environment variable, `max_attempts_per_step` by `KIMI_LOOP_MAX_ATTEMPTS_PER_STEP`, and `compaction_trigger_ratio` by `KIMI_LOOP_COMPACTION_TRIGGER_RATIO`; all take higher priority than the config file. The former `KIMI_LOOP_MAX_RETRIES_PER_STEP` variable is deprecated but still honored (with a startup warning) when the new one is unset.
 
 Retries only apply to transient failures: connection errors, timeouts, HTTP 429 rate limits, and 5xx server errors. A 429 caused by an exhausted quota or insufficient account balance is not retried and fails immediately, since it cannot succeed until the account is recharged.
+
+## `auto_review`
+
+`auto_review` configures experimental tool approval review for `Bash` and MCP tool calls in Ask When Needed and Never Ask modes. It is disabled by default. Set `KIMI_CODE_EXPERIMENTAL_AUTO_REVIEW=1`, set `auto_review = true` under `[experimental.cli]` / `[experimental.desktop]`, or turn on **Tool approval review** in `/lab` or Settings > Lab to enable it.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `model` | `string` | Managed review model / Main model | Model alias used for independent review requests (uses the managed Kimi Code review model when signed in, otherwise follows the main model) |
+| `effort` | `string` | — | Thinking effort for review requests; must be an effort the review model supports, or a configuration error is reported |
+| `timeout_ms` | `integer` | `30000` | Review deadline in milliseconds, from `1000` to `120000` |
+
+Only `Bash` and MCP tool calls that no explicit rule approves and static analysis cannot prove safe are reviewed, including unmatched dangerous commands and ordinary write commands; other built-in tools such as `Edit` and `Write` skip review and keep the current permission mode's static result. Calls approved by your `allow` rules, approved for this session, allowed by organization-managed policy, or statically proven read-only `Bash` commands run directly without built-in guard prompts or review. Organization-managed `ask` rules always prompt you directly and are never delegated to the reviewer. Your explicit `ask` rules also prompt you directly in Ask When Needed mode (even for dangerous commands); in Never Ask mode they are delegated to the reviewer instead. A reviewer `allow` lets the call run, and a reviewer `deny` rejects the call without running in both Ask When Needed and Never Ask modes so the main agent can continue. A reviewer `escalate` (when user intent or action scope is ambiguous), a configuration or authentication error, or a review model blocked by [managed policy](./managed-policy.md) asks for your confirmation in Ask When Needed mode; in Never Ask mode the tool returns an error without running so the main agent can choose a safer alternative or ask in its reply. If the review times out, Kimi Code silently falls back to each mode's normal permission handling (for example, `kimi -p` runs the call as usual); if the reviewer is temporarily unavailable due to rate limits, service errors, invalid output, or a request that exceeds the model window, Kimi Code shows a warning and falls back to each mode's normal permission handling.
+
+The reviewer receives the current organization-managed instructions in its system prompt, the current working directory, the current AGENTS.md snapshot, the user and parent instructions still in context after compaction (each user instruction carries up to the last 2,000 characters of the agent reply it answers), compaction summaries (used only to retain explicit boundaries, never to grant authorization), completed prior tool calls (including whether you approved them; `Edit` `old_string` values are capped at 3,000 characters while `new_string` is kept in full), and the pending tool's complete arguments and target Git working-tree status (probed only within the workspace and approved additional directories). Tool output text and media are not sent. A request that exceeds the model window fails that review.
+
+Review requests resolve thinking effort independently of the main loop and global `[thinking]` settings, and do not borrow `[secondary_model]`. When `effort` is set, reviews use it. Otherwise, a thinking-capable review model defaults to its lowest non-`off` effort (`on` for toggle-only models, `off` for models without thinking), unaffected by `[thinking].enabled = false` or `[thinking].effort`. Higher efforts take longer; lower `effort` or raise `timeout_ms` if reviews time out.
+
+```toml
+[auto_review]
+model = "kimi-code/kimi-for-coding-highspeed"
+timeout_ms = 30000
+```
 
 ## `token_counting`
 
@@ -347,7 +450,7 @@ Retries only apply to transient failures: connection errors, timeouts, HTTP 429 
 | `keep_alive_on_exit` | `boolean` | `false` | Whether to keep still-running background tasks when the session closes; in print mode only a fallback when `print_background_mode` is unset (`true` = `drain`) |
 | `kill_grace_period_ms` | `integer` | `5000` | Grace period in milliseconds after a task is asked to terminate; still-running tasks are force-stopped when it elapses |
 | `bash_auto_background_on_timeout` | `boolean` | `true` | Move a foreground `Bash` command to a background task on timeout instead of killing it; set to `false` to kill timed-out foreground commands instead |
-| `bash_task_timeout_s` | `integer` | `600` | Default timeout (seconds) for background `Bash` tasks when the call omits `timeout`; `0` means no timeout. Explicit per-call `timeout` values are unaffected; print mode defaults to `0` |
+| `bash_task_timeout_s` | `integer` | `0` | Default timeout (seconds) for background `Bash` tasks when the call omits `timeout`, also used to re-arm foreground commands moved to the background; unset or `0` (default) means no timeout, so tasks run until they finish on their own or are stopped manually. Explicit per-call `timeout` values are unaffected |
 | `print_background_mode` | `"exit" \| "drain" \| "steer"` | `"steer"` | Print mode only: how pending background tasks are handled when the main agent's turn ends; `"exit"` exits immediately, `"drain"` waits for terminal states without feeding results back, `"steer"` injects completions as synthetic user messages steering new turns until none are pending |
 | `print_wait_ceiling_s` | `integer` | `2147483` | Wall-clock ceiling (seconds) for the print-mode wait/steer loop; no effect outside print mode or with `"exit"` |
 | `print_max_turns` | `integer` | `100000` | Maximum number of new turns triggered by background-task completions in `"steer"` mode; keeps the steering loop bounded |
@@ -383,13 +486,36 @@ In print mode (`kimi -p "<prompt>"`), Kimi Code stays alive after the main agent
 | `startup_timeout_ms` | `integer` | `30000` (30 seconds) | Global default connection (startup + tool discovery) timeout in milliseconds for all MCP servers; a per-server `startupTimeoutMs` in `mcp.json` wins |
 | `startup_wait_ms` | `integer` | `2000` (2 seconds) | How long session initialization waits in milliseconds for initial MCP discovery before starting with the tools already available; pending servers keep connecting in the background without being terminated. `0` skips the wait; accepts `0` to `2147483647` |
 | `tool_timeout_ms` | `integer` | `60000` (60 seconds) | Global default single tool-call timeout in milliseconds for all MCP servers; a per-server `toolTimeoutMs` in `mcp.json` wins |
+| `max_stdio_message_bytes` | `integer` | `33554432` (32 MiB) | Maximum size in bytes of a single newline-delimited message from a stdio MCP server; larger messages or unterminated streams close the connection and stop the server. Accepts `1` to `536870888`; applies to new connections |
 | `default_deferred` | `boolean` | `true` | Global default for [loading tools on demand](../customization/mcp.md#loading-tools-on-demand): every MCP server's tools load on demand unless the server sets `deferred: false` in `mcp.json`, which always wins |
-| `reconnect_initial_delay_ms` | `integer` | `5000` (5 seconds) | Initial delay in milliseconds before the first automatic reconnect attempt for an MCP server that is retrying a connection; the delay doubles after each failed attempt |
+| `reconnect_initial_delay_ms` | `integer` | `5000` (5 seconds) | Initial delay in milliseconds before the first automatic reconnect attempt for an MCP server that is retrying a connection; the delay doubles after each failed attempt and starts over from this value only after a connection stays up for 60 seconds |
 | `reconnect_max_delay_ms` | `integer` | `300000` (5 minutes) | Cap in milliseconds for the automatic reconnect backoff delay of MCP servers |
 
-`startup_timeout_ms`, `startup_wait_ms`, and `tool_timeout_ms` can be overridden by the `KIMI_MCP_STARTUP_TIMEOUT_MS`, `KIMI_MCP_STARTUP_WAIT_MS`, and `KIMI_MCP_TOOL_TIMEOUT_MS` environment variables respectively, which take higher priority than `config.toml`. See [MCP](../customization/mcp.md) for the full MCP server configuration.
+`startup_timeout_ms`, `startup_wait_ms`, `tool_timeout_ms`, and `max_stdio_message_bytes` can be overridden by the `KIMI_MCP_STARTUP_TIMEOUT_MS`, `KIMI_MCP_STARTUP_WAIT_MS`, `KIMI_MCP_TOOL_TIMEOUT_MS`, and `KIMI_MCP_MAX_STDIO_MESSAGE_BYTES` environment variables respectively, which take higher priority than `config.toml`. See [MCP](../customization/mcp.md) for the full MCP server configuration.
 
 `reconnect_initial_delay_ms` and `reconnect_max_delay_ms` can likewise be overridden by the `KIMI_MCP_RECONNECT_INITIAL_DELAY_MS` and `KIMI_MCP_RECONNECT_MAX_DELAY_MS` environment variables. Automatic reconnect applies to HTTP/SSE startup failures and to unexpected drops of established connections; stdio servers that fail their initial startup stay `failed` until manually reconnected. See [MCP](../customization/mcp.md).
+
+## `skills`
+
+Use `skills` to disable discovered Skills without editing or deleting their `SKILL.md` files. Declare one rule per `[[skills.config]]` entry:
+
+```toml
+[[skills.config]]
+name = "review-pr"
+enabled = false
+
+[[skills.config]]
+path = "/Users/me/.agents/skills/deploy/SKILL.md"
+enabled = false
+```
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | `string` | Either `name` or `path` | Matches by Skill name (case-insensitive) and disables every Skill with that name; plugin Skills can be written as `plugin:skill` |
+| `path` | `string` | Either `name` or `path` | Matches a single Skill file by the absolute path to its `SKILL.md` (or flat `.md` file) |
+| `enabled` | `boolean` | Yes | Set to `false` to disable; when multiple rules match the same Skill, the last matching rule wins |
+
+Disabled Skills are omitted from the model context, slash-command completion, and client Skill lists, and cannot be invoked via `/skill:<name>` or the API. Changes take effect in the current session immediately; content already loaded into the conversation history is not removed. To only block automatic model invocation while keeping manual invocation, set `disableModelInvocation: true` in the `SKILL.md` frontmatter instead — see [Agent Skills](../customization/skills.md#disabling-a-skill).
 
 ## `identity`
 
@@ -430,6 +556,8 @@ Name matching follows the same rules as the same-named fields in an agent file: 
 disabled = ["WebSearch", "FetchURL", "mcp__github__*"]
 ```
 
+`disabled` can also be set via the `KIMI_CODE_TOOLS_DISABLED` environment variable (comma-separated, same semantics); when set it replaces this field wholesale and is never written back to the config file — handy for containers and CI where editing config is inconvenient. See [Environment variables](./env-vars.md#environment-switches).
+
 ::: warning Note
 Like the `tools` / `disallowedTools` fields of an agent file, this section shapes the tools shown to the model and is enforced again before execution. [Permission rules](#permission) remain a separate control for operations that require approval.
 :::
@@ -453,26 +581,28 @@ Both values must be positive integers. A call's `max_chars` overrides the defaul
 
 ## `image`
 
-`image` controls how images are compressed before being sent to the model, across every ingestion point (pasted images, `ReadMediaFile` reads, images in MCP tool results, and so on).
+`image` controls how images are compressed before being sent to the model, across every ingestion point (pasted or attached images, `Read` / `ReadMediaFile` reads, images in MCP tool results, and so on). Images are stored losslessly when they enter the session and fitted once from the original when each model request is built for its delivery channel.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `max_edge_px` | `integer` | `2000` | Longest-edge ceiling in pixels; larger images scale down proportionally. Raising it preserves more detail at the cost of larger request bodies |
-| `read_byte_budget` | `integer` | `262144` (256 KB) | Per-image byte budget for images the model reads for itself (`ReadMediaFile` default reads); `region` and `full_resolution` read-backs are exempt |
+| `read_byte_budget` | `integer` | `512000` (500 KB) | Per-image byte budget when images are sent inline (base64-encoded in the request body); larger images are compressed before sending. Images uploaded to the model as files (for example with Kimi models) do not count toward the request body, so they are exempt and bounded only by `max_edge_px`; images read with `full_resolution` skip default fitting and are omitted with cropping guidance if they exceed the provider inline byte limit (or `read_byte_budget` when configured higher), or uploaded as-is when file upload is used |
+
+Images that cannot be re-encoded (such as GIF, animated WebP, or images the decoder cannot read) skip compression and are sent inline as-is up to the provider's inline byte limit, regardless of `read_byte_budget`.
 
 `max_edge_px` can be overridden by the `KIMI_IMAGE_MAX_EDGE_PX` environment variable and `read_byte_budget` by `KIMI_IMAGE_READ_BYTE_BUDGET`; both take higher priority than `config.toml`.
 
 ## `database`
 
-`database` controls the embedded storage engines behind session indexing and global search. Session indexing is on by default; the global full-text search index is off by default and, once enabled, scans past sessions in the background and serves `POST /api/v1/search`.
+`database` controls the embedded storage engine behind session indexing. Session indexing uses a single SQLite backend built on Node.js `node:sqlite` (stored at `database/session-index-v5.sqlite`) and is on by default. If the index is unavailable, Kimi Code automatically falls back to reading session files directly.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `base` | `boolean` | `true` | Use the minidb-backed read model for session indexing; `false` falls back to reading session metadata directly |
-| `global_search` | `boolean` | `false` | Build the global full-text search index and serve `POST /api/v1/search`; when off, no sessions are scanned, no search worker starts, and the search endpoint reports the index as unavailable |
-| `search` | `boolean` | `true` | With global search enabled, run the index in a dedicated worker thread; `false` runs it in the server process |
+| `base` | `boolean` | `true` | Use the built-in `node:sqlite` derived read model for session indexing; `false` reads session metadata files directly |
 
-`base` can be overridden by the `KIMI_CODE_PERSISTENCE_MINIDB_READMODEL` environment variable, `global_search` by `KIMI_CODE_GLOBAL_SEARCH`, and `search` by `KIMI_CODE_SEARCH_WORKER`; all take higher priority than `config.toml`.
+`base` can be overridden by the `KIMI_CODE_PERSISTENCE_MINIDB_READMODEL` environment variable, which takes higher priority than `config.toml`. Set `KIMI_CODE_SESSION_INDEX_WAL=0` to disable SQLite WAL mode (for example on network filesystems) and use rollback-journal mode with full synchronization instead.
+
+The removed global-search keys `global_search`, `search`, `search_sync_session_cap`, and `search_sync_debounce_ms` are ignored with a warning. The same applies to `KIMI_CODE_GLOBAL_SEARCH`, `KIMI_CODE_SEARCH_WORKER`, `KIMI_CODE_SEARCH_SYNC_SESSION_CAP`, and `KIMI_CODE_SEARCH_SYNC_DEBOUNCE_MS` in the environment.
 
 ## `watch`
 
@@ -551,7 +681,7 @@ api_key = "sk-xxx"
 
 ## `permission`
 
-`permission` sets permission rules that are automatically loaded when a session starts, controlling whether the Agent needs user confirmation before calling a tool. Rules are written as a `[[permission.rules]]` array of tables. Matching `deny` rules take precedence over matching `ask` rules, which take precedence over matching `allow` rules.
+`permission` sets permission rules that are automatically loaded when a session starts, controlling whether the Agent needs user confirmation before calling a tool. Rules are written as a `[[permission.rules]]` array of tables. Matching `deny` rules take precedence over matching `ask` rules, which take precedence over matching `allow` rules. Explicit `allow` rules and exact calls remembered via "Approve for this session" take precedence over built-in guards (dangerous commands, sensitive files, and git control paths) and run without guard prompts; in Never Ask mode, your own `ask` rules are overridden by automatic approval.
 
 User rules are loaded from the user `config.toml` at session startup. For compatibility, legacy `turn-override` and `session-runtime` rules in the user config are silently ignored without a warning.
 
@@ -668,7 +798,7 @@ Alongside `config.toml`, the CLI keeps terminal-UI and client preferences in a c
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `theme` | `string` | `auto` | Color theme: `auto`, `dark`, `light`, or the name of a [custom theme](../customization/themes.md) |
-| `tui_mode` | `string` | `regular` | UI layout: `regular` renders into the terminal scrollback; `fullscreen` (experimental) makes parts of the UI mouse-interactive for a smoother experience |
+| `tui_mode` | `string` | `fullscreen` | UI layout: `regular` renders into the terminal scrollback; `fullscreen` makes parts of the UI mouse-interactive for a smoother experience |
 | `copy_on_select` | `boolean` | `true` | Fullscreen mode only: copy text as soon as you select it; you can also press `Ctrl-C` to copy |
 | `wheel_scroll_lines` | `"auto" \| integer` | `"auto"` | Fullscreen mode only: lines scrolled per mouse-wheel event (`"auto"` or a positive integer); `"auto"` speeds up automatically when scrolling fast |
 | `render_latex` | `boolean` | `true` | Render LaTeX math expressions in Markdown messages as Unicode text; `false` keeps the raw source |
@@ -695,7 +825,7 @@ Model, cwd, git branch, permission mode, plan mode, context usage, session id, v
 ```toml
 # ~/.kimi-code/tui.toml
 theme = "auto" # "auto" | "dark" | "light" | custom theme name
-# tui_mode = "regular" # "regular" | "fullscreen" ("fullscreen" is experimental)
+# tui_mode = "fullscreen" # "fullscreen" | "regular"
 copy_on_select = true # fullscreen only: false copies only when you press Ctrl-C
 # wheel_scroll_lines = "auto" # fullscreen only: "auto" or lines per wheel event (e.g. 1, 2, 3, 5, 10)
 render_latex = true # false keeps LaTeX math in messages as raw source
@@ -747,6 +877,90 @@ additional_dir = ["/absolute/path/to/shared"]
 Because directories are stored as absolute paths, which are specific to your machine, we recommend adding `.kimi-code/local.toml` to your project's `.gitignore` so it is not committed.
 
 Besides `local.toml`, the project `.kimi-code/` directory can also hold `mcp.json` (project MCP servers), which is gated by workspace trust: it only takes effect after you trust the project in the startup prompt. See [Model Context Protocol](../customization/mcp.md).
+
+## Organization-managed policy
+
+IT administrators can enforce organization-wide configuration, instructions, hooks, MCP servers, managed plugins, and allow/deny constraints from an OS-level administrator directory (for example, deployed through MDM, a device-management tool that pushes files to employee machines). Kimi Code only reads from this directory and never writes to it. See [Organization-managed policy](./managed-policy.md) for the full field and behavior reference.
+
+The managed root directory depends on the platform:
+
+| Platform | Default directory |
+| --- | --- |
+| macOS | `/Library/Application Support/Kimi/Code/` |
+| Linux | `/etc/kimi/code/` |
+| Windows | `C:\Program Files\Kimi\Code\` |
+
+This path is fixed per operating system and cannot be changed through environment variables or user configuration, preventing regular users from redirecting lookups to an empty directory to bypass enforcement. When the directory does not exist, Kimi Code behaves exactly as before.
+
+### Managed files
+
+| File | Purpose |
+| --- | --- |
+| `config.toml` | Highest-priority configuration values, using the same snake_case schema as the user `config.toml` |
+| `config.d/*.toml` | Additional configuration fragments, merged in file-name order after `config.toml` |
+| `policy.toml` | Allow/deny constraints for models, permission modes, hooks, tools, MCP servers, and plugins |
+| `AGENTS.md` | Organization instructions appended to the end of the system prompt |
+| `rules/*.md` | Extra instruction fragments, appended in file-name order after `AGENTS.md` |
+| `mcp.json` | Read-only `managed` MCP source (`{ "mcpServers": { ... } }`) that outranks every other MCP source |
+| `plugins/<dir>/` | Read-only managed plugin packages (`kimi.plugin.json` or `.kimi-plugin/plugin.json`) that shadow same-ID user plugins and cannot be disabled or removed |
+
+Configuration values from the managed `config.toml` and `config.d/*.toml` override the user `config.toml`, environment-variable overrides, and runtime settings. Two sections are additive instead of replacing user arrays: `[[hooks]]` run before user and plugin hooks, and `[[permission.rules]]` are evaluated before all other permission rules.
+
+Managed `AGENTS.md` and `rules/*.md` (up to 64 KB combined) are appended at request time to every main-agent and subagent turn; internal operations such as context compaction and session-title generation skip them. They are never baked into the saved session snapshot, so editing them takes effect on the next turn and when resuming an older session.
+
+Servers in `mcp.json` join session startup as the read-only `managed` source, even when the project is untrusted, and cannot be disabled or overwritten by users. A same-named server from a lower-priority source does not start; setting an entry to `{ "enabled": false }` blocks that server name across all other sources. Relative `cwd` values for `stdio` servers resolve against the managed root directory.
+
+### `policy.toml` constraints
+
+`policy.toml` restricts which values users and lower-priority sources may select. String lists accept exact names or `*` wildcards. Unknown sections or keys are ignored with a startup warning, while invalid types or values on known keys fail startup.
+
+```toml
+[models]
+allowed_providers = ["kimi"]
+allowed_models = ["kimi-code/*"]
+denied_models = ["*/legacy-*"]
+
+[permission]
+allowed_modes = ["manual", "yolo"]
+allow_managed_rules_only = true
+
+[hooks]
+allow_managed_only = false
+disabled = ["Notification"]
+
+[tools]
+disabled = ["FetchURL"]
+
+[mcp]
+allow_managed_only = false
+allowed_servers = ["org-*"]
+denied_servers = ["org-legacy-*"]
+
+[plugins]
+allow_managed_only = false
+allowed_plugins = ["acme-*"]
+denied_plugins = ["acme-legacy-*"]
+```
+
+| Section | Fields | Effect |
+| --- | --- | --- |
+| `[models]` | `allowed_providers`, `allowed_models`, `denied_models` | Restricts providers (matched by provider name or type) and models (matched by alias or model ID) |
+| `[permission]` | `allowed_modes`, `allow_managed_rules_only` | Restricts permission modes; `allow_managed_rules_only = true` ignores `allow` rules from non-managed sources and prior session approvals |
+| `[hooks]` | `allow_managed_only`, `disabled` | `allow_managed_only = true` runs only managed hooks; `disabled` turns off listed hook events |
+| `[tools]` | `disabled` | Hides and blocks the listed tools (same matching rules as `[tools] disabled` in `config.toml`) |
+| `[mcp]` | `allow_managed_only`, `allowed_servers`, `denied_servers` | `allow_managed_only = true` blocks all non-managed MCP sources (managed plugin MCP servers stay active); `allowed_servers` and `denied_servers` filter server names across every source |
+| `[plugins]` | `allow_managed_only`, `allowed_plugins`, `denied_plugins` | `allow_managed_only = true` loads only managed plugins and blocks automatic capability installs; `allowed_plugins` and `denied_plugins` filter plugin IDs across every source |
+
+### Trust checks and session resume
+
+To prevent local users from tampering with policy, every managed directory and file must be owned by an administrator and must not be writable by regular users:
+
+- **macOS and Linux**: owned by `root` (`uid 0`), not symbolic links, and without group/other write permission (for example, `755` for directories and `644` for files).
+- **Windows**: owned by `SYSTEM` or `Administrators`, not symbolic links or reparse points, and without write, modify, or delete access for non-administrator accounts.
+
+Files or subdirectories that fail these checks are skipped with a warning naming the path. If a trusted file cannot be read or fails TOML, JSON, or schema validation (or the combined instructions exceed 64 KB), startup fails with an error naming the file.
+
+When the managed `config.toml` sets `default_model` or `default_permission_mode`, or `policy.toml` restricts them, users cannot switch to a disallowed model or permission mode through `-m`, `--yolo`, `--auto`, `/model`, or subagent settings; attempts are rejected with `Blocked by managed policy`. Resuming or forking an older session re-validates its saved model, permission mode, tools, and rules against the current policy: disallowed values fall back to the managed default (or `manual` when no permission mode is pinned) with a warning, and resume fails if no allowed model is available.
 
 ## Next steps
 

@@ -198,6 +198,13 @@ export function selectEntireTable(wrapper: HTMLElement): boolean {
   return true;
 }
 
+export function clearTableSelection(wrapper: HTMLElement): boolean {
+  const state = states.get(wrapper);
+  if (!state || state.selected.size === 0) return false;
+  clearSelection(state);
+  return true;
+}
+
 export function tableSelectionText(wrapper: HTMLElement, format: TableCopyFormat = 'tsv'): string | null {
   const state = states.get(wrapper);
   const table = tableFor(wrapper);

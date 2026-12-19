@@ -53,7 +53,7 @@ class FakeChannel implements KlientChannel {
 
 const SUMMARY = {
   id: 's1',
-  workspaceId: 'w1',
+  projectId: 'w1',
   createdAt: 1,
   updatedAt: 2,
   archived: false,
@@ -69,7 +69,7 @@ describe('facade routing', () => {
     expect(channel.calls[0]).toMatchObject({
       service: 'workspaceService',
       method: 'resolveImplicit',
-      args: ['/x'],
+      args: ['/x', undefined],
     });
 
     channel.result = undefined;
@@ -109,6 +109,25 @@ describe('facade routing', () => {
         args: ['prediction-1', 'escape'],
       },
     ]);
+  });
+
+  it('lists pending approvals escalated by Auto Review', async () => {
+    const channel = new FakeChannel();
+    const klient = createKlientFromChannel(channel);
+    const approval = {
+      id: 'approval-escalated',
+      toolName: 'Bash',
+      action: 'Run command',
+      display: { kind: 'command', command: 'git clean -fdx' },
+      approvalDetail: {
+        outcome: 'escalated',
+        risk: 'medium',
+        reason: 'Command deletes untracked files while the cleanup scope was unspecified.',
+      },
+    };
+    channel.results.set('sessionApprovalService.listPending', [approval]);
+
+    await expect(klient.session('s1').approvals.list()).resolves.toEqual([approval]);
   });
 
   it('forwards the login region option through the wire contract', async () => {
@@ -293,10 +312,10 @@ describe('agent skill routing', () => {
     const agent = klient.session('s1').agent('main');
 
     channel.result = {
-      turn_id: 7,
       prompt_id: 'p1',
       created_at: '2026-01-01T00:00:00.000Z',
       state: 'running',
+      steered: false,
     };
     await expect(
       agent.promptWithSkills({
@@ -304,10 +323,10 @@ describe('agent skill routing', () => {
         skills: [{ name: 'review' }, { name: 'security', args: 'src/app.ts' }],
       }),
     ).resolves.toEqual({
-      turn_id: 7,
       prompt_id: 'p1',
       created_at: '2026-01-01T00:00:00.000Z',
       state: 'running',
+      steered: false,
     });
     expect(channel.calls[0]).toEqual({
       scope: { sessionId: 's1', agentId: 'main' },
@@ -333,6 +352,7 @@ describe('agent skill routing', () => {
         prompt_id: 'p1',
         created_at: '2026-01-01T00:00:00.000Z',
         state: 'queued',
+        steered: false,
       };
       await expect(
         agent.promptWithSkills({
@@ -344,6 +364,7 @@ describe('agent skill routing', () => {
         prompt_id: 'p1',
         created_at: '2026-01-01T00:00:00.000Z',
         state: 'queued',
+        steered: false,
       });
       expect(channel.calls[0]).toEqual({
         scope: { sessionId: 's1', agentId: 'main' },
@@ -407,15 +428,18 @@ describe('session skills routing', () => {
     const klient = createKlientFromChannel(channel);
     const agent = klient.session('s1').agent('main');
 
-    channel.result = { turn_id: 3 };
-    await expect(agent.activateSkill({ name: 'review', path: '/work/B/review/SKILL.md', args: 'src/app.ts' })).resolves.toEqual({
-      turn_id: 3,
+    channel.result = { prompt_id: 'p_act', created_at: '2026-01-01T00:00:00.000Z', state: 'running', steered: false };
+    await expect(agent.activateSkill({ name: 'review', path: '/work/B/review/SKILL.md', args: 'src/app.ts', promptId: 'p_act' })).resolves.toEqual({
+      prompt_id: 'p_act',
+      created_at: '2026-01-01T00:00:00.000Z',
+      state: 'running',
+      steered: false,
     });
     expect(channel.calls[0]).toEqual({
       scope: { sessionId: 's1', agentId: 'main' },
       service: 'agentSkillService',
       method: 'activate',
-      args: [{ name: 'review', path: '/work/B/review/SKILL.md', args: 'src/app.ts' }],
+      args: [{ name: 'review', path: '/work/B/review/SKILL.md', args: 'src/app.ts', promptId: 'p_act' }],
     });
   });
 
@@ -425,9 +449,8 @@ describe('session skills routing', () => {
     const agent = klient.session('s1').agent('main');
     const scope = { sessionId: 's1', agentId: 'main' };
 
-    channel.results.set('agentLoopService.submit', { turn_id: 1 });
+    channel.results.set('agentLoopService.submit', { prompt_id: 'p1', submitted: true, accepted_as: 'turn' });
     channel.results.set('agentLoopService.notifyClient', {
-      turn_id: 1,
       prompt_id: 'prompt-steer-1',
       created_at: '2026-01-01T00:00:00.000Z',
       state: 'running',
@@ -438,6 +461,7 @@ describe('session skills routing', () => {
     await agent.steer({ input: [{ type: 'text', text: 'steer' }], promptId: 'prompt-client-steer' });
     await agent.cancel({ turnId: 2 });
     await agent.cancel();
+    await agent.cancel({ promptId: 'prompt-1' });
     await agent.setPermission('yolo');
     await agent.listCommands();
     await agent.runCommand({ name: 'cmd', args: 'a b' });
@@ -464,6 +488,7 @@ describe('session skills routing', () => {
       },
       { scope, service: 'agentLoopService', method: 'cancelFromUser', args: [2] },
       { scope, service: 'agentLoopService', method: 'cancelFromUser', args: [] },
+      { scope, service: 'agentLoopService', method: 'cancelPrompt', args: ['prompt-1'] },
       { scope, service: 'agentPermissionModeService', method: 'setModeAndBroadcast', args: ['yolo'] },
       { scope, service: 'agentCommandService', method: 'list', args: [] },
       { scope, service: 'agentCommandService', method: 'run', args: ['cmd', 'a b'] },
@@ -602,27 +627,27 @@ describe('agent mcp / compaction routing', () => {
     expect(channel.calls).toHaveLength(1);
   });
 
-  it('compact issues a manual begin with the optional instruction', async () => {
+  it('compact submits a manual compaction with the optional instruction and promptId', async () => {
     const channel = new FakeChannel();
     const klient = createKlientFromChannel(channel);
     const agent = klient.session('s1').agent('main');
 
-    channel.result = true;
-    await expect(agent.compact()).resolves.toBe(true);
+    channel.result = { promptId: 'c_1', acceptedAs: 'compact' };
+    await expect(agent.compact()).resolves.toEqual({ promptId: 'c_1', acceptedAs: 'compact' });
     expect(channel.calls[0]).toEqual({
       scope: { sessionId: 's1', agentId: 'main' },
       service: 'agentFullCompactionService',
-      method: 'begin',
-      args: [{ source: 'manual', instruction: undefined }],
+      method: 'submitManual',
+      args: [{ promptId: undefined, instruction: undefined }],
     });
 
-    channel.result = false;
-    await expect(agent.compact({ instruction: 'keep the plan' })).resolves.toBe(false);
+    channel.result = { promptId: 'c_2', acceptedAs: 'queue' };
+    await expect(agent.compact({ promptId: 'c_2', instruction: 'keep the plan' })).resolves.toEqual({ promptId: 'c_2', acceptedAs: 'queue' });
     expect(channel.calls[1]).toEqual({
       scope: { sessionId: 's1', agentId: 'main' },
       service: 'agentFullCompactionService',
-      method: 'begin',
-      args: [{ source: 'manual', instruction: 'keep the plan' }],
+      method: 'submitManual',
+      args: [{ promptId: 'c_2', instruction: 'keep the plan' }],
     });
   });
 });
@@ -838,6 +863,7 @@ describe('event hub', () => {
       cancelled: [] as unknown[],
       completed: [] as unknown[],
       turnEnded: [] as unknown[],
+      retrying: [] as unknown[],
     };
     const errors: Error[] = [];
     agent.events.onError((error) => {
@@ -851,6 +877,7 @@ describe('event hub', () => {
     agent.events.on('compaction.cancelled', (event) => seen.cancelled.push(event));
     agent.events.on('compaction.completed', (event) => seen.completed.push(event));
     agent.events.on('turn.ended', (event) => seen.turnEnded.push(event));
+    agent.events.on('turn.step.retrying', (event) => seen.retrying.push(event));
 
     expect(channel.subscriptions).toHaveLength(1);
     expect(channel.subscriptions[0]?.scope).toEqual({ sessionId: 's1', agentId: 'main' });
@@ -874,6 +901,18 @@ describe('event hub', () => {
       type: 'compaction.completed',
       result: { summary: 's', compactedCount: 3, tokensBefore: 100, tokensAfter: 40 },
     };
+    const retrying = {
+      type: 'turn.step.retrying',
+      turnId: 1,
+      step: 1,
+      failedAttempt: 1,
+      nextAttempt: 2,
+      maxAttempts: 10,
+      delayMs: 500,
+      errorName: 'rate_limit',
+      errorMessage: 'Try again.',
+      statusCode: 429,
+    };
     channel.emit(0, delta);
     channel.emit(0, progress);
     channel.emit(0, started);
@@ -883,6 +922,7 @@ describe('event hub', () => {
     channel.emit(0, { type: 'turn.ended', turnId: 1, reason: 'completed', time: 1 });
     channel.emit(0, { type: 'turn.ended', turnId: 1, reason: 'completed', continuation: 'background', time: 2 });
     channel.emit(0, { type: 'turn.ended', turnId: 2, reason: 'completed', continuation: 'none', time: 3 });
+    channel.emit(0, retrying);
     channel.emit(0, { type: 'tool.updated', turnId: 1, toolCallId: 'tc1', taskId: 'task-1', status: 'running', detached: false }); // missing fields
     channel.emit(0, { type: 'unregistered.type', turnId: 1 });
     await tick();
@@ -893,6 +933,7 @@ describe('event hub', () => {
     expect(seen.blocked).toEqual([blocked]);
     expect(seen.cancelled).toEqual([cancelled]);
     expect(seen.completed).toEqual([completed]);
+    expect(seen.retrying).toEqual([retrying]);
     expect(seen.turnEnded).toEqual([
       { type: 'turn.ended', turnId: 1, reason: 'completed', time: 1 },
       { type: 'turn.ended', turnId: 1, reason: 'completed', continuation: 'background', time: 2 },

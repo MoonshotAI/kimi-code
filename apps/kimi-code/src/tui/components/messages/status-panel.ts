@@ -4,10 +4,11 @@ import {
   type PermissionMode,
   type SessionStatus,
   type ThinkingEffort,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 
 import { PRODUCT_NAME } from '#/constant/app';
 import { currentTheme } from '#/tui/theme';
+import type { ManagedWorkspaceSummary } from '#/tui/types';
 import { PERMISSION_MODE_DISPLAY_NAMES } from '#/tui/utils/permission-mode';
 import {
   formatTokenCount,
@@ -23,7 +24,7 @@ import {
   type ManagedUsageReport,
 } from './usage-panel';
 
-interface FieldRow {
+export interface FieldRow {
   readonly label: string;
   readonly value: string;
   readonly severity?: 'error';
@@ -48,6 +49,8 @@ export interface StatusReportOptions {
   readonly statusError?: string;
   readonly managedUsage?: ManagedUsageReport;
   readonly managedUsageError?: string;
+  readonly managedWorkspace?: ManagedWorkspaceSummary | null;
+  readonly managedWorkspaceError?: string;
 }
 
 type Colorize = (text: string) => string;
@@ -80,7 +83,7 @@ function addFieldRows(
   }
 }
 
-function contextValues(options: StatusReportOptions): {
+export function statusContextValues(options: StatusReportOptions): {
   ratio: number;
   tokens: number;
   maxTokens: number;
@@ -92,14 +95,7 @@ function contextValues(options: StatusReportOptions): {
   };
 }
 
-export function buildStatusReportLines(options: StatusReportOptions): string[] {
-  const accent = (text: string) => currentTheme.boldFg('primary', text);
-  const value = (text: string) => currentTheme.fg('text', text);
-  const muted = (text: string) => currentTheme.fg('textDim', text);
-  const errorStyle = (text: string) => currentTheme.fg('error', text);
-  const severityToken = (sev: 'ok' | 'warn' | 'danger'): 'error' | 'warning' | 'success' =>
-    sev === 'danger' ? 'error' : sev === 'warn' ? 'warning' : 'success';
-
+export function statusFieldRows(options: StatusReportOptions): FieldRow[] {
   const permission = options.status?.permission ?? options.permissionMode;
   const planMode = options.status?.planMode ?? options.planMode;
   const towerMode = options.status?.towerMode ?? options.towerMode;
@@ -107,9 +103,27 @@ export function buildStatusReportLines(options: StatusReportOptions): string[] {
   const rows: FieldRow[] = [
     { label: 'Model', value: formatModelStatus(options) },
     { label: 'Directory', value: options.workDir },
+  ];
+  if (options.managedWorkspaceError !== undefined) {
+    rows.push({ label: 'Workspace', value: options.managedWorkspaceError, severity: 'error' });
+  } else if (options.managedWorkspace?.hasBusinessWorkspace === true) {
+    if (
+      options.managedWorkspace.statusWorkspaceLine !== undefined &&
+      options.managedWorkspace.statusWorkspaceLine.length > 0
+    ) {
+      rows.push({ label: 'Workspace', value: options.managedWorkspace.statusWorkspaceLine });
+    }
+    if (
+      options.managedWorkspace.planLabel !== undefined &&
+      options.managedWorkspace.planLabel.length > 0
+    ) {
+      rows.push({ label: 'Plan', value: options.managedWorkspace.planLabel });
+    }
+  }
+  rows.push(
     { label: 'Permissions', value: PERMISSION_MODE_DISPLAY_NAMES[permission] },
     { label: 'Plan mode', value: planMode ? 'on' : 'off' },
-  ];
+  );
   if (options.towerAvailable) {
     rows.push({ label: 'Tower mode', value: towerMode ? 'on' : 'off' });
   }
@@ -119,14 +133,24 @@ export function buildStatusReportLines(options: StatusReportOptions): string[] {
   if (options.statusError !== undefined) {
     rows.push({ label: 'Warning', value: options.statusError, severity: 'error' });
   }
+  return rows;
+}
+
+export function buildStatusReportLines(options: StatusReportOptions): string[] {
+  const accent = (text: string) => currentTheme.boldFg('primary', text);
+  const value = (text: string) => currentTheme.fg('text', text);
+  const muted = (text: string) => currentTheme.fg('textDim', text);
+  const errorStyle = (text: string) => currentTheme.fg('error', text);
+  const severityToken = (sev: 'ok' | 'warn' | 'danger'): 'error' | 'warning' | 'success' =>
+    sev === 'danger' ? 'error' : sev === 'warn' ? 'warning' : 'success';
 
   const lines: string[] = [
     `${accent(`>_ ${PRODUCT_NAME}`)} ${muted(`(v${options.version})`)}`,
     '',
   ];
-  addFieldRows(lines, rows, muted, value, errorStyle);
+  addFieldRows(lines, statusFieldRows(options), muted, value, errorStyle);
 
-  const { ratio, tokens, maxTokens } = contextValues(options);
+  const { ratio, tokens, maxTokens } = statusContextValues(options);
   lines.push('');
   lines.push(accent('Context window'));
   if (maxTokens > 0) {

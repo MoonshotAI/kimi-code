@@ -1,5 +1,6 @@
 
 import { computed, watch, type ComputedRef, type Ref } from 'vue';
+import { useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import { nativePath } from '@moonshot-ai/app-core/lib';
 
 export interface JumpListWorkspaceEntry {
@@ -12,7 +13,8 @@ const MAX_ENTRIES = 9;
 export type LaunchActionPayload =
   | { action: 'new-chat' }
   | { action: 'open-workspace'; root: string; newChat?: boolean }
-  | { action: 'open-session'; sessionId: string };
+  | { action: 'open-session'; sessionId: string }
+  | { action: 'pr-preview'; pr: number };
 
 interface JumpListBridge {
   setJumpList?: (workspaces: JumpListWorkspaceEntry[]) => void;
@@ -65,7 +67,6 @@ export function createLaunchActionRouter(
 }
 
 interface JumpListSource {
-  workspacesView: ComputedRef<ReadonlyArray<{ name: string; root: string }>>;
   initialized: Ref<boolean>;
 }
 
@@ -76,9 +77,10 @@ export function useJumpList(
   const b = bridge();
   const setJumpList = b?.setJumpList;
   if (typeof setJumpList === 'function') {
+    const { workspacesView } = useWorkspaceViews();
     const entries = computed<JumpListWorkspaceEntry[] | null>(() => {
       if (!client.initialized.value) return null;
-      return client.workspacesView.value
+      return workspacesView.value
         .slice(0, MAX_ENTRIES)
         .map((workspace) => ({ name: workspace.name, root: nativePath(workspace.root) }));
     });

@@ -1,0 +1,615 @@
+[
+  {
+    "turn_id": "t_cf3a1f496f08",
+    "ordinal": 0,
+    "kind": "agent",
+    "status": "ended",
+    "turn_number": 0,
+    "started_at": "2026-12-04T11:54:31.071Z",
+    "steps": [
+      {
+        "index": 1,
+        "outcome": "completed",
+        "started_at": "2026-12-04T11:54:31.081Z",
+        "ended_at": "2026-12-04T11:54:31.116Z",
+        "finish_reason": "tool_use",
+        "usage": {
+          "input_other": 14312,
+          "output": 5,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      },
+      {
+        "index": 2,
+        "outcome": "completed",
+        "started_at": "2026-12-04T11:54:31.119Z",
+        "ended_at": "2026-12-04T11:54:31.125Z",
+        "finish_reason": "end_turn",
+        "usage": {
+          "input_other": 14423,
+          "output": 4,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      }
+    ],
+    "items": [
+      {
+        "type": "user_message",
+        "item_id": "msg_01M90EFV8Q0B484P92V2Y6FRG4",
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-04T11:54:31.071Z",
+        "prompt_ids": [
+          "msg_01M90EFV8Q0B484P92V2Y6FRG4"
+        ],
+        "placement": "opener",
+        "origin": {
+          "kind": "user"
+        },
+        "text": "Read a.log.",
+        "attachments": [],
+        "skills": []
+      },
+      {
+        "type": "tool_call",
+        "item_id": "call_0_0",
+        "step_index": 1,
+        "status": "ended",
+        "created_at": "2026-12-04T11:54:31.112Z",
+        "name": "Read",
+        "input": {
+          "path": "a.log"
+        },
+        "display": {
+          "kind": "file_io",
+          "operation": "read",
+          "path": "{{WORKSPACE}}/a.log"
+        },
+        "started_at": "2026-12-04T11:54:31.112Z",
+        "outcome": "completed",
+        "output": "1\tline 0\n2\tline 1\n3\tline 2\n4\tline 3\n5\tline 4\n6\tline 5\n7\tline 6\n8\tline 7\n9\tline 8\n10\tline 9\n11\tline 10\n12\tline 11\n13\tline 12\n14\tline 13\n15\tline 14\n16\tline 15\n17\tline 16\n18\tline 17\n19\tline 18\n20\tline 19",
+        "ended_at": "2026-12-04T11:54:31.116Z"
+      },
+      {
+        "type": "assistant_message",
+        "item_id": "2f80b869-4880-4e77-8bfc-a1ec1d10233f:0",
+        "step_index": 2,
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-04T11:54:31.124Z",
+        "text": "Read the log."
+      }
+    ],
+    "usage": {
+      "input_other": 28735,
+      "output": 9,
+      "input_cache_read": 0,
+      "input_cache_creation": 0
+    },
+    "outcome": "completed",
+    "ended_at": "2026-12-04T11:54:31.125Z",
+    "duration_ms": 54,
+    "continuation": "none"
+  },
+  {
+    "turn_id": "t_bed916fc2958",
+    "ordinal": 1,
+    "kind": "system",
+    "status": "ended",
+    "started_at": "2026-12-04T11:54:31.753Z",
+    "steps": [],
+    "items": [
+      {
+        "type": "system",
+        "kind": "compaction",
+        "item_id": "t_bed916fc2958#0",
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-04T11:54:31.753Z",
+        "trigger": "manual",
+        "summary": "Summary: a.log was read.",
+        "tokens_before": 14427,
+        "tokens_after": 14715,
+        "compacted_count": 6
+      }
+    ],
+    "outcome": "completed",
+    "ended_at": "2026-12-04T11:54:31.753Z",
+    "duration_ms": 0
+  },
+  {
+    "turn_id": "t_358c473b218d",
+    "ordinal": 2,
+    "kind": "agent",
+    "status": "ended",
+    "turn_number": 1,
+    "started_at": "2026-12-04T11:54:32.301Z",
+    "steps": [
+      {
+        "index": 1,
+        "outcome": "completed",
+        "started_at": "2026-12-04T11:54:32.311Z",
+        "ended_at": "2026-12-04T11:54:32.363Z",
+        "finish_reason": "tool_use",
+        "usage": {
+          "input_other": 15151,
+          "output": 18,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      },
+      {
+        "index": 2,
+        "outcome": "completed",
+        "started_at": "2026-12-04T11:54:32.366Z",
+        "ended_at": "2026-12-04T11:54:32.378Z",
+        "finish_reason": "tool_use",
+        "usage": {
+          "input_other": 15286,
+          "output": 20,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      },
+      {
+        "index": 3,
+        "outcome": "completed",
+        "started_at": "2026-12-04T11:54:32.381Z",
+        "ended_at": "2026-12-04T11:54:32.390Z",
+        "finish_reason": "tool_use",
+        "usage": {
+          "input_other": 15385,
+          "output": 28,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      },
+      {
+        "index": 4,
+        "outcome": "completed",
+        "started_at": "2026-12-04T11:54:32.392Z",
+        "ended_at": "2026-12-04T11:54:32.399Z",
+        "finish_reason": "end_turn",
+        "usage": {
+          "input_other": 15485,
+          "output": 8,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      }
+    ],
+    "items": [
+      {
+        "type": "user_message",
+        "item_id": "msg_01M90EFWFAM0Q3N9NWFQA0RX6K",
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-04T11:54:32.301Z",
+        "prompt_ids": [
+          "msg_01M90EFWFAM0Q3N9NWFQA0RX6K"
+        ],
+        "placement": "opener",
+        "origin": {
+          "kind": "user"
+        },
+        "text": "Write a note, check the workspace, edit the note and track the work.",
+        "attachments": [],
+        "skills": []
+      },
+      {
+        "type": "tool_call",
+        "item_id": "call_3_1",
+        "step_index": 1,
+        "status": "ended",
+        "created_at": "2026-12-04T11:54:32.342Z",
+        "name": "Bash",
+        "input": {
+          "command": "ls"
+        },
+        "display": {
+          "kind": "command",
+          "command": "ls",
+          "cwd": "{{WORKSPACE}}",
+          "language": "bash"
+        },
+        "started_at": "2026-12-04T11:54:32.342Z",
+        "outcome": "completed",
+        "output": "a.log\n",
+        "ended_at": "2026-12-04T11:54:32.362Z"
+      },
+      {
+        "type": "tool_call",
+        "item_id": "call_3_0",
+        "step_index": 1,
+        "status": "ended",
+        "created_at": "2026-12-04T11:54:32.349Z",
+        "name": "Write",
+        "input": {
+          "path": "notes.txt",
+          "content": "first line\n"
+        },
+        "display": {
+          "kind": "file_io",
+          "operation": "write",
+          "path": "{{WORKSPACE}}/notes.txt",
+          "content": "first line\n"
+        },
+        "started_at": "2026-12-04T11:54:32.349Z",
+        "outcome": "completed",
+        "output": "Wrote 11 bytes to notes.txt",
+        "note": "<system>The change is applied; there is no need to Read the file back to check it.</system>",
+        "ended_at": "2026-12-04T11:54:32.358Z"
+      },
+      {
+        "type": "tool_call",
+        "item_id": "call_4_0",
+        "step_index": 2,
+        "status": "ended",
+        "created_at": "2026-12-04T11:54:32.374Z",
+        "name": "Edit",
+        "input": {
+          "path": "notes.txt",
+          "old_string": "first line",
+          "new_string": "edited line"
+        },
+        "display": {
+          "kind": "file_io",
+          "operation": "edit",
+          "path": "{{WORKSPACE}}/notes.txt",
+          "before": "first line",
+          "after": "edited line"
+        },
+        "started_at": "2026-12-04T11:54:32.374Z",
+        "outcome": "completed",
+        "output": "Replaced 1 occurrence in notes.txt",
+        "note": "<system>The change is applied; there is no need to Read the file back to check it.</system>",
+        "ended_at": "2026-12-04T11:54:32.378Z"
+      },
+      {
+        "type": "tool_call",
+        "item_id": "call_5_0",
+        "step_index": 3,
+        "status": "ended",
+        "created_at": "2026-12-04T11:54:32.389Z",
+        "name": "TodoList",
+        "input": {
+          "todos": [
+            {
+              "title": "Write the note",
+              "status": "done"
+            },
+            {
+              "title": "Check the workspace",
+              "status": "done"
+            }
+          ]
+        },
+        "display": {
+          "kind": "todo_list",
+          "items": [
+            {
+              "title": "Write the note",
+              "status": "done"
+            },
+            {
+              "title": "Check the workspace",
+              "status": "done"
+            }
+          ]
+        },
+        "started_at": "2026-12-04T11:54:32.389Z",
+        "outcome": "completed",
+        "output": "Todo list updated.\nCurrent todo list:\n  [done] Write the note\n  [done] Check the workspace",
+        "ended_at": "2026-12-04T11:54:32.390Z"
+      },
+      {
+        "type": "assistant_message",
+        "item_id": "7f0864f7-de52-48cf-99d0-ebea4db7cd93:0",
+        "step_index": 4,
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-04T11:54:32.399Z",
+        "text": "The note is written and edited."
+      }
+    ],
+    "usage": {
+      "input_other": 61307,
+      "output": 74,
+      "input_cache_read": 0,
+      "input_cache_creation": 0
+    },
+    "outcome": "completed",
+    "ended_at": "2026-12-04T11:54:32.400Z",
+    "duration_ms": 99,
+    "continuation": "none"
+  },
+  {
+    "turn_id": "t_e5761086aee9",
+    "ordinal": 3,
+    "kind": "agent",
+    "status": "ended",
+    "turn_number": 2,
+    "started_at": "2026-12-04T11:54:32.977Z",
+    "steps": [
+      {
+        "index": 1,
+        "outcome": "failed",
+        "started_at": "2026-12-04T11:54:32.987Z",
+        "ended_at": "2026-12-04T11:54:33.003Z",
+        "finish_reason": "error"
+      }
+    ],
+    "items": [
+      {
+        "type": "user_message",
+        "item_id": "msg_01M90EFX4ECF75MD8V86EYP7Z1",
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-04T11:54:32.977Z",
+        "prompt_ids": [
+          "msg_01M90EFX4ECF75MD8V86EYP7Z1"
+        ],
+        "placement": "opener",
+        "origin": {
+          "kind": "user"
+        },
+        "text": "Try the provider again.",
+        "attachments": [],
+        "skills": []
+      }
+    ],
+    "outcome": "failed",
+    "end_reason": "error",
+    "error": {
+      "code": "provider.auth_error",
+      "message": "invalid test credentials",
+      "name": "APIStatusError",
+      "status_code": 401,
+      "retryable": false
+    },
+    "ended_at": "2026-12-04T11:54:33.004Z",
+    "duration_ms": 26,
+    "continuation": "none"
+  },
+  {
+    "turn_id": "t_00e6ad31eab1",
+    "ordinal": 4,
+    "kind": "agent",
+    "status": "ended",
+    "turn_number": 3,
+    "started_at": "2026-12-04T11:54:33.564Z",
+    "steps": [
+      {
+        "index": 1,
+        "outcome": "completed",
+        "started_at": "2026-12-04T11:54:33.575Z",
+        "ended_at": "2026-12-04T11:54:33.680Z",
+        "finish_reason": "tool_use",
+        "usage": {
+          "input_other": 15774,
+          "output": 19,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      },
+      {
+        "index": 2,
+        "outcome": "completed",
+        "started_at": "2026-12-04T11:54:33.683Z",
+        "ended_at": "2026-12-04T11:54:33.690Z",
+        "finish_reason": "end_turn",
+        "usage": {
+          "input_other": 15932,
+          "output": 12,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      }
+    ],
+    "items": [
+      {
+        "type": "user_message",
+        "item_id": "msg_01M90EFXPSJH8VNGJB3DDP3QAG",
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-04T11:54:33.564Z",
+        "prompt_ids": [
+          "msg_01M90EFXPSJH8VNGJB3DDP3QAG"
+        ],
+        "placement": "opener",
+        "origin": {
+          "kind": "user"
+        },
+        "text": "Ask a helper to summarise the note.",
+        "attachments": [],
+        "skills": []
+      },
+      {
+        "type": "tool_call",
+        "item_id": "call_8_0",
+        "step_index": 1,
+        "status": "ended",
+        "created_at": "2026-12-04T11:54:33.603Z",
+        "name": "Agent",
+        "input": {
+          "prompt": "Summarise notes.txt.",
+          "description": "Summarise the note"
+        },
+        "display": {
+          "kind": "agent_call",
+          "agent_name": "coder",
+          "prompt": "Summarise notes.txt."
+        },
+        "started_at": "2026-12-04T11:54:33.603Z",
+        "agent_refs": [
+          {
+            "agent_id": "agent-0",
+            "role": "child",
+            "task_id": "agent-0e3kcom8"
+          }
+        ],
+        "outcome": "completed",
+        "output": "agent_id: agent-0\nactual_subagent_type: coder\nstatus: completed\nstop_reason: completed\n\n[summary]\nThe note has one edited line.\n\nresume_hint: Continue with Agent(resume=\"agent-0\", prompt=\"...\"). Use agent_id only; do not set subagent_type. The subagent retains its prior context; redo any unfinished tool call if its result was lost.",
+        "ended_at": "2026-12-04T11:54:33.680Z"
+      },
+      {
+        "type": "assistant_message",
+        "item_id": "96e5326b-e5ba-4fcd-8684-9ca3e9585744:0",
+        "step_index": 2,
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-04T11:54:33.689Z",
+        "text": "The helper says the note has one edited line."
+      }
+    ],
+    "usage": {
+      "input_other": 31706,
+      "output": 31,
+      "input_cache_read": 0,
+      "input_cache_creation": 0
+    },
+    "outcome": "completed",
+    "ended_at": "2026-12-04T11:54:33.690Z",
+    "duration_ms": 125,
+    "continuation": "none"
+  },
+  {
+    "turn_id": "t_b049dddc538b",
+    "ordinal": 5,
+    "kind": "agent",
+    "status": "ended",
+    "turn_number": 4,
+    "started_at": "2026-12-04T11:54:34.273Z",
+    "steps": [
+      {
+        "index": 1,
+        "outcome": "completed",
+        "started_at": "2026-12-04T11:54:34.284Z",
+        "ended_at": "2026-12-04T11:54:34.315Z",
+        "finish_reason": "tool_use",
+        "usage": {
+          "input_other": 16959,
+          "output": 13,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      }
+    ],
+    "items": [
+      {
+        "type": "user_message",
+        "item_id": "msg_01M90EFYCZMWE07TTJMG29JAJ6",
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-04T11:54:34.273Z",
+        "prompt_ids": [
+          "msg_01M90EFYCZMWE07TTJMG29JAJ6"
+        ],
+        "placement": "opener",
+        "origin": {
+          "kind": "user"
+        },
+        "text": "Review the note.",
+        "attachments": [],
+        "skills": []
+      },
+      {
+        "type": "assistant_message",
+        "item_id": "41839199-008f-450a-8c2d-04191d1c2bc5:0",
+        "step_index": 1,
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-04T11:54:34.299Z",
+        "text": "Reviewing the note."
+      },
+      {
+        "type": "tool_call",
+        "item_id": "call_11_0",
+        "step_index": 1,
+        "status": "ended",
+        "created_at": "2026-12-04T11:54:34.313Z",
+        "name": "UpdateGoal",
+        "input": {
+          "status": "complete"
+        },
+        "started_at": "2026-12-04T11:54:34.313Z",
+        "outcome": "completed",
+        "output": "Goal completed successfully.\nWorked 1 turn over 0s, using 13 tokens.\n\nWrite a concise final message for the user. State that the goal is complete, summarize the main work completed, and mention any validation you ran. Do not call more goal tools.",
+        "ended_at": "2026-12-04T11:54:34.314Z"
+      }
+    ],
+    "usage": {
+      "input_other": 16959,
+      "output": 13,
+      "input_cache_read": 0,
+      "input_cache_creation": 0
+    },
+    "outcome": "completed",
+    "ended_at": "2026-12-04T11:54:34.315Z",
+    "duration_ms": 41,
+    "continuation": "turn"
+  },
+  {
+    "turn_id": "t_bcc43b333f45",
+    "ordinal": 6,
+    "kind": "agent",
+    "status": "ended",
+    "turn_number": 5,
+    "started_at": "2026-12-04T11:54:34.317Z",
+    "steps": [
+      {
+        "index": 1,
+        "outcome": "completed",
+        "started_at": "2026-12-04T11:54:34.320Z",
+        "ended_at": "2026-12-04T11:54:34.327Z",
+        "finish_reason": "end_turn",
+        "usage": {
+          "input_other": 17079,
+          "output": 6,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      }
+    ],
+    "items": [
+      {
+        "type": "user_message",
+        "item_id": "msg_01M90EFYEAFTNMRCZGWKK7A5AF",
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-04T11:54:34.317Z",
+        "prompt_ids": [
+          "msg_01M90EFYEAFTNMRCZGWKK7A5AF"
+        ],
+        "placement": "opener",
+        "origin": {
+          "kind": "user"
+        },
+        "text": "",
+        "attachments": [],
+        "skills": []
+      },
+      {
+        "type": "assistant_message",
+        "item_id": "85453b88-1853-4898-9bd6-ea2d4842fd1f:0",
+        "step_index": 1,
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-04T11:54:34.326Z",
+        "text": "The goal is complete."
+      }
+    ],
+    "usage": {
+      "input_other": 17079,
+      "output": 6,
+      "input_cache_read": 0,
+      "input_cache_creation": 0
+    },
+    "outcome": "completed",
+    "ended_at": "2026-12-04T11:54:34.327Z",
+    "duration_ms": 10,
+    "continuation": "none"
+  }
+]

@@ -1,0 +1,280 @@
+import { type Color, colorToRgb, indexedColor } from "../colors.ts";
+import type { RgbColor, TerminalColors } from "../terminal-colors.ts";
+import type { ParsedLine } from "./ansi-line.ts";
+import type { StyleColor, Theme } from "./color.ts";
+
+export const ColorMode = {
+	Default: 0,
+	Palette16: 1,
+	Palette256: 2,
+	Rgb: 3,
+} as const;
+export type ColorMode = (typeof ColorMode)[keyof typeof ColorMode];
+
+export function packColor(mode: ColorMode, value: number): number {
+	return ((mode << 24) | value) >>> 0;
+}
+
+export function colorMode(color: number): ColorMode {
+	return (color >>> 24) as ColorMode;
+}
+
+export function colorValue(color: number): number {
+	return color & 0xffffff;
+}
+
+function packRgb(r: number, g: number, b: number): number {
+	return packColor(ColorMode.Rgb, (Math.round(r) << 16) | (Math.round(g) << 8) | Math.round(b));
+}
+
+/*
+ * Style colors become cell colors in layout, before the theme and the colors under them are known. Theme colors and
+ * colors with an opacity become references, numbered from here on, which CellBuffer.writeLine resolves.
+ */
+const THEME_REFERENCE = 4 << 24;
+const ALPHA_REFERENCE = 5 << 24;
+
+const themeNames: string[] = [];
+const themeNameIds = new Map<string, number>();
+/** A color with an opacity, painted over `under`, or over the cell it is written into when `under` is 0. */
+const alphaColors: { readonly color: number; readonly alpha: number; readonly under: number }[] = [];
+const alphaColorIds = new Map<string, number>();
+
+function alphaReference(color: number, alpha: number, under: number): number {
+	const key = `${color}/${alpha}/${under}`;
+	let id = alphaColorIds.get(key);
+	if (id === undefined) {
+		id = alphaColors.push({ color, alpha, under }) - 1;
+		alphaColorIds.set(key, id);
+	}
+	return ALPHA_REFERENCE | id;
+}
+
+export function cellColor(color: StyleColor | undefined): number {
+	if (color === undefined) return 0;
+	switch (color.kind) {
+		case "theme": {
+			let id = themeNameIds.get(color.name);
+			if (id === undefined) {
+				id = themeNames.push(color.name) - 1;
+				themeNameIds.set(color.name, id);
+			}
+			return THEME_REFERENCE | id;
+		}
+		case "alpha":
+			return alphaReference(cellColor(color.color), color.alpha, 0);
+		case "indexed":
+			return packColor(color.index < 16 ? ColorMode.Palette16 : ColorMode.Palette256, color.index);
+		default: {
+			const { r, g, b } = colorToRgb(color);
+			return packRgb(r, g, b);
+		}
+	}
+}
+
+/** The background `color` set inside text with the background `under`, which an opacity then mixes with. */
+export function backgroundOver(color: number, under: number): number {
+	if (color < ALPHA_REFERENCE || under === 0) return color;
+	const { color: base, alpha } = alphaColors[colorValue(color)]!;
+	return alphaReference(base, alpha, under);
+}
+
+/** Mixes `amount` of `over` into `under`. */
+export function mixRgb(over: RgbColor, under: RgbColor, amount: number): number {
+	const blend = (top: number, bottom: number) => top * amount + bottom * (1 - amount);
+	return packRgb(blend(over.r, under.r), blend(over.g, under.g), blend(over.b, under.b));
+}
+
+/** Resolves the cell colors of a frame with the document's theme and the colors the terminal reported. */
+export class CellColors {
+	readonly theme: Theme | null;
+	readonly terminal: TerminalColors;
+	private readonly themeCells: number[] = [];
+
+	constructor(theme: Theme | null, terminal: TerminalColors) {
+		this.theme = theme;
+		this.terminal = terminal;
+	}
+
+	/** The background `color` paints over the cell background `cell`; what is under it when that is not known. */
+	background(color: number, cell: number): number {
+		if (color < ALPHA_REFERENCE) return this.opaque(color);
+		const { color: base, alpha, under } = alphaColors[colorValue(color)]!;
+		const below = under === 0 ? cell : this.background(under, cell);
+		const shown = this.rgb(below, this.terminal.background);
+		return shown === undefined ? below : mixRgb(this.shown(this.opaque(base)), shown, alpha);
+	}
+
+	/** The foreground `color` paints over the cell background `background`, opaque when that is not known. */
+	foreground(color: number, background: number): number {
+		if (color < ALPHA_REFERENCE) return this.opaque(color);
+		const { color: base, alpha } = alphaColors[colorValue(color)]!;
+		const below = this.rgb(background, this.terminal.background);
+		const top = this.opaque(base);
+		return below === undefined ? top : mixRgb(this.shown(top), below, alpha);
+	}
+
+	/** The RGB value a resolved cell color shows, or `fallback` for the terminal's default color. */
+	rgb(color: number, fallback: RgbColor | undefined): RgbColor | undefined {
+		return colorMode(color) === ColorMode.Default ? fallback : this.shown(color);
+	}
+
+	private shown(color: number): RgbColor {
+		const value = colorValue(color);
+		if (colorMode(color) === ColorMode.Rgb) return { r: value >> 16, g: (value >> 8) & 0xff, b: value & 0xff };
+		return (value < 16 ? this.terminal.palette?.[value] : undefined) ?? colorToRgb(indexedColor(value));
+	}
+
+	private opaque(color: number): number {
+		if (color < THEME_REFERENCE) return color;
+		const id = colorValue(color);
+		const cached = this.themeCells[id];
+		if (cached !== undefined) return cached;
+		const name = themeNames[id]!;
+		if (this.theme === null) throw new Error(`No document theme to paint the color "${name}" with`);
+		const value: Color | undefined = this.theme.colors[name];
+		if (value === undefined) throw new Error(`The document theme has no color "${name}"`);
+		const cell = cellColor(value);
+		this.themeCells[id] = cell;
+		return cell;
+	}
+}
+
+/** Paints with no theme and no known terminal colors. */
+export const PLAIN_CELL_COLORS = new CellColors(null, {});
+
+/** How much of each color under a modal dialog's backdrop still shows; the rest is the terminal's background. */
+const BACKDROP_SHOWS = 0.4;
+/** How much of a faint foreground shows over its background, as terminals show faint text. */
+const FAINT_SHOWS = 0.55;
+const DARK_TEXT: RgbColor = { r: 0, g: 0, b: 0 };
+const LIGHT_TEXT: RgbColor = { r: 229, g: 229, b: 229 };
+
+/**
+ * Fades every cell toward the terminal's background, as the backdrop of a modal dialog does: its foreground and a
+ * background it sets, while a default background stays default, so a translucent terminal stays translucent. Faint
+ * text first gets the color it shows and loses the attribute, so the terminal does not dim it again. Links under the
+ * backdrop stop working. Does nothing until the terminal reported its background.
+ */
+export function paintBackdrop(buffer: CellBuffer): void {
+	const { colors } = buffer;
+	const { background } = colors.terminal;
+	if (background === undefined) return;
+	const foreground =
+		colors.terminal.foreground ??
+		(0.299 * background.r + 0.587 * background.g + 0.114 * background.b > 127.5 ? DARK_TEXT : LIGHT_TEXT);
+	const { fg, bg, attrs, links } = buffer;
+	for (let cell = 0; cell < fg.length; cell++) {
+		const under = colors.rgb(bg[cell]!, background)!;
+		let shown = colors.rgb(fg[cell]!, foreground)!;
+		if ((attrs[cell]! & CellAttr.Dim) !== 0) {
+			shown = colors.rgb(mixRgb(shown, under, FAINT_SHOWS), undefined)!;
+			attrs[cell]! &= ~CellAttr.Dim;
+		}
+		fg[cell] = mixRgb(shown, background, BACKDROP_SHOWS);
+		if (colorMode(bg[cell]!) !== ColorMode.Default) bg[cell] = mixRgb(under, background, BACKDROP_SHOWS);
+		links[cell] = "";
+	}
+}
+
+export const CellAttr = {
+	Bold: 1,
+	Dim: 2,
+	Italic: 4,
+	Underline: 8,
+	Blink: 16,
+	Inverse: 32,
+	Hidden: 64,
+	Strikethrough: 128,
+} as const;
+
+export const CONTINUATION = "";
+export const SPACE = " ";
+
+export class CellBuffer {
+	readonly width: number;
+	readonly height: number;
+	readonly chars: string[];
+	readonly fg: Uint32Array;
+	readonly bg: Uint32Array;
+	readonly attrs: Uint8Array;
+	readonly links: string[];
+	/** Resolves the theme colors and the colors with an opacity that lines written into the buffer paint. */
+	colors = PLAIN_CELL_COLORS;
+
+	constructor(width: number, height: number) {
+		this.width = width;
+		this.height = height;
+		const size = width * height;
+		this.chars = new Array<string>(size).fill(SPACE);
+		this.fg = new Uint32Array(size);
+		this.bg = new Uint32Array(size);
+		this.attrs = new Uint8Array(size);
+		this.links = new Array<string>(size).fill("");
+	}
+
+	clear(): void {
+		this.chars.fill(SPACE);
+		this.fg.fill(0);
+		this.bg.fill(0);
+		this.attrs.fill(0);
+		this.links.fill("");
+	}
+
+	copyFrom(source: CellBuffer): void {
+		for (let index = 0; index < source.chars.length; index++) {
+			this.chars[index] = source.chars[index]!;
+			this.links[index] = source.links[index]!;
+		}
+		this.fg.set(source.fg);
+		this.bg.set(source.bg);
+		this.attrs.set(source.attrs);
+	}
+
+	writeLine(line: ParsedLine, x: number, y: number, clipStart: number, clipEnd: number): void {
+		const start = Math.max(clipStart, x, 0);
+		const end = Math.min(clipEnd, x + line.width, this.width);
+		if (y < 0 || y >= this.height || start >= end) return;
+		const row = y * this.width;
+		this.blankPartlyOverwrittenGraphemes(row, start, end);
+
+		const { colors } = this;
+		for (let column = start; column < end; column++) {
+			const cell = row + column;
+			const source = column - x;
+			this.chars[cell] = line.chars[source]!;
+			this.links[cell] = line.links[source]!;
+			let bg = line.bg[source]!;
+			if (bg >= THEME_REFERENCE) bg = colors.background(bg, this.bg[cell]!);
+			const fg = line.fg[source]!;
+			this.fg[cell] = fg >= THEME_REFERENCE ? colors.foreground(fg, bg) : fg;
+			this.bg[cell] = bg;
+			this.attrs[cell] = line.attrs[source]!;
+		}
+
+		for (let column = start; column < end && line.chars[column - x] === CONTINUATION; column++) {
+			this.chars[row + column] = SPACE;
+		}
+		if (end - x < line.width && line.chars[end - x] === CONTINUATION) {
+			let column = end - 1;
+			while (column > start && line.chars[column - x] === CONTINUATION) column--;
+			for (; column < end; column++) this.chars[row + column] = SPACE;
+		}
+	}
+
+	rowText(y: number): string {
+		const row = y * this.width;
+		return this.chars.slice(row, row + this.width).join("");
+	}
+
+	private blankPartlyOverwrittenGraphemes(row: number, start: number, end: number): void {
+		if (start > 0 && this.chars[row + start] === CONTINUATION) {
+			let column = start - 1;
+			while (column > 0 && this.chars[row + column] === CONTINUATION) column--;
+			for (; column < start; column++) this.chars[row + column] = SPACE;
+		}
+		for (let column = end; column < this.width && this.chars[row + column] === CONTINUATION; column++) {
+			this.chars[row + column] = SPACE;
+		}
+	}
+}

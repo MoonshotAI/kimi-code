@@ -86,6 +86,14 @@ await test('mutates source files of packages with a Vitest config and reports th
   assert.match(skipped[0].reason, /packages\/bare has no Vitest config/);
 });
 
+await test('mutates files below a nested package.json that only maps imports, with the package that has the Vitest config', () => {
+  const files = new Set(['packages/kit/package.json', 'packages/kit/vitest.config.ts', 'packages/kit/src/human/package.json']);
+  const changes = new Map([['packages/kit/src/human/utils/watch.ts', [[79, 80]]]]);
+  const { packages, skipped } = mutationTargets(changes, path => files.has(path), () => 'export const value = 1;\n');
+  assert.deepEqual([...packages], [['packages/kit', { config: 'vitest.config.ts', mutate: ['src/human/utils/watch.ts:79-80'] }]]);
+  assert.deepEqual(skipped, []);
+});
+
 await test('does not mutate code that starts or stops processes, because a mutant there can kill the runner', () => {
   const files = new Set(['packages/kit/package.json', 'packages/kit/vitest.config.ts']);
   const sources = new Map([
@@ -126,6 +134,20 @@ await test('finds the processes a mutation run leaked: marked with its checkout,
   assert.deepEqual(leakedProcesses(table, 'kimi-mutation-AbC123', 101), [104, 105]);
 });
 
+await test('keeps live workers below a renamed Stryker process, including through an unmarked launcher', () => {
+  const table = parseProcessTable([
+    '  102  101 node /tmp/kimi-mutation-case/checkout/worker.js',
+    '  103  101 node helper.js',
+    '  104  103 node /tmp/kimi-mutation-case/checkout/test.js',
+    '  101    1 stryker',
+    '  105    1 node /tmp/kimi-mutation-case/checkout/orphan.js',
+    '  106  105 node /tmp/kimi-mutation-case/checkout/orphan-child.js',
+    '  107  101 node unrelated.js',
+  ].join('\n'));
+  assert.deepEqual(leakedProcesses(table, 'kimi-mutation-case', 101), [105]);
+  assert.deepEqual(leakedProcesses(table.filter(entry => entry.pid !== 101), 'kimi-mutation-case', 101), [105]);
+});
+
 await test('runs each package in place with its own config and only the related tests', () => {
   const config = strykerConfig({ config: 'vitest.config.ts', mutate: ['src/a.ts:1-2'] }, '/reports/packages-kit', { vitestRunner: '/runner.js' });
   assert.equal(config.inPlace, true);
@@ -135,6 +157,20 @@ await test('runs each package in place with its own config and only the related 
   assert.equal(config.thresholds.break, null);
   assert.equal(config.jsonReporter.fileName, '/reports/packages-kit.json');
   assert.equal(strykerConfig({ config: 'vitest.config.ts', mutate: [] }, '/r', { vitestRunner: '/runner.js', includeStatic: true }).ignoreStatic, false);
+});
+
+await test('runs testkit with real process isolation so os.homedir sees the test home', () => {
+  const target = { config: 'vitest.config.ts', mutate: ['src/model/uploads.ts:52-52'] };
+  const opts = { vitestRunner: '/runner.js', packageDir: 'packages/testkit' };
+  const config = strykerConfig(target, '/reports/kit', opts);
+  assert.equal(config.testRunner, 'command');
+  assert.equal(config.commandRunner.command, 'pnpm exec vitest run --pool=forks --maxWorkers=1');
+  assert.equal(config.coverageAnalysis, 'off');
+  assert.equal(config.concurrency, 1);
+  assert.equal(config.ignoreStatic, false);
+  assert.equal(config.vitest, undefined);
+  assert.deepEqual(config.mutate, target.mutate);
+  assert.equal(strykerConfig(target, '/reports/other', { ...opts, packageDir: 'packages/app-client' }).testRunner, 'vitest');
 });
 
 await test('tells a package without related tests apart from a Stryker error', () => {

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { Menu } from 'electron';
 import type { MenuItemConstructorOptions } from 'electron';
+import type { ServerRegion } from '../../../src/main/server/region';
 import { IPC } from '../../../src/main/ipc/ipc-channels';
 
 import {
@@ -18,6 +19,8 @@ import {
 } from '../../../src/renderer/lib/keymap';
 
 const mocks = vi.hoisted(() => ({
+  origin: 'http://127.0.0.1:12345',
+  region: 'global' as ServerRegion,
   trackDesktopEvent: vi.fn(),
   showMainWindow: vi.fn(),
   createWindow: vi.fn(),
@@ -46,7 +49,11 @@ vi.mock('electron', () => ({
     setApplicationMenu: vi.fn(),
     sendActionToFirstResponder: mocks.sendActionToFirstResponder,
   },
-  net: { fetch: vi.fn() },
+  net: {
+    fetch: vi.fn(async (url: string) => url === `${mocks.origin}/api/v1/oauth/region`
+      ? Response.json({ code: 0, data: { region: mocks.region } })
+      : new Response(null, { status: 404 })),
+  },
   shell: { openExternal: mocks.openExternal },
 }));
 vi.mock('../../../src/main/diagnostics/track', () => ({ trackDesktopEvent: mocks.trackDesktopEvent, trySendDesktopEvent: vi.fn() }));
@@ -152,10 +159,6 @@ function installedRoles(template: MenuItemConstructorOptions[]): string[] {
 function stubPlatform(platform: string): void {
   vi.stubGlobal('navigator', { platform });
 }
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
 
 describe('native accelerator completeness', () => {
   it('every role the menu installs is in the Electron role table (update both on menu/Electron changes)', () => {
@@ -627,8 +630,44 @@ describe('close-session-view click routing', () => {
   });
 });
 
+describe('Retry Connection', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  function clickRetry(template: MenuItemConstructorOptions[]): void {
+    const click = walkItems(template).find((entry) => entry.id === 'retry-connection')?.click as (() => void) | undefined;
+    if (click === undefined) throw new Error('the menu has no clickable Retry Connection item');
+    click();
+  }
+
+  it('reconnects the main window to the Kimi Code service and tells the renderer', () => {
+    const win = { webContents: {} };
+    mocks.getMainWindow.mockReturnValueOnce(win);
+    clickRetry(menuTemplate(true, 'en'));
+    expect(mocks.connect).toHaveBeenCalledExactlyOnceWith(win);
+    expect(mocks.sendToRenderer).toHaveBeenCalledWith(IPC.menuAction, 'retry-connection');
+    expect(mocks.createWindow).not.toHaveBeenCalled();
+  });
+
+  it('opens a new main window when there is none to reconnect', () => {
+    mocks.getMainWindow.mockReturnValueOnce(null);
+    clickRetry(menuTemplate(true, 'en'));
+    expect(mocks.createWindow).toHaveBeenCalledOnce();
+    expect(mocks.connect).not.toHaveBeenCalled();
+  });
+
+  it('reconnects from the Help menu of the custom title bar too', () => {
+    const win = { webContents: {} };
+    mocks.getMainWindow.mockReturnValueOnce(win);
+    clickRetry(windowsMenuTemplate('en', {}, false, false));
+    expect(mocks.connect).toHaveBeenCalledExactlyOnceWith(win);
+  });
+});
+
 describe('menu telemetry', () => {
   beforeEach(() => {
+    mocks.region = 'global';
     vi.clearAllMocks();
   });
 
@@ -658,15 +697,36 @@ describe('menu telemetry', () => {
 
   it('tracks the Help menu Documentation / Console links', async () => {
     const { setServerRegionSource } = await import('../../../src/main/server/region');
-    setServerRegionSource('http://127.0.0.1:12345');
+    setServerRegionSource(mocks.origin);
     const template = menuTemplate(true, 'en');
     const helpItems = submenuItems(template[template.length - 1] as MenuItemConstructorOptions);
     clickItem(helpItems.find((item) => item.id === 'help-docs'));
     expect(mocks.trackDesktopEvent).toHaveBeenCalledWith('menu_action', { action: 'help-docs' });
     clickItem(helpItems.find((item) => item.id === 'help-console'));
     expect(mocks.trackDesktopEvent).toHaveBeenCalledWith('menu_action', { action: 'help-console' });
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(mocks.openExternal).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(mocks.openExternal).toHaveBeenCalledTimes(2));
+    expect(mocks.openExternal).toHaveBeenCalledWith('https://www.kimi.ai/code/docs/');
+    expect(mocks.openExternal).toHaveBeenCalledWith('https://www.kimi.ai/code/console?from=kimi_code_desktop');
+  });
+
+  it.each([
+    ['help-docs', '/code/docs/'],
+    ['help-console', '/code/console?from=kimi_code_desktop'],
+  ])('opens %s in the current region after a region change', async (id, path) => {
+    const { setServerRegionSource } = await import('../../../src/main/server/region');
+    setServerRegionSource(mocks.origin);
+    const item = walkItems(menuTemplate(true, 'en')).find((entry) => entry.id === id);
+    clickItem(item);
+    await vi.waitFor(() => {
+      expect(mocks.openExternal).toHaveBeenCalledExactlyOnceWith(`https://www.kimi.ai${path}`);
+    });
+
+    mocks.region = 'mainland-cn';
+    clickItem(item);
+    await vi.waitFor(() => {
+      expect(mocks.openExternal).toHaveBeenCalledTimes(2);
+      expect(mocks.openExternal).toHaveBeenLastCalledWith(`https://www.kimi.com${path}`);
+    });
   });
 
   it('does not track renderer-forwarded items (renderer-side action_invoked covers them)', () => {

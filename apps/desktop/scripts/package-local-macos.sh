@@ -46,8 +46,8 @@ trap 'bash "$REPO_ROOT/apps/desktop/scripts/ci/macos-sign-cleanup.sh" || true' E
 # ---------------------------------------------------------------------------
 # 1. 前置检查
 # ---------------------------------------------------------------------------
-node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>24||(a===24&&b>=15)?0:1)' \
-  || { echo "ERROR: 需要 Node >= 24.15.0（当前 $(node --version)）"; exit 1; }
+node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>24||(a===24&&b>=16)?0:1)' \
+  || { echo "ERROR: 需要 Node >= 24.16.0（当前 $(node --version)）"; exit 1; }
 command -v pnpm >/dev/null 2>&1 || { echo "ERROR: 未找到 pnpm"; exit 1; }
 xcrun --find notarytool >/dev/null 2>&1 || { echo "ERROR: 未找到 notarytool（需要 Xcode）"; exit 1; }
 [ -x "$DESKTOP_DIR/node_modules/.bin/electron-builder" ] \

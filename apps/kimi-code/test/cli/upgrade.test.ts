@@ -108,7 +108,7 @@ describe('handleUpgrade', () => {
   it('prompts before installing the latest version when the install source supports it', async () => {
     const { stdout, stderr, writable } = captureOutput();
     const deps = createDeps({ latest: '0.5.0', source: 'npm-global' });
-    const plan = upgradePlan('stable', '0.5.0');
+    const plan = upgradePlan('latest', '0.5.0');
 
     await expect(handleUpgrade('0.4.0', { ...deps, ...writable })).resolves.toBe(0);
 
@@ -120,7 +120,7 @@ describe('handleUpgrade', () => {
       installCommand: 'npm install -g @moonshot-ai/kimi-code@0.5.0',
       installSource: 'npm-global',
     });
-    expect(deps.refreshUpdateCache).toHaveBeenCalledWith('stable');
+    expect(deps.refreshUpdateCache).toHaveBeenCalledWith('latest');
     expect(deps.installUpdate).toHaveBeenCalledWith('npm-global', plan, 'darwin');
     expect(deps.track).toHaveBeenCalledWith('upgrade_command_prompted', expect.objectContaining({
       current_version: '0.4.0',
@@ -235,7 +235,7 @@ describe('handleUpgrade', () => {
     await expect(handleUpgrade('0.4.0', { ...yesDeps, ...yesRun.writable, yes: true })).resolves.toBe(0);
 
     expect(yesDeps.promptForInstallChoice).not.toHaveBeenCalled();
-    expect(yesDeps.installUpdate).toHaveBeenCalledWith('npm-global', upgradePlan('stable', '0.5.0'), 'darwin');
+    expect(yesDeps.installUpdate).toHaveBeenCalledWith('npm-global', upgradePlan('latest', '0.5.0'), 'darwin');
     expect(yesDeps.track).not.toHaveBeenCalledWith('upgrade_command_prompted', expect.anything());
     expect(yesDeps.track).toHaveBeenCalledWith('upgrade_command_install_selected', expect.objectContaining({
       target_version: '0.5.0',
@@ -299,7 +299,7 @@ describe('handleUpgrade', () => {
 
     await expect(handleUpgrade('0.4.0', { ...deps, ...writable })).resolves.toBe(0);
 
-    expect(deps.installUpdate).toHaveBeenCalledWith('npm-global', upgradePlan('stable', '0.5.0'), 'darwin');
+    expect(deps.installUpdate).toHaveBeenCalledWith('npm-global', upgradePlan('latest', '0.5.0'), 'darwin');
     expect(stdout.join('')).toContain('Updated @moonshot-ai/kimi-code to 0.5.0');
   });
 
@@ -330,14 +330,14 @@ describe('handleUpgrade', () => {
       expect(stdout.join('')).not.toContain('/install.sh');
     });
 
-    it('switches from stable to canary after confirmation even when canary has a lower version', async () => {
+    it('switches from latest to canary after confirmation even when canary has a lower version', async () => {
       const { stdout, writable } = captureOutput();
       const deps = createDeps({
         latest: CANARY,
         source: 'native',
         env: { KIMI_CODE_UPDATE_CHANNEL: 'canary' },
       });
-      const plan = switchPlan('stable', 'canary', CANARY);
+      const plan = switchPlan('latest', 'canary', CANARY);
 
       await expect(handleUpgrade('2.5.0', { ...deps, ...writable })).resolves.toBe(0);
 
@@ -350,14 +350,14 @@ describe('handleUpgrade', () => {
       expect(stdout.join('')).toContain(`Switched @moonshot-ai/kimi-code to canary ${CANARY}`);
     });
 
-    it('switches a canary build back to stable after confirmation', async () => {
+    it('switches a canary build back to latest after confirmation', async () => {
       const { stdout, writable } = captureOutput();
       const deps = createDeps({
         latest: '2.4.1',
         source: 'native',
-        env: { KIMI_CODE_UPDATE_CHANNEL: 'stable' },
+        env: { KIMI_CODE_UPDATE_CHANNEL: 'latest' },
       });
-      const plan = switchPlan('canary', 'stable', '2.4.1');
+      const plan = switchPlan('canary', 'latest', '2.4.1');
 
       await expect(handleUpgrade(CANARY, { ...deps, ...writable })).resolves.toBe(0);
 
@@ -370,7 +370,7 @@ describe('handleUpgrade', () => {
         target_version: '2.4.1',
         intent: 'switch-channel',
       }));
-      expect(stdout.join('')).toContain('Switched @moonshot-ai/kimi-code to stable 2.4.1');
+      expect(stdout.join('')).toContain('Switched @moonshot-ai/kimi-code to latest 2.4.1');
     });
 
     it('does not switch outside a terminal without yes, then treats yes as confirmation', async () => {
@@ -386,7 +386,7 @@ describe('handleUpgrade', () => {
 
       expect(deps.installUpdate).not.toHaveBeenCalled();
       expect(deps.promptForInstallChoice).not.toHaveBeenCalled();
-      expect(stdout.join('')).toContain('Release channel: stable -> canary');
+      expect(stdout.join('')).toContain('Release channel: latest -> canary');
       expect(stdout.join('')).toContain(CANARY);
       expect(stdout.join('')).toContain('KIMI_CODE_UPDATE_CHANNEL=canary kimi update --yes');
       expect(stdout.join('')).not.toContain('/install.sh');
@@ -400,7 +400,7 @@ describe('handleUpgrade', () => {
       });
       await expect(handleUpgrade('2.5.0', { ...yesDeps, ...yesRun.writable, yes: true })).resolves.toBe(0);
       expect(yesDeps.promptForInstallChoice).not.toHaveBeenCalled();
-      expect(yesDeps.installUpdate).toHaveBeenCalledWith('native', switchPlan('stable', 'canary', CANARY), 'darwin');
+      expect(yesDeps.installUpdate).toHaveBeenCalledWith('native', switchPlan('latest', 'canary', CANARY), 'darwin');
     });
 
     it('warns about an invalid channel value and follows the installed canary channel', async () => {
@@ -418,7 +418,7 @@ describe('handleUpgrade', () => {
       expect(deps.installUpdate).toHaveBeenCalledWith('npm-global', upgradePlan('canary', NEXT_CANARY), 'darwin');
     });
 
-    it('keeps Homebrew on stable even when canary is explicitly selected', async () => {
+    it('keeps Homebrew on latest even when canary is explicitly selected', async () => {
       const { stdout, writable } = captureOutput();
       const deps = createDeps({
         latest: '0.5.0',
@@ -428,13 +428,13 @@ describe('handleUpgrade', () => {
 
       await expect(handleUpgrade('0.4.0', { ...deps, ...writable })).resolves.toBe(0);
 
-      expect(deps.refreshUpdateCache).toHaveBeenCalledWith('stable');
+      expect(deps.refreshUpdateCache).toHaveBeenCalledWith('latest');
       expect(deps.installUpdate).not.toHaveBeenCalled();
       expect(stdout.join('')).toContain('brew upgrade kimi-code');
       expect(stdout.join('')).not.toContain('canary');
     });
 
-    it('returns a check failure for a canary outage without falling back to stable', async () => {
+    it('returns a check failure for a canary outage without falling back to latest', async () => {
       const { stderr, writable } = captureOutput();
       const deps = {
         ...createDeps({ env: { KIMI_CODE_UPDATE_CHANNEL: 'canary' } }),
@@ -446,6 +446,74 @@ describe('handleUpgrade', () => {
       expect(deps.refreshUpdateCache).toHaveBeenCalledWith('canary');
       expect(deps.installUpdate).not.toHaveBeenCalled();
       expect(stderr.join('')).toContain('error: failed to check for updates: canary unavailable');
+    });
+
+    it('reports no update when the configured stable pointer has not been published yet', async () => {
+      const { stdout, stderr, writable } = captureOutput();
+      const deps = createDeps({ source: 'native' });
+      deps.refreshUpdateCache.mockResolvedValue({
+        source: 'cdn',
+        channel: 'stable',
+        checkedAt: '2026-12-02T00:00:00.000Z',
+        latest: null,
+        manifest: null,
+      });
+
+      await expect(
+        handleUpgrade('0.4.0', {
+          ...deps,
+          ...writable,
+          configuredChannel: 'stable',
+        }),
+      ).resolves.toBe(0);
+
+      expect(deps.refreshUpdateCache).toHaveBeenCalledWith('stable');
+      expect(deps.installUpdate).not.toHaveBeenCalled();
+      expect(deps.promptForInstallChoice).not.toHaveBeenCalled();
+      expect(stderr.join('')).toBe('');
+      expect(stdout.join('')).toContain('Kimi Code is already up to date (v0.4.0).');
+    });
+
+    it('prints a config-aware native command for a noninteractive stable upgrade', async () => {
+      const { stdout, writable } = captureOutput();
+      const deps = createDeps({
+        latest: '0.5.0',
+        source: 'native',
+        isInteractive: false,
+      });
+
+      await expect(
+        handleUpgrade('0.4.0', {
+          ...deps,
+          ...writable,
+          configuredChannel: 'stable',
+        }),
+      ).resolves.toBe(0);
+
+      expect(deps.refreshUpdateCache).toHaveBeenCalledWith('stable');
+      expect(deps.installUpdate).not.toHaveBeenCalled();
+      expect(stdout.join('')).toContain('To update manually, run: kimi update --yes');
+    });
+
+    it('uses the configured stable channel over environment and install source defaults', async () => {
+      const { writable } = captureOutput();
+      const deps = createDeps({
+        latest: '0.5.0',
+        source: 'native',
+        env: { KIMI_CODE_UPDATE_CHANNEL: 'canary' },
+      });
+
+      await expect(
+        handleUpgrade('0.4.0', {
+          ...deps,
+          ...writable,
+          yes: true,
+          configuredChannel: 'stable',
+        }),
+      ).resolves.toBe(0);
+
+      expect(deps.refreshUpdateCache).toHaveBeenCalledWith('stable');
+      expect(deps.installUpdate).toHaveBeenCalledWith('native', upgradePlan('stable', '0.5.0'), 'darwin');
     });
   });
 });

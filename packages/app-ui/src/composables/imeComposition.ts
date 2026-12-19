@@ -1,13 +1,12 @@
-
 let composing = false;
-let compositionEndedAt = 0;
-let installed = false;
+let compositionEndedAt = Number.NEGATIVE_INFINITY;
+let installedDocument: Document | null = null;
 
 const COMPOSITION_END_GUARD_MS = 100;
 
 function onCompositionStart(): void {
   composing = true;
-  compositionEndedAt = 0;
+  compositionEndedAt = Number.NEGATIVE_INFINITY;
 }
 
 function onCompositionEnd(): void {
@@ -15,21 +14,24 @@ function onCompositionEnd(): void {
   compositionEndedAt = Date.now();
 }
 
-function resetComposition(): void {
+export function resetImeComposition(): void {
   composing = false;
-  compositionEndedAt = 0;
+  compositionEndedAt = Number.NEGATIVE_INFINITY;
 }
 
-export function installImeCompositionLatch(): void {
-  if (installed || typeof document === 'undefined') return;
-  installed = true;
+function install(): void {
+  if (typeof document === 'undefined' || installedDocument === document) return;
+  installedDocument = document;
   document.addEventListener('compositionstart', onCompositionStart, true);
   document.addEventListener('compositionend', onCompositionEnd, true);
-  document.addEventListener('focusin', resetComposition, true);
-  document.addEventListener('focusout', resetComposition, true);
+  document.addEventListener('focusin', resetImeComposition, true);
+  document.addEventListener('focusout', resetImeComposition, true);
 }
 
+install();
+
 export function isImeKeyEvent(event: KeyboardEvent): boolean {
+  install();
   return (
     composing ||
     event.isComposing ||

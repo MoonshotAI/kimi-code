@@ -5,6 +5,7 @@ import {
   IAgentLifecycleService,
   IAgentPermissionModeService,
   IAgentLoopService,
+  IAgentSkillService,
   IAgentStateService,
   IAgentSwarmService,
   IAgentToolPolicyService,
@@ -16,7 +17,9 @@ import {
   ISessionContext,
   ISessionMetadata,
   IProjectInstanceManager,
+  ISessionManager,
   MAX_IMAGE_DECODE_BYTES,
+  CoreLoopEvent,
   Error2,
   ErrorCodes,
   closeSessionById,
@@ -34,23 +37,26 @@ import {
   readFile,
   readdir,
   realpath,
-  rename,
   rm,
   symlink,
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { deflateSync } from 'node:zlib';
 
 import type { PromptOrigin } from '@moonshot-ai/agent-core-v2/agent/contextMemory/types';
+import { replaceFile } from '@moonshot-ai/core/utils/fs';
 import { HostFileSystem } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostFsService';
 import { HostProcessService } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostProcessService';
 import { FakeEnvironment } from '@moonshot-ai/agent-core-v2/environment/fakeEnvironment';
+import { normalize, removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 
 import { type RunningServer, startServer } from '../src/start';
-import { projectPromptSnapshot, watchPromptSettlements } from '../src/routes/prompts';
+import { projectPromptSnapshot, waitForLegacyPromptStatus, watchPromptSettlements } from '../src/routes/prompts';
+import { ErrorCode } from '../src/protocol/error-codes';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 import { authHeaders } from './helpers/auth';
 
@@ -75,7 +81,10 @@ type PromptContentPart =
   | { type: 'text'; text: string }
   | {
       type: 'image';
-      source: { kind: 'base64'; media_type: string; data: string };
+      source:
+        | { kind: 'base64'; media_type: string; data: string }
+        | { kind: 'session_media'; file_id: string };
+      name?: string;
     };
 
 const PROMPT_TOML = [
@@ -231,7 +240,7 @@ async function writeConfigToml(dir: string, content: string): Promise<void> {
   configTomlSeq += 1;
   const tmpPath = join(dir, `config.toml.${process.pid}.${configTomlSeq}.tmp`);
   await writeFile(tmpPath, content, 'utf-8');
-  await rename(tmpPath, join(dir, 'config.toml'));
+  await replaceFile(tmpPath, join(dir, 'config.toml'));
 }
 
 describe('server-v2 /api/v1 prompts', () => {
@@ -258,13 +267,13 @@ describe('server-v2 /api/v1 prompts', () => {
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
     if (home !== undefined) {
-      await rm(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 } as never);
+      await removeDirectory(home);
       home = undefined;
     }
   });
 
   async function call<T>(
-    method: 'GET' | 'POST',
+    method: 'GET' | 'POST' | 'PUT',
     path: string,
     arg?: unknown,
   ): Promise<{ status: number; body: Envelope<T> }> {
@@ -339,7 +348,7 @@ describe('server-v2 /api/v1 prompts', () => {
       const agent = session.accessor.get(IAgentLifecycleService).handleOf('main')!;
       const loop = agent.accessor.get(IAgentLoopService);
       await loop.settled();
-      const quiescence = loop.tryAcquireQuiescence();
+      const quiescence = loop.loop.tryAcquireHold('quiescence');
       expect(quiescence).toBeDefined();
       loop.submit({
         role: 'user',
@@ -447,7 +456,7 @@ describe('server-v2 /api/v1 prompts', () => {
     const ended: { reason?: string; error?: { code?: string; message?: string } }[] = [];
     const completed: { reason?: string }[] = [];
     const subscription = main.accessor.get(IEventBus).subscribe((event) => {
-      if (event.type === 'turn.ended') ended.push(event as (typeof ended)[number]);
+      if (event instanceof CoreLoopEvent && event.committed !== undefined) ended.push(event.committed);
       if (event.type === 'prompt.completed') completed.push(event as (typeof completed)[number]);
     });
     const submitted = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
@@ -478,7 +487,7 @@ describe('server-v2 /api/v1 prompts', () => {
     const ended: { reason?: string; error?: { code?: string; message?: string } }[] = [];
     const completed: { reason?: string }[] = [];
     const subscription = main.accessor.get(IEventBus).subscribe((event) => {
-      if (event.type === 'turn.ended') ended.push(event as (typeof ended)[number]);
+      if (event instanceof CoreLoopEvent && event.committed !== undefined) ended.push(event.committed);
       if (event.type === 'prompt.completed') completed.push(event as (typeof completed)[number]);
     });
     const submitted = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
@@ -595,22 +604,19 @@ describe('server-v2 /api/v1 prompts', () => {
   });
 
   it.each([
-    ['blocked', async (ctx: { block: boolean }) => {
-      ctx.block = true;
-    }],
-    ['failed', async () => {
-      throw new Error('prompt hook crashed');
-    }],
-  ] as const)('reports an idle submission whose prompt gate ends it without a turn as %s', async (status, gate) => {
+    ['blocked', 'blocked'],
+    ['failed', 'prompt_hook_failed'],
+  ] as const)('reports an idle submission whose prompt gate ends it without a turn as %s', async (status, reason) => {
     const id = await createSession(home as string);
     await createMainAgent(id);
     const loop = getLiveSessionById(server!.core.accessor, id)!
       .accessor.get(IAgentLifecycleService)
       .handleOf('main')!
       .accessor.get(IAgentLoopService);
-    const hook = loop.hooks.onBeforeSubmitPrompt.register('prompts-test-gate', async (ctx, next) => {
-      await gate(ctx);
-      await next();
+    const hook = loop.addLoopHook({
+      id: 'prompts-test-gate',
+      point: 'turn.starting',
+      hook: () => ({ type: 'blocked' as const, cause: { by: 'prompt', reason } }),
     });
     try {
       const submitted = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
@@ -618,7 +624,112 @@ describe('server-v2 /api/v1 prompts', () => {
       });
       expect(submitted.body.code).toBe(0);
       expect(submitted.body.data.status).toBe(status);
+      expect('turn_id' in submitted.body.data).toBe(false);
+      expect('accepted_as' in submitted.body.data).toBe(false);
     } finally {
+      hook.dispose();
+    }
+  });
+
+  it('returns an immediate PUT receipt without turn_id or running/blocked status before prompt hooks finish', async () => {
+    const id = await createSession(home as string);
+    await createMainAgent(id);
+    const loop = getLiveSessionById(server!.core.accessor, id)!
+      .accessor.get(IAgentLifecycleService)
+      .handleOf('main')!
+      .accessor.get(IAgentLoopService);
+    let hookFinished = false;
+    let releaseHook!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseHook = resolve;
+    });
+    const hook = loop.addLoopHook({
+      id: 'prompts-test-put-immediate-ack',
+      point: 'turn.starting',
+      hook: async () => {
+        await gate;
+        hookFinished = true;
+      },
+    });
+    try {
+      const submitted = await call<{
+        prompt_id: string;
+        user_message_id: string;
+        status?: string;
+        accepted_as: string;
+        submitted: boolean;
+        turn_id?: string;
+      }>('PUT', `/api/v1/sessions/${id}/prompts/p_ut_immediate_ack`, {
+        content: [{ type: 'text', text: 'hello from put' }],
+      });
+      expect(submitted.body.code).toBe(0);
+      expect(submitted.body.data.prompt_id).toBe('p_ut_immediate_ack');
+      expect(submitted.body.data.user_message_id).toBe('p_ut_immediate_ack');
+      expect(submitted.body.data.accepted_as).toBe('turn');
+      expect(submitted.body.data.submitted).toBe(true);
+      expect(submitted.body.data.turn_id).toBeUndefined();
+      expect(submitted.body.data.status).not.toBe('running');
+      expect(submitted.body.data.status).not.toBe('blocked');
+      expect(hookFinished).toBe(false);
+    } finally {
+      releaseHook();
+      hook.dispose();
+    }
+  });
+
+  it.each([
+    { expectedStatus: 'running', blockReason: undefined },
+    { expectedStatus: 'blocked', blockReason: 'blocked' },
+    { expectedStatus: 'failed', blockReason: 'crashed' },
+  ] as const)('waits past 30s for a pre-launch hook before resolving legacy status $expectedStatus', async ({ expectedStatus, blockReason }) => {
+    const id = await createSession(home as string);
+    await createMainAgent(id);
+    const handle = getLiveSessionById(server!.core.accessor, id)!
+      .accessor.get(IAgentLifecycleService)
+      .handleOf('main')!;
+    const loop = handle.accessor.get(IAgentLoopService);
+    const events = handle.accessor.get(IEventBus);
+    let releaseHook!: () => void;
+    const gate = new Promise<void>((resolve) => { releaseHook = resolve; });
+    let hookStarted = false;
+    const hook = loop.addLoopHook({
+      id: 'prompts-test-legacy-slow-hook',
+      point: 'turn.starting',
+      hook: async () => {
+        hookStarted = true;
+        await gate;
+        if (blockReason === undefined) return undefined;
+        return { type: 'blocked' as const, cause: { by: 'prompt', reason: blockReason } };
+      },
+    });
+    const promptId = `p_legacy_slow_${expectedStatus}`;
+    try {
+      const submitted = loop.submit({
+        role: 'user',
+        content: [{ type: 'text', text: `slow hook ${expectedStatus}` }],
+        attributes: { promptId, origin: { kind: 'user' } },
+      });
+      expect(submitted).toBeDefined();
+
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const statusPromise = waitForLegacyPromptStatus(loop, events, promptId, 'turn');
+      let resolvedStatus: string | undefined;
+      void statusPromise.then((status) => { resolvedStatus = status; });
+
+      for (let attempt = 0; attempt < 50 && !hookStarted; attempt += 1) {
+        await vi.advanceTimersByTimeAsync(10);
+      }
+      expect(hookStarted).toBe(true);
+
+      await vi.advanceTimersByTimeAsync(35_000);
+      expect(resolvedStatus).toBeUndefined();
+      vi.useRealTimers();
+
+      releaseHook();
+      await expect(statusPromise).resolves.toBe(expectedStatus);
+    } finally {
+      vi.useRealTimers();
+      releaseHook();
       hook.dispose();
     }
   });
@@ -637,13 +748,15 @@ describe('server-v2 /api/v1 prompts', () => {
     const started = new Promise<void>((resolve) => { markStarted = resolve; });
     const gate = new Promise<void>((resolve) => { releaseGate = resolve; });
     let armed = true;
-    const hook = loop.hooks.onWillBeginStep.register('prompts-test-steer', async (_ctx, next) => {
-      if (armed) {
+    const hook = loop.addLoopHook({
+      id: 'prompts-test-steer',
+      point: 'step.starting',
+      hook: async () => {
+        if (!armed) return;
         armed = false;
         markStarted();
         await gate;
-      }
-      await next();
+      },
     });
     try {
       await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
@@ -696,6 +809,125 @@ describe('server-v2 /api/v1 prompts', () => {
     expect(getLiveSessionById(server!.core.accessor, id)).not.toBe(handle);
   });
 
+  it.each([false, true])('answers an abort sent while the prompt is still being prepared at once and never queues the prompt (skills=%s)', async (withSkills) => {
+    const id = await createSession(home as string);
+    await createMainAgent(id);
+    const loop = getLiveSessionById(server!.core.accessor, id)!
+      .accessor.get(IAgentLifecycleService)
+      .handleOf('main')!
+      .accessor.get(IAgentLoopService);
+    let preparing: () => void = () => {};
+    const prepareStarted = new Promise<void>((started) => { preparing = started; });
+    let releasePrepare: () => void = () => {};
+    const prepareGate = new Promise<void>((release) => { releasePrepare = release; });
+    vi.spyOn(loop, 'setModel').mockImplementationOnce(async (model) => {
+      preparing();
+      await prepareGate;
+      return { model };
+    });
+
+    try {
+      const submitted = call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
+        content: [{ type: 'text', text: 'stopped while it is prepared' }],
+        model: 'example-model',
+        skills: withSkills ? [{ name: 'update-config' }] : undefined,
+        prompt_id: 'submission-early-stop',
+      });
+      await prepareStarted;
+      const aborted = await call<{ aborted: boolean }>('POST', `/api/v1/sessions/${id}/prompts/submission-early-stop:abort`);
+      expect(aborted.body.code).toBe(0);
+      expect(aborted.body.data).toEqual({ aborted: true });
+      releasePrepare();
+
+      const settled = await submitted;
+      expect(settled.body.code).toBe(0);
+      expect(settled.body.data).toMatchObject({ prompt_id: 'submission-early-stop', status: 'queued' });
+      expect(loop.promptSnapshot('submission-early-stop')).toBeUndefined();
+      expect(JSON.stringify(loop.history())).not.toContain('stopped while it is prepared');
+    } finally {
+      releasePrepare();
+    }
+  });
+
+  it('answers 40402 to an abort sent while a direct steer is still being prepared', async () => {
+    const id = await createSession(home as string);
+    await createMainAgent(id);
+    const loop = getLiveSessionById(server!.core.accessor, id)!
+      .accessor.get(IAgentLifecycleService)
+      .handleOf('main')!
+      .accessor.get(IAgentLoopService);
+    let preparing: () => void = () => {};
+    const prepareStarted = new Promise<void>((started) => { preparing = started; });
+    let releasePrepare: () => void = () => {};
+    const prepareGate = new Promise<void>((release) => { releasePrepare = release; });
+    vi.spyOn(loop, 'setModel').mockImplementationOnce(async (model) => {
+      preparing();
+      await prepareGate;
+      return { model };
+    });
+
+    try {
+      const steered = call<PromptItemWire>('POST', `/api/v1/sessions/${id}/steer`, {
+        content: [{ type: 'text', text: 'a steer that is not stoppable early' }],
+        model: 'example-model',
+        prompt_id: 'steer-early-stop',
+      });
+      await prepareStarted;
+      const aborted = await call('POST', `/api/v1/sessions/${id}/prompts/steer-early-stop:abort`);
+      expect(aborted.body.code).toBe(40402);
+      releasePrepare();
+      expect((await steered).body.code).toBe(0);
+      loop.cancel();
+    } finally {
+      releasePrepare();
+    }
+  });
+
+  it('keeps a stop that arrives while a stale session reloads, and never queues the resubmitted prompt with a skill', async () => {
+    const id = await createSession(home as string);
+    await createMainAgent(id);
+    const handle = getLiveSessionById(server!.core.accessor, id)!;
+    const staleSkill = handle.accessor
+      .get(IAgentLifecycleService)
+      .handleOf('main')!
+      .accessor.get(IAgentSkillService);
+    vi.spyOn(staleSkill, 'promptWithSkills').mockRejectedValueOnce(new Error2(ErrorCodes.SESSION_STALE, 'stale'));
+    const sessions = server!.core.accessor.get(ISessionManager);
+    const close = sessions.close.bind(sessions);
+    let reloading: () => void = () => {};
+    const reloadStarted = new Promise<void>((started) => { reloading = started; });
+    let releaseReload: () => void = () => {};
+    const reloadGate = new Promise<void>((release) => { releaseReload = release; });
+    const closeSpy = vi.spyOn(sessions, 'close').mockImplementationOnce(async (sessionId) => {
+      reloading();
+      await reloadGate;
+      return close(sessionId);
+    });
+
+    try {
+      const submitted = call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
+        content: [{ type: 'text', text: 'stopped while the session reloads' }],
+        skills: [{ name: 'update-config' }],
+        prompt_id: 'submission-stale-stop',
+      });
+      await reloadStarted;
+      const aborted = await call<{ aborted: boolean }>('POST', `/api/v1/sessions/${id}/prompts/submission-stale-stop:abort`);
+      releaseReload();
+
+      expect(aborted.body.code).toBe(0);
+      expect(aborted.body.data).toEqual({ aborted: true });
+      expect((await submitted).body.code).toBe(0);
+      const reloaded = getLiveSessionById(server!.core.accessor, id)!;
+      expect(reloaded).not.toBe(handle);
+      const loop = reloaded.accessor.get(IAgentLifecycleService).handleOf('main')!.accessor.get(IAgentLoopService);
+      expect(loop.promptSnapshot('submission-stale-stop')).toBeUndefined();
+      expect(JSON.stringify(loop.history())).not.toContain('stopped while the session reloads');
+    } finally {
+      releaseReload();
+      closeSpy.mockRestore();
+    }
+  });
+
   it.each([false, true])('preserves client metadata through submission and cold resume (skills=%s)', async (withSkills) => {
     const id = await createSession(home as string);
     await createMainAgent(id);
@@ -730,7 +962,7 @@ describe('server-v2 /api/v1 prompts', () => {
     expect(opener).toMatchObject({ type: 'user_message', origin: { kind: 'user' }, metadata });
   });
 
-  it('updates session metadata for a bundled prompt routed to a non-main agent', async () => {
+  it('keeps session metadata unchanged for a bundled prompt routed to a non-main agent', async () => {
     const id = await createSession(home as string);
     await createMainAgent(id);
 
@@ -744,13 +976,17 @@ describe('server-v2 /api/v1 prompts', () => {
     const submitted = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
       content: [{ type: 'text', text: 'bundled side question' }],
       agent_id: child.agentId,
+      prompt_id: 'side-question',
       skills: [{ name: 'update-config' }],
     });
     expect(submitted.body.code).toBe(0);
+    const childLoop = lifecycle.handleOf(child.agentId)!.accessor.get(IAgentLoopService);
+    await vi.waitFor(() => expect(['completed', 'failed']).toContain(childLoop.promptSnapshot('side-question')?.state));
+    expect(childLoop.history().some((message) => JSON.stringify(message.content).includes('bundled side question'))).toBe(true);
 
-    expect((await session.accessor.get(ISessionMetadata).read()).lastPrompt).toBe(
-      'bundled side question',
-    );
+    const meta = await session.accessor.get(ISessionMetadata).read();
+    expect(meta.lastPrompt).toBeUndefined();
+    expect(meta.title).toBeUndefined();
   });
 
   it('rejects a reused prompt_id live and after cold resume without changing metadata', async () => {
@@ -784,6 +1020,38 @@ describe('server-v2 /api/v1 prompts', () => {
     expect((await resumed!.accessor.get(ISessionMetadata).read()).lastPrompt).toBe('first prompt');
   });
 
+  it('accepts a prompt body larger than the default 1 MiB request limit', async () => {
+    const id = await createSession(home as string);
+    await createMainAgent(id);
+    await setSessionModel(id, 'stub');
+
+    const submitted = await call<{ prompt_id: string }>('PUT', `/api/v1/sessions/${id}/prompts/large-body`, {
+      content: [{ type: 'text', text: '长文本'.repeat(250_000) }],
+    });
+
+    expect(submitted.body.code).toBe(0);
+    expect(submitted.body.data.prompt_id).toBe('large-body');
+  });
+
+  it.each([
+    ['a declared Content-Length', (body: string) => body],
+    ['a chunked upload', (body: string) => new Blob([body]).stream()],
+  ])('answers an oversized prompt sent with %s with a readable error instead of a reset', async (_label, toBody) => {
+    const id = await createSession(home as string);
+    const body = JSON.stringify({ content: [{ type: 'text', text: '长'.repeat(3 * 1024 * 1024) }] });
+
+    const res = await fetch(`${base}/api/v1/sessions/${id}/prompts/too-large`, {
+      method: 'PUT',
+      headers: authHeaders(server as RunningServer, { 'content-type': 'application/json' }),
+      body: toBody(body),
+      duplex: 'half',
+    } as never);
+    const envelope = (await res.json()) as Envelope<null>;
+
+    expect(envelope.code).toBe(ErrorCode.REQUEST_BODY_TOO_LARGE);
+    expect(envelope.details).toEqual({ limit_bytes: 8 * 1024 * 1024 });
+  });
+
   it('answers a resubmission with the same prompt_id and request with the first result', async () => {
     const id = await createSession(home as string);
     await createMainAgent(id);
@@ -802,7 +1070,9 @@ describe('server-v2 /api/v1 prompts', () => {
     const session = getLiveSessionById(server!.core.accessor, id)!;
     const agent = session.accessor.get(IAgentLifecycleService).handleOf('main')!;
     const loop = agent.accessor.get(IAgentLoopService);
-    await loop.promptHandle('submission-2')!.launched;
+    await vi.waitFor(() => {
+      expect(typeof loop.promptSnapshot('submission-2')?.turnId).toBe('number');
+    });
     await agent.accessor.get(IEventDispatcher).flush();
     const turns = await call<{ turns: { items: { type: string }[] }[] }>('GET', `/api/v1/sessions/${id}/agents/main/turns`);
     expect(turns.body.data.turns.flatMap((turn) => turn.items).filter((item) => item.type === 'user_message')).toHaveLength(1);
@@ -878,28 +1148,38 @@ describe('server-v2 /api/v1 prompts', () => {
   });
 
   it('cleans bundled staging through the settlement tracker', async () => {
-    const handlers: Array<(event: { type: string; promptId?: string; promptIds?: string[]; activePromptId?: string }) => void> = [];
+    const handlers: Array<(event: unknown) => void> = [];
     const events = {
-      subscribe(
-        handler: (event: { type: string; promptId?: string; promptIds?: string[]; activePromptId?: string }) => void,
-      ) {
+      subscribe(handler: (event: unknown) => void) {
         handlers.push(handler);
         return { dispose: vi.fn() };
       },
     };
+    const core = (event: LoopEmitted) => new CoreLoopEvent({ agentId: 'main', event });
+    const turnEnded = (turnId: number, promptIds: string[]): LoopEmitted => ({
+      type: 'turn.ended',
+      turnId,
+      promptIds,
+      outcome: { type: 'done' },
+    });
 
     const discard = vi.fn();
     const tracker = watchPromptSettlements(events as never);
     tracker.settle('msg_1', discard);
-    handlers[0]!({ type: 'prompt.completed', promptId: 'msg_other' });
-    handlers[0]!({ type: 'turn.started' });
+    handlers[0]!(core(turnEnded(0, ['msg_other'])));
+    handlers[0]!(core({ type: 'turn.started', turnId: 1, trigger: 'normal', promptId: 'msg_1', promptIds: ['msg_1'] }));
     expect(discard).not.toHaveBeenCalled();
-    handlers[0]!({ type: 'prompt.completed', promptId: 'msg_1' });
+    handlers[0]!(core(turnEnded(1, ['msg_1'])));
     expect(discard).toHaveBeenCalledTimes(1);
 
     const blockedDiscard = vi.fn();
     const blockedTracker = watchPromptSettlements(events as never);
-    handlers[1]!({ type: 'prompt.completed', promptId: 'msg_blocked' });
+    handlers[1]!(core({
+      type: 'turn.ended',
+      turnId: 2,
+      promptIds: ['msg_blocked'],
+      outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked' } },
+    }));
     blockedTracker.settle('msg_blocked', blockedDiscard);
     expect(blockedDiscard).toHaveBeenCalledTimes(1);
 
@@ -908,22 +1188,42 @@ describe('server-v2 /api/v1 prompts', () => {
     steeredTracker.settle('msg_3', steered);
     handlers[2]!({ type: 'prompt.steered', promptIds: ['msg_3'], activePromptId: 'msg_parent' });
     expect(steered).not.toHaveBeenCalled();
-    handlers[2]!({ type: 'prompt.completed', promptId: 'msg_other' });
+    handlers[2]!(core(turnEnded(3, ['msg_other'])));
     expect(steered).not.toHaveBeenCalled();
-    handlers[2]!({ type: 'prompt.completed', promptId: 'msg_parent' });
+    handlers[2]!(core(turnEnded(4, ['msg_parent'])));
     expect(steered).toHaveBeenCalledTimes(1);
+
+    const injected = vi.fn();
+    const injectedTracker = watchPromptSettlements(events as never);
+    injectedTracker.settle('msg_6', injected);
+    handlers[3]!(core({
+      type: 'message.appended',
+      turnId: 5,
+      source: 'notify',
+      promptId: 'msg_6',
+      message: { role: 'user', content: [{ type: 'text', text: 'steer' }], attributes: { promptId: 'msg_6' } },
+    }));
+    expect(injected).not.toHaveBeenCalled();
+    handlers[3]!(core(turnEnded(5, ['msg_parent'])));
+    expect(injected).toHaveBeenCalledTimes(1);
 
     const aborted = vi.fn();
     const abortedTracker = watchPromptSettlements(events as never);
     abortedTracker.settle('msg_4', aborted);
-    handlers[3]!({ type: 'prompt.aborted', promptId: 'msg_4' });
+    handlers[4]!({ type: 'prompt.aborted', promptId: 'msg_4' });
     expect(aborted).toHaveBeenCalledTimes(1);
+
+    const canceled = vi.fn();
+    const canceledTracker = watchPromptSettlements(events as never);
+    canceledTracker.settle('msg_7', canceled);
+    handlers[5]!(core({ type: 'prompt.canceled', promptId: 'msg_7', canceled: true }));
+    expect(canceled).toHaveBeenCalledTimes(1);
 
     const rejected = vi.fn();
     const rejectedTracker = watchPromptSettlements(events as never);
     rejectedTracker.settle('msg_5', rejected);
     rejectedTracker.dispose();
-    handlers[4]!({ type: 'prompt.completed', promptId: 'msg_5' });
+    handlers[6]!(core(turnEnded(6, ['msg_5'])));
     expect(rejected).not.toHaveBeenCalled();
   });
 
@@ -1025,7 +1325,7 @@ describe('server-v2 /api/v1 prompts', () => {
     await expectSessionMedia(server!, id, `${uploaded.data.id}.mp4`, videoBytes);
   });
 
-  it('carries a compressed uploaded image into the prompt as an internal kimi-file reference', async () => {
+  it('carries an oversized uploaded image into the prompt as a lossless session media reference', async () => {
     const id = await createSession(home as string);
     await createMainAgent(id);
     const bigPng = solidPng(3600, 1800);
@@ -1038,80 +1338,56 @@ describe('server-v2 /api/v1 prompts', () => {
     expect(submitted.body.code).toBe(0);
 
     const content = submitted.body.data.content as Array<Record<string, unknown>>;
-    expect(content).toHaveLength(2);
-    const caption = content[0] as { type: string; text: string };
-    expect(caption.type).toBe('text');
-    expect(caption.text).toContain('Image compressed');
-    expect(caption.text).toContain('3600x1800');
-    const pathMatch = /saved at "([^"]+)"/.exec(caption.text);
-    expect(pathMatch).not.toBeNull();
-    expect(pathMatch![1]!).toContain('/media-originals/');
-    expect(await readFile(pathMatch![1]!)).toEqual(bigPng);
+    expect(content).toEqual([
+      { type: 'image', source: { kind: 'session_media', file_id: uploaded.id }, name: 'big.png' },
+    ]);
 
-    const image = content[1] as { type: string; source: { kind: string; file_id: string } };
-    expect(image.type).toBe('image');
-    expect(image.source.kind).toBe('session_media');
-    const finalFileId = image.source.file_id;
-    expect(finalFileId).not.toBe(uploaded.id);
-
-    const mediaPath = join(sessionMediaDir(server!, id), `${finalFileId}.png`);
-    expect(pngDimensions(await readFileEventually(mediaPath))).toEqual({ width: 2000, height: 1000 });
-    expect(JSON.stringify(content)).not.toContain(mediaPath);
-
-    const original = await server!.core.accessor.get(IFileService).get(uploaded.id);
-    expect(original.meta.size).toBe(bigPng.length);
-
-    const files = server!.core.accessor.get(IFileService);
-    await vi.waitFor(async () => {
-      const result = await files.get(finalFileId).catch((error: unknown) => error);
-      expect(result).toMatchObject({ code: 'file.not_found' });
-    });
-
+    const mediaPath = join(sessionMediaDir(server!, id), `${uploaded.id}.png`);
+    expect(await readFileEventually(mediaPath)).toEqual(bigPng);
+    expect(pngDimensions(await readFile(mediaPath))).toEqual({ width: 3600, height: 1800 });
+    expect(JSON.stringify(normalize(content, { paths: { '<session-media>': mediaPath } }))).not.toContain('<session-media>');
     expect(JSON.stringify(content)).not.toContain('kimi-file://');
 
     const session = getLiveSessionById(server!.core.accessor, id);
-    const main = session!.accessor.get(IAgentLifecycleService).handleOf('main')!;
-    const memory = main.accessor.get(IAgentLoopService).history();
-    const promptMessage = memory.find((m) => m.origin?.kind === 'user');
-    const captionPart = promptMessage?.content[0];
-    expect(captionPart?.type).toBe('text');
-    expect((captionPart as { type: 'text'; text: string }).text).toContain('Image compressed');
+    const originalsDir = join(session!.accessor.get(ISessionContext).sessionDir, 'media-originals');
+    await expect(readdir(originalsDir)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
-  it('rolls back a compressed upload when a later prompt part fails to resolve', async () => {
+  it('rolls back a staged prompt image when a later prompt part fails to resolve', async () => {
     const id = await createSession(home as string);
     await createMainAgent(id);
-    const first = await uploadFile(solidPng(3600, 1800), 'image/png', 'big.png');
     const second = await uploadFile(solidPng(10, 10), 'image/png', 'small.png');
     const files = server!.core.accessor.get(IFileService);
     const originalGet = files.get.bind(files);
     const originalSave = files.save.bind(files);
-    let secondGets = 0;
-    let compressedFileId: string | undefined;
+    let stagedFileId: string | undefined;
     const getSpy = vi.spyOn(files, 'get').mockImplementation(async (fileId) => {
-      if (fileId === second.id && ++secondGets === 2) {
+      if (stagedFileId !== undefined && fileId === second.id) {
         throw new Error('injected second-part failure');
       }
       return originalGet(fileId);
     });
     const saveSpy = vi.spyOn(files, 'save').mockImplementation(async (...args) => {
       const saved = await originalSave(...args);
-      compressedFileId = saved.id;
+      stagedFileId = saved.id;
       return saved;
     });
 
     try {
       const submitted = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
         content: [
-          { type: 'image', source: { kind: 'file', file_id: first.id } },
+          {
+            type: 'image',
+            source: { kind: 'base64', media_type: 'image/png', data: solidPng(3600, 1800).toString('base64') },
+          },
           { type: 'image', source: { kind: 'file', file_id: second.id } },
         ],
       });
 
       expect(submitted.body.code).not.toBe(0);
-      expect(compressedFileId).toBeDefined();
-      if (compressedFileId === undefined) throw new Error('expected a compressed upload');
-      await expect(originalGet(compressedFileId)).rejects.toMatchObject({
+      expect(stagedFileId).toBeDefined();
+      if (stagedFileId === undefined) throw new Error('expected a staged upload');
+      await expect(originalGet(stagedFileId)).rejects.toMatchObject({
         code: 'file.not_found',
       });
     } finally {
@@ -1137,7 +1413,7 @@ describe('server-v2 /api/v1 prompts', () => {
     ]);
 
     const mediaPath = await expectSessionMedia(server!, id, `${uploaded.id}.png`, smallPng);
-    expect(JSON.stringify(content)).not.toContain(mediaPath);
+    expect(JSON.stringify(normalize(content, { paths: { '<session-media>': mediaPath } }))).not.toContain('<session-media>');
 
     expect(JSON.stringify(content)).not.toContain('kimi-file://');
   });
@@ -1228,7 +1504,7 @@ describe('server-v2 /api/v1 prompts', () => {
     }
   });
 
-  it('compresses inline base64 image prompts into session media-originals', async () => {
+  it('stores inline base64 image prompts losslessly in session media', async () => {
     const id = await createSession(home as string);
     await createMainAgent(id);
     const bigPng = solidPng(3600, 1800);
@@ -1248,23 +1524,39 @@ describe('server-v2 /api/v1 prompts', () => {
     expect(submitted.body.code).toBe(0);
 
     const content = submitted.body.data.content as PromptContentPart[];
-    expect(content).toHaveLength(2);
-    const caption = content[0];
-    if (caption?.type !== 'text') throw new Error('expected compression caption');
-    const pathMatch = /saved at "([^"]+)"/.exec(caption.text);
-    expect(pathMatch).not.toBeNull();
-    expect(pathMatch![1]!).toContain('/media-originals/');
-    expect((await realpath(pathMatch![1]!)).startsWith(await realpath(home as string))).toBe(true);
-    expect(await readFile(pathMatch![1]!)).toEqual(bigPng);
-
-    const image = content[1];
-    if (image?.type !== 'image' || image.source.kind !== 'base64') {
-      throw new Error('expected resolved base64 image');
+    expect(content).toHaveLength(1);
+    const image = content[0];
+    if (image?.type !== 'image' || image.source.kind !== 'session_media') {
+      throw new Error('expected session media image');
     }
-    expect(pngDimensions(Buffer.from(image.source.data, 'base64'))).toEqual({
-      width: 2000,
-      height: 1000,
+    const mediaPath = join(sessionMediaDir(server!, id), `${image.source.file_id}.png`);
+    expect(await readFileEventually(mediaPath)).toEqual(bigPng);
+    expect(pngDimensions(await readFile(mediaPath))).toEqual({ width: 3600, height: 1800 });
+  });
+
+  it('keeps the original prompt image in session media even when [image] max_edge_px is smaller', async () => {
+    await writeConfigToml(home as string, `${PROMPT_TOML}\n[image]\nmax_edge_px = 1200\n`);
+    await (server as RunningServer).core.accessor.get(IConfigService).reload();
+    const id = await createSession(home as string);
+    await createMainAgent(id);
+    const bigPng = solidPng(3600, 1800);
+
+    const submitted = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
+      content: [
+        {
+          type: 'image',
+          source: { kind: 'base64', media_type: 'image/png', data: bigPng.toString('base64') },
+        },
+      ],
     });
+    expect(submitted.body.code).toBe(0);
+
+    const image = (submitted.body.data.content as PromptContentPart[])[0];
+    if (image?.type !== 'image' || image.source.kind !== 'session_media') {
+      throw new Error('expected session media image');
+    }
+    const mediaPath = join(sessionMediaDir(server!, id), `${image.source.file_id}.png`);
+    expect(await readFileEventually(mediaPath)).toEqual(bigPng);
   });
 
   function avifBytes(): Buffer {
@@ -1502,7 +1794,7 @@ describe('server-v2 /api/v1 prompts', () => {
     expect(notice?.text).toContain('application/pdf');
     expect(notice?.text).toContain(`${pdfBytes.length} bytes`);
     const attachedPath = attachedPathFrom(notice?.text ?? '');
-    expect(attachedPath).toContain('/attachments/');
+    expect(attachedPath).toContain(`${sep}attachments${sep}`);
     expect(attachedPath.endsWith(`${uploaded.id}-report.pdf`)).toBe(true);
     expect((await realpath(attachedPath)).startsWith(await realpath(home as string))).toBe(true);
     expect(await readFile(attachedPath)).toEqual(pdfBytes);
@@ -1527,7 +1819,7 @@ describe('server-v2 /api/v1 prompts', () => {
     expect(notice?.text).toContain('"vector.svg"');
     expect(notice?.text).toContain('image/svg+xml');
     const attachedPath = attachedPathFrom(notice?.text ?? '');
-    expect(attachedPath).toContain('/attachments/');
+    expect(attachedPath).toContain(`${sep}attachments${sep}`);
     expect(attachedPath.endsWith(`${uploaded.id}-vector.svg`)).toBe(true);
     expect(await readFile(attachedPath)).toEqual(svgBytes);
   });
@@ -1560,7 +1852,7 @@ describe('server-v2 /api/v1 prompts', () => {
     expect(notice?.text).toContain('"scan.avif"');
     expect(notice?.text).toContain('image/avif');
     const attachedPath = attachedPathFrom(notice?.text ?? '');
-    expect(attachedPath).toContain('/attachments/');
+    expect(attachedPath).toContain(`${sep}attachments${sep}`);
     expect(attachedPath.endsWith('-scan.avif')).toBe(true);
     expect(await readFile(attachedPath)).toEqual(data);
   });
@@ -1581,7 +1873,7 @@ describe('server-v2 /api/v1 prompts', () => {
     const content = submitted.body.data.content as Array<{ type: string; text?: string }>;
     expect(content).toHaveLength(1);
     const attachedPath = attachedPathFrom(content[0]?.text ?? '');
-    expect(dirname(attachedPath).endsWith('/attachments')).toBe(true);
+    expect(dirname(attachedPath).endsWith(`${sep}attachments`)).toBe(true);
     expect((await realpath(attachedPath)).startsWith(await realpath(home as string))).toBe(true);
     expect(await readFile(attachedPath)).toEqual(scriptBytes);
   });
@@ -1707,7 +1999,7 @@ describe('server-v2 /api/v1 prompts', () => {
       const instance = server!.core.accessor.get(IProjectInstanceManager).get(workspaceId);
       const fake = new FakeEnvironment(
         { environmentId: 'fake-remote', generation: 'fake-generation' },
-        { capabilities: ['fs'] },
+        { capabilities: ['fs'], pathClass: process.platform === 'win32' ? 'win32' : 'posix' },
       );
       server!.core.accessor.get(IEnvironmentService).register(Object.assign(fake, {
         fs: new HostFileSystem(),
@@ -1745,7 +2037,7 @@ describe('server-v2 /api/v1 prompts', () => {
       attach: async (host) => {
         const fake = new FakeEnvironment(
           { environmentId: 'remote-test', generation: 'remote-generation' },
-          { capabilities: ['fs', 'process'] },
+          { capabilities: ['fs', 'process'], pathClass: process.platform === 'win32' ? 'win32' : 'posix' },
         );
         const environment = Object.assign(fake, {
           fs: new HostFileSystem(),
@@ -1756,18 +2048,20 @@ describe('server-v2 /api/v1 prompts', () => {
         return { dispose: () => registration.remove() };
       },
     });
-    const created = await call<{ id: string }>('POST', '/api/v1/sessions', {
-      metadata: { cwd: remoteRoot },
-      environment_id: 'remote-test',
-      environment_cwd: remoteRoot,
-    });
-    if (created.body.code !== 0) {
+    let handle;
+    try {
+      handle = await server!.core.accessor.get(ISessionManager).create({
+        workDir: remoteRoot,
+        environmentId: 'remote-test',
+        environmentCwd: remoteRoot,
+      });
+    } catch (error) {
       await provider.dispose();
       await rm(remoteRoot, { recursive: true, force: true });
+      throw error;
     }
-    expect(created.body.code).toBe(0);
     return {
-      id: created.body.data.id,
+      id: handle.accessor.get(ISessionContext).sessionId,
       remoteTempDir,
       dispose: async () => {
         await provider.dispose();
@@ -1903,13 +2197,13 @@ describe('server-v2 /api/v1 prompts', () => {
       expect(image.source.kind).toBe('session_media');
       await expectSessionMedia(server!, id, `${image.source.file_id}.png`, smallPng);
       expect(JSON.stringify(content)).not.toContain('kimi-file://');
-      expect(JSON.stringify(content)).not.toContain(sourcePath);
+      expect(JSON.stringify(normalize(content, { paths: { '<source>': sourcePath } }))).not.toContain('<source>');
     } finally {
       await rm(outside, { recursive: true, force: true });
     }
   });
 
-  it('compresses a server-local image by path and captions the original path', async () => {
+  it('stores a server-local image by path losslessly in session media', async () => {
     const id = await createSession(home as string);
     await createMainAgent(id);
     const outside = await mkdtemp(join(tmpdir(), 'kimi-attach-big-'));
@@ -1924,18 +2218,13 @@ describe('server-v2 /api/v1 prompts', () => {
       expect(submitted.body.code).toBe(0);
 
       const content = submitted.body.data.content as Array<Record<string, unknown>>;
-      expect(content).toHaveLength(2);
-      const caption = content[0] as { type: string; text: string };
-      expect(caption.type).toBe('text');
-      expect(caption.text).toContain('Image compressed');
-      expect(caption.text).toContain(`saved at "${sourcePath}"`);
-      expect(await readFile(sourcePath)).toEqual(bigPng);
-
-      const image = content[1] as { type: string; source: { kind: string; file_id: string } };
+      expect(content).toHaveLength(1);
+      const image = content[0] as { type: string; source: { kind: string; file_id: string } };
       expect(image.type).toBe('image');
       expect(image.source.kind).toBe('session_media');
       const mediaPath = join(sessionMediaDir(server!, id), `${image.source.file_id}.png`);
-      expect(pngDimensions(await readFileEventually(mediaPath))).toEqual({ width: 2000, height: 1000 });
+      expect(await readFileEventually(mediaPath)).toEqual(bigPng);
+      expect(pngDimensions(await readFile(mediaPath))).toEqual({ width: 3600, height: 1800 });
 
       const session = getLiveSessionById(server!.core.accessor, id);
       const originalsDir = join(session!.accessor.get(ISessionContext).sessionDir, 'media-originals');
@@ -2009,7 +2298,9 @@ describe('server-v2 /api/v1 prompts', () => {
       const session = getLiveSessionById(server!.core.accessor, id)!;
       const agent = session.accessor.get(IAgentLifecycleService).handleOf('main')!;
       const loop = agent.accessor.get(IAgentLoopService);
-      await loop.promptHandle(promptId)!.completion;
+      await vi.waitFor(() => {
+        expect(['completed', 'failed', 'cancelled', 'blocked']).toContain(loop.promptSnapshot(promptId)?.state);
+      });
 
       const aborted = await call<{ aborted: boolean }>(
         'POST',

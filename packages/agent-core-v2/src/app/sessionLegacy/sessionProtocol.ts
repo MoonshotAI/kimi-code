@@ -1,71 +1,58 @@
-import { z } from 'zod';
-
-import { isoDateTimeSchema } from '#/_base/utils/isoDateTime';
 import type { SessionPendingInteraction, SessionTurnOutcome } from '#/session/sessionActivity/sessionActivity';
 
-export const sessionWarningSchema = z.object({
-  code: z.string(),
-  message: z.string(),
-  severity: z.enum(['info', 'warning', 'error']),
-});
-export type SessionWarning = z.infer<typeof sessionWarningSchema>;
+export interface SessionWarning {
+  code: string;
+  message: string;
+  severity: 'info' | 'warning' | 'error';
+}
 
-export const sessionWarningsResponseSchema = z.object({
-  warnings: z.array(sessionWarningSchema),
-});
-export type SessionWarningsResponse = z.infer<typeof sessionWarningsResponseSchema>;
+export interface SessionWarningsResponse {
+  warnings: SessionWarning[];
+}
 
-export const promptThinkingSchema = z.string().min(1);
-export type PromptThinking = z.infer<typeof promptThinkingSchema>;
+export type PromptThinking = string;
 
-export const promptPermissionModeSchema = z.enum(['manual', 'yolo', 'auto']);
-export type PromptPermissionMode = z.infer<typeof promptPermissionModeSchema>;
+export type PromptPermissionMode = 'manual' | 'yolo' | 'auto';
 
-export const sessionMetadataSchema = z
-  .object({
-    cwd: z.string().min(1).meta({ deprecated: true }),
-  })
-  .catchall(z.unknown());
-export type SessionMetadata = z.infer<typeof sessionMetadataSchema>;
+export type SessionMetadata = {
+  cwd: string;
+} & {
+  [key: string]: unknown;
+};
 
-export const sessionAgentConfigSchema = z.object({
-  model: z.string(),
-  thinking: promptThinkingSchema.optional(),
-  permission_mode: promptPermissionModeSchema.optional(),
-  plan_mode: z.boolean().optional(),
-  swarm_mode: z.boolean().optional(),
-  tower_mode: z.boolean().optional(),
-  tower_base: z.string().min(1).optional(),
-  goal_objective: z.string().optional(),
-  goal_control: z.enum(['pause', 'resume', 'cancel', 'edit']).optional(),
-});
-export type SessionAgentConfig = z.infer<typeof sessionAgentConfigSchema>;
+export interface SessionAgentConfig {
+  model: string;
+  thinking?: PromptThinking;
+  permission_mode?: PromptPermissionMode;
+  plan_mode?: boolean;
+  swarm_mode?: boolean;
+  tower_mode?: boolean;
+  tower_base?: string;
+  goal_objective?: string;
+  goal_control?: 'pause' | 'resume' | 'cancel' | 'edit';
+}
 
-export const sessionAgentConfigPartialSchema = sessionAgentConfigSchema.partial();
-export type SessionAgentConfigPartial = z.infer<typeof sessionAgentConfigPartialSchema>;
+export type SessionAgentConfigPartial = Partial<SessionAgentConfig>;
 
-export const permissionRuleMatcherSchema = z.object({
-  kind: z.enum(['command_prefix', 'path_glob', 'exact_input', 'always']),
-  value: z.string().optional(),
-});
-export type PermissionRuleMatcher = z.infer<typeof permissionRuleMatcherSchema>;
+export interface PermissionRuleMatcher {
+  kind: 'command_prefix' | 'path_glob' | 'exact_input' | 'always';
+  value?: string;
+}
 
-export const permissionRuleSchema = z.object({
-  id: z.string().min(1),
-  tool_name: z.string().min(1),
-  matcher: permissionRuleMatcherSchema.optional(),
-  decision: z.literal('approved'),
-  created_at: isoDateTimeSchema,
-  created_by: z.enum(['user', 'agent']),
-});
-export type PermissionRule = z.infer<typeof permissionRuleSchema>;
+export interface PermissionRule {
+  id: string;
+  tool_name: string;
+  matcher?: PermissionRuleMatcher;
+  decision: 'approved';
+  created_at: string;
+  created_by: 'user' | 'agent';
+}
 
-export const updateSessionProfileRequestSchema = z.object({
-  title: z.string().min(1).optional(),
-  metadata: sessionMetadataSchema.partial().optional(),
-  agent_config: sessionAgentConfigPartialSchema.optional(),
-});
-export type UpdateSessionProfileRequest = z.infer<typeof updateSessionProfileRequestSchema>;
+export interface UpdateSessionProfileRequest {
+  title?: string;
+  metadata?: Partial<SessionMetadata>;
+  agent_config?: SessionAgentConfigPartial;
+}
 
 export interface SessionUsage {
   input_tokens: number;

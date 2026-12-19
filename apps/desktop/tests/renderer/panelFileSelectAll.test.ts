@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { computed, createApp, h, nextTick, ref, type App, type ComponentPublicInstance } from 'vue';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { useSidebarTabs } from '@moonshot-ai/app-core/composables';
 import { ModelDisplayKey, noopProductTracker, setProductTracker, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
@@ -17,6 +17,7 @@ import compactionPanelSource from '../../../../packages/app-components/src/chat/
 import turnDiffPanelSource from '../../../../packages/app-components/src/chat/TurnDiffPanel.vue?raw';
 import diffViewSource from '../../../../packages/app-components/src/chat/DiffView.vue?raw';
 import chatPaneSource from '../../../../packages/app-components/src/chat/ChatPane.vue?raw';
+import turnFailedCardSource from '../../../../packages/app-components/src/chat/TurnFailedCard.vue?raw';
 import workingIndicatorSource from '../../../../packages/app-components/src/chat/WorkingIndicator.vue?raw';
 
 const mocks = vi.hoisted(() => ({
@@ -124,11 +125,8 @@ function mountWorkspace(renderPanel?: () => ReturnType<typeof h>): void {
     loadingMoreMessages: ref(false),
     historyWindowState: ref({ startIndex: 0, totalCount: 1 }),
     sessionPlans: ref([]),
-    workspacesView: ref([]),
-    activeWorkspaceId: ref('ws-1'),
     draftEntry: ref('workspace'),
     draftEntryNonce: ref(0),
-    visibleWorkspace: ref(null),
     status,
     activeTurnError: ref(null),
     activeTurnRetry: ref(null),
@@ -196,15 +194,11 @@ function pressSelectAll(target: EventTarget): KeyboardEvent {
 }
 
 beforeAll(() => {
-  vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
   useSidebarTabs().setSidebarTabs(true);
 });
 
-afterAll(() => {
-  vi.unstubAllGlobals();
-});
-
 beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   setProductTracker(noopProductTracker);
   setApplePlatform(false);
@@ -489,7 +483,7 @@ describe('select-all scope contracts', () => {
     expect(workingIndicatorSource).toMatch(/\.working-indicator\s*\{[^}]*user-select: none;/);
     expect(chatPaneSource).toMatch(/\.sending-placeholder\s*\{[^}]*user-select: none;/);
     expect(chatPaneSource).toMatch(/\.compact-divider\s*\{[^}]*user-select: none;/);
-    expect(chatPaneSource).toMatch(/\.turn-failed\s*:deep\(\.ui-button\)\s*\{[^}]*user-select: none;/);
+    expect(turnFailedCardSource).toMatch(/\.turn-failed\s*:deep\(\.ui-button\)\s*\{[^}]*user-select: none;/);
     expect(chatPaneSource).toMatch(/\.q-head\s*\{[^}]*user-select: none;/);
     expect(chatPaneSource).toMatch(/\.q-send\s*\{[^}]*user-select: none;/);
     expect(chatPaneSource).toMatch(/\.q-grip\s*\{[^}]*user-select: none;/);

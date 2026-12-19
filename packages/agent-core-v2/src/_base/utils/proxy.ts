@@ -1,8 +1,12 @@
+import type { Socket } from 'node:net';
+import type { ConnectionOptions } from 'node:tls';
 import {
   Agent,
   buildConnector,
+  Client,
   type Dispatcher,
   EnvHttpProxyAgent,
+  getGlobalDispatcher,
   setGlobalDispatcher as undiciSetGlobalDispatcher,
 } from 'undici';
 import { SocksClient } from 'socks';
@@ -145,8 +149,51 @@ export interface ProxyAgentFactories {
   readonly makeSocksAgent: (options: { proxy: SocksProxyConfig; noProxy: string }) => Dispatcher;
 }
 
-const defaultMakeHttpAgent: ProxyAgentFactories['makeHttpAgent'] = ({ httpProxy, httpsProxy, noProxy }) =>
-  new EnvHttpProxyAgent({ httpProxy, httpsProxy, noProxy });
+const proxyUsageListeners = new WeakMap<Dispatcher, Set<() => void>>();
+
+function markProxyUsed(dispatcher: Dispatcher): void {
+  const listeners = proxyUsageListeners.get(dispatcher);
+  if (listeners === undefined) return;
+  for (const listener of listeners) listener();
+}
+
+export function onDispatcherProxyUsed(dispatcher: Dispatcher, listener: () => void): () => void {
+  let listeners = proxyUsageListeners.get(dispatcher);
+  if (listeners === undefined) {
+    listeners = new Set();
+    proxyUsageListeners.set(dispatcher, listeners);
+  }
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function onGlobalProxyUsed(listener: () => void): () => void {
+  return onDispatcherProxyUsed(getGlobalDispatcher(), listener);
+}
+
+function bypassOrigin(
+  bypass: (host: string, port?: number | string) => boolean,
+  origin: string | URL,
+): boolean {
+  const url = new URL(origin);
+  const port = Number(url.port) || (url.protocol === 'https:' ? 443 : 80);
+  return bypass(url.hostname, port);
+}
+
+const defaultMakeHttpAgent: ProxyAgentFactories['makeHttpAgent'] = ({ httpProxy, httpsProxy, noProxy }) => {
+  const agent = new EnvHttpProxyAgent({ httpProxy, httpsProxy, noProxy });
+  const bypass = makeNoProxyMatcher(noProxy);
+  const dispatch = agent.dispatch.bind(agent);
+  agent.dispatch = (options, handler) => {
+    if (options.origin !== undefined && !bypassOrigin(bypass, options.origin)) {
+      markProxyUsed(agent);
+    }
+    return dispatch(options, handler);
+  };
+  return agent;
+};
 
 const defaultMakeSocksAgent: ProxyAgentFactories['makeSocksAgent'] = ({ proxy, noProxy }) => {
   const directConnect = buildConnector({});
@@ -165,6 +212,7 @@ const defaultMakeSocksAgent: ProxyAgentFactories['makeSocksAgent'] = ({ proxy, n
           command: 'connect',
           destination: { host: options.hostname, port },
         });
+        markProxyUsed(agent);
         if (isTls) {
           directConnect({ ...options, httpSocket: socket } as Parameters<typeof directConnect>[0], callback);
         } else {
@@ -176,7 +224,8 @@ const defaultMakeSocksAgent: ProxyAgentFactories['makeSocksAgent'] = ({ proxy, n
       }
     })();
   };
-  return new Agent({ connect });
+  const agent = new Agent({ connect });
+  return agent;
 };
 
 export function createProxyDispatcher(
@@ -203,6 +252,224 @@ export function createProxyDispatcher(
     process.stderr.write(`kimi: ignoring invalid proxy configuration (${reason}); connecting directly\n`);
     return undefined;
   }
+}
+
+export interface PacProxyDispatcherOptions {
+  readonly connectTimeoutMs?: number;
+  readonly noProxy?: string;
+  readonly fallbackTtlMs?: number;
+  readonly now?: () => number;
+  readonly ca?: ConnectionOptions['ca'];
+}
+
+const DEFAULT_PAC_CONNECT_TIMEOUT_MS = 5_000;
+const DEFAULT_PAC_FALLBACK_TTL_MS = 60_000;
+
+const TLS_CERTIFICATE_ERROR_CODES = new Set([
+  'CERT_CHAIN_TOO_LONG',
+  'CERT_HAS_EXPIRED',
+  'CERT_NOT_YET_VALID',
+  'CERT_REJECTED',
+  'CERT_REVOKED',
+  'CERT_SIGNATURE_FAILURE',
+  'CERT_UNTRUSTED',
+  'CRL_HAS_EXPIRED',
+  'CRL_NOT_YET_VALID',
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'ERR_TLS_CERT_ALTNAME_FORMAT',
+  'ERR_TLS_CERT_ALTNAME_INVALID',
+  'ERR_TLS_CERT_SIGNATURE_ALGORITHM_UNSUPPORTED',
+  'HOSTNAME_MISMATCH',
+  'INVALID_CA',
+  'INVALID_PURPOSE',
+  'PATH_LENGTH_EXCEEDED',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'UNABLE_TO_DECODE_ISSUER_PUBLIC_KEY',
+  'UNABLE_TO_DECRYPT_CERT_SIGNATURE',
+  'UNABLE_TO_DECRYPT_CRL_SIGNATURE',
+  'UNABLE_TO_GET_CRL',
+  'UNABLE_TO_GET_ISSUER_CERT',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+]);
+
+function isPacAbortError(error: Error): boolean {
+  return error.name === 'AbortError' || (error as NodeJS.ErrnoException).code === 'ABORT_ERR';
+}
+
+function isTerminalPacTlsError(error: Error): boolean {
+  if (isPacAbortError(error)) return true;
+  const code: unknown = (error as NodeJS.ErrnoException).code;
+  return typeof code === 'string' && (TLS_CERTIFICATE_ERROR_CODES.has(code) || code.startsWith('ERR_OSSL_X509'));
+}
+
+function upgradePacTls(
+  tlsConnect: buildConnector.connector,
+  options: buildConnector.Options,
+  transport: Socket,
+): Promise<Socket> {
+  return new Promise<Socket>((resolve, reject) => {
+    try {
+      tlsConnect({ ...options, httpSocket: transport }, (error, socket) => {
+        if (error !== null) {
+          transport.on('error', () => {}).destroy();
+          reject(error);
+          return;
+        }
+        resolve(socket);
+      });
+    } catch (error) {
+      transport.on('error', () => {}).destroy();
+      reject(error instanceof Error ? error : new Error(String(error)));
+    }
+  });
+}
+
+type ProxyTransportOpener = (
+  options: buildConnector.Options,
+  targetPort: number,
+) => Promise<Socket>;
+
+export function createPacProxyDispatcher(
+  candidates: readonly (string | undefined)[],
+  options: PacProxyDispatcherOptions = {},
+): Dispatcher | undefined {
+  if (!candidates.some((candidate) => candidate !== undefined)) return undefined;
+  const timeout = options.connectTimeoutMs ?? DEFAULT_PAC_CONNECT_TIMEOUT_MS;
+  const fallbackTtlMs = options.fallbackTtlMs ?? DEFAULT_PAC_FALLBACK_TTL_MS;
+  const now = options.now ?? Date.now;
+  const tlsOptions = options.ca === undefined ? { timeout } : { timeout, ca: options.ca };
+  const directConnect = buildConnector(tlsOptions);
+  const tlsConnect = buildConnector(tlsOptions);
+  const directTransport = openDirectTransport(directConnect);
+  const transports = candidates.map((candidate) =>
+    candidate === undefined ? directTransport : openProxyTransport(candidate, timeout),
+  );
+  const bypass = makeNoProxyMatcher(options.noProxy ?? resolveNoProxy({}));
+  let preferredIndex = 0;
+  let preferredAt = 0;
+
+  const connect: buildConnector.connector = (connectOptions, callback) => {
+    const targetPort =
+      Number(connectOptions.port) || (connectOptions.protocol === 'https:' ? 443 : 80);
+    const normalized = { ...connectOptions, port: String(targetPort) };
+    if (bypass(connectOptions.hostname, targetPort)) {
+      directConnect(connectOptions, callback);
+      return;
+    }
+    if (preferredIndex > 0 && now() - preferredAt >= fallbackTtlMs) {
+      preferredIndex = 0;
+      preferredAt = 0;
+    }
+    const order = [
+      preferredIndex,
+      ...transports.map((_, index) => index).filter((index) => index !== preferredIndex),
+    ];
+    void (async () => {
+      let lastError: Error | undefined;
+      for (const index of order) {
+        const openTransport = transports[index];
+        if (openTransport === undefined) continue;
+        let transport: Socket;
+        try {
+          transport = await openTransport(normalized, targetPort);
+        } catch (error) {
+          lastError = error instanceof Error ? error : new Error(String(error));
+          if (isPacAbortError(lastError)) {
+            callback(lastError, null);
+            return;
+          }
+          continue;
+        }
+        let socket: Socket;
+        if (connectOptions.protocol === 'https:') {
+          try {
+            socket = await upgradePacTls(tlsConnect, normalized, transport);
+          } catch (error) {
+            lastError = error instanceof Error ? error : new Error(String(error));
+            if (isTerminalPacTlsError(lastError)) {
+              callback(lastError, null);
+              return;
+            }
+            continue;
+          }
+        } else {
+          transport.setNoDelay(true);
+          socket = transport;
+        }
+        if (candidates[index] !== undefined) {
+          if (index === 0) {
+            preferredIndex = 0;
+            preferredAt = 0;
+          } else {
+            if (preferredIndex !== index || order[0] === 0) {
+              preferredAt = now();
+            }
+            preferredIndex = index;
+          }
+          markProxyUsed(agent);
+        }
+        callback(null, socket);
+        return;
+      }
+      callback(lastError ?? new Error('No usable PAC proxy candidate'), null);
+    })();
+  };
+
+  const agent = new Agent({ connect });
+  return agent;
+}
+
+function openDirectTransport(directConnect: buildConnector.connector): ProxyTransportOpener {
+  return (options, targetPort) =>
+    new Promise<Socket>((resolve, reject) => {
+      directConnect({ ...options, protocol: 'http:', port: String(targetPort) }, (error, socket) => {
+        if (error !== null) reject(error);
+        else resolve(socket);
+      });
+    });
+}
+
+function openProxyTransport(proxy: string, timeout: number): ProxyTransportOpener {
+  const socks = resolveSocksProxy({ ALL_PROXY: proxy });
+  if (socks !== undefined) {
+    return async (options, targetPort) => {
+      const { socket } = await SocksClient.createConnection({
+        proxy: socks,
+        command: 'connect',
+        destination: { host: options.hostname, port: targetPort },
+        timeout,
+      });
+      return socket;
+    };
+  }
+  const proxyUrl = new URL(proxy);
+  const proxyConnect = buildConnector({ timeout });
+  return async (options, targetPort) => {
+    const host = options.hostname.includes(':') ? `[${options.hostname}]` : options.hostname;
+    const authority = `${host}:${targetPort}`;
+    const client = new Client(proxyUrl.origin, {
+      connect: proxyConnect,
+      headersTimeout: timeout,
+      bodyTimeout: timeout,
+    });
+    try {
+      const { socket, statusCode } = await client.connect({
+        path: authority,
+        headers: { host: authority, 'proxy-connection': 'keep-alive' },
+        signal: AbortSignal.timeout(timeout),
+      });
+      if (statusCode !== 200) {
+        socket.on('error', () => {}).destroy();
+        throw Object.assign(new Error(`Proxy CONNECT returned HTTP ${statusCode}`), {
+          code: 'UND_ERR_PROXY',
+        });
+      }
+      return socket as Socket;
+    } finally {
+      await client.close().catch(() => {});
+    }
+  };
 }
 
 export interface InstallProxyDeps {

@@ -18,7 +18,6 @@ afterEach(() => {
   app = null;
   host.remove();
   warningsStore().setWarnings([]);
-  vi.unstubAllGlobals();
 });
 
 describe('AppToasts copy link', () => {

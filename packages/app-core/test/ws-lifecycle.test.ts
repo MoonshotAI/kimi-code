@@ -236,6 +236,93 @@ describe('DaemonEventSocket reconnect + staleness', () => {
   });
 });
 
+describe('DaemonEventSocket connection errors and resume', () => {
+  let originalWebSocket: typeof globalThis.WebSocket;
+
+  beforeEach(() => {
+    FakeWebSocket.instances = [];
+    originalWebSocket = globalThis.WebSocket;
+    globalThis.WebSocket = FakeWebSocket as unknown as typeof WebSocket;
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    globalThis.WebSocket = originalWebSocket;
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  function drop(ws: FakeWebSocket): void {
+    ws.onerror?.();
+    ws.readyState = FakeWebSocket.CLOSED;
+    ws.onclose?.({ code: 1006, reason: '', wasClean: false });
+  }
+
+  function connectWithErrors(): { socket: DaemonEventSocket; errors: unknown[][] } {
+    const errors: unknown[][] = [];
+    const socket = new DaemonEventSocket({
+      wsUrl: WS_URL,
+      handlers: { ...makeHandlers(), onError: (...args) => errors.push(args) },
+    });
+    socket.connect();
+    FakeWebSocket.instances[0]!.open();
+    return { socket, errors };
+  }
+
+  it('reports a dropped connection only when it is still down 4 seconds later', () => {
+    const { socket, errors } = connectWithErrors();
+
+    drop(FakeWebSocket.instances[0]!);
+    vi.advanceTimersByTime(1_250);
+    FakeWebSocket.instances[1]!.open();
+    vi.advanceTimersByTime(10_000);
+    expect(errors).toEqual([]);
+
+    drop(FakeWebSocket.instances[1]!);
+    vi.advanceTimersByTime(3_999);
+    expect(errors).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(errors).toEqual([[0, 'WebSocket error', false]]);
+    socket.close();
+  });
+
+  it('holds the connection error while the page is hidden and gives the resumed page a full grace period', () => {
+    const page = { visibilityState: 'hidden' };
+    vi.stubGlobal('document', page);
+    const { socket, errors } = connectWithErrors();
+
+    drop(FakeWebSocket.instances[0]!);
+    vi.advanceTimersByTime(60_000);
+    expect(errors).toEqual([]);
+
+    page.visibilityState = 'visible';
+    socket.reconnect();
+    vi.advanceTimersByTime(3_999);
+    expect(errors).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(errors).toEqual([[0, 'WebSocket error', false]]);
+    socket.close();
+  });
+
+  it('reconnect() keeps a fresh attempt and restarts the backoff', () => {
+    const socket = new DaemonEventSocket({ wsUrl: WS_URL, handlers: makeHandlers() });
+    socket.connect();
+    FakeWebSocket.instances[0]!.readyState = FakeWebSocket.CONNECTING;
+    socket.reconnect();
+    expect(FakeWebSocket.instances).toHaveLength(1);
+
+    drop(FakeWebSocket.instances[0]!);
+    vi.advanceTimersByTime(1_250);
+    drop(FakeWebSocket.instances[1]!);
+    socket.reconnect();
+    expect(FakeWebSocket.instances).toHaveLength(3);
+    drop(FakeWebSocket.instances[2]!);
+    vi.advanceTimersByTime(1_250);
+    expect(FakeWebSocket.instances).toHaveLength(4);
+    socket.close();
+  });
+});
+
 describe('DaemonEventSocket subscribe retry', () => {
   let originalWebSocket: typeof globalThis.WebSocket;
 
@@ -303,6 +390,37 @@ describe('DaemonEventSocket subscribe retry', () => {
 
     vi.advanceTimersByTime(30_000);
     expect(sentFrames(first, 'subscribe')).toHaveLength(2);
+  });
+
+  it('asks for the debug context on every subscription once it is enabled, including after a reconnect', () => {
+    const handlers = makeHandlers();
+    const socket = new DaemonEventSocket({ wsUrl: WS_URL, handlers });
+    socket.connect();
+    const ws = FakeWebSocket.instances[0]!;
+    ws.open();
+    socket.subscribeConversation('sess_1', 'main');
+    socket.subscribeConversation('sess_2', 'main');
+
+    socket.setDebugContext(true);
+    socket.setDebugContext(true);
+    socket.subscribeConversation('sess_1', 'agent_1');
+    socket.setDebugContext(false);
+
+    expect(sentFrames(ws, 'subscribe').map((frame) => [frame['session_id'], frame['agent_ids'], frame['debug_context']])).toEqual([
+      ['sess_1', ['main'], undefined],
+      ['sess_2', ['main'], undefined],
+      ['sess_1', ['main'], true],
+      ['sess_2', ['main'], true],
+      ['sess_1', ['main', 'agent_1'], true],
+      ['sess_1', ['main', 'agent_1'], undefined],
+      ['sess_2', ['main'], undefined],
+    ]);
+
+    socket.setDebugContext(true);
+    socket.reconnect();
+    const next = FakeWebSocket.instances.at(-1)!;
+    next.open();
+    expect(sentFrames(next, 'subscribe').map((frame) => frame['debug_context'])).toEqual([true, true]);
   });
 
   it('resends the earlier agents of a session when another agent joins', () => {

@@ -96,7 +96,7 @@
     "eslint/use-isnan": "error",
     "eslint/valid-typeof": "error",
 
-    // typescript-eslint; the type-aware rules run through tsgolint.
+    // typescript-eslint; the type-aware rules run through tsrs.
     "typescript/await-thenable": "error",
     "typescript/ban-ts-comment": ["error", { "minimumDescriptionLength": 10 }],
     "typescript/consistent-type-assertions": "error",
@@ -238,6 +238,11 @@
     // It flags most downcasts, including idioms such as `(error as NodeJS.ErrnoException).code`,
     // and pushes code toward hand-written type guards or disable directives.
     "typescript/no-unsafe-type-assertion": "off",
+    // Its 60 findings outside tests were casts down to a class (the idiom above), values of
+    // Electron, ts-morph and DI-registered classes that it misjudges, such as a BrowserWindow
+    // returned as a BaseWindow, one hand-built scope in a test helper, and one pair of
+    // same-named error classes that is deliberate. The other 319 were test doubles.
+    "typescript/no-unsafe-class-instance-assignment": "off",
     // Many of its findings guard runtime states the types do not model, such as abort flags
     // and external JSON; deleting those checks would be a bug.
     "typescript/no-unnecessary-condition": "off",
@@ -285,35 +290,10 @@
       }
     },
     {
-      // The worker closures: these modules (and everything
-      // packages/minidb/src/worker/ and
-      // packages/kap-server/src/search/worker/ pull in) are loaded by a bare
-      // node:worker_threads Worker under Node's native type stripping with
-      // `execArgv: ['--experimental-transform-types']`, which requires
-      // explicit `.ts` import specifiers (the strip loader does not remap
-      // `.js` -> `.ts`). Keep the exception scoped to exactly those closures.
-      "files": [
-        "packages/minidb/src/worker/**/*.ts",
-        "packages/minidb/src/codec.ts",
-        "packages/minidb/src/crc32.ts",
-        "packages/minidb/src/trigram.ts",
-        "packages/minidb/src/text-postings.ts",
-        "packages/minidb/src/text-index/tokenize.ts",
-        "packages/minidb/src/gen-codec.ts",
-        "packages/kap-server/src/search/worker/**/*.ts",
-        "packages/kap-server/src/search/indexCore.ts",
-        "packages/kap-server/src/search/match.ts"
-      ],
-      "rules": {
-        "import/extensions": "off"
-      }
-    },
-    {
       // These files import with explicit `.js` specifiers, which oxlint 1.59 did
       // not report. The packages build with tsdown, so the build does not need
       // the specifiers; dropping them is left to a separate change.
       "files": [
-        "packages/minidb/**",
         "packages/klient/**",
         "packages/migration-legacy/**",
         "packages/acp-server/test/_helpers/scriptedProvider.ts"

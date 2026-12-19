@@ -1,7 +1,8 @@
 import { z } from 'zod';
 
 import { createDecorator } from '#/_base/di/instantiation';
-import { type AgentTool } from '#/tool/toolContract';
+import { type NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
+import type { GrepPrepared } from './grepTool';
 
 export const GrepInputSchema = z.object({
   pattern: z.string().describe('Regular expression to search for.'),
@@ -103,5 +104,5 @@ export const GrepOutputSchema = z.object({
 export type GrepInput = z.infer<typeof GrepInputSchema>;
 export type GrepOutput = z.infer<typeof GrepOutputSchema>;
 
-export interface IGrepTool extends AgentTool<GrepInput> { readonly _serviceBrand: undefined }
+export interface IGrepTool extends NativeAgentTool<GrepInput, GrepPrepared> { readonly _serviceBrand: undefined }
 export const IGrepTool = createDecorator<IGrepTool>('grepTool');

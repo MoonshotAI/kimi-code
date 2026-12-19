@@ -3,6 +3,7 @@ import { EditorState } from 'prosemirror-state';
 import type { Node as PMNode } from 'prosemirror-model';
 import { composerSchema, attachmentNode, browserReferenceNode, mentionNode, quoteNode } from '../../src/model/schema';
 import { composerSnapshotDocument, createComposerSnapshot, mergeComposerSnapshots, parseComposerSnapshot, withoutComposerSnapshotAttachments } from '../../src/model/snapshot';
+import { docToText } from '../../src/model/documentCodec';
 import type { BrowserCapture } from '@moonshot-ai/app-core/browser-reference';
 import { composerPlugins } from '../../src/runtime/plugins';
 import { attachmentInventory } from '../../src/features/attachment/inventory';
@@ -45,7 +46,7 @@ describe('composer document snapshots', () => {
     const merged = mergeComposerSnapshots([snapshot, missingCapture])!;
     expect(merged.browserReferences![0]!.captureId).not.toBe(merged.browserReferences![1]!.captureId);
     expect(merged.browserCaptures).toHaveLength(1);
-    const restored = EditorState.create({ doc: composerSnapshotDocument(parsed), plugins: composerPlugins(parsed.attachments, undefined, parsed.attachmentOrder, parsed) });
+    const restored = EditorState.create({ doc: composerSnapshotDocument(parsed), plugins: composerPlugins(parsed.attachments, (attId) => parsed.attachments.find((entry) => entry.attId === attId), parsed.attachmentOrder, parsed) });
     expect(attachmentInventory(restored).orderedIds).toEqual(['screenshot']);
   });
 
@@ -75,7 +76,7 @@ describe('composer document snapshots', () => {
         mentionNode({ kind: 'file', name: '稿件 [最终].md', path: 'docs/稿件 [最终].md' }),
         mentionNode({ kind: 'folder', name: 'src', path: 'src/' }),
         mentionNode({ kind: 'skill', name: 'review', path: '' }),
-        mentionNode({ kind: 'session', name: '修复登录跳转', path: 'wd_app_0123456789ab/session_1' }),
+        mentionNode({ kind: 'session', name: '修复登录跳转', path: 'session_1' }),
         attachmentNode({ attId: 'image1', name: '图片 1', kind: 'image' }),
         quoteNode({ text: '原文\n带换行与 <tag>', source: 'a.ts:10', comment: '请调整 👩🏽‍💻' }),
       ),
@@ -88,8 +89,18 @@ describe('composer document snapshots', () => {
     expect(restored.eq(doc)).toBe(true);
     expect(restored.firstChild!.firstChild!.isText).toBe(true);
     expect(restored.firstChild!.child(3).attrs.kind).toBe('skill');
-    expect(restored.firstChild!.child(4).attrs).toMatchObject({ kind: 'session', path: 'wd_app_0123456789ab/session_1' });
+    expect(restored.firstChild!.child(4).attrs).toMatchObject({ kind: 'session', path: 'session_1' });
     expect(restored.firstChild!.lastChild!.attrs.comment).toBe('请调整 👩🏽‍💻');
+  });
+
+  it('restores session mentions saved with the earlier <workspaceId>/<sessionId> path as the session id', () => {
+    const doc = composerSchema.node('doc', null, [
+      paragraph(mentionNode({ kind: 'session', name: '修复登录跳转', path: 'wd_app_0123456789ab/session_1' })),
+    ]);
+    const parsed = parseComposerSnapshot(JSON.parse(JSON.stringify(createComposerSnapshot(doc, [], []))))!;
+    const restored = composerSnapshotDocument(parsed);
+    expect(restored.firstChild!.firstChild!.attrs).toMatchObject({ kind: 'session', path: 'session_1' });
+    expect(docToText(restored)).toBe('[修复登录跳转](kimi-code://sessions/session_1)');
   });
 
   it('restores media-only attachments and their order independently of inline reference order', () => {
@@ -98,7 +109,7 @@ describe('composer document snapshots', () => {
     const snapshot = parseComposerSnapshot(JSON.parse(JSON.stringify(createComposerSnapshot(doc, entries, ['image2', 'image1']))))!;
     const state = EditorState.create({
       doc: composerSnapshotDocument(snapshot),
-      plugins: composerPlugins(snapshot.attachments, undefined, snapshot.attachmentOrder),
+      plugins: composerPlugins(snapshot.attachments, (attId) => snapshot.attachments.find((entry) => entry.attId === attId), snapshot.attachmentOrder),
     });
     expect(attachmentInventory(state).orderedIds).toEqual(['image2', 'image1']);
     expect(attachmentInventory(state).refCounts.get('image1')).toBe(1);

@@ -5,6 +5,7 @@ import { nativeTheme } from 'electron';
 import {
   createCloudAppender,
   IConfigService,
+  IOAuthService,
   IOAuthToolkit,
   ITelemetryService,
   type Scope,
@@ -109,13 +110,16 @@ export async function wireDesktopTelemetry(
     const telemetry = core.accessor.get(ITelemetryService);
     const startedAt = Date.now();
     const auth = core.accessor.get(IOAuthToolkit);
+    const oauth = core.accessor.get(IOAuthService);
     const appender = createCloudAppender(core.accessor, {
       deviceId: identity.deviceId,
       appName: DESKTOP_PRODUCT_NAME,
       uiMode: DESKTOP_UI_MODE,
       getAccessToken: async () => (await auth.getCachedAccessToken()) ?? null,
+      getIdentity: () => oauth.getTelemetryIdentity(),
     });
     telemetry.addAppender(appender);
+    void appender.refreshIdentity();
     setDesktopTrackImpl((event, properties) => {
       const { session_id, ...eventProperties } = properties ?? {};
       appender.track({
@@ -129,7 +133,7 @@ export async function wireDesktopTelemetry(
     startDesktopSystemMetrics({
       sessionCount: async () => {
         const workspaces = await core.accessor.get(IProjectService).list();
-        return core.accessor.get(ISessionIndex).count({ workspaceIds: workspaces.map((w) => w.id) });
+        return core.accessor.get(ISessionIndex).count({ projectIds: workspaces.map((w) => w.id) });
       },
     });
     if (shouldReportFirstLaunch()) {

@@ -20,6 +20,7 @@ export interface HookExecutionError {
 export interface IExternalHooksRunnerService {
   readonly _serviceBrand: undefined;
   readonly ready: Promise<void>;
+  settled(): Promise<void>;
   readonly onDidReload: Event<void>;
   readonly onDidHookError: Event<HookExecutionError>;
   trigger(event: string, args?: ExternalHooksRunnerTriggerArgs): Promise<HookResult[]>;

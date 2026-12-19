@@ -1,0 +1,28 @@
+# Organization-managed constraints (allow/deny layer).
+# Unknown sections or keys are ignored with a startup warning; invalid values on known keys fail startup.
+
+[models]
+allowed_providers = ["kimi", "managed:*"]
+allowed_models = ["kimi-code/*"]
+denied_models = ["*/legacy-*"]
+
+[permission]
+allowed_modes = ["manual"]
+allow_managed_rules_only = true
+
+[hooks]
+allow_managed_only = false
+disabled = ["Notification"]
+
+[tools]
+disabled = ["WebSearch", "FetchURL"]
+
+[mcp]
+allow_managed_only = true
+allowed_servers = ["org-*", "plugin-org-*"]
+denied_servers = ["org-legacy-*"]
+
+[plugins]
+allow_managed_only = false
+allowed_plugins = ["org-*"]
+denied_plugins = ["org-legacy-*"]

@@ -48,13 +48,9 @@ export type SubmitKind =
   | { kind: 'unresolved-skill-command'; cmdToken: string }
   | { kind: 'submit' };
 
-export function steerHistoryText(trimmed: string): string {
-  return trimmed !== '' && removeAttachmentLinks(trimmed).trim() === '' ? '' : stripAttachmentLinks(trimmed);
-}
-
 const COMMAND_CONTROLS: Record<string, readonly string[]> = { '/swarm': ['on', 'off'], '/goal': ['pause', 'resume', 'cancel'], '/btw': [] };
 
-const leaves = (cmdToken: string): boolean => cmdToken === '/new' || cmdToken === '/clear';
+const leaves = (cmdToken: string): boolean => cmdToken === '/new';
 
 export function commandNeedsProjectTrust(command: string): boolean {
   const parsed = parseSlash(command);

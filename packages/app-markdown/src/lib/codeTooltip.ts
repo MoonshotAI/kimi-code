@@ -1,6 +1,6 @@
 
-import { effectScope, watch } from 'vue';
-import { anyMenuOpen, ensurePointerTracking, isSyntheticPointerMove } from '@moonshot-ai/app-ui';
+import { anyMenuOpen, isSyntheticPointerMove } from '@moonshot-ai/app-ui';
+import { mountTooltipSurface } from './tooltipSurface';
 
 export const CODE_TIP_ATTR = 'data-md-tip';
 
@@ -138,36 +138,22 @@ function onFocusout(event: FocusEvent): void {
   hide();
 }
 
-function onResize(): void {
-  hide();
-}
-
 export function ensureCodeTooltip(): void {
-  if (started || typeof document === 'undefined') return;
-  started = true;
-  ensurePointerTracking();
-
-  if (!document.getElementById(STYLE_ID)) {
-    const style = document.createElement('style');
-    style.id = STYLE_ID;
-    style.textContent = STYLE_TEXT;
-    document.head.appendChild(style);
-  }
-  bubble = document.createElement('div');
-  bubble.classList.add('ui-tip-surface', BUBBLE_CLASS);
-  bubble.setAttribute('role', 'tooltip');
-  bubble.setAttribute('aria-hidden', 'true');
-  document.body.appendChild(bubble);
-
-  document.addEventListener('pointermove', onPointerMove, { passive: true });
-  document.addEventListener('mouseout', onMouseout);
-  document.addEventListener('focusin', onFocusin);
-  document.addEventListener('focusout', onFocusout);
-  document.addEventListener('click', hide, true);
-  window.addEventListener('resize', onResize);
-  effectScope(true).run(() => {
-    watch(anyMenuOpen, (open) => {
-      if (open) hide();
-    });
+  const surface = mountTooltipSurface({
+    started,
+    styleId: STYLE_ID,
+    styleText: STYLE_TEXT,
+    bubbleClass: BUBBLE_CLASS,
+    onPointerMove,
+    onMouseout,
+    onFocusin,
+    onFocusout,
+    hide,
   });
+  if (!surface) return;
+  started = true;
+  surface.setAttribute('role', 'tooltip');
+  document.body.appendChild(surface);
+  bubble = surface;
+  document.addEventListener('click', hide, true);
 }

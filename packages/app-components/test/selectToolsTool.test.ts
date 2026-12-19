@@ -22,7 +22,6 @@ afterEach(() => {
   app?.unmount();
   app = null;
   host.remove();
-  vi.unstubAllGlobals();
 });
 
 function tool(over: Partial<ToolCall> = {}, names = ['mcp__demo__alpha']): ToolCall {
@@ -168,7 +167,7 @@ describe('SelectToolsTool', () => {
     );
   });
 
-  it.each(['', ' \n'])('shows no result for empty output without a Loaded 0 claim', (resultText) => {
+  it.each(['', ' \n'])('shows no result for empty output %j without a Loaded 0 claim', (resultText) => {
     const root = mount(tool({ resultText }));
     expect(root.querySelector('.tl-name')?.textContent).toBe('No result');
     expect(root.textContent).not.toContain('Loaded 0');

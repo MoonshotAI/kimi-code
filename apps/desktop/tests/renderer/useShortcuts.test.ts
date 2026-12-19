@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { formatShortcutText } from '@moonshot-ai/app-core/lib';
 import type { GlobalShortcutResult } from '../../src/shared/global-shortcut';
 
@@ -16,10 +16,6 @@ beforeEach(() => {
   vi.resetModules();
   setGlobalShortcut.mockReset().mockResolvedValue({ ok: true });
   vi.stubGlobal('window', windowStub({ kimiDesktop: { setGlobalShortcut } }));
-});
-
-afterEach(() => {
-  vi.unstubAllGlobals();
 });
 
 describe('useShortcuts OS-global registration failure surface', () => {

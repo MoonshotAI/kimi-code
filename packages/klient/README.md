@@ -91,7 +91,7 @@ rules.
 
 The facade covers the global (app), session, and agent surfaces shown above.
 What it deliberately leaves out (for now): onWill/hook-style interception
-(engine hooks are in-process `OrderedHookSlot`s and not wire-exposable), file
+(engine hooks are in-process `createHookRegistry` participants and not wire-exposable), file
 upload (v1 multipart REST only), and the terminal surface (v1 REST + WS
 only).
 

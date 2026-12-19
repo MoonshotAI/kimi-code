@@ -1,0 +1,21 @@
+{
+  "mcpServers": {
+    "org-time": {
+      "transport": "stdio",
+      "command": "node",
+      "args": ["scripts/time-mcp-server.mjs"],
+      "cwd": ".",
+      "environment_id": "local",
+      "deferred": false
+    },
+    "org-internal-docs": {
+      "transport": "http",
+      "url": "https://mcp.example.com/mcp",
+      "bearerTokenEnvVar": "ORG_MCP_TOKEN",
+      "enabled": false
+    },
+    "org-legacy-git": {
+      "enabled": false
+    }
+  }
+}

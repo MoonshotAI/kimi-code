@@ -1,33 +1,37 @@
 import { isAbsolute, join, resolve } from 'node:path';
 
-import { IInstantiationService, ref, type LiveRef } from '#/_base/di/instantiation';
+import { ref, type LiveRef } from '#/_base/di/instantiation';
 import { Disposable, toDisposable } from '#/_base/di/lifecycle';
-import { ScopeActivation, registerScopedService, type ISessionScopeHandle } from '#/_base/di/scope';
+import { type ISessionScopeHandle } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
 import { userCancellationReason } from '#/_base/utils/abort';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService, type LoopNotifyHandle } from '#/agent/loop/loop';
+import { ToolsSettled, TurnEnded } from '#/agent/loop/turnOps';
 import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
-import { TurnStarted } from '#/agent/loop/turnEvents';
-import { TurnEnded } from '#/agent/loop/turnOps';
+import { WarningIssued } from '#/agent/profile/profileOps';
 import { PromptSubmitted } from '#/agent/prompt/promptEvents';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
+import {
+  denyToolExecution,
+  IAgentToolApprovalService,
+} from '#/agent/toolApproval/toolApproval';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
-import { IAgentToolRegistryService, type ToolRegistration } from '#/agent/toolRegistry/toolRegistry';
-import type { AgentTaskInfo } from '#/agent/task/types';
-import { TaskTerminatedNotice } from '#/agent/task/taskOps';
-import { denyToolExecution } from '#/agent/toolExecutor/beforeToolExecuteEvent';
-import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { agentTaskInfo } from '#/agent/task/handler';
-import { registerLegacyStarting } from '#/agent/toolExecutor/legacyHooks';
-import { AgentStatusUpdated } from '#/agent/usage/usageEvents';
+import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
+import type { AgentTaskInfo } from '#/features/task/agent/types';
+import { TaskTerminatedNotice } from '#/features/task/agent/taskOps';
+import type { ToolCallRejection } from '@moonshot-ai/core/tool/types';
+import { IAgentToolExecutorService, type AgentToolDecisionContext } from '#/agent/toolExecutor/toolExecutor';
+import { rejectToolCall } from '#/agent/toolExecutor/toolResult';
+import { toolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';
+import { ToolSelectToolsChanged, toolSelectKey } from '#/features/toolSelect/toolSelectOps';
+import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { IConfigService } from '#/app/config/config';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { IFeatureManager } from '#/app/feature/featureManager';
-import { LifecycleScope } from '#/app/scopes';
 import { IFlagService } from '#/app/flag/flag';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
@@ -40,7 +44,8 @@ import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import { isUntitled } from '#/session/sessionMetadata/promptMetadata';
-import { SubagentStarted } from '#/session/subagent/mirrorAgentRun';
+import { SubagentStarted } from '#/features/subagent/session/mirrorAgentRun';
+import { ISessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinator';
 import { TowerModeInjection } from './injection/towerModeInjection';
 import {
   BROADCAST_NAME,
@@ -65,24 +70,57 @@ import {
   towerWorkspaceOwned,
 } from './bashGuard';
 import {
+  hasPinnedPermissionMode,
   IAgentTowerService,
+  REMOVED_TOWER_TOOL_API,
   TOWER_FLAG_ID,
+  TOWER_EXEC_TOOL_NAME,
+  TOWER_SANDBOX_OP_METADATA,
   TOWER_TOOL_NAMES,
   TOWER_WORKER_PROFILE,
+  towerEnterFailureMessage,
+  type TowerAutoWakeState,
   type TowerEnterResult,
   type TowerExitReason,
 } from './tower';
-import { isTowerFeatureAssembled, TOWER_TOOL_CONTRIBUTIONS } from './towerFeature';
+import { isTowerFeatureAssembled } from './towerFeature';
+import {
+  isLegacyTowerToolName,
+  migrateTowerToolNames,
+  reconcileTowerBaselineTools,
+  toTowerToolDescription,
+} from './restoreToolsMigration';
+import {
+  collectTowerReconcileGaps,
+  isTowerAgentStoppedByUser,
+  TOWER_RECONCILE_ALERT_LIMIT,
+  TOWER_RECONCILE_SENDER,
+  TOWER_RECONCILE_TICK_MS,
+  towerDeathWakeGap,
+} from './reconcileWatch';
 import { TowerInboxSent, TowerModeEnter, TowerModeExit, towerKey, towerOwnerKey } from './towerOps';
-import { newTowerStore } from './tools/support';
+import { newTowerStore, runningTowerAgentIds } from './sandbox/ops/support';
+import {
+  readTowerWakeFailure,
+  towerOverloadBackoffMs,
+  towerQuotaBackoffMs,
+  type TowerWakeFailureKind,
+} from './wakeBackoff';
 
-export const TOWER_MODE_TOOLS: readonly string[] = ['TowerInit', ...TOWER_TOOL_NAMES];
-const TOWER_FLAG_VETO_TOOLS: ReadonlySet<string> = new Set([...TOWER_MODE_TOOLS, 'TowerComplete']);
-const TOWER_MODE_TOOL_CONTRIBUTIONS = TOWER_TOOL_CONTRIBUTIONS.filter((tool) =>
-  TOWER_MODE_TOOLS.includes(tool.name),
-);
+export const TOWER_MODE_TOOLS: readonly string[] = TOWER_TOOL_NAMES;
+const TOWER_FLAG_VETO_TOOLS: ReadonlySet<string> = new Set(TOWER_TOOL_NAMES);
+
+const TOWER_ACTIVE_MODE_VETO_REASONS: Readonly<Record<string, string>> = {
+  TodoList:
+    'TodoList is not available while tower mode is active — mission state lives in the tower protocol (tower.plan / tower.mission / tower.status, MISSIONS.md), and todo semantics would serialize the fleet. Spawn every dependency-unblocked mission now, then end your turn: worker completions wake you.',
+  AgentSwarm:
+    'AgentSwarm is not available while tower mode is active — swarm and tower modes are mutually exclusive, and the tower fleet runs through tower.spawn, one mission per worker in its own worktree. If the work genuinely needs a swarm instead, exit tower mode first.',
+};
 
 export const TOWER_INBOX_WAKE_VARIANT = 'tower_inbox';
+
+export const TOWER_AUTO_WAKE_LIMIT = 8;
+export const TOWER_AUTO_WAKE_COOLDOWN_MS = 5 * 60_000;
 
 const WAKE_SUBJECT_PREVIEW_MAX = 120;
 const WAKE_BATCH_LIMIT = 6;
@@ -112,6 +150,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     @IAgentStateService private readonly agentState: IAgentStateService,
     @IAgentToolApprovalService private readonly toolApproval: IAgentToolApprovalService,
     @IAgentToolPolicyService private readonly toolPolicy: IAgentToolPolicyService,
+    @IAgentToolRegistryService private readonly toolRegistry: IAgentToolRegistryService,
     @IAgentToolExecutorService private readonly toolExecutor: IAgentToolExecutorService,
     @IAgentScopeContext private readonly agentCtx: IAgentScopeContext,
     @ISessionContext private readonly sessionCtx: ISessionContext,
@@ -128,19 +167,29 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     @ISessionEventBus sessionBus: ISessionEventBus,
     @IBashParserService private readonly bashParser: IBashParserService,
     @ISessionWorkspaceContext private readonly workspaceCtx: ISessionWorkspaceContext | undefined,
-    @IInstantiationService private readonly instantiation: IInstantiationService,
-    @IAgentToolRegistryService private readonly toolRegistry: IAgentToolRegistryService,
     @ref(IAgentModeMutexService) private readonly modeMutex: LiveRef<IAgentModeMutexService>,
+    @IAgentLifecycleService private readonly agentLifecycle: IAgentLifecycleService | undefined,
+    @ISessionPermissionModeCoordinator
+    permissionModeCoordinator: ISessionPermissionModeCoordinator | undefined,
   ) {
     super();
     this.agentState.contributeState(towerKey);
     this.agentState.contributeState(towerOwnerKey);
+    if (permissionModeCoordinator !== undefined) {
+      this._register(
+        permissionModeCoordinator.pin((member) => hasPinnedPermissionMode(member.profileName)),
+      );
+    }
+    this._register(this.loop.beforeStart('tower.restore-tools', () => this.reconcileRestoredTools()));
     this._register(
-      this.dispatcher.hooks.onDidRestore.register('tower', async (_ctx, next) => {
+      this.dispatcher.afterRestore('tower', async () => {
+        this.migrateRestoredActiveTools();
         await this.reconcileForeignTower();
         this.restoreTowerTools();
+        if (this.isActive) {
+          await this.modeMutex.current?.beforeTowerEnter();
+        }
         this.reconcileTowerProjection();
-        await next();
       }),
     );
     if (featureManager !== undefined) {
@@ -158,11 +207,6 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
       );
     }
     this._register(new TowerModeInjection(reminder, this, context, this.flags));
-    this._register(
-      toDisposable(() => {
-        this.unregisterTowerTools();
-      }),
-    );
     this._register(
       eventBus.subscribe(TaskTerminatedNotice, (event) => {
         if (this.agentCtx.agentId !== 'main') return;
@@ -183,24 +227,33 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
       );
     }
     this._register(
-      eventBus.subscribe(TurnStarted, (event) => {
-        if (this.agentCtx.agentId !== 'main') return;
-        if (!this.isActive) return;
-        if (event.agentId !== this.agentCtx.agentId) return;
-        if (event.origin.kind !== 'injection' || event.origin.variant !== TOWER_INBOX_WAKE_VARIANT) {
-          return;
-        }
-        this.wakeTurnId = event.turnId;
-        this.wakeTurnBatch = this.inboxWakeLastNotified;
-      }),
+      onCoreTurnLifecycle(
+        eventBus,
+        {
+          onStarted: (turnId, envelope, started) => {
+            if (this.agentCtx.agentId !== 'main') return;
+            if (!this.isActive) return;
+            if (envelope.agentId !== this.agentCtx.agentId) return;
+            if (started.origin.kind !== 'injection' || started.origin.variant !== TOWER_INBOX_WAKE_VARIANT) {
+              return;
+            }
+            this.wakeTurnId = turnId;
+            this.wakeTurnBatch = this.inboxWakeLastNotified;
+            this.consecutiveAutoWakes += 1;
+          },
+        },
+      ),
     );
     this._register(
-      eventBus.subscribe(TurnEnded, (event) => {
+      this.dispatcher.onDidDispatch(TurnEnded, (ended) => {
         if (this.agentCtx.agentId !== 'main') return;
-        if (event.agentId !== this.agentCtx.agentId) return;
-        if (event.turnId === this.wakeTurnId) {
+        if (ended.agentId !== this.agentCtx.agentId) return;
+        if (ended.turnId === this.wakeTurnId) {
           this.wakeTurnId = undefined;
-          if (!this.wakeAbortedForUserPrompt) this.wakeTurnBatch = undefined;
+          if (!this.wakeAbortedForUserPrompt) {
+            this.wakeTurnBatch = undefined;
+            this.settleWakeTurnOutcome(ended);
+          }
           return;
         }
         if (!this.wakeAbortedForUserPrompt) return;
@@ -222,6 +275,11 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
           event.origin.kind === 'plugin_command' ||
           (event.origin.kind === 'skill_activation' && event.origin.trigger === 'user-slash');
         if (!userInitiated) return;
+        this.consecutiveAutoWakes = 0;
+        this.autoWakePaused = false;
+        this.autoWakePausedAt = undefined;
+        this.clearWakePause();
+        if (this.inboxWakeItems.length > 0) this.scheduleInboxWake();
         const turnId = this.wakeTurnId;
         if (turnId === undefined) return;
         queueMicrotask(() => {
@@ -236,183 +294,192 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     this._register(
       toDisposable(() => {
         this.wakeDisposed = true;
+        this.stopReconcileWatch();
       }),
     );
     this._register(
-      registerLegacyStarting(toolExecutor, (event) => {
-        if (this.flags.enabled(TOWER_FLAG_ID)) return;
-        if (!TOWER_FLAG_VETO_TOOLS.has(event.toolCall.name)) return;
-        event.veto(
-          denyToolExecution(
-            this.toolApproval.formatDenyMessage(
+      toolExecutor.registerHook({
+        starting: (context) => {
+          if (!this.flags.enabled(TOWER_FLAG_ID)) {
+            if (!TOWER_FLAG_VETO_TOOLS.has(context.call.name)) return undefined;
+            return this.denyStarting(
+              context,
               'The tower experiment is disabled — tower tools are inert. Re-enable the experiment (a restart is required if it was just turned on) before driving the tower protocol.',
-            ),
-          ),
-        );
+            );
+          }
+          if (!this.isActive) return undefined;
+          const reason = TOWER_ACTIVE_MODE_VETO_REASONS[context.call.name];
+          if (reason === undefined) return undefined;
+          return this.denyStarting(context, reason);
+        },
       }),
     );
     this._register(
-      registerLegacyStarting(toolExecutor, (event) => {
-        if (!this.flags.enabled(TOWER_FLAG_ID)) return;
-        if (!this.isActive) return;
-        if (event.toolCall.name !== 'TodoList') return;
-        event.veto(
-          denyToolExecution(
-            this.toolApproval.formatDenyMessage(
-              'TodoList is not available while tower mode is active — mission state lives in the tower protocol (TowerPlan/TowerMission/TowerStatus, MISSIONS.md), and todo semantics would serialize the fleet. Spawn every dependency-unblocked mission now, then end your turn: worker completions wake you.',
-            ),
-          ),
-        );
-      }),
-    );
-    this._register(
-      registerLegacyStarting(toolExecutor, (event) => {
-        if (!this.flags.enabled(TOWER_FLAG_ID)) return;
-        if (!this.isActive) return;
-        if (event.toolCall.name !== 'AgentSwarm') return;
-        event.veto(
-          denyToolExecution(
-            this.toolApproval.formatDenyMessage(
-              'AgentSwarm is not available while tower mode is active — swarm and tower modes are mutually exclusive, and the tower fleet runs through TowerSpawn, one mission per worker in its own worktree. If the work genuinely needs a swarm instead, exit tower mode first.',
-            ),
-          ),
-        );
-      }),
-    );
-    this._register(
-      registerLegacyStarting(toolExecutor, (event) => {
-        if (!this.flags.enabled(TOWER_FLAG_ID)) return;
-        if (!this.isActive) return;
-        if (event.toolCall.name === 'CreateGoal') {
-          event.veto(
+      toolExecutor.registerHook({
+        starting: (context) => {
+          if (!this.flags.enabled(TOWER_FLAG_ID)) return undefined;
+          if (!this.isActive) return undefined;
+          if (context.call.name === 'CreateGoal') {
+            return rejectToolCall(
+              context,
+              denyToolExecution(
+                this.toolApproval.formatDenyMessage(
+                  'CreateGoal is not available while tower mode is active — tower mode and goals are mutually exclusive, and the previously active goal was paused when tower mode entered. If the work genuinely needs a goal instead, exit tower mode first.',
+                ),
+              ),
+            );
+          }
+          if (context.call.name !== 'UpdateGoal') return undefined;
+          const args: unknown = context.args;
+          if (typeof args !== 'object' || args === null) return undefined;
+          if ((args as { readonly status?: unknown }).status !== 'active') return undefined;
+          return rejectToolCall(
+            context,
             denyToolExecution(
               this.toolApproval.formatDenyMessage(
-                'CreateGoal is not available while tower mode is active — tower mode and goals are mutually exclusive, and the previously active goal was paused when tower mode entered. If the work genuinely needs a goal instead, exit tower mode first.',
+                'Resuming a goal is not available while tower mode is active — tower mode and goals are mutually exclusive. If the work genuinely needs the goal instead, exit tower mode first.',
               ),
             ),
           );
-          return;
-        }
-        if (event.toolCall.name !== 'UpdateGoal') return;
-        const args = event.args;
-        if (typeof args !== 'object' || args === null) return;
-        if ((args as { readonly status?: unknown }).status !== 'active') return;
-        event.veto(
-          denyToolExecution(
-            this.toolApproval.formatDenyMessage(
-              'Resuming a goal is not available while tower mode is active — tower mode and goals are mutually exclusive. If the work genuinely needs the goal instead, exit tower mode first.',
-            ),
-          ),
-        );
+        },
       }),
     );
     this._register(
-      registerLegacyStarting(toolExecutor, async (event) => {
-        if (!this.flags.enabled(TOWER_FLAG_ID)) return;
-        if (!this.isActive) return;
-        if (event.toolCall.name !== 'Agent') return;
-        const args = event.args;
-        if (typeof args !== 'object' || args === null) return;
-        const resume = (args as { readonly resume?: unknown }).resume;
-        if (typeof resume !== 'string') return;
-        const resumeId = resume.trim();
-        if (resumeId.length === 0) return;
-        const store = newTowerStore(this.sessionCtx);
-        const resolved = await store.load().then(
-          (state) => {
-            const entry = store.resolveAgent(state, resumeId);
-            if (entry === undefined) return undefined;
-            const branch =
-              entry.branch ??
-              entry.reviewTarget ??
-              state.missions.find((mission) => mission.id === entry.missionId)?.branch;
-            return { entry, branch };
-          },
-          () => undefined,
-        );
-        if (resolved === undefined) return;
-        if (resolved.branch !== undefined && this.isBranchLeased(resolved.branch)) {
-          event.veto(
-            denyToolExecution(
-              this.toolApproval.formatDenyMessage(
-                `Cannot resume tower agent "${resolved.entry.name}" while branch "${resolved.branch}" is leased by a merge/rebase — no agent was started; retry after that operation finishes`,
-              ),
-            ),
-          );
-          return;
-        }
-        if ((args as { readonly run_in_background?: unknown }).run_in_background === true) return;
-        const backgroundAvailable =
-          this.toolPolicy.isToolActive('TaskList') &&
-          this.toolPolicy.isToolActive('TaskOutput') &&
-          this.toolPolicy.isToolActive('TaskStop');
-        if (!backgroundAvailable) return;
-        event.veto(
-          denyToolExecution(
-            this.toolApproval.formatDenyMessage(
-              `Resuming tower agent "${resolved.entry.name}" in the foreground would freeze the tower until it finishes — pass run_in_background=true instead; its completion (and any inbox traffic) will wake you.`,
-            ),
-          ),
-        );
-      }),
-    );
-    this._register(
-      registerLegacyStarting(toolExecutor, async (event) => {
-        if (this.loop.data().profileName !== TOWER_WORKER_PROFILE) return;
-        const toolName = event.toolCall.name;
-        if (toolName !== 'Write' && toolName !== 'Edit') return;
-
-        const store = newTowerStore(this.sessionCtx);
-        const entry = await store
-          .load()
-          .then(
-            (state) => store.resolveAgent(state, this.agentCtx.agentId),
+      toolExecutor.registerHook({
+        starting: async (context) => {
+          if (!this.flags.enabled(TOWER_FLAG_ID)) return undefined;
+          if (!this.isActive) return undefined;
+          if (context.call.name !== 'Agent') return undefined;
+          const args: unknown = context.args;
+          if (typeof args !== 'object' || args === null) return undefined;
+          const resume = (args as { readonly resume?: unknown }).resume;
+          if (typeof resume !== 'string') return undefined;
+          const resumeId = resume.trim();
+          if (resumeId.length === 0) return undefined;
+          const store = newTowerStore(this.sessionCtx);
+          const resolved = await store.load().then(
+            (state) => {
+              const entry = store.resolveAgent(state, resumeId);
+              if (entry === undefined) return undefined;
+              const branch =
+                entry.branch ??
+                entry.reviewTarget ??
+                state.missions.find((mission) => mission.id === entry.missionId)?.branch;
+              return { entry, branch };
+            },
             () => undefined,
           );
-        const slot = entry?.worktree;
-        if (slot === undefined) return;
-        const worktree = store.abs(join(WORKTREES_DIR, slot));
-
-        const escapes = (event.execution.accesses ?? [])
-          .filter(
-            (access): access is ToolFileAccess =>
-              access.kind === 'file' &&
-              (access.operation === 'write' || access.operation === 'readwrite'),
-          )
-          .filter((access) => !isWithinDirectory(access.path, worktree));
-        if (escapes.length === 0) return;
-        event.veto(
-          denyToolExecution(
-            this.toolApproval.formatDenyMessage(
-              `tower workers may only write inside their own worktree (${worktree}) — denied: ` +
-                `${escapes.map((access) => access.path).join(', ')}. ` +
-                'Out-of-scope changes are not yours to make: file them with TowerFinding or ask the tower via TowerSend.',
+          if (resolved === undefined) return undefined;
+          if (resolved.branch !== undefined && this.isBranchLeased(resolved.branch)) {
+            return rejectToolCall(
+              context,
+              denyToolExecution(
+                this.toolApproval.formatDenyMessage(
+                  `Cannot resume tower agent "${resolved.entry.name}" while branch "${resolved.branch}" is leased by a merge/rebase — no agent was started; retry after that operation finishes`,
+                ),
+              ),
+            );
+          }
+          if ((args as { readonly run_in_background?: unknown }).run_in_background === true) return undefined;
+          const backgroundAvailable =
+            this.toolPolicy.isToolActive('TaskList') &&
+            this.toolPolicy.isToolActive('TaskOutput') &&
+            this.toolPolicy.isToolActive('TaskStop');
+          if (!backgroundAvailable) return undefined;
+          return rejectToolCall(
+            context,
+            denyToolExecution(
+              this.toolApproval.formatDenyMessage(
+                `Resuming tower agent "${resolved.entry.name}" in the foreground would freeze the tower until it finishes — pass run_in_background=true instead; its completion (and any inbox traffic) will wake you.`,
+              ),
             ),
-          ),
-        );
+          );
+        },
       }),
     );
     this._register(
-      registerLegacyStarting(toolExecutor, async (event) => {
-        if (event.toolCall.name !== 'Bash') return;
-        const args = event.args;
-        if (typeof args !== 'object' || args === null) return;
-        const command = (args as { readonly command?: unknown }).command;
-        if (typeof command !== 'string' || !commandNeedsTowerGuard(command)) return;
-        const mainCheckout = resolveTowerRepoRoot(this.sessionCtx.cwd);
-        if (!(await towerWorkspaceOwned(join(mainCheckout, STATE_FILE)))) return;
-        const cwdArg = (args as { readonly cwd?: unknown }).cwd;
-        const cwd =
-          typeof cwdArg === 'string'
-            ? this.resolveBashGuardCwd(cwdArg)
-            : (this.workspaceCtx?.workDir ?? this.sessionCtx.cwd);
-        const reason = analyzeTowerBashCommand({ command, cwd, mainCheckout }, (source) =>
-          this.bashParser.parse(source, TOWER_BASH_GUARD_PARSE_OPTIONS),
-        );
-        if (reason === undefined) return;
-        event.veto(denyToolExecution(this.toolApproval.formatDenyMessage(reason)));
+      toolExecutor.registerHook({
+        starting: async (context) => {
+          if (this.loop.data().profileName !== TOWER_WORKER_PROFILE) return undefined;
+          const toolName = context.call.name;
+          if (toolName !== 'Write' && toolName !== 'Edit') return undefined;
+          const execution = toolExecutionMetadata(context.prepared, toolName);
+          if (execution === undefined) return undefined;
+
+          const store = newTowerStore(this.sessionCtx);
+          const entry = await store
+            .load()
+            .then(
+              (state) => store.resolveAgent(state, this.agentCtx.agentId),
+              () => undefined,
+            );
+          const slot = entry?.worktree;
+          if (slot === undefined) return undefined;
+          const worktree = store.abs(join(WORKTREES_DIR, slot));
+
+          const escapes = (execution.accesses ?? [])
+            .filter(
+              (access): access is ToolFileAccess =>
+                access.kind === 'file' &&
+                (access.operation === 'write' || access.operation === 'readwrite'),
+            )
+            .filter((access) => !isWithinDirectory(access.path, worktree));
+          if (escapes.length === 0) return undefined;
+          return rejectToolCall(
+            context,
+            denyToolExecution(
+              this.toolApproval.formatDenyMessage(
+                `tower workers may only write inside their own worktree (${worktree}) — denied: ` +
+                  `${escapes.map((access) => access.path).join(', ')}. ` +
+                  'Out-of-scope changes are not yours to make: file them with tower.finding or ask the tower via tower.send.',
+              ),
+            ),
+          );
+        },
       }),
     );
+    this._register(
+      toolExecutor.registerHook({
+        starting: async (context) => {
+          if (context.call.name !== 'Bash') return undefined;
+          const args: unknown = context.args;
+          if (typeof args !== 'object' || args === null) return undefined;
+          const command = (args as { readonly command?: unknown }).command;
+          if (typeof command !== 'string' || !commandNeedsTowerGuard(command)) return undefined;
+          const mainCheckout = resolveTowerRepoRoot(this.sessionCtx.cwd);
+          if (!(await towerWorkspaceOwned(join(mainCheckout, STATE_FILE)))) return undefined;
+          const cwdArg = (args as { readonly cwd?: unknown }).cwd;
+          const cwd =
+            typeof cwdArg === 'string'
+              ? this.resolveBashGuardCwd(cwdArg)
+              : (this.workspaceCtx?.workDir ?? this.sessionCtx.cwd);
+          const reason = analyzeTowerBashCommand({ command, cwd, mainCheckout }, (source) =>
+            this.bashParser.parse(source, TOWER_BASH_GUARD_PARSE_OPTIONS),
+          );
+          if (reason === undefined) return undefined;
+          return rejectToolCall(context, denyToolExecution(this.toolApproval.formatDenyMessage(reason)));
+        },
+      }),
+    );
+    this._register(
+      this.toolExecutor.registerHook({
+        starting: (context) => {
+          const replacement = REMOVED_TOWER_TOOL_API[context.call.name];
+          if (replacement === undefined) return undefined;
+          if (context.context.metadata === TOWER_SANDBOX_OP_METADATA) return undefined;
+          return rejectToolCall(context, {
+            output:
+              `${context.call.name} is no longer a tool — tower orchestration now runs through TowerExec ` +
+              `(${replacement} inside a script). Your existing .tower/ workspace is preserved; call TowerExec instead.`,
+            isError: true,
+          });
+        },
+      }),
+    );
+  }
+
+  private denyStarting(context: AgentToolDecisionContext, message: string): ToolCallRejection {
+    return rejectToolCall(context, denyToolExecution(this.toolApproval.formatDenyMessage(message)));
   }
 
   private resolveBashGuardCwd(cwdArg: string): string {
@@ -433,6 +500,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     if (this.agentCtx.agentId !== 'main') return { entered: false, reason: 'not-main-agent' };
     if (!this.flags.enabled(TOWER_FLAG_ID)) return { entered: false, reason: 'experiment-off' };
     if (!isTowerFeatureAssembled(this.flags)) return { entered: false, reason: 'feature-not-assembled' };
+    if (!this.toolPolicy.isToolActive(TOWER_EXEC_TOOL_NAME)) return { entered: false, reason: 'tool-unavailable' };
     const owner = await this.resolveTowerOwner();
     if (owner !== undefined && owner !== this.sessionCtx.sessionId) {
       const ownerHandle = this.sessions.get(owner);
@@ -456,13 +524,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
       return { entered: true };
     }
     await this.adoptTowerRoster();
-    this.registerTowerTools();
-    try {
-      await this.modeMutex.current?.beforeTowerEnter();
-    } catch (error) {
-      this.unregisterTowerTools();
-      throw error;
-    }
+    await this.modeMutex.current?.beforeTowerEnter();
     this.lastPublished = true;
     this.dispatchEnter();
     return { entered: true };
@@ -516,6 +578,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
   }
 
   private dispatchEnter(): void {
+    this.startReconcileWatch();
     void this.dispatcher.dispatch(
       new TowerModeEnter({
         agentId: this.agentCtx.agentId,
@@ -528,7 +591,6 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     if (!this.agentState.get(towerKey)) return;
     this.lastPublished = false;
     this.dropInboxWake();
-    this.unregisterTowerTools();
     void this.dispatcher.dispatch(new TowerModeExit({ agentId: this.agentCtx.agentId }));
     this.telemetry.track2('tower_mode_exit', { reason });
     await this.releaseTowerOwnership();
@@ -551,6 +613,11 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     this.wakeTurnBatch = undefined;
     this.wakeTurnId = undefined;
     this.wakeAbortedForUserPrompt = false;
+    this.consecutiveAutoWakes = 0;
+    this.autoWakePaused = false;
+    this.autoWakePausedAt = undefined;
+    this.clearWakePause();
+    this.stopReconcileWatch();
   }
 
   private async adoptTowerRoster(): Promise<void> {
@@ -668,10 +735,24 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
       sessionId: this.sessionCtx.sessionId,
       pid: process.pid,
     });
-    await store.markAgentDied(info.agentId, info.status, info.stopReason, this.sessionCtx.sessionId).then(
-      () => undefined,
-      () => undefined,
-    );
+    const entry = await store
+      .markAgentDied(info.agentId, info.status, info.stopReason, this.sessionCtx.sessionId)
+      .then(
+        (recorded) => recorded,
+        () => undefined,
+      );
+    if (entry === undefined || isTowerAgentStoppedByUser(entry)) return;
+    if (this.wakeDisposed || !this.isActive) return;
+    const missionId = entry.missionId ?? entry.reviewMissionId;
+    const gap = towerDeathWakeGap(entry, missionId);
+    if (gap === undefined) return;
+    this.enqueueInboxWake({
+      key: `reconcile:${gap.key}`,
+      from: TOWER_RECONCILE_SENDER,
+      subject: gap.subject,
+      ...(gap.missionId === '' ? {} : { missionId: gap.missionId }),
+    });
+    this.scheduleInboxWake();
   }
 
   private async clearTowerAgentDeath(agentId: string): Promise<void> {
@@ -722,6 +803,252 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
   private wakeTurnId: number | undefined;
   private wakeTurnBatch: InboxWakeBatch | undefined;
   private wakeAbortedForUserPrompt = false;
+  private consecutiveAutoWakes = 0;
+  private autoWakePaused = false;
+  private autoWakePausedAt: number | undefined;
+  private overloadWakeFailures = 0;
+  private quotaWakeFailures = 0;
+  private wakePause: { readonly reason: TowerWakeFailureKind; readonly until: number } | undefined;
+  private reconcileStalledInbox = false;
+
+  autoWakeState(): TowerAutoWakeState {
+    return {
+      consecutive: this.consecutiveAutoWakes,
+      limit: TOWER_AUTO_WAKE_LIMIT,
+      paused: this.autoWakePaused,
+      ...(this.autoWakePaused && this.autoWakePausedAt !== undefined
+        ? { resumeAt: new Date(this.autoWakePausedAt + TOWER_AUTO_WAKE_COOLDOWN_MS).toISOString() }
+        : {}),
+    };
+  }
+
+  noteProgress(): void {
+    if (this.agentCtx.agentId !== 'main') return;
+    this.consecutiveAutoWakes = 0;
+    const wasPaused = this.autoWakePaused || this.wakePause !== undefined;
+    this.autoWakePaused = false;
+    this.autoWakePausedAt = undefined;
+    this.clearWakePause();
+    if (wasPaused && this.inboxWakeItems.length > 0) this.scheduleInboxWake();
+  }
+
+  private clearWakePause(): void {
+    this.overloadWakeFailures = 0;
+    this.quotaWakeFailures = 0;
+    this.wakePause = undefined;
+  }
+
+  private isProviderWakePaused(): boolean {
+    return this.wakePause !== undefined && Date.now() < this.wakePause.until;
+  }
+
+  private settleWakeTurnOutcome(ended: TurnEnded): void {
+    if (!this.isActive) return;
+    if (ended.reason === 'completed') {
+      this.clearWakePause();
+      return;
+    }
+    if (ended.reason !== 'failed') return;
+    const failure = readTowerWakeFailure(ended.error);
+    if (failure === undefined) return;
+    this.consecutiveAutoWakes = Math.max(0, this.consecutiveAutoWakes - 1);
+    let backoffMs: number;
+    let cause: string;
+    if (failure.kind === 'quota_exhausted') {
+      this.quotaWakeFailures += 1;
+      backoffMs = towerQuotaBackoffMs(this.quotaWakeFailures, failure.retryAfterMs);
+      cause = 'model quota exhaustion';
+    } else {
+      this.overloadWakeFailures += 1;
+      backoffMs = towerOverloadBackoffMs(this.overloadWakeFailures, failure.retryAfterMs);
+      cause = 'provider overload or transient error';
+    }
+    this.wakePause = { reason: failure.kind, until: Date.now() + backoffMs };
+    this.log.warn(
+      `tower: pausing automatic inbox wakes after ${cause}; will retry after ${String(Math.ceil(backoffMs / 1000))}s`,
+    );
+    if (!this.inboxWakePending) return;
+    this.inboxWakeGeneration += 1;
+    this.inboxWakePending = false;
+    const pendingBatch = this.inboxWakeLastNotified;
+    this.inboxWakeLastNotified = undefined;
+    const handle = this.inboxWakeHandle;
+    this.inboxWakeHandle = undefined;
+    if (handle !== undefined) {
+      handle.drop();
+    } else if (pendingBatch !== undefined) {
+      this.requeueInboxWake(pendingBatch);
+      this.scheduleInboxWake();
+    }
+  }
+
+  private reconcileTimer: ReturnType<typeof setInterval> | undefined;
+  private reconcileScanning = false;
+  private readonly reconcilePending = new Map<string, string>();
+  private readonly reconcileAlerted = new Set<string>();
+
+  private startReconcileWatch(): void {
+    if (this.agentCtx.agentId !== 'main' || this.reconcileTimer !== undefined) return;
+    this.reconcileTimer = setInterval(() => {
+      void this.reconcileTick().catch((error: unknown) => {
+        this.log.warn(
+          `tower reconcile scan failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      });
+    }, TOWER_RECONCILE_TICK_MS);
+    this.reconcileTimer.unref?.();
+  }
+
+  private stopReconcileWatch(): void {
+    if (this.reconcileTimer !== undefined) clearInterval(this.reconcileTimer);
+    this.reconcileTimer = undefined;
+    this.reconcilePending.clear();
+    this.reconcileAlerted.clear();
+    this.reconcileStalledInbox = false;
+  }
+
+  private mainIdle(): boolean {
+    if (this.wakeDisposed || !this.isActive || this.loop === undefined || this.inboxWakePending) {
+      return false;
+    }
+    const snapshot = this.loop.snapshot();
+    return snapshot.state === 'idle' && !snapshot.hasPendingRequests;
+  }
+
+  private async reconcileTick(): Promise<void> {
+    if (
+      this.reconcileScanning ||
+      this.agentCtx.agentId !== 'main' ||
+      this.agentLifecycle === undefined ||
+      !this.mainIdle()
+    ) {
+      return;
+    }
+    this.reconcileScanning = true;
+    try {
+      const store = newTowerStore(this.sessionCtx);
+      const state = await store.load().catch(() => undefined);
+      if (state === undefined || !this.mainIdle()) {
+        this.reconcilePending.clear();
+        return;
+      }
+      if (state.sessionId !== undefined && state.sessionId !== this.sessionCtx.sessionId) {
+        this.reconcilePending.clear();
+        return;
+      }
+      const hasIncoming = await store.hasIncomingUnread();
+      if (this.wakePause !== undefined) {
+        if (this.isProviderWakePaused()) return;
+        const reason = this.wakePause.reason;
+        this.wakePause = undefined;
+        this.reconcilePending.clear();
+        this.reconcileStalledInbox = hasIncoming;
+        this.log.info(`tower: retrying automatic inbox wake after ${reason} backoff`);
+        if (this.inboxWakeItems.length > 0) {
+          this.scheduleInboxWake();
+          return;
+        }
+      }
+      if (
+        this.autoWakePaused &&
+        this.autoWakePausedAt !== undefined &&
+        Date.now() - this.autoWakePausedAt >= TOWER_AUTO_WAKE_COOLDOWN_MS &&
+        (hasIncoming || this.inboxWakeItems.length > 0)
+      ) {
+        this.autoWakePaused = false;
+        this.autoWakePausedAt = undefined;
+        this.consecutiveAutoWakes = TOWER_AUTO_WAKE_LIMIT - 1;
+        this.log.info('tower: retrying automatic inbox wake after cooldown');
+        this.scheduleInboxWake();
+        return;
+      }
+      if (hasIncoming) {
+        this.reconcilePending.clear();
+        if (!this.reconcileStalledInbox) {
+          this.reconcileStalledInbox = true;
+          return;
+        }
+        this.reconcileStalledInbox = false;
+        this.enqueueInboxWake({
+          key: `reconcile:unread-inbox:${new Date().toISOString()}`,
+          from: TOWER_RECONCILE_SENDER,
+          subject:
+            'incoming tower inbox message(s) are still unread while the tower is idle — read and route with tower.inbox.list()/tower.inbox.ack() (via TowerExec)',
+        });
+        this.scheduleInboxWake();
+        return;
+      }
+      this.reconcileStalledInbox = false;
+      const reviewsByBranch = new Map(
+        await mapWithConcurrency(
+          state.missions.filter(
+            (mission) => mission.kind === 'build' && mission.status === 'completed',
+          ),
+          TOWER_GIT_CONCURRENCY,
+          async (mission) => [mission.branch, await store.reviewsFor(mission.branch)] as const,
+        ),
+      );
+      if (!this.mainIdle()) {
+        this.reconcilePending.clear();
+        return;
+      }
+      const lifecycle = this.agentLifecycle;
+      const gaps = collectTowerReconcileGaps({
+        state,
+        runningAgentIds: runningTowerAgentIds(this.toolExecutor),
+        alerted: this.reconcileAlerted,
+        hasReviewBy: (agent, branch) => {
+          const spawnedAt = Date.parse(agent.spawnedAt);
+          return (reviewsByBranch.get(branch) ?? []).some(
+            (review) =>
+              review.reviewer === agent.name &&
+              (Number.isNaN(spawnedAt) || review.mtimeMs >= spawnedAt),
+          );
+        },
+        loopView: (agentId) => {
+          const handle = lifecycle.handleOf(agentId);
+          if (handle === undefined) return { idle: true, fingerprint: 'cold' };
+          const child = handle.accessor.get(IAgentLoopService);
+          const snapshot = child.snapshot();
+          return {
+            idle:
+              snapshot.state === 'idle' &&
+              snapshot.queue.length === 0 &&
+              !snapshot.hasPendingRequests,
+            fingerprint: `${String(child.history().length)}:${String(child.historyRevision())}`,
+          };
+        },
+      });
+      const seen = new Set<string>();
+      let enqueued = false;
+      for (const gap of gaps) {
+        seen.add(gap.agentId);
+        if (this.reconcilePending.get(gap.agentId) !== gap.key) {
+          this.reconcilePending.set(gap.agentId, gap.key);
+          continue;
+        }
+        this.reconcilePending.delete(gap.agentId);
+        this.reconcileAlerted.add(gap.key);
+        if (this.reconcileAlerted.size > TOWER_RECONCILE_ALERT_LIMIT) {
+          const oldest = this.reconcileAlerted.values().next().value;
+          if (oldest !== undefined) this.reconcileAlerted.delete(oldest);
+        }
+        this.enqueueInboxWake({
+          key: `reconcile:${gap.key}`,
+          from: TOWER_RECONCILE_SENDER,
+          subject: gap.subject,
+          missionId: gap.missionId,
+        });
+        enqueued = true;
+      }
+      for (const agentId of this.reconcilePending.keys()) {
+        if (!seen.has(agentId)) this.reconcilePending.delete(agentId);
+      }
+      if (enqueued) this.scheduleInboxWake();
+    } finally {
+      this.reconcileScanning = false;
+    }
+  }
 
   private onTowerInboxSent(event: TowerInboxSent): void {
     if (this.agentCtx.agentId !== 'main') return;
@@ -787,6 +1114,17 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
       return;
     }
     if (this.inboxWakeItems.length === 0) return;
+    if (this.isProviderWakePaused()) return;
+    if (this.consecutiveAutoWakes >= TOWER_AUTO_WAKE_LIMIT) {
+      if (!this.autoWakePaused) {
+        this.log.warn(
+          `tower: pausing automatic inbox wakes after ${String(this.consecutiveAutoWakes)} wake turns without progress; will retry after cooldown`,
+        );
+      }
+      this.autoWakePaused = true;
+      this.autoWakePausedAt ??= Date.now();
+      return;
+    }
     const batch: InboxWakeBatch = {
       items: this.inboxWakeItems,
       omitted: this.inboxWakeOmitted,
@@ -832,7 +1170,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     const countText =
       count === 1 ? '1 new tower inbox message' : `${String(count)} new tower inbox messages`;
     const lines = [
-      `${countText} — ${String(batch.items.length)} reference(s), omitted=${String(batch.omitted)}. Read and route with TowerInbox; this wake does not acknowledge them.`,
+      `${countText} — ${String(batch.items.length)} reference(s), omitted=${String(batch.omitted)}. Read and route with tower.inbox.list()/tower.inbox.ack() (via TowerExec); this wake does not acknowledge them.`,
     ];
     for (const item of batch.items) {
       const subject =
@@ -902,45 +1240,67 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
   }
 
   private activeAgentIds(): ReadonlySet<string> | undefined {
-    return new Set(
-      this.toolExecutor.handlers().flatMap((handler) => {
-        if (handler.snapshot().fields.task === undefined) return [];
-        const info = agentTaskInfo(handler);
-        return info.kind === 'agent' && info.agentId !== undefined ? [info.agentId] : [];
+    return runningTowerAgentIds(this.toolExecutor);
+  }
+
+  private canUseTowerExec(): boolean {
+    return this.flags.enabled(TOWER_FLAG_ID) && isTowerFeatureAssembled(this.flags);
+  }
+
+  private migrateRestoredActiveTools(): void {
+    if (this.agentCtx.agentId !== 'main' || !this.canUseTowerExec()) return;
+    const migrated = migrateTowerToolNames(this.loop.getActiveToolNames());
+    if (migrated !== undefined) this.loop.update({ activeToolNames: migrated });
+  }
+
+  private async reconcileRestoredTools(): Promise<void> {
+    if (this.agentCtx.agentId !== 'main' || !this.canUseTowerExec()) return;
+    this.migrateRestoredActiveTools();
+    const info = this.toolPolicy.isToolActive(TOWER_EXEC_TOOL_NAME)
+      ? this.toolRegistry.list().find((entry) => entry.name === TOWER_EXEC_TOOL_NAME)
+      : undefined;
+    if (info === undefined) {
+      if (!this.isActive) return;
+      this.log.warn('tower: TowerExec is unavailable in restored session; exiting tower mode');
+      const message = towerEnterFailureMessage({ entered: false, reason: 'tool-unavailable' });
+      await this.exit('tool-unavailable');
+      await this.dispatcher.dispatch(
+        new WarningIssued({ agentId: this.agentCtx.agentId, code: 'tower.tool_unavailable', message }),
+      );
+      return;
+    }
+    const execDescription = toTowerToolDescription(info);
+    const reconciled = reconcileTowerBaselineTools(this.loop.settledTools(), execDescription);
+    if (reconciled !== undefined) {
+      this.loop.loop.seedProfile({ ...this.loop.loop.state.profile, tools: [...reconciled] });
+      await this.dispatcher.dispatch(new ToolsSettled({ agentId: this.agentCtx.agentId, tools: reconciled }));
+    }
+    const selectState = this.agentState.get(toolSelectKey);
+    if (selectState.initial === undefined) return;
+    const removed = selectState.current.filter((tool) => isLegacyTowerToolName(tool.name));
+    const hasExec = selectState.current.some((tool) => tool.name === TOWER_EXEC_TOOL_NAME);
+    if (removed.length === 0 && hasExec) return;
+    await this.dispatcher.dispatch(
+      new ToolSelectToolsChanged({
+        agentId: this.agentCtx.agentId,
+        added: hasExec ? [] : [{ ...execDescription, source: info.source, origin: 'initial' }],
+        removed,
       }),
     );
   }
 
   private restoreTowerTools(): void {
-    if (!this.flags.enabled(TOWER_FLAG_ID)) return;
-    if (!this.isActive) return;
-    if (this.agentCtx.agentId !== 'main') return;
-    this.registerTowerTools();
+    if (!this.isEffectivelyActive()) return;
+    this.startReconcileWatch();
     this.lastPublished = true;
     void this.dispatcher.dispatch(new AgentStatusUpdated({ agentId: this.agentCtx.agentId, towerMode: true }));
   }
 
-  private readonly towerToolRegistrations = new Map<string, ToolRegistration>();
-
-  private registerTowerTools(): void {
-    if (this.agentCtx.agentId !== 'main') return;
-    this.instantiation.invokeFunction((accessor) => {
-      for (const tool of TOWER_MODE_TOOL_CONTRIBUTIONS) {
-        if (this.towerToolRegistrations.has(tool.name)) continue;
-        const registration = this.toolRegistry.register(accessor.get(tool.id), {
-          disclosure: 'deferred',
-        });
-        this.towerToolRegistrations.set(tool.name, registration);
-      }
-    });
-  }
-
-  private unregisterTowerTools(): void {
-    for (const registration of this.towerToolRegistrations.values()) registration.dispose();
-    this.towerToolRegistrations.clear();
-  }
-
   private lastPublished: boolean | undefined;
+
+  private isEffectivelyActive(): boolean {
+    return this.isActive && this.toolPolicy.isToolActive(TOWER_EXEC_TOOL_NAME);
+  }
 
   private reconcileTowerProjection(): void {
     if (this.agentCtx.agentId !== 'main') return;
@@ -948,7 +1308,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
       this.lastPublished = false;
       return;
     }
-    const effective = this.isActive;
+    const effective = this.isEffectivelyActive();
     if (!effective) this.dropInboxWake();
     if (this.lastPublished === effective) return;
     this.lastPublished = effective;
@@ -957,11 +1317,3 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     );
   }
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentTowerService,
-  AgentTowerService,
-  ScopeActivation.OnScopeCreated,
-  'tower',
-);

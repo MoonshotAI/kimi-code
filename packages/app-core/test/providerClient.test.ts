@@ -136,6 +136,23 @@ describe('DaemonKimiWebApi.addProvider', () => {
   });
 });
 
+describe('DaemonKimiWebApi.addProvider off effort', () => {
+  it('sends off_effort for a model that declares one', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(envelope(wireProvider, 201));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await makeApi().addProvider({
+      id: 'my-openai',
+      type: 'openai',
+      models: [{ model: 'gpt-4.1', maxContextSize: 1047576, supportEfforts: ['low', 'high'], offEffort: 'none' }],
+    });
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const body = JSON.parse(init.body as string) as { models: Array<Record<string, unknown>> };
+    expect(body.models[0]).toMatchObject({ support_efforts: ['low', 'high'], off_effort: 'none' });
+  });
+});
+
 describe('DaemonKimiWebApi.updateProvider', () => {
   it('PUTs the snake_case replace body and maps { provider }', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
@@ -226,6 +243,27 @@ describe('DaemonKimiWebApi.updateProvider', () => {
         models: [{ model: 'gpt-4.1', maxContextSize: 1047576 }],
       }),
     ).rejects.toBeInstanceOf(DaemonApiError);
+  });
+});
+
+describe('DaemonKimiWebApi provider registries', () => {
+  it('maps the registry a provider belongs to', async () => {
+    const registry = { id: 'corp', url: 'https://corp.example.test/api.json', excluded: ['corp-b'] };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(envelope({ ...wireProvider, registry })));
+
+    const result = await makeApi().getProvider('my-openai');
+    expect(result.registry).toEqual(registry);
+  });
+
+  it('DELETEs a provider registry by encoded id', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await makeApi().deleteProviderRegistry('corp example');
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('http://test.local/api/v1/provider_registries/corp%20example');
+    expect(init.method).toBe('DELETE');
   });
 });
 
@@ -364,6 +402,37 @@ describe('DaemonKimiWebApi.getCatalogProvider', () => {
     await expect(makeApi().getCatalogProvider('nope')).rejects.toMatchObject({ code: 40416 });
   });
 
+  it('maps thinking levels and max output when the directory lists them', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      envelope({
+        items: [
+          {
+            ...wireCatalogProvider,
+            models: [
+              {
+                id: 'think-1',
+                max_context_size: 262144,
+                reasoning: true,
+                max_output_size: 32768,
+                support_efforts: ['low', 'high'],
+                off_effort: 'none',
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const [provider] = await makeApi().listCatalogProviders();
+
+    expect(provider?.models[0]).toMatchObject({
+      maxOutputSize: 32768,
+      supportEfforts: ['low', 'high'],
+      offEffort: 'none',
+    });
+  });
+
   it('throws DaemonApiError carrying 50004 when the catalog is unavailable', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ code: 50004, msg: 'catalog unavailable', data: null, request_id: 'req_t' }), { status: 200 }),
@@ -411,6 +480,96 @@ describe('DaemonKimiWebApi.importCatalogProvider', () => {
 
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(JSON.parse(init.body as string)).toEqual({ catalog_id: 'openai' });
+  });
+});
+
+describe('DaemonKimiWebApi.fetchProviderModels', () => {
+  it('POSTs the snake_case body with the daemon bearer token and keeps the key out of traces', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      envelope({
+        ok: true,
+        models: [{ id: 'example-pro', owned_by: 'acme' }, { id: 'example-lite' }],
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const restRequest = vi.fn();
+    const api = new DaemonKimiWebApi({
+      origin: 'http://test.local',
+      identity,
+      credentialStore: { getToken: () => 'daemon-token' },
+      tracer: { restRequest },
+    });
+
+    const result = await api.fetchProviderModels({
+      type: 'openai',
+      baseUrl: 'http://127.0.0.1:11434',
+      apiKey: 'sk-trace-secret',
+      providerId: 'local-llm',
+      headers: { 'X-Org': 'acme' },
+      timeoutMs: 12_000,
+    });
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('http://test.local/api/v1/providers:fetch_models');
+    expect(init.method).toBe('POST');
+    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer daemon-token');
+    expect(JSON.parse(init.body as string)).toEqual({
+      type: 'openai',
+      base_url: 'http://127.0.0.1:11434',
+      api_key: 'sk-trace-secret',
+      provider_id: 'local-llm',
+      headers: { 'X-Org': 'acme' },
+      timeout_ms: 12_000,
+    });
+    expect(restRequest.mock.calls[0]?.[0]?.body).toBeUndefined();
+    expect(JSON.stringify(restRequest.mock.calls)).not.toContain('sk-trace-secret');
+    expect(result).toEqual({
+      ok: true,
+      models: [{ id: 'example-pro', ownedBy: 'acme' }, { id: 'example-lite' }],
+    });
+  });
+
+  it('omits blank api_key and maps wire error kinds to app kinds', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        envelope({ ok: false, kind: 'not_found', status: 404, detail: 'tried /v1/models' }),
+      )
+      .mockResolvedValueOnce(
+        envelope({ ok: false, kind: 'too_large', status: 200, detail: 'over limit' }),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+    const api = makeApi();
+
+    const notFound = await api.fetchProviderModels({
+      type: 'openai',
+      baseUrl: 'https://api.example.com',
+      apiKey: '   ',
+      providerId: 'saved',
+    });
+    const tooLarge = await api.fetchProviderModels({
+      type: 'openai',
+      baseUrl: 'https://api.example.com',
+    });
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(JSON.parse(init.body as string)).toEqual({
+      type: 'openai',
+      base_url: 'https://api.example.com',
+      provider_id: 'saved',
+    });
+    expect(notFound).toEqual({
+      ok: false,
+      kind: 'notFound',
+      status: 404,
+      detail: 'tried /v1/models',
+    });
+    expect(tooLarge).toEqual({
+      ok: false,
+      kind: 'tooLarge',
+      status: 200,
+      detail: 'over limit',
+    });
   });
 });
 

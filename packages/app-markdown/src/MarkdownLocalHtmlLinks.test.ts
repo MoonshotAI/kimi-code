@@ -26,7 +26,6 @@ afterEach(() => {
   app?.unmount();
   app = null;
   host.remove();
-  vi.unstubAllGlobals();
 });
 
 async function render(text: string, options: { openLocalHtml?: (url: string) => void; openFile?: (target: { path: string }) => void; openFileLink?: OpenFileLink }) {

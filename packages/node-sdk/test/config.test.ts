@@ -1,12 +1,17 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { createKimiConfigRpc } from '#/index';
-import { configToTomlData, parseConfigString } from '#/config/index';
+import { createKimiConfigRpc, loadRuntimeConfigSafe } from '#/index';
+import {
+  configToTomlData,
+  parseConfigString,
+  readConfigFileForUpdate,
+  writeConfigFile,
+} from '#/config/index';
 
 const tempDirs: string[] = [];
 
@@ -55,6 +60,90 @@ max_context_size = "large"
         ],
       },
     });
+  });
+
+  it('reads [permission] dangerous_command_guard and writes a change back to config.toml', async () => {
+    const dir = await makeTempDir();
+    const file = join(dir, 'config.toml');
+    await writeFile(file, '[permission]\ndangerous_command_guard = false\n');
+
+    const { config, fileWarnings } = loadRuntimeConfigSafe(file, {});
+    expect(fileWarnings).toEqual([]);
+    expect(config.permission).toEqual({ dangerousCommandGuard: false });
+
+    await writeConfigFile(file, {
+      ...config,
+      permission: { ...config.permission, dangerousCommandGuard: true },
+    });
+    expect(await readFile(file, 'utf-8')).toBe('[permission]\ndangerous_command_guard = true\n');
+  });
+
+  it('rejects a non-boolean [permission] dangerous_command_guard the way the engine does', async () => {
+    const dir = await makeTempDir();
+    const file = join(dir, 'config.toml');
+    const text = [
+      '[permission]',
+      'dangerous_command_guard = "false"',
+      '',
+      '[[permission.rules]]',
+      'decision = "deny"',
+      'pattern = "Bash(rm *)"',
+      '',
+    ].join('\n');
+    await writeFile(file, text);
+
+    await expect(createKimiConfigRpc().validateConfigToml({ text })).rejects.toMatchObject({
+      details: { validationIssues: [{ path: ['permission', 'dangerousCommandGuard'] }] },
+    });
+    const { config, fileWarnings } = loadRuntimeConfigSafe(file, {});
+    expect(config.permission).toBeUndefined();
+    expect(fileWarnings).toEqual([
+      `Ignored invalid config in ${file}: permission. Run \`kimi doctor\` for details.`,
+    ]);
+  });
+
+  it.each([
+    ['a hook on an event added after the SDK schema', '[[hooks]]\nevent = "TurnStarted"\ncommand = "echo hi"\n'],
+    [
+      'a model on the google-genai protocol',
+      '[providers.g]\ntype = "openai"\n\n[models.g]\nprovider = "g"\nmodel = "gm"\nmax_context_size = 1000\nprotocol = "google-genai"\n',
+    ],
+  ])('accepts %s the way the engine does and writes it back unchanged', async (_name, text) => {
+    const dir = await makeTempDir();
+    const file = join(dir, 'config.toml');
+    await writeFile(file, text);
+
+    expect(loadRuntimeConfigSafe(file, {}).fileWarnings).toEqual([]);
+    await writeConfigFile(file, readConfigFileForUpdate(file));
+    expect(await readFile(file, 'utf-8')).toBe(text);
+  });
+
+  it('reads [loop_control] with the engine field names and leaves deprecated keys alone on write', async () => {
+    const dir = await makeTempDir();
+    const file = join(dir, 'config.toml');
+    const text =
+      '[loop_control]\nmax_attempts_per_step = 5\nmax_retries_per_step = 2\nmax_steps_per_run = 42\n';
+    await writeFile(file, text);
+
+    expect(loadRuntimeConfigSafe(file, {}).config.loopControl).toEqual({ maxAttemptsPerStep: 5 });
+    await writeConfigFile(file, readConfigFileForUpdate(file));
+    expect(await readFile(file, 'utf-8')).toBe(text);
+  });
+
+  it('rejects an invalid [loop_control] max_attempts_per_step the way the engine does', async () => {
+    const dir = await makeTempDir();
+    const file = join(dir, 'config.toml');
+    const text = '[loop_control]\nmax_attempts_per_step = -1\n';
+    await writeFile(file, text);
+
+    await expect(createKimiConfigRpc().validateConfigToml({ text })).rejects.toMatchObject({
+      details: { validationIssues: [{ path: ['loopControl', 'maxAttemptsPerStep'] }] },
+    });
+    const { config, fileWarnings } = loadRuntimeConfigSafe(file, {});
+    expect(config.loopControl).toBeUndefined();
+    expect(fileWarnings).toEqual([
+      `Ignored invalid config in ${file}: loop_control. Run \`kimi doctor\` for details.`,
+    ]);
   });
 
   it('parses a provider api_key_env into camelCase apiKeyEnv', async () => {
@@ -224,5 +313,116 @@ base_url = "https://api.example.test/v1"
     expect(config.providers['acme']?.displayName).toBe('Acme Gateway');
     const providers = configToTomlData(config)['providers'] as Record<string, Record<string, unknown>>;
     expect(providers['acme']?.['display_name']).toBe('Acme Gateway');
+  });
+
+  it('reads and writes [auto_review] settings', () => {
+    const config = parseConfigString(`
+[auto_review]
+model = "acme/reviewer"
+effort = "low"
+timeout_ms = 20000
+`);
+
+    expect(config.autoReview).toEqual({
+      model: 'acme/reviewer',
+      effort: 'low',
+      timeoutMs: 20000,
+    });
+    expect(configToTomlData(config)['auto_review']).toEqual({
+      model: 'acme/reviewer',
+      effort: 'low',
+      timeout_ms: 20000,
+    });
+  });
+
+  it('preserves comments and table order in writeConfigFile when updating config', async () => {
+    const dir = await makeTempDir();
+    const filePath = join(dir, 'config.toml');
+    const seed = [
+      'default_model = "acme/old"',
+      '',
+      '[providers.acme]',
+      'type = "openai"',
+      'base_url = "https://api.example.test/v1"',
+      'api_key = "YOUR_API_KEY"',
+      '',
+      '[secondary_model]',
+      'default_model = "acme/old"',
+      '',
+      '# example-hook: managed Kimi hook - do not edit',
+      '[[hooks]]',
+      'event = "Stop"',
+      'command = "example-hook run"',
+      '',
+    ].join('\n');
+    await writeFile(filePath, seed, 'utf-8');
+    const config = parseConfigString(seed);
+    expect(config.secondaryModel).toEqual({ models: { 'acme/old': '' } });
+    config.defaultModel = 'acme/new';
+    config.models = {
+      'acme/new': { provider: 'acme', model: 'new', maxContextSize: 262144 },
+    };
+
+    await writeConfigFile(filePath, config);
+
+    const written = await readFile(filePath, 'utf-8');
+    expect(written.startsWith('default_model = "acme/new"\n\n[providers.acme]\n')).toBe(true);
+    expect(written).toContain('[secondary_model]\ndefault_model = "acme/old"\n');
+    expect(
+      written.endsWith(
+        '\n# example-hook: managed Kimi hook - do not edit\n[[hooks]]\nevent = "Stop"\ncommand = "example-hook run"\n[models."acme/new"]\nprovider = "acme"\nmodel = "new"\nmax_context_size = 262144\n',
+      ),
+    ).toBe(true);
+  });
+
+  it('adds table-valued and plain secondary model entries after the existing lines and drops removed keys', async () => {
+    const dir = await makeTempDir();
+    const filePath = join(dir, 'config.toml');
+    const seed =
+      '# mine\n[secondary_model]\ndefault_model = "acme/a"\nrule = "Cost first."\n\n[secondary_model.models]\n"acme/a" = "first" # keep\n';
+    await writeFile(filePath, seed, 'utf-8');
+    const config = parseConfigString(seed);
+    const models = { 'acme/a': 'first', 'acme/b': { effort: 'low' }, 'acme/c': 'third' };
+    config.secondaryModel = { rule: 'Cost first.', models };
+
+    await writeConfigFile(filePath, config);
+
+    const written = await readFile(filePath, 'utf-8');
+    expect(written).toBe(
+      '# mine\n[secondary_model]\nrule = "Cost first."\n\n[secondary_model.models]\n"acme/a" = "first" # keep\n"acme/c" = "third"\n[secondary_model.models."acme/b"]\neffort = "low"\n',
+    );
+    expect(parseConfigString(written).secondaryModel?.models).toEqual(models);
+  });
+
+  it('serializes secondaryModel through the side-effect-free schema module without importing configSection', async () => {
+    const srcConfigDir = resolve(import.meta.dirname, '..', 'src', 'config');
+    const [schemaSource, tomlSource] = await Promise.all([
+      readFile(join(srcConfigDir, 'schema.ts'), 'utf-8'),
+      readFile(join(srcConfigDir, 'toml.ts'), 'utf-8'),
+    ]);
+    expect(schemaSource).not.toContain('session/subagent/configSection');
+    expect(tomlSource).not.toContain('session/subagent/configSection');
+
+    expect(
+      configToTomlData({
+        providers: {},
+        secondaryModel: {
+          followMain: true,
+          providers: ['acme', 'acme'],
+          rule: '   ',
+          models: {
+            'acme/fast': 'quick',
+            'acme/deep': { description: 'hard', effort: 'high' },
+          },
+        },
+      })['secondary_model'],
+    ).toEqual({
+      follow_main: true,
+      providers: ['acme'],
+      models: {
+        'acme/fast': 'quick',
+        'acme/deep': { description: 'hard', effort: 'high' },
+      },
+    });
   });
 });

@@ -7,6 +7,9 @@ export const McpErrors = {
     MCP_STARTUP_FAILED: 'mcp.startup_failed',
     MCP_TOOL_NAME_COLLISION: 'mcp.tool_name_collision',
     MCP_OAUTH_FAILED: 'mcp.oauth_failed',
+    MCP_SERVER_CONFLICT: 'mcp.server_conflict',
+    MCP_SERVER_READ_ONLY: 'mcp.server_read_only',
+    MCP_PROJECT_UNTRUSTED: 'mcp.project_untrusted',
   },
 } as const satisfies ErrorDomain;
 

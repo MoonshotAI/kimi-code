@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createCodeScrollbars } from './codeScrollbars';
 
@@ -63,7 +65,6 @@ beforeEach(() => {
 afterEach(() => {
   scrollbars.destroy();
   root.remove();
-  vi.unstubAllGlobals();
 });
 
 describe('table scroll edge fades', () => {
@@ -187,5 +188,118 @@ describe('horizontal track wheel', () => {
     expect(writes).toEqual([30, 50]);
     extra.destroy();
     extraRoot.remove();
+  });
+});
+
+describe('code block overlay chrome', () => {
+  function mountCodeBlock() {
+    const block = document.createElement('div');
+    block.className = 'code-block-container';
+    const diffs = document.createElement('diffs-container');
+    const shadow = diffs.attachShadow({ mode: 'open' });
+    const pre = document.createElement('pre');
+    pre.setAttribute('data-overflow', 'scroll');
+    const code = document.createElement('code');
+    code.setAttribute('data-code', '');
+    pre.append(code);
+    shadow.append(pre);
+    block.append(diffs);
+    root.append(block);
+
+    const rect = { x: 0, y: 0, top: 0, left: 0, right: 400, bottom: 200, width: 400, height: 200, toJSON: () => ({}) } as DOMRect;
+    block.getBoundingClientRect = () => rect;
+    code.getBoundingClientRect = () => rect;
+    Object.defineProperties(code, {
+      clientWidth: { value: 400 },
+      clientHeight: { value: 200 },
+      scrollWidth: { value: 900 },
+      scrollHeight: { value: 700 },
+    });
+    return { block, code };
+  }
+
+  it('attaches overlay scrollbars to code blocks without edge mask elements or edge custom properties', () => {
+    const { block, code } = mountCodeBlock();
+    scrollbars.sync();
+    runFrames();
+
+    const horizontal = block.querySelector<HTMLElement>(':scope > .md-code-scrollbar--horizontal')!;
+    const vertical = block.querySelector<HTMLElement>(':scope > .md-code-scrollbar--vertical')!;
+    expect(horizontal.hidden).toBe(false);
+    expect(vertical.hidden).toBe(false);
+    expect(block.querySelector('.md-code-edges')).toBeNull();
+
+    code.scrollTop = 100;
+    code.scrollLeft = 150;
+    code.dispatchEvent(new Event('scroll'));
+    runFrames();
+
+    expect(horizontal.querySelector<HTMLElement>('.md-code-scrollbar-thumb')!.style.transform).not.toBe('');
+    expect(vertical.querySelector<HTMLElement>('.md-code-scrollbar-thumb')!.style.transform).not.toBe('');
+    for (const el of root.querySelectorAll<HTMLElement>('*')) {
+      for (const side of ['top', 'bottom', 'left', 'right']) {
+        expect(el.style.getPropertyValue(`--markdown-edge-${side}`)).toBe('');
+      }
+    }
+
+    block.remove();
+    scrollbars.sync();
+    expect(block.querySelector('.md-code-scrollbar')).toBeNull();
+    expect(block.querySelector('.md-code-edges')).toBeNull();
+  });
+
+  it('scrolls the visible fallback pre while the enhanced host is hidden and carries the offset across handoff', async () => {
+    const { block, code } = mountCodeBlock();
+    const editor = document.createElement('div');
+    editor.className = 'code-editor-container';
+    editor.setAttribute('data-markstream-host-hidden', 'true');
+    const diffs = block.querySelector('diffs-container')!;
+    editor.append(diffs);
+    const fallback = document.createElement('pre');
+    fallback.className = 'code-pre-fallback';
+    block.append(editor, fallback);
+    fallback.getBoundingClientRect = code.getBoundingClientRect;
+    Object.defineProperties(fallback, {
+      clientWidth: { value: 400 },
+      clientHeight: { value: 200 },
+      scrollWidth: { value: 900 },
+      scrollHeight: { value: 700 },
+    });
+    scrollbars.sync();
+    runFrames();
+
+    const horizontal = block.querySelector<HTMLElement>(':scope > .md-code-scrollbar--horizontal')!;
+    const thumb = horizontal.querySelector<HTMLElement>('.md-code-scrollbar-thumb')!;
+    expect(fallback.classList.contains('md-code-scroll-viewport')).toBe(true);
+    expect(code.classList.contains('md-code-scroll-viewport')).toBe(false);
+
+    horizontal.dispatchEvent(new WheelEvent('wheel', { deltaX: 120, cancelable: true }));
+    expect(fallback.scrollLeft).toBe(120);
+    expect(code.scrollLeft).toBe(0);
+    fallback.scrollLeft = 240;
+    fallback.dispatchEvent(new Event('scroll'));
+    runFrames();
+    const fallbackOffset = thumb.style.transform;
+    expect(fallbackOffset).not.toBe('translateX(0px)');
+
+    editor.removeAttribute('data-markstream-host-hidden');
+    fallback.remove();
+    await Promise.resolve();
+    runFrames();
+
+    expect(code.classList.contains('md-code-scroll-viewport')).toBe(true);
+    expect(code.scrollLeft).toBe(240);
+    expect(thumb.style.transform).toBe(fallbackOffset);
+  });
+
+  it('keeps code block overlay styles and tokens free of edge mask compositing', () => {
+    const styles = readFileSync(resolve(__dirname, '../codeScrollbars.css'), 'utf8');
+    const tokens = readFileSync(resolve(__dirname, '../../../app-ui/src/markdown-tokens.css'), 'utf8');
+    expect(styles).not.toContain('.md-code-edges');
+    expect(styles).not.toContain('mask-image');
+    expect(styles).not.toContain('mask-composite');
+    expect(tokens).not.toContain('--markdown-edge-');
+    expect(tokens).not.toContain('--markdown-code-edge-');
+    expect(tokens).not.toContain('--markdown-z-edges');
   });
 });

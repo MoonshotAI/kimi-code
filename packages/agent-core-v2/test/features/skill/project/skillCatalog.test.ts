@@ -2,26 +2,23 @@ import { mkdtemp, mkdir, realpath, rename, rm, symlink, writeFile } from 'node:f
 import { tmpdir } from 'node:os';
 import { parse } from 'node:path';
 
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { join } from 'pathe';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createScopedTestHost, stubPair } from '#/_base/di/test';
-import {
-  createScopedChildHandle,
-  _clearScopedRegistryForTests,
-  registerScopedService,
-} from '#/_base/di/scope';
-import { LifecycleScope } from '#/app/scopes';
+import { createScopedTestHost, stubPair, type ScopedTestServices } from '#/_base/di/test';
+import { createScopedChildHandle } from '#/_base/di/scope';
 import { AsyncEmitter, Emitter, Event } from '#/_base/event';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { IMcpOAuthService } from '#/app/mcpConfig/oauthService';
+import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
 import { IRegionService } from '#/app/region/region';
-import { IPluginService } from '#/app/plugin/plugin';
-import { PluginService } from '#/app/plugin/pluginService';
-import type { PluginReloadEvent } from '#/app/plugin/types';
+import { IPluginService } from '#/features/plugin/app/plugin';
+import { PluginService } from '#/features/plugin/app/pluginService';
+import type { PluginReloadEvent } from '#/features/plugin/app/types';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 
 import type { McpOAuthService } from '#/mcpCore/oauth/service';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { IAppStateService } from '#/app/state/appState';
 import { AppStateService } from '#/app/state/appStateService';
 import { IProjectStateService } from '#/project/state/projectState';
@@ -33,6 +30,8 @@ import { IFlagService } from '#/app/flag/flag';
 import {
   EXTRA_SKILL_DIRS_SECTION,
   MERGE_ALL_AVAILABLE_SKILLS_SECTION,
+  SKILLS_SECTION,
+  type SkillsConfig,
 } from '#/features/skill/catalog/configSection';
 import { BuiltinSkillSource, IBuiltinSkillSource } from '#/features/skill/catalog/builtinSkillSource';
 import { IUserFileSkillSource, UserFileSkillSource } from '#/features/skill/catalog/userFileSkillSource';
@@ -52,14 +51,33 @@ import { ISkillDiscovery } from '#/features/skill/catalog/skillDiscovery';
 import { FileSkillDiscovery } from '#/features/skill/catalog/fileSkillDiscovery';
 import type { SkillRoot } from '#/features/skill/catalog/types';
 import { ILogService } from '#/_base/log/log';
+import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import type { WatchChange, WatchOptions } from '#human/utils/watch';
 
 import { stubBootstrap } from '../../../app/bootstrap/stubs';
+import { stubManagedPolicyService } from '../../../app/managedPolicy/stubs';
 import { stubFlag } from '../../../app/flag/stubs';
 import { stubSkill } from '../catalog/stubs';
 import { stubProviderService } from '../../../app/provider/stubs';
 import { stubLog } from '../../../_base/log/stubs';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
+
+const scopedTestServices: ScopedTestServices = {
+  app: (add) => {
+    add(IBuiltinSkillSource, BuiltinSkillSource);
+    add(IUserFileSkillSource, UserFileSkillSource);
+    add(IPluginService, PluginService);
+    add(IAppStateService, AppStateService);
+  },
+  program: (add) => {
+    add(IProjectSkillCatalog, ProjectSkillCatalogService);
+    add(IExplicitFileSkillSource, ExplicitFileSkillSource);
+    add(IExtraFileSkillSource, ExtraFileSkillSource);
+    add(IProjectRootSkillSource, ProjectRootSkillSource);
+    add(IPluginSkillSource, PluginSkillSource);
+    add(IProjectStateService, ProjectStateService);
+  },
+};
 
 const watchMockState = vi.hoisted(() => ({
   calls: [] as { path: string; options?: WatchOptions }[],
@@ -92,14 +110,17 @@ vi.mock('#human/utils/watch', async (importOriginal) => {
 });
 
 const bootstrapStub = stubBootstrap('/home');
+const hostFsStub = { realpath } as unknown as IHostFileSystem;
 
 function configStub(): IConfigService & {
   setExtraSkillDirs(dirs: readonly string[]): void;
   setMergeAllAvailableSkills(value: boolean): void;
+  setSkillsConfig(config: SkillsConfig): void;
   fireSectionChange(domain: string): void;
 } {
   let extraSkillDirs: readonly string[] = [];
   let mergeAllAvailableSkills = true;
+  let skillsConfig: SkillsConfig;
   const sectionChangeListeners: Array<(event: unknown) => void> = [];
   return {
     _serviceBrand: undefined,
@@ -112,6 +133,7 @@ function configStub(): IConfigService & {
     get: (domain: string) => {
       if (domain === EXTRA_SKILL_DIRS_SECTION) return [...extraSkillDirs];
       if (domain === MERGE_ALL_AVAILABLE_SKILLS_SECTION) return mergeAllAvailableSkills;
+      if (domain === SKILLS_SECTION) return skillsConfig;
       return undefined;
     },
     inspect: () => ({ value: undefined, defaultValue: undefined, userValue: undefined, memoryValue: undefined }),
@@ -126,6 +148,9 @@ function configStub(): IConfigService & {
     setMergeAllAvailableSkills: (value: boolean) => {
       mergeAllAvailableSkills = value;
     },
+    setSkillsConfig: (config: SkillsConfig) => {
+      skillsConfig = config;
+    },
     fireSectionChange: (domain: string) => {
       for (const listener of sectionChangeListeners) {
         listener({ domain, source: 'set', value: undefined, previousValue: undefined });
@@ -134,6 +159,7 @@ function configStub(): IConfigService & {
   } as unknown as IConfigService & {
     setExtraSkillDirs(dirs: readonly string[]): void;
     setMergeAllAvailableSkills(value: boolean): void;
+    setSkillsConfig(config: SkillsConfig): void;
     fireSectionChange(domain: string): void;
   };
 }
@@ -141,6 +167,7 @@ function configStub(): IConfigService & {
 function pluginStub(
   skillRoots: readonly SkillRoot[] = [],
   reloadEmitter?: Emitter<PluginReloadEvent>,
+  managedSkillRoots: readonly SkillRoot[] = [],
 ): IPluginService {
   return {
     _serviceBrand: undefined,
@@ -161,12 +188,16 @@ function pluginStub(
     listPluginCommands: async () => [],
     checkUpdates: async () => [],
     pluginSkillRoots: async () => skillRoots,
+    managedPluginSkillRoots: async () => managedSkillRoots,
     pluginAgentRoots: async () => [],
+    managedPluginAgentRoots: async () => [],
     enabledSessionStarts: async () => [],
     enabledSystemPrompts: async () => [],
     enabledMcpServers: async () => ({}),
+    enabledManagedMcpServers: async () => ({}),
     mcpServerEntries: async () => [],
     enabledHooks: async () => [],
+    enabledManagedHooks: async () => [],
     hasLoadedSnapshot: () => true,
     enabledPluginIds: () => undefined,
   };
@@ -225,8 +256,9 @@ function makeHost(
     stubPair(IFlagService, stubFlag(true)),
     stubPair(IBootstrapService, stubBootstrap('/home', {}, { skillDirs: explicitDirs })),
     stubPair(IConfigService, config),
+    stubPair(IHostFileSystem, hostFsStub),
     stubPair(IPluginService, pluginStub(pluginRoots, pluginReloadEmitter)),
-  ]);
+  ], scopedTestServices);
   const workspaceHandle = createScopedChildHandle(host.app.instantiation, 'program', 'w1', {
     seeds: [...workspaceSeeds(ws, dirs)],
   });
@@ -280,21 +312,6 @@ describe('WorkspaceSkillCatalogService', () => {
     watchMockState.calls = [];
     watchMockState.factory = undefined;
     watchMockState.useRealWatch = false;
-    _clearScopedRegistryForTests();
-    registerScopedService(LifecycleScope.App, IBuiltinSkillSource, BuiltinSkillSource);
-    registerScopedService(LifecycleScope.App, IUserFileSkillSource, UserFileSkillSource);
-    registerScopedService(LifecycleScope.App, IPluginService, PluginService);
-    registerScopedService(
-      'program',
-      IProjectSkillCatalog,
-      ProjectSkillCatalogService,
-    );
-    registerScopedService('program', IExplicitFileSkillSource, ExplicitFileSkillSource);
-    registerScopedService('program', IExtraFileSkillSource, ExtraFileSkillSource);
-    registerScopedService('program', IProjectRootSkillSource, ProjectRootSkillSource);
-    registerScopedService('program', IPluginSkillSource, PluginSkillSource);
-    registerScopedService(LifecycleScope.App, IAppStateService, AppStateService);
-    registerScopedService('program', IProjectStateService, ProjectStateService);
   });
 
   async function seedCatalogSkill(
@@ -395,7 +412,7 @@ describe('WorkspaceSkillCatalogService', () => {
       expect(
         catalog.catalog.getSkill(
           'shared',
-          await realpath(join(secondary, '.kimi-code', 'skills', 'shared', 'SKILL.md')),
+          slashPathOf(await realpath(join(secondary, '.kimi-code', 'skills', 'shared', 'SKILL.md'))),
         )?.description,
       ).toBe('from secondary');
       expect(
@@ -406,7 +423,7 @@ describe('WorkspaceSkillCatalogService', () => {
       ).toBeUndefined();
       const watchedPaths = watchMockState.calls.map((call) => call.path);
       for (const dir of [primary, secondary, third]) {
-        expect(watchedPaths).toContain(await realpath(dir));
+        expect(watchedPaths).toContain(slashPathOf(await realpath(dir)));
       }
     } finally {
       host.dispose();
@@ -445,10 +462,10 @@ describe('WorkspaceSkillCatalogService', () => {
       expect(catalog.catalog.getSkill('secondary-team')?.description).toBe('from secondary');
       expect(catalog.catalog.getSkill('shared-team')?.description).toBe('from primary');
       expect(catalog.catalog.getSkillRoots()).toEqual([
-        await realpath(join(primary, 'team-skills')),
-        await realpath(join(secondary, 'team-skills')),
+        slashPathOf(await realpath(join(primary, 'team-skills'))),
+        slashPathOf(await realpath(join(secondary, 'team-skills'))),
       ]);
-      expect(catalog.catalog.getModelSkillListing()).toContain(`- \`${await realpath(join(secondary, 'team-skills'))}\``);
+      expect(catalog.catalog.getModelSkillListing()).toContain(`- \`${slashPathOf(await realpath(join(secondary, 'team-skills')))}\``);
     } finally {
       host.dispose();
       await rm(base, { recursive: true, force: true });
@@ -500,7 +517,7 @@ describe('WorkspaceSkillCatalogService', () => {
 
       expect(await firstChange).toEqual(expect.arrayContaining(['added-project', 'added-team']));
       expect(catalog.catalog.getSkill('added-team')?.description).toBe('added-team');
-      expect(catalog.catalog.getSkillRoots()).toContain(await realpath(join(added, 'team-skills')));
+      expect(catalog.catalog.getSkillRoots()).toContain(slashPathOf(await realpath(join(added, 'team-skills'))));
     } finally {
       host.dispose();
       await rm(base, { recursive: true, force: true });
@@ -513,7 +530,7 @@ describe('WorkspaceSkillCatalogService', () => {
     const secondary = join(base, 'secondary');
     await seedCatalogSkill(primary, 'primary-only', 'from primary');
     await seedCatalogSkill(secondary, 'secondary-only', 'from secondary');
-    const secondaryRoot = await realpath(secondary);
+    const secondaryRoot = slashPathOf(await realpath(secondary));
     watchMockState.factory = (path) => ({
       ready: path === secondaryRoot
         ? Promise.reject(new Error('unwatchable'))
@@ -563,7 +580,7 @@ describe('WorkspaceSkillCatalogService', () => {
 
       expect(catalog.catalog.getSkill('primary-only')).toBeDefined();
       expect(catalog.catalog.getSkill('session-only')).toBeUndefined();
-      expect(watchMockState.calls.map((call) => call.path)).not.toContain(await realpath(secondary));
+      expect(watchMockState.calls.map((call) => call.path)).not.toContain(slashPathOf(await realpath(secondary)));
     } finally {
       host.dispose();
       await rm(base, { recursive: true, force: true });
@@ -663,7 +680,7 @@ describe('WorkspaceSkillCatalogService', () => {
       expect(catalog.catalog.getSkill('third-only')).toBeUndefined();
 
       await seedCatalogSkill(secondary, 'secondary-only', 'secondary v2');
-      const secondaryWatchers = watchers.get(await realpath(secondary));
+      const secondaryWatchers = watchers.get(slashPathOf(await realpath(secondary)));
       expect(secondaryWatchers?.length).toBeGreaterThan(0);
       let changed = waitForEvents(catalog.onDidChange, 1);
       secondaryWatchers!.at(-1)!.fire();
@@ -684,7 +701,7 @@ describe('WorkspaceSkillCatalogService', () => {
       expect(catalog.catalog.getSkill('third-only')?.description).toBe('third v1');
 
       await seedCatalogSkill(third, 'third-only', 'third v2');
-      const thirdWatchers = watchers.get(await realpath(third));
+      const thirdWatchers = watchers.get(slashPathOf(await realpath(third)));
       expect(thirdWatchers?.length).toBeGreaterThan(0);
       changed = waitForEvents(catalog.onDidChange, 1);
       thirdWatchers!.at(-1)!.fire();
@@ -965,8 +982,9 @@ describe('WorkspaceSkillCatalogService', () => {
       stubPair(ISkillDiscovery, store),
       stubPair(IBootstrapService, bootstrapStub),
       stubPair(IConfigService, config),
+      stubPair(IHostFileSystem, hostFsStub),
       stubPair(IPluginService, pluginStub()),
-    ]);
+    ], scopedTestServices);
     const workspace = host.child('program', 'w1', [...workspaceSeeds(ws)]);
 
     const catalog = workspace.accessor.get(IProjectSkillCatalog);
@@ -1001,8 +1019,9 @@ describe('WorkspaceSkillCatalogService', () => {
       stubPair(ISkillDiscovery, store),
       stubPair(IBootstrapService, bootstrapStub),
       stubPair(IConfigService, config),
+      stubPair(IHostFileSystem, hostFsStub),
       stubPair(IPluginService, pluginStub()),
-    ]);
+    ], scopedTestServices);
     const workspace = host.child('program', 'w1', [...workspaceSeeds(ws)]);
 
     const catalog = workspace.accessor.get(IProjectSkillCatalog);
@@ -1112,7 +1131,7 @@ describe('WorkspaceSkillCatalogService', () => {
         const catalog = workspace.accessor.get(IProjectSkillCatalog);
         await catalog.load();
 
-        expect(catalog.catalog.getSkillRoots()).toEqual([skillRoot]);
+        expect(catalog.catalog.getSkillRoots()).toEqual([slashPathOf(skillRoot)]);
       } finally {
         host.dispose();
       }
@@ -1220,8 +1239,9 @@ describe('WorkspaceSkillCatalogService', () => {
       stubPair(ISkillDiscovery, new InMemorySkillDiscovery()),
       stubPair(IBootstrapService, bootstrapStub),
       stubPair(IConfigService, configStub()),
+      stubPair(IHostFileSystem, hostFsStub),
       stubPair(IPluginService, pluginStub()),
-    ]);
+    ], scopedTestServices);
     const workspace = host.child('program', 'w1', [
       ...workspaceSeeds(ws),
       stubPair(IPluginSkillSource, pluginSource),
@@ -1277,8 +1297,9 @@ describe('WorkspaceSkillCatalogService', () => {
       stubPair(ISkillDiscovery, new InMemorySkillDiscovery()),
       stubPair(IBootstrapService, bootstrapStub),
       stubPair(IConfigService, configStub()),
+      stubPair(IHostFileSystem, hostFsStub),
       stubPair(IPluginService, pluginService),
-    ]);
+    ], scopedTestServices);
     const workspace = host.child('program', 'w1', [
       ...workspaceSeeds(ws),
     ]);
@@ -1335,7 +1356,9 @@ describe('WorkspaceSkillCatalogService', () => {
       stubPair(IFlagService, stubFlag(true)),
       stubPair(ISkillDiscovery, store),
       stubPair(IBootstrapService, stubBootstrap(homeDir)),
+      stubPair(IManagedPolicyService, stubManagedPolicyService()),
       stubPair(IConfigService, configStub()),
+      stubPair(IHostFileSystem, hostFsStub),
       stubPair(ILogService, stubLog()),
       stubPair(IProviderCatalogService, stubProviderService()),
       stubPair(IRegionService, {
@@ -1348,7 +1371,7 @@ describe('WorkspaceSkillCatalogService', () => {
         cancelAuthorization: async () => {},
         invalidateFromConfiguration: async () => {},
       } as unknown as McpOAuthService),
-    ]);
+    ], scopedTestServices);
     const ws = workspaceContextStub('/work');
     const workspace = host.child('program', 'w1', [
       ...workspaceSeeds(ws),
@@ -1448,18 +1471,13 @@ describe('WorkspaceSkillCatalogService', () => {
       },
     };
 
-    _clearScopedRegistryForTests();
-    registerScopedService(
-      'program',
-      IProjectRootSkillSource,
-      ProjectRootSkillSource,
-    );
     const host = createScopedTestHost([
       stubPair(IFlagService, stubFlag(true)),
       stubPair(ISkillDiscovery, discovery),
       stubPair(IBootstrapService, bootstrapStub),
       stubPair(IConfigService, configStub()),
-    ]);
+      stubPair(IHostFileSystem, hostFsStub),
+    ], { program: (add) => add(IProjectRootSkillSource, ProjectRootSkillSource) });
     const workspace = host.child('program', 'w1', [
       ...workspaceSeeds(workspaceContextStub(workDir)),
     ]);
@@ -1505,10 +1523,11 @@ describe('WorkspaceSkillCatalogService', () => {
       stubPair(IFlagService, stubFlag(true)),
       stubPair(IBootstrapService, bootstrapStub),
       stubPair(IConfigService, configStub()),
+      stubPair(IHostFileSystem, hostFsStub),
       stubPair(IPluginService, pluginStub()),
       stubPair(ILogService, stubLog()),
       stubPair(ISkillDiscovery, new FileSkillDiscovery(stubLog())),
-    ]);
+    ], scopedTestServices);
     const workspace = host.child('program', 'w1', [
       ...workspaceSeeds(workspaceContextStub(workDir)),
     ]);
@@ -1523,6 +1542,210 @@ describe('WorkspaceSkillCatalogService', () => {
     } finally {
       host.dispose();
       await rm(workDir, { recursive: true, force: true });
+    }
+  });
+
+  it('applies skills.config overrides and re-merges when the skills section changes', async () => {
+    const store = new InMemorySkillDiscovery();
+    store.setUserSkills([
+      stubSkill('user-skill', { path: '/home/.agents/skills/user-skill/SKILL.md' }),
+    ]);
+    store.setProjectSkills([
+      stubSkill('project-skill', { path: '/work/.agents/skills/project-skill/SKILL.md' }),
+    ]);
+    const ws = workspaceContextStub('/work');
+    const { host, workspace, config } = makeHost(store, ws);
+    config.setSkillsConfig({ config: [{ name: 'user-skill', enabled: false }] });
+
+    try {
+      const catalog = workspace.accessor.get(IProjectSkillCatalog);
+      await catalog.load();
+      expect(catalog.catalog.getSkill('user-skill')).toBeUndefined();
+      expect(catalog.catalog.isDisabled('user-skill')).toBe(true);
+      expect(catalog.catalog.getSkill('project-skill')).toBeDefined();
+
+      config.setSkillsConfig({
+        config: [{ path: '/work/.agents/skills/project-skill/SKILL.md', enabled: false }],
+      });
+      const changed = new Promise<string>((resolve) => {
+        const listener = catalog.onDidChange((id) => {
+          listener.dispose();
+          resolve(id);
+        });
+      });
+      config.fireSectionChange(SKILLS_SECTION);
+
+      expect(await changed).toBe(SKILLS_SECTION);
+      expect(catalog.catalog.getSkill('user-skill')).toBeDefined();
+      expect(catalog.catalog.getSkill('project-skill')).toBeUndefined();
+      expect(catalog.catalog.isDisabled('project-skill')).toBe(true);
+    } finally {
+      host.dispose();
+    }
+  });
+
+  it('matches configured skill paths through symlinked directories', async () => {
+    const base = await realpath(await mkdtemp(join(tmpdir(), 'skill-symlink-config-')));
+    const realSkills = join(base, '.agents', 'skills');
+    const linkedSkills = join(base, 'linked-skills');
+    await mkdir(join(realSkills, 'review'), { recursive: true });
+    await writeFile(
+      join(realSkills, 'review', 'SKILL.md'),
+      '---\nname: review\ndescription: linked review\n---\n\nBody\n',
+    );
+    await symlink(realSkills, linkedSkills);
+    const config = configStub();
+    config.setSkillsConfig({
+      config: [{ path: join(linkedSkills, 'review', 'SKILL.md'), enabled: false }],
+    });
+    const host = createScopedTestHost([
+      stubPair(IFlagService, stubFlag(true)),
+      stubPair(ISkillDiscovery, new FileSkillDiscovery(stubLog())),
+      stubPair(IBootstrapService, stubBootstrap('/home', {}, {}, '/os-home')),
+      stubPair(IConfigService, config),
+      stubPair(IHostFileSystem, hostFsStub),
+      stubPair(IPluginService, pluginStub()),
+      stubPair(ILogService, stubLog()),
+    ], scopedTestServices);
+    const workspace = host.child('program', 'w1', [
+      ...workspaceSeeds(workspaceContextStub(base)),
+    ]);
+
+    try {
+      const catalog = workspace.accessor.get(IProjectSkillCatalog);
+      await catalog.load();
+      expect(catalog.catalog.getSkill('review')).toBeUndefined();
+      expect(catalog.catalog.isDisabled('review')).toBe(true);
+    } finally {
+      host.dispose();
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+
+  it('disables skills whose directory or SKILL.md file is a symlink by either the advertised or target path', async () => {
+    const base = await realpath(await mkdtemp(join(tmpdir(), 'skill-child-symlink-')));
+    const sharedDirSkill = join(base, 'shared-dir-skill');
+    const sharedFileSkill = join(base, 'shared-file-skill.md');
+    const skillsRoot = join(base, '.agents', 'skills');
+    await mkdir(sharedDirSkill, { recursive: true });
+    await mkdir(skillsRoot, { recursive: true });
+    await writeFile(
+      join(sharedDirSkill, 'SKILL.md'),
+      '---\nname: dir-skill\ndescription: dir symlink\n---\n\nBody\n',
+    );
+    await writeFile(sharedFileSkill, '---\nname: file-skill\ndescription: file symlink\n---\n\nBody\n');
+    await symlink(sharedDirSkill, join(skillsRoot, 'dir-skill'));
+    await mkdir(join(skillsRoot, 'file-skill'));
+    await symlink(sharedFileSkill, join(skillsRoot, 'file-skill', 'SKILL.md'));
+
+    const config = configStub();
+    const host = createScopedTestHost([
+      stubPair(IFlagService, stubFlag(true)),
+      stubPair(ISkillDiscovery, new FileSkillDiscovery(stubLog())),
+      stubPair(IBootstrapService, stubBootstrap('/home', {}, {}, '/os-home')),
+      stubPair(IConfigService, config),
+      stubPair(IHostFileSystem, hostFsStub),
+      stubPair(IPluginService, pluginStub()),
+      stubPair(ILogService, stubLog()),
+    ], scopedTestServices);
+    const workspace = host.child('program', 'w1', [
+      ...workspaceSeeds(workspaceContextStub(base)),
+    ]);
+
+    try {
+      const catalog = workspace.accessor.get(IProjectSkillCatalog);
+      config.setSkillsConfig({
+        config: [
+          { path: join(skillsRoot, 'dir-skill', 'SKILL.md'), enabled: false },
+          { path: sharedFileSkill, enabled: false },
+        ],
+      });
+      await catalog.load();
+      expect(catalog.catalog.getSkill('dir-skill')).toBeUndefined();
+      expect(catalog.catalog.getSkill('file-skill')).toBeUndefined();
+      expect(catalog.catalog.isDisabled('dir-skill', join(skillsRoot, 'dir-skill', 'SKILL.md'))).toBe(true);
+      expect(catalog.catalog.isDisabled('file-skill', sharedFileSkill)).toBe(true);
+    } finally {
+      host.dispose();
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+
+  it('does not let a slower source-reload policy refresh overwrite a newer config change', async () => {
+    const store = new InMemorySkillDiscovery();
+    store.setUserSkills([stubSkill('review', { path: '/work/skills/review/SKILL.md' })]);
+    const ws = workspaceContextStub('/work');
+    const config = configStub();
+    config.setSkillsConfig({
+      config: [{ path: '/work/skills/review/SKILL.md', enabled: true }],
+    });
+    let gating = false;
+    let heldBatch: Array<{ path: string; resolve: (value: string) => void }> | undefined;
+    const batchStarted = deferred<void>();
+    const gatedFs = {
+      realpath: (path: string) => {
+        if (!gating) return Promise.resolve(path);
+        return new Promise<string>((resolve) => {
+          if (heldBatch === undefined) {
+            heldBatch = [];
+            batchStarted.resolve();
+          }
+          heldBatch.push({ path, resolve });
+        });
+      },
+    } as unknown as IHostFileSystem;
+    const host = createScopedTestHost([
+      stubPair(ISkillDiscovery, store),
+      stubPair(IFlagService, stubFlag(true)),
+      stubPair(IBootstrapService, stubBootstrap('/home', {}, {}, '/os-home')),
+      stubPair(IConfigService, config),
+      stubPair(IHostFileSystem, gatedFs),
+      stubPair(IPluginService, pluginStub()),
+    ], scopedTestServices);
+    const workspace = host.child('program', 'w1', [...workspaceSeeds(ws)]);
+
+    try {
+      const catalog = workspace.accessor.get(IProjectSkillCatalog);
+      await catalog.load();
+      expect(catalog.catalog.getSkill('review')).toBeDefined();
+
+      gating = true;
+      const sourceReloaded = new Promise<void>((resolve) => {
+        const listener = catalog.onDidChange((id) => {
+          if (id !== 'user') return;
+          listener.dispose();
+          resolve();
+        });
+      });
+      store.setUserSkills([
+        stubSkill('review', { path: '/work/skills/review/SKILL.md', description: 'updated' }),
+      ]);
+      const reloadPromise = catalog.reloadSources(['user']);
+      await batchStarted.promise;
+
+      const configApplied = new Promise<void>((resolve) => {
+        const listener = catalog.onDidChange((id) => {
+          if (id !== SKILLS_SECTION) return;
+          listener.dispose();
+          resolve();
+        });
+      });
+      config.setSkillsConfig({ config: [{ name: 'review', enabled: false }] });
+      config.fireSectionChange(SKILLS_SECTION);
+
+      await new Promise<void>((resolve) => queueMicrotask(() => queueMicrotask(resolve)));
+      const batch = heldBatch ?? [];
+      heldBatch = undefined;
+      gating = false;
+      for (const pending of batch) pending.resolve(pending.path);
+
+      await Promise.all([reloadPromise, sourceReloaded, configApplied]);
+      expect(catalog.catalog.getSkill('review')).toBeUndefined();
+    } finally {
+      gating = false;
+      for (const pending of heldBatch ?? []) pending.resolve(pending.path);
+      heldBatch = undefined;
+      host.dispose();
     }
   });
 
@@ -1595,10 +1818,11 @@ describe('WorkspaceSkillCatalogService', () => {
       stubPair(IFlagService, stubFlag(true)),
       stubPair(IBootstrapService, stubBootstrap('/home', {}, {}, '/os-home')),
       stubPair(IConfigService, configStub()),
+      stubPair(IHostFileSystem, hostFsStub),
       stubPair(IPluginService, pluginStub()),
       stubPair(ILogService, stubLog()),
       stubPair(ISkillDiscovery, new FileSkillDiscovery(stubLog())),
-    ]);
+    ], scopedTestServices);
     const workspace = host.child('program', 'w1', [
       ...workspaceSeeds(workspaceContextStub('/work')),
     ]);
@@ -1625,10 +1849,11 @@ describe('WorkspaceSkillCatalogService', () => {
       stubPair(IFlagService, stubFlag(true)),
       stubPair(IBootstrapService, stubBootstrap('/home', {}, {}, '/home')),
       stubPair(IConfigService, configStub()),
+      stubPair(IHostFileSystem, hostFsStub),
       stubPair(IPluginService, pluginStub()),
       stubPair(ILogService, stubLog()),
       stubPair(ISkillDiscovery, new FileSkillDiscovery(stubLog())),
-    ]);
+    ], scopedTestServices);
     const workspace = host.child('program', 'w1', [
       ...workspaceSeeds(workspaceContextStub('/work')),
     ]);
@@ -1653,10 +1878,11 @@ describe('WorkspaceSkillCatalogService', () => {
       stubPair(IFlagService, stubFlag(true)),
       stubPair(IBootstrapService, stubBootstrap('/home', {}, { skillDirs: ['/explicit'] }, '/os-home')),
       stubPair(IConfigService, configStub()),
+      stubPair(IHostFileSystem, hostFsStub),
       stubPair(IPluginService, pluginStub()),
       stubPair(ILogService, stubLog()),
       stubPair(ISkillDiscovery, new FileSkillDiscovery(stubLog())),
-    ]);
+    ], scopedTestServices);
     const workspace = host.child('program', 'w1', [
       ...workspaceSeeds(workspaceContextStub('/work')),
     ]);
@@ -1691,10 +1917,11 @@ describe('WorkspaceSkillCatalogService', () => {
       stubPair(IFlagService, stubFlag(true)),
       stubPair(IBootstrapService, bootstrapStub),
       stubPair(IConfigService, configStub()),
+      stubPair(IHostFileSystem, hostFsStub),
       stubPair(IPluginService, pluginStub()),
       stubPair(ILogService, stubLog()),
       stubPair(ISkillDiscovery, new FileSkillDiscovery(stubLog())),
-    ]);
+    ], scopedTestServices);
     const workspace = host.child('program', 'w1', [
       ...workspaceSeeds(workspaceContextStub('/work')),
     ]);
@@ -1705,6 +1932,69 @@ describe('WorkspaceSkillCatalogService', () => {
 
     host.dispose();
     expect(handles.every((handle) => handle.disposed)).toBe(true);
+  });
+
+  it('lets managed-plugin skills override same-name project, user, extra, and plugin skills', async () => {
+    const staticSource = (id: string, priority: number, from?: string) => ({
+      _serviceBrand: undefined,
+      id,
+      priority,
+      load: async () => ({
+        skills:
+          from === undefined
+            ? []
+            : [stubSkill('org-plugin:shared', { description: from })],
+      }),
+    });
+    const discovery: ISkillDiscovery = {
+      _serviceBrand: undefined,
+      discover: async (roots) => {
+        const plugin = roots[0]?.plugin;
+        const skills = [
+          stubSkill('shared', {
+            description: plugin?.id === 'org-plugin' ? 'from managed-plugin' : 'from plugin',
+            plugin,
+          }),
+        ];
+        return {
+          skills,
+          variants: skills,
+          skipped: [],
+          scannedRoots: [],
+          scannedDirectories: [],
+        };
+      },
+    };
+    const userRoot: SkillRoot = {
+      path: '/plugins/user/skills',
+      source: 'extra',
+      plugin: { id: 'org-plugin' },
+    };
+    const managedRoot: SkillRoot = {
+      path: '/etc/kimi/code/plugins/org/skills',
+      source: 'extra',
+      plugin: { id: 'org-plugin' },
+    };
+    const plugins = pluginStub([userRoot], undefined, [managedRoot]);
+    const catalog = new ProjectSkillCatalogService(
+      staticSource('builtin', 0),
+      staticSource('user', 20, 'from user'),
+      staticSource('explicit', 10),
+      staticSource('extra', 10, 'from extra'),
+      staticSource('workspace', 30, 'from project'),
+      new PluginSkillSource(discovery, plugins),
+      new ProjectStateService(new AppStateService()),
+      configStub(),
+      hostFsStub,
+      stubLog(),
+      new PluginSkillSource(discovery, plugins, true),
+    );
+    await catalog.load();
+    expect(catalog.catalog.getSkill('org-plugin:shared')?.description).toBe('from managed-plugin');
+    expect(catalog.catalog.getPluginSkill('org-plugin', 'shared')?.description).toBe(
+      'from managed-plugin',
+    );
+    catalog.dispose();
   });
 
 });

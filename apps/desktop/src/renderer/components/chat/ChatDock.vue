@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
 import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import type { ApprovalBlock, TaskItem, TodoView, TurnAttachment, UIQuestion } from '../../types';
 import type { GlobalShortcutFailureReason } from '../../../shared/global-shortcut';
@@ -12,14 +13,16 @@ import { Composer, type ComposerEmits } from '@moonshot-ai/app-components';
 import { GoalPanel } from '@moonshot-ai/app-components';
 import { PlanPanel } from '@moonshot-ai/app-components';
 import { QuestionCard } from '@moonshot-ai/app-components';
+import { CreateDecisionCard, useCreateCardActions } from '@moonshot-ai/app-components';
 import ApprovalCard from './ApprovalCard.vue';
 import { TasksPane } from '@moonshot-ai/app-components';
 import { SubagentGrid } from '@moonshot-ai/app-components';
 import { TodoCard } from '@moonshot-ai/app-components';
 import { WorkPill } from '@moonshot-ai/app-components';
 import { WorkPanelHead } from '@moonshot-ai/app-components';
-import { Icon, IconButton, installImeCompositionLatch, isImeKeyEvent, StatusDot } from '@moonshot-ai/app-ui';
-import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
+import { Icon, IconButton, isImeKeyEvent, StatusDot } from '@moonshot-ai/app-ui';
+import { useApprovalActions, useConfirmDialog, useTaskActions } from '@moonshot-ai/app-client/composables';
+import { tasksStore } from '@moonshot-ai/app-client/stores';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import { createDockMetricsPublisher, dockTasksPillPriority, LIVE_PILL_PRIORITY, planDockPillCollapse, publishDockHeightPx } from '@moonshot-ai/app-client/lib';
 import type { DockPillKey } from '@moonshot-ai/app-client/lib';
@@ -69,6 +72,9 @@ const { fontScale } = useAppearance();
 
 const client = useKimiWebClient();
 const { anyOverlayOpen } = useAppDialogs();
+const { dismissQuestion } = useApprovalActions();
+const { cancelTask } = useTaskActions();
+const { pendingTaskCancellations } = storeToRefs(tasksStore());
 const goal = client.goal;
 const goalEditing = ref(false);
 watch(() => props.dockPanel, (panel) => {
@@ -77,9 +83,10 @@ watch(() => props.dockPanel, (panel) => {
 const planMode = client.planMode;
 const planArmed = client.planArmed;
 
-const panelApi = inject(panelApiKey);
+const panelApi = inject(panelApiKey, undefined);
 const focusComposer = computed(
   () =>
+    !props.mobile &&
     panelApi?.isExpanded() === true &&
     panelApi.activeTabType() !== 'btw' &&
     !panelApi.activeTabPurePreview(),
@@ -87,6 +94,8 @@ const focusComposer = computed(
 const panelExpanded = computed(() => panelApi?.isExpanded() === true);
 const pfcHost = computed(() => panelApi?.pfcHost() ?? null);
 const hasPendingCard = computed(() => props.pendingQuestion != null || props.pendingApproval != null);
+const { card: worktreeCard, busyAction: worktreeBusyAction, run: runWorktreeAction } = useCreateCardActions();
+const composerHidden = computed(() => hasPendingCard.value || worktreeCard.value !== null);
 
 const goalStatusLabel = computed(() => {
   switch (goal.value?.status) {
@@ -154,6 +163,7 @@ function openLatestPlan(): void {
 
 const composerRef = ref<{
   loadForEdit: (value: string, snapshot?: ComposerDocumentSnapshot) => boolean;
+  rememberInHistory?: (text: string, snapshot?: ComposerDocumentSnapshot) => void;
   insertQuote: (quote: string, comment?: string, source?: string) => void;
   insertPathMention: (path: string, kind: 'file' | 'folder') => void;
   insertScreenshotAnnotation: (file: File, comment: string) => void;
@@ -193,6 +203,10 @@ function loadForEdit(value: string, snapshot?: ComposerDocumentSnapshot): boolea
   return true;
 }
 
+function rememberInHistory(text: string, snapshot?: ComposerDocumentSnapshot): void {
+  composerRef.value?.rememberInHistory?.(text, snapshot);
+}
+
 function insertQuote(quote: string, comment?: string, source?: string): boolean {
   if (!composerRef.value) return false;
   composerRef.value.insertQuote(quote, comment, source);
@@ -218,7 +232,7 @@ function addFiles(files: File[]): boolean {
 }
 
 function hasInsertableComposer(): boolean {
-  return composerRef.value !== null && !hasPendingCard.value;
+  return composerRef.value !== null && !composerHidden.value;
 }
 
 function loadAttachmentsForEdit(atts: TurnAttachment[]): void {
@@ -308,8 +322,8 @@ watch(
   },
 );
 
-watch(hasPendingCard, (pending) => {
-  if (pending) composerRef.value?.closeOverlays?.();
+watch(composerHidden, (hidden) => {
+  if (hidden) composerRef.value?.closeOverlays?.();
 });
 
 let dockResizeObserver: ResizeObserver | null = null;
@@ -399,7 +413,6 @@ function onDockResize(): void {
 }
 
 onMounted(() => {
-  installImeCompositionLatch();
   document.fonts?.ready.then(resetPillCollapse);
   if (typeof ResizeObserver !== 'function' || !dockRef.value) return;
   dockResizeObserver = new ResizeObserver(onDockResize);
@@ -418,7 +431,7 @@ onUnmounted(() => {
   workBodyResizeObserver = null;
 });
 
-defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, hasInsertableComposer, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => composerRef.value?.openModelMenu?.(targetSid), anyPopupOpen, isEmpty, clearAfterDispatch });
+defineExpose({ loadForEdit, rememberInHistory, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, hasInsertableComposer, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => composerRef.value?.openModelMenu?.(targetSid), anyPopupOpen, isEmpty, clearAfterDispatch });
 </script>
 
 <template>
@@ -554,14 +567,14 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
           <TasksPane
             v-if="dockPanel === 'bash'"
             :tasks="bashTasks"
-            :cancelling-task-ids="client.pendingTaskCancellations"
-            @cancel="client.cancelTask($event)"
+            :cancelling-task-ids="pendingTaskCancellations"
+            @cancel="cancelTask($event)"
           />
           <SubagentGrid
             v-else-if="dockPanel === 'subagent'"
             :tasks="subagentTasks"
-            :cancelling-task-ids="client.pendingTaskCancellations"
-            @cancel="client.cancelTask($event)"
+            :cancelling-task-ids="pendingTaskCancellations"
+            @cancel="cancelTask($event)"
           />
           <TodoCard
             v-else-if="dockPanel === 'todos'"
@@ -664,7 +677,7 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
           :question="pendingQuestion"
           :busy-kind="questionBusyKind"
           @answer="(qid, resp) => emit('answer', qid, resp)"
-          @dismiss="client.dismissQuestion($event)"
+          @dismiss="dismissQuestion($event)"
         />
       </KeepAlive>
       <KeepAlive :max="1">
@@ -682,8 +695,14 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
     </Teleport>
     <slot name="notice" />
     <Teleport :to="pfcHost" :disabled="!focusComposer || pfcHost === null">
+      <CreateDecisionCard
+        v-if="!hasPendingCard && worktreeCard"
+        :view="worktreeCard"
+        :busy-action="worktreeBusyAction"
+        @action="runWorktreeAction"
+      />
       <Composer
-        :style="hasPendingCard ? { display: 'none' } : undefined"
+        :style="composerHidden ? { display: 'none' } : undefined"
         :status-note="props.statusNote"
         :session-submit-blocked-reason="props.sessionSubmitBlockedReason"
         :session-submit-blocked-tooltip="props.sessionSubmitBlockedTooltip"
@@ -725,7 +744,13 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
   z-index: var(--z-sticky);
 }
 .chat-dock.has-popup { z-index: var(--z-dropdown); }
-.chat-dock.align-center { margin-left: auto; margin-right: auto; }
+.chat-dock.align-center {
+  --dock-inline-left: calc(16px + var(--transcript-gutter, 0px));
+  --dock-inline-right: calc(16px + var(--transcript-gutter, 0px));
+  max-width: calc(var(--read-max) + var(--panes-scrollbar-width, 0px) + 2 * var(--transcript-gutter, 0px));
+  margin-left: auto;
+  margin-right: auto;
+}
 .chat-dock.align-left { margin-left: 0; margin-right: auto; }
 .chat-dock.align-mobile { max-width: none; }
 

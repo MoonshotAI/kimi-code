@@ -40,7 +40,7 @@ const renderer = createRenderer<HostNode, HostNode>({
   parentNode: (node) => node.parent ?? null, nextSibling: () => null,
   setScopeId: () => {},
 });
-afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
+afterEach(() => { vi.clearAllMocks(); });
 
 it.each(['type', 'Escape', 'Enter', 'restart'] as const)('handles %s while address history is still loading', async (action) => {
   let onResize!: () => void;

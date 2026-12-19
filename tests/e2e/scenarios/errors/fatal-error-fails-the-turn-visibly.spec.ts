@@ -11,13 +11,13 @@ scenario('shows a request the model service refused as a failed turn, and answer
   await product.send(prompt);
   await product.waitIdle();
   await product.expectError(refusal);
-  expect(model.requests('main').map((request) => request.state)).toEqual(['failed']);
+  expect(model.requests('main').map((request) => request.state), '模型返回 400 后请求失败且不重试').toEqual(['failed']);
 
   await product.send(followUp);
   await product.waitIdle();
 
   const requests = model.requests('main');
-  expect(requests.map((request) => request.state)).toEqual(['failed', 'finished']);
-  expect(requests[1]?.userTextsSinceReply).toEqual([prompt, followUp]);
+  expect(requests.map((request) => request.state), '失败后用户的新消息可以正常完成').toEqual(['failed', 'finished']);
+  expect(requests[1]?.userTextsSinceReply, '失败的问题随下一条用户消息一起交给模型').toEqual([prompt, followUp]);
   await product.expectReply('The project is on track.');
 });

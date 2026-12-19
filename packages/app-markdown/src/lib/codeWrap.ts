@@ -191,14 +191,6 @@ function toggleCodeState(
   syncToggleState(container, labels);
 }
 
-export function toggleCodeWrap(container: HTMLElement, labels: CodeBlockToggleLabels): void {
-  toggleCodeState(container, WRAP_SPEC, labels);
-}
-
-export function toggleCodeNums(container: HTMLElement, labels: CodeBlockToggleLabels): void {
-  toggleCodeState(container, NUMS_SPEC, labels);
-}
-
 const toggleLabels = new WeakMap<HTMLButtonElement, CodeBlockToggleLabels>();
 
 export function ensureCodeCopyTooltip(container: HTMLElement, copy: string): void {

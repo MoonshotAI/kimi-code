@@ -60,7 +60,6 @@ afterEach(() => {
   host.remove();
   document.body.innerHTML = '';
   vi.clearAllMocks();
-  vi.unstubAllGlobals();
 });
 
 async function mount(initial: BrowserDataSnapshot): Promise<void> {

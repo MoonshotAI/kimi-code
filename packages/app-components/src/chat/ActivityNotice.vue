@@ -1,17 +1,26 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { formatDuration } from '@moonshot-ai/app-core/lib';
 
+const props = defineProps<{
+  startedAt?: number;
+}>();
+
 const { t } = useI18n();
-const startedAt = Date.now();
+const mountedAt = Date.now();
 const elapsedMs = ref(0);
 let timer: ReturnType<typeof setInterval> | undefined;
 
+function updateElapsed(): void {
+  elapsedMs.value = Math.max(0, Date.now() - (props.startedAt ?? mountedAt));
+}
+
+watch(() => props.startedAt, updateElapsed);
+
 onMounted(() => {
-  timer = setInterval(() => {
-    elapsedMs.value = Math.max(0, Date.now() - startedAt);
-  }, 1000);
+  updateElapsed();
+  timer = setInterval(updateElapsed, 1000);
 });
 
 onUnmounted(() => {

@@ -28,7 +28,6 @@ afterEach(() => {
   closePastedTextDialog();
   app?.unmount();
   app = null;
-  vi.unstubAllGlobals();
   document.body.innerHTML = '';
 });
 

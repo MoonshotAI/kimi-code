@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ErrorCodes, KimiError } from '@moonshot-ai/kimi-code-sdk';
+import { ErrorCodes, KimiError } from '@moonshot-ai/kimi-code-sdk/lite';
 
-import { validateOptions } from '#/cli/options';
+import { OptionConflictError, validateOptions } from '#/cli/options';
 import type { CLIOptions } from '#/cli/options';
 import type * as OptionsModule from '#/cli/options';
 import { runPrompt } from '#/cli/run-prompt';
@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => {
     runForcedUpgradePreflight: vi.fn(async () => 'continue'),
     runShell: vi.fn(),
     runPrompt: vi.fn(),
+    resolvePromptInput: vi.fn(async (opts: CLIOptions) => opts),
     installCrashHandlers: vi.fn(),
     track: vi.fn(),
     setTelemetryContext: vi.fn(),
@@ -57,8 +58,10 @@ const mocks = vi.hoisted(() => {
 
 vi.mock('@moonshot-ai/kimi-telemetry', () => ({
   installCrashHandlers: mocks.installCrashHandlers,
+  flushTelemetry: vi.fn(async () => {}),
   track: mocks.track,
   setTelemetryContext: mocks.setTelemetryContext,
+  setTelemetryIdentity: vi.fn(),
   withTelemetryContext: mocks.withTelemetryContext,
   shutdownTelemetry: mocks.shutdownTelemetry,
 }));
@@ -66,6 +69,19 @@ vi.mock('@moonshot-ai/kimi-telemetry', () => ({
 vi.mock('@moonshot-ai/kimi-code-sdk', async () => {
   const actual = await vi.importActual<typeof import('@moonshot-ai/kimi-code-sdk')>(
     '@moonshot-ai/kimi-code-sdk',
+  );
+  return {
+    ...actual,
+    createKimiHarness: (...args: unknown[]) => {
+      mocks.createKimiHarness(...args);
+      return mocks.harness;
+    },
+  };
+});
+
+vi.mock('@moonshot-ai/kimi-code-sdk/lite', async () => {
+  const actual = await vi.importActual<typeof import('@moonshot-ai/kimi-code-sdk/lite')>(
+    '@moonshot-ai/kimi-code-sdk/lite',
   );
   class MockKimiHarness {
     readonly homeDir = mocks.harness.homeDir;
@@ -80,10 +96,6 @@ vi.mock('@moonshot-ai/kimi-code-sdk', async () => {
   }
   return {
     ...actual,
-    createKimiHarness: (...args: unknown[]) => {
-      mocks.createKimiHarness(...args);
-      return mocks.harness;
-    },
     flushDiagnosticLogs: mocks.flushDiagnosticLogs,
     KimiHarness: MockKimiHarness,
     log: mocks.log,
@@ -142,6 +154,7 @@ vi.mock('../../src/cli/run-shell', () => ({
 }));
 
 vi.mock('../../src/cli/run-prompt', () => ({
+  resolvePromptInput: mocks.resolvePromptInput,
   runPrompt: mocks.runPrompt,
 }));
 
@@ -243,6 +256,7 @@ describe('main entry command handling', () => {
     mocks.shutdownTelemetry.mockResolvedValue(undefined);
     mocks.handleUpgrade.mockResolvedValue(0);
     mocks.flushDiagnosticLogs.mockResolvedValue(undefined);
+    mocks.resolvePromptInput.mockImplementation(async (opts: CLIOptions) => opts);
   });
 
   it('runs update preflight before starting the shell', async () => {
@@ -255,31 +269,81 @@ describe('main entry command handling', () => {
 
     expect(exitCode).toBeNull();
     expect(validateOptions).toHaveBeenCalledWith(opts);
-    expect(runUpdatePreflight).toHaveBeenCalledWith('0.0.1-alpha.2', { track: expect.any(Function) });
+    expect(runUpdatePreflight).toHaveBeenCalledWith('0.0.1-alpha.2', {
+      track: expect.any(Function),
+      configuredChannel: undefined,
+    });
     expect(mocks.runUpdatePreflight.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.runShell.mock.invocationCallOrder[0]!,
     );
     expect(runShell).toHaveBeenCalledWith(opts, '0.0.1-alpha.2');
   });
 
-  it('runs prompt mode without interactive update preflight', async () => {
+  it('runs prompt mode without loading config or running update preflights', async () => {
     const opts: CLIOptions = {
       ...defaultOpts(),
-      prompt: 'explain the repo',
+      print: true,
+      prompt: undefined,
+      promptStdin: true,
     };
-    mocks.validateOptions.mockReturnValue({ options: opts, uiMode: 'print' });
-    mocks.runUpdatePreflight.mockResolvedValue('continue');
+    const resolvedOpts: CLIOptions = { ...opts, prompt: 'explain the repo\n', promptStdin: false };
+    mocks.validateOptions
+      .mockReturnValueOnce({ options: opts, uiMode: 'print' })
+      .mockReturnValueOnce({ options: resolvedOpts, uiMode: 'print' });
+    mocks.resolvePromptInput.mockResolvedValueOnce(resolvedOpts);
     mocks.runPrompt.mockResolvedValue(void 0);
 
     const exitCode = await runHandleMainCommand(opts);
 
     expect(exitCode).toBeNull();
-    expect(runUpdatePreflight).toHaveBeenCalledWith('0.0.1-alpha.2', {
-      track: expect.any(Function),
-      isTTY: false,
-    });
-    expect(runPrompt).toHaveBeenCalledWith(opts, '0.0.1-alpha.2');
+    expect(mocks.harness.getConfig).not.toHaveBeenCalled();
+    expect(mocks.runForcedUpgradePreflight).not.toHaveBeenCalled();
+    expect(runUpdatePreflight).not.toHaveBeenCalled();
+    expect(mocks.resolvePromptInput).toHaveBeenCalledWith(opts);
+    expect(runPrompt).toHaveBeenCalledWith(resolvedOpts, '0.0.1-alpha.2');
     expect(runShell).not.toHaveBeenCalled();
+  });
+
+  it('validates resolved prompt input again and exits 1 when stdin or file content is empty', async () => {
+    const opts: CLIOptions = {
+      ...defaultOpts(),
+      print: true,
+      prompt: undefined,
+      promptStdin: true,
+    };
+    const resolvedOpts: CLIOptions = { ...opts, prompt: '  \n', promptStdin: false };
+    mocks.validateOptions
+      .mockReturnValueOnce({ options: opts, uiMode: 'print' })
+      .mockImplementationOnce(() => {
+        throw new OptionConflictError('Prompt cannot be empty.');
+      });
+    mocks.resolvePromptInput.mockResolvedValueOnce(resolvedOpts);
+    const stderrSpy = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+
+    try {
+      const exitCode = await runHandleMainCommand(opts);
+
+      expect(exitCode).toBe(1);
+      expect(mocks.resolvePromptInput).toHaveBeenCalledWith(opts);
+      expect(validateOptions).toHaveBeenNthCalledWith(2, resolvedOpts);
+      expect(stderrSpy).toHaveBeenCalledWith('error: Prompt cannot be empty.\n');
+      expect(runPrompt).not.toHaveBeenCalled();
+    } finally {
+      stderrSpy.mockRestore();
+    }
+  });
+
+  it('does not resolve prompt input in shell mode', async () => {
+    const opts = defaultOpts();
+    mocks.validateOptions.mockReturnValue({ options: opts, uiMode: 'shell' });
+    mocks.runUpdatePreflight.mockResolvedValue('continue');
+    mocks.runShell.mockResolvedValue(void 0);
+
+    const exitCode = await runHandleMainCommand(opts);
+
+    expect(exitCode).toBeNull();
+    expect(mocks.resolvePromptInput).not.toHaveBeenCalled();
+    expect(runShell).toHaveBeenCalledWith(opts, '0.0.1-alpha.2');
   });
 
   it('does not force-exit from the reusable handler in print mode', async () => {
@@ -353,6 +417,42 @@ describe('main entry command handling', () => {
     }
   });
 
+  it('attributes prompt input read failures to run prompt when -p has no inline text', async () => {
+    const originalExitCode = process.exitCode;
+    const opts: CLIOptions = {
+      ...defaultOpts(),
+      print: true,
+      prompt: undefined,
+      promptFile: 'missing.txt',
+    };
+    mocks.validateOptions.mockReturnValue({ options: opts, uiMode: 'print' });
+    mocks.resolvePromptInput.mockRejectedValueOnce(
+      new Error('Failed to read prompt file "missing.txt": ENOENT'),
+    );
+    const stderrSpy = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+
+    try {
+      main();
+      const programArgs = await waitForProgramArgs();
+      const mainAction = programArgs[1] as (opts: CLIOptions) => void;
+      mainAction(opts);
+
+      await waitForAssertion(() => {
+        expect(exitSpy).toHaveBeenCalledWith(1);
+      });
+      expect(stderrSpy).toHaveBeenCalledWith(
+        'error: failed to run prompt: Failed to read prompt file "missing.txt": ENOENT\n',
+      );
+      expect(process.exitCode).toBe(1);
+      expect(runPrompt).not.toHaveBeenCalled();
+    } finally {
+      exitSpy.mockRestore();
+      stderrSpy.mockRestore();
+      process.exitCode = originalExitCode;
+    }
+  });
+
   it('keeps shell mode update preflight interactive by default', async () => {
     const opts = defaultOpts();
     mocks.validateOptions.mockReturnValue({ options: opts, uiMode: 'shell' });
@@ -364,8 +464,43 @@ describe('main entry command handling', () => {
     expect(exitCode).toBeNull();
     expect(runUpdatePreflight).toHaveBeenCalledWith('0.0.1-alpha.2', {
       track: expect.any(Function),
+      configuredChannel: undefined,
     });
     expect(runShell).toHaveBeenCalledWith(opts, '0.0.1-alpha.2');
+  });
+
+  it('passes the resolved updateChannel from SDK config into shell preflight and closes the reader harness', async () => {
+    const opts = defaultOpts();
+    mocks.validateOptions.mockReturnValue({ options: opts, uiMode: 'shell' });
+    mocks.harness.getConfig.mockResolvedValue({ telemetry: true, updateChannel: 'stable' });
+    mocks.runUpdatePreflight.mockResolvedValue('continue');
+    mocks.runForcedUpgradePreflight.mockResolvedValue('continue');
+
+    await handleMainCommand(opts, '0.0.1-alpha.2');
+
+    expect(runUpdatePreflight).toHaveBeenCalledWith('0.0.1-alpha.2', {
+      track: expect.any(Function),
+      configuredChannel: 'stable',
+    });
+    expect(mocks.runForcedUpgradePreflight).toHaveBeenCalledWith('0.0.1-alpha.2', {
+      track: expect.any(Function),
+      configuredChannel: 'stable',
+    });
+    expect(mocks.harness.close).toHaveBeenCalled();
+  });
+
+  it('skips update processing when interactive config resolution fails', async () => {
+    const opts = defaultOpts();
+    mocks.validateOptions.mockReturnValue({ options: opts, uiMode: 'shell' });
+    mocks.harness.getConfig.mockRejectedValue(new Error('config unavailable'));
+    mocks.runShell.mockResolvedValue(undefined);
+
+    await handleMainCommand(opts, '0.0.1-alpha.2');
+
+    expect(mocks.runForcedUpgradePreflight).not.toHaveBeenCalled();
+    expect(mocks.runUpdatePreflight).not.toHaveBeenCalled();
+    expect(mocks.harness.close).toHaveBeenCalled();
+    expect(mocks.runShell).toHaveBeenCalledWith(opts, '0.0.1-alpha.2');
   });
 
   it('installs crash handlers before parsing CLI arguments', async () => {
@@ -454,6 +589,8 @@ describe('main entry command handling', () => {
         track: mocks.track,
         withContext: mocks.withTelemetryContext,
         setContext: mocks.setTelemetryContext,
+        setIdentity: expect.any(Function),
+        flush: expect.any(Function),
       },
     }));
     expect(mocks.harness.ensureConfigFile).toHaveBeenCalledTimes(1);
@@ -516,8 +653,7 @@ describe('main entry command handling', () => {
   });
 
   it('keeps OSC7577_TOKEN for staged swap, strips it in bootstrap, and forwards it only to the interactive main shell', async () => {
-    const previousToken = process.env['OSC7577_TOKEN'];
-    process.env['OSC7577_TOKEN'] = 'osc-main-token';
+    vi.stubEnv('OSC7577_TOKEN', 'osc-main-token');
     const opts = defaultOpts();
     let swapToken: string | undefined;
     let preflightToken: string | undefined = 'unobserved';
@@ -536,80 +672,59 @@ describe('main entry command handling', () => {
       shellToken = process.env['OSC7577_TOKEN'];
     });
 
-    try {
-      main();
-      const programArgs = await waitForProgramArgs();
-      expect(swapToken).toBe('osc-main-token');
-      expect(process.env['OSC7577_TOKEN']).toBeUndefined();
+    main();
+    const programArgs = await waitForProgramArgs();
+    expect(swapToken).toBe('osc-main-token');
+    expect(process.env['OSC7577_TOKEN']).toBeUndefined();
 
-      const mainAction = programArgs[1] as (options: CLIOptions) => void;
-      mainAction(opts);
-      await waitForAssertion(() => {
-        expect(mocks.runShell).toHaveBeenCalledTimes(1);
-      });
-      expect(preflightToken).toBeUndefined();
-      expect(shellToken).toBeUndefined();
-      expect(mocks.runShell).toHaveBeenCalledWith(opts, '0.0.1-alpha.2', {
-        programResumeToken: 'osc-main-token',
-      });
+    const mainAction = programArgs[1] as (options: CLIOptions) => void;
+    mainAction(opts);
+    await waitForAssertion(() => {
+      expect(mocks.runShell).toHaveBeenCalledTimes(1);
+    });
+    expect(preflightToken).toBeUndefined();
+    expect(shellToken).toBeUndefined();
+    expect(mocks.runShell).toHaveBeenCalledWith(opts, '0.0.1-alpha.2', {
+      programResumeToken: 'osc-main-token',
+    });
 
-      const migrateAction = programArgs[2] as (options: {
-        run?: boolean;
-        configOnly?: boolean;
-      }) => void;
-      migrateAction({ run: false, configOnly: false });
-      await waitForAssertion(() => {
-        expect(mocks.runShell).toHaveBeenCalledTimes(2);
-      });
-      expect(mocks.runShell).toHaveBeenNthCalledWith(
-        2,
-        expect.any(Object),
-        '0.0.1-alpha.2',
-        { migrateOnly: true },
-      );
-    } finally {
-      if (previousToken === undefined) {
-        delete process.env['OSC7577_TOKEN'];
-      } else {
-        process.env['OSC7577_TOKEN'] = previousToken;
-      }
-    }
+    const migrateAction = programArgs[2] as (options: {
+      run?: boolean;
+      configOnly?: boolean;
+    }) => void;
+    migrateAction({ run: false, configOnly: false });
+    await waitForAssertion(() => {
+      expect(mocks.runShell).toHaveBeenCalledTimes(2);
+    });
+    expect(mocks.runShell).toHaveBeenNthCalledWith(
+      2,
+      expect.any(Object),
+      '0.0.1-alpha.2',
+      { migrateOnly: true },
+    );
   });
 
-  it('strips OSC7577_TOKEN before update preflight and runPrompt in print mode', async () => {
-    const previousToken = process.env['OSC7577_TOKEN'];
-    process.env['OSC7577_TOKEN'] = 'osc-print-token';
+  it('strips OSC7577_TOKEN before runPrompt in print mode', async () => {
+    vi.stubEnv('OSC7577_TOKEN', 'osc-print-token');
     const opts: CLIOptions = { ...defaultOpts(), prompt: 'explain the repo' };
-    let preflightToken: string | undefined = 'unobserved';
     let promptToken: string | undefined = 'unobserved';
 
     mocks.validateOptions.mockReturnValue({ options: opts, uiMode: 'print' });
-    mocks.runUpdatePreflight.mockImplementation(async () => {
-      preflightToken = process.env['OSC7577_TOKEN'];
-      return 'continue';
-    });
     mocks.runPrompt.mockImplementation(async () => {
       promptToken = process.env['OSC7577_TOKEN'];
     });
     mocks.finalizeHeadlessRun.mockResolvedValue(void 0);
 
-    try {
-      main();
-      const programArgs = await waitForProgramArgs();
-      const mainAction = programArgs[1] as (options: CLIOptions) => void;
-      mainAction(opts);
+    main();
+    const programArgs = await waitForProgramArgs();
+    const mainAction = programArgs[1] as (options: CLIOptions) => void;
+    mainAction(opts);
 
-      await waitForAssertion(() => {
-        expect(mocks.runPrompt).toHaveBeenCalledTimes(1);
-      });
-      expect(preflightToken).toBeUndefined();
-      expect(promptToken).toBeUndefined();
-    } finally {
-      if (previousToken === undefined) {
-        delete process.env['OSC7577_TOKEN'];
-      } else {
-        process.env['OSC7577_TOKEN'] = previousToken;
-      }
-    }
+    await waitForAssertion(() => {
+      expect(mocks.runPrompt).toHaveBeenCalledTimes(1);
+    });
+    expect(mocks.runForcedUpgradePreflight).not.toHaveBeenCalled();
+    expect(mocks.runUpdatePreflight).not.toHaveBeenCalled();
+    expect(promptToken).toBeUndefined();
   });
 });

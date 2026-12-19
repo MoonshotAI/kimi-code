@@ -65,7 +65,7 @@ vi.mock("@moonshot-ai/kimi-telemetry", () => ({
   installCrashHandlers: host.installCrashHandlers,
 }));
 
-vi.mock("@moonshot-ai/kimi-code-oauth", () => ({
+vi.mock("@moonshot-ai/kimi-code-account", () => ({
   createKimiDeviceId: host.createKimiDeviceId,
   KIMI_CODE_PROVIDER_NAME: "managed:kimi-code",
   KIMI_REGION_PROFILES: {

@@ -1,18 +1,20 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, Menu, MenuItem, useImeComposition } from '@moonshot-ai/app-ui';
+import { Icon, isImeKeyEvent, Menu, MenuItem } from '@moonshot-ai/app-ui';
 import {
   EMOJI_ENTRIES,
   EMOJI_GROUPS,
+  followUiPreferences,
+  loadRecentEmojis,
   pushRecentEmoji,
+  saveRecentEmojis,
   searchEmojis,
+  UI_PREFERENCE_KEYS,
   type EmojiGroup,
 } from '@moonshot-ai/app-core/lib';
 
 const { t } = useI18n();
-
-const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
 
 const props = withDefaults(
   defineProps<{
@@ -44,24 +46,16 @@ const grouped = EMOJI_GROUPS.map((id) => ({
   emojis: EMOJI_ENTRIES.filter((e) => e.group === id).map((e) => e.emoji),
 }));
 
-const STORAGE_KEY = 'kimi-web.recent-emojis';
-const recents = ref<string[]>(readRecents());
-function readRecents(): string[] {
-  try {
-    const raw: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]');
-    return Array.isArray(raw) ? raw.filter((e): e is string => typeof e === 'string') : [];
-  } catch {
-    return [];
-  }
-}
+const recents = ref<string[]>(loadRecentEmojis());
+onBeforeUnmount(
+  followUiPreferences([UI_PREFERENCE_KEYS.sidebarRecentEmojis], () => {
+    recents.value = loadRecentEmojis();
+  }),
+);
 
 function onPick(emoji: string, method?: 'random'): void {
   recents.value = pushRecentEmoji(recents.value, emoji);
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(recents.value));
-  } catch {
-    // Quota / private mode: recents just don't persist.
-  }
+  saveRecentEmojis(recents.value);
   emit('pick', emoji, method);
 }
 
@@ -73,7 +67,7 @@ const inputRef = ref<HTMLInputElement | null>(null);
 onMounted(() => inputRef.value?.focus());
 
 function onEnter(e: KeyboardEvent): void {
-  if (isComposingKeyEvent(e)) return;
+  if (isImeKeyEvent(e)) return;
   const first = results.value[0];
   if (searching.value && first) onPick(first);
 }
@@ -87,7 +81,7 @@ function pickRandom(): void {
 }
 
 const menuRef = ref<InstanceType<typeof Menu> | null>(null);
-defineExpose({ el: computed(() => menuRef.value?.el), isComposingKeyEvent });
+defineExpose({ el: computed(() => menuRef.value?.el), isImeKeyEvent });
 </script>
 
 <template>
@@ -103,8 +97,6 @@ defineExpose({ el: computed(() => menuRef.value?.el), isComposingKeyEvent });
         autocomplete="off"
         spellcheck="false"
         @keydown.enter="onEnter"
-        @compositionstart="handleCompositionStart"
-        @compositionend="handleCompositionEnd"
       />
     </div>
 

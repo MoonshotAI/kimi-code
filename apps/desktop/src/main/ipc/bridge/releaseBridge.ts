@@ -1,11 +1,15 @@
 import { ipcRenderer } from 'electron';
 import {
-  asRuntimeEnvironmentGetResult,
-  asRuntimeEnvironmentOverrides,
+  asPrPreviewExitResult,
+  asPrPreviewProgress,
+  asPrPreviewStartResult,
+  asPrPreviewState,
+  type PrPreviewBridge,
+} from '../../../shared/pr-preview';
+import {
   asRuntimeEnvironmentSaveResult,
-  type RuntimeEnvironmentGetResult,
-  type RuntimeEnvironmentOverrides,
-  type RuntimeEnvironmentSaveResult,
+  asRuntimeEnvironmentState,
+  type RuntimeEnvironmentBridge,
 } from '../../../shared/runtime-environment';
 
 export type UpdateStatus = {
@@ -133,23 +137,21 @@ function asUpdateCheckResult(value: unknown): UpdateCheckResult | null {
   }
 }
 
-export type ReleaseBridge = {
-  getUpdateStatus: () => Promise<UpdateStatus>;
-  checkForUpdates: () => Promise<UpdateCheckResult>;
-  onUpdateStatus: (cb: (status: UpdateStatus) => void) => () => void;
-  downloadUpdate: () => Promise<void>;
-  installUpdate: () => Promise<void>;
-  getUpdateAutoDownload: () => Promise<boolean>;
-  setUpdateAutoDownload: (enabled: boolean) => Promise<void>;
-  getRemoteControlRestoreState: () => Promise<{ restoreEnabled: boolean; previousEnabled: boolean }>;
-  setRemoteControlRestoreState: (patch: { restoreEnabled?: boolean; previousEnabled?: boolean }) => Promise<void>;
-  onRemoteControlRestoreFinished: (cb: () => void) => () => void;
-  getCanaryInfo: () => Promise<CanaryInfo>;
-  canaryImportStableSettings?: () => Promise<CanaryStableImportResult>;
-  getRuntimeEnvironmentOverrides: () => Promise<RuntimeEnvironmentGetResult>;
-  saveRuntimeEnvironmentOverrides: (overrides: RuntimeEnvironmentOverrides) => Promise<RuntimeEnvironmentSaveResult>;
-  resetRuntimeEnvironmentOverrides: () => Promise<RuntimeEnvironmentSaveResult>;
-};
+export type ReleaseBridge = PrPreviewBridge &
+  RuntimeEnvironmentBridge & {
+    getUpdateStatus: () => Promise<UpdateStatus>;
+    checkForUpdates: () => Promise<UpdateCheckResult>;
+    onUpdateStatus: (cb: (status: UpdateStatus) => void) => () => void;
+    downloadUpdate: () => Promise<void>;
+    installUpdate: () => Promise<void>;
+    getUpdateAutoDownload: () => Promise<boolean>;
+    setUpdateAutoDownload: (enabled: boolean) => Promise<void>;
+    getRemoteControlRestoreState: () => Promise<{ restoreEnabled: boolean; previousEnabled: boolean }>;
+    setRemoteControlRestoreState: (patch: { restoreEnabled?: boolean; previousEnabled?: boolean }) => Promise<void>;
+    onRemoteControlRestoreFinished: (cb: () => void) => () => void;
+    getCanaryInfo: () => Promise<CanaryInfo>;
+    canaryImportStableSettings?: () => Promise<CanaryStableImportResult>;
+  };
 
 export const releaseBridge: ReleaseBridge = {
   getUpdateStatus: async () => {
@@ -211,18 +213,66 @@ export const releaseBridge: ReleaseBridge = {
     const result = asCanaryStableImportResult(await ipcRenderer.invoke('kimi:canary-import-stable-settings'));
     return result ?? { status: 'error', error: 'invalid canary-import-stable-settings response' };
   },
-  getRuntimeEnvironmentOverrides: async () => {
-    const result = asRuntimeEnvironmentGetResult(await ipcRenderer.invoke('kimi:runtime-environment-get'));
-    return result ?? { status: 'error', error: 'invalid runtime-environment-get response' };
+  getPrPreviewState: async () => {
+    const state = asPrPreviewState(await ipcRenderer.invoke('kimi:pr-preview-get-state'));
+    return (
+      state ?? {
+        available: false,
+        hostVersion: '',
+        active: null,
+        lastRollback: null,
+      }
+    );
   },
-  saveRuntimeEnvironmentOverrides: async (overrides) => {
-    const request = asRuntimeEnvironmentOverrides(overrides);
-    if (request === null) return { status: 'error', error: 'invalid runtime environment overrides' };
-    const result = asRuntimeEnvironmentSaveResult(await ipcRenderer.invoke('kimi:runtime-environment-save', request));
+  startPrPreview: async (input) => {
+    if (typeof input !== 'string') {
+      return { status: 'error', code: 'invalid-pr', message: 'invalid pull request input' };
+    }
+    const result = asPrPreviewStartResult(await ipcRenderer.invoke('kimi:pr-preview-start', input));
+    return result ?? { status: 'error', code: 'network-error', message: 'invalid pr-preview-start response' };
+  },
+  cancelPrPreviewDownload: async () => {
+    await ipcRenderer.invoke('kimi:pr-preview-cancel');
+  },
+  exitPrPreview: async () => {
+    const result = asPrPreviewExitResult(await ipcRenderer.invoke('kimi:pr-preview-exit'));
+    return result ?? { status: 'error', error: 'invalid pr-preview-exit response' };
+  },
+  dismissPrPreviewRollback: async () => {
+    await ipcRenderer.invoke('kimi:pr-preview-dismiss-rollback');
+  },
+  onPrPreviewProgress: (cb) => {
+    const listener = (_event: unknown, payload: unknown): void => {
+      const progress = asPrPreviewProgress(payload);
+      if (progress !== null) {
+        cb(progress);
+      }
+    };
+    ipcRenderer.on('kimi:pr-preview-progress', listener);
+    return () => ipcRenderer.removeListener('kimi:pr-preview-progress', listener);
+  },
+  getRuntimeEnvironmentState: async () => {
+    const state = asRuntimeEnvironmentState(await ipcRenderer.invoke('kimi:runtime-environment-get-state'));
+    return (
+      state ?? {
+        available: false,
+        enabled: false,
+        overrides: {},
+        appliedEnabled: false,
+        appliedOverrides: {},
+      }
+    );
+  },
+  saveRuntimeEnvironment: async (input) => {
+    if (
+      typeof input !== 'object' ||
+      input === null ||
+      typeof input.enabled !== 'boolean' ||
+      typeof input.rawJson !== 'string'
+    ) {
+      return { status: 'invalid', code: 'invalid-shape', message: 'invalid save payload' };
+    }
+    const result = asRuntimeEnvironmentSaveResult(await ipcRenderer.invoke('kimi:runtime-environment-save', input));
     return result ?? { status: 'error', error: 'invalid runtime-environment-save response' };
-  },
-  resetRuntimeEnvironmentOverrides: async () => {
-    const result = asRuntimeEnvironmentSaveResult(await ipcRenderer.invoke('kimi:runtime-environment-reset'));
-    return result ?? { status: 'error', error: 'invalid runtime-environment-reset response' };
   },
 };

@@ -177,7 +177,7 @@ describe('stageNativeUpdate', () => {
     expect(result.status).toBe('staged');
     expect(result.staged).toMatchObject({
       version: VERSION,
-      channel: 'stable',
+      channel: 'latest',
       target: 'linux-x64',
       sha256: sha256Hex(PAYLOAD),
       exeSize: PAYLOAD.length,
@@ -329,7 +329,7 @@ describe('stageNativeUpdate', () => {
     );
   });
 
-  it('marks the staged exe executable', async () => {
+  it.skipIf(process.platform === 'win32')('marks the staged exe executable', async () => {
     const result = await stageNativeUpdate({
       version: VERSION,
       exePath,
@@ -857,7 +857,7 @@ describe('stageNativeUpdate', () => {
             sha256: sha256Hex(otherPayload),
             exeSize: otherPayload.length,
             stagedAt: new Date().toISOString(),
-            channel: 'stable',
+            channel: 'latest',
           })}\n`,
         );
         return { ok: false, status: 503, text: async () => '', body: null };

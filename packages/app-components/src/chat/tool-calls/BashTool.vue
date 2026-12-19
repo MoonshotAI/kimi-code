@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useHistoryState } from '../historyState';
+import { useIsMobile } from '@moonshot-ai/app-client/composables';
 import { computed, inject, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, IconButton, Tooltip } from '@moonshot-ai/app-ui';
@@ -40,8 +41,9 @@ const outputText = computed(() => (props.tool.output ?? []).join('\n'));
 const canExpand = computed(() => hasOutput.value || isRunning.value || command.value.length > 0);
 const open = useHistoryState(`tool:${props.tool.id}:open`, props.tool.defaultExpanded === true && canExpand.value);
 
-const commandWrap = useHistoryState(`tool:${props.tool.id}:commandWrap`, false);
-const outputWrap = useHistoryState(`tool:${props.tool.id}:outputWrap`, false);
+const isMobile = useIsMobile();
+const commandWrap = useHistoryState(`tool:${props.tool.id}:commandWrap`, isMobile.value || props.mobile);
+const outputWrap = useHistoryState(`tool:${props.tool.id}:outputWrap`, isMobile.value || props.mobile);
 
 const everOpened = ref(false);
 watch(

@@ -1,9 +1,10 @@
 import { parse, postprocess, preprocess } from 'micromark';
 import { decodeURIComponentOrRaw, unescapeLinkDest, unescapeLinkText } from './linkCodec';
-import { ATTACHMENT_LINK_BASE, COMPOSER_LINK_SCHEME, QUOTE_LINK_BASE, classifyMentionHref, decodeQuoteAttrs, decodeSessionMention, decodeSkillMention, serializeAttachment, serializeMention, sessionMentionPath, type AttachmentAttrs, type AttachmentKind, type MentionAttrs, type QuoteAttrs } from './wireCodec';
+import { ATTACHMENT_LINK_BASE, COMPOSER_LINK_SCHEME, QUOTE_LINK_BASE, classifyMentionHref, decodeQuoteAttrs, decodeSessionMention, decodeSkillMention, serializeAttachment, serializeMention, type AttachmentAttrs, type AttachmentKind, type MentionAttrs, type QuoteAttrs } from './wireCodec';
 import { BROWSER_REFERENCE_LINK_BASE, PASTED_TEXT_LINK_BASE, type BrowserReferenceAttrs, type PastedTextAttrs } from './wireCodec';
 import { isBrowserReferenceId } from '@moonshot-ai/app-core/browser-reference';
-import { replaceWithSourceMap, trimSpans, type SourceMappedText, type TextReplacement } from '@moonshot-ai/app-core/lib';
+import { SESSION_LINK_PREFIX, replaceWithSourceMap, trimSpans, type SourceMappedText, type TextReplacement } from '@moonshot-ai/app-core/lib';
+import { linkKindForUrl, MAX_LINK_LABEL_LENGTH, parseHttpUrl, unescapeHttpLinkDest, type LinkAttrs } from '../features/link/url';
 const mentionLinkMicromarkOptions = {
   extensions: [
     {
@@ -133,7 +134,8 @@ type InlineLinkMatch =
   | { type: 'mention'; start: number; end: number; attrs: MentionAttrs; rawDest: string }
   | { type: 'attachment'; start: number; end: number; attrs: AttachmentAttrs; rawDest: string }
   | { type: 'quote'; start: number; end: number; attrs: QuoteAttrs; rawDest: string }
-  | { type: 'pasted-text'; start: number; end: number; attrs: PastedTextAttrs; rawDest: string };
+  | { type: 'pasted-text'; start: number; end: number; attrs: PastedTextAttrs; rawDest: string }
+  | { type: 'link'; start: number; end: number; attrs: LinkAttrs; rawDest: string };
 
 export type AttachmentKindSource = (attId: string) => AttachmentKind | undefined;
 
@@ -174,14 +176,27 @@ function classifyLinkCandidate(candidate: LinkCandidate, attachmentKindFor?: Att
       rawDest,
     };
   }
+  if (rawDest.startsWith('http://') || rawDest.startsWith('https://')) {
+    const href = unescapeHttpLinkDest(rawDest, angle);
+    if (href === null) return null;
+    const label = unescapeLinkText(rawText);
+    if (label === '' || label.length > MAX_LINK_LABEL_LENGTH) return null;
+    const url = parseHttpUrl(href)!;
+    return {
+      type: 'link',
+      start,
+      end,
+      attrs: { href, label, kind: linkKindForUrl(url), customLabel: true },
+      rawDest,
+    };
+  }
   const kind = classifyMentionHref(rawDest);
   if (kind === null) return null;
   if (kind === 'skill') {
     return { type: 'mention', start, end, attrs: { kind, ...decodeSkillMention(rawDest) }, rawDest };
   }
   if (kind === 'session') {
-    const path = sessionMentionPath(decodeSessionMention(rawDest)!);
-    return { type: 'mention', start, end, attrs: { kind, name: unescapeLinkText(rawText), path }, rawDest };
+    return { type: 'mention', start, end, attrs: { kind, name: unescapeLinkText(rawText), path: decodeSessionMention(rawDest)! }, rawDest };
   }
   return {
     type: 'mention',
@@ -253,6 +268,17 @@ function collectInlineLinkMatches(text: string, attachmentKindFor?: AttachmentKi
   matches.push(...scanEscapedBlockLinks(text));
   matches.sort((a, b) => a.start - b.start);
   return matches;
+}
+
+const BARE_SESSION_LINK = /(?<!\w)kimi-code:\/\/sessions\/([A-Za-z0-9_-]+)(?![\w/%?#-])/g;
+
+export function linkBareSessionUrls(text: string, sessionTitle: (sessionId: string) => string): string {
+  if (!text.includes(SESSION_LINK_PREFIX)) return text;
+  const links = walkLinkCandidates(text);
+  return text.replace(BARE_SESSION_LINK, (url: string, sessionId: string, offset: number) =>
+    links.some((link) => offset < link.end && offset + url.length > link.start)
+      ? url
+      : serializeMention({ kind: 'session', name: sessionTitle(sessionId), path: sessionId }));
 }
 
 export function parseMentionLinks(text: string): MentionLinkMatch[] {
@@ -338,7 +364,8 @@ export type InlineSegment =
   | { type: 'mention'; attrs: MentionAttrs; rawDest: string }
   | { type: 'attachment'; attrs: AttachmentAttrs; rawDest: string }
   | { type: 'quote'; attrs: QuoteAttrs; rawDest: string }
-  | { type: 'pasted-text'; attrs: PastedTextAttrs; rawDest: string };
+  | { type: 'pasted-text'; attrs: PastedTextAttrs; rawDest: string }
+  | { type: 'link'; attrs: LinkAttrs; rawDest: string };
 
 export function parseBrowserReferenceLinks(text: string): Array<{ start: number; end: number; attrs: BrowserReferenceAttrs }> {
   if (!text.includes(BROWSER_REFERENCE_LINK_BASE)) return [];
@@ -357,6 +384,7 @@ export function splitInlineSegments(text: string, attachmentKindFor?: Attachment
     else if (match.type === 'browser-reference') segments.push({ type: 'browser-reference', attrs: match.attrs, rawDest: match.rawDest });
     else if (match.type === 'attachment') segments.push({ type: 'attachment', attrs: match.attrs, rawDest: match.rawDest });
     else if (match.type === 'pasted-text') segments.push({ type: 'pasted-text', attrs: match.attrs, rawDest: match.rawDest });
+    else if (match.type === 'link') segments.push({ type: 'link', attrs: match.attrs, rawDest: match.rawDest });
     else segments.push({ type: 'quote', attrs: match.attrs, rawDest: match.rawDest });
     cursor = match.end;
   }

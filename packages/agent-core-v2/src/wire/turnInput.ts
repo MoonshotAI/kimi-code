@@ -1,4 +1,5 @@
 import type { WireRecord } from './record';
+import { WireTurnClock } from './turnClock';
 
 const WIRE_TURN_CLOCK_ONLY = Symbol('wire.turn.clock-only');
 
@@ -28,9 +29,8 @@ export function matchWireTurnInputRecords(
     readonly visibleTurnIndex: number;
   }[] = [];
   const turnIds = new Map<number, number>();
-  const cancelledTurnIds = new Set<number>();
+  const clock = new WireTurnClock();
   let currentTurnId: number | undefined;
-  let nextTurnId = 0;
   let visibleTurnIndex = 0;
   for (let index = 0; index < records.length; index += 1) {
     const record = records[index]!;
@@ -43,19 +43,14 @@ export function matchWireTurnInputRecords(
     }
     if (record.type === 'turn.cancel') {
       const turnId = record['turnId'];
-      if (record['target'] !== undefined && typeof turnId === 'number' && turnId >= nextTurnId) {
-        cancelledTurnIds.add(turnId);
-        while (cancelledTurnIds.delete(nextTurnId)) nextTurnId += 1;
-      }
+      if (record['target'] !== undefined && typeof turnId === 'number') clock.cancelQueued(turnId);
       continue;
     }
     if (record.type === 'turn.prompt') {
       const explicitTurnId = record['turnId'];
-      const turnId = typeof explicitTurnId === 'number' ? explicitTurnId : nextTurnId;
+      const turnId = clock.assignPrompt(typeof explicitTurnId === 'number' ? explicitTurnId : undefined);
       currentTurnId = turnId;
       turnIds.set(index, turnId);
-      nextTurnId = Math.max(nextTurnId, turnId + 1);
-      while (cancelledTurnIds.delete(nextTurnId)) nextTurnId += 1;
     } else if (record.type === 'turn.steer') {
       const explicitTurnId = record['turnId'];
       const turnId = typeof explicitTurnId === 'number' ? explicitTurnId : currentTurnId;

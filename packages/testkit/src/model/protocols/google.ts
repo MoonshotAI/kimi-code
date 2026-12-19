@@ -1,3 +1,4 @@
+import { googleRequestProblems } from '#/model/acceptance/google';
 import { emissionsOf, type Emission } from '#/model/emission';
 import {
   jsonResponse,
@@ -17,6 +18,7 @@ export const googleCodec: ProtocolCodec = {
   name: 'google',
   matches: (path) => path.includes(':streamGenerateContent') || path.includes(':generateContent'),
   parseRequest,
+  requestProblems: googleRequestProblems,
   promptPrefix,
   encodeStream(step, context) {
     const emissions = emissionsOf({ ...step, interleaveCalls: false }, (callIndex, call) => context.callId(callIndex, call));
@@ -134,6 +136,8 @@ function modelOfPath(path: string): string | undefined {
 
 function promptPrefix(body: unknown, path: string): PromptPrefix {
   const record = asRecord(body);
+  const contents = asArray(record['contents']);
+  const callIds = new GoogleToolCallIds(contents);
   const declarations = asArray(record['tools']).flatMap((tool) => {
     const functions = asRecord(tool)['functionDeclarations'];
     return functions === undefined ? [tool] : asArray(functions);
@@ -147,12 +151,16 @@ function promptPrefix(body: unknown, path: string): PromptPrefix {
       }),
       ...(record['systemInstruction'] === undefined ? [] : [promptSegment('system', 'systemInstruction', record['systemInstruction'])]),
       ...declarations.map((declaration, index) => promptSegment('tools', `tools[${index}] ${stringOf(asRecord(declaration)['name'])}`, declaration)),
-      ...asArray(record['contents']).flatMap((raw, index) => {
+      ...contents.flatMap((raw, index) => {
         const content = asRecord(raw);
         const label = `contents[${index}] ${stringOf(content['role'])}`;
+        const fromModel = content['role'] === 'model';
         return [
-          promptSegment('messages', label, { ...content, parts: undefined }),
-          ...asArray(content['parts']).map((part, position) => promptSegment('messages', `${label} parts[${position}]`, part)),
+          promptSegment('messages', label, { ...content, parts: undefined }, fromModel),
+          ...asArray(content['parts']).map((part, position) => {
+            const resultId = callIds.resultIdForPart(asRecord(part));
+            return promptSegment('messages', `${label} parts[${position}]`, part, fromModel, resultId);
+          }),
         ];
       }),
     ],
@@ -190,7 +198,13 @@ function parseRequest(body: unknown, path: string): RequestView {
       } else if (part['thought'] === true) {
         reasoning.push(stringOf(part['text']));
       } else {
-        parts.push(viewPartOf(part));
+        const viewPart = viewPartOf(part);
+        const result = contentMessages.at(-1);
+        if (role === 'user' && parts.length === 0 && result?.role === 'tool' && (viewPart.type === 'image' || viewPart.type === 'video')) {
+          contentMessages[contentMessages.length - 1] = { ...result, parts: [...result.parts, viewPart] };
+        } else {
+          parts.push(viewPart);
+        }
       }
     }
     if (role === 'assistant') {
@@ -241,6 +255,17 @@ class GoogleToolCallIds {
         if (typeof id === 'string') this.used.add(id);
       }
     }
+  }
+
+  resultIdForPart(part: Record<string, unknown>): string | undefined {
+    if (part['functionCall'] !== undefined) {
+      const call = asRecord(part['functionCall']);
+      this.forCall(stringOf(call['name']), call['id']);
+    } else if (part['functionResponse'] !== undefined) {
+      const response = asRecord(part['functionResponse']);
+      return this.forResult(stringOf(response['name']), response['id']);
+    }
+    return undefined;
   }
 
   forCall(name: string, wireId: unknown): string {

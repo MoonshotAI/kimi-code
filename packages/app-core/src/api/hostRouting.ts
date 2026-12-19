@@ -45,14 +45,18 @@ const ROUTES = {
   reloadSession: 'session',
   takeoverSessionLock: 'session',
   deleteSession: 'session',
+  sessionWorktreeAction: 'session',
   archiveSessions: 'custom',
   restoreSessions: 'custom',
+  listImportableSessions: 'local',
+  importSessions: 'local',
   getAgentTurns: 'session',
   exportSession: 'session',
   submitPrompt: 'session',
-  steerPrompt: 'session',
   steerPrompts: 'session',
   abortPrompt: 'session',
+  abortQueuedPrompt: 'session',
+  moveQueuedPrompt: 'session',
   cancelSession: 'session',
   continueSession: 'session',
   compactSession: 'session',
@@ -72,6 +76,7 @@ const ROUTES = {
   listCapabilities: 'local',
   getCapability: 'local',
   installCapability: 'local',
+  requestCapabilityPermissions: 'local',
   listPlugins: 'local',
   getPluginInfo: 'local',
   previewPlugin: 'local',
@@ -111,6 +116,12 @@ const ROUTES = {
   deleteWorkspace: 'custom',
   getWorkspaceTrust: 'workspace',
   trustWorkspace: 'workspace',
+  getWorkspaceGitBranches: 'workspace',
+  listWorktrees: 'local',
+  inspectWorktrees: 'local',
+  removeWorktree: 'local',
+  lookupWorktree: 'local',
+  enclosingRepoRoot: 'local',
   browseFs: 'local',
   mkdirFs: 'local',
   listHosts: 'custom',
@@ -127,6 +138,7 @@ const ROUTES = {
   addProvider: 'local',
   updateProvider: 'local',
   deleteProvider: 'local',
+  deleteProviderRegistry: 'local',
   refreshProvider: 'local',
   refreshAllProviders: 'local',
   refreshOAuthProviderModels: 'local',
@@ -134,6 +146,7 @@ const ROUTES = {
   getCatalogProvider: 'local',
   importCatalogProvider: 'local',
   importCustomRegistry: 'local',
+  fetchProviderModels: 'local',
   uploadFile: 'custom',
   getFileUrl: 'file',
   getFileBlob: 'file',
@@ -152,9 +165,12 @@ const ROUTES = {
   logout: 'local',
   getUsage: 'local',
   getUserInfo: 'local',
+  listManagedWorkspaces: 'local',
+  switchManagedWorkspace: 'local',
   getOAuthRegion: 'local',
   getClientConfig: 'local',
   getUiPreferences: 'local',
+  getUrlMetadata: 'local',
   patchUiPreferences: 'local',
   importUiPreferences: 'local',
 } as const satisfies Record<keyof KimiWebApi, Route>;
@@ -403,6 +419,7 @@ export class HostRouter implements HostRoutingControls {
     const remote = new Map<string, KimiEventConnection>();
     const subscriptions = new Map<string, Set<string>>();
     const taskWatches = new Map<string, { sessionId: string; agentId: string; taskId: string }>();
+    let debugContext = false;
     const connectionFor = (hostId: string | null | undefined): KimiEventConnection | undefined =>
       hostId === undefined || hostId === null ? local : remote.get(hostId);
     const onOwnerChanged = (sessionId: string, hostId: string | null): void => {
@@ -428,6 +445,7 @@ export class HostRouter implements HostRoutingControls {
         if (host.record.status !== 'ready' || remote.has(id)) continue;
         const connection = host.api.connectEvents(this.hostHandlers(id, handlers));
         remote.set(id, connection);
+        if (debugContext) connection.setDebugContext(true);
         for (const [sessionId, agents] of subscriptions) {
           if (this.sessionHost.get(sessionId) !== id) continue;
           for (const agentId of agents) connection.subscribeConversation(sessionId, agentId);
@@ -465,6 +483,11 @@ export class HostRouter implements HostRoutingControls {
           }
         }
         forSession(sessionId)?.unsubscribeConversation(sessionId, agentIds);
+      },
+      setDebugContext: (enabled) => {
+        debugContext = enabled;
+        local.setDebugContext(enabled);
+        for (const connection of remote.values()) connection.setDebugContext(enabled);
       },
       watchTaskOutput: (sessionId, agentId, taskId) => {
         taskWatches.set(`${sessionId}\0${agentId}\0${taskId}`, { sessionId, agentId, taskId });
@@ -505,7 +528,7 @@ export class HostRouter implements HostRoutingControls {
         if (!connected) stale = true;
         else if (stale) {
           stale = false;
-          handlers.onConnectionChange(true);
+          handlers.onConnectionChange(true, hostId);
         }
       },
     };
@@ -531,9 +554,9 @@ export class HostRouter implements HostRoutingControls {
         if (event.type === 'hostsChanged') this.applyHostRecords(event.hosts);
         else handlers.onEvent(event, meta);
       },
-      onConnectionChange: (connected) => {
+      onConnectionChange: (connected, hostId) => {
         if (connected) void this.refreshHosts().catch(() => undefined);
-        handlers.onConnectionChange(connected);
+        handlers.onConnectionChange(connected, hostId);
       },
     });
     return {

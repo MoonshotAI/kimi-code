@@ -10,8 +10,7 @@ import type { HookFailure, HookFailureReport } from '#/hook/loop/failure';
 import type { StepEndingRun } from '#/hook/loop/run';
 import type { FullLoopLlmRequester, LoopLlmRunObserver } from '../request';
 
-export type TurnMessage = Pick<QueuedItem, 'kind'> & {
-  readonly message: Message;
+export type TurnMessage = QueuedItem & {
   readonly blocked?: Cause;
   readonly failure?: HookFailure;
 };
@@ -36,7 +35,6 @@ export type TurnPhase =
 export interface TurnEnding {
   readonly turn: TurnState & { readonly outcome: TurnOutcome };
   readonly at: 'created' | TurnPhase;
-  readonly uncommitted: readonly TurnMessage[];
 }
 
 export interface TurnHookContext {
@@ -110,7 +108,9 @@ export interface TurnRuntime {
     reports: readonly HookFailureReport[],
     notify: boolean,
   ): void;
-  committed(turnId: number): void;
+  peekInput(turnId: number): TurnMessage | undefined;
+  queueInput(turnId: number, items: readonly TurnMessage[], at: 'head' | 'tail'): void;
+  committed(turnId: number, item: TurnMessage): void;
   readonly hooks: Partial<TurnHooks>;
   readonly extensions: Partial<LoopHooks>;
   readonly signal: AbortSignal;
@@ -141,6 +141,8 @@ export interface Turn {
 }
 
 export interface TurnStep {
+  readonly id: string;
+  readonly number: number;
   readonly scope: { readonly signal: AbortSignal; abort(reason?: unknown): void };
   readonly batch: TurnToolBatch;
   steerRequested: boolean;
@@ -148,4 +150,6 @@ export interface TurnStep {
   llm?: LlmOutcome;
   ending?: Promise<StepEndingRun>;
   outcome?: StepOutcome;
+  stopTurn?: boolean;
+  stopTurnReason?: string;
 }

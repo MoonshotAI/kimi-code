@@ -10,7 +10,6 @@ describe('HostClockService', () => {
   const dirs: string[] = [];
 
   afterEach(async () => {
-    vi.unstubAllEnvs();
     await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
   });
 

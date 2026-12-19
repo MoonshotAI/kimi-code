@@ -25,7 +25,6 @@ afterEach(() => {
   app?.unmount();
   app = null;
   host.remove();
-  vi.unstubAllGlobals();
 });
 
 function mount(render: () => ReturnType<typeof h>, reader?: BrowserReceiptReader, provide?: (target: App) => void): HTMLElement {

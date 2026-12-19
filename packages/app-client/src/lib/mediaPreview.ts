@@ -1,6 +1,7 @@
 import PhotoSwipe, { type Bounds } from 'photoswipe';
 import 'photoswipe/style.css';
 import './mediaPreview.css';
+import { retainImageObjectUrl } from '@moonshot-ai/app-core/lib';
 import { openDialogCount } from '@moonshot-ai/app-ui';
 import type { KimiWebApi } from '@moonshot-ai/app-core/api';
 import type { ToolMedia } from '@moonshot-ai/app-core/client';
@@ -87,7 +88,7 @@ async function resolveImage(api: Pick<KimiWebApi, 'getFileBlob' | 'getSessionMed
       return null;
     }
   }
-  const dims = dimsFromMedia(media) ?? (await loadDims(src, signal));
+  const dims = (await loadDims(src, signal)) ?? dimsFromMedia(media);
   if (!dims) {
     if (objectUrl) URL.revokeObjectURL(objectUrl);
     return null;
@@ -132,7 +133,12 @@ function clipThumbBounds(bounds: Bounds | undefined, element: HTMLElement | unde
   return { ...bounds, innerRect: { x: bounds.x - left, y: bounds.y - top, w: right - left, h: bottom - top } };
 }
 
-export function previewPadding(read: (name: string) => string): {
+const ARROW_BUTTON_WIDTH_PX = 75;
+
+export function previewPadding(
+  read: (name: string) => string,
+  showArrows = false,
+): {
   top: number;
   bottom: number;
   left: number;
@@ -144,7 +150,8 @@ export function previewPadding(read: (name: string) => string): {
   };
   const side = px('--space-6', 24);
   const vertical = px('--space-8', 32) + side;
-  return { top: vertical + px('--media-preview-top-inset', 0), bottom: vertical, left: side, right: side };
+  const horizontal = showArrows ? Math.max(side, ARROW_BUTTON_WIDTH_PX + px('--space-2', 8)) : side;
+  return { top: vertical + px('--media-preview-top-inset', 0), bottom: vertical, left: horizontal, right: horizontal };
 }
 
 export function openImagePreview(opts: ImagePreviewOptions): ImagePreviewHandle {
@@ -167,6 +174,8 @@ export function openImagePreview(opts: ImagePreviewOptions): ImagePreviewHandle 
       return;
     }
     const startIndex = Math.min(Math.max(opts.index, 0), images.length - 1);
+    const releaseThumbnail = retainImageObjectUrl(opts.thumbImg?.currentSrc || images[startIndex]!.url);
+    if (releaseThumbnail) abort.signal.addEventListener('abort', releaseThumbnail, { once: true });
     resolved.length = images.length;
     resolved.fill(null);
     resolved[startIndex] = await resolveImage(opts.api, images[startIndex]!, opts.thumbImg, abort.signal);
@@ -175,6 +184,7 @@ export function openImagePreview(opts: ImagePreviewOptions): ImagePreviewHandle 
       return;
     }
     if (images.length === 1 && !resolved[0]) {
+      abort.abort();
       opts.onClose();
       return;
     }
@@ -211,7 +221,11 @@ export function openImagePreview(opts: ImagePreviewOptions): ImagePreviewHandle 
       bgOpacity: 1,
       arrowPrevTitle: opts.labels?.prev,
       arrowNextTitle: opts.labels?.next,
-      paddingFn: () => previewPadding((name) => getComputedStyle(document.documentElement).getPropertyValue(name)),
+      paddingFn: () =>
+        previewPadding(
+          (name) => getComputedStyle(document.documentElement).getPropertyValue(name),
+          many && pswp?.hasMouse === true,
+        ),
     });
     pswp.addFilter('thumbEl', (thumbnail) => (thumbnail?.isConnected ? thumbnail : (null as unknown as HTMLElement)));
     pswp.addFilter('thumbBounds', (bounds, itemData) => clipThumbBounds(bounds, itemData.element) as Bounds);

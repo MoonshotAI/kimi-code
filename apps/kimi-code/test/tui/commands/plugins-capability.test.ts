@@ -7,12 +7,17 @@ import {
   log,
   type InstallPluginInput,
   type PluginSummary,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
+import { startKimiServices } from '@moonshot-ai/testkit/services';
 import { resetCapabilitiesCache, setCapabilities, type Component } from '@moonshot-ai/pi-tui';
 
 import { __pluginsCommandInternals } from '#/tui/commands/plugins';
 import { NoticeMessageComponent } from '#/tui/components/messages/status-message';
-import { PluginStopProcessesConfirmComponent } from '#/tui/components/dialogs/plugins-selector';
+import {
+  PluginInstallTrustConfirmComponent,
+  PluginStopProcessesConfirmComponent,
+} from '#/tui/components/dialogs/plugins-selector';
+import * as pluginMembership from '#/utils/plugin-membership';
 import {
   capabilityIdForMarketplaceEntry,
   installedPluginForMarketplaceEntry,
@@ -183,6 +188,17 @@ function unwrappedVisibleText(entries: readonly Component[]): string {
     .replaceAll(/\s+/g, '');
 }
 
+async function withInstantCapabilityPoll<T>(run: () => Promise<T>): Promise<T> {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    const pending = run();
+    await vi.runAllTimersAsync();
+    return await pending;
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
 describe('plugins command capability surface', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
@@ -191,8 +207,6 @@ describe('plugins command capability surface', () => {
   });
 
   afterEach(() => {
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
     resetCapabilitiesCache();
   });
 
@@ -216,8 +230,84 @@ describe('plugins command capability surface', () => {
     expect(installedPluginForMarketplaceEntry('demo', [legacy], undefined, true)).toBe(legacy);
   });
 
+  function paidEntry(id = 'kimi-datasource', billing: unknown = 'membership') {
+    return {
+      id,
+      displayName: id === 'vercel' ? 'Vercel' : 'Kimi Datasource',
+      version: '1.0.0',
+      sha256sum: 'a'.repeat(64),
+      source: 'https://code.kimi.com/kimi-code/plugins/official/demo.zip',
+      distribution: { category: 'official' as const },
+      billing,
+    };
+  }
+
+  function stripOsc8(text: string): string {
+    return text.replaceAll(/\u001B]8;;[^\u0007]*\u0007/g, '');
+  }
+
+  it('asks Trust and install with a credits note before a Code member installs a paid plugin', async () => {
+    vi.spyOn(pluginMembership, 'probePluginInstallMembership').mockResolvedValue({
+      kind: 'signed-in',
+      codeMember: true,
+    });
+    const { host, statuses, installPlugin, mountEditorReplacement } = fakeHost({});
+    const { panel } = fakePanel();
+    const pending = installMarketplaceEntryFromPanel(host, panel, paidEntry(), true);
+    await vi.waitFor(() => {
+      expect(mountEditorReplacement).toHaveBeenCalledOnce();
+    });
+    const picker = mountEditorReplacement.mock.calls[0]?.[0] as PluginInstallTrustConfirmComponent;
+    const text = picker.render(100).join('\n').replaceAll(/\u001B\[[0-9;]*m/g, '');
+    expect(text).toContain('Install plugin Kimi Datasource?');
+    expect(text).toContain('This plugin consumes membership credits based on usage.');
+    expect(text).toContain('Trust and install');
+
+    picker.handleInput('\u001B[B');
+    picker.handleInput('\r');
+    await pending;
+
+    expect(installPlugin).toHaveBeenCalledOnce();
+    expect(statuses).toContain('Note: This plugin consumes membership credits based on usage.');
+  });
+
+  it('blocks paid plugin install with a /login hint when signed out', async () => {
+    vi.spyOn(pluginMembership, 'probePluginInstallMembership').mockResolvedValue({ kind: 'signed-out' });
+    const { host, statuses, installPlugin } = fakeHost({});
+    await installMarketplaceEntryFromPanel(host, fakePanel().panel, paidEntry(), true);
+
+    expect(installPlugin).not.toHaveBeenCalled();
+    expect(statuses).toContain('Kimi Code membership required. Run /login to log in.');
+  });
+
+  it('blocks paid plugin install with the regional pricing link for Free and Go plans', async () => {
+    vi.spyOn(pluginMembership, 'probePluginInstallMembership').mockResolvedValue({
+      kind: 'signed-in',
+      codeMember: false,
+    });
+    vi.spyOn(pluginMembership, 'pluginMembershipUpgradeUrl').mockReturnValue('https://www.kimi.com/code/#pricing');
+    const { host, statuses, installPlugin } = fakeHost({});
+    await installMarketplaceEntryFromPanel(host, fakePanel().panel, paidEntry(), true);
+
+    expect(installPlugin).not.toHaveBeenCalled();
+    expect(statuses.map(stripOsc8)).toContain(
+      'Kimi Code membership required. Upgrade: https://www.kimi.com/code/#pricing',
+    );
+  });
+
+  it('installs free plugins directly without probing membership', async () => {
+    const probe = vi.spyOn(pluginMembership, 'probePluginInstallMembership');
+    const { host, installPlugin, mountEditorReplacement } = fakeHost({});
+    await installMarketplaceEntryFromPanel(host, fakePanel().panel, paidEntry('vercel', 'free'), true);
+
+    expect(probe).not.toHaveBeenCalled();
+    expect(mountEditorReplacement).not.toHaveBeenCalled();
+    expect(installPlugin).toHaveBeenCalledOnce();
+  });
+
   it('refreshes plugin slash commands after marketplace availability reloads', async () => {
     const home = await mkdtemp(join(tmpdir(), 'plugins-command-marketplace-'));
+    const services = await startKimiServices();
     try {
       const { host, reloadPlugins, refreshPluginCommands } = fakeHost({});
       const setInstalled = vi.fn();
@@ -228,7 +318,7 @@ describe('plugins command capability surface', () => {
         setMarketplaceError: vi.fn(),
       } as never;
       vi.stubEnv('KIMI_CODE_HOME', home);
-      vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      services.pluginMarketplace({
         plugins: [{
           id: 'demo',
           displayName: 'Demo',
@@ -236,9 +326,10 @@ describe('plugins command capability surface', () => {
           source: 'https://cdn.example.test/demo.zip',
           clients: ['desktop'],
         }],
-      }), { status: 200 })));
+      });
+      const catalogUrl = `${services.baseUrl}/plugins/marketplace`;
 
-      await loadMarketplaceCatalog(host, panel, 'https://marketplace.test/catalog');
+      await loadMarketplaceCatalog(host, panel, catalogUrl);
 
       expect(reloadPlugins).toHaveBeenCalledOnce();
       expect(refreshPluginCommands).toHaveBeenCalledOnce();
@@ -247,10 +338,13 @@ describe('plugins command capability surface', () => {
         reloadPlugins.mock.invocationCallOrder[0]!,
       );
 
-      await loadMarketplaceCatalog(host, panel, 'https://marketplace.test/catalog');
+      await loadMarketplaceCatalog(host, panel, catalogUrl);
       expect(reloadPlugins).toHaveBeenCalledOnce();
       expect(refreshPluginCommands).toHaveBeenCalledOnce();
+      expect(services.requests('plugin-marketplace')).toHaveLength(2);
+      expect(() => services.verify()).not.toThrow();
     } finally {
+      await services.close();
       await rm(home, { recursive: true, force: true });
     }
   });
@@ -340,7 +434,7 @@ describe('plugins command capability surface', () => {
     ['kimi-cu-win', 'kimi-cu'],
   ] as const)('dispatches %s to the %s capability', async (entryId, capabilityId) => {
     const { host, installCapability, installPlugin } = fakeHost({});
-    await installMarketplaceEntryFromPanel(
+    await withInstantCapabilityPoll(() => installMarketplaceEntryFromPanel(
       host,
       fakePanel().panel,
       {
@@ -350,7 +444,7 @@ describe('plugins command capability surface', () => {
         source: 'https://example.test/plugin.zip',
       } as never,
       true,
-    );
+    ));
 
     expect(installCapability).toHaveBeenCalledWith(capabilityId);
     expect(installPlugin).not.toHaveBeenCalled();
@@ -420,7 +514,7 @@ describe('plugins command capability surface', () => {
         return Promise.resolve({ install: { running: false } });
       },
     });
-    const result = await pollCapabilityInstall(host, 'kimi-cu');
+    const result = await withInstantCapabilityPoll(() => pollCapabilityInstall(host, 'kimi-cu'));
 
     expect(result?.install.running).toBe(false);
     expect(log.info).toHaveBeenCalledWith('capability install progress', {
@@ -483,12 +577,12 @@ describe('plugins command capability surface', () => {
 
   it('starts a capability install only when none is running', async () => {
     const idle = fakeHost({});
-    await installCapabilityFromPanel(
+    await withInstantCapabilityPoll(() => installCapabilityFromPanel(
       idle.host,
       fakePanel().panel,
       { id: 'kimi-cu', displayName: 'Kimi Computer Use', source: 'capability:kimi-cu' } as never,
       'kimi-cu',
-    );
+    ));
     expect(idle.installCapability).toHaveBeenCalledWith('kimi-cu');
   });
 
@@ -508,43 +602,48 @@ describe('plugins command capability surface', () => {
         pending.installCapability.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('Access denied'));
       }
       const panel = fakePanel();
-      const installing = installCapabilityFromPanel(
-        pending.host,
-        panel.panel,
-        { id: 'kimi-cu-win', displayName: 'Kimi Computer Use', source: 'capability:kimi-cu' } as never,
-        'kimi-cu',
-      );
-      await vi.waitFor(() => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        const installing = installCapabilityFromPanel(
+          pending.host,
+          panel.panel,
+          { id: 'kimi-cu-win', displayName: 'Kimi Computer Use', source: 'capability:kimi-cu' } as never,
+          'kimi-cu',
+        );
+        await vi.advanceTimersByTimeAsync(700);
         expect(pending.mountEditorReplacement).toHaveBeenCalled();
-      }, { timeout: 2000 });
-      expect(pending.installCapability).toHaveBeenCalledTimes(1);
-      expect(pending.installCapability).toHaveBeenCalledWith('kimi-cu');
-      const dialog = pending.mountEditorReplacement.mock.calls[0]![0] as PluginStopProcessesConfirmComponent;
-      expect(dialog).toBeInstanceOf(PluginStopProcessesConfirmComponent);
-      if (action === 'escape') {
-        dialog.handleInput('\u001B');
-      } else {
-        if (action !== 'cancel') dialog.handleInput('\u001B[B');
-        dialog.handleInput('\r');
-      }
-      await installing;
-      expect(pending.restoreEditor).toHaveBeenCalled();
-      expect(panel.lines.at(-1)).toBeUndefined();
-      if (action === 'cancel' || action === 'escape') {
         expect(pending.installCapability).toHaveBeenCalledTimes(1);
-        expect(pending.statuses).toContain('Install cancelled: Kimi Computer Use.');
-      } else {
-        expect(pending.installCapability).toHaveBeenCalledTimes(2);
-        expect(pending.installCapability).toHaveBeenLastCalledWith('kimi-cu', { stopRunningProcesses: true });
-        expect(pending.mountEditorReplacement).toHaveBeenLastCalledWith(panel.panel);
-        if (action === 'retry-error') {
-          expect(pending.statuses).toContain('Failed to install Kimi Computer Use: Access denied');
-        } else if (action === 'still-blocked') {
-          expect(pending.statuses.some((status) => status.includes('Processes are still running'))).toBe(true);
-          expect(pending.statuses).not.toContain('Kimi Computer Use is installed.');
+        expect(pending.installCapability).toHaveBeenCalledWith('kimi-cu');
+        const dialog = pending.mountEditorReplacement.mock.calls[0]![0] as PluginStopProcessesConfirmComponent;
+        expect(dialog).toBeInstanceOf(PluginStopProcessesConfirmComponent);
+        if (action === 'escape') {
+          dialog.handleInput('\u001B');
         } else {
-          expect(pending.statuses).toContain('Kimi Computer Use is installed.');
+          if (action !== 'cancel') dialog.handleInput('\u001B[B');
+          dialog.handleInput('\r');
         }
+        await vi.runAllTimersAsync();
+        await installing;
+        expect(pending.restoreEditor).toHaveBeenCalled();
+        expect(panel.lines.at(-1)).toBeUndefined();
+        if (action === 'cancel' || action === 'escape') {
+          expect(pending.installCapability).toHaveBeenCalledTimes(1);
+          expect(pending.statuses).toContain('Install cancelled: Kimi Computer Use.');
+        } else {
+          expect(pending.installCapability).toHaveBeenCalledTimes(2);
+          expect(pending.installCapability).toHaveBeenLastCalledWith('kimi-cu', { stopRunningProcesses: true });
+          expect(pending.mountEditorReplacement).toHaveBeenLastCalledWith(panel.panel);
+          if (action === 'retry-error') {
+            expect(pending.statuses).toContain('Failed to install Kimi Computer Use: Access denied');
+          } else if (action === 'still-blocked') {
+            expect(pending.statuses.some((status) => status.includes('Processes are still running'))).toBe(true);
+            expect(pending.statuses).not.toContain('Kimi Computer Use is installed.');
+          } else {
+            expect(pending.statuses).toContain('Kimi Computer Use is installed.');
+          }
+        }
+      } finally {
+        vi.useRealTimers();
       }
     },
   );
@@ -562,12 +661,12 @@ describe('plugins command capability surface', () => {
       },
     });
 
-    await installCapabilityFromPanel(
+    await withInstantCapabilityPoll(() => installCapabilityFromPanel(
       host,
       fakePanel().panel,
       { id: 'kimi-cu', displayName: 'Kimi Computer Use', source: 'capability:kimi-cu' } as never,
       'kimi-cu',
-    );
+    ));
 
     expect(installCapability).not.toHaveBeenCalled();
     expect(statuses.some((s) => s.includes('Failed to install'))).toBe(false);
@@ -578,7 +677,7 @@ describe('plugins command capability surface', () => {
     setCapabilities({ images: null, trueColor: true, hyperlinks: true });
     const { host, statuses, notices, transcriptEntries } = fakeHost({});
 
-    await installCapabilityFromPanel(
+    await withInstantCapabilityPoll(() => installCapabilityFromPanel(
       host,
       fakePanel().panel,
       {
@@ -587,7 +686,7 @@ describe('plugins command capability surface', () => {
         source: 'https://example.test/kimi-browser-extension.zip',
       } as never,
       'kimi-webbridge',
-    );
+    ));
 
     expect(notices).toContainEqual({ title: 'Kimi Browser Extension is installed.', detail: undefined });
     expect(statuses).not.toContain('Run /new or /reload to apply plugin changes.');
@@ -606,7 +705,7 @@ describe('plugins command capability surface', () => {
     setCapabilities({ images: null, trueColor: true, hyperlinks: false });
     const { host, transcriptEntries } = fakeHost({});
 
-    await installCapabilityFromPanel(
+    await withInstantCapabilityPoll(() => installCapabilityFromPanel(
       host,
       fakePanel().panel,
       {
@@ -615,7 +714,7 @@ describe('plugins command capability surface', () => {
         source: 'capability:kimi-webbridge',
       } as never,
       'kimi-webbridge',
-    );
+    ));
 
     const rendered = transcriptEntries.flatMap((entry) => entry.render(100)).join('\n');
     expect(rendered).not.toContain('\u001B]8;;');
@@ -628,7 +727,7 @@ describe('plugins command capability surface', () => {
     setCapabilities({ images: null, trueColor: true, hyperlinks: true });
     const { host, transcriptEntries } = fakeHost({});
 
-    await installCapabilityFromPanel(
+    await withInstantCapabilityPoll(() => installCapabilityFromPanel(
       host,
       fakePanel().panel,
       {
@@ -637,7 +736,7 @@ describe('plugins command capability surface', () => {
         source: 'capability:kimi-webbridge',
       } as never,
       'kimi-webbridge',
-    );
+    ));
 
     const lines = visibleLines(transcriptEntries, 180);
     const installed = lines.findIndex((line) => line.includes('Kimi Browser Extension is installed.'));
@@ -667,12 +766,12 @@ describe('plugins command capability surface', () => {
         }),
     });
 
-    await installCapabilityFromPanel(
+    await withInstantCapabilityPoll(() => installCapabilityFromPanel(
       host,
       fakePanel().panel,
       { id: 'kimi-cu', displayName: 'Kimi Computer Use', source: 'capability:kimi-cu' } as never,
       'kimi-cu',
-    );
+    ));
 
     expect(statuses).toContain(
       'Kimi Computer Use installation failed: Authenticode signature is not valid',
@@ -693,7 +792,7 @@ describe('plugins command capability surface', () => {
       }),
     });
 
-    await installCapabilityFromPanel(
+    await withInstantCapabilityPoll(() => installCapabilityFromPanel(
       host,
       fakePanel().panel,
       {
@@ -702,7 +801,7 @@ describe('plugins command capability surface', () => {
         source: 'https://example.test/kimi-cu-win.zip',
       } as never,
       'kimi-cu',
-    );
+    ));
 
     expect(statuses.some((s) => s.includes('Grant Accessibility and Screen Recording'))).toBe(true);
     expect(statuses.some((s) => s.includes('screenRecording'))).toBe(false);

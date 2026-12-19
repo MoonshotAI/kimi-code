@@ -1,12 +1,11 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { classifyContractChanges, describeContractChanges } from '#/contract/changes';
 import { contractSummaryText, expectContractGolden } from '#/contract/golden';
 import { contractDigest, summarizeContract } from '#/contract/summary';
-import { isolateProcessEnv } from '#/fixtures/env';
 import { REFRESH_ENV, stableJson } from '#/fixtures/golden';
 import { createTestHome } from '#/fixtures/home';
 
@@ -112,6 +111,23 @@ describe('shared schemas', () => {
     document.components = { schemas: { Envelope: envelope } };
     return document;
   };
+
+  it('summarizes and digests an AsyncAPI document that references shared schemas like the inlined one', () => {
+    const turnId = { type: 'string', minLength: 1, description: 'Turn id' };
+    const inlined = (): Record<string, unknown> => {
+      const document = structuredClone(asyncapi()) as { components: { messages: Record<string, { payload: { properties: Record<string, unknown> } }> } };
+      document.components.messages['turn_ended']!.payload.properties['turn_id'] = turnId;
+      document.components.messages['subscribe']!.payload.properties['turn_id'] = turnId;
+      return document as unknown as Record<string, unknown>;
+    };
+    const shared = inlined() as { components: { messages: Record<string, { payload: { properties: Record<string, unknown> } }>; schemas?: unknown } };
+    shared.components.messages['turn_ended']!.payload.properties['turn_id'] = { $ref: '#/components/schemas/TurnId' };
+    shared.components.messages['subscribe']!.payload.properties['turn_id'] = { $ref: '#/components/schemas/TurnId' };
+    shared.components.schemas = { TurnId: turnId };
+
+    expect(summarizeContract(openapi(), shared).lines).toEqual(summarizeContract(openapi(), inlined()).lines);
+    expect(contractDigest(openapi(), shared)).toBe(contractDigest(openapi(), inlined()));
+  });
 
   it('summarizes and digests a document that references shared schemas like the inlined one', () => {
     expect(JSON.stringify(withSharedEnvelope())).toContain('#/components/schemas/Envelope');
@@ -253,25 +269,25 @@ describe('expectContractGolden', () => {
     const home = await createTestHome('testkit-contract');
     const options = { kind: 'schema', refreshCommand: 'pnpm qa:refresh schema' };
     const paths = { openapi: join(home.root, 'openapi.json'), asyncapi: join(home.root, 'asyncapi.json'), summary: join(home.root, 'contract.txt') };
-    const restore = isolateProcessEnv({ set: { [REFRESH_ENV]: 'schema', CI: undefined } });
+    vi.stubEnv(REFRESH_ENV, 'schema');
+    vi.stubEnv('CI', undefined);
     try {
       await expectContractGolden(paths, { openapi: openapi(), asyncapi: asyncapi() }, options);
       await expect(readFile(paths.summary, 'utf8')).resolves.toBe(contractSummaryText(openapi(), asyncapi()));
       await expect(readFile(paths.openapi, 'utf8')).resolves.toBe(stableJson(openapi()));
-      process.env[REFRESH_ENV] = '';
+      vi.stubEnv(REFRESH_ENV, '');
       await expect(expectContractGolden(paths, { openapi: openapi(), asyncapi: asyncapi() }, options)).resolves.toEqual([]);
       await expect(expectContractGolden(paths, { openapi: openapi({ extraPath: true }), asyncapi: asyncapi() }, options)).rejects.toThrow(
         /The published KAP contract differs from the committed one\.\n\d+ contract change\(s\)[^\n]*\n- non-breaking: GET \/api\/v1\/extra — operation added/,
       );
       const reworded = JSON.parse(JSON.stringify(openapi()).replace('Create a session', 'Creates a session')) as unknown;
-      await expect(expectContractGolden(paths, { openapi: reworded, asyncapi: asyncapi() }, options)).rejects.toThrow(/Only descriptions, examples or formatting changed/);
+      await expect(expectContractGolden(paths, { openapi: reworded, asyncapi: asyncapi() }, options)).rejects.toThrow(/Only descriptions, examples, formatting or shared schema references changed/);
       const deprecated = JSON.parse(JSON.stringify(openapi()).replace('"cwd":{"type":"string"}', '"cwd":{"type":"string","deprecated":true}')) as unknown;
       expect(JSON.stringify(deprecated)).toContain('"deprecated":true');
       await expect(expectContractGolden(paths, { openapi: deprecated, asyncapi: asyncapi() }, options)).rejects.toThrow(/schema details this summary does not model; read the JSON diff/);
       await writeFile(paths.summary, `${contractSummaryText(openapi(), asyncapi())}stale line\n`);
       await expect(expectContractGolden(paths, { openapi: openapi(), asyncapi: asyncapi() }, options)).rejects.toThrow(/contract\.txt differs from the committed golden in 1 line\(s\):\n- stale line/);
     } finally {
-      restore();
       await home.remove();
     }
   });

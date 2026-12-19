@@ -62,7 +62,6 @@ describe('bounded Web trace', () => {
   afterEach(() => {
     setTraceEnabled(false);
     clearTrace();
-    vi.unstubAllGlobals();
   });
 
   it('copies only allowlisted key-path metadata into the independent export ring', () => {
@@ -733,6 +732,13 @@ describe('resolveToolRenderer', () => {
 
   it('falls back to the Generic renderer for unknown tools', () => {
     expect(resolveToolRenderer(tool('some_future_tool'))).toBe(GenericTool);
+  });
+
+  it('renders every result that carries media as an ordinary tool row', () => {
+    const media = { kind: 'image' as const, url: 'x' };
+    for (const name of ['ReadMediaFile', 'mcp__plugin-kimi-cu_mac__get_app_state', 'mcp__images__generate_image']) {
+      expect(resolveToolRenderer({ ...tool(name, 'ok'), media })).toBe(GenericTool);
+    }
   });
 });
 

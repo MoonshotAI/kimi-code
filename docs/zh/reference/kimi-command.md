@@ -18,7 +18,9 @@ kimi <subcommand> [options]
 | `--session [id]` | `-S` | 恢复一个会话。带 ID 时直接打开指定会话；不带 ID 时进入交互式选择器 |
 | `--continue` | `-c` | 继续当前工作目录下最近一次的会话，无需手动指定 ID |
 | `--model <model>` | `-m` | 为本次启动指定模型别名。省略时新会话使用配置文件中的 `default_model` |
-| `--prompt <prompt>` | `-p` | 非交互执行单次 prompt，并把 Assistant 输出流式写到 stdout。该模式不会打开 TUI |
+| `--prompt [prompt]` | `-p` | 非交互执行单次 prompt，并把 Assistant 输出流式写到 stdout。可直接传入文本，或配合 `--stdin`、`--file` 读取。该模式不会打开 TUI |
+| `--stdin` | | 从 `stdin`（标准输入，程序读取管道或键盘输入的通道）读取 prompt 直到输入结束。仅可与 `--prompt` 一起使用 |
+| `--file <file-path>` | | 从 UTF-8 文本文件读取 prompt。相对路径按当前工作目录解析。仅可与 `--prompt` 一起使用 |
 | `--output-format <format>` | | 设置非交互输出格式，支持 `text` 与 `stream-json`。仅可与 `--prompt` 一起使用，默认 `text` |
 | `--yolo` | `-y` | 以 "Ask When Needed" 模式启动：常规修改和命令自动完成；高危操作、提问和计划仍会问你 |
 | `--auto` | | 以 "Never Ask" 模式启动：所有操作和判断自动完成，只有 Plan 模式下的计划会等你审阅 |
@@ -44,6 +46,8 @@ kimi <subcommand> [options]
 - `--yolo` 和 `--auto` 互斥——两种权限模式互斥
 - `--prompt` 不能与 `--yolo`、`--auto` 或 `--plan` 同时使用——非交互模式固定使用 `auto` 权限
 - `--output-format` 只能与 `--prompt` 一起使用
+- `--stdin` 和 `--file` 只能与 `--prompt` 一起使用
+- 行内 prompt 文本、`--stdin`、`--file` 三者互斥——每次只能指定一种 prompt 来源
 - `--environment` 不能与 `--session`/`--continue` 组合——环境在会话创建时绑定，恢复会话时会自动还原已绑定的环境
 - `--environment-cwd` 必须与 `--environment` 一起使用；两者都只在创建会话时生效，不能与 `--session`/`--continue` 组合
 - `--worktree` 不能与 `--session`、`--continue` 或 `--environment` 组合
@@ -137,6 +141,20 @@ kimi -m kimi-code/kimi-for-coding -p "解释最近一次提交的 diff"
 `-p` 模式不弹出交互式审批确认，常规文件读写与命令执行默认自动放行；配置文件中的 `deny` 规则仍会照常拦截。
 :::
 
+### 从标准输入或文件读取 prompt
+
+prompt 较长或由其他命令生成时，可以只传 `-p` 而不写行内文本，改用 `--stdin` 或 `--file` 读取。Kimi 会把读取到的内容（包括换行）原样传给模型。
+
+```sh
+# 把其他命令的输出通过管道作为 prompt
+git diff --staged | kimi -p --stdin
+
+# 从文件读取 prompt
+kimi -p --file ./prompts/review.md
+```
+
+行内文本、`--stdin` 和 `--file` 每次只能选一种。如果内容为空或只有空白字符，或者文件读取失败，Kimi 会向 `stderr` 输出错误并以非零退出码（程序结束时返回的状态码，`0` 表示成功）退出，不会向模型发起请求。
+
 ### 结构化输出
 
 需要在脚本或 CI 中按字段解析结果时，加上 `--output-format stream-json`。此时 `stdout` 每行输出一个 JSON 对象，按发生顺序记录模型回复、工具调用、工具返回结果和结尾的会话提示；思考过程和工具进度仍只输出到 `stderr`。
@@ -200,7 +218,7 @@ kimi acp
 
 ### `kimi web`
 
-在当前终端前台运行本地 Kimi 服务 —— 同一个进程同时挂载 REST + WebSocket API 与 web UI —— 并在服务就绪后用默认浏览器打开 web UI。命令收到 `SIGINT` 或 `SIGTERM`（例如按 `Ctrl-C`）时开始关闭。成功关闭时退出码为 `0`。清理失败时，即使关闭了服务日志，命令也会将错误写入 `stderr` 并以退出码 `1` 退出。
+在当前终端前台运行本地 Kimi 服务 —— 同一个进程同时挂载 REST + WebSocket API 与 web UI —— 并在服务就绪后用默认浏览器打开 web UI。命令收到 `SIGINT`、`SIGTERM` 或 `SIGHUP`（例如按 `Ctrl-C` 或关闭终端）时开始关闭。成功关闭时退出码为 `0`。清理失败时，即使关闭了服务日志，命令也会将错误写入 `stderr` 并以退出码 `1` 退出。关闭过程中再收到信号会立即退出，退出码为 `128` 加信号编号，例如再按一次 `Ctrl-C` 时为 `130`；两种情况下服务拉起的后台进程都会被结束。
 
 服务运行时，`GET /api/v1/kap.md` 会返回当前版本的 KAP 接口说明，`GET /openapi.json` 会返回 REST OpenAPI 文档，`GET /asyncapi.json` 会返回本地 WebSocket 协议的 AsyncAPI 文档。在其他 Agent 中交互与交接会话见[与其他 Agent 协作](../customization/other-agents.md)。
 
@@ -218,7 +236,6 @@ kimi web --port 58628    # 指定绑定端口
 | `--host [host]` | 绑定地址；缺省 `127.0.0.1`（仅本机），裸 `--host` 绑 `0.0.0.0`（所有网卡） |
 | `--allowed-host <host...>` | DNS 重绑定检查额外允许的 Host 头，可重复或逗号分隔 |
 | `--log-level <level>` | 按所选级别开启服务日志；默认不输出 |
-| `--debug-endpoints` | 挂载 `/api/v1/debug/*` 调试路由（默认关闭） |
 | `--dangerous-bypass-auth` | 关闭所有 REST 与 WebSocket 路由的 bearer token 鉴权，使 web UI 无需 token 即可连接；仅用于可信网络或自有鉴权代理之后 |
 | `--web-title <title>` | 自定义 web UI 的浏览器标签页标题；默认为工作区目录名 |
 | `--no-open` | 就绪后不自动打开浏览器 |
@@ -388,7 +405,7 @@ kimi provider <action> [options]
 
 #### `kimi provider add <url>`
 
-从自定义 registry（`api.json`）批量导入所有供应商。命令会拉取 registry，为每个条目创建 `[providers.<id>]` 和 `[models.<alias>]`，并写入 `source` 元数据，使 TUI 下次启动时自动刷新同一 registry 地址下的供应商和模型。当 registry 条目声明了 `env` 字段时，命令会打印一条提示，指明声明的变量名——想用就在 `config.toml` 里设置 `api_key_env`，详见[平台与模型](../configuration/providers.md)。
+从自定义 registry（`api.json`）批量导入所有供应商。命令会拉取 registry，把它的地址和密钥存进 `[provider_registries.<id>]`，再为每个条目创建指向它的 `[providers.<id>]` 和 `[models.<alias>]`，使 TUI 下次启动时自动刷新同一 registry 下的供应商和模型。用同一个地址再次导入时复用这一项，传了 `--api-key` 就替换其中的密钥。当 registry 条目声明了 `env` 字段时，命令会打印一条提示，指明声明的变量名——想用就在 `config.toml` 里给这个 registry 条目设置 `api_key_env`，详见[平台与模型](../configuration/providers.md)。
 
 | 参数 / 选项 | 说明 |
 | --- | --- |

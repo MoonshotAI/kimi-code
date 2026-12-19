@@ -60,7 +60,6 @@ beforeEach(() => {
 
 afterEach(() => {
   for (const scope of scopes) scope.stop();
-  vi.unstubAllGlobals();
 });
 
 function step(milliseconds = 1000 / 60) {

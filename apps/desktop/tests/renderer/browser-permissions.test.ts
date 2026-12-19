@@ -5,7 +5,7 @@ import { browserPermissionRequests, observeBrowserPermissions, useBrowserPermiss
 
 const renderer = createRenderer<any, any>({ patchProp() {}, insert() {}, remove() {}, createElement: () => ({}), createText: () => ({}), createComment: () => ({}), setText() {}, setElementText() {}, parentNode: () => null, nextSibling: () => null });
 const request = { requestId: 'permission-1', browserId: 'browser-1', origin: 'https://example.com', permissions: ['location' as const] };
-afterEach(() => { browserPermissionRequests.value = []; vi.unstubAllGlobals(); });
+afterEach(() => { browserPermissionRequests.value = []; });
 
 it('shows a scoped keyboard-focused prompt, retains hidden requests, and routes explicit choices', async () => {
   const show = vi.fn(), close = vi.fn(), resolve = vi.fn(async () => true);

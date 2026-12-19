@@ -1,4 +1,5 @@
 import { TomlError } from 'smol-toml';
+import { z } from 'zod';
 
 import type { IConfigRegistry } from './config';
 import { describeUnknownError, isPlainObject } from './configPure';
@@ -87,6 +88,48 @@ export function applySectionToToml(
   }
 }
 
+export function describeInvalidSection(domain: string, rawSection: unknown, error: unknown): string {
+  const key = tomlKeyText(camelToSnake(domain));
+  const name = isPlainObject(rawSection) ? `[${key}]` : key;
+  return `Ignored invalid config section ${name}: ${describeSectionIssues(rawSection, error)}`;
+}
+
+function describeSectionIssues(rawSection: unknown, error: unknown): string {
+  if (!(error instanceof z.ZodError) || error.issues.length === 0) {
+    return describeUnknownError(error);
+  }
+  return error.issues
+    .map((issue) => {
+      const path = tomlKeyPath(rawSection, issue.path);
+      return path === '' ? issue.message : `${path}: ${issue.message}`;
+    })
+    .join('; ');
+}
+
+function tomlKeyPath(rawSection: unknown, path: readonly PropertyKey[]): string {
+  let node = rawSection;
+  let text = '';
+  for (const segment of path) {
+    if (typeof segment === 'number') {
+      text += `[${String(segment)}]`;
+      node = Array.isArray(node) ? node[segment] : undefined;
+      continue;
+    }
+    const key = tomlKeyIn(node, String(segment));
+    text += text === '' ? tomlKeyText(key) : `.${tomlKeyText(key)}`;
+    node = isPlainObject(node) ? node[key] : undefined;
+  }
+  return text;
+}
+
+function tomlKeyIn(node: unknown, key: string): string {
+  return isPlainObject(node) && Object.hasOwn(node, key) ? key : camelToSnake(key);
+}
+
+function tomlKeyText(key: string): string {
+  return /^[\w-]+$/.test(key) ? key : JSON.stringify(key);
+}
+
 export function describeTomlSyntaxError(error: unknown): string {
   const firstLine = describeUnknownError(error).split('\n', 1)[0] ?? '';
   if (error instanceof TomlError) {
@@ -97,11 +140,20 @@ export function describeTomlSyntaxError(error: unknown): string {
 
 export function cloneRecord(value: unknown): Record<string, unknown> {
   if (!isPlainObject(value)) return {};
-  return cloneUnknown(value);
+  return cloneTomlData(value);
 }
 
-function cloneUnknown<T>(value: T): T {
-  return JSON.parse(JSON.stringify(value)) as T;
+export function cloneTomlData<T>(value: T): T {
+  if (value === null || typeof value !== 'object' || value instanceof Date) return value;
+  if (Array.isArray(value)) {
+    const items: unknown[] = value;
+    return items.map((entry) => cloneTomlData(entry)) as T;
+  }
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([, entry]) => entry !== undefined)
+      .map(([key, entry]) => [key, cloneTomlData(entry)]),
+  ) as T;
 }
 
 export function setDefined(target: Record<string, unknown>, key: string, value: unknown): void {

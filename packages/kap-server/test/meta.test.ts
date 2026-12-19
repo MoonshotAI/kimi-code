@@ -1,10 +1,11 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { IConfigService } from '@moonshot-ai/agent-core-v2';
 import { IFeatureManager } from '@moonshot-ai/agent-core-v2/app/feature/featureManager';
-import { getFeatureRecipes } from '@moonshot-ai/agent-core-v2/features/featureRegistry';
+import { defaultFeatures } from '@moonshot-ai/agent-core-v2/app/composition/defaultFeatures';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -47,17 +48,13 @@ describe('/api/v1/meta experimental_flags', () => {
     vi.stubEnv('KIMI_CODE_EXPERIMENTAL_NOTIFY_USER', undefined);
   });
 
-  afterEach(async () => {
-    vi.unstubAllEnvs();
-  });
-
   afterAll(async () => {
     if (server !== undefined) {
       await server.close();
       server = undefined;
     }
     if (home !== undefined) {
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      await removeDirectory(home);
       home = undefined;
     }
   });
@@ -247,7 +244,7 @@ describe('/api/v1/meta legacy master env tower migration', () => {
       migratedServer = undefined;
     }
     if (migratedHome !== undefined) {
-      await rm(migratedHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      await removeDirectory(migratedHome);
       migratedHome = undefined;
     }
   });
@@ -298,7 +295,7 @@ describe('/api/v1/meta web_title', () => {
       server = undefined;
     }
     if (home !== undefined) {
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      await removeDirectory(home);
       home = undefined;
     }
   });
@@ -361,7 +358,7 @@ describe('/api/v1/meta features', () => {
       server = undefined;
     }
     if (home !== undefined) {
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      await removeDirectory(home);
       home = undefined;
     }
   });
@@ -382,7 +379,7 @@ describe('/api/v1/meta features', () => {
   it('lists every registered built-in feature as Active with an empty meta', async () => {
     const base = await boot();
     const features = await getMetaFeatures(base);
-    const expected = getFeatureRecipes()
+    const expected = defaultFeatures
       .map((recipe) => recipe.name)
       .toSorted();
     expect(features.map((feature) => feature.name).toSorted()).toEqual(expected);
@@ -423,6 +420,7 @@ describe('/api/v1/meta features', () => {
     expect(metaBody.code).toBe(0);
     expect(metaBody.data.capabilities['interactions_list']).toBe(true);
     expect(metaBody.data.capabilities['session_wait']).toBe(true);
+    expect(metaBody.data.capabilities['prompt_submit_ack']).toBe(true);
     const { feedback, ...olderHost } = metaBody.data.capabilities;
     expect(feedback).toBe(true);
     expect(metaCapabilitiesSchema.parse(olderHost)).toEqual(olderHost);

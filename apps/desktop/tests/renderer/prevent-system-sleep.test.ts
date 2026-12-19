@@ -6,7 +6,7 @@ import type { PreventSleepState } from '../../src/shared/prevent-sleep';
 const renderer = createRenderer<object, object>({ patchProp() {}, insert() {}, remove() {}, createElement: () => ({}), createText: () => ({}), createComment: () => ({}), setText() {}, setElementText() {}, parentNode: () => null, nextSibling: () => null });
 const enabled: PreventSleepState = { system: 'prevent-app-suspension', lid: true, lidSupported: true };
 
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+afterEach(() => { vi.useRealTimers(); });
 
 it('refreshes unexpected helper exits, clears repair state, and stops polling on unmount', async () => {
   vi.useFakeTimers();

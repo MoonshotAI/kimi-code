@@ -5,7 +5,7 @@ describe('history image reuse', () => {
   it('reuses only successful results for the same content and message', () => {
     const cache = createHistoryImageCache();
     const key = {};
-    const results = new Map([['ok.png', 'data:image/png;base64,AA'], ['failed.png', ''], ['missing.png', 'missing.png']]);
+    const results = new Map([['ok.png', 'data:image/png;base64,AA'], ['failed.png', ''], ['missing.png', 'missing.png'], ['big.png', 'blob:local-image']]);
     cache.set(key, 'original', results);
     results.set('ok.png', 'changed');
     expect(cache.get(key, 'original')).toEqual(new Map([['ok.png', 'data:image/png;base64,AA']]));

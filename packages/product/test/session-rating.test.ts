@@ -1,5 +1,5 @@
 import type { PromptOrigin } from '@moonshot-ai/agent-core-v2';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   mountSessionRating,
@@ -1062,18 +1062,8 @@ describe('session rating long-context arm', () => {
 });
 
 describe('session rating kfc model gate', () => {
-  const savedBaseUrl = process.env['KIMI_CODE_BASE_URL'];
-
   beforeEach(() => {
-    delete process.env['KIMI_CODE_BASE_URL'];
-  });
-
-  afterEach(() => {
-    if (savedBaseUrl === undefined) {
-      delete process.env['KIMI_CODE_BASE_URL'];
-    } else {
-      process.env['KIMI_CODE_BASE_URL'] = savedBaseUrl;
-    }
+    vi.stubEnv('KIMI_CODE_BASE_URL', undefined);
   });
 
 
@@ -1200,18 +1190,8 @@ describe('session rating kfc model gate', () => {
 });
 
 describe('session rating model overrides', () => {
-  const savedBaseUrl = process.env['KIMI_CODE_BASE_URL'];
-
   beforeEach(() => {
-    delete process.env['KIMI_CODE_BASE_URL'];
-  });
-
-  afterEach(() => {
-    if (savedBaseUrl === undefined) {
-      delete process.env['KIMI_CODE_BASE_URL'];
-    } else {
-      process.env['KIMI_CODE_BASE_URL'] = savedBaseUrl;
-    }
+    vi.stubEnv('KIMI_CODE_BASE_URL', undefined);
   });
 
 
@@ -1711,18 +1691,8 @@ describe('session rating event payload', () => {
 });
 
 describe('session rating appearance snapshot', () => {
-  const savedBaseUrl = process.env['KIMI_CODE_BASE_URL'];
-
   beforeEach(() => {
-    delete process.env['KIMI_CODE_BASE_URL'];
-  });
-
-  afterEach(() => {
-    if (savedBaseUrl === undefined) {
-      delete process.env['KIMI_CODE_BASE_URL'];
-    } else {
-      process.env['KIMI_CODE_BASE_URL'] = savedBaseUrl;
-    }
+    vi.stubEnv('KIMI_CODE_BASE_URL', undefined);
   });
 
 

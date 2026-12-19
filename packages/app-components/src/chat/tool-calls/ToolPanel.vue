@@ -130,4 +130,12 @@ async function copy(): Promise<void> {
   font-size: var(--content-font-size);
   line-height: 1.571;
 }
+
+.tp-body :deep(.tp-pre) {
+  margin: 0;
+  color: var(--color-text-muted);
+  font: var(--text-xs)/1.55 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 </style>

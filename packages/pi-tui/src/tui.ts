@@ -22,6 +22,7 @@ import {
 	stripImageSequences,
 } from "./terminal-image.ts";
 import { extractSegments, normalizeTerminalOutput, sliceByColumn, sliceWithWidth, visibleWidth } from "./utils.ts";
+import type { WheelScrollLines } from "./wheel-scroll.ts";
 
 /**
  * Component interface - all components must implement this
@@ -163,7 +164,7 @@ type PendingTerminalColorQuery = {
 	foreground?: RgbColor;
 	background?: RgbColor;
 	palette: Array<RgbColor | undefined>;
-	/** Targets that already replied, so duplicates do not count twice. */
+	/** Targets that already replied; another reply for one of them answers a later query. */
 	replied: Set<string>;
 	/**
 	 * Receives the result: the promise's resolve until the timeout, then `onLateReply`. Unset once the
@@ -317,6 +318,13 @@ export interface OverlayBounds {
 	col: number;
 	width: number;
 	height: number;
+}
+
+export interface ScreenPatch {
+	readonly row: number;
+	readonly col: number;
+	readonly width: number;
+	readonly lines: readonly string[];
 }
 
 /**
@@ -484,6 +492,10 @@ export class Container implements Component {
  */
 export const SEGMENT_RESET = "\x1b[0m\x1b]8;;\x07";
 
+export function withLineReset(line: string): string {
+	return normalizeTerminalOutput(line.replaceAll(CURSOR_MARKER, "")) + SEGMENT_RESET;
+}
+
 /** Composite overlay content into a terminal line at a fixed column. */
 export function compositeTuiLine(
 	baseLine: string,
@@ -523,7 +535,7 @@ export function compositeTuiLine(
  * Images beside the overlay stay; on the row holding such an image's sequence the overlay is not
  * drawn, because `compositeTuiLine` passes image lines through.
  */
-function hideImagesUnderOverlay(lines: string[], overlay: OverlayBounds, viewportStart: number): void {
+export function hideImagesUnderOverlay(lines: string[], overlay: OverlayBounds, viewportStart: number): void {
 	if (overlay.height === 0) return;
 	// Kitty images extend downward, so an image line above the viewport can still reach into it.
 	for (let index = Math.max(0, viewportStart - getMaxKittyImageRows()); index < lines.length; index++) {
@@ -541,6 +553,37 @@ function hideImagesUnderOverlay(lines: string[], overlay: OverlayBounds, viewpor
 			lines[index] = stripImageSequences(line);
 		}
 	}
+}
+
+export function overlayViewportStart(lineCount: number, overlays: readonly ScreenPatch[], termHeight: number): number {
+	// Pad to at least terminal height so overlays have screen-relative positions.
+	// Excludes maxLinesRendered: the historical high-water mark caused self-reinforcing
+	// inflation that pushed content into scrollback on terminal widen.
+	let workingHeight = Math.max(lineCount, termHeight);
+	for (const overlay of overlays) workingHeight = Math.max(workingHeight, overlay.row + overlay.lines.length);
+	return workingHeight - termHeight;
+}
+
+export function compositeOverlayPatches(
+	lines: readonly string[],
+	overlays: readonly ScreenPatch[],
+	termWidth: number,
+	termHeight: number,
+): string[] {
+	const viewportStart = overlayViewportStart(lines.length, overlays, termHeight);
+	const result = [...lines];
+	while (result.length < viewportStart + termHeight) result.push("");
+	// Composite each overlay, back to front. Hiding images per overlay also hides images drawn by overlays below it.
+	for (const { row, col, width, lines: overlayLines } of overlays) {
+		hideImagesUnderOverlay(result, { row, col, width, height: overlayLines.length }, viewportStart);
+		for (let i = 0; i < overlayLines.length; i++) {
+			const index = viewportStart + row + i;
+			if (index >= 0 && index < result.length) {
+				result[index] = compositeTuiLine(result[index]!, overlayLines[i]!, col, width, termWidth);
+			}
+		}
+	}
+	return result;
 }
 
 export type TuiMode = "regular" | "fullscreen";
@@ -563,6 +606,8 @@ export interface TUI extends Component {
 	setShowHardwareCursor(enabled: boolean): void;
 	getClearOnShrink(): boolean;
 	setClearOnShrink(enabled: boolean): void;
+	/** Returns the component that receives keyboard input, or null when nothing has focus. */
+	getFocusedComponent(): Component | null;
 	setFocus(component: Component | null): void;
 	showOverlay(component: Component, options?: OverlayOptions): OverlayHandle;
 	hideOverlay(): void;
@@ -604,11 +649,25 @@ export const VIEWPORT_TUI = Symbol.for("@earendil-works/pi-tui/viewport");
 export interface ViewportTUI extends TUI {
 	readonly [VIEWPORT_TUI]: true;
 	setLayoutRoot(component: Component | undefined): void;
+	/** Return the component set by `setLayoutRoot`, or undefined while the viewport renders `children`. */
+	getLayoutRoot(): Component | undefined;
 	/**
 	 * Register an effect and return an unsubscribe function. requestRender() inside an effect
 	 * repeats layout before output; effects must converge within ten passes. No automatic invalidation.
 	 */
 	addLayoutEffect(effect: LayoutEffect): () => void;
+	/** Set whether releasing the mouse after a text selection copies it to the clipboard. */
+	setCopyOnSelect(enabled: boolean): void;
+	/** Set how many lines each mouse-wheel event scrolls the viewport. */
+	setWheelScrollLines(lines: WheelScrollLines): void;
+	/** Open and focus transcript search, optionally pre-filling a single-line query. */
+	openSearch(query?: string): void;
+	/** Whether the viewport has a non-empty active text selection. */
+	hasActiveSelection(): boolean;
+	/** Copy the active text selection, if any, via the configured clipboard path; resolves whether it was copied. */
+	copyActiveSelectionToClipboard(): Promise<boolean>;
+	/** Drop the text selection and multi-click history, e.g. before the host replaces the transcript. */
+	resetTextSelection(): void;
 }
 
 export function isViewportTUI(tui: TUI): tui is ViewportTUI {
@@ -644,8 +703,9 @@ export abstract class TuiBase extends Container implements TUI {
 	protected fullRedrawCount = 0;
 	protected stopped = false;
 	/**
-	 * Color queries waiting for their DA1 reply, oldest first. Terminals answer in order, so color
-	 * replies belong to the oldest one. Queries stay here after a timeout to collect late replies.
+	 * Color queries waiting for their DA1 reply, oldest first. Terminals answer in order, so a color
+	 * reply belongs to the oldest query that does not have that color yet. Queries stay here after a
+	 * timeout to collect late replies.
 	 */
 	private pendingTerminalColorQueries: PendingTerminalColorQuery[] = [];
 	private terminalColorSchemeListeners = new Set<(scheme: TerminalColorScheme) => void>();
@@ -1328,13 +1388,14 @@ export abstract class TuiBase extends Container implements TUI {
 	}
 
 	private consumeTerminalColorResponse(data: string): boolean {
-		const query = this.pendingTerminalColorQueries[0];
-		if (!query) {
+		const queries = this.pendingTerminalColorQueries;
+		const oldest = queries[0];
+		if (!oldest) {
 			return false;
 		}
 		if (DEVICE_ATTRIBUTES_RESPONSE_PATTERN.test(data)) {
-			this.pendingTerminalColorQueries.shift();
-			this.completeTerminalColorQuery(query);
+			queries.shift();
+			this.completeTerminalColorQuery(oldest);
 			return true;
 		}
 
@@ -1344,10 +1405,16 @@ export abstract class TuiBase extends Container implements TUI {
 		}
 		const { target, rgb } = response;
 		const key = String(target);
-		if (!query.deliver || query.replied.has(key)) {
+		// Terminals answer in order, so a color that an earlier query already has answers a later one. A query whose
+		// DA1 reply never comes then cannot take the replies of the queries after it.
+		const query = queries.find((pending) => !pending.replied.has(key));
+		if (!query) {
 			return true;
 		}
 		query.replied.add(key);
+		if (!query.deliver) {
+			return true;
+		}
 		if (target === "foreground") {
 			query.foreground = rgb;
 		} else if (target === "background") {
@@ -1549,14 +1616,14 @@ export abstract class TuiBase extends Container implements TUI {
 			this.renderedOverlayLayouts = [];
 			return lines;
 		}
-		const result = [...lines];
+		return compositeOverlayPatches(lines, this.layoutOverlays(termWidth, termHeight), termWidth, termHeight);
+	}
 
+	protected layoutOverlays(termWidth: number, termHeight: number): ScreenPatch[] {
 		for (const entry of this.overlayStack) entry.bounds = undefined;
 
-		// Pre-render all visible overlays and calculate positions
-		const rendered: { entry: OverlayStackEntry; overlayLines: string[]; row: number; col: number; w: number }[] = [];
-		let minLinesNeeded = result.length;
-
+		const patches: ScreenPatch[] = [];
+		const layouts: RenderedOverlayLayout[] = [];
 		const visibleEntries = this.overlayStack.filter((e) => this.isOverlayVisible(e));
 		visibleEntries.sort((a, b) => a.focusOrder - b.focusOrder);
 		for (const entry of visibleEntries) {
@@ -1577,68 +1644,25 @@ export abstract class TuiBase extends Container implements TUI {
 			// Get final row/col with actual overlay height
 			const { row, col } = this.resolveOverlayLayout(options, overlayLines.length, termWidth, termHeight);
 			entry.bounds = { row, col, width, height: overlayLines.length };
-
-			rendered.push({ entry, overlayLines, row, col, w: width });
-			minLinesNeeded = Math.max(minLinesNeeded, row + overlayLines.length);
+			layouts.push({ entry, row, col, width, height: overlayLines.length });
+			// Defensive: truncate overlay line to declared width before compositing
+			// (components should already respect width, but this ensures it)
+			const lines = overlayLines.map((line) =>
+				visibleWidth(line) > width ? sliceByColumn(line, 0, width, true) : line,
+			);
+			patches.push({ row, col, width, lines });
 		}
-		this.renderedOverlayLayouts = rendered.map(({ entry, row, col, w, overlayLines }) => ({
-			entry,
-			row,
-			col,
-			width: w,
-			height: overlayLines.length,
-		}));
-
-		// Pad to at least terminal height so overlays have screen-relative positions.
-		// Excludes maxLinesRendered: the historical high-water mark caused self-reinforcing
-		// inflation that pushed content into scrollback on terminal widen.
-		const workingHeight = Math.max(result.length, termHeight, minLinesNeeded);
-
-		// Extend result with empty lines if content is too short for overlay placement or working area
-		while (result.length < workingHeight) {
-			result.push("");
-		}
-
-		const viewportStart = Math.max(0, workingHeight - termHeight);
-
-		// Composite each overlay, back to front. Hiding images per overlay also hides images drawn by overlays below it.
-		for (const { overlayLines, row, col, w } of rendered) {
-			hideImagesUnderOverlay(result, { row, col, width: w, height: overlayLines.length }, viewportStart);
-			for (let i = 0; i < overlayLines.length; i++) {
-				const idx = viewportStart + row + i;
-				if (idx >= 0 && idx < result.length) {
-					// Defensive: truncate overlay line to declared width before compositing
-					// (components should already respect width, but this ensures it)
-					const truncatedOverlayLine =
-						visibleWidth(overlayLines[i]!) > w ? sliceByColumn(overlayLines[i]!, 0, w, true) : overlayLines[i]!;
-					result[idx] = this.compositeLineAt(result[idx]!, truncatedOverlayLine, col, w, termWidth);
-				}
-			}
-		}
-
-		return result;
+		this.renderedOverlayLayouts = layouts;
+		return patches;
 	}
 
 	protected applyLineResets(lines: string[]): string[] {
-		const reset = SEGMENT_RESET;
 		for (let i = 0; i < lines.length; i++) {
 			const line = lines[i]!;
-			if (!isImageLine(line)) {
-				// Cursor markers are internal render metadata and must never reach terminal output.
-				lines[i] = normalizeTerminalOutput(line.replaceAll(CURSOR_MARKER, "")) + reset;
-			}
+			// Cursor markers are internal render metadata and must never reach terminal output.
+			if (!isImageLine(line)) lines[i] = withLineReset(line);
 		}
 		return lines;
-	}
-
-	private compositeLineAt(
-		baseLine: string,
-		overlayLine: string,
-		startCol: number,
-		overlayWidth: number,
-		totalWidth: number,
-	): string {
-		return compositeTuiLine(baseLine, overlayLine, startCol, overlayWidth, totalWidth);
 	}
 
 	/**

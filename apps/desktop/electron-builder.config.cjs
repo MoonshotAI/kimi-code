@@ -107,7 +107,11 @@ module.exports = {
     injectLinuxMetainfo(context);
   },
 
-  protocols: canary || preview ? [] : [{ name: 'Kimi Code', role: 'Viewer', schemes: ['kimi-code'] }],
+  protocols: preview
+    ? []
+    : canary
+      ? [{ name: 'Kimi Code Canary', role: 'Viewer', schemes: ['kimi-code-canary'] }]
+      : [{ name: 'Kimi Code', role: 'Viewer', schemes: ['kimi-code'] }],
 
   directories: {
     output: 'dist-app',
@@ -185,7 +189,10 @@ module.exports = {
     target: ['nsis'],
     artifactName,
     ...(iconChannel ? { icon: `build/icon-${iconChannel}.ico` } : {}),
-    extraResources: [{ from: iconChannel ? `build/icon-${iconChannel}.ico` : 'build/icon.ico', to: 'build/icon.ico' }],
+    extraResources: [
+      { from: iconChannel ? `build/icon-${iconChannel}.ico` : 'build/icon.ico', to: 'build/icon.ico' },
+      { from: 'resources-stage/windows-bash', to: 'windows-bash' },
+    ],
     ...(azureTrustedSigning
       ? {
           azureSignOptions: {
@@ -199,7 +206,7 @@ module.exports = {
   },
 
   nsis: {
-    include: canary || preview ? 'build/installer.nsh' : 'build/installer-stable.nsh',
+    include: preview ? 'build/installer.nsh' : canary ? 'build/installer-canary.nsh' : 'build/installer-stable.nsh',
     oneClick: false,
     perMachine: false,
     allowToChangeInstallationDirectory: true,

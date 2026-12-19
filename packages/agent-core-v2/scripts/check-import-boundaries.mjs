@@ -7,7 +7,7 @@ const PKG_ROOT = resolve(import.meta.dirname, '..');
 export const SRC_ROOT = join(PKG_ROOT, 'src');
 const TEST_ROOT = join(PKG_ROOT, 'test');
 const HUMAN_ROOT = join(SRC_ROOT, 'human');
-const ADAPTER_ROOT = join(SRC_ROOT, 'provider-catalog');
+const ADAPTER_ROOT = join(SRC_ROOT, 'features/providerCatalog/catalog');
 const LOOP_ADAPTER_ROOT = join(SRC_ROOT, 'agent/loop');
 const SESSION_LIFECYCLE_ADAPTER_ROOT = join(SRC_ROOT, 'session/agentLifecycle');
 const REMOTE_SERVER_ROOT = join(SRC_ROOT, 'remote/server');
@@ -24,14 +24,22 @@ const REMOTE_CLIENT_ROOT = join(SRC_ROOT, 'remote/client');
 
 const SELF_PACKAGE_PREFIX = '@moonshot-ai/agent-core-v2/';
 const KOSONG_PATH_RE = /(?:^|\/)kosong(?:\/|$)/;
+const RETIRED_TOOL_LAYER_PATH_RE =
+  /(?:^|\/)(?:tool\/executor(?:\/|$)|agent\/toolExecutor\/(?:legacyHooks|toolHooks)(?:\.ts)?$|tool\/executor\/legacy-adapter(?:\.ts)?$)/;
+const RETIRED_TOOL_CONTRACT_RE =
+  /\b(?:resolveExecution|LegacyExecutableToolAdapter|isLegacyExecutableTool|LegacyToolPreparation|LegacyDecisionContext|LegacyAfterContext|LegacyToolAgentContext|LegacyToolFields|toLegacyToolReturn|normalizeLegacyResult|legacyResultOf|legacyResultToToolResult|legacyDidExecuteContext|legacyRejectedResult|openFieldsFromLegacyResult|isLegacyToolPreparation|ExecutableToolSuccessResult|ExecutableToolErrorResult|ExecutableToolResult|ExecutableToolContext|RunnableToolExecution|RegisteredTool)\b/;
 const PIPELINE_DIR_RE = /\/llm\/builtin\/(?:protocol|provider)(?:\/|$)/;
 const PIPELINE_INTERNAL_MODULE_RE =
   /\/llm\/builtin\/protocol\/[^/]+\/(?:format|lower|patterns|reasoning-key)$/;
 const TEST_DIR_RE = /\/test(?:\/|$)/;
 
+function slashed(path) {
+  return path.replaceAll('\\', '/');
+}
+
 function pipelineInternalViolation(absFile, targetAbs, specifier) {
-  if (!PIPELINE_INTERNAL_MODULE_RE.test(targetAbs)) return undefined;
-  if (PIPELINE_DIR_RE.test(absFile) || TEST_DIR_RE.test(absFile)) return undefined;
+  if (!PIPELINE_INTERNAL_MODULE_RE.test(slashed(targetAbs))) return undefined;
+  if (PIPELINE_DIR_RE.test(slashed(absFile)) || TEST_DIR_RE.test(slashed(absFile))) return undefined;
   return `protocol format modules are internal to the requester pipeline ('${specifier}') — only llm/builtin protocol/provider code and tests may import format/lower/patterns; everyone else speaks contract/requester`;
 }
 
@@ -43,7 +51,7 @@ function remoteServerViolation(absFile, specifier) {
 }
 
 function remoteAskpassViolation(absFile, specifier) {
-  if (absFile !== REMOTE_ASKPASS_FILE || specifier.startsWith('node:')) return undefined;
+  if (slashed(absFile) !== slashed(REMOTE_ASKPASS_FILE) || specifier.startsWith('node:')) return undefined;
   return `the SSH askpass helper stays light: src/remote/askpass.ts may import only node builtins ('${specifier}') — the CLI process entry loads it before any engine module`;
 }
 
@@ -55,11 +63,11 @@ function osRemoteBackendViolation(absFile, specifier) {
 }
 
 function remoteServerConsumerViolation(absFile, specifier) {
-  if (isInside(REMOTE_SERVER_ROOT, absFile) || TEST_DIR_RE.test(absFile)) {
+  if (isInside(REMOTE_SERVER_ROOT, absFile) || TEST_DIR_RE.test(slashed(absFile))) {
     return undefined;
   }
   const targetAbs = resolveIntraV2(specifier, absFile);
-  if (targetAbs === undefined || !REMOTE_SERVER_MODULE_RE.test(stripTs(targetAbs))) {
+  if (targetAbs === undefined || !REMOTE_SERVER_MODULE_RE.test(slashed(stripTs(targetAbs)))) {
     return undefined;
   }
   return `engine code never imports the remote executor ('${specifier}') — only tests and the CLI exec-server entry may touch src/remote/server; engine code speaks the client side (#/remote)`;
@@ -156,8 +164,21 @@ function resolveIntraV2(specifier, fromFile) {
 const IMPORT_RE =
   /(?:import|export)\s+(?:type\s+)?(?:[^'";]*?\s+from\s+)?['"]([^'"]+)['"]|(?:import|require)\s*\(\s*['"]([^'"]+)['"]\s*\)/g;
 
+function retiredToolContractViolation(source, absFile) {
+  const match = RETIRED_TOOL_CONTRACT_RE.exec(source);
+  if (match === null) return undefined;
+  const line = source.slice(0, match.index).split('\n').length;
+  return {
+    file: absFile,
+    line,
+    message: `the legacy tool contract is deleted ('${match[0]}') — tools implement the native @moonshot-ai/core/tool contract (prepare/execute) and settle results through agent/toolExecutor/toolResult`,
+  };
+}
+
 export function checkSource(source, absFile) {
   const violations = [];
+  const retiredContract = retiredToolContractViolation(source, absFile);
+  if (retiredContract !== undefined) violations.push(retiredContract);
   const inSrc = !relative(SRC_ROOT, absFile).startsWith('..');
   const inHuman = isInside(HUMAN_ROOT, absFile);
   const inAdapter =
@@ -177,6 +198,15 @@ export function checkSource(source, absFile) {
         file: absFile,
         line,
         message: `the kosong kernel is deleted (${specifier}) — request/provider code lives in #human/llm, the v2 compatibility boundary is #/provider-catalog`,
+      });
+      continue;
+    }
+
+    if (RETIRED_TOOL_LAYER_PATH_RE.test(specifier)) {
+      violations.push({
+        file: absFile,
+        line,
+        message: `the legacy tool executor layer is deleted ('${specifier}') — import tool runtime primitives from @moonshot-ai/core/tool/* and agent result conversions from agent/toolExecutor/toolResult`,
       });
       continue;
     }
@@ -243,7 +273,7 @@ export function checkSource(source, absFile) {
       violations.push({
         file: absFile,
         line,
-        message: `only provider-catalog, agent/loop and session/agentLifecycle may import the human implementation ('${specifier}') — v2 code outside those adapter layers is limited to the vocabulary modules (${[...HUMAN_VOCABULARY].join(', ')})`,
+        message: `only features/providerCatalog/catalog, agent/loop and session/agentLifecycle may import the human implementation ('${specifier}') — v2 code outside those adapter layers is limited to the vocabulary modules (${[...HUMAN_VOCABULARY].join(', ')})`,
       });
     }
   }

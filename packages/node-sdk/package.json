@@ -1,6 +1,6 @@
 {
   "name": "@moonshot-ai/kimi-code-sdk",
-  "version": "0.24.0",
+  "version": "0.26.1",
   "private": true,
   "description": "TypeScript SDK for the Kimi Code Agent",
   "license": "MIT",
@@ -33,6 +33,10 @@
     ".": {
       "types": "./src/index.ts",
       "default": "./src/index.ts"
+    },
+    "./lite": {
+      "types": "./src/lite.ts",
+      "default": "./src/lite.ts"
     },
     "./exec-server": {
       "types": "./src/exec-server.ts",
@@ -71,7 +75,8 @@
     "@google/genai": "^1.49.0",
     "@moonshot-ai/agent-core-v2": "workspace:^",
     "@moonshot-ai/core": "workspace:^",
-    "@moonshot-ai/kimi-code-oauth": "workspace:^",
+    "@moonshot-ai/kap-server": "workspace:^",
+    "@moonshot-ai/kimi-code-account": "workspace:^",
     "@moonshot-ai/kimi-code-product": "workspace:^",
     "@moonshot-ai/klient": "workspace:^",
     "@moonshot-ai/testkit": "workspace:^",

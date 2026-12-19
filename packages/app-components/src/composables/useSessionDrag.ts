@@ -82,30 +82,6 @@ function leavesContainer(event: DragEvent): boolean {
   return (event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null);
 }
 
-export function usePinnedDropTarget(onDropPin: (id: string) => void) {
-  const dropActive = ref(false);
-
-  function onDragOver(event: DragEvent): void {
-    if (!isSessionRowDrag(event)) return;
-    event.preventDefault();
-    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
-    dropActive.value = true;
-  }
-
-  function onDrop(event: DragEvent): void {
-    dropActive.value = false;
-    const droppedId = event.dataTransfer?.getData(SESSION_ROW_DRAG_MIME);
-    if (droppedId) onDropPin(droppedId);
-  }
-
-  function onDragLeave(event: DragEvent): void {
-    if (leavesContainer(event)) return;
-    dropActive.value = false;
-  }
-
-  return { dropActive, onDragOver, onDrop, onDragLeave };
-}
-
 export function usePinnedReturnTarget(options: {
   isTarget: () => boolean;
   onReturn: (id: string) => void;

@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   emptyUpdateInstallState,
@@ -13,18 +13,15 @@ import { readUpdateCache, writeUpdateCache } from '#/cli/update/cache';
 import { emptyUpdateCache, type UpdateInstallState } from '#/cli/update/types';
 import { getUpdateInstallStateFile, getUpdateStateFile } from '#/utils/paths';
 
-const originalEnv = { ...process.env };
-
 let dir: string;
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'kimi-update-cache-'));
-  process.env['KIMI_CODE_HOME'] = dir;
+  vi.stubEnv('KIMI_CODE_HOME', dir);
 });
 
 afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
-  process.env = { ...originalEnv };
 });
 
 describe('update cache', () => {
@@ -107,7 +104,7 @@ describe('update cache', () => {
     await expect(readUpdateCache()).resolves.toEqual(cache);
   });
 
-  it('reads a legacy cache file without channel or manifest fields as stable with manifest null', async () => {
+  it('reads a legacy cache file without channel or manifest fields as latest with manifest null', async () => {
     mkdirSync(join(dir, 'updates'), { recursive: true });
     writeFileSync(
       getUpdateStateFile(),
@@ -121,7 +118,7 @@ describe('update cache', () => {
 
     await expect(readUpdateCache()).resolves.toEqual({
       source: 'cdn',
-      channel: 'stable',
+      channel: 'latest',
       checkedAt: '2026-04-23T08:00:00.000Z',
       latest: '0.5.0',
       manifest: null,
@@ -143,7 +140,7 @@ describe('update cache', () => {
 
     await expect(readUpdateCache()).resolves.toEqual({
       source: 'cdn',
-      channel: 'stable',
+      channel: 'latest',
       checkedAt: '2026-04-23T08:00:00.000Z',
       latest: '0.5.0',
       manifest: null,

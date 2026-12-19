@@ -7,6 +7,7 @@ import {
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
+import { setLegacyUserSelect } from '@moonshot-ai/pi-tui/dom';
 
 import { CHROME_GUTTER } from '#/tui/constant/rendering';
 import { currentTheme } from '#/tui/theme';
@@ -92,11 +93,28 @@ export function createInteractiveChildView(
 }
 
 export abstract class DockSection extends VStack {
-  private readonly bodyScroll: OverflowScrollView | undefined;
+  private currentLayout: DockLayout | undefined;
+  private bodyScroll: OverflowScrollView | undefined;
   private pendingEnsureRange: { readonly start: number; readonly end: number } | undefined;
 
-  constructor(readonly layout?: DockLayout) {
+  constructor(layout?: DockLayout) {
     super();
+    this.mountLayout(layout);
+  }
+
+  get layout(): DockLayout | undefined {
+    return this.currentLayout;
+  }
+
+  setLayout(layout?: DockLayout): void {
+    this.mountLayout(layout);
+    this.invalidate();
+  }
+
+  private mountLayout(layout?: DockLayout): void {
+    this.currentLayout = layout;
+    this.pendingEnsureRange = undefined;
+    this.clear();
     const view = (part: DockPart): Component =>
       createInteractiveChildView(
         this,
@@ -113,6 +131,7 @@ export abstract class DockSection extends VStack {
         },
       );
     if (layout === undefined) {
+      this.bodyScroll = undefined;
       this.addChild(view('head'));
       this.addChild(view('body'));
       this.addChild(view('foot'));
@@ -130,6 +149,7 @@ export abstract class DockSection extends VStack {
         this.scrollRangeIntoView(range.start, range.end);
       },
     });
+    setLegacyUserSelect(this.bodyScroll, 'contain');
     this.addChild(padded(view('head')), { shrink: 0 });
     this.addChild(this.bodyScroll, { shrink: 1, minSize: 0, maxSize: layout.maxBodyRows });
     this.addChild(padded(view('foot')), { shrink: 0 });

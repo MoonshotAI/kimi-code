@@ -2,8 +2,9 @@ import { getClientApi } from './api';
 import { ref } from 'vue';
 import type { ReadRequestOptions } from '@moonshot-ai/app-core/api';
 import type { BootStage } from '@moonshot-ai/app-core/lib';
-import { isSessionAdminLocation, logError, logInfo, logWarn, readSessionIdFromLocation } from '@moonshot-ai/app-core/lib';
+import { hasDesktopBridge, logError, logInfo, logWarn, mainViewFromLocation, readSessionIdFromLocation } from '@moonshot-ai/app-core/lib';
 import { traceKeyEvent } from '../lib/trace';
+import { isMobileDeviceFamily } from '../composables/useIsMobile';
 import { authStore, type AuthCheckResult } from '../stores/auth';
 import { configStore } from '../stores/config';
 import { modelsStore } from '../stores/models';
@@ -12,14 +13,17 @@ import { effortSwitchStore } from '../stores/effortSwitch';
 import { sessionListStore, type FiredSessionGroupPage } from '../stores/sessionList';
 import { sessionViewsStore } from '../stores/sessionViews';
 import { sessionsStore } from '../stores/sessions';
-import { warningsStore } from '../stores/warnings';
 import { workspacesStore } from '../stores/workspaces';
+import { useFlatSessions } from '../composables/useFlatSessions';
+import { useWarningActions } from '../composables/useWarningActions';
+import { useWorkspaceLoader } from '../composables/useWorkspaceLoader';
+import { useWorkspaceViews } from '../composables/useWorkspaceViews';
 import type { UseModelProviderState } from './useModelProviderState';
-import type { ExtendedState } from './types';
 import type { UseSessionSelection } from './sessionSelection';
 import { routeLocation } from './sessionRoute';
 import { resetObservationScopes } from './observationScope';
 import { followUiPreferences, loadPinnedSessions, UI_PREFERENCE_KEYS } from '@moonshot-ai/app-core/lib';
+import { sessionShellStore } from '../stores/sessionShell';
 
 const FIRST_LOAD_AUTH_RETRY_MS = 2000;
 const BOOT_STEP_PENDING_LOG_MS = 10_000;
@@ -91,15 +95,18 @@ async function traceBootStep<T>(
 export interface WorkspaceBootDeps {
   connectEventsIfNeeded?: () => void;
   modelProvider: UseModelProviderState;
-  bindSessionRoute: () => void;
-  writeSessionUrl: (sessionId: string | undefined, mode: 'push' | 'replace') => void;
+  bindSessionRoute: () => Promise<void>;
+  leaveToDraft: () => void;
   unpinSessions: (ids: string[]) => void;
-  setActiveSessionId: (id: string | undefined) => void;
   sessionSelection: UseSessionSelection;
   resumeObservationReads?: () => void;
 }
 
-export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBootDeps) {
+export function createWorkspaceBoot(deps: WorkspaceBootDeps) {
+  const { pushOperationFailure } = useWarningActions();
+  const { loadWorkspaces } = useWorkspaceLoader();
+  const { fetchFlatSessionsFirstPage } = useFlatSessions();
+  const { mergedWorkspaces } = useWorkspaceViews();
   const initialized = ref(false);
   const bootStage = ref<BootStage>('auth');
   const bootRetries = ref(0);
@@ -117,7 +124,7 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
   }
 
   followUiPreferences([UI_PREFERENCE_KEYS.sidebarPinnedSessions], () => {
-    if (initialized.value && !rawState.loading) backfillPinnedSessions(sessionListStore().backgroundReadOptions());
+    if (initialized.value && !sessionShellStore().loading) backfillPinnedSessions(sessionListStore().backgroundReadOptions());
   });
 
   function cancel(): void {
@@ -125,7 +132,7 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
     controller = undefined;
     sessionListStore().cancelBackgroundReads();
     resetObservationScopes();
-    rawState.loading = false;
+    sessionShellStore().loading = false;
   }
 
   async function waitForFirstAuth(signal: AbortSignal, runId: number): Promise<AuthCheckResult> {
@@ -165,7 +172,7 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
     const startedAt = Date.now();
     let traceStatus = 'accepted';
     traceKeyEvent('app:load:start');
-    rawState.loading = true;
+    sessionShellStore().loading = true;
     sessionListStore().clearPoolInserts();
     const firstLoad = !initialized.value;
     let authResolved = true;
@@ -206,7 +213,7 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
         return firedGroups.firstPage;
       });
       options.signal = firedGroups.signal;
-      await workspacesStore().loadWorkspaces((step, request) => trace('sessions', `workspaces.${step}`, request));
+      await loadWorkspaces((step, request) => trace('sessions', `workspaces.${step}`, request));
       options.signal.throwIfAborted();
       const initialLoad = await trace('sessions', 'initial', (reportError) =>
         sessionListStore().loadInitialSessionsByWorkspace({ ...firedGroups, firstPage }, reportError));
@@ -223,7 +230,7 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
         options.signal.throwIfAborted();
         hydratedLiveIds.add(id);
       };
-      const refreshFlat = !firstLoad && initialLoad !== undefined && rawState.flatSessionsSeeded;
+      const refreshFlat = !firstLoad && initialLoad !== undefined && sessionListStore().flatSessionsSeeded;
 
       const missingActiveId = sessionsStore().activeSessionId;
       if (
@@ -233,8 +240,7 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
         const outcome = await trace(bootStage.value, 'fetch', () => deps.sessionSelection.fetchSessionIntoList(missingActiveId, options));
         options.signal.throwIfAborted();
         if (outcome === 'not-found' && sessionsStore().activeSessionId === missingActiveId) {
-          deps.setActiveSessionId(undefined);
-          deps.writeSessionUrl(undefined, 'replace');
+          deps.leaveToDraft();
         }
       }
       const statusActiveId = sessionsStore().activeSessionId;
@@ -247,15 +253,14 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
       const mostRecent = sessionsStore().sessions[0];
       const persisted = workspacesStore().storedActiveWorkspaceId;
       const persistedStillExists =
-        persisted !== null && workspacesStore().mergedWorkspaces.some((w) => w.id === persisted);
+        persisted !== null && mergedWorkspaces.value.some((w) => w.id === persisted);
       if (!persistedStillExists && mostRecent) {
         workspacesStore().selectWorkspace(workspacesStore().workspaceIdForSession(mostRecent));
       }
 
-      deps.bindSessionRoute();
-      const sessionAdminDeepLink =
-        typeof window !== 'undefined' && isSessionAdminLocation(routeLocation());
-      if (sessionAdminDeepLink) rawState.mainView = 'sessionAdmin';
+      await deps.bindSessionRoute();
+      const deepLinkMainView = typeof window !== 'undefined' ? mainViewFromLocation(routeLocation()) : 'chat';
+      sessionShellStore().mainView = deepLinkMainView;
       const urlSessionId =
         typeof window !== 'undefined' ? readSessionIdFromLocation(routeLocation()) : undefined;
       let allowMostRecent = true;
@@ -275,11 +280,19 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
       }
 
       const nextSession = sessionsStore().sessions[0];
-      if (firstLoad && !sessionsStore().activeSessionId && allowMostRecent && nextSession !== undefined) {
+      const mobileRootLanding =
+        deepLinkMainView === 'chat' &&
+        urlSessionId === undefined &&
+        isMobileDeviceFamily({
+          userAgent: typeof navigator === 'undefined' ? '' : navigator.userAgent,
+          maxTouchPoints: typeof navigator === 'undefined' ? 0 : (navigator.maxTouchPoints ?? 0),
+          hasDesktopBridge: hasDesktopBridge(),
+        });
+      if (firstLoad && !sessionsStore().activeSessionId && allowMostRecent && !mobileRootLanding && nextSession !== undefined) {
         await hydrateTarget(nextSession.id);
         if (!sessionsStore().activeSessionId && !sessionListStore().hasDeletedTombstone(nextSession.id)) {
           await trace('session', 'select', () => deps.sessionSelection.selectSession(nextSession.id, {
-            urlMode: sessionAdminDeepLink ? 'none' : 'replace',
+            urlMode: deepLinkMainView !== 'chat' ? 'none' : 'replace',
             skipTrack: true,
           }));
           options.signal.throwIfAborted();
@@ -300,20 +313,20 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
       }
       backfillPinnedSessions(backgroundOptions);
       if (refreshFlat) {
-        rawState.flatSessionsSeeded = false;
-        rawState.flatSessionsNextPageToken = null;
-        rawState.flatSessionsHasMore = true;
+        sessionListStore().flatSessionsSeeded = false;
+        sessionListStore().flatSessionsNextPageToken = null;
+        sessionListStore().flatSessionsHasMore = true;
         sessionViewsStore().setFlatSessionsFrontier(null);
-        void sessionListStore().fetchFlatSessionsFirstPage(backgroundOptions).catch((err) => {
-          if (!backgroundOptions.signal.aborted) warningsStore().pushOperationFailure('ensureFlatSessions', err);
+        void fetchFlatSessionsFirstPage(backgroundOptions).catch((err) => {
+          if (!backgroundOptions.signal.aborted) pushOperationFailure('ensureFlatSessions', err);
         });
       }
     } catch (err) {
       traceStatus = options.signal.aborted ? 'cancelled' : 'failed';
-      if (!options.signal.aborted) warningsStore().pushOperationFailure('load', err);
+      if (!options.signal.aborted) pushOperationFailure('load', err);
     } finally {
       if (controller === run && !options.signal.aborted) {
-        rawState.loading = false;
+        sessionShellStore().loading = false;
         if (authResolved) initialized.value = true;
       }
       traceKeyEvent('app:load:complete', {

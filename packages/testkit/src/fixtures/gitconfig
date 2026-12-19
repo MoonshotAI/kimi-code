@@ -1,0 +1,3 @@
+[core]
+	excludesFile = /dev/null
+	attributesFile = /dev/null

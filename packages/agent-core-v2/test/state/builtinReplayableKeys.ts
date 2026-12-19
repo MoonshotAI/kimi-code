@@ -1,23 +1,24 @@
 import type { ReplayableStateKey } from '#/state/state';
 
-import { fullCompactionKey, fullCompactionWireRangesKey } from '#/agent/fullCompaction/compactionOps';
-import { interruptionReminderKey } from '#/agent/interruptionReminder/interruptionReminderOps';
+import { fullCompactionKey, fullCompactionWireRangesKey } from '#/features/compaction/compactionOps';
+import { interruptionReminderKey } from '#/features/interruptionReminder/interruptionReminderOps';
 import { llmRequestTraceKey } from '#/agent/loop/llmRequestOps';
 import { turnKey } from '#/agent/loop/turnOps';
-import { mcpDiscoveryKey } from '#/agent/mcp/mcpDiscoveryOps';
-import { mcpFailureKey } from '#/agent/mcp/mcpFailureOps';
+import { mcpDiscoveryKey } from '#/features/mcp/agent/mcpDiscoveryOps';
+import { mcpFailureKey } from '#/features/mcp/agent/mcpFailureOps';
 import {
   permissionModeConfiguredKey,
   permissionModeKey,
 } from '#/agent/permissionMode/permissionModeOps';
 import { permissionRulesKey } from '#/agent/permissionRules/permissionRulesOps';
-import { pluginSessionStartSnapshotKey } from '#/agent/plugin/agentPluginOps';
+import { pluginSessionStartSnapshotKey } from '#/features/plugin/agent/agentPluginOps';
 import { changeNotifierSnapshotKey } from '#/agent/changeNotifier/changeNotifierOps';
 import { environmentBindingKey } from '#/agent/environmentBinding/environmentBindingOps';
-import { workdirMoveStateKey } from '#/agent/workdirMove/workdirMoveOps';
-import { taskKey } from '#/agent/task/taskOps';
-import { toolSelectKey } from '#/agent/toolSelect/toolSelectOps';
+import { workdirMoveStateKey } from '#/features/worktree/agent/workdirMoveOps';
+import { taskKey } from '#/features/task/agent/taskOps';
+import { toolSelectKey } from '#/features/toolSelect/toolSelectOps';
 import { userToolKey } from '#/agent/userTool/userToolOps';
+import { autoReviewAncestryKey, autoReviewCallDecisionsKey } from '#/features/autoReview/autoReviewEvents';
 import { fileHistoryKey } from '#/features/fileHistory/fileHistoryOps';
 import { planKey } from '#/features/plan/planOps';
 import { swarmKey } from '#/features/swarm/swarmOps';
@@ -41,6 +42,8 @@ export const BUILTIN_REPLAYABLE_STATE_KEYS: readonly ReplayableStateKey<any>[] =
   taskKey,
   toolSelectKey,
   userToolKey,
+  autoReviewAncestryKey,
+  autoReviewCallDecisionsKey,
   fileHistoryKey,
   planKey,
   swarmKey,

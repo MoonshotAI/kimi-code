@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, Input, Tooltip } from '@moonshot-ai/app-ui';
+import { Icon, Input, Link, Tooltip } from '@moonshot-ai/app-ui';
 
 const props = defineProps<{ editable: boolean }>();
 const id = defineModel<string>({ required: true });
@@ -30,9 +30,9 @@ const editing = ref(false);
     />
     <template v-else>
       <code class="pid-value">{{ id }}</code>
-      <Button v-if="props.editable" variant="text" size="sm" @click="editing = true">
+      <Link v-if="props.editable" @click="editing = true">
         {{ t('providers.editProviderId') }}
-      </Button>
+      </Link>
     </template>
   </div>
 </template>

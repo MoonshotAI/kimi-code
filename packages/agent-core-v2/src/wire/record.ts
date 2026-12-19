@@ -23,12 +23,12 @@ export type PersistentContextMessage = Message & {
 
 export const AGENT_WIRE_RECORD_KEY = 'wire.jsonl';
 
-export type PartsTransformer = (parts: readonly unknown[]) => Promise<readonly unknown[]>;
+export type SyncPartsTransformer = (parts: readonly unknown[]) => readonly unknown[];
 
 export type RecordDehydrator = (
   record: WireRecord,
-  transform: PartsTransformer,
-) => WireRecord | Promise<WireRecord>;
+  transform: SyncPartsTransformer,
+) => WireRecord;
 
 export interface WireLineRange {
   readonly start: number;
@@ -84,4 +84,20 @@ export function assertWireRecordsReaderVersion(records: readonly WireRecord[]): 
     throw new Error('Agent wire metadata is malformed');
   }
   assertWireReaderVersion(first.min_protocol_version);
+}
+
+export function extractLegacyPlanRevisionKey(path: string, agentId: string): string | undefined {
+  if (path.includes('\\')) return undefined;
+  const segments = path.split('/');
+  if (
+    segments.length < 8 ||
+    segments[0] !== 'sessions' ||
+    segments[3] !== 'agents' ||
+    segments[4] !== agentId ||
+    segments.slice(1, 3).some((segment) => segment.length === 0 || segment === '.' || segment === '..')
+  ) {
+    return undefined;
+  }
+  const key = segments.slice(5).join('/');
+  return /^plan\/[^/]+\/v[0-9]+\.md$/.test(key) ? key : undefined;
 }

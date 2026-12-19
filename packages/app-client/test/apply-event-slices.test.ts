@@ -7,6 +7,7 @@ import type {
   KimiWebApi,
 } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 
 function listedOf(s: AppSession): AppSession {
@@ -16,7 +17,7 @@ function listedOf(s: AppSession): AppSession {
 const clientApiMock: Record<string, unknown> = {};
 
 beforeEach(() => {
-  initClientApi(clientApiMock as never);
+  initClientApi(createFakeKimiWebApi(clientApiMock as never));
   setKimiClientDeps({ t: (key) => key });
 });
 
@@ -118,14 +119,17 @@ describe('useKimiWebClient (applyEvent slice isolation)', () => {
     Object.assign(clientApiMock, api);
 
     try {
-      const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      startKimiClient();
       const client = useKimiWebClient();
+      const { useSessionViews } = await import('../src/composables/useSessionViews');
+      const { sessionsForView, workspaceGroups } = useSessionViews();
       await client.load();
       expect(handlers).toBeDefined();
       await new Promise((resolve) => setTimeout(resolve, 120));
 
-      const sessionsBefore = client.sessionsForView.value;
-      const groupsBefore = client.workspaceGroups.value;
+      const sessionsBefore = sessionsForView.value;
+      const groupsBefore = workspaceGroups.value;
       const turnsBefore = client.turns.value;
 
       handlers!.onEvent(
@@ -135,19 +139,18 @@ describe('useKimiWebClient (applyEvent slice isolation)', () => {
       await new Promise((resolve) => setTimeout(resolve, 120));
 
       expect(client.turns.value).toBe(turnsBefore);
-      expect(client.sessionsForView.value).toBe(sessionsBefore);
-      expect(client.workspaceGroups.value).toBe(groupsBefore);
+      expect(sessionsForView.value).toBe(sessionsBefore);
+      expect(workspaceGroups.value).toBe(groupsBefore);
 
       handlers!.onEvent(
         { type: 'sessionWorkChanged', sessionId, busy: false, mainTurnActive: false },
         { sessionId },
       );
-      expect(client.sessionsForView.value).not.toBe(sessionsBefore);
-      expect(client.workspaceGroups.value).not.toBe(groupsBefore);
+      expect(sessionsForView.value).not.toBe(sessionsBefore);
+      expect(workspaceGroups.value).not.toBe(groupsBefore);
 
     } finally {
       connection.close();
-      vi.unstubAllGlobals();
     }
   });
 
@@ -155,7 +158,7 @@ describe('useKimiWebClient (applyEvent slice isolation)', () => {
     vi.stubGlobal('WebSocket', class {});
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../src/client/api');
-    initFreshClientApi(clientApiMock as never);
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
 
     let handlers: KimiEventHandlers | undefined;
     const connection: KimiEventConnection = {
@@ -222,7 +225,8 @@ describe('useKimiWebClient (applyEvent slice isolation)', () => {
     Object.assign(clientApiMock, api);
 
     try {
-      const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      startKimiClient();
       const client = useKimiWebClient();
       await client.load();
       expect(handlers).toBeDefined();
@@ -276,7 +280,6 @@ describe('useKimiWebClient (applyEvent slice isolation)', () => {
       expect(client.sideChatTurnErrorOf('agent-btw-1')).toBeNull();
     } finally {
       connection.close();
-      vi.unstubAllGlobals();
     }
   });
 

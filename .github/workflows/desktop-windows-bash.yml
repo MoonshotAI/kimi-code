@@ -1,0 +1,100 @@
+name: Windows Desktop Bash runtime
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/desktop-windows-bash.yml'
+      - '.github/workflows/desktop-build.yml'
+      - 'apps/desktop/package.json'
+      - 'apps/desktop/electron-builder.config.cjs'
+      - 'apps/desktop/build/windows-bash-*'
+      - 'apps/desktop/build/windows-bash-licenses/**'
+      - 'apps/desktop/scripts/prepare-windows-bash.mjs'
+      - 'apps/desktop/scripts/verify-windows-bash.sh'
+      - 'apps/desktop/src/main/server/windows-bash-runtime.ts'
+      - 'apps/desktop/tests/main/server/windows-bash-runtime.test.ts'
+      - 'apps/desktop/tests/main/release/windows-bash-prepare.test.ts'
+      - 'apps/desktop/src/main/server/embedded-server.ts'
+      - 'tests/e2e/scenarios/conversation/continues-after-restart.spec.ts'
+      - 'tests/e2e/scenarios/shell/read-workspace-and-home.spec.ts'
+      - 'tests/e2e/surfaces/desktop.ts'
+      - 'packages/agent-core-v2/src/_base/execEnv/shellPathBridge.ts'
+      - 'packages/agent-core-v2/src/_base/execEnv/environmentProbe.ts'
+      - 'packages/agent-core-v2/src/os/backends/node-local/hostEnvironmentService.ts'
+      - 'packages/agent-core-v2/src/os/backends/node-local/hostServices.ts'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-windows-bash-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  clean-build:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build without a previously staged shell
+        run: |
+          if (Test-Path -LiteralPath 'apps/desktop/resources-stage/windows-bash') { throw 'Expected a clean Desktop build' }
+          pnpm --filter kimi-code-app run build
+      - name: Verify the runtime produced by the build
+        run: node apps/desktop/scripts/prepare-windows-bash.mjs --verify apps/desktop/resources-stage/windows-bash
+      - name: Check Windows Bash packaging, source archives and concurrent mounts
+        run: pnpm --filter kimi-code-app exec vitest run tests/main/release/windows-bash-prepare.test.ts tests/main/server/windows-bash-runtime.test.ts
+      - name: Reject a runtime missing awk
+        run: |
+          $broken = Join-Path $env:RUNNER_TEMP 'incomplete Bash runtime'
+          Copy-Item -LiteralPath 'apps/desktop/resources-stage/windows-bash' -Destination $broken -Recurse
+          Remove-Item -LiteralPath (Join-Path $broken 'usr/bin/awk.exe')
+          $PSNativeCommandUseErrorActionPreference = $false
+          $output = node apps/desktop/scripts/prepare-windows-bash.mjs --verify "$broken" 2>&1
+          if ($LASTEXITCODE -eq 0 -or ($output -join "`n") -notmatch 'Missing required Windows Bash command: awk') {
+            throw "Incomplete runtime did not fail with the missing command: $output"
+          }
+          exit 0
+      - name: Start the built Desktop and resume a local session after restart
+        run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop scenarios/conversation/continues-after-restart.spec.ts
+      - name: Read workspace and user profile files through the Desktop Bash tool
+        env:
+          E2E_EXPECT_WINDOWS_BASH: system
+        run: |
+          $env:TMP = $env:TEMP = Join-Path ([Environment]::GetFolderPath('UserProfile')) 'AppData\Local\Temp'
+          pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop scenarios/shell/read-workspace-and-home.spec.ts
+      - name: Complete a Desktop Bash session without discoverable Git or Git Bash
+        shell: pwsh
+        env:
+          E2E_EXPECT_WINDOWS_BASH: fallback
+        run: |
+          $roots = @('C:\Program Files\Git', 'C:\Program Files (x86)\Git', (Join-Path $env:LOCALAPPDATA 'Programs\Git'))
+          $hidden = @()
+          try {
+            $env:Path = ($env:Path -split ';' | Where-Object { $_ -and !(Test-Path -LiteralPath (Join-Path $_ 'git.exe')) }) -join ';'
+            foreach ($root in $roots) {
+              foreach ($relative in @('bin\bash.exe', 'usr\bin\bash.exe', 'cmd\git.exe')) {
+                $exe = Join-Path $root $relative
+                if (Test-Path -LiteralPath $exe) {
+                  Rename-Item -LiteralPath $exe -NewName ((Split-Path -Leaf $exe) + '.e2e-hidden') -ErrorAction Stop
+                  $hidden += $exe
+                }
+              }
+            }
+            Remove-Item Env:KIMI_SHELL_PATH -ErrorAction SilentlyContinue
+            $env:TMP = $env:TEMP = Join-Path ([Environment]::GetFolderPath('UserProfile')) 'AppData\Local\Temp'
+            if (Get-Command git.exe -ErrorAction SilentlyContinue) { throw 'Expected a PATH without git.exe' }
+            pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop scenarios/shell/read-workspace-and-home.spec.ts
+            if ($LASTEXITCODE -ne 0) { throw 'Desktop Bash session failed without Git' }
+          } finally {
+            foreach ($exe in $hidden) {
+              Rename-Item -LiteralPath "$exe.e2e-hidden" -NewName (Split-Path -Leaf $exe) -ErrorAction Stop
+            }
+          }

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { DaemonKimiWebApi } from '../src/api/daemon/client';
 import { DaemonApiError } from '../src/api/errors';
 
@@ -68,10 +68,6 @@ function stubXhr(response: unknown, progress: Array<{ loaded: number; total: num
   FakeXhr.responseBody = JSON.stringify(response);
   vi.stubGlobal('XMLHttpRequest', FakeXhr);
 }
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
 
 describe('uploadFile transport', () => {
   it('with a progress consumer: takes the XHR path and forwards byte progress', async () => {

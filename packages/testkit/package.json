@@ -32,6 +32,22 @@
     "./vitest": {
       "types": "./src/vitest/index.ts",
       "default": "./src/vitest/index.ts"
+    },
+    "./vitest/preset": {
+      "types": "./src/vitest/preset.ts",
+      "default": "./src/vitest/preset.ts"
+    },
+    "./vitest/global-setup": {
+      "types": "./src/vitest/global-setup.ts",
+      "default": "./src/vitest/global-setup.ts"
+    },
+    "./vitest/failures": {
+      "types": "./src/vitest/failures.ts",
+      "default": "./src/vitest/failures.ts"
+    },
+    "./vitest/timers": {
+      "types": "./src/vitest/timers.ts",
+      "default": "./src/vitest/timers.ts"
     }
   },
   "scripts": {
@@ -39,6 +55,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@fastify/busboy": "3.2.0",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "ajv": "^8.18.0",
     "ajv-formats": "^3.0.1",

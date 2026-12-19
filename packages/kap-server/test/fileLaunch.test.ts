@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { openInAppCommandFor, revealFileCommandFor } from '../src/lib/fileLaunch';
+import { openFileCommandFor, openInAppCommandFor, revealFileCommandFor } from '../src/lib/fileLaunch';
 
 describe('fileLaunch', () => {
   describe('win32 explorer /select, quoting', () => {
@@ -44,6 +44,43 @@ describe('fileLaunch', () => {
       const cmd = revealFileCommandFor('C:\\proj\\file.txt', 'win32');
       expect(cmd.args).toEqual(['/select,"C:\\proj\\file.txt"']);
       expect(cmd.windowsVerbatimArguments).toBe(true);
+    });
+  });
+
+  describe('openFileCommandFor on win32', () => {
+    it.each([
+      'C:\\work\\notes\\Q&A.md',
+      'C:\\work\\notes\\50%off%.txt',
+      'C:\\some dir\\sub\\Q&A.md',
+      'C:\\work\\notes\\a,b.md',
+      'C:\\work,a\\notes\\plain.md',
+    ])('opens %s directly through explorer.exe with verbatim quoting', (target) => {
+      expect(openFileCommandFor(target, undefined, {}, 'win32')).toEqual({
+        command: 'explorer.exe',
+        args: [`"${target}"`],
+        windowsVerbatimArguments: true,
+      });
+    });
+  });
+
+  describe('openInAppCommandFor vscode / cursor', () => {
+    it('passes executable and args directly without a shell on posix', () => {
+      expect(openInAppCommandFor('vscode', '/work/notes/Q&A.md', { line: 7 }, 'darwin')).toEqual({
+        command: 'code',
+        args: ['-g', '/work/notes/Q&A.md:7'],
+      });
+      expect(openInAppCommandFor('cursor', '/work/notes/Q&A.md', {}, 'linux')).toEqual({
+        command: 'cursor',
+        args: ['/work/notes/Q&A.md'],
+      });
+    });
+
+    it('keeps shell launch for .cmd shims on win32', () => {
+      expect(openInAppCommandFor('vscode', 'C:\\work\\notes\\Q&A.md', { line: 7 }, 'win32')).toEqual({
+        command: 'code -g "C:\\work\\notes\\Q&A.md:7"',
+        args: [],
+        shell: true,
+      });
     });
   });
 });

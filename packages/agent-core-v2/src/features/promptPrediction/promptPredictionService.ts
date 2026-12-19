@@ -4,7 +4,7 @@ import { ILogService } from '#/_base/log/log';
 import { abortable, abortError, createDeadlineAbortSignal, type DeadlineAbortSignal } from '#/_base/utils/abort';
 import { IAgentLoopService, type LoopSnapshot } from '#/agent/loop/loop';
 import { turnKey } from '#/agent/loop/turnOps';
-import { errorFromLlmMessage } from '#/provider-catalog/errors';
+import { errorFromLlmMessage } from '#/features/providerCatalog/catalog/errors';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IFlagService } from '#/app/flag/flag';
 import type { PredictionGeneratedEvent } from '#/app/telemetry/events';
@@ -26,6 +26,7 @@ import {
   PROMPT_PREDICTION_INSTRUCTION,
   PROMPT_PREDICTION_MAX_CHARS,
   PROMPT_PREDICTION_MAX_OUTPUT_TOKENS,
+  PROMPT_PREDICTION_MAX_TURN_AGE_MS,
   PROMPT_PREDICTION_RESPONSE_FORMAT,
   PROMPT_PREDICTION_TIMEOUT_MS,
   type PromptPredictionCancelReason,
@@ -286,6 +287,7 @@ export class SessionPromptPredictionService extends Disposable implements ISessi
     return (
       lastEnded?.turnId === expectedTurnId &&
       lastEnded.reason === 'completed' &&
+      (lastEnded.endedAt === undefined || Date.now() - lastEnded.endedAt <= PROMPT_PREDICTION_MAX_TURN_AGE_MS) &&
       this.activity.state().lastTurnReason === 'completed'
     );
   }

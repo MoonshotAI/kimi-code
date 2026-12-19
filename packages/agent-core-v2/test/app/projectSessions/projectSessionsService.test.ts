@@ -1,28 +1,28 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { LifecycleScope } from '#/app/scopes';
 import {
-  ScopeActivation,
-  _clearScopedRegistryForTests,
-  registerScopedService,
+    ScopeActivation
 } from '#/_base/di/scope';
-import { createScopedTestHost, stubPair } from '#/_base/di/test';
-import {
-  ISessionIndex,
-  type SessionCountQuery,
-  type SessionIndexStatus,
-  type SessionListQuery,
-  type SessionSummary,
-} from '#/app/sessionIndex/sessionIndex';
+import { createScopedTestHost, stubPair, type ScopedTestServices } from '#/_base/di/test';
 import type { ImplicitDecision } from '#/app/project/implicitProject';
 import { IProjectService } from '#/app/project/project';
 import { IProjectAliases } from '#/app/projectAliases/projectAliases';
 import {
-  IProjectSessions,
-  RECENT_SESSIONS_LIMIT,
+    IProjectSessions,
+    RECENT_SESSIONS_LIMIT,
 } from '#/app/projectSessions/projectSessions';
 import { ProjectSessionsService } from '#/app/projectSessions/projectSessionsService';
+import {
+    ISessionIndex,
+    type SessionCountQuery,
+    type SessionIndexStatus,
+    type SessionListQuery,
+    type SessionSummary,
+} from '#/app/sessionIndex/sessionIndex';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { HostFsError } from '#/os/interface/hostFsErrors';
+import { afterEach, describe, expect, it } from 'vitest';
+const scopedTestServices: ScopedTestServices = {
+  app: (add) => add(IProjectSessions, ProjectSessionsService, ScopeActivation.OnDemand, 'workspaceSessions'),
+};
 
 class FakeSessionIndex implements ISessionIndex {
   readonly _serviceBrand: undefined;
@@ -44,7 +44,7 @@ class FakeSessionIndex implements ISessionIndex {
     this.lastListQuery = query;
     this.listQueries.push(query);
     const scoped = this.items.filter((item) =>
-      (query.workspaceIds === undefined || query.workspaceIds.includes(item.workspaceId)) &&
+      (query.projectIds === undefined || query.projectIds.includes(item.projectId)) &&
       (query.includeArchived === true || !item.archived),
     );
     const start = query.before === undefined ? 0 : scoped.findIndex((item) => item.id === query.before) + 1;
@@ -52,6 +52,10 @@ class FakeSessionIndex implements ISessionIndex {
     if (query.limit === undefined) return { items: window };
     const kept = window.slice(0, query.limit);
     return { items: kept, nextCursor: window.length > query.limit ? kept.at(-1)!.id : undefined };
+  }
+
+  async listByDirectory() {
+    return { groups: [], total: 0 };
   }
 
   async get(_id: string): Promise<SessionSummary | undefined> {
@@ -99,18 +103,6 @@ class FakeHostFileSystem {
 
 describe('WorkspaceSessionsService', () => {
   let currentHost: ReturnType<typeof createScopedTestHost> | undefined;
-
-  beforeEach(() => {
-    _clearScopedRegistryForTests();
-    registerScopedService(
-      LifecycleScope.App,
-      IProjectSessions,
-      ProjectSessionsService,
-      ScopeActivation.OnDemand,
-      'workspaceSessions',
-    );
-  });
-
   afterEach(() => {
     currentHost?.dispose();
     currentHost = undefined;
@@ -132,13 +124,13 @@ describe('WorkspaceSessionsService', () => {
       stubPair(IProjectAliases, aliases),
       stubPair(IProjectService, workspaces as unknown as IProjectService),
       stubPair(IHostFileSystem, hostFs as unknown as IHostFileSystem),
-    ]);
+    ], scopedTestServices);
     currentHost = host;
     return { sessions: host.app.accessor.get(IProjectSessions), index, aliases, workspaces, hostFs };
   }
 
-  function summary(id: string, workspaceId: string, updatedAt: number, cwd?: string): SessionSummary {
-    return { id, workspaceId, cwd, createdAt: updatedAt - 1, updatedAt, archived: false };
+  function summary(id: string, projectId: string, updatedAt: number, cwd?: string): SessionSummary {
+    return { id, projectId, cwd, createdAt: updatedAt - 1, updatedAt, archived: false };
   }
 
   it('listRecent delegates with the folded alias set and the recent limit', async () => {
@@ -148,7 +140,7 @@ describe('WorkspaceSessionsService', () => {
     await sessions.listRecent('wd_abc');
 
     expect(index.lastListQuery).toEqual({
-      workspaceIds: ['wd_abc', 'wd_abc_legacy'],
+      projectIds: ['wd_abc', 'wd_abc_legacy'],
       limit: RECENT_SESSIONS_LIMIT,
     });
     expect(RECENT_SESSIONS_LIMIT).toBe(20);
@@ -175,7 +167,7 @@ describe('WorkspaceSessionsService', () => {
 
     await expect(sessions.count('wd_abc')).resolves.toBe(3);
     expect(index.lastCountQuery).toEqual({
-      workspaceIds: ['wd_abc', 'wd_abc_legacy'],
+      projectIds: ['wd_abc', 'wd_abc_legacy'],
       includeArchived: true,
     });
   });
@@ -202,7 +194,7 @@ describe('WorkspaceSessionsService', () => {
     const page = await sessions.listForWorkdir('/repo');
 
     expect(workspaces.peeked).toEqual(['/repo']);
-    expect(index.lastListQuery?.workspaceIds).toEqual(['wd_repo', 'wd_repo_alias']);
+    expect(index.lastListQuery?.projectIds).toEqual(['wd_repo', 'wd_repo_alias']);
     expect(page).toEqual({ items: [index.items[1], index.items[2], index.items[4]] });
   });
 
@@ -264,7 +256,7 @@ describe('WorkspaceSessionsService', () => {
 
     expect((await sessions.listForWorkdir('/new')).items).toEqual([]);
     expect((await sessions.listForWorkdir('/new', { includeArchived: true })).items.map((item) => item.id)).toEqual(['archived']);
-    expect(index.lastListQuery).toMatchObject({ workspaceIds: ['wd_new'], includeArchived: true });
+    expect(index.lastListQuery).toMatchObject({ projectIds: ['wd_new'], includeArchived: true });
   });
 
   it.each(['os.fs.not_found', 'os.fs.not_directory'] as const)(

@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket as WsWebSocket } from 'ws';
 
 import {
@@ -301,26 +301,17 @@ describe('server-e2e report', () => {
   it('records createCaseLogger entries under the active case', () => {
     const reportDir = tmpReportDir();
     resetReportDir(reportDir);
-    const previousReportDir = process.env['KIMI_SERVER_E2E_REPORT_DIR'];
-    process.env['KIMI_SERVER_E2E_REPORT_DIR'] = reportDir;
-    try {
-      const log = createCaseLogger('refresh: auth');
-      log('http envelope', { method: 'GET', path: '/auth', code: 0 });
+    vi.stubEnv('KIMI_SERVER_E2E_REPORT_DIR', reportDir);
+    const log = createCaseLogger('refresh: auth');
+    log('http envelope', { method: 'GET', path: '/auth', code: 0 });
 
-      const event = readReportEvents(reportDir).find((entry) => entry.kind === 'log');
-      expect(event).toMatchObject({
-        kind: 'log',
-        caseName: 'refresh: auth',
-        label: 'http envelope',
-        value: { method: 'GET', path: '/auth', code: 0 },
-      });
-    } finally {
-      if (previousReportDir === undefined) {
-        delete process.env['KIMI_SERVER_E2E_REPORT_DIR'];
-      } else {
-        process.env['KIMI_SERVER_E2E_REPORT_DIR'] = previousReportDir;
-      }
-    }
+    const event = readReportEvents(reportDir).find((entry) => entry.kind === 'log');
+    expect(event).toMatchObject({
+      kind: 'log',
+      caseName: 'refresh: auth',
+      label: 'http envelope',
+      value: { method: 'GET', path: '/auth', code: 0 },
+    });
   });
 
   it('keeps active report cases isolated across overlapping async flows', async () => {

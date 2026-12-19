@@ -10,7 +10,7 @@ import {
 } from '@moonshot-ai/app-client/composables';
 import { withDesktopLoginSource } from '../../lib/loginSource';
 import { createDesktopAuthWake, createDesktopOAuthAutoOpen, createWebAuthWake, createWebOAuthAutoOpen, isHttpUrl } from '@moonshot-ai/app-client/lib';
-import { ActionCard, AuthStateIcon, Button, Dialog, Icon, Spinner } from '@moonshot-ai/app-ui';
+import { ActionCard, AuthStateIcon, Button, Dialog, Icon, Link, Spinner } from '@moonshot-ai/app-ui';
 import BrandLogo from '../onboarding/BrandLogo.vue';
 
 const { t } = useI18n();
@@ -155,9 +155,9 @@ function formatSeconds(s: number): string {
       <div class="nb-manual">
         <span class="nb-manual-label">
           {{ t('login.notOpened') }}
-          <Button variant="text" class="nb-copy-text" :class="{ 'is-copied': copied }" @click="copyLink">
+          <Link variant="muted" underline class="nb-copy-text" :class="{ 'is-copied': copied }" @click="copyLink">
             {{ copied ? t('login.copied') : t('login.copyLink') }}
-          </Button>
+          </Link>
         </span>
       </div>
     </div>

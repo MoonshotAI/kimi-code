@@ -8,7 +8,7 @@ import {
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
-import { defineRoute } from '../middleware/defineRoute';
+import { defineRoute, type GetRouteHost, type PostRouteHost } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
   capabilityIdParamSchema,
@@ -19,24 +19,7 @@ import {
 } from '../protocol/rest-capability';
 import { parseActionSuffix } from './action-suffix';
 
-interface CapabilitiesRouteHost {
-  get(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> },
-    handler: (
-      req: { id: string; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-  post(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> },
-    handler: (
-      req: { id: string; body: unknown; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-}
+type CapabilitiesRouteHost = GetRouteHost & PostRouteHost;
 
 const capabilityTailParamsSchema = z.object({
   tail: z.string().min(1),
@@ -133,14 +116,14 @@ export function registerCapabilitiesRoutes(app: CapabilitiesRouteHost, core: Sco
         [ErrorCode.CAPABILITY_UNSUPPORTED]: {},
         [ErrorCode.CAPABILITY_INSTALL_IN_PROGRESS]: {},
       },
-      description: 'Start an idempotent capability install (poll GET for progress)',
+      description: 'Run a capability action (:install or :request-permissions)',
       tags: ['capabilities'],
-      operationId: 'installCapability',
+      operationId: 'runCapabilityAction',
     },
     async (req, reply) => {
       const parsed = parseActionSuffix({
         tail: req.params.tail,
-        allowedActions: ['install'],
+        allowedActions: ['install', 'request-permissions'],
         resourceLabel: 'capability',
       });
       if (parsed.kind !== 'action') {
@@ -149,11 +132,12 @@ export function registerCapabilitiesRoutes(app: CapabilitiesRouteHost, core: Sco
         return;
       }
       try {
-        const capability = await core.accessor
-          .get(ICapabilityService)
-          .installCapability(parsed.id, {
-            stopRunningProcesses: req.body?.stop_running_processes,
-          });
+        const service = core.accessor.get(ICapabilityService);
+        const capability = parsed.action === 'request-permissions'
+          ? await service.requestCapabilityPermissions(parsed.id)
+          : await service.installCapability(parsed.id, {
+              stopRunningProcesses: req.body?.stop_running_processes,
+            });
         reply.send(okEnvelope(toCapabilityStatusWire(capability), req.id));
       } catch (error) {
         reply.send(mapCapabilityError(error, req.id));

@@ -1,5 +1,8 @@
 import { computed, nextTick, ref } from 'vue';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { workspacesStore } from '@moonshot-ai/app-client/stores';
+import { initClientApi } from '@moonshot-ai/app-client/client';
+import { appWorkspace, createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 
 import {
   createJumpListReporter,
@@ -76,17 +79,10 @@ describe('createLaunchActionRouter', () => {
 });
 
 describe('useJumpList', () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
   function client(initialized: boolean, roots: string[]) {
-    return {
-      workspacesView: computed(() =>
-        roots.map((root, i) => ({ name: `w${i}`, root, id: `id${i}` })),
-      ),
-      initialized: ref(initialized),
-    };
+    initClientApi(createFakeKimiWebApi());
+    workspacesStore().workspaces = roots.map((root, i) => appWorkspace(`id${i}`, { name: `w${i}`, root }));
+    return { initialized: ref(initialized) };
   }
 
   it('is a no-op without the bridge', () => {

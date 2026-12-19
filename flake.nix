@@ -3,7 +3,7 @@
 
   inputs = {
     # nixos-unstable provides fetchPnpmDeps fetcherVersion 5. The nodejsFor
-    # check below enforces the native SEA build's >= 24.15.0 Node.js floor.
+    # check below enforces the native SEA build's >= 24.16.0 Node.js floor.
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
   };
 
@@ -28,7 +28,7 @@
           })
         );
 
-      minNodeVersion = "24.15.0";
+      minNodeVersion = "24.16.0";
 
       # Hardcode to Node.js 24.x; fail the evaluation if the pinned nixpkgs
       # does not offer a new enough 24.x.
@@ -52,16 +52,9 @@
           nodejs-slim = nodejsFor pkgs;
         };
 
-      # -------------------------------------------------------------------
-      # Workspace members (kept in sync with pnpm-workspace.yaml).
-      #
-      # HARD REQUIREMENT: whenever you add or remove a workspace package,
-      # you MUST update both lists below. Missing a path will break the Nix
-      # build (src fileset silently drops files); missing a name will break
-      # pnpmConfigHook (dependencies for that workspace won't be fetched).
-      # -------------------------------------------------------------------
       workspacePaths = [
         ./packages/acp-server
+        ./packages/account
         ./packages/agent-core-v2
         ./packages/app-client
         ./packages/app-components
@@ -74,9 +67,7 @@
         ./packages/kap-server
         ./packages/klient
         ./packages/migration-legacy
-        ./packages/minidb
         ./packages/node-sdk
-        ./packages/oauth
         ./packages/pi-tui
         ./packages/product
         ./packages/remote-control
@@ -109,9 +100,8 @@
         "@moonshot-ai/core"
         "@moonshot-ai/kap-server"
         "@moonshot-ai/migration-legacy"
-        "@moonshot-ai/minidb"
+        "@moonshot-ai/kimi-code-account"
         "@moonshot-ai/kimi-code-sdk"
-        "@moonshot-ai/kimi-code-oauth"
         "@moonshot-ai/klient"
         "@moonshot-ai/pi-tui"
         "@moonshot-ai/kimi-code-product"
@@ -181,7 +171,7 @@
               inherit (finalAttrs) pname version src pnpmWorkspaces;
               inherit pnpm;
               fetcherVersion = 5;
-              hash = "sha256-il3ytNAPoCFqHrw/2wToEKVR53ghdPXT07fIhY9LAZk=";
+              hash = "sha256-39ZaLp6WIFOg3lpklHBYybNqW6fPhdoA7LqFBnL/i68=";
             };
 
             nativeBuildInputs = [

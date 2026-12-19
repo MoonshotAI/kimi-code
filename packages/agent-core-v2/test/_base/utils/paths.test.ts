@@ -179,6 +179,7 @@ describe('resolvePath', () => {
     expect(resolvePath('C:/repo', 'tools/mcp')).toBe('C:/repo/tools/mcp');
     expect(resolvePath('C:\\repo', '.\\tools')).toBe('C:/repo/tools');
     expect(resolvePath('C:/repo', 'D:/elsewhere')).toBe('D:/elsewhere');
+    expect(resolvePath('C:\\repo', '\\tools')).toBe('C:/tools');
   });
 
   it('keeps UNC bases and values intact', () => {

@@ -27,7 +27,6 @@ afterEach(() => {
   app?.unmount();
   app = null;
   host.remove();
-  vi.unstubAllGlobals();
 });
 
 function tool(command: string, over: Partial<ToolCall> = {}): ToolCall {
@@ -48,6 +47,23 @@ function mount(target: ToolCall, locale: 'en' | 'zh' = 'en', history?: Map<strin
   app.provide(IconResolverKey, (name: string) => ({ render: () => h('svg', { 'data-icon': name }) }));
   app.mount(host);
   return host;
+}
+
+async function copyFrom(panel: Element): Promise<string[]> {
+  const writes: string[] = [];
+  const previous = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  const clipboard = { async writeText(text: string) { writes.push(text); } };
+  Object.defineProperty(navigator, 'clipboard', { value: clipboard, configurable: true });
+  vi.useFakeTimers();
+  try {
+    panel.querySelector<HTMLButtonElement>('.tp-head button[aria-label="Copy"]')!.click();
+    await vi.runAllTimersAsync();
+    return writes;
+  } finally {
+    vi.useRealTimers();
+    if (previous) Object.defineProperty(navigator, 'clipboard', previous);
+    else Reflect.deleteProperty(navigator, 'clipboard');
+  }
 }
 
 function commandRows(root: HTMLElement): string[] {
@@ -130,14 +146,11 @@ describe('bash tool command', () => {
   });
 
   it('copies the exact command from the command box copy button', async () => {
-    const writeText = vi.fn(async () => {});
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
     const command = 'set -euo pipefail\nfor file in *.log; do\n  wc -l "$file"\ndone';
     const root = mount(tool(command));
     await expand(root);
     const block = root.querySelector<HTMLElement>('.bash-cmd')!;
-    block.closest('.tp')!.querySelector<HTMLButtonElement>('.tp-head button[aria-label="Copy"]')!.click();
-    await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(command));
+    expect(await copyFrom(block.closest('.tp')!)).toEqual([command]);
   });
 
   it('highlights the command as bash', async () => {
@@ -310,8 +323,6 @@ describe('bash tool command', () => {
   });
 
   it('copies the full output from an Output head copy button placed after the wrap toggle', async () => {
-    const writeText = vi.fn(async () => {});
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
     const output = Array.from({ length: 40 }, (_, i) => `line ${i + 1}  ${'x'.repeat(i)}`);
     const root = mount(tool(LONG_COMMAND, { output }));
     await expand(root);
@@ -319,8 +330,7 @@ describe('bash tool command', () => {
     const labels = (box: HTMLElement) => Array.from(box.querySelectorAll('.tp-head button'), (b) => b.getAttribute('aria-label'));
     expect(labels(commandBox)).toEqual(['Enable word wrap', 'Copy']);
     expect(labels(outputBox)).toEqual(['Enable word wrap', 'Copy']);
-    outputBox.querySelector<HTMLButtonElement>('.tp-head button[aria-label="Copy"]')!.click();
-    await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(output.join('\n')));
+    expect(await copyFrom(outputBox)).toEqual([output.join('\n')]);
   });
 
   it('keeps the Output head above the waiting text while a command has no output yet', async () => {
@@ -381,5 +391,30 @@ describe('bash tool command', () => {
     expect([glyphTop, glyphRight, glyphGap]).toEqual([11, 11, 11]);
     expect(head).toContain('gap: calc(var(--space-1-5) - var(--tp-glyph-inset));');
     expect(/\.tp-head \{([^}]*)\}/.exec(css)![1]).toContain('align-items: center');
+  });
+});
+
+describe('mobile default wrap for bash commands and output', () => {
+  const originalUA = window.navigator.userAgent;
+  afterEach(() => {
+    Object.defineProperty(window.navigator, 'userAgent', { configurable: true, value: originalUA });
+  });
+
+  it('enables command and output wrap by default on phones while keeping toggles working', async () => {
+    Object.defineProperty(window.navigator, 'userAgent', {
+      configurable: true,
+      value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+    });
+    const root = mount(tool(LONG_COMMAND, { output: [LONG_COMMAND] }));
+    await expand(root);
+
+    expect(root.querySelector('.bash-cmd .hl-code')?.classList.contains('wrap')).toBe(true);
+    expect(root.querySelector('.bash-boxes')?.classList.contains('bash-out-nowrap')).toBe(false);
+
+    const btns = root.querySelectorAll<HTMLButtonElement>('button[aria-label="Disable word wrap"]');
+    expect(btns.length).toBe(2);
+    btns[0]!.click();
+    await nextTick();
+    expect(root.querySelector('.bash-cmd .hl-code')?.classList.contains('wrap')).toBe(false);
   });
 });

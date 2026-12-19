@@ -29,4 +29,5 @@ export const AGENT_PROFILE_SOURCE_PRIORITY = {
   extra: 20,
   workspace: 30,
   explicit: 40,
+  managedPlugin: 50,
 } as const;

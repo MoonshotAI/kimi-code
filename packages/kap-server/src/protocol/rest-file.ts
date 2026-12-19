@@ -1,6 +1,16 @@
 import { z } from 'zod';
 
-import { fileMetaSchema } from '@moonshot-ai/agent-core-v2/app/file/fileService';
+import { isoDateTimeSchema } from './primitives';
+
+export const fileMetaSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  media_type: z.string().min(1),
+  size: z.number().int().nonnegative(),
+  created_at: isoDateTimeSchema,
+  expires_at: isoDateTimeSchema.optional(),
+});
+export type FileMeta = z.infer<typeof fileMetaSchema>;
 
 export const uploadFileResponseSchema = fileMetaSchema;
 export type UploadFileResponse = z.infer<typeof uploadFileResponseSchema>;

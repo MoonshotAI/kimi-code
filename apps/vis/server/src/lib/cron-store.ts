@@ -6,10 +6,6 @@ import { readAgentWire } from './wire-reader';
 
 const VALID_CRON_ID = /^(?:[0-9a-f]{8}|[0-9A-HJKMNP-TV-Z]{26})$/i;
 
-export function isSafeCronId(id: string): boolean {
-  return VALID_CRON_ID.test(id);
-}
-
 function cronDirOf(agentDir: string): string {
   return join(agentDir, 'cron');
 }

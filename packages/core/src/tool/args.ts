@@ -83,6 +83,24 @@ export interface JsonObject extends Record<string, JsonType> {}
 
 export type ToolArgsValidator = ValidateFunction<JsonType>;
 
+const compiledValidators = new WeakMap<Record<string, unknown>, ToolArgsValidator>();
+
+export const TOOL_ARGUMENTS_EXCERPT_MAX_CHARS = 2000;
+
+export function formatToolArgumentsExcerpt(raw: string): string {
+  if (raw.length <= TOOL_ARGUMENTS_EXCERPT_MAX_CHARS) return raw;
+  const omitted = raw.length - TOOL_ARGUMENTS_EXCERPT_MAX_CHARS;
+  return `${raw.slice(0, TOOL_ARGUMENTS_EXCERPT_MAX_CHARS)}\n[truncated ${omitted} characters]`;
+}
+
+export function formatToolArgumentsIssue(issue: string, received: string): string {
+  return `${issue}\n\nReceived arguments:\n${formatToolArgumentsExcerpt(received)}`;
+}
+
+export function invalidToolArgsMessage(toolName: string, issue: string): string {
+  return `Invalid args for tool "${toolName}": ${issue}\n\nUpdate the arguments and call the tool again.`;
+}
+
 function formatValidationError(error: ErrorObject): string {
   if (error.keyword === 'required' && 'missingProperty' in error.params) {
     return `must have required property '${String(error.params['missingProperty'])}'`;
@@ -97,7 +115,11 @@ function formatValidationError(error: ErrorObject): string {
 }
 
 export function compileToolArgsValidator(schema: Record<string, unknown>): ToolArgsValidator {
-  return ajvFor(schema).compile(schema) as ToolArgsValidator;
+  const cached = compiledValidators.get(schema);
+  if (cached !== undefined) return cached;
+  const compiled = ajvFor(schema).compile(schema) as ToolArgsValidator;
+  compiledValidators.set(schema, compiled);
+  return compiled;
 }
 
 export function validateToolArgs(validator: ToolArgsValidator, args: JsonType): string | null {

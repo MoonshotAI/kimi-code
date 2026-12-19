@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 
 import {
+  CoreLoopEvent,
   IAgentCronService,
   IAgentGoalService,
   IAgentLifecycleService,
@@ -13,6 +14,7 @@ import {
   IConfigService,
   IEventBus,
   IEventDispatcher,
+  IOAuthService,
   IOAuthToolkit,
   IProjectAliases,
   IProjectService,
@@ -26,6 +28,8 @@ import {
   applyPrintModeConfigDefaults,
   createCloudAppender,
   ensureMainAgent,
+  isVisibleToClient,
+  visibilityClientKind,
   reloadOnStale,
   ErrorCodes,
   isError2,
@@ -36,18 +40,20 @@ import {
   resolveKimiHome,
   resolvePrintBackgroundMode,
   setClampedTimeout,
+  subscribeLegacyTurnEvents,
   type Error2,
   type Event2,
   type IAgentScopeHandle,
   type ISessionScopeHandle,
   type LoopRunResult,
   type PrintBackgroundMode,
+  type ProjectedTurnEvent,
   type ServicesAccessor,
 } from '@moonshot-ai/agent-core-v2';
 import {
   createKimiDeviceId,
   KIMI_CODE_PROVIDER_NAME,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import { SDKRpcClientV2, type CreatedWorktree, type WorkspaceTrustMcpServerInfo } from '@moonshot-ai/kimi-code-sdk';
 import {
   initializeTelemetry,
@@ -58,14 +64,8 @@ import {
   shutdownTelemetry,
 } from '@moonshot-ai/kimi-telemetry';
 import type { GoalUpdated } from '@moonshot-ai/agent-core-v2/features/goal/goalOps';
-import type { TurnEnded } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import type { PermissionMode } from '@moonshot-ai/agent-core-v2/agent/permissionPolicy/types';
-import type {
-  AssistantDelta,
-  ThinkingDelta,
-  ToolCallDelta,
-  TurnStepRetrying,
-} from '@moonshot-ai/agent-core-v2/agent/loop/turnEvents';
+import type { WarningIssued } from '@moonshot-ai/agent-core-v2/agent/profile/profileOps';
 import type { HookResult } from '@moonshot-ai/agent-core-v2/features/externalHooks/agent/agentExternalHooksService';
 import type {
   ToolCallStarted,
@@ -76,6 +76,7 @@ import { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { relative } from 'pathe';
 
 import {
+  CLI_CLIENT_KIND,
   CLI_SHUTDOWN_TIMEOUT_MS,
   CLI_USER_AGENT_PRODUCT,
   PROMPT_CLEANUP_TIMEOUT_MS,
@@ -142,6 +143,7 @@ export async function runV2Print(
   const client = new SDKRpcClientV2({
     homeDir,
     identity: createKimiCodeHostIdentity(version),
+    clientKind: CLI_CLIENT_KIND,
     nonInteractive: true,
     ...launchPaths,
   });
@@ -172,7 +174,6 @@ export async function runV2Print(
   let telemetryService: ITelemetryService | undefined;
   const cleanup = async (): Promise<void> => {
     const pending = (cleanupPromise ??= (async () => {
-      removeTerminationCleanup?.();
       setCrashPhase('shutdown');
       try {
         await restorePermission();
@@ -192,7 +193,11 @@ export async function runV2Print(
         }
       }
     })());
-    await raceWithTimeout(pending, PROMPT_CLEANUP_TIMEOUT_MS);
+    try {
+      await raceWithTimeout(pending, PROMPT_CLEANUP_TIMEOUT_MS);
+    } finally {
+      removeTerminationCleanup?.();
+    }
   };
   removeTerminationCleanup = installPromptTerminationCleanup(promptProcess, cleanup);
 
@@ -200,15 +205,18 @@ export async function runV2Print(
   try {
     telemetryService = services.get(ITelemetryService);
     if (telemetryEnabled) {
-      telemetryService.addAppender(
-        createCloudAppender(services, {
-          deviceId,
-          appName: CLI_USER_AGENT_PRODUCT,
-          uiMode: PROMPT_UI_MODE,
-          model: opts.model ?? defaultModel,
-          getAccessToken: async () => (await auth.getCachedAccessToken()) ?? null,
-        }),
-      );
+      const oauth = services.get(IOAuthService);
+      const getIdentity = () => oauth.getTelemetryIdentity();
+      const appender = createCloudAppender(services, {
+        deviceId,
+        appName: CLI_USER_AGENT_PRODUCT,
+        uiMode: PROMPT_UI_MODE,
+        model: opts.model ?? defaultModel,
+        getAccessToken: async () => (await auth.getCachedAccessToken()) ?? null,
+        getIdentity,
+      });
+      telemetryService.addAppender(appender);
+      void appender.refreshIdentity();
       const regionResolution = currentKimiRegionResolution();
       initializeTelemetry({
         homeDir,
@@ -223,12 +231,13 @@ export async function runV2Print(
         endpoint: () => currentKimiProfile().telemetryEndpoint,
         getAccessToken: async () =>
           (await auth.getCachedAccessToken(KIMI_CODE_PROVIDER_NAME)) ?? null,
+        getIdentity,
         onUnexpectedError: (error) => console.error('[unexpected]', error),
       });
     }
 
     if (opts.worktree !== undefined) {
-      worktree = await preparePrintWorktree(client, opts, workDir, stderr);
+      worktree = await preparePrintWorktree(client, opts, workDir, stderr, telemetryService);
       if (worktree === undefined) {
         process.exitCode = 1;
         return;
@@ -331,7 +340,13 @@ async function preparePrintWorktree(
   opts: CLIOptions,
   cwd: string,
   stderr: PromptOutput,
+  telemetry?: ITelemetryService,
 ): Promise<CreatedWorktree | undefined> {
+  const available = await client.resolveWorkLocation(cwd).then(
+    (location) => location.isGitRepo,
+    () => false,
+  );
+  telemetry?.track2('worktree_entry_selected', { source: 'cli_flag', available });
   let created: CreatedWorktree;
   try {
     created = await client.createWorktree({ cwd, name: opts.worktree, base: opts.worktreeBase });
@@ -465,7 +480,7 @@ async function resolveNativeSession(
       throw new Error(`Session "${opts.session}" not found.`);
     }
     if (target.cwd !== undefined && !sameDir(target.cwd, workDir)) {
-      if (await canResumeAcrossDirs(services, workDir, target.workspaceId)) {
+      if (await canResumeAcrossDirs(services, workDir, target.projectId)) {
         if (isDirectory(target.cwd)) {
           stderr.write(`Switched to ${target.cwd} to resume this session.\n`);
         } else {
@@ -495,7 +510,15 @@ async function resolveNativeSession(
   }
 
   if (opts.continue) {
-    const [previous] = (await services.get(IProjectSessions).listForWorkdir(workDir, { limit: 1 })).items;
+    const view = visibilityClientKind(services.get(IBootstrapService).clientKind);
+    let before: string | undefined;
+    let previous;
+    for (;;) {
+      const page = await services.get(IProjectSessions).listForWorkdir(workDir, { limit: 20, before });
+      previous = page.items.find((item) => isVisibleToClient(item.visibility, view));
+      if (previous !== undefined || page.nextCursor === undefined) break;
+      before = page.nextCursor;
+    }
     if (previous !== undefined) {
       const session = await resumeById(previous.id);
       const agentContext = await ensureMainAgent(session);
@@ -558,7 +581,7 @@ async function listTrustGatedMcpServers(
     target !== undefined &&
     (target.cwd === undefined ||
       sameDir(target.cwd, workDir) ||
-      (await canResumeAcrossDirs(client.engineAccessor, workDir, target.workspaceId)));
+      (await canResumeAcrossDirs(client.engineAccessor, workDir, target.projectId)));
   const { gatedMcpServers } = await client.getWorkspaceTrustInfo(workDir, {
     sessionId: canResume ? target.id : undefined,
     environmentId: opts.environment,
@@ -603,33 +626,91 @@ async function runNativeTurn(
 
   const turnEndings = createPrintTurnEndings();
   const toolStatuses = new Map<string, string>();
-  const subscription = agent.accessor.get(IEventBus).subscribe((event: Event2<any>) => {
+  const bus = agent.accessor.get(IEventBus);
+  const loop = agent.accessor.get(IAgentLoopService);
+  const projectedSubscription = subscribeLegacyTurnEvents(bus, {
+    agentId: agent.id,
+    isTurnEnding: () => loop.snapshot().turn?.ending === true,
+    snapshot: () => loop.snapshot(),
+    onEvent: (event) => {
+      dispatchProjectedPrintEvent(writer, event);
+      if (event.type === 'turn.ended') turnEndings.push(event);
+    },
+  });
+  const subscription = bus.subscribe((event: Event2<any>) => {
     dispatchNativeEvent(writer, event, stderr, toolStatuses);
-    if (event.type === 'turn.ended') turnEndings.push(event as TurnEnded);
+  });
+  let promptId: string | undefined;
+  let turnId: number | undefined;
+  let sawOutputStep = false;
+  let finishTurnOutcome!: (outcome: LoopRunResult) => void;
+  let failTurnOutcome!: (error: Error) => void;
+  const turnOutcome = new Promise<LoopRunResult>((resolve, reject) => {
+    finishTurnOutcome = resolve;
+    failTurnOutcome = reject;
+  });
+  const promptSubscription = bus.subscribe(CoreLoopEvent, (envelope) => {
+    if (envelope.agentId !== agent.id || promptId === undefined) return;
+    const { event } = envelope;
+    if (event.type === 'turn.started') {
+      if (event.promptId === promptId || event.promptIds.includes(promptId)) turnId = event.turnId;
+      return;
+    }
+    if (event.type === 'step.started' && turnId !== undefined && event.turnId === turnId) {
+      sawOutputStep = true;
+      return;
+    }
+    if (event.type === 'turn.ended') {
+      const mine = turnId !== undefined
+        ? event.turnId === turnId
+        : event.promptId === promptId || event.promptIds.includes(promptId);
+      if (!mine) return;
+      if (event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting') {
+        failTurnOutcome(new Error(
+          event.outcome.cause.reason === 'blocked'
+            ? 'Prompt hook blocked the request.'
+            : 'Prompt turn could not be started',
+        ));
+        return;
+      }
+      if (!sawOutputStep && (event.outcome.type === 'blocked' || event.outcome.type === 'failed')) {
+        failTurnOutcome(new Error('Prompt turn could not be started'));
+        return;
+      }
+      if (event.outcome.type === 'done') {
+        finishTurnOutcome({ type: 'completed', steps: 0, truncated: false });
+      } else if (event.outcome.type === 'aborted') {
+        finishTurnOutcome({ type: 'cancelled', steps: 0, reason: event.outcome.reason });
+      } else if (event.outcome.type === 'failed') {
+        finishTurnOutcome({
+          type: 'failed',
+          steps: 0,
+          error: envelope.committed?.error ?? event.outcome.error,
+        });
+      } else {
+        finishTurnOutcome({
+          type: 'failed',
+          steps: 0,
+          error: new Error(event.outcome.cause.message ?? event.outcome.cause.reason),
+        });
+      }
+      return;
+    }
+    if (event.type === 'prompt.canceled' && event.canceled && turnId === undefined && event.promptId === promptId) {
+      finishTurnOutcome({ type: 'cancelled', steps: 0, reason: undefined });
+    }
   });
   try {
-    const loop = agent.accessor.get(IAgentLoopService);
-    const { id } = loop.submit({
+    ({ id: promptId } = loop.submit({
       role: 'user',
       content: [{ type: 'text', text: prompt }],
       attributes: { origin: { kind: 'user' } },
-    });
-    const handle = loop.promptHandle(id)!;
-    const turn = await handle.launched;
-    if (turn === undefined) {
-      writer.finish();
-      const completion = await handle.completion;
-      throw new Error(
-        completion.state === 'blocked'
-          ? 'Prompt hook blocked the request.'
-          : 'Prompt turn could not be started',
-      );
-    }
-    const result = await turn.result;
+    }));
+    const result = await turnOutcome;
 
     writer.flushAssistant();
     if (result.type === 'completed') {
-      const skipTurnId = turn.id;
+      const skipTurnId = turnId;
       if (skipTurnId === undefined) {
         throw new Error('Prompt turn ended before it started');
       }
@@ -672,6 +753,8 @@ async function runNativeTurn(
     writer.finish();
     throw error instanceof Error ? error : new Error(String(error));
   } finally {
+    promptSubscription.dispose();
+    projectedSubscription.dispose();
     subscription.dispose();
   }
 }
@@ -751,12 +834,7 @@ async function runNativeGoalTurn(
   }
 }
 
-function dispatchNativeEvent(
-  writer: PromptTurnWriter,
-  event: Event2<any>,
-  stderr: PromptOutput,
-  toolStatuses: Map<string, string>,
-): void {
+function dispatchProjectedPrintEvent(writer: PromptTurnWriter, event: ProjectedTurnEvent): void {
   switch (event.type) {
     case 'turn.step.started':
     case 'turn.step.interrupted':
@@ -764,25 +842,39 @@ function dispatchNativeEvent(
       return;
     case 'turn.step.retrying':
       writer.discardAssistant();
-      writer.writeRetrying(event as unknown as TurnStepRetrying);
+      writer.writeRetrying(event);
       return;
     case 'assistant.delta':
-      writer.writeAssistantDelta((event as unknown as AssistantDelta).delta);
-      return;
-    case 'hook.result':
-      writer.writeHookResult(event as unknown as HookResult);
+      writer.writeAssistantDelta(event.delta);
       return;
     case 'thinking.delta':
-      writer.writeThinkingDelta((event as unknown as ThinkingDelta).delta);
+      writer.writeThinkingDelta(event.delta);
+      return;
+    case 'tool.call.delta':
+      writer.writeToolCallDelta(event.toolCallId, event.name, event.argumentsPart);
+      return;
+    case 'turn.prompt':
+    case 'turn.started':
+    case 'turn.ended':
+    case 'turn.step.completed':
+    case 'turn.step.stream_reset':
+      return;
+  }
+}
+
+function dispatchNativeEvent(
+  writer: PromptTurnWriter,
+  event: Event2<any>,
+  stderr: PromptOutput,
+  toolStatuses: Map<string, string>,
+): void {
+  switch (event.type) {
+    case 'hook.result':
+      writer.writeHookResult(event as unknown as HookResult);
       return;
     case 'tool.call.started': {
       const started = event as unknown as ToolCallStarted;
       writer.writeToolCall(started.toolCallId, started.name, started.args);
-      return;
-    }
-    case 'tool.call.delta': {
-      const delta = event as unknown as ToolCallDelta;
-      writer.writeToolCallDelta(delta.toolCallId, delta.name, delta.argumentsPart);
       return;
     }
     case 'tool.result': {
@@ -809,10 +901,19 @@ function dispatchNativeEvent(
       }
       return;
     }
+    case 'auto_review.decision':
+      return;
+    case 'warning': {
+      const warning = event as unknown as WarningIssued;
+      if (warning.code === 'auto_review_unavailable') {
+        stderr.write(`Warning: ${warning.message}\n`);
+      }
+      return;
+    }
   }
 }
 
-export type PrintTurnEnding = TurnEnded;
+export type PrintTurnEnding = Extract<ProjectedTurnEvent, { type: 'turn.ended' }>;
 
 export interface PrintTurnEndings {
   next(remainingMs: number, skipTurnId: number): Promise<PrintTurnEnding | null>;
@@ -1031,7 +1132,7 @@ async function quiesceSessionAgents(
     for (const loop of loops) {
       let guard: { dispose(): void } | undefined;
       try {
-        guard = loop.tryAcquireQuiescence();
+        guard = loop.tryAcquireHold('quiescence');
       } catch {
         continue;
       }

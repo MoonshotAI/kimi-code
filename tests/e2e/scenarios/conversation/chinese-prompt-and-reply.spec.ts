@@ -12,5 +12,5 @@ scenario('takes a prompt typed in Chinese and shows a Chinese reply whole and on
   await product.waitIdle();
   await product.expectReply(`${opening}${rest}`);
   await product.expectTranscript(prompt);
-  expect(model.requests('main')[0]?.userTextsSinceReply).toEqual([prompt]);
+  expect(model.requests('main')[0]?.userTextsSinceReply, '中文提示完整原样发给模型').toEqual([prompt]);
 });
