@@ -30,7 +30,7 @@ Stop:    Ctrl+C
 ```
 
 ::: warning
-The `#token=` fragment is the access credential — don't share it. Stop the server with `Ctrl+C` in the terminal.
+The `#token=` fragment is the access credential — don't share it. The web UI removes it from the address bar on first load and caches it for 7 days. Stop the server with `Ctrl+C` in the terminal.
 :::
 </div>
 
@@ -40,6 +40,7 @@ The `#token=` fragment is the access credential — don't share it. Stop the ser
 | --- | --- |
 | `--port <port>` | Bind port; defaults to `58627`, auto-increments when taken |
 | `--host [host]` | Let phones, tablets, or other computers on the same LAN access the web address; you can also specify an IP, e.g. `--host 192.168.1.10` |
+| `--allowed-host <host...>` | Allow extra domain names (for example a remote devbox hostname) through the host check; concrete entries are printed as `Allowed:` URLs with `#token=` |
 | `--no-open` | Don't open the browser when ready |
 | `--log-level <level>` | Enable server logs at the given level; off by default |
 
