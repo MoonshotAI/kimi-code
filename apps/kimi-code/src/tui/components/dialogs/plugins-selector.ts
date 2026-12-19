@@ -9,7 +9,7 @@ import {
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
-import { Box, DOM_ELEMENT, Span, themeColor, type DomComponent } from '@moonshot-ai/pi-tui/dom';
+import { Box, Span, themeColor } from '@moonshot-ai/pi-tui/dom';
 import {
   marketplaceEntryVisibleOnHost,
   type CapabilityStatus,
@@ -36,11 +36,12 @@ import { computeUpdateStatus, pluginMarketplaceCliDescription, type PluginMarket
 import { ChoicePickerComponent } from './choice-picker';
 import {
   blankRow,
+  choiceLine,
+  ElementDialog,
   indented,
-  pointerSpan,
   rowRegions,
   ruledFrame,
-  showPointer,
+  showChoice,
   singleLine,
   span,
   wrappedText,
@@ -89,29 +90,20 @@ interface McpSelectorElements {
   readonly rows: readonly McpItemRow[];
 }
 
-export class PluginMcpSelectorComponent implements DomComponent, Focusable {
-  focused = false;
-
+export class PluginMcpSelectorComponent extends ElementDialog<McpSelectorElements> {
   private readonly opts: PluginMcpSelectorOptions;
   private readonly items: readonly PluginsOverviewItem[];
   private selectedIndex = 0;
   private readonly shownAt = Date.now();
-  private elements: McpSelectorElements | undefined;
 
   constructor(opts: PluginMcpSelectorOptions) {
+    super();
     this.opts = opts;
     this.items = buildMcpItems(opts.info);
     const selectedIndex = this.items.findIndex(
       (item) => item.value === `${MCP_SERVER_PREFIX}${opts.selectedServer}`,
     );
     this.selectedIndex = Math.max(0, selectedIndex);
-  }
-
-  invalidate(): void {}
-
-  handleInput(data: string): void {
-    this.applyInput(data);
-    this.updateElements();
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
@@ -135,7 +127,7 @@ export class PluginMcpSelectorComponent implements DomComponent, Focusable {
     return result;
   }
 
-  private applyInput(data: string): void {
+  protected applyInput(data: string): void {
     if (matchesKey(data, Key.escape)) {
       this.opts.onCancel();
       return;
@@ -225,11 +217,6 @@ export class PluginMcpSelectorComponent implements DomComponent, Focusable {
     return lines;
   }
 
-  [DOM_ELEMENT](): Box {
-    this.elements ??= this.createElements();
-    return this.elements.root;
-  }
-
   private title(): string {
     return `MCP servers · ${this.opts.info.displayName}`;
   }
@@ -251,7 +238,7 @@ export class PluginMcpSelectorComponent implements DomComponent, Focusable {
     return serverName !== undefined && hint?.server === serverName ? hint.text : undefined;
   }
 
-  private createElements(): McpSelectorElements {
+  protected createElements(): McpSelectorElements {
     const rows = this.items.map((item) => this.itemRow(item));
     const servers = rows.filter((_, index) => this.items[index]!.kind === 'plugin');
     const actions = rows.filter((_, index) => this.items[index]!.kind === 'action');
@@ -269,17 +256,11 @@ export class PluginMcpSelectorComponent implements DomComponent, Focusable {
       ...actions.map((row) => row.element),
       blankRow(),
     );
-    const elements = { root, rows };
-    this.elements = elements;
-    this.updateElements();
-    return elements;
+    return { root, rows };
   }
 
   private itemRow(item: PluginsOverviewItem): McpItemRow {
-    const pointer = pointerSpan();
-    const label = new Span(item.label);
-    const head = singleLine('');
-    head.append(pointer, label);
+    const { line: head, pointer, label } = choiceLine(item.label);
     if (item.status !== undefined) {
       head.append(span(`  ${item.status}`, { color: themeColor(itemStatusTone(item)) }));
     }
@@ -290,11 +271,9 @@ export class PluginMcpSelectorComponent implements DomComponent, Focusable {
     return { element, pointer, label };
   }
 
-  private updateElements(): void {
-    this.elements?.rows.forEach(({ pointer, label }, index) => {
-      const selected = index === this.selectedIndex;
-      showPointer(pointer, selected);
-      Object.assign(label.style, { color: themeColor(selected ? 'primary' : 'text'), bold: selected });
+  protected syncElements(elements: McpSelectorElements): void {
+    elements.rows.forEach(({ pointer, label }, index) => {
+      showChoice(pointer, label, index === this.selectedIndex);
     });
   }
 }

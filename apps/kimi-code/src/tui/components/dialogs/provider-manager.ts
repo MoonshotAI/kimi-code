@@ -5,11 +5,10 @@ import {
   matchesKey,
   truncateToWidth,
   visibleWidth,
-  type Focusable,
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
-import { Box, DOM_ELEMENT, Span, TextBlock, themeColor, type DomComponent } from '@moonshot-ai/pi-tui/dom';
+import { Box, Span, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
 
 import { DEFAULT_OAUTH_PROVIDER_NAME } from '#/constant/app';
 import { CURRENT_MARK, SELECT_POINTER } from '#/tui/constant/symbols';
@@ -20,11 +19,12 @@ import { pageView, type PageView } from '#/tui/utils/paging';
 
 import {
   blankRow,
+  choiceLine,
+  ElementDialog,
   indented,
-  pointerSpan,
   rowRegions,
   ruledFrame,
-  showPointer,
+  showChoice,
   showText,
   singleLine,
 } from './dialog-elements';
@@ -151,16 +151,15 @@ interface ManagerElements {
   shown: RowElements[];
 }
 
-export class ProviderManagerComponent implements DomComponent, Focusable {
-  focused = false;
+export class ProviderManagerComponent extends ElementDialog<ManagerElements> {
   private opts: ProviderManagerOptions;
   private rows: readonly Row[];
   private selectedIndex: number;
   private confirm: ConfirmState | undefined;
   private readonly shownAt = Date.now();
-  private elements: ManagerElements | undefined;
 
   constructor(opts: ProviderManagerOptions) {
+    super();
     this.opts = opts;
     this.rows = buildRows(opts);
     const activeIdx = opts.activeProviderId
@@ -199,15 +198,8 @@ export class ProviderManagerComponent implements DomComponent, Focusable {
     this.updateElements();
   }
 
-  invalidate(): void {}
-
   private page(): PageView {
     return pageView(this.rows.length, this.selectedIndex, PAGE_SIZE);
-  }
-
-  handleInput(data: string): void {
-    this.applyInput(data);
-    this.updateElements();
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
@@ -232,7 +224,7 @@ export class ProviderManagerComponent implements DomComponent, Focusable {
     return result;
   }
 
-  private applyInput(data: string): void {
+  protected applyInput(data: string): void {
     if (this.confirm !== undefined) {
       this.handleConfirmInput(data);
       return;
@@ -360,11 +352,6 @@ export class ProviderManagerComponent implements DomComponent, Focusable {
     return truncateToWidth(styled, width, '…');
   }
 
-  [DOM_ELEMENT](): Box {
-    this.elements ??= this.createElements();
-    return this.elements.root;
-  }
-
   private confirmText(): string {
     return `${this.confirm?.label ?? ''} [y/N]`;
   }
@@ -374,7 +361,7 @@ export class ProviderManagerComponent implements DomComponent, Focusable {
     return view.pageCount > 1 ? `Page ${String(view.page + 1)}/${String(view.pageCount)}` : undefined;
   }
 
-  private createElements(): ManagerElements {
+  protected createElements(): ManagerElements {
     const confirm = singleLine('', { color: themeColor('warning'), bold: true });
     const pageNote = singleLine('', { color: themeColor('textMuted') });
     const elements: ManagerElements = {
@@ -395,14 +382,10 @@ export class ProviderManagerComponent implements DomComponent, Focusable {
       elements.confirmRow,
       elements.pageRow,
     );
-    this.elements = elements;
-    this.updateElements();
     return elements;
   }
 
-  private updateElements(): void {
-    const elements = this.elements;
-    if (elements === undefined) return;
+  protected syncElements(elements: ManagerElements): void {
     const view = this.page();
     const shown = this.rows.slice(view.start, view.end);
     if (elements.shown.length !== shown.length || elements.shown.some((row, offset) => row.row !== shown[offset])) {
@@ -414,10 +397,12 @@ export class ProviderManagerComponent implements DomComponent, Focusable {
       );
     }
     elements.shown.forEach(({ row, pointer, label }, offset) => {
-      const selected = view.start + offset === this.selectedIndex;
-      showPointer(pointer, selected);
-      const tone = selected || row.kind === 'add' ? 'primary' : 'text';
-      Object.assign(label.style, { color: themeColor(tone), bold: selected });
+      showChoice(
+        pointer,
+        label,
+        view.start + offset === this.selectedIndex,
+        row.kind === 'add' ? 'primary' : 'text',
+      );
     });
     elements.confirmRow.hidden = this.confirm === undefined;
     showText(elements.confirm, this.confirm === undefined ? '' : this.confirmText());
@@ -428,10 +413,7 @@ export class ProviderManagerComponent implements DomComponent, Focusable {
 }
 
 function rowElements(row: Row): RowElements {
-  const pointer = pointerSpan();
-  const label = new Span(row.label);
-  const labelCell = singleLine('');
-  labelCell.append(pointer, label);
+  const { line: labelCell, pointer, label } = choiceLine(row.label);
   const head = new Box();
   head.style.flexDirection = 'row';
   head.append(labelCell);

@@ -4,23 +4,26 @@ import {
   matchesKey,
   Key,
   truncateToWidth,
-  type Focusable,
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
-import { Box, DOM_ELEMENT, Span, themeColor, type DomComponent, type TextBlock } from '@moonshot-ai/pi-tui/dom';
+import { Box, Span, themeColor, type TextBlock } from '@moonshot-ai/pi-tui/dom';
 import chalk from 'chalk';
 
 import {
   blankRow,
+  choiceLine,
+  ElementDialog,
   indented,
-  pointerSpan,
+  indentedLine,
   rowRegions,
   ruledFrame,
-  showPointer,
+  showChoice,
+  showSpinner,
   showText,
   singleLine,
-  span,
+  spinnerLine,
+  type SpinnerLine,
 } from '#/tui/components/dialogs/dialog-elements';
 import { currentTheme, type ColorToken } from '#/tui/theme';
 import type { ColorPalette } from '#/tui/theme/colors';
@@ -66,8 +69,7 @@ type ScreenRow = { readonly text: string; readonly tone: ColorToken } | undefine
 
 interface BusyElements {
   readonly kind: 'busy';
-  readonly spinner: Span;
-  readonly text: Span;
+  readonly busy: SpinnerLine;
   readonly note: TextBlock;
 }
 
@@ -92,8 +94,7 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export class ImportSessionsScreenComponent implements DomComponent, Focusable {
-  focused = false;
+export class ImportSessionsScreenComponent extends ElementDialog<ScreenElements> {
   private readonly options: ImportSessionsScreenOptions;
   private phase: Phase = 'scanning';
   private scan: ImportScan | undefined;
@@ -106,9 +107,9 @@ export class ImportSessionsScreenComponent implements DomComponent, Focusable {
   private spinnerTimer: ReturnType<typeof setInterval> | undefined;
   private closed = false;
   private readonly shownAt = Date.now();
-  private elements: ScreenElements | undefined;
 
   constructor(options: ImportSessionsScreenOptions) {
+    super();
     this.options = options;
     this.startSpinner();
     void options.scan().then(
@@ -126,9 +127,7 @@ export class ImportSessionsScreenComponent implements DomComponent, Focusable {
     );
   }
 
-  invalidate(): void {}
-
-  handleInput(data: string): void {
+  protected applyInput(data: string): void {
     const cancel = matchesKey(data, Key.escape) || matchesKey(data, Key.ctrl('c'));
     if (this.phase === 'scanning') {
       if (cancel) this.close();
@@ -192,11 +191,6 @@ export class ImportSessionsScreenComponent implements DomComponent, Focusable {
       chalk.hex(colors.primary)('─'.repeat(width)),
     ];
     return lines.map((line) => truncateToWidth(line, width));
-  }
-
-  [DOM_ELEMENT](): Box {
-    this.elements ??= this.createElements();
-    return this.elements.root;
   }
 
   private title(): string {
@@ -330,20 +324,15 @@ export class ImportSessionsScreenComponent implements DomComponent, Focusable {
     return [...lines, undefined, { text: ' enter close', tone: 'textMuted' }];
   }
 
-  private createElements(): ScreenElements {
+  protected createElements(): ScreenElements {
     const title = singleLine('', { color: themeColor('primary'), bold: true });
     const body = new Box();
     const root = ruledFrame();
     root.append(indented(1, title), blankRow(), body);
-    const elements: ScreenElements = { root, title, body, phase: undefined, shown: undefined };
-    this.elements = elements;
-    this.updateElements();
-    return elements;
+    return { root, title, body, phase: undefined, shown: undefined };
   }
 
-  private updateElements(): void {
-    const elements = this.elements;
-    if (elements === undefined) return;
+  protected syncElements(elements: ScreenElements): void {
     showText(elements.title, this.title());
     if (elements.phase !== this.phase) {
       elements.phase = this.phase;
@@ -351,34 +340,29 @@ export class ImportSessionsScreenComponent implements DomComponent, Focusable {
     }
     const shown = elements.shown;
     if (shown?.kind === 'busy') {
-      showText(shown.spinner, `  ${SPINNER_FRAMES[this.spinnerFrame] ?? SPINNER_FRAMES[0]}  `);
-      showText(shown.text, this.busyText());
+      showSpinner(
+        shown.busy,
+        SPINNER_FRAMES[this.spinnerFrame] ?? SPINNER_FRAMES[0],
+        this.busyText(),
+      );
       showText(shown.note, this.busyNote());
     } else if (shown?.kind === 'choose') {
       shown.choices.forEach(({ pointer, label }, index) => {
-        const selected = index === this.selectedIndex;
-        showPointer(pointer, selected);
-        Object.assign(label.style, { color: themeColor(selected ? 'primary' : 'text'), bold: selected });
+        showChoice(pointer, label, index === this.selectedIndex);
       });
     }
   }
 
   private buildPhase(body: Box): BusyElements | ChooseElements | undefined {
     if (this.phase === 'scanning' || this.phase === 'importing') {
-      const spinner = span('', { color: themeColor('accent'), userSelect: 'none' });
-      const text = span('', { color: themeColor('text') });
-      const line = singleLine('');
-      line.append(spinner, text);
+      const busy = spinnerLine();
       const note = singleLine('', { color: themeColor('textMuted') });
-      body.replaceChildren(line, blankRow(), indented(1, note));
-      return { kind: 'busy', spinner, text, note };
+      body.replaceChildren(busy.line, blankRow(), indented(1, note));
+      return { kind: 'busy', busy, note };
     }
     if (this.phase === 'choose') {
       const choices = this.choices().map((choice) => {
-        const pointer = pointerSpan();
-        const label = new Span(choice.label);
-        const labelCell = singleLine('');
-        labelCell.append(pointer, label);
+        const { line: labelCell, pointer, label } = choiceLine(choice.label);
         Object.assign(labelCell.style, { width: 4 + CHOICE_LABEL_WIDTH, flexShrink: 0 });
         const row = new Box();
         row.style.flexDirection = 'row';
@@ -398,9 +382,7 @@ export class ImportSessionsScreenComponent implements DomComponent, Focusable {
     }
     body.replaceChildren(
       ...this.resultRows().map((row) =>
-        row === undefined
-          ? blankRow()
-          : indented(row.text.length - row.text.trimStart().length, singleLine(row.text.trimStart(), { color: themeColor(row.tone) })),
+        row === undefined ? blankRow() : indentedLine(row.text, { color: themeColor(row.tone) }),
       ),
     );
     return undefined;

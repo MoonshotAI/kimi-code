@@ -1,8 +1,11 @@
+import type { Focusable } from '@moonshot-ai/pi-tui';
 import {
   Box,
+  DOM_ELEMENT,
   Span,
   TextBlock,
   themeColor,
+  type DomComponent,
   type Element,
   type SpanStyle,
   type TextBlockStyle,
@@ -52,6 +55,11 @@ export function indented(indent: number, block: TextBlock): Box {
   return box;
 }
 
+export function indentedLine(text: string, style: Partial<TextBlockStyle>): Box {
+  const shown = text.trimStart();
+  return indented(text.length - shown.length, singleLine(shown, style));
+}
+
 export function ruledFrame(): Box {
   const frame = new Box();
   Object.assign(frame.style, {
@@ -79,10 +87,53 @@ export function pointerSpan(): Span {
   return span('', { userSelect: 'none' });
 }
 
+export interface ChoiceLine {
+  readonly line: TextBlock;
+  readonly pointer: Span;
+  readonly label: Span;
+}
+
+export function choiceLine(label: string): ChoiceLine {
+  const pointer = pointerSpan();
+  const text = new Span(label);
+  const line = singleLine('');
+  line.append(pointer, text);
+  return { line, pointer, label: text };
+}
+
 export function showPointer(pointer: Span, selected: boolean): void {
   const mark = `  ${selected ? SELECT_POINTER : ' '} `;
   if (pointer.textContent !== mark) pointer.textContent = mark;
   pointer.style.color = themeColor(selected ? 'primary' : 'textDim');
+}
+
+export function showChoice(
+  pointer: Span,
+  label: Span,
+  selected: boolean,
+  tone: ColorToken = 'text',
+): void {
+  showPointer(pointer, selected);
+  Object.assign(label.style, { color: themeColor(selected ? 'primary' : tone), bold: selected });
+}
+
+export interface SpinnerLine {
+  readonly line: TextBlock;
+  readonly spinner: Span;
+  readonly text: Span;
+}
+
+export function spinnerLine(): SpinnerLine {
+  const spinner = span('', { color: themeColor('accent'), userSelect: 'none' });
+  const text = span('', { color: themeColor('text') });
+  const line = singleLine('');
+  line.append(spinner, text);
+  return { line, spinner, text };
+}
+
+export function showSpinner(row: SpinnerLine, frame: string, text: string): void {
+  showText(row.spinner, `  ${frame}  `);
+  showText(row.text, text);
 }
 
 export function showText(node: Span | TextBlock, text: string): void {
@@ -99,4 +150,47 @@ export function rowRegions(rows: readonly Element[], origin: Element, firstIndex
     const rect = row.getBoundingClientRect();
     return { start: rect.y - top, end: rect.y + rect.height - top, index: firstIndex + offset };
   });
+}
+
+export abstract class ElementDialog<TElements extends { readonly root: Box }>
+  implements DomComponent, Focusable
+{
+  protected elements: TElements | undefined;
+  private isFocused = false;
+
+  get focused(): boolean {
+    return this.isFocused;
+  }
+
+  set focused(focused: boolean) {
+    this.isFocused = focused;
+    this.updateElements();
+  }
+
+  invalidate(): void {}
+
+  handleInput(data: string): void {
+    this.applyInput(data);
+    this.updateElements();
+  }
+
+  [DOM_ELEMENT](): Box {
+    if (this.elements === undefined) {
+      this.elements = this.createElements();
+      this.updateElements();
+    }
+    return this.elements.root;
+  }
+
+  protected updateElements(): void {
+    if (this.elements !== undefined) this.syncElements(this.elements);
+  }
+
+  abstract render(width: number): string[];
+
+  protected abstract applyInput(data: string): void;
+
+  protected abstract createElements(): TElements;
+
+  protected abstract syncElements(elements: TElements): void;
 }

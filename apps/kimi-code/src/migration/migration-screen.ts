@@ -2,23 +2,28 @@ import {
   matchesKey,
   Key,
   truncateToWidth,
-  type Focusable,
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
-import { Box, DOM_ELEMENT, Span, themeColor, type DomComponent, type TextBlock } from '@moonshot-ai/pi-tui/dom';
+import { Box, Span, themeColor } from '@moonshot-ai/pi-tui/dom';
 import chalk from 'chalk';
 
 import {
   blankRow,
+  choiceLine,
+  ElementDialog,
   indented,
-  pointerSpan,
+  indentedLine,
   rowRegions,
   ruledFrame,
-  showPointer,
+  showChoice,
+  showSpinner,
   showText,
   singleLine,
   span,
+  spinnerLine,
+  type ChoiceLine,
+  type SpinnerLine,
 } from '#/tui/components/dialogs/dialog-elements';
 import type { ColorPalette } from '#/tui/theme/colors';
 import { currentTheme, type ColorToken } from '#/tui/theme';
@@ -77,14 +82,13 @@ type ScreenRow = { readonly text: string; readonly tone: ColorToken; readonly bo
 
 interface AskElements {
   readonly kind: 'ask';
-  readonly options: ReadonlyArray<{ readonly row: TextBlock; readonly pointer: Span; readonly label: Span }>;
+  readonly options: readonly ChoiceLine[];
 }
 
 interface ProgressElements {
   readonly kind: 'progress';
   readonly counterRows: Box;
-  readonly spinner: Span;
-  readonly counter: Span;
+  readonly counter: SpinnerLine;
   readonly marks: ReadonlyMap<string, Span>;
 }
 
@@ -94,8 +98,7 @@ interface ScreenElements {
   body: AskElements | ProgressElements | undefined;
 }
 
-export class MigrationScreenComponent implements DomComponent, Focusable {
-  focused = false;
+export class MigrationScreenComponent extends ElementDialog<ScreenElements> {
   private readonly opts: MigrationScreenOptions;
   private phase: Phase = 'ask1';
   private selectedIndex = 0;
@@ -114,17 +117,15 @@ export class MigrationScreenComponent implements DomComponent, Focusable {
   private migrationFailed = false;
   private migrationFailureReason: string | undefined;
   private readonly shownAt = Date.now();
-  private elements: ScreenElements | undefined;
 
   constructor(opts: MigrationScreenOptions) {
+    super();
     this.opts = opts;
     if (opts.skipDecisionStep === true) {
       this.phase = 'ask2';
       this.choices.push('now');
     }
   }
-
-  invalidate(): void {}
 
   showResult(report: MigrationReport): void {
     this.report = report;
@@ -188,11 +189,6 @@ export class MigrationScreenComponent implements DomComponent, Focusable {
     this.showResult(report);
   }
 
-  handleInput(data: string): void {
-    this.applyInput(data);
-    this.updateElements();
-  }
-
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
     const body = this.elements?.body;
     if (this.elements?.root.isConnected !== true || body?.kind !== 'ask') return undefined;
@@ -202,7 +198,7 @@ export class MigrationScreenComponent implements DomComponent, Focusable {
       focused: this.focused,
       shownAt: this.shownAt,
       regions: rowRegions(
-        body.options.map((option) => option.row),
+        body.options.map((option) => option.line),
         this.elements.root,
         0,
       ),
@@ -220,7 +216,7 @@ export class MigrationScreenComponent implements DomComponent, Focusable {
     return result;
   }
 
-  private applyInput(data: string): void {
+  protected applyInput(data: string): void {
     if (this.phase === 'ask1' || this.phase === 'ask2') {
       this.handleAskInput(data);
       return;
@@ -496,20 +492,12 @@ export class MigrationScreenComponent implements DomComponent, Focusable {
     return lines.map((l) => truncateToWidth(l, width));
   }
 
-  [DOM_ELEMENT](): Box {
-    this.elements ??= this.createElements();
-    return this.elements.root;
-  }
-
   private askHint(): string {
     return `↑/↓ move · ⏎ select · esc ${this.opts.skipDecisionStep === true ? 'cancel' : 'later'}`;
   }
 
-  private createElements(): ScreenElements {
-    const elements: ScreenElements = { root: ruledFrame(), phase: undefined, body: undefined };
-    this.elements = elements;
-    this.updateElements();
-    return elements;
+  protected createElements(): ScreenElements {
+    return { root: ruledFrame(), phase: undefined, body: undefined };
   }
 
   private rebuildElements(): void {
@@ -517,9 +505,7 @@ export class MigrationScreenComponent implements DomComponent, Focusable {
     this.updateElements();
   }
 
-  private updateElements(): void {
-    const elements = this.elements;
-    if (elements === undefined) return;
+  protected syncElements(elements: ScreenElements): void {
     if (elements.phase !== this.phase) {
       elements.phase = this.phase;
       elements.body = this.buildPhase(elements.root);
@@ -527,14 +513,15 @@ export class MigrationScreenComponent implements DomComponent, Focusable {
     const body = elements.body;
     if (body?.kind === 'ask') {
       body.options.forEach(({ pointer, label }, index) => {
-        const selected = index === this.selectedIndex;
-        showPointer(pointer, selected);
-        Object.assign(label.style, { color: themeColor(selected ? 'primary' : 'text'), bold: selected });
+        showChoice(pointer, label, index === this.selectedIndex);
       });
     } else if (body?.kind === 'progress') {
       body.counterRows.hidden = this.progressTotal <= 0;
-      showText(body.spinner, `  ${SPINNER_FRAMES[this.spinnerFrame] ?? SPINNER_FRAMES[0]}  `);
-      showText(body.counter, `Translating sessions…  ${this.progressDone} / ${this.progressTotal}`);
+      showSpinner(
+        body.counter,
+        SPINNER_FRAMES[this.spinnerFrame] ?? SPINNER_FRAMES[0],
+        `Translating sessions…  ${this.progressDone} / ${this.progressTotal}`,
+      );
       for (const [key, mark] of body.marks) {
         const done = this.stepStatus.get(key) === 'done';
         showText(mark, done ? '✓ ' : '◐ ');
@@ -546,13 +533,7 @@ export class MigrationScreenComponent implements DomComponent, Focusable {
   private buildPhase(root: Box): AskElements | ProgressElements | undefined {
     if (this.phase === 'ask1' || this.phase === 'ask2') {
       const step = this.currentStep();
-      const options = step.options.map((option) => {
-        const pointer = pointerSpan();
-        const label = new Span(option.label);
-        const row = singleLine('');
-        row.append(pointer, label);
-        return { row, pointer, label };
-      });
+      const options = step.options.map((option) => choiceLine(option.label));
       root.replaceChildren(
         titleRow('Migrate from kimi-cli', 'primary'),
         blankRow(),
@@ -565,19 +546,16 @@ export class MigrationScreenComponent implements DomComponent, Focusable {
           : []),
         indented(1, singleLine(step.title, { color: themeColor('text') })),
         blankRow(),
-        ...options.map((option) => option.row),
+        ...options.map((option) => option.line),
         blankRow(),
         indented(1, singleLine(this.askHint(), { color: themeColor('textMuted') })),
       );
       return { kind: 'ask', options };
     }
     if (this.phase === 'progress') {
-      const spinner = span('', { color: themeColor('accent'), userSelect: 'none' });
-      const counter = span('', { color: themeColor('text') });
-      const counterLine = singleLine('');
-      counterLine.append(spinner, counter);
+      const counter = spinnerLine();
       const counterRows = new Box();
-      counterRows.append(counterLine, blankRow());
+      counterRows.append(counter.line, blankRow());
       const marks = new Map<string, Span>();
       const steps = STEP_LABELS.map(([key, label]) => {
         const mark = span('', { userSelect: 'none' });
@@ -587,16 +565,13 @@ export class MigrationScreenComponent implements DomComponent, Focusable {
         return indented(2, line);
       });
       root.replaceChildren(titleRow('Migrating from kimi-cli', 'primary'), blankRow(), counterRows, ...steps, blankRow());
-      return { kind: 'progress', counterRows, spinner, counter, marks };
+      return { kind: 'progress', counterRows, counter, marks };
     }
     root.replaceChildren(
       ...this.resultRows().map((row) =>
         row === undefined
           ? blankRow()
-          : indented(
-              row.text.length - row.text.trimStart().length,
-              singleLine(row.text.trimStart(), { color: themeColor(row.tone), bold: row.bold === true }),
-            ),
+          : indentedLine(row.text, { color: themeColor(row.tone), bold: row.bold === true }),
       ),
     );
     return undefined;

@@ -9,7 +9,7 @@ import {
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
-import { Box, DOM_ELEMENT, Span, TextBlock, themeColor, type DomComponent } from '@moonshot-ai/pi-tui/dom';
+import { Box, Span, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
 import chalk from 'chalk';
 
 import { SELECT_POINTER } from '#/tui/constant/symbols';
@@ -25,11 +25,12 @@ import { SearchableList } from '#/tui/utils/searchable-list';
 
 import {
   blankRow,
+  ElementDialog,
   indented,
   pointerSpan,
   rowRegions,
   ruledFrame,
-  showPointer,
+  showChoice,
   showText,
   singleLine,
   span,
@@ -94,28 +95,19 @@ interface ManagerElements {
 const NO_UPCOMING_GOALS = 'No upcoming goals.';
 const MOVING_STATE = '  selected';
 
-export class GoalQueueManagerComponent implements DomComponent, Focusable {
-  focused = false;
-
+export class GoalQueueManagerComponent extends ElementDialog<ManagerElements> {
   private readonly opts: GoalQueueManagerOptions;
   private goals: readonly UpcomingGoal[];
   private list: SearchableList<UpcomingGoal>;
   private movingGoalId: string | undefined;
   private busy = false;
   private readonly shownAt = Date.now();
-  private elements: ManagerElements | undefined;
 
   constructor(opts: GoalQueueManagerOptions) {
+    super();
     this.opts = opts;
     this.goals = opts.goals;
     this.list = this.createList(opts.selectedGoalId);
-  }
-
-  invalidate(): void {}
-
-  handleInput(data: string): void {
-    this.applyInput(data);
-    this.updateElements();
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
@@ -141,7 +133,7 @@ export class GoalQueueManagerComponent implements DomComponent, Focusable {
     return result;
   }
 
-  private applyInput(data: string): void {
+  protected applyInput(data: string): void {
     if (this.busy) return;
     if (matchesKey(data, Key.escape)) {
       this.opts.onCancel();
@@ -231,11 +223,6 @@ export class GoalQueueManagerComponent implements DomComponent, Focusable {
     return line;
   }
 
-  [DOM_ELEMENT](): Box {
-    this.elements ??= this.createElements();
-    return this.elements.root;
-  }
-
   private hint(): string {
     return this.movingGoalId === undefined
       ? '↑↓ navigate · Space select · E edit · D delete · Esc cancel'
@@ -247,7 +234,7 @@ export class GoalQueueManagerComponent implements DomComponent, Focusable {
     this.movingGoalId = this.movingGoalId === selected?.id ? undefined : selected?.id;
   }
 
-  private createElements(): ManagerElements {
+  protected createElements(): ManagerElements {
     const hint = singleLine('', { color: themeColor('textMuted') });
     const moreNote = singleLine('', { color: themeColor('textMuted') });
     const more = new Box();
@@ -269,14 +256,10 @@ export class GoalQueueManagerComponent implements DomComponent, Focusable {
       more,
       blankRow(),
     );
-    this.elements = elements;
-    this.updateElements();
     return elements;
   }
 
-  private updateElements(): void {
-    const elements = this.elements;
-    if (elements === undefined) return;
+  protected syncElements(elements: ManagerElements): void {
     const view = this.list.view();
     const shown = view.items.slice(view.page.start, view.page.end);
     showText(elements.hint, this.hint());
@@ -296,9 +279,7 @@ export class GoalQueueManagerComponent implements DomComponent, Focusable {
       );
     }
     elements.shown.forEach(({ goal, pointer, text, state }, offset) => {
-      const selected = view.page.start + offset === view.selectedIndex;
-      showPointer(pointer, selected);
-      Object.assign(text.style, { color: themeColor(selected ? 'primary' : 'text'), bold: selected });
+      showChoice(pointer, text, view.page.start + offset === view.selectedIndex);
       state.hidden = goal.id !== this.movingGoalId;
     });
     const below = view.items.length - view.page.end;
