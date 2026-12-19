@@ -39,7 +39,7 @@ import { toInputJsonSchema } from '#/tool/input-schema';
 import { literalRulePattern, matchesGlobRuleSubject } from '#/tool/rule-match';
 import { renderPrompt } from '#/_base/utils/render-prompt';
 import { sliceOnCodePointBoundary } from '#/_base/text/code-points';
-import { isAbortError, userCancellationReason } from '#/_base/utils/abort';
+import { isAbortError, isUserCancellation, userCancellationReason } from '#/_base/utils/abort';
 import bashDescriptionTemplate from './bash.md?raw';
 import {
   type BashInput,
@@ -383,6 +383,9 @@ export class BashTool implements IBashTool {
       };
     });
     const stop = ({ reason, abandon }: BashStopContext): void => {
+      if (!detached && isUserCancellation(reason)) {
+        prepared.abandonedResult = (message) => builder.nChars === 0 ? undefined : builder.error(message);
+      }
       if (typeof reason === 'string') stopReason = reason;
       else if (isAbortError(reason)) stopReason = userCancellationReason().message;
       else if (reason instanceof Error) stopReason = reason.message;
