@@ -1,7 +1,7 @@
 import { createDecorator } from '#/_base/di/instantiation';
 import { Service } from '#/_base/di/service';
 import { Emitter } from '#/_base/event';
-import { codePointBoundaryStart } from '#/_base/text/code-points';
+import { codePointBoundaryStart } from '@moonshot-ai/core/utils/code-points';
 import { userCancellationReason } from '#/_base/utils/abort';
 import { isCompactionSummaryMessage } from '#/agent/contextMemory/compactionHandoff';
 import { IAgentLoopService } from '#/agent/loop/loop';

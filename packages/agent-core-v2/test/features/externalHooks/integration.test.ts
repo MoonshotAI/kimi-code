@@ -90,7 +90,6 @@ import { runStepEnding, runTurnStarting } from '@moonshot-ai/core/hook/loop/run'
 import { registerStateServices } from '../../state/stubs';
 import { registerTestAgentWireServices, stubAgentWire } from '../../wire/stubs';
 import { IWireService } from '#/wire/wire';
-import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
@@ -288,9 +287,6 @@ function registerHookTestServices(reg: ServiceRegistration, cwd = '/tmp'): void 
   registerAgentEventBus(reg);
   reg.defineInstance(IAgentToolExecutorService, stubToolExecutor());
   reg.defineInstance(IWireService, stubAgentWire());
-  reg.definePartialInstance(IAgentToolResultTruncationService, {
-    truncateForModel: (input) => Promise.resolve(input.result),
-  });
   reg.definePartialInstance(ISessionExternalHooksService, {
     takeSessionStartContext: () => undefined,
   });
@@ -447,9 +443,6 @@ describe('IExternalHooksRunnerService integration', () => {
               validating = hook;
               return { dispose: () => {} };
             },
-          });
-          reg.definePartialInstance(IAgentToolResultTruncationService, {
-            truncateForModel: (input) => Promise.resolve(input.result),
           });
           reg.definePartialInstance(ISessionExternalHooksService, {
             takeSessionStartContext: () => undefined,
@@ -770,9 +763,6 @@ describe('IExternalHooksRunnerService integration', () => {
           reg.defineInstance(IAgentLoopService, stubLoopWithHooks());
           registerAgentEventBus(reg);
           reg.defineInstance(IAgentToolExecutorService, stubToolExecutor());
-          reg.definePartialInstance(IAgentToolResultTruncationService, {
-            truncateForModel: (input) => Promise.resolve(input.result),
-          });
           reg.definePartialInstance(ISessionExternalHooksService, {
             takeSessionStartContext: () => undefined,
           });
@@ -984,9 +974,6 @@ describe('IExternalHooksRunnerService integration', () => {
           reg.defineInstance(IAgentLoopService, loop);
           registerAgentEventBus(reg);
           reg.defineInstance(IAgentToolExecutorService, stubToolExecutor());
-          reg.definePartialInstance(IAgentToolResultTruncationService, {
-            truncateForModel: (input) => Promise.resolve(input.result),
-          });
           reg.definePartialInstance(ISessionExternalHooksService, {
             takeSessionStartContext: () => undefined,
           });
@@ -1663,9 +1650,6 @@ describe('IExternalHooksRunnerService integration', () => {
           reg.defineInstance(IAgentLoopService, stubLoopWithHooks());
           registerAgentEventBus(reg);
           reg.defineInstance(IAgentToolExecutorService, stubToolExecutor());
-          reg.definePartialInstance(IAgentToolResultTruncationService, {
-            truncateForModel: (input) => Promise.resolve(input.result),
-          });
           reg.definePartialInstance(ISessionExternalHooksService, {
             takeSessionStartContext: () => undefined,
           });

@@ -1,6 +1,5 @@
 import { held, say } from '@moonshot-ai/testkit/model';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { basename } from 'pathe';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -299,9 +298,11 @@ describe('SkillTool', () => {
     const outputPath = /^output_path: (.+)$/m.exec(reminderText)?.[1];
     expect(outputPath).toBeDefined();
     if (outputPath === undefined) throw new Error('expected a spill output path');
+    const taskId = /\/tasks\/(skill-result-[0-9a-z]{8})\/output\.log$/.exec(outputPath)?.[1];
+    expect(taskId).toBeDefined();
     const storage = ctx.get(IFileSystemStorageService);
-    const scope = ctx.get(IAgentScopeContext).scope('tool-results');
-    const saved = await storage.read(scope, basename(outputPath));
+    const scope = `${ctx.get(IAgentScopeContext).scope()}/tasks/${taskId ?? ''}`;
+    const saved = await storage.read(scope, 'output.log');
     expect(saved).toBeDefined();
     if (saved === undefined) throw new Error('expected saved skill content');
     expect(new TextDecoder().decode(saved)).toBe(renderedSkillContent);

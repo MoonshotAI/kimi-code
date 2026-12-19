@@ -50,7 +50,6 @@ import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { type StubLoop, stubLoopHookRegistry, stubLoopWithHooks, waitForPrompt } from '../loop/stubs';
 import { stubToolExecutorEvents } from '../toolExecutor/stubs';
 import { executeAgentTool, type ExecutedAgentToolResult } from '../toolExecutor/execute';
-import { registerToolResultTruncationServices } from '../toolResultTruncation/stubs';
 import { registerTestAgentWireServices } from '../../wire/stubs';
 import { createTestAgent, execEnvServices, openTestAgent, permissionRulesServices, telemetryServices, useTestkitModel } from '../../harness';
 import { createFakeProcessRunner } from '../../tools/fixtures/fake-exec';
@@ -115,7 +114,6 @@ function createHarness(
       reg.define(IAgentToolRegistryService, AgentToolRegistryService);
       reg.define(IAgentToolExecutorService, AgentToolExecutorService);
       reg.defineInstance(IAgentTaskOutputService, { open: memoryOutputStore().open } as unknown as IAgentTaskOutputService);
-      registerToolResultTruncationServices(reg);
       reg.define(IAgentToolDedupeService, AgentToolDedupeService);
       reg.definePartialInstance(IAgentToolSelectService, {});
       reg.definePartialInstance(IAgentExternalHooksService, {});

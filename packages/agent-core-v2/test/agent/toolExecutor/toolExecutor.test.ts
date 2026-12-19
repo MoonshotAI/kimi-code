@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -78,9 +78,9 @@ import { registerTestConfigService } from '../../app/config/stubs';
 import { stubNativeTool } from '../../tools/fixtures/execute-tool';
 import type { ExecutedAgentToolResult } from './execute';
 import { parseToolCallArguments } from '#/tool/tool-args-parse';
-import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
-import { ToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncationService';
+import { AgentTaskPersistence } from '#/features/task/agent/persist';
+import { unboundedResult, type ToolResultLimiter } from '@moonshot-ai/core/tool/result-limit';
 import { ReadTool } from '#/agent/tools/os/read/readTool';
 import type { IAgentLoopService } from '#/agent/loop/loop';
 import type { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
@@ -148,7 +148,7 @@ let registry: IAgentToolRegistryService;
 let events: ToolExecutorEvent[];
 let protocolEvents: ProtocolEvent[];
 let telemetryEvents: TelemetryRecord[];
-let truncateForModel: IAgentToolResultTruncationService['truncateForModel'];
+let writeTaskOutput: IAgentTaskOutputService['writeTaskOutput'];
 
 let durations: number[];
 
@@ -158,7 +158,7 @@ beforeEach(() => {
   durations = [];
   protocolEvents = [];
   telemetryEvents = [];
-  truncateForModel = async (input) => input.result;
+  writeTaskOutput = async (taskId) => `/tmp/${taskId}/output.log`;
   ix = createServices(disposables, {
     additionalServices: (reg) => {
       registerStateServices(reg);
@@ -169,15 +169,12 @@ beforeEach(() => {
       reg.definePartialInstance(IAgentToolDedupeService, {});
       reg.definePartialInstance(IAgentExternalHooksService, {});
       reg.define(IAgentToolResultPipelineService, AgentToolResultPipelineService);
-      reg.defineInstance(IAgentTaskOutputService, { open: memoryOutputStore().open } as unknown as IAgentTaskOutputService);
+      reg.defineInstance(IAgentTaskOutputService, {
+        open: memoryOutputStore().open,
+        writeTaskOutput: (taskId: string, text: string) => writeTaskOutput(taskId, text),
+      } as unknown as IAgentTaskOutputService);
       reg.defineInstance(IAgentScopeContext, makeAgentScopeContext({ agentId: 'main', agentScope: '' }));
       reg.defineInstance(ITelemetryService, recordingTelemetry(telemetryEvents));
-      reg.defineInstance(IAgentToolResultTruncationService, {
-        _serviceBrand: undefined,
-        truncateForModel: (input) => truncateForModel(input),
-        isSpillFilePath: () => false,
-        isWireJournalPath: () => false,
-      });
       reg.defineInstance(IEventBus, {
         publish: (event: ProtocolEvent) => {
           if (event.type.startsWith('tool.')) {
@@ -245,6 +242,12 @@ describe('AgentToolExecutorService', () => {
     try {
       const detach = vi.fn();
       const tool = new TestTool('echo', {
+        resultLimiter: {
+          limit: async (body) => {
+            await new Promise<void>((resolve) => setTimeout(resolve, 500));
+            return { body, truncated: false };
+          },
+        },
         execute: async (ctx, args) => {
           ctx.onDetach(() => ({ content: textToolContent('background task_id=task-echo') }));
           ctx.detach('background task_id=task-echo');
@@ -259,11 +262,6 @@ describe('AgentToolExecutorService', () => {
           return undefined;
         },
       });
-      truncateForModel = async (input) => {
-        await new Promise<void>((resolve) => setTimeout(resolve, 500));
-        return input.result;
-      };
-
       const pending = execute([toolCall('call_echo', 'echo', { text: 'hi' })], undefined, undefined, detach);
       await vi.advanceTimersByTimeAsync(100);
       await vi.advanceTimersByTimeAsync(25);
@@ -308,7 +306,6 @@ describe('AgentToolExecutorService', () => {
       });
 
       starting.dispose();
-      truncateForModel = async (input) => input.result;
       const firstStarted = deferred();
       const secondStarted = deferred();
       const accesses = ToolAccesses.writeFile('/repo/leased.ts');
@@ -879,6 +876,13 @@ describe('AgentToolExecutorService', () => {
     const accesses = ToolAccesses.writeFile('/repo/shared.ts');
     const detachedTool = new TestTool('detached', {
       accesses,
+      resultLimiter: {
+        limit: async (body) => {
+          detachedFinalizerStarted.resolve();
+          await detachedFinalizerRelease.promise;
+          return { body, truncated: false };
+        },
+      },
       execute: async () => {
         detachedStarted.resolve();
         await detachedRelease.promise;
@@ -903,13 +907,6 @@ describe('AgentToolExecutorService', () => {
     registry.register(conflictingTool);
     registry.register(nextBatchTool);
 
-    truncateForModel = async (input) => {
-      if (input.toolCallId === 'call_detached') {
-        detachedFinalizerStarted.resolve();
-        await detachedFinalizerRelease.promise;
-      }
-      return input.result;
-    };
     const detached = executor.executor.execute(toolCall('call_detached', 'detached', {}), { origin: 'loop', turnId: 1, step: 0 });
     const conflicting = executor.executor.execute(toolCall('call_conflicting', 'conflicting', {}), { origin: 'loop', turnId: 1, step: 0 });
     const nextBatch = executor.executor.execute(toolCall('call_next_batch', 'next-batch', {}), { origin: 'loop', turnId: 1, step: 1 });
@@ -1922,12 +1919,12 @@ describe('truncation pipeline', () => {
       sessionDir: join(homeDir, 'sessions/workspace/session'),
       sessionScope: 'sessions/workspace/session',
     }), storage, new JsonAtomicDocumentStore(storage));
-    truncationContainer.set(
-      IAgentToolResultTruncationService,
-      new SyncDescriptor(ToolResultTruncationService),
+    const persistence = new AgentTaskPersistence(
+      join(homeDir, 'sessions/workspace/session/agents/main'),
+      'sessions/workspace/session/agents/main',
+      storage,
     );
-    const truncation = truncationContainer.get(IAgentToolResultTruncationService);
-    truncateForModel = (input) => truncation.truncateForModel(input);
+    writeTaskOutput = (taskId, text) => persistence.writeTaskOutput(taskId, text);
     truncationContainer.stub(ILogService, stubLog());
     truncationContainer.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
     truncationContainer.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
@@ -1945,7 +1942,7 @@ describe('truncation pipeline', () => {
       binding,
       stubWorkspaceContext(homeDir),
       { catalog: { getSkillRoots: () => [] } } as unknown as ISessionSkillCatalog,
-      truncation,
+      stubBootstrap(homeDir),
       readConfig,
       {
         getModelCapabilities: () => ({ image_in: true, video_in: true }),
@@ -2006,7 +2003,7 @@ describe('truncation pipeline', () => {
 
     const outputPath = renderedOutputPath(rendered);
     expect(outputPath).toContain(
-      slashPathOf(join(homeDir, 'sessions/workspace/session/agents/main/tool-results/noisy-call_noisy-')),
+      slashPathOf(join(homeDir, 'sessions/workspace/session/agents/main/tasks/noisy-result-')),
     );
     expect(readFileSync(outputPath, 'utf8')).toBe(fullOutput);
   });
@@ -2353,9 +2350,42 @@ describe('truncation pipeline', () => {
     expect(readFileSync(renderedOutputPath(rendered), 'utf8')).toBe(fullOutput);
   });
 
-  it('passes spill-exempt results through the truncation pipeline unchanged', async () => {
+  it('keeps the note after the limited body and out of the preserved output', async () => {
+    const fullOutput = `${'n'.repeat(100)}\n`.repeat(600);
+    const note = '<system>keep this note</system>';
+    registry.register(new TestTool('noted', { result: { output: fullOutput, note } }));
+
+    const [result] = await execute([toolCall('call_noted', 'noted', {})]);
+
+    expect(result?.truncated).toBe(true);
+    expect(result?.note).toBe(note);
+    if (typeof result?.output !== 'string') throw new Error('expected string output');
+    expect(result.output).not.toContain(note);
+    expect(readFileSync(renderedOutputPath(result.output), 'utf8')).toBe(fullOutput);
+  });
+
+  it('points at an output the tool already preserved instead of writing another one', async () => {
+    const preservedPath = join(homeDir, 'already-preserved.log');
+    await writeFile(preservedPath, 'complete log');
+    registry.register(new TestTool('preserved', {
+      result: {
+        output: `${'p'.repeat(100)}\n`.repeat(600),
+        spill: { outputPath: preservedPath, totalChars: 70_000, suffix: 'task_id: preserved-1' },
+      },
+    }));
+
+    const [result] = await execute([toolCall('call_preserved', 'preserved', {})]);
+
+    expect(result?.truncated).toBe(true);
+    if (typeof result?.output !== 'string') throw new Error('expected string output');
+    expect(renderedOutputPath(result.output)).toBe(preservedPath);
+    expect(result.output).toContain('task_id: preserved-1');
+    expect(existsSync(join(homeDir, 'sessions/workspace/session/agents/main/tasks'))).toBe(false);
+  });
+
+  it('passes results of tools with an unbounded limiter through unchanged', async () => {
     const output = `SPILL_CHUNK\n${`${'y'.repeat(100)}\n`.repeat(600)}`;
-    registry.register(new TestTool('reader', { result: { output, spillExempt: true } }));
+    registry.register(new TestTool('reader', { result: { output }, resultLimiter: unboundedResult }));
 
     const [result] = await execute([toolCall('call_reader', 'reader', {})]);
 
@@ -2598,6 +2628,7 @@ type TestToolExecuteContext = ToolExecuteContext<Record<string, unknown>, AgentT
 class TestTool implements AgentCoreTool<Record<string, unknown>> {
   readonly description = 'Test tool.';
   readonly parameters: Record<string, unknown>;
+  readonly resultLimiter: ToolResultLimiter | undefined;
   readonly calls: Array<{
     readonly origin: string;
     readonly toolCallId: string;
@@ -2613,6 +2644,7 @@ class TestTool implements AgentCoreTool<Record<string, unknown>> {
       readonly description?: string;
       readonly display?: ToolInputDisplay;
       readonly result?: AgentToolResultData;
+      readonly resultLimiter?: ToolResultLimiter;
       readonly execute?: (
         ctx: TestToolExecuteContext,
         args: Record<string, unknown>,
@@ -2620,6 +2652,7 @@ class TestTool implements AgentCoreTool<Record<string, unknown>> {
     } = {},
   ) {
     this.parameters = options.parameters ?? { type: 'object', additionalProperties: true };
+    this.resultLimiter = options.resultLimiter;
   }
 
   prepare(_context?: ToolPrepareContext<Record<string, unknown>, AgentToolContext>): ToolPreparation<AgentToolPrepared> {

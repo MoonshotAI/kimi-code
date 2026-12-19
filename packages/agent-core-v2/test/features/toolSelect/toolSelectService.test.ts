@@ -75,7 +75,6 @@ import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
 import { McpConnectionManager, type McpServerEntry } from '#/mcpCore/connection-manager';
 import { recordingTelemetry } from '../../app/telemetry/stubs';
 import { registerStateServices } from '../../state/stubs';
-import { registerToolResultTruncationServices } from '../../agent/toolResultTruncation/stubs';
 
 function runSelectTools(
   tool: SelectToolsTool,
@@ -621,7 +620,6 @@ function createExecutorHarness(): ExecutorHarness {
       reg.defineInstance(IAgentScopeContext, scope);
       reg.define(IAgentToolExecutorService, AgentToolExecutorService);
       reg.defineInstance(IAgentTaskOutputService, { open: memoryOutputStore().open } as unknown as IAgentTaskOutputService);
-      registerToolResultTruncationServices(reg);
       reg.definePartialInstance(IAgentToolDedupeService, {});
       reg.definePartialInstance(IAgentExternalHooksService, {});
       reg.define(IAgentToolResultPipelineService, AgentToolResultPipelineService);

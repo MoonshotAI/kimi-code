@@ -275,7 +275,6 @@ describe('AgentToolExecutorService native core tools', () => {
           note: '<system>wire note</system>',
           brief: 'wire brief',
           isError: false,
-          spillExempt: true,
         });
         ctx.set({ status: 'working' });
         return textToolReturn('native wire output');
@@ -296,7 +295,7 @@ describe('AgentToolExecutorService native core tools', () => {
       ['success', { status: 'working' }],
     ]);
     for (const update of updates) {
-      for (const key of ['note', 'brief', 'isError', 'spill', 'spillExempt', 'truncated']) {
+      for (const key of ['note', 'brief', 'isError', 'spill', 'truncated']) {
         expect(update.fields).not.toHaveProperty(key);
       }
     }
@@ -376,7 +375,7 @@ describe('AgentToolExecutorService native core tools', () => {
         spill: undefined,
       });
       for (const update of updates) {
-        for (const key of ['note', 'brief', 'isError', 'spill', 'spillExempt', 'truncated']) {
+        for (const key of ['note', 'brief', 'isError', 'spill', 'truncated']) {
           expect(update.fields).not.toHaveProperty(key);
         }
       }
