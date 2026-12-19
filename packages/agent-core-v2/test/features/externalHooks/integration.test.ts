@@ -85,7 +85,7 @@ import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import { openTestAgent, testkitAgentFixtures, useTestkitModel, type TestkitAgentFixtures } from '../../harness';
 import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { registerLogServices } from '../../_base/log/stubs';
-import { stubLoopHookRegistry, stubLoopWithHooks, stubToolExecutor } from '../../agent/loop/stubs';
+import { stubLoopHookRegistry, stubLoopWithHooks, stubToolExecutor, waitForPrompt } from '../../agent/loop/stubs';
 import { runStepEnding, runTurnStarting } from '@moonshot-ai/core/hook/loop/run';
 import { registerStateServices } from '../../state/stubs';
 import { registerTestAgentWireServices, stubAgentWire } from '../../wire/stubs';
@@ -2231,9 +2231,9 @@ describe('UserPromptSubmit hook during a cancelled turn start', () => {
     await loop.settled();
 
     await agent.rpc.prompt({ promptId: 'second', input: [{ type: 'text', text: 'second' }] });
-    await expect(firstLaunch).resolves.toBeUndefined();
-    await expect(loop.waitPrompt('first', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
-    await expect(loop.waitPrompt('second', 'settled')).resolves.toMatchObject({ state: 'completed' });
+    await expect(firstLaunch).resolves.toMatchObject({ id: 'first', acceptedAs: 'turn' });
+    await expect(waitForPrompt(loop, 'first', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
+    await expect(waitForPrompt(loop, 'second', 'settled')).resolves.toMatchObject({ state: 'completed' });
     await loop.settled();
 
     expect(promptSubmitHook).toHaveBeenCalledTimes(2);
@@ -2358,11 +2358,12 @@ describe('turn-boundary external hooks driven by committed core events', () => {
         hook: () => ({ type: 'blocked' as const, cause: { by: 'prompt', reason: 'blocked' } }),
       });
       try {
-        await loop.submit({
-          input: [{ type: 'text', text: 'blocked at gate' }],
-          promptId: 'gate-blocked-prompt',
+        loop.submit({
+          role: 'user',
+          content: [{ type: 'text', text: 'blocked at gate' }],
+          attributes: { promptId: 'gate-blocked-prompt', origin: { kind: 'user' } },
         });
-        await expect(loop.waitPrompt('gate-blocked-prompt', 'settled')).resolves.toMatchObject({
+        await expect(waitForPrompt(loop, 'gate-blocked-prompt', 'settled')).resolves.toMatchObject({
           state: 'blocked',
         });
       } finally {

@@ -23,6 +23,7 @@ import {
   type TestAgentContext,
   type TestkitAgentFixtures,
 } from '../../harness';
+import { waitForPrompt } from '../../agent/loop/stubs';
 
 function reminderCount(memory: IAgentLoopService): number {
   return memory.history().filter(
@@ -341,10 +342,8 @@ describe('AgentTodoService turn lifecycle (testkit engine)', () => {
       });
       try {
         await todo.replace([{ title: 'write tests', status: 'done' }]);
-        await expect(
-          loop.submit({ input: [{ type: 'text', text: 'blocked' }], promptId: 'blocked-todo' }),
-        ).resolves.toBeUndefined();
-        await expect(loop.waitPrompt('blocked-todo', 'settled')).resolves.toMatchObject({ state: 'blocked' });
+        loop.submit({ role: 'user', content: [{ type: 'text', text: 'blocked' }], attributes: { promptId: 'blocked-todo', origin: { kind: 'user' } } });
+        await expect(waitForPrompt(loop, 'blocked-todo', 'settled')).resolves.toMatchObject({ state: 'blocked' });
       } finally {
         gate.dispose();
       }

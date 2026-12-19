@@ -22,6 +22,7 @@ import {
   wireRecordPersistenceServices,
   type TestkitAgentFixtures,
 } from '../../harness';
+import { waitForPrompt } from './stubs';
 
 function indexOfRecord(records: readonly WireRecord[], type: string, from = 0): number {
   return records.findIndex((record, index) => index >= from && record.type === type);
@@ -187,8 +188,8 @@ describe('gate-blocked prompt during an active goal (testkit engine)', () => {
       hook: () => ({ type: 'blocked' as const, cause: { by: 'prompt', reason: 'blocked' } }),
     });
     try {
-      await loop.submit({ input: [{ type: 'text', text: 'blocked' }], promptId: 'blocked-goal-turn' });
-      await expect(loop.waitPrompt('blocked-goal-turn', 'settled')).resolves.toMatchObject({
+      loop.submit({ role: 'user', content: [{ type: 'text', text: 'blocked' }], attributes: { promptId: 'blocked-goal-turn', origin: { kind: 'user' } } });
+      await expect(waitForPrompt(loop, 'blocked-goal-turn', 'settled')).resolves.toMatchObject({
         state: 'blocked',
       });
     } finally {

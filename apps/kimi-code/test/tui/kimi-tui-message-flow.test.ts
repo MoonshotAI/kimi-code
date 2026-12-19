@@ -5588,6 +5588,39 @@ command = "vim"
     expect(rootStatus()).toMatchObject({ state: 'error', message: 'Policy gate: keep the logs.' });
   });
 
+  it('withdraws a prompt whose hook gate failed, shows the hook error, and goes idle when its turn ends failed', async () => {
+    const { driver, session } = await makeDriver();
+    driver.state.appState.loopLifecycleEvents = true;
+    const statusWrites = vi.spyOn(driver.state.terminal, 'setProgramStatus').mockImplementation(() => {});
+    const rootStatus = () => statusWrites.mock.calls
+      .findLast(([status]) => status.id === undefined)?.[0];
+
+    driver.handleUserInput('GATE_FAILED_PROMPT_TEXT');
+    await vi.waitFor(() => { expect(session.prompt).toHaveBeenCalledOnce(); });
+    const promptId = (session.prompt.mock.calls[0] as unknown as [unknown, { promptId: string }])[1].promptId;
+
+    const handle = (event: Event) => driver.sessionEventHandler.handleEvent(event, () => {});
+    handle({ type: 'turn.started', agentId: 'main', sessionId: 'ses-1', turnId: 5, promptId, origin: { kind: 'user' } } as Event);
+    handle({
+      type: 'turn.ended',
+      agentId: 'main',
+      sessionId: 'ses-1',
+      turnId: 5,
+      reason: 'failed',
+      error: { code: 'internal', message: 'Prompt hook failed: gate exploded', name: 'Error2', retryable: false },
+      interruptReason: 'error',
+      continuation: 'none',
+      promptIds: [promptId],
+    } as Event);
+
+    expect(driver.state.appState.streamingPhase).toBe('idle');
+    expect(driver.state.transcriptEntries.some((entry) => entry.kind === 'user')).toBe(false);
+    const transcript = stripSgr(renderTranscript(driver));
+    expect(transcript).not.toContain('GATE_FAILED_PROMPT_TEXT');
+    expect(transcript.match(/Prompt hook failed: gate exploded/g)).toHaveLength(1);
+    expect(rootStatus()).toMatchObject({ state: 'error', message: 'Prompt hook failed: gate exploded' });
+  });
+
   it('closes a blocked notification turn without a stop notice or touching the transcript', async () => {
     const { driver } = await makeDriver();
     driver.state.appState.loopLifecycleEvents = true;
@@ -5980,7 +6013,6 @@ command = "vim"
             createdAt: '2026-01-01T00:00:00.000Z',
             state: 'running',
             steered: true,
-            turnId: 1,
           });
         })),
       });

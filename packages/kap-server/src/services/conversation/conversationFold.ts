@@ -762,10 +762,10 @@ function applyUnrecordedTurnEnded(state: ConversationState, record: WireRecord, 
     : [];
   if (promptIds.length === 0) return;
   state.trailingRejectedPrompt = true;
-  if (record['reason'] !== 'blocked') return;
+  if (record['reason'] !== 'blocked' && record['reason'] !== 'failed') return;
   const turn = addTurn(state, time, 'agent', turnNumber);
   turn.prompt_ids = promptIds;
-  endTurn(state, turn, { outcome: 'failed', reason: 'blocked', error: errorInfoOf(record['error'], undefined) }, time);
+  endTurn(state, turn, turnEndOf(record['reason'], errorInfoOf(record['error'], undefined), undefined), time);
   turn.continuation = conversationContinuationSchema.safeParse(record['continuation']).data;
 }
 

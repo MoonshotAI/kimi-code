@@ -39,6 +39,7 @@ import {
 } from '../../harness';
 import { createMemoryMcpOAuthStore, startEchoHttpMcpServer } from '../../mcpCore/stubs';
 import type { Message } from '@moonshot-ai/core/llm/message';
+import { waitForPrompt } from '../../agent/loop/stubs';
 
 function toolsOf(message: Message | undefined) {
   return message?.role === 'system' ? message.tools : undefined;
@@ -317,7 +318,7 @@ describe('progressive tool disclosure end-to-end', () => {
       loop.cancel({ promptId: id });
       ready.resolve();
       await agent.restorePersisted();
-      await loop.waitPrompt(id, 'settled');
+      await waitForPrompt(loop, id, 'settled');
 
       expect(loop.promptSnapshot(id)?.state).toBe('cancelled');
       expect(model.requests('main')).toHaveLength(0);

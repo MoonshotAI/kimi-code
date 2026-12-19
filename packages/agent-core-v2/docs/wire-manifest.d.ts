@@ -708,7 +708,7 @@ interface PromptCompletedPayload {
 interface PromptSteeredPayload {
   _name: 'prompt.steered';
   agentId: string;
-  activePromptId: string;
+  activePromptId?: string;
   promptIds: string[];
   content: ContentPart[];
   steeredAt: string;

@@ -421,7 +421,7 @@ describe('model switch confirm gate', () => {
     clientApiMock.compactSession = vi.fn(async () => ({ acceptedAs: 'compact' as const, promptId: 'cmd_compact' }));
     clientApiMock.submitPrompt = vi.fn(async (_sid: string, req: { promptId: string }) => {
       order.push('submit');
-      return { promptId: req.promptId, userMessageId: req.promptId, acceptedAs: 'turn' as const, status: 'running' as const };
+      return { promptId: req.promptId, userMessageId: req.promptId, acceptedAs: 'turn' as const };
     });
     let releaseModelUpdate!: (value: Record<string, never>) => void;
     const updateSession = vi.fn(() => {
@@ -469,7 +469,6 @@ describe('model switch confirm gate', () => {
       promptId: req.promptId,
       userMessageId: req.promptId,
       acceptedAs: 'turn' as const,
-      status: 'running' as const,
     }));
 
     try {
