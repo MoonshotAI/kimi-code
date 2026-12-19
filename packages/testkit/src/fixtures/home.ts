@@ -29,7 +29,7 @@ export function shortPathOf(longPath: string): string {
 
 const SESSION_FOLDERS_LEFT_OUT = new Set(['file-history', 'presence']);
 
-const REMOVE_RETRY_BUDGET_MS = 5_000;
+export const REMOVE_RETRY_BUDGET_MS = 5_000;
 const REMOVE_RETRY_DELAY_MS = 100;
 const REMOVE_ATTEMPTS = REMOVE_RETRY_BUDGET_MS / REMOVE_RETRY_DELAY_MS + 1;
 const HELD_FILE_CODES = new Set(['EBUSY', 'EPERM', 'ENOTEMPTY', 'EMFILE', 'ENFILE']);
