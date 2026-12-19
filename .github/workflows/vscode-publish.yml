@@ -1,6 +1,13 @@
 name: Publish VS Code extension
 
 on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: 'Exact release commit on this release branch; defaults to the selected branch head'
+        required: false
+        type: string
+        default: ''
   workflow_call:
     inputs:
       sha:
@@ -25,14 +32,56 @@ jobs:
   publish:
     name: Publish VSIX to marketplaces
     runs-on: ubuntu-latest
-    if: github.repository_owner == 'MoonshotAI' && startsWith(github.ref, 'refs/heads/release/')
+    if: github.repository_owner == 'MoonshotAI'
     timeout-minutes: 90
     steps:
+      - name: Check release branch
+        id: branch
+        shell: bash
+        env:
+          RELEASE_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$RELEASE_REF" =~ ^refs/heads/release/[A-Za-z0-9._/-]+$ ]]; then
+            echo "VS Code publish requires a release/* branch, got ${RELEASE_REF}" >&2
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@v6
         with:
           ref: ${{ inputs.sha || github.sha }}
           fetch-depth: 0
+
+      - name: Resolve release commit
+        id: commit
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          REQUESTED_SHA: ${{ inputs.sha }}
+          EVENT_SHA: ${{ github.sha }}
+          RELEASE_BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          sha="${REQUESTED_SHA:-$EVENT_SHA}"
+          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo 'Release SHA must be a full commit SHA' >&2
+            exit 1
+          fi
+          if [[ ! "$RELEASE_BRANCH" =~ ^release/[A-Za-z0-9._/-]+$ ]]; then
+            echo 'Manual VS Code publish requires a release/* branch' >&2
+            exit 1
+          fi
+          git fetch --no-tags origin "+refs/heads/${RELEASE_BRANCH}:refs/remotes/origin/${RELEASE_BRANCH}"
+          if ! git merge-base --is-ancestor "$sha" "refs/remotes/origin/${RELEASE_BRANCH}"; then
+            echo "Commit $sha is not on release branch ${RELEASE_BRANCH}" >&2
+            exit 1
+          fi
+          if [ "$(git rev-parse HEAD)" != "$sha" ]; then
+            echo "Checked-out commit $(git rev-parse HEAD) does not match $sha" >&2
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
@@ -67,12 +116,10 @@ jobs:
             echo "push event has no usable before SHA ('${BEFORE_SHA}') — treating as a version change"
           fi
           if [ "${prev}" = "${version}" ]; then
-            echo "apps/vscode version unchanged in this push (${version}) — nothing to publish"
-            echo "should_publish=false" >> "$GITHUB_OUTPUT"
-            exit 0
+            echo "apps/vscode version unchanged in this push (${version}) — checking marketplaces"
+          else
+            echo "version changed ${prev:-<none>} -> ${version} — release push"
           fi
-          echo "version changed ${prev:-<none>} -> ${version} — release push"
-          echo "should_publish=true" >> "$GITHUB_OUTPUT"
 
           # 线上闸门：逐平台核验，6 个 targetPlatform 全部在线才跳过对应市场；
           # 任一平台缺失即放行给 publish 步骤幂等补齐。
@@ -87,18 +134,27 @@ jobs:
           done
           if [ -z "${ovsx_missing}" ]; then
             echo "${version} is fully on Open VSX (all 6 platforms) — publish:ovsx will be skipped"
-            echo "ovsx_published=true" >> "$GITHUB_OUTPUT"
+            ovsx_published=true
           else
             echo "Open VSX missing platform(s):${ovsx_missing} — publish:ovsx will run to backfill"
-            echo "ovsx_published=false" >> "$GITHUB_OUTPUT"
+            ovsx_published=false
           fi
+          echo "ovsx_published=${ovsx_published}" >> "$GITHUB_OUTPUT"
 
           if pnpm --filter kimi-code exec vsce show moonshot-ai.kimi-code --json \
               | node -e "const v=process.argv[1];const want=process.argv[2].split(' ');let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{const j=JSON.parse(d);const got=new Set((j.versions||[]).filter(x=>x.version===v).map(x=>x.targetPlatform||''));const missing=want.filter(p=>!got.has(p));if(missing.length){console.error('VS Marketplace missing platform(s): '+missing.join(' '));process.exit(1)}process.exit(0)})" "${version}" "${platforms}"; then
             echo "${version} is fully on VS Marketplace (all 6 platforms) — publish:vsix will be skipped"
-            echo "vsix_published=true" >> "$GITHUB_OUTPUT"
+            vsix_published=true
           else
-            echo "vsix_published=false" >> "$GITHUB_OUTPUT"
+            vsix_published=false
+          fi
+          echo "vsix_published=${vsix_published}" >> "$GITHUB_OUTPUT"
+
+          if [ "${ovsx_published}" = "true" ] && [ "${vsix_published}" = "true" ]; then
+            echo "${version} is fully published on both marketplaces — nothing to publish"
+            echo "should_publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_publish=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Check publish secrets

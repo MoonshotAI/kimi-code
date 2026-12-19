@@ -1,9 +1,6 @@
 import { createHash } from 'node:crypto';
 import { extname } from 'node:path';
 import { Readable } from 'node:stream';
-
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
-import { LifecycleScope } from '#/app/scopes';
 import { isFileId } from '#/app/file/fileService';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
@@ -201,11 +198,3 @@ async function readStream(
     signal?.removeEventListener('abort', onAbort);
   }
 }
-
-registerScopedService(
-  LifecycleScope.Session,
-  ISessionMediaStore,
-  SessionMediaStoreService,
-  ScopeActivation.OnScopeCreated,
-  'media',
-);

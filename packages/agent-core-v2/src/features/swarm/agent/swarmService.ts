@@ -1,6 +1,6 @@
 import { ref, type LiveRef } from '#/_base/di/instantiation';
 import { Service } from '#/_base/di/service';
-import { TurnEnded } from '#/agent/loop/turnOps';
+import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IEventBus } from '#/app/event/eventBus';
@@ -31,31 +31,36 @@ export class AgentSwarmService extends Service implements IAgentSwarmService {
     super();
     this.agentState.contributeState(swarmKey);
     this._register(
-      eventBus.subscribe(TurnEnded, () => {
-        if (this.shouldAutoExit) {
+      onCoreTurnLifecycle(eventBus, {
+        onEnded: () => {
+          if (!this.shouldAutoExit) return;
           this.exit();
-        }
+        },
       }),
     );
-    this._register(loop.registerToolBatchStarting((event) => {
-      if (!this.isActive) return undefined;
-      const agentSwarmCount = event.toolCalls.filter(
-        (toolCall) => toolCall.name === 'AgentSwarm',
-      ).length;
-      if (agentSwarmCount === 0 || (agentSwarmCount === 1 && event.toolCalls.length === 1)) {
-        return undefined;
-      }
-      return {
-        blocked: {
-          by: 'swarm',
-          reason: 'agent_swarm_batch',
-          message: this.toolApproval.formatDenyMessage(
-            agentSwarmCount > 1
-              ? multipleAgentSwarmDeniedMessage(event.toolCalls.length > agentSwarmCount)
-              : mixedAgentSwarmDeniedMessage(),
-          ),
-        },
-      };
+    this._register(loop.addLoopHook({
+      id: 'swarm',
+      point: 'tool.batch-starting',
+      hook: (event) => {
+        if (!this.isActive) return undefined;
+        const agentSwarmCount = event.toolCalls.filter(
+          (toolCall) => toolCall.name === 'AgentSwarm',
+        ).length;
+        if (agentSwarmCount === 0 || (agentSwarmCount === 1 && event.toolCalls.length === 1)) {
+          return undefined;
+        }
+        return {
+          blocked: {
+            by: 'swarm',
+            reason: 'agent_swarm_batch',
+            message: this.toolApproval.formatDenyMessage(
+              agentSwarmCount > 1
+                ? multipleAgentSwarmDeniedMessage(event.toolCalls.length > agentSwarmCount)
+                : mixedAgentSwarmDeniedMessage(),
+            ),
+          },
+        };
+      },
     }));
   }
 

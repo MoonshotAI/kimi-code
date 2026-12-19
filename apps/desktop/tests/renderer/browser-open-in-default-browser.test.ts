@@ -52,7 +52,6 @@ afterEach(() => {
   app?.unmount();
   app = null;
   host.remove();
-  vi.unstubAllGlobals();
 });
 
 function openButton(): HTMLButtonElement {

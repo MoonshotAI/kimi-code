@@ -135,6 +135,11 @@ export function modelKey(model: LlmModelSpec, endpoint: LlmEndpoint | undefined)
   return endpoint?.baseUrl === undefined ? model.name : `${endpoint.baseUrl}#${model.name}`;
 }
 
+export function passthroughKey(model: LlmModelSpec, endpoint: LlmEndpoint | undefined): string {
+  const baseUrl = (endpoint?.baseUrl ?? endpoint?.defaultBaseUrl)?.replace(/\/+$/, '');
+  return baseUrl === undefined || baseUrl === '' ? model.name : `${baseUrl}#${model.name}`;
+}
+
 export interface LlmProtocolBinding<TOptions = any> {
   readonly base: Protocol<TOptions>;
   readonly name?: ProtocolName;

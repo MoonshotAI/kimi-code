@@ -21,6 +21,8 @@ export const useSessionRuntimeStore = defineStore('kimi.sessionRuntime', () => {
 
   const lastTurnReasonChangeBySession = ref<Record<string, number>>({});
   const forkInFlightBySession = ref<Record<string, boolean>>({});
+  const sessionStatusSettledBySession = ref<Record<string, true>>({});
+  const unavailableModelBySession = ref<Record<string, string>>({});
 
   function runtimeFor(sessionId: string): SessionRuntime {
     let entry = runtimes.get(sessionId);
@@ -48,10 +50,11 @@ export const useSessionRuntimeStore = defineStore('kimi.sessionRuntime', () => {
     if (token !== undefined && entry?.pendingModel === token) entry.pendingModel = undefined;
   }
 
-  function dispose(sessionId: string): void {
+  function $resetSession(sessionId: string): void {
     runtimes.delete(sessionId);
     delete lastTurnReasonChangeBySession.value[sessionId];
     delete forkInFlightBySession.value[sessionId];
+    delete sessionStatusSettledBySession.value[sessionId];
   }
 
   function noteLastTurnReasonChange(sessionId: string): void {
@@ -64,11 +67,13 @@ export const useSessionRuntimeStore = defineStore('kimi.sessionRuntime', () => {
     profileWriteChainBySid,
     lastTurnReasonChangeBySession,
     forkInFlightBySession,
+    sessionStatusSettledBySession,
+    unavailableModelBySession,
     runtimeFor,
     peekRuntime,
     markModelPending,
     ackModelPending,
-    dispose,
+    $resetSession,
     noteLastTurnReasonChange,
   };
 });

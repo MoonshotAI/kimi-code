@@ -33,7 +33,6 @@ function mountKbd(
 }
 
 afterEach(() => {
-  vi.unstubAllGlobals();
   app?.unmount();
   app = undefined;
   appHost?.remove();

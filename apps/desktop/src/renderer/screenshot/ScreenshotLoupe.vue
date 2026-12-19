@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Button } from '@moonshot-ai/app-ui';
+import { Button, Link } from '@moonshot-ai/app-ui';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { LOUPE_PANEL_SIZE, LOUPE_PIXELS, LOUPE_SIZE, loupePosition, loupeScale, rgbHex, rgbaColor, sourcePixel } from './loupe';
 import { createLoupeTile, readLoupeTile, type LoupeTile } from './loupe-pixels';
@@ -181,15 +181,14 @@ onBeforeUnmount(() => {
       <div class="shot__loupe-coordinates">{{ s.position }}: {{ pixel.x }},{{ pixel.y }}</div>
       <div class="shot__loupe-color">
         <span class="shot__loupe-swatch" :style="{ backgroundColor: hex || 'transparent' }" aria-hidden="true" />
-        <Button
+        <Link
           class="shot__loupe-value"
           :class="{ 'is-rgba': format === 'rgba' }"
-          variant="text"
           size="xs"
           :disabled="colorText === ''"
           :aria-label="copied ? s.copied : s.copy"
           @click="copyColor"
-        >{{ format.toUpperCase() }}:{{ displayColor || '—' }}</Button>
+        >{{ format.toUpperCase() }}:{{ displayColor || '—' }}</Link>
       </div>
       <div class="shot__loupe-hint">{{ copied ? s.copied : s.copyHint }}</div>
       <div class="shot__loupe-hint">{{ s.switchHint }}</div>
@@ -209,7 +208,7 @@ onBeforeUnmount(() => {
 .shot__loupe-coordinates { overflow: hidden; color: var(--color-text-on-scrim); font-size: var(--text-xs); font-weight: var(--weight-medium); line-height: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .shot__loupe-color { display: flex; align-items: center; gap: var(--space-1); min-width: 0; }
 .shot__loupe-swatch { flex: 0 0 auto; width: 12px; height: 12px; border: 1px solid var(--color-text-on-scrim); background: transparent; }
-.shot__loupe-value { min-width: 0; overflow: hidden; color: var(--color-text-on-scrim); font-size: var(--text-xs); font-weight: var(--weight-medium); line-height: 16px; font-variant-numeric: tabular-nums; text-align: left; text-decoration: none; white-space: nowrap; cursor: copy; }
+.shot__loupe-value { min-width: 0; padding: 0; border: none; background: transparent; overflow: hidden; color: var(--color-text-on-scrim); font-size: var(--text-xs); font-weight: var(--weight-medium); line-height: 16px; font-variant-numeric: tabular-nums; text-align: left; text-decoration: none; white-space: nowrap; cursor: copy; }
 .shot__loupe-value:not(:disabled):hover { color: var(--color-text-on-scrim); }
 .shot__loupe-value.is-rgba { font-size: var(--ui-c2); letter-spacing: -0.2px; }
 .shot__loupe-value:disabled { cursor: default; }

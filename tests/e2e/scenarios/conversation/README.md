@@ -1,0 +1,41 @@
+# 对话的延续
+
+一段对话在各种打断之后还能接着聊，而且模型收到的上下文是对的：重启（一次、两次、回合进行到一半）、手动压缩、撤销、用上键调回旧提示、重启时还有后台任务没跑完。重点查两件事：界面上回来的是原来的对话；下一次请求里该有的都在、不该有的不在、没有重复。
+
+三类断言（契约、现状、造景）的含义见 [`tests/e2e/README.md`](../../README.md)。
+
+## 用例
+
+| 场景 | 保障什么 | 来源 | 改动须知 |
+|---|---|---|---|
+| `links-in-opposite-directions-open-the-sessions-received-by-the-model` | 在两个会话之间来回粘贴链接并跳转，核对模型收到的链接、引用标识、日志和实际打开的对话，追问不串历史 | #6424 | 契约。造景：在 GitHub 临时机器使用系统剪贴板并打开会话引用开关 |
+| `pasted-session-link-opens-the-referenced-conversation` | 复制真实会话 ID，粘贴对应链接后发送。核对引用的标题和日志路径，点击链接回到原会话再追问 | #6424 | 契约。造景：在隔离 CI 开启实验性引用会话。只覆盖复制 ID 和应用内跳转，不涉及系统协议注册 |
+| `edited-paste-replaces-the-original-text` | 粘贴长文本，打开文本块修改首尾后发送。重开后只保留修改后的完整内容 | #6424 | 契约。造景：在隔离的 CI 机器上通过剪切和粘贴键输入测试文本 |
+| `selected-reply-reaches-the-model-with-the-follow-up` | 选中回答中的一段加入输入框，模型只收到选中部分和追问。重开后历史只有一份 | #6424 | 契约。造景：对照未选中段落，核对模型输入中引用和正文顺序 |
+| `chinese-prompt-and-reply` | 中文提示原样发出，中文回复完整显示、只出现一次 | #5423，迁自 P0 journey | 契约。造景：回复分两段流式输出，内容随意 |
+| `multi-line-prompt-reaches-the-model-as-typed` | 多行提示（含空行、行首空格）原样发给模型，重启后下一次请求里也原样只出现一次 | #5981，迁自旧 Desktop journey `composer-writing` | 契约。造景：提示的具体行和回复内容随意；四个面各用自己的换行方式输入（见 `tests/e2e/AGENTS.md` 提示词一行），展开编辑框、Mod+Enter 这类输入框操作不在契约里 |
+| `continues-after-restart` | 重启后对话回到界面上，下一次请求带着之前的用户消息、回复和工具结果 | #5373 | 契约 |
+| `tools-work-after-two-restarts` | 连续重启两次后，编辑和命令照常审批、照常执行 | #5423，迁自 P0 journey | 契约 |
+| `quit-during-turn-keeps-the-prompt` | 模型回答到一半时用户退出，重开后提示还在；下一条消息里它只出现一次 | #5512 | 契约：被打断的提示只发一次 |
+| `older-session-keeps-the-summary-and-new-file-result-after-restart` | 从真实 2.9.1 会话继续，自动压缩后再读文件，重启并追问，核对旧版问答、压缩输入、摘要及新工具结果 | 延伸 #6256 的旧会话与 #6310 的压缩边界 | 用模型报告的用量跨过阈值。检查触发压缩的工具之前已有的完整结果，末尾工具在摘要输入中的占位规则由引擎测试覆盖 |
+| `compact-builds-the-next-turn-from-the-summary` | 手动压缩后重启，下一回合从摘要开始，不再带压缩前的回复 | #5423，迁自 P0 journey | 契约 |
+| `compact-after-an-mcp-server-added-a-tool` | MCP 服务刚加了工具时手动压缩不失败，下一回合从摘要开始；新工具只提醒一次 | #5582；守 #4822（老会话手动压缩必然失败，摘要被丢）、#5454 | 契约：压缩成功、提醒恰好一次。和 `cache/mcp-tool-change-keeps-the-tool-list` 分工：那边查缓存前缀，这里查压缩没被取消 |
+| `side-question-stays-out-of-the-conversation` | 用 `/btw` 问的旁路问题按到目前为止的对话回答；问题和回答不进主对话，之后的主请求里没有它们，重启后也是 | #5981，迁自旧 Desktop journey `agents-side-chat-compaction`；守侧聊内容漏进主对话和之后请求的回归 | 契约：旁路问答不进主对话和之后的主请求；旁路请求带着主对话的历史和 side-channel 提醒。ACP 排除：没有旁路问题 |
+| `undo-puts-the-prompt-back` | 撤销把提示退回输入框，下一次请求不带被撤销的回合 | #5530 | 契约：被撤销的回复不进下一次请求。撤销不回滚文件是现状，产品加了回滚就改。缓存断点声明的规矩见 `tests/e2e/AGENTS.md`。ACP 排除是协议如此 |
+| `undo-a-blocked-prompt-and-resubmit` | 一轮正常对话后提示被 `UserPromptSubmit` hook 拦截：显示拦截原因；撤销该被拦提示，提示退回输入框，之前的真实回合不受影响，原样重发正常完成 | #5831（守 #5241 / #5518）；refact-533 过渡期暂停 | 契约：被拦提示可以撤销，撤销不误删它之前的真实回合，拦截原因不进任何请求。refact-533 过渡期被拦提示不显示用户消息，`send()`/`undo()` 无从驱动，四个面全部排除；被拦提示的交互提交恢复用户消息后解除排除。ACP 排除是协议无撤销 |
+| `recalls-earlier-prompts-after-restart` | 上键按从新到旧调回之前的提示，重启后也能 | #5530 | 契约：顺序从新到旧。只在 Desktop、Web 上跑：TUI 的历史里记着重启用的 `/exit`（现状），由驱动自测覆盖；ACP 的输入归编辑器 |
+| `recalls-the-prompt-that-started-the-conversation` | 新对话的第一条提示也进输入历史，回复之后在空输入框里按上键能调回它 | 修 bug #5600（Desktop、Web 上新对话的第一条提示在会话建立之前发出，没有记进输入历史） | 契约。ACP 排除：输入框和输入历史归编辑器 |
+| `reopening-with-an-unfinished-background-task-waits-for-the-user` | 重开一个后台子 agent 还在跑的会话时，产品不自己调模型；用户再发消息时，模型只收到一次「任务已停止」的通知 | 修 bug #5583（会话关闭时后台子 agent 没停干净）；守 #4949（恢复时擅自调模型，花用户的钱）、#4836（通知重复） | 契约：用户发消息前不发请求；通知恰好一次；不出现 `[object Object]` |
+
+## 不在这里
+
+- 2.9.1 样本验证旧格式与压缩后的上下文。连续 25 回合、两次压缩再重启见 `tests/scenarios/session-lifecycle.test.ts`。400 回合的重开性能见 `tests/scenarios/perf/long-session.perf.ts`。
+- 重启、压缩、撤销对缓存前缀的影响：`cache/`。
+- 失败的回合在重启之后：`errors/`。
+- 重启之后各种工具卡片的显示：`files/file-tool-cards-survive-restart`、`shell/command-card-survives-restart`。
+- 用旧版本写的会话恢复：KAP 层的 `tests/scenarios/released-sessions.test.ts`（接着跑）和 `tests/scenarios/cold-recovery.test.ts`（冷恢复）。
+
+## 红了先看
+
+- 只在重启之后的那次请求上断言失败：多半是恢复会话时重建的历史和运行时的不一样，对比重启前后两次请求的 `texts('user')` 和 `texts('tool')`。
+- 消息出现两次：先看恢复或重发时有没有把同一条消息又追加了一次，这是要防的回归，不要放宽成 `toContain`。

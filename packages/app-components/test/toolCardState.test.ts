@@ -94,7 +94,6 @@ afterEach(() => {
   app = null;
   host.remove();
   resetKimiClientDeps();
-  vi.unstubAllGlobals();
 });
 
 describe('tool card disclosure state', () => {
@@ -212,6 +211,17 @@ describe('refactored tool cards render and interact', () => {
     host.querySelectorAll<HTMLElement>('.match-row')[0]!.click();
     expect(openFile).toHaveBeenCalledExactlyOnceWith({ path: '/repo/src/a.ts', line: 12 });
   });
+
+  it.each(['running', 'error', 'cancelled'] as const)(
+    'does not show an active goal when creation status is %s',
+    async (status) => {
+      const request = tool('go', 'CreateGoal', '{"objective":"Compare fares"}', status);
+      mountTool(GoalTool, request);
+      await settle();
+      expect(head().textContent).toContain('Compare fares');
+      expect(head().textContent).not.toContain('Active');
+    },
+  );
 
   it('GoalTool renders create, update with blank-line truncation, and budget headlines', async () => {
     mountTool(GoalTool, tool('go1', 'CreateGoal', '{"objective":"Ship v1","completionCriterion":"All tests pass"}', 'ok'), 'zh');

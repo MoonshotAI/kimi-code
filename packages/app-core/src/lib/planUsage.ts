@@ -100,6 +100,10 @@ export function isFreePlan(userLevel: number, goodsVersion?: number): boolean {
   return userLevel <= (goodsVersion === 2 ? FREE_USER_LEVEL_V2 : FREE_USER_LEVEL);
 }
 
+export function isCodeMembershipPlan(userLevel: number, goodsVersion?: number): boolean {
+  return !isFreePlan(userLevel, goodsVersion);
+}
+
 export function moneyParts(cents: number, currency: string): { symbol: string; number: string } {
   const formatted = (cents / 100).toFixed(2);
   switch (currency.toUpperCase()) {

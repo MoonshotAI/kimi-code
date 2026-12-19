@@ -3,12 +3,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DaemonApiError } from '@moonshot-ai/app-core/api';
 import type { AppSession, SessionsPage } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { createWorkspaceRig } from '../src/testing/workspaceRig';
 import { sessionsStore } from '../src/stores/sessions';
 import { sessionListStore, setSessionListHooks } from '../src/stores/sessionList';
 import { sessionViewsStore } from '../src/stores/sessionViews';
 import { workspacesStore } from '../src/stores/workspaces';
+import { usePinnedOrdering } from '../src/composables/usePinnedOrdering';
+import { useFlatSessions } from '../src/composables/useFlatSessions';
+import { useSessionViews } from '../src/composables/useSessionViews';
+import { warningsStore } from '../src/stores/warnings';
 
 
 function resetStores(): void {
@@ -28,7 +33,7 @@ function resetStores(): void {
   store.sessionsInitialCountByWorkspace = {};
   sessionsStore().setSessions([]);
   sessionsStore().setActiveSessionId(undefined);
-  sessionsStore().unpinSessions([...sessionsStore().pinnedSessionIds]);
+  sessionsStore().setPinnedSessionIds([]);
   sessionViewsStore().setFlatSessionsFrontier(null);
   sessionListStore().resetSessionList();
 }
@@ -77,29 +82,32 @@ interface SetupOptions {
   seeded?: boolean;
 }
 
+const { ensureFlatSessions, loadMoreFlatSessions, ensureSidebarFlatSessions } = useFlatSessions();
+const { flatSessionsAll, unpinnedFlatSessionsAll } = useSessionViews();
+
 function createState({ pooledIds = [], pages, seeded = true }: SetupOptions) {
   const listSessions = vi.fn();
   for (const p of pages) listSessions.mockResolvedValueOnce(p);
   listSessions.mockResolvedValue(page([], false, null));
-  initClientApi({ listSessions } as never);
+  initClientApi(createFakeKimiWebApi({ listSessions } as never));
 
   sessionsStore().setSessions(pooledIds.map((id) => ({ id })) as never);
   const listStore = sessionListStore();
   listStore.flatSessionsNextPageToken = 'tok0';
   listStore.flatSessionsSeeded = seeded;
   const pushOperationFailureMock = vi.fn();
+  vi.spyOn(warningsStore(), 'pushOperationFailure').mockImplementation(pushOperationFailureMock);
   setSessionListHooks({
     pushOperationFailure: pushOperationFailureMock,
   });
   workspacesStore().workspaces = [
     { id: 'ws1', root: '/repo/ws1', name: 'ws1', sessionCount: 0 },
   ];
-  const rawState = { sessions: [], activeSessionId: undefined };
   return {
     listSessions,
     pushOperationFailureMock,
     listStore,
-    ws: createWorkspaceRig(rawState as never, {} as never),
+    ws: createWorkspaceRig({} as never),
   };
 }
 
@@ -120,7 +128,7 @@ describe('flat list — remote-archive tombstones', () => {
     });
 
     await ws.applyRemoteSessionArchived('s_arch');
-    await sessionListStore().ensureFlatSessions();
+    await ensureFlatSessions();
 
     expect(sessionsStore().sessions.map((s) => s.id)).toEqual(['s_new']);
   });
@@ -146,7 +154,7 @@ describe('loadMoreFlatSessions — paging loop', () => {
     });
     workspacesStore().hiddenWorkspaceIds = ['ws-hidden'];
 
-    await listStore.loadMoreFlatSessions();
+    await loadMoreFlatSessions();
 
     expect(listSessions).toHaveBeenCalledTimes(3);
     expect(sessionsStore().sessions.map((s) => s.id)).toEqual(['h1', 'h2', 'v1', 'v2']);
@@ -160,7 +168,7 @@ describe('loadMoreFlatSessions — paging loop', () => {
       pages: [page([flatItem('a', { updatedAt: 500 }), flatItem('b', { updatedAt: 400 })], true, 'tok1')],
     });
 
-    await listStore.loadMoreFlatSessions();
+    await loadMoreFlatSessions();
 
     expect(listSessions).toHaveBeenCalledTimes(1);
     expect(sessionsStore().sessions).toHaveLength(2);
@@ -173,7 +181,7 @@ describe('loadMoreFlatSessions — paging loop', () => {
       pages: [page([flatItem('x', { empty: true })], false, null)],
     });
 
-    await listStore.loadMoreFlatSessions();
+    await loadMoreFlatSessions();
 
     expect(listSessions).toHaveBeenCalledTimes(1);
     expect(listStore.flatSessionsHasMore).toBe(false);
@@ -188,7 +196,7 @@ describe('loadMoreFlatSessions — paging loop', () => {
       ),
     });
 
-    await listStore.loadMoreFlatSessions();
+    await loadMoreFlatSessions();
 
     expect(listSessions).toHaveBeenCalledTimes(5);
     expect(listStore.flatSessionsNextPageToken).toBe('tok5');
@@ -203,9 +211,9 @@ describe('loadMoreFlatSessions — paging loop', () => {
         new DaemonApiError({ code: 40922, msg: 'mismatch', requestId: 'r' }),
       )
       .mockResolvedValueOnce(page([flatItem('fresh', { updatedAt: 700 })], false, null));
-    initClientApi({ listSessions } as never);
+    initClientApi(createFakeKimiWebApi({ listSessions } as never));
 
-    await listStore.loadMoreFlatSessions();
+    await loadMoreFlatSessions();
 
     expect(listSessions).toHaveBeenCalledTimes(2);
     expect(listSessions.mock.calls[1]![0].pageToken).toBeUndefined();
@@ -220,11 +228,11 @@ describe('loadMoreFlatSessions — paging loop', () => {
   it('non-mismatch failures surface via pushOperationFailure and reset the flag', async () => {
     const { pushOperationFailureMock, listStore } = createState({ pages: [] });
     const listSessions = vi.fn().mockRejectedValue(new Error('boom'));
-    initClientApi({ listSessions } as never);
+    initClientApi(createFakeKimiWebApi({ listSessions } as never));
 
-    await listStore.loadMoreFlatSessions();
+    await loadMoreFlatSessions();
 
-    expect(pushOperationFailureMock).toHaveBeenCalledWith('loadMoreFlatSessions', expect.any(Error));
+    expect(pushOperationFailureMock).toHaveBeenCalledWith('loadMoreFlatSessions', expect.any(Error), undefined, expect.anything());
     expect(listStore.flatSessionsLoadingMore).toBe(false);
   });
 
@@ -234,7 +242,7 @@ describe('loadMoreFlatSessions — paging loop', () => {
     const listSessions = vi.fn().mockImplementation(
       () => new Promise<SessionsPage>((resolve) => { resolvePage = resolve; }),
     );
-    initClientApi({ listSessions } as never);
+    initClientApi(createFakeKimiWebApi({ listSessions } as never));
 
     const first = ws.loadMoreFlatSessions();
     await ws.loadMoreFlatSessions();
@@ -250,7 +258,7 @@ describe('loadMoreFlatSessions — paging loop', () => {
     });
     listStore.flatSessionsNextPageToken = null;
 
-    await listStore.loadMoreFlatSessions();
+    await loadMoreFlatSessions();
 
     expect(listSessions).toHaveBeenCalledTimes(1);
     expect(listSessions.mock.calls[0]![0].pageToken).toBeUndefined();
@@ -273,17 +281,17 @@ describe('loadMoreFlatSessions — paging loop', () => {
       { id: 'ws-pinned', root: '/repo/ws-pinned', name: 'Pinned WS', sessionCount: 0 },
       { id: 'ws1', root: '/repo/ws1', name: 'ws1', sessionCount: 0 },
     ];
-    workspacesStore().pinWorkspace('ws-pinned');
+    usePinnedOrdering().pinWorkspace('ws-pinned');
     listStore.flatSessionsNextPageToken = null;
 
-    await listStore.ensureSidebarFlatSessions(1);
+    await ensureSidebarFlatSessions(1);
 
     expect(listSessions).toHaveBeenCalledTimes(2);
-    expect(sessionViewsStore().flatSessionsAll.map((s) => s.id)).toEqual([
+    expect(flatSessionsAll.value.map((s) => s.id)).toEqual([
       's-pinned-ws-1',
       's-unpinned-1',
     ]);
-    expect(sessionViewsStore().unpinnedFlatSessionsAll.map((s) => s.id)).toEqual(['s-unpinned-1']);
+    expect(unpinnedFlatSessionsAll.value.map((s) => s.id)).toEqual(['s-unpinned-1']);
     expect(listStore.flatSessionsHasMore).toBe(false);
   });
 });

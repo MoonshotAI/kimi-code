@@ -21,6 +21,7 @@ const DEFAULT_REDUCE_CONTEXT: ReduceContext = { t: (key) => key };
 
 export interface CompactionStatus {
   status: 'running';
+  startedAt?: number;
 }
 
 export interface KimiClientState {
@@ -241,7 +242,6 @@ export function reduceAppEvent(
 
     default: {
       const _exhaustive: never = event;
-      void _exhaustive;
       break;
     }
   }

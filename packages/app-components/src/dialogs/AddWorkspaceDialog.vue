@@ -11,7 +11,7 @@ import {
   type FsBrowseResult,
 } from '@moonshot-ai/app-core/api';
 import { basename, isWindowsPath, isWorkspacePathInput, parseWorkspacePathInput } from '@moonshot-ai/app-core/lib';
-import { Banner, Button, Checkbox, Dialog, Icon, IconButton, Input, Spinner, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
+import { Banner, Button, Checkbox, Dialog, Icon, IconButton, Input, isImeKeyEvent, Spinner, Tooltip } from '@moonshot-ai/app-ui';
 import { hostsStore } from '@moonshot-ai/app-client/stores';
 
 const { t } = useI18n();
@@ -25,6 +25,7 @@ const props = defineProps<{
   hostId?: string;
   error?: string | null;
   multiple?: boolean;
+  embedded?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -61,12 +62,6 @@ const newFolderName = ref('');
 const createError = ref('');
 const creatingFolder = ref(false);
 const newFolderInputRef = ref<InstanceType<typeof Input> | null>(null);
-const {
-  handleCompositionStart: handleCreateCompositionStart,
-  handleCompositionEnd: handleCreateCompositionEnd,
-  resetComposition: resetCreateComposition,
-  isComposingKeyEvent: isCreateComposingKeyEvent,
-} = useImeComposition();
 
 async function runSearch(query: string): Promise<void> {
   const root = currentPath.value;
@@ -228,7 +223,6 @@ function resetCreateFolder(): void {
   createOpen.value = false;
   newFolderName.value = '';
   createError.value = '';
-  resetCreateComposition();
 }
 
 function toggleCreateFolder(): void {
@@ -300,12 +294,12 @@ async function submitCreateFolder(): Promise<void> {
 }
 
 function onCreateEnter(e: KeyboardEvent): void {
-  if (isCreateComposingKeyEvent(e)) return;
+  if (isImeKeyEvent(e)) return;
   void submitCreateFolder();
 }
 
 function onCreateKeydown(e: KeyboardEvent): void {
-  if (e.key === 'Escape' && isCreateComposingKeyEvent(e)) {
+  if (e.key === 'Escape' && isImeKeyEvent(e)) {
     e.stopPropagation();
   }
 }
@@ -402,9 +396,8 @@ function handlePathAdd(): void {
   emit('add', pathTrimmed.value);
 }
 
-const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
 function onPathEnter(e: KeyboardEvent): void {
-  if (isComposingKeyEvent(e) || creatingFolder.value) return;
+  if (isImeKeyEvent(e) || creatingFolder.value) return;
   const active = visibleEntries.value[activePathIndex.value];
   if (pathEditing.value && active !== undefined) {
     if (!loading.value) openEntry(active);
@@ -413,8 +406,8 @@ function onPathEnter(e: KeyboardEvent): void {
   if (pathValid.value) handlePathAdd();
 }
 function onPathKeydown(e: KeyboardEvent): void {
-  if (e.key === 'Escape' && isComposingKeyEvent(e)) e.stopPropagation();
-  if (isComposingKeyEvent(e) || !pathEditing.value || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
+  if (e.key === 'Escape' && isImeKeyEvent(e)) e.stopPropagation();
+  if (isImeKeyEvent(e) || !pathEditing.value || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
   const count = visibleEntries.value.length;
   if (count === 0) return;
   e.preventDefault();
@@ -466,21 +459,35 @@ onUnmounted(() => {
   clearPathTimer();
   if (searchTimer) clearTimeout(searchTimer);
 });
+
+const frameAttrs = computed<Record<string, unknown>>(() => {
+  if (props.embedded) return {};
+  return {
+    open: open.value,
+    'onUpdate:open': (value: boolean) => {
+      open.value = value;
+    },
+    title: isRemote.value
+      ? (hostName.value ? t('workspace.remotePickerTitleWithHost', { device: hostName.value }) : t('workspace.remotePickerTitle'))
+      : t('workspace.addTitle'),
+    size: 'lg',
+    padded: false,
+    initialFocus: () => pathField.value?.el ?? null,
+    closeOnEsc: !creatingFolder.value,
+    closeOnOverlay: !creatingFolder.value,
+    hideClose: creatingFolder.value,
+    onClose: () => emit('close'),
+  };
+});
 </script>
 
 <template>
-  <Dialog
-    v-model:open="open"
-    :title="isRemote ? (hostName ? t('workspace.remotePickerTitleWithHost', { device: hostName }) : t('workspace.remotePickerTitle')) : t('workspace.addTitle')"
-    size="lg"
-    :padded="false"
-    :initial-focus="() => pathField?.el ?? null"
-    :close-on-esc="!creatingFolder"
-    :close-on-overlay="!creatingFolder"
-    :hide-close="creatingFolder"
-    @close="emit('close')"
+  <component
+    :is="embedded ? 'div' : Dialog"
+    v-bind="frameAttrs"
+    :class="embedded ? 'aw-embed-frame' : undefined"
   >
-    <div ref="rootEl" class="aw">
+    <div ref="rootEl" class="aw" :class="{ 'aw-embedded': embedded }">
       <div class="pathbar">
         <IconButton
           size="sm"
@@ -510,8 +517,6 @@ onUnmounted(() => {
             @focus="onPathFocus"
             @keydown.enter.stop="onPathEnter"
             @keydown="onPathKeydown"
-            @compositionstart="handleCompositionStart"
-            @compositionend="handleCompositionEnd"
           />
         </div>
         <Spinner v-if="searching" size="sm" />
@@ -526,15 +531,29 @@ onUnmounted(() => {
           <Icon name="plus" size="md" />
         </IconButton>
         <Button
-          v-if="mkdirFs"
+          v-if="!embedded && mkdirFs"
           class="new-folder-trigger"
-          variant="ghost"
+          variant="outline"
           size="xs"
           :aria-expanded="createOpen"
           :disabled="loading || !currentPath || creatingFolder"
           @click="toggleCreateFolder"
         >
           <Icon name="folder-plus" size="sm" />
+          <span>{{ t('workspace.newFolder') }}</span>
+        </Button>
+      </div>
+
+      <div v-if="embedded && mkdirFs" class="path-tools">
+        <Button
+          class="new-folder-trigger"
+          variant="outline"
+          size="md"
+          :aria-expanded="createOpen"
+          :disabled="loading || !currentPath || creatingFolder"
+          @click="toggleCreateFolder"
+        >
+          <Icon name="folder-plus" size="md" />
           <span>{{ t('workspace.newFolder') }}</span>
         </Button>
       </div>
@@ -557,21 +576,17 @@ onUnmounted(() => {
               @update:model-value="onNewFolderInput"
               @keydown.enter.stop.prevent="onCreateEnter"
               @keydown="onCreateKeydown"
-              @compositionstart="handleCreateCompositionStart"
-              @compositionend="handleCreateCompositionEnd"
             />
           </div>
           <Button
             class="new-folder-submit"
             variant="primary"
-            size="sm"
             :loading="creatingFolder"
             @click="submitCreateFolder"
           >{{ t('workspace.newFolderSubmit') }}</Button>
           <Button
             class="new-folder-cancel"
-            variant="ghost"
-            size="sm"
+            variant="secondary"
             :disabled="creatingFolder"
             @click="cancelCreateFolder"
           >{{ t('workspace.cancel') }}</Button>
@@ -642,9 +657,10 @@ onUnmounted(() => {
       <Banner v-if="error" class="add-error" variant="danger" role="alert">{{ error }}</Banner>
 
       <div class="actions">
-        <Button variant="ghost" :disabled="creatingFolder" @click="emit('close')">{{ t('workspace.cancel') }}</Button>
+        <Button v-if="!embedded" variant="secondary" :disabled="creatingFolder" @click="emit('close')">{{ t('workspace.cancel') }}</Button>
         <Tooltip v-if="showPrimaryAction" :text="primaryTooltip">
           <Button
+            class="aw-submit"
             variant="primary"
             :disabled="primaryDisabled"
             @click="submitPrimary"
@@ -652,7 +668,7 @@ onUnmounted(() => {
         </Tooltip>
       </div>
     </div>
-  </Dialog>
+  </component>
 </template>
 
 <style scoped>
@@ -801,8 +817,144 @@ onUnmounted(() => {
 }
 
 @media (max-width: 640px) {
-  .folder-row { min-height: 44px; }
+  .folder-row { min-height: 44px; gap: var(--space-2); }
+  .folder-row :deep(.ui-check) { flex: none; }
   .actions { flex-wrap: wrap; }
   .banner-row { align-items: flex-start; }
+}
+
+.aw-embed-frame {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  background: var(--color-bg);
+}
+.aw.aw-embedded {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.aw-embedded .pathbar {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4) var(--space-2);
+}
+.aw-embedded .pathbar > .ui-icon-button {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-sunken);
+}
+.aw-embedded .path-input-wrap {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.path-tools {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 var(--space-4) var(--space-2);
+}
+.path-tools .new-folder-trigger {
+  flex: none;
+  height: 34px;
+  min-height: 34px;
+  padding: 0 var(--space-3);
+  font-size: var(--text-sm);
+  line-height: 20px;
+  border-radius: var(--radius-md);
+}
+.path-tools .new-folder-trigger :deep(.ui-button__content) {
+  gap: 6px;
+}
+.aw-embedded .createbar {
+  flex: none;
+  margin: var(--space-1) var(--space-4) var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: none;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-sunken);
+}
+.aw-embedded .create-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.aw-embedded .create-input-wrap {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.aw-embedded .create-row :deep(.new-folder-submit),
+.aw-embedded .create-row :deep(.new-folder-cancel) {
+  flex: none;
+  white-space: nowrap;
+  min-width: 58px;
+  padding: 0 var(--space-3);
+}
+.aw-embedded .browse-error,
+.aw-embedded .add-error {
+  margin: var(--space-3);
+}
+.aw-embedded .folder-list {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+  padding: var(--space-2) var(--space-4) var(--space-4);
+}
+.aw-embedded .folder-row {
+  min-height: 50px;
+  padding: var(--space-1) var(--space-2);
+  gap: var(--space-3);
+}
+.aw-embedded .folder-row :deep(.ui-check) {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+}
+.aw-embedded .folder-row :deep(.ui-check__box) {
+  width: 21px;
+  height: 21px;
+  border-radius: var(--radius-md);
+  border-width: 1.5px;
+}
+.aw-embedded .folder-row :deep(.ui-check__box svg) {
+  width: 14px;
+  height: 14px;
+}
+.aw-embedded .folder-open {
+  min-height: 44px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.aw-embedded .actions {
+  flex: none;
+  display: flex;
+  justify-content: stretch;
+  padding: var(--space-3) var(--space-4) calc(var(--space-3) + var(--safe-bottom, 0px));
+  background: var(--color-bg);
+}
+.aw-embedded .actions :deep(.ui-tip) {
+  flex: 1;
+  min-width: 0;
+}
+.aw-embedded .aw-submit {
+  width: 100%;
+  min-height: 46px;
+  font-size: var(--text-base);
 }
 </style>

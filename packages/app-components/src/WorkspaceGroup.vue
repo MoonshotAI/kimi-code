@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import type { WorkspaceGroup, WorkspaceView } from '@moonshot-ai/app-core/client/types';
 import SessionRow from './SessionRow.vue';
 import { useSessionDrag, usePinnedReturnTarget } from './composables/useSessionDrag';
-import { Icon, IconButton, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, isImeKeyEvent, Tooltip } from '@moonshot-ai/app-ui';
 import { hostsStore } from '@moonshot-ai/app-client/stores';
 import { nativePath } from '@moonshot-ai/app-core/lib';
 import WorkspaceIcon from './WorkspaceIcon.vue';
@@ -110,13 +110,12 @@ function setRenameInputRef(el: Element | ComponentPublicInstance | null): void {
   props.renameInputRef.value = el instanceof HTMLInputElement ? el : null;
 }
 
-const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
 function onRenameEnter(e: KeyboardEvent): void {
-  if (isComposingKeyEvent(e)) return;
+  if (isImeKeyEvent(e)) return;
   emit('confirmRename');
 }
 function onRenameEscape(e: KeyboardEvent): void {
-  if (isComposingKeyEvent(e)) return;
+  if (isImeKeyEvent(e)) return;
   emit('cancelRename');
 }
 
@@ -190,8 +189,6 @@ function onHeaderDragStart(event: DragEvent): void {
           type="text"
           @keydown.enter="onRenameEnter"
           @keydown.esc="onRenameEscape"
-          @compositionstart="handleCompositionStart"
-          @compositionend="handleCompositionEnd"
           @blur="emit('confirmRename')"
           @click.stop
         />

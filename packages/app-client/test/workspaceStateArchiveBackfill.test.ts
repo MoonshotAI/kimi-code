@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { createWorkspaceRig } from '../src/testing/workspaceRig';
 import { sessionsStore } from '../src/stores/sessions';
@@ -24,7 +25,7 @@ function resetStores(): void {
   store.sessionsInitialCountByWorkspace = {};
   sessionsStore().setSessions([]);
   sessionsStore().setActiveSessionId(undefined);
-  sessionsStore().unpinSessions([...sessionsStore().pinnedSessionIds]);
+  sessionsStore().setPinnedSessionIds([]);
   sessionListStore().resetSessionList();
 }
 
@@ -70,45 +71,12 @@ interface SetupOptions {
 function createState({ loaded, cursor, hasMore, listSessions }: SetupOptions) {
   const archiveSessionMock = vi.fn().mockResolvedValue({ archived: true });
   const pushOperationFailureMock = vi.fn();
-  initClientApi({
+  initClientApi(createFakeKimiWebApi({
     archiveSession: archiveSessionMock,
     listSessions,
-  } as never);
+  } as never));
   sessionsStore().setSessions([...loaded] as never);
-  const rawState = {
-    get sessions() {
-      return sessionsStore().sessions;
-    },
-    set sessions(next: ReturnType<typeof makeSession>[]) {
-      sessionsStore().setSessions(next as never);
-    },
-    get doneSessions() {
-      return sessionListStore().doneSessions;
-    },
-    set doneSessions(next: ReturnType<typeof makeSession>[]) {
-      sessionListStore().doneSessions = next as never;
-    },
-    get doneSessionsSeeded() {
-      return sessionListStore().doneSessionsSeeded;
-    },
-    set doneSessionsSeeded(next: boolean) {
-      sessionListStore().doneSessionsSeeded = next;
-    },
-    get doneSessionsHasMore() {
-      return sessionListStore().doneSessionsHasMore;
-    },
-    set doneSessionsHasMore(next: boolean) {
-      sessionListStore().doneSessionsHasMore = next;
-    },
-    get doneSessionsNextPageToken() {
-      return sessionListStore().doneSessionsNextPageToken;
-    },
-    set doneSessionsNextPageToken(next: string | null) {
-      sessionListStore().doneSessionsNextPageToken = next;
-    },
-    sideChatUserMessageIdsBySession: {},
-    activeSessionId: undefined as string | undefined,
-  };
+  sessionsStore().setActiveSessionId(undefined);
   const store = workspacesStore();
   store.sessionsCursorByWorkspace = { [WS]: cursor };
   store.sessionsHasMoreByWorkspace = { [WS]: hasMore };
@@ -127,10 +95,9 @@ function createState({ loaded, cursor, hasMore, listSessions }: SetupOptions) {
     },
   });
   return {
-    rawState,
     archiveSessionMock,
     pushOperationFailureMock,
-    ws: createWorkspaceRig(rawState as never, deps as never),
+    ws: createWorkspaceRig(deps as never),
   };
 }
 
@@ -156,7 +123,7 @@ describe('archiveSession — backfill and cursor re-anchoring', () => {
     const loaded = makeSessions('s', 5);
     const page2 = makeSessions('s', 10, 5).slice(5);
     const listSessions = vi.fn().mockResolvedValue({ items: page2, hasMore: true });
-    const { rawState, ws } = createState({ loaded, cursor: 's5', hasMore: true, listSessions });
+    const { ws } = createState({ loaded, cursor: 's5', hasMore: true, listSessions });
 
     await ws.archiveSession('s2');
     await flush();
@@ -168,7 +135,7 @@ describe('archiveSession — backfill and cursor re-anchoring', () => {
       beforeId: 's5',
       hasPrompt: true,
     });
-    expect(ids(rawState.sessions)).toEqual(['s1', 's3', 's4', 's5', 's6', 's7', 's8', 's9', 's10']);
+    expect(ids(sessionsStore().sessions)).toEqual(['s1', 's3', 's4', 's5', 's6', 's7', 's8', 's9', 's10']);
     expect(workspacesStore().sessionsCursorByWorkspace[WS]).toBe('s10');
     expect(workspacesStore().sessionsHasMoreByWorkspace[WS]).toBe(true);
   });
@@ -179,7 +146,7 @@ describe('archiveSession — backfill and cursor re-anchoring', () => {
       items: [makeSession('s6', 5)],
       hasMore: false,
     });
-    const { rawState, ws } = createState({ loaded, cursor: 's5', hasMore: true, listSessions });
+    const { ws } = createState({ loaded, cursor: 's5', hasMore: true, listSessions });
 
     await ws.archiveSession('s5');
     await flush();
@@ -192,7 +159,7 @@ describe('archiveSession — backfill and cursor re-anchoring', () => {
     });
     expect(workspacesStore().sessionsCursorByWorkspace[WS]).toBe('s6');
     expect(workspacesStore().sessionsHasMoreByWorkspace[WS]).toBe(false);
-    expect(ids(rawState.sessions)).toEqual(['s1', 's2', 's3', 's4', 's6']);
+    expect(ids(sessionsStore().sessions)).toEqual(['s1', 's2', 's3', 's4', 's6']);
   });
 
   it('re-anchors an emptied workspace with a fresh first page (no before_id)', async () => {
@@ -201,7 +168,7 @@ describe('archiveSession — backfill and cursor re-anchoring', () => {
       items: [makeSession('s2', 1), makeSession('s3', 2)],
       hasMore: false,
     });
-    const { rawState, ws } = createState({ loaded, cursor: 's1', hasMore: true, listSessions });
+    const { ws } = createState({ loaded, cursor: 's1', hasMore: true, listSessions });
 
     await ws.archiveSession('s1');
     await flush();
@@ -212,7 +179,7 @@ describe('archiveSession — backfill and cursor re-anchoring', () => {
       pageSize: 5,
       hasPrompt: true,
     });
-    expect(ids(rawState.sessions)).toEqual(['s2', 's3']);
+    expect(ids(sessionsStore().sessions)).toEqual(['s2', 's3']);
     expect(workspacesStore().sessionsCursorByWorkspace[WS]).toBe('s3');
     expect(workspacesStore().sessionsHasMoreByWorkspace[WS]).toBe(false);
   });
@@ -220,19 +187,19 @@ describe('archiveSession — backfill and cursor re-anchoring', () => {
   it('does not fetch when the server has no more pages — the group just shrinks', async () => {
     const loaded = makeSessions('s', 5);
     const listSessions = vi.fn();
-    const { rawState, ws } = createState({ loaded, cursor: 's5', hasMore: false, listSessions });
+    const { ws } = createState({ loaded, cursor: 's5', hasMore: false, listSessions });
 
     await ws.archiveSession('s2');
     await flush();
 
     expect(listSessions).not.toHaveBeenCalled();
-    expect(ids(rawState.sessions)).toEqual(['s1', 's3', 's4', 's5']);
+    expect(ids(sessionsStore().sessions)).toEqual(['s1', 's3', 's4', 's5']);
   });
 
   it('stops after one attempt when the backfill fetch fails (no retry spin)', async () => {
     const loaded = makeSessions('s', 5);
     const listSessions = vi.fn().mockRejectedValue(new Error('network down'));
-    const { rawState, pushOperationFailureMock, ws } = createState({
+    const { pushOperationFailureMock, ws } = createState({
       loaded,
       cursor: 's5',
       hasMore: true,
@@ -244,13 +211,13 @@ describe('archiveSession — backfill and cursor re-anchoring', () => {
 
     expect(listSessions).toHaveBeenCalledTimes(1);
     expect(pushOperationFailureMock).toHaveBeenCalled();
-    expect(ids(rawState.sessions)).toEqual(['s1', 's3', 's4', 's5']);
+    expect(ids(sessionsStore().sessions)).toEqual(['s1', 's3', 's4', 's5']);
   });
 
   it('stops after one attempt when the emptied-workspace reload fails', async () => {
     const loaded = [makeSession('s1', 0)];
     const listSessions = vi.fn().mockRejectedValue(new Error('network down'));
-    const { rawState, pushOperationFailureMock, ws } = createState({
+    const { pushOperationFailureMock, ws } = createState({
       loaded,
       cursor: 's1',
       hasMore: true,
@@ -262,7 +229,7 @@ describe('archiveSession — backfill and cursor re-anchoring', () => {
 
     expect(listSessions).toHaveBeenCalledTimes(1);
     expect(pushOperationFailureMock).toHaveBeenCalled();
-    expect(rawState.sessions).toEqual([]);
+    expect(sessionsStore().sessions).toEqual([]);
     expect(workspacesStore().sessionsHasMoreByWorkspace[WS]).toBe(true);
   });
 
@@ -297,7 +264,7 @@ describe('archiveSession — backfill and cursor re-anchoring', () => {
           resolvers.push(resolve);
         }),
     );
-    const { rawState, ws } = createState({ loaded, cursor: 's5', hasMore: true, listSessions });
+    const { ws } = createState({ loaded, cursor: 's5', hasMore: true, listSessions });
 
     const pending = ws.loadMoreSessions(WS);
     await ws.archiveSession('s5');
@@ -316,7 +283,7 @@ describe('archiveSession — backfill and cursor re-anchoring', () => {
 
     expect(workspacesStore().sessionsCursorByWorkspace[WS]).toBe('s6');
     expect(workspacesStore().sessionsHasMoreByWorkspace[WS]).toBe(false);
-    expect(ids(rawState.sessions)).toEqual(['s1', 's2', 's3', 's4', 's6']);
+    expect(ids(sessionsStore().sessions)).toEqual(['s1', 's2', 's3', 's4', 's6']);
   });
 
   it('stops after the page budget when backfill pages are all child sessions', async () => {
@@ -330,13 +297,13 @@ describe('archiveSession — backfill and cursor re-anchoring', () => {
       const page = beforeId === 's5' ? 0 : beforeId === 'c0_4' ? 1 : 2;
       return { items: childPage(page), hasMore: true };
     });
-    const { rawState, ws } = createState({ loaded, cursor: 's5', hasMore: true, listSessions });
+    const { ws } = createState({ loaded, cursor: 's5', hasMore: true, listSessions });
 
     await ws.archiveSession('s1');
     await flush();
 
     expect(listSessions).toHaveBeenCalledTimes(3);
-    expect(ids(rawState.sessions).filter((id) => !id.startsWith('c'))).toEqual([
+    expect(ids(sessionsStore().sessions).filter((id) => !id.startsWith('c'))).toEqual([
       's2',
       's3',
       's4',
@@ -350,14 +317,14 @@ describe('archiveSession — backfill and cursor re-anchoring', () => {
       items: [makeSession('s6', 5)],
       hasMore: false,
     });
-    const { rawState, archiveSessionMock, ws } = createState({
+    const { archiveSessionMock, ws } = createState({
       loaded,
       cursor: 's5',
       hasMore: true,
       listSessions,
     });
     archiveSessionMock.mockImplementation(async () => {
-      rawState.sessions = rawState.sessions.filter((s) => s.id !== 's5');
+      sessionsStore().setSessions(sessionsStore().sessions.filter((s) => s.id !== 's5'));
       return { archived: true };
     });
 
@@ -371,7 +338,7 @@ describe('archiveSession — backfill and cursor re-anchoring', () => {
       hasPrompt: true,
     });
     expect(workspacesStore().sessionsCursorByWorkspace[WS]).toBe('s6');
-    expect(ids(rawState.sessions)).toEqual(['s1', 's2', 's3', 's4', 's6']);
+    expect(ids(sessionsStore().sessions)).toEqual(['s1', 's2', 's3', 's4', 's6']);
   });
 });
 
@@ -391,7 +358,7 @@ describe('applyRemoteSessionArchived — event.session.archived reconciliation',
       items: [makeSession('s6', 5)],
       hasMore: false,
     });
-    const { rawState, archiveSessionMock, ws } = createState({
+    const { archiveSessionMock, ws } = createState({
       loaded,
       cursor: 's5',
       hasMore: true,
@@ -402,9 +369,9 @@ describe('applyRemoteSessionArchived — event.session.archived reconciliation',
     await flush();
 
     expect(archiveSessionMock).not.toHaveBeenCalled();
-    expect(ids(rawState.sessions)).toEqual(['s1', 's3', 's4', 's5', 's6']);
-    expect(rawState.doneSessions.map((s) => s.id)).toEqual(['s2']);
-    expect(rawState.doneSessions[0]).toMatchObject({ archived: true });
+    expect(ids(sessionsStore().sessions)).toEqual(['s1', 's3', 's4', 's5', 's6']);
+    expect(sessionListStore().doneSessions.map((s) => s.id)).toEqual(['s2']);
+    expect(sessionListStore().doneSessions[0]).toMatchObject({ archived: true });
     expect(listSessions).toHaveBeenCalledTimes(1);
     expect(listSessions).toHaveBeenCalledWith({
       workspaceId: WS,
@@ -422,7 +389,7 @@ describe('applyRemoteSessionArchived — event.session.archived reconciliation',
       items: [makeSession('s6', 5)],
       hasMore: false,
     });
-    const { rawState, ws } = createState({ loaded, cursor: 's5', hasMore: true, listSessions });
+    const { ws } = createState({ loaded, cursor: 's5', hasMore: true, listSessions });
 
     await ws.applyRemoteSessionArchived('s2');
     await flush();
@@ -433,13 +400,13 @@ describe('applyRemoteSessionArchived — event.session.archived reconciliation',
       beforeId: 's5',
       hasPrompt: true,
     });
-    expect(ids(rawState.sessions)).toEqual(['s1', 's3', 's4', 's5', 's6']);
+    expect(ids(sessionsStore().sessions)).toEqual(['s1', 's3', 's4', 's5', 's6']);
   });
 
   it('is a complete no-op for a session the client never loaded (or already archived)', async () => {
     const loaded = makeSessions('s', 5);
     const listSessions = vi.fn();
-    const { rawState, archiveSessionMock, ws } = createState({
+    const { archiveSessionMock, ws } = createState({
       loaded,
       cursor: 's5',
       hasMore: true,
@@ -451,14 +418,14 @@ describe('applyRemoteSessionArchived — event.session.archived reconciliation',
 
     expect(archiveSessionMock).not.toHaveBeenCalled();
     expect(listSessions).not.toHaveBeenCalled();
-    expect(ids(rawState.sessions)).toEqual(['s1', 's2', 's3', 's4', 's5']);
-    expect(rawState.doneSessions).toEqual([]);
+    expect(ids(sessionsStore().sessions)).toEqual(['s1', 's2', 's3', 's4', 's5']);
+    expect(sessionListStore().doneSessions).toEqual([]);
   });
 
   it('is a no-op on the echo of our own archive (the pool row is already gone)', async () => {
     const loaded = makeSessions('s', 5);
     const listSessions = vi.fn().mockResolvedValue({ items: [], hasMore: false });
-    const { rawState, ws } = createState({ loaded, cursor: 's5', hasMore: true, listSessions });
+    const { ws } = createState({ loaded, cursor: 's5', hasMore: true, listSessions });
 
     await ws.archiveSession('s2');
     await flush();
@@ -468,14 +435,14 @@ describe('applyRemoteSessionArchived — event.session.archived reconciliation',
     await flush();
 
     expect(listSessions).not.toHaveBeenCalled();
-    expect(ids(rawState.sessions)).toEqual(['s1', 's3', 's4', 's5']);
-    expect(rawState.doneSessions.map((s) => s.id)).toEqual(['s2']);
+    expect(ids(sessionsStore().sessions)).toEqual(['s1', 's3', 's4', 's5']);
+    expect(sessionListStore().doneSessions.map((s) => s.id)).toEqual(['s2']);
   });
 
   it('stays silent when the POST rejects after the archive event already confirmed it', async () => {
     const loaded = makeSessions('s', 5);
     const listSessions = vi.fn().mockResolvedValue({ items: [], hasMore: false });
-    const { rawState, archiveSessionMock, pushOperationFailureMock, ws } = createState({
+    const { archiveSessionMock, pushOperationFailureMock, ws } = createState({
       loaded,
       cursor: 's5',
       hasMore: true,
@@ -490,20 +457,20 @@ describe('applyRemoteSessionArchived — event.session.archived reconciliation',
     await flush();
 
     expect(pushOperationFailureMock).not.toHaveBeenCalled();
-    expect(ids(rawState.sessions)).toEqual(['s1', 's3', 's4', 's5']);
+    expect(ids(sessionsStore().sessions)).toEqual(['s1', 's3', 's4', 's5']);
   });
 
   it('reports the failure when the row vanished for an unrelated reason without a confirmation', async () => {
     const loaded = makeSessions('s', 5);
     const listSessions = vi.fn();
-    const { rawState, archiveSessionMock, pushOperationFailureMock, ws } = createState({
+    const { archiveSessionMock, pushOperationFailureMock, ws } = createState({
       loaded,
       cursor: 's5',
       hasMore: true,
       listSessions,
     });
     archiveSessionMock.mockImplementation(async () => {
-      rawState.sessions = rawState.sessions.filter((s) => s.id !== 's2');
+      sessionsStore().setSessions(sessionsStore().sessions.filter((s) => s.id !== 's2'));
       throw new Error('network down');
     });
 
@@ -516,7 +483,7 @@ describe('applyRemoteSessionArchived — event.session.archived reconciliation',
   it('still reports the failure when the POST rejects and the row stays put', async () => {
     const loaded = makeSessions('s', 5);
     const listSessions = vi.fn();
-    const { rawState, archiveSessionMock, pushOperationFailureMock, ws } = createState({
+    const { archiveSessionMock, pushOperationFailureMock, ws } = createState({
       loaded,
       cursor: 's5',
       hasMore: true,
@@ -528,8 +495,8 @@ describe('applyRemoteSessionArchived — event.session.archived reconciliation',
     await flush();
 
     expect(pushOperationFailureMock).toHaveBeenCalled();
-    expect(ids(rawState.sessions)).toEqual(['s1', 's2', 's3', 's4', 's5']);
-    expect(rawState.doneSessions).toEqual([]);
+    expect(ids(sessionsStore().sessions)).toEqual(['s1', 's2', 's3', 's4', 's5']);
+    expect(sessionListStore().doneSessions).toEqual([]);
   });
 
   it('loadMoreSessions does not resurrect a tombstoned session fetched before the archive', async () => {
@@ -538,12 +505,12 @@ describe('applyRemoteSessionArchived — event.session.archived reconciliation',
       items: [makeSession('s6', 5), makeSession('s7', 6)],
       hasMore: false,
     });
-    const { rawState, ws } = createState({ loaded, cursor: 's5', hasMore: true, listSessions });
+    const { ws } = createState({ loaded, cursor: 's5', hasMore: true, listSessions });
 
     await ws.applyRemoteSessionArchived('s6', WS);
     await ws.loadMoreSessions(WS);
 
-    expect(ids(rawState.sessions)).toEqual(['s1', 's2', 's3', 's4', 's5', 's7']);
+    expect(ids(sessionsStore().sessions)).toEqual(['s1', 's2', 's3', 's4', 's5', 's7']);
     expect(workspacesStore().sessionsCursorByWorkspace[WS]).toBe('s7');
     expect(workspacesStore().sessionsHasMoreByWorkspace[WS]).toBe(false);
   });
@@ -554,39 +521,39 @@ describe('applyRemoteSessionArchived — event.session.archived reconciliation',
       items: [makeSession('s6', 5), makeSession('s_old', 9)],
       hasMore: true,
     });
-    const { rawState, ws } = createState({ loaded, cursor: 's5', hasMore: true, listSessions });
+    const { ws } = createState({ loaded, cursor: 's5', hasMore: true, listSessions });
 
     await ws.applyRemoteSessionArchived('s_old', WS);
     await ws.loadMoreSessions(WS);
 
     expect(workspacesStore().sessionsCursorByWorkspace[WS]).toBe('s6');
-    expect(ids(rawState.sessions)).toEqual(['s1', 's2', 's3', 's4', 's5', 's6']);
+    expect(ids(sessionsStore().sessions)).toEqual(['s1', 's2', 's3', 's4', 's5', 's6']);
   });
 
   it('lifts the tombstone on restore so a later full-list commit keeps the row', async () => {
     const loaded = makeSessions('s', 5);
     const restored = makeSession('s2', 1);
     const listSessions = vi.fn().mockResolvedValue({ items: [restored], hasMore: false });
-    const { rawState, archiveSessionMock, ws } = createState({
+    const { archiveSessionMock, ws } = createState({
       loaded,
       cursor: 's5',
       hasMore: true,
       listSessions,
     });
-    initClientApi({
+    initClientApi(createFakeKimiWebApi({
       archiveSession: archiveSessionMock,
       listSessions,
       restoreSession: vi.fn().mockResolvedValue(restored),
-    } as never);
+    } as never));
 
     await ws.applyRemoteSessionArchived('s2', WS);
     await flush();
-    expect(ids(rawState.sessions)).not.toContain('s2');
+    expect(ids(sessionsStore().sessions)).not.toContain('s2');
 
     await ws.restoreSession('s2');
     await ws.loadAllSessions();
 
-    expect(ids(rawState.sessions)).toContain('s2');
+    expect(ids(sessionsStore().sessions)).toContain('s2');
   });
 
   it('tombstones a local archive against stale page commits (backfill included)', async () => {
@@ -595,42 +562,42 @@ describe('applyRemoteSessionArchived — event.session.archived reconciliation',
       items: [makeSession('s2', 1), makeSession('s6', 5)],
       hasMore: false,
     });
-    const { rawState, ws } = createState({ loaded, cursor: 's5', hasMore: true, listSessions });
+    const { ws } = createState({ loaded, cursor: 's5', hasMore: true, listSessions });
 
     await ws.archiveSession('s2');
     await flush();
 
-    expect(ids(rawState.sessions)).toEqual(['s1', 's3', 's4', 's5', 's6']);
+    expect(ids(sessionsStore().sessions)).toEqual(['s1', 's3', 's4', 's5', 's6']);
   });
 
   it('ignores a stale archive echo when the server still shows the session restored', async () => {
     const loaded = makeSessions('s', 5);
     const restored = makeSession('s2', 1);
     const listSessions = vi.fn().mockResolvedValue({ items: [], hasMore: false });
-    const { rawState, archiveSessionMock, ws } = createState({
+    const { archiveSessionMock, ws } = createState({
       loaded,
       cursor: 's5',
       hasMore: true,
       listSessions,
     });
-    initClientApi({
+    initClientApi(createFakeKimiWebApi({
       archiveSession: archiveSessionMock,
       listSessions,
       restoreSession: vi.fn().mockResolvedValue(restored),
       getSession: vi.fn().mockResolvedValue({ ...restored, archived: false }),
-    } as never);
+    } as never));
 
     await ws.archiveSession('s2');
     await flush();
     await ws.restoreSession('s2');
-    expect(ids(rawState.sessions)).toContain('s2');
+    expect(ids(sessionsStore().sessions)).toContain('s2');
     listSessions.mockClear();
 
     const genuine = await ws.applyRemoteSessionArchived('s2', WS);
     await flush();
 
     expect(genuine).toBe(false);
-    expect(ids(rawState.sessions)).toContain('s2');
+    expect(ids(sessionsStore().sessions)).toContain('s2');
     expect(listSessions).not.toHaveBeenCalled();
   });
 
@@ -638,30 +605,30 @@ describe('applyRemoteSessionArchived — event.session.archived reconciliation',
     const loaded = makeSessions('s', 5);
     const restored = makeSession('s2', 1);
     const listSessions = vi.fn().mockResolvedValue({ items: [], hasMore: false });
-    const { rawState, archiveSessionMock, ws } = createState({
+    const { archiveSessionMock, ws } = createState({
       loaded,
       cursor: 's5',
       hasMore: true,
       listSessions,
     });
-    initClientApi({
+    initClientApi(createFakeKimiWebApi({
       archiveSession: archiveSessionMock,
       listSessions,
       restoreSession: vi.fn().mockResolvedValue(restored),
       getSession: vi.fn().mockResolvedValue({ ...restored, archived: true }),
-    } as never);
+    } as never));
 
     await ws.archiveSession('s2');
     await flush();
     await ws.restoreSession('s2');
-    expect(ids(rawState.sessions)).toContain('s2');
+    expect(ids(sessionsStore().sessions)).toContain('s2');
 
     const genuine = await ws.applyRemoteSessionArchived('s2', WS);
     await flush();
 
     expect(genuine).toBe(true);
-    expect(ids(rawState.sessions)).not.toContain('s2');
-    expect(rawState.doneSessions.map((s) => s.id)).toContain('s2');
+    expect(ids(sessionsStore().sessions)).not.toContain('s2');
+    expect(sessionListStore().doneSessions.map((s) => s.id)).toContain('s2');
   });
 
   it('does not treat a broadcast archive as confirmation for a later local archive', async () => {
@@ -693,12 +660,12 @@ describe('applyRemoteSessionArchived — event.session.archived reconciliation',
       hasMore: true,
       listSessions,
     });
-    initClientApi({
+    initClientApi(createFakeKimiWebApi({
       archiveSession: archiveSessionMock,
       listSessions,
       restoreSession: vi.fn().mockResolvedValue(restored),
       getSession: vi.fn().mockResolvedValue({ ...restored, archived: false }),
-    } as never);
+    } as never));
 
     await ws.archiveSession('s2');
     await flush();
@@ -731,26 +698,26 @@ describe('applyRemoteSessionArchived — event.session.archived reconciliation',
           })
         : Promise.resolve({ items: [], hasMore: false, nextPageToken: null, total: 0 }),
     );
-    const { rawState, archiveSessionMock, ws } = createState({
+    const { archiveSessionMock, ws } = createState({
       loaded,
       cursor: 's5',
       hasMore: true,
       listSessions,
     });
-    initClientApi({
+    initClientApi(createFakeKimiWebApi({
       archiveSession: archiveSessionMock,
       listSessions,
-    } as never);
+    } as never));
 
     const pending = ws.ensureDoneSessions();
     await ws.applyRemoteSessionArchived('s2', WS);
     await flush();
-    expect(rawState.doneSessions.map((s) => s.id)).toContain('s2');
+    expect(sessionListStore().doneSessions.map((s) => s.id)).toContain('s2');
 
     resolveDone!({ items: [], hasMore: false, nextPageToken: null, total: 0 });
     await pending;
 
-    expect(rawState.doneSessions.map((s) => s.id)).toContain('s2');
+    expect(sessionListStore().doneSessions.map((s) => s.id)).toContain('s2');
   });
 
   it('does not re-list a restored session when a stale done page commits', async () => {
@@ -774,27 +741,27 @@ describe('applyRemoteSessionArchived — event.session.archived reconciliation',
           : { items: [], hasMore: false, nextPageToken: null, total: 0 },
       ),
     );
-    const { rawState, archiveSessionMock, ws } = createState({
+    const { archiveSessionMock, ws } = createState({
       loaded,
       cursor: 's5',
       hasMore: true,
       listSessions,
     });
-    initClientApi({
+    initClientApi(createFakeKimiWebApi({
       archiveSession: archiveSessionMock,
       listSessions,
       restoreSession: vi.fn().mockResolvedValue(restored),
-    } as never);
+    } as never));
 
     await ws.applyRemoteSessionArchived('s2', WS);
     await flush();
     await ws.restoreSession('s2');
 
-    rawState.doneSessionsSeeded = true;
-    rawState.doneSessionsHasMore = true;
-    rawState.doneSessionsNextPageToken = 'tok';
+    sessionListStore().doneSessionsSeeded = true;
+    sessionListStore().doneSessionsHasMore = true;
+    sessionListStore().doneSessionsNextPageToken = 'tok';
     await ws.loadMoreDoneSessions();
 
-    expect(rawState.doneSessions.find((s) => s.id === 's2')).toBeUndefined();
+    expect(sessionListStore().doneSessions.find((s) => s.id === 's2')).toBeUndefined();
   });
 });

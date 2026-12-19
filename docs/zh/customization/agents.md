@@ -79,7 +79,9 @@ extra_agent_dirs = ["~/team-agents", ".agents/team-agents"]
 
 **Plugin 级**：已启用 plugin 在其 manifest 的 `agents` 字段中声明的目录，省略时自动采用 plugin 根下的 `agents/` 目录，见 [插件 Agent](./plugins.md#插件-agent)。Plugin Agent 优先级仅高于内置 Agent。
 
-**内置 Agent** 随 CLI 分发，优先级最低。目录中发现的文件不会仅凭同名覆盖内置 Agent；如确需替换，必须在 Frontmatter 中声明 `override: true`。通过 `--agent-file` 加载的文件视为显式启动意图，可以覆盖同名内置 Agent，优先级高于所有目录作用域，且仅对本次启动生效。
+**内置 Agent** 随 CLI 分发，优先级最低。目录中发现的文件不会仅凭同名覆盖内置 Agent；如确需替换，必须在 Frontmatter 中声明 `override: true`。通过 `--agent-file` 加载的文件视为显式启动意图，可以覆盖同名内置 Agent，优先级高于普通目录作用域，且仅对本次启动生效。
+
+此外，由管理员通过[组织受管插件](../configuration/managed-policy.md#受管插件plugins)下发的 Agent 处于最高优先级，会覆盖包括 `--agent-file` 在内的所有同名自定义 Agent。
 
 另外，`$KIMI_CODE_HOME/SYSTEM.md` 可永久覆盖默认 main agent 的系统提示词，它不参与 Agent 文件发现，优先级交互见 [SYSTEM.md 小节](#用-systemmd-覆盖-main-agent-的系统提示词)。
 
@@ -201,6 +203,8 @@ ${plugin_sections}
 ```
 
 ## 指令文件
+
+企业工作区的管理员可以下发组织级系统提示词。登录企业工作区后，Kimi Code 会在创建新会话时固化当前已获取的组织指令版本，并将同一版本应用到 main agent 及其派发的 subagent；恢复旧会话时继续使用该会话创建时的版本。组织指令优先于个人和项目指令，不需要本地配置。
 
 全局 Kimi 专属指令可放在 `$KIMI_CODE_HOME/AGENTS.md`（默认：`~/.kimi-code/AGENTS.md`）。当你用 `KIMI_CODE_HOME` 移动数据根时，这份全局指令文件也会一起移动。跨工具通用指令仍可放在真实 OS home 下的 `~/.agents/AGENTS.md`，项目级指令仍放在项目目录中，例如 `.kimi-code/AGENTS.md` 或 `AGENTS.md`。
 

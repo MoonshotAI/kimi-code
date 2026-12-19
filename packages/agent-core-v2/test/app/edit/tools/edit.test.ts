@@ -5,7 +5,6 @@ import * as posixPath from 'node:path/posix';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { PathSecurityError } from '#/tool/path-access';
 import { stubWorkspaceContext } from '../../../session/workspaceContext/stub-workspace-context';
 import { stubAgentEnvironment } from '../../../environment/stubs';
 import { DisposableStore } from '#/_base/di/lifecycle';
@@ -20,7 +19,11 @@ import { HostFsError, OsFsErrors } from '#/os/interface/hostFsErrors';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import type { Environment } from '#/environment/environment';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
-import type { ExecutableToolContext, ExecutableToolResult, ToolExecution } from '#/tool/toolContract';
+import {
+  prepareNativeTool,
+  runNativeTool,
+  type NativeToolRunResult,
+} from '../../../tools/fixtures/execute-tool';
 
 const signal = new AbortController().signal;
 const PERMISSIVE_WORKSPACE = stubWorkspaceContext('/');
@@ -83,33 +86,8 @@ function buildTool(
   return new EditTool(ix.get(IFileEditService), environment, workspace);
 }
 
-function isPromiseLike(
-  value: ToolExecution | Promise<ToolExecution>,
-): value is Promise<ToolExecution> {
-  return typeof (value as Promise<ToolExecution>).then === 'function';
-}
-
-async function execute(tool: EditTool, args: EditInput): Promise<ExecutableToolResult> {
-  let execution: ToolExecution;
-  try {
-    const resolved = tool.resolveExecution(args);
-    execution = isPromiseLike(resolved) ? await resolved : resolved;
-  } catch (error) {
-    const output =
-      error instanceof PathSecurityError
-        ? error.message
-        : `Tool "${tool.name}" failed to resolve execution: ${
-            error instanceof Error ? error.message : String(error)
-          }`;
-    return { isError: true, output };
-  }
-  if (execution.isError === true) return execution;
-  const ctx: ExecutableToolContext = {
-    turnId: 0,
-    toolCallId: 'call_edit',
-    signal,
-  };
-  return execution.execute(ctx);
+async function execute(tool: EditTool, args: EditInput): Promise<NativeToolRunResult> {
+  return runNativeTool(tool, { turnId: 0, toolCallId: 'call_edit', args, signal });
 }
 
 describe('EditTool', () => {
@@ -122,15 +100,15 @@ describe('EditTool', () => {
 
   it('exposes before/after on the file_io display so the approval panel can render a diff', async () => {
     const tool = buildTool(createSpiedEditFs().fs, createTestEnv(), PERMISSIVE_WORKSPACE);
-    const execution = await tool.resolveExecution({
+    const preparation = await prepareNativeTool(tool, {
       path: '/tmp/foo.ts',
       old_string: 'a\nb\nc',
       new_string: 'a\nB\nc',
     });
-    if (execution.isError === true) {
-      throw new TypeError('expected runnable execution');
+    if (preparation?.type !== 'execute') {
+      throw new TypeError('expected executable preparation');
     }
-    expect(execution.display).toEqual({
+    expect(preparation.prepared.display).toEqual({
       kind: 'file_io',
       operation: 'edit',
       path: '/tmp/foo.ts',
@@ -141,15 +119,15 @@ describe('EditTool', () => {
 
   it('declares readWriteFile access for the edited path', async () => {
     const tool = buildTool(createSpiedEditFs().fs, createTestEnv(), PERMISSIVE_WORKSPACE);
-    const execution = await tool.resolveExecution({
+    const preparation = await prepareNativeTool(tool, {
       path: '/tmp/foo.ts',
       old_string: 'a',
       new_string: 'b',
     });
-    if (execution.isError === true) {
-      throw new TypeError('expected runnable execution');
+    if (preparation?.type !== 'execute') {
+      throw new TypeError('expected executable preparation');
     }
-    expect(execution.accesses).toEqual([
+    expect(preparation.prepared.accesses).toEqual([
       { kind: 'file', operation: 'readwrite', path: '/tmp/foo.ts' },
     ]);
   });
@@ -581,12 +559,17 @@ describe('EditTool', () => {
     expect(writeText).toHaveBeenCalledWith('/workspace-sneaky/test.txt', 'new');
   });
 
-  it.each([true, false])('preserves UTF-8 BOM presence when editing: %s', async (hasBom) => {
+  it.each([
+    { hasBom: true, lineEndingName: 'LF', lineEnding: '\n' },
+    { hasBom: false, lineEndingName: 'LF', lineEnding: '\n' },
+    { hasBom: true, lineEndingName: 'CRLF', lineEnding: '\r\n' },
+    { hasBom: false, lineEndingName: 'CRLF', lineEnding: '\r\n' },
+  ])('preserves UTF-8 BOM presence when editing: $hasBom with $lineEndingName', async ({ hasBom, lineEnding }) => {
     const dir = await mkdtemp(join(tmpdir(), 'edit-bom-'));
     const file = join(dir, 'sample.txt');
     const bom = hasBom ? Buffer.from([0xef, 0xbb, 0xbf]) : Buffer.alloc(0);
-    const original = Buffer.concat([bom, Buffer.from('a\nb\n')]);
-    const expected = Buffer.concat([bom, Buffer.from('a\nc\n')]);
+    const original = Buffer.concat([bom, Buffer.from(`a${lineEnding}b${lineEnding}`)]);
+    const expected = Buffer.concat([bom, Buffer.from(`a${lineEnding}c${lineEnding}`)]);
     await writeFile(file, original);
     try {
       const service = new FileEditService(new HostFileSystem());

@@ -4,8 +4,6 @@ import { basename, dirname, join, resolve } from 'pathe';
 import { Disposable } from '#/_base/di/lifecycle';
 import { Emitter, type Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { parseBooleanEnv } from '#/_base/utils/env';
 import {
   IBootstrapService,
@@ -19,10 +17,9 @@ import { TOWER_FLAG_ENV, TOWER_FLAG_ID } from '#/features/tower/tower';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 
+import { BETA_MASTER_CONFIG_KEY, type ExperimentalConfig, MASTER_ENV } from './experimentalConfig';
 import {
-  BETA_MASTER_CONFIG_KEY,
   type BetaMasterSwitchState,
-  type ExperimentalConfig,
   type ExperimentalFeatureState,
   type ExperimentalFlagConfig,
   type ExperimentalFlagMap,
@@ -40,7 +37,6 @@ import {
   IFlagRegistry,
 } from './flagRegistry';
 
-export const MASTER_ENV = 'KIMI_CODE_EXPERIMENTAL_FLAG';
 export const EXPERIMENTAL_MIGRATIONS_FILENAME = 'experimental-migrations.json';
 
 const EXISTING_INSTALL_MARKERS = ['sessions', 'credentials', 'user-history'] as const;
@@ -432,11 +428,3 @@ export class FlagService extends Disposable implements IFlagService {
     };
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IFlagService,
-  FlagService,
-  ScopeActivation.OnScopeCreated,
-  'flag',
-);

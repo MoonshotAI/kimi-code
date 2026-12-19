@@ -24,7 +24,7 @@ it('marks only the requesting tab until its final request ends without changing 
         { id: 'waiting', type: 'browser', title: 'Maps', payload: { browserId: 'page-b' } },
       ],
       activeTabId: 'reading', expanded: false, visible: true, canExpand: false,
-      canOpenDiff: false, canOpenTerm: false, canOpenBrowser: true, canForkBrowser: false,
+      canOpenDiff: false, canOpenFiles: false, canOpenTerm: false, canOpenBrowser: true, canForkBrowser: false,
       browserStates: {}, canOpenBtw: false, onActivate: activated,
     });
     app.use(createI18n({ legacy: false, locale: 'en', missingWarn: false, fallbackWarn: false, messages: { en: { browser: { permissionPending: 'Waiting for website permission' } } } }));
@@ -54,7 +54,7 @@ it('marks a background tab with a pending agent upload approval', async () => {
         { id: 'waiting', type: 'browser', title: 'Upload', payload: { browserId: 'page-b' } },
       ],
       activeTabId: 'reading', expanded: false, visible: true, canExpand: false,
-      canOpenDiff: false, canOpenTerm: false, canOpenBrowser: true, canForkBrowser: false,
+      canOpenDiff: false, canOpenFiles: false, canOpenTerm: false, canOpenBrowser: true, canForkBrowser: false,
       browserStates: {}, canOpenBtw: false,
     });
     instance.use(createI18n({ legacy: false, locale: 'en', missingWarn: false, fallbackWarn: false, messages: { en: { browser: { permissionPending: 'Waiting for website permission' } } } }));

@@ -4,4 +4,4 @@
 "@moonshot-ai/kimi-code-sdk": patch
 ---
 
-Fall back to authoritative disk reads on empty workspace-scoped session index queries, self-heal malformed cursor rows during pagination, canonicalize workspace bucket and session entry paths against symlink escapes, and reject path-traversal/escaping session IDs (`session.id_invalid`) while preserving containment-safe nested session IDs.
+Reject path-traversal/escaping session IDs (`session.id_invalid`) on create, fork and createChild while preserving containment-safe nested session IDs.

@@ -17,15 +17,15 @@ scenario(
     await product.stop();
     await product.waitIdle();
     model.hold('before-the-end').release();
-    expect(model.requests('main').map((request) => request.state)).toEqual(['aborted']);
+    expect(model.requests('main').map((request) => request.state), '停止回合时，待执行编辑的模型请求被产品取消').toEqual(['aborted']);
 
     await product.send(followUp);
     await product.waitIdle();
 
     const requests = model.requests('main');
-    expect(requests.map((request) => request.state)).toEqual(['aborted', 'finished']);
-    expect(requests[1]?.firstUserText).toBe(prompt);
-    expect(requests[1]?.userTextsSinceReply.at(-1)).toBe(followUp);
+    expect(requests.map((request) => request.state), '停止后能继续提问，新请求正常完成').toEqual(['aborted', 'finished']);
+    expect(requests[1]?.firstUserText, '停止后追问仍带着原来的用户任务').toBe(prompt);
+    expect(requests[1]?.userTextsSinceReply.at(-1), '停止后的新问题成为模型收到的最新提示').toBe(followUp);
     await product.expectReply('Yes, and b.txt is untouched.');
     await workspace.expectFile('b.txt', 'old\n');
   },

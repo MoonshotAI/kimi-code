@@ -1090,10 +1090,6 @@ function agentSwarmResumeItemsFromArgs(args: Record<string, unknown>): string[] 
   return Object.keys(resumeAgentIds).map(() => RESUMED_ITEM_LABEL);
 }
 
-export function agentSwarmPartialItemsCountFromArguments(argumentsText: string): number {
-  return agentSwarmPartialItemsFromArguments(argumentsText).length;
-}
-
 function agentSwarmWorkItemsStartedFromArguments(argumentsText: string): boolean {
   return /"items"\s*:/.test(argumentsText) || /"resume_agent_ids"\s*:/.test(argumentsText);
 }

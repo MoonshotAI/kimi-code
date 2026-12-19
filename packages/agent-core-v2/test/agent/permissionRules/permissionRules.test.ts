@@ -1,23 +1,24 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { TestInstantiationService } from '#/_base/di/test';
 import { ILogService } from '#/_base/log/log';
 import { IConfigService } from '#/app/config/config';
-import { IAgentPermissionRulesService, type PermissionApprovalResultRecord, type PermissionRule } from '#/agent/permissionRules/permissionRules';
+import { IAgentPermissionRulesService, type ConfiguredPermissionRule, type PermissionApprovalResultRecord, type PermissionRule } from '#/agent/permissionRules/permissionRules';
+import { registerAppendLogStore } from '../../persistence/appendLog';
+import { stubManagedPolicyService } from '../../app/managedPolicy/stubs';
 import { AgentPermissionRulesService } from '#/agent/permissionRules/permissionRulesService';
 import { IProjectPermissionRulesService } from '#/agent/permissionRules/projectPermissionRules';
 import { ProjectPermissionRulesService } from '#/agent/permissionRules/projectPermissionRulesService';
+import { PERMISSION_SECTION, readUserPermissionRules } from '#/agent/permissionRules/configSection';
 import {
-  PERMISSION_SECTION,
   PermissionConfigSchema,
-  readUserPermissionRules,
   type PermissionConfig,
-} from '#/agent/permissionRules/configSection';
+} from '#/agent/permissionRules/permissionConfig';
 import { permissionRulesKey } from '#/agent/permissionRules/permissionRulesOps';
 import { UserConfiguredDenyPermissionPolicyService } from '#/agent/permissionPolicy/policies/user-configured-deny';
-import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
@@ -125,12 +126,13 @@ beforeEach(() => {
   disposables = new DisposableStore();
   ix = disposables.add(new TestInstantiationService());
   ix.stub(IFileSystemStorageService, new InMemoryStorageService());
-  ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+  registerAppendLogStore(ix);
   config = new InMemoryConfigStub();
   project = stubProjectRules();
   ix.stub(IConfigService, config.asService());
   ix.stub(IProjectPermissionRulesService, project.service);
   ix.stub(ILogService, stubLog());
+  ix.set(IManagedPolicyService, stubManagedPolicyService());
   ix.set(IAgentPermissionRulesService, new SyncDescriptor(AgentPermissionRulesService));
   log = ix.get(IAppendLogStore);
   registerTestAgentWire(ix, testWireScope(SCOPE, KEY), { log });
@@ -162,6 +164,7 @@ describe('AgentPermissionRulesService (wire-backed)', () => {
       new AgentStateService(),
       config.asService(),
       project.service,
+      stubManagedPolicyService(),
     );
     expect(startup.rules).toEqual([projectRule, configRule]);
     expect(new UserConfiguredDenyPermissionPolicyService(startup).evaluate({
@@ -169,8 +172,8 @@ describe('AgentPermissionRulesService (wire-backed)', () => {
       execution: {},
     } as never)).toMatchObject({ kind: 'deny' });
 
-    const userRule: PermissionRule = { decision: 'allow', scope: 'user', pattern: 'Write(**)' };
-    const otherUserRule: PermissionRule = { decision: 'ask', scope: 'user', pattern: 'Glob(**)' };
+    const userRule: ConfiguredPermissionRule = { decision: 'allow', scope: 'user', pattern: 'Write(**)' };
+    const otherUserRule: ConfiguredPermissionRule = { decision: 'ask', scope: 'user', pattern: 'Glob(**)' };
     const newProjectRule: PermissionRule = { decision: 'deny', scope: 'project', pattern: 'Bash(rm -rf *)' };
     await svc.addRules([allowRule, userRule, newProjectRule, configRule]);
 
@@ -184,17 +187,18 @@ describe('AgentPermissionRulesService (wire-backed)', () => {
       new AgentStateService(),
       config.asService(),
       project.service,
+      stubManagedPolicyService(),
     );
     await other.addRules([otherUserRule]);
     await svc.addRules([]);
     expect(config.permission?.rules).toEqual([configRule, userRule, otherUserRule]);
 
-    const memoryRule: PermissionRule = { decision: 'allow', scope: 'user', pattern: 'Read(**)' };
-    const durableRule: PermissionRule = { decision: 'deny', scope: 'user', pattern: 'Bash(curl *)' };
+    const memoryRule: ConfiguredPermissionRule = { decision: 'allow', scope: 'user', pattern: 'Read(**)' };
+    const durableRule: ConfiguredPermissionRule = { decision: 'deny', scope: 'user', pattern: 'Bash(curl *)' };
     config.memoryPermission = { rules: [memoryRule] };
     await svc.addRules([durableRule]);
     expect(config.permission?.rules).toEqual([configRule, userRule, otherUserRule, durableRule]);
-    expect(config.memoryPermission.rules).toEqual([memoryRule]);
+    expect(config.memoryPermission?.rules).toEqual([memoryRule]);
     config.memoryPermission = undefined;
 
     config.replaceError = new Error('write failed');
@@ -209,6 +213,7 @@ describe('AgentPermissionRulesService (wire-backed)', () => {
       new AgentStateService(),
       config.asService(),
       project.service,
+      stubManagedPolicyService(),
     );
     expect(restarted.rules).toEqual([
       projectRule,
@@ -280,7 +285,7 @@ describe('AgentPermissionRulesService (wire-backed)', () => {
   it('loads local trusted rules, ignores legacy user runtime scopes, and rejects remote project IO', async () => {
     const projectRule: PermissionRule = { decision: 'deny', scope: 'project', pattern: 'Bash' };
     const appendedRule: PermissionRule = { decision: 'allow', scope: 'project', pattern: 'Write' };
-    const runtimeRule: PermissionRule = { decision: 'deny', scope: 'session-runtime', pattern: 'Bash' };
+    const runtimeRule: ConfiguredPermissionRule = { decision: 'deny', scope: 'session-runtime', pattern: 'Bash' };
     const calls: string[] = [];
     let rawRules: unknown[] = [runtimeRule];
     let trusted = false;
@@ -359,7 +364,7 @@ describe('AgentPermissionRulesService (wire-backed)', () => {
       '/local/project',
     ]);
 
-    const userRule: PermissionRule = { ...runtimeRule, scope: 'user' };
+    const userRule: ConfiguredPermissionRule = { ...runtimeRule, scope: 'user' };
     config.permission = {
       rules: [runtimeRule, { ...runtimeRule, scope: 'turn-override' }, userRule],
     };
@@ -400,7 +405,7 @@ describe('AgentPermissionRulesService (wire-backed)', () => {
 
     const ix2 = disposables.add(new TestInstantiationService());
     ix2.stub(IFileSystemStorageService, new InMemoryStorageService());
-    ix2.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    registerAppendLogStore(ix2);
     const log2 = ix2.get(IAppendLogStore);
     registerTestAgentWire(ix2, testWireScope(SCOPE, 'permission-rules-replay'), {
       log: log2,

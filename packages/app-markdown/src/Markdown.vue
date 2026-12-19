@@ -1,7 +1,7 @@
 <!-- @moonshot-ai/app-markdown — Markdown.vue -->
 <script lang="ts">
 import { setCustomComponents } from 'markstream-vue';
-import MarkdownImage from './MarkdownImage.vue';
+import MarkdownImage, { MarkdownImageUrlsKey } from './MarkdownImage.vue';
 
 setCustomComponents('kimi-markdown', { image: MarkdownImage });
 </script>
@@ -12,8 +12,9 @@ import { useKimiI18n } from '@moonshot-ai/app-i18n';
 import { MarkdownRender, enableKatex, enableMermaid, languageMap } from 'markstream-vue';
 import { ensureMarkdownWorkers } from './lib/markdownWorkers';
 import { useIsDark } from '@moonshot-ai/app-core/composables';
-import { HistoryStateKey, OpenFileLinkKey, OpenLocalHtmlFileKey, OpenSidebarBrowserUrlKey, PinScrollKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
-import { classifyMentionHref, decodeSessionMention, decodeSkillMention, mentionActionLine, mentionActionPath, mentionActionSuffix, sessionMentionPath, unescapeLinkDest, unescapeRenderedLinkText } from '@moonshot-ai/app-composer/model';
+import { HistoryStateKey, OpenFileLinkKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, PinScrollKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
+import { fileUrlPath, hasDesktopBridge, isAbsoluteLocalPath } from '@moonshot-ai/app-core/lib';
+import { classifyMentionHref, decodeSessionMention, decodeSkillMention, mentionActionLine, mentionActionPath, mentionActionSuffix, unescapeLinkDest, unescapeRenderedLinkText } from '@moonshot-ai/app-composer/model';
 import { mentionHrefToPath, mentionIconSvg, truncateMentionName } from '@moonshot-ai/app-composer/features/mention';
 import { collectFilePathAliases, findFilePathLinks, isRelativeLinkCandidate, type FilePathResolution } from './lib/filePathLinks';
 import { splitFrontmatter } from './lib/frontmatter';
@@ -29,7 +30,7 @@ import { HistoryImageCacheKey } from './lib/historyImages';
 import { createMarkdownImageSizes, MarkdownImageSizesKey, pendingImageIndex, pendingImageSrc, type ImageSize } from './lib/imageSizes';
 import { copyCodeBlockFallback, copyTextToClipboard } from './lib/clipboard';
 import { markdownTableSources } from './lib/tableSource';
-import { createCodeScrollbars } from './lib/codeScrollbars';
+import { createCodeScrollbars, resolveCodeBlockViewport } from './lib/codeScrollbars';
 import { CODE_BLOCK_UNSAFE_CSS, diffWrapKeys, ensureCodeBlockToggles, ensureCodeCopyTooltip, pruneWrapKeys, toggleWrapIndex, type CodeBlockToggleLabels } from './lib/codeWrap';
 import { ensureCodeTooltip, hideCodeTooltipIfAnchorGone, hideCodeTooltipIfAnchorWithin } from './lib/codeTooltip';
 import { ensureLinkTooltip, syncLinkTooltipWithAnchor, hideLinkTooltipIfAnchorWithin } from './lib/linkTooltip';
@@ -69,11 +70,16 @@ const { t } = useKimiI18n();
 const injectedResolveImage = inject(ResolveImageKey, undefined);
 const resolveImageFn = computed(() => {
   const fn = props.resolveImage ?? injectedResolveImage;
-  return fn === undefined ? undefined : (src: string) => fn(decodeImageSrc(src));
+  return fn === undefined ? undefined : async (src: string) => {
+    const decoded = decodeImageSrc(src);
+    const resolved = await fn(decoded);
+    return resolved === decoded && decoded !== src ? fn(src) : resolved;
+  };
 });
 const openSidebarBrowserUrl = inject(OpenSidebarBrowserUrlKey, undefined);
 const resolveOpenLocalHtmlFile = inject(OpenLocalHtmlFileKey, undefined);
 const openFileLink = inject(OpenFileLinkKey, undefined);
+const resolveOpenSessionLink = inject(OpenSessionLinkKey, undefined);
 const pinScroll = inject(PinScrollKey, undefined);
 const mdRef = ref<HTMLElement | null>(null);
 const props = withDefaults(
@@ -120,9 +126,7 @@ function scrollSurfaces(): (HTMLElement | null)[] {
   const root = mdRef.value;
   if (!root) return [];
   return Array.from(historyNodes<HTMLElement>(root, '.code-block-container, .diff-pre, .table-node-wrapper, .node-content > pre[data-markstream-pre]'), (el) =>
-    el.classList.contains('code-block-container')
-      ? el.querySelector('diffs-container')?.shadowRoot?.querySelector<HTMLElement>('code[data-code]') ?? el.querySelector<HTMLElement>('pre')
-      : el,
+    el.classList.contains('code-block-container') ? resolveCodeBlockViewport(el) : el,
   );
 }
 
@@ -193,8 +197,22 @@ const allowBatchRender = computed(() => !props.streaming && !historyState);
 
 const resolvedImages = reactive(new Map<string, string>(imageKey ? imageCache?.get(imageKey, props.text) : undefined));
 const pendingImages = new Set<string>();
+const staleImages = new Set<string>();
 
 const images = computed(() => imageSources(markdownBody.value));
+
+function isDirectImage(url: string): boolean {
+  return url.startsWith('blob:') || /^data:image\/(?:png|gif|jpe?g|webp|avif|bmp);base64,/i.test(url);
+}
+
+provide(MarkdownImageUrlsKey, (token) => {
+  const index = pendingImageIndex(token);
+  if (index === null) return;
+  const original = images.value[index]?.src;
+  if (!original || !isLocalImageSrc(original)) return;
+  const url = resolvedImages.get(original);
+  if (url && isDirectImage(url)) return { url, path: localImagePath(original) };
+});
 
 function isLocalImageSrc(src: string): boolean {
   return !/^(https?:|data:|blob:)/i.test(src);
@@ -214,21 +232,24 @@ function queueImageResolution(): void {
   const epoch = imageResolutionEpoch;
   for (const { src } of images.value) {
     if (!src || !isLocalImageSrc(src)) continue;
-    if (resolvedImages.has(src) || pendingImages.has(src)) continue;
+    if (resolvedImages.has(src) && !staleImages.has(src)) continue;
+    if (pendingImages.has(src)) continue;
     pendingImages.add(src);
     resolveImage(src)
       .then((url) => {
         if (epoch !== imageResolutionEpoch) return;
         const resolved = url !== src ? url : '';
+        staleImages.delete(src);
         resolvedImages.set(src, resolved);
         if (resolved && imageKey) imageCache?.set(imageKey, props.text, resolvedImages);
       })
       .catch(() => {
         if (epoch !== imageResolutionEpoch) return;
+        staleImages.delete(src);
         resolvedImages.set(src, '');
       })
       .finally(() => {
-        pendingImages.delete(src);
+        if (epoch === imageResolutionEpoch) pendingImages.delete(src);
       });
   }
 }
@@ -237,7 +258,7 @@ let imageResolutionEpoch = 0;
 
 watch(resolveImageFn, () => {
   imageResolutionEpoch += 1;
-  resolvedImages.clear();
+  for (const src of resolvedImages.keys()) staleImages.add(src);
   pendingImages.clear();
   queueImageResolution();
 })
@@ -245,11 +266,13 @@ watch(resolveImageFn, () => {
 function rewriteImageSrcs(text: string): string {
   const resolveImage = resolveImageFn.value;
   if (!resolveImage) return text;
-  const sub = (src: string): string | null => {
+  const sub = (src: string, index: number): string | null => {
     if (!isLocalImageSrc(src)) return null;
     const resolved = resolvedImages.get(src);
-    if (resolved === undefined) return pendingImageSrc(images.value.findIndex(image => image.src === src));
-    return resolved === '' ? null : resolved;
+    if (resolved === undefined) return pendingImageSrc(index);
+    // Raw HTML bypasses the custom Markdown image node and needs its real URL.
+    if (!images.value[index]?.html && isDirectImage(resolved)) return pendingImageSrc(index);
+    return resolved || null;
   };
   return rewriteImageSources(text, images.value, sub);
 }
@@ -266,7 +289,10 @@ historyState?.set(imageSizesKey, imageSizes);
 
 function imageSourceOf(src: string): { key: string; pending: boolean } {
   const index = pendingImageIndex(src);
-  if (index !== null) return { key: images.value[index]?.src ?? src, pending: true };
+  if (index !== null) {
+    const key = images.value[index]?.src ?? src;
+    return { key, pending: !resolvedImages.has(key) };
+  }
   for (const [original, resolved] of resolvedImages) {
     if (resolved === src) return { key: original, pending: false };
   }
@@ -274,6 +300,22 @@ function imageSourceOf(src: string): { key: string; pending: boolean } {
 }
 
 provide(MarkdownImageSizesKey, createMarkdownImageSizes(imageSizes, imageSourceOf));
+
+function localImagePath(src: string): string | undefined {
+  if (!isLocalImageSrc(src)) return undefined;
+  const filePath = fileUrlPath(src);
+  if (filePath !== null) return filePath;
+  const path = decodeImageSrc(src);
+  if (path === '~' || path.startsWith('~/')) return undefined;
+  return isAbsoluteLocalPath(path) || !/^[a-z][a-z\d+.-]*:/i.test(path) ? path : undefined;
+}
+
+const openMarkdownImage = inject(OpenMarkdownImageKey, undefined);
+provide(
+  OpenMarkdownImageKey,
+  openMarkdownImage &&
+    ((payload) => openMarkdownImage({ ...payload, path: payload.path ?? localImagePath(imageSourceOf(payload.src).key) })),
+);
 
 function resolveCandidate(rawPath: string): FilePathResolution | null {
   const resolver = props.resolveFilePath;
@@ -396,8 +438,11 @@ function processMarkdownLinks(): void {
     link.removeAttribute('title');
     const pathLike = kind === 'file' || kind === 'folder';
     const skill = kind === 'skill' ? decodeSkillMention(href) : undefined;
-    const session = kind === 'session' ? decodeSessionMention(href) : null;
-    const path = skill?.path ?? (session === null ? mentionHrefToPath(href) : sessionMentionPath(session));
+    const sessionId = kind === 'session' ? decodeSessionMention(href) : null;
+    const openSession = sessionId === null || resolveOpenSessionLink?.() === undefined
+      ? undefined
+      : () => resolveOpenSessionLink?.()?.(sessionId);
+    const path = skill?.path ?? sessionId ?? mentionHrefToPath(href);
     const name = unescapeRenderedLinkText(link.textContent ?? '');
     link.classList.add('mention-pill', `mention-${kind}`);
     link.dataset.mentionKind = kind;
@@ -410,7 +455,7 @@ function processMarkdownLinks(): void {
       if (actionPath !== link.dataset.mentionPath) link.dataset.mentionActionPath = actionPath;
     }
     if (!pathLike || props.openFile) link.removeAttribute('href');
-    if (kind === 'skill' || (kind === 'file' && props.openFile)) {
+    if (kind === 'skill' || (kind === 'file' && props.openFile) || openSession !== undefined) {
       link.tabIndex = 0;
       link.setAttribute('role', 'button');
     }
@@ -442,11 +487,20 @@ function processMarkdownLinks(): void {
       }
     }
     link.addEventListener('click', (event) => {
-      if (kind !== 'skill' && !props.openFile) return;
+      if (kind !== 'skill' && !props.openFile && openSession === undefined) return;
       event.preventDefault();
       event.stopPropagation();
       if (kind === 'file') openFileTarget({ ...fileTarget, ...resolvedOpenTarget(fileTarget.path) });
+      openSession?.();
     });
+    if (openSession !== undefined) {
+      link.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) openSession();
+      });
+    }
     if (kind === 'file' && props.openFile) {
       link.addEventListener('keydown', (event) => {
         if (event.key !== 'Enter' && event.key !== ' ') return;
@@ -554,10 +608,24 @@ function codeBlockToggleLabels(): CodeBlockToggleLabels {
   };
 }
 
+const isMobileDevice = (() => {
+  if (typeof navigator === 'undefined' || hasDesktopBridge()) return false;
+  const ua = navigator.userAgent ?? '';
+  if (/iPad/i.test(ua)) return false;
+  if (/Macintosh/i.test(ua) && (navigator.maxTouchPoints ?? 0) > 1) return false;
+  if (/iPhone|iPod/i.test(ua)) return true;
+  return /Android/i.test(ua) && /Mobile/i.test(ua);
+})();
+const defaultWrapApplied = new WeakSet<Element>();
+
 function processCodeBlockToggles(): void {
   if (!mdRef.value || props.streaming) return;
   const labels = codeBlockToggleLabels();
   for (const container of mdRef.value.querySelectorAll<HTMLElement>('.code-block-container')) {
+    if (isMobileDevice && !defaultWrapApplied.has(container) && !restoredElements.has(container)) {
+      defaultWrapApplied.add(container);
+      container.classList.add('md-code-wrap');
+    }
     ensureCodeBlockToggles(container, labels);
   }
 }
@@ -579,7 +647,8 @@ interface CodePreview {
   plan: ReturnType<typeof markdownRenderPlan>;
 }
 const codePreviews = shallowRef<CodePreview[]>([]);
-const previewSources = computed(() => props.streaming ? [] : markdownFenceSources(rewriteImageSrcs(markdownBody.value)));
+const displayBody = computed(() => rewriteImageSrcs(markdownBody.value));
+const previewSources = computed(() => props.streaming ? [] : markdownFenceSources(displayBody.value));
 const previewedCode = reactive(new Set<number>());
 let nextPreviewId = 0;
 
@@ -774,7 +843,7 @@ const codeBlockProps = {
   showTooltips: false,
 };
 
-const segments = computed(() => splitDiffFences(rewriteImageSrcs(markdownBody.value)));
+const segments = computed(() => splitDiffFences(displayBody.value));
 
 type DiffRowType = 'add' | 'del' | 'hunk' | 'ctx';
 interface DiffRow {
@@ -808,10 +877,15 @@ const numberedDiffs = reactive(new Set<string>(retained?.numbers));
 const diffKeys = computed(() =>
   diffWrapKeys(segments.value.map((seg) => (seg.kind === 'diff' ? seg.code : ''))),
 );
-watch(diffKeys, (keys) => {
+watch(diffKeys, (keys, prevKeys) => {
+  if (isMobileDevice && !retained) {
+    for (const key of keys) {
+      if (!prevKeys?.includes(key)) wrappedDiffs.add(key);
+    }
+  }
   pruneWrapKeys(wrappedDiffs, keys);
   pruneWrapKeys(numberedDiffs, keys);
-});
+}, { immediate: true });
 function isDiffWrapped(i: number): boolean {
   const key = diffKeys.value[i];
   return key !== undefined && wrappedDiffs.has(key);
@@ -1739,12 +1813,13 @@ watch([() => numberedDiffs.size, segments], async () => {
 .md :deep(.image-node__img) {
   display: block;
   max-width: 100%;
+  max-height: var(--markdown-image-max-height);
   min-width: 0;
   min-height: 0;
   height: auto;
 }
 .md :deep(.image-node-container.md-image-sized .image-node__img) {
-  width: var(--md-image-width);
+  width: min(var(--md-image-width), calc(var(--markdown-image-max-height) * var(--md-image-ratio)));
   aspect-ratio: var(--md-image-ratio);
 }
 .md :deep(.image-node-container.md-image-pending .image-node__img) {

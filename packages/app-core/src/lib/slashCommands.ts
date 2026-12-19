@@ -3,12 +3,14 @@ import Fuse, { type FuseResultMatch, type IFuseOptions } from 'fuse.js';
 import { pinyin } from 'pinyin-pro';
 import { replaceWithSourceMap, sourceOffsetAfter, sourceOffsetAt, trimSpans, type SourceMappedText } from './sourceMappedText';
 
+export type SkillSourceKind = 'project' | 'global' | 'builtin' | 'plugin';
+
 export interface SlashCommand {
   name: string;
   desc: string;
   isSkill?: boolean;
   skillPath?: string;
-  sourceKind?: 'global' | 'builtin' | 'plugin';
+  sourceKind?: SkillSourceKind;
   workspaceLabel?: string;
   acceptsInput?: boolean;
   argHint?: string;
@@ -17,8 +19,6 @@ export interface SlashCommand {
 
 export const SLASH_COMMANDS: SlashCommand[] = [
   { name: '/new',        desc: 'commands.new.desc', noArgs: true },
-  { name: '/clear',      desc: 'commands.clear.desc', noArgs: true },
-  { name: '/login',      desc: 'commands.login.desc', noArgs: true },
   { name: '/plan',       desc: 'commands.plan.desc' },
   { name: '/swarm',      desc: 'commands.swarm.desc' },
   { name: '/tower',      desc: 'commands.tower.desc' },
@@ -29,7 +29,6 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { name: '/fork',       desc: 'commands.fork.desc', noArgs: true },
   { name: '/reload',     desc: 'commands.reload.desc', noArgs: true },
   { name: '/export',     desc: 'commands.export.desc', noArgs: true },
-  { name: '/status',     desc: 'commands.status.desc', noArgs: true },
 ];
 
 export const MODE_COMMANDS = {
@@ -144,7 +143,8 @@ export function skillRefMatches(skill: SkillRef, ref: SkillRef): boolean {
     (ref.path === undefined || skill.path === ref.path);
 }
 
-export function skillSourceKind(source?: string): 'global' | 'builtin' | 'plugin' | undefined {
+export function skillSourceKind(source?: string): SkillSourceKind | undefined {
+  if (source === 'project') return 'project';
   if (source === 'builtin') return 'builtin';
   if (source === 'plugin') return 'plugin';
   if (source === 'user' || source === 'extra') return 'global';
@@ -158,6 +158,15 @@ export function skillDirectoryName(workspaceDir?: string): string | undefined {
   const index = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
   const name = index === -1 ? trimmed : trimmed.slice(index + 1);
   return name.length === 0 ? workspaceDir : name;
+}
+
+export function formatSkillSourceLabel(
+  sourceKind: SkillSourceKind | undefined,
+  workspaceLabel: string | undefined,
+  t: (key: string) => string,
+): string | undefined {
+  if (sourceKind === undefined) return undefined;
+  return sourceKind === 'project' && workspaceLabel !== undefined ? workspaceLabel : t(`mention.${sourceKind}`);
 }
 
 export function skillCommandArgs(cmd: string, skillName: string, restoreText?: string): string | undefined {
@@ -187,6 +196,8 @@ export function buildSlashItems(
   }));
   return [...builtins, ...(opts?.extraBuiltins ?? []), ...skillItems];
 }
+
+export { sortSkillsForMenu } from '@moonshot-ai/kimi-code-product/skill-menu';
 
 interface DescPinyin {
   full: string;
@@ -463,12 +474,4 @@ export function filterCommandMatches(
         ? a.rank - b.rank
         : groupOrder.get(groupKey(a))! - groupOrder.get(groupKey(b))! || a.doc.index - b.doc.index,
   ).map(({ doc, ranges }) => ({ item: doc.item, ranges }));
-}
-
-export function filterCommands(
-  query: string,
-  items: SlashCommand[] = SLASH_COMMANDS,
-  resolveDesc: (item: SlashCommand) => string = (item) => item.desc,
-): SlashCommand[] {
-  return filterCommandMatches(query, items, resolveDesc).map((match) => match.item);
 }

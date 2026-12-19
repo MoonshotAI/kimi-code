@@ -7,6 +7,7 @@ import type {
   BackgroundTaskTerminatedEvent,
   CompactionCancelledEvent,
   CompactionCompletedEvent,
+  CompactionScheduleChangedEvent,
   CompactionStartedEvent,
   CronFiredEvent,
   ErrorEvent,
@@ -41,6 +42,12 @@ import {
   type SwarmModeMarkerState,
 } from '../components/messages/swarm-markers';
 import {
+  BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
+  isBusinessMembershipRevokedCode,
+} from '@moonshot-ai/kimi-code-sdk/lite';
+
+import {
+  ERROR_STATUS_PREFIX,
   OAUTH_LOGIN_REQUIRED_CODE,
   OAUTH_LOGIN_REQUIRED_STARTUP_NOTICE,
   PROMPT_HOOK_BLOCKED_TURN_STOPPED_NOTICE,
@@ -48,6 +55,7 @@ import {
   TURN_INTERRUPTED_BY_USER_NOTICE,
 } from '../constant/kimi-tui';
 import { buildGoalCompletionMessage } from '../utils/goal-completion';
+import { revokeCliBusinessMembership } from '../utils/business-membership';
 import {
   argsRecord,
   formatErrorPayload,
@@ -55,6 +63,7 @@ import {
   serializeToolResultOutput,
   stringValue,
 } from '../utils/event-payload';
+import { hasDetachableForegroundTaskFields } from '../utils/foreground-task';
 import {
   readGoalQueue,
   removeGoalQueueItem,
@@ -102,6 +111,13 @@ export interface SessionEventHost {
   state: TUIState;
   session: Session | undefined;
   aborted: boolean;
+  authFlow?: {
+    handleBusinessMembershipRevoked(
+      workspaceNameFallback?: string,
+      options?: { readonly useFallbackOnly?: boolean },
+    ): Promise<void> | void;
+    lastBusinessWorkspaceName?(): string | undefined;
+  };
   sessionEventUnsubscribe: (() => void) | undefined;
   readonly streamingUI: StreamingUIController;
   readonly programStatus?: ProgramStatusController;
@@ -116,6 +132,8 @@ export interface SessionEventHost {
   refreshPluginCommands(session?: Session): Promise<void>;
   refreshEnvironmentSlot(): Promise<void>;
   updateActivityPane(): void;
+  updateQueueDisplay?(): void;
+  drainQueueIfIdle?(): void;
   track(event: string, props?: Record<string, unknown>): void;
   recordSessionActivity(): void;
   noteCompactionFinished(): void;
@@ -134,6 +152,10 @@ export interface SessionEventHost {
   shiftQueuedMessage(): QueuedMessage | undefined;
   steerQueuedMessagesIntoRunningTurn(): void;
   acknowledgePromptQueued?(promptId: string): void;
+  acknowledgePromptSubmitted?(promptId: string): void;
+  settlePromptBeforeTurn?(promptId: string): boolean;
+  withdrawBlockedPrompt?(promptId: string): void;
+  notePromptTurnStarted?(promptId?: string): void;
   acknowledgeSteerDelivery?(input: unknown, promptIds?: readonly string[]): void;
   acknowledgeSteerTurnPrompt?(promptId: string | undefined, input: unknown, origin: unknown): void;
   acknowledgeSteerTurnStarted?(promptId?: string): void;
@@ -322,9 +344,14 @@ export class SessionEventHandler {
 
     switch (event.type) {
       case 'prompt.queued': this.host.acknowledgePromptQueued?.(event.promptId); break;
-      case 'turn.started': this.handleTurnBegin(event); break;
+      case 'prompt.submitted': this.host.acknowledgePromptSubmitted?.(event.promptId); break;
+      case 'prompt.aborted': this.handlePromptAborted(event, sendQueued); break;
+      case 'turn.started':
+        this.host.notePromptTurnStarted?.(event.promptId);
+        this.handleTurnBegin(event);
+        break;
       case 'turn.ended': this.handleTurnEnd(event, sendQueued); break;
-      case 'prompt.completed': this.handlePromptCompleted(event, sendQueued); break;
+      case 'prompt.completed': this.handlePromptCompleted(event); break;
       case 'turn.step.started': this.handleStepBegin(event); break;
       case 'turn.step.interrupted': this.handleStepInterrupted(event); break;
       case 'turn.step.completed': this.handleStepCompleted(event); break;
@@ -349,6 +376,7 @@ export class SessionEventHandler {
       case 'compaction.started': this.handleCompactionBegin(event); break;
       case 'compaction.completed': this.handleCompactionEnd(event, sendQueued); break;
       case 'compaction.blocked': break;
+      case 'compaction.schedule_changed': this.handleCompactionScheduleChanged(event, sendQueued); break;
       case 'compaction.cancelled': this.handleCompactionCancel(event, sendQueued); break;
       case 'subagent.spawned':
         this.host.surveyController.notifySubagentSpawned(event);
@@ -393,6 +421,7 @@ export class SessionEventHandler {
       this.pluginCommandTurns.set(String(event.turnId), event.origin.pluginId);
     }
     if (event.origin?.kind === 'task') {
+      this.host.streamingUI.backgroundNotificationTurnIds.add(String(event.turnId));
       this.anchorTaskNotificationTurn(event.origin.taskId, event.origin.status);
     }
     this.clearAgentSwarmProgress();
@@ -427,16 +456,34 @@ export class SessionEventHandler {
     });
   }
 
-  private handlePromptCompleted(
-    event: Extract<Event, { type: 'prompt.completed' }>,
+  private handlePromptAborted(
+    event: Extract<Event, { type: 'prompt.aborted' }>,
     sendQueued: (item: QueuedMessage) => void,
   ): void {
+    if (this.host.settlePromptBeforeTurn?.(event.promptId) !== true) return;
+    this.host.releaseSteerDelivery?.(event.promptId);
+    this.host.showStatus(TURN_INTERRUPTED_BY_USER_NOTICE, 'error');
+    this.host.streamingUI.settlePromptWithoutTurn(sendQueued);
+  }
+
+  private handlePromptCompleted(event: Extract<Event, { type: 'prompt.completed' }>): void {
     if (event.reason === 'blocked' || event.reason === 'failed') {
       this.host.releaseSteerDelivery?.(event.promptId);
     }
-    if (event.reason !== 'blocked') return;
-    this.host.programStatus?.failRequest('Turn blocked by a prompt hook');
-    this.host.streamingUI.finalizeTurn(sendQueued);
+  }
+
+  private settleUnrecordedPrompts(event: TurnEndedEvent): void {
+    const promptIds = event.promptIds;
+    for (const promptId of promptIds ?? []) this.host.withdrawBlockedPrompt?.(promptId);
+    if (event.reason === 'failed' && promptIds !== undefined && promptIds.length > 0) {
+      const message = event.error?.message ?? 'Prompt hook failed';
+      this.host.programStatus?.failRequest(message);
+      this.host.showStatus(`${ERROR_STATUS_PREFIX}${message}`, 'error');
+      return;
+    }
+    if (event.reason !== 'blocked' || promptIds?.length === 0) return;
+    this.host.programStatus?.failRequest(event.error?.message ?? 'Turn blocked by a prompt hook');
+    this.host.showStatus(PROMPT_HOOK_BLOCKED_TURN_STOPPED_NOTICE, 'error');
   }
 
   private handleTurnEnd(event: TurnEndedEvent, sendQueued: (item: QueuedMessage) => void): void {
@@ -451,9 +498,7 @@ export class SessionEventHandler {
     if (event.reason === 'failed' && event.error?.code === 'provider.filtered') {
       this.host.showStatus(PROVIDER_FILTERED_TURN_STOPPED_NOTICE, 'error');
     }
-    if (event.reason === 'blocked') {
-      this.host.showStatus(PROMPT_HOOK_BLOCKED_TURN_STOPPED_NOTICE, 'error');
-    }
+    this.settleUnrecordedPrompts(event);
     this.host.streamingUI.resetToolUi();
     this.host.streamingUI.finalizeTurn(sendQueued);
     this.host.handlePromptPredictionTurnEnded?.(event);
@@ -742,6 +787,7 @@ export class SessionEventHandler {
     if (event.fields['wait'] !== undefined && this.host.streamingUI.markWaitForRunning(event.toolCallId)) {
       this.host.steerQueuedMessagesIntoRunningTurn();
     }
+    this.syncForegroundTaskState(event);
     const tc = this.host.streamingUI.getToolComponent(event.toolCallId);
     if (tc === undefined) return;
     if (event.output !== undefined) {
@@ -752,6 +798,24 @@ export class SessionEventHandler {
     if (typeof status !== 'string' || status.length === 0 || this.toolStatuses.get(event.toolCallId) === status) return;
     this.toolStatuses.set(event.toolCallId, status);
     tc.appendProgress(status, { replace: event.fields['statusReplace'] === true });
+  }
+
+  private syncForegroundTaskState(event: ToolUpdatedEvent): void {
+    if (
+      hasDetachableForegroundTaskFields(event.fields) &&
+      event.status === 'running' &&
+      !event.detached
+    ) {
+      if (this.host.streamingUI.markForegroundTaskRunning(event.toolCallId)) {
+        this.host.updateActivityPane();
+      }
+      return;
+    }
+    if (event.detached || event.status !== 'running') {
+      if (this.host.streamingUI.clearForegroundTaskRunning(event.toolCallId)) {
+        this.host.updateActivityPane();
+      }
+    }
   }
 
   private handleToolResult(event: ToolResultEvent): void {
@@ -1054,6 +1118,19 @@ export class SessionEventHandler {
       this.host.setAppState({ isCompacting: false });
       this.host.programStatus?.failRequest(formatErrorPayload(event));
     }
+    if (
+      isBusinessMembershipRevokedCode(event.details?.['providerErrorCode']) ||
+      event.message === BUSINESS_MEMBERSHIP_REVOKED_MESSAGE
+    ) {
+      const message = revokeCliBusinessMembership(this.host, {
+        clearFallback: () => {
+          this.host.setAppState({ managedWorkspace: null });
+          this.host.programStatus?.setAuthRequired(true);
+        },
+      });
+      this.host.showError(message);
+      return;
+    }
     if (event.code === OAUTH_LOGIN_REQUIRED_CODE) {
       this.host.programStatus?.setAuthRequired(true);
       this.host.showError(OAUTH_LOGIN_REQUIRED_STARTUP_NOTICE);
@@ -1186,6 +1263,25 @@ export class SessionEventHandler {
     });
   }
 
+  private handleCompactionScheduleChanged(
+    event: CompactionScheduleChangedEvent,
+    sendQueued: (item: QueuedMessage) => void,
+  ): void {
+    const hadScheduled = this.host.state.scheduledCompaction !== undefined;
+    this.host.state.scheduledCompaction = event.promptId === undefined
+      ? undefined
+      : {
+          promptId: event.promptId,
+          ...(event.instruction === undefined ? {} : { instruction: event.instruction }),
+        };
+    this.host.updateQueueDisplay?.();
+    this.host.state.ui.requestRender();
+    if (!hadScheduled || event.promptId !== undefined) return;
+    if (this.host.state.appState.isCompacting || this.host.streamingUI.hasActiveTurn()) return;
+    this.host.streamingUI.resumeContinuation(sendQueued);
+    this.host.drainQueueIfIdle?.();
+  }
+
   private handleCompactionBegin(event: CompactionStartedEvent): void {
     this.compactionFailed = false;
     this.host.lastCompactionTrigger = event.trigger;
@@ -1228,7 +1324,7 @@ export class SessionEventHandler {
       this.host.handlePromptPredictionIdle?.();
       return;
     }
-    if (!hasActiveTurn && !this.host.state.queuedMessageDispatchPending) {
+    if (!hasActiveTurn && this.host.state.scheduledCompaction === undefined && !this.host.state.queuedMessageDispatchPending) {
       const next = this.host.shiftQueuedMessage();
       if (next !== undefined) {
         this.host.state.queuedMessageDispatchPending = true;

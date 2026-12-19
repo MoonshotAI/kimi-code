@@ -10,6 +10,7 @@ import type {
   PromptSubmission,
 } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { agentState } from './agentFrames';
 
@@ -27,7 +28,7 @@ const clientApiMock: Record<string, unknown> = {};
 
 beforeEach(() => {
   clientApiMock.getWorkspaceTrust = vi.fn(async () => ({ trusted: true }));
-  initClientApi(clientApiMock as unknown as KimiWebApi);
+  initClientApi(createFakeKimiWebApi(clientApiMock as unknown as KimiWebApi));
   setKimiClientDeps({ t: (key) => key });
 });
 
@@ -89,14 +90,11 @@ describe('useKimiWebClient session work reconnect baseline', () => {
     vi.useRealTimers();
   });
 
-  it(
-    'reconciles after replay without overwriting live events or stranding the queue',
-    { timeout: 30_000 },
-    async () => {
+  it('reconciles after replay without overwriting live events or stranding the queue', async () => {
     vi.stubGlobal('WebSocket', class {});
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../src/client/api');
-    initFreshClientApi(clientApiMock as unknown as KimiWebApi);
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as unknown as KimiWebApi));
 
     const stale = session('stale', true, true);
     const liveWork = session('live-work', false, false);
@@ -251,8 +249,11 @@ describe('useKimiWebClient session work reconnect baseline', () => {
     Object.assign(clientApiMock, api);
 
     try {
-      const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      startKimiClient();
       const client = useKimiWebClient();
+      const { useSessionViews } = await import('../src/composables/useSessionViews');
+      const { workspaceGroups, pendingBySession } = useSessionViews();
       await client.load();
       await client.selectSession(queued.id);
       expect(handlers).toBeDefined();
@@ -267,7 +268,7 @@ describe('useKimiWebClient session work reconnect baseline', () => {
         },
         { sessionId: interaction.id },
       );
-      expect(client.pendingBySession.value[interaction.id]?.approvals).toBe(1);
+      expect(pendingBySession.value[interaction.id]?.approvals).toBe(1);
       handlers!.onEvent(
         {
           type: 'approvalRequested',
@@ -287,7 +288,7 @@ describe('useKimiWebClient session work reconnect baseline', () => {
 
       await client.sendPrompt(client.createPromptEnvelope({ text: 'first' }));
       await client.sendPrompt(client.createPromptEnvelope({ text: 'follow-up' }));
-      expect(submitPrompt).toHaveBeenCalledTimes(1);
+      expect(submitPrompt).toHaveBeenCalledTimes(2);
 
       handlers!.onConnectionChange(false);
       handlers!.onConnectionChange(true);
@@ -356,15 +357,15 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       });
 
       const byId = (id: string) =>
-        client.workspaceGroups.value.flatMap((group) => group.sessions).find((item) => item.id === id);
+        workspaceGroups.value.flatMap((group) => group.sessions).find((item) => item.id === id);
       expect(byId(liveTurn.id)?.lastTurnReason).toBe('completed');
       expect(byId(stale.id)?.title).toBe('renamed-while-offline');
       expect(byId(liveTurn.id)?.title).toBe('renamed-live');
       expect(byId(interaction.id)?.pendingInteraction).toBe('none');
       expect(byId(liveInteraction.id)?.pendingInteraction).toBe('question');
-      expect(client.pendingBySession.value[interaction.id]).toBeUndefined();
-      expect(client.pendingBySession.value[liveInteraction.id]?.questions).toBe(1);
-      expect(client.pendingBySession.value[mixedInteraction.id]).toEqual({
+      expect(pendingBySession.value[interaction.id]).toBeUndefined();
+      expect(pendingBySession.value[liveInteraction.id]?.questions).toBe(1);
+      expect(pendingBySession.value[mixedInteraction.id]).toEqual({
         approvals: 1,
         questions: 1,
       });
@@ -385,7 +386,7 @@ describe('useKimiWebClient session work reconnect baseline', () => {
             .map((part) => part.text)
             .join(''),
         ),
-      ).toEqual(['first', 'new local turn', 'follow-up']);
+      ).toEqual(['first', 'follow-up', 'new local turn']);
 
       await client.selectSession(stale.id);
       const { filesStore } = await import('../src/stores/files');
@@ -457,7 +458,6 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       vi.useRealTimers();
     } finally {
       connection.close();
-      vi.unstubAllGlobals();
     }
   });
 
@@ -465,7 +465,7 @@ describe('useKimiWebClient session work reconnect baseline', () => {
     vi.stubGlobal('WebSocket', class {});
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../src/client/api');
-    initFreshClientApi(clientApiMock as unknown as KimiWebApi);
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as unknown as KimiWebApi));
 
     const target = session('side-approval', false, false);
     let handlers: KimiEventHandlers | undefined;
@@ -534,8 +534,11 @@ describe('useKimiWebClient session work reconnect baseline', () => {
     Object.assign(clientApiMock, api);
 
     try {
-      const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      startKimiClient();
       const client = useKimiWebClient();
+      const { useSessionViews } = await import('../src/composables/useSessionViews');
+      const { pendingBySession } = useSessionViews();
       await client.load();
       await client.selectSession(target.id);
       expect(handlers).toBeDefined();
@@ -563,13 +566,13 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       );
       await new Promise((resolve) => setTimeout(resolve, 150));
       await vi.waitFor(() =>
-        expect(client.pendingBySession.value[target.id]?.approvals).toBe(1),
+        expect(pendingBySession.value[target.id]?.approvals).toBe(1),
       );
 
       handlers!.onAgentState?.(target.id, 'main', agentState('running'));
 
       await vi.waitFor(() =>
-        expect(client.pendingBySession.value[target.id]?.approvals).toBe(1),
+        expect(pendingBySession.value[target.id]?.approvals).toBe(1),
       );
 
       handlers!.onEvent(
@@ -583,11 +586,10 @@ describe('useKimiWebClient session work reconnect baseline', () => {
         { sessionId: target.id },
       );
       await vi.waitFor(() =>
-        expect(client.pendingBySession.value[target.id]?.approvals ?? 0).toBe(0),
+        expect(pendingBySession.value[target.id]?.approvals ?? 0).toBe(0),
       );
     } finally {
       connection.close();
-      vi.unstubAllGlobals();
     }
   });
 
@@ -595,7 +597,7 @@ describe('useKimiWebClient session work reconnect baseline', () => {
     vi.stubGlobal('WebSocket', class {});
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../src/client/api');
-    initFreshClientApi(clientApiMock as unknown as KimiWebApi);
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as unknown as KimiWebApi));
 
     const target = session('swarm-target', false, false);
     let handlers: KimiEventHandlers | undefined;
@@ -664,7 +666,8 @@ describe('useKimiWebClient session work reconnect baseline', () => {
     Object.assign(clientApiMock, api);
 
     try {
-      const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      startKimiClient();
       const client = useKimiWebClient();
       await client.load();
       await client.selectSession(target.id);
@@ -677,7 +680,6 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       await vi.waitFor(() => expect(client.swarmMode.value).toBe(true));
     } finally {
       connection.close();
-      vi.unstubAllGlobals();
     }
   });
 
@@ -685,7 +687,7 @@ describe('useKimiWebClient session work reconnect baseline', () => {
     vi.stubGlobal('WebSocket', class {});
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../src/client/api');
-    initFreshClientApi(clientApiMock as unknown as KimiWebApi);
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as unknown as KimiWebApi));
 
     const target = session('interaction-events', false, false);
     let handlers: KimiEventHandlers | undefined;
@@ -763,10 +765,13 @@ describe('useKimiWebClient session work reconnect baseline', () => {
     });
 
     try {
-      const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      startKimiClient();
       const { notificationsStore } = await import('../src/stores/notifications');
       const notifySpy = vi.spyOn(notificationsStore(), 'maybeNotifyApproval');
       const client = useKimiWebClient();
+      const { useSessionViews } = await import('../src/composables/useSessionViews');
+      const { pendingBySession } = useSessionViews();
       await client.load();
       await client.selectSession(target.id);
       expect(handlers).toBeDefined();
@@ -782,7 +787,7 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       handlers!.onEvent({ type: 'interactionsReset', sessionId: target.id }, meta);
       requestApproval('inter-1', 'main');
       await vi.waitFor(() =>
-        expect(client.pendingBySession.value[target.id]?.approvals).toBe(1),
+        expect(pendingBySession.value[target.id]?.approvals).toBe(1),
       );
       expect(notifySpy).toHaveBeenCalledTimes(1);
       expect(notifySpy).toHaveBeenLastCalledWith(expect.objectContaining({ approvalId: 'inter-1' }));
@@ -791,7 +796,7 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       requestApproval('inter-1', 'main');
       requestApproval('inter-2', 'agent-detail-1');
       await vi.waitFor(() =>
-        expect(client.pendingBySession.value[target.id]?.approvals).toBe(2),
+        expect(pendingBySession.value[target.id]?.approvals).toBe(2),
       );
       expect(notifySpy).toHaveBeenCalledTimes(2);
       expect(notifySpy).toHaveBeenLastCalledWith(expect.objectContaining({ approvalId: 'inter-2' }));
@@ -807,16 +812,15 @@ describe('useKimiWebClient session work reconnect baseline', () => {
         meta,
       );
       await vi.waitFor(() =>
-        expect(client.pendingBySession.value[target.id]?.approvals).toBe(1),
+        expect(pendingBySession.value[target.id]?.approvals).toBe(1),
       );
 
       handlers!.onEvent({ type: 'interactionsReset', sessionId: target.id }, meta);
       await vi.waitFor(() =>
-        expect(client.pendingBySession.value[target.id]).toBeUndefined(),
+        expect(pendingBySession.value[target.id]).toBeUndefined(),
       );
     } finally {
       connection.close();
-      vi.unstubAllGlobals();
     }
   });
 
@@ -824,7 +828,7 @@ describe('useKimiWebClient session work reconnect baseline', () => {
     vi.stubGlobal('WebSocket', class {});
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../src/client/api');
-    initFreshClientApi(clientApiMock as unknown as KimiWebApi);
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as unknown as KimiWebApi));
 
     const target = session('skew-target', false, false);
     let handlers: KimiEventHandlers | undefined;
@@ -894,8 +898,11 @@ describe('useKimiWebClient session work reconnect baseline', () => {
     Object.assign(clientApiMock, api);
 
     try {
-      const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      startKimiClient();
       const client = useKimiWebClient();
+      const { useTaskActions } = await import('../src/composables/useTaskActions');
+      const { cancelTask } = useTaskActions();
       await client.load();
       await client.selectSession(target.id);
       expect(handlers).toBeDefined();
@@ -913,7 +920,7 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       const statusOf = () => client.activeAppTasks.value.find((task) => task.id === 'task-1')?.status;
       await vi.waitFor(() => expect(statusOf()).toBe('running'));
 
-      await client.cancelTask('task-1');
+      await cancelTask('task-1');
       expect(stopTask).toHaveBeenCalledExactlyOnceWith(target.id, 'main', 'task-1');
       expect(statusOf()).toBe('running');
 
@@ -921,7 +928,6 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       await vi.waitFor(() => expect(statusOf()).toBe('cancelled'));
     } finally {
       connection.close();
-      vi.unstubAllGlobals();
     }
   });
 
@@ -932,7 +938,7 @@ describe('useKimiWebClient session work reconnect baseline', () => {
     vi.stubGlobal('WebSocket', class {});
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../src/client/api');
-    initFreshClientApi(clientApiMock as unknown as KimiWebApi);
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as unknown as KimiWebApi));
 
     const target = session('aux-notify', false, false);
     let handlers: KimiEventHandlers | undefined;
@@ -1000,7 +1006,8 @@ describe('useKimiWebClient session work reconnect baseline', () => {
     Object.assign(clientApiMock, api);
 
     try {
-      const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      startKimiClient();
       const { notificationsStore } = await import('../src/stores/notifications');
       const notifySpy = vi.spyOn(notificationsStore(), 'maybeNotifyQuestion');
       const client = useKimiWebClient();
@@ -1023,7 +1030,6 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       );
     } finally {
       connection.close();
-      vi.unstubAllGlobals();
     }
   });
 
@@ -1031,7 +1037,7 @@ describe('useKimiWebClient session work reconnect baseline', () => {
     vi.stubGlobal('WebSocket', class {});
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../src/client/api');
-    initFreshClientApi(clientApiMock as unknown as KimiWebApi);
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as unknown as KimiWebApi));
 
     const target = session('btw-notify', false, false);
     let handlers: KimiEventHandlers | undefined;
@@ -1090,7 +1096,8 @@ describe('useKimiWebClient session work reconnect baseline', () => {
     Object.assign(clientApiMock, api);
 
     try {
-      const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      startKimiClient();
       const { approvalsStore } = await import('../src/stores/approvals');
       const client = useKimiWebClient();
       await client.load();
@@ -1133,7 +1140,6 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       await vi.waitFor(() => expect(approvalIds()).toEqual(['inter-main-1']));
     } finally {
       connection.close();
-      vi.unstubAllGlobals();
     }
   });
 
@@ -1150,7 +1156,7 @@ describe('useKimiWebClient session work reconnect baseline', () => {
     });
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../src/client/api');
-    initFreshClientApi(clientApiMock as unknown as KimiWebApi);
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as unknown as KimiWebApi));
 
     const target = session('tower-persist', false, false);
     let handlers: KimiEventHandlers | undefined;
@@ -1219,7 +1225,8 @@ describe('useKimiWebClient session work reconnect baseline', () => {
     Object.assign(clientApiMock, api);
 
     try {
-      const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      startKimiClient();
       const { STORAGE_KEYS } = await import('@moonshot-ai/app-core/lib');
       const client = useKimiWebClient();
       await client.load();
@@ -1239,7 +1246,6 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       expect(JSON.parse(storageData.get(STORAGE_KEYS.towerMode) ?? '{}')).toEqual({});
     } finally {
       connection.close();
-      vi.unstubAllGlobals();
     }
   });
 
@@ -1247,7 +1253,7 @@ describe('useKimiWebClient session work reconnect baseline', () => {
     vi.stubGlobal('WebSocket', class {});
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../src/client/api');
-    initFreshClientApi(clientApiMock as unknown as KimiWebApi);
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as unknown as KimiWebApi));
 
     const oldSession = session('baseline-terminal-bump-old', false, false);
     const freshSession = session('baseline-terminal-bump-fresh', false, false);
@@ -1315,7 +1321,8 @@ describe('useKimiWebClient session work reconnect baseline', () => {
     Object.assign(clientApiMock, api);
 
     try {
-      const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      startKimiClient();
       const { notificationsStore } = await import('../src/stores/notifications');
       const notifySpy = vi.spyOn(notificationsStore(), 'maybeNotifyCompletion');
       const client = useKimiWebClient();
@@ -1331,7 +1338,6 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       expect(notifySpy).not.toHaveBeenCalled();
     } finally {
       connection.close();
-      vi.unstubAllGlobals();
     }
   });
 

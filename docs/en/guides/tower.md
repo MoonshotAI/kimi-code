@@ -90,6 +90,7 @@ You do not need to understand the worker communication protocol to monitor and i
 - **Redirect work:** while Tower is active, send a normal message to add constraints, change priorities, or request a summary. After Tower relays a message to a worker, the worker sees it on the next step without interrupting the current tool call.
 - **Inspect or stop an agent:** open `/tasks` to view background agent progress and output, and stop one if needed. For a worker or reviewer you stop deliberately, Tower does not resume, reassign, or replace it unless you say otherwise.
 - **Change the base:** run `/tower <base-branch>` again. Tower re-evaluates existing missions against the new base, and only stale branches need a rebase. The main checkout must be on the recorded base before merging.
+- **Provider overload vs. quota exhaustion:** when an inbox wake fails, Tower distinguishes provider-side transient failures from model quota exhaustion, and neither counts toward the consecutive no-progress wake limit. **Provider overload or transient failures** (such as 529 overload, non-quota HTTP 429 rate limits, 5xx errors, or connection timeouts) pause wakes briefly and retry automatically: after the provider's suggested wait time, or with exponential backoff from 1 minute up to 15 minutes. **Model quota exhaustion** retries on a longer schedule: after the provider's suggested wait time, or with exponential backoff from 15 minutes up to 2 hours.
 
 Each workspace can have only one tower coordinator. If another session is already using Tower for this project, the current session cannot enable it. Close Tower in the original session first.
 
@@ -117,16 +118,16 @@ After Kimi Code restarts, if another session takes over the current project, the
 
 Tower is mutually exclusive with Goal, Plan, and swarm modes. Entering Tower exits Plan or swarm and pauses the active goal; activating a goal or entering Plan or swarm also exits Tower. Tower state remains on disk, and you can return later with `/tower on`.
 
-Without `[secondary_model]`, workers inherit Tower's current model; once it is configured, newly spawned workers use `default_model`. Reviewers always inherit Tower's current model by default, so the merge-gate review runs on the same model as the tower; a reviewer switches to another model only when an explicit pool alias is passed. See [Subagent model pool](../configuration/config-files.md#subagent-model-pool) for configuration details.
+Without `[secondary_model]`, workers inherit Tower's current model; when a single candidate model is configured, newly spawned workers bind it automatically; when two or more candidates are configured, Tower must name one of the available models for every worker it spawns, following the selection rule, and with `follow_main` it can pass `inherit` to use Tower's current model. Reviewers inherit Tower's current model by default, so the merge-gate review runs on the same model as the tower; a reviewer switches to another model only when an explicit available alias is passed. See [Subagent model pool](../configuration/config-files.md#subagent-model-pool) for configuration details.
 
 You can explicitly choose the model for an individual new spawn in a normal message. For example, assuming `smart/slow` is configured in the pool:
 
 - "Spawn the worker agent-docs with smart/slow."
 - "Use smart/slow for the reviewer of feat/build-gemm."
 
-When a pool is configured, the only allowed choices are aliases from `[secondary_model.models]` or a lone `default_model`. Without a pool, any explicit `model` is rejected, including aliases that exist only in `[models]`. The `model` parameter is always present, even for single-entry pools, so a reviewer can explicitly use the pool model.
+When a pool is configured, the allowed choices are aliases from `[secondary_model.models]`, models expanded from `providers`, and `inherit` (Tower's current model) when `follow_main` is set. Without a pool, any explicit `model` is rejected, including aliases that exist only in `[models]`. The `model` parameter is always present, even for single-entry pools, so a reviewer can explicitly use the pool model.
 
-To control token costs, set the pool default to a cheaper model: workers use it by default, and either workers or reviewers can override their own default for a single spawn by passing an explicit pool alias.
+To control token costs, list a single cheaper model in `[secondary_model.models]` so workers use it automatically, or configure multiple candidates with a `rule` guiding when to use cheaper models; either workers or reviewers can still target a specific pool alias for a single spawn.
 
 ## Safety and resource cost
 

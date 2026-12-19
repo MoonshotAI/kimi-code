@@ -28,16 +28,6 @@ export function isPointInTooltipHoverRegion(
   return inside(anchorRect, anchorSlop) || inside(bubbleRect, bubbleSlop);
 }
 
-export function isBubbleInternalScroll(bubble: HTMLElement | null, target: EventTarget | null): boolean {
-  return (
-    bubble !== null &&
-    target !== null &&
-    typeof Node !== 'undefined' &&
-    target instanceof Node &&
-    bubble.contains(target)
-  );
-}
-
 export function formatAttachmentSize(size: number): string {
   if (size < 1024) return `${size} B`;
   if (size < 1024 * 1024) return `${Math.round(size / 1024)} KB`;
@@ -106,11 +96,6 @@ export function tooltipPillIdentity(pill: HTMLElement): string | null {
     pill.dataset.attachmentKind ?? '',
     pill.dataset.attachmentName ?? '',
   ]);
-}
-
-export function isSameTooltipPill(first: HTMLElement, second: HTMLElement): boolean {
-  const firstIdentity = tooltipPillIdentity(first);
-  return firstIdentity !== null && firstIdentity === tooltipPillIdentity(second);
 }
 
 export function consumeSelectedMediaEscape(

@@ -1,21 +1,24 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { createTestLoop as createLoop } from './core/factory';
-import { createUserMessage, extractText, type ToolCall, type ToolMessage } from '@moonshot-ai/core/llm/message';
-import { createMockProviderRequester, type MockProviderResponse } from '../../harness/scripted-generate';
-import { textToolContent, type ToolReturn } from '#/tool/executor';
+import { createUserMessage, extractText, type ToolMessage } from '@moonshot-ai/core/llm/message';
+import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
+import { batch, call, held, say, type Step } from '@moonshot-ai/testkit/model';
+import { testkitRequester, useTestkitModels } from '../../harness';
+import { textToolContent } from '@moonshot-ai/core/tool/tool-executor';
+import type { ToolReturn } from '@moonshot-ai/core/tool/types';
 import { executorFrom } from './core/executor';
 
-function call(id: string, name = 'Bash'): ToolCall {
-  return { type: 'function', id, name, arguments: '{}' };
+const newModel = useTestkitModels({ checkCalls: false });
+
+function callTool(id: string, name = 'Bash') {
+  return call(name, {}, { id });
 }
 
-function requester(responses: MockProviderResponse[]) {
-  return createMockProviderRequester(responses);
-}
-
-function done(text: string, toolCalls: ToolCall[] = []): MockProviderResponse {
-  return { parts: [{ type: 'text', text }, ...toolCalls] };
+function requester(...steps: readonly Step[]) {
+  const model = newModel();
+  model.script(...steps);
+  return testkitRequester(model);
 }
 
 function prompt() {
@@ -39,9 +42,8 @@ describe('actor handler execution', () => {
         ? { content: [{ type: 'text', text: 'first' }] }
         : { content: [{ type: 'text', text: 'second failed' }], outcome: 'failed', reason: 'second failed' };
     });
-    const scripted = requester([done('', [call('t1'), call('t2', 'Read')]), done('final')]);
     const loop = createLoop({
-      requester: scripted,
+      requester: requester(batch(callTool('t1'), callTool('t2', 'Read')), say('final')),
       executor,
     });
     const started: string[] = [];
@@ -59,7 +61,7 @@ describe('actor handler execution', () => {
 
     const beforeExecuteError = new Error('beforeExecute blew up');
     const failedLoop = createLoop({
-      requester: requester([done('', [call('failed')])]),
+      requester: requester(callTool('failed')),
       executor: executorFrom(['Bash'], async () => ({ content: [] }), {
         starting: () => {
           throw beforeExecuteError;
@@ -80,7 +82,7 @@ describe('actor handler execution', () => {
     await failedLoop.close();
 
     const vetoedLoop = createLoop({
-      requester: requester([done('', [call('vetoed')]), done('final')]),
+      requester: requester(callTool('vetoed'), say('final')),
       executor: executorFrom(['Bash'], async () => ({ content: [] }), {
         starting: () => ({
           reject: 'denied',
@@ -104,25 +106,28 @@ describe('actor handler execution', () => {
       await gate.promise;
       return { content: [{ type: 'text', text: 'finished' }] };
     });
-    const scripted = requester([done('', [call('bg')]), done('next'), done('async')]);
     const loop = createLoop({
-      requester: scripted,
+      requester: requester(callTool('bg'), say('next'), say('async')),
       executor,
     });
     const continuations: Array<string | undefined> = [];
+    const asyncEnds: Extract<LoopEmitted, { type: 'tool.async_ended' }>[] = [];
     loop.subscribe((event) => {
       if (event.type === 'turn.ended') continuations.push(event.continuation);
+      if (event.type === 'tool.async_ended') asyncEnds.push(event);
     });
     const detached = loop.wait('tool.ended', { match: (event) => event.detached });
     const turn = loop.runTurn(prompt());
 
     const detachedEvent = await detached;
+    expect(detachedEvent).toMatchObject({ turnId: 0, step: 1, toolCallId: 'bg' });
     expect(extractText(detachedEvent.outcome.message)).toBe('background task_id=task-bg');
     expect(await loop.waitForTasks({ taskId: 'bg', timeoutMs: 0 })).toMatchObject({ running: ['bg'], timedOut: true });
     expect((await turn).type).toBe('done');
     gate.resolve();
     expect(await loop.waitForTasks({ taskId: 'bg', timeoutMs: 1000 })).toMatchObject({ completed: ['bg'] });
     await loop.waitForIdle();
+    expect(asyncEnds).toMatchObject([{ turnId: 0, step: 1, toolCallId: 'bg', outcome: { type: 'succeeded' } }]);
     expect(loop.state.messages.some((entry) => extractText(entry).includes('[async tool completed]'))).toBe(true);
     expect(continuations).toEqual(['background', 'none']);
     await loop.close();
@@ -144,15 +149,18 @@ describe('actor handler execution', () => {
       closingHandlers.push(handler);
       return handler;
     });
-    const closingRequester = requester([done('', [call('close-bg')]), done('next')]);
     const closingLoop = createLoop({
-      requester: closingRequester,
+      requester: requester(callTool('close-bg'), say('next')),
       executor: closingExecutor,
     });
     const asyncEntries: string[] = [];
+    const asyncEnvelopes: Array<{ turnId: number; step: number; toolCallId: string }> = [];
     const notifications: string[] = [];
     closingLoop.subscribe((event) => {
-      if (event.type === 'tool.async_ended') asyncEntries.push(extractText(event.message));
+      if (event.type === 'tool.async_ended') {
+        asyncEntries.push(extractText(event.message));
+        asyncEnvelopes.push({ turnId: event.turnId, step: event.step, toolCallId: event.toolCallId });
+      }
       if (event.type === 'prompt.notified') notifications.push(extractText(event.message));
     });
     const started = closingLoop.wait('tool.started');
@@ -182,13 +190,13 @@ describe('actor handler execution', () => {
     await closing;
     expect(closeStop).toHaveBeenCalled();
     expect(asyncEntries).toEqual(['custom closed']);
+    expect(asyncEnvelopes).toEqual([{ turnId: 0, step: 1, toolCallId: 'close-bg' }]);
     expect(notifications).toEqual([]);
 
     const rejectionGate = deferred<void>();
     const rejection = new Error('completion factory rejected');
-    const rejectedRequester = requester([done('', [call('reject-bg')]), done('next'), done('async failed')]);
     const rejectedLoop = createLoop({
-      requester: rejectedRequester,
+      requester: requester(callTool('reject-bg'), say('next'), say('async failed')),
       executor: executorFrom(['Bash'], async () => {
         await rejectionGate.promise;
         return { content: [{ type: 'text', text: 'ignored successful result' }] };
@@ -206,6 +214,7 @@ describe('actor handler execution', () => {
     rejectionGate.resolve();
 
     const rejectedEvent = await asyncRejected;
+    expect(rejectedEvent).toMatchObject({ turnId: 0, step: 1, toolCallId: 'reject-bg' });
     expect(rejectedEvent.outcome).toEqual({ type: 'failed', error: rejection });
     expect(extractText(rejectedEvent.message)).toContain('[async tool failed]');
     expect(extractText(rejectedEvent.message)).toContain('completion factory rejected');
@@ -230,16 +239,15 @@ describe('actor handler execution', () => {
         handlers.push(handler);
         return handler;
       });
-      const resetRequester = requester([done('', [call(`reset-${timing}`)]), done('next'), done('async')]);
       const resetLoop = createLoop({
-        requester: resetRequester,
+        requester: requester(callTool(`reset-${timing}`), say('next'), say('async')),
         executor: resetExecutor,
       });
       const asyncEvents: string[] = [];
       const appended: string[] = [];
       resetLoop.subscribe((event) => {
         if (event.type === 'tool.async_ended') asyncEvents.push(extractText(event.message));
-        if (event.type === 'message.appended' && event.source === 'notify') appended.push(extractText(event.message));
+        if (event.type === 'message.appended' && event.source === 'notify' && event.message !== undefined) appended.push(extractText(event.message));
       });
       const detachedReset = resetLoop.wait('tool.ended', { match: (event) => event.detached });
       expect((await resetLoop.runTurn(prompt())).type).toBe('done');
@@ -294,8 +302,6 @@ describe('actor handler execution', () => {
   it.each([true, false])('resolves pending detached completion continuation when shouldQueue=%s', async (shouldQueue) => {
     const runGate = deferred<void>();
     const messageGate = deferred<ReturnType<typeof prompt>>();
-    const stepTwoStarted = deferred<void>();
-    let step = 0;
     let notifyCompletion!: () => void;
     const completionStarted = new Promise<void>((resolve) => {
       notifyCompletion = resolve;
@@ -306,22 +312,14 @@ describe('actor handler execution', () => {
       await runGate.promise;
       return { content: [{ type: 'text', text: 'done' }] };
     });
-    const scripted = createMockProviderRequester((_request, signal) => {
-      step += 1;
-      if (step === 1) return done('', [call('bg')]);
-      if (step === 2) {
-        stepTwoStarted.resolve();
-        return {
-          parts: [],
-          error: new Promise<never>((_resolve, reject) => {
-            signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
-          }),
-        };
-      }
-      return done('notified');
-    });
+    const model = newModel();
+    model.script(
+      callTool('bg'),
+      held('step-two', say('never sent')),
+      ...(shouldQueue ? [say('notified')] : []),
+    );
     const loop = createLoop({
-      requester: scripted,
+      requester: testkitRequester(model),
       executor,
       abortGraceMs: 5,
       completionMessage: () => {
@@ -335,7 +333,7 @@ describe('actor handler execution', () => {
       if (event.type === 'turn.ended') continuations.push(event.continuation);
     });
     const turn = loop.runTurn(prompt());
-    await stepTwoStarted.promise;
+    await model.hold('step-two').reached();
     runGate.resolve();
     await completionStarted;
     loop.abort('user');
@@ -360,14 +358,8 @@ describe('actor handler execution', () => {
       await gate.promise;
       return { content: [{ type: 'text', text: `${index}:${context.call.id}` }] };
     });
-    const scripted = requester([
-      done('', [call('same')]),
-      done('first final'),
-      done('', [call('same')]),
-      done('second final'),
-    ]);
     const loop = createLoop({
-      requester: scripted,
+      requester: requester(callTool('same'), say('first final'), callTool('same'), say('second final')),
       executor,
     });
     expect((await loop.runTurn(prompt())).type).toBe('done');
@@ -413,9 +405,8 @@ describe('actor handler execution', () => {
         }, { once: true });
       });
     });
-    const scripted = requester([done('', [call('a'), call('b', 'Read')]), done('final')]);
     const loop = createLoop({
-      requester: scripted,
+      requester: requester(batch(callTool('a'), callTool('b', 'Read')), say('final')),
       executor,
     });
     const turn = loop.runTurn(prompt());
@@ -428,7 +419,7 @@ describe('actor handler execution', () => {
     await loop.close();
 
     const unknownLoop = createLoop({
-      requester: requester([done('', [call('x', 'Missing')]), done('final')]),
+      requester: requester(callTool('x', 'Missing'), say('final')),
       executor,
     });
     expect((await unknownLoop.runTurn(prompt())).type).toBe('done');
@@ -440,20 +431,7 @@ describe('actor handler execution', () => {
 
 describe('actor interruption', () => {
   it('keeps detached tools running across turn abort and stops them on close', async () => {
-    let requests = 0;
     let backgroundSignal: AbortSignal | undefined;
-    const scripted = createMockProviderRequester((_request, signal) => {
-      requests += 1;
-      if (requests === 1) return done('', [call('background')]);
-      return {
-        parts: [{ type: 'text', text: 'pending' }],
-        error: new Promise<never>((_resolve, reject) => {
-          signal.addEventListener('abort', () => {
-            reject(signal.reason instanceof Error ? signal.reason : new Error(String(signal.reason)));
-          }, { once: true });
-        }),
-      };
-    });
     const executor = executorFrom(['Bash'], async (context) => {
       context.onDetach(() => ({ content: textToolContent('background') }));
       context.detach('background');
@@ -464,7 +442,10 @@ describe('actor interruption', () => {
         }, { once: true });
       });
     });
-    const loop = createLoop({ requester: scripted, executor });
+    const loop = createLoop({
+      requester: requester(callTool('background'), held('pending', say(['pending', ' never sent']), 1)),
+      executor,
+    });
     const pendingRequest = loop.wait('llm.delta.part', {
       match: (event) => event.part.type === 'text' && event.part.text === 'pending',
     });
@@ -483,7 +464,7 @@ describe('actor interruption', () => {
 describe('background task waiting', () => {
   it('returns immediately for an unknown id and when no tasks are running', async () => {
     const loop = createLoop({
-      requester: requester([]),
+      requester: requester(),
       executor: executorFrom(['Bash'], async () => ({ content: [] })),
     });
 

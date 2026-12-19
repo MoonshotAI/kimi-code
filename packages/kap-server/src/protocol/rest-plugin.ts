@@ -25,6 +25,7 @@ export const pluginSummarySchema = z.object({
   hook_count: z.number(),
   command_count: z.number(),
   has_errors: z.boolean(),
+  managed: z.boolean().optional(),
   source: z.enum(['local-path', 'zip-url', 'github']),
   origin: z.enum(['marketplace', 'custom', 'unknown']),
   catalog_id: z.string().optional(),

@@ -32,7 +32,6 @@ vi.mock('@moonshot-ai/app-composer/transcript', async () => {
     }),
     copyComposerSnapshot: vi.fn(),
     copyTextWithFlavor: vi.fn(),
-    isBubbleInternalScroll: () => false,
   };
 });
 
@@ -45,7 +44,6 @@ vi.mock('@moonshot-ai/app-client/client', async () => {
       resolveImageUrl: (src: string) => src,
       skills: vue.ref([{ name: 'review', path: '/work/A/review/SKILL.md' }]),
       notify: vi.fn(),
-      detachTask: vi.fn(),
       unqueue: vi.fn(),
     }),
     getClientApi: () => ({}),
@@ -99,10 +97,67 @@ afterEach(() => {
   app?.unmount();
   app = null;
   host.remove();
-  vi.unstubAllGlobals();
 });
 
 describe('ChatPane with the transcript list', () => {
+  it('shows reply actions only after the streamed reply finishes', async () => {
+    const active = ref(true);
+    const reply = ref<ChatTurn>({
+      id: 'streamed-reply', role: 'assistant', no: 1, daemonTurnId: 1,
+      daemonTurnState: 'running', text: 'A completed',
+    });
+    app = createApp({
+      render: () => h(ChatPane, {
+        turns: [turns[0]!, reply.value], sessionId: 's1', turnActive: active.value,
+      }, {
+        'assistant-reply-actions': ({ turn }: { turn: ChatTurn | undefined }) => turn?.id === 'streamed-reply'
+          ? [h('button', { 'aria-label': 'Good response' }), h('button', { 'aria-label': 'Poor response' })]
+          : null,
+      }),
+    });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.mount(host);
+    await nextTick();
+    expect(host.textContent).toContain('A completed');
+    expect(host.querySelector('button[aria-label="Good response"]')).toBeNull();
+    expect(host.querySelector('button[aria-label="Poor response"]')).toBeNull();
+
+    reply.value = { ...reply.value, text: 'A completed answer.', daemonTurnState: 'completed' };
+    active.value = false;
+    await nextTick();
+    expect(host.textContent).toContain('A completed answer.');
+    expect(host.querySelector('button[aria-label="Good response"]')).not.toBeNull();
+    expect(host.querySelector('button[aria-label="Poor response"]')).not.toBeNull();
+  });
+
+  it('keeps a finished reply folded when the next turn starts before its prompt arrives', async () => {
+    const active = ref(false);
+    app = createApp({
+      render: () => h(ChatPane, { turns, sessionId: 's1', turnActive: active.value, working: active.value }),
+    });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.mount(host);
+    await nextTick();
+
+    active.value = true;
+    await nextTick();
+
+    expect(host.querySelector('.turn-fold')!.className).toBe('turn-fold');
+    expect(host.querySelector('.tf-head')!.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('streams the fold of a reply whose turn is still running', async () => {
+    const running = [turns[0]!, { ...turns[1]!, daemonTurnState: 'running' }] as ChatTurn[];
+    app = createApp({
+      render: () => h(ChatPane, { turns: running, sessionId: 's1', turnActive: true, working: true }),
+    });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.mount(host);
+    await nextTick();
+
+    expect(host.querySelector('.turn-fold')!.classList).toContain('streaming');
+  });
+
   it('renders one virtual list with static block lists and row and block keys', async () => {
     mount(true);
     await nextTick();
@@ -176,5 +231,46 @@ describe('ChatPane with the transcript list', () => {
     await nextTick();
     expect(host.querySelector('.top-sentinel')).toBeNull();
     expect(rowMarkup()).toEqual(before);
+  });
+
+  it('continues the compaction elapsed timer from the session start time when ChatPane remounts on session switch', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+      const startedAt = Date.now();
+      const sessionId = ref('a');
+      const compaction = ref<{ status: 'running'; startedAt?: number } | null>({ status: 'running', startedAt });
+      app = createApp({
+        render: () => h(ChatPane, {
+          key: sessionId.value,
+          turns,
+          sessionId: sessionId.value,
+          compaction: compaction.value,
+        }),
+      });
+      app.use(createKimiI18n({ locale: 'en' }));
+      app.mount(host);
+
+      await vi.advanceTimersByTimeAsync(5_000);
+      await nextTick();
+      expect(host.querySelector('.activity-notice')?.textContent).toBe('5s');
+
+      sessionId.value = 'b';
+      compaction.value = null;
+      await nextTick();
+      expect(host.querySelector('.activity-notice')).toBeNull();
+
+      await vi.advanceTimersByTimeAsync(4_000);
+      sessionId.value = 'a';
+      compaction.value = { status: 'running', startedAt };
+      await nextTick();
+      expect(host.querySelector('.activity-notice')?.textContent).toBe('9s');
+
+      await vi.advanceTimersByTimeAsync(1_000);
+      await nextTick();
+      expect(host.querySelector('.activity-notice')?.textContent).toBe('10s');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

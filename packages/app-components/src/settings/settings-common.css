@@ -96,6 +96,8 @@ button.row {
   text-align: start;
   cursor: pointer;
 }
+label.row { cursor: pointer; }
+label.row:has(> .ui-switch:disabled) { cursor: not-allowed; }
 button.row:hover:not(:disabled) { background: var(--color-hover); }
 button.row:focus-visible { outline: none; box-shadow: inset var(--p-focus-ring); }
 button.row:disabled { opacity: .5; cursor: not-allowed; }

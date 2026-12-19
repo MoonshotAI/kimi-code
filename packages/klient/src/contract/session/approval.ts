@@ -1,3 +1,7 @@
+import type {
+  ApprovalResponse as KapApprovalResponse,
+  Camelize,
+} from '@moonshot-ai/kap-server/contract';
 import { z } from 'zod';
 
 import { noResult } from '../helpers.js';
@@ -12,6 +16,11 @@ export const approvalRequestSchema = z.object({
   toolName: z.string(),
   action: z.string(),
   display: z.unknown(),
+  approvalDetail: z.object({
+    outcome: z.enum(['escalated', 'failed']),
+    risk: z.enum(['low', 'medium', 'high']).optional(),
+    reason: z.string(),
+  }).optional(),
 });
 
 export const approvalResponseSchema = z.object({
@@ -19,7 +28,7 @@ export const approvalResponseSchema = z.object({
   scope: z.literal('session').optional(),
   feedback: z.string().optional(),
   selectedLabel: z.string().optional(),
-});
+}) satisfies z.ZodType<Camelize<KapApprovalResponse>>;
 
 export const sessionApprovalContract = {
   listPending: { input: z.tuple([]), output: z.array(approvalRequestSchema) },

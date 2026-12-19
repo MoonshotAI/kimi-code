@@ -2,7 +2,7 @@ import {
   loadRuntimeConfigSafe,
   resolveConfigPath,
   resolveKimiHome,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 import {
   createKimiRegionResolver,
   KIMI_CODE_OAUTH_KEY,
@@ -14,7 +14,7 @@ import {
   type KimiRegionProfile,
   type KimiRegionResolution,
   type KimiRegionResolver,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 
 const MANAGED_KIMI_CODE_PROVIDER_KEY = 'managed:kimi-code';
 

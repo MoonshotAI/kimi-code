@@ -7,9 +7,11 @@ export const CHILD_SESSION_KIND_KEY = 'child_session_kind';
 
 export const CHILD_SESSION_KIND = 'child';
 
+import type { ClientKind, VisibilityClientKind } from '#/app/clientKind/clientKind';
+
 export interface SessionSummary {
   readonly id: string;
-  readonly workspaceId: string;
+  readonly projectId: string;
   readonly cwd?: string;
   readonly environmentId?: string;
   readonly environmentCwd?: string;
@@ -21,21 +23,49 @@ export interface SessionSummary {
   readonly archivedAt?: number;
   readonly custom?: Record<string, unknown>;
   readonly lastTurnReason?: 'completed' | 'cancelled' | 'failed';
+  readonly clientKind?: ClientKind;
+  readonly visibility?: readonly VisibilityClientKind[];
 }
 
 export interface SessionListQuery {
-  readonly workspaceIds?: readonly string[];
+  readonly projectIds?: readonly string[];
   readonly sessionId?: string;
   readonly includeArchived?: boolean;
   readonly limit?: number;
   readonly childOf?: string;
   readonly before?: string;
   readonly after?: string;
+  readonly visibility?: VisibilityClientKind;
 }
 
 export interface SessionCountQuery {
-  readonly workspaceIds?: readonly string[];
+  readonly projectIds?: readonly string[];
   readonly includeArchived?: boolean;
+  readonly visibility?: VisibilityClientKind;
+}
+
+export interface SessionDirectoryQuery {
+  readonly target: VisibilityClientKind;
+  readonly clientKinds: readonly ClientKind[];
+  readonly includeArchived: boolean;
+  readonly text?: string;
+  readonly sessionId?: string;
+  readonly limit: number;
+  readonly cursor?: string;
+}
+
+export interface SessionDirectoryGroup {
+  readonly key: string;
+  readonly cwd?: string;
+  readonly projectId: string;
+  readonly total: number;
+  readonly items: readonly SessionSummary[];
+}
+
+export interface SessionDirectoryPage {
+  readonly groups: readonly SessionDirectoryGroup[];
+  readonly total: number;
+  readonly nextCursor?: string;
 }
 
 export type SessionIndexState = 'uninitialized' | 'preparing' | 'ready' | 'degraded';
@@ -54,6 +84,7 @@ export interface ISessionIndex {
   status(): SessionIndexStatus;
   get(id: string): Promise<SessionSummary | undefined>;
   listRecent(query: SessionListQuery): Promise<Page<SessionSummary>>;
+  listByDirectory(query: SessionDirectoryQuery): Promise<SessionDirectoryPage>;
   count(query: SessionCountQuery): Promise<number>;
   remove(id: string): Promise<void>;
 }
@@ -65,6 +96,7 @@ export interface ISessionIndexMirror {
   readonly _serviceBrand: undefined;
 
   record(summary: SessionSummary): void;
+  generationPublished(): void;
   pending(): readonly SessionSummary[];
   evict(id: string): Promise<void>;
   drain(): Promise<void>;

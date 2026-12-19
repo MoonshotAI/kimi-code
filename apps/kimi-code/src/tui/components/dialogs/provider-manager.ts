@@ -1,9 +1,5 @@
 import type { ProviderConfig } from '@moonshot-ai/kimi-code-sdk';
-import {
-  getOpenPlatformById,
-  isOpenPlatformId,
-  type CustomRegistrySource,
-} from '@moonshot-ai/kimi-code-oauth';
+import { getOpenPlatformById, isOpenPlatformId } from '@moonshot-ai/kimi-code-account';
 import {
   Container,
   Key,
@@ -55,30 +51,6 @@ const ADD_ROW_LABEL = '[ Add New Platform ]';
 const PAGE_SIZE = 8;
 const HEADER_HINT = '↑↓ navigate · D delete · Esc cancel';
 
-function readCustomRegistrySource(provider: unknown): CustomRegistrySource | undefined {
-  if (typeof provider !== 'object' || provider === null) return undefined;
-  const source = (provider as { readonly source?: unknown }).source;
-  if (typeof source !== 'object' || source === null) return undefined;
-  const candidate = source as {
-    readonly kind?: unknown;
-    readonly url?: unknown;
-    readonly apiKey?: unknown;
-  };
-  if (candidate.kind !== 'apiJson') return undefined;
-  if (typeof candidate.url !== 'string' || candidate.url.length === 0) return undefined;
-  if (typeof candidate.apiKey !== 'string') return undefined;
-  return { kind: 'apiJson', url: candidate.url, apiKey: candidate.apiKey };
-}
-
-function sourceUrlLabel(url: string): string {
-  try {
-    const parsed = new URL(url);
-    return parsed.host + parsed.pathname.replace(/\/+$/, '');
-  } catch {
-    return url;
-  }
-}
-
 function buildRows(opts: ProviderManagerOptions): readonly Row[] {
   const sources: SourceRow[] = [];
 
@@ -106,10 +78,9 @@ function buildRows(opts: ProviderManagerOptions): readonly Row[] {
         ? cfg.baseUrl
         : undefined;
 
-    const customSource = readCustomRegistrySource(cfg);
-    if (customSource !== undefined) {
-      const key = `${customSource.url}${customSource.apiKey}`;
-      const existingIdx = customRegistryIndex.get(key);
+    const registryId = cfg.registry;
+    if (registryId !== undefined && registryId.length > 0) {
+      const existingIdx = customRegistryIndex.get(registryId);
       if (existingIdx !== undefined) {
         const existing = sources[existingIdx];
         if (existing !== undefined && existing.kind === 'source') {
@@ -124,11 +95,11 @@ function buildRows(opts: ProviderManagerOptions): readonly Row[] {
         }
         continue;
       }
-      customRegistryIndex.set(key, sources.length);
+      customRegistryIndex.set(registryId, sources.length);
       sources.push({
         kind: 'source',
-        id: `custom:${key}`,
-        label: sourceUrlLabel(customSource.url),
+        id: `custom:${registryId}`,
+        label: registryId,
         providerIds: [id],
         hasActive: isActive,
         baseUrl,

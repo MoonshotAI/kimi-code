@@ -39,6 +39,6 @@ scenario(
     await product.submit(newer);
     await product.waitIdle();
     await product.expectReply('Here is the draft once more.');
-    expect(model.requests('main').at(-1)?.userTextsSinceReply).toEqual([newer]);
+    expect(model.requests('main').at(-1)?.userTextsSinceReply, '重启后调回并提交的旧提示原样交给模型').toEqual([newer]);
   },
 );

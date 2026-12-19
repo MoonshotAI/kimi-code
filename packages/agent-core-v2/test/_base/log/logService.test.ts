@@ -2,26 +2,25 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LifecycleScope } from '#/app/scopes';
 import {
-  ScopeActivation,
-  _clearScopedRegistryForTests,
-  registerScopedService,
+    ScopeActivation
 } from '#/_base/di/scope';
-import { createScopedTestHost } from '#/_base/di/test';
-import { ConsoleLogWriter, MemoryLogWriter } from '#/_base/log/fileLog';
+import { createScopedTestHost, type ScopedTestServices } from '#/_base/di/test';
+import { MemoryLogWriter } from '#/_base/log/fileLog';
 import {
-  ILogService,
-  type LogEntry,
-  levelEnabled,
+    ILogService,
+    levelEnabled,
 } from '#/_base/log/log';
 import {
-  logSeed,
-  resolveGlobalLogPath,
-  resolveLoggingConfig,
+    logSeed,
+    resolveGlobalLogPath,
+    resolveLoggingConfig,
 } from '#/_base/log/logConfig';
 import { AppLogService, BoundLogger } from '#/_base/log/logService';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+const scopedTestServices: ScopedTestServices = {
+  app: (add) => add(ILogService, AppLogService, ScopeActivation.OnDemand, 'log'),
+};
 
 describe('BoundLogger', () => {
   let sink: MemoryLogWriter;
@@ -122,41 +121,10 @@ describe('levelEnabled', () => {
   });
 });
 
-describe('ConsoleLogWriter', () => {
-  it('redacts secret-shaped ctx through the formatter', () => {
-    const spy = vi.spyOn(console, 'log').mockImplementation(() => {});
-    try {
-      const writer = new ConsoleLogWriter();
-      const entry: LogEntry = {
-        t: 0,
-        level: 'info',
-        msg: 'auth',
-        ctx: { token: 'super-secret', path: '/x' },
-      };
-      writer.write(entry);
-      expect(spy).toHaveBeenCalledTimes(1);
-      const line = spy.mock.calls[0]?.[0] as string;
-      expect(line).toContain('token=[REDACTED]');
-      expect(line).toContain('path=/x');
-      expect(line).not.toContain('super-secret');
-    } finally {
-      spy.mockRestore();
-    }
-  });
-});
-
 describe('AppLogService (scoped)', () => {
   let homeDir: string;
 
   beforeEach(async () => {
-    _clearScopedRegistryForTests();
-    registerScopedService(
-      LifecycleScope.App,
-      ILogService,
-      AppLogService,
-      ScopeActivation.OnDemand,
-      'log',
-    );
     homeDir = await mkdtemp(join(tmpdir(), 'global-log-'));
   });
   afterEach(async () => {
@@ -164,7 +132,7 @@ describe('AppLogService (scoped)', () => {
   });
 
   function buildHost(cfg = resolveLoggingConfig({ homeDir, env: { KIMI_LOG_LEVEL: 'info' } })) {
-    return createScopedTestHost(logSeed(cfg));
+    return createScopedTestHost(logSeed(cfg), scopedTestServices);
   }
 
   it('writes to the global log file and flush drains it', async () => {

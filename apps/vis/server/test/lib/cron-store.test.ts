@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, it, expect, afterEach } from 'vitest';
 
 import { buildSessionFixture } from '../fixtures/build';
-import { isSafeCronId, listCronTasks } from '../../src/lib/cron-store';
+import { listCronTasks } from '../../src/lib/cron-store';
 
 async function writeCron(sessionDir: string, fileName: string, body: unknown): Promise<void> {
   const dir = join(sessionDir, 'cron');
@@ -45,20 +45,25 @@ describe('cron-store', () => {
     expect(await listCronTasks(sessionDir)).toEqual([]);
   });
 
+  it('lists 8-hex ids in any case and ULID ids, and skips other file names', async () => {
+    const { sessionDir, cleanup: c } = await buildSessionFixture('sample-main');
+    cleanup = c;
+    const task = (id: string, createdAt: number) => ({ id, cron: '* * * * *', prompt: 'p', createdAt });
+    await writeCron(sessionDir, 'DEADBEEF.json', task('DEADBEEF', 1));
+    await writeCron(sessionDir, '01ARZ3NDEKTSV4RRFFQ69G5FAV.json', task('01ARZ3NDEKTSV4RRFFQ69G5FAV', 2));
+    await writeCron(sessionDir, '01ARZ3NDEKTSV4RRFFQ69G5FAO.json', task('01ARZ3NDEKTSV4RRFFQ69G5FAO', 3));
+    await writeCron(sessionDir, 'abc.json', task('abc', 4));
+
+    expect((await listCronTasks(sessionDir)).map((t) => t.id)).toEqual([
+      'DEADBEEF',
+      '01ARZ3NDEKTSV4RRFFQ69G5FAV',
+    ]);
+  });
+
   it('returns [] when there is no cron directory', async () => {
     const { sessionDir, cleanup: c } = await buildSessionFixture('sample-main');
     cleanup = c;
     expect(await listCronTasks(sessionDir)).toEqual([]);
-  });
-
-  it('isSafeCronId accepts 8-hex and ULID ids (mirrors the engine regex)', () => {
-    expect(isSafeCronId('a1b2c3d4')).toBe(true);
-    expect(isSafeCronId('deadbeef')).toBe(true);
-    expect(isSafeCronId('DEADBEEF')).toBe(true);
-    expect(isSafeCronId('01ARZ3NDEKTSV4RRFFQ69G5FAV')).toBe(true);
-    expect(isSafeCronId('abc')).toBe(false);
-    expect(isSafeCronId('01ARZ3NDEKTSV4RRFFQ69G5FAO')).toBe(false);
-    expect(isSafeCronId('../escape')).toBe(false);
   });
 
   it('folds cron records from wire.jsonl (v2 layout)', async () => {

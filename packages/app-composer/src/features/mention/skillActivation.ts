@@ -42,22 +42,6 @@ export function canUndoSkillActivation(act: SkillActivationRef, opts: { revivePi
   return skillActivationEditText(act, opts) !== null;
 }
 
-export function skillActivationsMissingPills(
-  acts: readonly SkillActivationRef[],
-  text: string,
-): SkillActivationRef[] {
-  const remaining = parseMentionLinks(text)
-    .filter((match) => match.attrs.kind === 'skill')
-    .map((match) => match.attrs);
-  const missing: SkillActivationRef[] = [];
-  for (const act of acts) {
-    const index = remaining.findIndex((pill) => skillActivationMatches(act, pill));
-    if (index === -1) missing.push(act);
-    else remaining.splice(index, 1);
-  }
-  return missing;
-}
-
 function bindSkillActivations(
   acts: readonly SkillActivationRef[],
   pills: readonly SkillRef[],
@@ -151,19 +135,6 @@ export function skillSnapshotWithVariantPaths(
     }),
   }));
   return changed ? { ...snapshot, doc: { ...snapshot.doc, content } } : snapshot;
-}
-
-export function skillActivationsMatchText(
-  acts: readonly SkillActivationRef[],
-  text: string,
-): boolean {
-  if (acts.length === 0) return false;
-  if (skillActivationsMissingPills(acts, text).length > 0) return false;
-  for (const match of parseMentionLinks(text)) {
-    if (match.attrs.kind !== 'skill') continue;
-    if (!acts.some((act) => skillActivationMatches(act, match.attrs))) return false;
-  }
-  return true;
 }
 
 export function canUndoSkillActivations(

@@ -3,15 +3,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { IAgentPlanService, type PlanData } from '#/features/plan/plan';
 import { ExitPlanModeTool } from '#/features/plan/tools/exit-plan-mode/exitPlanModeTool';
-import type { ToolResult } from '#/tool/toolContract';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { executeLegacyTool } from '../../../agent/toolExecutor/execute';
+import { executeAgentTool, type ExecutedAgentToolResult } from '../../../agent/toolExecutor/execute';
 
-import { executeTool } from '../../../tools/fixtures/execute-tool';
+type ToolResult = ExecutedAgentToolResult['result'];
+
+import { executeTool, toolResultText } from '../../../tools/fixtures/execute-tool';
 import { createFakeHostFs } from '../../../tools/fixtures/fake-exec';
 import {
-  createTestAgent,
   execEnvServices,
+  openTestAgent,
   permissionModeServices,
   telemetryServices,
   type TestAgentContext,
@@ -53,9 +54,9 @@ describe('AgentPlanService without an EnterPlanMode tool', () => {
       let toolExecutor: IAgentToolExecutorService;
       const records: TelemetryRecord[] = [];
 
-      beforeEach(() => {
+      beforeEach(async () => {
         records.splice(0);
-        ctx = createTestAgent(
+        ctx = await openTestAgent(
           execEnvServices({
             hostFs: createFakeHostFs({
               mkdir: vi.fn().mockResolvedValue(undefined),
@@ -84,7 +85,7 @@ describe('AgentPlanService without an EnterPlanMode tool', () => {
           arguments: '{}',
         };
 
-        const result = await executeLegacyTool(toolExecutor, [call], {
+        const result = await executeAgentTool(toolExecutor, [call], {
           turnId: 1,
           signal: new AbortController().signal,
         });
@@ -106,11 +107,16 @@ describe('ExitPlanModeTool', () => {
       signal: new AbortController().signal,
     });
 
-    expect(result).toMatchObject({
-      isError: true,
-      output:
-        'ExitPlanMode can only be called while plan mode is active. Only the user can turn plan mode on.',
+    expect(result.outcome).toMatchObject({
+      type: 'failed',
+      error: {
+        reason:
+          'ExitPlanMode can only be called while plan mode is active. Only the user can turn plan mode on.',
+      },
     });
+    expect(toolResultText(result)).toBe(
+      'ExitPlanMode can only be called while plan mode is active. Only the user can turn plan mode on.',
+    );
   });
 
   it('does not use inline plan fallback when no plan file exists', async () => {
@@ -130,11 +136,16 @@ describe('ExitPlanModeTool', () => {
       },
     );
 
-    expect(result).toMatchObject({
-      isError: true,
-      output:
-        'No plan file found. Write the plan to the current plan file first, then call ExitPlanMode.',
+    expect(result.outcome).toMatchObject({
+      type: 'failed',
+      error: {
+        reason:
+          'No plan file found. Write the plan to the current plan file first, then call ExitPlanMode.',
+      },
     });
+    expect(toolResultText(result)).toBe(
+      'No plan file found. Write the plan to the current plan file first, then call ExitPlanMode.',
+    );
   });
 
   it('exposes options[].description as optional with a default of empty string', () => {

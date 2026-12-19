@@ -3,8 +3,6 @@
 # Vendored upstream code that carries license headers.
 packages/pi-tui/
 
-packages/minidb/
-
 # Doc comments define the public SDK API.
 packages/node-sdk/src/
 
@@ -25,9 +23,6 @@ packages/core/test/llm/delta/
 
 # User-requested inline comments in LLM retry policy.
 packages/core/src/llm/policy/policy.ts
-
-# User-requested lifecycle narration in the turn state machine.
-packages/core/src/loop/turn/create-turn.ts
 
 # User-requested jscpd fragment exemptions in the loop actor.
 packages/core/src/loop/loop-actor.ts

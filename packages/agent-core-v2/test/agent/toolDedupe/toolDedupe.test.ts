@@ -1,3 +1,4 @@
+import { call, say, type FakeModel, type ReplyStep } from '@moonshot-ai/testkit/model';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
@@ -5,16 +6,28 @@ import { createServices, type TestInstantiationService } from '#/_base/di/test';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IEventBus } from '#/app/event/eventBus';
 import { type ToolCall } from '#human/message';
-import { emptyUsage } from '@moonshot-ai/core/llm/usage';
+import { runStepEnding, runStepStarting } from '@moonshot-ai/core/hook/loop/run';
+import type { StepOutcome } from '@moonshot-ai/core/loop/contract/outcome';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import type { IHostProcessService } from '#/os/interface/hostProcess';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { IAgentLoopService, type AfterStepContext } from '#/agent/loop/loop';
+import { IAgentLoopService } from '#/agent/loop/loop';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { EventBusService } from '#/app/event/eventBusService';
+import type { AgentContext } from '#/agent/agentContext/agentContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
-import type { ExecutableTool, ExecutableToolContext, ExecutableToolResult, ToolExecution, ToolResult } from '#/tool/toolContract';
-import type { ToolDidExecuteContext, ResolvedToolExecutionHookContext, BeforeExecuteDecision } from '#/agent/toolExecutor/toolHooks';
+import type { AgentCoreTool } from '#/agent/toolExecutor/toolExecutor';
+import { textToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
+import {
+  openFieldsFromResultData,
+  toolResultDataToReturn,
+  type AgentToolResultData,
+  type ToolDidExecuteContext,
+} from '#/agent/toolExecutor/toolResult';
+import type { TestNativeToolContext } from '../../tools/fixtures/execute-tool';
+import type { ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
 import { IAgentToolDedupeService, type ToolDedupeResult } from '#/agent/toolDedupe/toolDedupe';
 import {
   AgentToolDedupeService,
@@ -23,33 +36,30 @@ import {
 } from '#/agent/toolDedupe/toolDedupeService';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { AgentToolExecutorService } from '#/agent/toolExecutor/toolExecutorService';
-import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
-import { memoryOutputStore } from '#/tool/executor';
+import { IAgentToolResultPipelineService } from '#/agent/toolExecutor/toolResultPipeline';
+import { AgentToolResultPipelineService } from '#/agent/toolExecutor/toolResultPipelineService';
+import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
+import { IAgentExternalHooksService } from '#/features/externalHooks/agent/agentExternalHooks';
+import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
+import { memoryOutputStore } from '@moonshot-ai/core/tool/output-store';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
 import { registerLogServices } from '../../_base/log/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
 import { stubBootstrap } from '../../app/bootstrap/stubs';
-import { stubLoopWithHooks, type StubLoop } from '../loop/stubs';
+import { type StubLoop, stubLoopHookRegistry, stubLoopWithHooks, waitForPrompt } from '../loop/stubs';
 import { stubToolExecutorEvents } from '../toolExecutor/stubs';
-import { executeLegacyTool, type LegacyExecutionResult } from '../toolExecutor/execute';
+import { executeAgentTool, type ExecutedAgentToolResult } from '../toolExecutor/execute';
 import { registerToolResultTruncationServices } from '../toolResultTruncation/stubs';
 import { registerTestAgentWireServices } from '../../wire/stubs';
-import { createTestAgent, execEnvServices, permissionRulesServices, telemetryServices } from '../../harness';
+import { createTestAgent, execEnvServices, openTestAgent, permissionRulesServices, telemetryServices, useTestkitModel } from '../../harness';
 import { createFakeProcessRunner } from '../../tools/fixtures/fake-exec';
 import { stubAgentContext } from '../agentContext/stubs';
 
 const { REMINDER_TEXT_1, REMINDER_TEXT_3, makeReminderText2 } = toolDedupeTesting;
-const ZERO_USAGE = emptyUsage();
 
 let disposables: DisposableStore;
 let telemetryEvents: TelemetryRecord[];
-
-const noopEventBus: IEventBus = {
-  _serviceBrand: undefined,
-  publish: () => {},
-  subscribe: () => ({ dispose: () => {} }),
-};
 
 beforeEach(() => {
   disposables = new DisposableStore();
@@ -63,7 +73,9 @@ interface Harness {
   readonly loop: StubLoop;
   readonly executor: IAgentToolExecutorService;
   readonly registry: IAgentToolRegistryService;
-  readonly steps: AfterStepContext[];
+  readonly steps: StepOutcome[];
+  readonly bus: EventBusService;
+  readonly agent: AgentContext;
 }
 
 function createHarness(
@@ -71,12 +83,15 @@ function createHarness(
   options: { readonly env?: Record<string, string> } = {},
 ): Harness {
   const loop = stubLoopWithHooks();
-  const steps: AfterStepContext[] = [];
+  const steps: StepOutcome[] = [];
+  const agent = stubAgentContext('main', 0);
+  const bus = disposables.add(new EventBusService());
+  bus.activateAgent(agent);
   const ix = createServices(disposables, {
     additionalServices: (reg) => {
       registerTestAgentWireServices(reg, 'wire/tool-dedupe');
       reg.defineInstance(ITelemetryService, telemetry);
-      reg.defineInstance(IEventBus, noopEventBus);
+      reg.defineInstance(IEventBus, bus);
       const homedir = '/tmp/tool-dedupe-homedir';
       reg.defineInstance(ISessionContext, {
         _serviceBrand: undefined,
@@ -91,7 +106,7 @@ function createHarness(
       reg.defineInstance(IAgentScopeContext, {
         _serviceBrand: undefined,
         agentId: 'main',
-        agentContext: stubAgentContext('main', 0),
+        agentContext: agent,
         scope: (sub?: string): string => (sub ? `agents/main/${sub}` : 'agents/main'),
       } satisfies IAgentScopeContext);
       reg.defineInstance(IBootstrapService, stubBootstrap(homedir, options.env));
@@ -102,14 +117,18 @@ function createHarness(
       reg.defineInstance(IAgentTaskOutputService, { open: memoryOutputStore().open } as unknown as IAgentTaskOutputService);
       registerToolResultTruncationServices(reg);
       reg.define(IAgentToolDedupeService, AgentToolDedupeService);
+      reg.definePartialInstance(IAgentToolSelectService, {});
+      reg.definePartialInstance(IAgentExternalHooksService, {});
+      reg.define(IAgentToolResultPipelineService, AgentToolResultPipelineService);
       registerLogServices(reg);
     },
     strict: true,
   });
   ix.get(IAgentToolDedupeService);
+  ix.get(IAgentToolResultPipelineService);
   const executor = ix.get(IAgentToolExecutorService);
   const registry = ix.get(IAgentToolRegistryService);
-  return { ix, loop, executor, registry, steps };
+  return { ix, loop, executor, registry, steps, bus, agent };
 }
 
 function okResult(text: string): ToolDedupeResult {
@@ -129,36 +148,48 @@ function toolCall(id: string, name: string, args: unknown): ToolCall {
   };
 }
 
-class EchoTool implements ExecutableTool<Record<string, unknown>> {
+class EchoTool implements AgentCoreTool<Record<string, unknown>> {
   readonly description = 'Echo input text.';
   readonly parameters = { type: 'object', additionalProperties: true };
-  readonly calls: Array<ExecutableToolContext & { readonly args: Record<string, unknown> }> = [];
+  readonly calls: Array<TestNativeToolContext<Record<string, unknown>>> = [];
 
   constructor(
     readonly name = 'Echo',
-    private readonly resultFor: (args: Record<string, unknown>) => ExecutableToolResult = (args) => ({
+    private readonly resultFor: (args: Record<string, unknown>) => AgentToolResultData = (args) => ({
       output: typeof args['text'] === 'string' ? args['text'] : '',
     }),
   ) {}
 
-  resolveExecution(args: Record<string, unknown>): ToolExecution {
-    return {
-      approvalRule: this.name,
-      execute: async (ctx) => {
-        this.calls.push({ ...ctx, args });
-        return this.resultFor(args);
-      },
-    };
+  prepare(): ToolPreparation<AgentToolPrepared> {
+    return { type: 'execute', prepared: { approvalRule: this.name } };
+  }
+
+  execute(ctx: Parameters<AgentCoreTool<Record<string, unknown>>['execute'] & object>[0]): ToolReturn {
+    const { args } = ctx;
+    this.calls.push({
+      args,
+      turnId: ctx.context.turnId,
+      toolCallId: ctx.call.id,
+      signal: ctx.signal,
+      ...(ctx.context.trace === undefined ? {} : { trace: ctx.context.trace }),
+    });
+    const data = this.resultFor(args);
+    ctx.set({ ...openFieldsFromResultData(data) });
+    return toolResultDataToReturn({ ...data, note: undefined }, this.name);
   }
 }
 
-function beforeStep(
+async function beforeStep(
   h: Harness,
   turnId: number,
   step: number,
   signal = new AbortController().signal,
 ): Promise<void> {
-  return h.loop.hooks.onWillBeginStep.run({ turnId, step, firstStepOfTurn: step === 1, signal });
+  await runStepStarting(
+    stubLoopHookRegistry(h.loop).hook,
+    { turnId, step, messages: h.loop.rawHistory(), profile: {} },
+    signal,
+  );
 }
 
 async function afterStep(
@@ -167,18 +198,17 @@ async function afterStep(
   step: number,
   signal = new AbortController().signal,
 ): Promise<void> {
-  const context: AfterStepContext = {
-    turnId,
-    step,
-    firstStepOfTurn: step === 1,
+  const ending = await runStepEnding(
+    stubLoopHookRegistry(h.loop).hook,
+    { turnId, step, draft: { type: 'continue' }, messages: h.loop.rawHistory() },
     signal,
-    usage: ZERO_USAGE,
-    finishReason: 'completed',
-    tools: [],
-    stopTurn: false,
-  };
-  h.steps.push(context);
-  await h.loop.hooks.onDidFinishStep.run(context);
+  );
+  h.steps.push(ending.outcome);
+}
+
+function stopTurnOutcome(outcome: StepOutcome | undefined): { readonly stopTurn: boolean; readonly stopReason?: string } {
+  if (outcome?.type !== 'done' || outcome.cause?.by !== 'toolDedupe') return { stopTurn: false };
+  return { stopTurn: true, ...(outcome.cause.message === undefined ? {} : { stopReason: outcome.cause.message }) };
 }
 
 async function executeAll(
@@ -187,8 +217,8 @@ async function executeAll(
   turnId: number,
   signal = new AbortController().signal,
   requestId?: string,
-): Promise<LegacyExecutionResult[]> {
-  return executeLegacyTool(h.executor, calls, { turnId, signal, trace: { requestId } });
+): Promise<ExecutedAgentToolResult[]> {
+  return executeAgentTool(h.executor, calls, { turnId, signal, trace: { requestId } });
 }
 
 async function runStep(
@@ -197,7 +227,7 @@ async function runStep(
   step: number,
   calls: ToolCall[],
   signal?: AbortSignal,
-): Promise<LegacyExecutionResult[]> {
+): Promise<ExecutedAgentToolResult[]> {
   const sig = signal ?? new AbortController().signal;
   await beforeStep(h, turnId, step, sig);
   const results = await executeAll(h, calls, turnId, sig);
@@ -229,8 +259,8 @@ describe('AgentToolDedupeService', () => {
       return tool;
     }
 
-    async function runStreak(h: Harness, count: number): Promise<ToolResult> {
-      let last: ToolResult | undefined;
+    async function runStreak(h: Harness, count: number): Promise<ExecutedAgentToolResult['result']> {
+      let last: ExecutedAgentToolResult['result'] | undefined;
       for (let i = 0; i < count; i += 1) {
         const [result] = await runStep(h, 1, i + 1, [toolCall(`c${String(i)}`, 'Read', { p: 1 })]);
         last = result!.result;
@@ -397,12 +427,12 @@ describe('AgentToolDedupeService', () => {
   });
 
   describe('dead-end stop reminder (streak >= 8)', () => {
-    function stopTurnOf(h: Harness): boolean | undefined {
-      return h.steps.at(-1)?.stopTurn;
+    function stopTurnOf(h: Harness): boolean {
+      return stopTurnOutcome(h.steps.at(-1)).stopTurn;
     }
 
-    async function runStreak(h: Harness, count: number): Promise<ToolResult> {
-      let last: ToolResult | undefined;
+    async function runStreak(h: Harness, count: number): Promise<ExecutedAgentToolResult['result']> {
+      let last: ExecutedAgentToolResult['result'] | undefined;
       for (let i = 0; i < count; i += 1) {
         const [result] = await runStep(h, 1, i + 1, [toolCall(`c${String(i)}`, 'Read', { p: 1 })]);
         last = result!.result;
@@ -463,7 +493,7 @@ describe('AgentToolDedupeService', () => {
     it('keeps an error result error when force-stopping after the reminder', async () => {
       const h = createHarness();
       h.registry.register(new EchoTool('Read', () => ({ output: 'boom', isError: true })));
-      let last: ToolResult | undefined;
+      let last: ExecutedAgentToolResult['result'] | undefined;
       for (let i = 0; i < 13; i += 1) {
         const [result] = await runStep(h, 1, i + 1, [toolCall(`c${String(i)}`, 'Read', { p: 1 })]);
         last = result!.result;
@@ -484,13 +514,13 @@ describe('AgentToolDedupeService', () => {
     it('injects no reminders and never force-stops when KIMI_CODE_REPEAT_BREAKER is 0', async () => {
       const h = disabledHarness();
       h.registry.register(new EchoTool('Read'));
-      let last: ToolResult | undefined;
+      let last: ExecutedAgentToolResult['result'] | undefined;
       for (let i = 0; i < 14; i += 1) {
         const [result] = await runStep(h, 1, i + 1, [toolCall(`c${String(i)}`, 'Read', { p: 1 })]);
         last = result!.result;
       }
       expect(last!.output as string).not.toContain('<system-reminder>');
-      expect(h.steps.at(-1)?.stopTurn).toBeFalsy();
+      expect(stopTurnOutcome(h.steps.at(-1)).stopTurn).toBeFalsy();
       expect(h.loop.queue.hasPendingRequests()).toBe(false);
     });
   });
@@ -498,8 +528,8 @@ describe('AgentToolDedupeService', () => {
   describe('repeat breaker direct stop', () => {
     const { REPEAT_BREAKER_STOP_REASON } = toolDedupeTesting;
 
-    async function runStreak(h: Harness, count: number): Promise<ToolResult> {
-      let last: ToolResult | undefined;
+    async function runStreak(h: Harness, count: number): Promise<ExecutedAgentToolResult['result']> {
+      let last: ExecutedAgentToolResult['result'] | undefined;
       for (let i = 0; i < count; i += 1) {
         const [result] = await runStep(h, 1, i + 1, [toolCall(`c${String(i)}`, 'Read', { p: 1 })]);
         last = result!.result;
@@ -511,8 +541,8 @@ describe('AgentToolDedupeService', () => {
       const h = createHarness();
       h.registry.register(new EchoTool('Read'));
       await runStreak(h, 13);
-      expect(h.steps.at(-1)?.stopTurn).toBe(true);
-      expect(h.steps.at(-1)?.stopReason).toBe(REPEAT_BREAKER_STOP_REASON);
+      expect(stopTurnOutcome(h.steps.at(-1)).stopTurn).toBe(true);
+      expect(stopTurnOutcome(h.steps.at(-1)).stopReason).toBe(REPEAT_BREAKER_STOP_REASON);
     });
 
     it('uses a reminder instead of a handoff at 12', async () => {
@@ -612,6 +642,67 @@ describe('AgentToolDedupeService', () => {
       await runStep(h, 8, 1, [toolCall('new-turn', 'Read', { path: '/a' })]);
 
       expect(telemetryEvents.filter((e) => e.event === 'tool_call_turn_repeat')).toHaveLength(0);
+    });
+
+    it('clears turn repeat records on core turn.ended for an active turn', async () => {
+      const h = createHarness();
+      h.registry.register(new EchoTool('Read'));
+      h.bus.publish(
+        new CoreLoopEvent({ agentId: 'main', event: { type: 'step.started', turnId: 7, step: 1, stepId: 's1' } }),
+        h.agent,
+      );
+
+      await runStep(h, 7, 1, [toolCall('c1', 'Read', { path: '/a' })]);
+      await runStep(h, 7, 2, [toolCall('c2', 'Read', { path: '/b' })]);
+      telemetryEvents.length = 0;
+
+      await runStep(h, 7, 3, [toolCall('c3', 'Read', { path: '/a' })]);
+      expect(telemetryEvents.filter((e) => e.event === 'tool_call_turn_repeat')).toHaveLength(1);
+      telemetryEvents.length = 0;
+
+      h.bus.publish(
+        new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', promptIds: [], turnId: 7, outcome: { type: 'done' } } }),
+        h.agent,
+      );
+      await runStep(h, 7, 4, [toolCall('c4', 'Read', { path: '/b' })]);
+
+      expect(telemetryEvents.filter((e) => e.event === 'tool_call_turn_repeat')).toHaveLength(0);
+    });
+
+    it('keeps turn repeat records when gate-blocked or unannounced-cancelled turns end', async () => {
+      const h = createHarness();
+      h.registry.register(new EchoTool('Read'));
+      h.bus.publish(
+        new CoreLoopEvent({ agentId: 'main', event: { type: 'step.started', turnId: 7, step: 1, stepId: 's1' } }),
+        h.agent,
+      );
+
+      await runStep(h, 7, 1, [toolCall('c1', 'Read', { path: '/a' })]);
+      await runStep(h, 7, 2, [toolCall('c2', 'Read', { path: '/b' })]);
+      telemetryEvents.length = 0;
+
+      h.bus.publish(
+        new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', promptIds: [], turnId: 8, trigger: 'normal' } }),
+        h.agent,
+      );
+      h.bus.publish(
+        new CoreLoopEvent({
+          agentId: 'main',
+          event: {
+            type: 'turn.ended', promptIds: [],
+            turnId: 8,
+            outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'gate', reason: 'blocked' } },
+          },
+        }),
+        h.agent,
+      );
+      h.bus.publish(
+        new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', promptIds: [], turnId: 9, outcome: { type: 'aborted' } } }),
+        h.agent,
+      );
+      await runStep(h, 7, 3, [toolCall('c3', 'Read', { path: '/a' })]);
+
+      expect(telemetryEvents.filter((e) => e.event === 'tool_call_turn_repeat')).toHaveLength(1);
     });
 
     it('merges the request trace id into dedupe and repeat telemetry', async () => {
@@ -754,7 +845,7 @@ describe('AgentToolDedupeService', () => {
   });
 
   describe('preflight-rejected calls (bypass onBeforeExecuteTool)', () => {
-    class StrictTool implements ExecutableTool<Record<string, unknown>> {
+    class StrictTool implements AgentCoreTool<Record<string, unknown>> {
       readonly name = 'Strict';
       readonly description = 'Requires a command string.';
       readonly parameters = {
@@ -765,14 +856,13 @@ describe('AgentToolDedupeService', () => {
       };
       readonly calls: Array<Record<string, unknown>> = [];
 
-      resolveExecution(args: Record<string, unknown>): ToolExecution {
-        return {
-          approvalRule: this.name,
-          execute: async () => {
-            this.calls.push(args);
-            return { output: 'ran' };
-          },
-        };
+      prepare(): ToolPreparation<AgentToolPrepared> {
+        return { type: 'execute', prepared: { approvalRule: this.name } };
+      }
+
+      execute(ctx: { readonly args: Record<string, unknown> }): ToolReturn {
+        this.calls.push(ctx.args);
+        return textToolReturn('ran');
       }
     }
 
@@ -788,14 +878,14 @@ describe('AgentToolDedupeService', () => {
       const h = createHarness();
       const tool = new StrictTool();
       h.registry.register(tool);
-      let last: ToolResult | undefined;
+      let last: ExecutedAgentToolResult['result'] | undefined;
       for (let i = 0; i < 13; i += 1) {
         const [result] = await runStep(h, 1, i + 1, [invalidCall(`c${String(i)}`)]);
         last = result!.result;
       }
       expect(tool.calls).toHaveLength(0);
       expect(last!.isError).toBe(true);
-      expect(h.steps.at(-1)?.stopTurn).toBe(true);
+      expect(stopTurnOutcome(h.steps.at(-1)).stopTurn).toBe(true);
       expect(last!.output as string).toContain(REMINDER_TEXT_3.trim());
       const actions = telemetryEvents
         .filter((e) => e.event === 'tool_call_repeat')
@@ -825,37 +915,30 @@ describe('AgentToolDedupeService', () => {
   });
 
   describe('turn-level repeat breaker for rejected calls', () => {
-    function rejectedBashCallWithId(id: string): ToolCall {
-      return {
-        type: 'function',
-        id,
-        name: 'Bash',
-        arguments: JSON.stringify({ command: "printf 'should-not-run'", timeout: 60 }),
-      };
+    const model = useTestkitModel();
+
+    function rejectedBashCallWithId(id: string): ReplyStep {
+      return call('Bash', { command: "printf 'should-not-run'", timeout: 60 }, { id });
     }
 
-    function varyingBashCallWithId(id: string, variant: number): ToolCall {
-      return {
-        type: 'function',
-        id,
-        name: 'Bash',
-        arguments: JSON.stringify({ command: `printf 'variant-${String(variant)}'`, timeout: 60 }),
-      };
+    function varyingBashCallWithId(id: string, variant: number): ReplyStep {
+      return call('Bash', { command: `printf 'variant-${String(variant)}'`, timeout: 60 }, { id });
     }
 
-    function rejectedBashAgent(
+    async function rejectedBashAgent(
       records: TelemetryRecord[],
+      fakeModel: FakeModel,
       maxStepsPerTurn?: number,
-    ): {
+    ): Promise<{
       readonly ctx: ReturnType<typeof createTestAgent>;
       readonly exec: ReturnType<typeof vi.fn>;
-    } {
+    }> {
       const exec = vi.fn<IHostProcessService['spawn']>().mockRejectedValue(new Error('Bash should not execute'));
-      const ctx = createTestAgent(
+      const ctx = await openTestAgent(
         telemetryServices(recordingTelemetry(records)),
         permissionRulesServices([{ decision: 'deny', scope: 'user', pattern: 'Bash' }]),
         execEnvServices({ processRunner: createFakeProcessRunner({ spawn: exec as unknown as IHostProcessService['spawn'] }) }),
-        { initialConfig: { providers: {}, loopControl: { maxStepsPerTurn } } },
+        { initialConfig: { providers: {}, loopControl: { maxStepsPerTurn } }, model: fakeModel },
       );
       ctx.get(IAgentLoopService).update({ activeToolNames: ['Bash'] });
       records.length = 0;
@@ -864,20 +947,20 @@ describe('AgentToolDedupeService', () => {
 
     it('allows a reminder-backed final response after 12 repeated calls', async () => {
       const records: TelemetryRecord[] = [];
-      const { ctx, exec } = rejectedBashAgent(records);
+      const { ctx, exec } = await rejectedBashAgent(records, model());
 
       for (let i = 0; i < 12; i += 1) {
-        ctx.mockNextResponse(rejectedBashCallWithId(`call_bad_${String(i)}`));
+        model().script(rejectedBashCallWithId(`call_bad_${String(i)}`));
       }
-      ctx.mockNextResponse({ type: 'text', text: 'Handoff: the bash call keeps failing validation.' });
+      model().script(say('Handoff: the bash call keeps failing validation.'));
 
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Repeat the bad call' }], promptId: 'repeat-breaker' });
-      const turn = await ctx.get(IAgentLoopService).promptHandle('repeat-breaker')!.launched;
+      const turn = await waitForPrompt(ctx.get(IAgentLoopService), 'repeat-breaker', 'launched');
       await ctx.untilTurnEnd();
 
       expect(exec).not.toHaveBeenCalled();
-      expect(ctx.llmCalls).toHaveLength(13);
-      expect(JSON.stringify(ctx.llmCalls.at(-1))).toContain('Write your final response now');
+      expect(model().requests()).toHaveLength(13);
+      expect(JSON.stringify(model().requests().at(-1)!.view.messages)).toContain('Write your final response now');
       const actions = records
         .filter((entry) => entry.event === 'tool_call_repeat')
         .map((entry) => entry.properties?.['action']);
@@ -892,18 +975,18 @@ describe('AgentToolDedupeService', () => {
 
     it('does not bypass the step cap for the repeat-breaker reminder', async () => {
       const records: TelemetryRecord[] = [];
-      const { ctx, exec } = rejectedBashAgent(records, 12);
+      const { ctx, exec } = await rejectedBashAgent(records, model(), 12);
 
       for (let i = 0; i < 12; i += 1) {
-        ctx.mockNextResponse(rejectedBashCallWithId(`call_bad_${String(i)}`));
+        model().script(rejectedBashCallWithId(`call_bad_${String(i)}`));
       }
 
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Repeat the bad call' }], promptId: 'repeat-breaker' });
-      const turn = await ctx.get(IAgentLoopService).promptHandle('repeat-breaker')!.launched;
+      const turn = await waitForPrompt(ctx.get(IAgentLoopService), 'repeat-breaker', 'launched');
       await ctx.untilTurnEnd();
 
       expect(exec).not.toHaveBeenCalled();
-      expect(ctx.llmCalls).toHaveLength(12);
+      expect(model().requests()).toHaveLength(12);
       await expect(turn!.result).resolves.toMatchObject({
         type: 'failed',
         steps: 12,
@@ -912,18 +995,18 @@ describe('AgentToolDedupeService', () => {
 
     it('force-stops when another tool call follows the 12th-call reminder', async () => {
       const records: TelemetryRecord[] = [];
-      const { ctx, exec } = rejectedBashAgent(records);
+      const { ctx, exec } = await rejectedBashAgent(records, model());
 
       for (let i = 0; i < 13; i += 1) {
-        ctx.mockNextResponse(rejectedBashCallWithId(`call_bad_${String(i)}`));
+        model().script(rejectedBashCallWithId(`call_bad_${String(i)}`));
       }
 
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Repeat the bad call' }], promptId: 'repeat-breaker' });
-      const turn = await ctx.get(IAgentLoopService).promptHandle('repeat-breaker')!.launched;
+      const turn = await waitForPrompt(ctx.get(IAgentLoopService), 'repeat-breaker', 'launched');
       await ctx.untilTurnEnd();
 
       expect(exec).not.toHaveBeenCalled();
-      expect(ctx.llmCalls).toHaveLength(13);
+      expect(model().requests()).toHaveLength(13);
       const actions = records
         .filter((entry) => entry.event === 'tool_call_repeat')
         .map((entry) => entry.properties?.['action']);
@@ -937,18 +1020,18 @@ describe('AgentToolDedupeService', () => {
 
     it('does not force-stop when the rejected argument text keeps changing', async () => {
       const records: TelemetryRecord[] = [];
-      const { ctx, exec } = rejectedBashAgent(records);
+      const { ctx, exec } = await rejectedBashAgent(records, model());
 
       for (let i = 0; i < 12; i += 1) {
-        ctx.mockNextResponse(varyingBashCallWithId(`call_mal_${String(i)}`, i));
+        model().script(varyingBashCallWithId(`call_mal_${String(i)}`, i));
       }
-      ctx.mockNextResponse({ type: 'text', text: 'recovered' });
+      model().script(say('recovered'));
 
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Repeat the bad call' }] });
       await ctx.untilTurnEnd();
 
       expect(exec).not.toHaveBeenCalled();
-      expect(ctx.llmCalls).toHaveLength(13);
+      expect(model().requests()).toHaveLength(13);
       expect(records.filter((entry) => entry.event === 'tool_call_repeat')).toHaveLength(0);
     });
   });

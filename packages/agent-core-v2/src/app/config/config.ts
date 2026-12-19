@@ -7,7 +7,7 @@ export interface ConfigSchema<T> {
   parse(value: unknown): T;
 }
 
-export type ConfigMerge<T> = (base: T | undefined, patch: unknown) => T;
+export type ConfigMerge<T> = (base: T | undefined, patch: unknown) => T | undefined;
 
 export type EnvBinding =
   | string
@@ -24,7 +24,10 @@ export interface ConfigKeyDeprecation {
   readonly message?: string;
 }
 
-export type ConfigCollectDiagnostics = (rawSection: unknown) => readonly ConfigDiagnostic[];
+export type ConfigCollectDiagnostics = (
+  rawSection: unknown,
+  getEnv: (name: string) => string | undefined,
+) => readonly ConfigDiagnostic[];
 
 export type EnvBindings<T> = EnvBinding | { [K in keyof T]?: EnvBinding | EnvBindings<T[K]> };
 
@@ -120,6 +123,7 @@ export interface ConfigEffectiveOverlay {
     domain: string,
     value: unknown,
     rawSnake: Record<string, unknown>,
+    getEnv?: (name: string) => string | undefined,
   ): unknown;
 }
 
@@ -136,7 +140,7 @@ export interface IConfigRegistry {
   registerEffectiveOverlay(overlay: ConfigEffectiveOverlay): void;
   listEffectiveOverlays(): readonly ConfigEffectiveOverlay[];
   validate<T>(domain: string, value: unknown): T;
-  merge<T>(domain: string, base: T | undefined, patch: unknown): T;
+  merge<T>(domain: string, base: T | undefined, patch: unknown): T | undefined;
   defaultValue<T>(domain: string): T | undefined;
 }
 
@@ -192,6 +196,7 @@ export interface ConfigInspectValue<T = unknown> {
   readonly envValue: T | undefined;
   readonly userValue: T | undefined;
   readonly memoryValue: T | undefined;
+  readonly managedValue?: T;
 }
 
 export interface ConfigReplaceSectionsOptions {

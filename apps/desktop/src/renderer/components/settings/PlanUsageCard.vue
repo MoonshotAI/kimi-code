@@ -101,7 +101,7 @@ function resetHint(resetAt: string | undefined): string {
 
       <div v-else-if="quota === null" class="pu-row pu-state">
         <span class="pu-error-text">{{ errorMessage }}</span>
-        <Button variant="ghost" size="sm" @click="load">{{ t('settings.planUsage.retry') }}</Button>
+        <Button variant="secondary" @click="load">{{ t('settings.planUsage.retry') }}</Button>
       </div>
 
       <div v-else-if="!hasUsageRows" class="pu-row pu-state pu-empty">{{ t('settings.planUsage.empty') }}</div>

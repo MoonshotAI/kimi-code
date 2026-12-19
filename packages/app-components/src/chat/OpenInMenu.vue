@@ -13,7 +13,7 @@ const props = defineProps<{
   filePath?: string;
 }>();
 
-const openInService = inject(OpenInServiceKey);
+const openInService = inject(OpenInServiceKey, undefined);
 
 const openTargetPath = computed(() => props.filePath ?? props.workDir);
 const hasTarget = computed(() => Boolean(openTargetPath.value && openTargetPath.value.trim().length > 0));

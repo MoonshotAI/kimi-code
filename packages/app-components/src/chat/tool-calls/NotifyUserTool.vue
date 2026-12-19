@@ -13,7 +13,7 @@ import ToolDisclosure from './ToolDisclosure.vue';
 const props = withDefaults(defineProps<{ tool: ToolCall; mobile?: boolean; resolveFilePath?: (path: string) => { path: string; assumed: boolean } | null; resolveImage?: (src: string) => Promise<string> }>(), { mobile: false, resolveFilePath: undefined, resolveImage: undefined });
 
 const { t } = useI18n();
-const panelApi = inject(panelApiKey);
+const panelApi = inject(panelApiKey, undefined);
 
 const update = computed(() => parseNotifyUserArgs(props.tool.arg));
 const title = computed(() => update.value.title || t('tools.notifyUser.posting'));

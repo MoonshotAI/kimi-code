@@ -3,7 +3,7 @@ import {
   IAgentTodoService,
   IEventBus,
   MAIN_AGENT_ID,
-  type Event2,
+  onCoreLoopEvent,
   type IAgentLifecycleService,
   type IAgentScopeHandle,
   type IDisposable,
@@ -18,6 +18,7 @@ import type {
   ContextState,
   GoalEventMessage,
   GoalState,
+  QueueEventMessage,
   TodoEventMessage,
 } from '../../../protocol/ws-agent';
 import {
@@ -25,24 +26,29 @@ import {
   readAgentState,
   readContextState,
   readGoalState,
+  readQueueItems,
   readTodoItems,
 } from './agentState';
 
 export const CONTEXT_FRAME_INTERVAL_MS = 250;
-export const USAGE_FRAME_INTERVAL_MS = CONTEXT_FRAME_INTERVAL_MS;
+
+const TURN_EVENT_TYPES = ['turn.started', 'step.started', 'turn.resumed', 'turn.ended'] as const;
 
 const STATE_EVENT_TYPES = [
-  'turn.started',
-  'turn.ended',
   'compaction.started',
   'compaction.completed',
   'compaction.cancelled',
   'compaction.blocked',
+  'compaction.schedule_changed',
   'agent.status.updated',
   'goal.updated',
 ] as const;
 
 export type AgentFeedSend = (agentId: string, message: AgentFeedMessage) => void;
+
+export interface AgentFeedLogger {
+  warn(obj: unknown, msg: string): void;
+}
 
 export class SessionAgentFeed implements IDisposable {
   private readonly watches = new Map<string, AgentWatch>();
@@ -54,6 +60,7 @@ export class SessionAgentFeed implements IDisposable {
     private readonly send: AgentFeedSend,
     onDidPolicyChange: Event<void> = Event.None as Event<void>,
     private readonly contextIntervalMs = CONTEXT_FRAME_INTERVAL_MS,
+    private readonly logger?: AgentFeedLogger,
   ) {
     for (const agent of agents.list()) this.watch(agent.agentId, false);
     this.lifecycleWatches = [
@@ -96,7 +103,15 @@ export class SessionAgentFeed implements IDisposable {
     if (handle === undefined) return;
     this.watches.set(
       agentId,
-      new AgentWatch(this.sessionId, agentId, handle, this.send, this.contextIntervalMs, announce),
+      new AgentWatch(
+        this.sessionId,
+        agentId,
+        handle,
+        this.send,
+        this.contextIntervalMs,
+        announce,
+        this.logger,
+      ),
     );
   }
 
@@ -109,13 +124,14 @@ export class SessionAgentFeed implements IDisposable {
 }
 
 class AgentWatch implements IDisposable {
-  private running: boolean;
   private flushQueued = false;
   private disposed = false;
   private lastState: AgentState;
   private lastAgent?: string;
   private lastGoal?: string;
   private lastTodo?: string;
+  private lastQueue?: string;
+  private readonly canceledPromptIds = new Set<string>();
   private lastContext?: string;
   private pendingContext?: ContextState;
   private contextTimer?: ReturnType<typeof setTimeout>;
@@ -128,15 +144,37 @@ class AgentWatch implements IDisposable {
     private readonly send: AgentFeedSend,
     private readonly contextIntervalMs: number,
     announce: boolean,
+    private readonly logger?: AgentFeedLogger,
   ) {
-    this.running = loopRunning(handle);
-    this.lastState = readAgentState(handle, this.running);
+    this.lastState = readAgentState(handle, loopRunning(handle));
     const bus = optionalService(handle, IEventBus);
     if (bus !== undefined) {
+      for (const type of TURN_EVENT_TYPES) {
+        this.subscriptions.push(
+          onCoreLoopEvent(bus, type, () => {
+            this.schedule();
+          }),
+        );
+      }
+      this.subscriptions.push(
+        onCoreLoopEvent(bus, 'prompt.canceled', (event) => {
+          if (event.canceled) {
+            this.canceledPromptIds.add(event.promptId);
+            this.schedule();
+          }
+          if (event.startingTurnId === undefined) return;
+          const loop = optionalService(this.handle, IAgentLoopService)?.loop;
+          if (loop === undefined) return;
+          void loop.waitForIdle().then(
+            () => this.schedule(),
+            () => this.schedule(),
+          );
+        }),
+      );
       for (const type of STATE_EVENT_TYPES) {
         this.subscriptions.push(
-          bus.subscribe(type, (event) => {
-            this.onEvent(event);
+          bus.subscribe(type, () => {
+            this.schedule();
           }),
         );
       }
@@ -149,21 +187,36 @@ class AgentWatch implements IDisposable {
         }),
       );
     }
+    const loop = optionalService(handle, IAgentLoopService)?.loop;
+    if (loop !== undefined && typeof loop.onDidChangeQueue === 'function') {
+      this.subscriptions.push({
+        dispose: loop.onDidChangeQueue(() => {
+          this.schedule();
+        }),
+      });
+    }
     if (announce) this.schedule();
     else this.prime();
   }
 
   snapshot(): AgentFeedMessage[] {
-    const messages: AgentFeedMessage[] = [this.agentMessage()];
-    const context = readContextState(this.handle);
-    if (context !== undefined) messages.push(this.contextMessage(context));
-    if (this.agentId === MAIN_AGENT_ID) messages.push(this.goalMessage(readGoalState(this.handle)));
-    messages.push(this.todoMessage());
+    const messages: AgentFeedMessage[] = [];
+    try {
+      messages.push(this.agentMessage());
+      const context = this.tryReadContext('snapshot');
+      if (context !== undefined) messages.push(this.contextMessage(context));
+      if (this.agentId === MAIN_AGENT_ID) messages.push(this.goalMessage(readGoalState(this.handle)));
+      messages.push(this.todoMessage());
+      messages.push(this.queueMessage());
+    } catch (error) {
+      this.warnReadFailure('snapshot', error);
+    }
     return messages;
   }
 
   dispose(): void {
     this.disposed = true;
+    this.canceledPromptIds.clear();
     for (const subscription of this.subscriptions) subscription.dispose();
     this.subscriptions.length = 0;
     if (this.contextTimer !== undefined) clearTimeout(this.contextTimer);
@@ -181,19 +234,15 @@ class AgentWatch implements IDisposable {
 
   close(): void {
     this.dispose();
+    const { pending_compaction: _pendingCompaction, ...restState } = this.lastState;
     this.send(this.agentId, {
       type: 'agent',
       ...this.frameFields(),
-      ...this.lastState,
+      ...restState,
       status: 'ended',
       compacting: false,
+      compacting_started_at: undefined,
     });
-  }
-
-  private onEvent(event: Event2<unknown>): void {
-    if (event.type === 'turn.started') this.running = true;
-    else if (event.type === 'turn.ended') this.running = false;
-    this.schedule();
   }
 
   private schedule(): void {
@@ -201,16 +250,43 @@ class AgentWatch implements IDisposable {
     this.flushQueued = true;
     queueMicrotask(() => {
       this.flushQueued = false;
-      if (!this.disposed) this.flush();
+      if (this.disposed) return;
+      try {
+        this.flush();
+      } catch (error) {
+        this.warnReadFailure('flush', error);
+      }
     });
   }
 
   private prime(): void {
-    this.lastAgent = agentKey(this.agentMessage());
-    if (this.agentId === MAIN_AGENT_ID) this.lastGoal = goalKey(readGoalState(this.handle));
-    this.lastTodo = todoKey(this.todoMessage());
-    const context = readContextState(this.handle);
-    this.lastContext = context === undefined ? undefined : JSON.stringify(context);
+    try {
+      this.lastAgent = agentKey(this.agentMessage());
+      if (this.agentId === MAIN_AGENT_ID) this.lastGoal = goalKey(readGoalState(this.handle));
+      this.lastTodo = todoKey(this.todoMessage());
+      this.lastQueue = queueKey(this.queueMessage());
+      const context = this.tryReadContext('prime');
+      this.lastContext = context === undefined ? undefined : JSON.stringify(context);
+    } catch (error) {
+      this.warnReadFailure('prime', error);
+    }
+  }
+
+  private tryReadContext(stage: 'prime' | 'snapshot' | 'flush'): ContextState | undefined {
+    try {
+      return readContextState(this.handle);
+    } catch (error) {
+      this.lastContext = undefined;
+      this.warnReadFailure(stage, error);
+      return undefined;
+    }
+  }
+
+  private warnReadFailure(stage: 'prime' | 'snapshot' | 'flush', error: unknown): void {
+    this.logger?.warn(
+      { sessionId: this.sessionId, agentId: this.agentId, stage, err: error },
+      `agent state ${stage} failed`,
+    );
   }
 
   private flush(): void {
@@ -237,7 +313,19 @@ class AgentWatch implements IDisposable {
       this.send(this.agentId, todo);
     }
 
-    const context = readContextState(this.handle);
+    const queue = this.queueMessage();
+    const nextQueue = queueKey(queue);
+    if (nextQueue !== this.lastQueue || this.canceledPromptIds.size > 0) {
+      this.lastQueue = nextQueue;
+      const canceledPromptIds = [...this.canceledPromptIds];
+      this.canceledPromptIds.clear();
+      this.send(this.agentId, {
+        ...queue,
+        ...(canceledPromptIds.length > 0 ? { canceled_prompt_ids: canceledPromptIds } : {}),
+      });
+    }
+
+    const context = this.tryReadContext('flush');
     if (context === undefined) return;
     const nextContext = JSON.stringify(context);
     if (nextContext === this.lastContext) return;
@@ -256,7 +344,7 @@ class AgentWatch implements IDisposable {
   }
 
   private agentMessage(): AgentEventMessage {
-    this.lastState = readAgentState(this.handle, this.running);
+    this.lastState = readAgentState(this.handle, loopRunning(this.handle));
     return {
       type: 'agent',
       ...this.frameFields(),
@@ -274,6 +362,10 @@ class AgentWatch implements IDisposable {
 
   private todoMessage(): TodoEventMessage {
     return { type: 'todo', ...this.frameFields(), items: readTodoItems(this.handle) };
+  }
+
+  private queueMessage(): QueueEventMessage {
+    return { type: 'queue', ...this.frameFields(), inputs: readQueueItems(this.handle) };
   }
 
   private frameFields(): { session_id: string; agent_id: string; event_created_at: string } {
@@ -295,6 +387,10 @@ function goalKey(goal: GoalState | undefined): string {
 
 function todoKey(message: TodoEventMessage): string {
   return JSON.stringify(message.items);
+}
+
+function queueKey(message: QueueEventMessage): string {
+  return JSON.stringify(message.inputs);
 }
 
 function loopRunning(handle: IAgentScopeHandle): boolean {

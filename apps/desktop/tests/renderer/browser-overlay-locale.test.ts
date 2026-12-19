@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { KimiI18n } from '@moonshot-ai/app-i18n';
 
 const appUse = vi.fn();
@@ -36,10 +36,6 @@ describe('browser overlay locale sync', () => {
       location: { search: '', href: 'http://localhost/browser-overlay.html' },
     }));
     vi.stubGlobal('navigator', { language: 'zh-CN' });
-  });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
   });
 
   it('starts with the stored locale and follows kimi-locale storage changes from the main window', async () => {

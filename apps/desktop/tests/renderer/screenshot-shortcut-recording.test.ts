@@ -13,7 +13,6 @@ let host: HTMLDivElement | undefined;
 afterEach(() => {
   app?.unmount();
   host?.remove();
-  vi.unstubAllGlobals();
 });
 
 describe('screenshot shortcut recording', () => {

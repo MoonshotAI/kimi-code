@@ -96,7 +96,43 @@ const CONSOLE_REPEAT_WINDOW_MS = 1000;
 const SENSITIVE_KEY_RE = /api[_-]?key|authorization|token|secret|password|cookie|credential|email|phone|nickname|avatar/i;
 const BASE64ISH_RE = /^[A-Za-z0-9+/=_-]{200,}$/;
 
-const traceEnabled = shallowRef(safeGetString(STORAGE_KEYS.debug) === '1');
+export type DebugModeLockSource = 'KIMI_CODE_DEBUG' | '?debug=1' | null;
+
+function readDebugModeLockSource(): DebugModeLockSource {
+  if (typeof window === 'undefined') return null;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('kimi_debug') === '1') return 'KIMI_CODE_DEBUG';
+    if (params.get('debug') === '1') return '?debug=1';
+  } catch {}
+  return null;
+}
+
+const pageLoadDebugModeLock = readDebugModeLockSource();
+
+export function debugModeLockSource(): DebugModeLockSource {
+  return pageLoadDebugModeLock;
+}
+
+const userDebugMode = shallowRef(safeGetString(STORAGE_KEYS.debug) === '1');
+const traceEnabled = shallowRef(false);
+
+export function isDebugModeLocked(): boolean {
+  return debugModeLockSource() !== null;
+}
+
+export function isDebugModeEnabled(): boolean {
+  return isDebugModeLocked() || userDebugMode.value;
+}
+
+export function setDebugModeEnabled(enabled: boolean): void {
+  if (isDebugModeLocked()) return;
+  if (userDebugMode.value === enabled) return;
+  if (enabled) safeSetString(STORAGE_KEYS.debug, '1');
+  else safeRemove(STORAGE_KEYS.debug);
+  userDebugMode.value = enabled;
+  if (!enabled) setTraceEnabled(false);
+}
 
 export function isTraceEnabled(): boolean {
   return traceEnabled.value;
@@ -104,8 +140,6 @@ export function isTraceEnabled(): boolean {
 
 export function setTraceEnabled(enabled: boolean): void {
   if (traceEnabled.value === enabled) return;
-  if (enabled) safeSetString(STORAGE_KEYS.debug, '1');
-  else safeRemove(STORAGE_KEYS.debug);
   traceEnabled.value = enabled;
   if (!enabled) {
     tracePaused.value = false;

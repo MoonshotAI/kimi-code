@@ -6,7 +6,7 @@ import {
   type KimiRegionAuthRead,
   type KimiRegionResolution,
   type KimiRegionResolver,
-} from "@moonshot-ai/kimi-code-oauth";
+} from "@moonshot-ai/kimi-code-account";
 import { loadRuntimeConfigSafe, resolveConfigPath } from "@moonshot-ai/kimi-code-sdk";
 
 export interface ExtensionRegionOptions {
@@ -43,7 +43,7 @@ export function resolveExtensionRegion(options: ExtensionRegionOptions): KimiReg
       readAuth: () => readAuth(options.homeDir),
       authFilePath: resolveConfigPath({ homeDir: options.homeDir }),
       readMarker: process.env["KIMI_CODE_REGION_MARKER"] !== "off",
-      allowLocalInference: vscode.env.remoteName === undefined,
+      allowLocalInference: vscode.env?.remoteName === undefined,
     });
     resolvers.set(options.homeDir, resolver);
   }

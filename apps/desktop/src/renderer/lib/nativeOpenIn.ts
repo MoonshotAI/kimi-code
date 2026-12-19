@@ -96,14 +96,7 @@ export async function openInNativeApp(appId: string, path: string): Promise<bool
   }
 }
 
-export type DirectoryOpenAppId = 'finder' | 'explorer' | 'file-manager';
-
-export function directoryOpenAppId(platform: string): DirectoryOpenAppId | null {
-  if (platform === 'darwin') return 'finder';
-  if (platform === 'win32') return 'explorer';
-  if (platform === 'linux') return 'file-manager';
-  return null;
-}
+type DirectoryOpenAppId = 'finder' | 'explorer' | 'file-manager';
 
 function currentDirectoryOpenAppId(): DirectoryOpenAppId | null {
   if (isMacosDesktop) return 'finder';

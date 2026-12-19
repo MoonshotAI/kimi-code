@@ -16,7 +16,7 @@ const { t } = useI18n();
 
 const props = withDefaults(defineProps<{ tool: ToolCall; mobile?: boolean }>(), { mobile: false });
 
-const panelApi = inject(panelApiKey);
+const panelApi = inject(panelApiKey, undefined);
 
 interface SwarmInput {
   description?: string;
@@ -38,7 +38,7 @@ function parseInput(arg: string): SwarmInput {
 }
 
 const resolveSwarmMembers =
-  inject(ResolveSwarmMembersKey);
+  inject(ResolveSwarmMembersKey, undefined);
 
 const input = computed(() => parseInput(props.tool.arg));
 const label = computed(() => toolLabel(t, props.tool.name));
@@ -46,8 +46,8 @@ const description = computed(() => input.value.description ?? '');
 const members = computed(() => resolveSwarmMembers?.(props.tool.id) ?? []);
 const result = computed(() => parseSwarmResult(props.tool.output));
 
-const modelDisplay = inject(ModelDisplayKey);
-const subagentEffort = inject(SubagentEffortKey);
+const modelDisplay = inject(ModelDisplayKey, undefined);
+const subagentEffort = inject(SubagentEffortKey, undefined);
 const swarmModelLabel = computed(() => {
   let label: string | undefined;
   for (const member of members.value) {

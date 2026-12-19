@@ -12,6 +12,7 @@ export default {
   collapseAll: 'Collapse all projects',
   expandAll: 'Expand all projects',
   newChat: 'New Session',
+  untitledSession: 'New session',
   newWorkspace: 'New Project',
   newWorkspaceNeedsConnection: 'Connect to create a project',
   dropToAddWorkspace: 'Drop to add project',

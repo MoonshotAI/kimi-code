@@ -2,14 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { codeFences, splitDiffFences } from './codeFences';
 import { imageSources, rewriteImageSources } from './imageSources';
 import { findFilePathLinks, isRelativeLinkCandidate } from './filePathLinks';
-import { createInlineMathMatcher, matchInlineMath } from './inlineMath';
+import { createInlineMathMatcher } from './inlineMath';
 import { markdownRenderPlan } from './markdownPerformance';
 
 describe('bounded text scanning', () => {
   it.each([24, 100_000])('handles ambiguous comma-separated amounts (%i)', (count) => {
     const content = '1,'.repeat(count) + '1!';
     const started = performance.now();
-    expect(matchInlineMath(`1$${content}$`, 1)?.content).toBe(content);
+    expect(createInlineMathMatcher(`1$${content}$`)(1)?.content).toBe(content);
     expect(performance.now() - started).toBeLessThan(2_000);
   });
 
@@ -85,6 +85,25 @@ describe('bounded text scanning', () => {
     expect(rewriteImageSources(text, sources, () => 'data:image/png;base64,AA')).toBe(
       '![x](<data:image/png;base64,AA>)',
     );
+  });
+
+  it('reads balanced parentheses and spaces in bare local image paths without swallowing titles', () => {
+    const text = [
+      '![a](/Users/alice/cat(2).png)',
+      '![b](D:\\work\\截图(1).png)',
+      '![c](/Users/Alex Doe/Desktop/cat.png)',
+      '![d](D:\\My Pics\\cat(2).png)',
+      '![e](/Users/alice/cat(2).png "A (cat)")',
+      '![f](https://example.com/a b.png)',
+    ].join('\n');
+    expect(imageSources(text).map(({ src }) => src)).toEqual([
+      '/Users/alice/cat(2).png',
+      'D:\\work\\截图(1).png',
+      '/Users/Alex Doe/Desktop/cat.png',
+      'D:\\My Pics\\cat(2).png',
+      '/Users/alice/cat(2).png',
+      'https://example.com/a',
+    ]);
   });
 
   it('bounds scanning of unclosed angle-bracketed candidates', () => {

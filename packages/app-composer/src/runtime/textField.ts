@@ -5,4 +5,5 @@ export interface TextFieldLike {
   setSelectionRange(start: number, end: number): void;
   focus(options?: FocusOptions): void;
   inlineTextRunStart?(): number | null;
+  inlineTextRunEnd?(): number | null;
 }

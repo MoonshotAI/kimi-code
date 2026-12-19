@@ -8,6 +8,7 @@ import type {
   ToolCall,
   ToolDetachAck,
   ToolExecutionResponse,
+  ToolResult,
 } from '#/tool/types';
 import { setClock } from '#/utils/clock';
 import { setLog, type LogArgs, type LogContext } from '#/utils/log';
@@ -141,12 +142,12 @@ describe('ToolExecutor', () => {
     ]);
   });
 
-  it('reprepares rewritten starting args and skips permitting', async () => {
+  it('prepares rewritten validating args before starting admission and permitting', async () => {
     const preparedArgs: unknown[] = [];
-    const validating = vi.fn();
-    const permitting = vi.fn();
+    const starting = vi.fn(() => undefined);
+    const permitting = vi.fn(() => undefined);
     const execute = vi.fn(() => ({ content: textToolContent('rewritten') }));
-    const tool = defineTool('starting-rewrite', {
+    const tool = defineTool('validating-rewrite', {
       prepare: (context) => {
         preparedArgs.push(context.args);
         return { type: 'execute', prepared: context.args };
@@ -155,31 +156,31 @@ describe('ToolExecutor', () => {
     });
     const executor = new ToolExecutor([tool], {
       hook: {
-        validating,
-        starting: () => ({ args: { value: 2 }, skipPermitting: true }),
+        validating: () => ({ args: { value: 2 } }),
+        starting,
         permitting,
       },
     });
 
     const result = await executor.execute(
-      toolCall('starting-rewrite-1', 'starting-rewrite', { value: 1 }),
+      toolCall('validating-rewrite-1', 'validating-rewrite', { value: 1 }),
       undefined,
     ).wait();
     expect(result.outcome.type).toBe('success');
-    expect(preparedArgs).toEqual([{ value: 1 }, { value: 2 }]);
-    expect(validating).toHaveBeenCalledTimes(1);
-    expect(permitting).not.toHaveBeenCalled();
+    expect(preparedArgs).toEqual([{ value: 2 }]);
+    expect(starting).toHaveBeenCalledWith(expect.objectContaining({ args: { value: 2 } }));
+    expect(permitting).toHaveBeenCalledWith(expect.objectContaining({ args: { value: 2 } }));
     expect(execute).toHaveBeenCalledWith(expect.objectContaining({
       args: { value: 2 },
       prepared: { value: 2 },
     }));
   });
 
-  it('reprepares rewritten permitting args without restarting the pipeline', async () => {
+  it('runs permitting after starting without re-running prepare when permitting allows', async () => {
     const preparedArgs: unknown[] = [];
-    const starting = vi.fn();
-    const execute = vi.fn(() => ({ content: textToolContent('rewritten') }));
-    const tool = defineTool('permitting-rewrite', {
+    const order: string[] = [];
+    const execute = vi.fn(() => ({ content: textToolContent('executed') }));
+    const tool = defineTool('permitting-allow', {
       prepare: (context) => {
         preparedArgs.push(context.args);
         return { type: 'execute', prepared: context.args };
@@ -188,21 +189,25 @@ describe('ToolExecutor', () => {
     });
     const executor = new ToolExecutor([tool], {
       hook: {
-        starting,
-        permitting: () => ({ args: { value: 'permitted' } }),
+        starting: () => {
+          order.push('starting');
+        },
+        permitting: () => {
+          order.push('permitting');
+        },
       },
     });
 
     const result = await executor.execute(
-      toolCall('permitting-rewrite-1', 'permitting-rewrite', { value: 'initial' }),
+      toolCall('permitting-allow-1', 'permitting-allow', { value: 'initial' }),
       undefined,
     ).wait();
     expect(result.outcome.type).toBe('success');
-    expect(starting).toHaveBeenCalledTimes(1);
-    expect(preparedArgs).toEqual([{ value: 'initial' }, { value: 'permitted' }]);
+    expect(order).toEqual(['starting', 'permitting']);
+    expect(preparedArgs).toEqual([{ value: 'initial' }]);
     expect(execute).toHaveBeenCalledWith(expect.objectContaining({
-      args: { value: 'permitted' },
-      prepared: { value: 'permitted' },
+      args: { value: 'initial' },
+      prepared: { value: 'initial' },
     }));
   });
 
@@ -982,7 +987,7 @@ describe('ToolExecutor', () => {
     });
     const executor = new ToolExecutor([tool], {
       hook: {
-        starting: () => ({ args: { payload: 'rewritten-placeholder' } }),
+        validating: () => ({ args: { payload: 'rewritten-placeholder' } }),
       },
     });
 
@@ -1021,7 +1026,7 @@ describe('ToolExecutor', () => {
     }));
     expect(logs).toContainEqual(expect.objectContaining({
       level: 'debug',
-      context: expect.objectContaining({ type: 'tool.args_rewritten', phase: 'starting' }),
+      context: expect.objectContaining({ type: 'tool.args_rewritten', phase: 'validate' }),
     }));
     expect(logs).toContainEqual(expect.objectContaining({
       level: 'debug',
@@ -1523,75 +1528,41 @@ describe('As a runtime caller, I want lifecycle hook failures to preserve truthf
 });
 
 describe('As a policy author, I want rewritten arguments to be prepared again so that updated inputs can produce synthetic results without execution', () => {
-  it('returns a synthetic result when starting-rewrite reprepare short-circuits', async () => {
+  it('returns a synthetic result when validating-rewrite preparation short-circuits before admission', async () => {
     let preparations = 0;
     const execute = vi.fn(() => ({ content: textToolContent('must not run') }));
+    const starting = vi.fn();
     const permitting = vi.fn();
-    const tool = defineTool('starting-reprepare-synthetic', {
+    const tool = defineTool('validating-reprepare-synthetic', {
       prepare: () => {
         preparations += 1;
-        if (preparations === 1) return { type: 'execute' as const, prepared: { attempt: 1 } };
         return {
           type: 'synthetic' as const,
-          prepared: { attempt: 2 },
-          result: { content: textToolContent('starting synthetic') },
+          prepared: { attempt: preparations },
+          result: { content: textToolContent('validating synthetic') },
         };
       },
       execute,
     });
     const executor = new ToolExecutor([tool], {
       hook: {
-        starting: () => ({ args: { rewritten: true }, skipPermitting: true }),
+        validating: () => ({ args: { rewritten: true } }),
+        starting,
         permitting,
       },
     });
 
     const result = await executor.execute(
-      toolCall('starting-reprepare-synthetic-1', 'starting-reprepare-synthetic'),
+      toolCall('validating-reprepare-synthetic-1', 'validating-reprepare-synthetic'),
       undefined,
     ).wait();
     expect(result).toMatchObject({
-      content: textToolContent('starting synthetic'),
+      content: textToolContent('validating synthetic'),
       outcome: { type: 'success' },
     });
-    expect(preparations).toBe(2);
+    expect(preparations).toBe(1);
+    expect(starting).not.toHaveBeenCalled();
     expect(permitting).not.toHaveBeenCalled();
-    expect(execute).not.toHaveBeenCalled();
-  });
-
-  it('returns a synthetic result when permitting-rewrite reprepare short-circuits', async () => {
-    let preparations = 0;
-    const execute = vi.fn(() => ({ content: textToolContent('must not run') }));
-    const beforeExecute = vi.fn();
-    const tool = defineTool('permitting-reprepare-synthetic', {
-      prepare: () => {
-        preparations += 1;
-        if (preparations === 1) return { type: 'execute' as const, prepared: { attempt: 1 } };
-        return {
-          type: 'synthetic' as const,
-          prepared: { attempt: 2 },
-          result: { content: textToolContent('permitting synthetic') },
-        };
-      },
-      execute,
-    });
-    const executor = new ToolExecutor([tool], {
-      hook: {
-        permitting: () => ({ args: { rewritten: true } }),
-        beforeExecute,
-      },
-    });
-
-    const result = await executor.execute(
-      toolCall('permitting-reprepare-synthetic-1', 'permitting-reprepare-synthetic'),
-      undefined,
-    ).wait();
-    expect(result).toMatchObject({
-      content: textToolContent('permitting synthetic'),
-      outcome: { type: 'success' },
-    });
-    expect(preparations).toBe(2);
-    expect(beforeExecute).not.toHaveBeenCalled();
     expect(execute).not.toHaveBeenCalled();
   });
 
@@ -1638,5 +1609,190 @@ describe('As a handler caller, I want subscriptions and settled executions to re
     set?.({ progress: 2 });
     expect(handler.fields()).toEqual({ progress: 1 });
     expect(handler.output()).toMatchObject({ totalBytes: 5, preview: 'saved' });
+  });
+});
+
+describe('task primitive stop grace and execution-scoped resources', () => {
+  it('skips change events when set writes only Object.is-equal field values', async () => {
+    const record = async (name: string, repeat: boolean) => {
+      const tool = defineTool(name, {
+        execute: async (context) => {
+          await Promise.resolve();
+          context.set({ note: 'same' });
+          if (repeat) {
+            context.set({ note: 'same' });
+            context.set({});
+          }
+          return { content: textToolContent('done') };
+        },
+      });
+      const handler = new ToolExecutor([tool], {
+        hook: {
+          afterExecute: (context) => {
+            if (repeat) context.set({ note: 'same' });
+            return undefined;
+          },
+        },
+      }).execute(toolCall(`${name}-1`, name), undefined);
+      const changes: Array<{ readonly status: string; readonly fields: object }> = [];
+      handler.observe((event) => {
+        if (event.type === 'change') {
+          changes.push({ status: event.snapshot.status, fields: { ...event.snapshot.fields } });
+        }
+      });
+      expect((await handler.wait()).outcome.type).toBe('success');
+      return changes;
+    };
+    const once = await record('single-set', false);
+    const repeated = await record('idempotent-set', true);
+    expect(once.length).toBeGreaterThan(0);
+    expect(repeated).toEqual(once);
+  });
+
+  it('settles a tool without stopping within the grace period as stopped', async () => {
+    vi.useFakeTimers();
+    try {
+      const started = deferred();
+      const finish = deferred();
+      const tool = defineTool('no-stopping-cooperative', {
+        execute: async () => {
+          started.resolve();
+          await finish.promise;
+          return { content: textToolContent('graceful partial') };
+        },
+      });
+      const afterExecute = vi.fn();
+      const handler = new ToolExecutor([tool], {
+        hook: { afterExecute },
+      }).execute(toolCall('no-stopping-cooperative-1', 'no-stopping-cooperative'), undefined);
+      await started.promise;
+
+      const stopping = handler.stop('cancel');
+      finish.resolve();
+      await expect(stopping).resolves.toMatchObject({
+        content: textToolContent('graceful partial'),
+        outcome: { type: 'aborted', error: { type: 'stopped', reason: 'cancel' } },
+      });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(handler.snapshot().error?.type).toBe('stopped');
+      expect(afterExecute).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('abandons a tool without stopping when the grace period expires and drops late returns', async () => {
+    vi.useFakeTimers();
+    try {
+      const started = deferred();
+      const release = deferred<{ content: ReturnType<typeof textToolContent> }>();
+      const tool = defineTool('no-stopping-hung', {
+        execute: (context) => {
+          void context;
+          started.resolve();
+          return release.promise;
+        },
+      });
+      const afterExecute = vi.fn((context: { readonly result: ToolResult }): ToolResult => context.result);
+      const handler = new ToolExecutor([tool], {
+        hook: { afterExecute },
+      }).execute(toolCall('no-stopping-hung-1', 'no-stopping-hung'), undefined);
+      await started.promise;
+
+      let settlements = 0;
+      const stopping = handler.stop('cancel').then((result) => {
+        settlements += 1;
+        return result;
+      });
+      await vi.advanceTimersByTimeAsync(1_999);
+      expect(settlements).toBe(0);
+
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(stopping).resolves.toMatchObject({
+        outcome: { type: 'aborted', error: { type: 'abandoned', reason: 'cancel' } },
+        durationMs: 2_000,
+      });
+      expect(afterExecute).toHaveBeenCalledTimes(1);
+
+      release.resolve({ content: textToolContent('late return') });
+      await vi.advanceTimersByTimeAsync(100);
+      expect(settlements).toBe(1);
+      expect(afterExecute).toHaveBeenCalledTimes(1);
+      expect(handler.snapshot().result?.content).not.toEqual(textToolContent('late return'));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('releases execution-scoped resources exactly once before settlement on return, detach, abandon, and explicit release', async () => {
+    vi.useFakeTimers();
+    try {
+      const makeScenario = (mode: 'return' | 'detach' | 'abandon' | 'explicit') => {
+        const order: string[] = [];
+        const started = deferred();
+        const finish = deferred<{ content: ReturnType<typeof textToolContent> }>();
+        let releases = 0;
+        const tool = defineTool(`resource-${mode}`, {
+          execute: async (context) => {
+            order.push('execute');
+            started.resolve();
+            if (mode === 'detach') context.detach('background');
+            if (mode === 'return') return { content: textToolContent('done') };
+            return finish.promise;
+          },
+        });
+        const executor = new ToolExecutor([tool], {
+          hook: {
+            beforeExecute: (context) => {
+              context.defer(() => {
+                releases += 1;
+                order.push('release');
+              });
+            },
+            afterExecute: (context) => {
+              order.push('afterExecute');
+              return context.result;
+            },
+          },
+        });
+        const handler = executor.execute(toolCall(`resource-${mode}-1`, `resource-${mode}`), undefined);
+        return { handler, started, finish, order, releases: () => releases };
+      };
+
+      const returned = makeScenario('return');
+      await returned.handler.wait();
+      expect(returned.order).toEqual(['execute', 'release', 'afterExecute']);
+      expect(returned.releases()).toBe(1);
+
+      const detached = makeScenario('detach');
+      await detached.started.promise;
+      expect(detached.order).toEqual(['execute', 'release']);
+      expect(detached.releases()).toBe(1);
+      detached.handler.release();
+      detached.finish.resolve({ content: textToolContent('done') });
+      await detached.handler.wait();
+      expect(detached.order).toEqual(['execute', 'release', 'afterExecute']);
+      expect(detached.releases()).toBe(1);
+
+      const explicit = makeScenario('explicit');
+      await explicit.started.promise;
+      explicit.handler.release();
+      explicit.handler.release();
+      expect(explicit.order).toEqual(['execute', 'release']);
+      explicit.finish.resolve({ content: textToolContent('done') });
+      await explicit.handler.wait();
+      expect(explicit.order).toEqual(['execute', 'release', 'afterExecute']);
+      expect(explicit.releases()).toBe(1);
+
+      const abandoned = makeScenario('abandon');
+      await abandoned.started.promise;
+      const stopping = abandoned.handler.stop('halt');
+      await vi.advanceTimersByTimeAsync(2_000);
+      await stopping;
+      expect(abandoned.order).toEqual(['execute', 'release', 'afterExecute']);
+      expect(abandoned.releases()).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

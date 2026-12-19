@@ -5,6 +5,7 @@ import type { RawData, WebSocket } from 'ws';
 
 import { ErrorCode } from '../../../protocol/error-codes';
 import { mapError } from '../../errors';
+import { HOST_BRIDGE_REMOTE_ADDRESS } from '../../jsonlRpcStream';
 import type { IConnectionRegistry } from '../connectionRegistry';
 import { buildPing, buildResponse } from './protocol';
 import type {
@@ -36,6 +37,7 @@ const DEFAULT_BACKPRESSURE_MAX_DELAY_MS = 100;
 interface InboundFrame {
   type: string;
   request_id?: unknown;
+  debug_context?: unknown;
 }
 
 export interface WsConnectionV1Options {
@@ -56,6 +58,7 @@ export class WsConnectionV1 implements BroadcastTarget {
   readonly connectedAt: string;
   readonly remoteAddress: string | null;
   readonly userAgent: string | null;
+  readonly viaHostBridge: boolean;
 
   private readonly socket: WebSocket;
   private readonly broadcaster: SessionEventBroadcaster;
@@ -81,6 +84,7 @@ export class WsConnectionV1 implements BroadcastTarget {
     this.id = `conn_${ulid()}`;
     this.connectedAt = new Date().toISOString();
     this.remoteAddress = opts.remoteAddress;
+    this.viaHostBridge = opts.remoteAddress === HOST_BRIDGE_REMOTE_ADDRESS;
     this.userAgent = opts.userAgent;
     this.socket = opts.socket;
     this.broadcaster = opts.broadcaster;
@@ -187,7 +191,7 @@ export class WsConnectionV1 implements BroadcastTarget {
       await this.broadcaster.subscribe(sid, this, agentIds ?? [MAIN_AGENT_ID], () => {
         this.respond(requestId, ErrorCode.SUCCESS);
         this.broadcaster.sendPendingInteractions(sid, this);
-      });
+      }, { debugContext: frame.debug_context === true });
     } catch (error) {
       const failure = mapError(error, requestId);
       this.respond(requestId, failure.code, failure.msg);

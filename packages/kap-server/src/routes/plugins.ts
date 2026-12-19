@@ -5,6 +5,7 @@ import {
   ICapabilityService,
   IPluginMarketplaceService,
   IPluginService,
+  ManagedPolicyErrors,
   PluginErrors,
   isError2,
   marketplaceEntryVisibleOnHost,
@@ -22,7 +23,7 @@ import {
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
-import { defineRoute } from '../middleware/defineRoute';
+import { defineRoute, type GetRouteHost, type PostRouteHost } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
   installPluginRequestSchema,
@@ -44,24 +45,7 @@ import {
 } from '../protocol/rest-plugin';
 import { type ActionTable, dispatchAction } from './action-dispatch';
 
-interface PluginsRouteHost {
-  get(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> },
-    handler: (
-      req: { id: string; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-  post(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> },
-    handler: (
-      req: { id: string; body: unknown; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-}
+type PluginsRouteHost = GetRouteHost & PostRouteHost;
 
 const pluginActions: ActionTable<'enable' | 'disable' | 'remove', PluginActionExtra> = {
   enable: { handle: enablePluginAction },
@@ -109,6 +93,7 @@ function toPluginSummaryWire(summary: PluginSummary): PluginSummaryWire {
     hook_count: summary.hookCount,
     command_count: summary.commandCount,
     has_errors: summary.hasErrors,
+    managed: summary.managed,
     source: summary.source,
     origin: summary.origin,
     catalog_id: summary.catalogId,
@@ -483,6 +468,7 @@ const PLUGIN_ERROR_MAP: Readonly<Record<string, ErrorCode>> = {
   [PluginErrors.codes.PLUGIN_NOT_FOUND]: ErrorCode.PLUGIN_NOT_FOUND,
   [PluginErrors.codes.PLUGIN_LOAD_FAILED]: ErrorCode.VALIDATION_FAILED,
   [PluginErrors.codes.PLUGIN_CATALOG_CHANGED]: ErrorCode.PLUGIN_CATALOG_CHANGED,
+  [ManagedPolicyErrors.codes.MANAGED_POLICY_BLOCKED]: ErrorCode.VALIDATION_FAILED,
   [DomainErrorCodes.VALIDATION_FAILED]: ErrorCode.VALIDATION_FAILED,
   [DomainErrorCodes.FS_PATH_NOT_FOUND]: ErrorCode.FS_PATH_NOT_FOUND,
 };

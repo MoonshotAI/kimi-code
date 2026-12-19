@@ -15,7 +15,7 @@ const { t } = useI18n();
           <span class="pu-label">{{ t('settings.planUsage.freeTitle') }}</span>
           <span class="pu-hint">{{ t('settings.planUsage.freeHint') }}</span>
         </span>
-        <Button variant="primary" size="sm" @click="openUpgrade()">{{ t('login.upgradeNow') }}</Button>
+        <Button variant="primary" @click="openUpgrade()">{{ t('login.upgradeNow') }}</Button>
       </div>
     </div>
   </section>

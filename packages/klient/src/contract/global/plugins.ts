@@ -124,6 +124,7 @@ export const pluginGithubMetadataSchema = z.object({
 
 export const pluginSummarySchema = z.object({
   id: z.string(),
+  managed: z.boolean().optional(),
   displayName: z.string(),
   description: z.string().optional(),
   shortDescription: z.string().optional(),

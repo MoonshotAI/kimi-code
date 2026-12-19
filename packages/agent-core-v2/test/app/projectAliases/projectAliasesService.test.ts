@@ -1,18 +1,27 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { promises as fsp } from 'node:fs';
-import os from 'node:os';
-import { join } from 'node:path';
-import { LifecycleScope } from '#/app/scopes';
 import {
-  ScopeActivation,
-  _clearScopedRegistryForTests,
-  registerScopedService,
+    ScopeActivation
 } from '#/_base/di/scope';
-import { createScopedTestHost, stubPair } from '#/_base/di/test';
+import { createScopedTestHost, stubPair, type ScopedTestServices } from '#/_base/di/test';
 import { ILogService } from '#/_base/log/log';
 import { encodeWorkDirKey } from '#/_base/utils/workdir-slug';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { IEventService } from '#/app/event/event';
+import { FileProjectPersistence } from '#/app/project/fileProjectPersistence';
+import { IProjectService, type Project } from '#/app/project/project';
+import {
+    IProjectPersistence,
+    type PersistedProjectEntry,
+    type ProjectCatalog,
+} from '#/app/project/projectPersistence';
+import { ProjectService } from '#/app/project/projectService';
+import { IProjectAliases } from '#/app/projectAliases/projectAliases';
+import { ProjectAliasesService } from '#/app/projectAliases/projectAliasesService';
+import { IProjectLocalConfigService } from '#/app/projectLocalConfig/projectLocalConfig';
+import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
+import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
@@ -21,25 +30,20 @@ import { FileProjectLocalConfigService } from '#/persistence/backends/node-fs/pr
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
-import { IEventService } from '#/app/event/event';
-import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
-import { IHostEnvironment } from '#/os/interface/hostEnvironment';
-import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { IProjectLocalConfigService } from '#/app/projectLocalConfig/projectLocalConfig';
-import { IProjectService, type Project } from '#/app/project/project';
-import { ProjectService } from '#/app/project/projectService';
-import { FileProjectPersistence } from '#/app/project/fileProjectPersistence';
-import {
-  IProjectPersistence,
-  type PersistedProjectEntry,
-  type ProjectCatalog,
-} from '#/app/project/projectPersistence';
-import { IProjectAliases } from '#/app/projectAliases/projectAliases';
-import { ProjectAliasesService } from '#/app/projectAliases/projectAliasesService';
-import { stubBootstrap } from '../bootstrap/stubs';
-import { stubHostEnvironment } from '../../stubs';
-import { stubConfigService } from '../config/stubs';
 import { IProjectTrustStore, ProjectTrustStore } from '#/project/projectTrust/projectTrustStore';
+import { promises as fsp } from 'node:fs';
+import os from 'node:os';
+import { join } from 'node:path';
+import { stubHostEnvironment } from '../../stubs';
+import { stubBootstrap } from '../bootstrap/stubs';
+import { stubConfigService } from '../config/stubs';
+const scopedTestServices: ScopedTestServices = {
+  app: (add) => {
+    add(IProjectPersistence, FileProjectPersistence, ScopeActivation.OnDemand, 'workspace');
+    add(IProjectService, ProjectService, ScopeActivation.OnDemand, 'workspace');
+    add(IProjectAliases, ProjectAliasesService, ScopeActivation.OnDemand, 'workspaceAliases');
+  },
+};
 
 interface SessionIndexLine {
   readonly sessionId: string;
@@ -52,28 +56,6 @@ describe('WorkspaceAliasesService (file-backed)', () => {
   let currentHost: ReturnType<typeof createScopedTestHost> | undefined;
 
   beforeEach(async () => {
-    _clearScopedRegistryForTests();
-    registerScopedService(
-      LifecycleScope.App,
-      IProjectPersistence,
-      FileProjectPersistence,
-      ScopeActivation.OnDemand,
-      'workspace',
-    );
-    registerScopedService(
-      LifecycleScope.App,
-      IProjectService,
-      ProjectService,
-      ScopeActivation.OnDemand,
-      'workspace',
-    );
-    registerScopedService(
-      LifecycleScope.App,
-      IProjectAliases,
-      ProjectAliasesService,
-      ScopeActivation.OnDemand,
-      'workspaceAliases',
-    );
     homeDir = await fsp.mkdtemp(join(os.tmpdir(), 'ws-aliases-'));
   });
 
@@ -124,7 +106,7 @@ describe('WorkspaceAliasesService (file-backed)', () => {
         IProjectTrustStore,
         new ProjectTrustStore(new JsonAtomicDocumentStore(fileStorage), noopTelemetryService, stubBootstrap(homeDir), stubConfigService()),
       ),
-    ]);
+    ], scopedTestServices);
     currentHost = host;
     return host.app.accessor.get(IProjectAliases);
   }

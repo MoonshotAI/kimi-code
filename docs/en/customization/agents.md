@@ -75,7 +75,9 @@ extra_agent_dirs = ["~/team-agents", ".agents/team-agents"]
 
 **Plugin level**: directories declared in an enabled plugin's manifest `agents` field (when omitted, the `agents/` directory under the plugin root is picked up automatically); see [Plugin Agents](./plugins.md#plugin-agents). Plugin agents outrank only the built-in agents.
 
-**Built-in agents** are distributed with the CLI and have the lowest priority. A directory-discovered file does not override a same-name built-in Agent unless its frontmatter declares `override: true`. A file loaded through `--agent-file` is treated as explicit launch intent, may override a same-name built-in Agent, outranks every directory scope, and applies to the current launch only.
+**Built-in agents** are distributed with the CLI and have the lowest priority. A directory-discovered file does not override a same-name built-in Agent unless its frontmatter declares `override: true`. A file loaded through `--agent-file` is treated as explicit launch intent, may override a same-name built-in Agent, outranks ordinary directory scopes, and applies to the current launch only.
+
+Agents delivered by administrators through [organization-managed plugins](../configuration/managed-policy.md#managed-plugins-plugins) hold the highest priority and override same-named custom agents from every scope, including `--agent-file`.
 
 Separately, `$KIMI_CODE_HOME/SYSTEM.md` permanently overrides the default main agent's system prompt; it is not part of agent-file discovery. Its precedence interactions are covered in the [SYSTEM.md section](#overriding-the-main-agents-system-prompt-with-systemmd).
 
@@ -195,6 +197,8 @@ ${plugin_sections}
 ```
 
 ## Instruction Files
+
+Administrators of a business workspace can publish organization-level system instructions. After you sign in to that workspace, Kimi Code freezes the currently available version when creating a new session and applies the same version to the main agent and its sub-agents. Resumed sessions keep the version captured when they were created. Organization instructions take priority over personal and project instructions and require no local configuration.
 
 Global Kimi-specific instructions can live at `$KIMI_CODE_HOME/AGENTS.md` (default: `~/.kimi-code/AGENTS.md`). When you relocate the data root with `KIMI_CODE_HOME`, this global instruction file moves with it. Generic cross-tool instructions can still live under `~/.agents/AGENTS.md` in the real OS home, and project-level instructions remain under the project tree, for example `.kimi-code/AGENTS.md` or `AGENTS.md`.
 

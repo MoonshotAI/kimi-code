@@ -259,13 +259,8 @@ export function asBrowserDeviceModeUpdate(value: unknown): { browserId: Static<t
   return update === null || request === null ? null : { browserId: update.browserId, request };
 }
 
-export function isBrowserDeviceState(value: unknown): value is BrowserDeviceState {
-  return browserValidators.BrowserDeviceStateSchema.Check(value);
-}
-
 export const browserValidators = {
   DeviceInput: defineBrowserValidator(DeviceInput),
   update: defineBrowserValidator(BrowserDeviceModeUpdateSchema),
   BrowserDeviceModeRequestSchema: defineBrowserValidator(BrowserDeviceModeRequestSchema),
-  BrowserDeviceStateSchema: defineBrowserValidator(BrowserDeviceStateSchema),
 };

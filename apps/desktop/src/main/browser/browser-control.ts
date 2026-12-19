@@ -175,6 +175,10 @@ export function restoreBrowserSubagentRuns(): void {
   notifyControls();
 }
 
+export function observeBrowserMainTurn(sessionId: string, turnId: number): void {
+  if (browserControlOwnership.observeTurn(sessionId, turnId)) publishOwnership();
+}
+
 export interface BrowserInputScope {
   run: BrowserSubagentRun | undefined;
   revision: number;

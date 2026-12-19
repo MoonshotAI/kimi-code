@@ -27,6 +27,8 @@ export {
   DaemonNetworkError,
   FileTooLargeError,
   FS_ALREADY_EXISTS_CODE,
+  FS_DIRECTORY_NOT_FOUND_CODE,
+  FS_GIT_UNAVAILABLE_CODE,
   FS_PATH_NOT_FOUND_CODE,
   FS_PERMISSION_DENIED_CODE,
   FS_VALIDATION_FAILED_CODE,
@@ -38,6 +40,7 @@ export {
   isSessionOccupiedError,
   isSessionStaleError,
   PAGE_TOKEN_MISMATCH_CODE,
+  REQUEST_BODY_TOO_LARGE_CODE,
   SESSION_BUSY_CODE,
   SESSION_EXPORT_TOO_LARGE_CODE,
   SESSION_NOT_FOUND_CODE,
@@ -45,5 +48,10 @@ export {
   SESSION_STALE_CODE,
   sessionOccupiedHolderClient,
   sessionOccupiedHolderDisplayName,
+  WORKTREE_NOT_FOUND_CODE,
+  WORKTREE_REMOVE_FAILED_CODE,
+  WORKTREE_STATE_INVALID_CODE,
+  WORKTREE_UNSUPPORTED_CODE,
+  worktreeRemoveFailure,
 } from './errors';
 export * from './types';

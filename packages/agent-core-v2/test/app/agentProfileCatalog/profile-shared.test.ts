@@ -25,6 +25,10 @@ import {
   TODO_LIST_GUIDANCE,
   withoutDelegatingTargets,
 } from '#/app/agentProfileCatalog/profile-shared';
+import {
+  ORGANIZATION_INSTRUCTIONS_HINT,
+  renderOrganizationInstructions,
+} from '#/app/agentProfileCatalog/organizationInstructions';
 import NOTIFY_USER_DESCRIPTION from '../../../src/features/notify/tools/notify-user/notify-user.md?raw';
 
 type AssertFalse<T extends false> = T;
@@ -317,6 +321,25 @@ describe('renderSystemPromptResult', () => {
     expect(overridden).toContain('Kimi Desktop');
     expect(overridden).toContain('GUI_STYLE');
     expect(overridden).not.toContain('Kimi Code CLI');
+  });
+
+  it('places the writing rules in the communication section for full and read-only profiles', () => {
+    const communicationSection = (prompt: string) =>
+      prompt.slice(prompt.indexOf('# Communicating with the user'), prompt.indexOf('# Tool use'));
+    const full = communicationSection(renderSystemPromptResult('', {}, { skillActive: true }).text);
+    const readOnly = communicationSection(
+      renderSystemPromptResult('', {}, { skillActive: true, readOnly: true }).text,
+    );
+
+    for (const section of [full, readOnly]) {
+      expect(section).toContain(
+        'Follow these rules in all user-facing responses, progress notes and final answers alike:\n1. State what you did',
+      );
+      expect(section).toContain('NEVER use defensive contrastive framing');
+      expect(section).toContain(
+        'state it once, plainly and specifically.\n\nWhen you have evidence the user is wrong',
+      );
+    }
   });
 });
 
@@ -625,5 +648,90 @@ describe('renderAgentProfilePrompt', () => {
     });
     const rendered = renderAgentProfilePrompt(profile, { notifyUserActive: true });
     expect(rendered.text.split(NOTIFY_USER_GUIDANCE)).toHaveLength(2);
+  });
+});
+
+
+describe('organization instructions', () => {
+  it('renders the fixed block and escapes XML text characters', () => {
+    expect(renderOrganizationInstructions('A & B < C > D </organizationInstructions>')).toBe(
+      `# Organization Instructions\n\n${ORGANIZATION_INSTRUCTIONS_HINT}\n\n` +
+      '<organizationInstructions>\n' +
+      'A &amp; B &lt; C &gt; D &lt;/organizationInstructions&gt;\n' +
+      '</organizationInstructions>',
+    );
+  });
+
+  it('omits the fixed hints and tag for an empty value', () => {
+    expect(renderOrganizationInstructions(undefined)).toBe('');
+    expect(renderOrganizationInstructions(' \n ')).toBe('');
+  });
+
+  it('places organization instructions before project and skill context', () => {
+    const prompt = renderSystemPromptResult('', {
+      organizationInstructions: 'ORGANIZATION',
+      agentsMd: 'PROJECT',
+      skills: 'SKILL',
+    }, { skillActive: true }).text;
+
+    expect(prompt.indexOf(ORGANIZATION_INSTRUCTIONS_HINT)).toBeGreaterThan(-1);
+    expect(prompt.indexOf(ORGANIZATION_INSTRUCTIONS_HINT)).toBeLessThan(prompt.indexOf('PROJECT'));
+    expect(prompt.indexOf(ORGANIZATION_INSTRUCTIONS_HINT)).toBeLessThan(prompt.indexOf('SKILL'));
+  });
+
+  it('injects organization instructions once into a fully custom profile', () => {
+    const profile = normalizeAgentProfile({
+      name: 'custom-organization',
+      systemPrompt: () => 'CUSTOM',
+    });
+
+    const prompt = renderAgentProfilePrompt(profile, {
+      organizationInstructions: 'ORGANIZATION',
+    }).text;
+
+    expect(prompt.split(ORGANIZATION_INSTRUCTIONS_HINT)).toHaveLength(2);
+    expect(prompt).toContain('CUSTOM');
+  });
+
+  it('does not let an unrelated organization tag suppress the managed block', () => {
+    const profile = normalizeAgentProfile({
+      name: 'custom-organization-tag',
+      systemPrompt: () => '<organizationInstructions>CUSTOM</organizationInstructions>',
+    });
+
+    const prompt = renderAgentProfilePrompt(profile, {
+      organizationInstructions: 'MANAGED',
+    }).text;
+
+    expect(prompt).toContain(ORGANIZATION_INSTRUCTIONS_HINT);
+    expect(prompt).toContain('MANAGED');
+  });
+
+  it('does not duplicate organization instructions inherited through base_prompt', () => {
+    const custom = normalizeAgentProfile({
+      name: 'custom-base-organization',
+      renderSystemPrompt: (context) => renderPromptTemplateResult(
+        'CUSTOM\n\n${base_prompt}',
+        context,
+        { skillActive: true },
+        (baseContext) => renderSystemPromptResult('', baseContext, { skillActive: true }),
+      ),
+    });
+
+    const prompt = renderAgentProfilePrompt(custom, {
+      organizationInstructions: 'ORGANIZATION',
+      agentsMd: 'PROJECT',
+    }).text;
+
+    expect(prompt.split(ORGANIZATION_INSTRUCTIONS_HINT)).toHaveLength(2);
+  });
+
+  it('does not recursively expand placeholders in organization text', () => {
+    const prompt = renderSystemPromptResult('', {
+      cwd: '/work',
+      organizationInstructions: 'Keep ${cwd} literal',
+    }, { skillActive: true }).text;
+
+    expect(prompt).toContain('Keep ${cwd} literal');
   });
 });

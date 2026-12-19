@@ -1,7 +1,6 @@
 import type { Emitter } from '../event';
 import type { EffectBody } from '../lifecycle/disposer';
 import type { Ledger } from '../lifecycle/ledger';
-import type { CollectionToken } from './collection';
 import {
   currentConstruction,
   FiberProtocolError,
@@ -11,11 +10,10 @@ import {
   type BufferedOp,
   type Fiber,
   type FiberHandle,
+  type FiberProvide,
   type FiberProvideOptions,
   type FiberRuntime,
   type RecipeStatics,
-  type ServiceClassRecipe,
-  type ServiceRecipe,
   type UnitInternals,
 } from './fiber';
 import type { ServiceIdentifier, LiveRef } from './instantiation';
@@ -45,19 +43,11 @@ export abstract class Service extends Disposable implements Fiber, UnitInternals
     this.name = (this.constructor as any).name || 'anonymous';
   }
 
-  provide<T>(
-    id: ServiceIdentifier<T>,
-    recipe: ServiceClassRecipe,
-    opts?: FiberProvideOptions,
-  ): FiberHandle<T>;
-  provide<T>(id: ServiceIdentifier<T>, instance: T): FiberHandle<T>;
-  provide(recipe: ServiceRecipe, opts?: FiberProvideOptions): FiberHandle;
-  provide<T>(token: CollectionToken<T>, value: T): FiberHandle;
-  provide(
+  readonly provide: FiberProvide = ((
     first: any,
     second?: any,
     third?: FiberProvideOptions,
-  ): FiberHandle {
+  ): FiberHandle => {
     if (this.__unitBuffer !== null) {
       const pending = new PendingFiberHandle(this._pendingName(first));
       this.__unitBuffer.push((runtime) => {
@@ -66,7 +56,7 @@ export abstract class Service extends Disposable implements Fiber, UnitInternals
       return pending;
     }
     return this._runtime().provide(first, second, third);
-  }
+  }) as FiberProvide;
 
   effect(body: EffectBody, label?: string): FiberHandle {
     if (this.__unitBuffer !== null) {

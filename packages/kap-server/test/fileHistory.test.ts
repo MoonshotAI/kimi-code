@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { IAtomicDocumentStore } from '@moonshot-ai/agent-core-v2';
+import { IAtomicDocumentStore, ISessionContext, ISessionIndex, ISessionManager } from '@moonshot-ai/agent-core-v2';
 import { createGitWorktree } from '@moonshot-ai/testkit/fixtures';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -104,8 +104,20 @@ describe('file history of forked and deleted sessions', () => {
     const lab = await realpath(await mkdtemp(join(tmpdir(), 'kimi-server-v2-file-history-repo-')));
     try {
       const { main, worktree } = await createGitWorktree({ main: join(lab, 'app'), worktree: join(lab, 'app-fix') });
-      const forkOf = async (cwd: string, environment?: { environment_id: string; environment_cwd: string }): Promise<{ id: string; workspace_id: string }> => {
-        const source = await post<{ id: string; workspace_id: string }>('/api/v1/sessions', { cwd, ...environment });
+      const forkOf = async (cwd: string, pinned = false): Promise<{ id: string; workspace_id: string }> => {
+        let source: { id: string; workspace_id: string };
+        if (pinned) {
+          const handle = await server!.core.accessor.get(ISessionManager).create({
+            workDir: cwd,
+            environmentId: 'local',
+            environmentCwd: cwd,
+          });
+          const id = handle.accessor.get(ISessionContext).sessionId;
+          const summary = await server!.core.accessor.get(ISessionIndex).get(id);
+          source = { id, workspace_id: summary!.projectId };
+        } else {
+          source = await post<{ id: string; workspace_id: string }>('/api/v1/sessions', { cwd });
+        }
         const blobs = join(home, 'sessions', source.workspace_id, source.id, 'agents', 'main', 'file-history');
         await mkdir(blobs, { recursive: true });
         await writeFile(join(blobs, 'blob@v1'), 'before');
@@ -113,7 +125,7 @@ describe('file history of forked and deleted sessions', () => {
       };
       const inMain = await forkOf(main);
       const inWorktree = await forkOf(worktree);
-      const pinnedToMain = await forkOf(main, { environment_id: 'local', environment_cwd: main });
+      const pinnedToMain = await forkOf(main, true);
 
       expect(inWorktree.workspace_id).toBe(inMain.workspace_id);
       expect(await listsWith(inMain.id)).toEqual([inMain.workspace_id]);

@@ -45,33 +45,34 @@ function probeWithTimeout(probe: () => Promise<OAuthRegion | null>): Promise<OAu
   ]);
 }
 
-export function getUpgradeUrl(): string {
+export function getUpgradeUrl(section?: 'pricing'): string {
   const siteBase = cachedRegion === 'global' ? 'https://www.kimi.ai' : 'https://www.kimi.com';
-  return `${siteBase}/code?from=${isDesktop ? 'kimi_code_desktop' : 'kimi_code_web'}`;
+  const from = isDesktop ? 'kimi_code_desktop' : 'kimi_code_web';
+  return `${siteBase}/code?from=${from}${section === 'pricing' ? '#pricing' : ''}`;
 }
 
-export function openUpgrade(): void {
+export function openUpgrade(section?: 'pricing'): void {
   const registered = regionProbe;
   if (registered === null) {
-    window.open(getUpgradeUrl(), '_blank', 'noopener');
+    window.open(getUpgradeUrl(section), '_blank', 'noopener');
     return;
   }
   const probe = (): Promise<OAuthRegion | null> => probeWithTimeout(registered);
   if (isDesktop) {
     void resolveUpgradeRegion(probe).then(() => {
-      window.open(getUpgradeUrl(), '_blank', 'noopener');
+      window.open(getUpgradeUrl(section), '_blank', 'noopener');
     });
     return;
   }
   const placeholder = window.open('', '_blank');
   if (placeholder === null) {
-    window.open(getUpgradeUrl(), '_blank', 'noopener');
+    window.open(getUpgradeUrl(section), '_blank', 'noopener');
     return;
   }
   try { placeholder.opener = null; } catch {}
   void resolveUpgradeRegion(probe).then(() => {
     try {
-      placeholder.location.href = getUpgradeUrl();
+      placeholder.location.href = getUpgradeUrl(section);
     } catch {}
   });
 }

@@ -53,6 +53,7 @@ function startAgent(component: ToolCallComponent, id: string, agentName: string)
     agentName,
     runInBackground: false,
   });
+  component.markForegroundTaskRunning();
 }
 
 describe('AgentGroupComponent', () => {
@@ -110,17 +111,19 @@ describe('AgentGroupComponent', () => {
     running.dispose();
   });
 
-  it('shows the Ctrl+B hint while agents are running and hides it once all are backgrounded', () => {
+  it('shows the Ctrl+B hint while foreground agents are running and hides it once all are backgrounded', () => {
     vi.useFakeTimers();
     vi.setSystemTime(0);
     const ui = stubTui();
     const group = new AgentGroupComponent(ui);
     const a = createAgent('call_agent_1', 'inspect project', 'explore', ui);
     const b = createAgent('call_agent_2', 'write tests', 'coder', ui);
-    startAgent(a, 'call_agent_1', 'explore');
-    startAgent(b, 'call_agent_2', 'coder');
     group.attach('call_agent_1', a);
     group.attach('call_agent_2', b);
+    expect(renderText(group)).not.toContain('Press Ctrl+B to run in background');
+
+    startAgent(a, 'call_agent_1', 'explore');
+    startAgent(b, 'call_agent_2', 'coder');
 
     expect(renderText(group)).toContain('Press Ctrl+B to run in background');
 
@@ -133,6 +136,30 @@ describe('AgentGroupComponent', () => {
     group.dispose();
     a.dispose();
     b.dispose();
+  });
+
+  it('waits for the foreground agent task before showing the group hint', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const ui = stubTui();
+    const group = new AgentGroupComponent(ui);
+    const agent = createAgent('call_agent_1', 'inspect project', 'explore', ui);
+    group.attach('call_agent_1', agent);
+
+    agent.onSubagentStarted({
+      agentId: 'sub_call_agent_1',
+      agentName: 'explore',
+      runInBackground: false,
+    });
+    expect(renderText(group)).not.toContain('Press Ctrl+B to run in background');
+
+    agent.markForegroundTaskRunning();
+    vi.advanceTimersByTime(200);
+    expect(renderText(group)).toContain('Press Ctrl+B to run in background');
+    expect(agent.getSubagentSnapshot().foregroundTaskRunning).toBe(true);
+
+    group.dispose();
+    agent.dispose();
   });
 
   it('uses still-working fallback for running agents without recent activity', () => {

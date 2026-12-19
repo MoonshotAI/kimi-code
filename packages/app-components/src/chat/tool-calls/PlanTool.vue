@@ -17,7 +17,7 @@ const props = withDefaults(
 );
 const { t } = useI18n();
 
-const panelApi = inject(panelApiKey);
+const panelApi = inject(panelApiKey, undefined);
 
 const open = useHistoryState(`tool:${props.tool.id}:open`, props.tool.defaultExpanded === true);
 const plan = computed(() => props.tool.plan);

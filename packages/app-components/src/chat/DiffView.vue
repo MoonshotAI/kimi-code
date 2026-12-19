@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import type { DiffViewLine } from '@moonshot-ai/app-core/client/types';
 import type { DiffFullTexts } from '@moonshot-ai/app-core/client';
 import { loadDiffViewMode, saveDiffViewMode, type DiffViewMode } from '@moonshot-ai/app-core/lib';
+import { useIsMobile } from '@moonshot-ai/app-client/composables';
 import HighlightedCode from '../HighlightedCode.vue';
 import FileTreeRootSelect from '../FileTreeRootSelect.vue';
 import { openFileContextMenu } from './fileContextMenu';
@@ -93,8 +94,9 @@ const renderDetail = computed(
 const diffLines = computed<DiffViewLine[]>(() => props.fileDiff ?? []);
 const loading = computed(() => props.fileDiffLoading === true);
 
-const codeWrap = ref(false);
-watch(() => props.selectedDiffPath, () => { codeWrap.value = false; });
+const isMobile = useIsMobile();
+const codeWrap = ref(isMobile.value);
+watch(() => props.selectedDiffPath, () => { codeWrap.value = isMobile.value; });
 
 function onOpen(path: string): void {
   emit('open', path);
@@ -435,7 +437,7 @@ function treeRowStyle(depth: number): Record<string, string> {
 }
 
 .ahead {
-  color: var(--color-accent);
+  color: var(--color-link);
   font-size: var(--text-xs);
 }
 
@@ -586,11 +588,11 @@ function treeRowStyle(depth: number): Record<string, string> {
 }
 
 .badge.modified  { background: var(--color-warning-soft); color: var(--color-warning); }
-.badge.added     { background: var(--color-success-soft); color: var(--color-success); }
-.badge.deleted   { background: var(--color-danger-soft); color: var(--color-danger); }
+.badge.added     { background: var(--color-diff-add-bg); color: var(--color-diff-add-fg); }
+.badge.deleted   { background: var(--color-diff-del-bg); color: var(--color-diff-del-fg); }
 .badge.renamed   { background: var(--color-done-soft); color: var(--color-done); }
-.badge.untracked { background: var(--color-success-soft); color: var(--color-success); }
-.badge.conflicted{ background: color-mix(in srgb, var(--color-danger) 10%, var(--color-bg)); color: var(--color-danger); font-size: max(9px, calc(var(--text-base) - 5px)); }
+.badge.untracked { background: var(--color-diff-add-bg); color: var(--color-diff-add-fg); }
+.badge.conflicted{ background: var(--color-diff-del-bg); color: var(--color-diff-del-fg); font-size: max(9px, calc(var(--text-base) - 5px)); }
 .badge.ignored   { background: var(--color-well); color: var(--color-text-quaternary); }
 .badge.clean     { background: transparent; color: var(--color-text-quaternary); }
 .badge.unknown   { background: var(--color-well); color: var(--color-text-faint); }

@@ -58,6 +58,7 @@ const mocks = vi.hoisted(() => ({
   showMessageBox: vi.fn(async (..._args: unknown[]) => ({ response: 0, checkboxChecked: false })),
   contextMenuLocale: 'en' as 'en' | 'zh',
   openExternal: vi.fn(async () => undefined),
+  showItemInFolder: vi.fn(),
   clipboardWriteText: vi.fn(),
   getMainWindow: vi.fn(() => null as { isDestroyed: () => boolean; isFocused?: () => boolean; webContents: object } | null),
   browserGetState: vi.fn((_browserId: string) => ({
@@ -124,12 +125,17 @@ const mocks = vi.hoisted(() => ({
   browserOverlayClose: vi.fn(),
   browserOverlayDialogOpen: vi.fn(),
   browserOverlayDialogClose: vi.fn(),
+  browserOverlayDialogDismiss: vi.fn(),
+  browserOverlayHostConfirmRequest: vi.fn(),
+  browserOverlayHostConfirmResult: vi.fn(),
+  browserOverlayFocus: vi.fn(),
   browserOverlayReady: vi.fn(),
   browserOverlayRendered: vi.fn(),
   browserOverlayHidden: vi.fn(),
   browserOverlayActivate: vi.fn(),
   browserOverlayDismiss: vi.fn(),
   shouldBlockQuit: vi.fn(async () => false),
+  shouldBlockRelaunch: vi.fn(async () => false),
   resolveQuitConfirmResponse: vi.fn(),
   stableSettingsPrecheck: vi.fn(() => 'ok'),
   writeImportMarker: vi.fn(),
@@ -184,7 +190,7 @@ vi.mock('electron', () => ({
     on: vi.fn((channel: string, handler: IpcHandler) => mocks.listeners.set(channel, handler)),
   },
   nativeTheme: { themeSource: 'system' },
-  shell: { openExternal: mocks.openExternal },
+  shell: { openExternal: mocks.openExternal, showItemInFolder: mocks.showItemInFolder },
   clipboard: { writeText: mocks.clipboardWriteText },
 }));
 
@@ -267,6 +273,10 @@ vi.mock('../../../src/main/browser/browser-overlay', () => ({
   closeBrowserOverlayMenu: mocks.browserOverlayClose,
   openBrowserOverlayDialog: mocks.browserOverlayDialogOpen,
   closeBrowserOverlayDialog: mocks.browserOverlayDialogClose,
+  requestBrowserOverlayDialogDismiss: mocks.browserOverlayDialogDismiss,
+  requestBrowserOverlayHostConfirm: mocks.browserOverlayHostConfirmRequest,
+  resolveBrowserOverlayHostConfirm: mocks.browserOverlayHostConfirmResult,
+  focusBrowserOverlay: mocks.browserOverlayFocus,
   markBrowserOverlayReady: mocks.browserOverlayReady,
   showBrowserOverlayRendered: mocks.browserOverlayRendered,
   markBrowserOverlayHidden: mocks.browserOverlayHidden,
@@ -363,14 +373,30 @@ vi.mock('../../../src/main/app/quit-confirm', () => ({
   resolveQuitConfirmResponse: mocks.resolveQuitConfirmResponse,
   setQuitConfirmLocale: vi.fn(),
   shouldBlockQuit: mocks.shouldBlockQuit,
+  shouldBlockRelaunch: mocks.shouldBlockRelaunch,
 }));
 vi.mock('../../../src/main/release/stable-settings-import', () => ({
   stableSettingsPrecheck: mocks.stableSettingsPrecheck,
   stableUserDataDir: vi.fn(() => '/tmp/stable-user-data'),
   writeImportMarker: mocks.writeImportMarker,
 }));
+const prPreviewMocks = vi.hoisted(() => ({
+  getPrPreviewState: vi.fn(() => ({
+    available: true,
+    hostVersion: '0.0.0-canary',
+    active: null,
+    lastRollback: null,
+  })),
+  startPrPreview: vi.fn(async () => ({ status: 'cancelled' as const })),
+  cancelPrPreviewDownload: vi.fn(),
+  exitPrPreview: vi.fn(async () => ({ status: 'relaunching' as const })),
+  dismissPrPreviewRollbackNotice: vi.fn(),
+}));
+vi.mock('../../../src/main/release/pr-preview', () => prPreviewMocks);
 
 import { registerIpcHandlers } from '../../../src/main/ipc/register';
+import { getPrPreviewRuntimeContext, setPrPreviewRuntimeContext } from '../../../src/main/release/pr-preview-runtime';
+import type { HostCompatFingerprint } from '../../../src/shared/pr-preview';
 import { getMainWindow, sendToRenderer } from '../../../src/main/window/main-window';
 import { setMenuShortcuts } from '../../../src/main/shell/menu';
 
@@ -1366,6 +1392,22 @@ describe('native browser IPC', () => {
     expect(mocks.browserOverlayDialogOpen).toHaveBeenCalledOnce();
     listener(IPC.browserOverlayDialogClose)({ sender: mainSender }, 'global-confirm');
     expect(mocks.browserOverlayDialogClose).toHaveBeenCalledWith('global-confirm', 'programmatic');
+    listener(IPC.browserOverlayDialogDismiss)({ sender: mainSender }, 'global-confirm');
+    expect(mocks.browserOverlayDialogDismiss).toHaveBeenCalledWith('global-confirm');
+    listener(IPC.browserOverlayDialogDismiss)({ sender: otherSender }, 'global-confirm');
+    expect(mocks.browserOverlayDialogDismiss).toHaveBeenCalledOnce();
+    listener(IPC.browserOverlayFocus)({ sender: mocks.overlaySender });
+    expect(mocks.browserOverlayFocus).toHaveBeenCalledWith(mocks.overlaySender);
+    listener(IPC.browserOverlayHostConfirmRequest)({ sender: mocks.overlaySender }, { requestId: 1 });
+    expect(mocks.browserOverlayHostConfirmRequest).toHaveBeenCalledWith(mocks.overlaySender, { requestId: 1 });
+    listener(IPC.browserOverlayHostConfirmRequest)({ sender: mainSender }, { requestId: 1 });
+    listener(IPC.browserOverlayHostConfirmRequest)({ sender: mocks.overlaySender }, { requestId: 0 });
+    expect(mocks.browserOverlayHostConfirmRequest).toHaveBeenCalledOnce();
+    listener(IPC.browserOverlayHostConfirmResult)({ sender: mainSender }, { requestId: 1, confirmed: true });
+    expect(mocks.browserOverlayHostConfirmResult).toHaveBeenCalledWith({ requestId: 1, confirmed: true });
+    listener(IPC.browserOverlayHostConfirmResult)({ sender: mocks.overlaySender }, { requestId: 1, confirmed: true });
+    listener(IPC.browserOverlayHostConfirmResult)({ sender: mainSender }, { requestId: 1, confirmed: 'yes' });
+    expect(mocks.browserOverlayHostConfirmResult).toHaveBeenCalledOnce();
 
     listener(IPC.browserOverlayReady)({ sender: mocks.overlaySender });
     expect(mocks.browserOverlayReady).toHaveBeenCalledWith(mocks.overlaySender);
@@ -1420,10 +1462,11 @@ describe('canaryImportStableSettings quit guard', () => {
   });
 
   it('cancels the relaunch when the busy-session confirmation is declined', async () => {
-    mocks.shouldBlockQuit.mockResolvedValueOnce(true);
+    mocks.shouldBlockRelaunch.mockResolvedValueOnce(true);
     await expect(handler(IPC.canaryImportStableSettings)({})).resolves.toEqual({
       status: 'cancelled',
     });
+    expect(mocks.shouldBlockRelaunch).toHaveBeenCalledOnce();
     expect(mocks.writeImportMarker).not.toHaveBeenCalled();
     await new Promise((resolve) => setImmediate(resolve));
     expect(mocks.appRelaunch).not.toHaveBeenCalled();
@@ -1435,8 +1478,86 @@ describe('canaryImportStableSettings quit guard', () => {
     await expect(handler(IPC.canaryImportStableSettings)({})).resolves.toEqual({
       status: 'stable-running',
     });
-    expect(mocks.shouldBlockQuit).not.toHaveBeenCalled();
+    expect(mocks.shouldBlockRelaunch).not.toHaveBeenCalled();
     expect(mocks.writeImportMarker).not.toHaveBeenCalled();
+  });
+});
+
+describe('prPreview and runtimeEnvironment IPC sender guards', () => {
+  it('allows main-window sender in Canary and rejects foreign senders', async () => {
+    const userDataDir = mkdtempSync(join(tmpdir(), 'kimi-runtime-env-ipc-'));
+    const { app } = await import('electron');
+    vi.mocked(app.getPath).mockImplementation((name: string) => (name === 'userData' ? userDataDir : `/tmp/${name}`));
+    const mainWebContents = {};
+    mocks.getMainWindow.mockReturnValue({ isDestroyed: () => false, webContents: mainWebContents });
+
+    expect(await handler(IPC.prPreviewGetState)({ sender: {} })).toMatchObject({ available: false, active: null });
+    expect(await handler(IPC.prPreviewStart)({ sender: {} }, '5970')).toEqual({ status: 'unavailable' });
+    expect(prPreviewMocks.startPrPreview).not.toHaveBeenCalled();
+
+    expect(await handler(IPC.prPreviewStart)({ sender: mainWebContents }, 999)).toMatchObject({ status: 'error', code: 'invalid-pr' });
+    await handler(IPC.prPreviewStart)({ sender: mainWebContents }, '5970');
+    expect(prPreviewMocks.startPrPreview).toHaveBeenCalledOnce();
+    const startArgs = prPreviewMocks.startPrPreview.mock.calls[0] as unknown as [string, { shouldBlockRelaunch: () => Promise<boolean> }];
+    await startArgs[1].shouldBlockRelaunch();
+    expect(mocks.shouldBlockRelaunch).toHaveBeenCalledOnce();
+    expect(mocks.shouldBlockQuit).not.toHaveBeenCalled();
+
+    await handler(IPC.prPreviewExit)({ sender: mainWebContents });
+    const exitArgs = prPreviewMocks.exitPrPreview.mock.calls.at(-1) as unknown as [{ shouldBlockRelaunch: () => Promise<boolean> }];
+    const exitDeps = exitArgs[0];
+    await exitDeps.shouldBlockRelaunch();
+    expect(mocks.shouldBlockRelaunch).toHaveBeenCalledTimes(2);
+
+    expect(await handler(IPC.runtimeEnvironmentGetState)({ sender: {} })).toMatchObject({ available: false });
+    expect(await handler(IPC.runtimeEnvironmentSave)({ sender: {} }, { enabled: false, rawJson: '{}' })).toEqual({ status: 'unavailable' });
+
+    const rawJson = JSON.stringify({ KIMI_CODE_BASE_URL: 'https://api.example.com/coding/v1' });
+    expect(await handler(IPC.runtimeEnvironmentSave)({ sender: mainWebContents }, { enabled: false, rawJson })).toMatchObject({ status: 'saved' });
+    expect(await handler(IPC.runtimeEnvironmentSave)({ sender: mainWebContents }, { enabled: true, rawJson })).toMatchObject({ status: 'relaunching' });
+    expect(mocks.shouldBlockRelaunch).toHaveBeenCalledTimes(3);
+  });
+
+  it('registers the host-menu PR preview exit handler against the active bundle relaunch guard', async () => {
+    const hostCompat: HostCompatFingerprint = {
+      desktopVersion: '1.7.0',
+      electronVersion: '45.1.0',
+      electronMajor: 45,
+      nodePtyVersion: '1.1.0',
+      nativeSourceHash: 'hash',
+      windowsBashLockHash: 'hash',
+    };
+    setPrPreviewRuntimeContext({
+      bootstrapped: true,
+      hostVersion: '1.7.0-canary.1',
+      hostAppPath: '/app',
+      hostResourcesPath: '/resources',
+      hostCompat,
+      bundleDir: '/bundle',
+      nativeDir: null,
+      active: {
+        pr: 5970,
+        commitSha: 'abcdef0123456789abcdef0123456789abcdef01',
+        shortSha: 'abcdef0',
+        branch: 'feat/example',
+        builtAt: '2026-12-10T00:00:00Z',
+        activatedAt: '2026-12-10T00:00:00Z',
+        nativeIncluded: true,
+        nativeFallback: false,
+      },
+    });
+    try {
+      registerIpcHandlers();
+      const requestExit = getPrPreviewRuntimeContext()?.requestExit;
+      expect(requestExit).toBeTypeOf('function');
+      await requestExit!();
+      expect(prPreviewMocks.exitPrPreview).toHaveBeenCalledOnce();
+      const hostExitArgs = prPreviewMocks.exitPrPreview.mock.calls.at(-1) as unknown as [{ shouldBlockRelaunch: () => Promise<boolean> }];
+      await hostExitArgs[0].shouldBlockRelaunch();
+      expect(mocks.shouldBlockRelaunch).toHaveBeenCalledOnce();
+    } finally {
+      setPrPreviewRuntimeContext(undefined);
+    }
   });
 });
 

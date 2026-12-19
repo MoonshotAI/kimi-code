@@ -7,6 +7,7 @@ import { openApiDocumentJsonSchema } from '../middleware/schema';
 import { ErrorCode } from '../protocol/error-codes';
 import { messageContentSchema } from '../protocol/message';
 import { sessionSchema } from '../protocol/session';
+import { sessionWorktreeSchema, worktreeHeldPromptSchema, worktreeSetupSchema } from '../protocol/worktree';
 
 const SCHEMA_REF_PREFIX = '#/components/schemas/';
 const MIN_SHARED_WEIGHT = 10;
@@ -26,6 +27,9 @@ interface Occurrence {
 
 const namedSchemas: ReadonlyArray<readonly [string, z.ZodType]> = [
   ['Session', sessionSchema],
+  ['SessionWorktree', sessionWorktreeSchema],
+  ['WorktreeSetup', worktreeSetupSchema],
+  ['WorktreeHeldPrompt', worktreeHeldPromptSchema],
   ['MessageContent', messageContentSchema],
   [
     'ErrorValidationFailedWithDetails',
@@ -36,22 +40,51 @@ const namedSchemas: ReadonlyArray<readonly [string, z.ZodType]> = [
     .map(([name, code]) => [`Error${pascalCase(name)}`, buildErrorEnvelopeSchema(code)] as const),
 ];
 
+type SchemaMapper = (schema: JsonObject, context: readonly string[]) => JsonObject;
+type RootMapper = (roots: JsonObject, map: SchemaMapper) => JsonObject;
+
+interface NamedComponents {
+  readonly nameByKey: ReadonlyMap<string, string>;
+  readonly bodies: ReadonlyMap<string, JsonObject>;
+}
+
 export function shareSchemas(document: JsonObject): void {
+  const shared = extractSharedSchemas(asObject(document['paths']), mapOperationSchemas, namedComponents());
+  document['paths'] = shared.roots;
+  addComponentSchemas(document, shared.components);
+}
+
+export function shareMessageSchemas(document: JsonObject): void {
+  const components = asObject(document['components']);
+  const shared = extractSharedSchemas(asObject(components['messages']), mapMessageSchemas, { nameByKey: new Map(), bodies: new Map() });
+  document['components'] = { ...components, messages: shared.roots };
+  addComponentSchemas(document, shared.components);
+}
+
+function namedComponents(): NamedComponents {
   const nameByKey = new Map<string, string>();
-  const namedBodies = new Map<string, JsonObject>();
+  const bodies = new Map<string, JsonObject>();
   for (const [name, schema] of namedSchemas) {
     for (const [suffix, io] of [['', 'output'], ['Input', 'input']] as const) {
       const body = openApiDocumentJsonSchema(schema, io);
       const key = shapeOf(body, new Map()).key;
       if (nameByKey.has(key)) continue;
       nameByKey.set(key, `${name}${suffix}`);
-      namedBodies.set(`${name}${suffix}`, body);
+      bodies.set(`${name}${suffix}`, body);
     }
   }
+  return { nameByKey, bodies };
+}
 
+function extractSharedSchemas(
+  initialRoots: JsonObject,
+  mapRoots: RootMapper,
+  named: NamedComponents,
+): { readonly roots: JsonObject; readonly components: ReadonlyMap<string, JsonObject> } {
+  const nameByKey = new Map(named.nameByKey);
   const components = new Map<string, JsonObject>();
-  const takenNames = new Set(namedBodies.keys());
-  let paths = asObject(document['paths']);
+  const takenNames = new Set(named.bodies.keys());
+  let roots = initialRoots;
 
   for (;;) {
     const shapes = new Map<JsonObject, Shape>();
@@ -62,7 +95,7 @@ export function shareSchemas(document: JsonObject): void {
       if (seen === undefined) occurrences.set(shape.key, { count: 1, weight: shape.weight });
       else seen.count += 1;
     };
-    forEachRoot(paths, components, (schema, context) => visitSchemas(schema, context, count));
+    forEachRoot(roots, mapRoots, components, (schema, context) => visitSchemas(schema, context, count));
 
     const newNames = new Map<string, string>();
     const select = (schema: JsonObject, context: readonly string[]): void => {
@@ -80,7 +113,7 @@ export function shareSchemas(document: JsonObject): void {
         return child;
       });
     };
-    forEachRoot(paths, components, select);
+    forEachRoot(roots, mapRoots, components, select);
 
     let added = false;
     const share = (schema: JsonObject, context: readonly string[], isRoot: boolean): JsonObject => {
@@ -89,7 +122,7 @@ export function shareSchemas(document: JsonObject): void {
         const name = nameByKey.get(key) ?? newNames.get(key);
         if (name !== undefined) {
           if (!components.has(name)) {
-            components.set(name, namedBodies.get(name) ?? schema);
+            components.set(name, named.bodies.get(name) ?? schema);
             nameByKey.set(key, name);
             added = true;
           }
@@ -98,25 +131,29 @@ export function shareSchemas(document: JsonObject): void {
       }
       return mapSubschemas(schema, context, (child, childContext) => share(child, childContext, false));
     };
-    paths = mapOperationSchemas(paths, (schema, context) => share(schema, context, false));
+    roots = mapRoots(roots, (schema, context) => share(schema, context, false));
     for (const [name, body] of components) {
       components.set(name, share(body, [name], true));
     }
     if (!added) break;
   }
 
-  document['paths'] = paths;
+  return { roots, components };
+}
+
+function addComponentSchemas(document: JsonObject, components: ReadonlyMap<string, JsonObject>): void {
   const existing = asObject(asObject(document['components'])['schemas']);
   const shared = Object.fromEntries([...components].toSorted(([a], [b]) => a.localeCompare(b)));
   document['components'] = { ...asObject(document['components']), schemas: { ...existing, ...shared } };
 }
 
 function forEachRoot(
-  paths: JsonObject,
+  roots: JsonObject,
+  mapRoots: RootMapper,
   components: ReadonlyMap<string, JsonObject>,
   visit: (schema: JsonObject, context: readonly string[]) => void,
 ): void {
-  mapOperationSchemas(paths, (schema, context) => {
+  mapRoots(roots, (schema, context) => {
     visit(schema, context);
     return schema;
   });
@@ -140,10 +177,7 @@ function visitSchemas(
   });
 }
 
-function mapOperationSchemas(
-  paths: JsonObject,
-  map: (schema: JsonObject, context: readonly string[]) => JsonObject,
-): JsonObject {
+function mapOperationSchemas(paths: JsonObject, map: SchemaMapper): JsonObject {
   return mapEntries(paths, (path, item) =>
     mapEntries(asObject(item), (method, operation) => {
       if (!HTTP_METHODS.has(method) || !isObject(operation)) return operation;
@@ -153,11 +187,27 @@ function mapOperationSchemas(
   );
 }
 
-function mapSchemaHolders(
-  value: unknown,
-  context: readonly string[],
-  map: (schema: JsonObject, context: readonly string[]) => JsonObject,
-): unknown {
+function mapMessageSchemas(messages: JsonObject, map: SchemaMapper): JsonObject {
+  return mapEntries(messages, (id, message) => {
+    if (!isObject(message) || !isObject(message['payload'])) return message;
+    return { ...message, payload: mapFrameProperties(message['payload'], [id], map) };
+  });
+}
+
+function mapFrameProperties(frame: JsonObject, context: readonly string[], map: SchemaMapper): JsonObject {
+  return mapEntries(frame, (key, value) => {
+    if (key === 'properties' && isObject(value)) {
+      return mapEntries(value, (name, child) => (isObject(child) ? map(child, [...context, name]) : child));
+    }
+    const variants = key === 'oneOf' || key === 'anyOf' ? asArray(value) : undefined;
+    if (variants !== undefined) {
+      return variants.map((variant) => (isObject(variant) ? mapFrameProperties(variant, [...context, ...variantToken(variant)], map) : variant));
+    }
+    return value;
+  });
+}
+
+function mapSchemaHolders(value: unknown, context: readonly string[], map: SchemaMapper): unknown {
   if (Array.isArray(value)) return value.map((item) => mapSchemaHolders(item, context, map));
   if (!isObject(value)) return value;
   const here = typeof value['name'] === 'string' && value['in'] !== undefined ? [...context, value['name']] : context;
@@ -175,11 +225,7 @@ function holderToken(key: string): string[] {
   return [];
 }
 
-function mapSubschemas(
-  schema: JsonObject,
-  context: readonly string[],
-  map: (schema: JsonObject, context: readonly string[]) => JsonObject,
-): JsonObject {
+function mapSubschemas(schema: JsonObject, context: readonly string[], map: SchemaMapper): JsonObject {
   return mapEntries(schema, (key, value) => {
     if ((key === 'properties' || key === 'patternProperties') && isObject(value)) {
       return mapEntries(value, (name, child) => (isObject(child) ? map(child, propertyContext(context, name)) : child));

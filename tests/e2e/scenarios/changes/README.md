@@ -1,0 +1,19 @@
+# 改动
+
+Desktop 和 Web 上，用户看到的「改了什么」和磁盘上真实的改动一致：回复下面的改动卡片列出这个回合改了哪些文件、每个文件改了哪几行；Changes 视图（Ctrl+Shift+G）列出工作区相对上次提交的改动。重启、撤销、提交、在产品外面改文件之后，两处都跟着变。用户靠它们决定要不要接受 agent 的改动，显示错了等于让用户在看不清的情况下提交。
+
+三类断言（契约、现状、造景）的含义见 [`tests/e2e/README.md`](../../README.md)。
+
+## 用例
+
+| 场景 | 保障什么 | 来源 | 改动须知 |
+|---|---|---|---|
+| `turn-change-cards-follow-restart-and-undo` | 一个回合新建一个文件、改一个文件，卡片列出这两个文件和各自的增删行；重启后卡片还在；下一个回合先改再删一个文件，卡片按整个回合算，只显示删掉的三行；撤销这个回合后它的卡片消失，最新的卡片回到上一个回合，文件留在磁盘上；再发一次同一条消息，没改文件的回合不出新卡片 | #6091，迁自旧 Desktop journey `files-turn-changes` | 契约：卡片上的文件、增删行数和点开后的改动行与磁盘上的变化一致；撤销不碰文件。现状：卡片标题 `N file(s) changed`，点文件在右侧 `Turn Diff` 标签里看改动；重启后卡片在后台重新加载。TUI 和 ACP 排除：没有按回合汇总的改动卡片。造景：文件内容和回复随意；用 yolo 模式省掉审批 |
+| `changes-view-follows-the-working-tree` | agent 新建、修改、删除各一个文件后，Changes 视图按状态列出三个文件、点开各自的改动行；用户在产品外新建一个文件，重新打开视图就多出它；提交之后视图显示工作区干净；之后在产品外改一个已提交的文件，视图拿它和提交比 | #6091，迁自旧 Desktop journey `files-git-changes` | 契约：列表里的文件、状态和每个文件的改动行与 `git` 看到的一致；提交后干净。现状：视图只在打开时重读工作区，所以 `expectGitChanges()` 每次都重新打开它；新建的未跟踪文件夹只显示成一行 `文件夹/`，所以造景里 `src/` 先有一个被跟踪的文件。TUI 和 ACP 排除：没有 git 改动视图。造景：用测试自己的 `git` 提交（不经 agent），提交的人是谁无所谓 |
+
+## 不在这里
+
+- 卡片超过三个文件时的收起和展开、目录名和文件名的排版、加载中的骨架：`packages/app-components/test/turnFilesSummary.test.ts`、`packages/app-components/test/chatPaneTurnFiles.test.ts`。
+- `Turn Diff` 面板怎么从文件历史拼出改动、拼不出时的提示：`packages/app-components/test/turnDiffPanel.test.ts`；按回合记录文件历史：`packages/agent-core-v2/test/features/fileHistory/fileHistory.test.ts`、`packages/kap-server/test/fileHistory.test.ts`。
+- Changes 视图的根目录切换：`packages/app-components/test/diffView.test.ts`；工作区 git 状态怎么读：`packages/agent-core-v2/test/project/projectFs/fsService.test.ts`。
+- 旧用例里的这些没有搬过来：文件名悬停时的下划线、`Open file` 打开文件标签（删掉的文件没有这个按钮）、重启后右侧面板还开着原来的标签和树形视图、树形视图按文件夹折叠、撤销确认框里的提示文字。它们是界面状态和样式，丢了不会让用户看错改动。

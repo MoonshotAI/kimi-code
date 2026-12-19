@@ -36,7 +36,6 @@ describe('ModelCatalogRefreshScheduler', () => {
 
   afterEach(() => {
     vi.useRealTimers();
-    vi.unstubAllEnvs();
   });
 
   it('refreshes on start and then on the configured interval', async () => {

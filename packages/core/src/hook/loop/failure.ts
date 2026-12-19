@@ -1,4 +1,4 @@
-import type { HookFailure } from '#/hook/result';
+import type { HookFailure } from '#/hook/registry';
 import { createUserMessage, type UserMessage } from '#/llm/message';
 import { errorText } from '#/llm/protocol/errors';
 import type { HookFailedEvent } from '#/loop/contract/emitted';

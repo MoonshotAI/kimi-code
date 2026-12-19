@@ -3,13 +3,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { IConfigService } from '@moonshot-ai/agent-core-v2';
+import { createModelCatalog, type ModelCatalog } from '@moonshot-ai/testkit/services';
 import { parse as parseToml } from 'smol-toml';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   resetModelsDevUpstreamForTest,
   setModelsDevUpstreamForTest,
-} from '@moonshot-ai/agent-core-v2/app/kosongConfig/modelsDevUpstream';
+} from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/modelsDevUpstream';
 import { type RunningServer, startServer } from '../src/start';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 import { authHeaders } from './helpers/auth';
@@ -106,14 +107,6 @@ const DEFAULTED_TOML = [
   '',
 ].join('\n');
 
-function catalogFetchOk(): typeof fetch {
-  return (async () =>
-    new Response(JSON.stringify(CATALOG), {
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-    })) as unknown as typeof fetch;
-}
-
 function catalogFetchFail(): typeof fetch {
   return (async () => {
     throw new Error('network down');
@@ -124,11 +117,10 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
   let server: RunningServer | undefined;
   let home: string | undefined;
   let base: string;
+  let modelsDev: ModelCatalog;
 
   beforeAll(async () => {
     home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-catalog-'));
-    process.env['KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START'] = '0';
-    process.env['KIMI_CODE_MODEL_CATALOG_REFRESH_INTERVAL_MS'] = '0';
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
       host: '127.0.0.1',
@@ -141,11 +133,15 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
 
   beforeEach(() => {
     resetModelsDevUpstreamForTest();
-    setModelsDevUpstreamForTest({ fetchImpl: catalogFetchOk() });
+    modelsDev = createModelCatalog();
+    modelsDev.providers(CATALOG);
+    setModelsDevUpstreamForTest({ fetchImpl: modelsDev.fetch });
   });
 
   afterEach(() => {
     resetModelsDevUpstreamForTest();
+    const problems = modelsDev.problems();
+    if (problems.length > 0) throw new Error(`The fake models.dev catalog saw: ${problems.join('; ')}`);
   });
 
   afterAll(async () => {
@@ -157,8 +153,6 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
       await rm(home, { recursive: true, force: true });
       home = undefined;
     }
-    delete process.env['KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START'];
-    delete process.env['KIMI_CODE_MODEL_CATALOG_REFRESH_INTERVAL_MS'];
   });
 
   async function boot(toml?: string): Promise<void> {
@@ -184,6 +178,15 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
         body === undefined ? {} : { 'content-type': 'application/json' },
       ),
       body: body === undefined ? undefined : JSON.stringify(body),
+    } as never);
+    return { status: res.status, body: (await res.json()) as Envelope<T> };
+  }
+
+  async function putJson<T>(path: string, body: unknown): Promise<{ status: number; body: Envelope<T> }> {
+    const res = await fetch(`${base}${path}`, {
+      method: 'PUT',
+      headers: authHeaders(server as RunningServer, { 'content-type': 'application/json' }),
+      body: JSON.stringify(body),
     } as never);
     return { status: res.status, body: (await res.json()) as Envelope<T> };
   }
@@ -230,20 +233,72 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
     expect(gateway['wire_type']).toBe('openai');
   });
 
-  it('serves the second request from the in-memory cache', async () => {
-    let calls = 0;
-    const counting = (async () => {
-      calls += 1;
-      return new Response(JSON.stringify(CATALOG), { status: 200 });
-    }) as unknown as typeof fetch;
-    setModelsDevUpstreamForTest({ fetchImpl: counting });
+  it('lists thinking levels, off effort, always-thinking and max output for catalog models that declare them', async () => {
+    resetModelsDevUpstreamForTest();
+    modelsDev = createModelCatalog();
+    modelsDev.providers({
+      thinker: {
+        id: 'thinker',
+        name: 'Thinker',
+        api: 'https://thinker.example/v1',
+        npm: '@ai-sdk/openai',
+        models: {
+          'think-1': {
+            id: 'think-1',
+            limit: { context: 262144, output: 32768 },
+            tool_call: true,
+            reasoning: true,
+            reasoning_options: [{ type: 'effort', values: ['none', 'low', 'high', 'max'] }],
+            modalities: { input: ['text', 'image', 'video'], output: ['text'] },
+          },
+          'always-1': {
+            id: 'always-1',
+            limit: { context: 200000 },
+            tool_call: true,
+            reasoning: true,
+            reasoning_options: [{ type: 'effort', values: ['low', 'high'] }],
+            modalities: { input: ['text'], output: ['text'] },
+          },
+          'plain-1': {
+            id: 'plain-1',
+            limit: { context: 128000 },
+            tool_call: true,
+            modalities: { input: ['text'], output: ['text'] },
+          },
+        },
+      },
+    });
+    setModelsDevUpstreamForTest({ fetchImpl: modelsDev.fetch });
+    await boot();
+    const { status, body } = await getJson<{ items: Array<Record<string, unknown>> }>(
+      '/api/v1/catalog/providers',
+    );
+    expect(status).toBe(200);
+    const thinker = body.data.items.find((item) => item['id'] === 'thinker') as Record<string, unknown>;
+    const models = thinker['models'] as Array<Record<string, unknown>>;
+    const think = models.find((model) => model['id'] === 'think-1');
+    expect(think).toMatchObject({
+      max_output_size: 32768,
+      support_efforts: ['low', 'high', 'max'],
+      off_effort: 'none',
+    });
+    expect(think?.['capabilities']).toEqual(['image_in', 'video_in', 'thinking', 'tool_use']);
+    const always = models.find((model) => model['id'] === 'always-1');
+    expect(always?.['capabilities']).toEqual(['always_thinking', 'tool_use']);
+    expect(always).not.toHaveProperty('off_effort');
+    const plain = models.find((model) => model['id'] === 'plain-1');
+    expect(plain).not.toHaveProperty('max_output_size');
+    expect(plain).not.toHaveProperty('support_efforts');
+    expect(plain).not.toHaveProperty('off_effort');
+  });
 
+  it('serves the second request from the in-memory cache', async () => {
     await boot();
     const first = await getJson('/api/v1/catalog/providers');
     const second = await getJson('/api/v1/catalog/providers');
     expect(first.body.code).toBe(0);
     expect(second.body.code).toBe(0);
-    expect(calls).toBe(1);
+    expect(modelsDev.requests('catalog')).toHaveLength(1);
   });
 
   it('falls back to the stale cache when a refetch fails', async () => {
@@ -539,21 +594,20 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
     'bad-entry': { id: 'bad-entry' },
   } as const;
 
-  function registryFetch(doc: unknown, seen?: { authorization?: string }): typeof fetch {
-    return (async (input: unknown, init?: RequestInit) => {
-      const url = String(input);
-      if (url === REGISTRY_URL) {
-        const headers = (init?.headers ?? {}) as Record<string, string>;
-        if (seen !== undefined) seen.authorization = headers['Authorization'];
-        return new Response(JSON.stringify(doc), { status: 200 });
-      }
-      return new Response(JSON.stringify(CATALOG), { status: 200 });
-    }) as unknown as typeof fetch;
+  function serveRegistry(doc: Readonly<Record<string, unknown>>): ModelCatalog {
+    const registry = createModelCatalog();
+    registry.providers(doc);
+    setModelsDevUpstreamForTest({
+      fetchImpl: (input, init) => {
+        const url = input instanceof Request ? input.url : String(input);
+        return (url === REGISTRY_URL ? registry.fetch : modelsDev.fetch)(input, init);
+      },
+    });
+    return registry;
   }
 
-  it('imports every valid registry entry with a source blob and full model metadata', async () => {
-    const seen: { authorization?: string } = {};
-    setModelsDevUpstreamForTest({ fetchImpl: registryFetch(REGISTRY_DOC, seen) });
+  it('imports every valid registry entry into one provider registry with full model metadata', async () => {
+    const registry = serveRegistry(REGISTRY_DOC);
     await boot();
     const { status, body } = await postJson<{
       providers: Array<Record<string, unknown>>;
@@ -563,16 +617,20 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
     expect(body.code).toBe(0);
     expect(body.data.models_imported).toBe(2);
     expect(body.data.providers.map((p) => p['id']).toSorted()).toEqual(['acme-claude', 'acme-gpt']);
-    expect(seen.authorization).toBe('Bearer tok-1');
+    expect(registry.requests('catalog').map((request) => request.authorization)).toEqual(['Bearer tok-1']);
+    expect(() => registry.verify()).not.toThrow();
 
     const config = await readConfigToml();
     const providers = config['providers'] as Record<string, Record<string, unknown>>;
     expect(providers['bad-entry']).toBeUndefined();
-    expect(providers['acme-claude']).toMatchObject({
+    expect(providers['acme-claude']).toEqual({
       type: 'anthropic',
       base_url: 'https://acme.example/anthropic',
+      registry: 'internal-example',
       api_key: 'tok-1',
-      source: { kind: 'apiJson', url: REGISTRY_URL, apiKey: 'tok-1' },
+    });
+    expect(config['provider_registries']).toEqual({
+      'internal-example': { url: REGISTRY_URL, api_key: 'tok-1' },
     });
     const models = config['models'] as Record<string, Record<string, unknown>>;
     expect(models['acme-claude/claude-opus']).toMatchObject({
@@ -595,7 +653,7 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
   });
 
   it('never touches the global default pointers or future thinking fields on registry import', async () => {
-    setModelsDevUpstreamForTest({ fetchImpl: registryFetch(REGISTRY_DOC) });
+    serveRegistry(REGISTRY_DOC);
     await boot(`${DEFAULTED_TOML}\n[thinking]\nenabled = true\nfuture_option = "keep-me"\n`);
     const { status } = await postJson('/api/v1/providers:import_registry', {
       url: REGISTRY_URL,
@@ -609,7 +667,7 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
   });
 
   it('seeds the global default_model from the first registry model on a fresh setup', async () => {
-    setModelsDevUpstreamForTest({ fetchImpl: registryFetch(REGISTRY_DOC) });
+    serveRegistry(REGISTRY_DOC);
     await boot();
     const { status } = await postJson('/api/v1/providers:import_registry', {
       url: REGISTRY_URL,
@@ -621,7 +679,7 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
   });
 
   it('re-imports the same URL as a refresh: vanished providers dropped, survivors rebuilt', async () => {
-    setModelsDevUpstreamForTest({ fetchImpl: registryFetch(REGISTRY_DOC) });
+    serveRegistry(REGISTRY_DOC);
     await boot(DEFAULTED_TOML);
     const first = await postJson('/api/v1/providers:import_registry', {
       url: REGISTRY_URL,
@@ -640,7 +698,7 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
     await writeFile(join(home as string, 'config.toml'), stringifyToml(before), 'utf-8');
 
     const slimDoc = { 'acme-gpt': REGISTRY_DOC['acme-gpt'] };
-    setModelsDevUpstreamForTest({ fetchImpl: registryFetch(slimDoc) });
+    serveRegistry(slimDoc);
     const second = await postJson('/api/v1/providers:import_registry', {
       url: REGISTRY_URL,
       api_key: 'tok-2',
@@ -650,7 +708,15 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
     const after = await readConfigToml();
     const providers = after['providers'] as Record<string, Record<string, unknown>>;
     expect(providers['acme-claude']).toBeUndefined();
-    expect(providers['acme-gpt']?.['api_key']).toBe('tok-2');
+    expect(providers['acme-gpt']).toEqual({
+      type: 'openai',
+      base_url: 'https://acme.example/v1',
+      registry: 'internal-example',
+      api_key: 'tok-2',
+    });
+    expect(after['provider_registries']).toEqual({
+      'internal-example': { url: REGISTRY_URL, api_key: 'tok-2' },
+    });
     const models = after['models'] as Record<string, Record<string, unknown>>;
     expect(models['acme-claude/claude-opus']).toBeUndefined();
     expect(models['acme-gpt/gpt-x']).toEqual({
@@ -661,6 +727,46 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
       display_name: 'gpt-x',
     });
     expect(after['default_model']).toBe('k2');
+  });
+
+  it('keeps a key rotated in settings across refreshes and fetches the registry with it', async () => {
+    const slimDoc = { 'acme-gpt': REGISTRY_DOC['acme-gpt'] };
+    const registry = serveRegistry(slimDoc);
+    await boot();
+    const imported = await postJson('/api/v1/providers:import_registry', {
+      url: REGISTRY_URL,
+      api_key: 'tok-1',
+    });
+    expect(imported.status).toBe(201);
+
+    const edited = await putJson<{ provider: unknown }>('/api/v1/providers/acme-gpt', {
+      type: 'openai',
+      base_url: 'https://acme.example/v1',
+      api_key: 'tok-2',
+      models: [{ model: 'gpt-x', max_context_size: 128000 }],
+    });
+    expect(edited.body.code).toBe(0);
+
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal('fetch', (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      const url = input instanceof Request ? input.url : String(input);
+      return url === REGISTRY_URL ? registry.fetch(input, init) : realFetch(input, init);
+    });
+    let refreshed: Awaited<ReturnType<typeof postJson<{ failed: unknown[] }>>>;
+    try {
+      refreshed = await postJson<{ failed: unknown[] }>('/api/v1/providers:refresh');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(refreshed.body.code).toBe(0);
+    expect(refreshed.body.data.failed).toEqual([]);
+
+    const after = await getJson<{ api_key?: string }>('/api/v1/providers/acme-gpt');
+    expect(after.body.data.api_key).toBe('tok-2');
+    expect(registry.requests('catalog').map((request) => request.authorization)).toEqual([
+      'Bearer tok-1',
+      'Bearer tok-2',
+    ]);
   });
 
   it('answers 40003 when a registry entry id is OAuth-managed', async () => {
@@ -680,7 +786,7 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
       'oauth = { storage = "file", key = "oauth/managed-one" }',
       '',
     ].join('\n');
-    setModelsDevUpstreamForTest({ fetchImpl: registryFetch(managed) });
+    serveRegistry(managed);
     await boot(managedToml);
     const { body } = await postJson('/api/v1/providers:import_registry', {
       url: REGISTRY_URL,
@@ -704,7 +810,7 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
   });
 
   it('answers 40005 when the document has no valid entries', async () => {
-    setModelsDevUpstreamForTest({ fetchImpl: registryFetch({ bad: { id: 'bad' } }) });
+    serveRegistry({ bad: { id: 'bad' } });
     await boot();
     const { body } = await postJson('/api/v1/providers:import_registry', {
       url: REGISTRY_URL,

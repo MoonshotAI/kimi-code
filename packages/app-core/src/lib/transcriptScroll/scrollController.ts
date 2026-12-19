@@ -6,6 +6,8 @@ import type { LayoutModel } from './layoutModel';
 export const FOLLOW_THRESHOLD = 24;
 export const SCROLL_ANIMATION_MS = 240;
 export const HOLD_MS = 200;
+const TAIL_LOOKBACK = 4;
+const SLIDE_ARM_MS = 1500;
 
 export type ScrollAlign = 'start' | 'center';
 
@@ -184,7 +186,7 @@ function easeOutCubic(progress: number): number {
 }
 
 type Target = { kind: 'row'; key: string } | { kind: AuxKind };
-type Animation = { frame: number };
+type Animation = { frame: number; apply: () => void };
 
 export function createScrollController(adapter: ScrollAdapter, overrides: Partial<ScrollOptions> = {}): ScrollController {
   const options: ScrollOptions = { ...defaultOptions(), ...overrides };
@@ -211,6 +213,8 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
   let scrollInput = false;
   let restoring = false;
   let animation: Animation | null = null;
+  let tail: { key: string; top: number; following: boolean } | null = null;
+  let slideArmedUntil = 0;
   let settleNavigation: (() => void) | null = null;
   let disposed = false;
 
@@ -278,6 +282,7 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
 
   function anchorHere(): void {
     held = null;
+    slideArmedUntil = 0;
     const candidate = adapter.pickAnchor(viewTop());
     if (candidate) setMode(anchoredAt(candidate.path, candidate.offset, candidate.rowOffset));
     else if (state.mode.kind === 'navigating') setMode({ kind: 'follow' });
@@ -352,7 +357,12 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
   function correct(reason: ScrollWriteReason): void {
     if (disposed) return;
     if (isUnexpectedScroll(scroller.scrollTop, expectedTop) && !adoptClamp()) handleScroll(true);
-    if (!animation && !dragging && !touching) {
+    const slide = appendedSlideStart();
+    if (slide !== null) {
+      slideToBottom(slide);
+    } else if (animation && !dragging && !touching) {
+      animation.apply();
+    } else if (!dragging && !touching) {
       const wasRestoring = restoring;
       restoring = false;
       const top = solve();
@@ -363,6 +373,35 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
     }
     updateIndicators();
     emit();
+    noteTail();
+  }
+
+  function noteTail(): void {
+    for (let i = model.length - 1; i >= Math.max(0, model.length - TAIL_LOOKBACK); i--) {
+      const key = model.keyAt(i)!;
+      const el = rows.get(key);
+      if (!el?.isConnected) continue;
+      tail = { key, top: el.getBoundingClientRect().top - viewTop(), following: state.mode.kind === 'follow' };
+      return;
+    }
+    tail = null;
+  }
+
+  function appendedSlideStart(): number | null {
+    if (options.now() > slideArmedUntil || !tail?.following || state.mode.kind !== 'follow' || dragging || touching || restoring) return null;
+    if (options.animationMs <= 0 || options.reducedMotion()) return null;
+    const last = model.keyAt(model.length - 1);
+    if (last === undefined || last === tail.key || model.indexOf(tail.key) === undefined) return null;
+    const el = rows.get(tail.key);
+    if (!el?.isConnected) return null;
+    const start = scroller.scrollTop + el.getBoundingClientRect().top - viewTop() - tail.top;
+    return maxTop() - start > 0.5 ? start : null;
+  }
+
+  function slideToBottom(start: number): void {
+    slideArmedUntil = 0;
+    animate(() => (state.mode.kind === 'follow' ? maxTop() : null), () => {}, start);
+    animation?.apply();
   }
 
   function adoptTopClamp(top: number): void {
@@ -454,6 +493,7 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
     handleScroll();
     updateIndicators();
     emit();
+    noteTail();
   }
 
   function onInput(event: Event): void {
@@ -464,7 +504,8 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
     switch (intent.kind) {
       case 'scroll':
         if (intent.source === 'touch') touching = touchActive = true;
-        if (animation || state.mode.kind === 'navigating') interrupt();
+        if (isUnexpectedScroll(scroller.scrollTop, expectedTop)) handleScroll();
+        else if (animation || state.mode.kind === 'navigating') interrupt();
         else if (intent.direction < 0 && state.mode.kind === 'follow' && maxTop() > 1) anchorHere();
         break;
       case 'press':
@@ -557,16 +598,26 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
     correct('sync');
   }
 
-  function animate(target: () => number | null, done: () => void): void {
+  function animate(target: () => number | null, done: () => void, from = scroller.scrollTop): void {
     cancelAnimation();
-    const from = scroller.scrollTop;
+    const initial = target();
+    const offset = initial === null ? 0 : from - initial;
     const start = options.now();
-    const run: Animation = { frame: 0 };
+    const progressAt = (): number => (options.animationMs > 0 ? Math.min(1, (options.now() - start) / options.animationMs) : 1);
+    const position = (live: number, progress: number): number => (progress >= 1 ? live : live + offset * (1 - easeOutCubic(progress)));
+    const run: Animation = {
+      frame: 0,
+      apply: () => {
+        const live = target();
+        if (live !== null) write(position(live, progressAt()), 'animate');
+      },
+    };
     const tick = (): void => {
       if (animation !== run || disposed) return;
-      const progress = options.animationMs > 0 ? Math.min(1, (options.now() - start) / options.animationMs) : 1;
+      const progress = progressAt();
       const live = target();
-      if (live !== null) write(progress >= 1 ? live : from + (live - from) * easeOutCubic(progress), 'animate');
+      if (live !== null) write(position(live, progress), 'animate');
+      noteTail();
       if (live === null || progress >= 1) {
         animation = null;
         done();
@@ -627,9 +678,11 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
     held = null;
     setMode({ kind: 'follow' });
     if (opts.smooth && !options.reducedMotion()) {
+      slideArmedUntil = options.now() + SLIDE_ARM_MS;
       animate(() => (state.mode.kind === 'follow' ? maxTop() : null), () => {});
       emit();
     } else {
+      slideArmedUntil = 0;
       correct('follow');
     }
   }
@@ -640,6 +693,7 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
     cancelAnimation();
     finishNavigation();
     held = null;
+    slideArmedUntil = 0;
     if (!adapter.resolveAnchor(path) && model.indexOf(path.row) === undefined) return Promise.resolve();
     const smooth = opts.smooth === true && !options.reducedMotion();
     const mode: ScrollMode = {
@@ -674,6 +728,7 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
     if (!path) return;
     cancelAnimation();
     finishNavigation();
+    slideArmedUntil = 0;
     const top = viewTop();
     const resolved = adapter.resolveAnchor(path) ?? el;
     setMode(anchoredAt(path, resolved.getBoundingClientRect().top - top));
@@ -713,6 +768,7 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
     cancelAnimation();
     finishNavigation();
     held = null;
+    slideArmedUntil = 0;
     setMode(!next || next.mode === 'follow' ? { kind: 'follow' } : anchoredAt({ ...next.anchor }, next.offset, next.rowOffset));
     expectedTop = scroller.scrollTop;
     scrollInput = false;

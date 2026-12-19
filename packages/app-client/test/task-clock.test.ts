@@ -14,7 +14,6 @@ function useTaskClock(...args: Parameters<typeof createTaskClock>): ReturnType<t
 
 afterEach(() => {
   for (const scope of scopes.splice(0)) scope.stop();
-  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 

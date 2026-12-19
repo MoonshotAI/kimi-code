@@ -333,7 +333,7 @@ onUnmounted(() => {
 
     <section v-if="activeSection === 'settings'" class="bsp-section">
       <div v-if="snapshot" class="settings-group">
-        <div class="row">
+        <label class="row">
           <span class="rlabel">
             {{ t('browser.settings.agentControl') }}
             <small>{{ t('browser.settings.agentControlHint') }}</small>
@@ -343,8 +343,8 @@ onUnmounted(() => {
             :label="t('browser.settings.agentControl')"
             @update:model-value="setAgentControl"
           />
-        </div>
-        <div class="row">
+        </label>
+        <label class="row">
           <span class="rlabel">
             {{ t('browser.settings.subagentControl') }}
             <small>{{ t('browser.settings.subagentControlHint') }}</small>
@@ -355,8 +355,8 @@ onUnmounted(() => {
             :disabled="!snapshot.preferences.agentControl"
             @update:model-value="setSubagentControl"
           />
-        </div>
-        <div class="row">
+        </label>
+        <label class="row">
           <span class="rlabel">
             {{ t('browser.settings.agentLocalFiles') }}
             <small>{{ t('browser.settings.agentLocalFilesHint') }}</small>
@@ -367,7 +367,7 @@ onUnmounted(() => {
             :disabled="!snapshot.preferences.agentControl"
             @update:model-value="setAgentLocalFiles"
           />
-        </div>
+        </label>
         <div class="row">
           <span class="rlabel">{{ t('browser.settings.searchEngine') }}<small>{{ t('browser.settings.searchEngineHint') }}</small></span>
           <span class="bsp-select-control"><Select size="sm" :model-value="snapshot.preferences.searchEngine" :options="searchOptions" :aria-label="t('browser.settings.searchEngine')" @update:model-value="setSearchEngine" /></span>
@@ -380,7 +380,7 @@ onUnmounted(() => {
           <span class="rlabel">{{ t('browser.settings.sound') }}<small>{{ t('browser.settings.soundHint') }}</small></span>
           <span class="bsp-select-control"><Select size="sm" :model-value="snapshot.preferences.sound" :options="soundOptions" :aria-label="t('browser.settings.sound')" @update:model-value="setSound" /></span>
         </div>
-        <div class="row">
+        <label class="row">
           <span class="rlabel">
             {{ t('browser.settings.downloadsPrompt') }}
             <small>{{ t('browser.settings.downloadsPromptHint') }}</small>
@@ -390,7 +390,7 @@ onUnmounted(() => {
             :label="t('browser.settings.downloadsPrompt')"
             @update:model-value="setAskWhereToSave"
           />
-        </div>
+        </label>
         <div v-if="agentDownloads" class="row bsp-agent-downloads">
           <span class="rlabel">
             {{ t('browser.settings.agentDownloadLocation') }}
@@ -400,11 +400,11 @@ onUnmounted(() => {
             <small v-else-if="!agentDownloads.custom && agentDownloads.access === 'unknown'" class="bsp-agent-note">{{ t('browser.settings.agentDownloadAccessHint') }}</small>
           </span>
           <span class="bsp-agent-actions">
-            <Button v-if="!agentDownloads.custom && agentDownloads.access !== 'granted'" size="sm" variant="secondary" :loading="checkingAccess" @click="checkDownloadsAccess">
+            <Button v-if="!agentDownloads.custom && agentDownloads.access !== 'granted'" variant="secondary" :loading="checkingAccess" @click="checkDownloadsAccess">
               {{ agentDownloads.fallback ? t('browser.settings.agentDownloadAccessRetry') : t('browser.settings.agentDownloadAccess') }}
             </Button>
-            <Button size="sm" variant="secondary" @click="chooseAgentDownloadDirectory">{{ t('browser.settings.agentDownloadChoose') }}</Button>
-            <Button v-if="agentDownloads.custom" size="sm" variant="ghost" @click="resetAgentDownloadDirectory">{{ t('browser.settings.agentDownloadReset') }}</Button>
+            <Button variant="secondary" @click="chooseAgentDownloadDirectory">{{ t('browser.settings.agentDownloadChoose') }}</Button>
+            <Button v-if="agentDownloads.custom" variant="outline" @click="resetAgentDownloadDirectory">{{ t('browser.settings.agentDownloadReset') }}</Button>
           </span>
         </div>
         <div class="row">
@@ -446,7 +446,7 @@ onUnmounted(() => {
         >
           <Icon name="refresh" />
         </IconButton>
-        <Button v-if="downloads.some(canRemoveDownload)" size="sm" variant="secondary" @click="clearDownloads">
+        <Button v-if="downloads.some(canRemoveDownload)" variant="secondary" @click="clearDownloads">
           {{ t('browser.downloads.clear') }}
         </Button>
       </header>
@@ -589,7 +589,7 @@ onUnmounted(() => {
           </section>
         </div>
         <footer v-if="snapshot.history.length > 0" class="bsp-foot">
-          <Button size="sm" variant="secondary" @click="clearHistory">
+          <Button variant="secondary" @click="clearHistory">
             {{ t('browser.history.clear') }}
           </Button>
         </footer>

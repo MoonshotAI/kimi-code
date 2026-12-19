@@ -1,4 +1,4 @@
-import { computed, nextTick, watch, type ComponentPublicInstance, type Ref } from 'vue';
+import { computed, nextTick, type ComponentPublicInstance, type Ref } from 'vue';
 import { isEditableTarget, scrollKeyDirection } from '@moonshot-ai/app-core/lib';
 import { TRANSCRIPT_DOCK_FADE_PX, useTranscriptScroll } from '@moonshot-ai/app-client/composables';
 import type { ChatTurn } from '../types';
@@ -11,7 +11,6 @@ export interface TranscriptScrollBindingOptions {
   loadingMore: Readonly<Ref<boolean>>;
   conversationTocItems: Readonly<Ref<readonly { id: string }[]>>;
   loadOlderMessages: (sessionId: string) => Promise<unknown>;
-  syncWideTableToc: () => void;
   keyScrollBlocked: (event: KeyboardEvent) => boolean;
 }
 
@@ -30,7 +29,6 @@ export function useTranscriptScrollBinding(options: TranscriptScrollBindingOptio
     loadingMore,
     conversationTocItems,
     loadOlderMessages,
-    syncWideTableToc,
     keyScrollBlocked,
   } = options;
 
@@ -61,8 +59,6 @@ export function useTranscriptScrollBinding(options: TranscriptScrollBindingOptio
   function bindChatPane(el: Element | ComponentPublicInstance | null): void {
     const node = toHtmlEl(el);
     if (node === scroll.scroller.value) return;
-    scroll.scroller.value?.removeEventListener('kimi-table-layout', syncWideTableToc);
-    node?.addEventListener('kimi-table-layout', syncWideTableToc);
     scroll.bindScroller(node);
   }
 
@@ -95,15 +91,25 @@ export function useTranscriptScrollBinding(options: TranscriptScrollBindingOptio
   async function handleLoadOlderMessages(): Promise<void> {
     const sid = sessionId();
     if (!sid || loadingMore.value || loadingOlder.has(sid) || !hasMoreMessages.value) return;
+    const preserveScroller = mobile() === true ? scroll.scroller.value : null;
+    const heightBefore = preserveScroller?.scrollHeight ?? 0;
+    const topBefore = preserveScroller?.scrollTop ?? 0;
     loadingOlder.add(sid);
     try {
       await loadOlderMessages(sid);
+      if (preserveScroller && preserveScroller === scroll.scroller.value) {
+        await nextTick();
+        if (sessionId() !== sid) return;
+        const addedHeight = preserveScroller.scrollHeight - heightBefore;
+        if (addedHeight > 0) {
+          preserveScroller.scrollTop = topBefore + addedHeight;
+          scroll.onScroll();
+        }
+      }
     } finally {
       loadingOlder.delete(sid);
     }
   }
-
-  watch(() => [sessionId(), turns.value.length], () => syncWideTableToc(), { flush: 'post' });
 
   return {
     panesRef: scroll.scroller,

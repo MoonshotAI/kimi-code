@@ -7,6 +7,19 @@ export interface CodeScrollbarOptions {
   viewports?: string;
 }
 
+export function resolveCodeBlockViewport(
+  container: HTMLElement,
+  shadow: ShadowRoot | null = container.querySelector('diffs-container')?.shadowRoot ?? null,
+): HTMLElement | null {
+  const editorHost = container.querySelector<HTMLElement>('.code-editor-container');
+  const editorHidden = editorHost !== null && (
+    editorHost.getAttribute('data-markstream-host-hidden') === 'true' ||
+    getComputedStyle(editorHost).visibility === 'hidden'
+  );
+  const enhancedCode = editorHidden ? null : shadow?.querySelector<HTMLElement>('code[data-code]') ?? null;
+  return enhancedCode ?? container.querySelector<HTMLElement>('pre.code-pre-fallback') ?? container.querySelector<HTMLElement>('pre');
+}
+
 export function createCodeScrollbars(root: HTMLElement, options: CodeScrollbarOptions = {}) {
   const entries = new Map<HTMLElement, ReturnType<typeof attach>>();
   const containerSelector = options.viewports ? `${MARKDOWN_CONTAINERS}, ${options.viewports}` : MARKDOWN_CONTAINERS;
@@ -24,31 +37,13 @@ export function createCodeScrollbars(root: HTMLElement, options: CodeScrollbarOp
     let disposed = false;
     let idleTimer: ReturnType<typeof setTimeout> | undefined;
     let layoutDirty = true;
-    const edges = document.createElement('div');
-    edges.className = 'md-code-edges';
-    edges.setAttribute('aria-hidden', 'true');
-    overlayHost.append(edges);
-    function paintEdges() {
-      if (!viewport) return;
-      if (isTable) {
-        const fade = 'var(--markdown-table-fade-size)';
-        viewport.style.setProperty('--md-table-visible-start', `${viewport.scrollLeft}px`);
-        viewport.style.setProperty('--md-table-visible-end', `${viewport.scrollLeft + viewport.clientWidth}px`);
-        viewport.style.setProperty('--md-table-fade-start', viewport.scrollLeft > 1 ? fade : '0px');
-        viewport.style.setProperty('--md-table-fade-end', viewport.scrollWidth - viewport.clientWidth - viewport.scrollLeft > 1 ? fade : '0px');
-        return;
-      }
-      const visible = [
-        viewport.scrollTop > 1,
-        viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop > 1,
-        viewport.scrollLeft > 1,
-        viewport.scrollWidth - viewport.clientWidth - viewport.scrollLeft > 1,
-      ];
-      (['top', 'bottom', 'left', 'right'] as const).forEach((side, index) => {
-        const value = visible[index] ? '1' : '0';
-        const property = `--markdown-edge-${side}`;
-        if (edges.style.getPropertyValue(property) !== value) edges.style.setProperty(property, value);
-      });
+    function paintTableFade() {
+      if (!viewport || !isTable) return;
+      const fade = 'var(--markdown-table-fade-size)';
+      viewport.style.setProperty('--md-table-visible-start', `${viewport.scrollLeft}px`);
+      viewport.style.setProperty('--md-table-visible-end', `${viewport.scrollLeft + viewport.clientWidth}px`);
+      viewport.style.setProperty('--md-table-fade-start', viewport.scrollLeft > 1 ? fade : '0px');
+      viewport.style.setProperty('--md-table-fade-end', viewport.scrollWidth - viewport.clientWidth - viewport.scrollLeft > 1 ? fade : '0px');
     }
     const bars = (['horizontal', 'vertical'] as const).map(axis => {
       const track = document.createElement('div');
@@ -137,14 +132,14 @@ export function createCodeScrollbars(root: HTMLElement, options: CodeScrollbarOp
         const width = host.contentRect.width;
         if (hostWidth >= 0 && width !== hostWidth) {
           syncTableOverflow();
-          paintEdges();
+          paintTableFade();
         }
         hostWidth = width;
       }
       schedule();
     });
     const mutations = new MutationObserver(schedule);
-    mutations.observe(container, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['data-overflow', 'data-md-nums', 'class'] });
+    mutations.observe(container, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['data-overflow', 'data-md-nums', 'class', 'data-markstream-enhancement-state', 'data-markstream-host-hidden'] });
     const shadowMutations = new MutationObserver(schedule);
     function schedule() {
       layoutDirty = true;
@@ -176,7 +171,7 @@ export function createCodeScrollbars(root: HTMLElement, options: CodeScrollbarOp
       if (disposed) return;
       if (!layoutDirty) {
         for (const bar of bars) bar.paint();
-        paintEdges();
+        paintTableFade();
         return;
       }
       layoutDirty = false;
@@ -186,17 +181,21 @@ export function createCodeScrollbars(root: HTMLElement, options: CodeScrollbarOp
         shadow = nextShadow;
         if (shadow) shadowMutations.observe(shadow, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['data-overflow', 'data-md-nums'] });
       }
-      const next = externalViewport ? container : shadow?.querySelector<HTMLElement>('code[data-code]') ?? container.querySelector<HTMLElement>('pre');
+      const next = externalViewport ? container : resolveCodeBlockViewport(container, shadow);
       if (next !== viewport) {
-        viewport?.removeEventListener('scroll', onViewportScroll);
-        viewport?.classList.remove('md-code-scroll-viewport');
+        const previous = viewport;
+        previous?.removeEventListener('scroll', onViewportScroll);
+        previous?.classList.remove('md-code-scroll-viewport');
         viewport = next;
         viewport?.classList.add('md-code-scroll-viewport');
         viewport?.addEventListener('scroll', onViewportScroll, { passive: true });
+        if (previous && viewport) {
+          if (previous.scrollLeft) viewport.scrollLeft = previous.scrollLeft;
+          if (previous.scrollTop) viewport.scrollTop = previous.scrollTop;
+        }
       }
 
       if (!viewport) {
-        edges.hidden = true;
         for (const bar of bars) bar.track.hidden = true;
         return;
       }
@@ -213,23 +212,15 @@ export function createCodeScrollbars(root: HTMLElement, options: CodeScrollbarOp
       const gapScale = gap.endsWith('rem') ? parseFloat(getComputedStyle(document.documentElement).fontSize) : 1;
       const inset = isTable ? parseFloat(gap) * gapScale : radius;
       let horizontalStart = rect.left - card.left + inset;
-      let contentStart = rect.left - card.left;
       if (container.classList.contains('md-code-nums')) {
         const row = viewport.querySelector('[data-line], .diff-line:not(.diff-hunk)');
         if (row) {
           const gutter = getComputedStyle(row, '::before');
           const width = (parseFloat(gutter.width) || 0) + (parseFloat(gutter.paddingLeft) || 0) + (parseFloat(gutter.paddingRight) || 0);
-          contentStart += width;
-          horizontalStart = Math.max(radius, contentStart);
+          horizontalStart = Math.max(radius, rect.left - card.left + width);
         }
       }
-      edges.hidden = isTable || !rect.width || !rect.height;
-      edges.style.borderEndStartRadius = container.classList.contains('md-code-nums') ? '0px' : 'var(--markdown-code-radius)';
-      edges.style.left = `${contentStart}px`;
-      edges.style.top = `${rect.top - card.top}px`;
-      edges.style.width = `${Math.max(0, rect.right - card.left - contentStart)}px`;
-      edges.style.height = `${rect.height}px`;
-      paintEdges();
+      paintTableFade();
       for (const bar of bars) {
         if (!rect.width || !rect.height) {
           bar.track.hidden = true;
@@ -263,7 +254,6 @@ export function createCodeScrollbars(root: HTMLElement, options: CodeScrollbarOp
         viewport?.removeEventListener('scroll', onViewportScroll);
         viewport?.classList.remove('md-code-scroll-viewport');
         for (const bar of bars) bar.track.remove();
-        edges.remove();
         if (isPlain) overlayHost.classList.remove('md-code-scroll-host');
         if (isTable) {
           overlayHost.classList.remove('md-table-scroll-host');

@@ -1,6 +1,6 @@
 import type { Component } from '@moonshot-ai/pi-tui';
 import { truncateToWidth, visibleWidth } from '@moonshot-ai/pi-tui';
-import { formatDuration } from '@moonshot-ai/kimi-code-oauth';
+import { formatDuration } from '@moonshot-ai/kimi-code-account';
 import type { SessionUsage, TokenUsage } from '@moonshot-ai/kimi-code-sdk';
 
 import {
@@ -20,7 +20,7 @@ const BOX_OVERHEAD = LEFT_MARGIN + 2 + 2 * SIDE_PADDING;
 
 type Colorize = (text: string) => string;
 
-function usageRowResetHint(row: QuotaUsageRow): string | undefined {
+export function usageRowResetHint(row: QuotaUsageRow): string | undefined {
   const resetAt = row.resetAt;
   if (resetAt === undefined) return undefined;
   const parsed = Date.parse(resetAt);
@@ -71,6 +71,30 @@ function usageInputTotal(usage: TokenUsage): number {
   );
 }
 
+export interface SessionUsageRow {
+  readonly label: string;
+  readonly input: number;
+  readonly output: number;
+}
+
+export function sessionUsageRows(usage: SessionUsage | undefined): SessionUsageRow[] {
+  const byModel = (usage as { readonly byModel?: Record<string, TokenUsage> } | undefined)
+    ?.byModel;
+  const rows = Object.entries(byModel ?? {}).map(([label, row]) => ({
+    label,
+    input: usageInputTotal(row),
+    output: usageNumber(row.output),
+  }));
+  if (rows.length > 1) {
+    rows.push({
+      label: 'total',
+      input: rows.reduce((sum, row) => sum + row.input, 0),
+      output: rows.reduce((sum, row) => sum + row.output, 0),
+    });
+  }
+  return rows;
+}
+
 function buildSessionUsageSection(
   usage: SessionUsage | undefined,
   error: string | undefined,
@@ -78,33 +102,14 @@ function buildSessionUsageSection(
   muted: Colorize,
 ): string[] {
   if (error !== undefined) return [muted(`  ${error}`)];
-  const byModel = (usage as { readonly byModel?: Record<string, TokenUsage> } | undefined)
-    ?.byModel;
-  const entries = Object.entries(byModel ?? {});
-  if (entries.length === 0) return [muted('  No token usage recorded yet.')];
-
-  const lines: string[] = [];
-  let totalInput = 0;
-  let totalOutput = 0;
-  for (const [model, row] of entries) {
-    const input = usageInputTotal(row);
-    const output = usageNumber(row.output);
-    totalInput += input;
-    totalOutput += output;
-    lines.push(
-      `  ${muted(model)}  input ${value(formatTokenCount(input))}  output ${value(
+  const rows = sessionUsageRows(usage);
+  if (rows.length === 0) return [muted('  No token usage recorded yet.')];
+  return rows.map(
+    ({ label, input, output }) =>
+      `  ${muted(label)}  input ${value(formatTokenCount(input))}  output ${value(
         formatTokenCount(output),
       )}  total ${value(formatTokenCount(input + output))}`,
-    );
-  }
-  if (entries.length > 1) {
-    lines.push(
-      `  ${muted('total')}  input ${value(formatTokenCount(totalInput))}  output ${value(
-        formatTokenCount(totalOutput),
-      )}  total ${value(formatTokenCount(totalInput + totalOutput))}`,
-    );
-  }
-  return lines;
+  );
 }
 
 function buildManagedUsageSection(
@@ -148,7 +153,7 @@ function buildManagedUsageSection(
   return out;
 }
 
-function severityColor(sev: 'ok' | 'warn' | 'danger'): 'success' | 'warning' | 'error' {
+export function severityColor(sev: 'ok' | 'warn' | 'danger'): 'success' | 'warning' | 'error' {
   return sev === 'danger' ? 'error' : sev === 'warn' ? 'warning' : 'success';
 }
 
@@ -177,29 +182,25 @@ function formatCurrencyParts(cents: number, currency: string): CurrencyParts {
     : { symbol: '', number: `${formatted} ${currency}` };
 }
 
-export function buildExtraUsageSection(
-  extraUsage: BoosterWalletInfo | undefined | null,
-  accent: Colorize,
-  value: Colorize,
-  muted: Colorize,
-): string[] {
-  if (extraUsage === undefined || extraUsage === null) return [];
+export interface ExtraUsageRows {
+  readonly limitRatio?: number;
+  readonly rows: readonly { readonly label: string; readonly cell: string }[];
+}
 
+export function extraUsageRows(extraUsage: BoosterWalletInfo): ExtraUsageRows {
   const hasMonthlyLimit =
     extraUsage.monthlyChargeLimitEnabled && extraUsage.monthlyChargeLimitCents > 0;
 
   const balance = formatCurrencyParts(extraUsage.balanceCents, extraUsage.currency);
   const used = formatCurrencyParts(extraUsage.monthlyUsedCents, extraUsage.currency);
   const rows: Array<{ label: string; symbol: string; number: string }> = [];
-  let barLine: string | null = null;
+  let limitRatio: number | undefined;
 
   if (hasMonthlyLimit) {
-    const ratio = Math.max(
+    limitRatio = Math.max(
       0,
       Math.min(extraUsage.monthlyUsedCents / extraUsage.monthlyChargeLimitCents, 1),
     );
-    const bar = renderProgressBar(ratio, 20);
-    barLine = `  ${currentTheme.fg(severityColor(ratioSeverity(ratio)), bar)}`;
     const limit = formatCurrencyParts(extraUsage.monthlyChargeLimitCents, extraUsage.currency);
     rows.push({ label: 'Used this month', ...used });
     rows.push({ label: 'Monthly limit', ...limit });
@@ -210,20 +211,34 @@ export function buildExtraUsageSection(
     rows.push({ label: 'Balance', ...balance });
   }
 
-  const labelWidth = Math.max(...rows.map((r) => r.label.length));
   const numberWidth = Math.max(
     0,
     ...rows.filter((r) => r.symbol.length > 0).map((r) => visibleWidth(r.number)),
   );
-  const row = (label: string, symbol: string, number: string): string => {
-    const cell = symbol.length > 0 ? symbol + number.padStart(numberWidth, ' ') : number;
-    return `  ${muted(label.padEnd(labelWidth, ' '))}  ${value(cell)}`;
+  return {
+    limitRatio,
+    rows: rows.map(({ label, symbol, number }) => ({
+      label,
+      cell: symbol.length > 0 ? symbol + number.padStart(numberWidth, ' ') : number,
+    })),
   };
+}
 
+export function buildExtraUsageSection(
+  extraUsage: BoosterWalletInfo | undefined | null,
+  accent: Colorize,
+  value: Colorize,
+  muted: Colorize,
+): string[] {
+  if (extraUsage === undefined || extraUsage === null) return [];
+  const { limitRatio, rows } = extraUsageRows(extraUsage);
+  const labelWidth = Math.max(...rows.map((r) => r.label.length));
   const lines: string[] = [accent('Extra Usage')];
-  if (barLine !== null) lines.push(barLine);
-  for (const r of rows) lines.push(row(r.label, r.symbol, r.number));
-
+  if (limitRatio !== undefined) {
+    const bar = renderProgressBar(limitRatio, 20);
+    lines.push(`  ${currentTheme.fg(severityColor(ratioSeverity(limitRatio)), bar)}`);
+  }
+  for (const r of rows) lines.push(`  ${muted(r.label.padEnd(labelWidth, ' '))}  ${value(r.cell)}`);
   return lines;
 }
 

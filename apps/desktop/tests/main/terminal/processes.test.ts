@@ -1,5 +1,25 @@
-import { describe, expect, it } from 'vitest';
-import { parseUnixProcesses, parseWindowsProcesses, terminalActivityOf } from '../../../src/main/terminal/processes';
+import { describe, expect, it, vi } from 'vitest';
+
+const execFileMock = vi.hoisted(() => ({ stdout: '', childPid: 0 }));
+
+vi.mock('node:child_process', async (importOriginal) => {
+  const { promisify: customKey } = await import('node:util');
+  const execFile = Object.assign(vi.fn(), {
+    [customKey.custom]: () => Object.assign(Promise.resolve({ stdout: execFileMock.stdout, stderr: '' }), {
+      child: { pid: execFileMock.childPid },
+    }),
+  });
+  return { ...(await importOriginal<typeof import('node:child_process')>()), execFile };
+});
+
+import {
+  descendantsOf,
+  parseUnixProcessMemory,
+  parseUnixProcesses,
+  parseWindowsProcesses,
+  readUnixProcessMemory,
+  terminalActivityOf,
+} from '../../../src/main/terminal/processes';
 
 const terminal = { id: 'term', pid: 10, shell: 'zsh', cwd: '/work' };
 
@@ -36,5 +56,46 @@ describe('terminal process inspection', () => {
     expect(terminalActivityOf({ ...terminal, shell: 'pwsh' }, processes)).toMatchObject({
       state: 'busy', binary: 'node', processes: [{ pid: 20, binary: 'node' }],
     });
+  });
+});
+
+describe('process memory inspection', () => {
+  it('reads RSS in bytes and drops zombies', () => {
+    expect(parseUnixProcessMemory('  42     1 Ss   2048 node\n43 42 Z 0 defunct\n44 42 S+ 512 /usr/bin/python3')).toEqual([
+      { pid: 42, ppid: 1, rssBytes: 2048 * 1024, binary: 'node' },
+      { pid: 44, ppid: 42, rssBytes: 512 * 1024, binary: 'python3' },
+    ]);
+  });
+
+  it('keeps only the executable name when a process rewrote its title with arguments', () => {
+    const entries = parseUnixProcessMemory([
+      '50 1 S 100 npm exec @scope/mcp-server --token=SECRET',
+      '51 1 S 100 node /Users/me/secret-project/server.js',
+      '52 1 S 100 (zsh)',
+    ].join('\n'));
+    expect(entries.map(entry => entry.binary)).toEqual(['npm', 'node', 'zsh']);
+    expect(JSON.stringify(entries)).not.toMatch(/SECRET|secret-project|scope/);
+  });
+
+  it('leaves the ps process that took the sample out of the result', async () => {
+    execFileMock.stdout = '10 1 S 100 node\n77 10 R 20 ps';
+    execFileMock.childPid = 77;
+    expect(await readUnixProcessMemory()).toEqual([{ pid: 10, ppid: 1, rssBytes: 100 * 1024, binary: 'node' }]);
+  });
+
+  it('walks every generation below the root once, ignoring unrelated processes and cycles', () => {
+    const entries = [
+      { pid: 1, ppid: 0 },
+      { pid: 10, ppid: 1 },
+      { pid: 20, ppid: 10 },
+      { pid: 30, ppid: 20 },
+      { pid: 31, ppid: 20 },
+      { pid: 40, ppid: 1 },
+      { pid: 50, ppid: 51 },
+      { pid: 51, ppid: 50 },
+    ];
+    expect(descendantsOf(entries, 10).map(entry => entry.pid)).toEqual([20, 30, 31]);
+    expect(descendantsOf(entries, 50).map(entry => entry.pid)).toEqual([51]);
+    expect(descendantsOf(entries, 99)).toEqual([]);
   });
 });

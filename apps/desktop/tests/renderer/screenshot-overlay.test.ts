@@ -660,7 +660,6 @@ afterEach(() => {
   host.remove();
   delete window.shotBridge;
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
 });
 
 describe('screenshot selection modifiers', () => {

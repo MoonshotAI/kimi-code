@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ATTACHMENT_LINK_BASE, rewriteAttachmentLinksForSubmit, serializeAttachment, serializePastedText, serializeQuote } from '@moonshot-ai/app-composer/model';
-import { commandNeedsProjectTrust, decideComposerSubmit, decideSubmitKind, isSessionBoundSubmit, steerHistoryText, type SubmitDecisionInput } from '../src/lib/composerSubmit';
+import { commandNeedsProjectTrust, decideComposerSubmit, decideSubmitKind, isSessionBoundSubmit, type SubmitDecisionInput } from '../src/lib/composerSubmit';
 import type { PromptAttachment } from '../src/client/types';
 
 const FILE_ATT: PromptAttachment = { fileId: 'f_pdf', kind: 'file', name: 'a.pdf' };
@@ -58,7 +58,6 @@ describe('isSessionBoundSubmit', () => {
 describe('commandNeedsProjectTrust', () => {
   it.each([
     ['/new', true],
-    ['/clear', true],
     ['/compact', true],
     ['/compact keep the implementation notes', true],
     ['/tower status', true],
@@ -421,10 +420,9 @@ describe('decideComposerSubmit — slash commands', () => {
     expect(plan).toMatchObject({ kind: 'skill-command', cmd: '/deploy now', skillName: 'deploy' });
   });
 
-  it('built-in command: /new and /clear are marked leave, the rest are not', () => {
+  it('built-in command: /new is marked leave, the rest are not', () => {
     expect(decideComposerSubmit(input({ text: '/new', rewritten: '/new' }))).toMatchObject({ kind: 'builtin-command', cmd: '/new', leave: true });
-    expect(decideComposerSubmit(input({ text: '/clear', rewritten: '/clear' }))).toMatchObject({ kind: 'builtin-command', cmd: '/clear', leave: true });
-    expect(decideComposerSubmit(input({ text: '/status', rewritten: '/status' }))).toMatchObject({ kind: 'builtin-command', cmd: '/status', leave: false });
+    expect(decideComposerSubmit(input({ text: '/compact', rewritten: '/compact' }))).toMatchObject({ kind: 'builtin-command', cmd: '/compact', leave: false });
   });
 
   it('a no-arg command with only pills riding along runs BARE (pills are not args — they stay pending)', () => {
@@ -438,7 +436,7 @@ describe('decideComposerSubmit — slash commands', () => {
     expect(decideComposerSubmit(input({ text: '/new foo', rewritten: '/new foo' }))).toEqual({ kind: 'invalid-command', cmd: '/new' });
     const text = `/new ${fileLink('xyz789ab', 'src')} foo`;
     expect(decideComposerSubmit(input({ text, rewritten: '/new [src](/x/) foo' }))).toEqual({ kind: 'invalid-command', cmd: '/new' });
-    expect(decideComposerSubmit(input({ text: '/status now', rewritten: '/status now' }))).toEqual({ kind: 'invalid-command', cmd: '/status' });
+    expect(decideComposerSubmit(input({ text: '/undo now', rewritten: '/undo now' }))).toEqual({ kind: 'invalid-command', cmd: '/undo' });
   });
 
   it('a prompt command preserves rewritten attachment links', () => {
@@ -570,16 +568,6 @@ describe('decideComposerSubmit — the gate only covers attachment-carrying bran
     ['a single-pill activation', input({ text: 'go', rewritten: 'go', skillMentions: [{ name: 'deploy' }], skills: [DEPLOY], blocked: true })],
   ])('blocks %s while the gate is closed', (_label, gateInput) => {
     expect(decideComposerSubmit(gateInput).kind).toBe('noop');
-  });
-});
-
-describe('steerHistoryText', () => {
-  it('keeps quote links, degrades attachments to bare names (or nothing)', () => {
-    expect(steerHistoryText(quoteLink('引用'))).toBe(quoteLink('引用'));
-    expect(steerHistoryText(fileLink('abc12345'))).toBe('');
-    expect(steerHistoryText(`看 ${fileLink('abc12345')} 和 ${quoteLink('引用')}`)).toBe(
-      `看 a.pdf 和 ${quoteLink('引用')}`,
-    );
   });
 });
 

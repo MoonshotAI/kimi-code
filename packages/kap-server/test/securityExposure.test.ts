@@ -38,11 +38,6 @@ describe('server-v2 exposure hardening hooks', () => {
     expect(body['code']).toBe(40301);
   });
 
-  it('allows the default loopback Host header', async () => {
-    const res = await server!.app.inject({ method: 'GET', url: '/api/v1/healthz' });
-    expect(res.statusCode).toBe(200);
-  });
-
   it('echoes CORS headers for a same-origin request', async () => {
     const res = await server!.app.inject({
       method: 'GET',

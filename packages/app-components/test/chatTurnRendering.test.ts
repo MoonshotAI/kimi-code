@@ -5,9 +5,11 @@ import {
   activityRunTailIndex,
   assistantRenderBlocks,
   canCopyUserTurn,
+  continuationChains,
   estimateUserTurnHeight,
   latestNotifyToolCallId,
   latestSettledDaemonTurnIds,
+  mergeChainFileChanges,
   splitAssistantFold,
   streamingTailIndex,
   turnBlocks,
@@ -101,25 +103,74 @@ describe('estimateUserTurnHeight', () => {
 describe('latestSettledDaemonTurnIds', () => {
   const settled = () => true;
 
-  function group(daemonTurnId: number | undefined): ChatTurn[] {
-    return [turn({ role: 'assistant', daemonTurnId })];
+  function group(daemonTurnId: number | undefined, daemonTurnContinuation?: ChatTurn['daemonTurnContinuation']): ChatTurn[] {
+    return [turn({ role: 'assistant', daemonTurnId, daemonTurnContinuation })];
   }
 
   it('returns the newest settled turn ids first, capped at the limit', () => {
-    const groups = [group(1), group(2), group(3), group(4), group(5)];
-    expect(latestSettledDaemonTurnIds(groups, settled, 3)).toEqual([5, 4, 3]);
+    const chains = [[group(1)], [group(2)], [group(3)], [group(4)], [group(5)]];
+    expect(latestSettledDaemonTurnIds(chains, settled, 3)).toEqual([5, 4, 3]);
   });
 
   it('skips groups without a daemon turn id or that are not settled', () => {
-    const groups = [group(1), group(undefined), group(3), group(4)];
+    const chains = [[group(1)], [group(undefined)], [group(3)], [group(4)]];
     const isSettled = (g: readonly ChatTurn[]) => g[0]?.daemonTurnId !== 3;
-    expect(latestSettledDaemonTurnIds(groups, isSettled, 3)).toEqual([4, 1]);
+    expect(latestSettledDaemonTurnIds(chains, isSettled, 3)).toEqual([4, 1]);
   });
 
   it('keeps scanning older groups until the limit is filled', () => {
-    const groups = [group(1), group(2), group(undefined)];
-    expect(latestSettledDaemonTurnIds(groups, settled, 3)).toEqual([2, 1]);
+    const chains = [[group(1)], [group(2)], [group(undefined)]];
+    expect(latestSettledDaemonTurnIds(chains, settled, 3)).toEqual([2, 1]);
     expect(latestSettledDaemonTurnIds([], settled, 3)).toEqual([]);
+  });
+
+  it('includes every segment of a settled continuous chain and skips chains still handing off', () => {
+    const chains = [
+      [group(1, 'none')],
+      [group(2, 'turn'), group(3, 'turn'), group(4, 'none')],
+      [group(5, 'turn'), group(6, 'turn')],
+      [group(7, 'background')],
+    ];
+    expect(latestSettledDaemonTurnIds(chains, settled, 2)).toEqual([7, 4, 3, 2]);
+  });
+});
+
+describe('continuationChains', () => {
+  it('links consecutive assistant groups only while the previous tail continues with a turn', () => {
+    const a = [turn({ id: 'a1', role: 'assistant', daemonTurnId: 1, daemonTurnContinuation: 'turn' })];
+    const b = [turn({ id: 'a2', role: 'assistant', daemonTurnId: 2, daemonTurnContinuation: 'background' })];
+    const c = [turn({ id: 'a3', role: 'assistant', daemonTurnId: 3, daemonTurnContinuation: 'turn' })];
+    const d = [turn({ id: 'a4', role: 'assistant', daemonTurnId: 4 })];
+    expect(continuationChains([a, b, c, d]).map((chain) => chain.map((g) => g[0]!.id))).toEqual([
+      ['a1', 'a2'],
+      ['a3', 'a4'],
+    ]);
+  });
+});
+
+describe('mergeChainFileChanges', () => {
+  it('keeps the latest segment record per normalized path and tags each file with its source turn', () => {
+    const changes = mergeChainFileChanges([
+      {
+        turnId: 7,
+        changes: [
+          { path: '/work/a.ts', status: 'modified', additions: 2, deletions: 1 },
+          { path: '/work/shared.ts', status: 'added', additions: 5, deletions: 0 },
+        ],
+      },
+      {
+        turnId: 8,
+        changes: [
+          { path: '/work/shared.ts', status: 'modified', additions: 3, deletions: 2 },
+          { path: '/work/b.ts', status: 'deleted', additions: 0, deletions: 9 },
+        ],
+      },
+    ]);
+    expect(changes).toEqual([
+      { path: '/work/a.ts', status: 'modified', added: 2, removed: 1, binary: undefined, oversize: undefined, daemonTurnId: 7 },
+      { path: '/work/shared.ts', status: 'modified', added: 3, removed: 2, binary: undefined, oversize: undefined, daemonTurnId: 8 },
+      { path: '/work/b.ts', status: 'deleted', added: 0, removed: 9, binary: undefined, oversize: undefined, daemonTurnId: 8 },
+    ]);
   });
 });
 

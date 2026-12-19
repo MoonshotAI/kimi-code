@@ -1,4 +1,4 @@
-import { log } from '@moonshot-ai/kimi-code-sdk';
+import { log } from '@moonshot-ai/kimi-code-sdk/lite';
 
 import {
   readUpdateInstallLockVersion,
@@ -58,7 +58,7 @@ export async function runUpdateDownloadCommand(
   version: string,
   manual: boolean = false,
   intent: InstallIntent = 'upgrade',
-  channel: UpdateChannel = 'stable',
+  channel: UpdateChannel = 'latest',
 ): Promise<number> {
   if (!detectNativeInstall()) {
     process.stderr.write('error: update download is only available in the native build\n');

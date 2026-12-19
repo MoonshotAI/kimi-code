@@ -15,7 +15,7 @@ import {
   type AgentTaskStartHookContext,
   type AgentTaskStopHookContext,
   ISessionSubagentService,
-} from '#/session/subagent/subagent';
+} from '#/features/subagent/session/subagent';
 import {
   type SessionCloseReason,
   type SessionCreateSource,
@@ -25,7 +25,7 @@ import { IExternalHooksRunnerService } from '../app/externalHooksRunner';
 import { collectAdditionalContext } from '../internal/matchHooks';
 import { sessionStartHookEntry } from '../internal/sessionStart';
 import { ISessionExternalHooksService } from './sessionExternalHooks';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 type SessionStartHookSource = Exclude<SessionCreateSource, 'fork' | 'reclaimed'>;
 type SessionEndHookReason = Exclude<SessionCloseReason, 'reclaim'>;
@@ -94,10 +94,7 @@ export class SessionExternalHooksService
       );
     }
     this._register(
-      subagents.hooks.onWillStartAgentTask.register('externalHooks', async (ctx, next) => {
-        await this.runSubagentStart(ctx);
-        await next();
-      }),
+      subagents.onWillStartAgentTask((ctx) => this.runSubagentStart(ctx)),
     );
     this._register(subagents.onDidStopAgentTask((ctx) => this.notifySubagentStop(ctx)));
     this._register({ dispose: () => this.settleSessionStart() });
@@ -136,7 +133,7 @@ export class SessionExternalHooksService
   }
 
   async whenSessionStartSettled(): Promise<void> {
-    await this.runner.ready;
+    await this.runner.settled();
     if (!this.runner.hasHooksFor('SessionStart')) return;
     if (this.sessionStartSettled) return;
     await new Promise<void>((resolve) => {

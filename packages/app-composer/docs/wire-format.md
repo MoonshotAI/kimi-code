@@ -19,21 +19,25 @@ composer 的编辑器文档（ProseMirror document）是**投影**，它的**纯
 
 ## 2. 文档模型
 
-doc 是**平坦的段落列表**，段落内的 inline 内容只有文本和三类 atom：
+doc 是**平坦的段落列表**，段落内的 inline 内容只有文本和 atom pill：
 
 ```
-doc        := paragraph ( "\n" paragraph )*
-paragraph  := ( text | mention | attachment | quote )*
-mention    := 一个 atom 节点 { kind, name, path }   // file | folder | skill | session
-attachment := 一个 atom 节点 { attId, name, kind }  // file | folder | image | video
-quote      := 一个 atom 节点 { text }
+doc          := paragraph ( "\n" paragraph )*
+paragraph    := ( text | mention | attachment | quote | pasted_text | browser_reference | link )*
+mention      := 一个 atom 节点 { kind, name, path }   // file | folder | skill | session
+attachment   := 一个 atom 节点 { attId, name, kind }  // file | folder | image | video
+quote        := 一个 atom 节点 { text }
+pasted_text  := 一个 atom 节点 { text }
+link         := 一个 atom 节点 { href, label, kind, customLabel? }  // kind: 内置站点标识 | web
 ```
 
-三类 atom 对应三种用户可见的「pill」：
+用户可见的「pill」类型：
 
 - **mention**：@ 引用——工作区里的文件 / 文件夹、一个技能，或另一个会话（§3）。
 - **attachment**：附件引用——正文中对文件 / 文件夹 / 图片 / 视频的 inline 引用。附件是否随请求发送由 inventory 决定，doc 中可以没有引用，也可以多次引用同一 attId；路径、大小与上传状态存放在会话级 AttachmentStore（§6）。
 - **quote**：划词引用——在消息记录里选中一段文本后挂到 composer 上的引用，提交时展开为 `> ` 引用块（§6.6）。
+- **pasted_text**：长文本粘贴折叠（§6.6.1）。
+- **link**：粘贴单个 http(s) URL 生成的链接 pill（§6.6.2）。
 
 没有其他 block 类型，没有 mark（粗体/斜体/行内码等都不存在）。两个段落之间的 `\n` 在偏移计算中计 1 个字符（见 §7）。
 
@@ -46,7 +50,7 @@ mention 序列化为一个 Markdown 内联链接，四种 kind：
 | file | `[name](path)` | `[README.md](docs/README.md)` |
 | folder | `[name](path/)` — 以尾部 `/` 标识 | `[apps](apps/)` |
 | skill | `[name](kimi-code://skill/<name>)` — 伪 scheme，服务端从不解析，是写给模型的自描述标记 | `[deploy](kimi-code://skill/deploy)` |
-| session | `[title](kimi-code://session/<workspaceId>/<sessionId>)` — 同为伪 scheme；尾部两段即该会话在 Kimi Code home 下 `sessions/` 目录内的相对位置 | `[修复登录跳转](kimi-code://session/wd_app_0123456789ab/session_1)` |
+| session | `[title](kimi-code://sessions/<sessionId>)` — 与应用内路由 `/sessions/<sessionId>` 同形；桌面端同时把它注册为系统深链，点击即打开该会话 | `[修复登录跳转](kimi-code://sessions/session_1)` |
 
 `name` 的语义：file/folder 是 basename，skill 是技能名，session 是会话标题。
 
@@ -82,7 +86,7 @@ label 的编码是**两组规则按序叠加**（MUST，顺序不可换——`%`
 
 - folder：序列化前保证 path 以 `/` 结尾（没有则补上）。
 - skill：dest 为 `kimi-code://skill/` + 按 §4.2 规则编码为**单段**的 name（括号亦被编码——CommonMark bare destination 不允许不平衡括号，而 canonical 字符集根本不含括号）；label 仍是技能名本身（经 §4.1 转义）。解析侧经 `decodeURIComponent` 还原，两种历史形态均可读。
-- session：attrs 的 path 为 `<workspaceId>/<sessionId>`；dest 为 `kimi-code://session/` + 两段各自按 §4.2 编码后以 `/` 连接；label 是会话标题（经 §4.1 转义）。纯文本只携带会话身份：发送时 app-client 在提交副本末尾追加 `<referenced_sessions>` 块，每个被引用的会话一行，写明会话 id、标题与主 agent 事件日志的绝对路径 `<home_dir>/sessions/<workspaceId>/<sessionId>/agents/main/wire.jsonl`（`home_dir` 取自服务端 `GET /meta`，目录布局见 Kimi Code 文档「数据路径」），由模型自行读取；服务端未返回 `home_dir` 时不追加该块。composer doc、草稿与 transcript 中的用户消息展示不含该块。
+- session：attrs 的 path 为 `<sessionId>`；dest 为 `kimi-code://sessions/` + 按 §4.2 编码为**单段**的 sessionId；label 是会话标题（经 §4.1 转义）。纯文本只携带会话身份：发送时 app-client 在提交副本末尾追加 `<referenced_sessions>` 块，每个被引用的会话一行，写明会话 id、标题与主 agent 事件日志的绝对路径 `<home_dir>/sessions/<workspaceId>/<sessionId>/agents/main/wire.jsonl`（`home_dir` 取自服务端 `GET /meta`，`workspaceId` 取自该会话的 `workspace_id`——未加载的会话在提交前经 `GET /sessions/<sessionId>` 补查；目录布局见 Kimi Code 文档「数据路径」），由模型自行读取；服务端未返回 `home_dir`、会话已不存在或属于远端主机时，对应条目不出现在该块中。composer doc、草稿与 transcript 中的用户消息展示不含该块。
 
 ## 5. 解析规则（文本 → doc）
 
@@ -118,10 +122,12 @@ label / dest 的合法性判定遵循 CommonMark（由 micromark 负责）：lab
 
 ### 5.3 分类（classify）
 
-对**未解码的 raw dest** 按序判定（分类必须在解码前：`%23notes.md` 在 raw 形态不以 `#` 开头，判为 file，解码后还原成 `#notes.md`；若先解码，锚点守卫会误拒自家文本形态）：
+在 mention 分类之前，先判定 composer 私有前缀（`browser-references` / `attachments` / `pasted-text` / `quote`）以及 `http://` / `https://` 目标：合法的 http(s) URL（不含空白与凭据）判为 **link**（§6.6.2）。
+
+mention 对**未解码的 raw dest** 按序判定（分类必须在解码前：`%23notes.md` 在 raw 形态不以 `#` 开头，判为 file，解码后还原成 `#notes.md`；若先解码，锚点守卫会误拒自家文本形态）：
 
 1. 以 `kimi-code://skill/` 开头**且尾部非空**（必须带技能名；空尾部的 `[x](kimi-code://skill/)` 会解码出空名，是死 pill 且无法 round-trip）→ **skill**。
-2. 以 `kimi-code://session/` 开头**且尾部恰为两段非空段**（各段解码后不含 `/`）→ **session**。其它尾部（缺段、多段、空段）不判为 session，继续走下面的 scheme 排除，按字面文本处理。
+2. 以 `kimi-code://sessions/` 开头**且尾部恰为一段非空段**（不含 `/`、`?`、`#`，解码后仍不含 `/`）→ **session**。其它尾部（空段、多段、带 query 或 fragment）不判为 session，继续走下面的 scheme 排除，按字面文本处理。历史形态 `kimi-code://session/<workspaceId>/<sessionId>`（尾部恰为两段非空段，各段解码后不含 `/`）同样判为 session，只取第二段作为 sessionId（§10）。
 3. 以 `#` 开头（页内锚点）或以 `?` 开头（query-only 导航，如 `[下一页](?page=2)`）→ 非 mention。自家纯文本的 `#`/`?` 开头文件名已按 §4.2 编码为 `%23`/`%3F`，raw 形态不会命中这两条。
 4. 以 `//` 开头（protocol-relative URL，`//host/path` 是网络目标）→ 非 mention。自家纯文本的 `//` 开头路径已按 §4.2 把第二个 `/` 编码为 `%2F`。
 5. 匹配 URI scheme（`^[a-zA-Z][a-zA-Z0-9+.-]*:`）且**不是**单字母 Windows 盘符 → 非 mention。盘符形态：`C:\…` / `C:/…`，以及渲染器 URI 规范化后的 `C:%5C…`（真 Markdown 渲染器会把反斜杠 dest 编成 `%5C`，消息侧 href 以此形态到达，仍须判为 file）。
@@ -133,7 +139,7 @@ label / dest 的合法性判定遵循 CommonMark（由 micromark 负责）：lab
 
 - file/folder：`name` = unescape 后的 label，`path` = unescape 后的 dest。
 - skill：`name` = dest 尾部的 `decodeURIComponent`（malformed `%` 序列回退为原始尾部）；**label 被丢弃**——技能身份以链接目标为准，解析会把 pill 规范化为真实技能名。
-- session：`name` = unescape 后的 label（会话标题），`path` = 两段分别 `decodeURIComponent` 后以 `/` 连接的 `<workspaceId>/<sessionId>`。
+- session：`name` = unescape 后的 label（会话标题），`path` = 尾部 `decodeURIComponent` 后的 `<sessionId>`。
 
 ## 6. Attachment 链接（composer 私有）
 
@@ -225,6 +231,16 @@ quote（划词动作的引用 excerpt）是第三类 inline atom，attrs `{ text
 - 交互：悬停或聚焦显示 tooltip，只含摘要、行数与字符数（按码点计）和操作按钮（不渲染原文，避免超长文本拖垮 tooltip）；点击（transcript 内 Enter / Space 同效）固定 tooltip，直到点击外部、Esc 或失焦。操作：「查看文本」打开对话框展示原文并可复制；消息内只读，composer 内可编辑，内容改动后「关闭」变为「保存」，保存在单个可撤销事务里改写该 pill 的原文（清空则删除 pill），有未保存改动时关闭对话框需确认放弃。
 - 消息表面：带 snapshot 的气泡渲染同款 pill（`data-pasted-text` 携带原文）；无 snapshot 时漏网链接降级为原文。text/plain 复制一律输出原文。
 
+### 6.6.2 Link pill（http(s) 链接，自包含）
+
+粘贴单个 `http(s)://` URL（`text/plain`、`text/uri-list` 单条，或 `text/html` 中唯一的 `<a href>`）时，`handlePaste` / `handleDrop` 在长文本折叠判断之前插入一个 `link` inline atom，attrs `{ href, label, kind, customLabel? }`。包含多个 URL 或普通文字的段落粘贴保持纯文本。
+
+- 文本形态：`[label](href)`。dest 保留原始 URL（不做路径式的百分号编码，避免破坏 query），仅对 `\`、`(`、`)` 做 Markdown 反转义；含空白时用 `<...>` 包裹。`href` 上限 8192 字符（超出保持纯文本），`label` 上限 512 字符（创建和标题回填时按 UTF-16 代理对边界截断并补 `…`，超限的 Markdown 字面链接不还原为 pill）。
+- GitHub 两阶段显示：GitHub PR / Issue（`github.com/{owner}/{repo}/pull|issues/{n}`）插入时立即成为 pill 并显示 `#n`；`resolveLinkTitle` 返回后清洗 GitHub `<title>` 的 `by … · Pull Request|Issue #n · owner/repo` 后缀并更新为 `#n 标题`，失败或超时保留 `#n`。更新使用 `addToHistory: false`，不污染撤销栈。
+- 普通网页先以 URL 为文本：其余 URL 插入时立即成为 pill，`label` 为粘贴的原始 URL（不做 `URL` 规范化）；`resolveLinkTitle` 返回页面标题（`og:title` 优先）后原地更新为标题，同样使用 `addToHistory: false`。失败、超时、标题为空或服务端判定跳转到登录页时保留 URL 作为文本。
+- 自定义文本：粘贴时选中了文字、从 HTML `<a>` 带入文本，或在悬停卡片的「编辑链接」就地表单中修改过显示文本时置 `customLabel: true`，不再被异步标题覆盖；仅修改 URL 时重置为 fallback（GitHub 为 `#n`，其余为 URL 本身）并重新抓取。从 Markdown 文本还原的 http(s) 链接同样视为 `customLabel: true`。
+- 提交与展示：提交给模型的文本保持 `[label](href)`；消息气泡与 `ComposerText` 渲染同款蓝色 pill（复用 `.mention-pill` 样式；`kind` 按域名后缀安全匹配内置常见站点品牌图标——Kimi、GitHub、GitLab、Jira、Notion、Figma、Stack Overflow、Hugging Face、npm、Docker、Vercel、X、YouTube、Reddit、Medium、知乎、B站、微博、Google、Slack、Discord，未命中为 `web` 通用链接图标），点击在外部浏览器打开；`display_text` 预览取 `label`；text/plain 复制输出 `[label](href)`。移除链接退回为纯文本 URL。
+
 ### 6.7 image / video inventory 与引用
 
 图片/视频附件同时拥有两个视图：composer 顶部的常驻缩略图表示 active inventory，正文 pill 表示可选引用。两者共享 attId 与 AttachmentStore 资源。
@@ -265,7 +281,7 @@ editor 的 @token 替换、caret 放置等需要在「序列化文本偏移」�
 |---|---|---|
 | 发送消息 | doc → text | 整 doc 序列化；提交副本上的 attachment 链接按 §6.4 重写（1..N index / folder mention 化）后，进 daemon transcript 与模型 prompt |
 | 草稿恢复 / 历史召回 / 队列重载 / 编辑重发 | text → doc | 解析，文本全部来自 daemon 的纯文本存储 |
-| 粘贴 / 拖入文本 | text → slice | 同一解析器；复制的 pill 以链接形式粘回成 pill；composer 内部复制另走自定义 flavor（§6.5） |
+| 粘贴 / 拖入文本 | text → slice | 同一解析器；复制的 pill 以链接形式粘回成 pill；composer 内部复制另走自定义 flavor（§6.5）。解析前先把不在任何链接内的裸会话地址 `kimi-code://sessions/<sessionId>` 改写成 session 链接，label 取宿主提供的会话标题；宿主暂时查不到标题时先用 sessionId，异步取到后以不进 History 的事务改名 |
 | 用户/队列气泡渲染 | text → DOM（pillify） | 气泡是纯文本，原地解析出 pill（mention 与 attachment），不走 Markdown |
 | assistant 消息渲染 | Markdown 渲染 + href 分类 | 真渲染器产出 anchor，再按 §5.3 装饰成 pill |
 | TUI / 手敲 | 直接写文本 | 同一语法，app 端读取即生效 |
@@ -288,8 +304,9 @@ editor 的 @token 替换、caret 放置等需要在「序列化文本偏移」�
 | `[a%2Fb.md](a%252Fb.md)` | file pill（path=`a%2Fb.md`） | 字面 `%` → `%25`，解码还原，不会变成路径分隔符 |
 | `[apps](apps/)` | folder pill（path=`apps/`） | 尾 `/` 标识 folder |
 | `[发布](kimi-code://skill/deploy)` | skill pill（name=`deploy`） | label 被规范化掉，身份取 dest |
-| `[修复登录](kimi-code://session/wd_app_0123456789ab/session_1)` | session pill（name=`修复登录`，path=`wd_app_0123456789ab/session_1`） | 会话引用（§3），label 即标题 |
-| `[x](kimi-code://session/session_1)` | 纯文本 | session 尾部缺少工作区段（§5.3） |
+| `[修复登录](kimi-code://sessions/session_1)` | session pill（name=`修复登录`，path=`session_1`） | 会话引用（§3），label 即标题 |
+| `[x](kimi-code://sessions/wd_app_0123456789ab/session_1)` | 纯文本 | session 尾部多于一段（§5.3） |
+| `[修复登录](kimi-code://session/wd_app_0123456789ab/session_1)` | session pill（path=`session_1`） | 历史形态仍可读（§5.3），重新序列化为 `kimi-code://sessions/session_1` |
 | `[report.pdf](kimi-code-composer://attachments/9f3k2h1x)` | attachment pill（file，attId=`9f3k2h1x`） | attachment 基本形态（§6.1） |
 | `[assets/](kimi-code-composer://attachments/ab12cd34)` | attachment pill（folder） | name 尾 `/` 兼任 kind 标记（§6.1） |
 | `[a.pdf](kimi-code-composer://attachments/2)` | attachment pill（file，attId=`2`） | §6.4 提交重写后的 index 形态，解析规则相同 |

@@ -1,12 +1,13 @@
 import { z } from 'zod';
 
-import { isoDateTimeSchema } from '@moonshot-ai/agent-core-v2/_base/utils/isoDateTime';
+import { isoDateTimeSchema } from './primitives';
 import {
   sessionAgentConfigPartialSchema,
   sessionMetadataSchema,
-} from '@moonshot-ai/agent-core-v2/app/sessionLegacy/sessionProtocol';
+} from './session-profile';
 
-import { workspaceIdSchema } from './workspace';
+import { clientKindSchema, visibilityClientKindSchema, workspaceIdSchema } from './workspace';
+import { sessionWorktreeSchema, worktreeSetupRequestSchema } from './worktree';
 
 export const sessionPendingInteractionSchema = z.enum(['none', 'approval', 'question']);
 export type SessionPendingInteraction = z.infer<typeof sessionPendingInteractionSchema>;
@@ -34,9 +35,7 @@ export const sessionSchema = z.object({
   id: z.string().min(1),
   workspace_id: workspaceIdSchema,
   workspace_root: z.string().optional(),
-  cwd: z.string().meta({ deprecated: true }),
-  environment_id: z.string().optional(),
-  environment_cwd: z.string().optional(),
+  cwd: z.string(),
   title: z.string(),
   created_at: isoDateTimeSchema,
   updated_at: isoDateTimeSchema,
@@ -48,7 +47,10 @@ export const sessionSchema = z.object({
   last_prompt: z.string().optional(),
   metadata: z.record(z.string(), z.unknown()).optional(),
   git: sessionGitSchema.optional(),
+  worktree: sessionWorktreeSchema.optional(),
   host_id: z.string().optional(),
+  client_kind: clientKindSchema.optional(),
+  visibility: z.array(visibilityClientKindSchema).optional(),
 });
 
 export type Session = z.infer<typeof sessionSchema>;
@@ -67,17 +69,9 @@ export const sessionCreateSchema = z
       .optional(),
     workspace_id: workspaceIdSchema.optional(),
     workspace_root: z.string().min(1).optional(),
-    environment_id: z.string().min(1).optional(),
-    environment_cwd: z.string().min(1).optional(),
+    worktree: worktreeSetupRequestSchema.optional(),
   })
   .superRefine((value, ctx) => {
-    if (value.environment_cwd !== undefined && value.environment_id === undefined) {
-      ctx.addIssue({
-        code: 'custom',
-        message: 'environment_cwd requires environment_id',
-        path: ['environment_cwd'],
-      });
-    }
     if (value.agent_config?.tower_mode === true) {
       ctx.addIssue({
         code: 'custom',

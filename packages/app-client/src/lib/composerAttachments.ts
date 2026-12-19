@@ -307,17 +307,3 @@ export function unreferencedSeedFiles(
   }
   return unreferenced;
 }
-
-export function unreferencedSeedMedia(
-  atts: readonly TurnAttachment[],
-  referencedAttIds: ReadonlySet<string>,
-): { att: TurnAttachment; ordinal: number }[] {
-  const unreferenced: { att: TurnAttachment; ordinal: number }[] = [];
-  let ordinal = 0;
-  for (const att of atts) {
-    if (att.kind !== 'image' && att.kind !== 'video') continue;
-    ordinal += 1;
-    if (!referencedAttIds.has(`m${ordinal}`)) unreferenced.push({ att, ordinal });
-  }
-  return unreferenced;
-}

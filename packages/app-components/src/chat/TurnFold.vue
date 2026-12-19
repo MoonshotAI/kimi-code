@@ -9,9 +9,12 @@ import ThinkingBlock from './ThinkingBlock.vue';
 import RequestDebugRow from './RequestDebugRow.vue';
 import ActivityRun from './ActivityRun.vue';
 import ToolCall from './ToolCall.vue';
+import ContextCueRow from './ContextCueRow.vue';
 import NotificationCard from './NotificationCard.vue';
+import { useAnimatedFoldBody } from './useAnimatedFoldBody';
+import { useDebugContextOverlay } from '@moonshot-ai/app-client/composables';
 import { formatDuration } from '@moonshot-ai/app-core/lib';
-import { renderBlockKey, turnWorkMs, type AssistantRenderBlock } from '../chatTurnRendering';
+import { renderBlockKey, toolNoteCue, turnWorkMs, type AssistantRenderBlock } from '../chatTurnRendering';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import type { OpenMediaRequest } from '@moonshot-ai/app-core/client/types';
 
@@ -50,11 +53,12 @@ const emit = defineEmits<{
   detach: [toolCallId: string];
 }>();
 
-const panelApi = inject(panelApiKey);
+const panelApi = inject(panelApiKey, undefined);
 
 const { t } = useI18n();
+const { debugModeEnabled, showDebugContext } = useDebugContextOverlay();
 
-const streaming = computed(() => props.live && !props.parked);
+const streaming = computed(() => props.live);
 const visibleItems = computed(() => props.items.filter(block => block.kind !== 'text' || block.text));
 
 const phase = computed<'live' | 'parked' | 'settled'>(() => {
@@ -68,34 +72,7 @@ const open = ref((historyState?.get(openKey) as boolean | undefined) ?? (false))
 watch(open, value => historyState?.set(openKey, value), { flush: 'sync' });
 const effectiveOpen = computed(() => streaming.value || open.value);
 
-const bodyMounted = ref(effectiveOpen.value);
-const bodyOpen = ref(effectiveOpen.value);
-let unmountTimer: ReturnType<typeof setTimeout> | null = null;
-
-watch(effectiveOpen, (now) => {
-  if (now) {
-    if (unmountTimer !== null) {
-      clearTimeout(unmountTimer);
-      unmountTimer = null;
-    }
-    if (bodyMounted.value) {
-      bodyOpen.value = true;
-      return;
-    }
-    bodyMounted.value = true;
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        bodyOpen.value = true;
-      });
-    });
-    return;
-  }
-  bodyOpen.value = false;
-  unmountTimer = setTimeout(() => {
-    unmountTimer = null;
-    bodyMounted.value = false;
-  }, 200);
-});
+const { bodyMounted, bodyOpen } = useAnimatedFoldBody(effectiveOpen);
 
 const pinScroll = inject(PinScrollKey, () => {});
 const headEl = ref<HTMLElement | null>(null);
@@ -111,7 +88,6 @@ function stopTick(): void {
 }
 onUnmounted(() => {
   stopTick();
-  if (unmountTimer !== null) clearTimeout(unmountTimer);
 });
 
 watch(
@@ -127,7 +103,7 @@ watch(
     } else {
       stopTick();
     }
-    if (prev === 'live' && now !== 'live') {
+    if (prev !== undefined && prev !== 'settled' && now === 'settled') {
       open.value = false;
     }
   },
@@ -224,17 +200,20 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
             @open-media="emit('openMedia', $event)"
             @detach="emit('detach', $event)"
           />
-          <ToolCall
-            v-else-if="blk.kind === 'tool'"
-            :tool="blk.tool"
-            :mobile="mobile"
-            :resolve-file-path="props.resolveFilePath"
-            :resolve-image="props.resolveImage"
-            @open-media="emit('openMedia', $event)"
-            @detach="emit('detach', $event)"
-          />
+          <template v-else-if="blk.kind === 'tool'">
+            <ToolCall
+              :tool="blk.tool"
+              :mobile="mobile"
+              :resolve-file-path="props.resolveFilePath"
+              :resolve-image="props.resolveImage"
+              @open-media="emit('openMedia', $event)"
+              @detach="emit('detach', $event)"
+            />
+            <ContextCueRow v-if="showDebugContext && blk.tool.note" :cue="toolNoteCue(blk.tool)!" />
+          </template>
           <NotificationCard v-else-if="blk.kind === 'notification'" :items="blk.items" />
-          <template v-if="blk.kind === 'thinking' || blk.kind === 'text' || blk.kind === 'tool'"><RequestDebugRow v-for="(debug, di) in blk.debug ?? []" :key="di" :debug="debug" /></template>
+          <ContextCueRow v-else-if="blk.kind === 'context'" :cue="blk.cue" />
+          <template v-if="debugModeEnabled && (blk.kind === 'thinking' || blk.kind === 'text' || blk.kind === 'tool')"><RequestDebugRow v-for="(debug, di) in blk.debug ?? []" :key="di" :debug="debug" /></template>
         </template></BlockList>
       </div>
     </div>
@@ -296,6 +275,7 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
   display: grid;
   grid-template-rows: minmax(0, 0fr);
   overflow: hidden;
+  position: relative;
   margin-right: calc(-1 * var(--space-1-5));
   transition: grid-template-rows var(--duration-base) var(--ease-out);
 }
@@ -425,13 +405,6 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
     margin-right: calc(var(--markdown-code-action-size) + var(--markdown-code-action-gap));
   }
   .tf-body-inner .msg :deep(.table-node-wrapper.md-table-wide) {
-    --md-table-wide-full: calc(
-      100cqi - var(--space-5) - var(--space-5) - var(--markdown-code-action-size) - var(--markdown-code-action-gap)
-    );
-    --md-table-wide-width: min(var(--md-table-wide-full), var(--p-table-wide-max));
-    width: var(--md-table-wide-width);
-    min-width: min(100%, var(--md-table-wide-width));
-    max-width: var(--md-table-wide-width) !important;
     margin-left: calc(0.5 * min((var(--markdown-code-action-size) + var(--markdown-code-action-gap)), var(--md-table-wide-full) - var(--md-table-wide-width)));
   }
   .tf-body-inner .msg :deep(.table-node-wrapper:not(.md-table-wide)) {
@@ -440,3 +413,4 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
 }
 
 </style>
+<style scoped src="./markdown-wide-table.css"></style>

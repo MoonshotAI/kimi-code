@@ -3,6 +3,11 @@ import { describe, expect, it } from 'vitest';
 import { pluginManifestSchema } from '../src/contract/global/plugins.js';
 import { mcpServerAuthFlowHandleSchema } from '../src/contract/global/mcpManagement.js';
 import { createSessionOptionsSchema } from '../src/contract/session/lifecycle.js';
+import {
+  sessionMetaPatchSchema,
+  sessionMetaSchema,
+  sessionMetadataChangedEventSchema,
+} from '../src/contract/session/metadata.js';
 import { promptPayloadSchema } from '../src/contract/agent/schemas.js';
 
 type McpTimeoutField = 'startupTimeoutMs' | 'toolTimeoutMs';
@@ -97,6 +102,22 @@ describe('MCP timeout contract validation', () => {
   });
 });
 
+describe('session metadata contract validation', () => {
+  it('preserves session snapshots and snapshot change keys', () => {
+    const parsed = sessionMetaSchema.safeParse({
+      id: 's1',
+      createdAt: 1,
+      updatedAt: 1,
+      archived: false,
+      snapshot: { organizationInstructions: null },
+    });
+    expect(parsed.success).toBe(true);
+    expect(parsed.data?.snapshot).toEqual({ organizationInstructions: null });
+    expect(sessionMetaPatchSchema.parse({ snapshot: { organizationInstructions: 'RULE' } })).toEqual({});
+    expect(sessionMetadataChangedEventSchema.safeParse({ changed: ['snapshot'] }).success).toBe(true);
+  });
+});
+
 describe('prompt contract validation', () => {
   it('rejects an empty caller-chosen promptId', () => {
     expect(promptPayloadSchema.safeParse({ input: [], promptId: '' }).success).toBe(false);
@@ -104,5 +125,30 @@ describe('prompt contract validation', () => {
 
   it('accepts a non-empty caller-chosen promptId', () => {
     expect(promptPayloadSchema.safeParse({ input: [], promptId: 'submission-1' }).success).toBe(true);
+  });
+});
+
+describe('clientKind and visibility contract validation', () => {
+  it('preserves clientKind and visibility on session metadata reads', () => {
+    const parsed = sessionMetaSchema.safeParse({
+      id: 's1',
+      createdAt: 1,
+      updatedAt: 2,
+      archived: false,
+      clientKind: 'acp',
+      visibility: ['cli', 'vscode', 'acp'],
+    });
+    expect(parsed.success).toBe(true);
+    expect(parsed.data).toMatchObject({ clientKind: 'acp', visibility: ['cli', 'vscode', 'acp'] });
+  });
+
+  it('strips clientKind and visibility from external metadata patches', () => {
+    const parsed = sessionMetaPatchSchema.safeParse({
+      title: 'renamed',
+      clientKind: 'desktop',
+      visibility: ['desktop'],
+    });
+    expect(parsed.success).toBe(true);
+    expect(parsed.data).toEqual({ title: 'renamed' });
   });
 });

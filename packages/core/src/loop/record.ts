@@ -1,17 +1,10 @@
 import type { Message, UserMessage } from '#/llm/message';
+import type { Event, Projection } from '#/store/projection';
 import type { UnfinishedTurn } from './contract/command';
 import type { LoopEmitted } from './contract/emitted';
 import type { LoopProfile } from './contract/profile';
 import { type TurnOutcome } from './contract/outcome';
-
-interface Event {
-  readonly type: string;
-}
-
-interface Projection<S, E> {
-  initial(): S;
-  reduce(state: S, entry: { readonly seq: number; readonly time: number; readonly event: E }): S;
-}
+import { trailingCalls } from './state';
 
 const recordTypes = [
   'turn.started',
@@ -80,7 +73,10 @@ export interface LoopRecordState {
   readonly turns: readonly TurnPosition[];
   readonly unfinished?: UnfinishedTurn;
   readonly notify: readonly UserMessage[];
+  readonly danglingToolCallIds: ReadonlySet<string>;
 }
+
+const NO_DANGLING_TOOL_CALLS: ReadonlySet<string> = new Set<string>();
 
 function withUnfinished(state: LoopRecordState, unfinished: UnfinishedTurn | undefined): LoopRecordState {
   const { unfinished: _, ...rest } = state;
@@ -95,25 +91,43 @@ function withTask(notify: readonly UserMessage[], toolCallId: string, message: U
   return [...notify.filter((item) => taskOf(item) !== toolCallId), message];
 }
 
-function appended(state: LoopRecordState, event: Extract<LoopRecord, { type: 'message.appended' }>): LoopRecordState {
+type AppendedRecord = Extract<LoopRecord, { type: 'message.appended' }>;
+
+function consumedTrigger(unfinished: UnfinishedTurn, event: AppendedRecord): boolean {
+  if (unfinished.message === undefined || event.source !== unfinished.trigger) return false;
+  const promptId = unfinished.message.attributes?.promptId;
+  return promptId === undefined || event.promptId === promptId;
+}
+
+function withoutTrigger(unfinished: UnfinishedTurn): UnfinishedTurn {
+  const { message: _, ...rest } = unfinished;
+  return rest;
+}
+
+function appended(state: LoopRecordState, event: AppendedRecord): LoopRecordState {
+  const current = state.unfinished;
+  let unfinished = current;
+  if (current?.turnId === event.turnId) {
+    unfinished = event.message === undefined ? current : { ...current, appended: true as const };
+    if (consumedTrigger(current, event)) unfinished = withoutTrigger(unfinished);
+  }
+  if (event.message === undefined) return withUnfinished(state, unfinished);
   const consumed = event.source !== 'tool' && event.message.role === 'user' ? taskOf(event.message) : undefined;
   const notify = consumed === undefined
     ? state.notify
     : state.notify.filter((item) => taskOf(item) !== consumed);
-  const unfinished =
-    state.unfinished?.turnId === event.turnId ? { ...state.unfinished, appended: true } : state.unfinished;
   return withUnfinished({ ...state, messages: [...state.messages, event.message], notify }, unfinished);
 }
 
 export function loopProjection(): Projection<LoopRecordState, LoopRecord> {
   return {
-    initial: () => ({ profile: {}, messages: [], nextTurnId: 0, turns: [], notify: [] }),
+    initial: () => ({ profile: {}, messages: [], nextTurnId: 0, turns: [], notify: [], danglingToolCallIds: NO_DANGLING_TOOL_CALLS }),
     reduce: (state, { seq, event }) => {
       switch (event.type) {
         case 'message.appended':
           return appended(state, event);
         case 'context.settled':
-          return { ...state, messages: event.messages };
+          return { ...state, messages: event.messages, danglingToolCallIds: NO_DANGLING_TOOL_CALLS };
         case 'system_prompt.settled':
           return { ...state, profile: { ...state.profile, systemPrompt: event.systemPrompt } };
         case 'tools.settled':
@@ -127,17 +141,27 @@ export function loopProjection(): Projection<LoopRecordState, LoopRecord> {
             ...state,
             nextTurnId: Math.max(state.nextTurnId, event.turnId + 1),
             turns: [...state.turns, { turnId: event.turnId, start: seq }],
-            unfinished: { turnId: event.turnId, trigger: event.trigger, step: 0, stepUnfinished: false, appended: false },
+            unfinished: {
+              turnId: event.turnId,
+              trigger: event.trigger,
+              step: 0,
+              stepUnfinished: false,
+              appended: false,
+              ...(event.promptOnly === true ? { promptOnly: true } : {}),
+              ...(event.message === undefined ? {} : { message: event.message }),
+            },
           };
         case 'step.started':
           return state.unfinished?.turnId === event.turnId
             ? { ...state, unfinished: { ...state.unfinished, step: event.step, stepUnfinished: true } }
             : state;
         case 'step.ended':
-          return state.unfinished?.turnId === event.turnId ? { ...state, unfinished: { ...state.unfinished, stepUnfinished: false } } : state;
+          return state.unfinished?.turnId === event.turnId
+            ? { ...state, unfinished: { ...state.unfinished, stepUnfinished: false } }
+            : state;
         case 'turn.ended': {
           const index = state.turns.findLastIndex((turn) => turn.turnId === event.turnId);
-          return withUnfinished(
+          const next = withUnfinished(
             {
               ...state,
               nextTurnId: Math.max(state.nextTurnId, event.turnId + 1),
@@ -145,6 +169,12 @@ export function loopProjection(): Projection<LoopRecordState, LoopRecord> {
             },
             state.unfinished?.turnId === event.turnId ? undefined : state.unfinished,
           );
+          if (event.outcome.type !== 'failed' && event.outcome.type !== 'aborted') return next;
+          const { unresolved } = trailingCalls(next.messages);
+          if (unresolved.length === 0) return next;
+          const danglingToolCallIds = new Set(next.danglingToolCallIds);
+          for (const call of unresolved) danglingToolCallIds.add(call.id);
+          return { ...next, danglingToolCallIds };
         }
         default:
           return state;

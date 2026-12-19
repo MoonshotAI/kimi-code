@@ -1,3 +1,4 @@
+import type { MediaMetadata } from '#/llm/media-metadata';
 import type { TokenUsage } from '#/llm/usage';
 
 export type FinishReason =
@@ -29,9 +30,12 @@ export interface ContentPartMeta {
   readonly [key: string]: unknown;
 }
 
+export type PassthroughFields = Record<string, Record<string, unknown>>;
+
 export interface ContentPartBase {
   contentType?: string;
   meta?: ContentPartMeta;
+  passthrough?: PassthroughFields;
 }
 
 export interface TextPart extends ContentPartBase {
@@ -52,18 +56,21 @@ export interface ImageURLPart {
   type: 'image_url';
   imageUrl: { url: string; id?: string; name?: string };
   omitted?: MediaPlaceholderReason;
+  media?: MediaMetadata;
 }
 
 export interface AudioURLPart {
   type: 'audio_url';
   audioUrl: { url: string; id?: string };
   omitted?: MediaPlaceholderReason;
+  media?: MediaMetadata;
 }
 
 export interface VideoURLPart {
   type: 'video_url';
   videoUrl: { url: string; id?: string; name?: string };
   omitted?: MediaPlaceholderReason;
+  media?: MediaMetadata;
 }
 
 export type MediaPart = ImageURLPart | AudioURLPart | VideoURLPart;
@@ -150,12 +157,54 @@ export function mediaPlaceholderText(kind: MediaKind, reason: MediaPlaceholderRe
 
 export type ContentPart = TextPart | ThinkPart | ImageURLPart | AudioURLPart | VideoURLPart;
 
+function isPassthroughRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function mergePassthroughRecords(
+  target: Record<string, unknown>,
+  source: Record<string, unknown>,
+): Record<string, unknown> {
+  const merged = { ...target };
+  for (const [key, value] of Object.entries(source)) {
+    const previous = merged[key];
+    merged[key] = isPassthroughRecord(previous) && isPassthroughRecord(value)
+      ? mergePassthroughRecords(previous, value)
+      : structuredClone(value);
+  }
+  return merged;
+}
+
+export function mergePassthrough(
+  target: PassthroughFields | undefined,
+  source: PassthroughFields | undefined,
+): PassthroughFields | undefined {
+  if (target === undefined) return source === undefined ? undefined : structuredClone(source);
+  if (source === undefined) return target;
+  const merged = { ...target };
+  for (const [modelKey, fields] of Object.entries(source)) {
+    const previous = merged[modelKey];
+    merged[modelKey] = previous === undefined
+      ? structuredClone(fields)
+      : mergePassthroughRecords(previous, fields);
+  }
+  return merged;
+}
+
+export function hasPassthrough(passthrough: PassthroughFields | undefined, modelKey?: string): boolean {
+  if (passthrough === undefined) return false;
+  if (modelKey !== undefined) return Object.keys(passthrough[modelKey] ?? {}).length > 0;
+  return Object.values(passthrough).some((fields) => Object.keys(fields).length > 0);
+}
+
 export interface ToolCall {
   type: 'function';
   id: string;
   name: string;
   arguments: string | null;
+  argumentsError?: string;
   extras?: Record<string, unknown>;
+  passthrough?: PassthroughFields;
   rawId?: string;
   _streamIndex?: number | string;
 }
@@ -164,6 +213,7 @@ export interface ToolCallPart {
   type: 'tool_call_part';
   argumentsPart: string | null;
   index?: number | string;
+  readonly toolCallId?: string;
 }
 
 export type StreamedMessagePart = ContentPart | ToolCall | ToolCallPart;
@@ -228,6 +278,14 @@ export interface AssistantMessage {
   attributes?: AssistantMessageAttributes;
 }
 
+export interface SettledAssistantMessageAttributes extends AssistantMessageAttributes {
+  readonly usage: TokenUsage;
+}
+
+export interface SettledAssistantMessage extends AssistantMessage {
+  readonly attributes: SettledAssistantMessageAttributes;
+}
+
 export interface ToolMessage {
   readonly role: 'tool';
   content: ContentPart[];
@@ -238,8 +296,6 @@ export interface ToolMessage {
 export type Message = SystemMessage | UserMessage | AssistantMessage | ToolMessage;
 
 export const TOOL_LIFECYCLE_PART_KIND = 'tool_lifecycle';
-
-export const TOOL_ARGUMENT_CORRECTION_ORIGIN = 'tool_argument_correction';
 
 export interface ToolLifecycleContentPartMeta extends ContentPartMeta {
   readonly kind: typeof TOOL_LIFECYCLE_PART_KIND;
@@ -327,7 +383,12 @@ export function scanToolDeclarations(
   return { visible, droppedProfileIndexes, droppedMessageToolIndexes, duplicates };
 }
 
+function partPassthrough(part: ContentPart): PassthroughFields | undefined {
+  return part.type === 'text' || part.type === 'think' ? part.passthrough : undefined;
+}
+
 export function isVacuousContentPart(part: ContentPart): boolean {
+  if (hasPassthrough(partPassthrough(part))) return false;
   switch (part.type) {
     case 'text':
       return part.meta?.['thought_signature_b64'] === undefined && part.text.trim().length === 0;
@@ -373,6 +434,16 @@ export function createUserMessage(
 
 export function createAssistantMessage(
   content: ContentPart[],
+  toolCalls: ToolCall[] | undefined,
+  attributes: SettledAssistantMessageAttributes,
+): SettledAssistantMessage;
+export function createAssistantMessage(
+  content: ContentPart[],
+  toolCalls?: ToolCall[],
+  attributes?: AssistantMessageAttributes,
+): AssistantMessage;
+export function createAssistantMessage(
+  content: ContentPart[],
   toolCalls?: ToolCall[],
   attributes?: AssistantMessageAttributes,
 ): AssistantMessage {
@@ -407,9 +478,39 @@ const TOOL_OUTPUT_EMPTY_TEXT = 'Tool output is empty.';
 export interface RenderableToolResult {
   readonly output: string | readonly ContentPart[];
   readonly isError?: boolean;
+  readonly note?: string;
+  readonly durationMs?: number;
 }
 
 export function renderToolResultForModel(result: RenderableToolResult): ContentPart[] {
+  const rendered = renderToolResultStatus({
+    output: toolOutputWithNote(result.output, result.note),
+    isError: result.isError,
+  });
+  if (result.durationMs === undefined) return rendered;
+  const header = `Wall time: ${(result.durationMs / 1000).toFixed(3)} seconds`;
+  const [first, ...rest] = rendered;
+  if (first?.type !== 'text') return [{ type: 'text', text: header }, ...rendered];
+  return [{ ...first, text: `${header}\n${first.text}` }, ...rest];
+}
+
+function toolOutputWithNote(
+  output: RenderableToolResult['output'],
+  note: string | undefined,
+): RenderableToolResult['output'] {
+  if (note === undefined || note.length === 0) return output;
+  const parts = typeof output === 'string' ? [{ type: 'text' as const, text: output }] : output;
+  const empty = parts.every((part) => part.type === 'text' && part.text.length === 0);
+  return [
+    ...(empty ? [{ type: 'text' as const, text: TOOL_OUTPUT_EMPTY_TEXT }] : parts),
+    { type: 'text', text: note },
+  ];
+}
+
+function renderToolResultStatus(result: {
+  readonly output: string | readonly ContentPart[];
+  readonly isError?: boolean;
+}): ContentPart[] {
   const output = result.output;
   const sourcePart = typeof output === 'string' ? undefined : output[0];
   const single =
@@ -421,7 +522,7 @@ export function renderToolResultForModel(result: RenderableToolResult): ContentP
   if (single !== undefined) {
     if (result.isError === true) {
       if (single.length === 0) return [{ type: 'text', text: TOOL_EMPTY_ERROR_STATUS }];
-      return [{ type: 'text', text: TOOL_ERROR_STATUS + '\n' + single }];
+      return [{ type: 'text', text: `${TOOL_ERROR_STATUS}\n${single}` }];
     }
     const trimmed = single.trim();
     if (trimmed.length === 0 || trimmed === TOOL_OUTPUT_EMPTY_TEXT) {
@@ -453,6 +554,7 @@ export function isToolCallPart(part: StreamedMessagePart): part is ToolCallPart 
 }
 
 function samePartIdentity(target: ContentPartBase, source: ContentPartBase): boolean {
+  if (hasPassthrough(target.passthrough) || hasPassthrough(source.passthrough)) return false;
   if (
     source.contentType !== undefined &&
     target.contentType !== undefined &&
@@ -531,7 +633,7 @@ export interface MessageAccumulator {
 }
 
 export function createMessageAccumulator(): MessageAccumulator {
-  const message: AssistantMessage = { role: 'assistant', content: [], toolCalls: [] };
+  const message = createAssistantMessage([]);
   const toolCallIndexMap = new Map<number | string, number>();
   let pending: StreamedMessagePart | null = null;
   let pendingBlock: number | undefined;
@@ -555,6 +657,8 @@ export function createMessageAccumulator(): MessageAccumulator {
           arguments: pending.arguments,
         };
         if (pending.extras !== null && pending.extras !== undefined) toolCall.extras = pending.extras;
+        if (pending.passthrough !== undefined) toolCall.passthrough = pending.passthrough;
+        if (pending.argumentsError !== undefined) toolCall.argumentsError = pending.argumentsError;
         if (pending.rawId !== undefined) toolCall.rawId = pending.rawId;
         message.toolCalls.push(toolCall);
         if (pending._streamIndex !== undefined) {

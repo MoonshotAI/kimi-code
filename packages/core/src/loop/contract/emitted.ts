@@ -1,4 +1,4 @@
-import type { ContentPart, Message, ToolCall, ToolDescription, UserMessage } from '#/llm/message';
+import type { ContentPart, Message, PromptOrigin, ToolCall, ToolDescription, UserMessage } from '#/llm/message';
 import type { LlmRunEvent, LlmTiming } from '#/llm/response';
 import type { HookPoint } from './hook';
 import type { MessageSource, RemindMessage, TurnTrigger } from './inbox';
@@ -21,12 +21,21 @@ export interface LlmMessageTiming {
 
 export type TurnContinuation = 'turn' | 'background' | 'none';
 
+export interface ContextCheckpoint {
+  readonly keepFrom?: number;
+  readonly fields?: Readonly<Record<string, unknown>>;
+}
+
+export type ScopedLlmRunEvent = LlmRunEvent & { readonly turnId: number; readonly step: number };
+
 export type ToolEvent =
   | { type: 'tool.started'; taskId?: string; turnId: number; step: number; toolCall: ToolCall; args?: unknown; display?: ToolStartDisplay }
-  | { type: 'tool.delta'; toolCallId: string; update: ToolUpdate }
+  | { type: 'tool.delta'; turnId: number; step: number; toolCallId: string; update: ToolUpdate }
   | {
       type: 'tool.ended';
       taskId?: string;
+      turnId: number;
+      step: number;
       toolCallId: string;
       outcome: ToolCallOutcome;
       detached: boolean;
@@ -39,7 +48,15 @@ export type ToolEvent =
         stopTurnReason?: string;
       };
     }
-  | { type: 'tool.async_ended'; taskId?: string; toolCallId: string; outcome: AsyncToolOutcome; message: UserMessage };
+  | {
+      type: 'tool.async_ended';
+      taskId?: string;
+      turnId: number;
+      step: number;
+      toolCallId: string;
+      outcome: AsyncToolOutcome;
+      message: UserMessage;
+    };
 
 export type HookFailedEvent = {
   type: 'hook.failed';
@@ -62,18 +79,46 @@ export type LoopEmitted =
   | { type: 'prompt.steered'; promptIds: string[]; messages?: readonly UserMessage[] }
   /** A queued message was removed from the inboxes (`Loop.cancel`); `canceled` is false when nothing matched. */
   | { type: 'prompt.canceled'; promptId: string; canceled: boolean; startingTurnId?: number }
-  | { type: 'turn.started'; turnId: number; trigger: TurnTrigger; promptOnly?: true; message?: UserMessage }
-  | { type: 'turn.resumed'; turnId: number; step: number }
+  | {
+      type: 'turn.started';
+      turnId: number;
+      trigger: TurnTrigger;
+      promptOnly?: true;
+      message?: UserMessage;
+      origin?: PromptOrigin;
+      promptId?: string;
+      promptIds: readonly string[];
+    }
+  | {
+      type: 'turn.resumed';
+      turnId: number;
+      step: number;
+      trigger: TurnTrigger;
+      message?: UserMessage;
+      origin?: PromptOrigin;
+      promptId?: string;
+      promptIds: readonly string[];
+    }
   | {
       type: 'message.appended';
       turnId: number;
-      step: number;
+      step?: number;
       source: MessageSource;
+      promptId?: string;
       message: Message;
-      blocked?: Cause;
+      blocked?: never;
     }
-  | { type: 'step.started'; turnId: number; step: number }
-  | LlmRunEvent
+  | {
+      type: 'message.appended';
+      turnId: number;
+      step?: number;
+      source: MessageSource;
+      promptId?: string;
+      message?: never;
+      blocked: Cause;
+    }
+  | { type: 'step.started'; turnId: number; step: number; stepId: string }
+  | ScopedLlmRunEvent
   | ToolEvent
   | HookFailedEvent
   | {
@@ -84,9 +129,20 @@ export type LoopEmitted =
       timing?: LlmTiming;
       llmTiming?: LlmMessageTiming;
     }
-  | { type: 'turn.ended'; turnId: number; outcome: TurnOutcome; durationMs?: number; stopReason?: string; requestId?: string; continuation?: TurnContinuation }
-  | { type: 'context.settled'; messages: Message[]; reason?: string }
-  | { type: 'context.rejected'; messages: Message[]; reason?: string }
+  | {
+      type: 'turn.ended';
+      turnId: number;
+      outcome: TurnOutcome;
+      promptId?: string;
+      promptIds: readonly string[];
+      origin?: PromptOrigin;
+      durationMs?: number;
+      stopReason?: string;
+      requestId?: string;
+      continuation?: TurnContinuation;
+    }
+  | ({ type: 'context.settled'; messages: Message[]; reason?: string } & ContextCheckpoint)
+  | ({ type: 'context.rejected'; messages: Message[]; reason?: string } & ContextCheckpoint)
   | { type: 'system_prompt.settled'; systemPrompt: string }
   | { type: 'tools.settled'; tools: ToolDescription[] };
 

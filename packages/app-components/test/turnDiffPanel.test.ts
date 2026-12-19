@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { createApp, h, ref, nextTick, type App } from 'vue';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createApp, h, ref, nextTick, KeepAlive, type App } from 'vue';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { FetchTurnFileContentKey } from '@moonshot-ai/app-client/contracts';
 import { buildWholeFileDiffLines, type WholeFileDiffUnavailable } from '@moonshot-ai/app-core/client';
@@ -42,7 +42,6 @@ afterEach(() => {
   host?.remove();
   app = undefined;
   host = undefined;
-  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -164,6 +163,46 @@ it('terminates pending computation when the panel unmounts', async () => {
   expect(TestWorker.instances[0]!.terminate).toHaveBeenCalled();
 });
 
+it('cancels pending work when deactivated inside KeepAlive and resumes on activation', async () => {
+  TestWorker.automatic = false;
+  const visible = ref(true);
+  const change = { path: 'file.txt', added: 1, removed: 0 };
+  const fetchContent = vi.fn(async (_turnId: number, _path: string, phase: 'start' | 'end') => ({
+    version: 1,
+    content: phase === 'start' ? '' : 'resumed\n',
+  }));
+  host = document.createElement('div');
+  document.body.append(host);
+  app = createApp({
+    render: () => h(KeepAlive, { max: 2 }, [
+      visible.value
+        ? h(TurnDiffPanel, { key: 'diff-1', change, daemonTurnId: 23, sessionId: 'session-1' })
+        : null,
+    ]),
+  });
+  app.use(createKimiI18n({ locale: 'en' }));
+  app.provide(FetchTurnFileContentKey, fetchContent);
+  app.mount(host);
+
+  await vi.waitFor(() => expect(TestWorker.instances).toHaveLength(1));
+  visible.value = false;
+  await nextTick();
+  expect(TestWorker.instances[0]!.terminate).toHaveBeenCalled();
+
+  visible.value = true;
+  await nextTick();
+  await vi.waitFor(() => expect(TestWorker.instances).toHaveLength(2));
+  TestWorker.instances[1]!.complete();
+  await vi.waitFor(() => expect(host!.querySelector('.row-add .hl-text')?.textContent).toBe('resumed'));
+
+  visible.value = false;
+  await nextTick();
+  visible.value = true;
+  await nextTick();
+  expect(TestWorker.instances).toHaveLength(2);
+  expect(fetchContent).toHaveBeenCalledTimes(4);
+});
+
 it('clears loading when the next turn has no snapshot identity', async () => {
   const { turnId } = mountPendingPanel();
   vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -265,4 +304,30 @@ it.each(['addition', 'deletion'])('opens at the first %s with three context rows
   host.querySelector<HTMLButtonElement>('[aria-label="Enable word wrap"]')!.click();
   await nextTick();
   expect(body.scrollTop).toBe(400);
+});
+
+describe('TurnDiffPanel mobile word wrap default', () => {
+  const originalUA = window.navigator.userAgent;
+  afterEach(() => {
+    Object.defineProperty(window.navigator, 'userAgent', { configurable: true, value: originalUA });
+  });
+
+  it('wraps turn diff lines by default on phones and allows turning wrap off', async () => {
+    Object.defineProperty(window.navigator, 'userAgent', {
+      configurable: true,
+      value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+    });
+    host = document.createElement('div');
+    document.body.append(host);
+    app = createApp({ render: () => h(TurnDiffPanel, { change: { path: 'file.txt', added: 1, removed: 0 }, daemonTurnId: 1 }) });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.provide(FetchTurnFileContentKey, async (_turn, _path, phase) => ({ version: 1, content: phase === 'start' ? 'line one\n' : 'line one\nline two with extra content\n' }));
+    app.mount(host);
+    await vi.waitFor(() => expect(host!.querySelector('.td-body .hl-code')).not.toBeNull());
+
+    expect(host.querySelector('.td-body .hl-code')?.classList.contains('wrap')).toBe(true);
+    host.querySelector<HTMLButtonElement>('button[aria-label="Disable word wrap"]')!.click();
+    await nextTick();
+    expect(host.querySelector('.td-body .hl-code')?.classList.contains('wrap')).toBe(false);
+  });
 });

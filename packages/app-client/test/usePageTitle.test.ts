@@ -58,7 +58,6 @@ function stubCanvas2D() {
 
 afterEach(() => {
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
   vi.useRealTimers();
   document.title = '';
   document.head.innerHTML = '';

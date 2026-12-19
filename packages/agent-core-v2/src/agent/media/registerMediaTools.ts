@@ -7,7 +7,7 @@ import type { WorkspaceConfig } from '#/tool/path-access';
 import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import type { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { ReadMediaFileTool } from '#/agent/tools/read-media-file/readMediaFileTool';
-import type { VideoUploader } from '#/provider-catalog/model/media';
+import type { VideoUploader } from '#/features/providerCatalog/catalog/model/media';
 
 export interface RegisterMediaToolsDeps {
   readonly attachmentStore: ISessionMediaStore;
@@ -21,7 +21,12 @@ export function registerMediaTools(
   deps: RegisterMediaToolsDeps,
 ): IDisposable {
   return toolRegistry.register(
-    new ReadMediaFileTool(deps.environment, deps.workspace, deps.attachmentStore, deps.telemetry),
+    new ReadMediaFileTool(
+      deps.environment,
+      deps.workspace,
+      deps.attachmentStore,
+      deps.telemetry,
+    ),
   );
 }
 

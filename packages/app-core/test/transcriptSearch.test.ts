@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { collapseWhitespaceWithMap, findMatchesInSegments, findOccurrences, foldCaseWithMap, isFindKeyEvent, whitespaceModeOf } from '../src/lib/transcriptSearch';
+import { collapseWhitespaceWithMap, foldCaseWithMap, isFindKeyEvent, matchSegmentsLazy, whitespaceModeOf } from '../src/lib/transcriptSearch';
+
+function singleSegmentMatches(text: string, query: string): { start: number; end: number }[] {
+  return [...matchSegmentsLazy([{ text, gapBefore: true }], query)].map((m) => ({ start: m.startOffset, end: m.endOffset }));
+}
 
 function keyEvent(init: {
   key: string;
@@ -58,9 +62,9 @@ describe('isFindKeyEvent', () => {
   });
 });
 
-describe('findOccurrences', () => {
+describe('matchSegmentsLazy on a single segment', () => {
   it('finds every occurrence in order, as original-text offsets', () => {
-    expect(findOccurrences('foo bar foo baz foo', 'foo')).toEqual([
+    expect(singleSegmentMatches('foo bar foo baz foo', 'foo')).toEqual([
       { start: 0, end: 3 },
       { start: 8, end: 11 },
       { start: 16, end: 19 },
@@ -73,50 +77,50 @@ describe('findOccurrences', () => {
       { start: 6, end: 11 },
       { start: 12, end: 17 },
     ];
-    expect(findOccurrences('Hello hELLO hello', 'hello')).toEqual(expected);
-    expect(findOccurrences('Hello hELLO hello', 'HELLO')).toEqual(expected);
+    expect(singleSegmentMatches('Hello hELLO hello', 'hello')).toEqual(expected);
+    expect(singleSegmentMatches('Hello hELLO hello', 'HELLO')).toEqual(expected);
   });
 
   it('matches CJK text', () => {
-    expect(findOccurrences('测试一下再测试', '测试')).toEqual([
+    expect(singleSegmentMatches('测试一下再测试', '测试')).toEqual([
       { start: 0, end: 2 },
       { start: 5, end: 7 },
     ]);
   });
 
   it('does not count overlapping occurrences (browser find rule)', () => {
-    expect(findOccurrences('aaaa', 'aa')).toEqual([
+    expect(singleSegmentMatches('aaaa', 'aa')).toEqual([
       { start: 0, end: 2 },
       { start: 2, end: 4 },
     ]);
-    expect(findOccurrences('aaa', 'aa')).toEqual([{ start: 0, end: 2 }]);
+    expect(singleSegmentMatches('aaa', 'aa')).toEqual([{ start: 0, end: 2 }]);
   });
 
   it('returns [] for an empty query or no match', () => {
-    expect(findOccurrences('anything', '')).toEqual([]);
-    expect(findOccurrences('', 'x')).toEqual([]);
-    expect(findOccurrences('abc', 'z')).toEqual([]);
+    expect(singleSegmentMatches('anything', '')).toEqual([]);
+    expect(singleSegmentMatches('', 'x')).toEqual([]);
+    expect(singleSegmentMatches('abc', 'z')).toEqual([]);
   });
 
   it('maps offsets back to the original text when folding changes length', () => {
-    expect(findOccurrences('İİ', 'İ')).toEqual([
+    expect(singleSegmentMatches('İİ', 'İ')).toEqual([
       { start: 0, end: 1 },
       { start: 1, end: 2 },
     ]);
-    expect(findOccurrences('İ', 'i')).toEqual([{ start: 0, end: 1 }]);
+    expect(singleSegmentMatches('İ', 'i')).toEqual([{ start: 0, end: 1 }]);
   });
 });
 
-describe('findMatchesInSegments', () => {
+describe('matchSegmentsLazy across segments', () => {
   it('matches across segments of one block (bold/code/highlight spans)', () => {
     expect(
-      findMatchesInSegments(
+      [...matchSegmentsLazy(
         [
           { text: 'foo ', gapBefore: true },
           { text: 'bar', gapBefore: false },
         ],
         'foo bar',
-      ),
+      )],
     ).toEqual([{ startSeg: 0, startOffset: 0, endSeg: 1, endOffset: 3 }]);
   });
 
@@ -125,34 +129,34 @@ describe('findMatchesInSegments', () => {
       { text: 'foo', gapBefore: true },
       { text: 'bar', gapBefore: true },
     ];
-    expect(findMatchesInSegments(segments, 'foobar')).toEqual([]);
-    expect(findMatchesInSegments(segments, 'foo')).toEqual([
+    expect([...matchSegmentsLazy(segments, 'foobar')]).toEqual([]);
+    expect([...matchSegmentsLazy(segments, 'foo')]).toEqual([
       { startSeg: 0, startOffset: 0, endSeg: 0, endOffset: 3 },
     ]);
   });
 
   it('keeps case-folded offsets valid across segments', () => {
     expect(
-      findMatchesInSegments(
+      [...matchSegmentsLazy(
         [
           { text: 'xİ', gapBefore: true },
           { text: 'İy', gapBefore: false },
         ],
         'İİ',
-      ),
+      )],
     ).toEqual([{ startSeg: 0, startOffset: 1, endSeg: 1, endOffset: 1 }]);
   });
 
   it('matches query whitespace runs against any text whitespace run', () => {
     const collapsed = [{ text: 'foo bar', gapBefore: true }];
-    expect(findMatchesInSegments(collapsed, 'foo  bar')).toEqual([
+    expect([...matchSegmentsLazy(collapsed, 'foo  bar')]).toEqual([
       { startSeg: 0, startOffset: 0, endSeg: 0, endOffset: 7 },
     ]);
     const preserved = [{ text: 'foo  bar', gapBefore: true }];
-    expect(findMatchesInSegments(preserved, 'foo  bar')).toEqual([
+    expect([...matchSegmentsLazy(preserved, 'foo  bar')]).toEqual([
       { startSeg: 0, startOffset: 0, endSeg: 0, endOffset: 8 },
     ]);
-    expect(findMatchesInSegments(preserved, 'foo bar')).toEqual([
+    expect([...matchSegmentsLazy(preserved, 'foo bar')]).toEqual([
       { startSeg: 0, startOffset: 0, endSeg: 0, endOffset: 8 },
     ]);
   });
@@ -162,22 +166,22 @@ describe('findMatchesInSegments', () => {
       { text: 'foo', gapBefore: true },
       { text: 'bar', gapBefore: true },
     ];
-    expect(findMatchesInSegments(segments, 'foo bar')).toEqual([]);
+    expect([...matchSegmentsLazy(segments, 'foo bar')]).toEqual([]);
   });
 
   it('escapes regex specials in the query', () => {
     expect(
-      findMatchesInSegments([{ text: 'a.b a*b', gapBefore: true }], 'a.b'),
+      [...matchSegmentsLazy([{ text: 'a.b a*b', gapBefore: true }], 'a.b')],
     ).toEqual([{ startSeg: 0, startOffset: 0, endSeg: 0, endOffset: 3 }]);
   });
 
   it('returns [] for an empty query or no segments', () => {
-    expect(findMatchesInSegments([{ text: 'abc', gapBefore: true }], '')).toEqual([]);
-    expect(findMatchesInSegments([], 'abc')).toEqual([]);
+    expect([...matchSegmentsLazy([{ text: 'abc', gapBefore: true }], '')]).toEqual([]);
+    expect([...matchSegmentsLazy([], 'abc')]).toEqual([]);
   });
   it('dedupes folded-expansion hits that map to the same original span', () => {
-    expect(findOccurrences('ß', 's')).toEqual([{ start: 0, end: 1 }]);
-    expect(findOccurrences('ßs', 's')).toEqual([
+    expect(singleSegmentMatches('ß', 's')).toEqual([{ start: 0, end: 1 }]);
+    expect(singleSegmentMatches('ßs', 's')).toEqual([
       { start: 0, end: 1 },
       { start: 1, end: 2 },
     ]);
@@ -215,9 +219,9 @@ describe('collapseWhitespaceWithMap', () => {
     expect(whitespaceModeOf('break-spaces')).toBe('preserve');
   });
   it('folds uppercase supplement forms the same as lowercase (ẞ/ß)', () => {
-    expect(findOccurrences('ẞ', 'ß')).toEqual([{ start: 0, end: 1 }]);
-    expect(findOccurrences('ß', 'ẞ')).toEqual([{ start: 0, end: 1 }]);
-    expect(findOccurrences('groẞe', 'grosse')).toEqual([{ start: 0, end: 5 }]);
+    expect(singleSegmentMatches('ẞ', 'ß')).toEqual([{ start: 0, end: 1 }]);
+    expect(singleSegmentMatches('ß', 'ẞ')).toEqual([{ start: 0, end: 1 }]);
+    expect(singleSegmentMatches('groẞe', 'grosse')).toEqual([{ start: 0, end: 5 }]);
   });
 });
 
@@ -236,9 +240,9 @@ describe('foldCaseWithMap', () => {
   });
 
   it('folds per code point so both sides agree (Greek, supplementary plane)', () => {
-    expect(findOccurrences('ΟΣ χ', 'ος')).toEqual([{ start: 0, end: 2 }]);
-    expect(findOccurrences('ος χ', 'ΟΣ')).toEqual([{ start: 0, end: 2 }]);
-    expect(findOccurrences('𐐀𐐨', '𐐨')).toEqual([
+    expect(singleSegmentMatches('ΟΣ χ', 'ος')).toEqual([{ start: 0, end: 2 }]);
+    expect(singleSegmentMatches('ος χ', 'ΟΣ')).toEqual([{ start: 0, end: 2 }]);
+    expect(singleSegmentMatches('𐐀𐐨', '𐐨')).toEqual([
       { start: 0, end: 2 },
       { start: 2, end: 4 },
     ]);

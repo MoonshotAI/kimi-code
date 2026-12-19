@@ -5,6 +5,7 @@ import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import WorkspaceEditDialog from '../src/dialogs/WorkspaceEditDialog.vue';
 import type { AppHost } from '@moonshot-ai/app-core/api';
 import { resetKimiClientDeps, setKimiClientDeps, initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
+import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 import { hostsStore } from '@moonshot-ai/app-client/stores';
 
 
@@ -13,7 +14,7 @@ let app: App | null = null;
 let host: HTMLDivElement;
 
 beforeEach(() => {
-  initClientApi({ listHostSshConfig: async () => ({ configPath: '', exists: false, hosts: [] }) } as never);
+  initClientApi(createFakeKimiWebApi({ listHostSshConfig: async () => ({ configPath: '', exists: false, hosts: [] }) } as never));
   setKimiClientDeps({
     t: (key) => key,
   });
@@ -43,6 +44,7 @@ interface MountOptions {
   hosts?: AppHost[];
   manageHosts?: () => void;
   importProjectConfig?: (primary: string, hostId?: string) => Promise<string[] | undefined>;
+  enclosingRepoRoot?: (dir: string) => Promise<string | null>;
   busy?: boolean;
   primaryImmutable?: boolean;
 }
@@ -62,6 +64,7 @@ function mountDialog(opts: MountOptions = {}) {
         hosts: opts.hosts,
         manageHosts: opts.manageHosts,
         importProjectConfig: opts.importProjectConfig,
+        enclosingRepoRoot: opts.enclosingRepoRoot,
         busy: opts.busy,
         primaryImmutable: opts.primaryImmutable,
         onSubmit: submit,
@@ -124,10 +127,10 @@ describe('WorkspaceEditDialog create mode', () => {
   });
 
   it('keeps unconfigured SSH aliases out of the project source list', async () => {
-    initClientApi({
+    initClientApi(createFakeKimiWebApi({
         listHostSshConfig: async () => ({ configPath: '/home/me/.ssh/config', exists: true, hosts: [{ alias: 'test', hostName: 'example.test', user: 'dev', port: 22 }] }),
         connectHost: async (id: string) => sshHost(id, { status: 'ready' }),
-      } as never);
+      } as never));
     setKimiClientDeps({
       t: (key) => key,
     });
@@ -263,6 +266,22 @@ describe('WorkspaceEditDialog create mode', () => {
     expect(nameInput().value).toBe('second');
   });
 
+  it('warns when the primary directory is a subfolder of a git repository', async () => {
+    const enclosingRepoRoot = vi.fn(async (dir: string) => (dir === '/code/repo/app' ? '/code/repo' : null));
+    mountDialog({ initialDirs: ['/code/repo/app', '/code/other'], enclosingRepoRoot });
+    await vi.waitFor(() => expect(primaryRow()?.querySelector('[data-dir-warning="subfolder"]')).not.toBeNull());
+
+    expect(primaryRow()?.querySelector('[data-dir-warning="subfolder"]')?.textContent).toContain(
+      'Subfolder of the Git repository repo',
+    );
+    expect(dirRows()[1]?.querySelector('[data-dir-warning]')).toBeNull();
+
+    dirRows()[1]!.querySelector<HTMLButtonElement>('.we-dir-primary')!.click();
+    await vi.waitFor(() => expect(enclosingRepoRoot).toHaveBeenCalledWith('/code/other'));
+    await nextTick();
+    expect(document.querySelector('[data-dir-warning]')).toBeNull();
+  });
+
   it('disables submit while the name is blank', async () => {
     const { submit } = mountDialog({ initialDirs: ['/a/first'] });
     await nextTick();
@@ -391,7 +410,7 @@ describe('WorkspaceEditDialog shared behavior', () => {
   it('emits cancel from the footer button', async () => {
     const { cancel } = mountDialog({ initialDirs: ['/a/first'] });
     await nextTick();
-    document.querySelector<HTMLButtonElement>('.ui-dialog__foot .ui-button--ghost')!.click();
+    document.querySelector<HTMLButtonElement>('.ui-dialog__foot .ui-button--secondary')!.click();
     await nextTick();
     expect(cancel).toHaveBeenCalledTimes(1);
   });
