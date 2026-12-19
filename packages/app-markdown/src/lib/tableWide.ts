@@ -7,6 +7,9 @@ export const TABLE_WIDE_CLASS = 'md-table-wide';
 export const TABLE_TOGGLE_CLASS = 'md-table-toggle';
 export const TABLE_COPY_CLASS = 'md-table-copy';
 export const TABLE_ACTIONS_CLASS = 'md-table-actions';
+export const TABLE_USER_RESIZED_CLASS = 'is-user-resized';
+export const TABLE_RESIZING_CLASS = 'md-table-resizing';
+export const TABLE_EDGE_HANDLE_CLASS = 'md-table-edge-handle';
 export const TABLE_LAYOUT_EVENT = 'kimi-table-layout';
 export const TABLE_TOGGLE_EVENT = 'kimi-table-toggle';
 
@@ -94,6 +97,183 @@ export function positionTableActions(wrapper: HTMLElement): void {
   }
   actions.style.left = `${left}px`;
   actions.style.top = `${wrapperRect.top - hostRect.top}px`;
+  syncTableEdgeHandles(wrapper);
+}
+
+const HANDLE_ACTIVE_CLASS = 'md-table-handle-active';
+const EDGE_SAFE_RIGHT_GAP = 16;
+
+interface TableEdgeResizeSession {
+  handle: HTMLElement;
+  pointerId: number;
+  startX: number;
+  anchorLeftX: number;
+  startOuterW: number;
+  minOuterW: number;
+  maxOuterW: number;
+}
+
+const wrapperHandles = new WeakMap<HTMLElement, HTMLElement>();
+const activeEdgeResizes = new Map<HTMLElement, TableEdgeResizeSession>();
+
+function syncTableEdgeHandles(wrapper: HTMLElement): void {
+  const handle = wrapperHandles.get(wrapper);
+  const host = wrapper.parentElement;
+  if (!handle || !host) return;
+  const wide = wrapper.classList.contains(TABLE_WIDE_CLASS);
+  handle.hidden = !wide;
+  if (!wide) {
+    handle.classList.toggle(HANDLE_ACTIVE_CLASS, false);
+    return;
+  }
+  const wr = wrapper.getBoundingClientRect();
+  const hr = host.getBoundingClientRect();
+  handle.style.left = `${wr.right - hr.left - 6}px`;
+  handle.style.top = `${wr.top - hr.top + 6}px`;
+  handle.style.height = `${Math.max(0, wr.height - 22)}px`;
+}
+
+function wrapperBorderPx(wrapper: HTMLElement): number {
+  const cs = getComputedStyle(wrapper);
+  return (Number.parseFloat(cs.borderLeftWidth) || 0) + (Number.parseFloat(cs.borderRightWidth) || 0);
+}
+
+function hostContentLeft(wrapper: HTMLElement): number {
+  const host = wrapper.parentElement;
+  if (!host) return 0;
+  const cs = getComputedStyle(host);
+  return host.getBoundingClientRect().left + (host.clientLeft || 0) + (Number.parseFloat(cs.paddingLeft) || 0);
+}
+
+function proseMinTableWidth(wrapper: HTMLElement): number {
+  const msg = wrapper.closest('.msg') as HTMLElement | null;
+  const msgW = (msg ? msg.clientWidth : 0) || 0;
+  if (msgW <= 0) return 0;
+  let pane = wrapper.parentElement ?? wrapper;
+  for (let el = wrapper.parentElement; el; el = el.parentElement) {
+    if ((getComputedStyle(el).containerType ?? '').includes('inline-size')) {
+      pane = el;
+      break;
+    }
+  }
+  const pcs = getComputedStyle(pane);
+  const contentW = pane.clientWidth - (Number.parseFloat(pcs.paddingLeft) || 0) - (Number.parseFloat(pcs.paddingRight) || 0);
+  return Math.max(0, Math.min(msgW, contentW > 0 ? contentW : msgW));
+}
+
+function applyUserOuter(wrapper: HTMLElement, outerW: number, leftX: number): void {
+  wrapper.style.width = `${outerW}px`;
+  wrapper.style.left = `${leftX - hostContentLeft(wrapper)}px`;
+}
+
+function finishEdgeResizeSession(wrapper: HTMLElement, session: TableEdgeResizeSession): void {
+  wrapper.classList.toggle(TABLE_RESIZING_CLASS, false);
+  session.handle.classList.toggle(HANDLE_ACTIVE_CLASS, false);
+  activeEdgeResizes.delete(wrapper);
+  if (typeof session.handle.releasePointerCapture === 'function') {
+    try { session.handle.releasePointerCapture(session.pointerId); } catch {}
+  }
+  if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+    window.removeEventListener('blur', onEdgeResizeWindowBlur);
+  }
+}
+
+function onEdgeResizeWindowBlur(): void {
+  for (const [wrapper, session] of Array.from(activeEdgeResizes.entries())) {
+    finishEdgeResizeSession(wrapper, session);
+  }
+}
+
+function moveTableEdgeResize(wrapper: HTMLElement, event: PointerEvent): void {
+  const session = activeEdgeResizes.get(wrapper);
+  if (!session || event.pointerId !== session.pointerId) return;
+  event.preventDefault();
+  const dx = event.clientX - session.startX;
+  const outerW = Math.min(Math.max(session.startOuterW + dx, session.minOuterW), session.maxOuterW);
+  applyUserOuter(wrapper, outerW, session.anchorLeftX);
+  positionTableActions(wrapper);
+}
+
+function startTableEdgeResize(wrapper: HTMLElement, event: PointerEvent): void {
+  const handle = wrapperHandles.get(wrapper);
+  const host = wrapper.parentElement;
+  if (event.button !== 0 || !wrapper.classList.contains(TABLE_WIDE_CLASS) || activeEdgeResizes.has(wrapper) || !handle || !host) return;
+  event.preventDefault();
+  event.stopPropagation();
+
+  const rect = wrapper.getBoundingClientRect();
+  const minOuterW = proseMinTableWidth(wrapper) + wrapperBorderPx(wrapper);
+  const winW = typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : Number.POSITIVE_INFINITY;
+  const clipRight = Math.min(tableActionsClipRight(host), winW);
+  const maxOuterW = Math.max(minOuterW, clipRight - EDGE_SAFE_RIGHT_GAP - rect.left);
+  const session: TableEdgeResizeSession = {
+    handle,
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    anchorLeftX: rect.left,
+    startOuterW: rect.width,
+    minOuterW,
+    maxOuterW,
+  };
+  wrapper.classList.toggle(TABLE_USER_RESIZED_CLASS, true);
+  wrapper.classList.toggle(TABLE_RESIZING_CLASS, true);
+  handle.classList.toggle(HANDLE_ACTIVE_CLASS, true);
+  applyUserOuter(wrapper, session.startOuterW, session.anchorLeftX);
+  activeEdgeResizes.set(wrapper, session);
+  positionTableActions(wrapper);
+  if (typeof handle.setPointerCapture === 'function') {
+    try { handle.setPointerCapture(event.pointerId); } catch {}
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('blur', onEdgeResizeWindowBlur);
+  }
+}
+
+function endTableEdgeResizeSession(wrapper: HTMLElement, event?: PointerEvent): void {
+  const session = activeEdgeResizes.get(wrapper);
+  if (!session) return;
+  if (event && event.type !== 'blur' && event.pointerId !== session.pointerId) return;
+  finishEdgeResizeSession(wrapper, session);
+}
+
+function resetTableUserSize(wrapper: HTMLElement): void {
+  const session = activeEdgeResizes.get(wrapper);
+  if (session) finishEdgeResizeSession(wrapper, session);
+  wrapper.classList.toggle(TABLE_USER_RESIZED_CLASS, false);
+  wrapper.classList.toggle(TABLE_RESIZING_CLASS, false);
+  wrapper.style.width = '';
+  wrapper.style.left = '';
+}
+
+export interface TableUserSize {
+  width: string;
+  left: string;
+}
+
+export function readTableUserSize(wrapper: HTMLElement): TableUserSize | null {
+  if (!wrapper.classList.contains(TABLE_USER_RESIZED_CLASS) || !wrapper.style.width || !wrapper.style.left) return null;
+  return { width: wrapper.style.width, left: wrapper.style.left };
+}
+
+export function restoreTableUserSize(wrapper: HTMLElement, size: TableUserSize | null | undefined): void {
+  if (!size || !wrapper.classList.contains(TABLE_WIDE_CLASS)) return;
+  wrapper.classList.toggle(TABLE_USER_RESIZED_CLASS, true);
+  wrapper.style.width = size.width;
+  wrapper.style.left = size.left;
+  positionTableActions(wrapper);
+}
+
+function createTableEdgeHandle(wrapper: HTMLElement): HTMLElement {
+  const handle = document.createElement('div');
+  handle.className = `${TABLE_EDGE_HANDLE_CLASS} md-table-edge-right`;
+  handle.setAttribute('aria-hidden', 'true');
+  handle.hidden = true;
+  handle.addEventListener('pointerdown', event => startTableEdgeResize(wrapper, event as PointerEvent));
+  handle.addEventListener('pointermove', event => moveTableEdgeResize(wrapper, event as PointerEvent));
+  handle.addEventListener('pointerup', event => endTableEdgeResizeSession(wrapper, event as PointerEvent));
+  handle.addEventListener('pointercancel', event => endTableEdgeResizeSession(wrapper, event as PointerEvent));
+  handle.addEventListener('lostpointercapture', event => endTableEdgeResizeSession(wrapper, event as PointerEvent));
+  return handle;
 }
 
 const actionsObservers = new WeakMap<HTMLElement, ResizeObserver>();
@@ -136,6 +316,12 @@ function destroyTableWideToggle(wrapper: HTMLElement): void {
   if (frame !== undefined && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame);
   actionsFrames.delete(wrapper);
   wrapperLabels.delete(wrapper);
+  const handle = wrapperHandles.get(wrapper);
+  if (handle) {
+    resetTableUserSize(wrapper);
+    handle.remove();
+    wrapperHandles.delete(wrapper);
+  }
   const actions = wrapperActions.get(wrapper);
   const copy = actions?.querySelector<HTMLButtonElement>(`button.${TABLE_COPY_CLASS}`);
   if (copy) {
@@ -225,6 +411,10 @@ export function ensureTableWideToggle(
   wrapperActions.set(wrapper, actions);
   actionedWrappers.set(wrapper, wrapper.closest('.md') ?? host);
 
+  const handle = createTableEdgeHandle(wrapper);
+  host.appendChild(handle);
+  wrapperHandles.set(wrapper, handle);
+
   const observer = new ResizeObserver(() => positionTableActions(wrapper));
   observer.observe(wrapper);
   observer.observe(host);
@@ -237,6 +427,7 @@ export function ensureTableWideToggle(
 
 export function toggleTableWide(wrapper: HTMLElement, labels: TableWideToggleLabels): void {
   const wide = wrapper.classList.toggle(TABLE_WIDE_CLASS);
+  if (!wide) resetTableUserSize(wrapper);
   const button = findToggle(wrapper);
   if (button) {
     button.innerHTML = wide ? RESTORE_ICON : WIDEN_ICON;
