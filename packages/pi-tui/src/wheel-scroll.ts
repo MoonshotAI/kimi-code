@@ -80,3 +80,25 @@ export class WheelScrollAccelerator {
 		this.carry = 0;
 	}
 }
+
+/**
+ * Keeps a run of wheel events to the axis the first one went along. Terminals report each step of the wheel along one
+ * axis, with nothing that tells where a gesture starts or ends, so a swipe up or down that is not quite straight sends
+ * a few sideways events among the others, which would jerk a view that scrolls sideways under the pointer. The lock
+ * drops those, and decides again on the first event after a pause that ends a gesture for WheelScrollAccelerator too.
+ * The host asks it only about the events that can scroll: those up and down, and the sideways ones over a view that
+ * can scroll sideways. It drops a sideways event over anything else without asking, so that such an event neither
+ * sets the axis of a run nor keeps it.
+ */
+export class WheelAxisLock {
+	private sideways = false;
+	private lastTime = Number.NEGATIVE_INFINITY;
+
+	/** Whether to take an event at time `now` (milliseconds) that goes sideways, or up and down. */
+	accepts(sideways: boolean, now: number): boolean {
+		if (now - this.lastTime > GESTURE_GAP_MS) this.sideways = sideways;
+		else if (sideways !== this.sideways) return false;
+		this.lastTime = now;
+		return true;
+	}
+}

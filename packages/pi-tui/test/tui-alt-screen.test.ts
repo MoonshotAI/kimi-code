@@ -2683,6 +2683,28 @@ describe("TuiAltScreen", () => {
 		tui.stop();
 	});
 
+	it("scrolls up and down with Shift held as without it, and ignores sideways wheel events with Shift", async () => {
+		const terminal = new VirtualTerminal(20, 4);
+		const tui = new TuiAltScreen(terminal);
+		tui.addChild(new Text(Array.from({ length: 8 }, (_, index) => `line ${index + 1}`).join("\n"), 0, 0));
+		tui.start();
+		await terminal.waitForRender();
+
+		// Shift adds 4 to the button code: 68 and 69 turn the wheel up and down, 70 and 71 sideways; Alt adds 8.
+		for (const button of [68, 68, 70, 71, 79]) terminal.sendInput(`\x1b[<${button};1;1M`);
+		await terminal.waitForRender();
+		assert.strictEqual(tui.viewportTop, 2);
+		terminal.sendInput("\x1b[<69;1;1M");
+		await terminal.waitForRender();
+		assert.strictEqual(tui.viewportTop, 3);
+		assert.deepStrictEqual(
+			terminal.getViewport().map((line) => line.trimEnd()),
+			["line 4", "line 5", "line 6", "line 7"],
+		);
+
+		tui.stop();
+	});
+
 	it("dispatches clicks to nested mouse regions without breaking drag selection", async () => {
 		const terminal = new RecordingTerminal(20, 2);
 		const tui = new TuiAltScreen(terminal);

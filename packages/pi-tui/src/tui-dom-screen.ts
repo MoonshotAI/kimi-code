@@ -18,7 +18,7 @@ import { FramePresenter } from "./dom/frame-presenter.ts";
 import { paintHighlights, setHighlights } from "./dom/highlight.ts";
 import { type FrameLayer, type ImagePlacement, placeImageLine, uncoveredImages } from "./dom/image-placement.ts";
 import { LegacyComponentBridge } from "./dom/legacy-bridge.ts";
-import { DocumentPointer, type PointerRoute } from "./dom/pointer.ts";
+import { canScrollSidewaysAt, DocumentPointer, type PointerRoute } from "./dom/pointer.ts";
 import { type ElementPoint, ElementSelectionModel } from "./dom/selection.ts";
 import {
 	getScrollbarPaint,
@@ -35,9 +35,11 @@ import type { Terminal } from "./terminal.ts";
 import { type Component, CURSOR_MARKER, type ScreenPatch, type TuiMouseEvent, type TuiStopOptions } from "./tui.ts";
 import {
 	AltScreenTuiBase,
+	canScrollSidewaysSymbol,
 	createSearchIndexSymbol,
 	openedSearchSymbol,
 	type ScreenFrame,
+	scrollSidewaysSymbol,
 	type SearchBox,
 	type SearchBoxActions,
 	type SearchIndex,
@@ -200,6 +202,18 @@ export class TuiDomScreen extends AltScreenTuiBase {
 			},
 			hostBusy,
 		);
+	}
+
+	/** @internal Whether the cell is over a view of the document that can scroll sideways, at an edge or not. */
+	override [canScrollSidewaysSymbol](x: number, y: number): boolean {
+		return canScrollSidewaysAt(this.document, x, y + this.contentOffset);
+	}
+
+	/** @internal Sends a turn of the wheel `deltaX` columns sideways to the document, which scrolls what is under it. */
+	override [scrollSidewaysSymbol](event: TuiMouseEvent, deltaX: number, hostBusy: boolean): PointerRoute {
+		const { screenX: x, screenY, button, shift, alt, ctrl } = event;
+		const y = screenY + this.contentOffset;
+		return this.pointer.handle({ type: "wheel", x, y, button, shift, alt, ctrl, wheelDeltaX: deltaX }, hostBusy);
 	}
 
 	protected override pointerLeftTerminal(): void {

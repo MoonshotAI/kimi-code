@@ -378,6 +378,21 @@ function commonAncestor(a: Element, b: Element): Element | undefined {
 }
 
 /**
+ * Whether the element at a cell is in a view that can scroll sideways, at an edge or not: one whose overflowX is "auto"
+ * and whose content is wider than it. The views looked at are those around the element up to the element of the top
+ * layer it is in, or up to the root.
+ */
+export function canScrollSidewaysAt(document: TuiDocument, x: number, y: number): boolean {
+	const hit = hitTest(document, x, y);
+	for (let element = hit?.element ?? null; element; element = element === hit?.layer ? null : element.parent) {
+		if (element instanceof ScrollView && element.style.overflowX === "auto") {
+			if (element.scrollWidth > element.clientWidth) return true;
+		}
+	}
+	return false;
+}
+
+/**
  * Scrolls by a turn of the wheel over `target`, `deltaX` columns across and `deltaY` rows down, and returns whether
  * anything scrolled. As in Chrome, the turn goes to the closest view around the target that can scroll by some of it,
  * on either axis, and that view scrolls by as much as it can: the rest is lost rather than passed on. The views looked

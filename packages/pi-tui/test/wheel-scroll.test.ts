@@ -1,6 +1,6 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
-import { WheelScrollAccelerator } from "../src/wheel-scroll.ts";
+import { WheelAxisLock, WheelScrollAccelerator } from "../src/wheel-scroll.ts";
 
 function scroll(accelerator: WheelScrollAccelerator, times: number[], direction: -1 | 1 = 1): number[] {
 	return times.map((time) => accelerator.next(direction, time));
@@ -43,5 +43,25 @@ describe("WheelScrollAccelerator", () => {
 	it("carries fractional lines between events", () => {
 		const accelerator = new WheelScrollAccelerator("auto", true);
 		assert.deepStrictEqual(scroll(accelerator, [0, 40, 80, 120, 160]), [1, 2, 3, 2, 3]);
+	});
+});
+
+describe("WheelAxisLock", () => {
+	it("takes the turns that go the way the first one of a run went, and decides again after over 200 ms", () => {
+		const lock = new WheelAxisLock();
+		const turns: [sideways: boolean, time: number][] = [
+			[false, 0],
+			[true, 10],
+			[false, 20],
+			[true, 210],
+			[true, 221],
+			[false, 300],
+			[true, 400],
+			[false, 640],
+		];
+		assert.deepStrictEqual(
+			turns.map(([sideways, time]) => lock.accepts(sideways, time)),
+			[true, false, true, false, true, false, true, true],
+		);
 	});
 });

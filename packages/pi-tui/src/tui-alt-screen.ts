@@ -77,7 +77,7 @@ import {
 	truncateToWidth,
 	visibleWidth,
 } from "./utils.ts";
-import { WheelScrollAccelerator, type WheelScrollLines } from "./wheel-scroll.ts";
+import { WheelAxisLock, WheelScrollAccelerator, type WheelScrollLines } from "./wheel-scroll.ts";
 
 const FOCUS_IN = "\x1b[I";
 const FOCUS_OUT = "\x1b[O";
@@ -137,10 +137,19 @@ interface SgrMouseEvent {
 }
 
 interface WheelEvent {
+	/** -1 up, or left for the sideways wheel, and 1 down, or right. */
 	direction: -1 | 1;
+	/** Whether the terminal reported the sideways wheel, button 66 or 67, rather than the wheel up and down. */
+	sideways: boolean;
 	x: number;
 	y: number;
 	button: number;
+}
+
+/** The wheel event of a report whose button has bit 64 set, and its two lowest bits 0 up, 1 down, 2 left or 3 right. */
+function decodeWheel(button: number, x: number, y: number): WheelEvent {
+	const direction = button & 3;
+	return { direction: direction === 0 || direction === 2 ? -1 : 1, sideways: direction >= 2, x, y, button };
 }
 
 interface ScrollbarDrag {
@@ -174,6 +183,9 @@ export interface SearchIndex {
 export const createSearchIndexSymbol = Symbol("pi-tui.createSearchIndex");
 export const openedSearchSymbol = Symbol("pi-tui.openedSearch");
 export const showSearchBoxSymbol = Symbol("pi-tui.showSearchBox");
+/** Keys of the methods through which TuiDomScreen scrolls its document sideways. The package does not export them. */
+export const canScrollSidewaysSymbol = Symbol("pi-tui.canScrollSideways");
+export const scrollSidewaysSymbol = Symbol("pi-tui.scrollSideways");
 
 class ScrollContentSearchIndex implements SearchIndex {
 	private readonly lines = new AltScreenSearchIndex();
@@ -430,6 +442,9 @@ export interface TuiAltScreenOptions {
 	/**
 	 * Logical lines moved for each mouse-wheel event (default: 1). `"auto"` accelerates fast wheel
 	 * spins on terminals that send one event per notch. Alt+wheel moves five times as far.
+	 * On TuiDomScreen, over a view that scrolls sideways, each event of the sideways wheel moves
+	 * as many columns, and each event of the wheel with Shift held, which scrolls sideways there,
+	 * twice as many.
 	 */
 	wheelScrollLines?: WheelScrollLines;
 	/** Capture mouse events for viewport scrolling and application-owned text selection. */
@@ -504,6 +519,8 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	private refocusMouseGuardUntil?: number;
 	private readonly wheelScroll: WheelScrollAccelerator;
 	private readonly mouseTrackingReassertTimers = new Set<NodeJS.Timeout>();
+	private readonly sidewaysWheelScroll: WheelScrollAccelerator;
+	private readonly wheelAxisLock = new WheelAxisLock();
 	private readonly refocusMouseGuardMs: number;
 	private readonly searchMatchStyle: (text: string) => string;
 	private readonly searchCurrentMatchStyle: (text: string) => string;
@@ -531,6 +548,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		this.implicitScrollView = new ScrollView(this.implicitDocument, { follow: "end", primary: true });
 		this.flashes = new AltScreenFlashContainer(() => this.requestRender());
 		this.wheelScroll = new WheelScrollAccelerator(options.wheelScrollLines ?? 1);
+		this.sidewaysWheelScroll = new WheelScrollAccelerator(options.wheelScrollLines ?? 1);
 		this.modes = new AltScreenModes(options.mouse ?? true);
 		this.refocusMouseGuardMs = Math.max(0, options.refocusMouseGuardMs ?? 0);
 		this.searchMatchStyle = options.searchMatchStyle ?? ((text) => `\x1b[4m${text}\x1b[24m`);
@@ -554,6 +572,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 
 	setWheelScrollLines(lines: WheelScrollLines): void {
 		this.wheelScroll.setLines(lines);
+		this.sidewaysWheelScroll.setLines(lines);
 	}
 
 	getCopyOnSelect(): boolean {
@@ -1106,6 +1125,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 
 		const wheelEvent = this.parseWheelEvent(data);
 		if (wheelEvent) {
+			if (this.takeWheel(wheelEvent)) return { consume: true };
 			const lines = this.wheelScroll.next(wheelEvent.direction, performance.now());
 			// SGR mouse button codes use bit 3 (value 8) for the Alt modifier.
 			const wheelDelta =
@@ -1404,28 +1424,41 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		if (sgr) {
 			const button = Number.parseInt(sgr[1]!, 10);
 			if ((button & 64) === 0) return undefined;
-			const direction = button & 3;
-			if (direction !== 0 && direction !== 1) return undefined;
-			return {
-				direction: direction === 0 ? -1 : 1,
-				x: Number.parseInt(sgr[2]!, 10) - 1,
-				y: Number.parseInt(sgr[3]!, 10) - 1,
-				button,
-			};
+			return decodeWheel(button, Number.parseInt(sgr[2]!, 10) - 1, Number.parseInt(sgr[3]!, 10) - 1);
 		}
 		if (data.length === 6 && data.startsWith("\x1b[M")) {
 			const button = data.charCodeAt(3) - 32;
 			if ((button & 64) === 0) return undefined;
-			const direction = button & 3;
-			if (direction !== 0 && direction !== 1) return undefined;
-			return {
-				direction: direction === 0 ? -1 : 1,
-				x: data.charCodeAt(4) - 33,
-				y: data.charCodeAt(5) - 33,
-				button,
-			};
+			return decodeWheel(button, data.charCodeAt(4) - 33, data.charCodeAt(5) - 33);
 		}
 		return undefined;
+	}
+
+	/**
+	 * Takes the wheel events that do not scroll up and down, and returns whether it took this one. Over a view of its
+	 * document that can scroll sideways, at an edge or not, TuiDomScreen scrolls sideways with the sideways wheel, and
+	 * with the wheel with Shift held, as other terminal apps do, since terminals report that wheel as it is. It also
+	 * keeps each run of events to the axis the first one went along, and takes the others to drop them. Elsewhere, as on
+	 * the other hosts, nothing scrolls sideways: it drops the sideways wheel, which leaves the axis of the run as it was,
+	 * and the wheel with Shift held scrolls up and down as it does without Shift.
+	 */
+	private takeWheel(wheel: WheelEvent): boolean {
+		const canScrollSideways = this[canScrollSidewaysSymbol];
+		const scrollSideways = this[scrollSidewaysSymbol];
+		if (!canScrollSideways || !scrollSideways) return wheel.sideways;
+		const turnsSideways = wheel.sideways || (wheel.button & 4) !== 0;
+		const sideways = turnsSideways && canScrollSideways.call(this, wheel.x, wheel.y);
+		if (wheel.sideways && !sideways) return true;
+		const now = performance.now();
+		if (!this.wheelAxisLock.accepts(sideways, now)) return true;
+		if (!sideways) return false;
+		// The sideways wheel reports a column of travel at a time, and the wheel up and down a row, which is about as tall
+		// as two columns are wide.
+		const columns = this.sidewaysWheelScroll.next(wheel.direction, now) * (wheel.sideways ? 1 : 2);
+		const deltaX = wheel.direction * ((wheel.button & 8) !== 0 ? columns * ALT_WHEEL_SCROLL_MULTIPLIER : columns);
+		const event = this.createMouseEvent("wheel", wheel.button, wheel.x, wheel.y);
+		if (scrollSideways.call(this, event, deltaX, this.pointerGestureActive()) !== "host") this.stopScrollbarHover();
+		return true;
 	}
 
 	private routeWheel(event: WheelEvent, delta: number): void {
@@ -1456,6 +1489,18 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		return "host";
 	}
 
+	/**
+	 * @internal Whether the cell is over a view of the document that can scroll sideways, at an edge or not. Only
+	 * TuiDomScreen has it.
+	 */
+	[canScrollSidewaysSymbol]?(x: number, y: number): boolean;
+
+	/**
+	 * @internal Scrolls the document sideways by a turn of the wheel `deltaX` columns across, at the cell of `event`, and
+	 * returns where the event went. Only TuiDomScreen has it.
+	 */
+	[scrollSidewaysSymbol]?(event: TuiMouseEvent, deltaX: number, hostBusy: boolean): PointerRoute;
+
 	/** Called when the terminal loses focus, so the pointer is no longer over the screen. */
 	protected pointerLeftTerminal(): void {}
 
@@ -1472,8 +1517,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		const match = /^\x1b\[<(\d+);(\d+);(\d+)([Mm])$/.exec(data);
 		if (!match) return undefined;
 		const button = Number.parseInt(match[1]!, 10);
-		// Wheel reports have no release, so they must never start a press. Sideways ones reach this point and are
-		// dropped, as nothing scrolls sideways.
+		// Wheel reports have no release, so they must never start a press.
 		if ((button & 64) !== 0) return undefined;
 		return {
 			button,

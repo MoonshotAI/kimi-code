@@ -1,5 +1,5 @@
 import assert from "node:assert";
-import { after, before, describe, it } from "node:test";
+import { after, before, describe, it, type TestContext } from "node:test";
 import { indexedColor } from "../src/colors.ts";
 import { ScrollView as LegacyScrollView } from "../src/components/scroll-view.ts";
 import { AnsiComponentElement, DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-element.ts";
@@ -465,5 +465,154 @@ describe("ScrollView scroll bars", () => {
 		pointer.handle(input("press", 2, 2), false);
 		pointer.handle(input("release", 2, 2), false);
 		assert.deepStrictEqual([view.scrollLeft, pressed], [10, [view, rows[2]]]);
+	});
+});
+
+describe("The wheel on TuiDomScreen", () => {
+	before(() => setCapabilities({ images: null, trueColor: true, hyperlinks: true }));
+	after(() => resetCapabilitiesCache());
+
+	/**
+	 * A TuiDomScreen 12 by 6 whose page shows 12 rows, with a popover 10 by 4 at its top left corner that shows
+	 * `children`. Times the screen reads go on by `step` milliseconds each, from where `pause` left them.
+	 */
+	async function screenWith(t: TestContext, options: ConstructorParameters<typeof TestTui>[2], ...children: Element[]) {
+		let now = 1000;
+		t.mock.method(performance, "now", () => now);
+		const root = new Box();
+		const popover = new Popover();
+		Object.assign(popover.style, { top: 0, left: 0, width: 10, height: 4 });
+		popover.append(...children);
+		root.append(...Array.from({ length: 12 }, (_, index) => text(`page ${index}`)), popover);
+		const tui = await mount(root, 12, 6, options);
+		popover.show();
+		await tui.draw();
+		const page = tui.document.scrollingElement!;
+		/** Sends a wheel report with button code `button` at a cell, 16 ms after the one before. */
+		const wheel = async (button: number, x: number, y: number) => {
+			now += 16;
+			tui.terminal.sendInput(`\x1b[<${button};${x + 1};${y + 1}M`);
+			await tui.draw();
+		};
+		const pause = (ms: number) => {
+			now += ms;
+		};
+		return { tui, page, wheel, pause };
+	}
+
+	function strip(width: number): ScrollView {
+		const style = { height: 1, overflowX: "auto", overflowY: "hidden", scrollbarWidth: "none" } as const;
+		return scrollView(style, text("s".repeat(width), { width }));
+	}
+
+	it("scrolls sideways a column for each report of the sideways wheel, and two with Shift and the wheel", async (t) => {
+		const view = strip(60);
+		const { tui, wheel } = await screenWith(t, {}, view);
+		const columns: number[] = [];
+		const turns: string[] = [];
+		view.addEventListener("wheel", (event) => turns.push(`${event.deltaX},${event.deltaY},${event.shiftKey}`));
+		for (const button of [67, 67, 66, 69, 68, 71, 75, 77]) {
+			await wheel(button, 1, 0);
+			columns.push(view.scrollLeft);
+		}
+		// Right, right, left, Shift and down, Shift and up, Shift and right, Alt and right, Alt and Shift and down.
+		assert.deepStrictEqual(columns, [1, 2, 1, 3, 1, 2, 7, 17]);
+		assert.deepStrictEqual(turns.slice(2, 5), ["-1,0,false", "2,0,true", "-2,0,true"]);
+		tui.stop();
+	});
+
+	it("drops the sideways wheel over the page, which scrolls up and down from the next turn", async (t) => {
+		const { tui, page, wheel } = await screenWith(t, {});
+		const rows: number[] = [];
+		for (const button of [67, 65, 65, 66, 65]) {
+			await wheel(button, 1, 5);
+			rows.push(page.scrollTop);
+		}
+		assert.deepStrictEqual(rows, [0, 1, 2, 2, 3]);
+		tui.stop();
+	});
+
+	it("scrolls the page up and down with Shift and the wheel over it, as far as without Shift", async (t) => {
+		const { tui, page, wheel, pause } = await screenWith(t, { wheelScrollLines: 2 });
+		const rows: number[] = [];
+		for (const button of [69, 65]) {
+			await wheel(button, 1, 5);
+			rows.push(page.scrollTop);
+		}
+		pause(250);
+		for (const button of [68, 64]) {
+			await wheel(button, 1, 5);
+			rows.push(page.scrollTop);
+		}
+		assert.deepStrictEqual(rows, [2, 4, 2, 0]);
+		tui.stop();
+	});
+
+	it("scrolls a view only sideways with Shift and the wheel, and nothing once the view is at its edge", async (t) => {
+		const sideways = strip(14);
+		const rows = Array.from({ length: 10 }, (_, index) => (index === 1 ? sideways : text(`row ${index}`)));
+		const outer = scrollView({ flexGrow: 1, flexBasis: 0, scrollbarWidth: "none" }, ...rows);
+		const { tui, page, wheel, pause } = await screenWith(t, {}, outer);
+		const scrolled: number[][] = [];
+		const turn = async (button: number) => {
+			await wheel(button, 1, 1);
+			scrolled.push([sideways.scrollLeft, outer.scrollTop, page.scrollTop]);
+		};
+		for (const button of [69, 69, 69]) await turn(button);
+		// The wheel rests, and starts again over the view at its right edge.
+		pause(250);
+		for (const button of [69, 69]) await turn(button);
+		assert.deepStrictEqual(scrolled, [
+			[2, 0, 0],
+			[4, 0, 0],
+			[4, 0, 0],
+			[4, 0, 0],
+			[4, 0, 0],
+		]);
+		tui.stop();
+	});
+
+	it("keeps a run of turns to the way the first one went, until the wheel rests", async (t) => {
+		const sideways = strip(30);
+		const rows = Array.from({ length: 10 }, (_, index) => (index === 3 ? sideways : text(`row ${index}`)));
+		const outer = scrollView({ flexGrow: 1, flexBasis: 0, scrollbarWidth: "none" }, ...rows);
+		const { tui, wheel, pause } = await screenWith(t, {}, outer);
+
+		// The wheel goes down over row 1 of the popover, and the sideways view slides past under it, while the terminal
+		// sends a few sideways reports among the others, as it does for a swipe that is not quite straight.
+		for (const button of [65, 67, 65, 67, 67, 65, 67, 65]) await wheel(button, 1, 1);
+		assert.deepStrictEqual([outer.scrollTop, sideways.scrollLeft], [4, 0]);
+
+		pause(250);
+		for (const button of [64, 64, 67]) await wheel(button, 1, 1);
+		assert.deepStrictEqual([outer.scrollTop, sideways.scrollLeft], [2, 0]);
+		pause(250);
+		for (const button of [67, 65, 67]) await wheel(button, 1, 1);
+		assert.deepStrictEqual([outer.scrollTop, sideways.scrollLeft], [2, 2]);
+		tui.stop();
+	});
+
+	it("speeds sideways turns up on their own, as it speeds up the others", async (t) => {
+		const ssh = process.env["SSH_CONNECTION"];
+		process.env["SSH_CONNECTION"] = "test";
+		t.after(() => {
+			if (ssh === undefined) delete process.env["SSH_CONNECTION"];
+			else process.env["SSH_CONNECTION"] = ssh;
+		});
+		const view = strip(80);
+		const { tui, wheel, pause } = await screenWith(t, { wheelScrollLines: "auto" }, view);
+		const columns: number[] = [];
+		for (const button of [67, 67, 67]) {
+			await wheel(button, 1, 0);
+			columns.push(view.scrollLeft);
+		}
+		pause(250);
+		for (const button of [69, 69, 69]) {
+			await wheel(button, 1, 0);
+			columns.push(view.scrollLeft);
+		}
+		// 16 ms apart, turns after the first speed up to 6 rows each, so to 6 columns, and 12 with Shift.
+		assert.deepStrictEqual(columns, [1, 7, 13, 15, 27, 39]);
+		tui.stop();
 	});
 });
