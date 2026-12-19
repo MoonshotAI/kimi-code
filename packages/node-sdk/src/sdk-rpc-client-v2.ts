@@ -2558,20 +2558,33 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   /**
    * Through the agent scope (`IAgentLoopService.replaceHistory`) — no klient
    * facade exists. v1's `context.clear` has no busy check and does not touch
-   * queued or running prompts; the Loop clear matches that exactly
+   * queued or running prompts. The Loop only rewrites history at a quiescent
+   * boundary, so a clear issued during a turn holds new turns back, waits for
+   * the running turn to end, clears, and then lets queued prompts proceed
    * (the prompt service's own `clear` would additionally abort prompts).
    */
   override async clearContext(input: SessionIdRpcInput): Promise<void> {
     const agent = await this.agentScope(input.sessionId);
     const loop = agent.accessor.get(IAgentLoopService);
-    if (loop.history().length === 0) return;
-    const accepted = loop.replaceHistory([], 'clear', () => {
-      void agent.accessor.get(IEventDispatcher).dispatch(new ContextClear({ agentId: agentContextOf(agent).agentId }));
-      void agent.accessor.get(IEventDispatcher).dispatch(
-        new AgentStatusUpdated({ agentId: agentContextOf(agent).agentId, contextTokens: 0 }),
-      );
+    const agentId = agentContextOf(agent).agentId;
+    const dispatcher = agent.accessor.get(IEventDispatcher);
+    const clear = (): boolean => loop.history().length === 0 || loop.replaceHistory([], 'clear', () => {
+      void dispatcher.dispatch(new ContextClear({ agentId }));
+      void dispatcher.dispatch(new AgentStatusUpdated({ agentId, contextTokens: 0 }));
     });
-    if (!accepted) throw new KimiError(ErrorCodes.INTERNAL, 'Loop rejected cleared history');
+    if (clear()) return;
+    const gate = loop.acquireGate();
+    if (gate === undefined) throw new KimiError(ErrorCodes.INTERNAL, 'Loop rejected cleared history');
+    try {
+      await loop.loop.waitForIdle();
+      if (loop.loop.state.status === 'interrupted') {
+        loop.loop.abort();
+        await loop.loop.waitForIdle();
+      }
+      if (!clear()) throw new KimiError(ErrorCodes.INTERNAL, 'Loop rejected cleared history');
+    } finally {
+      gate.dispose();
+    }
   }
 
   /**

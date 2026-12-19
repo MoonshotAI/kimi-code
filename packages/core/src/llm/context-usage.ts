@@ -252,15 +252,17 @@ export function estimateUsedContextTokens(
     tokens += estimateMessageTokens(history[i]!, options);
   }
   if (lastUsageIndex === -1 && prefix !== undefined) {
-    tokens += BASE_REQUEST_SCAFFOLD_TOKENS;
-    if (prefix.systemPrompt !== undefined && prefix.systemPrompt.length > 0) {
-      tokens += SYSTEM_MESSAGE_ENVELOPE_TOKENS + estimateTextTokens(prefix.systemPrompt);
-    }
-    if (prefix.tools !== undefined) {
-      tokens += estimateToolsTokens(prefix.tools);
-    }
+    tokens += estimateContextUsagePrefixTokens(prefix);
   }
   return tokens;
+}
+
+export function estimateContextUsagePrefixTokens(prefix: ContextUsagePrefix): number {
+  let tokens = BASE_REQUEST_SCAFFOLD_TOKENS;
+  if (prefix.systemPrompt !== undefined && prefix.systemPrompt.length > 0) {
+    tokens += SYSTEM_MESSAGE_ENVELOPE_TOKENS + estimateTextTokens(prefix.systemPrompt);
+  }
+  return tokens + estimateToolsTokens(prefix.tools ?? []);
 }
 
 export function truncateTextToTokens(

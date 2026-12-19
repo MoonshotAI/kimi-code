@@ -3,6 +3,7 @@ import { GoogleGenAI as GenAIClient, type GenerateContentParameters } from '@goo
 import type { ResolvedEndpoint } from '#/llm/endpoint';
 import { headersToRecord, requestIdFromHeader } from '#/llm/protocol/kit/http';
 import { defineProtocol } from '#/llm/protocol/protocol';
+import { onAbort } from '#/utils/abort';
 
 import { getGoogleGenAIModelCapability } from './capability';
 import { attachResponseHeaders, createDecoder, decodeError, replay } from './decode';
@@ -91,19 +92,24 @@ function createAbortException(): DOMException {
   return new DOMException('The operation was aborted.', 'AbortError');
 }
 
-async function abortPromise(signal: AbortSignal): Promise<never> {
+async function raceWithAbort<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) {
+    void work.catch(() => {});
     throw createAbortException();
   }
-  return new Promise((_, reject) => {
-    signal.addEventListener(
-      'abort',
-      () => {
-        reject(createAbortException());
-      },
-      { once: true },
-    );
+  let rejectAbort!: (reason: unknown) => void;
+  const aborted = new Promise<never>((_, reject) => {
+    rejectAbort = reject;
   });
+  const abortListener = onAbort(signal, () => rejectAbort(createAbortException()));
+  try {
+    return await Promise.race([work, aborted]);
+  } catch (error) {
+    void work.catch(() => {});
+    throw error;
+  } finally {
+    abortListener[Symbol.dispose]();
+  }
 }
 
 interface GenAIModels {
@@ -136,13 +142,14 @@ export const googleGenAIProtocol = defineProtocol({
   client: createClient,
   send: async (client: GenAIClient, request: Request, signal) => {
     try {
-      const response = await Promise.race([
+      if (signal.aborted) throw createAbortException();
+      const response = await raceWithAbort(
         modelsOf(client).generateContent({
           ...request.params,
           config: { ...request.params.config, abortSignal: signal },
         }),
-        abortPromise(signal),
-      ]);
+        signal,
+      );
       return {
         body: response as unknown,
         headers: clientHeaders.get(client)?.headers ?? sdkHttpHeadersOf(response),
@@ -155,13 +162,14 @@ export const googleGenAIProtocol = defineProtocol({
   },
   sendStream: async (client: GenAIClient, request: Request, signal) => {
     try {
-      const stream = await Promise.race([
+      if (signal.aborted) throw createAbortException();
+      const stream = await raceWithAbort(
         modelsOf(client).generateContentStream({
           ...request.params,
           config: { ...request.params.config, abortSignal: signal },
         }),
-        abortPromise(signal),
-      ]);
+        signal,
+      );
       return {
         body: abortableStream(stream, signal) as AsyncIterable<unknown>,
         headers: clientHeaders.get(client)?.headers,
