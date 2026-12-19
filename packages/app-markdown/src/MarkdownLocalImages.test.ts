@@ -1,0 +1,138 @@
+// @vitest-environment jsdom
+import { createApp, h, nextTick, shallowRef, type App } from 'vue';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { deferred } from '@moonshot-ai/testkit/fixtures';
+import { HistoryStateKey, OpenMarkdownImageKey, type OpenMarkdownImage } from '@moonshot-ai/app-core/contracts';
+import { createImageObjectUrl, releaseImageObjectUrl, retainImageObjectUrl } from '@moonshot-ai/app-core/lib';
+import Markdown from './Markdown.vue';
+
+vi.mock('./lib/markdownWorkers', () => ({ ensureMarkdownWorkers() {} }));
+
+let app: App;
+let host: HTMLElement;
+beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  host = document.createElement('div');
+  document.body.append(host);
+});
+afterEach(() => {
+  app.unmount();
+  host.remove();
+  vi.unstubAllGlobals();
+});
+
+it('keeps resolved image bytes out of the Markdown renderer and opens the selected local file', async () => {
+  const first = deferred<string>();
+  const second = deferred<string>();
+  const url = 'data:image/png;base64,' + 'AAAA'.repeat(4096);
+  const open = vi.fn<OpenMarkdownImage>();
+  const text = '![Before](before.png)\n\n![After](after.png)\n\nReview complete.';
+  const resolveImage = (path: string) => (path === 'before.png' ? first : second).promise;
+  const content = new Set<string>();
+  app = createApp({ render: () => h(Markdown, { text, resolveImage }) });
+  function observe(props: object) {
+    if ('content' in props && typeof props.content === 'string' && props.content.includes('Review complete.')) {
+      content.add(props.content);
+    }
+  }
+  app.mixin({
+    beforeMount() { observe(this.$props); },
+    beforeUpdate() { observe(this.$props); },
+  });
+  app.use(createKimiI18n({ locale: 'en' }));
+  app.provide(HistoryStateKey, new Map());
+  app.provide(OpenMarkdownImageKey, open);
+  app.mount(host);
+  second.resolve(url);
+  await vi.waitFor(() => expect(host.querySelector('img[alt="After"]')?.getAttribute('src')).toBe(url));
+  first.resolve(url);
+  await vi.waitFor(() => expect(host.querySelector('img[alt="Before"]')?.getAttribute('src')).toBe(url));
+  const after = host.querySelector('img[alt="After"]')!;
+  after.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  expect.soft(open.mock.calls[0]?.[0].path).toBe('after.png');
+  expect.soft(content.size).toBe(1);
+  expect([...content].some((value) => value.includes(url))).toBe(false);
+});
+
+it('does not let a late image result replace a newer local file at the same position', async () => {
+  const pending = deferred<string>();
+  const text = shallowRef('![Old](old.png)');
+  const url = 'data:image/png;base64,YmFy';
+  const resolveImage = (path: string) => path === 'old.png' ? pending.promise : Promise.resolve(url);
+  app = createApp({ render: () => h(Markdown, { text: text.value, resolveImage }) });
+  app.use(createKimiI18n({ locale: 'en' }));
+  app.mount(host);
+  text.value = '![New](new.png)';
+  await vi.waitFor(() => expect(host.querySelector('img[alt="New"]')?.getAttribute('src')).toBe(url));
+  pending.resolve('data:image/png;base64,Zm9v');
+  await pending.promise;
+  await nextTick();
+  expect(host.querySelector('img[alt="New"]')?.getAttribute('src')).toBe(url);
+});
+
+it('keeps an evicted image readable until both the thumbnail and its preview are gone', async () => {
+  const revoke = vi.fn();
+  vi.stubGlobal('URL', Object.assign(class extends URL {}, {
+    createObjectURL: () => 'blob:local-preview',
+    revokeObjectURL: revoke,
+  }));
+  const url = createImageObjectUrl(new Blob(['preview']));
+  const visible = shallowRef(true);
+  const resolveImage = async () => url;
+  app = createApp({ render: () => visible.value ? h(Markdown, { text: '![Preview](image.png)', resolveImage }) : null });
+  app.use(createKimiI18n({ locale: 'en' }));
+  app.mount(host);
+  await vi.waitFor(() => expect(host.querySelector('img')?.getAttribute('src')).toBe(url));
+
+  releaseImageObjectUrl(url);
+  expect(revoke).not.toHaveBeenCalled();
+  const closePreview = retainImageObjectUrl(url);
+  expect(closePreview).toBeDefined();
+  visible.value = false;
+  await nextTick();
+  expect(revoke).not.toHaveBeenCalled();
+  closePreview?.();
+  expect(revoke).toHaveBeenCalledExactlyOnceWith(url);
+  expect(retainImageObjectUrl(url)).toBeUndefined();
+});
+
+it('keeps the real source of a local Markdown and HTML image next to an external one', async () => {
+  const open = vi.fn<OpenMarkdownImage>();
+  const url = 'data:image/png;base64,Zm9v';
+  const text = '![Local](docs/pic.png)\n\n<img src="docs/pic.png" alt="HTML" />\n\n![Remote](https://example.com/logo.png)';
+  const resolveImage = vi.fn(async () => url);
+  app = createApp({ render: () => h(Markdown, { text, resolveImage }) });
+  app.use(createKimiI18n({ locale: 'en' }));
+  app.provide(OpenMarkdownImageKey, open);
+  app.mount(host);
+  await vi.waitFor(() => {
+    expect([...host.querySelectorAll('img')].map((img) => img.getAttribute('src'))).toEqual([
+      url, url, 'https://example.com/logo.png',
+    ]);
+  });
+  expect(resolveImage).toHaveBeenCalledExactlyOnceWith('docs/pic.png');
+  host.querySelector('img')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  expect(open).toHaveBeenCalledWith(expect.objectContaining({ src: url, path: 'docs/pic.png' }));
+});
+
+it('keeps the working preview when another file is missing and retries it with a new resolver', async () => {
+  const text = '![Cover](cover.png)\n\n![Details](details.png)';
+  const cover = 'data:image/png;base64,Y292ZXI=';
+  const details = 'data:image/png;base64,ZGV0YWlscw==';
+  const open = vi.fn<OpenMarkdownImage>();
+  const resolver = shallowRef(async (path: string) => path === 'cover.png' ? cover : path);
+  app = createApp({ render: () => h(Markdown, { text, resolveImage: resolver.value }) });
+  app.use(createKimiI18n({ locale: 'en' }));
+  app.provide(OpenMarkdownImageKey, open);
+  app.mount(host);
+  const source = (alt: string) => host.querySelector(`img[alt="${alt}"]`)?.getAttribute('src');
+  await vi.waitFor(() => expect(source('Cover')).toBe(cover));
+  host.querySelector('img[alt="Cover"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  expect(open).toHaveBeenCalledWith(expect.objectContaining({ src: cover, path: 'cover.png' }));
+
+  resolver.value = async (path) => path === 'cover.png' ? cover : details;
+  await vi.waitFor(() => expect(source('Details')).toBe(details));
+  expect(source('Cover')).toBe(cover);
+});
