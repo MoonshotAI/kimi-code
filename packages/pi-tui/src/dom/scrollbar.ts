@@ -53,20 +53,22 @@ export function scrollTopForThumb(geometry: ScrollbarGeometry, pointerY: number,
 }
 
 /**
- * Paints the bar of a view placed at `rect`. A thin bar draws only a bold ┃ thumb, in the border color or, while
- * dragged, in the default color, on the right border or, without one, over the view's last column.
+ * Paints the bar of a view placed at `rect`. A thin bar draws only a bold ┃ thumb. A view that draws the right side of
+ * its border gets the thumb on that side, in that side's color, and any other view over its last column, in
+ * borderColor. While dragged, the thumb is in the default color.
  */
 export function paintScrollbar(view: ScrollView, rect: Rect, clip: Rect, buffer: CellBuffer, dragged: boolean): void {
 	const geometry = scrollbarGeometry(view, rect);
 	if (!geometry || geometry.column < clip.x || geometry.column >= clip.x + clip.width) return;
 	const { style } = view[layoutSymbol];
 	const thin = style.scrollbarWidth === "thin";
+	const thinColor = bordersOf(style).right > 0 ? (style.borderRightColor ?? style.borderColor) : style.borderColor;
 	const end = Math.min(geometry.trackTop + geometry.trackHeight, clip.y + clip.height);
 	for (let row = Math.max(geometry.trackTop, clip.y); row < end; row++) {
 		const thumb = row >= geometry.thumbTop && row < geometry.thumbTop + geometry.thumbHeight;
 		if (thin && !thumb) continue;
 		const line = thin
-			? cellLine("┃", dragged ? 0 : cellColor(style.borderColor))
+			? cellLine("┃", dragged ? 0 : cellColor(thinColor))
 			: cellLine(thumb ? (dragged ? "█" : "┃") : "│", thumb ? THUMB_COLOR : TRACK_COLOR);
 		if (thin) line.attrs[0] = CellAttr.Bold;
 		buffer.writeLine(line, geometry.column, row, clip.x, clip.x + clip.width);

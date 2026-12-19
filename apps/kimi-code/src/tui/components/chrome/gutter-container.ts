@@ -269,7 +269,13 @@ export class GutterContainer extends Container {
   }
 }
 
-export class UserSelectGutter extends GutterContainer implements DomComponent {
+export class ElementGutter extends GutterContainer implements DomComponent {
+  [DOM_ELEMENT](): Box {
+    return this.element();
+  }
+}
+
+export class UserSelectGutter extends ElementGutter {
   constructor(
     leftPad: number,
     rightPad: number,
@@ -278,8 +284,8 @@ export class UserSelectGutter extends GutterContainer implements DomComponent {
     super(leftPad, rightPad);
   }
 
-  [DOM_ELEMENT](): Box {
-    const box = this.element();
+  override [DOM_ELEMENT](): Box {
+    const box = super[DOM_ELEMENT]();
     box.style.userSelect = this.userSelect;
     return box;
   }

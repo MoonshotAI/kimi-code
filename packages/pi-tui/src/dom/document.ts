@@ -3,7 +3,15 @@ import { SEGMENT_RESET } from "../tui.ts";
 import { sliceByColumn, visibleWidth } from "../utils.ts";
 import { type ParsedLine, serializeCells, shownWidth } from "./ansi-line.ts";
 import { AnsiComponentElement, renderedSymbol } from "./ansi-component-element.ts";
-import { CellBuffer, CellColors, cellColor, PLAIN_CELL_COLORS, paintBackdrop } from "./cell-buffer.ts";
+import {
+	CellBuffer,
+	CellColors,
+	cellColor,
+	coveredCells,
+	fadeOver,
+	PLAIN_CELL_COLORS,
+	paintBackdrop,
+} from "./cell-buffer.ts";
 import type { Theme } from "./color.ts";
 import {
 	Box,
@@ -261,11 +269,16 @@ function paintElement(element: Element, rect: Rect, clip: Rect, bound: Rect, fra
 	const shows = !isEmpty(clip);
 	if (element instanceof Box) {
 		if (!shows && !overflows(element)) return;
-		if (shows) paintBorder(element[layoutSymbol].style, rect, clip, frame.buffer);
+		const { style } = element[layoutSymbol];
+		const { buffer } = frame;
+		const { opacity = 1 } = style;
+		const covered = opacity < 1 ? coveredCells(buffer, overflows(element) ? bound : clip) : undefined;
+		if (shows) paintBorder(style, rect, clip, buffer);
 		forEachVisibleChild(element, rect, clip, bound, paintElement, frame);
 		if (shows && element instanceof ScrollView) {
-			paintScrollbar(element, rect, clip, frame.buffer, element[scrollMetricsSymbol].dragged);
+			paintScrollbar(element, rect, clip, buffer, element[scrollMetricsSymbol].dragged);
 		}
+		if (covered) fadeOver(buffer, covered, Math.max(0, opacity));
 	} else if (shows) {
 		canvasHooksOf(element)?.paint(paintContext(rect, clip, frame));
 	}
@@ -280,11 +293,11 @@ const CORNERS = {
 	rounded: { topLeft: "╭", topRight: "╮", bottomLeft: "╰", bottomRight: "╯" },
 } as const;
 
+/** Paints the sides a box draws; a corner goes with its top or bottom side and needs the side next to it too. */
 function paintBorder(style: BoxStyle, rect: Rect, clip: Rect, buffer: CellBuffer): void {
 	const borders = bordersOf(style);
 	if (borders.top + borders.right + borders.bottom + borders.left === 0) return;
-	const color = cellColor(style.borderColor);
-	const leftColor = borders.left && style.borderLeftColor !== undefined ? cellColor(style.borderLeftColor) : color;
+	const color = style.borderColor;
 	const corners = CORNERS[style.borderStyle === "rounded" ? "rounded" : "solid"];
 	const clipEnd = clip.x + clip.width;
 	const bottom = rect.y + rect.height - 1;
@@ -294,31 +307,25 @@ function paintBorder(style: BoxStyle, rect: Rect, clip: Rect, buffer: CellBuffer
 		(borders.left ? left : "─") +
 		"─".repeat(Math.max(0, rect.width - 2)) +
 		(borders.right && rect.width > 1 ? right : "─");
-	if (borders.top) paintEdge(buffer, edge(corners.topLeft, corners.topRight), rect, rect.y, clip, color, leftColor);
-	if (borders.bottom && bottom > rect.y) {
-		paintEdge(buffer, edge(corners.bottomLeft, corners.bottomRight), rect, bottom, clip, color, leftColor);
+	if (borders.top) {
+		const line = cellLine(edge(corners.topLeft, corners.topRight), cellColor(style.borderTopColor ?? color));
+		paintEdge(buffer, line, rect.x, rect.y, clip);
 	}
-	const left = cellLine("│", leftColor);
-	const right = cellLine("│", color);
+	// On a box too short for both, the top side shows.
+	if (borders.bottom && bottom >= rect.y + borders.top) {
+		const line = cellLine(edge(corners.bottomLeft, corners.bottomRight), cellColor(style.borderBottomColor ?? color));
+		paintEdge(buffer, line, rect.x, bottom, clip);
+	}
+	const left = cellLine("│", cellColor(style.borderLeftColor ?? color));
+	const right = cellLine("│", cellColor(style.borderRightColor ?? color));
 	for (let y = Math.max(sideTop, clip.y); y < Math.min(sideEnd, clip.y + clip.height); y++) {
 		if (borders.left) buffer.writeLine(left, rect.x, y, clip.x, clipEnd);
 		if (borders.right) buffer.writeLine(right, rect.x + rect.width - 1, y, clip.x, clipEnd);
 	}
 }
 
-function paintEdge(
-	buffer: CellBuffer,
-	glyphs: string,
-	rect: Rect,
-	y: number,
-	clip: Rect,
-	color: number,
-	leftColor: number,
-): void {
-	if (y < clip.y || y >= clip.y + clip.height) return;
-	const line = cellLine(glyphs, color);
-	line.fg[0] = leftColor;
-	buffer.writeLine(line, rect.x, y, clip.x, clip.x + clip.width);
+function paintEdge(buffer: CellBuffer, line: ParsedLine, x: number, y: number, clip: Rect): void {
+	if (y >= clip.y && y < clip.y + clip.height) buffer.writeLine(line, x, y, clip.x, clip.x + clip.width);
 }
 
 /**

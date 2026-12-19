@@ -7,12 +7,12 @@ import {
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
-import { setLegacyUserSelect } from '@moonshot-ai/pi-tui/dom';
+import { DOM_ELEMENT, setLegacyUserSelect, type Box } from '@moonshot-ai/pi-tui/dom';
 
 import { CHROME_GUTTER } from '#/tui/constant/rendering';
 import { currentTheme } from '#/tui/theme';
 
-import { GutterContainer } from './gutter-container';
+import { ElementGutter, GutterContainer } from './gutter-container';
 
 export interface DockLayout {
   readonly maxBodyRows: number;
@@ -115,8 +115,8 @@ export abstract class DockSection extends VStack {
     this.currentLayout = layout;
     this.pendingEnsureRange = undefined;
     this.clear();
-    const view = (part: DockPart): Component =>
-      createInteractiveChildView(
+    const view = (part: DockPart): Component => {
+      const component = createInteractiveChildView(
         this,
         (width) => this.renderPart(part, width),
         (event) => {
@@ -130,6 +130,11 @@ export abstract class DockSection extends VStack {
           return undefined;
         },
       );
+      const createElement = this.partElement(part);
+      if (createElement === undefined) return component;
+      let element: Box | undefined;
+      return Object.assign(component, { [DOM_ELEMENT]: () => (element ??= createElement()) });
+    };
     if (layout === undefined) {
       this.bodyScroll = undefined;
       this.addChild(view('head'));
@@ -206,13 +211,20 @@ export abstract class DockSection extends VStack {
 
   protected abstract renderPart(part: DockPart, width: number): string[];
 
+  protected partElement(_part: DockPart): (() => Box) | undefined {
+    return undefined;
+  }
+
   protected handlePartMouse(_part: DockPart, _event: TuiMouseEvent): TuiMouseEventResult | undefined {
     return undefined;
   }
 }
 
 function padded(component: Component): GutterContainer {
-  const gutter = new GutterContainer(CHROME_GUTTER, CHROME_GUTTER);
+  const gutter =
+    DOM_ELEMENT in component
+      ? new ElementGutter(CHROME_GUTTER, CHROME_GUTTER)
+      : new GutterContainer(CHROME_GUTTER, CHROME_GUTTER);
   gutter.addChild(component);
   return gutter;
 }

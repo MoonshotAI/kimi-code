@@ -111,13 +111,32 @@ export interface BoxStyle extends FlexItemStyle {
 	paddingLeft?: number;
 	/**
 	 * Draws a border one cell wide around the box, inside its width and height, as a CSS border does: "solid" with
-	 * ┌─┐ corners, "rounded" with ╭─╮ corners. borderLeftStyle and borderLeftColor, when set, take over the left side.
+	 * ┌─┐ corners, "rounded" with ╭─╮ corners. Setting it clears the styles the sides set, as the CSS shorthand does.
 	 */
 	borderStyle?: "none" | "solid" | "rounded";
+	/** The color of every side. Setting it clears the colors the sides set, as the CSS shorthand does. */
 	borderColor?: StyleColor;
-	/** "solid" draws │ down the left column of the box, which its content then starts after, as a CSS border does. */
+	/**
+	 * The style of one side, which takes over from borderStyle for that side, as in CSS: "solid" draws it, and the
+	 * content then starts inside it; "none" leaves it out. A corner is drawn only where both of its sides are, in the
+	 * color of the top or bottom side, rounded when borderStyle is "rounded".
+	 */
+	borderTopStyle?: "none" | "solid";
+	borderRightStyle?: "none" | "solid";
+	borderBottomStyle?: "none" | "solid";
 	borderLeftStyle?: "none" | "solid";
+	/** The color of one side, which takes over from borderColor for that side. */
+	borderTopColor?: StyleColor;
+	borderRightColor?: StyleColor;
+	borderBottomColor?: StyleColor;
 	borderLeftColor?: StyleColor;
+	/**
+	 * How much of what the box paints shows, from 0 to 1, as CSS opacity: the rest is what was under it. What the box
+	 * paints includes its descendants, and absolutely positioned ones that show outside it too. A terminal cannot blend,
+	 * so each cell's colors are mixed with the background under it, and until the terminal reported its background the
+	 * cells are made faint instead. Lines of an AnsiComponentElement and images in the box show in full.
+	 */
+	opacity?: number;
 	/**
 	 * "contain" works as CSS user-select: contain does: a selection started in the box cannot extend outside it, and
 	 * one started outside it ends at its edge instead of in it, while one that extends across it includes its content.
@@ -142,11 +161,19 @@ export interface Insets {
 	readonly left: number;
 }
 
-/** The border cells on each side of a box: borderLeftStyle, when set, decides the left side. */
+/** The border cells on each side of a box: a side's own style, when set, decides that side. */
 export function bordersOf(style: BoxStyle): Insets {
 	const border = style.borderStyle === "solid" || style.borderStyle === "rounded" ? 1 : 0;
-	const left = style.borderLeftStyle === undefined ? border : style.borderLeftStyle === "solid" ? 1 : 0;
-	return { top: border, right: border, bottom: border, left };
+	return {
+		top: sideBorder(style.borderTopStyle, border),
+		right: sideBorder(style.borderRightStyle, border),
+		bottom: sideBorder(style.borderBottomStyle, border),
+		left: sideBorder(style.borderLeftStyle, border),
+	};
+}
+
+function sideBorder(style: "none" | "solid" | undefined, border: number): number {
+	return style === undefined ? border : style === "solid" ? 1 : 0;
 }
 
 /** The cells on each side of a box that its border and padding take. */
@@ -551,6 +578,10 @@ const REPAINT_ONLY_STYLES: ReadonlySet<PropertyKey> = new Set([
 	"inverse",
 	"strikethrough",
 	"borderColor",
+	"opacity",
+	"borderTopColor",
+	"borderRightColor",
+	"borderBottomColor",
 	"borderLeftColor",
 	"userSelect",
 	"textOverflow",
@@ -567,8 +598,15 @@ interface OwnedStyle extends BoxStyle {
 	readonly [ownerSymbol]: Element;
 }
 
+/** The side properties each shorthand sets, which setting or removing the shorthand clears, as in CSS. */
+const LONGHANDS: ReadonlyMap<PropertyKey, readonly PropertyKey[]> = new Map([
+	["borderStyle", ["borderTopStyle", "borderRightStyle", "borderBottomStyle", "borderLeftStyle"]],
+	["borderColor", ["borderTopColor", "borderRightColor", "borderBottomColor", "borderLeftColor"]],
+]);
+
 const notifyingHandler: ProxyHandler<OwnedStyle> = {
 	set(target, key, value) {
+		clearLonghands(target, key);
 		if (!Object.is(Reflect.get(target, key), value)) {
 			Reflect.set(target, key, value);
 			target[ownerSymbol][styleChangedSymbol](key);
@@ -576,13 +614,23 @@ const notifyingHandler: ProxyHandler<OwnedStyle> = {
 		return true;
 	},
 	deleteProperty(target, key) {
-		if (Object.hasOwn(target, key)) {
-			Reflect.deleteProperty(target, key);
-			target[ownerSymbol][styleChangedSymbol](key);
-		}
+		clearLonghands(target, key);
+		removeStyle(target, key);
 		return true;
 	},
 };
+
+function clearLonghands(target: OwnedStyle, key: PropertyKey): void {
+	const longhands = LONGHANDS.get(key);
+	if (longhands) for (const longhand of longhands) removeStyle(target, longhand);
+}
+
+function removeStyle(target: OwnedStyle, key: PropertyKey): void {
+	if (Object.hasOwn(target, key)) {
+		Reflect.deleteProperty(target, key);
+		target[ownerSymbol][styleChangedSymbol](key);
+	}
+}
 
 function attachOwner(values: BoxStyle, element: Element): asserts values is OwnedStyle {
 	Object.defineProperty(values, ownerSymbol, { value: element });
@@ -844,8 +892,9 @@ export interface ScrollStyle extends BoxStyle {
 	/**
 	 * "auto", the default, keeps the last column inside the border for a scroll bar, as scrollbar-gutter: stable does,
 	 * and draws the bar there while the content is taller than the view. "thin" keeps no column and draws only the
-	 * thumb, in the border color, on the right border or, without one, over the view's last column, where the thumb
-	 * takes the pointer before the content under it. "none" keeps no column and draws no bar.
+	 * thumb. A view that draws the right side of its border gets the thumb on that side, in that side's color, and any
+	 * other view over its last column, in borderColor, where the thumb takes the pointer before the content under it.
+	 * "none" keeps no column and draws no bar.
 	 */
 	scrollbarWidth?: "auto" | "thin" | "none";
 	/**
