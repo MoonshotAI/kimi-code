@@ -54,7 +54,7 @@ export function formatResetAt(resetAt: string, t: UsageTranslator, locale: strin
   if (Number.isNaN(resetMs)) return '';
   const remainingMs = resetMs - Date.now();
   if (remainingMs < 1000) return t('settings.planUsage.resetDone');
-  return t('settings.planUsage.resetsIn', { duration: formatDuration(remainingMs, locale) });
+  return t('settings.planUsage.resetsIn', { duration: formatDuration(remainingMs, locale, { precision: 'minute', keepZeroUnits: true }) });
 }
 
 function clampRatio(ratio: number): number {

@@ -39,6 +39,17 @@ describe('formatDuration', () => {
     expect(formatDuration(420, 'zh', { secondsDisplay: 'always' })).toBe('0 秒');
   });
 
+  it('supports minute precision with zero-valued units kept', () => {
+    const opts = { precision: 'minute', keepZeroUnits: true } as const;
+    expect(formatDuration((3 * 86_400 + 4 * 60 + 59) * 1000, 'en', opts)).toBe('3d 0h 4m');
+    expect(formatDuration((3 * 86_400 + 4 * 60 + 59) * 1000, 'zh', opts)).toBe('3 天 0 小时 4 分钟');
+    expect(formatDuration((86_400 + 2 * 3600 + 10 * 60) * 1000, 'en', opts)).toBe('1d 2h 10m');
+    expect(formatDuration(4 * 3_600_000, 'en', opts)).toBe('4h 0m');
+    expect(formatDuration(4 * 3_600_000, 'zh', opts)).toBe('4 小时 0 分钟');
+    expect(formatDuration(45 * 60_000, 'zh', opts)).toBe('45 分钟');
+    expect(formatDuration(30_000, 'en', opts)).toBe('30s');
+  });
+
   it('falls back to locale-aware units with day carry when Intl.DurationFormat is unavailable', () => {
     vi.stubGlobal('Intl', { ...Intl, DurationFormat: undefined });
     expect(formatDuration(297_000, 'en')).toBe('4m57s');
@@ -46,5 +57,7 @@ describe('formatDuration', () => {
     expect(formatDuration(297_000, 'zh')).toBe('4 分钟 57 秒');
     expect(formatDuration(2_877_480_000, 'zh')).toBe('33 天 7 小时');
     expect(formatDuration(0, 'zh', { secondsDisplay: 'always' })).toBe('0 秒');
+    expect(formatDuration((3 * 86_400 + 4 * 60) * 1000, 'en', { precision: 'minute', keepZeroUnits: true })).toBe('3d0h4m');
+    expect(formatDuration((3 * 86_400 + 4 * 60) * 1000, 'zh', { precision: 'minute', keepZeroUnits: true })).toBe('3 天 0 小时 4 分钟');
   });
 });

@@ -22,11 +22,21 @@ const zhStrings: Record<string, string> = {
   'settings.planUsage.resetDone': '已重置',
 };
 
-function t(key: string, params?: Record<string, unknown>): string {
-  let out = zhStrings[key] ?? key;
-  for (const [k, v] of Object.entries(params ?? {})) out = out.replace(`{${k}}`, String(v));
-  return out;
+const enStrings: Record<string, string> = {
+  'settings.planUsage.resetsIn': 'resets in {duration}',
+  'settings.planUsage.resetDone': 'reset',
+};
+
+function makeT(strings: Record<string, string>) {
+  return (key: string, params?: Record<string, unknown>): string => {
+    let out = strings[key] ?? key;
+    for (const [k, v] of Object.entries(params ?? {})) out = out.replace(`{${k}}`, String(v));
+    return out;
+  };
 }
+
+const t = makeT(zhStrings);
+const tEn = makeT(enStrings);
 
 function quota(partial: Partial<ManagedQuota>): ManagedQuota {
   return { usages: {}, extraUsage: null, ...partial };
@@ -110,12 +120,16 @@ describe('formatResetAt', () => {
     return new Date(NOW + ms).toISOString();
   }
 
-  it('formats the remaining time, omitting zero units and capping day-scale spans at two units', () => {
-    expect(formatResetAt(after((5 * 86400 + 12 * 3600 + 57 * 60) * 1000), t, 'zh')).toBe('5 天 12 小时后重置');
-    expect(formatResetAt(after((3 * 86400 + 5 * 60) * 1000), t, 'zh')).toBe('3 天 5 分钟后重置');
-    expect(formatResetAt(after((3 * 3600 + 8 * 60) * 1000), t, 'zh')).toBe('3 小时 8 分钟后重置');
+  it('formats the remaining time to minute precision without omitting zero units', () => {
+    expect(formatResetAt(after((3 * 86400 + 4 * 60) * 1000), t, 'zh')).toBe('3 天 0 小时 4 分钟后重置');
+    expect(formatResetAt(after((3 * 86400 + 4 * 60) * 1000), tEn, 'en')).toBe('resets in 3d 0h 4m');
+    expect(formatResetAt(after((1 * 86400 + 2 * 3600 + 10 * 60) * 1000), t, 'zh')).toBe('1 天 2 小时 10 分钟后重置');
+    expect(formatResetAt(after((1 * 86400 + 2 * 3600 + 10 * 60) * 1000), tEn, 'en')).toBe('resets in 1d 2h 10m');
+    expect(formatResetAt(after(4 * 3600 * 1000), t, 'zh')).toBe('4 小时 0 分钟后重置');
+    expect(formatResetAt(after(4 * 3600 * 1000), tEn, 'en')).toBe('resets in 4h 0m');
+    expect(formatResetAt(after((4 * 3600 + 32 * 60) * 1000), t, 'zh')).toBe('4 小时 32 分钟后重置');
     expect(formatResetAt(after(30 * 60 * 1000), t, 'zh')).toBe('30 分钟后重置');
-    expect(formatResetAt(after(45 * 1000), t, 'zh')).toBe('45 秒后重置');
+    expect(formatResetAt(after(45 * 1000), tEn, 'en')).toBe('resets in 45s');
   });
 
   it('reads an already-passed timestamp as reset', () => {

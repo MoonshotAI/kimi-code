@@ -1,5 +1,13 @@
 export interface FormatDurationOptions {
   secondsDisplay?: 'auto' | 'always';
+  precision?: 'second' | 'minute';
+  keepZeroUnits?: boolean;
+}
+
+interface DurationDisplayFlags {
+  hoursDisplay: 'auto' | 'always';
+  minutesDisplay: 'auto' | 'always';
+  secondsDisplay: 'auto' | 'always';
 }
 
 type DurationUnitKey = 'days' | 'hours' | 'minutes' | 'seconds';
@@ -28,14 +36,14 @@ function isChineseLocale(locale: string): boolean {
 function getDurationFormatter(
   locale: string,
   style: 'narrow' | 'short',
-  secondsDisplay: 'auto' | 'always',
+  display: DurationDisplayFlags,
 ): Intl.DurationFormat | null {
   if (typeof Intl.DurationFormat !== 'function') return null;
   const normalizedLocale = isChineseLocale(locale) ? 'zh-CN' : 'en-US';
-  const key = `${normalizedLocale}:${style}:${secondsDisplay}`;
+  const key = `${normalizedLocale}:${style}:${display.hoursDisplay}:${display.minutesDisplay}:${display.secondsDisplay}`;
   let formatter = durationFormatters.get(key);
   if (formatter === undefined) {
-    formatter = new Intl.DurationFormat(normalizedLocale, { style, secondsDisplay });
+    formatter = new Intl.DurationFormat(normalizedLocale, { style, ...display });
     durationFormatters.set(key, formatter);
   }
   return formatter;
@@ -64,14 +72,51 @@ function selectSubDayUnits(hours: number, minutes: number, seconds: number, seco
   return [];
 }
 
-function selectDurationUnits(totalSeconds: number, secondsDisplay: 'auto' | 'always'): SelectedDurationUnit[] {
+function selectMinutePrecisionUnits(
+  days: number,
+  hours: number,
+  minutes: number,
+  seconds: number,
+  keepZeroUnits: boolean,
+  secondsDisplay: 'auto' | 'always',
+): SelectedDurationUnit[] {
+  if (days > 0) {
+    return [
+      ['days', days],
+      ...(hours > 0 || keepZeroUnits ? [['hours', hours] as SelectedDurationUnit] : []),
+      ['minutes', minutes],
+    ];
+  }
+  if (hours > 0) {
+    return minutes > 0 || keepZeroUnits
+      ? [['hours', hours], ['minutes', minutes]]
+      : [['hours', hours]];
+  }
+  return selectSubDayUnits(0, minutes, seconds, secondsDisplay);
+}
+
+function selectDurationUnits(totalSeconds: number, options: FormatDurationOptions): SelectedDurationUnit[] {
   const days = Math.floor(totalSeconds / 86400);
   const hours = Math.floor((totalSeconds % 86400) / 3600);
   const minutes = Math.floor((totalSeconds % 3600) / 60);
   const seconds = totalSeconds % 60;
+  const secondsDisplay = options.secondsDisplay ?? 'auto';
+  const keepZeroUnits = options.keepZeroUnits === true;
+  if (options.precision === 'minute') {
+    return selectMinutePrecisionUnits(days, hours, minutes, seconds, keepZeroUnits, secondsDisplay);
+  }
   return days > 0
     ? selectDayScaleUnits(days, hours, minutes, seconds)
     : selectSubDayUnits(hours, minutes, seconds, secondsDisplay);
+}
+
+function resolveDisplayFlags(selected: SelectedDurationUnit[], totalSeconds: number, secondsDisplay: 'auto' | 'always'): DurationDisplayFlags {
+  const hasZero = (unit: DurationUnitKey): boolean => selected.some(([key, value]) => key === unit && value === 0);
+  return {
+    hoursDisplay: hasZero('hours') ? 'always' : 'auto',
+    minutesDisplay: hasZero('minutes') ? 'always' : 'auto',
+    secondsDisplay: hasZero('seconds') || (totalSeconds === 0 && secondsDisplay === 'always') ? 'always' : 'auto',
+  };
 }
 
 function isNumericPart(type: string): boolean {
@@ -95,11 +140,12 @@ export function formatDuration(ms: number, locale: string = 'en', options: Forma
   const safeMs = Number.isFinite(ms) ? Math.max(0, ms) : 0;
   const totalSeconds = Math.floor(safeMs / 1000);
   const secondsDisplay = options.secondsDisplay ?? 'auto';
-  const selected = selectDurationUnits(totalSeconds, secondsDisplay);
+  const selected = selectDurationUnits(totalSeconds, options);
   if (selected.length === 0) return '';
 
   const chinese = isChineseLocale(locale);
-  const formatter = getDurationFormatter(locale, chinese ? 'short' : 'narrow', totalSeconds === 0 ? secondsDisplay : 'auto');
+  const display = resolveDisplayFlags(selected, totalSeconds, secondsDisplay);
+  const formatter = getDurationFormatter(locale, chinese ? 'short' : 'narrow', display);
   if (formatter === null) {
     if (chinese) {
       return selected.map(([unit, value]) => `${value} ${FALLBACK_ZH_UNIT[unit]}`).join(' ');
