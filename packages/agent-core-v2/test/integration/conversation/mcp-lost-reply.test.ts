@@ -56,12 +56,11 @@ test.for([
   expect(server.requests.filter(r => r.rpcMethods.includes('initialize'))).toHaveLength(connection === 'open' ? 1 : 2);
   const replies = model.requests('main')[1]!.view.messages.filter(m => m.role === 'tool');
   expect(replies).toMatchObject([{ callId: 'append-1' }]);
-  if (reply !== 'ok') {
-    expect(replies[0]!.text).toMatch(/unknown/i);
-    expect(replies[0]!.text).toMatch(/duplicat/i);
-    expect(replies[0]!.text).not.toContain('receipt-');
-    expect(agent.contextData().history.filter(m => m.role === 'tool')).toMatchObject([{ isError: true }]);
-  } else {
-    expect(replies[0]!.text).toContain('receipt-1');
-  }
+  const expected = reply === 'ok'
+    ? { text: /receipt-1/, absent: /unknown|duplicat/i, failed: false }
+    : { text: /unknown.*may already.*duplicat/is, absent: /receipt-/, failed: true };
+  expect(replies[0]!.text).toMatch(expected.text);
+  expect(replies[0]!.text).not.toMatch(expected.absent);
+  const results = agent.contextData().history.filter(m => m.role === 'tool');
+  expect(results.map(result => Boolean(result.isError))).toEqual([expected.failed]);
 });

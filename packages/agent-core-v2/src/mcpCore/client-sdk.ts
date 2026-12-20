@@ -5,6 +5,8 @@ import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { isAbortError } from '#/_base/utils/abort';
 import { isMcpTransportFailure, McpToolOutcomeUnknownError } from './client-shared';
 
+const REQUEST_TIMEOUT_CODE: number = ErrorCode.RequestTimeout;
+
 export class McpSdkClient extends Client {
   override async callTool(
     ...[params, resultSchema, options]: Parameters<Client['callTool']>
@@ -21,7 +23,7 @@ export class McpSdkClient extends Client {
       if (sessionId && error instanceof StreamableHTTPError && error.code === 404) {
         throw new McpError(ErrorCode.ConnectionClosed, 'MCP session expired');
       }
-      const timedOut = error instanceof McpError && error.code === ErrorCode.RequestTimeout;
+      const timedOut = error instanceof McpError && error.code === REQUEST_TIMEOUT_CODE;
       if (error instanceof Error && (isMcpTransportFailure(error) || timedOut)) {
         throw new McpToolOutcomeUnknownError(error);
       }
