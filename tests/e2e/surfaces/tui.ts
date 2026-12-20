@@ -1092,6 +1092,33 @@ function panelCommandReadings(panel: ApprovalPanel): string[] {
   return lines.map((_, last) => lines.slice(0, last + 1).join(' '));
 }
 
+export function approvalScreenReader(columns: number, rows: number) {
+  if (!Object.values(TERMINAL_SIZES).some(size => size.columns === columns && size.rows === rows)) return undefined;
+  const terminal = new VirtualTerminal(columns, rows);
+  return async (output: string) => {
+    terminal.write(output);
+    await terminal.flush();
+    const view = terminal.getViewport().map(row => withoutScrollbar(row, columns));
+    const screen = screenOf(view, view);
+    const concealed = view.some((row, y) => {
+      if (!row.trim()) return false;
+      for (let x = 0; x < columns; x++) {
+        const cell = terminal.getCell(x, y);
+        if (cell.invisible && cell.chars.trim()) return true;
+      }
+      return false;
+    });
+    if (concealed) return undefined;
+    const panel = screen.input === 'approval' ? approvalPanel(screen) : undefined;
+    const commands = panel?.tool === 'Bash' ? panelCommandReadings(panel) : [];
+    const unique = panel?.rows.filter(row => row.trimStart().startsWith(COMMAND_PROMPT)).length === 1
+      && !panel.rows.some(row => row.trimStart().startsWith('· '));
+    const command = unique && commands.length === 1 && commands[0]?.trim() ? commands[0] : undefined;
+    const notices = screen.transcript.map(line => line.trim()).filter(line => /^(?:Approved(?: for session)?|Rejected|Cancelled): /.test(line));
+    return { command, notices, approval: screen.input === 'approval' };
+  };
+}
+
 function panelShows(panel: ApprovalPanel, { name, target }: ApprovalExpectation, workspace: string): boolean {
   if (panel.tool !== name) return false;
   if (name !== 'Bash') return panel.rows.some((row) => namesFile(row.trim(), target, workspace));

@@ -132,6 +132,10 @@ export function failureEvidence(record: RunRecord): FailureEvidence | undefined 
   const { action, index } = step;
   const progress = callSignal(record, step);
   if (progress) evidence.signals.push(progress);
+  const replay = record.tuiApproval;
+  if (action === 'approve' && replay?.step === index && record.case.surface === 'tui') {
+    evidence.signals.push(`TUI 录制中按 1 后第 ${replay.firstFrame} 帧出现与命令文字相符的批准行，末帧${replay.inLastFrame ? '仍可见' : '已不见'}`);
+  }
   const at = { ...evidence, step: index, action };
   if (action === 'launch') return { ...at, phase: 'launch' };
   if (action === 'closing') return { ...at, phase: record.closing?.ran ? 'closing' : 'unknown' };
