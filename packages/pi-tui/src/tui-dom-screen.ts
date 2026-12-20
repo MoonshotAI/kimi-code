@@ -184,8 +184,9 @@ export class TuiDomScreen extends AltScreenTuiBase {
 
 	constructor(terminal: Terminal, options: TuiDomScreenOptions = {}) {
 		super(terminal, undefined, undefined, options);
-		this.presenter = new FramePresenter(options.colorMode ?? getTerminalColorMode());
-		this.document = new TuiDocument({ requestRender: () => this.requestRender() });
+		const colorMode = options.colorMode ?? getTerminalColorMode();
+		this.presenter = new FramePresenter(colorMode);
+		this.document = new TuiDocument({ requestRender: () => this.requestRender(), colorMode });
 		this.onTerminalColorSchemeChange(() => this.queryDocumentColors());
 		this.selectionModel = new ElementSelectionModel(this.document, () => this.buffer);
 		this.textSelection = new TextSelection(this.selectionModel);

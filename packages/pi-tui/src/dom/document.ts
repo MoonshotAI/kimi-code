@@ -1,3 +1,4 @@
+import type { TerminalColorMode } from "../colors.ts";
 import type { TerminalColors } from "../terminal-colors.ts";
 import { isImageLine } from "../terminal-image.ts";
 import { SEGMENT_RESET } from "../tui.ts";
@@ -47,6 +48,7 @@ import { inDocumentFrame, TextSweep, textSweepSymbol, withTemporaryText } from "
 
 export interface DocumentHost {
 	requestRender(): void;
+	readonly colorMode?: TerminalColorMode;
 }
 
 export interface CursorPosition {
@@ -210,8 +212,10 @@ export function renderElementToAnsiLines(element: Element, width: number): strin
 	return withTemporaryText(() =>
 		withStandaloneLayout(element, columns, (rect) => {
 			const buffer = new CellBuffer(columns, rect.height);
-			const document = documents.get(rootOf(element));
+			const root = rootOf(element);
+			const document = documents.get(root);
 			if (document) buffer.colors = document[cellColorsSymbol];
+			const colorMode = hostOf(root)?.colorMode ?? "truecolor";
 			const area = { x: 0, y: 0, width: columns, height: rect.height };
 			const clip = intersect(rect, area);
 			const componentLines: ComponentLine[][] = [];
@@ -223,7 +227,7 @@ export function renderElementToAnsiLines(element: Element, width: number): strin
 				const lines = (componentLines[row] ??= []);
 				lines.splice(lines.findLastIndex((other) => other.boxStart <= column) + 1, 0, line);
 			}
-			return Array.from({ length: rect.height }, (_, y) => serializeRow(buffer, y, componentLines[y]));
+			return Array.from({ length: rect.height }, (_, y) => serializeRow(buffer, y, componentLines[y], colorMode));
 		}),
 	);
 }
@@ -261,17 +265,22 @@ function collectComponentLines(element: Element, rect: Rect, clip: Rect, bound: 
 	}
 }
 
-function serializeRow(buffer: CellBuffer, y: number, componentLines: readonly ComponentLine[] = []): string {
+function serializeRow(
+	buffer: CellBuffer,
+	y: number,
+	componentLines: readonly ComponentLine[] = [],
+	colorMode: TerminalColorMode = "truecolor",
+): string {
 	const shown = shownWidth(buffer, y);
 	let row = "";
 	let column = 0;
 	for (const [index, { line, lineWidth, boxStart, boxEnd }] of componentLines.entries()) {
-		row += serializeCells(buffer, y, column, boxStart) + line;
+		row += serializeCells(buffer, y, column, boxStart, colorMode) + line;
 		column = boxEnd;
 		const rowGoesOn = index < componentLines.length - 1 || shown > boxEnd;
 		if (rowGoesOn) row += " ".repeat(boxEnd - boxStart - lineWidth) + SEGMENT_RESET;
 	}
-	return row + serializeCells(buffer, y, column, shown);
+	return row + serializeCells(buffer, y, column, shown, colorMode);
 }
 
 /**

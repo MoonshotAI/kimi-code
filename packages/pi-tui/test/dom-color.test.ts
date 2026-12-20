@@ -7,6 +7,8 @@ import { paintDocument, renderElementToAnsiLines, setTerminalColors, TuiDocument
 import { Box } from "../src/dom/element.ts";
 import { layoutDocument } from "../src/dom/layout.ts";
 import { Span, TextBlock } from "../src/dom/text.ts";
+import { TuiDomScreen } from "../src/tui-dom-screen.ts";
+import { VirtualTerminal } from "./virtual-terminal.ts";
 
 const dark = new Theme({ text: rgbColor(224, 224, 224), accent: rgbColor(104, 168, 255), panel: rgbColor(30, 30, 30) });
 const light = new Theme({ text: rgbColor(26, 26, 26), accent: rgbColor(0, 90, 200), panel: rgbColor(250, 250, 250) });
@@ -86,6 +88,21 @@ describe("theme colors", () => {
 
 		block.remove();
 		assert.throws(() => renderElementToAnsiLines(block, 4), /No document theme to paint the color "accent" with/);
+	});
+
+	it("renders an element on a TuiDomScreen to lines with the screen's colorMode", () => {
+		const block = new TextBlock("ab");
+		block.style.color = themeColor("accent");
+		block.style.bold = true;
+		const noneScreen = new TuiDomScreen(new VirtualTerminal(4, 1), { colorMode: "none" });
+		noneScreen.document.theme = dark;
+		noneScreen.document.root.append(block);
+		assert.deepStrictEqual(renderElementToAnsiLines(block, 4), ["\x1b[1mab\x1b[0m"]);
+
+		const basicScreen = new TuiDomScreen(new VirtualTerminal(4, 1), { colorMode: "16color" });
+		basicScreen.document.theme = dark;
+		basicScreen.document.root.append(block);
+		assert.deepStrictEqual(renderElementToAnsiLines(block, 4), ["\x1b[1;96mab\x1b[0m"]);
 	});
 
 	it("copies and freezes the colors a theme is made with", () => {
