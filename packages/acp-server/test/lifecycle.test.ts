@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -148,6 +148,65 @@ describe('acp-server session lifecycle', () => {
       }
       await closing;
       expect(events).toEqual(['dispose started', 'dispose finished', 'close resolved']);
+    },
+    30_000,
+  );
+
+  it(
+    'session/new returns a structured storage.locked error when the project write lock is held and recovers after release',
+    async () => {
+      const c = await boot();
+      await writeFile(
+        join(homeDir!, 'projects.json'),
+        JSON.stringify({
+          schema_version: 2,
+          projects: {
+            wd_seed: {
+              root: '/tmp/acp-lifecycle-seed',
+              name: 'seed',
+              kind: 'implicit',
+              created_at: '2026-01-01T00:00:00.000Z',
+              last_opened_at: '2026-01-01T00:00:00.000Z',
+            },
+          },
+          deleted_project_ids: [],
+          idempotency_keys: {},
+        }),
+        'utf8',
+      );
+      const lockTarget = join(homeDir!, '.projects-write-lock');
+      await writeFile(lockTarget, '', 'utf8');
+      await mkdir(`${lockTarget}.lock`);
+      const heartbeat = setInterval(() => {
+        void utimes(`${lockTarget}.lock`, new Date(), new Date()).catch(() => undefined);
+      }, 250);
+      try {
+        expect(await c.send('session/list', {})).toEqual({ sessions: [], nextCursor: null });
+
+        const error = await c.send('session/new', { cwd: homeDir, mcpServers: [] }).then(
+          () => undefined,
+          (caught: unknown) => JSON.parse(caught instanceof Error ? caught.message : String(caught)) as Record<string, unknown>,
+        );
+        expect(error).toMatchObject({
+          code: -32603,
+          message: expect.stringContaining('timed out waiting for lock'),
+          data: {
+            code: 'storage.locked',
+            op: 'update',
+            path: lockTarget,
+            waitedMs: expect.any(Number),
+            retries: 120,
+            errno: 'ELOCKED',
+          },
+        });
+
+        await rm(`${lockTarget}.lock`, { recursive: true, force: true });
+        const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as { sessionId: string };
+        expect(created.sessionId).toMatch(/^session_/);
+      } finally {
+        clearInterval(heartbeat);
+        await rm(`${lockTarget}.lock`, { recursive: true, force: true });
+      }
     },
     30_000,
   );

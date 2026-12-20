@@ -538,19 +538,41 @@ function parseSetSessionModelParams(params: unknown): SetSessionModelParams {
   return { sessionId, modelId };
 }
 
+const ACP_INTERNAL_ERROR = -32603;
+
+async function withSessionErrorMapping<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (error instanceof RequestError || !isError2(error)) throw error;
+    throw new RequestError(ACP_INTERNAL_ERROR, error.message, {
+      code: error.code,
+      ...error.details,
+    });
+  }
+}
+
 export function createAcpAgentApp(getServer: () => AcpServer | Promise<AcpServer>): AgentApp {
   return agent({ name: 'kimi-code-acp' })
     .onRequest(methods.agent.initialize, async (ctx) => (await getServer()).initialize(ctx.params))
     .onRequest(methods.agent.authenticate, async (ctx) => (await getServer()).authenticate(ctx.params))
     .onRequest(methods.agent.logout, async (ctx) => (await getServer()).logout(ctx.params))
-    .onRequest(methods.agent.session.new, async (ctx) => (await getServer()).newSession(ctx.params))
-    .onRequest(methods.agent.session.load, async (ctx) => (await getServer()).loadSession(ctx.params))
-    .onRequest(methods.agent.session.resume, async (ctx) => (await getServer()).resumeSession(ctx.params))
-    .onRequest(methods.agent.session.list, async (ctx) => (await getServer()).listSessions(ctx.params))
+    .onRequest(methods.agent.session.new, (ctx) =>
+      withSessionErrorMapping(async () => (await getServer()).newSession(ctx.params)),
+    )
+    .onRequest(methods.agent.session.load, (ctx) =>
+      withSessionErrorMapping(async () => (await getServer()).loadSession(ctx.params)),
+    )
+    .onRequest(methods.agent.session.resume, (ctx) =>
+      withSessionErrorMapping(async () => (await getServer()).resumeSession(ctx.params)),
+    )
+    .onRequest(methods.agent.session.list, (ctx) =>
+      withSessionErrorMapping(async () => (await getServer()).listSessions(ctx.params)),
+    )
     .onRequest(methods.agent.session.close, async (ctx) => (await getServer()).closeSession(ctx.params))
     .onRequest(methods.agent.session.delete, async (ctx) => (await getServer()).deleteSession(ctx.params))
-    .onRequest(methods.agent.session.fork, async (ctx) =>
-      (await getServer()).unstable_forkSession(ctx.params),
+    .onRequest(methods.agent.session.fork, (ctx) =>
+      withSessionErrorMapping(async () => (await getServer()).unstable_forkSession(ctx.params)),
     )
     .onRequest(methods.agent.session.setMode, async (ctx) =>
       (await getServer()).setSessionMode(ctx.params),
