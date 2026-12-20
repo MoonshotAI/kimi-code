@@ -1,7 +1,7 @@
-const fs = require('node:fs');
-const { createRequire } = require('node:module');
-const { createHash } = require('node:crypto');
-const { pathToFileURL } = require('node:url');
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import { createHash } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
 const root = process.cwd();
 const [,, mode, arg] = process.argv;
 const read = file => fs.readFileSync(file, 'utf8');
@@ -46,7 +46,7 @@ async function main() {
     visit(file);
   }
   if (mode === 'inventory') return emit(points);
-  const selected = candidates.sort((a,b)=>a.key.localeCompare(b.key)).slice(0,48);
+  const selected = candidates.toSorted((a,b)=>a.key.localeCompare(b.key)).slice(0,48);
   const files = new Map();
   selected.forEach(({path,pos},i)=>{
     if (!files.has(path)) files.set(path,[]);
@@ -54,7 +54,7 @@ async function main() {
   });
   for (const [path,rows] of files) {
     let text = read(path);
-    for (const {pos,i} of rows.sort((a,b)=>b.pos-a.pos)) {
+    for (const {pos,i} of rows.toSorted((a,b)=>b.pos-a.pos)) {
       const marker = "globalThis.process.getBuiltinModule('fs').appendFileSync("+JSON.stringify(arg)+",'"+i+",'); ";
       text = text.slice(0,pos)+marker+text.slice(pos);
     }
@@ -62,4 +62,4 @@ async function main() {
   }
   emit(selected.map(({path,line})=>[path,line]));
 }
-main().catch(error=>{console.error(error); process.exitCode=1;});
+await main();

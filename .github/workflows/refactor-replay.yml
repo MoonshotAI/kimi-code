@@ -67,17 +67,9 @@ jobs:
         run: pnpm install --frozen-lockfile
         env:
           KIMI_SKIP_DESKTOP_PTY_REBUILD: '1'
-      - name: Check the merged unit case independently before any tree switch
-        if: matrix.sample.pr == 6644
-        working-directory: code
-        run: python3 ../pilot/.github/refactor-observer/observe.py preflight
       - name: Measure frozen checks and changed statements
         working-directory: code
         run: python3 ../pilot/.github/refactor-observer/observe.py measure
-      - name: Recheck a mapping discrepancy separately
-        if: matrix.sample.pr == 6656
-        working-directory: code
-        run: python3 ../pilot/.github/refactor-observer/observe.py spot
       - name: Report observations
         if: always()
         run: |

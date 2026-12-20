@@ -61,7 +61,7 @@ def plan():
 
 
 def node(mode, path='', data=None):
-    result = subprocess.check_output(['node',HERE/'lines.cjs',mode,str(path)],
+    result = subprocess.check_output(['node',HERE/'lines.mjs',mode,str(path)],
                                      input=json.dumps(data),text=True)
     return json.loads(result)
 
@@ -204,7 +204,6 @@ def run(info, layer, key, coverage=False):
         result['failedAssertions'] = [{'line':int(location[1]) if (location:=re.search(r'\.test\.ts:(\d+):',str(lines))) else None,
                                       'type':'assertion' if 'AssertionError' in str(lines) else 'type' if 'TypeError' in str(lines) else 'other'}
                                      for lines in errors]
-        result['missingQueuedPrompts'] = sum('queuedPrompts is not a function' in str(lines) for lines in errors)
     if cov:
         if layer=='unit':
             by_line = {}
@@ -247,20 +246,9 @@ def reuse_allowed(info, layer):
     return True
 
 
-def preflight(sample):
-    info = prepare(sample)
-    git('diff','--quiet','HEAD')
-    run(info,'unit','Cfresh')
-    OUT.rename(TEMP/'preflight.json')
-
-
 def measure(sample):
     start = monotonic()
     info = prepare(sample)
-    if (TEMP/'preflight.json').exists():
-        fresh = read(TEMP/'preflight.json')
-        check(fresh['sample']==sample,'preflight mismatch')
-        info['runs'] = fresh['runs']
     for stage in 'ABC':
         info[stage+'Tree'] = checkout(info,stage)
         if stage=='B':
@@ -304,31 +292,6 @@ def calibrate():
     save(info)
 
 
-def spot():
-    # Recheck a discrepancy from the previous run with V8 and two markers together.
-    info = read(OUT)
-    check(info['BTree']==checkout(info,'B'),'wrong frozen tree')
-    path = 'packages/acp-server/src/acp-terminal/acpTerminalRunner.ts'
-    check('const previous = this.previous;' in Path(path).read_text().splitlines()[168]
-          and 'if (overlap.length' in Path(path).read_text().splitlines()[178], 'probe locations changed')
-    for layer in info['layers']:
-        marker = TEMP/(layer+'.spot')
-        try:
-            sites = node('mark', marker, {path:[169,179]})
-            check(len(sites)==2,'unsupported marker locations')
-            run(info,layer,'spot',coverage=True)
-            hits = marker.read_text().strip(',').split(',')
-            info['runs'][layer]['spotCounts'] = {str(n):hits.count(str(i)) for i,(_,n) in enumerate(sites)}
-            save(info)
-        finally:
-            git('restore','--worktree','--',*PRODUCT)
-    checkout(info,'C')
-
-
-def same(a,b):
-    return all(a[k]==b[k] for k in ('status','loads','exit'))
-
-
 def metrics(data):
     a,b,c = [data[k] for k in 'ABC']
     old = {k for k,v in a['status'].items() if v=='passed'}
@@ -363,10 +326,25 @@ def summary():
         check(data['A']['exit']==0, 'baseline failed')
         note(f"\n**{layer}** · parent passes {old}, frozen passes {passed}, failed {failed}, blocked {loads}. "
              f"Changed TS statements B / C: {reach}. C: {provenance}.")
+        skips = sum(v=='skipped' for v in data['A']['status'].values())
+        current = data['C']
+        note(f"Parent skipped {skips}. C passes {sum(v=='passed' for v in current['status'].values())}, "
+             f"failed {sum(v in ('failed','timedOut') for v in current['status'].values())}, "
+             f"skipped {sum(v=='skipped' for v in current['status'].values())}, blocked files {len(current['loads'])}.")
+        if current['exit'] or data['B']['exit']:
+            note('Incomplete or failing suite. Reach includes execution before failures. Check the baseline and failure cause.')
+        if current.get('reused'):
+            note('No independent C comparison. The same result is shown twice by construction.')
+        else:
+            for path,b in data['B'].get('coverage',{}).items():
+                lines = [n for n,x,y in zip(info['points'][path], b, current['coverage'][path]) if x=='0' and y=='+']
+                if lines:
+                    note(f"- `{path}` · {len(lines)} C-only candidates · first lines {lines[:10]}")
         if any(data[s]['warning'] for s in 'ABC'):
             note('Worker teardown warning. Review results separately.')
         if data['B']['loads']:
             note(f"Blocked files: {len(data['B']['loads'])}. No assertion result for their cases.")
+    note('Line hits may be approximate and do not establish assertions or protection.')
     note(f"\nTimed seconds: {info['seconds']}. See the artifact for identities, skipped cases and line-level data.")
 
 
@@ -378,13 +356,9 @@ if __name__=='__main__':
         except Exception:
             note('Selection incomplete. No test or coverage result.')
             raise
-    elif task=='preflight':
-        preflight(json.loads(os.environ['SAMPLE']))
     elif task=='measure':
         measure(json.loads(os.environ['SAMPLE']))
     elif task=='calibrate':
         calibrate()
-    elif task=='spot':
-        spot()
     elif task=='summary':
         summary()
