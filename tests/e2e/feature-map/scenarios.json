@@ -34,6 +34,7 @@
     {"file": "browser/the-user-leaves-an-edited-page-for-the-agent-and-going-back-finishes.spec.ts", "features": ["95"]},
     {"file": "browser/user-answers-a-page-dialog-the-agent-waits-on-and-the-agent-learns-it.spec.ts", "features": ["95"]},
     {"file": "cache/adding-a-workspace-directory-keeps-the-prefix.spec.ts", "features": ["T21", "T65"]},
+    {"file": "cache/agents-md-written-mid-session-keeps-the-prefix.spec.ts", "features": ["123", "A31", "G32", "T65"]},
     {"file": "cache/automatic-compaction-keeps-the-prefix.spec.ts", "features": ["122", "123", "A30", "A31", "G15", "L01", "T64", "T65"]},
     {"file": "cache/date-change-keeps-the-prefix.spec.ts", "features": ["123", "A31", "T65"]},
     {"file": "cache/editor-mcp-server-on-session-load-keeps-the-prefix.spec.ts", "features": ["A01", "A02", "A31", "A32"]},

@@ -54,6 +54,7 @@
 | `retry-after-a-finished-turn-keeps-the-prefix` | D6 | 回合结束后模型服务失败一次、产品重试，前缀不变 | #5526 |
 | `subagent-requests-extend-each-other` | D7 | 子 agent 的每一步延续它自己的上一次请求，主 agent 前后也延续 | #5553 |
 | `side-question-keeps-the-prefix` | D9 | `/btw` 问个旁支问题再回来，主对话前缀不变，旁支请求复用这个前缀 | #5578 |
+| `agents-md-written-mid-session-keeps-the-prefix` | E1 | 关闭监听后新增项目 `AGENTS.md`，重启后的首次请求提醒模型一次，后续不重复，四轮仍延续原前缀 | #6616（补 #5573 的恢复检查） |
 | `files-changed-outside-the-product-keep-the-prefix` | E2 | 两个回合之间用户在产品外改、加文件，前缀不变 | #5526 |
 | `git-branch-switch-keeps-the-prefix` | E3 | 两个回合之间在终端里切 git 分支，前缀不变 | #5578 |
 | `trusting-a-new-folder-keeps-the-prefix` | E4 | 信任新文件夹后，多个回合和重启都在一个前缀上（TUI、Desktop、Web） | #5526 |
