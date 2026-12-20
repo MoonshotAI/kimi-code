@@ -5,7 +5,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { PerfReport } from '../../../../../tests/scenarios/support/perf-metrics';
 import { median } from '../../../../../tests/scenarios/support/perf-stats';
 
-import { compare, orders, type Limit, type Side } from './compare';
+import { checkBudget, compare, orders, type Limit, type Side } from './compare';
 import { current } from './fixture';
 
 interface Sample {
@@ -32,51 +32,9 @@ async function fingerprint(entry: string, surface: string) {
   return hash.digest('hex');
 }
 
-export async function budgeted(name: string, limits: Readonly<Record<string, number>>, measure: (entry: string) => Promise<Sample>) {
-  const entry = process.env['PERF_CANDIDATE_ENTRY'] ?? current;
-  const surface = process.env['PERF_SURFACE'] ?? 'web';
-  const candidate = await fingerprint(entry, surface);
-  const mode = process.env['PERF_MODE'] ?? 'compare';
-  if (mode === 'smoke') {
-    if (process.env['CI']) throw new Error('A local smoke sample cannot stand in for a CI measurement');
-    const sample = await measure(entry);
-    process.stdout.write(`Smoke only: ${name} ${JSON.stringify(sample.durations)}\n`);
-    await save(`${name}-smoke`, sample);
-    return;
-  }
-  if (mode !== 'compare' && mode !== 'self') throw new Error(`Unknown PERF_MODE: ${mode}`);
-  const labels = { mode: 'budget', profile: process.env['PERF_PROFILE'] ?? 'local', surface, candidate, samples: String(orders.length) };
-  const identity = { name, labels, commit: process.env['GITHUB_SHA'], run: process.env['GITHUB_RUN_ID'], attempt: process.env['GITHUB_RUN_ATTEMPT'], node: process.version, platform: process.platform };
-  const samples: Sample[] = [];
-  for (const index of orders.keys()) {
-    const file = `${name}-${index}-candidate`;
-    await save(file, { ...identity, index, status: 'started' });
-    const sample = await measure(entry);
-    await save(file, { ...identity, index, status: 'measured', sample });
-    process.stdout.write(`${name} ${index + 1} candidate ${JSON.stringify(sample.durations)}\n`);
-    samples.push(sample);
-  }
-  const metrics = new PerfReport(`interaction-${name}`);
-  const results = Object.entries(limits).map(([key, limit]) => {
-    const values = samples.map(sample => sample.durations[key]!);
-    if (!values.every(value => Number.isFinite(value) && value > 0)) throw new Error(`Invalid ${name}.${key} measurement`);
-    const value = median(values);
-    const over = values.filter(ms => ms >= limit).length;
-    const stalls = values.filter(ms => ms >= 1_000).length;
-    const metric = `interaction.${name}.${key}`;
-    metrics.add({ name: metric, kind: 'wallclock', unit: 'ms', value, baseline: limit, labels });
-    metrics.add({ name: `${metric}.over`, kind: 'count', unit: 'samples', value: over, labels });
-    metrics.add({ name: `${metric}.stalls`, kind: 'count', unit: 'samples', value: stalls, labels });
-    return { key, limit, values, value, over, stalls };
-  });
-  await save(name, { ...identity, results });
-  await metrics.write();
-  const failed = results.filter(row => row.over >= 3);
-  if (failed.length) throw new Error(`${name} exceeded the recovery budget: ${JSON.stringify(failed)}`);
-}
+type Measure = (entry: string, side: Side) => Promise<Sample>;
 
-export async function paired(name: string, limits: Readonly<Record<string, Limit>>, measure: (entry: string, side: Side) => Promise<Sample>) {
-  const reference = process.env['PERF_REFERENCE_ENTRY'];
+async function collect(name: string, keys: readonly string[], measure: Measure, kind: 'pairs' | 'budget') {
   const candidate = process.env['PERF_CANDIDATE_ENTRY'] ?? current;
   const mode = process.env['PERF_MODE'] ?? 'compare';
   if (mode === 'smoke') {
@@ -87,20 +45,28 @@ export async function paired(name: string, limits: Readonly<Record<string, Limit
     return;
   }
   if (mode !== 'compare' && mode !== 'self') throw new Error(`Unknown PERF_MODE: ${mode}`);
-  if (mode === 'compare' && !reference) throw new Error('Set PERF_REFERENCE_ENTRY or explicitly choose PERF_MODE=self');
-  const entries = { reference: mode === 'self' ? candidate : reference!, candidate };
+  const reference = kind === 'budget' ? undefined : mode === 'self' ? candidate : process.env['PERF_REFERENCE_ENTRY'];
+  if (kind === 'pairs' && !reference) throw new Error('Set PERF_REFERENCE_ENTRY or explicitly choose PERF_MODE=self');
+  const entries = { reference, candidate };
   const surface = ['terminal', 'editor', 'long'].includes(name) ? name : process.env['PERF_SURFACE'] ?? 'web';
-  const [baseHash, headHash] = await Promise.all([fingerprint(entries.reference, surface), fingerprint(candidate, surface)]);
-  const hashes = { reference: baseHash, candidate: headHash };
+  const [headHash, baseHash] = await Promise.all([
+    fingerprint(candidate, surface),
+    reference && fingerprint(reference, surface),
+  ]);
+  const hashes = { candidate: headHash, ...(baseHash && { reference: baseHash }) };
   const identity = { hashes, surface, name, commit: process.env['GITHUB_SHA'], run: process.env['GITHUB_RUN_ID'], attempt: process.env['GITHUB_RUN_ATTEMPT'], node: process.version, platform: process.platform };
-  const metrics = new PerfReport(`interaction-${name}`);
+  const labels: Record<string, string> = {
+    profile: process.env['PERF_PROFILE'] ?? 'local', surface, rule: '1', candidate: headHash,
+    ...(baseHash ? { mode, reference: baseHash, pairs: String(orders.length) } : { mode: 'budget', samples: String(orders.length) }),
+  };
   const measurements = { reference: [] as Sample[], candidate: [] as Sample[] };
-  const keys = Object.keys(limits);
   for (const [index, order] of orders.entries()) {
     for (const side of order) {
+      const entry = entries[side];
+      if (entry === undefined) continue;
       const file = `${name}-${index}-${side}`;
       await save(file, { ...identity, index, side, status: 'started' });
-      const sample = await measure(entries[side], side);
+      const sample = await measure(entry, side);
       await save(file, { ...identity, index, side, status: 'measured', sample });
       process.stdout.write(`${name} ${index + 1} ${side} ${JSON.stringify(sample.durations)}\n`);
       for (const key of keys) {
@@ -110,13 +76,35 @@ export async function paired(name: string, limits: Readonly<Record<string, Limit
       measurements[side].push(sample);
     }
   }
+  return { identity, labels, measurements, metrics: new PerfReport(`interaction-${name}`) };
+}
+
+export async function budgeted(name: string, limits: Readonly<Record<string, number>>, measure: (entry: string) => Promise<Sample>) {
+  const series = await collect(name, Object.keys(limits), measure, 'budget');
+  if (!series) return;
+  const { identity, labels, measurements, metrics } = series;
+  const results = Object.entries(limits).map(([key, limit]) => {
+    const values = measurements.candidate.map(sample => sample.durations[key]!);
+    const { value, over, stalls, exceeded } = checkBudget(values, limit);
+    const metric = `interaction.${name}.${key}`;
+    metrics.add({ name: metric, kind: 'wallclock', unit: 'ms', value, baseline: limit, labels });
+    metrics.add({ name: `${metric}.over`, kind: 'count', unit: 'samples', value: over, labels });
+    metrics.add({ name: `${metric}.stalls`, kind: 'count', unit: 'samples', value: stalls, labels });
+    return { key, limit, values, value, over, stalls, exceeded };
+  });
+  await save(name, { ...identity, mode: labels['mode'], labels, results });
+  await metrics.write();
+  const failed = results.filter(row => row.exceeded);
+  if (failed.length) throw new Error(`${name} exceeded the recovery budget: ${JSON.stringify(failed)}`);
+}
+
+export async function paired(name: string, limits: Readonly<Record<string, Limit>>, measure: Measure) {
+  const keys = Object.keys(limits);
+  const series = await collect(name, keys, measure, 'pairs');
+  if (!series) return;
+  const { identity, labels, measurements, metrics } = series;
   const results = [];
   const alerts = [];
-  const labels = {
-    mode, reference: hashes.reference, candidate: hashes.candidate,
-    profile: process.env['PERF_PROFILE'] ?? 'local', surface,
-    rule: '1', pairs: String(orders.length),
-  };
   for (const key of keys) {
     const pairs = measurements.candidate.map((sample, i) => ({
       reference: measurements.reference[i]!.durations[key]!,
@@ -146,7 +134,7 @@ export async function paired(name: string, limits: Readonly<Record<string, Limit
       kind: 'count', unit: counter.split('_').at(-1)!, labels,
     });
   }
-  await save(name, { ...identity, mode, results, labels });
+  await save(name, { ...identity, mode: labels['mode'], results, labels });
   await metrics.write();
   if (alerts.length) throw new Error(`Possible slowdown in ${name}: ${alerts.join(', ')}. Repeat on a clean runner.`);
 }

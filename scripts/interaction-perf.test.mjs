@@ -56,6 +56,12 @@ await test('requires unskipped results and current measurements even for a succe
   labels.samples = '3';
   assert.throws(verify, /worktree/);
   labels.samples = '4';
+  worktree[0].value = 500;
+  assert.throws(verify, /worktree.echo/);
+  worktree[0].value = 90;
+  worktree[2].value = 1;
+  assert.throws(verify, /worktree.echo/);
+  worktree[2].value = 0;
   worktree[1].value = 3;
   assert.throws(verify, /worktree.echo/);
   worktree[1].value = 0;

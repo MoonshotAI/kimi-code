@@ -41,6 +41,19 @@ export function interactionJobs(day, selection = 'scheduled') {
   });
 }
 
+function validBudget(profile, timing, over, stalls, limit) {
+  const surface = profile === 'desktop' ? 'desktop' : 'web';
+  const samples = [timing, over, stalls];
+  if (samples.some(item => !item || !Number.isFinite(item.value) || item.labels.mode !== 'budget' ||
+    item.labels.profile !== profile || item.labels.samples !== '4' || item.labels.surface !== surface ||
+    !item.labels.candidate || item.labels.candidate !== timing.labels.candidate)) return false;
+  if (timing.kind !== 'wallclock' || timing.unit !== 'ms' || timing.value <= 0 || timing.baseline !== limit) return false;
+  if ([over, stalls].some(item => item.kind !== 'count' || item.unit !== 'samples' ||
+    !Number.isInteger(item.value) || item.value < 0 || item.value > 4)) return false;
+  if (over.value < 2 && timing.value >= limit) return false;
+  return over.value < 3 && (limit === 1000 ? stalls.value === over.value : stalls.value <= over.value);
+}
+
 export function checkMeasurements(profile, commit, results, metrics, platform = process.platform) {
   const [{ files }] = interactionJobs(0, profile);
   if (!commit || results.suite !== 'perf' || results.platform !== platform || results.status !== 'passed') throw new Error('Missing or unsuccessful performance results');
@@ -80,13 +93,7 @@ export function checkMeasurements(profile, commit, results, metrics, platform = 
       if (name === 'worktree') {
         const over = find('.over');
         const limit = worktreeLimits[indicator];
-        if ([timing, over, stalls].some(item => !item || !Number.isFinite(item.value) ||
-          item.labels.mode !== 'budget' || item.labels.profile !== profile || item.labels.samples !== '4' ||
-          item.labels.surface !== (profile === 'desktop' ? 'desktop' : 'web') ||
-          !item.labels.candidate || item.labels.candidate !== timing.labels.candidate) ||
-          timing.kind !== 'wallclock' || timing.unit !== 'ms' || timing.value <= 0 || timing.baseline !== limit ||
-          [over, stalls].some(item => item.kind !== 'count' || item.unit !== 'samples' || !Number.isInteger(item.value) || item.value < 0) ||
-          over.value >= 3 || stalls.value > over.value || (limit === 1000 && stalls.value !== over.value)) {
+        if (!validBudget(profile, timing, over, stalls, limit)) {
           problems.push(metric);
           continue;
         }
@@ -147,7 +154,10 @@ export function interactionSummary(metrics, problems = []) {
       if (metric.value >= 3) row.suspects.push(name);
     }
     if (metric.name.endsWith('.stalls') && metric.value > 0) row.pauses.push(`${name} ${metric.value}/4`);
-    if (metric.name.endsWith('.over')) row.budgets.push(`${name} ${metric.value}/4`);
+    if (metric.name.endsWith('.over')) {
+      const key = name.split('.').at(-1);
+      row.budgets.push(`${name} ${metric.value}/4 (≥ ${worktreeLimits[key]} ms)`);
+    }
     if (metric.name === 'interaction.cost.bytes') row.costs++;
     rows.set(profile, row);
   }

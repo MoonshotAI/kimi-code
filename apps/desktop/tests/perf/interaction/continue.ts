@@ -35,7 +35,8 @@ export async function continueInSession(page: Page, session: Session, id: string
   expect(requests.every(row => row.state === 'finished')).toBe(true);
   expect(page.url()).toContain(id);
   expect((await input(page).innerText()).trim()).toBe('');
-  expect(await page.locator('[data-worktree-invalid]').isVisible()).toBe(false);
+  expect(await page.locator('[data-worktree-invalid]:visible').count()).toBe(0);
+  expect(requests[0]!.receivedAt).toBeGreaterThanOrEqual(sent);
   return {
     requests,
     durations: { echo: echoed - ready, dispatch: requests[0]!.receivedAt - ready },

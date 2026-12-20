@@ -29,6 +29,8 @@ async function missingCheckout(session: Session) {
   const get = () => server.rest.get<Checkout>(`/api/v1/sessions/${id}`);
   await expect.poll(async () => (await get()).worktree.setup.status).toBe('ready');
   const { path, branch } = (await get()).worktree;
+  expect(branch).toBeTruthy();
+  expect(branch).not.toBe('main');
   await writeFile(join(path, filename), inventory + '\n');
   await runGit(path, ['add', filename]);
   await runGit(path, ['commit', '-qm', 'Save inventory']);
@@ -49,13 +51,16 @@ async function recreate(page: Page, session: Session, id: string) {
     let release!: () => void;
     const hold = new Promise<void>(resolve => { release = resolve; });
     let received = false;
-    window.fetch = async (...args) => {
-      const response = await original(...args);
-      if (response.url.endsWith(path)) {
+    window.fetch = (...args) => {
+      const resource = args[0];
+      const url = resource instanceof Request ? resource.url : String(resource);
+      const pending = original(...args);
+      if (!url.endsWith(path)) return pending;
+      return pending.then(async response => {
         received = true;
         await hold;
-      }
-      return response;
+        return response;
+      });
     };
     return {
       held: () => received,
@@ -79,8 +84,7 @@ async function recreate(page: Page, session: Session, id: string) {
     await page.waitForFunction(g => g.held(), gate);
     await page.locator('[data-worktree-invalid]').waitFor({ state: 'hidden' });
     await input(page).waitFor();
-    const released = performance.now();
-    return { ready: signal.at, released, response, started: signal.checkout.worktree.setup.started_at };
+    return { ready: signal.at, released: performance.now(), response, started: signal.checkout.worktree.setup.started_at };
   } finally {
     await gate.evaluate(g => g.release());
     await gate.dispose();
@@ -98,7 +102,10 @@ async function measure(entry: string) {
       model.script(read(filename), say(answer));
       const { ready, released, response, started } = await recreate(page, session, id);
       const sample = await continueInSession(page, session, id, ready, 'check inventory.txt', answer);
-      const body = await response.json() as { data: Checkout };
+      const body = await response.json() as { code: number; data: Checkout };
+      expect(response.ok()).toBe(true);
+      expect(body.code).toBe(0);
+      expect(started).toBeTruthy();
       expect(body.data.id).toBe(id);
       expect(body.data.worktree.setup).toMatchObject({ status: 'running', purpose: 'recreate', started_at: started });
       expect(sample.requests).toHaveLength(2);
