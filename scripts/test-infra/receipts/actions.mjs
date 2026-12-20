@@ -152,6 +152,18 @@ export function accept(w, receipt, label, artifact) {
   return { ...receipt, slot };
 }
 
+export function checkUnitAttempts(w, receipts) {
+  const jobs = w.jobs.filter(j => j.assigned && j.status !== 'skipped');
+  for (const row of receipts) {
+    if (row.slot.attempt <= 1) continue;
+    const job = jobs.find(j => j.id === row.slot.job);
+    const first = jobs.find(j => j.name === job.name);
+    if (first.attempt >= job.attempt || receipts.some(r => r.slot.job === first.id && r.slot.source === row.slot.source)) continue;
+    row.slot.missingFirst = first.attempt;
+    row.issues.push('missing-first-attempt');
+  }
+}
+
 function bindCatalog(w, catalogs, attempt) {
   const matches = w.jobs.filter(j => j.attempt === attempt && j.name === 'Build (optional)' && j.status === 'success');
   if (matches.length !== 1) throw new Error('Unbound catalog job');
@@ -221,6 +233,7 @@ export function collect(w, context, faults, load = download) {
     }
   }
   if (w.kind === 'E2E') checkReports(w, index.reports, receipts, faults);
+  if (w.kind === 'CI') checkUnitAttempts(w, receipts);
   return receipts;
 }
 

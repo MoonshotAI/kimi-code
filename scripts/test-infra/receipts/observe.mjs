@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-import { accept, collect, inspectRun, listRuns, parentIndex, preview, query, recent, withArchive } from './actions.mjs';
+import { accept, checkUnitAttempts, collect, inspectRun, listRuns, parentIndex, preview, query, recent, withArchive } from './actions.mjs';
 import { revisions } from './changes.mjs';
 import { expectedTree } from './freeze.mjs';
 import { git, read } from './inventory.mjs';
@@ -280,6 +280,7 @@ export function readPriorityRun(w, queue, faults, archive = withArchive, tree = 
       faults.push(w.id + '/' + j.id + ':missing-priority');
     }
   }
+  checkUnitAttempts(w, receipts);
   return receipts;
 }
 

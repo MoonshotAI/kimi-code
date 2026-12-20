@@ -201,9 +201,15 @@ export function reconcile(index, queue, receipts, issues = [], unitOS = 'linux')
       const tag = key(...root, stage);
       if (!loaded.has(tag)) loaded.set(tag, new Map());
       const history = loaded.get(tag);
+      if (slot.missingFirst) {
+        const first = key(run, slot.missingFirst);
+        if (!history.has(first)) history.set(first, { run, attempt: slot.missingFirst, source, status: 'missing' });
+      }
       const id = key(run, attempt);
       const previous = history.get(id);
-      if (!previous || state === 'blocked' || previous.status === 'skipped') history.set(id, { run, attempt, source, status: state });
+      const executed = previous?.executed || row.tests.some(([, result, , , retry]) => !retry && ran(result));
+      const status = !previous || state === 'blocked' || previous.status === 'skipped' ? state : previous.status;
+      history.set(id, { run, attempt, source, status, executed });
       if (!modules.has(key(...root))) modules.set(key(...root), new Map());
       const ids = modules.get(key(...root));
       for (const [hash, status, line, column, retry] of row.tests) {
@@ -226,6 +232,8 @@ export function reconcile(index, queue, receipts, issues = [], unitOS = 'linux')
   let extra = missing.size;
   let unpaired = 0;
   const unitFiles = { A: 0, B: 0, C: 0 };
+  const executedFiles = { A: 0, B: 0, C: 0 };
+  const loadedWithoutExecution = [];
   function compare(root, id, kind, tier, candidate) {
     const group = groups[kind] ??= { A: counts(), B: counts(), C: counts(), oldPassed: 0, retained: 0, broken: 0, inconclusive: 0 };
     const item = { key: [...root, id], tier };
@@ -280,10 +288,14 @@ export function reconcile(index, queue, receipts, issues = [], unitOS = 'linux')
       const oldIds = [...(ids ?? [])].filter(([, stages]) => stages.has('A'));
       if (oldIds.length) extra += ids.size - oldIds.length;
       else unpaired += ids?.size ?? 0;
-      const loadedOn = stage => loaded.get(key(...root, stage))?.values().next().value?.status === 'loaded';
-      if (loadedOn('A')) unitFiles.A++;
-      if (loadedOn('B') || (canReuse && !loaded.has(key(...root, 'B')) && loadedOn('C'))) unitFiles.B++;
-      if (loadedOn('C')) unitFiles.C++;
+      for (const stage of ['A', 'B', 'C']) {
+        const history = loaded.get(key(...root, stage)) ?? (stage === 'B' && canReuse ? loaded.get(key(...root, 'C')) : undefined);
+        const first = history?.values().next().value;
+        if (first?.status !== 'loaded') continue;
+        unitFiles[stage]++;
+        if (first.executed) executedFiles[stage]++;
+        else loadedWithoutExecution.push({ stage, key: root });
+      }
       const tier = unitLevels.get(key(project, file));
       if (!oldIds.length) compare(root, null, runner + '-modules', tier);
       for (const [id] of oldIds) {
@@ -296,7 +308,7 @@ export function reconcile(index, queue, receipts, issues = [], unitOS = 'linux')
   const complete = !empty && !extra && !faults.length && !findings.length && Object.keys(groups).length > 0;
   const additional = { currentModules: otherModules.size, currentCases: otherCases.size, currentScenes: otherScenes.size };
   return { status: empty ? queue.status : complete ? 'passed' : 'review', canReuse, reuseE2E, reused, extra, candidates,
-    unpaired, unitFiles, additional, outside, groups, priority, faults, findings };
+    unpaired, unitFiles, executedFiles, loadedWithoutExecution, additional, outside, groups, priority, faults, findings };
 }
 
 function changedResults(findings) {
@@ -344,7 +356,8 @@ export function summary(queue, audit) {
     'A 为父版，B 为新实现加旧测试，C 为当前套件。首轮计数，重跑另存。缺少 A 用例时按模块单列。',
     '', ...changedResults(audit.findings),
     '已加载旧单测项目文件 A / B / C 为 ' + [audit.unitFiles.A, audit.unitFiles.B, audit.unitFiles.C].join(' / ')
-      + '。缺 A 无法配对 ' + audit.unpaired + ' 项。加载本身不算用例执行通过。', '',
+      + '，其中首轮至少一条通过或失败的文件为 ' + [audit.executedFiles.A, audit.executedFiles.B, audit.executedFiles.C].join(' / ')
+      + '。仅加载而无执行证据的文件见 loadedWithoutExecution。缺 A 无法配对 ' + audit.unpaired + ' 项。', '',
     '| 可核对身份 | B 首批执行 / 应有 | B 后续执行 / 应有 | 首批外 A 通过而 B 失败 | 首批外 C 失败 |',
     '|---|---|---|---|---|', ...order, '',
     '单测用例分母来自 A，E2E 分母来自父版目录。没有回执的部分不能推断是否漏掉失败。旧测试通过不能证明还会拦住原缺陷。', '',

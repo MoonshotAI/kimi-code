@@ -327,6 +327,31 @@ await test('rechecks PR preview artifacts against the event, assigned job, froze
   assert.deepEqual(lost, ['47/44:missing-priority']);
 });
 
+await test('keeps a missing first unit report open even when a later shard reports success', () => {
+  const header = { schema: 1, platform: 'linux', stage: 'C', tree: 'unit-tree', commit: event.checkout,
+    runner: 'vitest', run: '341', source: 'receipts-vitest-1' };
+  const input = { stage: 'C', index, commit: event.checkout, tree: header.tree };
+  const jobs = [1, 2].map(attempt => ({ name: 'test (1)', attempt, assigned: true, id: 70 + attempt,
+    status: attempt === 1 ? 'failure' : 'success' }));
+  function readAttempts(attempts) {
+    const artifacts = attempts.map(n => ({ id: n, name: 'receipts-' + n + '-vitest-1' }));
+    const run = { id: 341, kind: 'CI', sha: event.head, created: '2026-02-01T00:00:00Z', jobs, artifacts };
+    const rows = collect(run, input, [], a => [{ ...header, attempt: a.id }, { expected: projects.map(p => [p, file]) },
+      ...projects.map(p => moduleRow(p, a.id === 1 ? 'failed' : 'passed')), { ended: 2, modules: 2 }]
+      .map(v => JSON.stringify(v)).join('\n'));
+    return reconcile(index, active, [...normal('A'), ...normal('B'), ...rows]);
+  }
+  const missing = readAttempts([2]);
+  assert.ok(missing.faults.includes('receipts-vitest-1:missing-first-attempt'));
+  assert.equal(missing.groups.vitest.C.missing, 2);
+  assert.equal(missing.executedFiles.C, 0);
+  assert.equal(missing.findings.filter(f => f.CLast === 'passed').length, 2);
+  const both = readAttempts([2, 1]);
+  assert.equal(both.groups.vitest.C.failed, 2);
+  assert.equal(both.executedFiles.C, 2);
+  assert.ok(!both.faults.some(f => f.endsWith('missing-first-attempt')));
+});
+
 await test('reports early failures from optional workers without publishing test details', () => {
   const source = 'B-first-vitest-2';
   assert.equal(failureNotice(moduleRow('cli', 'passed'), source), undefined);
@@ -601,6 +626,33 @@ await test('correlates a receipt with the actual allocated job and attempt', () 
   assert.equal(slot.job, job.id);
   const win = { platform: 'win32', projects: ['web', 'web-insecure'], shard: { current: 2, total: 4 } };
   assert.equal(jobName(null, win), 'Windows web (optional, 2/4)');
+});
+
+await test('reports files with an actual first execution separately from loaded modules and whole-suite skips', () => {
+  const docs = all();
+  docs[0].entries[0] = moduleRow(projects[0], 'skipped');
+  docs[0].entries.push(moduleRow(projects[1], 'skipped', 'partial'));
+  docs[4].entries[0] = moduleRow(projects[0], 'failed');
+  docs[4].entries[1] = { project: projects[1], file, tests: [], suiteSkipped: true };
+  docs[8].entries[1].tests[0][4] = 1;
+  docs.push(receipt('A', 'vitest', [moduleRow(projects[0], 'passed')], 'linux', 2));
+  const audit = reconcile(index, active, docs);
+  assert.deepEqual(audit.unitFiles, { A: 2, B: 1, C: 2 });
+  assert.deepEqual(audit.executedFiles, { A: 1, B: 1, C: 1 });
+  assert.deepEqual(audit.loadedWithoutExecution, [
+    { stage: 'A', key: ['linux', 'vitest', projects[0], file] },
+    { stage: 'C', key: ['linux', 'vitest', projects[1], file] },
+  ]);
+  assert.match(summary(active, audit), /2 \/ 1 \/ 2.*首轮至少一条通过或失败的文件为 1 \/ 1 \/ 1/);
+});
+
+await test('counts a reused unit file only when its current suite ran a case on the first attempt', () => {
+  const docs = normal('C');
+  docs[0].entries[0] = moduleRow(projects[0], 'skipped');
+  const { digest: _, ...body } = { ...active, freeze: [] };
+  const audit = reconcile(index, { ...body, digest: digest(body) }, docs);
+  assert.deepEqual(audit.unitFiles, { A: 0, B: 2, C: 2 });
+  assert.deepEqual(audit.executedFiles, { A: 0, B: 1, C: 1 });
 });
 
 await test('an entirely skipped suite remains distinct from a missing or blocked file', () => {
