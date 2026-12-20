@@ -1,13 +1,13 @@
-name: PR test selection pilot
+name: Historical test matrix
 on:
   pull_request:
     types: [opened, synchronize, reopened, converted_to_draft]
 permissions:
   contents: read
-  actions: read
 concurrency:
-  group: selection-${{ github.event.pull_request.number }}
+  group: matrix93-${{ github.event.pull_request.number }}
   cancel-in-progress: true
+
 jobs:
   choose:
     if: >-
@@ -16,9 +16,11 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository
     continue-on-error: true
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 8
     outputs:
-      samples: ${{ steps.batch.outputs.samples }}
+      units: ${{ steps.plan.outputs.units }}
+      builds: ${{ steps.plan.outputs.builds }}
+      native: ${{ steps.plan.outputs.native }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -28,45 +30,78 @@ jobs:
       - uses: actions/checkout@v6
         with:
           path: code
-          ref: 4c099cb1c7c14390848ecc26248cb242f45ca607
-          fetch-depth: 41
+          ref: 25bb7ed9a53562fe45cf722b91e65fb97603a55d
+          fetch-depth: 67
           persist-credentials: false
-      - name: Read only the pre-window scenario index
-        uses: actions/download-artifact@v8
-        with:
-          run-id: 50630663567
-          github-token: ${{ github.token }}
-          pattern: profile-prior-*
-          path: ${{ runner.temp }}/index
-      - name: Measure a standalone decision
+      - name: Plan from parent snapshots
+        id: plan
         working-directory: code
-        run: python3 -B ../pilot/.github/refactor-observer/choose.py "$RUNNER_TEMP/index" "$RUNNER_TEMP/single" --count 1
-      - name: Select old tests across consecutive changes
-        id: batch
-        working-directory: code
-        run: |
-          python3 -B ../pilot/.github/refactor-observer/choose.py "$RUNNER_TEMP/index" "$RUNNER_TEMP/decisions.jsonl" --output "$GITHUB_OUTPUT"
-          head -n 1 "$RUNNER_TEMP/decisions.jsonl" | cmp "$RUNNER_TEMP/single" -
+        run: python3 -B ../pilot/.github/refactor-observer/matrix.py "$RUNNER_TEMP/plan.json"
       - uses: actions/upload-artifact@v7
         with:
-          name: selection-decisions
-          path: ${{ runner.temp }}/decisions.jsonl
+          name: matrix-plan
+          path: ${{ runner.temp }}/plan.json
           retention-days: 7
           if-no-files-found: error
-  replay:
+
+  build:
     needs: choose
-    if: needs.choose.outputs.samples != ''
-    continue-on-error: true
+    if: needs.choose.outputs.builds != ''
+    name: Build ${{ matrix.revision }}
     runs-on: ubuntu-latest
-    timeout-minutes: 24
+    continue-on-error: true
+    timeout-minutes: 18
     strategy:
-      max-parallel: 5
       fail-fast: false
+      max-parallel: 6
       matrix:
-        sample: ${{ fromJSON(needs.choose.outputs.samples) }}
-    name: Replay ${{ matrix.sample.pr }}
+        revision: ${{ fromJSON(needs.choose.outputs.builds) }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: code
+          ref: ${{ matrix.revision }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.33.0
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: code/.nvmrc
+          cache: pnpm
+          cache-dependency-path: code/pnpm-lock.yaml
+      - name: Install locked dependencies
+        working-directory: code
+        run: pnpm install --frozen-lockfile
+      - name: Build original distributions
+        working-directory: code
+        run: |
+          pnpm run build
+          mkdir "$RUNNER_TEMP/bundle"
+          cp -R --parents apps/kimi-code/{dist,web-dist,native} apps/desktop/{out,desktop-dist} "$RUNNER_TEMP/bundle/"
+          git rev-parse HEAD > "$RUNNER_TEMP/bundle/version"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bundle-${{ matrix.revision }}
+          path: ${{ runner.temp }}/bundle/
+          retention-days: 1
+          if-no-files-found: error
+
+  unit:
+    needs: choose
+    if: ${{ !cancelled() && needs.choose.outputs.units != '' }}
+    name: Observe unit ${{ matrix.sample.pr }}-${{ matrix.sample.offset }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        sample: ${{ fromJSON(needs.choose.outputs.units) }}
     env:
-      SAMPLE: ${{ toJSON(matrix.sample) }}
+      TASK: ${{ toJSON(matrix.sample) }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -81,7 +116,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
-          name: selection-decisions
+          name: matrix-plan
           path: ${{ runner.temp }}/decision
       - uses: pnpm/action-setup@v6
         with:
@@ -91,25 +126,245 @@ jobs:
           node-version-file: code/.nvmrc
           cache: pnpm
           cache-dependency-path: code/pnpm-lock.yaml
-      - name: Install dependencies
+      - name: Install locked dependencies
         working-directory: code
         run: pnpm install --frozen-lockfile
         env:
           KIMI_SKIP_DESKTOP_PTY_REBUILD: '1'
-      - name: Measure automatically selected tests
+      - name: Measure frozen groups
         working-directory: code
-        run: python3 -B ../pilot/.github/refactor-observer/compare.py run
-      - name: Audit omitted old tests separately
-        working-directory: code
-        run: python3 -B ../pilot/.github/refactor-observer/compare.py audit
-      - name: Summarize evidence
-        working-directory: code
-        if: always()
-        run: python3 -B ../pilot/.github/refactor-observer/compare.py summary
+        run: python3 -B ../pilot/.github/refactor-observer/native.py unit
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: selected-${{ matrix.sample.pr }}
-          path: ${{ runner.temp }}/selected.json
+          name: outcome-unit-${{ matrix.sample.pr }}-${{ matrix.sample.offset }}
+          path: ${{ runner.temp }}/observed.json
+          retention-days: 7
+          if-no-files-found: error
+
+  linux:
+    needs: [choose, build]
+    if: ${{ !cancelled() && needs.choose.outputs.native != '' }}
+    name: Observe linux ${{ matrix.sample.pr }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        sample: ${{ fromJSON(needs.choose.outputs.native) }}
+    env:
+      TASK: ${{ toJSON(matrix.sample) }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: pilot
+          persist-credentials: false
+          sparse-checkout: .github/refactor-observer
+      - uses: actions/checkout@v6
+        with:
+          path: code
+          ref: ${{ matrix.sample.tree }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: matrix-plan
+          path: ${{ runner.temp }}/decision
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.33.0
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: code/.nvmrc
+          cache: pnpm
+          cache-dependency-path: code/pnpm-lock.yaml
+      - name: Install locked dependencies
+        working-directory: code
+        run: pnpm install --frozen-lockfile
+        env:
+          KIMI_SKIP_DESKTOP_PTY_REBUILD: ${{ !matrix.sample.desktop && '1' || '' }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: bundle-${{ matrix.sample.base }}
+          path: ${{ runner.temp }}/out-A
+      - uses: actions/download-artifact@v8
+        with:
+          name: bundle-${{ matrix.sample.tree }}
+          path: ${{ runner.temp }}/out-B
+      - name: Install Chromium
+        if: matrix.sample.browser
+        working-directory: code
+        run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium
+      - name: Resolve Electron
+        if: matrix.sample.desktop
+        working-directory: code
+        run: pnpm --filter kimi-code-app exec node -e "require('electron')"
+      - name: Install virtual display and libraries
+        working-directory: code
+        run: bash scripts/test-infra/install-desktop-deps.sh
+      - name: Measure frozen groups
+        working-directory: code
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" python3 -B ../pilot/.github/refactor-observer/native.py linux
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: outcome-linux-${{ matrix.sample.pr }}
+          path: ${{ runner.temp }}/observed.json
+          retention-days: 7
+          if-no-files-found: error
+
+  windows:
+    needs: [choose, build]
+    if: ${{ !cancelled() && needs.choose.outputs.native != '' }}
+    name: Observe windows ${{ matrix.sample.pr }}
+    runs-on: windows-latest
+    timeout-minutes: 40
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        sample: ${{ fromJSON(needs.choose.outputs.native) }}
+    env:
+      TASK: ${{ toJSON(matrix.sample) }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: pilot
+          persist-credentials: false
+          sparse-checkout: .github/refactor-observer
+      - uses: actions/checkout@v6
+        with:
+          path: code
+          ref: ${{ matrix.sample.tree }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: matrix-plan
+          path: ${{ runner.temp }}/decision
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.33.0
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: code/.nvmrc
+          cache: pnpm
+          cache-dependency-path: code/pnpm-lock.yaml
+      - name: Install locked dependencies
+        working-directory: code
+        run: pnpm install --frozen-lockfile
+        env:
+          KIMI_SKIP_DESKTOP_PTY_REBUILD: ${{ !matrix.sample.desktop && '1' || '' }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: bundle-${{ matrix.sample.base }}
+          path: ${{ runner.temp }}/out-A
+      - uses: actions/download-artifact@v8
+        with:
+          name: bundle-${{ matrix.sample.tree }}
+          path: ${{ runner.temp }}/out-B
+      - name: Install Chromium
+        if: matrix.sample.browser
+        working-directory: code
+        run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium
+      - name: Resolve Electron
+        if: matrix.sample.desktop
+        working-directory: code
+        run: pnpm --filter kimi-code-app exec node -e "require('electron')"
+      - uses: actions/cache/restore@v5
+        if: matrix.sample.desktop
+        with:
+          path: code/apps/desktop/resources-stage/windows-bash-cache
+          key: windows-bash-packages-${{ hashFiles('code/apps/desktop/build/windows-bash-packages.lock.json') }}
+      - name: Prepare Desktop Bash
+        if: matrix.sample.desktop
+        working-directory: code
+        run: pnpm --filter kimi-code-app run prepare:windows-bash
+      - name: Prepare temporary directory
+        run: |
+          $tmp = Join-Path $env:RUNNER_TEMP 'tmp'
+          New-Item -ItemType Directory -Force $tmp | Out-Null
+          Add-Content -Path $env:GITHUB_ENV -Value "TEMP=$tmp", "TMP=$tmp"
+      - name: Measure frozen groups
+        working-directory: code
+        run: python -B ../pilot/.github/refactor-observer/native.py windows
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: outcome-windows-${{ matrix.sample.pr }}
+          path: ${{ runner.temp }}/observed.json
+          retention-days: 7
+          if-no-files-found: error
+
+  macos:
+    needs: [choose, build]
+    if: ${{ !cancelled() && needs.choose.outputs.native != '' }}
+    name: Observe macos ${{ matrix.sample.pr }}
+    runs-on: macos-15
+    timeout-minutes: 40
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        sample: ${{ fromJSON(needs.choose.outputs.native) }}
+    env:
+      TASK: ${{ toJSON(matrix.sample) }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: pilot
+          persist-credentials: false
+          sparse-checkout: .github/refactor-observer
+      - uses: actions/checkout@v6
+        with:
+          path: code
+          ref: ${{ matrix.sample.tree }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: matrix-plan
+          path: ${{ runner.temp }}/decision
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.33.0
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: code/.nvmrc
+          cache: pnpm
+          cache-dependency-path: code/pnpm-lock.yaml
+      - name: Install locked dependencies
+        working-directory: code
+        run: pnpm install --frozen-lockfile
+        env:
+          KIMI_SKIP_DESKTOP_PTY_REBUILD: ${{ !matrix.sample.desktop && '1' || '' }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: bundle-${{ matrix.sample.base }}
+          path: ${{ runner.temp }}/out-A
+      - uses: actions/download-artifact@v8
+        with:
+          name: bundle-${{ matrix.sample.tree }}
+          path: ${{ runner.temp }}/out-B
+      - name: Install Chromium
+        if: matrix.sample.browser
+        working-directory: code
+        run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium
+      - name: Resolve Electron
+        if: matrix.sample.desktop
+        working-directory: code
+        run: pnpm --filter kimi-code-app exec node -e "require('electron')"
+      - name: Measure frozen groups
+        working-directory: code
+        run: python3 -B ../pilot/.github/refactor-observer/native.py macos
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: outcome-macos-${{ matrix.sample.pr }}
+          path: ${{ runner.temp }}/observed.json
           retention-days: 7
           if-no-files-found: error
