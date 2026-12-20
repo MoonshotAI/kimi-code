@@ -1,0 +1,92 @@
+name: Frozen E2E replay
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, converted_to_draft]
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    if: >-
+      github.event.pull_request.draft &&
+      github.head_ref == 'kc-t/refactor-replay-93' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    name: Replay ${{ matrix.sample.id }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        sample:
+          - id: 6461
+            revision: c2f6eb69483d88762863508e2df210e072ecb688
+            scenarios: config/mcp-server-started-by-a-command-on-the-path-answers config/slow-mcp-server-tools-reach-the-first-request
+          - id: 6512
+            revision: 4037599eba7fde96ff2900fd344ffda581a1e72c
+            scenarios: files/read-and-edit approval/reject-keeps-file
+          - id: 6455
+            revision: 716027a41e8dde6463f6b8bfa42a9769b65dc07f
+            scenarios: turn/stop-mid-turn conversation/chinese-prompt-and-reply
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ matrix.sample.revision }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+        env:
+          KIMI_SKIP_DESKTOP_PTY_REBUILD: '1'
+      - name: Run selected scenarios without retries on three historical trees
+        shell: bash
+        env:
+          REV: ${{ matrix.sample.revision }}
+          CASES: ${{ matrix.sample.scenarios }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$REV"
+          git log -2 --format='%H %s'
+          git diff --exit-code HEAD^ HEAD -- pnpm-lock.yaml
+          replay() {
+            cd tests/e2e
+            STAGE="$1" node --input-type=module <<'JS'
+          import { spawnSync } from 'node:child_process';
+          import { readFileSync } from 'node:fs';
+          import { join } from 'node:path';
+          const { RUNNER_TEMP, STAGE, CASES } = process.env;
+          const file = join(RUNNER_TEMP, STAGE + '.json');
+          const args = CASES.split(' ').map(s => 'scenarios/' + s + '.spec.ts');
+          const run = spawnSync(process.execPath, ['node_modules/@playwright/test/cli.js', 'test',
+            '--project=acp', '--project=tui', '--workers=2', '--reporter=json', ...args],
+            { stdio: 'inherit', env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_FILE: file } });
+          const report = JSON.parse(readFileSync(file, 'utf8'));
+          function collect(suite) {
+            return [...(suite.suites || []).flatMap(collect), ...(suite.specs || []).flatMap(s =>
+              s.tests.map(t => [t.projectName, s.title, t.results.map(r => r.status)]))];
+          }
+          const rows = collect(report);
+          console.log('REPLAY_JSON ' + JSON.stringify({ stage: STAGE, code: run.status, errors: report.errors.length, rows }));
+          if (run.status || report.errors.length || rows.length !== 4 || rows.some(r => r[2].length !== 1 || r[2][0] !== 'passed')) {
+            process.exitCode = 1;
+          }
+          JS
+            local result=$?
+            cd ../..
+            return "$result"
+          }
+          export failed=0
+          git checkout --detach "$REV^"
+          replay A || failed=1
+          git restore --source="$REV" --worktree -- ':(glob)apps/*/src/**' ':(glob)packages/*/src/**' ':(exclude)packages/testkit/**'
+          git diff --exit-code -- tests/e2e packages/testkit
+          git diff --exit-code "$REV" -- ':(glob)apps/*/src/**' ':(glob)packages/*/src/**' ':(exclude)packages/testkit/**'
+          replay B || failed=1
+          git restore --source="$REV" --staged --worktree -- .
+          git diff --exit-code "$REV"
+          replay C || failed=1
+          exit "$failed"
