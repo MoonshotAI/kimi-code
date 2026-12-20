@@ -54,7 +54,7 @@ In PowerShell, use the npm global install command.
 npm install -g @moonshot-ai/kimi-code
 ```
 
-Or with pnpm:
+For a clean install, you can also use pnpm. If you are switching from Python, use the Bash or Zsh block above on macOS or Linux. pnpm can skip the install script and leave the old command first.
 
 ```sh
 pnpm add -g @moonshot-ai/kimi-code

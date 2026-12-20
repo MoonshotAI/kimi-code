@@ -1,11 +1,13 @@
-import { lstatSync, realpathSync } from 'node:fs';
+import { lstatSync, realpathSync, symlinkSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 
 import { isPythonLauncher, isUserBin, preserveLauncher, readShim, renameTargetFor } from './migrate.mjs';
+import { pendingPnpmBin, pnpmBinTargets, pnpmUserPath } from './pnpm.mjs';
 import { commandLocation, firstCommand, npmPackageDir } from './reach.mjs';
 
-function pointsTo(file, entry) {
+function pointsTo(file, entry, pm, env) {
   if (!file) return false;
+  if (pm === 'pnpm' && process.platform !== 'win32') return pnpmBinTargets(file, entry, env);
   if (realpathSync(file) === entry) return true;
   if (process.platform !== 'win32') return false;
   const target = 'node_modules/@moonshot-ai/kimi-code/dist/main.mjs';
@@ -39,16 +41,19 @@ export function ensureKimiCommand(entry, path, options) {
   }
 }
 
-function resolveOrSwitch(target, path, { fix, shellCommand = undefined, shellBackup = undefined, env = process.env, pm = 'npm' }) {
+function resolveOrSwitch(target, rawPath, { fix, shellCommand = undefined, shellBackup = undefined, env = process.env, pm = 'npm' }) {
+  const pnpm = pm === 'pnpm' && process.platform !== 'win32';
+  const path = pnpm ? pnpmUserPath(target, rawPath) : rawPath;
   const current = firstCommand(path, 'kimi');
   if (shellCommand !== undefined && (shellCommand || current) && (!isAbsolute(shellCommand) || commandLocation(shellCommand) !== current)) {
     throw new Error(`The shell and PATH disagree about kimi. Check aliases and functions.`);
   }
-  if (pointsTo(current, target)) return { command: current, backup: undefined };
+  if (pointsTo(current, target, pm, env) || (pnpm && !current)) return { command: current, backup: undefined };
 
   const selected = current ? `PATH selects ${current}.` : 'No kimi command found on PATH.';
   const next = current && firstCommand(path, 'kimi', current);
-  if (!current || !next || !pointsTo(next, target)) {
+  const pending = pnpm && path !== rawPath && fix && current && !next ? pendingPnpmBin(target, path, current, env) : undefined;
+  if (!current || (!pending && !pointsTo(next, target, pm, env))) {
     throw new Error(`${selected} Check the order of directories on PATH.`);
   }
   if (pm === 'npm' && !isGlobalNpmBin(next, target)) {
@@ -66,12 +71,18 @@ function resolveOrSwitch(target, path, { fix, shellCommand = undefined, shellBac
     throw new Error(`${selected} Run the same command with --fix to save the Python launcher as ${backup} and use ${next}.`);
   }
   try {
+    if (pending) {
+      symlinkSync(pending.installed, pending.bin);
+      if (firstCommand(path, 'kimi', current) !== pending.bin || !pointsTo(pending.bin, target, pm, env)) {
+        throw new Error('The pnpm command is not next on PATH.');
+      }
+    }
     preserveLauncher(current, backup, original);
   } catch (error) {
     throw new Error(`Could not switch ${current}: ${error.message}.`);
   }
   const active = firstCommand(path, 'kimi');
-  if (!pointsTo(active, target) || firstCommand(path, 'kimi-legacy') !== backup) {
+  if (!pointsTo(active, target, pm, env) || firstCommand(path, 'kimi-legacy') !== backup) {
     throw new Error(`Saved the Python launcher as ${backup}, but could not verify the switch.`);
   }
   return { command: active, backup };

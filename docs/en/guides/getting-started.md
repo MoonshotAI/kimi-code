@@ -70,6 +70,8 @@ pnpm add -g @moonshot-ai/kimi-code
 
 #### Check the npm command
 
+If you are switching from Python on macOS or Linux, use the npm block above. pnpm can skip the install script and leave the old command first.
+
 If you see `Refusing to replace`, installation stopped before npm could overwrite a file or link. Inspect the reported path with `ls -l`. Keep the existing command and use a separate npm prefix on your PATH, or resolve the name conflict before retrying. Running `npm install -g` alone skips this check and can replace the command during an upgrade.
 
 If a custom launcher or a different program takes precedence or the old launcher belongs to a project environment, the check explains why it stopped and shows how to launch the new CLI directly. It leaves existing backups intact. Deactivate the environment or use `type -a kimi` to check aliases and functions, then run the block again.

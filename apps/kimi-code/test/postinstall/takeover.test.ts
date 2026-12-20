@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -100,6 +100,103 @@ if __name__ == '__main__':
     await writeFile(old, script);
     expect(() => install(uv, bin)).toThrow(old);
     await expect(readFile(old, 'utf8')).resolves.toBe(script);
+    expect(existsSync(backup)).toBe(false);
+  });
+
+  async function pnpmInstall() {
+    const home = join(root, 'pnpm home');
+    const pkg = join(home, 'global', '5', 'node_modules', '@moonshot-ai', 'kimi-code');
+    const local = join(pkg, 'node_modules', '.bin');
+    await mkdir(local, { recursive: true });
+    await mkdir(join(pkg, 'dist'));
+    const target = join(pkg, 'dist', 'main.mjs');
+    await writeFile(target, '#!/usr/bin/env node\n', { mode: 0o755 });
+    await writeFile(join(local, 'kimi'), '#!/bin/sh\nexec node "$basedir/../../dist/main.mjs" "$@"\n', { mode: 0o755 });
+    const global = join(home, 'kimi');
+    const pnpm = { ...env, PNPM_HOME: home, npm_config_global: 'true', npm_config_user_agent: 'pnpm/10.33.0' };
+    const run = (dirs = [local, uv, home], overrides = {}) =>
+      ensureKimiCommand(target, dirs.join(delimiter), { pm: 'pnpm', env: { ...pnpm, ...overrides }, fix: true });
+    return { home, global, local, run, target };
+  }
+
+  const pnpmShim = `#!/bin/sh
+basedir=$(dirname "$(echo "$0" | sed -e 's,\\\\,/,g')")
+if [ -x "$basedir/node" ]; then
+  exec "$basedir/node"  "$basedir/global/5/node_modules/@moonshot-ai/kimi-code/dist/main.mjs" "$@"
+else
+  exec node  "$basedir/global/5/node_modules/@moonshot-ai/kimi-code/dist/main.mjs" "$@"
+fi
+`;
+
+  it('checks both pnpm exec branches against the installed package before switching', async () => {
+    const { global, run } = await pnpmInstall();
+    await writeFile(global, pnpmShim, { mode: 0o755 });
+    expect(run()).toMatchObject({ command: global, backup });
+    await expect(readFile(global, 'utf8')).resolves.toBe(pnpmShim);
+    await expect(readFile(backup, 'utf8')).resolves.toBe(python);
+  });
+
+  it('keeps both commands when the pnpm shim mentions this installation but can run something else', async () => {
+    const { global, run } = await pnpmInstall();
+    for (const wrapper of [
+      pnpmShim.replace('exec node ', 'exec other '),
+      pnpmShim.replace('dist/main.mjs', 'dist/other.mjs'),
+      pnpmShim.replace('  exec node ', '  export KIMI_SHARE_DIR=/mine\n  exec node '),
+      pnpmShim.replace('if [ -x', 'exit 0\nif [ -x'),
+      '#!/bin/sh\n# @moonshot-ai/kimi-code/dist/main.mjs\nexit 0\n',
+    ]) {
+      await writeFile(global, wrapper, { mode: 0o755 });
+      expect(() => run()).toThrow('PATH');
+      await expect(readFile(global, 'utf8')).resolves.toBe(wrapper);
+      await expect(readFile(old, 'utf8')).resolves.toBe(python);
+      expect(existsSync(backup)).toBe(false);
+    }
+  });
+
+  it('does not create a pnpm link for a custom launcher, a taken backup or a non-executable entry', async () => {
+    const { global, run, target } = await pnpmInstall();
+    await writeFile(old, '#!/bin/sh\necho user\n');
+    expect(() => run()).toThrow(old);
+    expect(existsSync(global)).toBe(false);
+    await writeFile(old, python);
+    await writeFile(backup, 'user backup');
+    expect(() => run()).toThrow('existing kimi-legacy');
+    expect(existsSync(global)).toBe(false);
+    await rm(backup);
+    await chmod(target, 0o644);
+    expect(() => run()).toThrow();
+    expect(existsSync(global)).toBe(false);
+    await expect(readFile(old, 'utf8')).resolves.toBe(python);
+  });
+
+  it('keeps a global launcher ahead of a project link even when that link runs the same pnpm package', async () => {
+    const { global, local, run, target } = await pnpmInstall();
+    const project = join(root, 'project-bin');
+    await mkdir(project);
+    await symlink(target, join(project, 'kimi'));
+    expect(() => run([local, uv, project])).toThrow('PATH');
+    expect(existsSync(global)).toBe(false);
+    await expect(readFile(old, 'utf8')).resolves.toBe(python);
+  });
+
+  it('makes the registered pnpm package reachable before moving the old command when bin linking runs last', async () => {
+    const { global, run, target } = await pnpmInstall();
+    expect(run()).toMatchObject({ command: global, backup });
+    await expect(realpath(global)).resolves.toBe(target);
+    await expect(readFile(backup, 'utf8')).resolves.toBe(python);
+  });
+
+  it('never relies on a lifecycle .bin or fills an occupied, unreachable or redirected pnpm bin', async () => {
+    const { global, home, local, run } = await pnpmInstall();
+    expect(() => run([local, uv])).toThrow();
+    expect(() => run([uv, home])).toThrow();
+    expect(() => run([local, uv, home], { npm_config_global_bin_dir: root })).toThrow();
+    expect(() => run([local, uv, home], { npm_config_bin_links: '' })).toThrow();
+    expect(existsSync(global)).toBe(false);
+    await symlink('missing', global);
+    expect(() => run()).toThrow();
+    await expect(readlink(global)).resolves.toBe('missing');
+    await expect(readFile(old, 'utf8')).resolves.toBe(python);
     expect(existsSync(backup)).toBe(false);
   });
 

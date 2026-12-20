@@ -6,14 +6,13 @@ import { pathFlavor } from './platform.mjs';
 
 const LEGACY_RENAME = 'kimi-legacy';
 
-export function readShim(file, platform = process.platform) {
+export function readShim(file, limit = 256 * 1024, encoding = 'latin1') {
   const handle = openSync(file, 'r');
   try {
-    const limit = platform === 'win32' ? 256 * 1024 : 4096;
     const size = fstatSync(handle).size;
     if (size > limit) return '';
     const buffer = Buffer.alloc(size);
-    return readSync(handle, buffer) === size ? buffer.toString('latin1') : '';
+    return readSync(handle, buffer) === size ? buffer.toString(encoding) : '';
   } finally {
     closeSync(handle);
   }
@@ -44,7 +43,7 @@ function isConsoleScript(body) {
 }
 
 export function isPythonLauncher(file, platform = process.platform) {
-  const script = readShim(file, platform);
+  const script = readShim(file, platform === 'win32' ? 256 * 1024 : 4096);
   if (platform === 'win32' && script.startsWith('MZ')) {
     const marker = '__main__.py';
     const header = script.indexOf('PK\x03\x04');
