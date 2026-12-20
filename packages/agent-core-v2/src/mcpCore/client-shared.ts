@@ -69,7 +69,7 @@ export function isMcpConnectionClosedError(error: unknown): boolean {
 }
 
 export function isMcpTransportFailure(error: unknown): boolean {
-  if (!(error instanceof Error)) return false;
+  if (!(error instanceof Error) || error instanceof McpToolOutcomeUnknownError) return false;
   if (isMcpConnectionClosedError(error)) return true;
   return !(error instanceof McpError) && !isMcpMalformedResultError(error);
 }
@@ -119,6 +119,13 @@ export function toMcpToolDefinition(tool: SdkListedTool): MCPToolDefinition {
     description: tool.description ?? '',
     inputSchema: tool.inputSchema,
   };
+}
+
+export class McpToolOutcomeUnknownError extends Error {
+  constructor(cause: Error) {
+    super(cause.message, { cause });
+    this.name = 'McpToolOutcomeUnknownError';
+  }
 }
 
 export function toMcpToolResult(result: unknown): MCPToolResult {
