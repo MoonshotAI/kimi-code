@@ -90,6 +90,8 @@ export function turnTriggerOf(origin: PromptOrigin | undefined): TurnTrigger {
       if (origin.variant === 'tower_inbox') return 'tower_inbox';
       if (origin.variant === 'shell_command_backgrounded') return 'shell_background';
       return 'other';
+    case 'project_message':
+      return 'other';
     default:
       return 'other';
   }

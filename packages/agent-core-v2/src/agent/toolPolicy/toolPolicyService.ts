@@ -4,6 +4,7 @@ import { Disposable } from '#/_base/di/lifecycle';
 import { ProfileError, ProfileErrors } from '#/agent/profile/profile';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { isToolAvailable } from '#/agent/toolActivation/toolAvailability';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { rejectToolCall } from '#/agent/toolExecutor/toolResult';
@@ -11,6 +12,12 @@ import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolContribution } from '#/agent/toolRegistry/toolContribution';
 import { IConfigService } from '#/app/config/config';
 import { blockedErrorMessage, IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import { ISessionProjectService } from '#/features/project/projectSession';
+import {
+  PROJECT_COORDINATOR_EXCLUDED_TOOLS,
+  PROJECT_EXCLUDED_TOOLS,
+} from '#/features/project/projectTypes';
+import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
 import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
 import { SELECT_TOOLS_TOOL_NAME } from '#/features/toolSelect/toolSelect';
@@ -80,8 +87,31 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
     return disabled !== undefined && !isToolActive({ disallowedTools: disabled }, name, source);
   }
 
+  private projectExcludedTools(): readonly string[] | undefined {
+    try {
+      const projectId = this.instantiationService.invokeFunction((accessor) =>
+        accessor.get(ISessionProjectService).projectId,
+      );
+      if (projectId === undefined) return undefined;
+      const agentId = this.instantiationService.invokeFunction((accessor) =>
+        accessor.get(IAgentScopeContext).agentId,
+      );
+      return agentId === MAIN_AGENT_ID
+        ? PROJECT_COORDINATOR_EXCLUDED_TOOLS
+        : PROJECT_EXCLUDED_TOOLS;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private isProjectExcluded(name: string, source: ToolSource): boolean {
+    const excluded = this.projectExcludedTools();
+    return excluded !== undefined && !isToolActive({ disallowedTools: excluded }, name, source);
+  }
+
   isToolActive(name: string, source: ToolSource = 'builtin'): boolean {
     if (this.isManagedDisabled(name, source)) return false;
+    if (this.isProjectExcluded(name, source)) return false;
     if (!this.isToolSupported(name, source)) return false;
     const profile = this.profile.data();
     return this.isToolActiveForProfile(
@@ -99,6 +129,7 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
       list !== undefined && !isToolActive({ disallowedTools: list }, name, source);
     return (
       deniedBy(this.managedPolicy?.policy?.tools?.disabled) ||
+      deniedBy(this.projectExcludedTools()) ||
       deniedBy(this.toolPolicyGate.disabledTools) ||
       deniedBy(this.profile.data().disallowedTools) ||
       deniedBy(this.globalPolicy?.disabled) ||
@@ -110,6 +141,7 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
     const profile = this.profile.data();
     return JSON.stringify([
       this.managedPolicy?.policy?.tools?.disabled,
+      this.projectExcludedTools(),
       this.toolPolicyGate.disabledTools,
       profile.activeToolNames,
       profile.disallowedTools,
@@ -121,6 +153,7 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
 
   isToolActiveForDisclosure(name: string, source: ToolSource = 'builtin'): boolean {
     if (this.isManagedDisabled(name, source)) return false;
+    if (this.isProjectExcluded(name, source)) return false;
     if (!this.isToolSupported(name, source)) return false;
     const profile = this.profile.data();
     return isToolActiveComposed(
@@ -141,6 +174,7 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
     source: ToolSource = 'builtin',
   ): boolean {
     if (this.isManagedDisabled(name, source)) return false;
+    if (this.isProjectExcluded(name, source)) return false;
     if (!this.isToolSupported(name, source)) return false;
     return isToolActiveComposed(
       {

@@ -9,12 +9,14 @@ import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 
 import { ISessionProjectService } from './projectSession';
 import { IProjectStoreService } from './projectStore';
+import { ISessionThreadsService } from './sessionThreads';
 import {
   PROJECT_MEMORY_INDEX_FILE,
   PROJECT_MEMORY_MAX_BYTES,
   PROJECT_MEMORY_MAX_LINES,
   type ProjectContentFingerprint,
   type ProjectSnapshot,
+  type ProjectThreadRecord,
 } from './projectTypes';
 
 export const KIMI_PROJECT_CONTEXT_REMINDER_VARIANT = 'kimi_project_context';
@@ -42,6 +44,7 @@ export class AgentProjectContextInjectionService
     @IAgentReminderService reminder: IAgentReminderService,
     @ISessionProjectService private readonly sessionProject: ISessionProjectService,
     @IProjectStoreService private readonly store: IProjectStoreService,
+    @ISessionThreadsService private readonly threads?: ISessionThreadsService,
   ) {
     super();
     this._register(
@@ -63,13 +66,19 @@ export class AgentProjectContextInjectionService
     const previous = context.lastDisclosure;
 
     if (context.lastInjectedAt === null || previous === undefined || previous.projectId !== projectId) {
-      const [snapshot, fingerprint] = await Promise.all([
+      const [snapshot, fingerprint, threadList] = await Promise.all([
         this.store.getSnapshot(projectId),
         this.store.computeContentFingerprint(projectId),
+        this.threads?.list().catch(() => [] as readonly ProjectThreadRecord[]) ?? Promise.resolve([]),
       ]);
       if (snapshot === undefined || fingerprint === undefined) return undefined;
       return {
-        content: formatFullProjectContext(snapshot, isCoordinator),
+        content: formatFullProjectContext(
+          snapshot,
+          isCoordinator,
+          this.scopeContext.agentId,
+          threadList,
+        ),
         disclosure: { projectId, fingerprint },
       };
     }
@@ -127,7 +136,12 @@ export function truncateMemoryIndex(content: string): {
   return { text: joined, truncated };
 }
 
-function formatFullProjectContext(snapshot: ProjectSnapshot, isCoordinator: boolean): string {
+function formatFullProjectContext(
+  snapshot: ProjectSnapshot,
+  isCoordinator: boolean,
+  currentAgentId: string,
+  threads: readonly ProjectThreadRecord[],
+): string {
   const { meta, paths, instructions, memory, memoryIndexContent, outputs, roles } = snapshot;
   const lines: string[] = [
     '<project_context>',
@@ -216,6 +230,17 @@ function formatFullProjectContext(snapshot: ProjectSnapshot, isCoordinator: bool
       lines.push(`- ${role.name}${modelHint}: ${role.description}`);
     }
     lines.push('</project_roles>');
+  }
+
+  const visibleThreads = threads.filter((item) => item.id !== currentAgentId);
+  if (visibleThreads.length > 0) {
+    lines.push('', '<project_threads>');
+    for (const thread of visibleThreads) {
+      const modelMeta = [thread.model, thread.thinking].filter((v): v is string => v !== undefined).join(' · ');
+      const suffix = modelMeta.length > 0 ? ` (${modelMeta})` : '';
+      lines.push(`- [${thread.status}] ${thread.title} (${thread.id})${suffix}`);
+    }
+    lines.push('</project_threads>');
   }
 
   lines.push('</project_context>');

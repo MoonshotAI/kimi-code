@@ -10,6 +10,7 @@ function startsNewTurn(message: ContextMessage): boolean {
   if (origin === undefined) return false;
   switch (origin.kind) {
     case 'user':
+    case 'project_message':
     case 'cron_job':
     case 'cron_missed':
     case 'task':

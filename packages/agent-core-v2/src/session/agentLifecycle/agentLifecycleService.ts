@@ -199,8 +199,13 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
     const generation = ++this.nextLifecycleGeneration;
     const meta: AgentMeta = {
       homedir: agentHomedir,
-      type: agentId === 'main' ? 'main' : 'sub',
-      parentAgentId: agentId === 'main' ? undefined : 'main',
+      type: opts.type ?? (agentId === 'main' ? 'main' : 'sub'),
+      parentAgentId:
+        opts.parentAgentId !== undefined
+          ? opts.parentAgentId
+          : agentId === 'main'
+            ? undefined
+            : 'main',
       forkedFrom: opts.forkedFrom,
       labels: withSubagentProfile(
         opts.labels,

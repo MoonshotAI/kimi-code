@@ -107,6 +107,15 @@ export interface RetryOrigin {
   readonly trigger?: string;
 }
 
+export interface ProjectMessageOrigin {
+  readonly kind: 'project_message';
+  readonly messageId: string;
+  readonly fromAgentId: string;
+  readonly fromLabel: string;
+  readonly summary: string;
+  readonly delivery: 'turn' | 'steer';
+}
+
 export type PromptOrigin =
   | UserPromptOrigin
   | SkillActivationOrigin
@@ -119,7 +128,8 @@ export type PromptOrigin =
   | CronJobOrigin
   | CronMissedOrigin
   | HookResultOrigin
-  | RetryOrigin;
+  | RetryOrigin
+  | ProjectMessageOrigin;
 
 export interface ContextMessageTiming {
   readonly llmFirstTokenLatencyMs?: number;

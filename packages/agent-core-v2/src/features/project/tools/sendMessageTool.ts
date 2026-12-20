@@ -1,0 +1,90 @@
+import { z } from 'zod';
+
+import { createDecorator } from '#/_base/di/instantiation';
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import type { AgentToolContext, AgentToolFields, NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
+import { failedToolReturn, textToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
+import { toInputJsonSchema } from '#/tool/input-schema';
+
+import { ISessionMessagingService } from '../sessionMessaging';
+
+export const SendMessageInputSchema = z.object({
+  to: z
+    .string()
+    .min(1)
+    .describe('Target recipient: a thread_id (when called by Coordinator) or "coordinator" (when called by a Thread).'),
+  summary: z
+    .string()
+    .min(1)
+    .max(120)
+    .describe('Concise 5–10 word headline summarizing the message (displayed in UI cards).'),
+  content: z.string().min(1).describe('Full Markdown message body.'),
+  delivery: z
+    .enum(['turn', 'steer'])
+    .optional()
+    .describe('Delivery timing when target is busy: "turn" queues cleanly at turn boundary (default, cache-friendly); "steer" injects between steps for urgent redirection.'),
+});
+
+export type SendMessageInput = z.infer<typeof SendMessageInputSchema>;
+
+export interface ISendMessageTool extends NativeAgentTool<SendMessageInput> {
+  readonly _serviceBrand: undefined;
+}
+
+export const ISendMessageTool = createDecorator<ISendMessageTool>('projectSendMessageTool');
+
+const DESCRIPTION =
+  'Send a structured message between the Project Coordinator and a Project Thread. Always provide a short 5–10 word summary for UI preview and clear Markdown content.';
+
+export class SendMessageTool implements ISendMessageTool {
+  declare readonly _serviceBrand: undefined;
+  readonly name = 'SendMessage' as const;
+  readonly description = DESCRIPTION;
+  readonly parameters: Record<string, unknown> = toInputJsonSchema(SendMessageInputSchema);
+
+  constructor(
+    @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
+    @ISessionMessagingService private readonly messaging: ISessionMessagingService,
+  ) {}
+
+  prepare({ args }: ToolPrepareContext<SendMessageInput>): ToolPreparation<AgentToolPrepared> {
+    return {
+      type: 'execute',
+      prepared: {
+        description: `Sending message to ${args.to}: ${args.summary}`,
+        concurrencySafe: false,
+        approvalRule: this.name,
+      },
+    };
+  }
+
+  async execute(
+    ctx: ToolExecuteContext<SendMessageInput, AgentToolContext, AgentToolFields, AgentToolPrepared>,
+  ): Promise<ToolReturn> {
+    const { args, context } = ctx;
+    try {
+      const sent = await this.messaging.sendMessage({
+        fromAgentId: this.scopeContext.agentId,
+        to: args.to,
+        summary: args.summary,
+        content: args.content,
+        delivery: args.delivery,
+        turnId: context.turnId,
+      });
+      return textToolReturn(
+        JSON.stringify({
+          ok: true,
+          message_id: sent.message.id,
+          to: sent.targetAgentId,
+          target_label: sent.targetLabel,
+          summary: sent.message.summary,
+          delivery: sent.message.delivery,
+          accepted_as: sent.acceptedAs,
+        }),
+      );
+    } catch (error) {
+      return failedToolReturn(error instanceof Error ? error.message : String(error));
+    }
+  }
+}

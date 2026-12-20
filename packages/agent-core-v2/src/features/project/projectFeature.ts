@@ -1,6 +1,9 @@
-import { ScopeActivation } from '#/_base/di/instantiation';
+import { ScopeActivation, type ServicesAccessor } from '#/_base/di/instantiation';
+import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { AgentToolContribution } from '#/agent/toolRegistry/toolContribution';
 import { LifecycleScope } from '#/app/scopes';
 import { Feature } from '#/features/feature';
+import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 
 import {
   AgentProjectContextInjectionService,
@@ -10,10 +13,50 @@ import {
   AgentProjectGuardService,
   IAgentProjectGuardService,
 } from './projectPermissions';
+import { PROJECT_THREAD_PROFILE_DEF } from './projectProfiles';
 import { ISessionProjectService } from './projectSession';
 import { SessionProjectService } from './projectSessionService';
 import { IProjectStoreService } from './projectStore';
 import { ProjectStoreService } from './projectStoreService';
+import {
+  ISessionInteractionBridge,
+  SessionInteractionBridge,
+} from './sessionInteractionBridge';
+import { ISessionMessagingService } from './sessionMessaging';
+import { SessionMessagingService } from './sessionMessagingService';
+import { ISessionThreadsService } from './sessionThreads';
+import { SessionThreadsService } from './sessionThreadsService';
+import { IListModelsTool, ListModelsTool } from './tools/listModelsTool';
+import {
+  IResolveThreadInteractionTool,
+  ResolveThreadInteractionTool,
+} from './tools/resolveThreadInteractionTool';
+import { ISendMessageTool, SendMessageTool } from './tools/sendMessageTool';
+import { IThreadConfigureTool, ThreadConfigureTool } from './tools/threadConfigureTool';
+import { IThreadCreateTool, ThreadCreateTool } from './tools/threadCreateTool';
+import { IThreadListTool, ThreadListTool } from './tools/threadListTool';
+import { IThreadStopTool, ThreadStopTool } from './tools/threadStopTool';
+import { ITurnProgressTool, TurnProgressTool } from './tools/turnProgressTool';
+import { IWrapUpTool, WrapUpTool } from './tools/wrapUpTool';
+
+function isProjectSession(accessor: ServicesAccessor): boolean {
+  try {
+    return accessor.get(ISessionProjectService).projectId !== undefined;
+  } catch {
+    return false;
+  }
+}
+
+function isProjectCoordinator(accessor: ServicesAccessor): boolean {
+  if (!isProjectSession(accessor)) return false;
+  return accessor.get(IAgentScopeContext).agentId === MAIN_AGENT_ID;
+}
+
+function isProjectAgent(accessor: ServicesAccessor): boolean {
+  if (!isProjectSession(accessor)) return false;
+  const scope = accessor.get(IAgentScopeContext);
+  return scope.agentId === MAIN_AGENT_ID || scope.meta?.type === 'independent';
+}
 
 export class ProjectFeature extends Feature {
   static override readonly name = 'project';
@@ -26,6 +69,21 @@ export class ProjectFeature extends Feature {
     this.contributeService(LifecycleScope.Session, ISessionProjectService, SessionProjectService, {
       activation: ScopeActivation.OnScopeCreated,
     });
+    this.contributeService(LifecycleScope.Session, ISessionThreadsService, SessionThreadsService, {
+      activation: ScopeActivation.OnScopeCreated,
+    });
+    this.contributeService(
+      LifecycleScope.Session,
+      ISessionMessagingService,
+      SessionMessagingService,
+      { activation: ScopeActivation.OnScopeCreated },
+    );
+    this.contributeService(
+      LifecycleScope.Session,
+      ISessionInteractionBridge,
+      SessionInteractionBridge,
+      { activation: ScopeActivation.OnScopeCreated },
+    );
     this.contributeService(
       LifecycleScope.Agent,
       IAgentProjectGuardService,
@@ -38,5 +96,48 @@ export class ProjectFeature extends Feature {
       AgentProjectContextInjectionService,
       { activation: ScopeActivation.OnScopeCreated },
     );
+
+    this.registerProjectTool(IListModelsTool, ListModelsTool, 'ListModels', isProjectCoordinator);
+    this.registerProjectTool(IThreadCreateTool, ThreadCreateTool, 'ThreadCreate', isProjectCoordinator);
+    this.registerProjectTool(
+      IThreadConfigureTool,
+      ThreadConfigureTool,
+      'ThreadConfigure',
+      isProjectCoordinator,
+    );
+    this.registerProjectTool(IThreadListTool, ThreadListTool, 'ThreadList', isProjectCoordinator);
+    this.registerProjectTool(IThreadStopTool, ThreadStopTool, 'ThreadStop', isProjectCoordinator);
+    this.registerProjectTool(
+      IResolveThreadInteractionTool,
+      ResolveThreadInteractionTool,
+      'ResolveThreadInteraction',
+      isProjectCoordinator,
+    );
+
+    this.registerProjectTool(ISendMessageTool, SendMessageTool, 'SendMessage', isProjectAgent);
+    this.registerProjectTool(ITurnProgressTool, TurnProgressTool, 'TurnProgress', isProjectAgent);
+    this.registerProjectTool(IWrapUpTool, WrapUpTool, 'WrapUp', isProjectAgent);
+
+    this.contributeProfiles([PROJECT_THREAD_PROFILE_DEF]);
+  }
+
+  private registerProjectTool<T extends object>(
+    id: import('#/_base/di/instantiation').ServiceIdentifier<T>,
+    ctor: new (...args: never[]) => T,
+    name: string,
+    when: (accessor: ServicesAccessor) => boolean,
+  ): void {
+    this.contributeService(LifecycleScope.Agent, id, ctor, {
+      activation: ScopeActivation.OnDemand,
+    });
+    this.provide(AgentToolContribution, {
+      id: id as never,
+      ctor: ctor as never,
+      options: {
+        name,
+        domain: 'project',
+        when,
+      },
+    });
   }
 }

@@ -27,6 +27,15 @@ export const DEFAULT_APPROVE_TOOLS: ReadonlySet<string> = new Set([
   'GetGoal',
   'SetGoalBudget',
   'UpdateGoal',
+  'ListModels',
+  'ThreadCreate',
+  'ThreadConfigure',
+  'ThreadList',
+  'ThreadStop',
+  'ResolveThreadInteraction',
+  'SendMessage',
+  'TurnProgress',
+  'WrapUp',
   'select_tools',
 ]);
 

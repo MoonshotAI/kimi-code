@@ -38,6 +38,15 @@ const AGENT_TOOLS = [
   'SetGoalBudget',
   'UpdateGoal',
   ...TOWER_MAIN_EXECUTION_TOOL_NAMES,
+  'ListModels',
+  'ThreadCreate',
+  'ThreadConfigure',
+  'ThreadList',
+  'ThreadStop',
+  'ResolveThreadInteraction',
+  'SendMessage',
+  'TurnProgress',
+  'WrapUp',
   'mcp__*',
 ] as const;
 

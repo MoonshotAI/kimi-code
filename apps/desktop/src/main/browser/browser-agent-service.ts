@@ -17,6 +17,7 @@ import {
   type ToolDidExecuteContext,
 } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolResult';
 import { IAgentToolRegistryService } from '@moonshot-ai/agent-core-v2/agent/toolRegistry/toolRegistry';
+import { IAgentToolPolicyService } from '@moonshot-ai/agent-core-v2/agent/toolPolicy/toolPolicy';
 import { IAgentToolSelectService } from '@moonshot-ai/agent-core-v2/features/toolSelect/toolSelect';
 import { IConfigService } from '@moonshot-ai/agent-core-v2/app/config/config';
 import { IEventBus } from '@moonshot-ai/agent-core-v2/app/event/eventBus';
@@ -111,6 +112,7 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
     const squatter = registry.listReferences().find((ref) => ref.name === host.tool.name && ref.source === 'mcp');
     if (squatter !== undefined) registry.unregister(host.tool.name);
     this._register(reminders.register(HOST_BROWSER_REMINDER_VARIANT, (context: ContextInjectionContext<HostBrowserDisclosure>) => {
+      if (this.isBrowserToolDenied(host.tool.name)) return undefined;
       const enabled = session.available();
       if (context.lastInjection !== undefined && context.lastDisclosure?.enabled === enabled) return undefined;
       const enabledReminder = this.loadsToolsOnDemand() ? host.messages.enabledReminder : host.messages.directReminder;
@@ -123,9 +125,9 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
       const guidance = blockedHostBrowserGuidance(host, didExecuteContextOf(context), session.available());
       return guidance === undefined ? undefined : rejectedToolResult(context, guidance);
     }));
-    if (scope.agentId === MAIN_AGENT_ID) {
+    if (this.isFirstClassBrowserAgent()) {
       this._register(reminders.register(HOST_BROWSER_DIALOGS_REMINDER_VARIANT, async (context: ContextInjectionContext) => {
-        if (!context.isNewTurn) return undefined;
+        if (!context.isNewTurn || this.isBrowserToolDenied(host.tool.name)) return undefined;
         return host.dialogReminder(sessionId);
       }));
       this._register(onCoreTurnLifecycle(eventBus, {
@@ -162,6 +164,20 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
     this._register(session.onDidChangeAvailability(() => this.syncTool(host)));
     this._register({ dispose: () => this.registration?.dispose() });
     this.syncTool(host);
+  }
+
+  private isFirstClassBrowserAgent(): boolean {
+    return this.scope.agentId === MAIN_AGENT_ID || this.scope.meta?.type === 'independent';
+  }
+
+  private isBrowserToolDenied(toolName: string): boolean {
+    try {
+      return this.instantiation.invokeFunction((accessor) =>
+        accessor.get(IAgentToolPolicyService).isToolDenied(toolName, 'mcp'),
+      );
+    } catch {
+      return false;
+    }
   }
 
   private isSubagent(): boolean {
@@ -229,7 +245,7 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
         const { args, signal } = ctx;
         const result = await withDeadline(this.toolTimeoutMs(), signal, (deadlineSignal) => {
           const request = this.browserRequest(args, ctx.context.turnId, deadlineSignal);
-          if (this.scope.agentId !== MAIN_AGENT_ID) return host.run(request);
+          if (!this.isFirstClassBrowserAgent()) return host.run(request);
           return host.run({ ...request, ...this.mainTurns.bind(ctx.context.turnId, deadlineSignal) });
         });
         return mcpResultToToolReturn(ctx, result, name, {
