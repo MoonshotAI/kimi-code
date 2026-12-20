@@ -3,13 +3,24 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { partialEvidence } from '../shard-progress.mjs';
 import { titleId, verify } from './inventory.mjs';
-import { readE2E, readLog } from './ledger.mjs';
+import { matchReport, readE2E, readLog } from './ledger.mjs';
 
 const limits = { maxBuffer: 48 * 1024 * 1024, timeout: 45_000, stdio: ['ignore', 'pipe', 'pipe'] };
 
-function api(path) {
-  return execFileSync('gh', ['api', 'repos/' + process.env.GITHUB_REPOSITORY + '/' + path], limits);
+function api(path, timeout = limits.timeout, ...options) {
+  return execFileSync('gh', ['api', ...options, 'repos/' + process.env.GITHUB_REPOSITORY + '/' + path], { ...limits, timeout });
+}
+
+export function progressReader(budget = 60_000) {
+  let deadline;
+  return id => {
+    deadline ??= Date.now() + budget;
+    const timeout = Math.min(15_000, deadline - Date.now());
+    if (timeout <= 0 || !Number.isSafeInteger(id)) throw new Error('Log unavailable');
+    return api('actions/jobs/' + id + '/logs', timeout, '--allow-escape-sequences').toString();
+  };
 }
 
 export function query(path) {
@@ -59,6 +70,11 @@ export function listRuns(event, sha) {
   return census(runs, event, sha);
 }
 
+export function mainRuns(since, until) {
+  const path = 'actions/workflows/e2e.yml/runs?event=push&branch=main&created=' + since + '..' + until;
+  return pages(path, 'workflow_runs');
+}
+
 export function executionJobs(attempts) {
   const jobs = [];
   const original = new Map();
@@ -83,9 +99,10 @@ export function executionJobs(attempts) {
   return jobs;
 }
 
-export function inspectRun(w) {
+export function inspectRun(w, { artifactsFor } = {}) {
   const jobs = executionJobs(Array.from({ length: w.attempt }, (_, i) =>
     pages('actions/runs/' + w.id + '/attempts/' + (i + 1) + '/jobs', 'jobs')));
+  if (artifactsFor && !jobs.some(artifactsFor)) return { ...w, jobs, artifacts: [] };
   const artifacts = pages('actions/runs/' + w.id + '/artifacts', 'artifacts')
     .filter(a => a.workflow_run?.id === w.id && a.workflow_run.head_sha === w.sha);
   return { ...w, jobs, artifacts };
@@ -176,14 +193,53 @@ function bindCatalog(w, catalogs, attempt) {
 
 function checkReports(w, reports, receipts, faults) {
   const received = new Set(receipts.map(r => r.slot.job));
+  const missing = [];
   for (const report of reports) {
     const name = jobName(null, report);
     const jobs = w.jobs.filter(j => j.name === name && j.assigned && j.status !== 'skipped');
-    for (const job of jobs) if (!received.has(job.id)) faults.push(w.id + '/' + job.id + ':missing-e2e-receipt');
+    for (const job of jobs) {
+      if (received.has(job.id)) continue;
+      faults.push(w.id + '/' + job.id + ':missing-e2e-receipt');
+      if (['success', 'failure', 'cancelled', 'timed_out'].includes(job.status)
+          && jobs.filter(j => j.attempt === job.attempt).length === 1) missing.push({ job, report });
+    }
     if (!jobs.length || received.has(jobs[0].id)) continue;
     const next = jobs.find(j => received.has(j.id));
     if (next) receipts.find(r => r.slot.job === next.id).slot.missingFirst = jobs[0].attempt;
   }
+  return missing;
+}
+
+export function readProgress(w, catalogs, { job, report }, { stage, commit, readProgressLog }) {
+  const legacy = w.attempt === 1 && job.attempt === 1 && catalogs.length === 1
+    && catalogs[0].checkout === undefined && catalogs[0].attempt === undefined;
+  const plans = legacy ? [{ ...catalogs[0], attempt: 1 }] : catalogs;
+  const { catalog, catalogAttempt } = bindCatalog(w, plans, job.attempt);
+  if (catalog.runId !== String(w.id) || catalog.commit !== w.sha || (!legacy && catalog.checkout !== commit)) {
+    throw new Error('Stale progress');
+  }
+  matchReport(catalog, report, report);
+  const log = readProgressLog(job.id);
+  const checkout = /git(?:\.exe"?)? log -1 --format=%H\r?\n\S+ ([a-f0-9]{40})[\r\n]/.exec(log)?.[1];
+  if ((legacy || checkout) && checkout !== commit) throw new Error('Unbound checkout');
+  const run = { id: w.id, head_sha: w.sha, run_attempt: job.attempt };
+  const { cases, source, complete } = partialEvidence(log, catalog, run, job.name);
+  if (source !== report.source) throw new Error('Wrong shard');
+  const entries = cases.map(({ project, file, title, status }) => ({ project, file, id: titleId(title), status }));
+  return { stage, source, complete, head: w.sha, run: w.id, job: job.id, attempt: job.attempt, checkout: commit,
+    platform: report.platform, catalogAttempt, legacy, entries };
+}
+
+export function readCatalogs(w, faults, load = download) {
+  const catalogs = [];
+  for (const a of w.artifacts.filter(a => a.name === 'e2e-catalog')) {
+    try {
+      catalogs.push(JSON.parse(load(a)));
+    } catch {
+      faults.push(w.id + ':unreadable-' + a.id);
+    }
+  }
+  return catalogs;
 }
 
 export function collect(w, context, faults, load = download) {
@@ -196,16 +252,8 @@ export function collect(w, context, faults, load = download) {
       faults.push(w.id + '/' + job.id + ':' + job.status);
     }
   }
-  const catalogs = [];
-  if (w.kind === 'E2E' && stage === 'C') {
-    for (const a of w.artifacts.filter(a => a.name === 'e2e-catalog')) {
-      try {
-        catalogs.push(JSON.parse(load(a)));
-      } catch {
-        faults.push(w.id + ':unreadable-' + a.id);
-      }
-    }
-  }
+  let catalogs;
+  const plans = () => catalogs ??= readCatalogs(w, faults, load);
   for (const a of w.artifacts) {
     try {
       const match = /^receipts-(\d+)-(vitest-[1-5]|built|pi-tui|scripts|infrastructure)$/.exec(a.name);
@@ -225,14 +273,23 @@ export function collect(w, context, faults, load = download) {
         receipts.push(accept(w, caseRecords(load(a), slot, report), jobName(null, report), a));
       } else if (stage === 'C' && a.name.startsWith('e2e-results-')) {
         const data = JSON.parse(load(a));
-        const { catalog, catalogAttempt } = bindCatalog(w, catalogs, data.attempt);
+        const { catalog, catalogAttempt } = bindCatalog(w, plans(), data.attempt);
         receipts.push(accept(w, readE2E(data, catalog, { ...slot, attempt: data.attempt, catalogAttempt }, report), jobName(null, report), a));
       }
     } catch {
       faults.push(w.id + ':unreadable-' + a.id);
     }
   }
-  if (w.kind === 'E2E') checkReports(w, index.reports, receipts, faults);
+  if (w.kind === 'E2E') {
+    const missing = checkReports(w, index.reports, receipts, faults);
+    for (const item of context.readProgressLog ? missing : []) {
+      try {
+        context.progress.push(readProgress(w, plans(), item, context));
+      } catch {
+        faults.push(w.id + '/' + item.job.id + ':progress-unavailable');
+      }
+    }
+  }
   if (w.kind === 'CI') checkUnitAttempts(w, receipts);
   return receipts;
 }

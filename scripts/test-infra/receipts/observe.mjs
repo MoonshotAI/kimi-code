@@ -1,11 +1,11 @@
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-import { accept, checkUnitAttempts, collect, inspectRun, listRuns, parentIndex, preview, query, recent, withArchive } from './actions.mjs';
+import { accept, checkUnitAttempts, collect, inspectRun, listRuns, parentIndex, preview, progressReader, query, recent, withArchive } from './actions.mjs';
 import { revisions } from './changes.mjs';
 import { expectedTree } from './freeze.mjs';
 import { git, read } from './inventory.mjs';
-import { readLog, reconcile, summary } from './ledger.mjs';
+import { labelProgress, readLog, reconcile, summary } from './ledger.mjs';
 import { prepare } from './queue.mjs';
 
 const hosts = { linux: 'ubuntu-latest', win32: 'windows-latest', darwin: 'macos-15' };
@@ -135,7 +135,8 @@ export function inspect(event, dir) {
   output('rebuild', !existsSync(join(dir, 'parent.json')));
 }
 
-function report(dir, queue, audit) {
+function report(dir, index, queue, audit, progress) {
+  if (progress?.length) audit.progress = labelProgress(index, queue, progress);
   save(join(dir, 'audit.json'), audit);
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary(queue, audit));
   return audit;
@@ -145,6 +146,8 @@ export function observe(event, dir, priorityOnly = false) {
   const { runs, faults } = read(join(dir, 'runs.json'));
   const index = read(join(dir, 'parent.json'));
   const receipts = [];
+  const progress = [];
+  const readProgressLog = priorityOnly ? undefined : progressReader();
   const builds = {};
   const events = runs.filter(w => w.event === 'pull_request').map(w => w.created).toSorted();
   const cutoff = events[0];
@@ -154,7 +157,7 @@ export function observe(event, dir, priorityOnly = false) {
     const stage = w.event === 'push' ? 'A' : 'C';
     const commit = stage === 'A' ? event.base : event.checkout;
     const tree = git('rev-parse', commit + '^{tree}').trim();
-    const logs = collect(w, { stage, index, commit, tree }, faults);
+    const logs = collect(w, { stage, index, commit, tree, progress, readProgressLog }, faults);
     receipts.push(...logs);
     if (w.kind === 'E2E' && w.attempt === 1 && logs.length && ['e2e-cli', 'e2e-desktop'].every(n => w.artifacts.some(a => a.name === n && !a.expired))) {
       builds[stage === 'C' ? 'B' : 'A'] = w.id;
@@ -180,7 +183,7 @@ export function observe(event, dir, priorityOnly = false) {
     audit.faults.push(...absent);
     audit.status = 'review';
   }
-  report(dir, queue, audit);
+  report(dir, index, queue, audit, progress);
   if (absent.length) appendFileSync(process.env.GITHUB_STEP_SUMMARY, '\n首批有待测旧单测，但未找到对应的已分配作业。' + absent.join('、') + '\n');
   const todo = priorityOnly ? first : pending;
   const matrix = workers(todo, event, builds);
@@ -189,7 +192,7 @@ export function observe(event, dir, priorityOnly = false) {
   matrix.trees = Object.fromEntries(todo.map(({ stage }) => [stage, expectedTree(queue, stage)]));
   save(join(dir, 'queue.json'), queue);
   for (const item of todo) save(join(dir, 'units-' + item.stage + '.json'), { units: item.units });
-  save(join(dir, 'receipts.json'), { receipts, faults });
+  save(join(dir, 'receipts.json'), { receipts, faults, progress });
   save(join(dir, 'work.json'), matrix);
   output('tests', matrix.tests);
   output('compile', matrix.compile);
@@ -287,7 +290,7 @@ export function readPriorityRun(w, queue, faults, archive = withArchive, tree = 
 export function combine(dir, raw) {
   const index = read(join(dir, 'parent.json'));
   const queue = read(join(dir, 'queue.json'));
-  const { receipts, faults } = read(join(dir, 'receipts.json'));
+  const { receipts, faults, progress } = read(join(dir, 'receipts.json'));
   const { tests, trees } = read(join(dir, 'work.json'));
   for (const task of tests) {
     const path = join(raw, ['frozen', process.env.GITHUB_RUN_ATTEMPT, task.stage, task.source].join('-'));
@@ -299,7 +302,7 @@ export function combine(dir, raw) {
       faults.push(task.stage + '/' + task.source + ':missing-or-corrupt');
     }
   }
-  return report(dir, queue, reconcile(index, queue, receipts, faults));
+  return report(dir, index, queue, reconcile(index, queue, receipts, faults), progress);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {

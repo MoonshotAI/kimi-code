@@ -6,11 +6,13 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { parse } from 'yaml';
 
+import ShardProgress from './test-infra/shard-progress.mjs';
 import { accept, census, collect, executionJobs, jobName, prior, unitLogs } from './test-infra/receipts/actions.mjs';
 import { overview, survey } from './test-infra/receipts/census.mjs';
 import { orderedRuns, partition, testList } from './test-infra/receipts/e2e.mjs';
 import { batches } from './test-infra/receipts/execute.mjs';
-import { readE2E, readLog, reconcile, shardIssues, summary } from './test-infra/receipts/ledger.mjs';
+import { interruptions, mainSummary } from './test-infra/receipts/interruptions.mjs';
+import { labelProgress, readE2E, readLog, reconcile, shardIssues, summary } from './test-infra/receipts/ledger.mjs';
 import { checkWorker, firstUnits, missingStarts, outstanding, readPriorityRun, workers, workflowGaps, workflowValue } from './test-infra/receipts/observe.mjs';
 
 import { fixtureChains, imports } from './test-infra/receipts/changes.mjs';
@@ -468,7 +470,7 @@ function retryPlan(rebuilt = false) {
       { links: new Map(), rules: [], scenarios: [] });
     return reconcile(parent, choice, read(), faults).findings.find(f => f.key[1] === 'playwright');
   };
-  return { read, observed, jobs, artifacts, faults };
+  return { read, observed, jobs, artifacts, faults, run };
 }
 
 await test('a partial E2E retry inherits only the catalog of the same build and retains the red first attempt', () => {
@@ -503,6 +505,112 @@ await test('a green rerun leaves a missing first report unresolved', () => {
   assert.equal(result.C, 'missing');
   assert.equal(result.CLast, 'passed');
   assert.ok(faults.includes('500/11:missing-e2e-receipt'));
+});
+
+function interrupted() {
+  const { run, jobs, artifacts } = retryPlan();
+  const catalog = artifacts[0].body;
+  const [report] = catalog.reports;
+  const names = ['private scene', 'other failure', 'timeout', 'running', 'not yet started'];
+  catalog.cases = names.map(title => ({ title, file: target, projects: [{ project: 'web', runs: true }], platforms: {} }));
+  const tests = names.map(title => ({ title, repeatEachIndex: 0, titlePath: () => ['', 'web', target, title] }));
+  const lines = [];
+  const recorder = new ShardProgress({ env: { GITHUB_RUN_ID: '500', GITHUB_RUN_ATTEMPT: '1',
+    E2E_COMMIT: run.sha, E2E_PROGRESS_SOURCE: report.source }, write: line => lines.push(line) });
+  recorder.onBegin({ shard: report.shard }, { allTests: () => tests });
+  for (const [n, status] of ['failed', 'failed', 'timedOut'].entries()) recorder.onTestEnd(tests[n], { status });
+  recorder.onTestBegin(tests[3]);
+  const prefix = 'git log -1 --format=%H\n2026-12-17T04:11:34Z ' + event.checkout + '\n';
+  const log = lines.join('').replace('"' + process.platform + '"', '"win32"');
+  const reads = [];
+  const inspect = (text = prefix + log) => {
+    const faults = [];
+    const progress = [];
+    const context = { stage: 'C', commit: event.checkout, index: { reports: [report] }, progress,
+      readProgressLog: id => { reads.push(id); return text; } };
+    const docs = collect(run, context, faults, a => JSON.stringify(a.body));
+    return { docs, progress, faults };
+  };
+  return { run, jobs, log, prefix, catalog, reads, inspect };
+}
+
+await test('E2E progress preserves a red first signal without filling a missing receipt on a green rerun', () => {
+  const { run, jobs, reads, inspect } = interrupted();
+  assert.equal(inspect().docs.length, 2);
+  assert.deepEqual(reads, []);
+  run.artifacts.pop();
+  jobs[1].status = 'cancelled';
+  const { docs, progress, faults } = inspect();
+  assert.deepEqual(reads, [11]);
+  assert.deepEqual(docs.map(r => [r.slot.attempt, r.slot.missingFirst]), [[2, 1]]);
+  assert.ok(faults.includes('500/11:missing-e2e-receipt'));
+  assert.equal(progress[0].complete, false);
+  assert.deepEqual(progress[0].entries.map(t => t.status), ['failed', 'failed', 'timedOut', 'unfinished', 'unconfirmed']);
+  assert.doesNotMatch(JSON.stringify(progress), /private scene/);
+  const parent = { e2e: [{ ...e2e[1], id: titleId('private scene') }] };
+  const tagged = labelProgress(parent, active, progress);
+  assert.equal(tagged[0].entries[0].band, 'first');
+  assert.equal(tagged[0].entries[1].band, 'outside');
+  assert.equal(labelProgress(parent, { e2e: [] }, progress)[0].entries[0].band, 'rest');
+  const audit = reconcile(index, active, [], faults);
+  const pending = () => outstanding({ ...index, reports: run.artifacts[0].body.reports }, active, audit, []);
+  const before = pending();
+  audit.progress = tagged;
+  assert.match(summary(active, audit), /\| C \| 1 \| 0 \| 1 \| 0 \| 1 \| 3 \|/);
+  assert.deepEqual(pending(), before);
+  assert.ok(before.find(r => r.stage === 'B').reports.length);
+});
+
+await test('a legacy E2E catalog needs the matching checkout, one build and verifiable single-attempt log evidence', () => {
+  const { run, jobs, log, prefix, catalog, inspect } = interrupted();
+  run.attempt = 1;
+  jobs.splice(2);
+  run.artifacts.splice(1);
+  delete catalog.checkout;
+  delete catalog.attempt;
+  assert.equal(inspect().progress[0].legacy, true);
+  const windows = prefix.replace('git log', '"C:\\Program Files\\Git\\bin\\git.exe" log').replaceAll('\n', '\r\n');
+  assert.equal(inspect(windows + log).progress[0].legacy, true);
+  for (const text of [log, prefix.replace(event.checkout, base) + log, prefix + log + log, prefix + log.replace('"attempt":1', '"attempt":2')]) {
+    const { progress, faults } = inspect(text);
+    assert.deepEqual(progress, []);
+    assert.ok(faults.includes('500/11:progress-unavailable'));
+  }
+  run.attempt = 2;
+  assert.deepEqual(inspect().progress, []);
+  run.attempt = 1;
+  jobs[0].status = 'failure';
+  assert.deepEqual(inspect().progress, []);
+});
+
+await test('late cancellations are scoped to real main workers and cannot become PR evidence', () => {
+  const { run, jobs, log, catalog } = interrupted();
+  const at = new Date('2026-09-26T00:00:00Z');
+  const raw = { id: run.id, name: 'E2E', head_sha: run.sha, run_attempt: 1, head_branch: 'main', event: 'push',
+    path: '.github/workflows/e2e.yml', created_at: run.created, conclusion: 'failure' };
+  jobs[1].status = 'cancelled';
+  catalog.checkout = run.sha;
+  const list = () => [raw, { ...raw, id: 700, event: 'pull_request' }, { ...raw, id: 800, head_branch: 'other' },
+    { ...raw, id: 900, conclusion: 'success' }, { ...raw, id: 901, created_at: '2026-09-23T00:00:00Z' }, raw];
+  const inspect = w => ({ ...w, jobs: [...jobs.slice(0, 2), { ...jobs[1], id: 32, assigned: false }],
+    artifacts: run.artifacts });
+  const load = a => JSON.stringify(a.body);
+  const report = interruptions(at, list, inspect, load, () => log);
+  assert.deepEqual(report.runs.map(r => [r.run, r.inspected]), [[500, true], [900, false]]);
+  assert.deepEqual(report.issues, ['500:duplicate-run']);
+  assert.deepEqual(report.shards.map(s => [s.job, s.stage, s.complete]), [[11, 'push', false]]);
+  assert.match(mainSummary(report), /失败 2 条，另有 3 条未确认/);
+  run.artifacts.push({ name: 'e2e-records-windows-web-1', id: 991, expired: false });
+  const existing = interruptions(at, () => [raw], inspect, load, () => log);
+  assert.equal(existing.shards[0].related[0].id, 991);
+  assert.match(mainSummary(existing), /1 个有同名记录工件.*失败 0 条/);
+  const bad = () => { throw new Error('private detail'); };
+  const partial = interruptions(at, () => [raw], inspect, load, bad);
+  assert.deepEqual(partial.issues, ['500/11:progress-unavailable']);
+  assert.equal(partial.shards[0].entries, undefined);
+  assert.doesNotMatch(JSON.stringify(partial), /private detail/);
+  assert.deepEqual(interruptions(at, () => [raw], bad).issues, ['500:jobs-unavailable']);
+  assert.deepEqual(interruptions(at, bad).issues, ['list-unavailable']);
 });
 
 await test('an explicit B load error cannot borrow a C file count even with identical test inputs', () => {

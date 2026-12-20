@@ -83,16 +83,23 @@ export function shardIssues(receipts) {
   return faults;
 }
 
+export function matchReport(catalog, slot, parent) {
+  const reports = catalog.reports.filter(r => r.source === slot.source && r.platform === slot.platform);
+  if (reports.length !== 1) throw new Error('Unbound E2E shard');
+  const [report] = reports;
+  if (parent && (digest(report.projects.toSorted()) !== digest(parent.projects.toSorted())
+      || (report.shard?.current ?? null) !== (parent.shard?.current ?? null)
+      || (report.shard?.total ?? null) !== (parent.shard?.total ?? null))) throw new Error('E2E matrix changed');
+  return report;
+}
+
 export function readE2E(result, catalog, slot, parent) {
   if (result.schema !== 2 || result.repeatEach !== 1 || result.commit !== slot.head || result.runId !== slot.run
       || result.attempt !== slot.attempt || result.shardSource !== slot.source || result.platform !== slot.platform
       || catalog.checkout !== slot.commit || catalog.runId !== slot.run || catalog.commit !== slot.head
       || catalog.attempt !== (slot.catalogAttempt ?? slot.attempt) || catalog.attempt > slot.attempt) throw new Error('Stale E2E receipt');
-  const report = catalog.reports.find(r => r.source === slot.source && r.platform === slot.platform);
-  if (parent && (!report || digest(report.projects.toSorted()) !== digest(parent.projects.toSorted())
-      || (report.shard?.current ?? null) !== (parent.shard?.current ?? null)
-      || (report.shard?.total ?? null) !== (parent.shard?.total ?? null))) throw new Error('E2E matrix changed');
-  if (!report || (report.shard?.current ?? null) !== (result.shard?.current ?? null)
+  const report = matchReport(catalog, slot, parent);
+  if ((report.shard?.current ?? null) !== (result.shard?.current ?? null)
       || (report.shard?.total ?? null) !== (result.shard?.total ?? null)) throw new Error('Wrong E2E shard');
   const entries = result.cases.map(c => {
     if (!report.projects.includes(c.projectName) || c.repeat !== 0) throw new Error('Wrong E2E project or repeat');
@@ -336,6 +343,41 @@ function changedResults(findings) {
   ];
 }
 
+export function labelProgress(index, queue, progress) {
+  const prior = new Set(index.e2e.map(r => key(r.os, r.project, r.file, r.id)));
+  const first = new Set(queue.e2e.filter(r => r.tier < 2).map(r => key(r.os, r.project, r.file)));
+  return progress.map(row => ({
+    ...row,
+    entries: row.entries.map(item => {
+      const { project, file, id } = item;
+      const old = prior.has(key(row.platform, project, file, id));
+      const band = !old ? 'outside' : first.has(key(row.platform, project, file)) ? 'first' : 'rest';
+      return { ...item, band };
+    }),
+  }));
+}
+
+function progressTable(rows) {
+  if (!rows?.length) return [];
+  const lines = [];
+  for (const stage of ['A', 'C']) {
+    const jobs = rows.filter(r => r.stage === stage);
+    if (!jobs.length) continue;
+    const cases = jobs.flatMap(r => r.entries);
+    const passes = cases.filter(r => r.status === 'passed').length;
+    const failed = cases.filter(r => r.status === 'failed');
+    const bands = ['first', 'rest', 'outside'].map(b => failed.filter(r => r.band === b).length);
+    lines.push('| ' + [stage, jobs.length, passes, ...bands, cases.length - passes - failed.length].join(' | ') + ' |');
+  }
+  return [
+    '#### E2E 缺报分片的日志线索', '',
+    '以下按作业尝试计，含重跑。超时、跳过和中断归入未确认。缺报仍待补测，日志不计入正式回执、复用或保留率。详见 audit.json 的 progress。', '',
+    '| 阶段 | 分片 | 通过 | 首批失败 | 首批外旧项失败 | 旧清单外失败 | 未确认 |',
+    '|---|---|---|---|---|---|---|',
+    ...lines, '',
+  ];
+}
+
 export function summary(queue, audit) {
   const processErrors = audit.faults.filter(f => typeof f === 'string' && f.endsWith(':run-errors')).length;
   const order = Object.entries(audit.priority).map(([kind, row]) => {
@@ -348,6 +390,7 @@ export function summary(queue, audit) {
   });
   return [
     '### 旧测试核对 · ' + audit.status, '',
+    ...progressTable(audit.progress),
     ...(processErrors ? ['**运行器异常 ' + processErrors + ' 份。** 保留已落盘的用例状态，相关命令仍待复核。请检查 audit.json 中的 run-errors。', ''] : []),
     '父版 ' + queue.base + '，head ' + queue.head + '，实际检出 ' + queue.checkout + '。',
     '清单 ' + queue.inventory + '。旧单测项目文件 ' + queue.expected.unitModules + '，E2E 身份 ' + queue.expected.e2e + '。', '',

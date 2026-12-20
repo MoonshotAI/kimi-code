@@ -19,7 +19,7 @@ jobs:
   census:
     if: github.event.workflow_run.event == 'schedule' && github.event.workflow_run.name == 'E2E'
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 10
     continue-on-error: true
     permissions:
       actions: read
@@ -45,5 +45,19 @@ jobs:
         with:
           name: pr-heads-${{ github.run_attempt }}
           path: ${{ runner.temp }}/pr-heads.json
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Check interrupted main E2E jobs after PR feedback
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        timeout-minutes: 4
+        run: node scripts/test-infra/receipts/interruptions.mjs "$RUNNER_TEMP/main-interruptions.json"
+      - name: Keep provisional main evidence separately from PR results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: main-interruptions-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/main-interruptions.json
           if-no-files-found: warn
           retention-days: 7
