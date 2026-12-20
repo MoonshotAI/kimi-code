@@ -2,9 +2,10 @@
 import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppProjectDetail, AppProjectSummary } from '@moonshot-ai/app-core/api';
-import { Button, Dialog, EmptyState, Icon, IconButton, Input, Textarea, Tooltip } from '@moonshot-ai/app-ui';
+import { Button, Dialog, Icon, IconButton, Input, Textarea, Tooltip } from '@moonshot-ai/app-ui';
 import { formatTime, projectsStore } from '@moonshot-ai/app-client/stores';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
+import ProjectsShowcase, { type ProjectExampleTemplate } from './ProjectsShowcase.vue';
 
 const props = defineProps<{
   onPickWorkspaceFolder?: () => Promise<string | null>;
@@ -44,11 +45,11 @@ const filteredProjects = computed(() => {
   );
 });
 
-function openCreateDialog(): void {
-  createName.value = '';
-  createDescription.value = '';
+function openCreateDialog(template?: ProjectExampleTemplate): void {
+  createName.value = template?.name ?? '';
+  createDescription.value = template?.description ?? '';
   createWorkspacePath.value = '';
-  createInstructions.value = '';
+  createInstructions.value = template?.instructions ?? '';
   createError.value = '';
   createOpen.value = true;
 }
@@ -106,7 +107,7 @@ function updatedLabel(iso: string): string {
           <h1 class="ph-title">{{ t('projects.hub.title') }}</h1>
           <p class="ph-subtitle">{{ t('projects.hub.subtitle') }}</p>
         </div>
-        <Button variant="primary" size="md" @click="openCreateDialog">
+        <Button variant="primary" size="md" @click="openCreateDialog()">
           <Icon name="plus" size="sm" />
           <span>{{ t('projects.hub.newProject') }}</span>
         </Button>
@@ -124,67 +125,66 @@ function updatedLabel(iso: string): string {
         </div>
       </div>
 
-      <div v-if="!store.listLoading && store.projects.length === 0" class="ph-empty">
-        <EmptyState
-          icon="folder-tree"
-          :title="t('projects.hub.emptyTitle')"
-          :description="t('projects.hub.emptyHint')"
-        >
-          <Button variant="primary" size="md" @click="openCreateDialog">
-            <Icon name="plus" size="sm" />
-            <span>{{ t('projects.hub.newProject') }}</span>
-          </Button>
-        </EmptyState>
+      <div v-if="!store.listLoading && store.projects.length === 0" class="ph-showcase-empty">
+        <ProjectsShowcase @use-example="openCreateDialog($event)" />
       </div>
 
-      <TransitionGroup v-else name="ph-grid" tag="div" class="ph-grid">
-        <article
-          v-for="project in filteredProjects"
-          :key="project.id"
-          class="ph-card"
-          role="button"
-          tabindex="0"
-          @click="emit('openProject', project)"
-          @keydown.enter.prevent="emit('openProject', project)"
-          @keydown.space.prevent="emit('openProject', project)"
-        >
-          <div class="ph-card-top">
-            <h2 class="ph-card-name">{{ project.name }}</h2>
-            <div class="ph-card-actions" @click.stop>
-              <Tooltip :text="t('projects.hub.newChat')">
-                <IconButton
-                  size="sm"
-                  :label="t('projects.hub.newChat')"
-                  @click="emit('newChatInProject', project)"
-                >
-                  <Icon name="chat-new" size="sm" />
-                </IconButton>
-              </Tooltip>
-              <Tooltip :text="t('projects.hub.deleteProject')">
-                <IconButton
-                  size="sm"
-                  :label="t('projects.hub.deleteProject')"
-                  @click="handleDelete(project)"
-                >
-                  <Icon name="trash" size="sm" />
-                </IconButton>
-              </Tooltip>
+      <template v-else>
+        <TransitionGroup name="ph-grid" tag="div" class="ph-grid">
+          <article
+            v-for="project in filteredProjects"
+            :key="project.id"
+            class="ph-card"
+            role="button"
+            tabindex="0"
+            @click="emit('openProject', project)"
+            @keydown.enter.prevent="emit('openProject', project)"
+            @keydown.space.prevent="emit('openProject', project)"
+          >
+            <div class="ph-card-top">
+              <h2 class="ph-card-name">{{ project.name }}</h2>
+              <div class="ph-card-actions" @click.stop>
+                <Tooltip :text="t('projects.hub.newChat')">
+                  <IconButton
+                    size="sm"
+                    :label="t('projects.hub.newChat')"
+                    @click="emit('newChatInProject', project)"
+                  >
+                    <Icon name="chat-new" size="sm" />
+                  </IconButton>
+                </Tooltip>
+                <Tooltip :text="t('projects.hub.deleteProject')">
+                  <IconButton
+                    size="sm"
+                    :label="t('projects.hub.deleteProject')"
+                    @click="handleDelete(project)"
+                  >
+                    <Icon name="trash" size="sm" />
+                  </IconButton>
+                </Tooltip>
+              </div>
             </div>
-          </div>
 
-          <p class="ph-card-desc" :class="{ muted: !project.description }">
-            {{ project.description || t('projects.hub.noDescription') }}
-          </p>
+            <p class="ph-card-desc" :class="{ muted: !project.description }">
+              {{ project.description || t('projects.hub.noDescription') }}
+            </p>
 
-          <div class="ph-card-foot">
-            <span class="ph-meta-item">{{ t('projects.hub.filesCount', { count: project.files.length }) }}</span>
-            <span v-if="project.workspacePath" class="ph-meta-sep" aria-hidden="true">·</span>
-            <span v-if="project.workspacePath" class="ph-meta-item">{{ t('projects.hub.workspaceBadge') }}</span>
-            <span class="ph-meta-spacer" />
-            <span class="ph-meta-time">{{ updatedLabel(project.updatedAt) }}</span>
-          </div>
-        </article>
-      </TransitionGroup>
+            <div class="ph-card-foot">
+              <span class="ph-meta-item">{{ t('projects.hub.filesCount', { count: project.files.length }) }}</span>
+              <span v-if="project.workspacePath" class="ph-meta-sep" aria-hidden="true">·</span>
+              <span v-if="project.workspacePath" class="ph-meta-item">{{ t('projects.hub.workspaceBadge') }}</span>
+              <span class="ph-meta-spacer" />
+              <span class="ph-meta-time">{{ updatedLabel(project.updatedAt) }}</span>
+            </div>
+          </article>
+        </TransitionGroup>
+
+        <ProjectsShowcase
+          v-if="!search.trim() && store.projects.length > 0"
+          compact
+          @use-example="openCreateDialog($event)"
+        />
+      </template>
     </div>
 
     <Dialog :open="createOpen" :title="t('projects.createDialog.title')" @close="createOpen = false">
@@ -332,8 +332,8 @@ function updatedLabel(iso: string): string {
   border-color: var(--color-accent);
   background: var(--color-bg);
 }
-.ph-empty {
-  padding: var(--space-12) 0;
+.ph-showcase-empty {
+  padding-top: var(--space-1);
 }
 .ph-grid {
   display: grid;
