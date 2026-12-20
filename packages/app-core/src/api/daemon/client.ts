@@ -2406,9 +2406,11 @@ export class DaemonKimiWebApi implements KimiWebApi {
   }
 
   async createProject(input: CreateProjectInput): Promise<AppProjectDetail> {
-    const body: Record<string, unknown> = { name: input.name };
+    const body: Record<string, unknown> = {
+      name: input.name,
+      workspace_path: input.workspacePath,
+    };
     if (input.description !== undefined) body['description'] = input.description;
-    if (input.workspacePath !== undefined) body['workspace_path'] = input.workspacePath;
     if (input.defaultThreadModel !== undefined) body['default_thread_model'] = input.defaultThreadModel;
     if (input.defaultThreadThinking !== undefined) body['default_thread_thinking'] = input.defaultThreadThinking;
     if (input.maxConcurrentThreads !== undefined) body['max_concurrent_threads'] = input.maxConcurrentThreads;

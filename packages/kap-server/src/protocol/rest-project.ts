@@ -113,7 +113,7 @@ export type ListProjectsResponse = z.infer<typeof listProjectsResponseSchema>;
 export const createProjectRequestSchema = z.object({
   name: z.string().min(1).max(160),
   description: z.string().max(2000).optional(),
-  workspace_path: z.string().min(1).optional(),
+  workspace_path: z.string().min(1),
   default_thread_model: z.string().min(1).optional(),
   default_thread_thinking: z.string().min(1).optional(),
   max_concurrent_threads: z.number().int().min(1).max(20).optional(),
@@ -124,7 +124,7 @@ export type CreateProjectRequest = z.infer<typeof createProjectRequestSchema>;
 export const updateProjectRequestSchema = z.object({
   name: z.string().min(1).max(160).optional(),
   description: z.string().max(2000).optional(),
-  workspace_path: z.string().nullable().optional(),
+  workspace_path: z.string().min(1).optional(),
   coordinator_session_id: z.string().nullable().optional(),
   default_thread_model: z.string().nullable().optional(),
   default_thread_thinking: z.string().nullable().optional(),

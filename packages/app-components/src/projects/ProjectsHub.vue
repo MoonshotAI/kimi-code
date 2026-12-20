@@ -2,9 +2,22 @@
 import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppProjectDetail, AppProjectSummary } from '@moonshot-ai/app-core/api';
-import { Button, Dialog, Icon, IconButton, Input, Textarea, Tooltip } from '@moonshot-ai/app-ui';
-import { formatTime, projectsStore } from '@moonshot-ai/app-client/stores';
+import { basename, nativePath, workspaceRootKey } from '@moonshot-ai/app-core/lib';
+import {
+  Button,
+  Dialog,
+  Field,
+  Icon,
+  IconButton,
+  Input,
+  Select,
+  Spinner,
+  Textarea,
+  Tooltip,
+} from '@moonshot-ai/app-ui';
+import { formatTime, projectsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
+import { shortenHomePath } from '../worktree/sessionDirectoryDisplay';
 import ProjectsShowcase, { type ProjectExampleTemplate } from './ProjectsShowcase.vue';
 
 const props = defineProps<{
@@ -17,8 +30,11 @@ const emit = defineEmits<{
   projectCreated: [project: AppProjectDetail];
 }>();
 
+const BROWSE_FOLDER_VALUE = '__browse_local_folder__';
+
 const { t } = useI18n();
 const store = projectsStore();
+const wsStore = workspacesStore();
 const { confirm } = useConfirmDialog();
 
 const search = ref('');
@@ -27,12 +43,81 @@ const createName = ref('');
 const createDescription = ref('');
 const createWorkspacePath = ref('');
 const createInstructions = ref('');
+const pickingWorkspace = ref(false);
 const creating = ref(false);
 const createError = ref('');
 
 onMounted(() => {
   void store.loadProjects();
 });
+
+const localWorkspaces = computed(() => {
+  const seen = new Set<string>();
+  return wsStore.workspaces.filter((ws) => {
+    if (ws.hostId) return false;
+    const key = workspaceRootKey(ws.root);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+});
+
+function displayFolderPath(dirPath: string): string {
+  return shortenHomePath(nativePath(dirPath), wsStore.fsHome);
+}
+
+const workspaceSelectOptions = computed(() => {
+  const options: Array<{
+    value: string;
+    label: string;
+    description?: string;
+    group?: string;
+    trailingIcon?: string;
+  }> = [];
+
+  for (const ws of localWorkspaces.value) {
+    options.push({
+      value: ws.root,
+      label: ws.name,
+      description: displayFolderPath(ws.root),
+      group: t('projects.createDialog.existingProjectsGroup'),
+    });
+  }
+
+  const picked = createWorkspacePath.value.trim();
+  const knownKeys = new Set(localWorkspaces.value.map((ws) => workspaceRootKey(ws.root)));
+  if (picked && !knownKeys.has(workspaceRootKey(picked))) {
+    options.push({
+      value: picked,
+      label: basename(picked),
+      description: displayFolderPath(picked),
+      group: t('projects.createDialog.otherLocationGroup'),
+    });
+  }
+
+  if (props.onPickWorkspaceFolder) {
+    options.push({
+      value: BROWSE_FOLDER_VALUE,
+      label: t('projects.createDialog.chooseLocalFolder'),
+      group: options.length > 0 ? t('projects.createDialog.otherLocationGroup') : undefined,
+      trailingIcon: 'folder-plus',
+    });
+  }
+
+  return options;
+});
+
+const showWorkspaceSelect = computed(
+  () => localWorkspaces.value.length > 0 || createWorkspacePath.value.trim().length > 0 || !props.onPickWorkspaceFolder,
+);
+
+const canSubmitCreate = computed(
+  () =>
+    createName.value.trim().length > 0 &&
+    createWorkspacePath.value.trim().length > 0 &&
+    !pickingWorkspace.value &&
+    !creating.value,
+);
 
 const filteredProjects = computed(() => {
   const q = search.value.trim().toLowerCase();
@@ -55,21 +140,39 @@ function openCreateDialog(template?: ProjectExampleTemplate): void {
 }
 
 async function pickWorkspace(): Promise<void> {
-  if (!props.onPickWorkspaceFolder) return;
-  const picked = await props.onPickWorkspaceFolder();
-  if (picked) createWorkspacePath.value = picked;
+  if (!props.onPickWorkspaceFolder || pickingWorkspace.value) return;
+  pickingWorkspace.value = true;
+  createError.value = '';
+  try {
+    const picked = await props.onPickWorkspaceFolder();
+    if (picked && picked.trim().length > 0) {
+      createWorkspacePath.value = picked.trim();
+    }
+  } finally {
+    pickingWorkspace.value = false;
+  }
+}
+
+function onSelectWorkspace(value: string): void {
+  if (value === BROWSE_FOLDER_VALUE) {
+    void pickWorkspace();
+    return;
+  }
+  createWorkspacePath.value = value;
+  createError.value = '';
 }
 
 async function submitCreate(): Promise<void> {
   const name = createName.value.trim();
-  if (!name || creating.value) return;
+  const workspacePath = createWorkspacePath.value.trim();
+  if (!name || !workspacePath || creating.value || pickingWorkspace.value) return;
   creating.value = true;
   createError.value = '';
   try {
     const created = await store.createProject({
       name,
       description: createDescription.value.trim() || undefined,
-      workspacePath: createWorkspacePath.value.trim() || undefined,
+      workspacePath,
       instructions: createInstructions.value.trim() || undefined,
     });
     createOpen.value = false;
@@ -91,6 +194,13 @@ async function handleDelete(project: AppProjectSummary): Promise<void> {
   });
   if (!ok) return;
   await store.deleteProject(project.id);
+}
+
+function workspaceLabelOf(workspacePath: string | undefined): string {
+  if (!workspacePath) return '';
+  const key = workspaceRootKey(workspacePath);
+  const matched = localWorkspaces.value.find((ws) => workspaceRootKey(ws.root) === key);
+  return matched?.name ?? basename(workspacePath);
 }
 
 function updatedLabel(iso: string): string {
@@ -170,9 +280,12 @@ function updatedLabel(iso: string): string {
             </p>
 
             <div class="ph-card-foot">
-              <span class="ph-meta-item">{{ t('projects.hub.filesCount', { count: project.files.length }) }}</span>
+              <span v-if="project.workspacePath" class="ph-meta-ws">
+                <Icon name="folder-closed" size="sm" class="ph-meta-ws-ic" aria-hidden="true" />
+                <span class="ph-meta-ws-name">{{ workspaceLabelOf(project.workspacePath) }}</span>
+              </span>
               <span v-if="project.workspacePath" class="ph-meta-sep" aria-hidden="true">·</span>
-              <span v-if="project.workspacePath" class="ph-meta-item">{{ t('projects.hub.workspaceBadge') }}</span>
+              <span class="ph-meta-item">{{ t('projects.hub.filesCount', { count: project.files.length }) }}</span>
               <span class="ph-meta-spacer" />
               <span class="ph-meta-time">{{ updatedLabel(project.updatedAt) }}</span>
             </div>
@@ -187,70 +300,61 @@ function updatedLabel(iso: string): string {
       </template>
     </div>
 
-    <Dialog :open="createOpen" :title="t('projects.createDialog.title')" @close="createOpen = false">
+    <Dialog :open="createOpen" :title="t('projects.createDialog.title')" size="md" @close="createOpen = false">
       <form class="ph-form" @submit.prevent="submitCreate">
-        <label class="ph-field">
-          <span class="ph-label">{{ t('projects.createDialog.nameLabel') }}</span>
+        <Field :label="t('projects.createDialog.nameLabel')">
           <Input
             v-model="createName"
             :placeholder="t('projects.createDialog.namePlaceholder')"
             autofocus
           />
-        </label>
+        </Field>
 
-        <label class="ph-field">
-          <span class="ph-label">{{ t('projects.createDialog.descriptionLabel') }}</span>
+        <Field :label="t('projects.createDialog.workspaceLabel')">
+          <Select
+            v-if="showWorkspaceSelect"
+            :model-value="createWorkspacePath"
+            :options="workspaceSelectOptions"
+            :placeholder="t('projects.createDialog.workspacePlaceholder')"
+            :aria-label="t('projects.createDialog.workspaceLabel')"
+            :disabled="pickingWorkspace || creating"
+            @update:model-value="onSelectWorkspace"
+          />
+          <button
+            v-else
+            type="button"
+            class="ph-folder-drop"
+            :disabled="pickingWorkspace || creating"
+            @click="pickWorkspace"
+          >
+            <Spinner v-if="pickingWorkspace" size="sm" />
+            <Icon v-else name="folder-plus" size="md" />
+            <span>{{ t('projects.createDialog.chooseLocalFolder') }}</span>
+          </button>
+        </Field>
+
+        <Field :label="t('projects.createDialog.descriptionLabel')">
           <Input
             v-model="createDescription"
             :placeholder="t('projects.createDialog.descriptionPlaceholder')"
           />
-        </label>
+        </Field>
 
-        <div class="ph-field">
-          <span class="ph-label">{{ t('projects.createDialog.workspaceLabel') }}</span>
-          <div class="ph-workspace-row">
-            <Input
-              v-model="createWorkspacePath"
-              class="ph-workspace-input"
-              :placeholder="t('projects.createDialog.workspacePlaceholder')"
-            />
-            <Button
-              v-if="onPickWorkspaceFolder"
-              type="button"
-              variant="secondary"
-              size="sm"
-              @click="pickWorkspace"
-            >
-              {{ t('projects.createDialog.workspaceBrowse') }}
-            </Button>
-            <Button
-              v-if="createWorkspacePath"
-              type="button"
-              variant="ghost"
-              size="sm"
-              @click="createWorkspacePath = ''"
-            >
-              {{ t('projects.createDialog.workspaceClear') }}
-            </Button>
-          </div>
-        </div>
-
-        <label class="ph-field">
-          <span class="ph-label">{{ t('projects.createDialog.instructionsLabel') }}</span>
+        <Field :label="t('projects.createDialog.instructionsLabel')">
           <Textarea
             v-model="createInstructions"
             :rows="4"
             :placeholder="t('projects.createDialog.instructionsPlaceholder')"
           />
-        </label>
+        </Field>
 
         <p v-if="createError" class="ph-error" role="alert">{{ createError }}</p>
 
         <div class="ph-form-foot">
-          <Button type="button" variant="secondary" @click="createOpen = false">
+          <Button type="button" variant="secondary" :disabled="creating" @click="createOpen = false">
             {{ t('projects.createDialog.cancel') }}
           </Button>
-          <Button type="submit" variant="primary" :disabled="!createName.trim() || creating" :loading="creating">
+          <Button type="submit" variant="primary" :disabled="!canSubmitCreate" :loading="creating">
             {{ creating ? t('projects.createDialog.creating') : t('projects.createDialog.create') }}
           </Button>
         </div>
@@ -408,6 +512,21 @@ function updatedLabel(iso: string): string {
   color: var(--color-text-faint);
   font-variant-numeric: tabular-nums;
 }
+.ph-meta-ws {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: 140px;
+}
+.ph-meta-ws-ic {
+  flex: none;
+}
+.ph-meta-ws-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .ph-meta-spacer {
   flex: 1 1 auto;
 }
@@ -416,23 +535,37 @@ function updatedLabel(iso: string): string {
   flex-direction: column;
   gap: var(--space-4);
 }
-.ph-field {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1-5);
-}
-.ph-label {
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
-  color: var(--color-text-muted);
-}
-.ph-workspace-row {
+.ph-folder-drop {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: var(--space-2);
+  width: 100%;
+  height: 72px;
+  border: var(--p-hairline) dashed var(--color-line-strong);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition: border-color var(--duration-base) var(--ease-out),
+    background var(--duration-base) var(--ease-out),
+    color var(--duration-base) var(--ease-out);
 }
-.ph-workspace-input {
-  flex: 1 1 auto;
+.ph-folder-drop:hover:not(:disabled) {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+.ph-folder-drop:focus-visible {
+  outline: none;
+  box-shadow: var(--p-focus-ring);
+}
+.ph-folder-drop:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
 }
 .ph-error {
   margin: 0;
@@ -457,6 +590,7 @@ function updatedLabel(iso: string): string {
 @media (prefers-reduced-motion: reduce) {
   .ph-card,
   .ph-card-actions,
+  .ph-folder-drop,
   .ph-grid-enter-active,
   .ph-grid-leave-active {
     transition: none;

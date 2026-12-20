@@ -190,6 +190,7 @@ describe('Project Beta Stage 2: Threads, Messaging & Interaction Bridge', () => 
     );
     const createdProject = await store.create({
       name: 'Beta Project',
+      workspacePath: sessionDir,
       maxConcurrentThreads: 3,
     });
     projectId = createdProject.id;

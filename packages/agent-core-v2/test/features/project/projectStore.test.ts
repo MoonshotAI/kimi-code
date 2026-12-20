@@ -112,8 +112,17 @@ describe('ProjectStoreService', () => {
     expect(events.some((e) => e.areas.includes('deleted'))).toBe(true);
   });
 
+  it('rejects project creation without an existing local workspace directory', async () => {
+    await expect(store.create({ name: 'Missing Workspace', workspacePath: '' })).rejects.toThrow(
+      /workspace directory is required/i,
+    );
+    await expect(
+      store.create({ name: 'Nonexistent Workspace', workspacePath: join(homeDir, 'does-not-exist') }),
+    ).rejects.toThrow(/does not exist/i);
+  });
+
   it('manages instructions, two-layer memory, and protects MEMORY.md from deletion', async () => {
-    const project = await store.create({ name: 'Memory Test' });
+    const project = await store.create({ name: 'Memory Test', workspacePath: workspaceDir });
     await store.writeInstructions(project.id, 'Always respond in concise Markdown.');
     expect(await store.readInstructions(project.id)).toBe('Always respond in concise Markdown.');
 
@@ -170,7 +179,7 @@ describe('ProjectStoreService', () => {
   });
 
   it('lists outputs recursively and resolves output previews safely', async () => {
-    const project = await store.create({ name: 'Outputs Test' });
+    const project = await store.create({ name: 'Outputs Test', workspacePath: workspaceDir });
     const paths = store.pathsOf(project.id);
     await mkdir(join(paths.outputsDir, 'charts'), { recursive: true });
     await writeFile(join(paths.outputsDir, 'report.md'), '# Report', 'utf8');
@@ -188,7 +197,7 @@ describe('ProjectStoreService', () => {
   });
 
   it('manages project custom roles in standard agent markdown format', async () => {
-    const project = await store.create({ name: 'Roles Test' });
+    const project = await store.create({ name: 'Roles Test', workspacePath: workspaceDir });
     const role = await store.writeRole(project.id, 'deep-researcher', {
       description: 'Thorough research specialist',
       model: 'kimi-k2.5',
@@ -346,16 +355,19 @@ describe('AgentProjectGuardService & Project Permissions', () => {
 
 describe('AgentProjectContextInjectionService', () => {
   let homeDir: string;
+  let workspaceDir: string;
   let store: ProjectStoreService;
 
   beforeEach(async () => {
     homeDir = await mkdtemp(join(tmpdir(), 'kimi-inject-home-'));
+    workspaceDir = await mkdtemp(join(tmpdir(), 'kimi-inject-ws-'));
     store = new ProjectStoreService(createMockBootstrap(homeDir), createMockLog());
   });
 
   afterEach(async () => {
     store.dispose();
     await rm(homeDir, { recursive: true, force: true });
+    await rm(workspaceDir, { recursive: true, force: true });
   });
 
   it('truncates MEMORY.md at 200 lines / 25KB', () => {
@@ -366,7 +378,11 @@ describe('AgentProjectContextInjectionService', () => {
   });
 
   it('injects frozen startup context, sends Coordinator delta only on user edits, and keeps Thread frozen', async () => {
-    const project = await store.create({ name: 'Inject Project', description: 'Initial desc' });
+    const project = await store.create({
+      name: 'Inject Project',
+      description: 'Initial desc',
+      workspacePath: workspaceDir,
+    });
     await store.writeInstructions(project.id, 'Rule 1');
     await store.writeMemory(project.id, 'MEMORY.md', '# Memory Index');
 
@@ -475,20 +491,23 @@ describe('AgentProjectContextInjectionService', () => {
 
 describe('SessionProjectService & AskUserQuestion recommended option', () => {
   let homeDir: string;
+  let workspaceDir: string;
   let store: ProjectStoreService;
 
   beforeEach(async () => {
     homeDir = await mkdtemp(join(tmpdir(), 'kimi-sessproj-home-'));
+    workspaceDir = await mkdtemp(join(tmpdir(), 'kimi-sessproj-ws-'));
     store = new ProjectStoreService(createMockBootstrap(homeDir), createMockLog());
   });
 
   afterEach(async () => {
     store.dispose();
     await rm(homeDir, { recursive: true, force: true });
+    await rm(workspaceDir, { recursive: true, force: true });
   });
 
   it('mounts project dirs/env and constrains coordinator and thread permission modes', async () => {
-    const project = await store.create({ name: 'Mount Test' });
+    const project = await store.create({ name: 'Mount Test', workspacePath: workspaceDir });
     const metaEmitter = new Emitter<{ changed: readonly (keyof SessionMeta)[] }>();
     let meta: SessionMeta = {
       id: 's1',

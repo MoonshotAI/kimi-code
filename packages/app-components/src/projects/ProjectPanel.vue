@@ -597,10 +597,10 @@ const instructionsPreview = computed(() => {
           :placeholder="t('projects.panel.instructions.placeholder')"
         />
         <div class="pp-sub-foot">
-          <Button variant="secondary" size="sm" @click="subView = 'main'">
+          <Button variant="secondary" @click="subView = 'main'">
             {{ t('projects.panel.cancel') }}
           </Button>
-          <Button variant="primary" size="sm" :loading="savingInstructions" @click="saveInstructions">
+          <Button variant="primary" :loading="savingInstructions" @click="saveInstructions">
             {{ savingInstructions ? t('projects.panel.saving') : t('projects.panel.save') }}
           </Button>
         </div>
@@ -630,12 +630,11 @@ const instructionsPreview = computed(() => {
         <div class="pp-sub-foot">
           <span v-if="activeMemoryIsIndex" class="pp-protected-hint">{{ t('projects.panel.memory.protectedHint') }}</span>
           <span class="pp-row-spacer" />
-          <Button variant="secondary" size="sm" @click="subView = 'main'">
+          <Button variant="secondary" @click="subView = 'main'">
             {{ t('projects.panel.cancel') }}
           </Button>
           <Button
             variant="primary"
-            size="sm"
             :disabled="!activeMemoryFile.trim() || savingMemory"
             :loading="savingMemory"
             @click="saveMemory"
@@ -695,12 +694,11 @@ const instructionsPreview = computed(() => {
         </div>
         <div class="pp-sub-foot">
           <span class="pp-row-spacer" />
-          <Button variant="secondary" size="sm" @click="subView = 'main'">
+          <Button variant="secondary" @click="subView = 'main'">
             {{ t('projects.panel.cancel') }}
           </Button>
           <Button
             variant="primary"
-            size="sm"
             :disabled="!roleName.trim() || !rolePrompt.trim() || savingRole"
             :loading="savingRole"
             @click="saveRole"
@@ -722,10 +720,10 @@ const instructionsPreview = computed(() => {
           <Textarea v-model="textContent" class="pp-editor-area" :rows="8" :placeholder="t('projects.panel.files.textContentPlaceholder')" />
         </label>
         <div class="pp-sub-foot">
-          <Button type="button" variant="secondary" size="sm" @click="textModalOpen = false">
+          <Button type="button" variant="secondary" @click="textModalOpen = false">
             {{ t('projects.panel.cancel') }}
           </Button>
-          <Button type="submit" variant="primary" size="sm" :disabled="!textName.trim() || savingTextFile" :loading="savingTextFile">
+          <Button type="submit" variant="primary" :disabled="!textName.trim() || savingTextFile" :loading="savingTextFile">
             {{ t('projects.panel.save') }}
           </Button>
         </div>
@@ -743,10 +741,10 @@ const instructionsPreview = computed(() => {
           <Input v-model="linkNote" :placeholder="t('projects.panel.files.linkNotePlaceholder')" />
         </label>
         <div class="pp-sub-foot">
-          <Button type="button" variant="secondary" size="sm" @click="linkModalOpen = false">
+          <Button type="button" variant="secondary" @click="linkModalOpen = false">
             {{ t('projects.panel.cancel') }}
           </Button>
-          <Button type="submit" variant="primary" size="sm" :disabled="!linkPath.trim() || savingLinkFile" :loading="savingLinkFile">
+          <Button type="submit" variant="primary" :disabled="!linkPath.trim() || savingLinkFile" :loading="savingLinkFile">
             {{ t('projects.panel.save') }}
           </Button>
         </div>

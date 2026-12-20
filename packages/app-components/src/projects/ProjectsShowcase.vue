@@ -267,7 +267,7 @@ onBeforeUnmount(() => {
                     </div>
                     <p class="ps-slide-desc">{{ activeView.description }}</p>
                   </div>
-                  <Button variant="secondary" size="sm" @click="handleUseTemplate">
+                  <Button variant="secondary" @click="handleUseTemplate">
                     <Icon name="plus" size="sm" />
                     <span>{{ t('projects.hub.showcase.useTemplate') }}</span>
                   </Button>

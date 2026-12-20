@@ -625,8 +625,17 @@ export function registerProjectsRoutes(app: ProjectsRouteHost, core: Scope): voi
           reply.send(errEnvelope(ErrorCode.PROJECT_NOT_FOUND, `Project "${req.params.project_id}" not found`, req.id));
           return;
         }
-        const paths = store.pathsOf(project.id);
-        const workDir = req.body.workspace_root ?? project.workspacePath ?? paths.rootDir;
+        const workDir = req.body.workspace_root?.trim() || project.workspacePath?.trim();
+        if (!workDir) {
+          reply.send(
+            errEnvelope(
+              ErrorCode.VALIDATION_FAILED,
+              'Project requires a local workspace directory before starting a session',
+              req.id,
+            ),
+          );
+          return;
+        }
         const clientKind = requestClientKind(core, req);
         const mainAgentBinding = await creationMainAgentBinding(core, {});
         const handle = await core.accessor.get(ISessionManager).create({

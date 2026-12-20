@@ -78,6 +78,12 @@ describe('kap-server Projects & Threads REST routes', () => {
   }
 
   it('supports direct REST CRUD for projects, instructions, memory, roles, files, sessions, and threads', async () => {
+    const missingWs = await api<unknown>('/api/v1/projects', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'Missing Workspace' }),
+    });
+    expect(missingWs.code).not.toBe(0);
+
     const created = await api<{
       id: string;
       name: string;

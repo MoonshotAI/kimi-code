@@ -197,6 +197,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
     if (name.length === 0) {
       throw new Error2(ErrorCodes.REQUEST_INVALID, 'Project name must not be empty');
     }
+    const workspacePath = await assertExistingWorkspaceDirectory(input.workspacePath);
     const projectId = createProjectId(name);
     return this.withProjectLock(projectId, async () => {
       const paths = this.pathsOf(projectId);
@@ -206,9 +207,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
         id: projectId,
         name,
         description: (input.description ?? '').trim(),
-        ...(input.workspacePath !== undefined && input.workspacePath.trim().length > 0
-          ? { workspacePath: normalize(input.workspacePath.trim()) }
-          : {}),
+        workspacePath,
         ...(input.coordinatorSessionId !== undefined && input.coordinatorSessionId.trim().length > 0
           ? { coordinatorSessionId: input.coordinatorSessionId.trim() }
           : {}),
@@ -248,9 +247,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
       const nextWorkspacePath =
         patch.workspacePath === undefined
           ? existing.workspacePath
-          : patch.workspacePath === null || patch.workspacePath.trim().length === 0
-            ? undefined
-            : normalize(patch.workspacePath.trim());
+          : await assertExistingWorkspaceDirectory(patch.workspacePath);
       const nextCoordinatorSessionId =
         patch.coordinatorSessionId === undefined
           ? existing.coordinatorSessionId
@@ -1196,6 +1193,27 @@ async function atomicWriteBytes(targetPath: string, bytes: Uint8Array): Promise<
   const tempPath = join(dir, `.tmp-${randomUUID()}`);
   await writeFile(tempPath, bytes);
   await rename(tempPath, targetPath);
+}
+
+async function assertExistingWorkspaceDirectory(rawPath: string): Promise<string> {
+  const trimmed = rawPath.trim();
+  if (trimmed.length === 0) {
+    throw new Error2(ErrorCodes.REQUEST_INVALID, 'Workspace directory is required');
+  }
+  const normalized = normalize(trimmed);
+  if (!isAbsolute(normalized)) {
+    throw new Error2(ErrorCodes.REQUEST_INVALID, `Workspace directory must be an absolute path: ${trimmed}`);
+  }
+  let info;
+  try {
+    info = await stat(normalized);
+  } catch {
+    throw new Error2(ErrorCodes.REQUEST_INVALID, `Workspace directory does not exist: ${normalized}`);
+  }
+  if (!info.isDirectory()) {
+    throw new Error2(ErrorCodes.REQUEST_INVALID, `Workspace path must be a directory: ${normalized}`);
+  }
+  return normalized;
 }
 
 function isEnoent(error: unknown): boolean {

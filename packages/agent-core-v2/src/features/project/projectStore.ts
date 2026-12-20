@@ -17,7 +17,7 @@ import type {
 export interface CreateProjectInput {
   readonly name: string;
   readonly description?: string;
-  readonly workspacePath?: string;
+  readonly workspacePath: string;
   readonly coordinatorSessionId?: string;
   readonly defaultThreadModel?: string;
   readonly defaultThreadThinking?: string;
@@ -28,7 +28,7 @@ export interface CreateProjectInput {
 export interface UpdateProjectInput {
   readonly name?: string;
   readonly description?: string;
-  readonly workspacePath?: string | null;
+  readonly workspacePath?: string;
   readonly coordinatorSessionId?: string | null;
   readonly defaultThreadModel?: string | null;
   readonly defaultThreadThinking?: string | null;

@@ -4711,13 +4711,24 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const dialog = this.page.getByRole('dialog', { name: 'New project' });
     await this.wait('New project dialog to open', async () => ((await dialog.isVisible()) ? true : undefined));
     await dialog.getByPlaceholder('e.g. Q3 Product Launch').fill(spec.name, { timeout: TIMEOUTS.wait });
+    const createButton = dialog.getByRole('button', { name: 'Create project', exact: true });
+    if (await createButton.isEnabled()) {
+      throw new Error(`${verb} allowed creating a project before choosing a working project directory.`);
+    }
+    const workspaceCombo = dialog.getByRole('combobox', { name: 'Working project', exact: true });
+    await this.press(verb, 'Working project selector', workspaceCombo);
+    const firstWorkspaceOption = this.page.getByRole('listbox').getByRole('option').first();
+    await this.wait('Existing project option to appear in selector', async () =>
+      (await firstWorkspaceOption.isVisible()) ? true : undefined,
+    );
+    await this.press(verb, 'Existing project option', firstWorkspaceOption);
     if (spec.description !== undefined) {
       await dialog.getByPlaceholder('What is this project about?').fill(spec.description, { timeout: TIMEOUTS.wait });
     }
     if (spec.instructions !== undefined) {
       await dialog.getByPlaceholder(/Guidelines, tone/).fill(spec.instructions, { timeout: TIMEOUTS.wait });
     }
-    await this.press(verb, 'Create project', dialog.getByRole('button', { name: 'Create project', exact: true }));
+    await this.press(verb, 'Create project', createButton);
     const panel = this.page.getByRole('complementary', { name: DETAIL_PANEL });
     await this.wait('Project and Overview tabs to be auto-pinned and chat composer to be ready', async () => {
       const projectTab = panel.getByRole('tab', { name: 'Project', exact: true, selected: true });

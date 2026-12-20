@@ -250,7 +250,7 @@ async function toggleDone(thread: AppProjectThread): Promise<void> {
           :title="t('projects.overview.emptyTitle')"
           :description="t('projects.overview.emptyHint')"
         >
-          <Button variant="secondary" size="sm" @click="openCreateDialog">
+          <Button variant="secondary" @click="openCreateDialog">
             <Icon name="plus" size="sm" />
             <span>{{ t('projects.overview.newThread') }}</span>
           </Button>
@@ -417,13 +417,12 @@ async function toggleDone(thread: AppProjectThread): Promise<void> {
           </label>
         </div>
         <div class="ov-form-foot">
-          <Button type="button" variant="secondary" size="sm" @click="createOpen = false">
+          <Button type="button" variant="secondary" @click="createOpen = false">
             {{ t('projects.panel.cancel') }}
           </Button>
           <Button
             type="submit"
             variant="primary"
-            size="sm"
             :disabled="!createTitle.trim() || !createBrief.trim() || creating"
             :loading="creating"
           >
@@ -461,10 +460,10 @@ async function toggleDone(thread: AppProjectThread): Promise<void> {
           </label>
         </div>
         <div class="ov-form-foot">
-          <Button type="button" variant="secondary" size="sm" @click="configOpen = false">
+          <Button type="button" variant="secondary" @click="configOpen = false">
             {{ t('projects.panel.cancel') }}
           </Button>
-          <Button type="submit" variant="primary" size="sm" :loading="savingConfig">
+          <Button type="submit" variant="primary" :loading="savingConfig">
             {{ t('projects.overview.configureDialog.save') }}
           </Button>
         </div>

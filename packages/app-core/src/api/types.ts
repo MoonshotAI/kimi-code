@@ -2033,7 +2033,7 @@ export type AppProjectChangeArea =
 export interface CreateProjectInput {
   name: string;
   description?: string;
-  workspacePath?: string;
+  workspacePath: string;
   defaultThreadModel?: string;
   defaultThreadThinking?: string;
   maxConcurrentThreads?: number;
@@ -2043,7 +2043,7 @@ export interface CreateProjectInput {
 export interface UpdateProjectInput {
   name?: string;
   description?: string;
-  workspacePath?: string | null;
+  workspacePath?: string;
   coordinatorSessionId?: string | null;
   defaultThreadModel?: string | null;
   defaultThreadThinking?: string | null;
