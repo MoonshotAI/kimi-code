@@ -1143,4 +1143,25 @@ describe('pointer events in the transcript on the DOM host', () => {
     expect(copied.mock.calls.map(([text]) => text)).toEqual(['second']);
     screen.stop();
   });
+
+  it('keeps a tool group folded after a drag outside the transcript that returns directly to the pressed cell', async () => {
+    const { state, vt, screen } = await mount();
+    hostTranscript(state);
+    state.transcriptContainer.setPresentationOptions({ fullscreen: true, toolCallDensity: 'compact', thinking: 'grouped' });
+    addBody(state, 'lead', HEIGHT);
+    for (const tool of readTools(3)) state.transcriptContainer.addChild(tool);
+    screen.scrollToBottom();
+    screen.renderNow();
+    await vt.flush();
+
+    const titleRow = rowOf(vt, 'Read 3 files');
+    expect(titleRow).toBeGreaterThan(0);
+    const title: Cell = [CHROME_GUTTER + 4, titleRow];
+    await pointer(vt, 0, 'M', title);
+    await pointer(vt, 32, 'M', [title[0], HEIGHT - 1]);
+    await pointer(vt, 32, 'M', title);
+    await pointer(vt, 0, 'm', title);
+    expect(rowOf(vt, '├ Read r0.ts')).toBe(-1);
+    screen.stop();
+  });
 });

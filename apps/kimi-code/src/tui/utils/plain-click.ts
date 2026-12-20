@@ -20,6 +20,10 @@ export class PlainClicks {
       const press = this.press;
       if (press !== undefined && buttons !== 0 && (x !== press.x || y !== press.y)) press.moved = true;
     }, { capture: true });
+    element.addEventListener('pointerleave', ({ x, y }) => {
+      const press = this.press;
+      if (press !== undefined && (x !== press.x || y !== press.y)) press.moved = true;
+    });
   }
 
   accepts(event: TuiPointerEvent): boolean {
