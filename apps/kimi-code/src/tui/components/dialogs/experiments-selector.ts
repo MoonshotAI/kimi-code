@@ -85,7 +85,10 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
   private readonly list: SearchableList<SelectorItem>;
   private readonly draft = new Map<string, boolean>();
   private readonly shownAt = Date.now();
-  private readonly buttons = new ElementButtons();
+  private readonly buttons = new ElementButtons({
+    active: () => this.focused,
+    onAct: () => this.updateElements(),
+  });
 
   constructor(opts: ExperimentsSelectorOptions) {
     super();

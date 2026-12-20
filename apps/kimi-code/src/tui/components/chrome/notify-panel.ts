@@ -91,8 +91,13 @@ export class NotifyPanelComponent extends DockSection implements Focusable {
   private promptPending = false;
   private screenRows: (() => number) | undefined;
   private hitTargets: readonly HitTarget[] = [];
-  private readonly buttons = new ElementButtons();
+  private readonly buttons = new ElementButtons({
+    cancelsPress: () => this.hasFocus,
+    onAct: () => this.syncHead(),
+  });
   private head: HeadElements | undefined;
+  private headPress: { readonly x: number; readonly y: number; moved: boolean } | undefined;
+  private pendingMouseFocus = false;
   onReturnFocus: ((key: string | undefined) => void) | undefined;
 
   constructor(layout?: NotifyPanelLayout) {
@@ -204,12 +209,14 @@ export class NotifyPanelComponent extends DockSection implements Focusable {
     if (this.ended) this.keptOpen = true;
     this.hasFocus = true;
     this.activeChannel().unreadIds.clear();
+    this.syncHead();
     return true;
   }
 
   blur(): boolean {
     if (!this.hasFocus) return false;
     this.hasFocus = false;
+    this.syncHead();
     return true;
   }
 
@@ -314,6 +321,40 @@ export class NotifyPanelComponent extends DockSection implements Focusable {
     if (this.head !== undefined) return this.head;
     const box = new Box();
     Object.assign(box.style, { height: 1, userSelect: 'none' });
+    box.addEventListener(
+      'pointerdown',
+      ({ x, y, button }) => {
+        this.headPress = button === 'left' ? { x, y, moved: false } : undefined;
+      },
+      { capture: true },
+    );
+    box.addEventListener(
+      'pointermove',
+      ({ x, y, buttons }) => {
+        if (
+          this.headPress !== undefined &&
+          buttons !== 0 &&
+          (x !== this.headPress.x || y !== this.headPress.y)
+        ) {
+          this.headPress.moved = true;
+        }
+      },
+      { capture: true },
+    );
+    box.addEventListener('click', (event) => {
+      const press = this.headPress;
+      if (
+        !this.hasFocus &&
+        !event.defaultPrevented &&
+        event.button === 'left' &&
+        press !== undefined &&
+        !press.moved &&
+        press.x === event.x &&
+        press.y === event.y
+      ) {
+        this.pendingMouseFocus = true;
+      }
+    });
     this.head = { box, key: '' };
     this.syncHead();
     return this.head;
@@ -342,9 +383,11 @@ export class NotifyPanelComponent extends DockSection implements Focusable {
       stub.append(...segments.flatMap(segmentSpans));
       const targets = hitTargetsOf(segments, width);
       this.buttons.set('stub', stub, (event) => {
-        const column = event.screenX - stub.getBoundingClientRect().x;
+        const column = event.x - stub.getBoundingClientRect().x;
         const target = targets.find((hit) => column >= hit.from && column < hit.to);
-        return this.runAction(target?.action ?? EXPAND) ? { focus: true } : undefined;
+        if (!this.runAction(target?.action ?? EXPAND)) return undefined;
+        if (!this.hasFocus) this.pendingMouseFocus = true;
+        return { focus: true };
       });
       head.box.replaceChildren(stub);
       return;
@@ -358,9 +401,11 @@ export class NotifyPanelComponent extends DockSection implements Focusable {
       row.append(block);
       const action = run[0]!.action;
       if (action === undefined) continue;
-      this.buttons.set(`${String(index)} ${actionKey(action)}`, block, () =>
-        this.runAction(action) ? { focus: true } : undefined,
-      );
+      this.buttons.set(`${String(index)} ${actionKey(action)}`, block, () => {
+        if (!this.runAction(action)) return undefined;
+        if (!this.hasFocus) this.pendingMouseFocus = true;
+        return { focus: true };
+      });
     }
     head.box.replaceChildren(row);
   }
@@ -370,9 +415,13 @@ export class NotifyPanelComponent extends DockSection implements Focusable {
     event: TuiMouseEvent,
   ): TuiMouseEventResult | undefined {
     if (this.head?.box.isConnected === true) {
-      const result = this.buttons.handleMouse(event);
-      if (result !== undefined) return result;
-      return event.button === 'left' && event.type === 'click' ? { handled: true, focus: true } : undefined;
+      if (event.button !== 'left') return undefined;
+      if (event.type === 'press' && !this.hasFocus) return { handled: true };
+      if (event.type === 'click' && this.pendingMouseFocus) {
+        this.pendingMouseFocus = false;
+        return { handled: true, focus: true };
+      }
+      return undefined;
     }
     if (event.button !== 'left') return undefined;
     const target =

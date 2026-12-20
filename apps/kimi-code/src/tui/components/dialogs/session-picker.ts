@@ -108,7 +108,10 @@ export class SessionPickerComponent extends DockSection implements Focusable {
   private tabStripRow: number | undefined;
   private tabHitRanges: readonly TabStripHitRange[] = [];
   private lastVisibleRange: { readonly start: number; readonly count: number } = { start: 0, count: 0 };
-  private readonly buttons = new ElementButtons();
+  private readonly buttons = new ElementButtons({
+    active: () => this.focused && this.deleteState === undefined && !this.selectInFlight,
+    onAct: () => this.updateElements(),
+  });
   private elements: SessionPickerElements | undefined;
   private readonly spinner = new SpinnerTicker(() => {
     this.invalidate();
@@ -572,11 +575,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
     if (this.deleteState !== undefined || this.selectInFlight) return undefined;
     if (!this.focused) return focusOnUnfocusedMouse(event);
     if (part === 'head') {
-      if (this.elements?.head.isConnected === true) {
-        const result = this.buttons.handleMouse(event);
-        this.updateElements();
-        return result;
-      }
+      if (this.elements?.head.isConnected === true) return undefined;
       if (!this.showTabs || this.tabStripRow === undefined || event.y !== this.tabStripRow) return undefined;
       if (event.button !== 'left') return undefined;
       const hit = this.tabHitRanges.find((range) => event.x >= range.start && event.x < range.end);
