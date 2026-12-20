@@ -89,7 +89,8 @@ import { useMentionMenu, type MentionEntry } from '@moonshot-ai/app-client/compo
 import { useComposerDraft } from '@moonshot-ai/app-client/composables';
 import { useAttachmentUpload, usePasteImageAutoMention } from '@moonshot-ai/app-client/composables';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { effortSwitchStore, hostsStore, sessionsStore, modelsStore } from '@moonshot-ai/app-client/stores';
+import { effortSwitchStore, hostsStore, projectsStore, sessionsStore, modelsStore } from '@moonshot-ai/app-client/stores';
+import { threadMentionCandidates } from '@moonshot-ai/app-client/lib';
 import {
   createComposerEditor,
   discardStashedEditorState,
@@ -160,7 +161,14 @@ import ModelSelectSheet from './ModelSelectSheet.vue';
 import { clampModelMenuMaxHeight } from './modelMenuLayout';
 
 const props = defineProps<{
-  variant?: 'full' | 'side-chat';
+  variant?: 'full' | 'side-chat' | 'thread';
+  targetAgentId?: string;
+  modelIdOverride?: string;
+  thinkingOverride?: ThinkingLevel;
+  ctxUsedOverride?: number;
+  ctxMaxOverride?: number;
+  compactingOverride?: boolean;
+  onSelectModelOverride?: (modelId: string, thinking?: ThinkingLevel) => void;
   workingOverride?: boolean;
   interruptArmed?: boolean;
   hideContext?: boolean;
@@ -181,6 +189,8 @@ const props = defineProps<{
 }>();
 
 const isSideChat = computed(() => props.variant === 'side-chat');
+const isThread = computed(() => props.variant === 'thread');
+const isSecondary = computed(() => isSideChat.value || isThread.value);
 const composerStatusNote = computed(() => props.sessionSubmitBlockedReason ?? props.statusNote);
 
 const { t, locale } = useI18n();
@@ -189,19 +199,30 @@ const client = useKimiWebClient();
 const { activeWorkspaceId, visibleWorkspace } = useWorkspaceViews();
 
 const sessionId = client.activeSessionId;
+const activeSession = computed(() => {
+  const id = sessionId.value;
+  return id ? sessionsStore().sessions.find((session) => session.id === id) : undefined;
+});
+const isProjectSession = computed(() => Boolean(activeSession.value?.projectId));
 const scopeId = computed(() => props.draftScopeKey ?? sessionId.value);
 const running = computed(() => client.activity.value !== 'idle');
 const working = client.working;
 const stopButtonVisible = computed(() =>
-  isSideChat.value
+  isSecondary.value
     ? Boolean(props.workingOverride)
     : working.value || client.activeSessionEnvironment.value === 'settingUp',
 );
 const starting = client.isStartingFirstPrompt;
-const sending = computed(() => !isSideChat.value && client.inFlight.value);
+const sending = computed(() => !isSecondary.value && client.inFlight.value);
 const queued = client.queued;
-const compacting = computed(() => client.compaction?.value?.status === 'running');
-const compactPhase = computed(() => resolveCompactPhase(client.compaction?.value, client.pendingCompaction?.value));
+const compacting = computed(() =>
+  isThread.value ? props.compactingOverride === true : client.compaction?.value?.status === 'running',
+);
+const compactPhase = computed(() =>
+  isThread.value
+    ? (compacting.value ? 'compacting' : 'idle')
+    : resolveCompactPhase(client.compaction?.value, client.pendingCompaction?.value),
+);
 const { searchFiles } = useWorkspaceFiles();
 const uploadImage = client.uploadImage;
 const status = client.status;
@@ -239,7 +260,7 @@ const placeholder = computed(() =>
     ? props.placeholderText
     : starting.value
       ? t('composer.starting')
-      : running.value && !isSideChat.value
+      : running.value && !isSecondary.value
         ? runningSendMode.value === 'steer'
           ? isMobile.value
             ? t('composer.placeholderRunningSteerMobile')
@@ -249,7 +270,7 @@ const placeholder = computed(() =>
           ? t('status.goalPlaceholder')
           : planArmed.value || planMode.value
             ? t('status.planPlaceholder')
-            : t(isMobile.value || isSideChat.value ? 'composer.placeholder' : 'composer.placeholderHints')
+            : t(isMobile.value || isSecondary.value ? 'composer.placeholder' : 'composer.placeholderHints')
 );
 
 const emit = defineEmits<ComposerEmits>();
@@ -280,7 +301,7 @@ const promptPredictionIdle = computed(() =>
   client.promptPredictionHasTurn?.value === true &&
   props.placeholderText === undefined &&
   !starting.value &&
-  !isSideChat.value &&
+  !isSecondary.value &&
   !running.value &&
   !goalMode.value &&
   !planArmed.value &&
@@ -336,7 +357,7 @@ watch(promptPredictionSuggestion, (suggestion) => {
 const highlightCommands = computed(() => buildSlashItems([], { towerEnabled: towerEnabled.value, extraBuiltins: props.extraBuiltinCommands }));
 
 const pendingCommandArgument = computed(() => {
-  if (isSideChat.value || !mayStartWithSlashCommand(text.value)) return null;
+  if (isSecondary.value || !mayStartWithSlashCommand(text.value)) return null;
   const match = analyzeLeadingSlashCommand(submitNormalizedText(text.value), highlightCommands.value);
   if (!match?.item.argHint) return null;
   const hasArgument = text.value.slice(match.argumentRange.start, match.argumentRange.end).trim() !== '';
@@ -695,7 +716,7 @@ onMounted(() => {
       title: client.sessionLinkTitle,
       loadTitle: client.loadSessionLinkTitle,
     },
-    recognizeSlashCommands: !isSideChat.value,
+    recognizeSlashCommands: !isSecondary.value,
     slashCommands: highlightCommands.value,
     attachments: {
       initialEntries,
@@ -980,18 +1001,22 @@ const {
   beforeExecute: (cmd) => props.sessionSubmitBlockedReason === undefined || !commandNeedsProjectTrust(cmd),
   emitCommand: (cmd) => {
     if (cmd === '/plan') {
+      if (isProjectSession.value) return;
       armPlanMode();
       return;
     }
     if (cmd === '/goal') {
+      if (isProjectSession.value) return;
       armGoalMode();
       return;
     }
     if (cmd === '/swarm') {
+      if (isProjectSession.value) return;
       if (!swarmOn.value) void client.toggleSwarmMode();
       return;
     }
     if (cmd === '/tower') {
+      if (isProjectSession.value) return;
       void client.toggleTowerMode();
       return;
     }
@@ -1015,6 +1040,14 @@ const menuAriaActiveDescendant = computed(() => {
   return undefined;
 });
 
+const threadMentionList = computed(() => {
+  const sid = sessionId.value;
+  if (!sid || !isProjectSession.value) return [];
+  return threadMentionCandidates(projectsStore().threadsFor(sid), {
+    excludeThreadId: isThread.value ? props.targetAgentId : undefined,
+  });
+});
+
 const {
   open: mentionOpen,
   items: mentionItems,
@@ -1036,6 +1069,7 @@ const {
   searchFiles: () => searchFiles,
   skills: () => skills.value,
   sessions: () => client.sessionMentionCandidates.value,
+  threads: () => threadMentionList.value,
   searchSessions: client.searchSessionMentions,
   attachments: () => attachmentMentionCandidates.value,
   browsers: () => browserCaptures.value.map((capture) => ({
@@ -2559,14 +2593,15 @@ function toggleCtxCard(): void {
 function ContextSummaryContent() {
   return h(ContextSummaryBody, {
     snapshot: ctxSnapshot.value,
-    ctxUsed: status.value?.ctxUsed,
-    ctxMax: status.value?.ctxMax,
+    ctxUsed: effectiveCtxUsed.value,
+    ctxMax: effectiveCtxMax.value,
     loopControl: client.config?.value?.loopControl,
     loading: ctxLoading.value,
     error: ctxError.value,
     canCompact: canCompactContext.value,
     compactPhase: compactPhase.value,
     showDivider: true,
+    showActions: !isThread.value,
     onCompact: handleCompactFromCard,
     onCancelCompact: handleCancelScheduledCompact,
   });
@@ -2639,13 +2674,15 @@ const addItems = computed(() => {
     items.push({ id: 'slash', icon: 'terminal', nameKey: 'composer.addSlash', descKey: 'composer.addSlashDesc', action: onAddSlashMenu });
     items.push({ id: 'mention', icon: 'at', nameKey: 'composer.addMention', descKey: 'composer.addMentionDesc', action: onAddMentionMenu });
   }
-  items.push({ id: 'goal', icon: 'target', nameKey: 'status.goalLabel', descKey: 'composer.addGoalDesc', action: onAddGoalMode });
-  items.push({ id: 'plan', icon: 'file-edit', nameKey: 'status.planLabel', descKey: 'composer.addPlanDesc', action: onAddPlanMode });
-  items.push({ id: 'swarm', icon: 'sparkles', nameKey: 'status.swarmLabel', descKey: 'composer.addSwarmDesc', action: onAddSwarmMode });
-  if (towerEnabled.value) {
-    items.push({ id: 'tower', icon: 'tower', nameKey: 'status.towerLabel', descKey: 'composer.addTowerDesc', action: onAddTowerMode });
+  if (!isProjectSession.value) {
+    items.push({ id: 'goal', icon: 'target', nameKey: 'status.goalLabel', descKey: 'composer.addGoalDesc', action: onAddGoalMode });
+    items.push({ id: 'plan', icon: 'file-edit', nameKey: 'status.planLabel', descKey: 'composer.addPlanDesc', action: onAddPlanMode });
+    items.push({ id: 'swarm', icon: 'sparkles', nameKey: 'status.swarmLabel', descKey: 'composer.addSwarmDesc', action: onAddSwarmMode });
+    if (towerEnabled.value) {
+      items.push({ id: 'tower', icon: 'tower', nameKey: 'status.towerLabel', descKey: 'composer.addTowerDesc', action: onAddTowerMode });
+    }
   }
-  if (isSideChat.value) {
+  if (isSecondary.value) {
     return items.filter((item) => item.id === 'files');
   }
   return items;
@@ -2765,17 +2802,25 @@ onUnmounted(() => {
   document.removeEventListener('click', onDocClick, true);
 });
 
+const effectiveCtxUsed = computed(() =>
+  isThread.value ? (props.ctxUsedOverride ?? ctxSnapshot.value?.tokens.used ?? 0) : (status.value?.ctxUsed ?? 0),
+);
+const effectiveCtxMax = computed(() =>
+  isThread.value ? (props.ctxMaxOverride ?? ctxSnapshot.value?.tokens.max ?? 0) : (status.value?.ctxMax ?? 0),
+);
+const showCtxBreakdown = computed(() => isThread.value || contextInspectorEnabled.value);
+
 const pct = computed(() => {
-  const max = status.value?.ctxMax ?? 0;
+  const max = effectiveCtxMax.value;
   if (max <= 0) return 0;
-  return Math.min(100, Math.max(0, Math.ceil(((status.value?.ctxUsed ?? 0) / max) * 100)));
+  return Math.min(100, Math.max(0, Math.ceil((effectiveCtxUsed.value / max) * 100)));
 });
 
 const ctxCardUsage = computed(() =>
   resolveContextUsageParts(
     ctxSnapshot.value,
-    status.value?.ctxUsed,
-    status.value?.ctxMax,
+    effectiveCtxUsed.value,
+    effectiveCtxMax.value,
     client.config?.value?.loopControl,
     {
       used: (n) => t('inspector.usedAmount', { n }),
@@ -2786,11 +2831,11 @@ const ctxCardUsage = computed(() =>
 );
 
 const ctxTooltip = computed(() => {
-  const usedRaw = status.value?.ctxUsed ?? 0;
-  const maxRaw = status.value?.ctxMax ?? 0;
+  const usedRaw = effectiveCtxUsed.value;
+  const maxRaw = effectiveCtxMax.value;
   const used = formatTokens(usedRaw);
   const max = formatTokens(maxRaw);
-  const base = contextInspectorEnabled.value && maxRaw > 0
+  const base = showCtxBreakdown.value && maxRaw > 0
     ? t('inspector.ringTooltipWithMax', { used, remaining: formatTokens(Math.max(0, maxRaw - usedRaw)), max, pct: pct.value })
     : t('status.ctxTooltip', { used, max, pct: pct.value });
   if (compactPhase.value === 'queued') return `${t('inspector.compactQueued')} · ${base}`;
@@ -2800,18 +2845,19 @@ const ctxTooltip = computed(() => {
 
 async function refreshCtxSnapshot(options?: ReadRequestOptions): Promise<void> {
   const sid = sessionId.value;
+  const agentId = isThread.value ? props.targetAgentId : undefined;
   if (!ctxCardOpen.value || !sid) {
     ctxLoading.value = false;
     return;
   }
-  if (ctxSnapshot.value && ctxSnapshot.value.session_id !== sid) {
+  if (ctxSnapshot.value && (ctxSnapshot.value.session_id !== sid || (agentId !== undefined && ctxSnapshot.value.agent_id !== agentId))) {
     ctxSnapshot.value = null;
   }
   const token = ++ctxFetchToken;
   ctxLoading.value = true;
   ctxError.value = '';
   try {
-    const next = await getClientApi().getSessionContextSummary(sid, undefined, options);
+    const next = await getClientApi().getSessionContextSummary(sid, agentId, options);
     if (token !== ctxFetchToken || !ctxCardOpen.value || sessionId.value !== sid) return;
     ctxSnapshot.value = next;
   } catch (err) {
@@ -2876,10 +2922,16 @@ function onCtxCardKeydown(event: KeyboardEvent): void {
   ctxBtnRef.value?.focus();
 }
 
-const currentModel = computed(() =>
-  models.value?.find((m) => m.id === status.value?.modelId),
+const effectiveModelId = computed(() =>
+  isThread.value && props.modelIdOverride ? props.modelIdOverride : status.value?.modelId,
 );
-const thinkingLevel = computed(() => effectiveThinkingLevel(currentModel.value, thinking.value));
+const effectiveThinking = computed<ThinkingLevel>(() =>
+  isThread.value && props.thinkingOverride !== undefined ? props.thinkingOverride : thinking.value,
+);
+const currentModel = computed(() =>
+  models.value?.find((m) => m.id === effectiveModelId.value),
+);
+const thinkingLevel = computed(() => effectiveThinkingLevel(currentModel.value, effectiveThinking.value));
 
 function formatThinkingSuffix(model: AppModel | undefined, level: ThinkingLevel): string {
   if (!isThinkingOn(level)) return '';
@@ -2897,7 +2949,7 @@ const goalStatus = computed(() => goal.value?.status ?? activationBadges.value?.
 const goalActive = computed(() => goalStatus.value !== null && goalStatus.value !== 'complete');
 
 const workMode = computed<'plan' | 'goal' | null>(() =>
-  isSideChat.value ? null : goalMode.value ? 'goal' : planArmed.value ? 'plan' : null,
+  isSecondary.value || isProjectSession.value ? null : goalMode.value ? 'goal' : planArmed.value ? 'plan' : null,
 );
 function clearWorkMode(): void {
   if (workMode.value === 'goal') client.toggleGoalMode();
@@ -2909,6 +2961,9 @@ const PERM_MODES: { mode: PermissionMode; icon: IconName; color: string; labelKe
   { mode: 'yolo', icon: 'shield-question', color: 'var(--color-warning)', labelKey: 'status.permissionYolo', descKey: 'status.permissionYoloDesc' },
   { mode: 'auto', icon: 'full-access', color: 'var(--color-danger)', labelKey: 'status.permissionAuto', descKey: 'status.permissionAutoDesc' },
 ];
+const visiblePermModes = computed(() =>
+  isProjectSession.value ? PERM_MODES.filter((opt) => opt.mode !== 'manual') : PERM_MODES,
+);
 
 const menuMeasureRef = ref<HTMLElement | null>(null);
 const permissionDescriptionWidth = ref('');
@@ -3186,6 +3241,9 @@ const pillModelLabel = computed(() => {
   if (previewingCurrentSession.value && menuModel.value !== undefined) {
     return menuModel.value.displayName || menuModel.value.model;
   }
+  if (isThread.value) {
+    return currentModel.value?.displayName || currentModel.value?.model || effectiveModelId.value || status.value?.model || '';
+  }
   return status.value?.model ?? '';
 });
 const pillThinkingSuffix = computed(() =>
@@ -3241,7 +3299,7 @@ function prepareModelMenu(targetSid?: string): void {
     menuTargetSessionId !== null && menuTargetSessionId !== undefined && menuTargetSessionId !== sessionId.value;
   const initialModelId = isBackgroundTarget
     ? sessionsStore().sessions.find((session) => session.id === menuTargetSessionId)?.model
-    : status.value?.modelId;
+    : effectiveModelId.value;
   const initialModel = catalog.find((model) => model.id === initialModelId);
   menuAnchorModelId = initialModelId;
   menuDraftModelId.value = initialModelId;
@@ -3349,6 +3407,12 @@ function commitModelMenuDraft(): void {
     menuDraftEffortSegment.value !== undefined && menuThinkingLevel.value !== menuDefaultThinkingLevel.value
       ? menuThinkingLevel.value
       : undefined;
+  if (isThread.value) {
+    if (menuSelectionPicked || modelId !== effectiveModelId.value || effort !== undefined) {
+      props.onSelectModelOverride?.(modelId, effort ?? menuThinkingLevel.value);
+    }
+    return;
+  }
   void applyModelMenuDraft(
     { modelId, ...(effort === undefined ? {} : { effort }), picked: menuSelectionPicked },
     {
@@ -3543,7 +3607,7 @@ onUnmounted(() => {
 
 const nativeMenuHost = useComposerNativeMenuHost();
 const nativeMenuId = `composer-${++composerMenuSequence}`;
-const nativePermissionItems = computed<NativeMenuItem[]>(() => PERM_MODES.map(option => ({
+const nativePermissionItems = computed<NativeMenuItem[]>(() => visiblePermModes.value.map(option => ({
   kind: 'item', id: option.mode, label: t(option.labelKey), description: t(option.descKey), icon: option.icon,
   selected: option.mode === status.value?.permission,
   ...(option.mode === 'manual' ? {} : { tone: option.mode === 'auto' ? 'danger' as const : 'warning' as const }),
@@ -3551,7 +3615,7 @@ const nativePermissionItems = computed<NativeMenuItem[]>(() => PERM_MODES.map(op
 const nativePermissionMenu = nativeMenuHost?.register({
   id: `${nativeMenuId}-permission`, width: 220, autoWidth: true, placement: 'top-start',
   items: () => nativePermissionItems.value,
-  onSelect: id => { if (PERM_MODES.some(option => option.mode === id)) choosePermission(id as PermissionMode); },
+  onSelect: id => { if (visiblePermModes.value.some(option => option.mode === id)) choosePermission(id as PermissionMode); },
 });
 const nativeModelMenu = nativeMenuHost?.register({
   id: `${nativeMenuId}-models`, width: 240, maxHeight: 480, placement: 'top-end',
@@ -3569,7 +3633,7 @@ watch(dropdownOpen, (open, wasOpen) => {
   nativeModelMenu?.close();
   if (wasOpen && (!nativeModelMenu?.available || menuOpenedInSheet)) commitModelMenuDraft();
 });
-watch(() => status.value?.modelId, (modelId) => {
+watch(effectiveModelId, (modelId) => {
   if (!dropdownOpen.value) menuDraftModelId.value = modelId;
 });
 watchEffect(() => { if (nativePermissionMenu?.open.value) nativePermissionMenu.refresh(); });
@@ -3594,7 +3658,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
       :index="previewIndex"
       @close="closeMediaAttachment"
     />
-    <div v-if="runningSendTipVisible && !isSideChat" class="composer-tip" role="status">
+    <div v-if="runningSendTipVisible && !isSecondary" class="composer-tip" role="status">
       <Icon name="info" size="sm" class="composer-tip-icon" aria-hidden="true" />
       <span class="composer-tip-text">{{ t('composer.runningSteerTipLead') }}<button type="button" class="composer-tip-link" @click="openRunningSendSettings">{{ t('composer.runningSteerTipSettings') }}</button>{{ t('composer.runningSteerTipTail') }}</span>
       <IconButton
@@ -3724,7 +3788,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
 
         <div class="toolbar-left">
           <IconButton
-            v-if="isSideChat && hasUpload"
+            v-if="isSecondary && hasUpload"
             class="composer-attach"
             size="md"
             :label="t('composer.addFilesDesc')"
@@ -3735,7 +3799,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
             <Icon name="attachment" />
           </IconButton>
           <IconButton
-            v-else-if="!isSideChat"
+            v-else-if="!isSecondary"
             class="composer-attach"
             size="md"
             :label="t('composer.addMenu')"
@@ -3748,7 +3812,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
             <Icon name="plus" />
           </IconButton>
 
-          <Tooltip v-if="status && !isSideChat" :text="toolbarLabelsCollapsed ? permLabel : null">
+          <Tooltip v-if="status && !isSecondary" :text="toolbarLabelsCollapsed ? permLabel : null">
             <span
               ref="permPillRef"
               class="perm-pill"
@@ -3767,7 +3831,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
 
           <Transition name="ui-menu-pop">
             <Menu
-              v-if="permDropdownOpen && status && (!nativePermissionMenu?.available || isMobile)"
+              v-if="permDropdownOpen && status && !isSecondary && (!nativePermissionMenu?.available || isMobile)"
               ref="permDropdownRef"
               class="perm-dropdown"
               :class="{ 'flip-down': permMenuDropDown }"
@@ -3775,7 +3839,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
               @click.stop
             >
               <MenuItem
-                v-for="opt in PERM_MODES"
+                v-for="opt in visiblePermModes"
                 :key="opt.mode"
                 class="pd-row"
                 :class="{ 'is-current': opt.mode === status.permission }"
@@ -3794,7 +3858,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
             </Menu>
           </Transition>
 
-          <span v-if="swarmOn && !isSideChat" class="swarm-chip">
+          <span v-if="swarmOn && !isSecondary && !isProjectSession" class="swarm-chip">
             <Tooltip :text="t('status.swarmTooltip')">
               <Icon class="swarm-ic" name="sparkles" size="md" />
               <span class="swarm-label">{{ t('status.swarmLabel') }}</span>
@@ -3811,7 +3875,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
             </IconButton>
           </span>
 
-          <span v-if="towerOn && towerEnabled && !isSideChat" class="tower-chip">
+          <span v-if="towerOn && towerEnabled && !isSecondary && !isProjectSession" class="tower-chip">
             <Icon class="tower-ic" name="tower" size="md" />
             <span class="tower-label">{{ t('status.towerLabel') }}</span>
             <IconButton
@@ -3831,7 +3895,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
         <div ref="toolbarRightRef" class="toolbar-right">
           <template v-if="status && !hideContext && !isSideChat">
             <button
-              v-if="contextInspectorEnabled"
+              v-if="showCtxBreakdown"
               ref="ctxBtnRef"
               type="button"
               class="ctx-group ctx-trigger"

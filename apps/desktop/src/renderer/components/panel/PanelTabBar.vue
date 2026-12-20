@@ -35,6 +35,7 @@ const emit = defineEmits<{
   move: [id: string, index: number];
   moveToBottom: [id: string, index: number];
   close: [id: string];
+  togglePin: [id: string];
   add: [type: PanelLauncherType];
   browserTabAction: [
     tabId: string,
@@ -208,17 +209,22 @@ function onTabKeydown(event: KeyboardEvent, index: number): void {
 
 const contextMenu = usePanelTabContextMenu({
   id: 'panel-tabs.context',
-  items: (tabId) => panelTabContextItems(t, {
-    index: props.tabs.findIndex(tab => tab.id === tabId),
-    count: props.tabs.length,
-    move: tabId !== null && isMovableTerminal(tabId) ? 'bottom' : undefined,
-  }),
+  items: (tabId) => {
+    const tab = props.tabs.find(candidate => candidate.id === tabId);
+    return panelTabContextItems(t, {
+      index: props.tabs.findIndex(candidate => candidate.id === tabId),
+      count: props.tabs.length,
+      pinned: tab?.pinned === true,
+      move: tabId !== null && isMovableTerminal(tabId) ? 'bottom' : undefined,
+    });
+  },
   select: selectContextAction,
   trigger: (tabId) => tabEls.get(tabId),
 });
 const contextMenuRef = contextMenu.menuRef;
 function selectContextAction(action: string, id: string): void {
   if (!props.tabs.some(tab => tab.id === id)) return;
+  if (action === 'pin' || action === 'unpin') { emit('togglePin', id); return; }
   if (action === 'move') { if (isMovableTerminal(id)) emit('moveToBottom', id, terminalStore.tabs.value.length); return; }
   if (action === 'close') emit('close', id);
   else if (action === 'close-others') emit('closeOthers', id);
@@ -277,6 +283,7 @@ const browserTabOverlayMenu = registerBrowserOverlayMenu({
     hasWebUrl: browserContextTabId !== null && /^https?:/i.test(props.browserStates[browserContextTabId]?.url ?? ''),
     canCopyUrl: browserContextTabId !== null && /^(https?|file):/i.test(props.browserStates[browserContextTabId]?.url ?? ''),
     muted: Boolean(browserContextTabId && props.browserStates[browserContextTabId]?.muted),
+    pinned: props.tabs.find(tab => tab.id === browserContextTabId)?.pinned === true,
     index: props.tabs.findIndex(tab => tab.id === browserContextTabId), count: props.tabs.length,
   }),
   onSelect: itemId => {
@@ -469,7 +476,7 @@ const addMenuItems = computed(() =>
         v-for="(tab, index) in tabs"
         :key="tab.id"
         class="ptb-tab"
-        :class="{ on: tab.id === activeTabId, 'awaiting-permission': awaitsPermission(tab), 'is-dragging': tab.id === drag.draggingId.value, 'is-entering': enteringTabIds.has(tab.id) }"
+        :class="{ on: tab.id === activeTabId, 'is-pinned': tab.pinned === true, 'awaiting-permission': awaitsPermission(tab), 'is-dragging': tab.id === drag.draggingId.value, 'is-entering': enteringTabIds.has(tab.id) }"
         :data-panel-tab-id="tab.id"
         :style="drag.styleFor(tab.id)"
         @contextmenu.prevent.stop="openContextMenu(tab, $event.clientX, $event.clientY)"
@@ -520,7 +527,19 @@ const addMenuItems = computed(() =>
           <PanelTabLabel v-else :title="tab.title" :icon="iconOf(tab)" :presentation="tab.presentation" />
         </button>
         </Tooltip>
+        <Tooltip v-if="tab.pinned" :text="t('panel.unpinTab')">
+          <button
+            type="button"
+            class="ptb-x ptb-pin"
+            :aria-label="t('panel.unpinTab')"
+            :tabindex="tab.id === activeTabId ? 0 : -1"
+            @click.stop="emit('togglePin', tab.id)"
+          >
+            <Icon name="pin" size="sm" />
+          </button>
+        </Tooltip>
         <button
+          v-else
           type="button"
           class="ptb-x"
           :aria-label="t('panel.closeTab')"
@@ -782,6 +801,12 @@ const addMenuItems = computed(() =>
 .ptb-x:focus-visible {
   outline: none;
   box-shadow: var(--p-focus-ring);
+}
+.ptb-pin {
+  color: var(--color-text-faint);
+}
+.ptb-tab.is-pinned .ptb-pin:hover {
+  color: var(--color-accent);
 }
 .ptb-tail {
   flex: none;

@@ -14,6 +14,9 @@ export default {
     term: '终端',
     browser: '浏览器',
     inspector: '调试面板',
+    project: '项目',
+    projectOverview: '总览',
+    projectThread: '线程',
   },
   inspector: {
     count: '{shown} / {total}',
@@ -76,6 +79,8 @@ export default {
   },
   newTab: '新建标签页',
   closeTab: '关闭标签页',
+  pinTab: '固定标签页',
+  unpinTab: '取消固定',
   expand: '展开面板',
   collapse: '恢复面板',
   hide: '关闭右侧面板',

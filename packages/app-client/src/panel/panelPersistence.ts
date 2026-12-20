@@ -3,6 +3,7 @@ import { panelRegistry, type PanelTabType } from './panelRegistry';
 export interface StoredPanelTab {
   type: PanelTabType;
   payload?: unknown;
+  pinned?: boolean;
 }
 
 export interface StoredPanelSnapshot {
@@ -128,6 +129,12 @@ function payloadOf(type: PanelTabType, value: unknown): Record<string, unknown> 
     case 'diff': return {};
     case 'files': return {};
     case 'inspector': return {};
+    case 'project': return {};
+    case 'project-overview': return {};
+    case 'project-thread':
+      return string('sessionId') && string('threadId')
+        ? { sessionId: value['sessionId'], threadId: value['threadId'], ...(string('title') ? { title: value['title'] } : {}) }
+        : null;
     case 'browser': return string('browserId') && /^[A-Za-z0-9:_-]{1,128}$/.test(value['browserId'] as string) ? { browserId: value['browserId'], ...(string('title') ? { title: (value['title'] as string).slice(0, 512) } : {}), ...(string('customTitle') ? { customTitle: (value['customTitle'] as string).slice(0, 512) } : {}) } : null;
     case 'file':
       return string('path') && (value['content'] === undefined || string('content')) &&
@@ -167,7 +174,8 @@ export function readPanelSnapshot(storage: PanelStorage | undefined, key: string
       const payload = payloadOf(type, item['payload']);
       if (payload === null) continue;
       if (index === data['activeIndex']) activeIndex = tabs.length;
-      tabs.push({ type, payload });
+      const pinned = typeof item['pinned'] === 'boolean' ? item['pinned'] : undefined;
+      tabs.push({ type, payload, ...(pinned === undefined ? {} : { pinned }) });
     }
     return { ...(typeof data['workspaceId'] === 'string' ? { workspaceId: data['workspaceId'] } : {}), tabs, activeIndex, visible: data['visible'], expanded: data['expanded'] === true };
   } catch { return undefined; }
@@ -179,7 +187,7 @@ function withoutInlineContent(tab: StoredPanelTab): StoredPanelTab {
   if (field === undefined) return tab;
   const payload = { ...tab.payload };
   delete payload[field];
-  return { type: tab.type, payload };
+  return { type: tab.type, payload, ...(tab.pinned === undefined ? {} : { pinned: tab.pinned }) };
 }
 
 export function writePanelSnapshot(storage: PanelStorage | undefined, key: string, snapshot: StoredPanelSnapshot): void {
@@ -190,7 +198,11 @@ export function writePanelSnapshot(storage: PanelStorage | undefined, key: strin
     let inlineBudget = INLINE_SNAPSHOT_LIMIT;
     const tabs = snapshot.tabs.map(tab => {
       const payload = payloadOf(tab.type, tab.payload ?? {});
-      const stored = { type: tab.type, payload };
+      const stored: StoredPanelTab = {
+        type: tab.type,
+        payload,
+        ...(tab.pinned === undefined ? {} : { pinned: tab.pinned }),
+      };
       const field = tab.type === 'file' ? 'content' : tab.type === 'compaction' ? 'text' : undefined;
       const content = field === undefined ? undefined : payload?.[field];
       if (typeof content !== 'string') return stored;

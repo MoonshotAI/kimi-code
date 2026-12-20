@@ -252,6 +252,10 @@ async function runBrowserTabAction(tabId: string, action: BrowserTabAction): Pro
   if (!source?.payload) return;
   if ((action === 'new-right' || action === 'duplicate') && !props.canOpenBrowser) return;
   const payload = source.payload as BrowserTabPayload;
+  if (action === 'pin' || action === 'unpin') {
+    props.panel.setTabPinned(tabId, action === 'pin');
+    return;
+  }
   if (action === 'new-right') {
     const tab = props.panel.openTab('browser', { browserId: createBrowserId() } satisfies BrowserTabPayload);
     props.panel.moveTabAfter(tab.id, tabId);
@@ -519,6 +523,7 @@ watch(
         @move="panel.moveTab"
         @move-to-bottom="moveTerminalToBottom"
         @close="requestClose('close', $event)"
+        @toggle-pin="panel.togglePinTab($event)"
         @close-others="requestClose('others', $event)"
         @close-to-right="requestClose('right', $event)"
         @close-all="requestClose('all')"

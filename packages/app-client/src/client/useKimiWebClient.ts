@@ -20,7 +20,7 @@ import {
   type SessionWorktreeRetryInput,
 } from '@moonshot-ai/app-core/api';
 import type { WorkspaceSortMode } from '@moonshot-ai/app-core/lib';
-import { handleProjectPushEvent } from '../stores/projects';
+import { handleProjectPushEvent, projectThreadTitleOf } from '../stores/projects';
 import type { ConnectIssue } from '@moonshot-ai/app-core/lib';
 import { notifyPluginsShelfEvent, openArchivedSettings, openModelPicker, track } from '../contracts';
 import { isDesktop, logWarn, workspaceRootKey } from '@moonshot-ai/app-core/lib';
@@ -1045,6 +1045,7 @@ function toUiQuestion(q: AppQuestionRequest): UIQuestion {
   return {
     questionId: q.questionId,
     sessionId: q.sessionId,
+    agentId: q.agentId,
     toolCallId: q.toolCallId,
     questions: q.questions.map((qi) => ({
       id: qi.id,
@@ -1052,9 +1053,8 @@ function toUiQuestion(q: AppQuestionRequest): UIQuestion {
       header: qi.header,
       body: qi.body,
       options: qi.options.map((o) => ({
-        id: o.id,
-        label: o.label,
-        description: o.description,
+        id: o.id, label: o.label, description: o.description,
+        ...(o.recommended ? { recommended: true } : {}),
       })),
       multiSelect: qi.multiSelect,
       allowOther: qi.allowOther,
@@ -1728,7 +1728,7 @@ const pendingApprovals = computed<
   return (approvalsStore().approvalsBySession[sid] ?? []).map((a) => ({
     approvalId: a.approvalId,
     block: buildApprovalBlock(a),
-    agentName: a.agentId !== undefined && a.agentId !== 'main' ? subagentDisplayName(tasks, a.agentId) : undefined,
+    agentName: a.agentId !== undefined && a.agentId !== 'main' ? (projectThreadTitleOf(sid, a.agentId) ?? subagentDisplayName(tasks, a.agentId)) : undefined,
     toolCallId: a.toolCallId,
   }));
 });

@@ -14,6 +14,9 @@ export default {
     term: 'Terminal',
     browser: 'Browser',
     inspector: 'Inspector',
+    project: 'Project',
+    projectOverview: 'Overview',
+    projectThread: 'Thread',
   },
   inspector: {
     count: '{shown} / {total}',
@@ -76,6 +79,8 @@ export default {
   },
   newTab: 'New tab',
   closeTab: 'Close tab',
+  pinTab: 'Pin tab',
+  unpinTab: 'Unpin tab',
   expand: 'Expand panel',
   collapse: 'Restore panel',
   hide: 'Close right panel',

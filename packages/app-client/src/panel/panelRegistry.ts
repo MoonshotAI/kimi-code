@@ -12,7 +12,10 @@ export type PanelTabType =
   | 'btw'
   | 'term'
   | 'browser'
-  | 'inspector';
+  | 'inspector'
+  | 'project'
+  | 'project-overview'
+  | 'project-thread';
 
 export type PanelTabPolicy = 'singleton' | 'keyed' | 'always';
 
@@ -24,6 +27,7 @@ export interface PanelTabDef {
   icon: string;
   i18nKey: string;
   restorable: boolean;
+  defaultPinned?: boolean;
   expandable?: boolean;
 }
 
@@ -82,6 +86,12 @@ export interface BrowserTabPayload {
   title?: string;
   favicon?: string;
   loading?: boolean;
+}
+
+export interface ProjectThreadTabPayload {
+  sessionId: string;
+  threadId: string;
+  title?: string;
 }
 
 function baseName(path: string): string {
@@ -181,6 +191,33 @@ export const panelRegistry: Record<PanelTabType, PanelTabDef> = {
     title: (_payload, t) => t('panel.tabs.inspector'),
     icon: 'microscope',
     i18nKey: 'panel.tabs.inspector',
+    restorable: true,
+  },
+  project: {
+    type: 'project',
+    policy: 'singleton',
+    title: (_payload, t) => t('panel.tabs.project'),
+    icon: 'folder-tree',
+    i18nKey: 'panel.tabs.project',
+    restorable: true,
+    defaultPinned: true,
+  },
+  'project-overview': {
+    type: 'project-overview',
+    policy: 'singleton',
+    title: (_payload, t) => t('panel.tabs.projectOverview'),
+    icon: 'grid-dots',
+    i18nKey: 'panel.tabs.projectOverview',
+    restorable: true,
+    defaultPinned: true,
+  },
+  'project-thread': {
+    type: 'project-thread',
+    policy: 'keyed',
+    keyOf: (payload) => (payload as ProjectThreadTabPayload).threadId,
+    title: (payload, t) => (payload as ProjectThreadTabPayload | undefined)?.title || t('panel.tabs.projectThread'),
+    icon: 'side-chat',
+    i18nKey: 'panel.tabs.projectThread',
     restorable: true,
   },
 };

@@ -16,10 +16,12 @@ interface PanelContextMenuHandle {
 
 export function panelTabContextItems(
   t: (key: string) => string,
-  options: { index: number; count: number; move?: 'right' | 'bottom' },
+  options: { index: number; count: number; pinned?: boolean; move?: 'right' | 'bottom' },
 ): PanelTabContextItem[] {
+  const pinned = options.pinned === true;
   const items: PanelTabContextItem[] = [
-    { id: 'close', icon: 'close', label: t('panel.closeTab') },
+    { id: pinned ? 'unpin' : 'pin', icon: pinned ? 'unpin' : 'pin', label: t(pinned ? 'panel.unpinTab' : 'panel.pinTab') },
+    { id: 'close', icon: 'close', label: t('panel.closeTab'), disabled: pinned },
     { id: 'close-others', icon: 'tab-close-others', label: t('panel.closeOthers'), disabled: options.count <= 1 },
     { id: 'close-to-right', icon: 'tab-close-right', label: t('panel.closeToRight'), disabled: options.index < 0 || options.index === options.count - 1 },
     { id: 'close-all', icon: 'tabs-close-all', label: t('panel.closeAll') },

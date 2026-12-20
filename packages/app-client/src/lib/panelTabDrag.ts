@@ -21,10 +21,14 @@ export function panelTabInsertLeft(slots: readonly PanelTabSlot[], index: number
   return Math.max(gap / 2, left);
 }
 
-export function reorderedPanelTabs<T extends { id: string }>(tabs: readonly T[], id: string, index: number): T[] | null {
+export function reorderedPanelTabs<T extends { id: string; pinned?: boolean }>(tabs: readonly T[], id: string, index: number): T[] | null {
   const from = tabs.findIndex(tab => tab.id === id);
   if (from < 0 || !Number.isFinite(index)) return null;
-  const to = Math.max(0, Math.min(tabs.length - 1, Math.trunc(index)));
+  const source = tabs[from]!;
+  const pinnedCount = tabs.filter(tab => tab.pinned === true).length;
+  const minIndex = source.pinned === true ? 0 : pinnedCount;
+  const maxIndex = source.pinned === true ? Math.max(0, pinnedCount - 1) : tabs.length - 1;
+  const to = Math.max(minIndex, Math.min(maxIndex, Math.trunc(index)));
   if (from === to) return null;
   const next = [...tabs];
   const [tab] = next.splice(from, 1);

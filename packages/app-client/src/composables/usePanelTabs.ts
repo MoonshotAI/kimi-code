@@ -26,6 +26,7 @@ import {
   type DiffTabPayload,
   type FileTabPayload,
   type PanelTabType,
+  type ProjectThreadTabPayload,
   type TurnDiffTabPayload,
 } from '../panel/panelRegistry';
 import { clampPanelWidth, panelMaxWidth, useViewportWidth } from './useViewportWidth';
@@ -47,6 +48,7 @@ export interface PanelTab {
   type: PanelTabType;
   title: string;
   payload?: unknown;
+  pinned?: boolean;
   presentation?: PanelTabPresentation;
 }
 
@@ -190,6 +192,8 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     'term',
     'browser',
     'inspector',
+    'project',
+    'project-overview',
   ]);
   if (locale !== undefined) {
     watch(locale, () => {
@@ -212,18 +216,28 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     return def.keyOf && tab.payload !== undefined ? def.keyOf(tab.payload) : null;
   }
 
-  function makeTab(type: PanelTabType, payload?: unknown): PanelTab {
+  function makeTab(type: PanelTabType, payload?: unknown, opts?: { pinned?: boolean }): PanelTab {
+    const defaultPinned = panelRegistry[type].defaultPinned === true;
+    const pinned = opts?.pinned ?? defaultPinned;
     return {
       id: nextTabId(),
       type,
       title: tabTitle(type, payload),
       payload,
+      ...(pinned ? { pinned: true } : defaultPinned ? { pinned: false } : {}),
     };
   }
 
-  function createTab(type: PanelTabType, payload?: unknown): PanelTab {
-    const tab = makeTab(type, payload);
-    panelTabs.value = [...panelTabs.value, tab];
+  function createTab(type: PanelTabType, payload?: unknown, opts?: { pinned?: boolean }): PanelTab {
+    const tab = makeTab(type, payload, opts);
+    if (tab.pinned === true) {
+      const insertAt = panelTabs.value.filter((candidate) => candidate.pinned === true).length;
+      const next = [...panelTabs.value];
+      next.splice(insertAt, 0, tab);
+      panelTabs.value = next;
+    } else {
+      panelTabs.value = [...panelTabs.value, tab];
+    }
     return tab;
   }
 
@@ -301,16 +315,24 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
 
   function syncAgentConversation(): void {
     const active = activeTab.value;
-    const want =
-      panelVisible.value && active?.type === 'agent' && active.payload !== undefined
-        ? (active.payload as AgentTabPayload)
-        : null;
+    const want: AgentTabPayload | null =
+      !panelVisible.value || active?.payload === undefined
+        ? null
+        : active.type === 'agent'
+          ? (active.payload as AgentTabPayload)
+          : active.type === 'project-thread'
+            ? {
+                sessionId: (active.payload as ProjectThreadTabPayload).sessionId,
+                subagentId: (active.payload as ProjectThreadTabPayload).threadId,
+              }
+            : null;
+    const isThreadTab = active?.type === 'project-thread';
     const same =
       subscribedAgent !== null &&
       want !== null &&
       subscribedAgent.sessionId === want.sessionId &&
       subscribedAgent.subagentId === want.subagentId;
-    if (same && subscribedAgent !== null && shouldActivateConversation(subscribedAgent)) {
+    if (same && subscribedAgent !== null && (isThreadTab || shouldActivateConversation(subscribedAgent))) {
       return;
     }
     if (subscribedAgent) {
@@ -320,7 +342,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
       );
       subscribedAgent = null;
     }
-    if (want && shouldActivateConversation(want)) {
+    if (want && (isThreadTab || shouldActivateConversation(want))) {
       client.auxiliaryConversations.activate(want.sessionId, want.subagentId);
       subscribedAgent = { sessionId: want.sessionId, subagentId: want.subagentId };
     }
@@ -623,6 +645,72 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     if (next === null) return;
     panelTabs.value = next;
     panelInteractionVersion.value += 1;
+  }
+
+  function setTabPinned(id: string, pinned: boolean): void {
+    const index = panelTabs.value.findIndex((tab) => tab.id === id);
+    if (index === -1) return;
+    const current = panelTabs.value[index]!;
+    if ((current.pinned === true) === pinned) return;
+    const defaultPinned = panelRegistry[current.type].defaultPinned === true;
+    const updated: PanelTab = pinned
+      ? { ...current, pinned: true }
+      : defaultPinned
+        ? { ...current, pinned: false }
+        : {
+            id: current.id,
+            type: current.type,
+            title: current.title,
+            payload: current.payload,
+            ...(current.presentation === undefined ? {} : { presentation: current.presentation }),
+          };
+    const rest = panelTabs.value.filter((tab) => tab.id !== id);
+    const insertAt = rest.filter((tab) => tab.pinned === true).length;
+    rest.splice(insertAt, 0, updated);
+    panelTabs.value = rest;
+    panelInteractionVersion.value += 1;
+  }
+
+  function togglePinTab(id: string): void {
+    const tab = panelTabs.value.find((candidate) => candidate.id === id);
+    if (!tab) return;
+    setTabPinned(id, tab.pinned !== true);
+  }
+
+  function openProjectPanel(options?: { activate?: boolean }): PanelTab {
+    const existing = panelTabs.value.find((tab) => tab.type === 'project');
+    if (existing !== undefined) {
+      if (options?.activate !== false) activateTab(existing.id);
+      return existing;
+    }
+    if (options?.activate === false) {
+      return addTabInBackground('project', {});
+    }
+    return openTab('project', {});
+  }
+
+  function openProjectOverviewPanel(options?: { activate?: boolean }): PanelTab {
+    const existing = panelTabs.value.find((tab) => tab.type === 'project-overview');
+    if (existing !== undefined) {
+      if (options?.activate !== false) activateTab(existing.id);
+      return existing;
+    }
+    if (options?.activate === false) {
+      return addTabInBackground('project-overview', {});
+    }
+    return openTab('project-overview', {});
+  }
+
+  function openProjectThreadTab(sessionId: string, threadId: string, title?: string): PanelTab {
+    const payload: ProjectThreadTabPayload = { sessionId, threadId, ...(title ? { title } : {}) };
+    const tab = openTab('project-thread', payload);
+    if (title && tab.title !== title) {
+      panelTabs.value = panelTabs.value.map((item) =>
+        item.id === tab.id ? { ...item, title, payload } : item,
+      );
+    }
+    syncAgentConversation();
+    return tab;
   }
 
   function closeOtherTabs(id: string): void {
@@ -1220,7 +1308,9 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
             return;
           }
         }
-        const tab = createTab(entry.type, payload);
+        const tab = createTab(entry.type, payload, {
+          pinned: entry.pinned ?? panelRegistry[entry.type].defaultPinned === true,
+        });
         tab.id = entry.id;
         tab.presentation = entry.presentation;
         if (entry.type === 'browser') suspendedBrowsers.delete((payload as BrowserTabPayload).browserId);
@@ -1510,6 +1600,11 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     openTurnDiff,
     openFilePreview,
     openFilesPanel,
+    openProjectPanel,
+    openProjectOverviewPanel,
+    openProjectThreadTab,
+    setTabPinned,
+    togglePinTab,
     openSideChatTab,
     leaveChatView,
     bumpInteractionVersion,

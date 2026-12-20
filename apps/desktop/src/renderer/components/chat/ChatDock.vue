@@ -22,7 +22,8 @@ import { WorkPill } from '@moonshot-ai/app-components';
 import { WorkPanelHead } from '@moonshot-ai/app-components';
 import { Icon, IconButton, isImeKeyEvent, StatusDot } from '@moonshot-ai/app-ui';
 import { useApprovalActions, useConfirmDialog, useTaskActions } from '@moonshot-ai/app-client/composables';
-import { tasksStore } from '@moonshot-ai/app-client/stores';
+import { projectsStore, sessionsStore, tasksStore } from '@moonshot-ai/app-client/stores';
+import { OpenThreadLinkKey } from '@moonshot-ai/app-core/contracts';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import { createDockMetricsPublisher, dockTasksPillPriority, LIVE_PILL_PRIORITY, planDockPillCollapse, publishDockHeightPx } from '@moonshot-ai/app-client/lib';
 import type { DockPillKey } from '@moonshot-ai/app-client/lib';
@@ -84,11 +85,29 @@ const planMode = client.planMode;
 const planArmed = client.planArmed;
 
 const panelApi = inject(panelApiKey, undefined);
+const resolveOpenThreadLink = inject(OpenThreadLinkKey, undefined);
+const activeSession = computed(() => {
+  const sid = client.activeSessionId.value;
+  return sid ? sessionsStore().sessions.find((session) => session.id === sid) : undefined;
+});
+const isProjectSession = computed(() => Boolean(activeSession.value?.projectId));
+const pendingQuestionSourceThread = computed(() => {
+  const agentId = props.pendingQuestion?.agentId;
+  const sid = client.activeSessionId.value;
+  if (!agentId || agentId === 'main' || !sid) return undefined;
+  return projectsStore().threadsFor(sid).find((thread) => thread.id === agentId);
+});
+function openPendingQuestionThread(): void {
+  const thread = pendingQuestionSourceThread.value;
+  if (!thread) return;
+  resolveOpenThreadLink?.()?.(thread.id);
+}
 const focusComposer = computed(
   () =>
     !props.mobile &&
     panelApi?.isExpanded() === true &&
     panelApi.activeTabType() !== 'btw' &&
+    panelApi.activeTabType() !== 'project-thread' &&
     !panelApi.activeTabPurePreview(),
 );
 const panelExpanded = computed(() => panelApi?.isExpanded() === true);
@@ -594,9 +613,9 @@ defineExpose({ loadForEdit, rememberInHistory, insertQuote, insertScreenshotAnno
       </div>
     </Transition>
 
-    <div v-if="hasDockWork || planMode || latestPlan" ref="workbarRef" class="dock-workbar">
+    <div v-if="(hasDockWork || (!isProjectSession && (planMode || latestPlan)))" ref="workbarRef" class="dock-workbar">
       <WorkPill
-        v-if="goal"
+        v-if="goal && !isProjectSession"
         icon="target"
         :label="goalPillLabel"
         :active="dockPanel === 'goal'"
@@ -615,7 +634,7 @@ defineExpose({ loadForEdit, rememberInHistory, insertQuote, insertScreenshotAnno
            local intent, carried solely by the composer's inline pill, whose ×
            cancels it. Cancelling the live mode lives in the panel head. -->
       <WorkPill
-        v-if="planMode || latestPlan"
+        v-if="(planMode || latestPlan) && !isProjectSession"
         icon="file-edit"
         :label="t('status.planLabel')"
         :active="dockPanel === 'plan'"
@@ -654,7 +673,7 @@ defineExpose({ loadForEdit, rememberInHistory, insertQuote, insertScreenshotAnno
         </template>
       </WorkPill>
       <WorkPill
-        v-if="(todos?.length ?? 0) > 0"
+        v-if="(todos?.length ?? 0) > 0 && !isProjectSession"
         :icon="todoAllDone ? 'check-list' : 'list'"
         :label="todosPillLabel"
         :active="dockPanel === 'todos'"
@@ -676,8 +695,10 @@ defineExpose({ loadForEdit, rememberInHistory, insertQuote, insertScreenshotAnno
           class="dock-question"
           :question="pendingQuestion"
           :busy-kind="questionBusyKind"
+          :source-thread-title="pendingQuestionSourceThread?.title"
           @answer="(qid, resp) => emit('answer', qid, resp)"
           @dismiss="dismissQuestion($event)"
+          @open-source-thread="openPendingQuestionThread"
         />
       </KeepAlive>
       <KeepAlive :max="1">

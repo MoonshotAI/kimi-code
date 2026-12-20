@@ -345,13 +345,14 @@ export interface QueuedPromptView {
 export interface UIQuestion {
   questionId: string;
   sessionId: string;
+  agentId?: string;
   toolCallId?: string;
   questions: {
     id: string;
     question: string;
     header?: string;
     body?: string;
-    options: { id: string; label: string; description?: string }[];
+    options: { id: string; label: string; description?: string; recommended?: boolean }[];
     multiSelect?: boolean;
     allowOther?: boolean;
     otherLabel?: string;

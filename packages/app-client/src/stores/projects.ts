@@ -381,3 +381,7 @@ export function handleProjectPushEvent(event: AppEvent): boolean {
   }
   return false;
 }
+
+export function projectThreadTitleOf(sessionId: string, agentId: string): string | undefined {
+  return projectsStore().threadsFor(sessionId).find((thread) => thread.id === agentId)?.title;
+}
