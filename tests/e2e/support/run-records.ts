@@ -6,7 +6,7 @@ import { METRIC_PREFIX, parseMetric, type Metric } from './metrics';
 import { evidenceText, failureEvidence } from './failure-evidence';
 import { CLEANUP_ERROR, DEFINED_AT, RECORD_DATA, SELF_TEST, type RecordData } from './record-data';
 import { WINDOWS_CLEANUP, type DesktopCleanup } from './windows-desktop';
-import { PRODUCT_LOG, REPLAY_TYPES } from './replay';
+import { PRODUCT_LOG, REPLAY_TYPES, SECOND_TERMINAL_CAST } from './replay';
 import {
   buildRecord,
   caseId,
@@ -24,6 +24,7 @@ import {
   type ReportedLocation,
   type ReportedStep,
   type ReplayText,
+  type RunRecord,
 } from './run-record';
 import { SURFACES, VERB_NAMES, type Surface } from './verbs';
 
@@ -129,6 +130,7 @@ export default class RunRecords {
   private readonly rows = new Map<string, ReadonlyMap<string, CaseRow>>();
   private readonly problems: string[] = [];
   private readonly failures = new Map<string, { count: number; example: string }>();
+  private pending?: Promise<void>;
   private written = 0;
   private readonly stepClocks = new WeakMap<ReportedStep, { started: number; elapsedMs?: number }>();
 
@@ -171,7 +173,11 @@ export default class RunRecords {
     if (found.length > 0) throw new Error(`run record problems: ${found.join('; ')}`);
   }
 
-  onEnd(): { status: 'failed' } | undefined {
+  onEnd(): { status: 'failed' } | undefined | Promise<{ status: 'failed' } | undefined> {
+    return this.pending ? this.pending.then(() => this.finish()) : this.finish();
+  }
+
+  private finish(): { status: 'failed' } | undefined {
     const summary = this.options.summary ?? (this.options.directory ? undefined : process.env['GITHUB_STEP_SUMMARY']);
     if (summary && this.failures.size) {
       const lines = [...this.failures].slice(0, 20).map(([text, group]) => `- ${group.count} 次 · ${text} · ${group.example}`);
@@ -219,11 +225,31 @@ export default class RunRecords {
     mkdirSync(target, { recursive: true });
     const checked = invalid.length === 0 ? record : { ...record, problems: [...record.problems, ...invalid] };
     const diagnosis = failureEvidence(checked);
+    if (diagnosis?.action === 'approve' && diagnosis.step !== undefined && checked.case.surface === 'tui'
+        && /^(?:Error: )?Timed out after \d+ ms waiting for the transcript to record "Approved:" \(last value: undefined\)(?:\n|$)/.test(checked.failure?.message ?? '')
+        && replays.some(replay => replay.contentType === REPLAY_TYPES.cast && replay.name !== SECOND_TERMINAL_CAST)) {
+      const step = diagnosis.step;
+      this.pending = (this.pending ?? Promise.resolve()).then(async () => {
+        const tuiApproval = await import('./tui-approval-replay')
+          .then(module => module.approvalReplay(checked, step, replays))
+          .catch(() => undefined);
+        const enriched = tuiApproval ? { ...checked, tuiApproval } : checked;
+        this.publish(target, name, enriched, tuiApproval ? failureEvidence(enriched) : diagnosis);
+      }).catch((error: unknown) => {
+        this.problems.push(`${project} ${id}: the run record could not be written: ${error instanceof Error ? error.message : String(error)}`);
+      });
+      return;
+    }
+    this.publish(target, name, checked, diagnosis);
+  }
+
+  private publish(target: string, name: string, checked: RunRecord, diagnosis: RunRecord['diagnosis']): void {
     const final = diagnosis ? { ...checked, diagnosis } : checked;
     writeFileSync(join(target, `${name}.json`), `${JSON.stringify(final)}\n`);
     writeFileSync(join(target, `${name}.md`), renderMarkdown(final));
     this.written += 1;
     if (!diagnosis) return;
+    const { project, file } = checked.case;
     try {
       const label = /^[\w-]+$/.test(project) ? project : 'project';
       const text = `[${label}] ${evidenceText(diagnosis)}`;
