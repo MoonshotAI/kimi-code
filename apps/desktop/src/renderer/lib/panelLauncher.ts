@@ -17,6 +17,8 @@ export function panelLauncherShortcutKeys(type: PanelLauncherType): string[] {
       return resolvedBindingKeys('toggleSideChat');
     case 'files':
       return resolvedBindingKeys('toggleFilesPanel');
+    case 'project':
+    case 'project-overview':
     case 'inspector':
       return [];
   }
@@ -30,8 +32,13 @@ export interface PanelLauncherItem {
   disabled: boolean;
 }
 
+export type PanelLauncherCanOpen = Record<'diff' | 'browser' | 'term' | 'files' | 'btw', boolean> & {
+  project?: boolean;
+  'project-overview'?: boolean;
+};
+
 export function panelLauncherItems(
-  canOpen: Record<Exclude<PanelLauncherType, 'inspector'>, boolean>,
+  canOpen: PanelLauncherCanOpen,
   t: Translator,
 ): PanelLauncherItem[] {
   const desktop = hasDesktopBridge();
@@ -39,11 +46,16 @@ export function panelLauncherItems(
   return panelLauncherOrder
     .filter((type) => desktop || (type !== 'browser' && type !== 'term'))
     .filter((type) => debug || type !== 'inspector')
+    .filter((type) => (type !== 'project' && type !== 'project-overview') || canOpen[type] === true)
     .map((type) => ({
       type,
       icon: panelRegistry[type].icon,
       label: t(panelRegistry[type].i18nKey),
       keys: desktop ? panelLauncherShortcutKeys(type) : [],
-      disabled: type !== 'inspector' && !canOpen[type],
+      disabled:
+        type !== 'inspector' &&
+        type !== 'project' &&
+        type !== 'project-overview' &&
+        !canOpen[type],
     }));
 }

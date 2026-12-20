@@ -82,18 +82,18 @@ export function resolveToolRenderer(tool: ToolCall, options?: { notifyUserEnable
     case 'select_tools':
       return SelectToolsTool;
     case 'sendmessage':
-      return SendMessageTool;
+      return SendMessageTool as ToolRenderer;
     case 'turnprogress':
-      return TurnProgressTool;
+      return TurnProgressTool as ToolRenderer;
     case 'wrapup':
-      return WrapUpTool;
+      return WrapUpTool as ToolRenderer;
     case 'threadcreate':
     case 'threadconfigure':
     case 'threadlist':
     case 'threadstop':
     case 'listmodels':
     case 'resolvethreadinteraction':
-      return ProjectThreadTool;
+      return ProjectThreadTool as ToolRenderer;
     default:
       return GenericTool;
   }

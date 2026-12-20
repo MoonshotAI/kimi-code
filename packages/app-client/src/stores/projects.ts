@@ -11,11 +11,13 @@ import type {
   AppProjectRole,
   AppProjectSummary,
   AppProjectThread,
+  AppSession,
   AttachProjectSessionInput,
   CreateProjectInput,
   CreateProjectSessionInput,
   CreateProjectThreadInput,
   ProjectSessionActionResult,
+  PromptSubmission,
   PutProjectRoleInput,
   UpdateProjectInput,
   UpdateProjectThreadInput,
@@ -201,6 +203,18 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     void loadProject(projectId, { background: true });
   }
 
+  async function downloadFile(projectId: string, fileId: string): Promise<Blob> {
+    return getClientApi().downloadProjectFile(projectId, fileId);
+  }
+
+  async function fetchProjectSession(sessionId: string): Promise<AppSession | null> {
+    try {
+      return await getClientApi().getSession(sessionId);
+    } catch {
+      return null;
+    }
+  }
+
   async function createProjectSession(
     projectId: string,
     input?: CreateProjectSessionInput,
@@ -296,6 +310,17 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     );
   }
 
+  async function submitThreadPrompt(
+    sessionId: string,
+    request: PromptSubmission,
+  ): Promise<void> {
+    await getClientApi().submitPrompt(sessionId, request);
+  }
+
+  async function cancelThread(sessionId: string, threadId: string): Promise<void> {
+    await getClientApi().cancelSession(sessionId, { agentId: threadId });
+  }
+
   function applyProjectUpdated(projectId: string, area: AppProjectChangeArea): void {
     if (area === 'deleted') {
       removeProjectLocal(projectId);
@@ -352,6 +377,8 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     addFile,
     uploadFile,
     deleteFile,
+    downloadFile,
+    fetchProjectSession,
     createProjectSession,
     attachProjectSession,
     threadsFor,
@@ -360,6 +387,8 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     createThread,
     updateThread,
     deleteThread,
+    submitThreadPrompt,
+    cancelThread,
     applyProjectUpdated,
     $resetSession,
     resetProjects,

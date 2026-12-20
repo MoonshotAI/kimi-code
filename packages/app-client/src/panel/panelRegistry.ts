@@ -31,9 +31,26 @@ export interface PanelTabDef {
   expandable?: boolean;
 }
 
-export type PanelLauncherType = 'diff' | 'browser' | 'term' | 'files' | 'btw' | 'inspector';
+export type PanelLauncherType =
+  | 'project'
+  | 'project-overview'
+  | 'diff'
+  | 'browser'
+  | 'term'
+  | 'files'
+  | 'btw'
+  | 'inspector';
 
-export const panelLauncherOrder: readonly PanelLauncherType[] = ['diff', 'browser', 'term', 'files', 'btw', 'inspector'];
+export const panelLauncherOrder: readonly PanelLauncherType[] = [
+  'project',
+  'project-overview',
+  'diff',
+  'browser',
+  'term',
+  'files',
+  'btw',
+  'inspector',
+];
 
 export interface DiffTabPayload {
   root?: string;

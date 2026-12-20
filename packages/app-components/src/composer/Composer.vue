@@ -1024,8 +1024,12 @@ const {
   },
   historyPush: (entry) => history.push(entry),
   clearDraft,
-  towerEnabled: () => towerEnabled.value,
+  towerEnabled: () => towerEnabled.value && !isProjectSession.value && !isThread.value,
   extraBuiltins: () => props.extraBuiltinCommands,
+  excludedBuiltins: () =>
+    isProjectSession.value || isThread.value
+      ? new Set(['/plan', '/goal', '/swarm', '/tower'])
+      : undefined,
   resolveDesc: (item) => (item.isSkill ? item.desc : t(item.desc)),
 });
 
@@ -2926,7 +2930,7 @@ const effectiveModelId = computed(() =>
   isThread.value && props.modelIdOverride ? props.modelIdOverride : status.value?.modelId,
 );
 const effectiveThinking = computed<ThinkingLevel>(() =>
-  isThread.value && props.thinkingOverride !== undefined ? props.thinkingOverride : thinking.value,
+  isThread.value && props.thinkingOverride !== undefined ? props.thinkingOverride : (thinking.value ?? 'off'),
 );
 const currentModel = computed(() =>
   models.value?.find((m) => m.id === effectiveModelId.value),

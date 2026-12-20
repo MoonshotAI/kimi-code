@@ -2,9 +2,10 @@
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useConfirmDialog, useFileDiffs, useIsMobile, useIsWideMobile, useWarningActions, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
-import { filesStore } from '@moonshot-ai/app-client/stores';
+import { filesStore, projectsStore } from '@moonshot-ai/app-client/stores';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import type { useFilePreview, usePanelTabs } from '@moonshot-ai/app-client/composables';
+import type { AppProjectFile, AppProjectOutput } from '@moonshot-ai/app-core/api';
 import type { FilePreviewRequest } from '@moonshot-ai/app-core/client';
 import { hasDesktopBridge } from '@moonshot-ai/app-core/lib';
 import { ResizeHandle, useFileStaleness } from '@moonshot-ai/app-components';
@@ -19,6 +20,7 @@ import PanelBrowserTab from '../browser/PanelBrowserTab.vue';
 import type {
   BrowserTabPayload,
   PanelLauncherType,
+  ProjectThreadTabPayload,
   TermTabPayload,
   TurnDiffTabPayload,
 } from '@moonshot-ai/app-client/panel';
@@ -47,6 +49,11 @@ const props = defineProps<{
   canOpenBrowser: boolean;
   browserOccluded: boolean;
   onQuoteAction: (payload: SelectionActionPayload) => void;
+  activeProjectId?: string;
+  onOpenProjectsHub?: () => void;
+  onNewProjectChat?: (projectId: string) => void;
+  onPreviewProjectFile?: (projectId: string, file: AppProjectFile) => void;
+  onPreviewProjectOutput?: (projectId: string, output: AppProjectOutput) => void;
 }>();
 const emit = defineEmits<{
   openBrowserSettings: [section: BrowserSettingsSection];
@@ -71,6 +78,11 @@ const desktopBridge = hasDesktopBridge();
 const presentedTabs = computed(() => props.panel.panelTabs.value.filter(tab => {
   return desktopBridge || (tab.type !== 'browser' && tab.type !== 'term');
 }).map(tab => {
+  if (tab.type === 'project-thread' && tab.payload !== undefined) {
+    const payload = tab.payload as ProjectThreadTabPayload;
+    const liveThread = projectsStore().threadsFor(payload.sessionId).find((item) => item.id === payload.threadId);
+    return liveThread && liveThread.title !== tab.title ? { ...tab, title: liveThread.title } : tab;
+  }
   if (tab.type !== 'term') return tab;
   const payload = tab.payload as TermTabPayload | undefined;
   const terminal = terminalStore.allTabs.value.find(item => item.id === payload?.ptyId);
@@ -151,6 +163,8 @@ watch(
 const restoredDiffPath = filesStore().selectedDiffPath;
 if (restoredDiffPath) void loadFileDiff(restoredDiffPath, { preserveCurrent: true, root: filesStore().selectedDiffRoot });
 
+const activeProjectIdRef = computed(() => props.activeProjectId);
+
 const adapterCtx: PanelAdapterCtx = {
   panel: props.panel,
   client,
@@ -159,6 +173,11 @@ const adapterCtx: PanelAdapterCtx = {
   diffStale: diffTracker.stale,
   onOpenMedia: props.onOpenMedia,
   openFile: (target) => (props.openFile ?? props.panel.openFilePreview)(target),
+  activeProjectId: activeProjectIdRef,
+  onOpenProjectsHub: () => props.onOpenProjectsHub?.(),
+  onNewProjectChat: (projectId) => props.onNewProjectChat?.(projectId),
+  onPreviewProjectFile: (projectId, file) => props.onPreviewProjectFile?.(projectId, file),
+  onPreviewProjectOutput: (projectId, output) => props.onPreviewProjectOutput?.(projectId, output),
 };
 
 const activeBinding = computed(() => {
@@ -355,7 +374,9 @@ async function onAddTab(type: PanelLauncherType): Promise<void> {
     return;
   }
   let landed: Promise<unknown> | void = undefined;
-  if (type === 'diff') props.panel.openDiffDetail();
+  if (type === 'project') props.panel.openProjectPanel();
+  else if (type === 'project-overview') props.panel.openProjectOverviewPanel();
+  else if (type === 'diff') props.panel.openDiffDetail();
   else if (type === 'files') props.panel.openFilesPanel();
   else if (type === 'inspector') props.panel.openTab('inspector');
   else if (type === 'term') landed = props.onOpenTerm();
@@ -373,7 +394,7 @@ async function onAddTab(type: PanelLauncherType): Promise<void> {
     window.removeEventListener('blur', onUserAction);
     document.removeEventListener('visibilitychange', onUserAction);
   };
-  if (type !== 'diff' && type !== 'files' && type !== 'inspector') {
+  if (type !== 'diff' && type !== 'files' && type !== 'inspector' && type !== 'project' && type !== 'project-overview') {
     document.addEventListener('pointerdown', onUserAction, true);
     document.addEventListener('keydown', onUserAction, true);
     window.addEventListener('blur', onUserAction);
@@ -519,6 +540,8 @@ watch(
         :can-fork-browser="Boolean(client.activeSessionId.value)"
         :browser-states="browserStates"
         :can-open-btw="Boolean(client.activeSessionId.value)"
+        :can-open-project="Boolean(activeProjectId)"
+        :can-open-project-overview="Boolean(activeProjectId)"
         @activate="activatePanelTab"
         @move="panel.moveTab"
         @move-to-bottom="moveTerminalToBottom"
@@ -590,6 +613,8 @@ watch(
           :can-open-term="canOpenTerm"
           :can-open-browser="canOpenBrowser"
           :can-open-btw="Boolean(client.activeSessionId.value)"
+          :can-open-project="Boolean(activeProjectId)"
+          :can-open-project-overview="Boolean(activeProjectId)"
           @open="onAddTab"
         />
       </div>

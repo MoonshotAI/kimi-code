@@ -28,6 +28,8 @@ const props = defineProps<{
   canForkBrowser: boolean;
   browserStates: Record<string, { url: string; muted?: boolean }>;
   canOpenBtw: boolean;
+  canOpenProject?: boolean;
+  canOpenProjectOverview?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -447,6 +449,8 @@ const addItems = computed(() =>
       browser: props.canOpenBrowser,
       term: props.canOpenTerm,
       btw: props.canOpenBtw,
+      project: props.canOpenProject,
+      'project-overview': props.canOpenProjectOverview,
     },
     t,
   ),

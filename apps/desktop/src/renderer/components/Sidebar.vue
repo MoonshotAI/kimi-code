@@ -70,18 +70,21 @@ withDefaults(
     collapsed?: boolean;
     dragging?: boolean;
     moving?: boolean;
+    projectsActive?: boolean;
   }>(),
   {
     colWidth: 220,
     collapsed: false,
     dragging: false,
     moving: false,
+    projectsActive: false,
   },
 );
 
 const emit = defineEmits<{
   select: [selection: { sessionId: string; source: SessionCreatedSource }];
   create: [];
+  openProjects: [];
   createInWorkspace: [workspaceId: string];
   addWorkspace: [];
   editWorkspace: [workspace: WorkspaceView];
@@ -424,6 +427,15 @@ function onLogoClick(): void {
           <span class="search-input">{{ t('sidebar.search') }}</span>
           <Kbd :keys="sessionSearchKeys" />
         </button>
+        <button
+          class="sidebar-projects-btn"
+          :class="{ active: projectsActive }"
+          type="button"
+          @click="emit('openProjects')"
+        >
+          <Icon class="search-icon" name="folder-tree" />
+          <span class="search-input">{{ t('projects.navTitle') }}</span>
+        </button>
       </div>
 
       <!-- The 进行中 / 已完成 / 工作空间 tabs are the sidebar's top level when
@@ -728,6 +740,31 @@ function onLogoClick(): void {
 }
 .search:hover { background: var(--sb-hover); }
 .search:focus-visible {
+  background: var(--sb-hover);
+  color: var(--color-text);
+  outline: 2px solid var(--color-accent-bd);
+  outline-offset: -2px;
+}
+.sidebar-projects-btn {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: var(--sb-gap);
+  width: 100%;
+  margin: 0;
+  padding: 8px calc(var(--sb-pad-x) - var(--sb-inset));
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-out);
+}
+.sidebar-projects-btn:hover { background: var(--sb-hover); }
+.sidebar-projects-btn.active { background: var(--sb-selected); }
+.sidebar-projects-btn:focus-visible {
   background: var(--sb-hover);
   color: var(--color-text);
   outline: 2px solid var(--color-accent-bd);

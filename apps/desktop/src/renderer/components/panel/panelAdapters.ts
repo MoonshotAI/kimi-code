@@ -1,6 +1,7 @@
 import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
 
 import type { Ref } from 'vue';
+import type { AppProjectFile, AppProjectOutput, AppProjectThread } from '@moonshot-ai/app-core/api';
 import type { ChatTurn, FilePreviewRequest } from '@moonshot-ai/app-core/client';
 import type { useFilePreview, usePanelTabs } from '@moonshot-ai/app-client/composables';
 import type { PanelTab } from '@moonshot-ai/app-client/composables';
@@ -10,6 +11,7 @@ import type {
   CompactionTabPayload,
   DiffTabPayload,
   FileTabPayload,
+  ProjectThreadTabPayload,
   TurnDiffTabPayload,
 } from '@moonshot-ai/app-client/panel';
 import type { PromptAttachment, SideChatTurnError } from '@moonshot-ai/app-client/client';
@@ -41,6 +43,11 @@ export interface PanelAdapterCtx {
   diffStale: Ref<boolean>;
   onOpenMedia: (payload: OpenMediaRequest) => void;
   openFile: (target: FilePreviewRequest) => void;
+  activeProjectId?: Ref<string | undefined>;
+  onOpenProjectsHub?: () => void;
+  onNewProjectChat?: (projectId: string) => void;
+  onPreviewProjectFile?: (projectId: string, file: AppProjectFile) => void;
+  onPreviewProjectOutput?: (projectId: string, output: AppProjectOutput) => void;
 }
 
 export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<string, unknown> | null {
@@ -216,6 +223,44 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
     }
     case 'inspector':
       return {};
+    case 'project': {
+      const projectId = ctx.activeProjectId?.value;
+      if (!projectId) return null;
+      return {
+        projectId,
+        onPreviewFile: (file: AppProjectFile) => ctx.onPreviewProjectFile?.(projectId, file),
+        onPreviewOutput: (output: AppProjectOutput) => ctx.onPreviewProjectOutput?.(projectId, output),
+        onOpenHub: () => ctx.onOpenProjectsHub?.(),
+        onNewChat: () => ctx.onNewProjectChat?.(projectId),
+      };
+    }
+    case 'project-overview': {
+      const sessionId = client.activeSessionId.value;
+      if (!sessionId) return null;
+      return {
+        sessionId,
+        projectId: ctx.activeProjectId?.value,
+        onOpenThread: (thread: AppProjectThread) =>
+          panel.openProjectThreadTab(sessionId, thread.id, thread.title),
+      };
+    }
+    case 'project-thread': {
+      const payload = tab.payload as ProjectThreadTabPayload;
+      const target: AgentTabPayload = {
+        sessionId: payload.sessionId,
+        subagentId: payload.threadId,
+      };
+      return {
+        sessionId: payload.sessionId,
+        threadId: payload.threadId,
+        turns: panel.agentPanelTurnsOf(target),
+        running: panel.agentPanelRunningOf(target),
+        loading: panel.agentPanelLoadingOf(target),
+        cwd: client.status.value.cwd,
+        onOpenOverview: () => panel.openProjectOverviewPanel(),
+        onOpenMedia: ctx.onOpenMedia,
+      };
+    }
     default:
       return null;
   }

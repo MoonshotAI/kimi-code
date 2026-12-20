@@ -1,0 +1,465 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue';
+import { useI18n } from 'vue-i18n';
+import type { AppProjectDetail, AppProjectSummary } from '@moonshot-ai/app-core/api';
+import { Button, Dialog, EmptyState, Icon, IconButton, Input, Textarea, Tooltip } from '@moonshot-ai/app-ui';
+import { formatTime, projectsStore } from '@moonshot-ai/app-client/stores';
+import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
+
+const props = defineProps<{
+  onPickWorkspaceFolder?: () => Promise<string | null>;
+}>();
+
+const emit = defineEmits<{
+  openProject: [project: AppProjectSummary];
+  newChatInProject: [project: AppProjectSummary];
+  projectCreated: [project: AppProjectDetail];
+}>();
+
+const { t } = useI18n();
+const store = projectsStore();
+const { confirm } = useConfirmDialog();
+
+const search = ref('');
+const createOpen = ref(false);
+const createName = ref('');
+const createDescription = ref('');
+const createWorkspacePath = ref('');
+const createInstructions = ref('');
+const creating = ref(false);
+const createError = ref('');
+
+onMounted(() => {
+  void store.loadProjects();
+});
+
+const filteredProjects = computed(() => {
+  const q = search.value.trim().toLowerCase();
+  if (!q) return store.projects;
+  return store.projects.filter(
+    (p) =>
+      p.name.toLowerCase().includes(q) ||
+      p.description.toLowerCase().includes(q) ||
+      (p.workspacePath?.toLowerCase().includes(q) ?? false),
+  );
+});
+
+function openCreateDialog(): void {
+  createName.value = '';
+  createDescription.value = '';
+  createWorkspacePath.value = '';
+  createInstructions.value = '';
+  createError.value = '';
+  createOpen.value = true;
+}
+
+async function pickWorkspace(): Promise<void> {
+  if (!props.onPickWorkspaceFolder) return;
+  const picked = await props.onPickWorkspaceFolder();
+  if (picked) createWorkspacePath.value = picked;
+}
+
+async function submitCreate(): Promise<void> {
+  const name = createName.value.trim();
+  if (!name || creating.value) return;
+  creating.value = true;
+  createError.value = '';
+  try {
+    const created = await store.createProject({
+      name,
+      description: createDescription.value.trim() || undefined,
+      workspacePath: createWorkspacePath.value.trim() || undefined,
+      instructions: createInstructions.value.trim() || undefined,
+    });
+    createOpen.value = false;
+    emit('projectCreated', created);
+  } catch (err) {
+    createError.value = err instanceof Error ? err.message : String(err);
+  } finally {
+    creating.value = false;
+  }
+}
+
+async function handleDelete(project: AppProjectSummary): Promise<void> {
+  const ok = await confirm({
+    title: t('projects.hub.deleteConfirmTitle', { name: project.name }),
+    message: t('projects.hub.deleteConfirmBody'),
+    confirmLabel: t('projects.hub.deleteProject'),
+    cancelLabel: t('projects.createDialog.cancel'),
+    variant: 'danger',
+  });
+  if (!ok) return;
+  await store.deleteProject(project.id);
+}
+
+function updatedLabel(iso: string): string {
+  const tr = (key: string, params?: Record<string, unknown>) => (params === undefined ? t(key) : t(key, params));
+  return t('projects.hub.updatedAt', { time: formatTime(tr, iso) });
+}
+</script>
+
+<template>
+  <div class="ph-root">
+    <div class="ph-inner">
+      <header class="ph-head">
+        <div class="ph-head-text">
+          <h1 class="ph-title">{{ t('projects.hub.title') }}</h1>
+          <p class="ph-subtitle">{{ t('projects.hub.subtitle') }}</p>
+        </div>
+        <Button variant="primary" size="md" @click="openCreateDialog">
+          <Icon name="plus" size="sm" />
+          <span>{{ t('projects.hub.newProject') }}</span>
+        </Button>
+      </header>
+
+      <div v-if="store.projects.length > 0" class="ph-toolbar">
+        <div class="ph-search-wrap">
+          <Icon name="search" size="sm" class="ph-search-ic" aria-hidden="true" />
+          <input
+            v-model="search"
+            type="text"
+            class="ph-search-input"
+            :placeholder="t('projects.hub.searchPlaceholder')"
+          />
+        </div>
+      </div>
+
+      <div v-if="!store.listLoading && store.projects.length === 0" class="ph-empty">
+        <EmptyState
+          icon="folder-tree"
+          :title="t('projects.hub.emptyTitle')"
+          :description="t('projects.hub.emptyHint')"
+        >
+          <Button variant="primary" size="md" @click="openCreateDialog">
+            <Icon name="plus" size="sm" />
+            <span>{{ t('projects.hub.newProject') }}</span>
+          </Button>
+        </EmptyState>
+      </div>
+
+      <TransitionGroup v-else name="ph-grid" tag="div" class="ph-grid">
+        <article
+          v-for="project in filteredProjects"
+          :key="project.id"
+          class="ph-card"
+          role="button"
+          tabindex="0"
+          @click="emit('openProject', project)"
+          @keydown.enter.prevent="emit('openProject', project)"
+          @keydown.space.prevent="emit('openProject', project)"
+        >
+          <div class="ph-card-top">
+            <h2 class="ph-card-name">{{ project.name }}</h2>
+            <div class="ph-card-actions" @click.stop>
+              <Tooltip :text="t('projects.hub.newChat')">
+                <IconButton
+                  size="sm"
+                  :label="t('projects.hub.newChat')"
+                  @click="emit('newChatInProject', project)"
+                >
+                  <Icon name="chat-new" size="sm" />
+                </IconButton>
+              </Tooltip>
+              <Tooltip :text="t('projects.hub.deleteProject')">
+                <IconButton
+                  size="sm"
+                  :label="t('projects.hub.deleteProject')"
+                  @click="handleDelete(project)"
+                >
+                  <Icon name="trash" size="sm" />
+                </IconButton>
+              </Tooltip>
+            </div>
+          </div>
+
+          <p class="ph-card-desc" :class="{ muted: !project.description }">
+            {{ project.description || t('projects.hub.noDescription') }}
+          </p>
+
+          <div class="ph-card-foot">
+            <span class="ph-meta-item">{{ t('projects.hub.filesCount', { count: project.files.length }) }}</span>
+            <span v-if="project.workspacePath" class="ph-meta-sep" aria-hidden="true">·</span>
+            <span v-if="project.workspacePath" class="ph-meta-item">{{ t('projects.hub.workspaceBadge') }}</span>
+            <span class="ph-meta-spacer" />
+            <span class="ph-meta-time">{{ updatedLabel(project.updatedAt) }}</span>
+          </div>
+        </article>
+      </TransitionGroup>
+    </div>
+
+    <Dialog :open="createOpen" :title="t('projects.createDialog.title')" @close="createOpen = false">
+      <form class="ph-form" @submit.prevent="submitCreate">
+        <label class="ph-field">
+          <span class="ph-label">{{ t('projects.createDialog.nameLabel') }}</span>
+          <Input
+            v-model="createName"
+            :placeholder="t('projects.createDialog.namePlaceholder')"
+            autofocus
+          />
+        </label>
+
+        <label class="ph-field">
+          <span class="ph-label">{{ t('projects.createDialog.descriptionLabel') }}</span>
+          <Input
+            v-model="createDescription"
+            :placeholder="t('projects.createDialog.descriptionPlaceholder')"
+          />
+        </label>
+
+        <div class="ph-field">
+          <span class="ph-label">{{ t('projects.createDialog.workspaceLabel') }}</span>
+          <div class="ph-workspace-row">
+            <Input
+              v-model="createWorkspacePath"
+              class="ph-workspace-input"
+              :placeholder="t('projects.createDialog.workspacePlaceholder')"
+            />
+            <Button
+              v-if="onPickWorkspaceFolder"
+              type="button"
+              variant="secondary"
+              size="sm"
+              @click="pickWorkspace"
+            >
+              {{ t('projects.createDialog.workspaceBrowse') }}
+            </Button>
+            <Button
+              v-if="createWorkspacePath"
+              type="button"
+              variant="ghost"
+              size="sm"
+              @click="createWorkspacePath = ''"
+            >
+              {{ t('projects.createDialog.workspaceClear') }}
+            </Button>
+          </div>
+        </div>
+
+        <label class="ph-field">
+          <span class="ph-label">{{ t('projects.createDialog.instructionsLabel') }}</span>
+          <Textarea
+            v-model="createInstructions"
+            :rows="4"
+            :placeholder="t('projects.createDialog.instructionsPlaceholder')"
+          />
+        </label>
+
+        <p v-if="createError" class="ph-error" role="alert">{{ createError }}</p>
+
+        <div class="ph-form-foot">
+          <Button type="button" variant="secondary" @click="createOpen = false">
+            {{ t('projects.createDialog.cancel') }}
+          </Button>
+          <Button type="submit" variant="primary" :disabled="!createName.trim() || creating" :loading="creating">
+            {{ creating ? t('projects.createDialog.creating') : t('projects.createDialog.create') }}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  </div>
+</template>
+
+<style scoped>
+.ph-root {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--color-bg);
+  font-family: var(--font-ui);
+}
+.ph-inner {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: var(--space-8) var(--space-6) var(--space-12);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+.ph-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+.ph-head-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.ph-title {
+  margin: 0;
+  font-size: var(--text-xl, 22px);
+  font-weight: var(--weight-semibold);
+  color: var(--color-text-strong);
+  letter-spacing: -0.01em;
+}
+.ph-subtitle {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+.ph-toolbar {
+  display: flex;
+  align-items: center;
+}
+.ph-search-wrap {
+  position: relative;
+  width: 100%;
+  max-width: 340px;
+}
+.ph-search-ic {
+  position: absolute;
+  left: var(--space-3);
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--color-text-faint);
+  pointer-events: none;
+}
+.ph-search-input {
+  width: 100%;
+  height: 36px;
+  padding: 0 var(--space-3) 0 var(--space-8);
+  border-radius: var(--radius-lg);
+  border: var(--p-hairline) solid var(--color-line);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: 400 var(--text-sm)/1.4 var(--font-ui);
+  outline: none;
+  transition: border-color var(--duration-fast) var(--ease-out), background var(--duration-fast) var(--ease-out);
+}
+.ph-search-input:focus {
+  border-color: var(--color-accent);
+  background: var(--color-bg);
+}
+.ph-empty {
+  padding: var(--space-12) 0;
+}
+.ph-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: var(--space-4);
+}
+.ph-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-5);
+  border-radius: var(--radius-xl);
+  background: var(--color-fill-1);
+  cursor: pointer;
+  outline: none;
+  transition: background var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out);
+}
+.ph-card:hover {
+  background: var(--color-fill-2);
+  transform: translateY(-1px);
+}
+.ph-card:focus-visible {
+  box-shadow: var(--p-focus-ring);
+}
+.ph-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.ph-card-name {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  color: var(--color-text-strong);
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ph-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-05);
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+.ph-card:hover .ph-card-actions,
+.ph-card:focus-within .ph-card-actions {
+  opacity: 1;
+}
+.ph-card-desc {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  min-height: 42px;
+}
+.ph-card-desc.muted {
+  color: var(--color-text-faint);
+}
+.ph-card-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  margin-top: var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--color-text-faint);
+  font-variant-numeric: tabular-nums;
+}
+.ph-meta-spacer {
+  flex: 1 1 auto;
+}
+.ph-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.ph-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+}
+.ph-label {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--color-text-muted);
+}
+.ph-workspace-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.ph-workspace-input {
+  flex: 1 1 auto;
+}
+.ph-error {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--color-danger);
+}
+.ph-form-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+.ph-grid-enter-active,
+.ph-grid-leave-active {
+  transition: opacity var(--duration-base) var(--ease-out), transform var(--duration-base) var(--ease-out);
+}
+.ph-grid-enter-from,
+.ph-grid-leave-to {
+  opacity: 0;
+  transform: translateY(6px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ph-card,
+  .ph-card-actions,
+  .ph-grid-enter-active,
+  .ph-grid-leave-active {
+    transition: none;
+  }
+}
+</style>
