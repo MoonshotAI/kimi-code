@@ -1,0 +1,87 @@
+name: Read completed checks for observer calibration
+
+on:
+  push:
+    branches: [kc-t/test-receipts-93]
+    paths: [.github/workflows/receipt-measure.yml]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  read:
+    name: Read archived jobs for PR ${{ matrix.pr }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { pr: 6658, run: 50658211535, event: 50627419390, ref: 9e803f278e67b4ee180e567dded751c69a0aeaf5 }
+          - { pr: 6665, run: 50659693993, event: 50640608551, ref: 419b3cd861cf32a45e4fce14e0b47c349cb6bd86 }
+          - { pr: 6672, run: 50664838937, event: 50664838929, ref: 42c8793722724f7ca0ed2bfa882b7d9682685422 }
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: 2bac78cb89eb3684173ed6c8ba2b7526c1a4f75c
+          persist-credentials: false
+          path: policy
+          sparse-checkout: scripts
+      - uses: actions/checkout@v6
+        with:
+          path: subject
+          ref: ${{ matrix.ref }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: policy/.nvmrc
+      - uses: actions/download-artifact@v8
+        with:
+          name: old-tests-1
+          run-id: ${{ matrix.run }}
+          github-token: ${{ github.token }}
+          path: archive
+      - name: Time inspection and collection against a previously confirmed checkout
+        working-directory: subject
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ matrix.pr }}
+          RUN: ${{ matrix.event }}
+          REVISION: ${{ matrix.ref }}
+        run: |
+          set -eu
+          node --input-type=module <<'JS'
+          import { mkdirSync, writeFileSync, copyFileSync } from 'node:fs';
+          import { inspect, observe } from '../policy/scripts/test-infra/receipts/observe.mjs';
+          import { revisions } from '../policy/scripts/test-infra/receipts/changes.mjs';
+          import { read, sha } from '../policy/scripts/test-infra/receipts/inventory.mjs';
+          const q=read('../archive/queue.json');
+          const subject=revisions(q);
+          if (subject.checkout!==process.env.REVISION || sha('HEAD')!==subject.checkout) throw Error('Wrong checkout');
+          const path='../account';
+          mkdirSync(path);
+          const started=Date.now();
+          inspect(subject,path);
+          const inspected=Date.now();
+          const {runs}=read(path+'/runs.json');
+          if (!runs.some(w=>w.id===Number(process.env.RUN) && w.sha===q.head && w.status!=='in_progress')) throw Error('Wrong workflow');
+          copyFileSync('../archive/parent.json',path+'/parent.json');
+          observe(subject,path);
+          const finished=Date.now();
+          const plan=read(path+'/queue.json');
+          if (plan.inventory!==q.inventory || plan.checkout!==subject.checkout) throw Error('Wrong plan');
+          const {unitFiles,unpaired,groups,faults,status,additional}=read(path+'/audit.json');
+          const {tests,compile}=read(path+'/work.json');
+          const data={pr:Number(process.env.PR),started,inspected,finished,subject,policy:'2bac78cb89eb3684173ed6c8ba2b7526c1a4f75c',runs:runs.map(w=>[w.id,w.kind,w.event,w.jobs.length,w.artifacts.length]),
+            unitFiles,unpaired,groups,faults,status,additional,pending:tests.length,builds:compile.length};
+          writeFileSync('../post.json',JSON.stringify(data));
+          JS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: post-summary-${{ matrix.pr }}
+          path: post.json
+          retention-days: 7
+          if-no-files-found: error
