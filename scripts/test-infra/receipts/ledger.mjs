@@ -87,7 +87,7 @@ export function readE2E(result, catalog, slot, parent) {
   if (result.schema !== 2 || result.repeatEach !== 1 || result.commit !== slot.head || result.runId !== slot.run
       || result.attempt !== slot.attempt || result.shardSource !== slot.source || result.platform !== slot.platform
       || catalog.checkout !== slot.commit || catalog.runId !== slot.run || catalog.commit !== slot.head
-      || catalog.attempt !== slot.attempt) throw new Error('Stale E2E receipt');
+      || catalog.attempt !== (slot.catalogAttempt ?? slot.attempt) || catalog.attempt > slot.attempt) throw new Error('Stale E2E receipt');
   const report = catalog.reports.find(r => r.source === slot.source && r.platform === slot.platform);
   if (parent && (!report || digest(report.projects.toSorted()) !== digest(parent.projects.toSorted())
       || (report.shard?.current ?? null) !== (parent.shard?.current ?? null)
@@ -184,7 +184,9 @@ export function reconcile(index, queue, receipts, issues = [], unitOS = 'linux')
           }
           continue;
         }
-        record(log, key(...root, row.id, stage), { run, attempt, source, retry: row.retry, status: valid(row.status) });
+        const identity = key(...root, row.id, stage);
+        if (slot.missingFirst && !row.retry) record(log, identity, { run, attempt: slot.missingFirst, source, status: 'missing' });
+        record(log, identity, { run, attempt, source, retry: row.retry, status: valid(row.status) });
         continue;
       }
       if (!['vitest', 'node'].includes(runner) || !Array.isArray(row.tests)) throw new Error('Unknown module');
@@ -280,7 +282,7 @@ export function reconcile(index, queue, receipts, issues = [], unitOS = 'linux')
       else unpaired += ids?.size ?? 0;
       const loadedOn = stage => loaded.get(key(...root, stage))?.values().next().value?.status === 'loaded';
       if (loadedOn('A')) unitFiles.A++;
-      if (loadedOn('B') || (canReuse && loadedOn('C'))) unitFiles.B++;
+      if (loadedOn('B') || (canReuse && !loaded.has(key(...root, 'B')) && loadedOn('C'))) unitFiles.B++;
       if (loadedOn('C')) unitFiles.C++;
       const tier = unitLevels.get(key(project, file));
       if (!oldIds.length) compare(root, null, runner + '-modules', tier);

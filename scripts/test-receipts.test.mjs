@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { parse } from 'yaml';
 
-import { accept, census, jobName, prior, unitLogs } from './test-infra/receipts/actions.mjs';
+import { accept, census, collect, executionJobs, jobName, prior, unitLogs } from './test-infra/receipts/actions.mjs';
 import { overview, survey } from './test-infra/receipts/census.mjs';
 import { orderedRuns, partition, testList } from './test-infra/receipts/e2e.mjs';
 import { batches } from './test-infra/receipts/execute.mjs';
@@ -14,7 +14,7 @@ import { readE2E, readLog, reconcile, shardIssues, summary } from './test-infra/
 import { checkWorker, firstUnits, missingStarts, outstanding, readPriorityRun, workers, workflowGaps, workflowValue } from './test-infra/receipts/observe.mjs';
 
 import { fixtureChains, imports } from './test-infra/receipts/changes.mjs';
-import { digest, verify } from './test-infra/receipts/inventory.mjs';
+import { digest, titleId, verify } from './test-infra/receipts/inventory.mjs';
 import { modulePriorities } from './test-infra/receipts/priority.mjs';
 import { plan } from './test-infra/receipts/queue.mjs';
 import { failureNotice } from './test-infra/receipts/record.mjs';
@@ -414,6 +414,84 @@ await test('a stale checkout, a wrong attempt, a corrupt artifact and a cancelle
   assert.equal(reconcile(index, active, all(), ['cancelled']).status, 'review');
   assert.deepEqual(workflowGaps([]), ['CI:not-triggered', 'E2E:not-triggered']);
   assert.deepEqual(workflowGaps([{ event: 'pull_request', kind: 'CI', jobs: [] }]), ['CI:not-started','E2E:not-triggered']);
+});
+
+function retryPlan(rebuilt = false) {
+  const report = { platform: 'win32', source: 'e2e-results-windows-web-1', projects: ['web'], shard: { current: 1, total: 2 } };
+  const { platform, source, shard } = report;
+  const job = (name, id, run_attempt, start, conclusion) => ({
+    name, id, run_attempt, runner_id: 91, started_at: String(start), completed_at: String(start + 1), conclusion,
+  });
+  const jobs = executionJobs([1, 2].map(n => [
+    job('Build (optional)', n * 10, n, rebuilt ? 2 * n : 1, 'success'),
+    job(jobName(null, report), n * 10 + 1, n, n * 10, n === 1 ? 'failure' : 'success'),
+  ]));
+  const meta = { runId: '500', commit: event.head };
+  const catalog = { ...meta, checkout: event.checkout, attempt: 1, reports: [report] };
+  const artifacts = [{ name: 'e2e-catalog', id: 901, body: catalog }, ...[2, 1].map(attempt => {
+    const status = attempt === 2 ? 'passed' : 'failed';
+    const cases = [{ projectName: 'web', file: target, title: 'scene', repeat: 0, status }];
+    return { name: source, id: attempt, body: { ...meta, schema: 2, shardSource: source, platform, shard, repeatEach: 1, cases, attempt, status } };
+  })];
+  const run = { kind: 'E2E', id: 500, sha: event.head, created: '2026-09-25T08:00:00Z', jobs, artifacts };
+  const faults = [];
+  const read = () => collect(run, { stage: 'C', commit: event.checkout, index: catalog }, faults, a => JSON.stringify(a.body));
+  const observed = () => {
+    const body = { ...old, e2e: [{ ...e2e[1], id: titleId('scene') }] };
+    const parent = { ...body, digest: digest(body) };
+    const choice = plan(event, parent, { paths: [file], touched: [file], added: [], deleted: [], freeze: [file], fingerprint: 'v' },
+      { links: new Map(), rules: [], scenarios: [] });
+    return reconcile(parent, choice, read(), faults).findings.find(f => f.key[1] === 'playwright');
+  };
+  return { read, observed, jobs, artifacts, faults };
+}
+
+await test('a partial E2E retry inherits only the catalog of the same build and retains the red first attempt', () => {
+  const { read, observed, jobs, faults } = retryPlan();
+  assert.equal(jobs[2].carriedFrom, 1);
+  assert.equal(jobs[2].assigned, false);
+  assert.equal(jobs.filter(j => j.assigned).length, 3);
+  assert.deepEqual(read().map(r => [r.slot.job, r.slot.attempt, r.slot.catalogAttempt]), [[21, 2, 1], [11, 1, 1]]);
+  const item = observed();
+  assert.equal(item.C, 'failed');
+  assert.equal(item.CLast, 'passed');
+  assert.deepEqual(faults, []);
+});
+
+await test('a fresh build needs its own catalog and a copied job cannot supply a new attempt', () => {
+  const rebuilt = retryPlan(true);
+  assert.deepEqual(rebuilt.read().map(r => r.slot.attempt), [1]);
+  assert.ok(rebuilt.faults.includes('500/21:missing-e2e-receipt'));
+  const { artifacts, jobs, read, faults } = retryPlan();
+  jobs[3].assigned = false;
+  jobs[3].carriedFrom = 1;
+  assert.deepEqual(read().map(r => r.slot.attempt), [1]);
+  assert.ok(faults.includes('500:unreadable-2'));
+  artifacts[0].body.checkout = base;
+  assert.equal(read().length, 0);
+});
+
+await test('a green rerun leaves a missing first report unresolved', () => {
+  const { artifacts, observed, faults } = retryPlan();
+  artifacts.pop();
+  const result = observed();
+  assert.equal(result.C, 'missing');
+  assert.equal(result.CLast, 'passed');
+  assert.ok(faults.includes('500/11:missing-e2e-receipt'));
+});
+
+await test('an explicit B load error cannot borrow a C file count even with identical test inputs', () => {
+  const rows = all();
+  rows[4].entries[0] = { project: 'cli', file, tests: [], loadErrors: 1 };
+  const { digest: _, ...input } = queue(['packages/example/src/a.ts']);
+  const policy = { ...input, freeze: [] };
+  const result = reconcile(index, { ...policy, digest: digest(policy) }, rows);
+  assert.equal(result.canReuse, true);
+  assert.deepEqual(result.unitFiles, { A: 2, B: 1, C: 2 });
+  assert.equal(result.groups.vitest.B.blocked, 1);
+  const missing = reconcile(index, { ...policy, digest: digest(policy) }, rows.slice(4));
+  const work = outstanding({ ...index, reports: [] }, policy, missing, rows.slice(4));
+  assert.deepEqual(work.find(w => w.stage === 'B').units.map(u => u.project), ['cli']);
 });
 
 await test('requires both the PR head and the checkout behind native Playwright evidence', () => {

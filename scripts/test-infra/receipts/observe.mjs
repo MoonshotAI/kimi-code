@@ -47,7 +47,8 @@ export function outstanding(index, queue, audit, receipts) {
       }
     }
     const retry = new Set(audit.findings.filter(f => f.key[1] !== 'playwright'
-      && f.key[4] !== null && !['passed','failed'].includes(f[stage])).map(f => key(f.key[2], f.key[3])));
+      && (f.key[4] !== null || ['blocked', 'skipped'].includes(f[stage]))
+      && !['passed','failed'].includes(f[stage])).map(f => key(f.key[2], f.key[3])));
     const units = queue.units.filter(u => !modules.has(key(u.project, u.file)) || retry.has(key(u.project, u.file)));
     const missing = new Set(index.e2e.filter(r => !seen.has(key(r.os, r.project, r.file, r.id))).map(r => key(r.os, r.project)));
     for (const finding of audit.findings) {

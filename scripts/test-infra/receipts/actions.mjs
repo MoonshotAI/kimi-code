@@ -59,14 +59,33 @@ export function listRuns(event, sha) {
   return census(runs, event, sha);
 }
 
-export function inspectRun(w) {
+export function executionJobs(attempts) {
   const jobs = [];
-  for (let i = 1; i <= w.attempt; i++) {
-    for (const job of pages('actions/runs/' + w.id + '/attempts/' + i + '/jobs', 'jobs')) {
-      jobs.push({ id: job.id, name: job.name, attempt: i, status: job.conclusion ?? job.status,
-        started: job.started_at, finished: job.completed_at, assigned: Boolean(job.runner_id) });
+  const original = new Map();
+  for (const [i, list] of attempts.entries()) {
+    for (const job of list) {
+      const attempt = i + 1;
+      if (job.run_attempt !== attempt) throw new Error('Mismatched job attempt');
+      const record = { id: job.id, name: job.name, attempt, status: job.conclusion ?? job.status,
+        started: job.started_at, finished: job.completed_at, assigned: Boolean(job.runner_id) };
+      if (record.assigned && record.started && record.finished) {
+        const key = JSON.stringify([job.name, job.runner_id, record.started, record.finished]);
+        const prior = original.get(key);
+        if (prior) {
+          if (prior.attempt >= attempt || prior.status !== record.status) throw new Error('Ambiguous job copy');
+          record.carriedFrom = prior.attempt;
+          record.assigned = false;
+        } else original.set(key, record);
+      }
+      jobs.push(record);
     }
   }
+  return jobs;
+}
+
+export function inspectRun(w) {
+  const jobs = executionJobs(Array.from({ length: w.attempt }, (_, i) =>
+    pages('actions/runs/' + w.id + '/attempts/' + (i + 1) + '/jobs', 'jobs')));
   const artifacts = pages('actions/runs/' + w.id + '/artifacts', 'artifacts')
     .filter(a => a.workflow_run?.id === w.id && a.workflow_run.head_sha === w.sha);
   return { ...w, jobs, artifacts };
@@ -126,29 +145,61 @@ export function jobName(tag, report) {
 }
 
 export function accept(w, receipt, label, artifact) {
-  const job = w.jobs.find(j => j.name === label && j.attempt === receipt.slot.attempt && j.assigned);
-  if (!job || job.status === 'skipped') throw new Error('Unbound receipt attempt');
+  const matches = w.jobs.filter(j => j.name === label && j.attempt === receipt.slot.attempt && j.assigned);
+  if (matches.length !== 1 || matches[0].status === 'skipped') throw new Error('Unbound receipt attempt');
+  const [job] = matches;
   const slot = { ...receipt.slot, job: job.id, artifact: artifact.id };
   return { ...receipt, slot };
 }
 
-export function collect(w, context, faults) {
+function bindCatalog(w, catalogs, attempt) {
+  const matches = w.jobs.filter(j => j.attempt === attempt && j.name === 'Build (optional)' && j.status === 'success');
+  if (matches.length !== 1) throw new Error('Unbound catalog job');
+  const [job] = matches;
+  const catalogAttempt = job.carriedFrom ?? (job.assigned ? job.attempt : null);
+  const found = catalogs.filter(c => c.attempt === catalogAttempt);
+  if (!catalogAttempt || catalogAttempt > attempt || found.length !== 1) throw new Error('Missing or ambiguous catalog');
+  return { catalog: found[0], catalogAttempt };
+}
+
+function checkReports(w, reports, receipts, faults) {
+  const received = new Set(receipts.map(r => r.slot.job));
+  for (const report of reports) {
+    const name = jobName(null, report);
+    const jobs = w.jobs.filter(j => j.name === name && j.assigned && j.status !== 'skipped');
+    for (const job of jobs) if (!received.has(job.id)) faults.push(w.id + '/' + job.id + ':missing-e2e-receipt');
+    if (!jobs.length || received.has(jobs[0].id)) continue;
+    const next = jobs.find(j => received.has(j.id));
+    if (next) receipts.find(r => r.slot.job === next.id).slot.missingFirst = jobs[0].attempt;
+  }
+}
+
+export function collect(w, context, faults, load = download) {
   const { stage, commit, tree, index } = context;
   const base = { stage, commit, tree, head: w.sha, run: String(w.id), created: Date.parse(w.created) };
   const receipts = [];
   if (!w.jobs.some(j => j.assigned)) faults.push(w.id + ':no-job');
   for (const job of w.jobs) {
-    if (['cancelled', 'timed_out', 'startup_failure', 'stale', 'action_required'].includes(job.status)) {
+    if (!job.carriedFrom && ['cancelled', 'timed_out', 'startup_failure', 'stale', 'action_required'].includes(job.status)) {
       faults.push(w.id + '/' + job.id + ':' + job.status);
     }
   }
-  let catalog;
+  const catalogs = [];
+  if (w.kind === 'E2E' && stage === 'C') {
+    for (const a of w.artifacts.filter(a => a.name === 'e2e-catalog')) {
+      try {
+        catalogs.push(JSON.parse(load(a)));
+      } catch {
+        faults.push(w.id + ':unreadable-' + a.id);
+      }
+    }
+  }
   for (const a of w.artifacts) {
     try {
       const match = /^receipts-(\d+)-(vitest-[1-5]|built|pi-tui|scripts|infrastructure)$/.exec(a.name);
       if (match && w.kind === 'CI') {
         const expected = { ...base, attempt: Number(match[1]) };
-        for (const receipt of unitLogs(download(a, '*.jsonl'), match[2], expected)) receipts.push(accept(w, receipt, jobName(match[2]), a));
+        for (const receipt of unitLogs(load(a, '*.jsonl'), match[2], expected)) receipts.push(accept(w, receipt, jobName(match[2]), a));
       }
       if (w.kind !== 'E2E') continue;
       const name = stage === 'A' ? a.name.replace(/^e2e-records-/, 'e2e-results-') : a.name;
@@ -159,16 +210,17 @@ export function collect(w, context, faults) {
       }
       const slot = { ...base, runner: 'playwright', platform: report.platform, source: name };
       if (stage === 'A' && a.name.startsWith('e2e-records-')) {
-        receipts.push(accept(w, caseRecords(download(a), slot, report), jobName(null, report), a));
+        receipts.push(accept(w, caseRecords(load(a), slot, report), jobName(null, report), a));
       } else if (stage === 'C' && a.name.startsWith('e2e-results-')) {
-        catalog ??= JSON.parse(download(w.artifacts.find(item => item.name === 'e2e-catalog')));
-        const data = JSON.parse(download(a));
-        receipts.push(accept(w, readE2E(data, catalog, { ...slot, attempt: data.attempt }, report), jobName(null, report), a));
+        const data = JSON.parse(load(a));
+        const { catalog, catalogAttempt } = bindCatalog(w, catalogs, data.attempt);
+        receipts.push(accept(w, readE2E(data, catalog, { ...slot, attempt: data.attempt, catalogAttempt }, report), jobName(null, report), a));
       }
     } catch {
       faults.push(w.id + ':unreadable-' + a.id);
     }
   }
+  if (w.kind === 'E2E') checkReports(w, index.reports, receipts, faults);
   return receipts;
 }
 
