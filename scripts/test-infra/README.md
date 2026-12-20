@@ -14,7 +14,7 @@
 | `node scripts/test-infra/check-catalog.mjs` | 通过 Playwright 列出用例，按常规夜跑矩阵统计适用组合，检查正反例。只做发现，不启动产品 |
 | `node scripts/test-infra/run-drivers.mjs` | 执行驱动证据、记录和动作登记检查，逐个核对项目和文件确实有通过记录 |
 | `pnpm --filter @moonshot-ai/e2e exec playwright test --config=probes/playwright.config.ts` | 用独立构造的 DOM、终端行和 ACP 帧验证五个动作。首次本地运行先执行 `pnpm --filter @moonshot-ai/e2e exec playwright install chromium --only-shell` |
-| `pnpm exec vitest run --config scripts/test-infra/fixtures.config.ts` | 双代理日志、假模型额外请求、两种 TUI 渲染模式启动后的进程监听器 |
+| `pnpm exec vitest run --config scripts/test-infra/fixtures.config.ts` | 双代理日志、假模型额外请求、两种 TUI 渲染模式启动后的进程监听器与图片粘贴预览（Windows 用 Alt+V，其余平台用 Ctrl+V） |
 
 工作流按改动追加已有的模型回放、证据与回放格式检查、真实 PTY 和 Chromium 探测。纯测试变更仍由原 CI 负责运行对应包的测试。维护路径映射时同时更新 `select.test.mjs`。不要把整组产品场景再跑一次。
 
@@ -34,6 +34,14 @@
 `Decide whether E2E runs` 只做选测。正式 PR 无相关改动或标签时，摘要写明执行 0 项。选中后才在原有分片收尾时上传 `e2e-results-*`，由可选的 `Check PR E2E execution` 作业下载同次目录与分片 JSON，复用夜跑的 [逐项校验](integrity.mjs)。汇总无需构建产品或安装工作区依赖。选测未命中、草稿和主线推送不启动这项汇总。
 
 适用数排除目录声明不支持的组合。已核实结束包括成功、失败和用例超时。适用用例被跳过、没有终态、分片重复、下载失败或引用旧尝试都会提示证据不足。只重跑失败作业时，其他分片的旧记录不能用来证明本次尝试完整。缺少可信目录时连分母也未知。用例全部通过但依赖作业失败或取消时，汇总单列作业异常。作业中断且汇总未运行时，选中提示本身无法证明执行。新增汇总只提供诊断，原有作业结论仍然有效。
+
+### 定向 E2E 预览
+
+正式 PR 在原选测步骤后预览 Linux 候选。原步骤继续按标签和分页文件清单决定是否跑全套。预览只读本次合并提交与第一父提交的差异，核对检出 SHA 和第二父提交，删除和重命名前的路径也计入。检出失败、提交不符或缺少选测结论时显示证据不足。预览不分配新 runner，不触发构建、场景或测试基建检查。
+
+[候选规则](../e2e-targets.mjs)只配对项目和场景。目标命令对应 TUI regular 的目标续跑，编辑器补全对应 TUI DOM 的文件提及。子代理模型设置在终端和图形界面走不同的控件，改配置命令看 TUI regular，改设置组件看 Web，两处都改就分别列出。新增或调整规则时，用 `node --test scripts/checks/e2e-targets.test.mjs` 和目录检查核对每个组合。
+
+在选测作业日志中搜索 `E2E_TARGETS_V1`，按运行号、尝试号、PR head 和实际检出区分记录。`candidate` 仅表示命中，实跑 0 项。`suite` 表示原套件已选中，是否执行仍需按同次目录和分片报告核实。`none` 表示没有命中产品路径。`unknown`、取消或缺记录都不能计为未命中或通过。不要把不同尝试的报告拼在一起。
 
 ## 怎样读夜跑结果
 
@@ -89,6 +97,12 @@ node scripts/test-infra/ci-failures.mjs "$run" "$evidence" > failures.json
 诊断随 Vitest 主进程启动，每 5 秒及结束时采样。原始计数器包括 Linux 主机 CPU、I/O、内存 PSI 的 some 累计微秒，cgroup OOM kill 计数、可用内存 KiB 和工作区可用空间 MiB。一次采样周期内等待占比至少一半、OOM 计数增加或采样晚到至少 2 秒均标记为调查线索。采样延迟也可能来自报告进程本身。缺失指标为 null，保留部分采样但没有最终结果的产物不能作通过证据。平台取消或硬超时可能来不及上传。
 
 产物只含运行标识、提交、聚合资源计数、用例标识散列及失败时段。排除重名、跳过和未执行的用例。重名时也丢弃无法归属的失败时段，作业日志按文件列出重名组数。参数化用例请在标题中使用简短、稳定的变体名，避免参数截断后重名。测试标题、错误和控制台原文不写入产物。诊断写入失败只告警。核查实现可运行 `node --test scripts/test-infra/ci-failures.test.mjs`，需要先安装工作区依赖。
+
+### 失败分片的定位
+
+普通 CI 的 Vitest 报告器在失败时列出失败用例数、未处理异常和进程退出码。需要在本地单独查看这行信息时，从仓库根运行 `pnpm test --reporter=default --reporter=./scripts/vitest-ci-evidence.mjs`，可在命令后追加测试文件。未配置证据文件时不会启动资源采样。显式指定其他报告器时，Vitest 沿用调用方的选择。
+
+`ci-failures.mjs` 还会在每个失败作业的 `evidence` 中列出未匹配注解的失败 ID 数。重复的注解只匹配一次，用例重名时沿用原规则排除歧义。旧版没有退出字段时不推测退出码。用例全部通过而作业失败时，应另查未处理异常、套件错误和作业日志。原有分类和同提交复跑对照保持独立。
 
 ### PR 的重名诊断
 

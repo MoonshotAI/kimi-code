@@ -1066,7 +1066,14 @@ class PersistenceAppendLogStore implements IAppendLogStore {
     private readonly persistence: WireRecordPersistence,
     private readonly onAppend: (event: WireRecord) => void,
     private readonly onRead: (event: WireRecord) => void,
-  ) { }
+    source?: IAppendLogStore,
+  ) {
+    if (source instanceof PersistenceAppendLogStore) {
+      for (const [id, log] of source.extraLogs) {
+        this.extraLogs.set(id, new InMemoryWireRecordPersistence(log.records));
+      }
+    }
+  }
 
   private logFor(scope: string, key: string): WireRecordPersistence {
     if (scope === '' || scope.endsWith('/agents/main')) return this.persistence;
@@ -2348,22 +2355,18 @@ export class AgentTestContext {
     model: TestAgentOptions,
     internal: boolean,
     beforeRestore?: (agent: AgentTestContext) => void,
-    recordsOf: (records: readonly WireRecord[]) => readonly WireRecord[] = (records) => records,
+    forkRecords?: (records: readonly WireRecord[]) => readonly WireRecord[],
   ): Promise<AgentTestContext> {
     await this.waitForSessionMetadata();
     await this.drainWirePersistence();
     const configSnapshot = structuredClone(this.get(IConfigService).getAll() as KimiConfig);
-    const records = recordsOf((await this.persistedRecords()).filter((record) => record['agentId'] === undefined || record['agentId'] === 'main'));
+    const records = await this.mainRecords();
     const recorder: { agent?: AgentTestContext } = {};
     const resumed = createTestAgent(
       { autoConfigure: false, cwd: this.cwd, providerCatalog: this.options.providerCatalog, hookEngine: this.options.hookEngine, storage: this.storage, ...model },
       ...this.serviceOverrides,
       configServices(() => configSnapshot),
-      appService(IAppendLogStore, new PersistenceAppendLogStore(
-        new InMemoryWireRecordPersistence(withMetadata(records)),
-        (event) => recorder.agent?.captureRecord(event),
-        () => { },
-      )),
+      this.replayLogs(records, (event) => recorder.agent?.captureRecord(event), forkRecords),
       ...(internal ? [telemetryServices(noopTelemetryService)] : []),
     );
     recorder.agent = resumed;
@@ -2490,15 +2493,13 @@ export class AgentTestContext {
     await this.waitForSessionMetadata();
     await this.drainWirePersistence();
     const configSnapshot = structuredClone(this.get(IConfigService).getAll() as KimiConfig);
-    let wireHistory = (await this.persistedRecords()).filter((record) => record['agentId'] === undefined || record['agentId'] === 'main');
+    let wireHistory = await this.mainRecords();
     let resumedThroughRecord = wireHistory.length;
     const resumed = createTestAgent(
       { autoConfigure: false, cwd: this.cwd, storage: this.storage, model: RESUME_REPLAY_ENDPOINT },
       ...this.serviceOverrides,
       configServices(() => configSnapshot),
-      wireRecordPersistenceServices(
-        new InMemoryWireRecordPersistence(withMetadata(wireHistory)),
-      ),
+      this.replayLogs(wireHistory),
     );
     internalAgents.add(resumed);
 
@@ -2507,7 +2508,7 @@ export class AgentTestContext {
       await resumed.waitForSessionMetadata();
       for (let i = 0; i < 5; i += 1) {
         await this.drainWirePersistence();
-        wireHistory = (await this.persistedRecords()).filter((record) => record['agentId'] === undefined || record['agentId'] === 'main');
+        wireHistory = await this.mainRecords();
         if (wireHistory.length === resumedThroughRecord) break;
         const nextRecords = wireHistory.slice(resumedThroughRecord);
         resumedThroughRecord = wireHistory.length;
@@ -2544,6 +2545,25 @@ export class AgentTestContext {
       }
       lastRecordCount = persistedRecords.length;
     }
+  }
+
+  private async mainRecords(): Promise<WireRecord[]> {
+    return (await this.persistedRecords()).filter((record) => record['agentId'] === undefined || record['agentId'] === 'main');
+  }
+
+  private replayLogs(
+    records: readonly WireRecord[],
+    onAppend: (event: WireRecord) => void = () => { },
+    forkRecords?: (records: readonly WireRecord[]) => readonly WireRecord[],
+  ): TestAgentServiceOverride {
+    // A fork may stop at an earlier turn. Never graft the live children's later turns onto it.
+    const main = forkRecords === undefined ? records : forkRecords(records);
+    return appService(IAppendLogStore, new PersistenceAppendLogStore(
+      new InMemoryWireRecordPersistence(withMetadata(main)),
+      onAppend,
+      () => { },
+      forkRecords === undefined ? this.get(IAppendLogStore) : undefined,
+    ));
   }
 
   private async persistedRecords(): Promise<WireRecord[]> {

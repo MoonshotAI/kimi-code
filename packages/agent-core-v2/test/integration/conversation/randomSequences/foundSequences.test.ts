@@ -5,6 +5,31 @@ import { itReplays } from './suite';
 
 const FOUND: readonly { readonly finding: string; readonly sequence: SavedSequence }[] = [
   {
+    finding: 'compaction after steering and undo locates the first tool result despite a later call ID sharing its prefix',
+    sequence: {
+      config: { provider: 'kimi', images: false, thinking: true, smallWindow: true, toolLoading: true, hooks: false },
+      commands: [
+        {
+          type: 'InterruptedPromptCommand',
+          fields: {
+            plan: {
+              toolSteps: [
+                ['text+noNote', 'mcp', 'denied'],
+                ['text+noNote', 'timed:text+noNote', 'background', 'exit plan mode'],
+                ['timed:text+noNote', 'question', 'denied'],
+              ],
+              thinking: false,
+              answers: [],
+            },
+            hold: { interruption: 'steer', step: 1, partial: false },
+          },
+        },
+        { type: 'UndoCommand', fields: {} },
+        { type: 'CompactCommand', fields: { rejected: false } },
+      ],
+    },
+  },
+  {
     finding: 'automatic compaction keeps the cached prefix through a settled tool exchange while the steered tail waits',
     sequence: {
       config: { provider: 'kimi', images: false, thinking: false, smallWindow: true, toolLoading: true, hooks: true },

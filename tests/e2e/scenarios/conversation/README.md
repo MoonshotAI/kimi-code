@@ -8,6 +8,7 @@
 
 | 场景 | 保障什么 | 来源 | 改动须知 |
 |---|---|---|---|
+| `terminal-history-sends-the-selected-prompt` | 在同一终端用上下键选回中间一条提示，仅发送选中的原文 | #6154 功能地图缺口，CLI 2.10.1 输入历史 | 契约：浏览不发送，提交保留原文。重启后的目录历史由 [TUI 启动测试](../../../../apps/kimi-code/test/tui/kimi-tui-startup.test.ts)核对。造景：三条提示只差货件号 |
 | `links-in-opposite-directions-open-the-sessions-received-by-the-model` | 在两个会话之间来回粘贴链接并跳转，核对模型收到的链接、引用标识、日志和实际打开的对话，追问不串历史 | #6424 | 契约。造景：在 GitHub 临时机器使用系统剪贴板并打开会话引用开关 |
 | `pasted-session-link-opens-the-referenced-conversation` | 复制真实会话 ID，粘贴对应链接后发送。核对引用的标题和日志路径，点击链接回到原会话再追问 | #6424 | 契约。造景：在隔离 CI 开启实验性引用会话。只覆盖复制 ID 和应用内跳转，不涉及系统协议注册 |
 | `edited-paste-replaces-the-original-text` | 粘贴长文本，打开文本块修改首尾后发送。重开后只保留修改后的完整内容 | #6424 | 契约。造景：在隔离的 CI 机器上通过剪切和粘贴键输入测试文本 |

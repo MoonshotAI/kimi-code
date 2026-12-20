@@ -63,7 +63,7 @@ import { attachMetric } from './metrics';
 import { checkPastedImage } from './pasted-image';
 import type { DesktopShutdown } from './desktop-shutdown';
 import { WindowsDesktop, WINDOWS_CLEANUP } from './windows-desktop';
-import { CLOSING_TITLE, DEFINED_AT, EXCLUSIONS, fullRequests, plainValue, RECORD_DATA, requestSummaries, scenarioLocation, type ClosingChecks, type DiskChange, type RecordData, type SourceLocation, type StepRequests } from './record-data';
+import { CLEANUP_ERROR, CLOSING_TITLE, DEFINED_AT, EXCLUSIONS, fullRequests, plainValue, RECORD_DATA, requestSummaries, scenarioLocation, SELF_TEST, type ActionCall, type CheckSource, type ClosingChecks, type DiskChange, type RecordData, type SelfTestTarget, type SourceLocation, type StepRequests } from './record-data';
 import { keepsRecordings, PRODUCT_LOG, recordMode, type Recording, type RecordingStart } from './replay';
 import { REBUILD_COVERAGE, rebuildCoverage, uncomparedRebuilds, type Rebuild } from './rebuilds';
 import { CLOCK_TITLE, CONFIG_TITLE, DISK_TITLES, FREE_SERVER_FOLDER_TITLE, GIT_TITLE, MCP_TITLES, SECOND_CLIENT_PREFIX, SECOND_CLIENT_TITLE, SECOND_TERMINAL_PREFIX, SECOND_TERMINAL_TITLE, STEP_TITLES } from './steps';
@@ -187,6 +187,7 @@ export interface ScenarioOptions {
 export interface WorktreeCheckout {
   readonly path: string;
   read(file: string): Promise<string>;
+  expectMissing(file: string): Promise<void>;
 }
 
 export interface Workspace {
@@ -196,7 +197,7 @@ export interface Workspace {
   holdUntilShutdown(path: string): Promise<void>;
   expectFile(path: string, content: string): Promise<void>;
   expectMissing(path: string): Promise<void>;
-  git(args: readonly string[]): Promise<void>;
+  git(args: readonly string[]): Promise<string>;
   worktrees(): Promise<readonly WorktreeCheckout[]>;
 }
 
@@ -224,6 +225,7 @@ export interface ScenarioContext<S extends Surface> {
   readonly releasedSession: ReleasedSession;
   readonly newerReleaseSession: NewerReleaseSession;
   readonly clock: (time: string) => Promise<void>;
+  readonly expectGlobalInstructions: (content: string) => Promise<void>;
   readonly configure: (edit: (config: KimiConfig) => KimiConfig) => Promise<void>;
   readonly freeServerFolder: () => Promise<void>;
   readonly secondClient: () => Promise<SecondClient>;
@@ -243,6 +245,7 @@ interface RunningContext {
   readonly releasedSession: ReleasedSession;
   readonly newerReleaseSession: NewerReleaseSession;
   readonly clock: (time: string) => Promise<void>;
+  readonly expectGlobalInstructions: (content: string) => Promise<void>;
   readonly configure: (edit: (config: KimiConfig) => KimiConfig) => Promise<void>;
   readonly freeServerFolder: () => Promise<void>;
   readonly secondClient: () => Promise<SecondClient>;
@@ -425,6 +428,17 @@ function assertEffort(effort: string): void {
   }
 }
 
+function recoveredSession(verb: Verb, args: readonly unknown[]): string | undefined {
+  if (verb === 'refreshWorktrees' && typeof args[2] === 'string') return args[2];
+  const choice = args[0];
+  if (verb === 'resolveWorktreeFailure' && typeof choice === 'object' && choice !== null && 'session' in choice) return String(choice.session);
+  return undefined;
+}
+
+function rebuildsHistory(verb: Verb, args: readonly unknown[]): boolean {
+  return REBUILDS.has(verb) || recoveredSession(verb, args) !== undefined;
+}
+
 function assertApprovalExpectation(expectation: ApprovalExpectation): void {
   const { name, target } = expectation;
   if (!/^[ -~]+$/.test(target) || target !== target.trim()) {
@@ -449,7 +463,7 @@ function assertObjective(objective: string): void {
   }
 }
 
-function workspaceFileCheck(verb: 'mention' | 'attach' | 'pasteImage' | 'addAttachment' | 'removeAttachment' | 'sendFeedback' | 'expectTurnChanges' | 'expectGitChanges'): (path: string) => void {
+function workspaceFileCheck(verb: 'mention' | 'attach' | 'pasteImage' | 'addAttachment' | 'removeAttachment' | 'sendFeedback' | 'expectTurnChanges' | 'expectGitChanges' | 'previewTreeFile' | 'sendTreeFile'): (path: string) => void {
   return (path) => {
     if (!/^[!-~]+$/.test(path) || workspaceKey(path) !== path || path.endsWith('/')) {
       throw new Error(`${verb}() takes a file as a normalized path relative to the workspace, without spaces, like "src/app.ts", got ${JSON.stringify(path)}`);
@@ -585,6 +599,11 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   sendWhileInUse: (text) => promptCheck('sendWhileInUse')(text),
   pasteWindowsImage: promptCheck('pasteImage'),
   pasteImage: assertPastedImage,
+  previewTreeFile: workspaceFileCheck('previewTreeFile'),
+  sendTreeFile: (path, text) => {
+    workspaceFileCheck('sendTreeFile')(path);
+    promptCheck('send')(text);
+  },
   mention: (path, text) => {
     workspaceFileCheck('mention')(path);
     promptCheck('mention')(text);
@@ -748,6 +767,8 @@ class ScenarioSession {
   private exceptPlatforms: readonly string[] = [];
   private options: ScenarioOptions = {};
   private readonly stepRequests: StepRequests[] = [];
+  private readonly calls: ActionCall[] = [];
+  private readonly checks = new Set<CheckSource>();
   private closing: ClosingChecks = { ran: false, problems: [] };
 
   constructor(surface: Surface, variant: Variant | undefined) {
@@ -875,6 +896,14 @@ class ScenarioSession {
             await writeFile(clockFileOf(home), timeOf(time));
           },
           stepOptions({ action: 'clock', args: [time] }, callerLocation()),
+        ),
+      expectGlobalInstructions: (content) =>
+        base.step(
+          '检查 Kimi 用户目录中的全局 AGENTS.md',
+          async () => {
+            expect(await readIfPresent(join(home.dataDir, 'AGENTS.md')), 'global AGENTS.md').toBe(content);
+          },
+          stepOptions({ action: 'expectGlobalInstructions', args: [content] }, callerLocation()),
         ),
       configure: (edit) =>
         base.step(
@@ -1072,21 +1101,29 @@ class ScenarioSession {
           await this.externalServer?.close();
         } catch (error) {
           if (clean) externalFailure = error instanceof Error ? error : new Error(String(error));
+          testInfo.annotations.push({ type: CLEANUP_ERROR, description: 'services' });
           clean = false;
           this.diagnostics.error(error);
         }
         await this.attachRecordData(testInfo);
       }
       if (left.length > 0) testInfo.annotations.push({ type: 'leftover processes', description: left.join('\n\n') });
-      await model?.close();
-      await this.kimi?.close();
-      for (const startup of this.mcpStartups) startup.open();
-      for (const server of this.mcpServers.values()) await server.close();
-      await this.site?.close();
-      if (clean) {
-        if (this.windowsDesktop) await this.windowsDesktop.remove(home, this.launches);
-        else await home.remove();
-      } else testInfo.annotations.push({ type: 'test home', description: home.root });
+      let cleanup: 'services' | 'home' | undefined = 'services';
+      try {
+        await model?.close();
+        await this.kimi?.close();
+        for (const startup of this.mcpStartups) startup.open();
+        for (const server of this.mcpServers.values()) await server.close();
+        await this.site?.close();
+        cleanup = 'home';
+        if (clean) {
+          if (this.windowsDesktop) await this.windowsDesktop.remove(home, this.launches);
+          else await home.remove();
+        } else testInfo.annotations.push({ type: 'test home', description: home.root });
+        cleanup = undefined;
+      } finally {
+        if (cleanup) testInfo.annotations.push({ type: CLEANUP_ERROR, description: cleanup });
+      }
     }
     if (externalFailure) throw externalFailure;
   }
@@ -1100,6 +1137,11 @@ class ScenarioSession {
     const location = callerLocation();
     const number = this.nextStep();
     const action = (STEP_TITLES[verb] as (...values: readonly unknown[]) => string)(...args);
+    const call: ActionCall = {
+      step: number, action: client === undefined ? verb : `${OTHER_CLIENTS[client.kind].action}.${verb}`,
+      client: client === undefined ? 0 : this.secondClients.indexOf(client) + 1, phase: 'entered',
+    };
+    this.calls.push(call);
     const title = client === undefined ? action : `${OTHER_CLIENTS[client.kind].prefix}${action}`;
     this.failedStep = undefined;
     await base.step(
@@ -1110,24 +1152,28 @@ class ScenarioSession {
         const before = this.requestCount();
         try {
           checkActionArguments(verb, args);
+          call.phase = 'validated';
           if ((verb === 'signIn' || verb === 'signOut') && this.kimi === undefined) {
             throw new Error(`${verb}() signs in to or out of the fake Kimi account; give the scenario the kimiAccount option.`);
           }
           this.browserSignal?.throwIfAborted();
-          await this.dispatch(verb, args, client);
+          call.phase = 'dispatch';
+          await this.dispatch(verb, args, client, call);
+          call.outcome = 'returned';
         } catch (error) {
+          call.outcome = 'threw';
           this.diagnostics.error(error);
           this.failedStep = `${number} ${title}`;
           throw error;
         } finally {
           this.stepRequests.push({ step: number, before, after: this.requestCount() });
         }
-        if (REBUILDS.has(verb)) this.rebuilds.push({ step: `${number} ${title}`, before, after: this.requestCount() });
+        if (rebuildsHistory(verb, args)) this.rebuilds.push({ step: `${number} ${title}`, before, after: this.requestCount() });
         const checksAbsence = verb === 'expectTranscript' && args[1] === 0;
         if (verbSpec(verb).checksInterface && !checksAbsence) this.interfaceChecks += 1;
         if (this.frames === 'every-step') await this.show(`${number} ${title}之后`, client);
       },
-      stepOptions({ action: client === undefined ? verb : `${OTHER_CLIENTS[client.kind].action}.${verb}`, step: number, args: plainValue(args) }, location),
+      stepOptions({ action: call.action, step: number, args: plainValue(args) }, location),
     );
   }
 
@@ -1135,12 +1181,12 @@ class ScenarioSession {
     return this.model?.requests().length ?? 0;
   }
 
-  private async dispatch(verb: Verb, args: readonly unknown[], client: OtherClient | undefined): Promise<void> {
+  private async dispatch(verb: Verb, args: readonly unknown[], client: OtherClient | undefined, call: ActionCall): Promise<void> {
     const dispatchedAt = performance.now();
     if (this.firstSend === undefined) {
       if (verb === 'send' && client?.kind !== 'terminal' && this.model !== undefined) this.firstSend = { at: dispatchedAt, requestIndex: this.model.requests('main').length };
     } else if (this.actedAfterFirstSend === undefined && !onlyObserves(verb)) this.actedAfterFirstSend = dispatchedAt;
-    if (client === undefined && this.secondClients.some((other) => other.kind === 'tab') && REBUILDS.has(verb)) {
+    if (client === undefined && this.secondClients.some((other) => other.kind === 'tab') && rebuildsHistory(verb, args)) {
       throw new Error(`${verb}() rebuilds the product while a second tab is open; the second tab only follows the product it opened, so rebuild before secondClient().`);
     }
     if (verb === 'restart') {
@@ -1182,7 +1228,9 @@ class ScenarioSession {
     const windows = client === undefined ? this.windowsDesktop : undefined;
     if (windows && verb === 'stopTask') await windows.sample(this.launches, 'before-stop', this.driver?.processId(), this.steps);
     try {
-      await Reflect.apply(method, target, args);
+      call.phase = 'driver';
+      const observed = verb === 'queue' || verb === 'stop' || verb === 'expectReply';
+      await Reflect.apply(method, target, observed ? [...args, call] : args);
     } finally {
       if (windows && verb === 'stopTask') await windows.sample(this.launches, 'after-stop', this.driver?.processId(), this.steps);
     }
@@ -1191,7 +1239,8 @@ class ScenarioSession {
     }
     if (image) this.pastedImages.push(image);
     const conversation = client?.kind === 'terminal' ? client.conversation : this.conversation;
-    if (verb === 'send' || verb === 'queue' || verb === 'steer' || verb === 'submit' || verb === 'startGoal') {
+    if (verb === 'renameSession') conversation.title = String(args[0]);
+    if (verb === 'send' || verb === 'sendToBlockedWorktree' || verb === 'queue' || verb === 'steer' || verb === 'submit' || verb === 'startGoal') {
       const prompt = String(args[0]);
       conversation.title ??= prompt;
       conversation.lastPrompt = prompt;
@@ -1210,11 +1259,15 @@ class ScenarioSession {
     if (verb === 'editPastedText') this.conversation.lastPrompt = String(args[2]);
     if (verb === 'quoteReply' || verb === 'pasteSessionLink') this.conversation.lastPrompt = String(args[1]);
     if (verb === 'pasteWindowsImage') this.conversation.lastPrompt = String(args[0]);
-    if (verb === 'mention' || verb === 'attach' || verb === 'pasteImage') this.conversation.lastPrompt = String(args[1]);
+    if (verb === 'mention' || verb === 'attach' || verb === 'pasteImage' || verb === 'sendTreeFile') this.conversation.lastPrompt = String(args[1]);
     if (verb === 'undo') this.conversation.lastPrompt = undefined;
-    if (verb === 'newSession' || verb === 'newWorktreeSession' || verb === 'addWorkspace') {
+    if (verb === 'newSession' || verb === 'switchWorktree' || verb === 'newWorktreeSession' || verb === 'addWorkspace') {
       this.conversation = {};
       this.conversations.push(this.conversation);
+    }
+    const recovered = recoveredSession(verb, args);
+    if (recovered !== undefined) {
+      this.conversation = this.conversations.find((item) => item.title === recovered) ?? { title: recovered };
     }
     if (verb === 'removeWorkspace') this.conversation = {};
     if (verb === 'fork') {
@@ -1364,7 +1417,10 @@ class ScenarioSession {
       try {
         const windows = driver === this.driver ? this.windowsDesktop : undefined;
         const left = await stopLeftoverProcesses(running, windows?.observeExit(this.launches, 'after-exit'));
-        if (left !== undefined) problems.push(`The product exited but left processes it had started still running: ${left}`);
+        if (left !== undefined) {
+          this.checks.add('process');
+          problems.push(`The product exited but left processes it had started still running: ${left}`);
+        }
       } catch (error) {
         problems.push(`The processes the product had started could not be checked after it exited:\n${problemOf(error)}`);
       }
@@ -1372,11 +1428,15 @@ class ScenarioSession {
     const shutdown = await driver.finishShutdown?.();
     if (shutdown) {
       this.desktopShutdown.push(shutdown.evidence);
-      if (shutdown.problem) problems.push(shutdown.problem);
+      if (shutdown.problem) {
+        this.checks.add('process');
+        problems.push(shutdown.problem);
+      }
     }
     try {
       const violations = await driver.networkViolations();
       if (violations.length > 0) {
+        this.checks.add('network');
         problems.push(
           `The product tried to reach ${violations.length} address(es) outside this machine; only the fake model may be contacted:\n${violations.map((violation) => `- ${violation}`).join('\n')}`,
         );
@@ -1488,9 +1548,10 @@ class ScenarioSession {
         base.step(GIT_TITLE(args), async () => {
           if (!this.gitWorkspace) throw new Error('workspace.git() runs git in the workspace like the user in a terminal; make the workspace a repository with the git option.');
           const before = await this.workTreeSnapshot(root);
-          await runGit(root, args);
+          const output = await runGit(root, args);
           const after = await this.workTreeSnapshot(root);
           for (const { path } of directoryChanges(before, after)) this.declared.set(path, Object.hasOwn(after, path) ? after[path] : undefined);
+          return output;
         }, stepOptions({ action: 'workspace.git', args: [...args] }, callerLocation())),
       worktrees: () =>
         base.step(DISK_TITLES.worktrees(), async () => {
@@ -1502,6 +1563,13 @@ class ScenarioSession {
             if (path === undefined) throw new Error(`git worktree list returned a checkout without a path: ${JSON.stringify(record)}`);
             return {
               path,
+              expectMissing: (file) => base.step(
+                `检查工作树 ${path} 中没有 ${file}`,
+                async () => {
+                  expect(await readIfPresent(join(path, workspaceKey(file))), `worktree file ${file} should not exist`).toBeUndefined();
+                },
+                stepOptions({ action: 'worktree.expectMissing', args: [path, file] }, callerLocation()),
+              ),
               read: (file) => base.step(DISK_TITLES.worktreeRead(path, file), () => readFile(join(path, workspaceKey(file)), 'utf8'), stepOptions({ action: 'worktree.read', args: [path, file] }, callerLocation())),
             };
           });
@@ -1570,6 +1638,8 @@ class ScenarioSession {
       timeOrigin: Date.now() - performance.now(),
       launches: this.launches,
       steps: this.stepRequests,
+      calls: this.calls,
+      checks: [...this.checks],
       requests: this.model === undefined ? [] : requestSummaries(this.model),
       setup: {
         workspace: Object.keys(options.workspace ?? {}),
@@ -1616,15 +1686,18 @@ class ScenarioSession {
     try {
       model.verify();
     } catch (error) {
+      this.checks.add('model');
       problems.push(`The fake model reported problems:\n${problemOf(error)}`);
     }
     try {
       this.kimi?.verify();
     } catch (error) {
+      this.checks.add('service');
       problems.push(`The fake Kimi services reported problems:\n${problemOf(error)}`);
     }
     const keys = [...new Set(model.promptCache().filter((entry) => entry.role === 'main' && !entry.rejected).map((entry) => entry.cacheKey))];
     if (keys.length > this.conversations.length) {
+      this.checks.add('cache');
       problems.push(
         `The product sent main requests under ${keys.length} prompt cache keys (${keys.map((key) => JSON.stringify(key ?? null)).join(', ')}), but the scenario used ${this.conversations.length} session(s). ` +
           'A provider reuses a cached prefix only under the same key, so every request of a session must keep its key, also after a restart.',
@@ -1634,12 +1707,16 @@ class ScenarioSession {
       try {
         await checkPastedImage(source, model.requests('main')[index]?.view.messages, model);
       } catch (error) {
+        this.checks.add('image');
         problems.push(`Pasted image at main request ${index}: ${problemOf(error)}`);
       }
     }
-    problems.push(...this.rebuildProblems(model));
+    const rebuild = this.rebuildProblems(model);
+    if (rebuild.length) this.checks.add('cache');
+    problems.push(...rebuild);
     const changes = directoryChanges(this.expectedWorkspace(baseline), await this.workTreeSnapshot(home.workspace));
     if (changes.length > 0) {
+      this.checks.add('workspace');
       problems.push(
         [
           'The workspace differs from what the scenario declared:',
@@ -1880,15 +1957,18 @@ function definedAt(): { type: string; description: string }[] {
   return [{ type: DEFINED_AT, description: `${path.slice(path.lastIndexOf('/tests/e2e/') + '/tests/e2e/'.length)}:${location.line}` }];
 }
 
-function register(title: string, options: ScenarioOptions, body: RunningBody, frames: FramePolicy, kind: CaseKind, selfTestVerb?: Verb): void {
+function register(title: string, options: ScenarioOptions, body: RunningBody, frames: FramePolicy, kind: CaseKind, target?: SelfTestTarget): void {
   assertScenarioOptions(title, options);
-  test(title, { annotation: [...definedAt(), ...exclusions(options)] }, async ({ surface, variant, session }, testInfo) => {
+  const annotation = [...definedAt(), ...exclusions(options)];
+  if (target) annotation.push({ type: SELF_TEST, description: `${target.verb} ${target.kind}` });
+  test(title, { annotation }, async ({ surface, variant, session }, testInfo) => {
     const reason = surface === undefined ? undefined : notApplicableReason(options, surface);
     testInfo.skip(reason !== undefined, `not applicable on ${String(surface)}: ${String(reason)}`);
     const platformReason = platformExclusion(options);
     testInfo.skip(platformReason !== undefined, `not applicable on ${process.platform}: ${String(platformReason)}`);
     const variantReason = variant === undefined ? undefined : options.exceptVariants?.[variant];
     testInfo.skip(variantReason !== undefined, `not applicable on ${String(variant)}: ${String(variantReason)}`);
+    const selfTestVerb = target?.verb;
     const needsExternalServer = surface === 'desktop' && (selfTestVerb === 'stopServer' || selfTestVerb === 'startServer' || selfTestVerb === 'sendWithoutServer');
     const context = await session.start(needsExternalServer ? { ...options, serverToken: 'typed' } : options, frames, kind, testInfo);
     if (options.browserSite === true) {
@@ -1937,7 +2017,7 @@ export function selfTest<V extends Verb>(verb: V, suite: SelfTestSuite<SurfacesO
     if (uncovered.length > 0) {
       throw new Error(`The ${verb} self-test has no ${kind} case on: ${uncovered.join(', ')}. Every user action needs both kinds on every surface where it exists.`);
     }
-    for (const { name, run, options } of cases) register(name, options, run as unknown as RunningBody, 'on-failure', 'self-test', verb);
+    for (const { name, run, options } of cases) register(name, options, run as unknown as RunningBody, 'on-failure', 'self-test', { verb, kind });
   }
 }
 

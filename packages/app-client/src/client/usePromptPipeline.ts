@@ -240,15 +240,19 @@ export function usePromptPipeline(deps: PromptPipelineDeps) {
     }
     const held = session.worktree?.heldPrompt;
     if (held !== undefined && held.failure === undefined) {
-      showHeldPrompt(sid, held);
-      return;
+      if (!transcriptHasPrompt?.(sid, held.promptId)) {
+        showHeldPrompt(sid, held);
+        return;
+      }
+      const { heldPrompt: _sent, ...worktree } = session.worktree!;
+      sessionsStore().updateSession(sid, current => ({ ...current, worktree }));
     }
     const shown = promptStore().releaseHeldFirstPrompt(sid);
-    if (held !== undefined) importFailedHeldPrompt(sid, held);
-    else if (shown !== undefined && !worktreeHoldsPrompts(sid)) promptStore().addOptimisticMessage(sid, shown);
+    if (held?.failure !== undefined) importFailedHeldPrompt(sid, held);
+    else if (held === undefined && shown !== undefined && !worktreeHoldsPrompts(sid)) promptStore().addOptimisticMessage(sid, shown);
     sentToWorktreeHold.delete(sid);
     if (worktreeHoldsPrompts(sid) || worktreeBlocksSend(sid)) return;
-    if (held === undefined) resumeQueueIfIdle(sid);
+    if (held?.failure === undefined) resumeQueueIfIdle(sid);
     settleWorktreeWaiters(sid, true);
   }
 

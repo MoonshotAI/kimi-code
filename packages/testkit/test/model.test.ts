@@ -114,6 +114,20 @@ describe('replies', () => {
     model.verify();
   });
 
+  it('reports streamed units in request order only after reaching the transport', async () => {
+    const seen: number[][] = [];
+    const model = fakeModel({ onStreamUnit(request, unit) { seen.push([request.index, unit]); } });
+    model.script(say(['one', 'two']), held('pause', say(['three', 'four']), 1));
+    await collect(clientOf(model));
+    const reading = collect(clientOf(model));
+    await model.hold('pause').reached();
+    expect(seen).toEqual([[0, 0], [0, 1], [1, 0]]);
+    model.hold('pause').release();
+    expect(contentOf(await reading)).toBe('threefour');
+    expect(seen).toEqual([[0, 0], [0, 1], [1, 0], [1, 1]]);
+    model.verify();
+  });
+
   it('streams text chunks with a stop finish reason and usage', async () => {
     const model = fakeModel();
     model.script(withUsage({ input: 7, output: 3, cacheRead: 5 }, say(['Hel', 'lo'])));
