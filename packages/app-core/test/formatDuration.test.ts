@@ -47,6 +47,8 @@ describe('formatDuration', () => {
     expect(formatDuration(4 * 3_600_000, 'en', opts)).toBe('4h 0m');
     expect(formatDuration(4 * 3_600_000, 'zh', opts)).toBe('4 小时 0 分钟');
     expect(formatDuration(45 * 60_000, 'zh', opts)).toBe('45 分钟');
+    expect(formatDuration((30 * 60 + 45) * 1000, 'en', opts)).toBe('30m');
+    expect(formatDuration((30 * 60 + 45) * 1000, 'zh', opts)).toBe('30 分钟');
     expect(formatDuration(30_000, 'en', opts)).toBe('30s');
   });
 
@@ -59,5 +61,7 @@ describe('formatDuration', () => {
     expect(formatDuration(0, 'zh', { secondsDisplay: 'always' })).toBe('0 秒');
     expect(formatDuration((3 * 86_400 + 4 * 60) * 1000, 'en', { precision: 'minute', keepZeroUnits: true })).toBe('3d0h4m');
     expect(formatDuration((3 * 86_400 + 4 * 60) * 1000, 'zh', { precision: 'minute', keepZeroUnits: true })).toBe('3 天 0 小时 4 分钟');
+    expect(formatDuration((30 * 60 + 45) * 1000, 'en', { precision: 'minute', keepZeroUnits: true })).toBe('30m');
+    expect(formatDuration((30 * 60 + 45) * 1000, 'zh', { precision: 'minute', keepZeroUnits: true })).toBe('30 分钟');
   });
 });

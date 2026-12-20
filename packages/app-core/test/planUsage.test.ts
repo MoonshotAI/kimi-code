@@ -129,6 +129,8 @@ describe('formatResetAt', () => {
     expect(formatResetAt(after(4 * 3600 * 1000), tEn, 'en')).toBe('resets in 4h 0m');
     expect(formatResetAt(after((4 * 3600 + 32 * 60) * 1000), t, 'zh')).toBe('4 小时 32 分钟后重置');
     expect(formatResetAt(after(30 * 60 * 1000), t, 'zh')).toBe('30 分钟后重置');
+    expect(formatResetAt(after((30 * 60 + 45) * 1000), t, 'zh')).toBe('30 分钟后重置');
+    expect(formatResetAt(after((30 * 60 + 45) * 1000), tEn, 'en')).toBe('resets in 30m');
     expect(formatResetAt(after(45 * 1000), tEn, 'en')).toBe('resets in 45s');
   });
 

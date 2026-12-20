@@ -92,6 +92,9 @@ function selectMinutePrecisionUnits(
       ? [['hours', hours], ['minutes', minutes]]
       : [['hours', hours]];
   }
+  if (minutes > 0) {
+    return [['minutes', minutes]];
+  }
   return selectSubDayUnits(0, minutes, seconds, secondsDisplay);
 }
 
