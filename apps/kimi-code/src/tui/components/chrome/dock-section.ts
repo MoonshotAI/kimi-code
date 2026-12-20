@@ -228,8 +228,8 @@ export abstract class DockSection extends VStack {
     foot.style.flexShrink = 0;
     root.append(head, scroll, foot);
     root.addEventListener('wheel', (event) => {
-      if (event.defaultPrevented || this.domScroll === undefined) return;
-      if (event.deltaY !== 0) this.scrollBody(event.deltaY);
+      if (event.defaultPrevented || this.domScroll === undefined || event.deltaY === 0) return;
+      this.scrollBody(event.deltaY);
       event.preventDefault();
     });
     this.domScroll = scroll;

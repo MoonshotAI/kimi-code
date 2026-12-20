@@ -18,9 +18,11 @@ import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import chalk from 'chalk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { CHROME_GUTTER } from '#/tui/constant/rendering';
+import { NotifyPanelComponent } from '#/tui/components/chrome/notify-panel';
+import { PreviewChoicePickerComponent } from '#/tui/components/dialogs/choice-picker';
 import { Markdown } from '#/tui/components/markdown/markdown';
 import { AssistantMessageComponent } from '#/tui/components/messages/assistant-message';
-import { CHROME_GUTTER } from '#/tui/constant/rendering';
 import { createTUIState } from '#/tui/kimi-tui';
 import { currentTheme, darkColors, lightColors } from '#/tui/theme';
 import { createMarkdownTheme } from '#/tui/theme/pi-tui-theme';
@@ -142,6 +144,17 @@ function findElements<T extends Element>(root: Element, predicate: (el: Element)
 function findScrollView(root: Element): ScrollView {
   const views = findElements(root, (el): el is ScrollView => el instanceof ScrollView);
   if (views.length !== 1) throw new Error(`expected 1 ScrollView, found ${String(views.length)}`);
+  return views[0]!;
+}
+
+function findHorizontalScrollView(root: Element): ScrollView {
+  const views = findElements(
+    root,
+    (el): el is ScrollView => el instanceof ScrollView && el.style.overflowX === 'auto',
+  );
+  if (views.length !== 1) {
+    throw new Error(`expected 1 horizontal ScrollView, found ${String(views.length)}`);
+  }
   return views[0]!;
 }
 
@@ -598,6 +611,101 @@ describe('MermaidBlock on TuiDomScreen', () => {
       expect(themedView.scrollLeft).toBe(12);
       expect(view.scrollLeft).toBe(12);
     } finally {
+      screen.stop();
+    }
+  });
+
+  it('scrolls wide Mermaid diagrams horizontally with wheel and Shift+wheel inside DockSection and ChoicePicker markdown notices', async () => {
+    let now = 1000;
+    const perfSpy = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const { state, vt, screen } = await mountDom(80, 32);
+    try {
+      const panel = new NotifyPanelComponent({ maxBodyRows: 8, screenRows: () => vt.rows });
+      panel.upsert({
+        id: 'tc-1',
+        agentId: 'main',
+        time: 0,
+        text: `${fence(WIDE_FLOWCHART)}\n\n- row 1\n- row 2\n- row 3\n- row 4\n- row 5\n- row 6`,
+      });
+      state.notifyPanel = panel;
+      state.notifyPanelContainer.addChild(panel);
+      screen.renderNow();
+      await vt.flush();
+
+      const notifyMermaid = findHorizontalScrollView(screen.document.root);
+      expect(notifyMermaid.scrollWidth).toBeGreaterThan(notifyMermaid.clientWidth);
+      expect(notifyMermaid.scrollLeft).toBe(0);
+
+      const notifyArtRow = rowOf(vt, 'Alpha Start');
+      expect(notifyArtRow).toBeGreaterThanOrEqual(0);
+      const notifyArtCell: Cell = [CHROME_GUTTER + 4, notifyArtRow];
+      for (const button of [67, 67, 67]) {
+        now += 16;
+        await emitPointer(vt, screen, button, 'M', notifyArtCell);
+      }
+      expect(notifyMermaid.scrollLeft).toBeGreaterThan(0);
+      const afterNotifySideways = notifyMermaid.scrollLeft;
+
+      for (const button of [69, 69]) {
+        now += 16;
+        await emitPointer(vt, screen, button, 'M', notifyArtCell);
+      }
+      expect(notifyMermaid.scrollLeft).toBeGreaterThan(afterNotifySideways);
+
+      expect(screenRows(vt).join('\n')).not.toContain('row 6');
+      now += 250;
+      for (const button of [65, 65, 65]) {
+        now += 16;
+        await emitPointer(vt, screen, button, 'M', notifyArtCell);
+      }
+      expect(screenRows(vt).join('\n')).toContain('row 6');
+
+      state.notifyPanelContainer.clear();
+
+      const picker = new PreviewChoicePickerComponent({
+        title: 'Mermaid notice',
+        notice: { markdown: fence(WIDE_FLOWCHART) },
+        options: [
+          { value: 'a', label: 'Option A' },
+          { value: 'b', label: 'Option B' },
+        ],
+        layout: { maxBodyRows: 6 },
+        preview: {
+          render: () => ['  preview line'],
+          invalidate: () => {},
+          dispose: () => {},
+        },
+        onSelect: () => {},
+        onCancel: () => {},
+      });
+      state.editorContainer.clear();
+      state.editorContainer.addChild(picker);
+      screen.setFocus(picker);
+      screen.renderNow();
+      await vt.flush();
+
+      const pickerMermaid = findHorizontalScrollView(screen.document.root);
+      expect(pickerMermaid.scrollWidth).toBeGreaterThan(pickerMermaid.clientWidth);
+      expect(pickerMermaid.scrollLeft).toBe(0);
+
+      const pickerArtRow = rowOf(vt, 'Alpha Start');
+      expect(pickerArtRow).toBeGreaterThanOrEqual(0);
+      const pickerArtCell: Cell = [CHROME_GUTTER + 5, pickerArtRow];
+      now += 250;
+      for (const button of [67, 67, 67]) {
+        now += 16;
+        await emitPointer(vt, screen, button, 'M', pickerArtCell);
+      }
+      expect(pickerMermaid.scrollLeft).toBeGreaterThan(0);
+      const afterPickerSideways = pickerMermaid.scrollLeft;
+
+      for (const button of [69, 69]) {
+        now += 16;
+        await emitPointer(vt, screen, button, 'M', pickerArtCell);
+      }
+      expect(pickerMermaid.scrollLeft).toBeGreaterThan(afterPickerSideways);
+    } finally {
+      perfSpy.mockRestore();
       screen.stop();
     }
   });

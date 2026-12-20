@@ -366,7 +366,7 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
   }
 
   private onDomWheel(event: TuiWheelEvent): void {
-    if (event.defaultPrevented || !this.isFocused) return;
+    if (event.defaultPrevented || !this.isFocused || event.deltaY === 0) return;
     event.preventDefault();
     this.turnWheel(event.deltaY);
   }
@@ -682,7 +682,7 @@ export class PreviewChoicePickerComponent extends DockSection implements Focusab
       blankRow(),
     );
     part.addEventListener('wheel', (event) => {
-      if (event.defaultPrevented || !this.focused) return;
+      if (event.defaultPrevented || !this.focused || event.deltaY === 0) return;
       event.preventDefault();
       this.picker.turnWheel(event.deltaY);
     });
