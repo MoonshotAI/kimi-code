@@ -48,7 +48,10 @@ const TOWER_ARG_COMPLETIONS: readonly ArgCompletionSpec[] = [
   { value: 'teardown', description: { en: 'Tear down the tower', zh: '清理 Tower' } },
   {
     value: 'handover',
-    description: { en: 'Hand over product decisions for a bounded window', zh: '在限定时间内交接产品决策' },
+    description: {
+      en: 'Hand over a running tower to delegated decisions for a bounded window',
+      zh: '将运行中的 Tower 交接给限时自主决策',
+    },
   },
   { value: 'on', description: { en: 'Turn tower mode on', zh: '开启 Tower 模式' } },
   { value: 'off', description: { en: 'Turn tower mode off', zh: '关闭 Tower 模式' } },

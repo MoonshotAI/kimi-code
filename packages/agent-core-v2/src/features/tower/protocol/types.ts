@@ -91,6 +91,7 @@ export interface TowerHandoverState {
   readonly forbiddenScopes?: readonly string[];
   readonly verifyCommands?: readonly string[];
   readonly baseTipAtStart?: string;
+  readonly inheritedMissionIds?: readonly string[];
   readonly startedAt: string;
   readonly deadlineAt: string;
   readonly permissionModeBefore: PermissionMode;

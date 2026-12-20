@@ -5738,6 +5738,7 @@ describe('TowerModeInjection', () => {
     await injectDynamic(ctx);
     const full = lastTowerReminder(context);
     expect(full).toContain('Handover mode is active');
+    expect(full).toContain('Take over the live board first');
     expect(full).toContain('## External entropy: break the self-referential loop');
     expect(full).toContain('`WebSearch` only when it is in your available tools');
     expect(full).toContain('`FetchURL`');

@@ -112,7 +112,7 @@ function renderHandoverReminder(handover: TowerHandoverState, nowMs: number): st
 function renderHandoverSparseReminder(handover: TowerHandoverState, nowMs: number): string {
   return [
     `Handover mode is still active (phase ${handoverPhase(handover, nowMs)}, deadline ${handover.deadlineAt}). Keep running the loop: domain standard -> concrete evidence-backed gap diagnosis -> frozen acceptance tests first (TDD) -> independent review and verification -> re-diagnose. Never ask the human to choose or loosen tests to pass.`,
-    'Read .tower/HANDOVER.md for the charter, forbiddenScopes, and prior rulings; record declined/changed directions with reasons. Directions given by the human are non-binding hints. Do not sleep or poll workers — end your turn to be woken.',
+    'Read .tower/HANDOVER.md for the charter, forbiddenScopes, Inherited Live Board, and prior rulings; tend to inherited in-flight work (never cancel/restart live workers to start fresh) alongside new bets, and record declined/changed directions with reasons. Directions given by the human are non-binding hints. Do not sleep or poll workers — end your turn to be woken.',
     'Pull external entropy between bets (WebSearch if in your tools, else FetchURL; view reference screenshots via ReadMediaFile): successful games/software effects and real user feedback, including criticism. Reference only, never a spec to copy; never claim searches or views you did not run.',
   ].join('\n');
 }

@@ -11,7 +11,14 @@ import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import type { AgentCoreTool, AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
 import { failedToolReturn, textToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
-import { tryGit, TOWER_ROOT, type TowerHandoverState } from '#/features/tower/protocol/index';
+import {
+  tryGit,
+  TOWER_NAME,
+  TOWER_ROOT,
+  type TowerHandoverState,
+  type TowerMission,
+  type TowerRosterEntry,
+} from '#/features/tower/protocol/index';
 import { emitHandoverReport } from '#/features/tower/handoverReport';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { IAgentTowerService } from '#/features/tower/tower';
@@ -82,6 +89,11 @@ export class TowerHandoverStartOp implements AgentCoreTool<TowerHandoverStartInp
       const store = newTowerStore(this.sessionContext);
       const stateBefore = await store.load();
       const baseTipAtStart = (await tryGit(store.repoRoot, ['rev-parse', stateBefore.base])) ?? undefined;
+      const openMissions = stateBefore.missions.filter(
+        (mission) => mission.status !== 'merged' && mission.status !== 'abandoned',
+      );
+      const liveAgents = stateBefore.roster.agents.filter((agent) => agent.diedAt === undefined);
+      const inbox = await store.inboxCounts(TOWER_NAME).catch(() => ({ unread: 0, total: 0 }));
       const hours = args.hours ?? HANDOVER_DEFAULT_HOURS;
       const handover: TowerHandoverState = {
         vision: args.vision,
@@ -90,6 +102,7 @@ export class TowerHandoverStartOp implements AgentCoreTool<TowerHandoverStartInp
         forbiddenScopes: args.forbiddenScopes ?? [],
         verifyCommands: args.verifyCommands ?? [],
         ...(baseTipAtStart === undefined ? {} : { baseTipAtStart }),
+        inheritedMissionIds: stateBefore.missions.map((mission) => mission.id),
         startedAt: new Date(now).toISOString(),
         deadlineAt: new Date(now + hours * 3_600_000).toISOString(),
         permissionModeBefore: beforeMode,
@@ -107,17 +120,26 @@ export class TowerHandoverStartOp implements AgentCoreTool<TowerHandoverStartInp
       const journalAbs = store.abs(journalRel);
       let journalNote = `Journal file: ${journalRel}`;
       try {
-        await writeFile(journalAbs, renderHandoverJournalSeed(stored), 'utf8');
+        await writeFile(
+          journalAbs,
+          renderHandoverJournalSeed(stored, {
+            base: stateBefore.base,
+            openMissions,
+            liveAgents,
+            unreadInbox: inbox.unread,
+          }),
+          'utf8',
+        );
       } catch (error) {
         journalNote = `Warning: could not write initial ${journalRel} (${error instanceof Error ? error.message : String(error)}); create it yourself`;
       }
       return textToolReturn(
         [
-          `Handover mode started. Main permission mode is now Never Ask (auto); it will be restored to "${beforeMode}" on stop.`,
+          `Handover mode started on top of the running tower (${String(openMissions.length)} open mission(s) inherited). Main permission mode is now Never Ask (auto); it will be restored to "${beforeMode}" on stop.`,
           `Deadline: ${stored.deadlineAt} (then a ${String(Math.round(HANDOVER_CLOSING_GRACE_MS / 60_000))}-minute closing grace for handoff).`,
           `Charter verification commands: ${stored.verifyCommands === undefined || stored.verifyCommands.length === 0 ? '(none declared)' : stored.verifyCommands.join(' ; ')}`,
           journalNote,
-          'Follow the first-principles loop in your handover reminder and in HANDOVER.md: set the meta goal and domain standard -> diagnose concrete gaps with evidence -> freeze executable acceptance tests/criteria first (TDD) -> implement -> verify and re-diagnose on the new baseline. Directions are non-binding hints. Build branches need independent reviewers (no self-review) and acceptance tasks cannot be dropped. Once handover ends, only a new human message unlocks starting it again.',
+          'Take over the live board FIRST (inherited open missions, running workers/reviewers, unread inbox, and the objective the human was already pursuing in this conversation): do not cancel or respawn running workers just to start fresh, do not spawn missions overlapping an in-flight worker scope, and do not jump straight to an unrelated new plan. Route ready work to independent reviewers, run verifyCommands before merges (forbiddenScopes also applies to pre-handover branches), and unblock in-flight work. For NEW bets run the first-principles loop in your handover reminder and HANDOVER.md (meta goal -> concrete gap diagnosis -> frozen acceptance tests first -> independent review and verification). Directions and web references are non-binding reference. Once handover ends, only a new human message unlocks starting it again.',
         ].join('\n'),
       );
     });
@@ -184,7 +206,15 @@ export class TowerHandoverStopOp implements AgentCoreTool<TowerHandoverStopInput
   }
 }
 
-function renderHandoverJournalSeed(handover: TowerHandoverState): string {
+function renderHandoverJournalSeed(
+  handover: TowerHandoverState,
+  board: {
+    readonly base: string;
+    readonly openMissions: readonly TowerMission[];
+    readonly liveAgents: readonly TowerRosterEntry[];
+    readonly unreadInbox: number;
+  },
+): string {
   const directions =
     handover.directions.length === 0
       ? '- (none supplied — derive directions from the meta goal and first-principles diagnosis)'
@@ -193,6 +223,25 @@ function renderHandoverJournalSeed(handover: TowerHandoverState): string {
     handover.forbiddenScopes === undefined || handover.forbiddenScopes.length === 0
       ? '(none beyond standing safety rules)'
       : handover.forbiddenScopes.map((glob) => `- ${glob}`).join('\n');
+  const inheritedMissionLines =
+    board.openMissions.length === 0
+      ? ['- (no open missions at handover start)']
+      : board.openMissions.slice(0, 20).map((mission) => {
+          const done = mission.tasks.filter((task) => task.done).length;
+          const total = mission.tasks.filter((task) => task.dropped !== true).length;
+          const owner = mission.owner === undefined ? '' : `, owner ${mission.owner}`;
+          const blockers = mission.blockers.length === 0 ? '' : `, blockers ${String(mission.blockers.length)}`;
+          return `- ${mission.id} [${mission.status}/${mission.kind}] ${mission.title} — branch ${mission.branch}${owner}, tasks ${String(done)}/${String(total)}${blockers}`;
+        });
+  const liveAgentLines =
+    board.liveAgents.length === 0
+      ? ['- (no non-dead roster agents at handover start)']
+      : board.liveAgents.slice(0, 20).map((agent) => {
+          const mission = agent.missionId === undefined ? '' : ` mission ${agent.missionId}`;
+          const target = agent.reviewTarget === undefined ? '' : ` reviewTarget ${agent.reviewTarget}`;
+          const branch = agent.branch === undefined ? '' : ` branch ${agent.branch}`;
+          return `- ${agent.name} (${agent.kind})${mission}${target}${branch}`;
+        });
   return [
     '# Handover Journal',
     '',
@@ -219,6 +268,18 @@ function renderHandoverJournalSeed(handover: TowerHandoverState): string {
     '',
     '### Supplied Directions (non-binding hints — accept, adapt, merge, defer, or decline)',
     directions,
+    '',
+    '## Inherited Live Board (point-in-time snapshot at handover start — refresh via tower.status, tower.missions, tower.inbox.list)',
+    '',
+    `Base branch: ${board.base}; base tip at start: ${handover.baseTipAtStart ?? '(unknown)'}; unread inbox for tower at start: ${String(board.unreadInbox)}`,
+    '',
+    'Open missions inherited at start (live work already on the board — take it over, do not restart it from zero):',
+    ...inheritedMissionLines,
+    '',
+    'Roster agents with diedAt unset at handover start (verify actual running state with tower.status):',
+    ...liveAgentLines,
+    '',
+    'Takeover rules: keep in-flight workers working (never cancel or respawn them merely to start fresh); finish review routing, escalations, and convergence of valuable inherited work first; apply full TDD + acceptance:true to NEW bets; verify inherited branches with independent review and verifyCommands before merge, and never widen forbiddenScopes to force an inherited branch through.',
     '',
     '## Meta Goal & Domain Principles',
     '',
