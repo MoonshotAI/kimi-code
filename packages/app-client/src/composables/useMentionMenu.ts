@@ -5,6 +5,7 @@ import { skillDirectoryName, skillIdentity, skillSourceKind, type SkillSourceKin
 import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
 import type { TextFieldLike } from '@moonshot-ai/app-composer/runtime';
 import type { SessionMentionCandidate } from '../lib/sessionReferences';
+import type { ThreadMentionCandidate } from '../lib/threadReferences';
 
 export interface AttachmentMentionCandidate {
   entry: AttachmentEntry;
@@ -40,6 +41,11 @@ export type MentionItem =
       kind: 'session';
       session: SessionMentionCandidate;
       matchPositions?: number[];
+    }
+  | {
+      kind: 'thread';
+      thread: ThreadMentionCandidate;
+      matchPositions?: number[];
     };
 
 export type MentionEntry =
@@ -52,7 +58,8 @@ export type MentionEntry =
     }
   | { kind: 'file' | 'folder'; path: string; name: string }
   | { kind: 'skill'; name: string; path: string }
-  | { kind: 'session'; name: string; path: string };
+  | { kind: 'session'; name: string; path: string }
+  | { kind: 'thread'; name: string; path: string };
 
 export interface FileSearchOptions {
   signal?: AbortSignal;
@@ -78,6 +85,7 @@ export interface MentionMenuDeps {
   attachments?: () => AttachmentMentionCandidate[];
   browsers?: () => BrowserMentionCandidate[];
   sessions?: () => SessionMentionCandidate[];
+  threads?: () => ThreadMentionCandidate[];
   searchSessions?: SessionSearch;
   insertMention?: (entry: MentionEntry, range: { start: number; end: number }) => void;
   completeMention?: (text: string, range: { start: number; end: number }) => void;
@@ -249,8 +257,31 @@ function rankSessions(sessions: readonly SessionMentionCandidate[], token: strin
     }));
 }
 
+function threadMatchTier(thread: ThreadMentionCandidate, query: string): number {
+  if (query === '') return 1;
+  const title = thread.title.toLowerCase();
+  if (thread.id.toLowerCase() === query) return 5;
+  if (title.startsWith(query)) return 4;
+  if (title.includes(query)) return 3;
+  if (thread.role?.toLowerCase().includes(query) === true) return 2;
+  return subsequencePositions(title, query) !== null ? 1 : 0;
+}
+
+function rankThreads(threads: readonly ThreadMentionCandidate[], token: string): MentionItem[] {
+  const query = token.toLowerCase();
+  return threads
+    .map((thread, index) => ({ thread, index, tier: threadMatchTier(thread, query) }))
+    .filter(({ tier }) => tier > 0)
+    .toSorted((left, right) => right.tier - left.tier || left.index - right.index)
+    .map(({ thread }) => ({
+      kind: 'thread' as const,
+      thread,
+      matchPositions: contiguousMatchPositions(thread.title, token),
+    }));
+}
+
 export function useMentionMenu(deps: MentionMenuDeps) {
-  const { text, editorRef, searchFiles, skills, attachments, browsers, sessions, searchSessions, insertMention, completeMention } = deps;
+  const { text, editorRef, searchFiles, skills, attachments, browsers, sessions, threads, searchSessions, insertMention, completeMention } = deps;
 
   const open = ref(false);
   const fileItems = ref<FileItem[]>([]);
@@ -268,6 +299,9 @@ export function useMentionMenu(deps: MentionMenuDeps) {
   );
   const sessionItems = computed<MentionItem[]>(() =>
     localItemsEnabled.value ? rankSessions(mergeSessions(sessions?.() ?? [], foundSessions.value), query.value) : [],
+  );
+  const threadItems = computed<MentionItem[]>(() =>
+    localItemsEnabled.value ? rankThreads(threads?.() ?? [], query.value) : [],
   );
   const menuLoading = computed(() => (sessionMenuOpen.value ? sessionSearching.value : loading.value));
 
@@ -328,8 +362,8 @@ export function useMentionMenu(deps: MentionMenuDeps) {
       : [];
     const sessionGroup: MentionItem[] = sessionItems.value.length > 0 ? [{ kind: 'session-group' }] : [];
     return query.value === ''
-      ? [...mediaAttachments, ...browserItems, ...sessionGroup, ...groupedLocalItems]
-      : [...mediaAttachments, ...browserItems, ...groupedLocalItems, ...sessionGroup];
+      ? [...threadItems.value, ...mediaAttachments, ...browserItems, ...sessionGroup, ...groupedLocalItems]
+      : [...threadItems.value, ...mediaAttachments, ...browserItems, ...groupedLocalItems, ...sessionGroup];
   });
 
   let searchSeq = 0;
@@ -368,6 +402,7 @@ export function useMentionMenu(deps: MentionMenuDeps) {
     if (item.kind === 'attachment') return `attachment:${item.attachment.entry.attId}`;
     if (item.kind === 'session-group') return 'session-group';
     if (item.kind === 'session') return `session:${item.session.id}`;
+    if (item.kind === 'thread') return `thread:${item.thread.id}`;
     return item.kind === 'skill' ? `skill:${skillIdentity(item.skill)}` : `${item.kind}:${item.file.path}`;
   }
 
@@ -591,7 +626,7 @@ export function useMentionMenu(deps: MentionMenuDeps) {
   );
 
   watch(
-    () => [attachments?.(), browsers?.()],
+    () => [attachments?.(), browsers?.(), threads?.()],
     () => {
       if (dismissed) return;
       const mt = getMentionToken();
@@ -607,6 +642,7 @@ export function useMentionMenu(deps: MentionMenuDeps) {
   function toEntry(item: Exclude<MentionItem, { kind: 'session-group' }>): MentionEntry {
     if (item.kind === 'browser') return { kind: 'browser', captureId: item.browser.captureId, name: item.browser.label };
     if (item.kind === 'session') return { kind: 'session', name: item.session.title, path: item.session.id };
+    if (item.kind === 'thread') return { kind: 'thread', name: item.thread.title, path: item.thread.id };
     if (item.kind === 'attachment') {
       return {
         kind: 'attachment',
@@ -656,7 +692,7 @@ export function useMentionMenu(deps: MentionMenuDeps) {
       insertMention(toEntry(item), { start: mt.start, end: mt.end });
       return;
     }
-    if (item.kind === 'skill' || item.kind === 'attachment' || item.kind === 'browser' || item.kind === 'session') return;
+    if (item.kind === 'skill' || item.kind === 'attachment' || item.kind === 'browser' || item.kind === 'session' || item.kind === 'thread') return;
     const val = text.value;
     text.value = val.slice(0, mt.start) + item.file.path + val.slice(mt.end);
     void nextTick(() => {
@@ -680,7 +716,7 @@ export function useMentionMenu(deps: MentionMenuDeps) {
   function complete(item: MentionItem): void {
     const mt = getMentionToken();
     if (!mt) return;
-    if (item.kind === 'attachment' || item.kind === 'browser' || item.kind === 'session-group' || item.kind === 'session') {
+    if (item.kind === 'attachment' || item.kind === 'browser' || item.kind === 'session-group' || item.kind === 'session' || item.kind === 'thread') {
       select(item);
       return;
     }

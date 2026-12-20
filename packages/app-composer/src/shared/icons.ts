@@ -15,6 +15,7 @@ import RawChatQuoteLine from '~icons/ri/chat-quote-line?raw';
 import RawBrowser from '~icons/kimi/browser?raw';
 import RawFileText from '~icons/kimi/file-text?raw';
 import RawComment from '~icons/kimi/comment?raw';
+import RawSideChat from '~icons/kimi/side-chat?raw';
 import RawGithub from '~icons/ri/github-fill?raw';
 import RawGitlab from '~icons/ri/gitlab-fill?raw';
 import RawJira from '~icons/tabler/brand-jira?raw';
@@ -38,7 +39,7 @@ import RawKimi from '~icons/kimi/kimi?raw';
 import RawHuggingface from '@lobehub/icons-static-svg/icons/huggingface.svg?raw';
 import RawLink from '~icons/ri/link?raw';
 
-type IconName = 'file' | 'folder' | 'skill' | 'session' | 'copy' | 'check' | 'external-link' | 'target' | 'file-edit' | 'close' | 'attachment' | 'image' | 'video' | 'fullscreen' | 'quote' | 'browser' | 'text' | 'kimi' | 'github' | 'gitlab' | 'jira' | 'notion' | 'figma' | 'stackoverflow' | 'huggingface' | 'npm' | 'docker' | 'vercel' | 'x' | 'youtube' | 'reddit' | 'medium' | 'zhihu' | 'bilibili' | 'weibo' | 'google' | 'slack' | 'discord' | 'link';
+type IconName = 'file' | 'folder' | 'skill' | 'session' | 'thread' | 'copy' | 'check' | 'external-link' | 'target' | 'file-edit' | 'close' | 'attachment' | 'image' | 'video' | 'fullscreen' | 'quote' | 'browser' | 'text' | 'kimi' | 'github' | 'gitlab' | 'jira' | 'notion' | 'figma' | 'stackoverflow' | 'huggingface' | 'npm' | 'docker' | 'vercel' | 'x' | 'youtube' | 'reddit' | 'medium' | 'zhihu' | 'bilibili' | 'weibo' | 'google' | 'slack' | 'discord' | 'link';
 type IconSize = 'sm' | 'md' | 'lg';
 
 const SIZE_PX: Record<IconSize, number> = { sm: 14, md: 16, lg: 20 };
@@ -48,6 +49,7 @@ const RAW: Record<IconName, string> = {
   folder: RawFolderOpen,
   skill: RawSkill,
   session: RawComment,
+  thread: RawSideChat,
   copy: RawCopy,
   check: RawCheck,
   'external-link': RawExternalLinkLine,

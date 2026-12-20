@@ -104,6 +104,7 @@ export interface AppSession {
   usage: AppSessionUsage;
   messageCount: number;
   workspaceId?: string;
+  projectId?: string;
   parentSessionId?: string;
   pullRequest?: { number: number; state: 'open' | 'closed' | 'merged'; url: string } | null;
   hostId?: string;
@@ -661,6 +662,7 @@ export interface QuestionOption {
   id: string;
   label: string;
   description?: string;
+  recommended?: boolean;
 }
 
 export interface QuestionItem {
@@ -923,6 +925,8 @@ export type AppEvent =
   | { type: 'capabilityChanged'; capabilityId: string; install: AppCapabilityInstallProgress }
   | { type: 'hostsChanged'; hosts: AppHost[] }
   | { type: 'uiPreferencesChanged'; revision: number; changed: Record<string, unknown> }
+  | { type: 'projectUpdated'; projectId: string; area: AppProjectChangeArea; updatedAt: string }
+  | { type: 'sessionThreadsUpdated'; sessionId: string; threads: AppProjectThread[] }
   | {
       type: 'modelCatalogChanged';
       changed: { providerId: string; providerName: string; added: number; removed: number }[];
@@ -1512,7 +1516,7 @@ export interface KimiWebApi {
   listSessions(input?: ListSessionsInput, options?: ReadRequestOptions): Promise<SessionsPage>;
   listSessionIds(input?: ListSessionIdsInput): Promise<SessionIdsPage>;
   listSessionGroups(input?: ListSessionGroupsInput, options?: ReadRequestOptions): Promise<SessionGroupsPage>;
-  createSession(input: { title?: string; cwd?: string; model?: string; workspaceId?: string; planMode?: boolean; worktree?: AppWorktreeSetupRequest }): Promise<AppSession>;
+  createSession(input: { title?: string; cwd?: string; model?: string; workspaceId?: string; projectId?: string; planMode?: boolean; worktree?: AppWorktreeSetupRequest }): Promise<AppSession>;
   getSession(sessionId: string, options?: ReadRequestOptions): Promise<AppSession>;
   updateSession(sessionId: string, input: UpdateSessionInput): Promise<AppSessionProfileUpdate>;
   evaluateSessionRating(sessionId: string, turnId: string): Promise<AppSessionRatingOffer | null>;
@@ -1706,6 +1710,40 @@ export interface KimiWebApi {
     itemId: string,
     agentId?: string,
   ): Promise<SessionContextItemDetail>;
+
+  listProjects(options?: ReadRequestOptions): Promise<AppProjectSummary[]>;
+  createProject(input: CreateProjectInput): Promise<AppProjectDetail>;
+  getProject(projectId: string, options?: ReadRequestOptions): Promise<AppProjectDetail>;
+  updateProject(projectId: string, input: UpdateProjectInput): Promise<AppProjectSummary>;
+  deleteProject(projectId: string): Promise<{ deleted: true; projectId: string }>;
+  updateProjectInstructions(projectId: string, content: string): Promise<{ projectId: string; content: string }>;
+  getProjectMemory(projectId: string, file: string, options?: ReadRequestOptions): Promise<AppProjectMemoryDetail>;
+  putProjectMemory(projectId: string, file: string, content: string): Promise<AppProjectMemoryEntry>;
+  deleteProjectMemory(projectId: string, file: string): Promise<{ deleted: true; file: string }>;
+  putProjectRole(projectId: string, role: string, input: PutProjectRoleInput): Promise<AppProjectRole>;
+  deleteProjectRole(projectId: string, role: string): Promise<{ deleted: true; role: string }>;
+  addProjectFile(projectId: string, input: AddProjectFileInput): Promise<AppProjectFile>;
+  uploadProjectFile(
+    projectId: string,
+    input: { file: Blob; name?: string; note?: string; signal?: AbortSignal },
+  ): Promise<AppProjectFile>;
+  deleteProjectFile(projectId: string, fileId: string): Promise<{ deleted: true; fileId: string }>;
+  getProjectFileContentUrl(projectId: string, fileId: string): string;
+  downloadProjectFile(
+    projectId: string,
+    fileId: string,
+    opts?: MediaBlobOptions & { maxBytes?: number },
+  ): Promise<Blob>;
+  createProjectSession(projectId: string, input?: CreateProjectSessionInput): Promise<ProjectSessionActionResult>;
+  attachProjectSession(projectId: string, input: AttachProjectSessionInput): Promise<ProjectSessionActionResult>;
+  listSessionThreads(sessionId: string, options?: ReadRequestOptions): Promise<AppProjectThread[]>;
+  createSessionThread(sessionId: string, input: CreateProjectThreadInput): Promise<AppProjectThread>;
+  updateSessionThread(
+    sessionId: string,
+    threadId: string,
+    input: UpdateProjectThreadInput,
+  ): Promise<AppProjectThread>;
+  deleteSessionThread(sessionId: string, threadId: string): Promise<{ deleted: true; threadId: string }>;
 }
 
 export interface UrlMetadataResult {
@@ -1898,4 +1936,216 @@ export interface AuthResult {
   modelsReady: boolean;
   providersCount: number;
   managedProvider: { status: string } | null;
+}
+
+export type AppProjectFileKind = 'uploaded' | 'workspace';
+
+export interface AppProjectFile {
+  id: string;
+  kind: AppProjectFileKind;
+  name: string;
+  path: string;
+  size?: number;
+  mimeType?: string;
+  note?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AppProjectOutput {
+  id: string;
+  name: string;
+  path: string;
+  size: number;
+  mimeType?: string;
+  updatedAt: string;
+}
+
+export interface AppProjectMemoryEntry {
+  file: string;
+  isIndex: boolean;
+  size: number;
+  updatedAt: string;
+  content?: string;
+}
+
+export interface AppProjectMemoryDetail {
+  file: string;
+  content: string;
+  isIndex: boolean;
+  updatedAt: string;
+}
+
+export interface AppProjectRole {
+  name: string;
+  file: string;
+  description: string;
+  whenToUse?: string;
+  tools?: string[];
+  disallowedTools?: string[];
+  model?: string;
+  thinking?: string;
+  prompt: string;
+  raw: string;
+  updatedAt: string;
+}
+
+export interface AppProjectPaths {
+  rootDir: string;
+  filesDir: string;
+  memoryDir: string;
+  outputsDir: string;
+  rolesDir: string;
+}
+
+export interface AppProjectSummary {
+  id: string;
+  name: string;
+  description: string;
+  workspacePath?: string;
+  coordinatorSessionId?: string;
+  defaultThreadModel?: string;
+  defaultThreadThinking?: string;
+  maxConcurrentThreads?: number;
+  files: AppProjectFile[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AppProjectDetail extends AppProjectSummary {
+  instructions: string;
+  memory: AppProjectMemoryEntry[];
+  outputs: AppProjectOutput[];
+  roles: AppProjectRole[];
+  paths: AppProjectPaths;
+}
+
+export type AppProjectChangeArea =
+  | 'created'
+  | 'meta'
+  | 'instructions'
+  | 'memory'
+  | 'files'
+  | 'outputs'
+  | 'roles'
+  | 'deleted';
+
+export interface CreateProjectInput {
+  name: string;
+  description?: string;
+  workspacePath?: string;
+  defaultThreadModel?: string;
+  defaultThreadThinking?: string;
+  maxConcurrentThreads?: number;
+  instructions?: string;
+}
+
+export interface UpdateProjectInput {
+  name?: string;
+  description?: string;
+  workspacePath?: string | null;
+  coordinatorSessionId?: string | null;
+  defaultThreadModel?: string | null;
+  defaultThreadThinking?: string | null;
+  maxConcurrentThreads?: number | null;
+}
+
+export interface PutProjectRoleInput {
+  description?: string;
+  whenToUse?: string;
+  tools?: string[];
+  disallowedTools?: string[];
+  model?: string;
+  thinking?: string;
+  prompt?: string;
+  raw?: string;
+}
+
+export type AddProjectFileInput =
+  | {
+      kind: 'uploaded';
+      name: string;
+      content: string;
+      mimeType?: string;
+      note?: string;
+    }
+  | {
+      kind: 'workspace';
+      path: string;
+      name?: string;
+      note?: string;
+    };
+
+export interface CreateProjectSessionInput {
+  title?: string;
+  workspaceRoot?: string;
+  setAsPrimary?: boolean;
+}
+
+export interface AttachProjectSessionInput {
+  sessionId: string;
+  setAsPrimary?: boolean;
+}
+
+export interface ProjectSessionActionResult {
+  project: AppProjectSummary;
+  session: AppSession;
+}
+
+export type AppProjectThreadStatus = 'working' | 'waiting_on_you' | 'idle' | 'done';
+
+export interface AppTurnProgressItem {
+  content: string;
+  status: 'pending' | 'in_progress' | 'completed';
+}
+
+export interface AppThreadWrapUp {
+  recap: string;
+  ask?: string;
+  updatedAt: string;
+}
+
+export interface AppProjectThread {
+  id: string;
+  title: string;
+  brief: string;
+  role?: string;
+  rolePrompt?: string;
+  readOnly?: boolean;
+  disallowedTools?: string[];
+  status: AppProjectThreadStatus;
+  statusNote?: string;
+  lastSummary?: string;
+  turnProgress?: AppTurnProgressItem[];
+  wrapUp?: AppThreadWrapUp;
+  model?: string;
+  thinking?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateProjectThreadInput {
+  title: string;
+  brief: string;
+  model?: string;
+  thinking?: string;
+  role?: string;
+  rolePrompt?: string;
+  readOnly?: boolean;
+  disallowedTools?: string[];
+  autoStart?: boolean;
+}
+
+export interface UpdateProjectThreadInput {
+  title?: string;
+  model?: string;
+  thinking?: string;
+  rolePrompt?: string;
+  readOnly?: boolean;
+  disallowedTools?: string[];
+  status?: AppProjectThreadStatus;
+  statusNote?: string | null;
+  action?: 'stop';
+  markDone?: boolean;
+  reason?: string;
 }

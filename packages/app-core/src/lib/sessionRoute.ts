@@ -5,6 +5,12 @@ const SESSION_PATH_PREFIX = '/sessions/';
 
 export const SESSION_LINK_PREFIX = 'kimi-code://sessions/';
 
+export const THREAD_LINK_PREFIX = 'kimi-code://threads/';
+
+export function threadLink(threadId: string): string {
+  return `${THREAD_LINK_PREFIX}${encodeURIComponent(threadId)}`;
+}
+
 const MAIN_VIEW_PATHS = {
   sessionAdmin: '/admin/sessions',
 } as const;

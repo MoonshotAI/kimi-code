@@ -19,6 +19,7 @@ export * from './quoteSelection';
 export * from './browserScreenshotRecovery';
 export * from './sessionExecutionReadiness';
 export * from './sessionReferences';
+export * from './threadReferences';
 
 export * from './commandPrompt';
 export * from './dockMetrics';

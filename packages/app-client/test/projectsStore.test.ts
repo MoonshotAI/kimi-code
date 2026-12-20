@@ -1,0 +1,190 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { nextTick, ref } from 'vue';
+import type { AppProjectDetail, AppProjectSummary, AppProjectThread, AppSession } from '@moonshot-ai/app-core/api';
+import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
+import { handleProjectPushEvent, projectsStore } from '../src/stores/projects';
+import { sessionsStore } from '../src/stores/sessions';
+import { configStore } from '../src/stores/config';
+import { threadMentionCandidates, withThreadReferences } from '../src/lib/threadReferences';
+import { useMentionMenu } from '../src/composables/useMentionMenu';
+
+const SAMPLE_SUMMARY: AppProjectSummary = {
+  id: 'proj_1',
+  name: 'Alpha Project',
+  description: 'Beta workspace',
+  files: [],
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+};
+
+const SAMPLE_DETAIL: AppProjectDetail = {
+  ...SAMPLE_SUMMARY,
+  instructions: 'Follow rules',
+  memory: [],
+  outputs: [],
+  roles: [],
+  paths: {
+    rootDir: '/tmp/projects/proj_1',
+    filesDir: '/tmp/projects/proj_1/files',
+    memoryDir: '/tmp/projects/proj_1/memory',
+    outputsDir: '/tmp/projects/proj_1/outputs',
+    rolesDir: '/tmp/projects/proj_1/roles',
+  },
+};
+
+const SAMPLE_THREAD: AppProjectThread = {
+  id: 'thread_fe',
+  title: 'Frontend UI',
+  brief: 'Build panels',
+  role: 'frontend',
+  status: 'working',
+  model: 'claude-sonnet',
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T01:00:00.000Z',
+};
+
+const SAMPLE_THREAD_WAITING: AppProjectThread = {
+  id: 'thread_db',
+  title: 'Database Schema',
+  brief: 'Design tables',
+  status: 'waiting_on_you',
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:30:00.000Z',
+};
+
+describe('projectsStore and thread references', () => {
+  beforeEach(() => {
+    projectsStore().resetProjects();
+    sessionsStore().sessions = [];
+    sessionsStore().activeSessionId = null;
+    configStore().homeDir = '/home/kimi';
+  });
+
+  afterEach(() => {
+    projectsStore().resetProjects();
+    sessionsStore().sessions = [];
+    sessionsStore().activeSessionId = null;
+    resetClientApi();
+  });
+
+  it('loads projects, details, and applies WS push events live', async () => {
+    const getProject = vi
+      .fn()
+      .mockResolvedValueOnce(SAMPLE_DETAIL)
+      .mockResolvedValueOnce({ ...SAMPLE_DETAIL, instructions: 'Updated instructions' });
+    const listProjects = vi.fn().mockResolvedValue([SAMPLE_SUMMARY]);
+
+    initClientApi(createFakeKimiWebApi({ listProjects, getProject }));
+
+    await projectsStore().loadProjects();
+    await projectsStore().loadProject('proj_1');
+    expect(projectsStore().projects).toHaveLength(1);
+    expect(projectsStore().detailById['proj_1']?.instructions).toBe('Follow rules');
+
+    expect(
+      handleProjectPushEvent({
+        type: 'projectUpdated',
+        projectId: 'proj_1',
+        area: 'instructions',
+        updatedAt: '2026-01-01T02:00:00.000Z',
+      }),
+    ).toBe(true);
+    await vi.waitFor(() => {
+      expect(projectsStore().detailById['proj_1']?.instructions).toBe('Updated instructions');
+    });
+
+    expect(
+      handleProjectPushEvent({
+        type: 'sessionThreadsUpdated',
+        sessionId: 'sess_1',
+        threads: [SAMPLE_THREAD, SAMPLE_THREAD_WAITING],
+      }),
+    ).toBe(true);
+    expect(projectsStore().threadsFor('sess_1')).toHaveLength(2);
+
+    expect(
+      handleProjectPushEvent({
+        type: 'projectUpdated',
+        projectId: 'proj_1',
+        area: 'deleted',
+        updatedAt: '2026-01-01T03:00:00.000Z',
+      }),
+    ).toBe(true);
+    expect(projectsStore().projects).toHaveLength(0);
+    expect(projectsStore().detailById['proj_1']).toBeUndefined();
+  });
+
+  it('sorts thread mention candidates by priority and renders <referenced_threads>', () => {
+    const candidates = threadMentionCandidates([SAMPLE_THREAD, SAMPLE_THREAD_WAITING]);
+    expect(candidates.map((c) => c.id)).toEqual(['thread_db', 'thread_fe']);
+
+    const session: AppSession = {
+      id: 'sess_1',
+      title: 'Coord',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      busy: false,
+      archived: false,
+      cwd: '/repo',
+      model: 'claude-sonnet',
+      usage: {
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheCreationTokens: 0,
+        totalCostUsd: 0,
+        contextTokens: 0,
+        contextLimit: 0,
+        turnCount: 0,
+      },
+      messageCount: 0,
+      workspaceId: 'ws_1',
+      projectId: 'proj_1',
+    };
+    sessionsStore().sessions = [session];
+    sessionsStore().activeSessionId = 'sess_1';
+    projectsStore().setSessionThreads('sess_1', [SAMPLE_THREAD, SAMPLE_THREAD_WAITING]);
+
+    const expanded = withThreadReferences('Check [Frontend UI](kimi-code://threads/thread_fe) please');
+    expect(expanded).toContain('<referenced_threads>');
+    expect(expanded).toContain(
+      '<thread id="thread_fe" title="Frontend UI" status="working" log="/home/kimi/sessions/ws_1/sess_1/agents/thread_fe/wire.jsonl" />',
+    );
+  });
+
+  it('offers and selects thread mentions in useMentionMenu', async () => {
+    const text = ref('@front');
+    const editorRef = ref({
+      selectionStart: 6,
+      setSelectionRange: () => {},
+      focus: () => {},
+    });
+    const inserted: unknown[] = [];
+
+    const menu = useMentionMenu({
+      text,
+      editorRef,
+      searchFiles: () => undefined,
+      threads: () => threadMentionCandidates([SAMPLE_THREAD, SAMPLE_THREAD_WAITING]),
+      insertMention: (entry, range) => inserted.push({ entry, range }),
+    });
+
+    menu.update();
+    await nextTick();
+
+    expect(menu.open.value).toBe(true);
+    expect(menu.items.value[0]).toMatchObject({
+      kind: 'thread',
+      thread: { id: 'thread_fe', title: 'Frontend UI' },
+    });
+
+    menu.select(menu.items.value[0]!);
+    expect(inserted).toEqual([
+      {
+        entry: { kind: 'thread', name: 'Frontend UI', path: 'thread_fe' },
+        range: { start: 0, end: 6 },
+      },
+    ]);
+  });
+});

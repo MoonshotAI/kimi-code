@@ -43,7 +43,23 @@ import type {
   AppPluginCapabilities,
   AppPluginMarketplaceEntry,
   AppPluginSummary,
+  AppProjectDetail,
+  AppProjectFile,
+  AppProjectMemoryDetail,
+  AppProjectMemoryEntry,
+  AppProjectRole,
+  AppProjectSummary,
+  AppProjectThread,
   AppSession,
+  AddProjectFileInput,
+  AttachProjectSessionInput,
+  CreateProjectInput,
+  CreateProjectSessionInput,
+  CreateProjectThreadInput,
+  ProjectSessionActionResult,
+  PutProjectRoleInput,
+  UpdateProjectInput,
+  UpdateProjectThreadInput,
   AppSessionProfileUpdate,
   UpdateSessionInput,
   AppSessionRatingReport,
@@ -166,6 +182,13 @@ import {
   toAppPluginCapabilities,
   toAppPluginMarketplaceEntry,
   toAppPluginSummary,
+  toAppProjectDetail,
+  toAppProjectFile,
+  toAppProjectMemoryDetail,
+  toAppProjectMemoryEntry,
+  toAppProjectRole,
+  toAppProjectSummary,
+  toAppProjectThread,
   toAppProvider,
   toAppQueuedInput,
   toAppSession,
@@ -244,6 +267,16 @@ import type {
   WirePluginCapabilities,
   WirePluginMarketplaceEntry,
   WirePluginSummary,
+  WireListProjectsResponse,
+  WireListSessionThreadsResponse,
+  WireProjectDetail,
+  WireProjectFile,
+  WireProjectMemoryDetail,
+  WireProjectMemoryEntry,
+  WireProjectRole,
+  WireProjectSessionActionResponse,
+  WireProjectSummary,
+  WireProjectThread,
   WirePromptSubmitResult,
   WirePromptSteerResult,
   WireProvider,
@@ -578,6 +611,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     cwd?: string;
     model?: string;
     workspaceId?: string;
+    projectId?: string;
     planMode?: boolean;
     worktree?: AppWorktreeSetupRequest;
   }): Promise<AppSession> {
@@ -585,6 +619,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
       metadata: input.cwd !== undefined ? { cwd: input.cwd } : {},
     };
     if (input.workspaceId !== undefined) body['workspace_id'] = input.workspaceId;
+    if (input.projectId !== undefined) body['project_id'] = input.projectId;
     if (input.title !== undefined) body['title'] = input.title;
     if (input.worktree !== undefined) body['worktree'] = toWireWorktreeSetupRequest(input.worktree);
     const agentConfig: Record<string, unknown> = {};
@@ -2363,6 +2398,290 @@ export class DaemonKimiWebApi implements KimiWebApi {
           ? { maxBytes: opts.maxBytes }
           : undefined,
     );
+  }
+
+  async listProjects(options?: ReadRequestOptions): Promise<AppProjectSummary[]> {
+    const data = await this.http.get<WireListProjectsResponse>('/projects', undefined, options);
+    return data.projects.map(toAppProjectSummary);
+  }
+
+  async createProject(input: CreateProjectInput): Promise<AppProjectDetail> {
+    const body: Record<string, unknown> = { name: input.name };
+    if (input.description !== undefined) body['description'] = input.description;
+    if (input.workspacePath !== undefined) body['workspace_path'] = input.workspacePath;
+    if (input.defaultThreadModel !== undefined) body['default_thread_model'] = input.defaultThreadModel;
+    if (input.defaultThreadThinking !== undefined) body['default_thread_thinking'] = input.defaultThreadThinking;
+    if (input.maxConcurrentThreads !== undefined) body['max_concurrent_threads'] = input.maxConcurrentThreads;
+    if (input.instructions !== undefined) body['instructions'] = input.instructions;
+    const data = await this.http.post<WireProjectDetail>('/projects', body);
+    return toAppProjectDetail(data);
+  }
+
+  async getProject(projectId: string, options?: ReadRequestOptions): Promise<AppProjectDetail> {
+    const data = await this.http.get<WireProjectDetail>(
+      `/projects/${encodeURIComponent(projectId)}`,
+      undefined,
+      options,
+    );
+    return toAppProjectDetail(data);
+  }
+
+  async updateProject(projectId: string, input: UpdateProjectInput): Promise<AppProjectSummary> {
+    const body: Record<string, unknown> = {};
+    if (input.name !== undefined) body['name'] = input.name;
+    if (input.description !== undefined) body['description'] = input.description;
+    if (input.workspacePath !== undefined) body['workspace_path'] = input.workspacePath;
+    if (input.coordinatorSessionId !== undefined) body['coordinator_session_id'] = input.coordinatorSessionId;
+    if (input.defaultThreadModel !== undefined) body['default_thread_model'] = input.defaultThreadModel;
+    if (input.defaultThreadThinking !== undefined) body['default_thread_thinking'] = input.defaultThreadThinking;
+    if (input.maxConcurrentThreads !== undefined) body['max_concurrent_threads'] = input.maxConcurrentThreads;
+    const data = await this.http.patch<WireProjectSummary>(
+      `/projects/${encodeURIComponent(projectId)}`,
+      body,
+    );
+    return toAppProjectSummary(data);
+  }
+
+  async deleteProject(projectId: string): Promise<{ deleted: true; projectId: string }> {
+    const data = await this.http.delete<{ deleted: true; project_id: string }>(
+      `/projects/${encodeURIComponent(projectId)}`,
+    );
+    return { deleted: data.deleted, projectId: data.project_id };
+  }
+
+  async updateProjectInstructions(
+    projectId: string,
+    content: string,
+  ): Promise<{ projectId: string; content: string }> {
+    const data = await this.http.put<{ project_id: string; content: string }>(
+      `/projects/${encodeURIComponent(projectId)}/instructions`,
+      { content },
+    );
+    return { projectId: data.project_id, content: data.content };
+  }
+
+  async getProjectMemory(
+    projectId: string,
+    file: string,
+    options?: ReadRequestOptions,
+  ): Promise<AppProjectMemoryDetail> {
+    const data = await this.http.get<WireProjectMemoryDetail>(
+      `/projects/${encodeURIComponent(projectId)}/memory/${encodeURIComponent(file)}`,
+      undefined,
+      options,
+    );
+    return toAppProjectMemoryDetail(data);
+  }
+
+  async putProjectMemory(
+    projectId: string,
+    file: string,
+    content: string,
+  ): Promise<AppProjectMemoryEntry> {
+    const data = await this.http.put<WireProjectMemoryEntry>(
+      `/projects/${encodeURIComponent(projectId)}/memory/${encodeURIComponent(file)}`,
+      { content },
+    );
+    return toAppProjectMemoryEntry(data);
+  }
+
+  async deleteProjectMemory(projectId: string, file: string): Promise<{ deleted: true; file: string }> {
+    return this.http.delete<{ deleted: true; file: string }>(
+      `/projects/${encodeURIComponent(projectId)}/memory/${encodeURIComponent(file)}`,
+    );
+  }
+
+  async putProjectRole(
+    projectId: string,
+    role: string,
+    input: PutProjectRoleInput,
+  ): Promise<AppProjectRole> {
+    const body: Record<string, unknown> = {};
+    if (input.description !== undefined) body['description'] = input.description;
+    if (input.whenToUse !== undefined) body['when_to_use'] = input.whenToUse;
+    if (input.tools !== undefined) body['tools'] = input.tools;
+    if (input.disallowedTools !== undefined) body['disallowed_tools'] = input.disallowedTools;
+    if (input.model !== undefined) body['model'] = input.model;
+    if (input.thinking !== undefined) body['thinking'] = input.thinking;
+    if (input.prompt !== undefined) body['prompt'] = input.prompt;
+    if (input.raw !== undefined) body['raw'] = input.raw;
+    const data = await this.http.put<WireProjectRole>(
+      `/projects/${encodeURIComponent(projectId)}/roles/${encodeURIComponent(role)}`,
+      body,
+    );
+    return toAppProjectRole(data);
+  }
+
+  async deleteProjectRole(projectId: string, role: string): Promise<{ deleted: true; role: string }> {
+    return this.http.delete<{ deleted: true; role: string }>(
+      `/projects/${encodeURIComponent(projectId)}/roles/${encodeURIComponent(role)}`,
+    );
+  }
+
+  async addProjectFile(projectId: string, input: AddProjectFileInput): Promise<AppProjectFile> {
+    const body =
+      input.kind === 'uploaded'
+        ? {
+            kind: 'uploaded' as const,
+            name: input.name,
+            content: input.content,
+            ...(input.mimeType !== undefined ? { mime_type: input.mimeType } : {}),
+            ...(input.note !== undefined ? { note: input.note } : {}),
+          }
+        : {
+            kind: 'workspace' as const,
+            path: input.path,
+            ...(input.name !== undefined ? { name: input.name } : {}),
+            ...(input.note !== undefined ? { note: input.note } : {}),
+          };
+    const data = await this.http.post<WireProjectFile>(
+      `/projects/${encodeURIComponent(projectId)}/files`,
+      body,
+    );
+    return toAppProjectFile(data);
+  }
+
+  async uploadProjectFile(
+    projectId: string,
+    input: { file: Blob; name?: string; note?: string; signal?: AbortSignal },
+  ): Promise<AppProjectFile> {
+    const form = new FormData();
+    const fileName = input.name ?? (input.file instanceof File ? input.file.name : 'attachment');
+    form.append('file', input.file, fileName);
+    if (input.note !== undefined && input.note.length > 0) {
+      form.append('note', input.note);
+    }
+    const data = await this.http.postForm<WireProjectFile>(
+      `/projects/${encodeURIComponent(projectId)}/files`,
+      form,
+      { signal: input.signal },
+    );
+    return toAppProjectFile(data);
+  }
+
+  async deleteProjectFile(
+    projectId: string,
+    fileId: string,
+  ): Promise<{ deleted: true; fileId: string }> {
+    const data = await this.http.delete<{ deleted: true; file_id: string }>(
+      `/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}`,
+    );
+    return { deleted: data.deleted, fileId: data.file_id };
+  }
+
+  getProjectFileContentUrl(projectId: string, fileId: string): string {
+    return buildRestUrl(
+      this.opts.origin,
+      `/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}/content`,
+    );
+  }
+
+  async downloadProjectFile(
+    projectId: string,
+    fileId: string,
+    opts?: MediaBlobOptions & { maxBytes?: number },
+  ): Promise<Blob> {
+    return this.http.getBlob(
+      `/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}/content`,
+      undefined,
+      opts,
+    );
+  }
+
+  async createProjectSession(
+    projectId: string,
+    input?: CreateProjectSessionInput,
+  ): Promise<ProjectSessionActionResult> {
+    const body: Record<string, unknown> = {};
+    if (input?.title !== undefined) body['title'] = input.title;
+    if (input?.workspaceRoot !== undefined) body['workspace_root'] = input.workspaceRoot;
+    if (input?.setAsPrimary !== undefined) body['set_as_primary'] = input.setAsPrimary;
+    const data = await this.http.post<WireProjectSessionActionResponse>(
+      `/projects/${encodeURIComponent(projectId)}/sessions`,
+      body,
+    );
+    return { project: toAppProjectSummary(data.project), session: toAppSession(data.session) };
+  }
+
+  async attachProjectSession(
+    projectId: string,
+    input: AttachProjectSessionInput,
+  ): Promise<ProjectSessionActionResult> {
+    const body: Record<string, unknown> = { session_id: input.sessionId };
+    if (input.setAsPrimary !== undefined) body['set_as_primary'] = input.setAsPrimary;
+    const data = await this.http.post<WireProjectSessionActionResponse>(
+      `/projects/${encodeURIComponent(projectId)}/sessions:attach`,
+      body,
+    );
+    return { project: toAppProjectSummary(data.project), session: toAppSession(data.session) };
+  }
+
+  async listSessionThreads(
+    sessionId: string,
+    options?: ReadRequestOptions,
+  ): Promise<AppProjectThread[]> {
+    const data = await this.http.get<WireListSessionThreadsResponse>(
+      `/sessions/${encodeURIComponent(sessionId)}/threads`,
+      undefined,
+      options,
+    );
+    return data.threads.map(toAppProjectThread);
+  }
+
+  async createSessionThread(
+    sessionId: string,
+    input: CreateProjectThreadInput,
+  ): Promise<AppProjectThread> {
+    const body: Record<string, unknown> = {
+      title: input.title,
+      brief: input.brief,
+    };
+    if (input.model !== undefined) body['model'] = input.model;
+    if (input.thinking !== undefined) body['thinking'] = input.thinking;
+    if (input.role !== undefined) body['role'] = input.role;
+    if (input.rolePrompt !== undefined) body['role_prompt'] = input.rolePrompt;
+    if (input.readOnly !== undefined) body['read_only'] = input.readOnly;
+    if (input.disallowedTools !== undefined) body['disallowed_tools'] = input.disallowedTools;
+    if (input.autoStart !== undefined) body['auto_start'] = input.autoStart;
+    const data = await this.http.post<WireProjectThread>(
+      `/sessions/${encodeURIComponent(sessionId)}/threads`,
+      body,
+    );
+    return toAppProjectThread(data);
+  }
+
+  async updateSessionThread(
+    sessionId: string,
+    threadId: string,
+    input: UpdateProjectThreadInput,
+  ): Promise<AppProjectThread> {
+    const body: Record<string, unknown> = {};
+    if (input.title !== undefined) body['title'] = input.title;
+    if (input.model !== undefined) body['model'] = input.model;
+    if (input.thinking !== undefined) body['thinking'] = input.thinking;
+    if (input.rolePrompt !== undefined) body['role_prompt'] = input.rolePrompt;
+    if (input.readOnly !== undefined) body['read_only'] = input.readOnly;
+    if (input.disallowedTools !== undefined) body['disallowed_tools'] = input.disallowedTools;
+    if (input.status !== undefined) body['status'] = input.status;
+    if (input.statusNote !== undefined) body['status_note'] = input.statusNote;
+    if (input.action !== undefined) body['action'] = input.action;
+    if (input.markDone !== undefined) body['mark_done'] = input.markDone;
+    if (input.reason !== undefined) body['reason'] = input.reason;
+    const data = await this.http.patch<WireProjectThread>(
+      `/sessions/${encodeURIComponent(sessionId)}/threads/${encodeURIComponent(threadId)}`,
+      body,
+    );
+    return toAppProjectThread(data);
+  }
+
+  async deleteSessionThread(
+    sessionId: string,
+    threadId: string,
+  ): Promise<{ deleted: true; threadId: string }> {
+    const data = await this.http.delete<{ deleted: true; thread_id: string }>(
+      `/sessions/${encodeURIComponent(sessionId)}/threads/${encodeURIComponent(threadId)}`,
+    );
+    return { deleted: data.deleted, threadId: data.thread_id };
   }
 
   connectEvents(handlers: KimiEventHandlers): KimiEventConnection {

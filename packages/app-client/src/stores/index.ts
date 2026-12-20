@@ -35,3 +35,4 @@ export { useWorktreesStore, worktreesStore, type WorktreeRemovalItem, type Workt
 export { usePinnedOrderStore, pinnedOrderStore } from './pinnedOrder';
 export { useUiPreferencesStore, uiPreferencesStore } from './uiPreferences';
 export { useCliSessionImportStore, cliSessionImportStore } from './cliSessionImport';
+export { useProjectsStore, projectsStore, handleProjectPushEvent } from './projects';

@@ -151,6 +151,12 @@ export type ResolveOpenSessionLink = () => OpenSessionLink | undefined;
 
 export const OpenSessionLinkKey: InjectionKey<ResolveOpenSessionLink> = Symbol('openSessionLink');
 
+export type OpenThreadLink = (threadId: string) => void;
+
+export type ResolveOpenThreadLink = () => OpenThreadLink | undefined;
+
+export const OpenThreadLinkKey: InjectionKey<ResolveOpenThreadLink> = Symbol('openThreadLink');
+
 export type OpenHtmlFileInPanel = (target: FileLinkTarget) => void;
 
 export type ResolveOpenHtmlFileInPanel = () => OpenHtmlFileInPanel | undefined;

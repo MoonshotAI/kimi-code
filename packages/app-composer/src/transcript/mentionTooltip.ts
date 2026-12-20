@@ -754,7 +754,7 @@ export function startMentionTooltip(host: MentionTooltipHost): () => void {
       if (attrs !== null) return linkCardFor(pill, attrs);
     }
     const mention = pillMention(pill);
-    if (mention.kind === 'session') return buildMentionSkillTooltip({ name: mention.name, description: '' });
+    if (mention.kind === 'session' || mention.kind === 'thread') return buildMentionSkillTooltip({ name: mention.name, description: '' });
     if (mention.kind === 'skill') {
       const skill = host.resolveSkill?.(mention.name, mention.path || undefined);
       if (!skill?.path || !host.openPath) {

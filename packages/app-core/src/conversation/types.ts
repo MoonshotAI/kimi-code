@@ -86,6 +86,13 @@ export type ConversationOrigin =
     }
   | { readonly kind: 'hook'; readonly hook_event: string }
   | { readonly kind: 'goal' }
+  | {
+      readonly kind: 'project_message';
+      readonly from_agent_id: string;
+      readonly from_label?: string;
+      readonly summary?: string;
+      readonly delivery?: 'turn' | 'steer';
+    }
   | { readonly kind: 'retry' }
   | { readonly kind: 'system' };
 

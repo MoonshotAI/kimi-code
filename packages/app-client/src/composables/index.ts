@@ -74,3 +74,4 @@ export * from './useMainConversation';
 export * from './useWorktreeManageDialogs';
 export * from './useCliSessionImportNotice';
 export * from './useCliSessionImportActions';
+export * from './useProject';

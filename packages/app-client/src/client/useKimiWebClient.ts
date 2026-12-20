@@ -19,9 +19,8 @@ import {
   type ManagedWorkspaceTarget,
   type SessionWorktreeRetryInput,
 } from '@moonshot-ai/app-core/api';
-import {
-  type WorkspaceSortMode,
-} from '@moonshot-ai/app-core/lib';
+import type { WorkspaceSortMode } from '@moonshot-ai/app-core/lib';
+import { handleProjectPushEvent } from '../stores/projects';
 import type { ConnectIssue } from '@moonshot-ai/app-core/lib';
 import { notifyPluginsShelfEvent, openArchivedSettings, openModelPicker, track } from '../contracts';
 import { isDesktop, logWarn, workspaceRootKey } from '@moonshot-ai/app-core/lib';
@@ -820,6 +819,7 @@ function applyHostAccountEvent(hostId: string, event: AppEvent): boolean {
 
 function createOnEventHandler(): KimiEventHandlers['onEvent'] {
   return (appEvent, meta) => {
+    if (handleProjectPushEvent(appEvent)) return;
     if (appEvent.type === 'uiPreferencesChanged') {
       if (meta.hostId === undefined) uiPreferencesStore().applyServerEvent(appEvent.revision, appEvent.changed);
       return;

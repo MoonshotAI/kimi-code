@@ -32,6 +32,7 @@ import type {
   fsPullRequestSchema,
   fsPullRequestStatusSchema,
   getProviderResponseSchema,
+  getProjectMemoryResponseSchema,
   gitBranchSchema,
   goalEventMessageSchema,
   goalStateSchema,
@@ -44,6 +45,8 @@ import type {
   importCustomRegistryResponseSchema,
   inspectWorktreesResponseSchema,
   interactionEventMessageSchema,
+  listProjectsResponseSchema,
+  listSessionThreadsResponseSchema,
   listSessionsFlatResponseSchema,
   listSessionsGroupedResponseSchema,
   listWorkspacesResponseSchema,
@@ -70,6 +73,15 @@ import type {
   pluginMcpServerInfoSchema,
   pluginSkillInfoSchema,
   pluginSummarySchema,
+  projectChangeAreaSchema,
+  projectDetailSchema,
+  projectFileSchema,
+  projectMemoryEntrySchema,
+  projectOutputSchema,
+  projectRoleSchema,
+  projectSessionActionResponseSchema,
+  projectSummarySchema,
+  projectThreadSchema,
   promptSkillActivationSchema,
   promptSteerResultSchema,
   promptSubmissionSchema,
@@ -394,5 +406,23 @@ export type WireMcpAuthBeginResult = z.infer<typeof mcpServerAuthBeginResultSche
 export type WireSessionCancelResult = z.infer<typeof sessionCancelResponseSchema>;
 
 export type WireArchiveResult = z.infer<typeof archiveSessionResponseSchema>;
+
+export type WireProjectFile = z.infer<typeof projectFileSchema>;
+export type WireProjectOutput = z.infer<typeof projectOutputSchema>;
+export type WireProjectMemoryEntry = z.infer<typeof projectMemoryEntrySchema>;
+export type WireProjectMemoryDetail = z.infer<typeof getProjectMemoryResponseSchema>;
+export type WireProjectRole = z.infer<typeof projectRoleSchema>;
+export type WireProjectSummary = z.infer<typeof projectSummarySchema>;
+export type WireProjectDetail = z.infer<typeof projectDetailSchema>;
+export type WireProjectChangeArea = z.infer<typeof projectChangeAreaSchema>;
+export type WireListProjectsResponse = z.infer<typeof listProjectsResponseSchema>;
+export type WireProjectSessionActionResponse = Omit<
+  z.infer<typeof projectSessionActionResponseSchema>,
+  'session'
+> & {
+  session: WireSession;
+};
+export type WireProjectThread = z.infer<typeof projectThreadSchema>;
+export type WireListSessionThreadsResponse = z.infer<typeof listSessionThreadsResponseSchema>;
 
 export type WireEvent = z.infer<typeof pushEventSchema> | { type: string; event_created_at: string };

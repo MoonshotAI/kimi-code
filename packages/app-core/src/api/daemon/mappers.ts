@@ -17,6 +17,15 @@ import type {
   AppPluginMcpServerInfo,
   AppPluginSkillInfo,
   AppPluginSummary,
+  AppProjectChangeArea,
+  AppProjectDetail,
+  AppProjectFile,
+  AppProjectMemoryDetail,
+  AppProjectMemoryEntry,
+  AppProjectOutput,
+  AppProjectRole,
+  AppProjectSummary,
+  AppProjectThread,
   AppProvider,
   AppQueuedInput,
   FsEntry,
@@ -67,6 +76,14 @@ import type {
   WirePluginMcpServerInfo,
   WirePluginSkillInfo,
   WirePluginSummary,
+  WireProjectDetail,
+  WireProjectFile,
+  WireProjectMemoryDetail,
+  WireProjectMemoryEntry,
+  WireProjectOutput,
+  WireProjectRole,
+  WireProjectSummary,
+  WireProjectThread,
   WireTaskState,
   WireFsEntry,
   WireImageSource,
@@ -142,6 +159,7 @@ export function toAppSession(wire: WireSession): AppSession {
     },
     messageCount: 0,
     workspaceId: wire.workspace_id && wire.workspace_id.length > 0 ? wire.workspace_id : undefined,
+    ...(wire.project_id !== undefined && wire.project_id.length > 0 ? { projectId: wire.project_id } : {}),
     parentSessionId:
       typeof wire.metadata?.['parent_session_id'] === 'string'
         ? wire.metadata['parent_session_id']
@@ -509,6 +527,7 @@ function toAppQuestionOption(wire: WireQuestionOption): QuestionOption {
     id: wire.id,
     label: wire.label,
     description: wire.description,
+    ...(wire.recommended === undefined ? {} : { recommended: wire.recommended }),
   };
 }
 
@@ -954,6 +973,27 @@ export function toAppEvent(wire: WireEvent): AppEvent {
       return { type: 'uiPreferencesChanged', revision: event.revision, changed: event.changed as Record<string, unknown> };
     }
 
+    case 'project.updated':
+      if (typeof w.project_id === 'string' && typeof w.area === 'string' && typeof w.updated_at === 'string') {
+        return {
+          type: 'projectUpdated',
+          projectId: w.project_id,
+          area: w.area as AppProjectChangeArea,
+          updatedAt: w.updated_at,
+        };
+      }
+      return { type: 'unknown', raw: wire };
+
+    case 'session.threads.updated':
+      if (typeof w.session_id === 'string' && Array.isArray(w.threads)) {
+        return {
+          type: 'sessionThreadsUpdated',
+          sessionId: w.session_id,
+          threads: w.threads.map((thread: WireProjectThread) => toAppProjectThread(thread)),
+        };
+      }
+      return { type: 'unknown', raw: wire };
+
     default:
       return { type: 'unknown', raw: wire };
   }
@@ -1087,6 +1127,132 @@ function isPlainAutoReview(raw: unknown): AppConfig['autoReview'] {
   };
 }
 
+export function toAppProjectFile(wire: WireProjectFile): AppProjectFile {
+  return {
+    id: wire.id,
+    kind: wire.kind,
+    name: wire.name,
+    path: wire.path,
+    ...(wire.size === undefined ? {} : { size: wire.size }),
+    ...(wire.mime_type === undefined ? {} : { mimeType: wire.mime_type }),
+    ...(wire.note === undefined ? {} : { note: wire.note }),
+    createdAt: wire.created_at,
+    updatedAt: wire.updated_at,
+  };
+}
+
+export function toAppProjectOutput(wire: WireProjectOutput): AppProjectOutput {
+  return {
+    id: wire.id,
+    name: wire.name,
+    path: wire.path,
+    size: wire.size,
+    ...(wire.mime_type === undefined ? {} : { mimeType: wire.mime_type }),
+    updatedAt: wire.updated_at,
+  };
+}
+
+export function toAppProjectMemoryEntry(wire: WireProjectMemoryEntry): AppProjectMemoryEntry {
+  return {
+    file: wire.file,
+    isIndex: wire.is_index,
+    size: wire.size,
+    updatedAt: wire.updated_at,
+    ...(wire.content === undefined ? {} : { content: wire.content }),
+  };
+}
+
+export function toAppProjectMemoryDetail(wire: WireProjectMemoryDetail): AppProjectMemoryDetail {
+  return {
+    file: wire.file,
+    content: wire.content,
+    isIndex: wire.is_index,
+    updatedAt: wire.updated_at,
+  };
+}
+
+export function toAppProjectRole(wire: WireProjectRole): AppProjectRole {
+  return {
+    name: wire.name,
+    file: wire.file,
+    description: wire.description,
+    ...(wire.when_to_use === undefined ? {} : { whenToUse: wire.when_to_use }),
+    ...(wire.tools === undefined ? {} : { tools: [...wire.tools] }),
+    ...(wire.disallowed_tools === undefined ? {} : { disallowedTools: [...wire.disallowed_tools] }),
+    ...(wire.model === undefined ? {} : { model: wire.model }),
+    ...(wire.thinking === undefined ? {} : { thinking: wire.thinking }),
+    prompt: wire.prompt,
+    raw: wire.raw,
+    updatedAt: wire.updated_at,
+  };
+}
+
+export function toAppProjectSummary(wire: WireProjectSummary): AppProjectSummary {
+  return {
+    id: wire.id,
+    name: wire.name,
+    description: wire.description,
+    ...(wire.workspace_path === undefined ? {} : { workspacePath: wire.workspace_path }),
+    ...(wire.coordinator_session_id === undefined ? {} : { coordinatorSessionId: wire.coordinator_session_id }),
+    ...(wire.default_thread_model === undefined ? {} : { defaultThreadModel: wire.default_thread_model }),
+    ...(wire.default_thread_thinking === undefined ? {} : { defaultThreadThinking: wire.default_thread_thinking }),
+    ...(wire.max_concurrent_threads === undefined ? {} : { maxConcurrentThreads: wire.max_concurrent_threads }),
+    files: wire.files.map(toAppProjectFile),
+    createdAt: wire.created_at,
+    updatedAt: wire.updated_at,
+  };
+}
+
+export function toAppProjectDetail(wire: WireProjectDetail): AppProjectDetail {
+  return {
+    ...toAppProjectSummary(wire),
+    instructions: wire.instructions,
+    memory: wire.memory.map(toAppProjectMemoryEntry),
+    outputs: wire.outputs.map(toAppProjectOutput),
+    roles: wire.roles.map(toAppProjectRole),
+    paths: {
+      rootDir: wire.paths.root_dir,
+      filesDir: wire.paths.files_dir,
+      memoryDir: wire.paths.memory_dir,
+      outputsDir: wire.paths.outputs_dir,
+      rolesDir: wire.paths.roles_dir,
+    },
+  };
+}
+
+export function toAppProjectThread(wire: WireProjectThread): AppProjectThread {
+  return {
+    id: wire.id,
+    title: wire.title,
+    brief: wire.brief,
+    ...(wire.role === undefined ? {} : { role: wire.role }),
+    ...(wire.role_prompt === undefined ? {} : { rolePrompt: wire.role_prompt }),
+    ...(wire.read_only === undefined ? {} : { readOnly: wire.read_only }),
+    ...(wire.disallowed_tools === undefined ? {} : { disallowedTools: [...wire.disallowed_tools] }),
+    status: wire.status,
+    ...(wire.status_note === undefined ? {} : { statusNote: wire.status_note }),
+    ...(wire.last_summary === undefined ? {} : { lastSummary: wire.last_summary }),
+    ...(wire.turn_progress === undefined
+      ? {}
+      : { turnProgress: wire.turn_progress.map((item) => ({ content: item.content, status: item.status })) }),
+    ...(wire.wrap_up === undefined
+      ? {}
+      : {
+          wrapUp: {
+            recap: wire.wrap_up.recap,
+            ...(wire.wrap_up.ask === undefined ? {} : { ask: wire.wrap_up.ask }),
+            updatedAt: wire.wrap_up.updated_at,
+          },
+        }),
+    ...(wire.model === undefined ? {} : { model: wire.model }),
+    ...(wire.thinking === undefined ? {} : { thinking: wire.thinking }),
+    createdAt: wire.created_at,
+    updatedAt: wire.updated_at,
+  };
+}
+
 export function wireEventSessionId(wire: WireEvent): string {
-  return 'session' in wire ? (wire.session as WireSession).id : '__global__';
+  if ('session' in wire) return (wire.session as WireSession).id;
+  if ('session_id' in wire && typeof wire.session_id === 'string') return wire.session_id;
+  return '__global__';
 }

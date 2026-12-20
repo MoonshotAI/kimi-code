@@ -1,0 +1,383 @@
+import { ref } from 'vue';
+import { defineStore } from 'pinia';
+import type {
+  AddProjectFileInput,
+  AppEvent,
+  AppProjectChangeArea,
+  AppProjectDetail,
+  AppProjectFile,
+  AppProjectMemoryDetail,
+  AppProjectMemoryEntry,
+  AppProjectRole,
+  AppProjectSummary,
+  AppProjectThread,
+  AttachProjectSessionInput,
+  CreateProjectInput,
+  CreateProjectSessionInput,
+  CreateProjectThreadInput,
+  ProjectSessionActionResult,
+  PutProjectRoleInput,
+  UpdateProjectInput,
+  UpdateProjectThreadInput,
+} from '@moonshot-ai/app-core/api';
+import { getClientApi } from '../client/api';
+import { clientPinia } from './pinia';
+
+export const useProjectsStore = defineStore('kimi.projects', () => {
+  const projects = ref<AppProjectSummary[]>([]);
+  const listLoaded = ref(false);
+  const listLoading = ref(false);
+  const detailById = ref<Record<string, AppProjectDetail>>({});
+  const detailLoadingById = ref<Record<string, boolean>>({});
+  const threadsBySession = ref<Record<string, AppProjectThread[]>>({});
+  const threadsLoadingBySession = ref<Record<string, boolean>>({});
+
+  let listRefreshInFlight: Promise<AppProjectSummary[]> | null = null;
+  const detailInFlight = new Map<string, Promise<AppProjectDetail | null>>();
+  const threadsInFlight = new Map<string, Promise<AppProjectThread[]>>();
+
+  function upsertSummary(summary: AppProjectSummary): void {
+    const idx = projects.value.findIndex((item) => item.id === summary.id);
+    if (idx === -1) {
+      projects.value = [summary, ...projects.value];
+    } else {
+      const next = [...projects.value];
+      next[idx] = summary;
+      projects.value = next;
+    }
+    const existingDetail = detailById.value[summary.id];
+    if (existingDetail !== undefined) {
+      detailById.value = {
+        ...detailById.value,
+        [summary.id]: { ...existingDetail, ...summary },
+      };
+    }
+  }
+
+  function setDetail(detail: AppProjectDetail): void {
+    detailById.value = {
+      ...detailById.value,
+      [detail.id]: detail,
+    };
+    const { instructions: _i, memory: _m, outputs: _o, roles: _r, paths: _p, ...summary } = detail;
+    upsertSummary(summary);
+  }
+
+  async function loadProjects(options?: { background?: boolean }): Promise<AppProjectSummary[]> {
+    if (listRefreshInFlight !== null) return listRefreshInFlight;
+    if (!options?.background) listLoading.value = true;
+    const task = getClientApi()
+      .listProjects({ background: options?.background })
+      .then((list) => {
+        projects.value = list;
+        listLoaded.value = true;
+        return list;
+      })
+      .finally(() => {
+        listLoading.value = false;
+        if (listRefreshInFlight === task) listRefreshInFlight = null;
+      });
+    listRefreshInFlight = task;
+    return task;
+  }
+
+  async function loadProject(
+    projectId: string,
+    options?: { background?: boolean },
+  ): Promise<AppProjectDetail | null> {
+    const pending = detailInFlight.get(projectId);
+    if (pending !== undefined) return pending;
+    if (!options?.background) {
+      detailLoadingById.value = { ...detailLoadingById.value, [projectId]: true };
+    }
+    const task = getClientApi()
+      .getProject(projectId, { background: options?.background })
+      .then((detail) => {
+        setDetail(detail);
+        return detail;
+      })
+      .catch(() => null)
+      .finally(() => {
+        const next = { ...detailLoadingById.value };
+        delete next[projectId];
+        detailLoadingById.value = next;
+        if (detailInFlight.get(projectId) === task) detailInFlight.delete(projectId);
+      });
+    detailInFlight.set(projectId, task);
+    return task;
+  }
+
+  async function createProject(input: CreateProjectInput): Promise<AppProjectDetail> {
+    const created = await getClientApi().createProject(input);
+    setDetail(created);
+    return created;
+  }
+
+  async function updateProject(
+    projectId: string,
+    input: UpdateProjectInput,
+  ): Promise<AppProjectSummary> {
+    const updated = await getClientApi().updateProject(projectId, input);
+    upsertSummary(updated);
+    return updated;
+  }
+
+  async function deleteProject(projectId: string): Promise<void> {
+    await getClientApi().deleteProject(projectId);
+    removeProjectLocal(projectId);
+  }
+
+  function removeProjectLocal(projectId: string): void {
+    projects.value = projects.value.filter((item) => item.id !== projectId);
+    if (detailById.value[projectId] !== undefined) {
+      const next = { ...detailById.value };
+      delete next[projectId];
+      detailById.value = next;
+    }
+  }
+
+  async function updateInstructions(projectId: string, content: string): Promise<void> {
+    await getClientApi().updateProjectInstructions(projectId, content);
+    const existing = detailById.value[projectId];
+    if (existing !== undefined) {
+      detailById.value = {
+        ...detailById.value,
+        [projectId]: { ...existing, instructions: content },
+      };
+    }
+  }
+
+  async function readMemory(projectId: string, file: string): Promise<AppProjectMemoryDetail> {
+    return getClientApi().getProjectMemory(projectId, file);
+  }
+
+  async function writeMemory(
+    projectId: string,
+    file: string,
+    content: string,
+  ): Promise<AppProjectMemoryEntry> {
+    const saved = await getClientApi().putProjectMemory(projectId, file, content);
+    void loadProject(projectId, { background: true });
+    return saved;
+  }
+
+  async function deleteMemory(projectId: string, file: string): Promise<void> {
+    await getClientApi().deleteProjectMemory(projectId, file);
+    void loadProject(projectId, { background: true });
+  }
+
+  async function putRole(
+    projectId: string,
+    role: string,
+    input: PutProjectRoleInput,
+  ): Promise<AppProjectRole> {
+    const saved = await getClientApi().putProjectRole(projectId, role, input);
+    void loadProject(projectId, { background: true });
+    return saved;
+  }
+
+  async function deleteRole(projectId: string, role: string): Promise<void> {
+    await getClientApi().deleteProjectRole(projectId, role);
+    void loadProject(projectId, { background: true });
+  }
+
+  async function addFile(projectId: string, input: AddProjectFileInput): Promise<AppProjectFile> {
+    const added = await getClientApi().addProjectFile(projectId, input);
+    void loadProject(projectId, { background: true });
+    return added;
+  }
+
+  async function uploadFile(
+    projectId: string,
+    input: { file: Blob; name?: string; note?: string; signal?: AbortSignal },
+  ): Promise<AppProjectFile> {
+    const uploaded = await getClientApi().uploadProjectFile(projectId, input);
+    void loadProject(projectId, { background: true });
+    return uploaded;
+  }
+
+  async function deleteFile(projectId: string, fileId: string): Promise<void> {
+    await getClientApi().deleteProjectFile(projectId, fileId);
+    void loadProject(projectId, { background: true });
+  }
+
+  async function createProjectSession(
+    projectId: string,
+    input?: CreateProjectSessionInput,
+  ): Promise<ProjectSessionActionResult> {
+    const result = await getClientApi().createProjectSession(projectId, input);
+    upsertSummary(result.project);
+    return result;
+  }
+
+  async function attachProjectSession(
+    projectId: string,
+    input: AttachProjectSessionInput,
+  ): Promise<ProjectSessionActionResult> {
+    const result = await getClientApi().attachProjectSession(projectId, input);
+    upsertSummary(result.project);
+    return result;
+  }
+
+  function threadsFor(sessionId: string | undefined): readonly AppProjectThread[] {
+    if (!sessionId) return [];
+    return threadsBySession.value[sessionId] ?? [];
+  }
+
+  function setSessionThreads(sessionId: string, threads: AppProjectThread[]): void {
+    threadsBySession.value = {
+      ...threadsBySession.value,
+      [sessionId]: threads,
+    };
+  }
+
+  async function loadSessionThreads(
+    sessionId: string,
+    options?: { background?: boolean },
+  ): Promise<AppProjectThread[]> {
+    const pending = threadsInFlight.get(sessionId);
+    if (pending !== undefined) return pending;
+    if (!options?.background) {
+      threadsLoadingBySession.value = { ...threadsLoadingBySession.value, [sessionId]: true };
+    }
+    const task = getClientApi()
+      .listSessionThreads(sessionId, { background: options?.background })
+      .then((threads) => {
+        setSessionThreads(sessionId, threads);
+        return threads;
+      })
+      .catch(() => threadsBySession.value[sessionId] ?? [])
+      .finally(() => {
+        const next = { ...threadsLoadingBySession.value };
+        delete next[sessionId];
+        threadsLoadingBySession.value = next;
+        if (threadsInFlight.get(sessionId) === task) threadsInFlight.delete(sessionId);
+      });
+    threadsInFlight.set(sessionId, task);
+    return task;
+  }
+
+  async function createThread(
+    sessionId: string,
+    input: CreateProjectThreadInput,
+  ): Promise<AppProjectThread> {
+    const created = await getClientApi().createSessionThread(sessionId, input);
+    const existing = threadsBySession.value[sessionId] ?? [];
+    if (!existing.some((t) => t.id === created.id)) {
+      setSessionThreads(sessionId, [...existing, created]);
+    }
+    return created;
+  }
+
+  async function updateThread(
+    sessionId: string,
+    threadId: string,
+    input: UpdateProjectThreadInput,
+  ): Promise<AppProjectThread> {
+    const updated = await getClientApi().updateSessionThread(sessionId, threadId, input);
+    const existing = threadsBySession.value[sessionId] ?? [];
+    const idx = existing.findIndex((t) => t.id === updated.id);
+    if (idx === -1) {
+      setSessionThreads(sessionId, [...existing, updated]);
+    } else {
+      const next = [...existing];
+      next[idx] = updated;
+      setSessionThreads(sessionId, next);
+    }
+    return updated;
+  }
+
+  async function deleteThread(sessionId: string, threadId: string): Promise<void> {
+    await getClientApi().deleteSessionThread(sessionId, threadId);
+    const existing = threadsBySession.value[sessionId] ?? [];
+    setSessionThreads(
+      sessionId,
+      existing.filter((t) => t.id !== threadId),
+    );
+  }
+
+  function applyProjectUpdated(projectId: string, area: AppProjectChangeArea): void {
+    if (area === 'deleted') {
+      removeProjectLocal(projectId);
+      return;
+    }
+    if (listLoaded.value) {
+      void loadProjects({ background: true });
+    }
+    if (detailById.value[projectId] !== undefined) {
+      void loadProject(projectId, { background: true });
+    }
+  }
+
+  function $resetSession(sessionId: string): void {
+    if (threadsBySession.value[sessionId] !== undefined) {
+      const next = { ...threadsBySession.value };
+      delete next[sessionId];
+      threadsBySession.value = next;
+    }
+  }
+
+  function resetProjects(): void {
+    projects.value = [];
+    listLoaded.value = false;
+    listLoading.value = false;
+    detailById.value = {};
+    detailLoadingById.value = {};
+    threadsBySession.value = {};
+    threadsLoadingBySession.value = {};
+    listRefreshInFlight = null;
+    detailInFlight.clear();
+    threadsInFlight.clear();
+  }
+
+  return {
+    projects,
+    listLoaded,
+    listLoading,
+    detailById,
+    detailLoadingById,
+    threadsBySession,
+    threadsLoadingBySession,
+    loadProjects,
+    loadProject,
+    createProject,
+    updateProject,
+    deleteProject,
+    updateInstructions,
+    readMemory,
+    writeMemory,
+    deleteMemory,
+    putRole,
+    deleteRole,
+    addFile,
+    uploadFile,
+    deleteFile,
+    createProjectSession,
+    attachProjectSession,
+    threadsFor,
+    setSessionThreads,
+    loadSessionThreads,
+    createThread,
+    updateThread,
+    deleteThread,
+    applyProjectUpdated,
+    $resetSession,
+    resetProjects,
+  };
+});
+
+export function projectsStore() {
+  return useProjectsStore(clientPinia);
+}
+
+export function handleProjectPushEvent(event: AppEvent): boolean {
+  if (event.type === 'projectUpdated') {
+    projectsStore().applyProjectUpdated(event.projectId, event.area);
+    return true;
+  }
+  if (event.type === 'sessionThreadsUpdated') {
+    projectsStore().setSessionThreads(event.sessionId, event.threads);
+    return true;
+  }
+  return false;
+}
