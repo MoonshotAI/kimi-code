@@ -9,7 +9,7 @@ import { accept, census, jobName, prior, unitLogs } from './test-infra/receipts/
 import { orderedRuns, partition, testList } from './test-infra/receipts/e2e.mjs';
 import { batches } from './test-infra/receipts/execute.mjs';
 import { readE2E, readLog, reconcile, shardIssues } from './test-infra/receipts/ledger.mjs';
-import { checkWorker, firstUnits, outstanding, readPriorityRun, workers, workflowGaps } from './test-infra/receipts/observe.mjs';
+import { checkWorker, firstUnits, missingStarts, outstanding, readPriorityRun, workers, workflowGaps, workflowValue } from './test-infra/receipts/observe.mjs';
 
 import { fixtureChains, imports } from './test-infra/receipts/changes.mjs';
 import { digest, verify } from './test-infra/receipts/inventory.mjs';
@@ -111,6 +111,23 @@ const normal = stage => [
 ];
 const all = () => ['A', 'B', 'C'].flatMap(normal);
 const active = queue([file, 'tests/e2e/' + target]);
+
+await test('emits bare scope names for job conditions, JSON matrices, and notices a planned replay with no allocated worker', () => {
+  assert.equal(workflowValue('priority'), 'priority');
+  assert.equal(workflowValue('complete'), 'complete');
+  assert.equal(workflowValue(true), 'true');
+  assert.equal(workflowValue([]), '[]');
+  assert.equal(workflowValue([{ stage: 'B' }]), '[{"stage":"B"}]');
+  assert.throws(() => workflowValue('other\nscope=complete'));
+  const first = [{ stage: 'A' }, { stage: 'B' }];
+  const w = { kind: 'Test receipts', event: 'pull_request', jobs: [
+    { name: 'Account for old tests (optional)', assigned: true }, { name: 'complete', assigned: false },
+  ] };
+  assert.deepEqual(missingStarts([w], []), []);
+  assert.deepEqual(missingStarts([w], first), ['priority-A:not-started', 'priority-B:not-started']);
+  w.jobs.push({ name: 'complete / B units-1 (optional)', assigned: true });
+  assert.deepEqual(missingStarts([w], first), ['priority-A:not-started']);
+});
 
 await test('automatically recovers only priority units and keeps all pending native shards available on request', () => {
   const reports = e2e.map(r => ({ platform: r.os, projects: [r.project], source: 'e2e-results-' + r.os }));

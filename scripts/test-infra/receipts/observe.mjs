@@ -11,7 +11,12 @@ import { prepare } from './queue.mjs';
 const hosts = { linux: 'ubuntu-latest', win32: 'windows-latest', darwin: 'macos-15' };
 const key = (...parts) => JSON.stringify(parts);
 const save = (path, value) => writeFileSync(path, JSON.stringify(value) + '\n');
-const output = (name, value) => appendFileSync(process.env.GITHUB_OUTPUT, name + '=' + JSON.stringify(value) + '\n');
+export function workflowValue(value) {
+  if (typeof value !== 'string') return JSON.stringify(value);
+  if (!['priority', 'complete'].includes(value)) throw new Error('Unknown replay scope');
+  return value;
+}
+const output = (name, value) => appendFileSync(process.env.GITHUB_OUTPUT, name + '=' + workflowValue(value) + '\n');
 
 export function workflowGaps(runs) {
   return ['CI', 'E2E'].flatMap(kind => {
@@ -100,6 +105,12 @@ export function firstUnits(todo, receipts) {
   });
 }
 
+export function missingStarts(runs, first) {
+  const jobs = runs.filter(w => w.kind === preview && w.event === 'pull_request').flatMap(w => w.jobs);
+  return first.filter(({ stage }) => !jobs.some(job => job.assigned && job.name.startsWith('complete / ' + stage + ' units-')))
+    .map(({ stage }) => 'priority-' + stage + ':not-started');
+}
+
 export function inspect(event, dir) {
   const runs = [];
   const faults = [];
@@ -123,8 +134,7 @@ export function inspect(event, dir) {
   output('rebuild', !existsSync(join(dir, 'parent.json')));
 }
 
-function report(dir, index, queue, receipts, faults) {
-  const audit = reconcile(index, queue, receipts, faults);
+function report(dir, queue, audit) {
   save(join(dir, 'audit.json'), audit);
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary(queue, audit));
   return audit;
@@ -159,10 +169,19 @@ export function observe(event, dir, priorityOnly = false) {
   for (const w of runs.filter(row => row.kind === preview && String(row.id) !== process.env.GITHUB_RUN_ID)) {
     receipts.push(...readPriorityRun(w, queue, faults));
   }
-  const audit = report(dir, index, queue, receipts, faults);
+  const audit = reconcile(index, queue, receipts, faults);
   if (!audit.reuseE2E) delete builds.B;
   const pending = outstanding(index, queue, audit, receipts);
-  const todo = priorityOnly ? firstUnits(pending, receipts) : pending;
+  const first = firstUnits(pending, receipts);
+  const absent = priorityOnly ? [] : missingStarts(runs, first);
+  if (absent.length) {
+    faults.push(...absent);
+    audit.faults.push(...absent);
+    audit.status = 'review';
+  }
+  report(dir, queue, audit);
+  if (absent.length) appendFileSync(process.env.GITHUB_STEP_SUMMARY, '\n首批有待测旧单测，但未找到对应的已分配作业。' + absent.join('、') + '\n');
+  const todo = priorityOnly ? first : pending;
   const matrix = workers(todo, event, builds);
   matrix.scope = priorityOnly ? 'priority' : 'complete';
   if (priorityOnly && matrix.tests.some(t => !t.shard || t.runner !== hosts.linux)) throw new Error('Unexpected preview worker');
@@ -278,7 +297,7 @@ export function combine(dir, raw) {
       faults.push(task.stage + '/' + task.source + ':missing-or-corrupt');
     }
   }
-  return report(dir, index, queue, receipts, faults);
+  return report(dir, queue, reconcile(index, queue, receipts, faults));
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
