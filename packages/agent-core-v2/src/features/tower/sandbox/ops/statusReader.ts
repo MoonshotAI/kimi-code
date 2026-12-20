@@ -15,6 +15,8 @@ import {
   type TowerState,
 } from '#/features/tower/protocol/index';
 
+import { handoverDeadlineMs, handoverPhase } from '#/features/tower/handover';
+
 import { callerName, runningTowerAgentIds } from './support';
 
 const RECENT_LOG_LINES = 10;
@@ -115,6 +117,12 @@ export interface InitializedTowerStatus extends TowerStateView {
   readonly concurrency: TowerStatusConcurrency;
   readonly recentActivity: readonly string[];
   readonly autoWakes?: TowerAutoWakeState;
+  readonly handover?: {
+    readonly startedAt: string;
+    readonly deadlineAt: string;
+    readonly phase: 'running' | 'closing';
+    readonly remainingMinutes: number;
+  };
 }
 
 export type TowerStatus =
@@ -183,6 +191,19 @@ export async function readTowerStatus(input: ReadTowerStatusInput): Promise<Towe
     concurrency,
     recentActivity,
     ...(input.autoWakes === undefined ? {} : { autoWakes: input.autoWakes }),
+    ...(state.handover === undefined
+      ? {}
+      : {
+          handover: {
+            startedAt: state.handover.startedAt,
+            deadlineAt: state.handover.deadlineAt,
+            phase: handoverPhase(state.handover, Date.now()),
+            remainingMinutes: Math.max(
+              0,
+              Math.ceil((handoverDeadlineMs(state.handover) - Date.now()) / 60_000),
+            ),
+          },
+        }),
   };
 }
 

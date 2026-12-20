@@ -21,6 +21,7 @@ import { mainAgentOnlyPreparation } from '#/agent/tools/mainAgentOnly';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import type { TowerReanchorMissionDigest } from '#/features/tower/protocol/index';
 import { IAgentTowerService } from '#/features/tower/tower';
+import { isHandoverClosing } from '#/features/tower/handover';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { toInputJsonSchema } from '#/tool/input-schema';
 
@@ -151,6 +152,15 @@ export class TowerPlanOp implements AgentCoreTool<TowerPlanInput> {
         return failedToolReturn(TOWER_MODE_USER_ENABLED_ONLY);
       }
       const store = newTowerStore(this.sessionContext);
+      const currentState = await store.load().catch(() => undefined);
+      if (
+        currentState?.handover !== undefined &&
+        isHandoverClosing(currentState.handover, Date.now())
+      ) {
+        return failedToolReturn(
+          'handover mode is in closing phase after its deadline — new missions cannot be planned; converge verified in-flight work and call tower.handover.stop',
+        );
+      }
       const missions = await store.plan(args.missions);
       const rows = missions.map(
         (m) =>

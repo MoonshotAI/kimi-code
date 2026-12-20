@@ -57,6 +57,8 @@ import {
   TowerSpawnInputSchema,
   TowerStateReadInputSchema,
   TowerTeardownInputSchema,
+  TowerHandoverStartInputSchema,
+  TowerHandoverStopInputSchema,
   TowerWorkerTranscriptInputSchema,
 } from './schemas';
 import { TowerMergeOp, TowerRebaseOp } from './ops/integration';
@@ -64,6 +66,7 @@ import { TowerCompleteOp, TowerReviewOp, TowerSendOp } from './ops/messaging';
 import { TowerSpawnOp } from './ops/spawn';
 import { TowerFindingOp, TowerMissionOp } from './ops/tracking';
 import { TowerInitOp, TowerPlanOp, TowerTeardownOp } from './ops/workspace';
+import { TowerHandoverStartOp, TowerHandoverStopOp } from './ops/handover';
 import { readTowerGate, readTowerMissions, readTowerStatus } from './ops/statusReader';
 import { readTowerWorkerTranscript } from './ops/transcript';
 import {
@@ -100,6 +103,8 @@ const PROGRESS_ACTIONS: ReadonlySet<string> = new Set([
   'send',
   'review',
   'finding',
+  'handover.start',
+  'handover.stop',
 ]);
 const PASSIVE_READ_METHODS: ReadonlySet<string> = new Set([
   'status',
@@ -136,6 +141,8 @@ const MAIN_ACTIONS: readonly ActionDefinition[] = [
   { method: 'merge', toolName: 'TowerMerge', schema: TowerMergeInputSchema, create: (ix) => ix.createInstance(TowerMergeOp) },
   { method: 'rebase', toolName: 'TowerRebase', schema: TowerRebaseInputSchema, create: (ix) => ix.createInstance(TowerRebaseOp) },
   { method: 'teardown', toolName: 'TowerTeardown', schema: TowerTeardownInputSchema, create: (ix) => ix.createInstance(TowerTeardownOp) },
+  { method: 'handover.start', toolName: 'TowerHandoverStart', schema: TowerHandoverStartInputSchema, create: (ix) => ix.createInstance(TowerHandoverStartOp) },
+  { method: 'handover.stop', toolName: 'TowerHandoverStop', schema: TowerHandoverStopInputSchema, create: (ix) => ix.createInstance(TowerHandoverStopOp) },
   ...SHARED_ACTIONS,
 ];
 

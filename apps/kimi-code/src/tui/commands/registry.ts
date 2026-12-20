@@ -46,6 +46,10 @@ const SWARM_ARG_COMPLETIONS: readonly ArgCompletionSpec[] = [
 const TOWER_ARG_COMPLETIONS: readonly ArgCompletionSpec[] = [
   { value: 'status', description: { en: 'Report tower status', zh: '查看 Tower 状态' } },
   { value: 'teardown', description: { en: 'Tear down the tower', zh: '清理 Tower' } },
+  {
+    value: 'handover',
+    description: { en: 'Hand over product decisions for a bounded window', zh: '在限定时间内交接产品决策' },
+  },
   { value: 'on', description: { en: 'Turn tower mode on', zh: '开启 Tower 模式' } },
   { value: 'off', description: { en: 'Turn tower mode off', zh: '关闭 Tower 模式' } },
 ];
@@ -227,13 +231,13 @@ export const BUILTIN_SLASH_COMMANDS = [
     name: 'tower',
     aliases: [],
     description: {
-      en: 'Report tower status, toggle tower mode, or turn it on with a base branch',
-      zh: '查看 Tower 状态、切换 Tower 模式，或指定基准分支开启',
+      en: 'Report tower status, toggle tower mode, hand over decisions, or turn it on with a base branch',
+      zh: '查看 Tower 状态、切换 Tower 模式、交接决策或指定基准分支开启',
     },
     priority: 100,
     argumentHint: {
-      en: '[status|teardown|on|off] | <base-branch>',
-      zh: '[status|teardown|on|off] | <基准分支>',
+      en: '[status|teardown|handover|on|off] | <base-branch>',
+      zh: '[status|teardown|handover|on|off] | <基准分支>',
     },
     completeArgs: towerArgumentCompletions,
     availability: 'always',

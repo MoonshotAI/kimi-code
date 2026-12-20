@@ -3,15 +3,20 @@ import type { IAgentReminderService } from '#/features/reminder/reminderService'
 import { IAgentLoopService } from '#/agent/loop/loop';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IFlagService } from '#/app/flag/flag';
+import type { TowerHandoverState } from '#/features/tower/protocol/types';
 import { IAgentTowerService, TOWER_FLAG_ID } from '#/features/tower/tower';
+import { handoverPhase } from '#/features/tower/handover';
 import TOWER_MODE_EXIT_REMINDER from './tower-mode-exit-reminder.md?raw';
 import TOWER_MODE_FULL_REMINDER from './tower-mode-full-reminder.md?raw';
 import TOWER_MODE_SPARSE_REMINDER from './tower-mode-sparse-reminder.md?raw';
+import HANDOVER_MODE_REMINDER from './handover-mode-reminder.md?raw';
 
 const TOWER_MODE_DEDUP_MIN_TURNS = 2;
 const TOWER_MODE_FULL_REFRESH_TURNS = 5;
 const TOWER_MODE_INJECTION_VARIANT = 'tower_mode';
 const TOWER_MODE_EXIT_DISCLOSURE = 'exit';
+const TOWER_HANDOVER_EXIT_DISCLOSURE = 'handover-exit';
+const TOWER_HANDOVER_ACTIVE_DISCLOSURE = 'handover';
 
 export class TowerModeInjection extends Service {
   constructor(
@@ -22,9 +27,16 @@ export class TowerModeInjection extends Service {
   ) {
     super();
     this._register(
-      injector.register<typeof TOWER_MODE_EXIT_DISCLOSURE>(
-        TOWER_MODE_INJECTION_VARIANT,
-        ({ injectedPositions, lastInjectedAt: injectedAt, lastDisclosure }) => {
+      injector.register<
+        | typeof TOWER_MODE_EXIT_DISCLOSURE
+        | typeof TOWER_HANDOVER_EXIT_DISCLOSURE
+        | typeof TOWER_HANDOVER_ACTIVE_DISCLOSURE
+      >(TOWER_MODE_INJECTION_VARIANT, async ({ injectedPositions, lastInjectedAt: injectedAt, lastDisclosure }) => {
+          await this.tower.prepareHandoverTurn?.();
+          const handoverExitNotice = this.tower.takeHandoverExitNotice?.();
+          if (handoverExitNotice !== undefined) {
+            return { content: handoverExitNotice, disclosure: TOWER_HANDOVER_EXIT_DISCLOSURE };
+          }
           if (!this.tower.isActive) {
             if (injectedPositions.length === 0 || lastDisclosure === TOWER_MODE_EXIT_DISCLOSURE) {
               return undefined;
@@ -32,6 +44,23 @@ export class TowerModeInjection extends Service {
             return { content: TOWER_MODE_EXIT_REMINDER, disclosure: TOWER_MODE_EXIT_DISCLOSURE };
           }
           if (!this.flags.enabled(TOWER_FLAG_ID)) return undefined;
+          const handover = this.tower.handoverState?.();
+          const handoverActive = handover !== undefined;
+          if (handoverActive) {
+            const full = `${renderHandoverReminder(handover, Date.now())}\n\n---\n\n${TOWER_MODE_FULL_REMINDER}`;
+            if (injectedPositions.length === 0 || lastDisclosure !== TOWER_HANDOVER_ACTIVE_DISCLOSURE) {
+              return { content: full, disclosure: TOWER_HANDOVER_ACTIVE_DISCLOSURE };
+            }
+            const variant = towerModeReminderVariant(injectedAt, this.context.history());
+            if (variant === 'sparse') {
+              return {
+                content: renderHandoverSparseReminder(handover, Date.now()),
+                disclosure: TOWER_HANDOVER_ACTIVE_DISCLOSURE,
+              };
+            }
+            if (variant === 'full') return { content: full, disclosure: TOWER_HANDOVER_ACTIVE_DISCLOSURE };
+            return undefined;
+          }
           if (injectedPositions.length === 0 || lastDisclosure === TOWER_MODE_EXIT_DISCLOSURE) {
             return TOWER_MODE_FULL_REMINDER;
           }
@@ -46,6 +75,46 @@ export class TowerModeInjection extends Service {
 }
 
 type TowerModeReminderVariant = 'full' | 'sparse';
+
+function renderHandoverReminder(handover: TowerHandoverState, nowMs: number): string {
+  const directions =
+    handover.directions.length === 0
+      ? '- (none supplied — propose directions yourself from the vision)'
+      : handover.directions.map((direction) => `- ${direction}`).join('\n');
+  const replacements: Readonly<Record<string, string>> = {
+    '{{DEADLINE_AT}}': handover.deadlineAt,
+    '{{PHASE}}': handoverPhase(handover, nowMs),
+    '{{REMAINING_MINUTES}}': String(
+      Math.max(0, Math.ceil((Date.parse(handover.deadlineAt) - nowMs) / 60_000)),
+    ),
+    '{{VISION}}': handover.vision,
+    '{{BOUNDARIES}}':
+      handover.boundaries.trim().length === 0
+        ? '(none stated beyond the standing safety boundaries below)'
+        : handover.boundaries,
+    '{{DIRECTIONS}}': directions,
+    '{{FORBIDDEN_SCOPES}}':
+      handover.forbiddenScopes === undefined || handover.forbiddenScopes.length === 0
+        ? '- (none specified beyond the standing safety rules below)'
+        : handover.forbiddenScopes.map((glob) => `- ${glob}`).join('\n'),
+    '{{VERIFY_COMMANDS}}':
+      handover.verifyCommands === undefined || handover.verifyCommands.length === 0
+        ? '- (none declared in charter)'
+        : handover.verifyCommands.map((command) => `- \`${command}\``).join('\n'),
+  };
+  let text = HANDOVER_MODE_REMINDER;
+  for (const [token, value] of Object.entries(replacements)) {
+    text = text.replaceAll(token, value);
+  }
+  return text;
+}
+
+function renderHandoverSparseReminder(handover: TowerHandoverState, nowMs: number): string {
+  return [
+    `Handover mode is still active (phase ${handoverPhase(handover, nowMs)}, deadline ${handover.deadlineAt}). Keep running the loop: domain standard -> concrete evidence-backed gap diagnosis -> frozen acceptance tests first (TDD) -> independent review and verification -> re-diagnose. Never ask the human to choose or loosen tests to pass.`,
+    'Read .tower/HANDOVER.md for the charter, forbiddenScopes, and prior rulings; record declined/changed directions with reasons. Directions given by the human are non-binding hints. Do not sleep or poll workers — end your turn to be woken.',
+  ].join('\n');
+}
 
 function towerModeReminderVariant(
   injectedAt: number | null,

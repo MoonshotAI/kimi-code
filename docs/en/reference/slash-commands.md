@@ -64,6 +64,7 @@ Some commands are only available in the idle state. Executing these commands whi
 | `/tower off` | — | Exit Tower mode without stopping running background agents or removing `.tower/` state | Yes |
 | `/tower <base-branch>` | — | Enable Tower and set or re-anchor the local base branch that missions merge into; this does not send an objective | Yes |
 | `/tower teardown` | — | Ask the agent to remove eligible mission worktrees while protecting dirty or live-agent worktrees; branches and `.tower/comms/` are kept, and Tower mode stays on | Yes |
+| `/tower handover` | Optional initial notes | Turn on ordinary Tower if needed, collect vision, red lines, and duration via `AskUserQuestion`, and enter [handover mode](../guides/tower.md) after confirmation (uses the existing `tower` experiment flag). Once handover starts, sending any message (including running `/tower handover` again) immediately exits handover with a handoff summary | Yes |
 | `/goal [...]` | — | Start or manage an autonomous goal | See below |
 
 Tower is experimental. For enablement, workflow, safety, and cleanup boundaries, see [Tower multi-agent collaboration](../guides/tower.md).

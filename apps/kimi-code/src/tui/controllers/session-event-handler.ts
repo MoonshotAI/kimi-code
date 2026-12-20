@@ -1201,6 +1201,23 @@ export class SessionEventHandler {
   }
 
   private handleSessionWarning(event: WarningEvent): void {
+    if (event.code === 'tower.handover_report' || event.message.includes('<!-- handover-report -->')) {
+      this.host.streamingUI.timeline.outputEnded();
+      this.host.streamingUI.flushNow();
+      this.host.streamingUI.finalizeAssistantStream();
+      this.host.appendTranscriptEntry({
+        id: nextTranscriptId(),
+        kind: 'assistant',
+        renderMode: 'markdown',
+        content: event.message.replace('<!-- handover-report -->', '').trim(),
+      });
+      this.host.patchLivePane({
+        mode: 'idle',
+        pendingApproval: null,
+        pendingQuestion: null,
+      });
+      return;
+    }
     this.host.showStatus(
       t({ en: `Warning: ${event.message}`, zh: `警告：${event.message}` }),
       'warning',

@@ -1,5 +1,7 @@
 import { createDecorator } from "#/_base/di/instantiation";
 
+import type { TowerHandoverState } from './protocol/types';
+
 export const TOWER_EXEC_TOOL_NAME = 'TowerExec';
 export const TOWER_TOOL_NAMES = [TOWER_EXEC_TOOL_NAME] as const;
 
@@ -99,6 +101,10 @@ export interface IAgentTowerService {
   withBranchLease<T>(branch: string, execute: () => Promise<T>): Promise<T>;
   autoWakeState(): TowerAutoWakeState;
   noteProgress(): void;
+  handoverState?(): TowerHandoverState | undefined;
+  syncHandoverState?(handover: TowerHandoverState | undefined): void;
+  takeHandoverExitNotice?(): string | undefined;
+  prepareHandoverTurn?(): Promise<void>;
 }
 
 export const IAgentTowerService = createDecorator<IAgentTowerService>('agentTowerService');

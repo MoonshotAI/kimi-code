@@ -4,7 +4,7 @@ import type { Session } from '@moonshot-ai/kimi-code-sdk';
 
 import { handleTowerCommand } from '#/tui/commands/index';
 import type { SlashCommandHost } from '#/tui/commands/dispatch';
-import { TOWER_TEARDOWN_PROMPT } from '#/tui/constant/kimi-tui';
+import { HANDOVER_START_PROMPT, TOWER_TEARDOWN_PROMPT } from '#/tui/constant/kimi-tui';
 
 function makeHost(
   overrides: {
@@ -305,5 +305,51 @@ describe('handleTowerCommand', () => {
 
     expect(session.setTowerMode).not.toHaveBeenCalled();
     expect(host.sendNormalUserInput).not.toHaveBeenCalled();
+  });
+
+  it('enables tower mode and starts contract collection for /tower handover', async () => {
+    const { host, session } = makeHost({ towerMode: false });
+
+    await handleTowerCommand(host, 'handover');
+
+    expect(session.setTowerMode).toHaveBeenCalledWith(true, undefined);
+    expect(host.state.appState.towerMode).toBe(true);
+    expect(host.sendNormalUserInput).toHaveBeenCalledWith(HANDOVER_START_PROMPT);
+    expect(host.showNotice).toHaveBeenCalledWith(
+      'Handover: 收集契约中',
+      expect.stringContaining('任何一条消息'),
+    );
+  });
+
+  it('appends user notes to the handover collection prompt when tower is already on', async () => {
+    const { host, session } = makeHost({ towerMode: true });
+
+    await handleTowerCommand(host, 'handover 重点做联机体验');
+
+    expect(session.setTowerMode).toHaveBeenCalledWith(true, undefined);
+    expect(host.sendNormalUserInput).toHaveBeenCalledWith(
+      expect.stringContaining(HANDOVER_START_PROMPT),
+    );
+    expect(host.sendNormalUserInput).toHaveBeenCalledWith(
+      expect.stringContaining('重点做联机体验'),
+    );
+  });
+
+  it('does not send the handover prompt when tower mode cannot be enabled', async () => {
+    const { host } = makeHost({ towerMode: false, refuseTowerEntry: true });
+
+    await handleTowerCommand(host, 'handover');
+
+    expect(host.sendNormalUserInput).not.toHaveBeenCalled();
+  });
+
+  it('does not parse special stop subcommands after handover, treating them as ordinary user input', async () => {
+    const { host, session } = makeHost({ towerMode: true });
+
+    await handleTowerCommand(host, 'handover off');
+
+    expect(session.setTowerMode).toHaveBeenCalledWith(true, undefined);
+    expect(host.sendNormalUserInput).toHaveBeenCalledWith(expect.stringContaining(HANDOVER_START_PROMPT));
+    expect(host.sendNormalUserInput).toHaveBeenCalledWith(expect.stringContaining('for this handover:\noff'));
   });
 });
