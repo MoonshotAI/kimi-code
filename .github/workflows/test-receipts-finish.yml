@@ -1,0 +1,16 @@
+name: Reconcile finished tests
+
+on:
+  workflow_run:
+    workflows: [CI, E2E, Test receipts]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+
+jobs:
+  observe:
+    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion != 'skipped'
+    uses: ./.github/workflows/test-receipts.yml

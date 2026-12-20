@@ -9,7 +9,7 @@ import { accept, census, jobName, prior, unitLogs } from './test-infra/receipts/
 import { orderedRuns, partition, testList } from './test-infra/receipts/e2e.mjs';
 import { batches } from './test-infra/receipts/execute.mjs';
 import { readE2E, readLog, reconcile, shardIssues } from './test-infra/receipts/ledger.mjs';
-import { checkWorker, outstanding, workers, workflowGaps } from './test-infra/receipts/observe.mjs';
+import { checkWorker, firstUnits, outstanding, readPriorityRun, workers, workflowGaps } from './test-infra/receipts/observe.mjs';
 
 import { fixtureChains, imports } from './test-infra/receipts/changes.mjs';
 import { digest, verify } from './test-infra/receipts/inventory.mjs';
@@ -111,6 +111,62 @@ const normal = stage => [
 ];
 const all = () => ['A', 'B', 'C'].flatMap(normal);
 const active = queue([file, 'tests/e2e/' + target]);
+
+await test('automatically recovers only priority units and keeps all pending native shards available on request', () => {
+  const reports = e2e.map(r => ({ platform: r.os, projects: [r.project], source: 'e2e-results-' + r.os }));
+  const docs = [...normal('A'), ...normal('C')];
+  const pending = outstanding({ ...index, reports }, active, reconcile(index, active, docs), docs);
+  const first = firstUnits(pending, docs);
+  assert.equal(first.length, 1);
+  assert.equal(first[0].stage, 'B');
+  assert.deepEqual(first[0].units.map(u => u.project), projects);
+  assert.deepEqual(workers(first, event).tests.map(t => t.source), ['units-1']);
+  assert.equal(workers(pending, event).tests.length, 4);
+  const later = [{ stage: 'A', units: [{ ...units[0], tier: 2 }], reports }];
+  assert.deepEqual(firstUnits(later, []), []);
+  const deleted = queue([file], [file]);
+  const cold = outstanding({ ...index, reports }, deleted, reconcile(index, deleted, []), []);
+  assert.deepEqual(firstUnits(cold, []).map(d => [d.stage, d.units.length]), [['A', 2], ['B', 2]]);
+  const skip = receipt('A', 'vitest', projects.map(p => moduleRow(p, 'skipped')));
+  assert.deepEqual(firstUnits(cold, [skip]).map(d => d.stage), ['B']);
+  const blocked = receipt('A', 'vitest', [{ ...units[0], tests: [], loadErrors: 1 }]);
+  assert.deepEqual(firstUnits(cold, [skip, blocked])[0].units.map(u => u.project), ['cli']);
+});
+
+await test('rechecks PR preview artifacts against the event, assigned job, frozen tree and trusted priority list', () => {
+  const raw = { id: 47, name: 'Test receipts', path: '.github/workflows/test-receipts.yml', head_sha: event.head,
+    created_at: '2026-01-02T00:00:00Z', run_attempt: 1, event: 'pull_request' };
+  const [w] = census([raw, { ...raw, path: '.github/workflows/other.yml' }], 'pull_request', event.head);
+  assert.equal(w.id, 47);
+  w.artifacts = [{ name: 'frozen-1-B-units-1', id: 18 }];
+  w.jobs = [{ id: 44, attempt: 1, name: 'complete / B units-1 (optional)', assigned: true, status: 'success' }];
+  const stamp = { stage: 'B', commit: event.checkout, tree: 'frozen', plan: active.digest, inventory: active.inventory };
+  const command = { source: 'B-first-vitest-1', started: 101, ended: 200, code: 1, timedOut: false };
+  const header = { schema: 1, commit: event.checkout, stage: 'B', tree: 'frozen', platform: 'linux',
+    runner: 'vitest', run: '47', attempt: 1, source: command.source };
+  const files = {
+    'stamp.json': JSON.stringify(stamp),
+    'commands.jsonl': JSON.stringify(command),
+    'B-first-vitest-1.jsonl': [header, { expected: projects.map(p => [p, file]) }, moduleRow('cli', 'failed'),
+      moduleRow('cli-tui-dom', 'passed'), { ended: 199, modules: 2 }].map(r => JSON.stringify(r)).join('\n'),
+  };
+  const lookup = (run, data, faults = []) => readPriorityRun(run, active, faults, (_, use) => use(f => data[f]), () => 'frozen');
+  const faults = [];
+  const found = lookup(w, files, faults);
+  assert.deepEqual(faults, ['B-first-vitest-1:exit']);
+  assert.equal(found[0].slot.job, 44);
+  assert.equal(found[0].slot.artifact, 18);
+  assert.equal(reconcile(index, active, [...normal('A'), ...normal('C'), ...found]).groups.vitest.broken, 1);
+  assert.deepEqual(lookup({ ...w, event: 'workflow_run' }, files), []);
+  assert.deepEqual(lookup({ ...w, sha: base }, files), []);
+  assert.deepEqual(lookup({ ...w, jobs: [] }, files), []);
+  assert.deepEqual(lookup({ ...w, artifacts: [{ name: 'frozen-2-B-units-1', id: 19 }] }, files), []);
+  assert.deepEqual(lookup(w, { ...files, 'stamp.json': JSON.stringify({ ...stamp, tree: 'other' }) }), []);
+  assert.deepEqual(lookup(w, { ...files, 'B-first-vitest-1.jsonl': files['B-first-vitest-1.jsonl'].replaceAll(file, 'wrong.ts') }), []);
+  const lost = [];
+  assert.deepEqual(lookup({ ...w, artifacts: [] }, files, lost), []);
+  assert.deepEqual(lost, ['47/44:missing-priority']);
+});
 
 await test('reports early failures from optional workers without publishing test details', () => {
   const source = 'B-first-vitest-2';

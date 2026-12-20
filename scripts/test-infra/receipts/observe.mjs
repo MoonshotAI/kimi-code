@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-import { collect, inspectRun, listRuns, parentIndex, query, recent } from './actions.mjs';
+import { accept, collect, inspectRun, listRuns, parentIndex, preview, query, recent, withArchive } from './actions.mjs';
 import { revisions } from './changes.mjs';
 import { expectedTree } from './freeze.mjs';
 import { git, read } from './inventory.mjs';
@@ -79,6 +79,27 @@ export function workers(todo, event, builds = {}) {
   return { tests, compile };
 }
 
+export function firstUnits(todo, receipts) {
+  const known = new Set();
+  const uncertain = new Set();
+  for (const { slot, entries, issues } of receipts) {
+    if (slot.runner === 'playwright' || slot.platform !== 'linux' || slot.stage !== 'A') continue;
+    for (const r of entries) {
+      const id = key(slot.stage, r.project, r.file);
+      const finished = r.suiteSkipped || (r.tests?.length && r.tests.every(t => ['passed', 'failed', 'skipped'].includes(t[1]) && !t[4]));
+      if (!issues?.length && !r.loadErrors && finished) known.add(id);
+      else uncertain.add(id);
+    }
+  }
+  return todo.flatMap(({ stage, units }) => {
+    const first = units.filter(u => {
+      const id = key(stage, u.project, u.file);
+      return u.tier < 2 && (!known.has(id) || uncertain.has(id));
+    });
+    return first.length ? [{ stage, units: first, reports: [] }] : [];
+  });
+}
+
 export function inspect(event, dir) {
   const runs = [];
   const faults = [];
@@ -109,7 +130,7 @@ function report(dir, index, queue, receipts, faults) {
   return audit;
 }
 
-export function observe(event, dir) {
+export function observe(event, dir, priorityOnly = false) {
   const { runs, faults } = read(join(dir, 'runs.json'));
   const index = read(join(dir, 'parent.json'));
   const receipts = [];
@@ -118,6 +139,7 @@ export function observe(event, dir) {
   const cutoff = events[0];
   faults.push(...workflowGaps(runs));
   for (const w of runs) {
+    if (w.kind === preview) continue;
     const stage = w.event === 'push' ? 'A' : 'C';
     const commit = stage === 'A' ? event.base : event.checkout;
     const tree = git('rev-parse', commit + '^{tree}').trim();
@@ -134,10 +156,16 @@ export function observe(event, dir) {
     faults.push('history:unavailable');
   }
   const queue = prepare(event, index, history);
+  for (const w of runs.filter(row => row.kind === preview && String(row.id) !== process.env.GITHUB_RUN_ID)) {
+    receipts.push(...readPriorityRun(w, queue, faults));
+  }
   const audit = report(dir, index, queue, receipts, faults);
   if (!audit.reuseE2E) delete builds.B;
-  const todo = outstanding(index, queue, audit, receipts);
+  const pending = outstanding(index, queue, audit, receipts);
+  const todo = priorityOnly ? firstUnits(pending, receipts) : pending;
   const matrix = workers(todo, event, builds);
+  matrix.scope = priorityOnly ? 'priority' : 'complete';
+  if (priorityOnly && matrix.tests.some(t => !t.shard || t.runner !== hosts.linux)) throw new Error('Unexpected preview worker');
   matrix.trees = Object.fromEntries(todo.map(({ stage }) => [stage, expectedTree(queue, stage)]));
   save(join(dir, 'queue.json'), queue);
   for (const item of todo) save(join(dir, 'units-' + item.stage + '.json'), { units: item.units });
@@ -145,9 +173,11 @@ export function observe(event, dir) {
   save(join(dir, 'work.json'), matrix);
   output('tests', matrix.tests);
   output('compile', matrix.compile);
+  output('scope', matrix.scope);
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, '\n优先单测项目文件 ' + queue.units.filter(r => r.tier < 2).length
     + '，优先 E2E 身份 ' + queue.e2e.reduce((n, r) => n + (r.tier < 2 ? r.expected : 0), 0)
-    + '。待补 ' + matrix.tests.length + ' 个分片，另需构建 ' + matrix.compile.length + ' 次。\n');
+    + (priorityOnly ? '。本次只补首批旧单测，共 ' : '。完整补测需 ')
+    + matrix.tests.length + ' 个分片，另需构建 ' + matrix.compile.length + ' 次。\n');
   save(join(dir, 'runs.json'), runs.map(({ artifacts, ...w }) => ({ ...w, artifacts: artifacts.map(a => a.id) })));
 }
 
@@ -175,6 +205,64 @@ export function checkWorker(task, queue, trees, stamp, commands) {
   if (!commands.length) throw new Error('Missing commands');
 }
 
+function workerLogs(task, queue, trees, load, run, faults, files) {
+  const stamp = JSON.parse(load('stamp.json'));
+  const commands = load('commands.jsonl').trim().split('\n').map(line => JSON.parse(line));
+  checkWorker(task, queue, trees, stamp, commands);
+  if (files?.some(file => !commands.some(c => file === c.source + '.jsonl'))) faults.push(task.source + ':extra-log');
+  const platform = Object.keys(hosts).find(os => hosts[os] === task.runner);
+  const receipts = [];
+  for (const { source, timedOut, code } of commands) {
+    if (timedOut || code) faults.push(source + (timedOut ? ':timeout' : ':exit'));
+    const runner = task.shard ? /-(scripts|pi-tui)-/.test(source) ? 'node' : 'vitest' : 'playwright';
+    try {
+      receipts.push(readLog(load(source + '.jsonl'), {
+        ...run, stage: task.stage, commit: task.ref, tree: stamp.tree, source, runner, platform,
+      }));
+    } catch {
+      faults.push(source + ':missing-or-corrupt');
+    }
+  }
+  return receipts;
+}
+
+export function readPriorityRun(w, queue, faults, archive = withArchive, tree = expectedTree) {
+  if (w.event !== 'pull_request' || w.kind !== preview || w.sha !== queue.head) return [];
+  const receipts = [];
+  const trees = {};
+  const priority = new Set(queue.units.filter(u => u.tier < 2).map(u => u.file));
+  for (const artifact of w.artifacts) {
+    const match = /^frozen-([1-9]\d*)-([AB])-units-([1-5])$/.exec(artifact.name);
+    if (!match) continue;
+    const [, attempt, stage, shard] = match;
+    const ref = stage === 'A' ? queue.base : queue.checkout;
+    const task = { stage, ref, source: 'units-' + shard, runner: hosts.linux, shard };
+    const run = { run: String(w.id), attempt: Number(attempt), created: Date.parse(w.created) };
+    try {
+      if (run.attempt > w.attempt) throw new Error('Unknown attempt');
+      trees[stage] ??= tree(queue, stage);
+      const notes = [];
+      const rows = archive(artifact, load => workerLogs(task, queue, trees, load, run, notes));
+      const bound = rows.map(row => {
+        if (!row.slot.source.startsWith(stage + '-first-') || row.entries.some(r => !priority.has(r.file))) {
+          throw new Error('Outside priority queue');
+        }
+        return accept(w, row, 'complete / ' + stage + ' ' + task.source + ' (optional)', artifact);
+      });
+      receipts.push(...bound);
+      faults.push(...notes);
+    } catch {
+      faults.push(w.id + ':unreadable-priority-' + artifact.id);
+    }
+  }
+  for (const j of w.jobs) {
+    if (j.assigned && /^complete \/ [AB] units-/.test(j.name) && !receipts.some(r => r.slot.job === j.id)) {
+      faults.push(w.id + '/' + j.id + ':missing-priority');
+    }
+  }
+  return receipts;
+}
+
 export function combine(dir, raw) {
   const index = read(join(dir, 'parent.json'));
   const queue = read(join(dir, 'queue.json'));
@@ -183,24 +271,9 @@ export function combine(dir, raw) {
   for (const task of tests) {
     const path = join(raw, ['frozen', process.env.GITHUB_RUN_ATTEMPT, task.stage, task.source].join('-'));
     try {
-      const stamp = read(join(path, 'stamp.json'));
-      const commands = readFileSync(join(path, 'commands.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
-      checkWorker(task, queue, trees, stamp, commands);
       const files = readdirSync(path).filter(p => p !== 'commands.jsonl' && p.endsWith('.jsonl'));
-      if (files.some(file => !commands.some(c => file === c.source + '.jsonl'))) faults.push(task.source + ':extra-log');
-      for (const { source, timedOut, code } of commands) {
-        if (timedOut || code) faults.push(source + (timedOut ? ':timeout' : ':exit'));
-        const platform = Object.keys(hosts).find(os => hosts[os] === task.runner);
-        const runner = task.shard ? /-(scripts|pi-tui)-/.test(source) ? 'node' : 'vitest' : 'playwright';
-        try {
-          receipts.push(readLog(readFileSync(join(path, source + '.jsonl'), 'utf8'), {
-            stage: task.stage, commit: task.ref, tree: stamp.tree, source, runner, platform,
-            run: process.env.GITHUB_RUN_ID, attempt: Number(process.env.GITHUB_RUN_ATTEMPT), created: Date.now(),
-          }));
-        } catch {
-          faults.push(source + ':missing-or-corrupt');
-        }
-      }
+      const run = { run: process.env.GITHUB_RUN_ID, attempt: Number(process.env.GITHUB_RUN_ATTEMPT), created: Date.now() };
+      receipts.push(...workerLogs(task, queue, trees, file => readFileSync(join(path, file), 'utf8'), run, faults, files));
     } catch {
       faults.push(task.stage + '/' + task.source + ':missing-or-corrupt');
     }
@@ -219,7 +292,7 @@ if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
     if (pr.head.sha !== head || pr.base.sha !== base || pr.merge_commit_sha !== checkout) throw new Error('Superseded PR checkout');
     const event = revisions({ base, head, checkout });
     if (action === 'inspect') inspect(event, dir);
-    else if (action === 'observe') observe(event, dir);
+    else if (action === 'observe') observe(event, dir, process.env.GITHUB_EVENT_NAME === 'pull_request');
     else throw new Error('Unknown action');
   }
 }

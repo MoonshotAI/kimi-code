@@ -27,22 +27,28 @@ function pages(path, field) {
   throw new Error('Incomplete Actions pagination');
 }
 
-function download(artifact, pattern = '*.json') {
+export function withArchive(artifact, callback) {
   if (!artifact || artifact.expired || artifact.size_in_bytes > 16 * 1024 * 1024) throw new Error('Missing or oversized artifact');
   const dir = mkdtempSync(join(tmpdir(), 'observation-'));
   try {
     const file = join(dir, 'report.zip');
     writeFileSync(file, api('actions/artifacts/' + artifact.id + '/zip'));
-    const args = ['-p', file, pattern];
-    return execFileSync('unzip', args, { ...limits, encoding: 'utf8' });
+    return callback(pattern => execFileSync('unzip', ['-p', file, pattern], { ...limits, encoding: 'utf8' }));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
+function download(artifact, pattern = '*.json') {
+  return withArchive(artifact, read => read(pattern));
+}
+
+export const preview = 'Test receipts';
+
 export function census(runs, event, sha) {
   return runs.filter(w => w.event === event && w.head_sha === sha && (event !== 'push' || w.head_branch === 'main')
-    && ['.github/workflows/ci.yml', '.github/workflows/e2e.yml'].includes(w.path)).map(w => ({
+    && (['.github/workflows/ci.yml', '.github/workflows/e2e.yml'].includes(w.path)
+      || (event === 'pull_request' && w.path === '.github/workflows/test-receipts.yml' && w.name === preview))).map(w => ({
     id: w.id, created: w.created_at, updated: w.updated_at, sha, event, kind: w.name,
     attempt: w.run_attempt, status: w.conclusion ?? w.status,
   }));

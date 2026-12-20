@@ -2,9 +2,7 @@ name: Test receipts
 
 on:
   pull_request:
-  workflow_run:
-    workflows: [CI, E2E]
-    types: [completed]
+  workflow_call:
   workflow_dispatch:
     inputs:
       pr:
@@ -34,6 +32,7 @@ jobs:
       policy: ${{ steps.bind.outputs.policy }}
       tests: ${{ steps.observe.outputs.tests }}
       compile: ${{ steps.observe.outputs.compile }}
+      scope: ${{ steps.observe.outputs.scope }}
     steps:
       - name: Bind the event independently of suite reports
         id: bind
@@ -67,7 +66,7 @@ jobs:
           else
             if [[ "$GITHUB_EVENT_NAME" == workflow_run || "$COMPLETE" == true ]]; then
               pending=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?event=pull_request&head_sha=$head&per_page=100" |
-                jq -r --arg self "$PARENT_RUN" '[.workflow_runs[] | select((.path==".github/workflows/ci.yml" or .path==".github/workflows/e2e.yml") and (.id|tostring)!=$self and .status!="completed") | .id] | join(", ")')
+                jq -r --arg self "$PARENT_RUN" '[.workflow_runs[] | select((.path==".github/workflows/ci.yml" or .path==".github/workflows/e2e.yml" or .path==".github/workflows/test-receipts.yml") and (.id|tostring)!=$self and .status!="completed") | .id] | join(", ")')
               if [[ -n "$pending" ]]; then
                 echo "同一 head 的工作流 $pending 尚在执行，暂不重复跑套件。结束事件会自动汇总，若需补测请等它结束后再发起。" >> "$GITHUB_STEP_SUMMARY"
                 exit 0
@@ -141,7 +140,8 @@ jobs:
   complete:
     needs: observe
     if: >-
-      github.event_name == 'workflow_dispatch' && inputs.complete &&
+      ((github.event_name == 'pull_request' && needs.observe.outputs.scope == 'priority') ||
+       (github.event_name == 'workflow_dispatch' && inputs.complete && needs.observe.outputs.scope == 'complete')) &&
       needs.observe.outputs.tests && needs.observe.outputs.tests != '[]'
     uses: ./.github/workflows/complete-receipts.yml
     with:
