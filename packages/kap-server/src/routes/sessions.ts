@@ -227,7 +227,7 @@ export function registerSessionsRoutes(
         return;
       }
       const rootPath = requestedRoots[0]?.path ?? 'workspace_root';
-      const workspaceId = body.workspace_id;
+      let workspaceId = body.workspace_id;
 
       const registry = core.accessor.get(IProjectService);
       let workDir: string;
@@ -286,7 +286,22 @@ export function registerSessionsRoutes(
           );
           return;
         }
-        workDir = project.workspacePath ?? projectStore.pathsOf(project.id).rootDir;
+        const linkedWorkspace =
+          project.workspaceId !== undefined ? await registry.get(project.workspaceId) : undefined;
+        if (linkedWorkspace !== undefined) {
+          workspaceId = linkedWorkspace.id;
+          workDir = linkedWorkspace.root;
+        } else if (project.workspacePath !== undefined && project.workspacePath.trim().length > 0) {
+          workDir = project.workspacePath.trim();
+        } else {
+          reply.send(
+            buildValidationEnvelope(
+              [{ path: rootPath, message: 'project has no linked local workspace directory' }],
+              req.id,
+            ),
+          );
+          return;
+        }
       } else {
         reply.send(
           buildValidationEnvelope(

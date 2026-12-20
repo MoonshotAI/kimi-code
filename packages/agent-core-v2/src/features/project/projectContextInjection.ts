@@ -1,4 +1,4 @@
-import { join } from 'pathe';
+import { join, normalize } from 'pathe';
 
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import { Disposable } from '#/_base/di/lifecycle';
@@ -6,6 +6,7 @@ import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import type { ContextInjectionContext, ContextInjectionResult } from '#/features/reminder/types';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
+import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 
 import { ISessionProjectService } from './projectSession';
 import { IProjectStoreService } from './projectStore';
@@ -45,6 +46,7 @@ export class AgentProjectContextInjectionService
     @ISessionProjectService private readonly sessionProject: ISessionProjectService,
     @IProjectStoreService private readonly store: IProjectStoreService,
     @ISessionThreadsService private readonly threads?: ISessionThreadsService,
+    @ISessionWorkspaceContext private readonly workspaceCtx?: ISessionWorkspaceContext,
   ) {
     super();
     this._register(
@@ -78,6 +80,7 @@ export class AgentProjectContextInjectionService
           isCoordinator,
           this.scopeContext.agentId,
           threadList,
+          this.workspaceCtx,
         ),
         disclosure: { projectId, fingerprint },
       };
@@ -141,6 +144,7 @@ function formatFullProjectContext(
   isCoordinator: boolean,
   currentAgentId: string,
   threads: readonly ProjectThreadRecord[],
+  workspaceCtx?: ISessionWorkspaceContext,
 ): string {
   const { meta, paths, instructions, memory, memoryIndexContent, outputs, roles } = snapshot;
   const lines: string[] = [
@@ -150,8 +154,17 @@ function formatFullProjectContext(
   if (meta.description.length > 0) {
     lines.push(`Description: ${meta.description}`);
   }
-  if (meta.workspacePath !== undefined) {
-    lines.push(`Linked workspace: ${meta.workspacePath}`);
+  const { primaryDir, additionalDirs } = resolveLinkedWorkspaceFolders(snapshot, workspaceCtx);
+  if (primaryDir !== undefined) {
+    if (additionalDirs.length === 0) {
+      lines.push(`Linked workspace: ${primaryDir}`);
+    } else {
+      lines.push('Linked workspace folders:');
+      lines.push(`- Primary: ${primaryDir}`);
+      for (const dir of additionalDirs) {
+        lines.push(`- Additional: ${dir}`);
+      }
+    }
   }
   lines.push(
     '',
@@ -312,6 +325,32 @@ function formatProjectDeltaUpdate(
 
   if (sections.length === 0) return undefined;
   return `<project_updates>\nThe user updated the active Project:\n\n${sections.join('\n\n')}\n</project_updates>`;
+}
+
+function resolveLinkedWorkspaceFolders(
+  snapshot: ProjectSnapshot,
+  workspaceCtx?: ISessionWorkspaceContext,
+): { readonly primaryDir?: string; readonly additionalDirs: readonly string[] } {
+  const primaryCandidate = workspaceCtx?.workDir?.trim() || snapshot.meta.workspacePath?.trim();
+  const primaryDir = primaryCandidate && primaryCandidate.length > 0 ? primaryCandidate : undefined;
+  const excluded = new Set<string>([
+    normalize(snapshot.paths.filesDir),
+    normalize(snapshot.paths.memoryDir),
+    normalize(snapshot.paths.outputsDir),
+  ]);
+  if (primaryDir !== undefined) {
+    excluded.add(normalize(primaryDir));
+  }
+  const additionalDirs: string[] = [];
+  for (const dir of workspaceCtx?.additionalDirs ?? []) {
+    const trimmed = dir.trim();
+    if (trimmed.length === 0) continue;
+    const key = normalize(trimmed);
+    if (excluded.has(key)) continue;
+    excluded.add(key);
+    additionalDirs.push(trimmed);
+  }
+  return { primaryDir, additionalDirs };
 }
 
 function fingerprintsEqual(a: ProjectContentFingerprint, b: ProjectContentFingerprint): boolean {

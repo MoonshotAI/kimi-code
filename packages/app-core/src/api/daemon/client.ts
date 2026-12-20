@@ -2408,8 +2408,9 @@ export class DaemonKimiWebApi implements KimiWebApi {
   async createProject(input: CreateProjectInput): Promise<AppProjectDetail> {
     const body: Record<string, unknown> = {
       name: input.name,
-      workspace_path: input.workspacePath,
     };
+    if (input.workspaceId !== undefined) body['workspace_id'] = input.workspaceId;
+    if (input.workspacePath !== undefined) body['workspace_path'] = input.workspacePath;
     if (input.description !== undefined) body['description'] = input.description;
     if (input.defaultThreadModel !== undefined) body['default_thread_model'] = input.defaultThreadModel;
     if (input.defaultThreadThinking !== undefined) body['default_thread_thinking'] = input.defaultThreadThinking;
@@ -2432,6 +2433,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     const body: Record<string, unknown> = {};
     if (input.name !== undefined) body['name'] = input.name;
     if (input.description !== undefined) body['description'] = input.description;
+    if (input.workspaceId !== undefined) body['workspace_id'] = input.workspaceId;
     if (input.workspacePath !== undefined) body['workspace_path'] = input.workspacePath;
     if (input.coordinatorSessionId !== undefined) body['coordinator_session_id'] = input.coordinatorSessionId;
     if (input.defaultThreadModel !== undefined) body['default_thread_model'] = input.defaultThreadModel;
@@ -2596,6 +2598,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
   ): Promise<ProjectSessionActionResult> {
     const body: Record<string, unknown> = {};
     if (input?.title !== undefined) body['title'] = input.title;
+    if (input?.workspaceId !== undefined) body['workspace_id'] = input.workspaceId;
     if (input?.workspaceRoot !== undefined) body['workspace_root'] = input.workspaceRoot;
     if (input?.setAsPrimary !== undefined) body['set_as_primary'] = input.setAsPrimary;
     const data = await this.http.post<WireProjectSessionActionResponse>(

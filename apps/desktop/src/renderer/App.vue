@@ -1193,7 +1193,7 @@ async function pickProjectWorkspaceFolder(): Promise<string | null> {
   return dirs[0] ?? null;
 }
 
-async function newChatInProject(projectId: string): Promise<void> {
+async function ensureProjectCoordinatorSession(projectId: string): Promise<void> {
   try {
     const result = await projectsStore().createProjectSession(projectId, { setAsPrimary: true });
     sessionsStore().upsertSessionSorted(result.session);
@@ -1202,7 +1202,7 @@ async function newChatInProject(projectId: string): Promise<void> {
   } catch (err) {
     client.notify({
       severity: 'error',
-      title: t('projects.hub.newChat'),
+      title: t('projects.hub.openChat'),
       message: err instanceof Error ? err.message : undefined,
     });
   }
@@ -1224,11 +1224,11 @@ async function openProjectFromHub(project: AppProjectSummary): Promise<void> {
       return;
     }
   }
-  await newChatInProject(project.id);
+  await ensureProjectCoordinatorSession(project.id);
 }
 
 function handleProjectCreated(project: AppProjectDetail): void {
-  void newChatInProject(project.id);
+  void ensureProjectCoordinatorSession(project.id);
 }
 
 async function previewProjectManagedFile(
@@ -2937,7 +2937,6 @@ function openPr(url: string): void {
       <ProjectsHub
         :on-pick-workspace-folder="pickProjectWorkspaceFolder"
         @open-project="void openProjectFromHub($event)"
-        @new-chat-in-project="void newChatInProject($event.id)"
         @project-created="handleProjectCreated"
       />
     </div>
@@ -2958,7 +2957,6 @@ function openPr(url: string): void {
       :browser-occluded="browserOccluded"
       :active-project-id="activeProjectId"
       :on-open-projects-hub="openProjectsHub"
-      :on-new-project-chat="(id) => void newChatInProject(id)"
       :on-preview-project-file="handlePreviewProjectFile"
       :on-preview-project-output="handlePreviewProjectOutput"
       @open-browser-settings="openBrowserSettings"

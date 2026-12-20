@@ -1,3 +1,7 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { until } from '@moonshot-ai/testkit/fixtures';
 import { call, say } from '@moonshot-ai/testkit/model';
 import { describe, expect, test as base } from 'vitest';
@@ -39,8 +43,16 @@ interface ProjectDetailDto {
 }
 
 interface ProjectSessionActionDto {
-  readonly project: { readonly id: string; readonly coordinator_session_id?: string };
-  readonly session: { readonly id: string; readonly project_id?: string };
+  readonly project: {
+    readonly id: string;
+    readonly workspace_id?: string;
+    readonly coordinator_session_id?: string;
+  };
+  readonly session: {
+    readonly id: string;
+    readonly workspace_id: string;
+    readonly project_id?: string;
+  };
 }
 
 interface ThreadDto {
@@ -397,5 +409,141 @@ describe('Projects Beta runtime E2E', () => {
     expect(coordinatorForwardReq?.rawBody).toContain(autoPending.interaction_id);
     expect(coordinatorForwardReq?.rawBody).toContain('[Recommended]');
     expect(model.requests('subagent')[3]?.texts('tool').join('\n')).toContain('In-memory LRU');
+  });
+
+  test('supports multi-folder managed workspaces across Coordinator and writable/read-only Threads', async ({
+    kap,
+    model,
+  }) => {
+    const dirA = kap.home.workspace;
+    const dirB = await mkdtemp(join(tmpdir(), 'kimi-proj-multifolder-b-'));
+    try {
+      await writeFile(join(dirA, 'alpha.txt'), 'ALPHA_CONTENT_123', 'utf8');
+      await writeFile(join(dirB, 'beta.txt'), 'BETA_CONTENT_456', 'utf8');
+
+      const workspace = await kap.rest.post<{
+        readonly id: string;
+        readonly root: string;
+        readonly additional_dirs: readonly string[];
+      }>('/api/v1/workspaces', {
+        name: 'Multi-Folder App',
+        root: dirA,
+        additional_dirs: [dirB],
+      });
+      expect(workspace.additional_dirs).toHaveLength(1);
+      const resolvedDirB = workspace.additional_dirs[0]!;
+
+      const created = await kap.rest.post<ProjectDetailDto & { readonly workspace_id?: string }>(
+        '/api/v1/projects',
+        {
+          name: 'Cross-Repo Delivery',
+          workspace_id: workspace.id,
+        },
+      );
+      expect(created.workspace_id).toBe(workspace.id);
+
+      const { session } = await kap.rest.post<ProjectSessionActionDto>(
+        `/api/v1/projects/${created.id}/sessions`,
+        { set_as_primary: true },
+      );
+      expect(session.workspace_id).toBe(workspace.id);
+      const sessionId = session.id;
+
+      model.script(
+        call('Read', { path: join(dirA, 'alpha.txt') }),
+        call('Read', { path: join(resolvedDirB, 'beta.txt') }),
+        call('Write', { path: join(resolvedDirB, 'coord-blocked.txt'), content: 'nope' }),
+        call('ThreadCreate', {
+          title: 'Multi-Folder Worker',
+          brief: 'Read both folders and write files in both folders plus outputs/.',
+        }),
+        say('Spawned Multi-Folder Worker.'),
+        say('Coordinator received Multi-Folder Worker report.'),
+      );
+
+      const outReport = join(created.paths.outputs_dir, 'multi-summary.md');
+      model.lane('subagent').script(
+        call('Read', { path: join(dirA, 'alpha.txt') }),
+        call('Read', { path: join(resolvedDirB, 'beta.txt') }),
+        call('Write', { path: join(dirA, 'from-thread-a.txt'), content: 'WRITTEN_IN_DIR_A' }),
+        call('Write', { path: join(resolvedDirB, 'from-thread-b.txt'), content: 'WRITTEN_IN_DIR_B' }),
+        call('Write', { path: outReport, content: '# Multi-Folder Summary\nBoth dirs updated.' }),
+        call('SendMessage', {
+          to: 'coordinator',
+          summary: 'Updated both workspace folders',
+          content: 'Wrote files in primary dirA, additional dirB, and outputs/.',
+        }),
+        say('Multi-folder work complete.'),
+      );
+
+      await kap.prompt(sessionId, 'Inspect both workspace folders and delegate edits.');
+
+      await until('Multi-Folder Worker finishes and reports back to Coordinator', async () => {
+        const list = await kap.rest.get<{ readonly threads: readonly ThreadDto[] }>(
+          `/api/v1/sessions/${sessionId}/threads`,
+        );
+        const worker = list.threads.find((th) => th.title === 'Multi-Folder Worker');
+        return worker?.status === 'idle' && model.requests('main').length >= 6;
+      });
+      await kap.waitIdle(sessionId);
+
+      const coordInitReq = model.requests('main')[0];
+      expect(coordInitReq?.rawBody).toContain('Linked workspace folders:');
+      expect(coordInitReq?.rawBody).toContain(dirA);
+      expect(coordInitReq?.rawBody).toContain(resolvedDirB);
+
+      const coordToolResults = model.requests('main').flatMap((r) => r.texts('tool')).join('\n');
+      expect(coordToolResults).toContain('ALPHA_CONTENT_123');
+      expect(coordToolResults).toContain('BETA_CONTENT_456');
+      expect(coordToolResults).toContain('cannot edit workspace files directly');
+
+      const threadInitReq = model.requests('subagent')[0];
+      expect(threadInitReq?.rawBody).toContain('Linked workspace folders:');
+      expect(threadInitReq?.rawBody).toContain(resolvedDirB);
+
+      expect(await readFile(join(dirA, 'from-thread-a.txt'), 'utf8')).toBe('WRITTEN_IN_DIR_A');
+      expect(await readFile(join(resolvedDirB, 'from-thread-b.txt'), 'utf8')).toBe('WRITTEN_IN_DIR_B');
+      expect(await readFile(outReport, 'utf8')).toContain('Both dirs updated.');
+
+      const roThread = await kap.rest.post<ThreadDto>(`/api/v1/sessions/${sessionId}/threads`, {
+        title: 'Read-Only Auditor',
+        brief: 'Read dirB and verify writes to dirB are blocked.',
+        read_only: true,
+        auto_start: false,
+      });
+
+      const subagentReqCountBeforeRo = model.requests('subagent').length;
+      model.lane('subagent').script(
+        call('Read', { path: join(resolvedDirB, 'beta.txt') }),
+        call('Write', { path: join(resolvedDirB, 'ro-blocked.txt'), content: 'should fail' }),
+        say('Read-only audit complete.'),
+      );
+      model.script(say('Acknowledged read-only audit.'));
+      await kap.rest.post(`/api/v1/sessions/${sessionId}/prompts`, {
+        agent_id: roThread.id,
+        content: [{ type: 'text', text: 'Run read-only check on additional folder.' }],
+      });
+
+      await until('Read-Only Auditor finishes turn', async () => {
+        const list = await kap.rest.get<{ readonly threads: readonly ThreadDto[] }>(
+          `/api/v1/sessions/${sessionId}/threads`,
+        );
+        return (
+          list.threads.find((th) => th.id === roThread.id)?.status === 'idle' &&
+          model.requests('subagent').length >= subagentReqCountBeforeRo + 3
+        );
+      });
+      await kap.waitIdle(sessionId);
+
+      const roToolResults = model
+        .requests('subagent')
+        .slice(subagentReqCountBeforeRo)
+        .flatMap((r) => r.texts('tool'))
+        .join('\n');
+      expect(roToolResults).toContain('BETA_CONTENT_456');
+      expect(roToolResults).toContain('read-only');
+    } finally {
+      await rm(dirB, { recursive: true, force: true });
+    }
   });
 });

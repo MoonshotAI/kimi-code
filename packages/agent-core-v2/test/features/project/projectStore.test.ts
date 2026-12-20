@@ -77,6 +77,7 @@ describe('ProjectStoreService', () => {
     const created = await store.create({
       name: 'Alpha Research',
       description: 'Deep architecture notes',
+      workspaceId: 'ws_multi_1',
       workspacePath: workspaceDir,
       defaultThreadModel: 'kimi-k2.5',
       defaultThreadThinking: 'high',
@@ -85,6 +86,7 @@ describe('ProjectStoreService', () => {
 
     expect(created.name).toBe('Alpha Research');
     expect(created.description).toBe('Deep architecture notes');
+    expect(created.workspaceId).toBe('ws_multi_1');
     expect(created.workspacePath).toBe(workspaceDir);
     expect(created.defaultThreadModel).toBe('kimi-k2.5');
     expect(created.defaultThreadThinking).toBe('high');
@@ -486,6 +488,63 @@ describe('AgentProjectContextInjectionService', () => {
     })) as { content: string };
     expect(threadAfterCompact.content).toContain('Rule 3');
     threadSvc.dispose();
+  });
+
+  it('lists all folders of a multi-folder workspace in project_context without duplicating project dirs', async () => {
+    const extraDir = await mkdtemp(join(tmpdir(), 'kimi-inject-extra-'));
+    try {
+      const project = await store.create({
+        name: 'Multi Folder Inject',
+        workspaceId: 'ws_multi',
+        workspacePath: workspaceDir,
+      });
+      const paths = store.pathsOf(project.id);
+      const providers = new Map<string, ContextInjectionProvider>();
+      const reminder: IAgentReminderService = {
+        _serviceBrand: undefined,
+        register: (variant, provider) => {
+          providers.set(variant, provider as ContextInjectionProvider);
+          return { dispose: () => {} };
+        },
+        notify: vi.fn(),
+      };
+      const sessionProject: ISessionProjectService = {
+        _serviceBrand: undefined,
+        ready: Promise.resolve(),
+        projectId: project.id,
+        paths,
+        onDidChangeProjectBinding: new Emitter<string | undefined>().event,
+        bindProject: async () => {},
+        sync: () => {},
+      };
+      const workspaceCtx = {
+        workDir: workspaceDir,
+        additionalDirs: [extraDir, paths.filesDir, paths.memoryDir, paths.outputsDir],
+      } as unknown as ISessionWorkspaceContext;
+      const svc = new AgentProjectContextInjectionService(
+        { _serviceBrand: undefined, agentId: MAIN_AGENT_ID } as never,
+        reminder,
+        sessionProject,
+        store,
+        undefined,
+        workspaceCtx,
+      );
+      const provider = providers.get(KIMI_PROJECT_CONTEXT_REMINDER_VARIANT)!;
+      const initial = (await provider({
+        injectedPositions: [],
+        lastInjectedAt: null,
+        lastInjection: undefined,
+        lastDisclosure: undefined,
+        isNewTurn: true,
+      })) as { content: string };
+      expect(initial.content).toContain('Linked workspace folders:');
+      expect(initial.content).toContain(`- Primary: ${workspaceDir}`);
+      expect(initial.content).toContain(`- Additional: ${extraDir}`);
+      expect(initial.content).not.toContain(`- Additional: ${paths.filesDir}`);
+      svc.dispose();
+    } finally {
+      await rm(extraDir, { recursive: true, force: true });
+    }
   });
 });
 

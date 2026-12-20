@@ -4,6 +4,7 @@ import {
   Error2,
   ErrorCodes,
   IEventService,
+  IProjectService,
   IProjectStoreService,
   ISessionContext,
   ISessionManager,
@@ -134,17 +135,45 @@ export function registerProjectsRoutes(app: ProjectsRouteHost, core: Scope): voi
       path: '/projects',
       body: createProjectRequestSchema,
       success: { data: projectDetailSchema },
-      errors: { [ErrorCode.VALIDATION_FAILED]: {} },
+      errors: { [ErrorCode.VALIDATION_FAILED]: {}, [ErrorCode.WORKSPACE_NOT_FOUND]: {} },
       description: 'Create a new Project',
       tags: ['projects'],
     },
     async (req, reply) => {
       try {
         const store = core.accessor.get(IProjectStoreService);
+        let workspaceId: string | undefined;
+        let workspacePath = req.body.workspace_path?.trim();
+        if (req.body.workspace_id !== undefined) {
+          const workspace = await core.accessor.get(IProjectService).get(req.body.workspace_id);
+          if (workspace === undefined) {
+            reply.send(
+              errEnvelope(
+                ErrorCode.WORKSPACE_NOT_FOUND,
+                `workspace ${req.body.workspace_id} does not exist`,
+                req.id,
+              ),
+            );
+            return;
+          }
+          workspaceId = workspace.id;
+          workspacePath = workspacePath && workspacePath.length > 0 ? workspacePath : workspace.root;
+        }
+        if (!workspacePath) {
+          reply.send(
+            errEnvelope(
+              ErrorCode.VALIDATION_FAILED,
+              'Either workspace_id or workspace_path is required',
+              req.id,
+            ),
+          );
+          return;
+        }
         const created = await store.create({
           name: req.body.name,
           description: req.body.description,
-          workspacePath: req.body.workspace_path,
+          workspaceId,
+          workspacePath,
           defaultThreadModel: req.body.default_thread_model,
           defaultThreadThinking: req.body.default_thread_thinking,
           maxConcurrentThreads: req.body.max_concurrent_threads,
@@ -203,17 +232,37 @@ export function registerProjectsRoutes(app: ProjectsRouteHost, core: Scope): voi
       params: projectIdParamSchema,
       body: updateProjectRequestSchema,
       success: { data: projectSummarySchema },
-      errors: { [ErrorCode.VALIDATION_FAILED]: {}, [ErrorCode.PROJECT_NOT_FOUND]: {} },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: {},
+        [ErrorCode.PROJECT_NOT_FOUND]: {},
+        [ErrorCode.WORKSPACE_NOT_FOUND]: {},
+      },
       description: 'Update Project metadata directly',
       tags: ['projects'],
     },
     async (req, reply) => {
       try {
         const store = core.accessor.get(IProjectStoreService);
+        let workspacePath = req.body.workspace_path;
+        if (typeof req.body.workspace_id === 'string' && req.body.workspace_id.trim().length > 0) {
+          const workspace = await core.accessor.get(IProjectService).get(req.body.workspace_id);
+          if (workspace === undefined) {
+            reply.send(
+              errEnvelope(
+                ErrorCode.WORKSPACE_NOT_FOUND,
+                `workspace ${req.body.workspace_id} does not exist`,
+                req.id,
+              ),
+            );
+            return;
+          }
+          workspacePath = workspacePath ?? workspace.root;
+        }
         const updated = await store.update(req.params.project_id, {
           name: req.body.name,
           description: req.body.description,
-          workspacePath: req.body.workspace_path,
+          workspaceId: req.body.workspace_id,
+          workspacePath,
           coordinatorSessionId: req.body.coordinator_session_id,
           defaultThreadModel: req.body.default_thread_model,
           defaultThreadThinking: req.body.default_thread_thinking,
@@ -613,7 +662,11 @@ export function registerProjectsRoutes(app: ProjectsRouteHost, core: Scope): voi
       params: projectIdParamSchema,
       body: createProjectSessionRequestSchema,
       success: { data: projectSessionActionResponseSchema },
-      errors: { [ErrorCode.VALIDATION_FAILED]: {}, [ErrorCode.PROJECT_NOT_FOUND]: {} },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: {},
+        [ErrorCode.PROJECT_NOT_FOUND]: {},
+        [ErrorCode.WORKSPACE_NOT_FOUND]: {},
+      },
       description: 'Create a new Coordinator session linked to this Project',
       tags: ['projects'],
     },
@@ -625,7 +678,28 @@ export function registerProjectsRoutes(app: ProjectsRouteHost, core: Scope): voi
           reply.send(errEnvelope(ErrorCode.PROJECT_NOT_FOUND, `Project "${req.params.project_id}" not found`, req.id));
           return;
         }
-        const workDir = req.body.workspace_root?.trim() || project.workspacePath?.trim();
+        const registry = core.accessor.get(IProjectService);
+        const requestedWorkspaceId = req.body.workspace_id?.trim() || undefined;
+        let effectiveWorkspaceId = requestedWorkspaceId ?? project.workspaceId;
+        const resolvedWorkspace =
+          effectiveWorkspaceId !== undefined ? await registry.get(effectiveWorkspaceId) : undefined;
+        if (requestedWorkspaceId !== undefined && resolvedWorkspace === undefined) {
+          reply.send(
+            errEnvelope(
+              ErrorCode.WORKSPACE_NOT_FOUND,
+              `workspace ${requestedWorkspaceId} does not exist`,
+              req.id,
+            ),
+          );
+          return;
+        }
+        if (resolvedWorkspace === undefined) {
+          effectiveWorkspaceId = undefined;
+        } else {
+          await registry.touch(resolvedWorkspace.id);
+        }
+        const workDir =
+          req.body.workspace_root?.trim() || resolvedWorkspace?.root || project.workspacePath?.trim();
         if (!workDir) {
           reply.send(
             errEnvelope(
@@ -639,6 +713,7 @@ export function registerProjectsRoutes(app: ProjectsRouteHost, core: Scope): voi
         const clientKind = requestClientKind(core, req);
         const mainAgentBinding = await creationMainAgentBinding(core, {});
         const handle = await core.accessor.get(ISessionManager).create({
+          workspaceId: effectiveWorkspaceId,
           workDir,
           environmentId: LOCAL_ENVIRONMENT_ID,
           mainAgentBinding,
@@ -958,6 +1033,7 @@ export function toWireProjectSummary(meta: KimiProjectMeta): ProjectSummary {
     id: meta.id,
     name: meta.name,
     description: meta.description,
+    ...(meta.workspaceId === undefined ? {} : { workspace_id: meta.workspaceId }),
     ...(meta.workspacePath === undefined ? {} : { workspace_path: meta.workspacePath }),
     ...(meta.coordinatorSessionId === undefined
       ? {}

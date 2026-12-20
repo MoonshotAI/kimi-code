@@ -245,4 +245,65 @@ describe('kap-server Projects & Threads REST routes', () => {
     });
     expect(delProject.code).toBe(0);
   });
+
+  it('binds Projects and Coordinator sessions to managed multi-folder workspaces by workspace_id', async () => {
+    const extraDir = mkdtempSync(join(tmpdir(), 'kimi-kap-projects-extra-'));
+    try {
+      const wsRes = await api<{
+        id: string;
+        root: string;
+        additional_dirs: string[];
+      }>('/api/v1/workspaces', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: 'Fullstack Multi',
+          root: workspaceDir,
+          additional_dirs: [extraDir],
+        }),
+      });
+      expect(wsRes.code, JSON.stringify(wsRes)).toBe(0);
+      expect(wsRes.data.additional_dirs).toHaveLength(1);
+
+      const projRes = await api<{
+        id: string;
+        workspace_id?: string;
+        workspace_path?: string;
+      }>('/api/v1/projects', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: 'Multi Folder Project',
+          workspace_id: wsRes.data.id,
+        }),
+      });
+      expect(projRes.code, JSON.stringify(projRes)).toBe(0);
+      expect(projRes.data.workspace_id).toBe(wsRes.data.id);
+      expect(projRes.data.workspace_path).toBe(wsRes.data.root);
+
+      const sessionRes = await api<{
+        session: { id: string; workspace_id: string; project_id?: string };
+      }>(`/api/v1/projects/${projRes.data.id}/sessions`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      expect(sessionRes.code, JSON.stringify(sessionRes)).toBe(0);
+      expect(sessionRes.data.session.workspace_id).toBe(wsRes.data.id);
+      expect(sessionRes.data.session.project_id).toBe(projRes.data.id);
+
+      const directSessionRes = await api<{
+        id: string;
+        workspace_id: string;
+        project_id?: string;
+      }>('/api/v1/sessions', {
+        method: 'POST',
+        body: JSON.stringify({ project_id: projRes.data.id }),
+      });
+      expect(directSessionRes.code, JSON.stringify(directSessionRes)).toBe(0);
+      expect(directSessionRes.data.workspace_id).toBe(wsRes.data.id);
+      expect(directSessionRes.data.project_id).toBe(projRes.data.id);
+
+      await api(`/api/v1/projects/${projRes.data.id}`, { method: 'DELETE' });
+    } finally {
+      rmSync(extraDir, { recursive: true, force: true });
+    }
+  });
 });

@@ -66,6 +66,7 @@ export const projectSummarySchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   description: z.string(),
+  workspace_id: z.string().min(1).optional(),
   workspace_path: z.string().optional(),
   coordinator_session_id: z.string().optional(),
   default_thread_model: z.string().optional(),
@@ -110,20 +111,27 @@ export const listProjectsResponseSchema = z.object({
 });
 export type ListProjectsResponse = z.infer<typeof listProjectsResponseSchema>;
 
-export const createProjectRequestSchema = z.object({
-  name: z.string().min(1).max(160),
-  description: z.string().max(2000).optional(),
-  workspace_path: z.string().min(1),
-  default_thread_model: z.string().min(1).optional(),
-  default_thread_thinking: z.string().min(1).optional(),
-  max_concurrent_threads: z.number().int().min(1).max(20).optional(),
-  instructions: z.string().optional(),
-});
+export const createProjectRequestSchema = z
+  .object({
+    name: z.string().min(1).max(160),
+    description: z.string().max(2000).optional(),
+    workspace_id: z.string().min(1).optional(),
+    workspace_path: z.string().min(1).optional(),
+    default_thread_model: z.string().min(1).optional(),
+    default_thread_thinking: z.string().min(1).optional(),
+    max_concurrent_threads: z.number().int().min(1).max(20).optional(),
+    instructions: z.string().optional(),
+  })
+  .refine(
+    (value) => value.workspace_id !== undefined || value.workspace_path !== undefined,
+    { error: 'Either workspace_id or workspace_path is required', path: ['workspace_path'] },
+  );
 export type CreateProjectRequest = z.infer<typeof createProjectRequestSchema>;
 
 export const updateProjectRequestSchema = z.object({
   name: z.string().min(1).max(160).optional(),
   description: z.string().max(2000).optional(),
+  workspace_id: z.string().nullable().optional(),
   workspace_path: z.string().min(1).optional(),
   coordinator_session_id: z.string().nullable().optional(),
   default_thread_model: z.string().nullable().optional(),
@@ -206,6 +214,7 @@ export const deleteProjectFileResponseSchema = z.object({
 
 export const createProjectSessionRequestSchema = z.object({
   title: z.string().min(1).optional(),
+  workspace_id: z.string().min(1).optional(),
   workspace_root: z.string().min(1).optional(),
   set_as_primary: z.boolean().optional(),
 });

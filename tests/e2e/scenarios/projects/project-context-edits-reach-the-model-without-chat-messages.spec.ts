@@ -33,7 +33,7 @@ scenario(
       textFile: { name: 'brief.md', content: 'Ship beta after E2E passes.' },
     });
     await product.editProjectPanel({
-      memory: { file: 'decisions.md', content: 'Zero RAG and zero manual refresh buttons.' },
+      memory: { file: 'decisions.md', content: 'Direct REST edits without manual refresh buttons.' },
     });
     expect(model.requests('main').length, '右侧面板直接编辑不向 Coordinator 发送任何对话消息').toBe(countBeforeEdits);
 

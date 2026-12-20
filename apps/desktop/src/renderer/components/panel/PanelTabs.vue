@@ -51,7 +51,6 @@ const props = defineProps<{
   onQuoteAction: (payload: SelectionActionPayload) => void;
   activeProjectId?: string;
   onOpenProjectsHub?: () => void;
-  onNewProjectChat?: (projectId: string) => void;
   onPreviewProjectFile?: (projectId: string, file: AppProjectFile) => void;
   onPreviewProjectOutput?: (projectId: string, output: AppProjectOutput) => void;
 }>();
@@ -175,7 +174,6 @@ const adapterCtx: PanelAdapterCtx = {
   openFile: (target) => (props.openFile ?? props.panel.openFilePreview)(target),
   activeProjectId: activeProjectIdRef,
   onOpenProjectsHub: () => props.onOpenProjectsHub?.(),
-  onNewProjectChat: (projectId) => props.onNewProjectChat?.(projectId),
   onPreviewProjectFile: (projectId, file) => props.onPreviewProjectFile?.(projectId, file),
   onPreviewProjectOutput: (projectId, output) => props.onPreviewProjectOutput?.(projectId, output),
 };

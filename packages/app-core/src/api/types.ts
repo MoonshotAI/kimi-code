@@ -2002,6 +2002,7 @@ export interface AppProjectSummary {
   id: string;
   name: string;
   description: string;
+  workspaceId?: string;
   workspacePath?: string;
   coordinatorSessionId?: string;
   defaultThreadModel?: string;
@@ -2033,7 +2034,8 @@ export type AppProjectChangeArea =
 export interface CreateProjectInput {
   name: string;
   description?: string;
-  workspacePath: string;
+  workspaceId?: string;
+  workspacePath?: string;
   defaultThreadModel?: string;
   defaultThreadThinking?: string;
   maxConcurrentThreads?: number;
@@ -2043,6 +2045,7 @@ export interface CreateProjectInput {
 export interface UpdateProjectInput {
   name?: string;
   description?: string;
+  workspaceId?: string | null;
   workspacePath?: string;
   coordinatorSessionId?: string | null;
   defaultThreadModel?: string | null;
@@ -2078,6 +2081,7 @@ export type AddProjectFileInput =
 
 export interface CreateProjectSessionInput {
   title?: string;
+  workspaceId?: string;
   workspaceRoot?: string;
   setAsPrimary?: boolean;
 }

@@ -1221,6 +1221,7 @@ export function toAppProjectSummary(wire: WireProjectSummary): AppProjectSummary
     id: wire.id,
     name: wire.name,
     description: wire.description,
+    ...(wire.workspace_id === undefined ? {} : { workspaceId: wire.workspace_id }),
     ...(wire.workspace_path === undefined ? {} : { workspacePath: wire.workspace_path }),
     ...(wire.coordinator_session_id === undefined ? {} : { coordinatorSessionId: wire.coordinator_session_id }),
     ...(wire.default_thread_model === undefined ? {} : { defaultThreadModel: wire.default_thread_model }),

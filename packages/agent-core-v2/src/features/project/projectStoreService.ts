@@ -207,6 +207,9 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
         id: projectId,
         name,
         description: (input.description ?? '').trim(),
+        ...(input.workspaceId !== undefined && input.workspaceId.trim().length > 0
+          ? { workspaceId: input.workspaceId.trim() }
+          : {}),
         workspacePath,
         ...(input.coordinatorSessionId !== undefined && input.coordinatorSessionId.trim().length > 0
           ? { coordinatorSessionId: input.coordinatorSessionId.trim() }
@@ -244,6 +247,12 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
       }
       const nextDescription =
         patch.description === undefined ? existing.description : patch.description.trim();
+      const nextWorkspaceId =
+        patch.workspaceId === undefined
+          ? existing.workspaceId
+          : patch.workspaceId === null || patch.workspaceId.trim().length === 0
+            ? undefined
+            : patch.workspaceId.trim();
       const nextWorkspacePath =
         patch.workspacePath === undefined
           ? existing.workspacePath
@@ -277,6 +286,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
         id: existing.id,
         name: nextName,
         description: nextDescription,
+        ...(nextWorkspaceId === undefined ? {} : { workspaceId: nextWorkspaceId }),
         ...(nextWorkspacePath === undefined ? {} : { workspacePath: nextWorkspacePath }),
         ...(nextCoordinatorSessionId === undefined ? {} : { coordinatorSessionId: nextCoordinatorSessionId }),
         ...(nextDefaultModel === undefined ? {} : { defaultThreadModel: nextDefaultModel }),
@@ -710,6 +720,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
     const metaPayload = JSON.stringify({
       name: snapshot.meta.name,
       description: snapshot.meta.description,
+      workspaceId: snapshot.meta.workspaceId ?? null,
       workspacePath: snapshot.meta.workspacePath ?? null,
     });
     const memoryPayload = JSON.stringify({
@@ -1068,6 +1079,9 @@ function normalizeKimiProjectMeta(raw: Record<string, unknown>, projectId: strin
     id: typeof raw['id'] === 'string' && PROJECT_ID_PATTERN.test(raw['id']) ? raw['id'] : projectId,
     name,
     description: typeof raw['description'] === 'string' ? raw['description'] : '',
+    ...(typeof raw['workspaceId'] === 'string' && raw['workspaceId'].length > 0
+      ? { workspaceId: raw['workspaceId'] }
+      : {}),
     ...(typeof raw['workspacePath'] === 'string' && raw['workspacePath'].length > 0
       ? { workspacePath: raw['workspacePath'] }
       : {}),

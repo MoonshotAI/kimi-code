@@ -84,6 +84,7 @@ export interface KimiProjectMeta {
   readonly id: string;
   readonly name: string;
   readonly description: string;
+  readonly workspaceId?: string;
   readonly workspacePath?: string;
   readonly coordinatorSessionId?: string;
   readonly defaultThreadModel?: string;

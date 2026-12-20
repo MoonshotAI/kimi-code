@@ -26,11 +26,12 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   openProject: [project: AppProjectSummary];
-  newChatInProject: [project: AppProjectSummary];
   projectCreated: [project: AppProjectDetail];
 }>();
 
 const BROWSE_FOLDER_VALUE = '__browse_local_folder__';
+const WORKSPACE_ID_PREFIX = 'ws:';
+const FOLDER_PATH_PREFIX = 'dir:';
 
 const { t } = useI18n();
 const store = projectsStore();
@@ -41,7 +42,8 @@ const search = ref('');
 const createOpen = ref(false);
 const createName = ref('');
 const createDescription = ref('');
-const createWorkspacePath = ref('');
+const createWorkspaceSelection = ref('');
+const customWorkspacePath = ref('');
 const createInstructions = ref('');
 const pickingWorkspace = ref(false);
 const creating = ref(false);
@@ -55,9 +57,8 @@ const localWorkspaces = computed(() => {
   const seen = new Set<string>();
   return wsStore.workspaces.filter((ws) => {
     if (ws.hostId) return false;
-    const key = workspaceRootKey(ws.root);
-    if (seen.has(key)) return false;
-    seen.add(key);
+    if (seen.has(ws.id)) return false;
+    seen.add(ws.id);
     return true;
   });
 });
@@ -65,6 +66,39 @@ const localWorkspaces = computed(() => {
 function displayFolderPath(dirPath: string): string {
   return shortenHomePath(nativePath(dirPath), wsStore.fsHome);
 }
+
+const selectedWorkspaceInfo = computed(() => {
+  const value = createWorkspaceSelection.value;
+  if (value.startsWith(WORKSPACE_ID_PREFIX)) {
+    const id = value.slice(WORKSPACE_ID_PREFIX.length);
+    const matched = localWorkspaces.value.find((ws) => ws.id === id);
+    if (matched) {
+      return {
+        workspaceId: matched.id,
+        workspacePath: matched.root,
+        additionalDirs: matched.additionalDirs,
+      };
+    }
+  }
+  if (value.startsWith(FOLDER_PATH_PREFIX)) {
+    const dir = value.slice(FOLDER_PATH_PREFIX.length).trim();
+    if (dir.length > 0) {
+      return {
+        workspaceId: undefined,
+        workspacePath: dir,
+        additionalDirs: [] as readonly string[],
+      };
+    }
+  }
+  return null;
+});
+
+const selectedWorkspaceHint = computed(() => {
+  const info = selectedWorkspaceInfo.value;
+  if (!info || info.additionalDirs.length === 0) return '';
+  const names = [info.workspacePath, ...info.additionalDirs].map((dir) => basename(dir)).join(', ');
+  return `${t('projects.createDialog.folderCount', { count: 1 + info.additionalDirs.length })} · ${names}`;
+});
 
 const workspaceSelectOptions = computed(() => {
   const options: Array<{
@@ -76,21 +110,24 @@ const workspaceSelectOptions = computed(() => {
   }> = [];
 
   for (const ws of localWorkspaces.value) {
+    const description =
+      ws.additionalDirs.length > 0
+        ? `${displayFolderPath(ws.root)} · ${t('projects.createDialog.folderCount', { count: 1 + ws.additionalDirs.length })}`
+        : displayFolderPath(ws.root);
     options.push({
-      value: ws.root,
+      value: `${WORKSPACE_ID_PREFIX}${ws.id}`,
       label: ws.name,
-      description: displayFolderPath(ws.root),
+      description,
       group: t('projects.createDialog.existingProjectsGroup'),
     });
   }
 
-  const picked = createWorkspacePath.value.trim();
-  const knownKeys = new Set(localWorkspaces.value.map((ws) => workspaceRootKey(ws.root)));
-  if (picked && !knownKeys.has(workspaceRootKey(picked))) {
+  const custom = customWorkspacePath.value.trim();
+  if (custom.length > 0) {
     options.push({
-      value: picked,
-      label: basename(picked),
-      description: displayFolderPath(picked),
+      value: `${FOLDER_PATH_PREFIX}${custom}`,
+      label: basename(custom),
+      description: displayFolderPath(custom),
       group: t('projects.createDialog.otherLocationGroup'),
     });
   }
@@ -108,13 +145,13 @@ const workspaceSelectOptions = computed(() => {
 });
 
 const showWorkspaceSelect = computed(
-  () => localWorkspaces.value.length > 0 || createWorkspacePath.value.trim().length > 0 || !props.onPickWorkspaceFolder,
+  () => localWorkspaces.value.length > 0 || customWorkspacePath.value.trim().length > 0 || !props.onPickWorkspaceFolder,
 );
 
 const canSubmitCreate = computed(
   () =>
     createName.value.trim().length > 0 &&
-    createWorkspacePath.value.trim().length > 0 &&
+    selectedWorkspaceInfo.value !== null &&
     !pickingWorkspace.value &&
     !creating.value,
 );
@@ -133,7 +170,8 @@ const filteredProjects = computed(() => {
 function openCreateDialog(template?: ProjectExampleTemplate): void {
   createName.value = template?.name ?? '';
   createDescription.value = template?.description ?? '';
-  createWorkspacePath.value = '';
+  createWorkspaceSelection.value = '';
+  customWorkspacePath.value = '';
   createInstructions.value = template?.instructions ?? '';
   createError.value = '';
   createOpen.value = true;
@@ -146,7 +184,17 @@ async function pickWorkspace(): Promise<void> {
   try {
     const picked = await props.onPickWorkspaceFolder();
     if (picked && picked.trim().length > 0) {
-      createWorkspacePath.value = picked.trim();
+      const normalized = picked.trim();
+      const matched = localWorkspaces.value.find(
+        (ws) => ws.additionalDirs.length === 0 && workspaceRootKey(ws.root) === workspaceRootKey(normalized),
+      );
+      if (matched) {
+        customWorkspacePath.value = '';
+        createWorkspaceSelection.value = `${WORKSPACE_ID_PREFIX}${matched.id}`;
+      } else {
+        customWorkspacePath.value = normalized;
+        createWorkspaceSelection.value = `${FOLDER_PATH_PREFIX}${normalized}`;
+      }
     }
   } finally {
     pickingWorkspace.value = false;
@@ -158,21 +206,22 @@ function onSelectWorkspace(value: string): void {
     void pickWorkspace();
     return;
   }
-  createWorkspacePath.value = value;
+  createWorkspaceSelection.value = value;
   createError.value = '';
 }
 
 async function submitCreate(): Promise<void> {
   const name = createName.value.trim();
-  const workspacePath = createWorkspacePath.value.trim();
-  if (!name || !workspacePath || creating.value || pickingWorkspace.value) return;
+  const selected = selectedWorkspaceInfo.value;
+  if (!name || !selected || creating.value || pickingWorkspace.value) return;
   creating.value = true;
   createError.value = '';
   try {
     const created = await store.createProject({
       name,
       description: createDescription.value.trim() || undefined,
-      workspacePath,
+      workspaceId: selected.workspaceId,
+      workspacePath: selected.workspacePath,
       instructions: createInstructions.value.trim() || undefined,
     });
     createOpen.value = false;
@@ -196,11 +245,18 @@ async function handleDelete(project: AppProjectSummary): Promise<void> {
   await store.deleteProject(project.id);
 }
 
-function workspaceLabelOf(workspacePath: string | undefined): string {
-  if (!workspacePath) return '';
-  const key = workspaceRootKey(workspacePath);
-  const matched = localWorkspaces.value.find((ws) => workspaceRootKey(ws.root) === key);
-  return matched?.name ?? basename(workspacePath);
+function workspaceLabelOf(project: AppProjectSummary): string {
+  const matched =
+    (project.workspaceId ? localWorkspaces.value.find((ws) => ws.id === project.workspaceId) : undefined) ??
+    (project.workspacePath
+      ? localWorkspaces.value.find((ws) => workspaceRootKey(ws.root) === workspaceRootKey(project.workspacePath!))
+      : undefined);
+  if (matched) {
+    return matched.additionalDirs.length > 0
+      ? `${matched.name} · ${t('projects.createDialog.folderCount', { count: 1 + matched.additionalDirs.length })}`
+      : matched.name;
+  }
+  return project.workspacePath ? basename(project.workspacePath) : '';
 }
 
 function updatedLabel(iso: string): string {
@@ -254,15 +310,6 @@ function updatedLabel(iso: string): string {
             <div class="ph-card-top">
               <h2 class="ph-card-name">{{ project.name }}</h2>
               <div class="ph-card-actions" @click.stop>
-                <Tooltip :text="t('projects.hub.newChat')">
-                  <IconButton
-                    size="sm"
-                    :label="t('projects.hub.newChat')"
-                    @click="emit('newChatInProject', project)"
-                  >
-                    <Icon name="chat-new" size="sm" />
-                  </IconButton>
-                </Tooltip>
                 <Tooltip :text="t('projects.hub.deleteProject')">
                   <IconButton
                     size="sm"
@@ -280,11 +327,11 @@ function updatedLabel(iso: string): string {
             </p>
 
             <div class="ph-card-foot">
-              <span v-if="project.workspacePath" class="ph-meta-ws">
+              <span v-if="project.workspacePath || project.workspaceId" class="ph-meta-ws">
                 <Icon name="folder-closed" size="sm" class="ph-meta-ws-ic" aria-hidden="true" />
-                <span class="ph-meta-ws-name">{{ workspaceLabelOf(project.workspacePath) }}</span>
+                <span class="ph-meta-ws-name">{{ workspaceLabelOf(project) }}</span>
               </span>
-              <span v-if="project.workspacePath" class="ph-meta-sep" aria-hidden="true">·</span>
+              <span v-if="project.workspacePath || project.workspaceId" class="ph-meta-sep" aria-hidden="true">·</span>
               <span class="ph-meta-item">{{ t('projects.hub.filesCount', { count: project.files.length }) }}</span>
               <span class="ph-meta-spacer" />
               <span class="ph-meta-time">{{ updatedLabel(project.updatedAt) }}</span>
@@ -310,10 +357,10 @@ function updatedLabel(iso: string): string {
           />
         </Field>
 
-        <Field :label="t('projects.createDialog.workspaceLabel')">
+        <Field :label="t('projects.createDialog.workspaceLabel')" :hint="selectedWorkspaceHint || undefined">
           <Select
             v-if="showWorkspaceSelect"
-            :model-value="createWorkspacePath"
+            :model-value="createWorkspaceSelection"
             :options="workspaceSelectOptions"
             :placeholder="t('projects.createDialog.workspacePlaceholder')"
             :aria-label="t('projects.createDialog.workspaceLabel')"
@@ -517,7 +564,7 @@ function updatedLabel(iso: string): string {
   align-items: center;
   gap: var(--space-1);
   min-width: 0;
-  max-width: 140px;
+  max-width: 180px;
 }
 .ph-meta-ws-ic {
   flex: none;

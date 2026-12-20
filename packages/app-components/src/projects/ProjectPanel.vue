@@ -8,7 +8,7 @@ import type {
   AppProjectOutput,
   AppProjectRole,
 } from '@moonshot-ai/app-core/api';
-import { Button, Dialog, Icon, IconButton, Input, Textarea, Tooltip } from '@moonshot-ai/app-ui';
+import { Button, Dialog, Field, Icon, IconButton, Input, Select, Textarea, Tooltip } from '@moonshot-ai/app-ui';
 import { modelsStore, projectsStore } from '@moonshot-ai/app-client/stores';
 import { effortLabel } from '@moonshot-ai/app-core/lib';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
@@ -21,7 +21,6 @@ const emit = defineEmits<{
   previewFile: [file: AppProjectFile];
   previewOutput: [output: AppProjectOutput];
   openHub: [];
-  newChat: [];
 }>();
 
 const { t } = useI18n();
@@ -280,6 +279,19 @@ const savingRole = ref(false);
 
 const catalogModels = computed(() => modelsStore().models);
 
+const roleModelOptions = computed(() => [
+  { value: '', label: t('projects.panel.roles.inheritDefault') },
+  ...catalogModels.value.map((m) => ({ value: m.id, label: m.displayName || m.model })),
+]);
+
+const roleThinkingOptions = computed(() => [
+  { value: '', label: t('projects.panel.roles.inheritDefault') },
+  { value: 'low', label: effortLabel('low') },
+  { value: 'medium', label: effortLabel('medium') },
+  { value: 'high', label: effortLabel('high') },
+  { value: 'off', label: effortLabel('off') },
+]);
+
 function modelDisplayLabel(modelId: string | undefined): string {
   if (!modelId) return '';
   const found = catalogModels.value.find((m) => m.id === modelId || m.model === modelId);
@@ -379,11 +391,6 @@ const instructionsPreview = computed(() => {
               <Tooltip :text="t('projects.panel.editMeta')">
                 <IconButton size="sm" :label="t('projects.panel.editMeta')" @click="startEditMeta">
                   <Icon name="pencil" size="sm" />
-                </IconButton>
-              </Tooltip>
-              <Tooltip :text="t('projects.panel.newChat')">
-                <IconButton size="sm" :label="t('projects.panel.newChat')" @click="emit('newChat')">
-                  <Icon name="chat-new" size="sm" />
                 </IconButton>
               </Tooltip>
               <Tooltip :text="t('projects.panel.openInHub')">
@@ -653,44 +660,36 @@ const instructionsPreview = computed(() => {
           <span class="pp-sub-title">{{ roleIsNew ? t('projects.panel.roles.addRole') : roleName }}</span>
         </header>
         <div class="pp-role-form">
-          <label class="pp-field">
-            <span class="pp-field-label">{{ t('projects.panel.roles.nameLabel') }}</span>
+          <Field :label="t('projects.panel.roles.nameLabel')">
             <Input v-model="roleName" :disabled="!roleIsNew" :placeholder="t('projects.panel.roles.namePlaceholder')" />
-          </label>
-          <label class="pp-field">
-            <span class="pp-field-label">{{ t('projects.panel.roles.descriptionLabel') }}</span>
+          </Field>
+          <Field :label="t('projects.panel.roles.descriptionLabel')">
             <Input v-model="roleDesc" :placeholder="t('projects.panel.roles.descriptionPlaceholder')" />
-          </label>
+          </Field>
           <div class="pp-field-grid">
-            <label class="pp-field">
-              <span class="pp-field-label">{{ t('projects.panel.roles.modelLabel') }}</span>
-              <select v-model="roleModel" class="pp-select">
-                <option value="">{{ t('projects.panel.roles.inheritDefault') }}</option>
-                <option v-for="m in catalogModels" :key="m.id" :value="m.id">
-                  {{ m.displayName || m.model }}
-                </option>
-              </select>
-            </label>
-            <label class="pp-field">
-              <span class="pp-field-label">{{ t('projects.panel.roles.thinkingLabel') }}</span>
-              <select v-model="roleThinking" class="pp-select">
-                <option value="">{{ t('projects.panel.roles.inheritDefault') }}</option>
-                <option value="low">{{ effortLabel('low') }}</option>
-                <option value="medium">{{ effortLabel('medium') }}</option>
-                <option value="high">{{ effortLabel('high') }}</option>
-                <option value="off">{{ effortLabel('off') }}</option>
-              </select>
-            </label>
+            <Field :label="t('projects.panel.roles.modelLabel')">
+              <Select
+                v-model="roleModel"
+                :options="roleModelOptions"
+                :aria-label="t('projects.panel.roles.modelLabel')"
+              />
+            </Field>
+            <Field :label="t('projects.panel.roles.thinkingLabel')">
+              <Select
+                v-model="roleThinking"
+                :options="roleThinkingOptions"
+                :aria-label="t('projects.panel.roles.thinkingLabel')"
+              />
+            </Field>
           </div>
-          <label class="pp-field">
-            <span class="pp-field-label">{{ t('projects.panel.roles.promptLabel') }}</span>
+          <Field :label="t('projects.panel.roles.promptLabel')">
             <Textarea
               v-model="rolePrompt"
               class="pp-editor-area"
               :rows="10"
               :placeholder="t('projects.panel.roles.promptPlaceholder')"
             />
-          </label>
+          </Field>
         </div>
         <div class="pp-sub-foot">
           <span class="pp-row-spacer" />
@@ -711,14 +710,12 @@ const instructionsPreview = computed(() => {
 
     <Dialog :open="textModalOpen" :title="t('projects.panel.files.textModalTitle')" @close="textModalOpen = false">
       <form class="pp-modal-form" @submit.prevent="submitTextFile">
-        <label class="pp-field">
-          <span class="pp-field-label">{{ t('projects.panel.files.textNameLabel') }}</span>
+        <Field :label="t('projects.panel.files.textNameLabel')">
           <Input v-model="textName" :placeholder="t('projects.panel.files.textNamePlaceholder')" autofocus />
-        </label>
-        <label class="pp-field">
-          <span class="pp-field-label">{{ t('projects.panel.files.textContentLabel') }}</span>
+        </Field>
+        <Field :label="t('projects.panel.files.textContentLabel')">
           <Textarea v-model="textContent" class="pp-editor-area" :rows="8" :placeholder="t('projects.panel.files.textContentPlaceholder')" />
-        </label>
+        </Field>
         <div class="pp-sub-foot">
           <Button type="button" variant="secondary" @click="textModalOpen = false">
             {{ t('projects.panel.cancel') }}
@@ -732,14 +729,12 @@ const instructionsPreview = computed(() => {
 
     <Dialog :open="linkModalOpen" :title="t('projects.panel.files.linkModalTitle')" @close="linkModalOpen = false">
       <form class="pp-modal-form" @submit.prevent="submitLinkFile">
-        <label class="pp-field">
-          <span class="pp-field-label">{{ t('projects.panel.files.linkPathLabel') }}</span>
+        <Field :label="t('projects.panel.files.linkPathLabel')">
           <Input v-model="linkPath" :placeholder="t('projects.panel.files.linkPathPlaceholder')" autofocus />
-        </label>
-        <label class="pp-field">
-          <span class="pp-field-label">{{ t('projects.panel.files.linkNoteLabel') }}</span>
+        </Field>
+        <Field :label="t('projects.panel.files.linkNoteLabel')">
           <Input v-model="linkNote" :placeholder="t('projects.panel.files.linkNotePlaceholder')" />
-        </label>
+        </Field>
         <div class="pp-sub-foot">
           <Button type="button" variant="secondary" @click="linkModalOpen = false">
             {{ t('projects.panel.cancel') }}
@@ -1026,31 +1021,12 @@ const instructionsPreview = computed(() => {
 .pp-modal-form {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-}
-.pp-field {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-.pp-field-label {
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
-  color: var(--color-text-muted);
+  gap: var(--space-4);
 }
 .pp-field-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: var(--space-3);
-}
-.pp-select {
-  height: 34px;
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-md);
-  border: var(--p-hairline) solid var(--color-line);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font: 400 var(--text-sm)/1.4 var(--font-ui);
 }
 .proj-slide-enter-active,
 .proj-slide-leave-active {

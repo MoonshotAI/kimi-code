@@ -45,7 +45,6 @@ export interface PanelAdapterCtx {
   openFile: (target: FilePreviewRequest) => void;
   activeProjectId?: Ref<string | undefined>;
   onOpenProjectsHub?: () => void;
-  onNewProjectChat?: (projectId: string) => void;
   onPreviewProjectFile?: (projectId: string, file: AppProjectFile) => void;
   onPreviewProjectOutput?: (projectId: string, output: AppProjectOutput) => void;
 }
@@ -231,7 +230,6 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
         onPreviewFile: (file: AppProjectFile) => ctx.onPreviewProjectFile?.(projectId, file),
         onPreviewOutput: (output: AppProjectOutput) => ctx.onPreviewProjectOutput?.(projectId, output),
         onOpenHub: () => ctx.onOpenProjectsHub?.(),
-        onNewChat: () => ctx.onNewProjectChat?.(projectId),
       };
     }
     case 'project-overview': {

@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppProjectThread, AppProjectThreadStatus } from '@moonshot-ai/app-core/api';
-import { Button, Dialog, EmptyState, Icon, IconButton, Input, Textarea, Tooltip } from '@moonshot-ai/app-ui';
+import { Button, Dialog, EmptyState, Field, Icon, IconButton, Input, Select, Tooltip } from '@moonshot-ai/app-ui';
 import { effortLabel, formatTokens } from '@moonshot-ai/app-core/lib';
 import { agentStatesStore, modelsStore, projectsStore } from '@moonshot-ai/app-client/stores';
 
@@ -27,8 +27,20 @@ watch(
 );
 
 const threads = computed<readonly AppProjectThread[]>(() => store.threadsFor(props.sessionId));
-const projectDetail = computed(() => (props.projectId ? store.detailById[props.projectId] : undefined));
 const catalogModels = computed(() => modelsStore().models);
+
+const modelSelectOptions = computed(() => [
+  { value: '', label: t('projects.panel.roles.inheritDefault') },
+  ...catalogModels.value.map((m) => ({ value: m.id, label: m.displayName || m.model })),
+]);
+
+const thinkingSelectOptions = computed(() => [
+  { value: '', label: t('projects.panel.roles.inheritDefault') },
+  { value: 'low', label: effortLabel('low') },
+  { value: 'medium', label: effortLabel('medium') },
+  { value: 'high', label: effortLabel('high') },
+  { value: 'off', label: effortLabel('off') },
+]);
 
 type FilterStatus = 'all' | AppProjectThreadStatus;
 const filter = ref<FilterStatus>('all');
@@ -134,47 +146,6 @@ function progressSummary(thread: AppProjectThread): { done: number; total: numbe
   };
 }
 
-const createOpen = ref(false);
-const createTitle = ref('');
-const createBrief = ref('');
-const createRole = ref('');
-const createModel = ref('');
-const createThinking = ref('');
-const createReadOnly = ref(false);
-const creating = ref(false);
-
-function openCreateDialog(): void {
-  createTitle.value = '';
-  createBrief.value = '';
-  createRole.value = '';
-  createModel.value = projectDetail.value?.defaultThreadModel ?? '';
-  createThinking.value = projectDetail.value?.defaultThreadThinking ?? '';
-  createReadOnly.value = false;
-  createOpen.value = true;
-}
-
-async function submitCreate(): Promise<void> {
-  const title = createTitle.value.trim();
-  const brief = createBrief.value.trim();
-  if (!title || !brief || creating.value) return;
-  creating.value = true;
-  try {
-    const created = await store.createThread(props.sessionId, {
-      title,
-      brief,
-      role: createRole.value || undefined,
-      model: createModel.value || undefined,
-      thinking: createThinking.value || undefined,
-      readOnly: createReadOnly.value || undefined,
-      autoStart: true,
-    });
-    createOpen.value = false;
-    emit('openThread', created);
-  } finally {
-    creating.value = false;
-  }
-}
-
 const configOpen = ref(false);
 const configTarget = ref<AppProjectThread | null>(null);
 const configTitle = ref('');
@@ -220,11 +191,6 @@ async function toggleDone(thread: AppProjectThread): Promise<void> {
     <div class="ov-inner">
       <header class="ov-head">
         <h2 class="ov-title">{{ t('projects.overview.title') }}</h2>
-        <Tooltip :text="t('projects.overview.newThread')">
-          <IconButton size="sm" :label="t('projects.overview.newThread')" @click="openCreateDialog">
-            <Icon name="plus" size="sm" />
-          </IconButton>
-        </Tooltip>
       </header>
 
       <div class="ov-filters" role="tablist">
@@ -249,12 +215,7 @@ async function toggleDone(thread: AppProjectThread): Promise<void> {
           icon="side-chat"
           :title="t('projects.overview.emptyTitle')"
           :description="t('projects.overview.emptyHint')"
-        >
-          <Button variant="secondary" @click="openCreateDialog">
-            <Icon name="plus" size="sm" />
-            <span>{{ t('projects.overview.newThread') }}</span>
-          </Button>
-        </EmptyState>
+        />
       </div>
 
       <div v-else-if="groups.length === 0" class="ov-empty-filter">
@@ -370,94 +331,26 @@ async function toggleDone(thread: AppProjectThread): Promise<void> {
       </div>
     </div>
 
-    <Dialog :open="createOpen" :title="t('projects.overview.createDialog.title')" @close="createOpen = false">
-      <form class="ov-form" @submit.prevent="submitCreate">
-        <label class="ov-field">
-          <span class="ov-label">{{ t('projects.overview.createDialog.threadTitleLabel') }}</span>
-          <Input v-model="createTitle" :placeholder="t('projects.overview.createDialog.threadTitlePlaceholder')" autofocus />
-        </label>
-        <label class="ov-field">
-          <span class="ov-label">{{ t('projects.overview.createDialog.briefLabel') }}</span>
-          <Textarea v-model="createBrief" :rows="4" :placeholder="t('projects.overview.createDialog.briefPlaceholder')" />
-        </label>
-        <div class="ov-field-grid">
-          <label class="ov-field">
-            <span class="ov-label">{{ t('projects.overview.createDialog.roleLabel') }}</span>
-            <select v-model="createRole" class="ov-select">
-              <option value="">{{ t('projects.overview.createDialog.roleNone') }}</option>
-              <option v-for="r in projectDetail?.roles ?? []" :key="r.name" :value="r.name">
-                {{ r.name }}
-              </option>
-            </select>
-          </label>
-          <label class="ov-field">
-            <span class="ov-label">{{ t('projects.overview.createDialog.modelLabel') }}</span>
-            <select v-model="createModel" class="ov-select">
-              <option value="">{{ t('projects.panel.roles.inheritDefault') }}</option>
-              <option v-for="m in catalogModels" :key="m.id" :value="m.id">
-                {{ m.displayName || m.model }}
-              </option>
-            </select>
-          </label>
-        </div>
-        <div class="ov-field-grid">
-          <label class="ov-field">
-            <span class="ov-label">{{ t('projects.overview.createDialog.thinkingLabel') }}</span>
-            <select v-model="createThinking" class="ov-select">
-              <option value="">{{ t('projects.panel.roles.inheritDefault') }}</option>
-              <option value="low">{{ effortLabel('low') }}</option>
-              <option value="medium">{{ effortLabel('medium') }}</option>
-              <option value="high">{{ effortLabel('high') }}</option>
-              <option value="off">{{ effortLabel('off') }}</option>
-            </select>
-          </label>
-          <label class="ov-checkbox-field">
-            <input v-model="createReadOnly" type="checkbox" />
-            <span>{{ t('projects.overview.createDialog.readOnlyLabel') }}</span>
-          </label>
-        </div>
-        <div class="ov-form-foot">
-          <Button type="button" variant="secondary" @click="createOpen = false">
-            {{ t('projects.panel.cancel') }}
-          </Button>
-          <Button
-            type="submit"
-            variant="primary"
-            :disabled="!createTitle.trim() || !createBrief.trim() || creating"
-            :loading="creating"
-          >
-            {{ creating ? t('projects.overview.createDialog.creating') : t('projects.overview.createDialog.create') }}
-          </Button>
-        </div>
-      </form>
-    </Dialog>
-
     <Dialog :open="configOpen" :title="t('projects.overview.configureDialog.title')" @close="configOpen = false">
       <form class="ov-form" @submit.prevent="submitConfigure">
-        <label class="ov-field">
-          <span class="ov-label">{{ t('projects.overview.configureDialog.titleLabel') }}</span>
+        <Field :label="t('projects.overview.configureDialog.titleLabel')">
           <Input v-model="configTitle" />
-        </label>
+        </Field>
         <div class="ov-field-grid">
-          <label class="ov-field">
-            <span class="ov-label">{{ t('projects.overview.configureDialog.modelLabel') }}</span>
-            <select v-model="configModel" class="ov-select">
-              <option value="">{{ t('projects.panel.roles.inheritDefault') }}</option>
-              <option v-for="m in catalogModels" :key="m.id" :value="m.id">
-                {{ m.displayName || m.model }}
-              </option>
-            </select>
-          </label>
-          <label class="ov-field">
-            <span class="ov-label">{{ t('projects.overview.configureDialog.thinkingLabel') }}</span>
-            <select v-model="configThinking" class="ov-select">
-              <option value="">{{ t('projects.panel.roles.inheritDefault') }}</option>
-              <option value="low">{{ effortLabel('low') }}</option>
-              <option value="medium">{{ effortLabel('medium') }}</option>
-              <option value="high">{{ effortLabel('high') }}</option>
-              <option value="off">{{ effortLabel('off') }}</option>
-            </select>
-          </label>
+          <Field :label="t('projects.overview.configureDialog.modelLabel')">
+            <Select
+              v-model="configModel"
+              :options="modelSelectOptions"
+              :aria-label="t('projects.overview.configureDialog.modelLabel')"
+            />
+          </Field>
+          <Field :label="t('projects.overview.configureDialog.thinkingLabel')">
+            <Select
+              v-model="configThinking"
+              :options="thinkingSelectOptions"
+              :aria-label="t('projects.overview.configureDialog.thinkingLabel')"
+            />
+          </Field>
         </div>
         <div class="ov-form-foot">
           <Button type="button" variant="secondary" @click="configOpen = false">
@@ -739,41 +632,12 @@ async function toggleDone(thread: AppProjectThread): Promise<void> {
 .ov-form {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-}
-.ov-field {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-.ov-label {
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
-  color: var(--color-text-muted);
+  gap: var(--space-4);
 }
 .ov-field-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: var(--space-3);
-  align-items: end;
-}
-.ov-select {
-  height: 34px;
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-md);
-  border: var(--p-hairline) solid var(--color-line);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font: 400 var(--text-sm)/1.4 var(--font-ui);
-}
-.ov-checkbox-field {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  height: 34px;
-  font-size: var(--text-sm);
-  color: var(--color-text);
-  cursor: pointer;
 }
 .ov-form-foot {
   display: flex;

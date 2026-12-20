@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick, type Component } from 'vue';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { modelsStore, projectsStore, sessionsStore } from '@moonshot-ai/app-client/stores';
+import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
+import { modelsStore, projectsStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 import type { AppProjectDetail, AppProjectSummary, AppProjectThread } from '@moonshot-ai/app-core/api';
 import ProjectsHub from '../src/projects/ProjectsHub.vue';
 import ProjectPanel from '../src/projects/ProjectPanel.vue';
@@ -90,6 +92,18 @@ function makeProjectDetail(overrides: Partial<AppProjectDetail> = {}): AppProjec
   };
 }
 
+beforeEach(() => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    },
+  );
+  initClientApi(createFakeKimiWebApi());
+});
+
 afterEach(() => {
   while (mountedApps.length > 0) {
     const entry = mountedApps.pop()!;
@@ -97,13 +111,16 @@ afterEach(() => {
     entry.host.remove();
   }
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  resetClientApi();
   projectsStore().resetProjects();
   sessionsStore().activeSessionId = undefined;
   modelsStore().models = [];
+  workspacesStore().workspaces = [];
 });
 
 describe('Projects Beta UI panels', () => {
-  it('renders ProjectsHub cards and emits openProject / newChatInProject', async () => {
+  it('renders ProjectsHub cards and emits openProject', async () => {
     const store = projectsStore();
     vi.spyOn(store, 'loadProjects').mockResolvedValue([]);
     const summary: AppProjectSummary = {
@@ -121,12 +138,10 @@ describe('Projects Beta UI panels', () => {
     store.listLoaded = true;
 
     const opened: AppProjectSummary[] = [];
-    const newChats: AppProjectSummary[] = [];
     const host = mountComponent(
       ProjectsHub,
       {
         onOpenProject: (p: AppProjectSummary) => opened.push(p),
-        onNewChatInProject: (p: AppProjectSummary) => newChats.push(p),
       },
       { locale: 'en' },
     );
@@ -244,5 +259,107 @@ describe('Projects Beta UI panels', () => {
 
     host.querySelector<HTMLElement>('.ov-card')?.click();
     expect(opened.map((th) => th.id)).toEqual(['thread_1']);
+    expect(host.querySelector('select')).toBeNull();
+    expect(host.querySelector('input[type="checkbox"]')).toBeNull();
+    expect(host.textContent).not.toContain('New thread');
+
+    const configBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Configure"]');
+    expect(configBtn).not.toBeNull();
+    configBtn?.click();
+    await nextTick();
+    expect(document.body.querySelector('select')).toBeNull();
+    expect(document.body.querySelectorAll('[role="combobox"]').length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('preserves multi-folder workspaces by workspaceId in ProjectsHub and uses app-ui Select', async () => {
+    const store = projectsStore();
+    vi.spyOn(store, 'loadProjects').mockResolvedValue([]);
+    const createSpy = vi.spyOn(store, 'createProject').mockResolvedValue(
+      makeProjectDetail({
+        id: 'proj_multi',
+        name: 'Fullstack Release',
+        workspaceId: 'ws_multi',
+        workspacePath: '/work/frontend',
+      }),
+    );
+
+    workspacesStore().workspaces = [
+      {
+        id: 'ws_single',
+        name: 'frontend',
+        root: '/work/frontend',
+        kind: 'implicit',
+        additionalDirs: [],
+        sessionCount: 1,
+      },
+      {
+        id: 'ws_multi',
+        name: 'Fullstack App',
+        root: '/work/frontend',
+        kind: 'managed',
+        additionalDirs: ['/work/backend', '/work/shared'],
+        sessionCount: 2,
+      },
+    ];
+    store.projects = [
+      {
+        id: 'proj_existing',
+        name: 'Existing Multi',
+        description: 'Multi-folder card',
+        workspaceId: 'ws_multi',
+        workspacePath: '/work/frontend',
+        createdAt: '2026-12-20T00:00:00.000Z',
+        updatedAt: '2026-12-20T01:00:00.000Z',
+        files: [],
+      },
+    ];
+    store.listLoaded = true;
+
+    const host = mountComponent(ProjectsHub, {}, { locale: 'en' });
+    await nextTick();
+
+    expect(host.textContent).toContain('Fullstack App · 3 folders');
+    expect(host.querySelector('button[aria-label="New chat"]')).toBeNull();
+
+    const newBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+      b.textContent?.includes('New project'),
+    );
+    newBtn?.click();
+    await nextTick();
+
+    const nameInput = document.body.querySelector<HTMLInputElement>('input[placeholder*="Q3 Product Launch"]');
+    expect(nameInput).not.toBeNull();
+    nameInput!.value = 'Fullstack Release';
+    nameInput!.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+
+    const combo = document.body.querySelector<HTMLButtonElement>('[role="combobox"]');
+    expect(combo).not.toBeNull();
+    combo?.click();
+    await nextTick();
+
+    const options = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="option"]'));
+    const multiOpt = options.find((opt) => opt.textContent?.includes('Fullstack App'));
+    expect(multiOpt).toBeDefined();
+    expect(multiOpt?.textContent).toContain('3 folders');
+    multiOpt?.click();
+    await nextTick();
+
+    expect(document.body.textContent).toContain('3 folders · frontend, backend, shared');
+
+    const submitBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('button[type="submit"]')).find(
+      (b) => b.textContent?.includes('Create project'),
+    );
+    expect(submitBtn?.disabled).toBe(false);
+    submitBtn?.closest('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await nextTick();
+
+    expect(createSpy).toHaveBeenCalledWith({
+      name: 'Fullstack Release',
+      description: undefined,
+      workspaceId: 'ws_multi',
+      workspacePath: '/work/frontend',
+      instructions: undefined,
+    });
   });
 });
