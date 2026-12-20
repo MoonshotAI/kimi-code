@@ -3,6 +3,8 @@
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
+import { parseSync, Visitor } from 'oxc-parser';
+
 import { compareCounts, reportChanges, trackedFiles } from './ratchet.mjs';
 
 const ROOT = resolve(import.meta.dirname, '../..');
@@ -47,17 +49,45 @@ const MCP_SERVER_ALIAS = /\b(?:McpServer|StdioServerTransport|StreamableHTTPServ
 const SERVES_HTTP = /\b(?:create(?:Http|HTTP|Https)?Server|serveHttp|HTTPServer|setupServer)\s*\(|\.listen\(\s*0\b/;
 const RETURNS_HTTP = /\b(?:new\s+Response|Response\.json|HttpResponse\.json|respondWith)\s*\(|\b(?:res|response|reply)\.(?:json|send|end|write)\s*\(\s*(?!\s*\))|\bjson\s*:\s*async\s*\(/;
 const WRITES_BODY = /\bnew\s+Response\s*\(\s*(?!null\b|\s)|\b(?:Response|HttpResponse)\.json\(|\bjson\s*:\s*async\s*\(|\b(?:res|response|reply|ctx)\.(?:end|send|write|json)\(\s*(?:JSON\.stringify\(|\{)/;
-const OAUTH_REPLY = /(?<!\.(?:toEqual|toMatchObject|toStrictEqual)\(\s*\{\s*)\baccess_token["']?\s*:/g;
+const OAUTH_REPLY = /\baccess_token["']?\s*:/g;
 const MODEL_REPLY = /["']?object["']?\s*:\s*["']chat\.completion["']|\b(?:content_block_delta|content_block_start|message_start|response\.output_text\.delta|response\.completed)\b|data: *\[DONE\]/g;
 const MANAGED_REPLY = /\b(?:device_code|search_results|authorization_pending|upload_url|part_number)["']?\s*:|\blimit["']?\s*:\s*\{\s*["']?context["']?\s*:|\bname["']?\s*:\s*(?:["'](?:model_switch_confirm|effort_switch_confirm|survey_popup)["']|BUSINESS_SYSTEM_PROMPT_CONFIG_NAME)\s*,\s*["']?config\b/g;
 
-function countMcpServers(text) {
+const STORAGE_FAILURE = /\/storage\/['"]\s*\)[^{};]*(?:\{[^{}]*)?new Response\([^;]*?\bstatus\s*:\s*[45]\d\d\b/g;
+
+function replySource(file, text) {
+  if (!/\.[cm]?[jt]sx?$/.test(file) || !/expect|KimiServices|accountReply|startFakeMcpHttpServer/.test(text)) return text;
+  if (!RETURNS_HTTP.test(text) && !SERVES_HTTP.test(text) && !/startHttpFixture\(/.test(text)) return text;
+  const { program, errors } = parseSync(file, text);
+  if (errors.length) return text;
+  const ranges = [];
+  new Visitor({
+    CallExpression({ callee, arguments: args }) {
+      const direct = callee.type === 'Identifier' && ['startFakeMcpHttpServer', 'createKimiServices', 'startKimiServices'].includes(callee.name);
+      const method = callee.type === 'MemberExpression' && callee.property.name;
+      if (!direct && method !== 'accountReply' && !/^to(?:Be|Equal|StrictEqual|MatchObject|Contain|ContainEqual)$/.test(method)) return;
+      for (const arg of args) {
+        if (!RETURNS_HTTP.test(text.slice(arg.start, arg.end))) ranges.push([arg.start, arg.end]);
+      }
+    },
+  }).visit(program);
+  let rest = 0;
+  const kept = [];
+  for (const [start, end] of ranges) {
+    if (start < rest) continue;
+    kept.push(text.slice(rest, start));
+    rest = end;
+  }
+  return [...kept, text.slice(rest)].join(' ');
+}
+
+function countMcpServers(text, replies = text) {
   let count = occurrences(text, MCP_SERVER_CONSTRUCTION);
   for (const [, alias] of text.matchAll(MCP_SERVER_ALIAS)) {
     count += occurrences(text, new RegExp(`\\bnew\\s+${alias}\\s*\\(`, 'g'));
   }
-  if (/\btools\/(?:list|call)\b/.test(text) && /\bjsonrpc\b/.test(text)
-      && (/stdout\.(?:write|buffer)|\bprint\(/.test(text) || SERVES_HTTP.test(text))) count++;
+  if (/\btools\/(?:list|call)\b/.test(replies) && /\bjsonrpc\b/.test(replies)
+      && (/stdout\.(?:write|buffer)|\bprint\(|startHttpFixture\(/.test(replies) || SERVES_HTTP.test(replies) || WRITES_BODY.test(replies))) count++;
   if ((SERVES_HTTP.test(text) || /startHttpFixture\(/.test(text)) && /\/(?:register|token)['"`?]/.test(text)
       && /\/register\b|grant_type|access_token|invalid_grant|refresh_token/.test(text)) count++;
   return count;
@@ -65,6 +95,7 @@ function countMcpServers(text) {
 
 const LOCAL_SERVICE = /(?:from\s*|(?:require|import)\(\s*)['"](?:node:)?https?['"]/;
 const LOCAL_LISTENER = /\bcreate(?:Http|HTTP|Https)?Server\s*\(/g;
+const LISTENER_ALIAS = /\bcreateServer\s*(?:as\s+|:\s*)(\w+)(?=[^{}]*\}\s*(?:from\s*|=\s*require\(\s*)['"](?:node:)?https?['"])/g;
 const AUTOMATED_TEST = /(?:^|\/)(?:test|tests|testing|__tests__|__mocks__|fixtures)\/|\.(?:test|spec|integration|e2e)\./;
 const DOWNLOAD_RESPONSE = /\bnew\s+Response\(\s*(?:bytes|(?:\w+\.)?buffer|zipBuffer|archive\.bytes|new Uint8Array\(|new TextEncoder\(\)\.encode\()/g;
 const CAPABILITY_CDN = /cdn\.kimi\.com\/(?:webbridge|kimi-computer-use)\//;
@@ -148,21 +179,22 @@ export const LEGACY_DOUBLES = [
     id: 'model-reply-stub',
     instead: 'use @moonshot-ai/testkit/model for JSON completions and streamed model events',
     applies: (file) => !MODEL_WIRE_TESTS.has(file),
-    count: (text) => {
+    count: (source, text = source) => {
       if (!RETURNS_HTTP.test(text) && !SERVES_HTTP.test(text) && !/text\/event-stream|data: /.test(text)) return 0;
       const wire = text.replaceAll(/\x5c(?=["'])/g, '');
-      return occurrences(wire, MODEL_REPLY) || Number(/\bchoices["']?\s*:/.test(wire) && /\bfinish_reason["']?\s*:/.test(wire));
+      return occurrences(wire, MODEL_REPLY) || Number(/\bchoices["']?\s*:/.test(wire)
+        && (/\bfinish_reason["']?\s*:/.test(wire) || /\bchoices["']?\s*:\s*\[\s*\{[^{}]*\bmessage["']?\s*:\s*\{[^{}]*\brole["']?\s*:\s*["']assistant["']/.test(wire)));
     },
   },
   {
     id: 'managed-account-stub',
     instead: 'use createKimiServices() for device login, managed models, search and configs, or startOAuthServer() for raw OAuth client payloads',
     applies: (file) => !KIMI_CLIENT_PROTOCOL_TESTS.has(file) && !ACCOUNT_WIRE_TESTS.has(file),
-    count: (text) => {
+    count: (source, text = source) => {
       if (!WRITES_BODY.test(text)) return 0;
       const wire = text.replaceAll(/\x5c(?=["'])/g, '');
       const oauth = /grant_type|token_type|expires_in|\/token\b|\/device_authorization\b/.test(wire) || /(?:\.json|JSON\.stringify)\(\s*\{\s*['"]?access_token\b/.test(wire);
-      return occurrences(wire, MANAGED_REPLY) + (oauth ? occurrences(wire, OAUTH_REPLY) : 0);
+      return occurrences(wire, MANAGED_REPLY) + occurrences(wire, STORAGE_FAILURE) + (oauth ? occurrences(wire, OAUTH_REPLY) : 0);
     },
   },
   {
@@ -170,7 +202,12 @@ export const LEGACY_DOUBLES = [
     instead: 'use the corresponding @moonshot-ai/testkit service, or startHttpFixture() for raw HTTP protocol samples',
     applies: (file) => AUTOMATED_TEST.test(file) && !STATIC_PAGE_RUNNERS.has(file) && !PROXY_CLIENT_PROTOCOL_TESTS.has(file)
       && !REMOTE_CONTROL_CLIENT_PROTOCOL_TESTS.has(file),
-    count: (text) => LOCAL_SERVICE.test(text) ? occurrences(text, LOCAL_LISTENER) : 0,
+    count: (text) => {
+      if (!LOCAL_SERVICE.test(text)) return 0;
+      const count = occurrences(text, LOCAL_LISTENER);
+      if (count) return count;
+      return Number([...text.matchAll(LISTENER_ALIAS)].some(([, alias]) => new RegExp('\\b' + alias + '\\s*\\(').test(text)));
+    },
   },
   {
     id: 'asset-download-stub',
@@ -240,9 +277,10 @@ export function countLegacyDoubles(files) {
   const counts = {};
   for (const { file, text } of files) {
     if (!isCheckedFile(file)) continue;
+    const replies = replySource(file, text);
     for (const double of LEGACY_DOUBLES) {
       if (!double.applies(file)) continue;
-      const found = double.count(text);
+      const found = double.count(text, replies);
       if (found === 0) continue;
       counts[double.id] ??= {};
       counts[double.id][file] = found;

@@ -292,6 +292,7 @@ await test('account, search, upload, catalog and GitHub behavior stays in testki
     "const reply = { name: 'effort_switch_confirm', config: rules }; new Response(JSON.stringify(reply))",
     "vi.fn().mockResolvedValue({ json: async () => ({search_results: []}) })",
     "Response.json({upload:{parts:[{part_number:1}]}})",
+    "if (url.includes('/storage/')) { if (attempt === 1) return new Response('busy', { status: 503 }) }",
   ]) assert.ok(countLegacyDoubles([{ file, text }])['managed-account-stub']?.[file], text);
   assert.ok(countLegacyDoubles([{ file, text: "new Response('tag:github.com,2008:Grit::Commit/sha')" }])['github-plugin-stub'][file]);
 });
@@ -331,4 +332,31 @@ await test('raw HTTP listeners and resource downloads have fixture alternatives'
     { file, text: 'await startHttpFixture(listener); const asset = createAssetDownload(bytes)' },
     { file, text: "const downloads = ['file.zip']; const icon = new Response(new Uint8Array([1]))" },
   ]), {});
+});
+
+await test('an HTTP alias, a raw MCP handler and an abbreviated chat reply still count', () => {
+  const file = 'tests/helpers/provider.ts';
+  for (const [rule, text] of [
+    ['http-test-service', "import { createServer as serve } from 'node:http'; serve(handler)"],
+    ['http-test-service', "const { createServer: listen } = require('http'); listen(handler)"],
+    ['mcp-server-stub', "startHttpFixture((req, res) => { if (req.method === 'tools/list') res.end(JSON.stringify({ jsonrpc: '2.0', result: {} })) })"],
+    ['model-reply-stub', "Response.json({ choices: [{ message: { role: 'assistant', content: 'ok' } }] })"],
+  ]) assert.ok(countLegacyDoubles([{ file, text }])[rule]?.[file], text);
+});
+
+await test('unrelated responses do not turn assertions and testkit inputs into service implementations', () => {
+  const file = 'packages/account/test/mixed.test.ts';
+  const text = [
+    "const asset = new Response('icon')",
+    "expect(event.type).toBe('content_block_delta')",
+    "expect(data).toMatchObject({ device_code: 'code', search_results: [] })",
+    "const services = createKimiServices({ managedModels: [{ limit: { context: 100 } }] })",
+    "services.accountReply('refresh', { status: 200, body: { access_token: 'next', expires_in: 100 } })",
+    "openDialog({ choices: [{ label: 'Approve' }] }); display({ message: { role: 'assistant' } })",
+  ].join(';\n');
+  assert.deepEqual(countLegacyDoubles([{ file, text }]), {});
+  const added = text + "; Response.json({ device_code: 'hand-written' })";
+  assert.ok(countLegacyDoubles([{ file, text: added }])['managed-account-stub']?.[file]);
+  const net = "import type { IncomingMessage } from 'node:http'; import { createServer as listen } from 'node:net'; listen(handler)";
+  assert.deepEqual(countLegacyDoubles([{ file, text: net }]), {});
 });
