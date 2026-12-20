@@ -9,6 +9,7 @@ import {
   type Element,
   type SpanStyle,
   type TextBlockStyle,
+  type ThemeColor,
   type TuiPointerEvent,
 } from '@moonshot-ai/pi-tui/dom';
 
@@ -103,10 +104,21 @@ export function choiceLine(label: string): ChoiceLine {
   return { line, pointer, label: text };
 }
 
+const TOKEN_COLORS = new Map<ColorToken, ThemeColor>();
+
+function tokenColor(token: ColorToken): ThemeColor {
+  let cached = TOKEN_COLORS.get(token);
+  if (cached === undefined) {
+    cached = themeColor(token);
+    TOKEN_COLORS.set(token, cached);
+  }
+  return cached;
+}
+
 export function showPointer(pointer: Span, selected: boolean): void {
   const mark = `  ${selected ? SELECT_POINTER : ' '} `;
   if (pointer.textContent !== mark) pointer.textContent = mark;
-  pointer.style.color = themeColor(selected ? 'primary' : 'textDim');
+  pointer.style.color = tokenColor(selected ? 'primary' : 'textDim');
 }
 
 export function showChoice(
@@ -116,7 +128,7 @@ export function showChoice(
   tone: ColorToken = 'text',
 ): void {
   showPointer(pointer, selected);
-  Object.assign(label.style, { color: themeColor(selected ? 'primary' : tone), bold: selected });
+  Object.assign(label.style, { color: tokenColor(selected ? 'primary' : tone), bold: selected });
 }
 
 export interface SpinnerLine {

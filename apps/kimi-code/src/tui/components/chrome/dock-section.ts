@@ -111,6 +111,7 @@ export abstract class DockSection extends VStack {
   private domScroll: DomScrollView | undefined;
   private domFollowingEnd = false;
   private lastDomScrollTop = 0;
+  private lastDomMaxScroll = -1;
   private lastDomCanScroll = false;
 
   constructor(layout?: DockLayout) {
@@ -134,6 +135,7 @@ export abstract class DockSection extends VStack {
     this.domScroll = undefined;
     this.domFollowingEnd = layout?.follow === 'end';
     this.lastDomScrollTop = 0;
+    this.lastDomMaxScroll = -1;
     this.lastDomCanScroll = false;
     Reflect.deleteProperty(this, DOM_ELEMENT);
     Reflect.deleteProperty(this, 'handleMouse');
@@ -361,13 +363,16 @@ export abstract class DockSection extends VStack {
     if (dom?.isConnected === true) {
       let changed = false;
       const maxScroll = Math.max(0, dom.scrollHeight - dom.clientHeight);
+      const maxChanged = maxScroll !== this.lastDomMaxScroll;
+      this.lastDomMaxScroll = maxScroll;
       const range = this.pendingEnsureRange;
       if (range !== undefined && dom.clientHeight > 0) {
         const before = dom.scrollTop;
         this.scrollDomRangeIntoView(dom, range.start, range.end);
         if (dom.scrollTop !== before) changed = true;
-      } else if (this.domFollowingEnd && dom.scrollTop !== maxScroll) {
+      } else if (maxChanged && this.domFollowingEnd && dom.scrollTop !== maxScroll) {
         dom.scrollTop = maxScroll;
+        this.lastDomScrollTop = maxScroll;
         changed = true;
       }
       if (dom.scrollTop !== this.lastDomScrollTop) {

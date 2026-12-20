@@ -94,6 +94,7 @@ function expectPickerSameAsLines(
     [
       () => {
         expect(shown?.['elements']?.head.isConnected).toBe(true);
+        expect(shown?.['elements']?.body.isConnected).toBe(true);
       },
       ...steps,
     ],
@@ -322,6 +323,59 @@ describe('SessionPickerComponent head and foot on the new host', () => {
         'Sessions  (type to search)\n↑↓ navigate · Tab switch · Ctrl+A all · Enter select · Esc cancel',
         '3 loaded · scroll for more',
       ]);
+    } finally {
+      screen.state.ui.stop();
+    }
+  });
+
+  it('selects a session card under the pointer, scrolls with the wheel, and copies cards without pointers, current marks, prompt markers or indentation', async () => {
+    const onSelect = vi.fn();
+    const picker = new SessionPickerComponent(options({ sessions: sessions(5), onSelect }));
+    const screen = await showOnDomHost(picker, { width: 100, height: 40 });
+    try {
+      pastClickGuard(screen);
+      const firstTitle = find(screen, 'Refactor the session list');
+      const secondDir = find(screen, '/tmp/project-1');
+      const endX = secondDir.x + '/tmp/project-1'.length;
+      send(screen, 0, 'M', firstTitle);
+      send(screen, 32, 'M', { x: endX, y: secondDir.y });
+      send(screen, 0, 'm', { x: endX, y: secondDir.y });
+      for (let frame = 0; frame < 20 && copies.length === 0; frame++) await screen.vt.waitForRender();
+      expect(copies).toEqual([
+        [
+          'Refactor the session list  just now',
+          'ses_0   /tmp/project-0',
+          'prompt 0',
+          '',
+          'Session 1  1h ago',
+          'ses_1   /tmp/project-1',
+        ].join('\n'),
+      ]);
+      expect(onSelect).not.toHaveBeenCalled();
+
+      const secondTitle = find(screen, 'Session 1');
+      send(screen, 35, 'M', secondTitle);
+      await settle(screen);
+      expect(screen.vt.getViewport()[secondTitle.y]).toContain('❯ Session 1');
+
+      send(screen, 65, 'M', secondTitle);
+      send(screen, 65, 'M', secondTitle);
+      send(screen, 65, 'M', secondTitle);
+      await settle(screen);
+      expect(screen.vt.getViewport().join('\n')).toContain('› prompt 2');
+
+      const scrolledRows = screen.vt.getViewport();
+      const thumbY = scrolledRows.findIndex((row, index) => index >= firstTitle.y && row.includes('┃'));
+      const barX = scrolledRows[thumbY]!.indexOf('┃');
+      send(screen, 0, 'M', { x: barX, y: thumbY });
+      send(screen, 32, 'M', { x: barX, y: firstTitle.y + 7 });
+      send(screen, 0, 'm', { x: barX, y: firstTitle.y + 7 });
+      await settle(screen);
+      expect(screen.vt.getViewport().join('\n')).toContain('Session 4');
+
+      click('Session 4')(screen);
+      await settle(screen);
+      expect(onSelect).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'ses_4' }));
     } finally {
       screen.state.ui.stop();
     }

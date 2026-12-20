@@ -92,6 +92,7 @@ function expectPanelSameAsLines(
     [
       () => {
         expect(shown?.['head']?.box.isConnected).toBe(true);
+        expect(shown?.['body']?.box.isConnected).toBe(true);
       },
       ...steps,
     ],
@@ -337,7 +338,7 @@ describe('NotifyPanelComponent head on the new host', () => {
     }
   });
 
-  it('copies the update without the head row', async () => {
+  it('copies the update without the head row or indentation, and scrolls long updates with the wheel', async () => {
     const panel = new NotifyPanelComponent();
     panel.upsert(entry('tc-1', 'Login module is clean; the bug is in **session expiry**.', 'main', undefined, 'Auth check'));
     const screen = await showPanel(panel);
@@ -349,7 +350,18 @@ describe('NotifyPanelComponent head on the new host', () => {
       send(screen, 32, 'M', { x: body.x + 'session expiry.'.length, y: body.y });
       send(screen, 0, 'm', { x: body.x + 'session expiry.'.length, y: body.y });
       for (let frame = 0; frame < 20 && copies.length === 0; frame++) await screen.vt.waitForRender();
-      expect(copies).toEqual(['   Auth check\n   Login module is clean; the bug is in session expiry.']);
+      expect(copies).toEqual(['Auth check\nLogin module is clean; the bug is in session expiry.']);
+
+      panel.upsert(entry('tc-2', 'List:\n\n- one\n- two\n- three\n- four\n- five\n- six\n- seven'));
+      panel.nextPage();
+      screen.state.ui.requestRender();
+      await settle(screen);
+      const listRow = find(screen, 'List:');
+      send(screen, 65, 'M', listRow);
+      send(screen, 65, 'M', listRow);
+      send(screen, 65, 'M', listRow);
+      await settle(screen);
+      expect(bodyText(screen)).toContain('seven');
     } finally {
       screen.state.ui.stop();
     }

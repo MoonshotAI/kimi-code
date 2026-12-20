@@ -86,7 +86,11 @@ function options(setup: PanelSetup, record: (action: string) => void = vi.fn()):
 }
 
 async function expectSameAsLines(setup: PanelSetup, steps: readonly Step[] = []): Promise<readonly string[]> {
-  await expectDrawnByElements(new WorktreePanelComponent(options(setup)), ['Worktrees', '↑↓ navigate · Enter open'], WIDE);
+  const expectedTexts =
+    setup.rows === undefined
+      ? ['Worktrees', '↑↓ navigate · Enter open', 'fix-login']
+      : ['Worktrees', '↑↓ navigate · Enter open'];
+  await expectDrawnByElements(new WorktreePanelComponent(options(setup)), expectedTexts, WIDE);
   return expectSameBothWays<string>(
     (record, linesOnly) => {
       const all = options(setup, record);
@@ -217,7 +221,7 @@ describe('WorktreePanelComponent on the new host', () => {
     }
   });
 
-  it('copies its title, hint, search, path and count without the indentation, and its rows as they are', async () => {
+  it('copies its title, hint, search, rows, path and count without the pointer, current mark or indentation', async () => {
     const screen = await showOnDomHost(new WorktreePanelComponent(options({})), WIDE);
     try {
       for (const char of 'login') screen.vt.sendInput(char);
@@ -229,7 +233,7 @@ describe('WorktreePanelComponent on the new host', () => {
           'Backspace clear · ↑↓ navigate · Enter open · Ctrl+N new · Ctrl+X delete · Esc cancel',
           '',
           'Search: login',
-          '   ❯ fix-login  detached abc1234 ← current',
+          'fix-login\tdetached abc1234',
           '',
           `${ROOT}/fix-login\t1 / 4`,
         ].join('\n'),
