@@ -1074,6 +1074,52 @@ describe('SessionMetadata', () => {
   });
 
   describe('applyPromptMetadata', () => {
+    it('keeps the first prompt visible while project visibility is still being saved', async () => {
+      const meta = ix.get(ISessionMetadata);
+      await meta.ready;
+      ix.get(ISessionLockService).release('s1');
+      const started = deferred();
+      const finish = deferred();
+      vi.spyOn(ix.get(IProjectService), 'addVisibleClients').mockImplementationOnce(async () => {
+        started.resolve();
+        await finish.promise;
+        return undefined;
+      });
+
+      const updatedAt = (await meta.read()).updatedAt + 100;
+      const visibility = meta.addVisibleClients(['cli']);
+      vi.spyOn(Date, 'now').mockReturnValueOnce(updatedAt);
+      meta.applyPromptMetadata('Count the boxes');
+      const expected = {
+        title: 'Count the boxes',
+        lastPrompt: 'Count the boxes',
+        updatedAt,
+      };
+      try {
+        await started.promise;
+        expect(await meta.read()).toMatchObject(expected);
+      } finally {
+        finish.resolve();
+        await visibility;
+        await drainSessionMetadataWrites();
+      }
+      expect(await meta.read()).toMatchObject(expected);
+    });
+
+    it('does not replay a saved prompt over a later turn from another client', async () => {
+      const meta = ix.get(ISessionMetadata);
+      const store = ix.get(IAtomicDocumentStore);
+      await meta.ready;
+      meta.applyPromptMetadata('My prompt');
+      await drainSessionMetadataWrites();
+      ix.get(ISessionLockService).release('s1');
+      const newer = { title: 'Renamed elsewhere', titleKind: 'custom', lastPrompt: 'Their prompt' };
+      await store.set(META_SCOPE, 'state.json', { ...(await meta.read()), ...newer });
+
+      await meta.addVisibleClients(['cli']);
+      expect(await meta.read()).toMatchObject(newer);
+    });
+
     it('derives a title and preserves a later custom title from another client', async () => {
       const meta = ix.get(ISessionMetadata);
       const locks = ix.get(ISessionLockService);

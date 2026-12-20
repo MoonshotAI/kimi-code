@@ -140,7 +140,13 @@ export class SessionMetadata extends Service implements ISessionMetadata {
       this.refreshBeforeWrite = false;
       const existing = await this.store.get<SessionMeta>(this.scope, META_KEY);
       if (existing !== undefined) {
-        this.data = normalizeSessionMeta(existing, this.ctx.sessionId);
+        const stored = normalizeSessionMeta(existing, this.ctx.sessionId);
+        const pending = this.pendingPromptMetadata;
+        this.data = pending === undefined ? stored : {
+          ...stored,
+          ...promptMetadataPatch(stored, pending.lastPrompt),
+          updatedAt: Math.max(stored.updatedAt, pending.updatedAt),
+        };
       }
     }
     return !this.disposed;
@@ -220,15 +226,9 @@ export class SessionMetadata extends Service implements ISessionMetadata {
       const lease = this.sessionLocks.lease(this.ctx.sessionId);
       try {
         const pending = this.pendingPromptMetadata;
-        if (pending !== undefined) {
-          this.data = normalizeSessionDirs({
-            ...this.data,
-            ...promptMetadataPatch(this.data, pending.lastPrompt),
-            updatedAt: Math.max(this.data.updatedAt, pending.updatedAt),
-          });
-          this.mirrorToReadModel();
-        }
+        if (pending !== undefined) this.mirrorToReadModel();
         await this.store.set(this.scope, META_KEY, encodeSessionMeta(this.data));
+        if (this.pendingPromptMetadata === pending) this.pendingPromptMetadata = undefined;
       } finally {
         lease.release();
       }
