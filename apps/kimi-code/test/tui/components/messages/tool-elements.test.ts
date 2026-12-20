@@ -23,6 +23,7 @@ import chalk from 'chalk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AgentGroupComponent } from '#/tui/components/messages/agent-group';
+import { setExperimentalFeatures } from '#/tui/commands/experimental-flags';
 import { ReadGroupComponent } from '#/tui/components/messages/read-group';
 import { ShellExecutionComponent } from '#/tui/components/messages/shell-execution';
 import { ShellRunComponent } from '#/tui/components/messages/shell-run';
@@ -93,13 +94,13 @@ function appState(): AppState {
   };
 }
 
-async function mount(): Promise<{ state: State; vt: VirtualTerminal; screen: TuiDomScreen }> {
+async function mount(height = HEIGHT): Promise<{ state: State; vt: VirtualTerminal; screen: TuiDomScreen }> {
   const state = createTUIState({
     initialAppState: appState(),
     startup: { continueLast: false, yolo: false, auto: false, plan: false },
     tuiDom: true,
   });
-  const vt = new VirtualTerminal(WIDTH, HEIGHT);
+  const vt = new VirtualTerminal(WIDTH, height);
   (state.ui as { terminal: Terminal }).terminal = vt;
   mountFooter(state);
   state.editorContainer.addChild(state.editor);
@@ -250,6 +251,7 @@ describe('native span links and group rows on the DOM host', () => {
     chalk.level = chalkLevel;
     resetCapabilitiesCache();
     currentTheme.setTerminalBackground(undefined);
+    setExperimentalFeatures([]);
     vi.mocked(openUrl).mockClear();
   });
 
@@ -636,6 +638,342 @@ describe('native span links and group rows on the DOM host', () => {
     expect(rowOf(vt, 'out-15')).toBeGreaterThan(0);
 
     run.dispose();
+    screen.stop();
+  });
+
+  it('mounts ToolCallComponent cards across all tool kinds as native elements, lights expandable headers on hover, and draws no light when background is unknown or card has no hidden content', async () => {
+    setExperimentalFeatures([{ id: 'notify_user', enabled: true }]);
+    const { state, vt, screen } = await mount();
+    state.transcriptContainer.setPresentationOptions({
+      fullscreen: true,
+      toolCallDensity: 'ungrouped',
+      thinking: 'ungrouped',
+    });
+
+    const bash = new ToolCallComponent(
+      {
+        id: 'tc-bash',
+        name: 'Bash',
+        args: { command: 'echo alpha\necho beta' },
+        display: { kind: 'command', command: 'echo alpha\necho beta', cwd: '/work/sub' },
+      },
+      { tool_call_id: 'tc-bash', output: 'alpha\nbeta', is_error: false },
+      screen,
+      '/work',
+    );
+    const shortWrite = new ToolCallComponent(
+      { id: 'tc-short-write', name: 'Write', args: { path: 'a.ts', content: 'const a = 1;' } },
+      { tool_call_id: 'tc-short-write', output: 'Wrote 12 bytes to a.ts', is_error: false },
+    );
+    const mediaPayload = JSON.stringify([
+      { type: 'text', text: '<image path="assets/logo.png">' },
+      { type: 'image_url', imageUrl: { url: 'data:image/png;base64,AAAA' } },
+    ]);
+    const media = new ToolCallComponent(
+      { id: 'tc-media', name: 'ReadMediaFile', args: { path: 'assets/logo.png' } },
+      { tool_call_id: 'tc-media', output: mediaPayload, is_error: false },
+    );
+    const grep = new ToolCallComponent(
+      { id: 'tc-grep', name: 'Grep', args: { pattern: 'foo' } },
+      { tool_call_id: 'tc-grep', output: 'src/a.ts:1:foo\nsrc/b.ts:2:foo', is_error: false },
+    );
+    const waitFor = new ToolCallComponent(
+      { id: 'tc-wait', name: 'WaitFor', args: { task_id: 'bg-1' } },
+      {
+        tool_call_id: 'tc-wait',
+        output: 'wait_status: completed\nwaited_ms: 1200\ntask_id: bg-1\n[finished]\nstatus: completed\ndescription: run suite',
+        is_error: false,
+      },
+    );
+    const goal = new ToolCallComponent(
+      { id: 'tc-goal', name: 'GetGoal', args: {} },
+      {
+        tool_call_id: 'tc-goal',
+        output: JSON.stringify({
+          goal: {
+            objective: 'Migrate tools to native DOM',
+            status: 'active',
+            turnsUsed: 2,
+            tokensUsed: 1500,
+            wallClockMs: 5000,
+          },
+        }),
+        is_error: false,
+      },
+    );
+    const swarm = new ToolCallComponent(
+      { id: 'tc-swarm', name: 'AgentSwarm', args: {} },
+      { tool_call_id: 'tc-swarm', output: '2 completed, 1 failed', is_error: false },
+    );
+    const notify = new ToolCallComponent(
+      {
+        id: 'tc-notify',
+        name: 'NotifyUser',
+        args: {
+          title: 'Migration update ready for inspection across narrow terminals and long headers',
+          message: 'All **tool cards** now mount natively.',
+        },
+      },
+      { tool_call_id: 'tc-notify', output: 'Update shown to the user.', is_error: false },
+      screen,
+    );
+
+    const cards = [bash, shortWrite, media, grep, waitFor, goal, swarm, notify];
+    state.transcriptContainer.addChild(new Swatches());
+    state.transcriptContainer.addChild(bash);
+    state.transcriptContainer.addChild(shortWrite);
+    for (const card of cards) {
+      expect(DOM_ELEMENT in card).toBe(true);
+      const el = (card as unknown as DomComponent)[DOM_ELEMENT]();
+      expect(countAnsiLeaves(el)).toBe(0);
+      card.setExpanded(true);
+      expect(countAnsiLeaves(el)).toBe(0);
+      card.setExpanded(false);
+      expect(countAnsiLeaves(el)).toBe(0);
+    }
+
+    screen.renderNow();
+    await vt.flush();
+
+    const bashHeaderRow = rowOf(vt, 'Ran a command · $ echo alpha');
+    const shortWriteHeaderRow = rowOf(vt, 'Used Write (a.ts)');
+    expect(bashHeaderRow).toBeGreaterThan(0);
+    expect(shortWriteHeaderRow).toBeGreaterThan(0);
+
+    await pointer(vt, 35, 'M', [CHROME_GUTTER + 4, bashHeaderRow]);
+    expect(backgroundAt(vt, [CHROME_GUTTER + 4, bashHeaderRow])).toBe('0:-1');
+
+    await reportDarkBackground(vt);
+    const hovered = backgroundAt(vt, [CHROME_GUTTER, rowOf(vt, 'hovered swatch')]);
+    const pressed = backgroundAt(vt, [CHROME_GUTTER, rowOf(vt, 'pressed swatch')]);
+
+    await pointer(vt, 35, 'M', [CHROME_GUTTER + 4, bashHeaderRow]);
+    expect(backgroundAt(vt, [CHROME_GUTTER + 4, bashHeaderRow])).toBe(hovered);
+    await pointer(vt, 0, 'M', [CHROME_GUTTER + 4, bashHeaderRow]);
+    expect(backgroundAt(vt, [CHROME_GUTTER + 4, bashHeaderRow])).toBe(pressed);
+    await pointer(vt, 0, 'm', [CHROME_GUTTER + 4, bashHeaderRow]);
+    expect(bash.isExpanded()).toBe(true);
+
+    const updatedShortWriteRow = rowOf(vt, 'Used Write (a.ts)');
+    await pointer(vt, 35, 'M', [CHROME_GUTTER + 4, updatedShortWriteRow]);
+    expect(backgroundAt(vt, [CHROME_GUTTER + 4, updatedShortWriteRow])).toBe('0:-1');
+    screen.stop();
+  });
+
+  it('copies Write, Edit, AskUserQuestion, and single-subagent ToolCallComponent cards cleanly without bullets, line numbers, diff gutters, fold hints, or box-drawing bars', async () => {
+    const { state, vt, screen } = await mount(60);
+    state.transcriptContainer.setPresentationOptions({
+      fullscreen: true,
+      toolCallDensity: 'ungrouped',
+      thinking: 'ungrouped',
+    });
+
+    const writeLines = [
+      'alpha',
+      '',
+      'l3',
+      'l4',
+      'l5',
+      'l6',
+      'l7',
+      'l8',
+      'l9',
+      'l10',
+      'l11',
+      'l12',
+      'l13',
+    ];
+    const write = new ToolCallComponent(
+      {
+        id: 'tc-write',
+        name: 'Write',
+        args: {
+          path: 'notes.txt',
+          content: writeLines.join('\n'),
+        },
+      },
+      { tool_call_id: 'tc-write', output: 'Wrote 48 bytes to notes.txt', is_error: false },
+    );
+    const oldLines = Array.from({ length: 12 }, (_, idx) => `line-${String(idx + 1)}`);
+    const newLines = [...oldLines];
+    newLines[0] = 'line-1-updated';
+    newLines[11] = 'line-12-updated';
+    const edit = new ToolCallComponent(
+      {
+        id: 'tc-edit',
+        name: 'Edit',
+        args: {
+          path: 'edit.txt',
+          old_string: oldLines.join('\n'),
+          new_string: newLines.join('\n'),
+        },
+      },
+      { tool_call_id: 'tc-edit', output: 'Replaced 1 occurrence in edit.txt', is_error: false },
+    );
+    const ask = new ToolCallComponent(
+      { id: 'tc-ask', name: 'AskUserQuestion', args: {} },
+      {
+        tool_call_id: 'tc-ask',
+        output: JSON.stringify({ answers: { 'Target host?': 'TuiDomScreen' } }),
+        is_error: false,
+      },
+    );
+    const subagent = new ToolCallComponent(
+      { id: 'tc-agent', name: 'Agent', args: { description: 'audit styles' } },
+      undefined,
+      screen,
+    );
+    subagent.onSubagentSpawned({ agentId: 'agent-9', agentName: 'auditor', runInBackground: false });
+    subagent.appendSubToolCall({ id: 'sub-1', name: 'Read', args: { path: 'theme.ts' } });
+    subagent.appendSubagentText('Checked token alpha.\nChecked token beta.', 'text');
+
+    for (const card of [write, edit, ask, subagent]) {
+      state.transcriptContainer.addChild(card);
+      expect(countAnsiLeaves((card as unknown as DomComponent)[DOM_ELEMENT]())).toBe(0);
+    }
+    screen.renderNow();
+    await vt.flush();
+
+    const writeCopied = await drag(
+      vt,
+      [0, rowOf(vt, 'Used Write (notes.txt)')],
+      [WIDTH - 1, rowOf(vt, '… (3 more lines, 13 total, ctrl+o to expand)')],
+    );
+    expect(writeCopied).toBe(
+      ['Used Write (notes.txt) · 13 lines', ...writeLines.slice(0, 10)].join('\n'),
+    );
+
+    const editStart = rowOf(vt, 'Used Edit (edit.txt)');
+    const askEnd = rowOf(vt, 'TuiDomScreen');
+    const midCopied = await drag(vt, [0, editStart], [WIDTH - 1, askEnd]);
+    expect(midCopied).toBeDefined();
+    expect(midCopied).not.toContain('●');
+    expect(midCopied).not.toContain('unchanged lines');
+    expect(midCopied).not.toContain('more change');
+    expect(midCopied).not.toContain('Q  ');
+    expect(midCopied).not.toContain('→');
+    expect(midCopied).not.toMatch(/^\s*\d+\s+[+-]/m);
+    expect(midCopied).toContain('- line-1');
+    expect(midCopied).toContain('+ line-1-updated');
+    expect(midCopied).toContain('Target host?\nTuiDomScreen');
+
+    const agentCopied = await drag(
+      vt,
+      [0, rowOf(vt, 'Auditor Agent')],
+      [WIDTH - 1, rowOf(vt, 'Checked token beta.')],
+    );
+    expect(agentCopied).toBeDefined();
+    expect(agentCopied).not.toContain('│');
+    expect(agentCopied).toContain('Checked token alpha.\nChecked token beta.');
+
+    subagent.dispose();
+    screen.stop();
+  });
+
+  it('renders expanded tool details inside TranscriptGroupComponent as native elements without AnsiComponentElement and copies without tree guides', async () => {
+    const { state, vt, screen } = await mount();
+    state.transcriptContainer.setPresentationOptions({
+      fullscreen: true,
+      toolCallDensity: 'compact',
+      thinking: 'grouped',
+    });
+    addUser(state, 'u1', 'inspect and search');
+
+    const read1 = new ToolCallComponent(
+      { id: 'g-r1', name: 'Read', args: { path: '/work/src/one.ts' } },
+      { tool_call_id: 'g-r1', output: 'export const one = 1;', is_error: false },
+      undefined,
+      '/work',
+    );
+    const grep1 = new ToolCallComponent(
+      { id: 'g-g1', name: 'Grep', args: { pattern: 'one' } },
+      { tool_call_id: 'g-g1', output: 'src/one.ts:1:export const one = 1;', is_error: false },
+      undefined,
+      '/work',
+    );
+    state.transcriptContainer.addChild(read1);
+    state.transcriptContainer.addChild(grep1);
+    screen.renderNow();
+    await vt.flush();
+
+    const summaryRow = rowOf(vt, 'Read 1 file, searched 1 pattern');
+    expect(summaryRow).toBeGreaterThan(0);
+    await click(vt, summaryRow);
+
+    const grepRow = rowOf(vt, 'Search "one"');
+    expect(grepRow).toBeGreaterThan(0);
+    await click(vt, grepRow);
+
+    const transcriptRoot = state.transcriptContainer[DOM_ELEMENT]();
+    expect(countAnsiLeaves(transcriptRoot)).toBe(0);
+    const detailRow = rowOf(vt, 'src/one.ts:1:export const one = 1;');
+    expect(detailRow).toBeGreaterThan(grepRow);
+
+    const copied = await drag(vt, [0, rowOf(vt, '├ Read src/one.ts')], [WIDTH - 1, detailRow]);
+    expect(copied).toBe('src/one.ts:1:export const one = 1;');
+
+    state.transcriptContainer.setPresentationOptions({
+      fullscreen: true,
+      toolCallDensity: 'balanced',
+      thinking: 'grouped',
+    });
+    addUser(state, 'u2', 'now run bash');
+    const bash = new ToolCallComponent(
+      { id: 'g-b1', name: 'Bash', args: { command: 'echo row-detail' } },
+      { tool_call_id: 'g-b1', output: 'row-out-1\nrow-out-2\nrow-out-3\nrow-out-4', is_error: false },
+      undefined,
+      '/work',
+    );
+    state.transcriptContainer.addChild(bash);
+    screen.renderNow();
+    await vt.flush();
+
+    const bashRow = rowOf(vt, 'Bash echo row-detail');
+    expect(bashRow).toBeGreaterThan(0);
+    await click(vt, bashRow);
+    expect(countAnsiLeaves(transcriptRoot)).toBe(0);
+    const bashDetailEnd = rowOf(vt, 'row-out-4');
+    expect(bashDetailEnd).toBeGreaterThan(bashRow);
+    const rowCopied = await drag(vt, [0, rowOf(vt, 'Bash echo row-detail')], [WIDTH - 1, bashDetailEnd]);
+    expect(rowCopied).toBe(
+      ['Bash echo row-detail', 'row-out-1', 'row-out-2', 'row-out-3', 'row-out-4'].join('\n'),
+    );
+    screen.stop();
+  });
+
+  it('opens a progress URL Span inside an in-flight ToolCallComponent without toggling expansion', async () => {
+    const { state, vt, screen } = await mount();
+    state.transcriptContainer.setPresentationOptions({
+      fullscreen: true,
+      toolCallDensity: 'ungrouped',
+      thinking: 'ungrouped',
+    });
+
+    const tool = new ToolCallComponent(
+      { id: 'tc-oauth', name: 'FetchURL', args: { url: 'https://api.example.test' } },
+      undefined,
+      screen,
+    );
+    tool.appendProgress('Sign in at https://example.test/oauth-login to continue');
+    tool.appendLiveOutput('waiting line 1\nwaiting line 2');
+    state.transcriptContainer.addChild(tool);
+    screen.renderNow();
+    await vt.flush();
+
+    expect(countAnsiLeaves((tool as unknown as DomComponent)[DOM_ELEMENT]())).toBe(0);
+
+    const progressRow = rowOf(vt, 'https://example.test/oauth-login');
+    expect(progressRow).toBeGreaterThan(0);
+    const linkCol = screenRows(vt)[progressRow]!.indexOf('https://example.test/oauth-login') + 4;
+    await click(vt, progressRow, linkCol);
+
+    expect(vi.mocked(openUrl).mock.calls).toEqual([['https://example.test/oauth-login']]);
+    expect(tool.isExpanded()).toBe(false);
+
+    const headerRow = rowOf(vt, 'Using FetchURL');
+    await click(vt, headerRow, CHROME_GUTTER + 4);
+    expect(tool.isExpanded()).toBe(true);
+    expect(vi.mocked(openUrl).mock.calls).toHaveLength(1);
     screen.stop();
   });
 });

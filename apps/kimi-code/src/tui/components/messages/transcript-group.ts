@@ -8,7 +8,6 @@ import {
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
 import {
-  AnsiComponentElement,
   Box,
   DOM_ELEMENT,
   Span,
@@ -164,12 +163,9 @@ interface MemberElementSlot {
   readonly suffixBlock: TextBlock;
   readonly padBlock: TextBlock;
   readonly detailWrapper: Box;
-  readonly toolDetailCanvas: AnsiComponentElement;
   item: LogicalTranscriptItem;
   form: RowForm;
   branch: Branch;
-  open: boolean;
-  bareDetail: boolean;
   look: PointerLook | undefined;
 }
 
@@ -432,7 +428,6 @@ export class TranscriptGroupComponent implements DomComponent {
     }
 
     const borderColor = this.guideStyleColor();
-    const bareDetail = body.kind === 'detail' && !body.withRow;
     for (let index = 0; index < specs.length; index++) {
       const spec = specs[index]!;
       const branch = memberBranch(body, index, specs.length, showLess);
@@ -440,8 +435,6 @@ export class TranscriptGroupComponent implements DomComponent {
       slot.item = spec.item;
       slot.form = spec.form;
       slot.branch = branch;
-      slot.open = spec.open;
-      slot.bareDetail = bareDetail;
 
       const slotChildren: Element[] = [];
       if (spec.form !== 'none') {
@@ -459,8 +452,6 @@ export class TranscriptGroupComponent implements DomComponent {
           applyBranchGuideStyle(slot.detailWrapper, branch, borderColor, { middlePad: 1, indentPad: 2, barePad: 0 });
           setBoxChildren(slot.detailWrapper, [spec.item.display.rowDetailElement()]);
           slotChildren.push(slot.detailWrapper);
-        } else if (hasRowDetail(spec.item.display)) {
-          slotChildren.push(slot.toolDetailCanvas);
         }
       }
       setBoxChildren(slot.box, slotChildren);
@@ -819,15 +810,9 @@ export class TranscriptGroupComponent implements DomComponent {
       suffixBlock,
       padBlock,
       detailWrapper,
-      toolDetailCanvas: new AnsiComponentElement({
-        render: (width) => this.renderSlotToolDetail(slot, width),
-        invalidate: () => {},
-      }),
       item,
       form: 'line',
       branch: 'middle',
-      open: false,
-      bareDetail: false,
       look: undefined,
     };
     this.onClick(slotBox, () =>
@@ -852,15 +837,6 @@ export class TranscriptGroupComponent implements DomComponent {
     this.shownThinking = thinking;
     if (view.live && this.frameRequest === undefined) this.syncFrames();
     return { now, view, key: this.frameKey(view, width, now) };
-  }
-
-  private renderSlotToolDetail(slot: MemberElementSlot, width: number): string[] {
-    if (!slot.open || !hasRowDetail(slot.item.display)) return [];
-    const columns = slot.bareDetail ? width : Math.max(1, width - 2);
-    const detail = slot.item.display.renderRowDetail(columns);
-    const prefix = prefixFor(slot.branch, (text) => chalk.hex(this.guideColor())(text));
-    const hasRow = slot.form !== 'none';
-    return detail.map((line, index) => `${prefix(!hasRow && index === 0)}${line}`);
   }
 
   private frameKey(view: GroupView, width: number, now: Instant): FrameKey {
@@ -1034,7 +1010,6 @@ export class TranscriptRowComponent implements DomComponent {
   private rowBox: Box | undefined;
   private markerBlock: TextBlock | undefined;
   private textBlock: TextBlock | undefined;
-  private detailCanvas: AnsiComponentElement | undefined;
   private rowLook: PointerLook | undefined;
 
   constructor(
@@ -1110,12 +1085,8 @@ export class TranscriptRowComponent implements DomComponent {
     }
 
     const children: Element[] = [this.rowBox!];
-    if (shown) {
-      if (hasRowDetailElement(display)) {
-        children.push(display.rowDetailElement());
-      } else if (hasRowDetail(display)) {
-        children.push(this.detailCanvas!);
-      }
+    if (shown && hasRowDetailElement(display)) {
+      children.push(display.rowDetailElement());
     }
     setBoxChildren(box, children);
     this.applyRowLook(now);
@@ -1194,11 +1165,6 @@ export class TranscriptRowComponent implements DomComponent {
     bindPointerLook(rowBox, (look) => {
       this.rowLook = look;
       this.applyRowLook(monotonicNow());
-    });
-
-    this.detailCanvas = new AnsiComponentElement({
-      render: (width) => (hasRowDetail(this.item.display) ? this.item.display.renderRowDetail(width) : []),
-      invalidate: () => {},
     });
 
     this.element = box;

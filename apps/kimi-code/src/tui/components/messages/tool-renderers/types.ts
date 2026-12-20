@@ -3,13 +3,15 @@ import {
   AnsiComponentElement,
   Box,
   DOM_ELEMENT,
+  Span,
   TextBlock,
   type DomComponent,
   type Element,
-  type Span,
+  type SpanStyle,
 } from '@moonshot-ai/pi-tui/dom';
 
 import { RESULT_PREVIEW_LINES } from '#/tui/constant/rendering';
+import { currentTheme } from '#/tui/theme';
 import type { ToolCallBlockData, ToolResultBlockData } from '#/tui/types';
 
 export interface RendererContext {
@@ -45,6 +47,10 @@ export function domElementForCard(child: Component): Element {
 
 export function domElementForDetail(child: Component): Element {
   if (hasCloneableDomElement(child)) return child.createDomElement();
+  if (DOM_ELEMENT in child) {
+    const el = (child as DomComponent)[DOM_ELEMENT]();
+    if (el.parent === undefined) return el;
+  }
   return new AnsiComponentElement(child);
 }
 
@@ -201,6 +207,37 @@ export class ToolTextComponent extends CloneableDomBox {
     bodyBlock.append(...nodes);
     box.replaceChildren(prefixBlock, bodyBlock);
   }
+}
+
+export function styledToolSpan(text: string, style: SpanStyle): Span {
+  const span = new Span(text);
+  Object.assign(span.style, style);
+  return span;
+}
+
+export function dimPaddedText(
+  text: string,
+  paddingX: number,
+  userSelect?: 'text' | 'none',
+): ToolTextComponent {
+  return new ToolTextComponent(currentTheme.dim(text), paddingX, 0, {
+    paddingLeft: paddingX,
+    paddingRight: paddingX,
+    userSelect,
+    build: () => (text.length === 0 ? [] : [styledToolSpan(text, { dim: true })]),
+  });
+}
+
+export function indentedDimText(
+  indentSpaces: number,
+  text: string,
+  userSelect?: 'text' | 'none',
+): ToolTextComponent {
+  return new ToolTextComponent(`${' '.repeat(indentSpaces)}${currentTheme.dim(text)}`, 0, 0, {
+    paddingLeft: indentSpaces,
+    userSelect,
+    build: () => (text.length === 0 ? [] : [styledToolSpan(text, { dim: true })]),
+  });
 }
 
 export function isSpilledToolOutput(output: string): boolean {
