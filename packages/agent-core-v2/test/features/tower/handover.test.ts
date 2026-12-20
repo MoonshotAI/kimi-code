@@ -253,6 +253,8 @@ describe('handover engine session flow', () => {
           expect(startPromptText).toContain('Handover mode is active');
           expect(startPromptText).toContain('Make co-op readable and fun');
           expect(startPromptText).toContain('NON-BINDING HINTS');
+          expect(startPromptText).toContain('External entropy');
+          expect(startPromptText).toContain('reference only');
 
           fakeModel.script(say('交接简报：已退出，做了这些……'));
           const exitNoticeMarker = '[Handover mode (交接模式) ended — human message received.';

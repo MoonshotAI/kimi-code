@@ -5717,8 +5717,41 @@ describe('TowerModeInjection', () => {
     expect(text).not.toContain('background execution is unavailable');
     expect(text).toContain('break-glass');
     expect(text).toContain('.tower/comms/');
+    expect(text).not.toContain('External entropy');
+    expect(text).not.toContain('external reference');
     expect(text).not.toContain('This supersedes any other instructions');
     expect(text).not.toContain('never create or edit files under `.tower/` by hand');
+  });
+
+  it('injects external entropy guidance in handover full and sparse reminders', async () => {
+    const now = Date.now();
+    const handover: NonNullable<TowerState['handover']> = {
+      vision: 'Make exploration rewarding',
+      boundaries: 'Never push',
+      directions: [],
+      startedAt: new Date(now).toISOString(),
+      deadlineAt: new Date(now + 8 * 3_600_000).toISOString(),
+      permissionModeBefore: 'yolo',
+    };
+    tower.syncHandoverState?.(handover);
+
+    await injectDynamic(ctx);
+    const full = lastTowerReminder(context);
+    expect(full).toContain('Handover mode is active');
+    expect(full).toContain('## External entropy: break the self-referential loop');
+    expect(full).toContain('`WebSearch` only when it is in your available tools');
+    expect(full).toContain('`FetchURL`');
+    expect(full).toContain('ReadMediaFile');
+    expect(full).toContain('reference only, not a spec or a verdict');
+    expect(full).not.toContain('Pull external entropy between bets');
+
+    appendAssistantTurn(ctx, context, 'assistant one');
+    appendAssistantTurn(ctx, context, 'assistant two');
+    await injectDynamic(ctx);
+    const sparse = lastTowerReminder(context);
+    expect(sparse).toContain('Handover mode is still active');
+    expect(sparse).toContain('Pull external entropy between bets');
+    expect(sparse).toContain('Reference only, never a spec to copy');
   });
 
   it('injects the exit reminder when tower mode turns off after being active', async () => {
@@ -5773,6 +5806,7 @@ describe('TowerModeInjection', () => {
     const text = lastTowerReminder(context);
     expect(text).toContain('Tower mode still active');
     expect(text).toContain('TodoList is code-denied');
+    expect(text).not.toContain('external entropy');
     expect(text).not.toContain('see full instructions earlier');
   });
 
