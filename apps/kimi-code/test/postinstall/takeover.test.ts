@@ -220,7 +220,10 @@ fi
     expect(existsSync(backup)).toBe(false);
   });
 
-  it.each([python, 'user-managed wrapper'])('leaves both files alone if the backup name is taken', async contents => {
+  it.each([
+    ['a Python launcher', python],
+    ['a custom wrapper', 'user-managed wrapper'],
+  ])('leaves both files alone when %s already occupies kimi-legacy', async (_, contents) => {
     await writeFile(backup, contents);
     expect(() => install(uv, bin)).toThrow('existing kimi-legacy');
     await expect(readFile(backup, 'utf8')).resolves.toBe(contents);
