@@ -67,13 +67,13 @@ export function workers(todo, event, builds = {}) {
   for (const { stage, reports, units } of todo) {
     const ref = stage === 'A' ? event.base : event.checkout;
     const build = builds[stage] ?? 0;
-    const need = reports.length > 0 || units.some(u => u.file.includes('/test/reconnect/'));
-    if (need && !build) compile.push({ stage, ref });
+    const reconnect = units.some(u => u.file.includes('/test/reconnect/'));
+    if (reports.length && !build) compile.push({ stage, ref });
     const shards = Math.min(5, Math.ceil(units.length / 320));
     for (let i = 1; i <= shards; i++) {
       tests.push({ stage, ref, build, runner: hosts.linux, source: 'units-' + i, shard: i + '/' + shards,
         clipboard: i === 1 && units.some(u => u.file === 'packages/pi-tui/test/native-clipboard-linux.test.ts'),
-        cli: i === 1 && units.some(u => u.file.includes('/test/reconnect/')) });
+        cli: i === 1 && reconnect, buildCli: i === 1 && reconnect && !reports.length && !build });
     }
     for (const { source, platform, projects } of reports) {
       if (!/^e2e-results-[\w-]+$/.test(source) || !Object.hasOwn(hosts, platform)) throw new Error('Invalid worker');

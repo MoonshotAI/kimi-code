@@ -29,7 +29,7 @@ jobs:
     continue-on-error: true
     timeout-minutes: 12
     outputs:
-      policy: ${{ steps.pin.outputs.policy || steps.bind.outputs.policy }}
+      policy: ${{ steps.bind.outputs.policy }}
       tests: ${{ steps.observe.outputs.tests }}
       compile: ${{ steps.observe.outputs.compile }}
       scope: ${{ steps.observe.outputs.scope }}
@@ -51,23 +51,32 @@ jobs:
             NUMBER=$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/pulls" | jq -r --arg head "$HEAD_SHA" '[.[] | select(.head.sha==$head and .state=="open")] | if length==1 then .[0].number else empty end')
           fi
           if [[ ! "$NUMBER" =~ ^[0-9]+$ ]]; then
+            echo 'reason=unresolved-pr' >> "$GITHUB_OUTPUT"
             echo '找不到唯一的在途 PR，本事件无法核对。' >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER")
           read -r base head merge < <(jq -r '[.base.sha,.head.sha,.merge_commit_sha] | @tsv' <<< "$pr")
+          printf 'number=%s\nbase=%s\nhead=%s\nmerge=%s\n' "$NUMBER" "$base" "$head" "$merge" >> "$GITHUB_OUTPUT"
           echo "PR #$NUMBER · 事件 head ${HEAD_SHA:-$head} · 事件父版 ${EVENT_BASE:-$base} · 当前合并版本 $merge" >> "$GITHUB_STEP_SUMMARY"
           if [[ "$(jq -r .state <<< "$pr")" != open || ( -n "$HEAD_SHA" && "$head" != "$HEAD_SHA" ) ]]; then
+            echo 'reason=closed-or-superseded' >> "$GITHUB_OUTPUT"
             echo 'PR 已关闭或 head 已更新，不把本次回执用于新版本。' >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "$(jq -r .base.ref <<< "$pr")" != "$DEFAULT_BRANCH" ]]; then
+            echo 'reason=non-default-base' >> "$GITHUB_OUTPUT"
+            echo 'PR 指向其他分支。保留原检查，不能将该分支的测试策略视作受信主线。' >> "$GITHUB_STEP_SUMMARY"
           elif [[ ( -n "$EVENT_BASE" && "$base" != "$EVENT_BASE" ) || ( "$GITHUB_EVENT_NAME" == pull_request && "$merge" != "$GITHUB_SHA" ) ]]; then
+            echo 'reason=changed-merge' >> "$GITHUB_OUTPUT"
             echo '事件的父版或合并版本已经变化，旧检查不能给新版本作证。' >> "$GITHUB_STEP_SUMMARY"
-          elif [[ "$(jq -r .base.ref <<< "$pr")" != "$DEFAULT_BRANCH" || ! "$merge" =~ ^[a-f0-9]{40}$ ]]; then
+          elif [[ ! "$merge" =~ ^[a-f0-9]{40}$ ]]; then
+            echo 'reason=missing-merge' >> "$GITHUB_OUTPUT"
             echo '没有受信主线父版或有效合并提交，保留原检查。' >> "$GITHUB_STEP_SUMMARY"
           else
             if [[ "$GITHUB_EVENT_NAME" == workflow_run || "$COMPLETE" == true ]]; then
               pending=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?event=pull_request&head_sha=$head&per_page=100" |
                 jq -r --arg self "$PARENT_RUN" '[.workflow_runs[] | select((.path==".github/workflows/ci.yml" or .path==".github/workflows/e2e.yml" or .path==".github/workflows/test-receipts.yml") and (.id|tostring)!=$self and .status!="completed") | .id] | join(", ")')
               if [[ -n "$pending" ]]; then
+                echo 'reason=waiting-for-checks' >> "$GITHUB_OUTPUT"
                 echo "同一 head 的工作流 $pending 尚在执行，暂不重复跑套件。结束事件会自动汇总，若需补测请等它结束后再发起。" >> "$GITHUB_STEP_SUMMARY"
                 exit 0
               fi
@@ -92,19 +101,6 @@ jobs:
         if: steps.bind.outputs.policy
         with:
           node-version-file: policy/.nvmrc
-      - uses: actions/checkout@v6
-        if: steps.bind.outputs.policy && github.event.pull_request.number == 6672 && github.head_ref == 'kc-t/test-receipts-93' && github.event.pull_request.head.repo.full_name == github.repository
-        with:
-          ref: 307745de7a605d58b3be09cd06d85058f37799a8
-          persist-credentials: false
-          sparse-checkout: scripts/test-infra/receipts
-          path: bootstrap
-      - name: Pin observer and worker for the one-off draft calibration
-        id: pin
-        if: steps.bind.outputs.policy && github.event.pull_request.number == 6672 && github.head_ref == 'kc-t/test-receipts-93' && github.event.pull_request.head.repo.full_name == github.repository
-        run: |
-          cp -R bootstrap/scripts/test-infra/receipts policy/scripts/test-infra/
-          echo "policy=307745de7a605d58b3be09cd06d85058f37799a8" >> "$GITHUB_OUTPUT"
       - name: Check that the trusted parent has the observer
         id: ready
         if: steps.bind.outputs.policy
@@ -113,6 +109,7 @@ jobs:
           if [[ -f policy/scripts/test-infra/receipts/observe.mjs ]]; then
             echo "available=true" >> "$GITHUB_OUTPUT"
           else
+            echo 'reason=missing-trusted-reader' >> "$GITHUB_OUTPUT"
             echo '受信父版尚无观察脚本，不能用本次 PR 自报的选择器替代。' >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Locate the parent inventory and workflow attempts
@@ -142,11 +139,29 @@ jobs:
       - name: Report incomplete observation
         if: failure()
         run: echo '清单或回执无法核对，执行未确认。原 CI 结果不变。' >> "$GITHUB_STEP_SUMMARY"
+      - name: Record the event even if no replay is possible
+        if: always()
+        shell: bash
+        env:
+          NUMBER: ${{ steps.bind.outputs.number }}
+          SOURCE_RUN: ${{ github.event.workflow_run.id }}
+          EVENT_HEAD: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
+          EVENT_BASE: ${{ github.event.pull_request.base.sha || github.event.workflow_run.pull_requests[0].base.sha }}
+          CURRENT_HEAD: ${{ steps.bind.outputs.head }}
+          CURRENT_BASE: ${{ steps.bind.outputs.base }}
+          CURRENT_MERGE: ${{ steps.bind.outputs.merge }}
+          REASON: ${{ steps.bind.outputs.reason || steps.ready.outputs.reason || (steps.observe.outcome == 'success' && 'observed') || 'incomplete' }}
+        run: |
+          mkdir -p account
+          jq -n '{run:env.GITHUB_RUN_ID, attempt:env.GITHUB_RUN_ATTEMPT, event:env.GITHUB_EVENT_NAME,
+            sourceRun:env.SOURCE_RUN, pr:env.NUMBER, eventHead:env.EVENT_HEAD, eventBase:env.EVENT_BASE,
+            currentHead:env.CURRENT_HEAD, currentBase:env.CURRENT_BASE, currentMerge:env.CURRENT_MERGE,
+            reason:env.REASON}' > account/decision.json
       - uses: actions/upload-artifact@v7
-        if: always() && steps.observe.outcome == 'success'
+        if: always()
         with:
           name: old-tests-${{ github.run_attempt }}
-          path: account/
+          path: ${{ steps.observe.outcome == 'success' && 'account/' || 'account/decision.json' }}
           retention-days: 7
           if-no-files-found: ignore
 

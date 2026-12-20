@@ -94,7 +94,7 @@ jobs:
           name: e2e-desktop
           path: subject/apps/desktop
       - uses: actions/download-artifact@v8
-        if: matrix.cli && !matrix.build
+        if: matrix.cli && !matrix.build && !matrix.buildCli
         with:
           name: frozen-product-${{ github.run_attempt }}-${{ matrix.stage }}
           path: subject/apps
@@ -102,6 +102,10 @@ jobs:
         working-directory: subject
         env:
           KIMI_SKIP_DESKTOP_PTY_REBUILD: ${{ !matrix.desktop && '1' || '' }}
+      - name: Build only the CLI for isolated reconnect tests
+        if: matrix.buildCli
+        working-directory: subject
+        run: pnpm --filter @moonshot-ai/kimi-code run build
       - name: Prepare native clipboard tests on the optional Linux replay
         if: matrix.clipboard
         shell: bash

@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { parse } from 'yaml';
 
 import { accept, census, jobName, prior, unitLogs } from './test-infra/receipts/actions.mjs';
 import { orderedRuns, partition, testList } from './test-infra/receipts/e2e.mjs';
@@ -112,6 +113,45 @@ const normal = stage => [
 const all = () => ['A', 'B', 'C'].flatMap(normal);
 const active = queue([file, 'tests/e2e/' + target]);
 
+await test('records why a check cannot start and never trusts a stacked PR as its own policy', t => {
+  if (process.platform === 'win32' || spawnSync('jq', ['--version']).status !== 0) return t.skip('The workflow uses Bash and jq on Linux');
+  const workflow = parse(readFileSync(new URL('../.github/workflows/test-receipts.yml', import.meta.url), 'utf8'));
+  const { steps } = workflow.jobs.observe;
+  const directory = mkdtempSync(join(tmpdir(), 'receipt-decision-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const pr = { state: 'open', head: { sha: event.head }, base: { ref: 'main', sha: base }, merge_commit_sha: event.checkout };
+  const output = join(directory, 'outputs');
+  const env = {
+    PATH: process.env.PATH, GITHUB_REPOSITORY: 'example/repo', GITHUB_SHA: event.checkout, GITHUB_EVENT_NAME: 'pull_request',
+    HEAD_SHA: event.head, EVENT_BASE: base, NUMBER: '1', DEFAULT_BRANCH: 'main', GITHUB_OUTPUT: output, COMPLETE: '', PARENT_RUN: '',
+    GITHUB_STEP_SUMMARY: join(directory, 'summary'), GITHUB_ENV: join(directory, 'env'),
+  };
+  function run(script, variables) {
+    const result = spawnSync('bash', ['-c', 'gh() { echo "$PR"; }\n' + script], {
+      cwd: directory, env: { ...env, ...variables }, encoding: 'utf8',
+    });
+    assert.equal(result.status, 0, result.stderr);
+  }
+  function bind(info, vars) {
+    writeFileSync(output, '');
+    run(steps.find(s => s.id === 'bind').run, { PR: JSON.stringify(info), ...vars });
+    return Object.fromEntries(readFileSync(output, 'utf8').trim().split('\n').map(line => line.split('=')));
+  }
+  assert.equal(bind(pr).policy, base);
+  const stacked = bind({ ...pr, base: { ...pr.base, ref: 'feature' } });
+  assert.equal(stacked.reason, 'non-default-base');
+  assert.equal(stacked.policy, undefined);
+  assert.equal(bind(pr, { HEAD_SHA: base }).reason, 'closed-or-superseded');
+  assert.equal(bind(pr, { GITHUB_SHA: event.head }).reason, 'changed-merge');
+  assert.equal(bind(pr, { NUMBER: 'wrong' }).reason, 'unresolved-pr');
+  const busy = { ...pr, workflow_runs: [{ id: 4, path: '.github/workflows/ci.yml', status: 'in_progress' }] };
+  assert.equal(bind(busy, { COMPLETE: 'true' }).reason, 'waiting-for-checks');
+  assert.equal(bind(busy, { GITHUB_EVENT_NAME: 'workflow_run', PARENT_RUN: '4' }).policy, base);
+  run(steps.find(s => s.env?.REASON).run, { REASON: stacked.reason, CURRENT_MERGE: stacked.merge, EVENT_HEAD: event.head });
+  const decision = JSON.parse(readFileSync(join(directory, 'account/decision.json')));
+  assert.deepEqual([decision.currentMerge, decision.eventHead, decision.reason], [event.checkout, event.head, 'non-default-base']);
+});
+
 await test('emits bare scope names for job conditions, JSON matrices, and notices a planned replay with no allocated worker', () => {
   assert.equal(workflowValue('priority'), 'priority');
   assert.equal(workflowValue('complete'), 'complete');
@@ -127,6 +167,22 @@ await test('emits bare scope names for job conditions, JSON matrices, and notice
   assert.deepEqual(missingStarts([w], first), ['priority-A:not-started', 'priority-B:not-started']);
   w.jobs.push({ name: 'complete / B units-1 (optional)', assigned: true });
   assert.deepEqual(missingStarts([w], first), ['priority-A:not-started']);
+});
+
+await test('builds the CLI on the first unit worker only when reconnect has no reusable build or E2E workers', () => {
+  const reconnect = { ...units[0], file: 'packages/app-core/test/reconnect/server-restart.test.ts' };
+  const item = { stage: 'B', units: [...Array(320).fill(units[0]), reconnect], reports: [] };
+  const cold = workers([item], event);
+  assert.deepEqual(cold.compile, []);
+  assert.deepEqual(cold.tests.map(t => [t.cli, t.buildCli]), [[true, true], [false, false]]);
+  const cached = workers([item], event, { B: 123 });
+  assert.equal(cached.tests[0].build, 123);
+  assert.ok(cached.tests.every(t => !t.buildCli));
+  const report = { platform: 'linux', projects: ['web'], source: 'e2e-results-web-1' };
+  const full = workers([{ ...item, reports: [report] }], event);
+  assert.deepEqual(full.compile, [{ stage: 'B', ref: event.checkout }]);
+  assert.ok(full.tests.every(t => !t.buildCli));
+  assert.deepEqual(full.tests.filter(t => t.cli).map(t => t.source), ['units-1', report.source]);
 });
 
 await test('automatically recovers only priority units and keeps all pending native shards available on request', () => {
