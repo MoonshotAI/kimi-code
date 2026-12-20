@@ -187,11 +187,23 @@ test('a prompt changes session activity from idle to turn and back to idle', asy
   await send(kap, session.id, 'Reply OK.');
   await model?.hold('busy').reached();
   try {
-    expect((await kap.session(session.id)).activity).toBe('turn');
+    const { activity, last_turn_outcome } = await kap.session(session.id);
+    const running = { activity: 'turn', last_turn_outcome: undefined };
+    const completed = { activity: 'idle', last_turn_outcome: 'completed' };
+    expect(model ? [running] : [running, completed]).toContainEqual({ activity, last_turn_outcome });
   } finally {
     model?.hold('busy').release();
   }
-  await socket.waitFor(frame => frame.type === 'turn.ended' && frame['session_id'] === session.id, { after: mark, timeoutMs: v1.turnTimeoutMs });
+  const ended = await socket.waitFor(
+    frame => frame.type === 'turn.ended' && frame['session_id'] === session.id && frame['agent_id'] === 'main',
+    { after: mark, timeoutMs: v1.turnTimeoutMs },
+  );
+  const started = socket.frames.slice(mark, socket.frames.indexOf(ended)).find(frame =>
+    frame.type === 'turn.started' && frame['session_id'] === session.id && frame['agent_id'] === 'main',
+  );
+  const turn = ended['turn'] as { turn_id: string };
+  expect(turn).toMatchObject({ turn_id: expect.stringMatching(/\S/), kind: 'agent', status: 'ended', outcome: 'completed' });
+  expect(started?.['turn']).toMatchObject({ turn_id: turn.turn_id, kind: 'agent', status: 'running' });
   expect((await kap.waitIdle(session.id)).activity).toBe('idle');
   expect((await kap.session(session.id)).activity).toBe('idle');
 });
