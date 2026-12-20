@@ -1,0 +1,580 @@
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'pathe';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { Emitter } from '#/_base/event';
+import type { ILogService } from '#/_base/log/log';
+import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import type { AgentToolDecisionContext } from '#/agent/toolExecutor/toolExecutor';
+import type { IAgentPermissionGate, ToolAuthorizationRule } from '#/agent/permissionGate/permissionGate';
+import type { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
+import type { IAgentReminderService } from '#/features/reminder/reminderService';
+import type { ContextInjectionProvider } from '#/features/reminder/types';
+import { AskUserQuestionInputSchema } from '#/features/interaction/tools/ask-user-question/ask-user-question';
+import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
+import { SessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinatorService';
+import type { ISessionMetadata, SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
+import { sessionMetadataDataKey } from '#/session/sessionMetadata/sessionMetadataService';
+import type { ISessionStateService } from '#/session/state/sessionState';
+import type { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
+
+import {
+  AgentProjectContextInjectionService,
+  KIMI_PROJECT_CONTEXT_REMINDER_VARIANT,
+  truncateMemoryIndex,
+} from '#/features/project/projectContextInjection';
+import { AgentProjectGuardService } from '#/features/project/projectPermissions';
+import type { ISessionProjectService } from '#/features/project/projectSession';
+import { SessionProjectService } from '#/features/project/projectSessionService';
+import { ProjectStoreService } from '#/features/project/projectStoreService';
+import {
+  PROJECT_MEMORY_INDEX_FILE,
+  PROJECT_MEMORY_MAX_LINES,
+  PROJECT_THREAD_READ_ONLY_LABEL_KEY,
+} from '#/features/project/projectTypes';
+
+function createMockLog(): ILogService {
+  return {
+    _serviceBrand: undefined,
+    trace: vi.fn(),
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+    child: () => createMockLog(),
+  } as unknown as ILogService;
+}
+
+function createMockBootstrap(homeDir: string): IBootstrapService {
+  return {
+    _serviceBrand: undefined,
+    homeDir,
+  } as unknown as IBootstrapService;
+}
+
+describe('ProjectStoreService', () => {
+  let homeDir: string;
+  let workspaceDir: string;
+  let store: ProjectStoreService;
+
+  beforeEach(async () => {
+    homeDir = await mkdtemp(join(tmpdir(), 'kimi-project-home-'));
+    workspaceDir = await mkdtemp(join(tmpdir(), 'kimi-project-ws-'));
+    store = new ProjectStoreService(createMockBootstrap(homeDir), createMockLog());
+  });
+
+  afterEach(async () => {
+    store.dispose();
+    await rm(homeDir, { recursive: true, force: true });
+    await rm(workspaceDir, { recursive: true, force: true });
+  });
+
+  it('creates, updates, lists, and deletes projects with initialized layout', async () => {
+    const events: Array<{ projectId: string; areas: readonly string[] }> = [];
+    store.onDidChangeProject((e) => events.push(e));
+
+    const created = await store.create({
+      name: 'Alpha Research',
+      description: 'Deep architecture notes',
+      workspacePath: workspaceDir,
+      defaultThreadModel: 'kimi-k2.5',
+      defaultThreadThinking: 'high',
+      maxConcurrentThreads: 4,
+    });
+
+    expect(created.name).toBe('Alpha Research');
+    expect(created.description).toBe('Deep architecture notes');
+    expect(created.workspacePath).toBe(workspaceDir);
+    expect(created.defaultThreadModel).toBe('kimi-k2.5');
+    expect(created.defaultThreadThinking).toBe('high');
+    expect(created.maxConcurrentThreads).toBe(4);
+
+    const paths = store.pathsOf(created.id);
+    expect((await stat(paths.memoryDir)).isDirectory()).toBe(true);
+    expect((await stat(paths.filesDir)).isDirectory()).toBe(true);
+    expect((await stat(paths.outputsDir)).isDirectory()).toBe(true);
+    expect((await stat(paths.rolesDir)).isDirectory()).toBe(true);
+    expect((await stat(paths.memoryIndexFile)).isFile()).toBe(true);
+
+    const updated = await store.update(created.id, {
+      name: 'Alpha Research v2',
+      description: 'Updated description',
+    });
+    expect(updated.name).toBe('Alpha Research v2');
+    expect(updated.description).toBe('Updated description');
+
+    const listed = await store.list();
+    expect(listed.map((p) => p.id)).toEqual([created.id]);
+
+    await store.delete(created.id);
+    expect(await store.get(created.id)).toBeUndefined();
+    expect(events.some((e) => e.areas.includes('deleted'))).toBe(true);
+  });
+
+  it('manages instructions, two-layer memory, and protects MEMORY.md from deletion', async () => {
+    const project = await store.create({ name: 'Memory Test' });
+    await store.writeInstructions(project.id, 'Always respond in concise Markdown.');
+    expect(await store.readInstructions(project.id)).toBe('Always respond in concise Markdown.');
+
+    await store.writeMemory(project.id, 'MEMORY.md', '# Index\n- auth.md: Auth decisions');
+    await store.writeMemory(project.id, 'auth', '# Auth\nUse OAuth PKCE.');
+
+    const list = await store.listMemory(project.id, { includeContent: true });
+    expect(list.map((m) => m.file)).toEqual([PROJECT_MEMORY_INDEX_FILE, 'auth.md']);
+    expect(list[0]?.isIndex).toBe(true);
+    expect(list[1]?.content).toContain('OAuth PKCE');
+
+    await expect(store.deleteMemory(project.id, 'MEMORY.md')).rejects.toThrow(/cannot be deleted/i);
+    await store.deleteMemory(project.id, 'auth.md');
+    const afterDelete = await store.listMemory(project.id);
+    expect(afterDelete.map((m) => m.file)).toEqual([PROJECT_MEMORY_INDEX_FILE]);
+  });
+
+  it('handles uploaded files with clean filenames, collision suffixes, large payloads, and workspace references', async () => {
+    const project = await store.create({ name: 'Files Test', workspacePath: workspaceDir });
+    const largeText = 'a'.repeat(1_200_000);
+    const first = await store.addUploadedFile(project.id, {
+      name: '设计文档.md',
+      content: largeText,
+      note: 'Core spec',
+    });
+    const second = await store.addUploadedFile(project.id, {
+      name: '设计文档.md',
+      content: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+      mimeType: 'image/png',
+    });
+
+    expect(first.name).toBe('设计文档.md');
+    expect(first.size).toBe(1_200_000);
+    expect(second.name).toBe('设计文档-2.md');
+
+    const wsFilePath = join(workspaceDir, 'README.md');
+    await writeFile(wsFilePath, '# Workspace Readme', 'utf8');
+    const wsRef = await store.addWorkspaceFile(project.id, {
+      path: 'README.md',
+      note: 'Repo readme',
+    });
+    expect(wsRef.kind).toBe('workspace');
+
+    const resolvedUploaded = await store.resolveFileContent(project.id, first.id);
+    expect(resolvedUploaded?.size).toBe(1_200_000);
+    const resolvedWs = await store.resolveFileContent(project.id, wsRef.id);
+    expect(resolvedWs?.absolutePath).toBe(wsFilePath);
+
+    await store.deleteFile(project.id, first.id);
+    await expect(stat(join(store.pathsOf(project.id).filesDir, first.path))).rejects.toThrow();
+
+    await store.deleteFile(project.id, wsRef.id);
+    expect(await readFile(wsFilePath, 'utf8')).toBe('# Workspace Readme');
+  });
+
+  it('lists outputs recursively and resolves output previews safely', async () => {
+    const project = await store.create({ name: 'Outputs Test' });
+    const paths = store.pathsOf(project.id);
+    await mkdir(join(paths.outputsDir, 'charts'), { recursive: true });
+    await writeFile(join(paths.outputsDir, 'report.md'), '# Report', 'utf8');
+    await writeFile(join(paths.outputsDir, 'charts', 'plot.png'), Buffer.from([1, 2, 3]));
+
+    const outputs = await store.listOutputs(project.id);
+    expect(outputs.map((o) => o.path).toSorted()).toEqual(['charts/plot.png', 'report.md']);
+
+    const resolved = await store.resolveFileContent(project.id, 'output:charts/plot.png');
+    expect(resolved?.source).toBe('output');
+    expect(resolved?.mimeType).toBe('image/png');
+
+    const escaped = await store.resolveFileContent(project.id, 'output:../project.json');
+    expect(escaped).toBeUndefined();
+  });
+
+  it('manages project custom roles in standard agent markdown format', async () => {
+    const project = await store.create({ name: 'Roles Test' });
+    const role = await store.writeRole(project.id, 'deep-researcher', {
+      description: 'Thorough research specialist',
+      model: 'kimi-k2.5',
+      thinking: 'high',
+      disallowedTools: ['Write', 'Edit'],
+      prompt: 'Focus on primary sources and write concise findings.',
+    });
+
+    expect(role.name).toBe('deep-researcher');
+    expect(role.model).toBe('kimi-k2.5');
+    expect(role.thinking).toBe('high');
+    expect(role.disallowedTools).toEqual(['Write', 'Edit']);
+
+    const listed = await store.listRoles(project.id);
+    expect(listed.length).toBe(1);
+    expect(listed[0]?.prompt).toContain('primary sources');
+
+    await store.deleteRole(project.id, 'deep-researcher');
+    expect(await store.listRoles(project.id)).toEqual([]);
+  });
+});
+
+describe('AgentProjectGuardService & Project Permissions', () => {
+  let homeDir: string;
+  let workspaceDir: string;
+  let store: ProjectStoreService;
+
+  beforeEach(async () => {
+    homeDir = await mkdtemp(join(tmpdir(), 'kimi-guard-home-'));
+    workspaceDir = await mkdtemp(join(tmpdir(), 'kimi-guard-ws-'));
+    store = new ProjectStoreService(createMockBootstrap(homeDir), createMockLog());
+  });
+
+  afterEach(async () => {
+    store.dispose();
+    await rm(homeDir, { recursive: true, force: true });
+    await rm(workspaceDir, { recursive: true, force: true });
+  });
+
+  function setupGuard(
+    agentId: string,
+    projectId: string,
+    readOnly = false,
+  ): { rule: ToolAuthorizationRule; dispose: () => void } {
+    let capturedRule: ToolAuthorizationRule | undefined;
+    const permissionGate: IAgentPermissionGate = {
+      _serviceBrand: undefined,
+      data: () => ({ mode: 'yolo', rules: [] }),
+      registerAuthorization: (rule) => {
+        capturedRule = rule;
+        return { dispose: () => {} };
+      },
+      registerReviewer: () => ({ dispose: () => {} }),
+    };
+    const toolApproval: IAgentToolApprovalService = {
+      _serviceBrand: undefined,
+      resolvePermissionResolution: vi.fn(),
+      requestToolApproval: vi.fn(),
+      formatDenyMessage: (message) => message,
+      formatApprovalRejectionMessage: () => '',
+    };
+    const sessionMeta: SessionMeta = {
+      id: 'sess-1',
+      createdAt: 1,
+      updatedAt: 1,
+      archived: false,
+      kimiProjectId: projectId,
+      agents: readOnly
+        ? { [agentId]: { type: 'independent', labels: { [PROJECT_THREAD_READ_ONLY_LABEL_KEY]: 'true' } } }
+        : {},
+    };
+    const sessionState = {
+      get: (key: unknown) => (key === sessionMetadataDataKey ? sessionMeta : undefined),
+    } as unknown as ISessionStateService;
+    const sessionMetadata = {
+      read: async () => sessionMeta,
+    } as unknown as ISessionMetadata;
+    const workspaceCtx = {
+      workDir: workspaceDir,
+      additionalDirs: [],
+    } as unknown as ISessionWorkspaceContext;
+    const sessionProject: ISessionProjectService = {
+      _serviceBrand: undefined,
+      ready: Promise.resolve(),
+      projectId,
+      paths: store.pathsOf(projectId),
+      onDidChangeProjectBinding: new Emitter<string | undefined>().event,
+      bindProject: async () => {},
+      sync: () => {},
+    };
+    const guard = new AgentProjectGuardService(
+      { _serviceBrand: undefined, agentId, agentDir: '', agentScope: '' } as never,
+      sessionProject,
+      workspaceCtx,
+      sessionState,
+      sessionMetadata,
+      permissionGate,
+      toolApproval,
+    );
+    return {
+      rule: capturedRule!,
+      dispose: () => guard.dispose(),
+    };
+  }
+
+  function makeDecisionContext(toolName: string, path: string): AgentToolDecisionContext {
+    return {
+      call: { type: 'function', id: 'tc-1', name: toolName, arguments: JSON.stringify({ path }) },
+      args: { path },
+      prepared: { path },
+      context: { origin: 'agent', turnId: 1 },
+    } as unknown as AgentToolDecisionContext;
+  }
+
+  it('enforces the exact read/write partition matrix for Coordinator and Thread Workers', async () => {
+    const project = await store.create({ name: 'Guard Project', workspacePath: workspaceDir });
+    const paths = store.pathsOf(project.id);
+
+    const coord = setupGuard(MAIN_AGENT_ID, project.id);
+    const worker = setupGuard('thread-1', project.id, false);
+    const roWorker = setupGuard('thread-2', project.id, true);
+
+    try {
+      expect(await coord.rule(makeDecisionContext('Write', join(paths.memoryDir, 'MEMORY.md')))).toEqual({
+        kind: 'approve',
+        final: true,
+      });
+      expect(await coord.rule(makeDecisionContext('Edit', join(paths.outputsDir, 'summary.md')))).toEqual({
+        kind: 'approve',
+        final: true,
+      });
+      expect((await coord.rule(makeDecisionContext('Write', join(paths.filesDir, 'doc.md'))))?.kind).toBe('deny');
+      expect((await coord.rule(makeDecisionContext('Write', paths.instructionsFile)))?.kind).toBe('deny');
+      expect((await coord.rule(makeDecisionContext('Write', join(workspaceDir, 'app.ts'))))?.kind).toBe('deny');
+
+      expect(await worker.rule(makeDecisionContext('Write', join(paths.outputsDir, 'out.md')))).toEqual({
+        kind: 'approve',
+        final: true,
+      });
+      expect((await worker.rule(makeDecisionContext('Write', join(paths.rolesDir, 'r.md'))))?.kind).toBe('deny');
+      expect(await worker.rule(makeDecisionContext('Write', join(workspaceDir, 'app.ts')))).toBeUndefined();
+
+      expect((await roWorker.rule(makeDecisionContext('Write', join(workspaceDir, 'app.ts'))))?.kind).toBe('deny');
+      expect(await roWorker.rule(makeDecisionContext('Write', join(paths.outputsDir, 'review.md')))).toEqual({
+        kind: 'approve',
+        final: true,
+      });
+    } finally {
+      coord.dispose();
+      worker.dispose();
+      roWorker.dispose();
+    }
+  });
+});
+
+describe('AgentProjectContextInjectionService', () => {
+  let homeDir: string;
+  let store: ProjectStoreService;
+
+  beforeEach(async () => {
+    homeDir = await mkdtemp(join(tmpdir(), 'kimi-inject-home-'));
+    store = new ProjectStoreService(createMockBootstrap(homeDir), createMockLog());
+  });
+
+  afterEach(async () => {
+    store.dispose();
+    await rm(homeDir, { recursive: true, force: true });
+  });
+
+  it('truncates MEMORY.md at 200 lines / 25KB', () => {
+    const manyLines = Array.from({ length: 250 }, (_, i) => `Line ${String(i + 1)}`).join('\n');
+    const result = truncateMemoryIndex(manyLines);
+    expect(result.truncated).toBe(true);
+    expect(result.text.split('\n').length).toBe(PROJECT_MEMORY_MAX_LINES);
+  });
+
+  it('injects frozen startup context, sends Coordinator delta only on user edits, and keeps Thread frozen', async () => {
+    const project = await store.create({ name: 'Inject Project', description: 'Initial desc' });
+    await store.writeInstructions(project.id, 'Rule 1');
+    await store.writeMemory(project.id, 'MEMORY.md', '# Memory Index');
+
+    const providers = new Map<string, ContextInjectionProvider>();
+    const makeReminder = (): IAgentReminderService => ({
+      _serviceBrand: undefined,
+      register: (variant, provider) => {
+        providers.set(variant, provider as ContextInjectionProvider);
+        return { dispose: () => {} };
+      },
+      notify: vi.fn(),
+    });
+    const sessionProject: ISessionProjectService = {
+      _serviceBrand: undefined,
+      ready: Promise.resolve(),
+      projectId: project.id,
+      paths: store.pathsOf(project.id),
+      onDidChangeProjectBinding: new Emitter<string | undefined>().event,
+      bindProject: async () => {},
+      sync: () => {},
+    };
+
+    const coordSvc = new AgentProjectContextInjectionService(
+      { _serviceBrand: undefined, agentId: MAIN_AGENT_ID } as never,
+      makeReminder(),
+      sessionProject,
+      store,
+    );
+    const coordProvider = providers.get(KIMI_PROJECT_CONTEXT_REMINDER_VARIANT)!;
+
+    const initial = await coordProvider({
+      injectedPositions: [],
+      lastInjectedAt: null,
+      lastInjection: undefined,
+      lastDisclosure: undefined,
+      isNewTurn: true,
+    });
+    expect(initial).toBeDefined();
+    const initialResult = initial as { content: string; disclosure: unknown };
+    expect(initialResult.content).toContain('<project_context>');
+    expect(initialResult.content).toContain('Rule 1');
+    expect(initialResult.content).toContain('# Memory Index');
+
+    const unchanged = await coordProvider({
+      injectedPositions: [0],
+      lastInjectedAt: 0,
+      lastInjection: undefined,
+      lastDisclosure: initialResult.disclosure,
+      isNewTurn: true,
+    });
+    expect(unchanged).toBeUndefined();
+
+    await store.writeInstructions(project.id, 'Rule 1 + Rule 2');
+    const delta = await coordProvider({
+      injectedPositions: [0],
+      lastInjectedAt: 0,
+      lastInjection: undefined,
+      lastDisclosure: initialResult.disclosure,
+      isNewTurn: true,
+    });
+    expect(delta).toBeDefined();
+    const deltaResult = delta as { content: string; disclosure: unknown };
+    expect(deltaResult.content).toContain('<project_updates>');
+    expect(deltaResult.content).toContain('Rule 1 + Rule 2');
+
+    coordSvc.dispose();
+
+    providers.clear();
+    const threadSvc = new AgentProjectContextInjectionService(
+      { _serviceBrand: undefined, agentId: 'thread-1' } as never,
+      makeReminder(),
+      sessionProject,
+      store,
+    );
+    const threadProvider = providers.get(KIMI_PROJECT_CONTEXT_REMINDER_VARIANT)!;
+    const threadInit = (await threadProvider({
+      injectedPositions: [],
+      lastInjectedAt: null,
+      lastInjection: undefined,
+      lastDisclosure: undefined,
+      isNewTurn: true,
+    })) as { content: string; disclosure: unknown };
+    expect(threadInit.content).toContain('Rule 1 + Rule 2');
+
+    await store.writeInstructions(project.id, 'Rule 3');
+    const threadSecond = await threadProvider({
+      injectedPositions: [0],
+      lastInjectedAt: 0,
+      lastInjection: undefined,
+      lastDisclosure: threadInit.disclosure,
+      isNewTurn: true,
+    });
+    expect(threadSecond).toBeUndefined();
+
+    const threadAfterCompact = (await threadProvider({
+      injectedPositions: [],
+      lastInjectedAt: null,
+      lastInjection: undefined,
+      lastDisclosure: undefined,
+      isNewTurn: true,
+    })) as { content: string };
+    expect(threadAfterCompact.content).toContain('Rule 3');
+    threadSvc.dispose();
+  });
+});
+
+describe('SessionProjectService & AskUserQuestion recommended option', () => {
+  let homeDir: string;
+  let store: ProjectStoreService;
+
+  beforeEach(async () => {
+    homeDir = await mkdtemp(join(tmpdir(), 'kimi-sessproj-home-'));
+    store = new ProjectStoreService(createMockBootstrap(homeDir), createMockLog());
+  });
+
+  afterEach(async () => {
+    store.dispose();
+    await rm(homeDir, { recursive: true, force: true });
+  });
+
+  it('mounts project dirs/env and constrains coordinator and thread permission modes', async () => {
+    const project = await store.create({ name: 'Mount Test' });
+    const metaEmitter = new Emitter<{ changed: readonly (keyof SessionMeta)[] }>();
+    let meta: SessionMeta = {
+      id: 's1',
+      createdAt: 1,
+      updatedAt: 1,
+      archived: false,
+      kimiProjectId: project.id,
+    };
+    const stateMap = new Map<unknown, unknown>([[sessionMetadataDataKey, meta]]);
+    const extraDirsCalls: Array<{ source: string; dirs: readonly string[]; env?: Readonly<Record<string, string>> }> = [];
+    const workspaceCtx = {
+      workDir: '/tmp/ws',
+      additionalDirs: [],
+      setExtraDirs: (source: string, dirs: readonly string[], env?: Readonly<Record<string, string>>) => {
+        extraDirsCalls.push({ source, dirs, env });
+      },
+    } as unknown as ISessionWorkspaceContext;
+    const permCoord = new SessionPermissionModeCoordinator();
+    const sessionProject = new SessionProjectService(
+      {
+        _serviceBrand: undefined,
+        ready: Promise.resolve(),
+        effectiveCwd: '/tmp/ws',
+        onDidChangeMetadata: metaEmitter.event,
+        read: async () => meta,
+        update: async (patch: Partial<SessionMeta>) => {
+          meta = { ...meta, ...patch };
+          stateMap.set(sessionMetadataDataKey, meta);
+          metaEmitter.fire({ changed: Object.keys(patch) as (keyof SessionMeta)[] });
+        },
+      } as unknown as ISessionMetadata,
+      { get: (key: unknown) => stateMap.get(key) } as unknown as ISessionStateService,
+      workspaceCtx,
+      store,
+      createMockLog(),
+      permCoord,
+    );
+
+    await sessionProject.ready;
+    expect(sessionProject.projectId).toBe(project.id);
+    expect(extraDirsCalls.at(-1)?.dirs).toEqual([
+      store.pathsOf(project.id).filesDir,
+      store.pathsOf(project.id).memoryDir,
+      store.pathsOf(project.id).outputsDir,
+    ]);
+    expect(extraDirsCalls.at(-1)?.env?.['KIMI_PROJECT_ID']).toBe(project.id);
+
+    const coordConstraint = permCoord.constraintFor({
+      agentId: MAIN_AGENT_ID,
+      profileName: 'default',
+      setMode: () => {},
+    });
+    expect(coordConstraint?.allowedModes).toEqual(['yolo', 'auto']);
+    expect(coordConstraint?.fallbackMode).toBe('yolo');
+
+    const threadConstraint = permCoord.constraintFor({
+      agentId: 'thread-1',
+      profileName: 'project-thread',
+      setMode: () => {},
+    });
+    expect(threadConstraint?.allowedModes).toEqual(['yolo']);
+
+    const threadSetMode = vi.fn();
+    permCoord.join({ agentId: 'thread-1', profileName: 'project-thread', setMode: threadSetMode });
+    permCoord.broadcast('auto');
+    expect(threadSetMode).not.toHaveBeenCalled();
+
+    sessionProject.dispose();
+    permCoord.dispose();
+  });
+
+  it('accepts optional recommended flag on AskUserQuestion options', () => {
+    const parsed = AskUserQuestionInputSchema.parse({
+      questions: [
+        {
+          question: 'Which approach should we take?',
+          header: 'Approach',
+          options: [
+            { label: 'Option A', description: 'Fast and clean', recommended: true },
+            { label: 'Option B', description: 'More flexible' },
+          ],
+          multi_select: false,
+        },
+      ],
+    });
+    expect(parsed.questions[0]?.options[0]?.recommended).toBe(true);
+    expect(parsed.questions[0]?.options[1]?.recommended).toBeUndefined();
+  });
+});

@@ -199,6 +199,7 @@ export class BashTool implements IBashTool {
     const shellCwd = view.shellPathBridge?.toShellPath(effectiveCwd) ?? effectiveCwd;
     const shellCommand = `cd ${shellQuote(shellCwd)} && ${command}`;
     const noninteractiveEnv: Record<string, string> = {
+      ...this.workspaceCtx.envOverrides,
       NO_COLOR: '1',
       TERM: 'dumb',
       GIT_TERMINAL_PROMPT: process.env['GIT_TERMINAL_PROMPT'] ?? '0',

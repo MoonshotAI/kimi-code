@@ -25,6 +25,7 @@ export interface SessionSummary {
   readonly lastTurnReason?: 'completed' | 'cancelled' | 'failed';
   readonly clientKind?: ClientKind;
   readonly visibility?: readonly VisibilityClientKind[];
+  readonly kimiProjectId?: string;
 }
 
 export interface SessionListQuery {

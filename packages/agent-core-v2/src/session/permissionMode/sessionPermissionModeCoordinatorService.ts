@@ -1,6 +1,7 @@
 import { Disposable, type IDisposable, toDisposable } from '#/_base/di/lifecycle';
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import {
+  type AgentPermissionModeConstraint,
   type AgentPermissionModeMember,
   ISessionPermissionModeCoordinator,
 } from './sessionPermissionModeCoordinator';
@@ -13,6 +14,9 @@ export class SessionPermissionModeCoordinator
 
   private readonly members = new Set<AgentPermissionModeMember>();
   private readonly pinPredicates = new Set<(member: AgentPermissionModeMember) => boolean>();
+  private readonly constraintResolvers = new Set<
+    (member: AgentPermissionModeMember) => AgentPermissionModeConstraint | undefined
+  >();
 
   join(member: AgentPermissionModeMember): IDisposable {
     this.members.add(member);
@@ -26,6 +30,39 @@ export class SessionPermissionModeCoordinator
     return toDisposable(() => {
       this.pinPredicates.delete(isPinned);
     });
+  }
+
+  constrain(
+    resolver: (member: AgentPermissionModeMember) => AgentPermissionModeConstraint | undefined,
+  ): IDisposable {
+    this.constraintResolvers.add(resolver);
+    return toDisposable(() => {
+      this.constraintResolvers.delete(resolver);
+    });
+  }
+
+  constraintFor(member: AgentPermissionModeMember): AgentPermissionModeConstraint | undefined {
+    let allowed: PermissionMode[] | undefined;
+    let fallbackMode: PermissionMode | undefined;
+    let reason: string | undefined;
+    for (const resolve of this.constraintResolvers) {
+      const next = resolve(member);
+      if (next === undefined) continue;
+      if (next.allowedModes !== undefined) {
+        allowed =
+          allowed === undefined
+            ? [...next.allowedModes]
+            : allowed.filter((mode) => next.allowedModes!.includes(mode));
+      }
+      if (next.fallbackMode !== undefined) fallbackMode = next.fallbackMode;
+      if (next.reason !== undefined) reason = next.reason;
+    }
+    if (allowed === undefined && fallbackMode === undefined) return undefined;
+    return {
+      ...(allowed === undefined ? {} : { allowedModes: allowed }),
+      ...(fallbackMode === undefined ? {} : { fallbackMode }),
+      ...(reason === undefined ? {} : { reason }),
+    };
   }
 
   broadcast(mode: PermissionMode): void {

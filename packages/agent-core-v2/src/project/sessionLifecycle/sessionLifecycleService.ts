@@ -293,6 +293,12 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
           { touchUpdatedAt: false },
         );
       }
+      if (opts.kimiProjectId !== undefined) {
+        await handle.accessor.get(ISessionMetadata).update(
+          { kimiProjectId: opts.kimiProjectId },
+          { touchUpdatedAt: false },
+        );
+      }
       await handle.accessor.get(ISessionSnapshotService).initializeOnce(
         'organizationInstructions',
         async () => await this.businessSystemPrompt?.captureForNewSession() ?? null,
@@ -307,8 +313,12 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
               environmentCwd: environment?.cwd,
             })
           : undefined;
-      const defaultPlanMode = this.config.get<boolean>(DEFAULT_PLAN_MODE_SECTION) === true;
-      const defaultSwarmMode = parseBooleanEnv(this.bootstrap.getEnv(SWARM_MODE_ENV)) === true;
+      const defaultPlanMode =
+        opts.kimiProjectId === undefined &&
+        this.config.get<boolean>(DEFAULT_PLAN_MODE_SECTION) === true;
+      const defaultSwarmMode =
+        opts.kimiProjectId === undefined &&
+        parseBooleanEnv(this.bootstrap.getEnv(SWARM_MODE_ENV)) === true;
       if (defaultPlanMode || defaultSwarmMode) {
         const mainAgent = main ?? (await ensureMainAgent(handle));
         const mainHandle = agents.handleOf(mainAgent.agentId);
@@ -1116,6 +1126,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       disabledMcpSources: opts?.disabledMcpSources,
     }, environment, await this.openWorkdir(environment, workDir, environment?.environmentId !== LOCAL_ENVIRONMENT_ID));
     try {
+      await handle.accessor.get(ISessionMetadata).ready;
       await handle.accessor.get(ISessionSnapshotService).initializeOnce(
         'organizationInstructions',
         async () => null,

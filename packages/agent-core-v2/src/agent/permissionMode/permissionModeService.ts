@@ -12,7 +12,7 @@ import {
   permissionModePolicyViolation,
   type ManagedPermissionPolicy,
 } from '#/app/managedPolicy/managedPolicy';
-import { Error2 } from '#/errors';
+import { Error2, ErrorCodes } from '#/errors';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { PermissionModeInjection } from '#/agent/permissionMode/injection/permissionModeInjection';
 import { WarningIssued, profileManagedFallbackWarningsKey } from '#/agent/profile/profileOps';
@@ -106,18 +106,41 @@ export class AgentPermissionModeService
     return this.pinnedMode !== undefined || this.policy.allowedModes !== undefined;
   }
 
+  private sessionConstraint() {
+    return this.coordinator?.constraintFor?.(this);
+  }
+
   private fallbackMode(): PermissionMode {
     const pinned = this.effectivePinnedMode;
     if (pinned !== undefined) return pinned;
     const allowed = this.policy.allowedModes;
-    if (allowed !== undefined && allowed.length > 0) return allowed[0]!;
+    const sessionConstraint = this.sessionConstraint();
+    if (allowed !== undefined && allowed.length > 0) {
+      if (sessionConstraint?.allowedModes !== undefined) {
+        const intersect = allowed.find((m) => sessionConstraint.allowedModes!.includes(m));
+        if (intersect !== undefined) return intersect;
+      }
+      return allowed[0]!;
+    }
+    if (sessionConstraint?.fallbackMode !== undefined) return sessionConstraint.fallbackMode;
+    if (sessionConstraint?.allowedModes !== undefined && sessionConstraint.allowedModes.length > 0) {
+      return sessionConstraint.allowedModes[0]!;
+    }
     return 'manual';
   }
 
   get mode(): PermissionMode {
     const raw = this.agentState.get(permissionModeKey);
     const violation = permissionModePolicyViolation(this.policy, raw, this.effectivePinnedMode);
-    return violation === undefined ? raw : this.fallbackMode();
+    if (violation !== undefined) return this.fallbackMode();
+    const sessionConstraint = this.sessionConstraint();
+    if (
+      sessionConstraint?.allowedModes !== undefined &&
+      !sessionConstraint.allowedModes.includes(raw)
+    ) {
+      return this.fallbackMode();
+    }
+    return raw;
   }
 
   applyStartupDefault(): void {
@@ -126,8 +149,19 @@ export class AgentPermissionModeService
       this.alignMode(configuredDefault);
       return;
     }
-    if (configuredDefault !== undefined && !this.agentState.get(permissionModeConfiguredKey)) {
-      this.setMode(configuredDefault);
+    if (!this.agentState.get(permissionModeConfiguredKey)) {
+      const sessionConstraint = this.sessionConstraint();
+      const candidate = configuredDefault ?? this.agentState.get(permissionModeKey);
+      if (
+        sessionConstraint?.allowedModes !== undefined &&
+        !sessionConstraint.allowedModes.includes(candidate)
+      ) {
+        this.commitMode(this.fallbackMode());
+        return;
+      }
+      if (configuredDefault !== undefined) {
+        this.setMode(configuredDefault);
+      }
     }
   }
 
@@ -160,6 +194,17 @@ export class AgentPermissionModeService
       throw new Error2(
         ManagedPolicyErrors.codes.MANAGED_POLICY_BLOCKED,
         blockedErrorMessage(violation),
+      );
+    }
+    const sessionConstraint = this.sessionConstraint();
+    if (
+      sessionConstraint?.allowedModes !== undefined &&
+      !sessionConstraint.allowedModes.includes(mode)
+    ) {
+      throw new Error2(
+        ErrorCodes.REQUEST_INVALID,
+        sessionConstraint.reason ??
+          `Permission mode "${mode}" is not allowed in this session (allowed: ${sessionConstraint.allowedModes.join(', ')}).`,
       );
     }
     this.commitMode(mode);

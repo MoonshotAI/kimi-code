@@ -357,6 +357,7 @@ export class SessionMetadata extends Service implements ISessionMetadata {
           lastTurnReason: this.data.lastTurnReason,
           clientKind: this.data.clientKind,
           visibility: this.data.visibility,
+          kimiProjectId: this.data.kimiProjectId,
         }),
       );
     } catch (error) {
@@ -465,6 +466,7 @@ export function normalizeSessionMeta(raw: SessionMeta, sessionId: string): Sessi
     archived: clean.archived === true,
     clientKind: parseClientKind(clean.clientKind),
     visibility: parseVisibility(clean.visibility),
+    kimiProjectId: typeof clean.kimiProjectId === 'string' && clean.kimiProjectId.length > 0 ? clean.kimiProjectId : undefined,
   });
 }
 
