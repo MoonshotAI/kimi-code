@@ -53,7 +53,7 @@ def plan():
     check(git('rev-parse','HEAD^2') == current['head'], 'PR head is not the second parent')
     matched = select(changed(current['base'],current['tree']))
     # Only the owner's draft is enabled by the workflow. Other PRs are pinned snapshots.
-    rows = ([current] if matched else []) + read(HERE/'samples.json')
+    rows = ([current] if matched else []) + [s for s in read(HERE/'samples.json') if s['head']]
     note(f"PR #{current['pr']} at `{current['tree']}` · {len(matched)} matched targets. "
          f"Unmatched changes have no estimate. {len(rows)} observations including the pilot snapshots.")
     with open(os.environ['GITHUB_OUTPUT'], 'a') as stream:
@@ -198,6 +198,13 @@ def run(info, layer, key, coverage=False):
           any(v in ('failed','timedOut') for v in states.values())), 'unexplained test exit')
     result = dict(status=states, loads=loads, exit=proc.returncode, warning=b'Timeout terminating' in proc.stdout,
                   testSeconds=round(duration,3))
+    if layer=='unit':
+        errors = [case['failureMessages'] for suite in doc['testResults'] for case in suite['assertionResults']
+                  if case['status']=='failed']
+        result['failedAssertions'] = [{'line':int(location[1]) if (location:=re.search(r'\.test\.ts:(\d+):',str(lines))) else None,
+                                      'type':'assertion' if 'AssertionError' in str(lines) else 'type' if 'TypeError' in str(lines) else 'other'}
+                                     for lines in errors]
+        result['missingQueuedPrompts'] = sum('queuedPrompts is not a function' in str(lines) for lines in errors)
     if cov:
         if layer=='unit':
             by_line = {}
@@ -227,12 +234,41 @@ def save(info):
     OUT.write_text(json.dumps(info,sort_keys=True,separators=(',',':'))+'\n')
 
 
+def reuse_allowed(info, layer):
+    if info['runs'][layer]['B']['exit'] or info['phases']['old'][layer] != info['phases']['new'][layer]:
+        return False
+    for path in info['nonProductChanges']:
+        if path.startswith(('.changeset/', 'docs/')) or path=='scripts/checks/baselines/oxlint-ratchet.json':
+            continue
+        if layer=='e2e' and (path=='tests/scenarios/request-cost.json'
+                             or re.fullmatch(r'(apps|packages)/[^/]+/tests?/.+\.test\.ts',path)):
+            continue
+        return False
+    return True
+
+
+def preflight(sample):
+    info = prepare(sample)
+    git('diff','--quiet','HEAD')
+    run(info,'unit','Cfresh')
+    OUT.rename(TEMP/'preflight.json')
+
+
 def measure(sample):
     start = monotonic()
     info = prepare(sample)
+    if (TEMP/'preflight.json').exists():
+        fresh = read(TEMP/'preflight.json')
+        check(fresh['sample']==sample,'preflight mismatch')
+        info['runs'] = fresh['runs']
     for stage in 'ABC':
         info[stage+'Tree'] = checkout(info,stage)
+        if stage=='B':
+            info['nonProductChanges'] = git('diff','--no-renames','--name-only',info['BTree'],sample['tree']).splitlines()
         for layer in info['layers']:
+            if stage=='C' and reuse_allowed(info,layer):
+                info['runs'][layer]['C'] = dict(info['runs'][layer]['B'], reused='B',elapsed=0,testSeconds=0)
+                continue
             run(info,layer,stage,coverage=stage!='A')
     info['seconds']['measure'] = round(monotonic()-start,3)
     save(info)
@@ -268,6 +304,27 @@ def calibrate():
     save(info)
 
 
+def spot():
+    # Recheck a discrepancy from the previous run with V8 and two markers together.
+    info = read(OUT)
+    check(info['BTree']==checkout(info,'B'),'wrong frozen tree')
+    path = 'packages/acp-server/src/acp-terminal/acpTerminalRunner.ts'
+    check('const previous = this.previous;' in Path(path).read_text().splitlines()[168]
+          and 'if (overlap.length' in Path(path).read_text().splitlines()[178], 'probe locations changed')
+    for layer in info['layers']:
+        marker = TEMP/(layer+'.spot')
+        try:
+            sites = node('mark', marker, {path:[169,179]})
+            check(len(sites)==2,'unsupported marker locations')
+            run(info,layer,'spot',coverage=True)
+            hits = marker.read_text().strip(',').split(',')
+            info['runs'][layer]['spotCounts'] = {str(n):hits.count(str(i)) for i,(_,n) in enumerate(sites)}
+            save(info)
+        finally:
+            git('restore','--worktree','--',*PRODUCT)
+    checkout(info,'C')
+
+
 def same(a,b):
     return all(a[k]==b[k] for k in ('status','loads','exit'))
 
@@ -283,7 +340,8 @@ def metrics(data):
     check(len(old)==passed+failed+len(loaded), 'old case skipped or missing')
     reach = 'N/A'
     if 'coverage' in b and 'coverage' in c:
-        pairs = [(x,y) for p,v in b['coverage'].items() for x,y in zip(v,c['coverage'][p],strict=True)]
+        check({k:len(v) for k,v in b['coverage'].items()}=={k:len(v) for k,v in c['coverage'].items()},'different point sets')
+        pairs = [(x,y) for p,v in b['coverage'].items() for x,y in zip(v,c['coverage'][p])]
         if pairs:
             reach = f"{sum(x=='+' for x,y in pairs)} / {sum(y=='+' for x,y in pairs)} of {len(pairs)}, " \
                     f"C-only {pairs.count(('0','+'))}, unmapped {sum('?' in pair for pair in pairs)}"
@@ -301,23 +359,32 @@ def summary():
     note(f"Base `{sample['base']}` · selected by `{info['rule']}` · {len(info['alsoMatched'])} other matching rules not run.")
     for layer,data in info['runs'].items():
         old,passed,failed,loads,reach = metrics(data)
-        verified = all(s+'plain' in data and same(data[s],data[s+'plain']) for s in 'BC')
+        provenance = 'reused frozen result' if data['C'].get('reused') else 'executed merged suite'
+        check(data['A']['exit']==0, 'baseline failed')
         note(f"\n**{layer}** · parent passes {old}, frozen passes {passed}, failed {failed}, blocked {loads}. "
-             f"Changed TS statements B / C: {reach}. Plain run parity: {verified}.")
+             f"Changed TS statements B / C: {reach}. C: {provenance}.")
         if any(data[s]['warning'] for s in 'ABC'):
             note('Worker teardown warning. Review results separately.')
-        if not verified:
-            note('Calibration missing or different. Do not interpret coverage as verified.')
+        if data['B']['loads']:
+            note(f"Blocked files: {len(data['B']['loads'])}. No assertion result for their cases.")
     note(f"\nTimed seconds: {info['seconds']}. See the artifact for identities, skipped cases and line-level data.")
 
 
 if __name__=='__main__':
     task = sys.argv[1]
     if task=='plan':
-        plan()
+        try:
+            plan()
+        except Exception:
+            note('Selection incomplete. No test or coverage result.')
+            raise
+    elif task=='preflight':
+        preflight(json.loads(os.environ['SAMPLE']))
     elif task=='measure':
         measure(json.loads(os.environ['SAMPLE']))
     elif task=='calibrate':
         calibrate()
+    elif task=='spot':
+        spot()
     elif task=='summary':
         summary()

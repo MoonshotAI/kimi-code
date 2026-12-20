@@ -1,4 +1,3 @@
-// Only the pilot uses markers. The measured coverage comes from unmodified sources.
 const fs = require('node:fs');
 const { createRequire } = require('node:module');
 const { createHash } = require('node:crypto');
