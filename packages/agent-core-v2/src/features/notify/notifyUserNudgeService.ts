@@ -61,6 +61,7 @@ const notifyUserNudgeReminders = fromCallback(({
       runtime.get(ITelemetryService).track2('notify_user_nudge_shown', properties);
       return renderNotifyUserNudge(streak.rounds);
     },
+    'prompt',
   );
   return () => {
     registration.dispose();

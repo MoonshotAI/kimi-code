@@ -289,7 +289,7 @@ describe('AgentDateChangeService', () => {
     expect(dateReminders(context)).toHaveLength(2);
   });
 
-  it('keeps the structured reminder metadata exactly once across undo and the next step', async () => {
+  it('rebuilds the structured reminder after undo for the replacement input', async () => {
     updateSystemPrompt(
       profile,
       'You are a deterministic test agent.',
@@ -303,7 +303,7 @@ describe('AgentDateChangeService', () => {
 
     model().expectCacheBreak('undo rewrites the history', { at: 'history' });
     await ctx.get(IAgentConversationUndoService).undo(1);
-    expect(dateReminders(context)).toHaveLength(1);
+    expect(dateReminders(context)).toHaveLength(0);
     model().script(say('replacement answer'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'replacement turn' }] });
     await ctx.untilTurnEnd();
@@ -313,7 +313,7 @@ describe('AgentDateChangeService', () => {
     expect(dateReminders(context)).toHaveLength(1);
   });
 
-  it('keeps the initial date disclosure across undo and the next step', async () => {
+  it('restores the initial request prefix when resubmitting after undo', async () => {
     updateSystemPrompt(
       profile,
       'You are a deterministic test agent.',
@@ -325,12 +325,12 @@ describe('AgentDateChangeService', () => {
     await runWillBeginStepHooks(loop);
     expect(dateReminders(context)).toHaveLength(1);
 
-    model().expectCacheBreak('undo rewrites the history', { at: 'history' });
     await ctx.get(IAgentConversationUndoService).undo(1);
-    expect(dateReminders(context)).toHaveLength(1);
+    expect(dateReminders(context)).toHaveLength(0);
     model().script(say('replacement answer'));
-    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'replacement turn' }] });
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'first turn' }] });
     await ctx.untilTurnEnd();
+    expect(model().promptDifference(0, 1)).toBeUndefined();
 
     await runWillBeginStepHooks(loop);
 

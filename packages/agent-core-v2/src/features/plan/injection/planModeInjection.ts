@@ -58,7 +58,7 @@ export class PlanModeInjection extends Service {
         if (variant === 'full') return fullReminder(planFilePath);
         if (variant === 'sparse') return sparseReminder(planFilePath);
         return undefined;
-      }),
+      }, 'prompt'),
     );
   }
 }

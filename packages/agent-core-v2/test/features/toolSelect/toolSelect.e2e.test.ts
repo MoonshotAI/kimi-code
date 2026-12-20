@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type TestContext } from 'vitest';
-import { appendContext } from '../../agent/contextMemory/stubs';
 import { createControlledPromise } from '@antfu/utils';
 import { call, say, type FakeModel, type ModelRequest } from '@moonshot-ai/testkit/model';
 
@@ -677,36 +676,31 @@ describe('progressive tool disclosure end-to-end', () => {
     );
   });
 
-  it('keeps the selected schema across undo and reports it as already available on reselect', async () => {
-    appendContext(ctx.get(IAgentLoopService),{
-      role: 'user',
-      content: [{ type: 'text', text: 'earlier question' }],
-      origin: { kind: 'user' },
-    });
+  it('withdraws only the schemas first loaded by the undone prompt', async () => {
+    const earlier = 'mcp__srv__earlier';
+    ctx.get(IAgentToolRegistryService).register(new StubMcpTool(earlier), { source: 'mcp', disclosure: 'deferred' });
+    model.script(selectToolsCall('call_select_0', [earlier]), say('earlier tool loaded'));
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'load the first tool' }] });
+    await ctx.untilTurnEnd();
 
-    model.script(selectToolsCall('call_select_1', [MCP_ALPHA]));
-    model.script(say('alpha is loaded'));
+    model.script(selectToolsCall('call_select_1', [MCP_ALPHA]), say('alpha is loaded'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'load alpha' }] });
     await ctx.untilTurnEnd();
 
-    model.expectCacheBreak('undo rewrites the history', { at: 'history' });
+    model.expectCacheBreak('undo removes the second selection', { at: 'history', keepsBefore: 'load alpha' });
     await ctx.get(IAgentConversationUndoService).undo(1);
-    const afterUndo = ctx.get(IAgentLoopService).history();
-    expect(afterUndo.some((message) => toolsOf(message)?.some((tool) => tool.name === MCP_ALPHA))).toBe(
-      true,
-    );
+    const loaded = () => ctx.get(IAgentLoopService).history().flatMap(message => toolsOf(message)?.map(tool => tool.name) ?? []);
+    expect(loaded()).toContain(earlier);
+    expect(loaded()).not.toContain(MCP_ALPHA);
 
-    model.script(selectToolsCall('call_select_2', [MCP_ALPHA]));
-    model.script(say('reloaded'));
-    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'load alpha again' }] });
+    model.script(selectToolsCall('call_select_2', [earlier, MCP_ALPHA]), say('reloaded'));
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'load both tools' }] });
     await ctx.untilTurnEnd();
 
-    const afterReload = ctx.get(IAgentLoopService).history();
-    expect(
-      afterReload.some((message) => toolsOf(message)?.some((tool) => tool.name === MCP_ALPHA)),
-    ).toBe(true);
-    expect(historyText(afterReload)).toContain('Already available: mcp__srv__alpha');
-    expect(historyText(afterReload)).not.toContain('Loaded: mcp__srv__alpha');
+    const result = model.requests('main').at(-1)!.texts('tool').at(-1);
+    expect(result).toContain(`Already available: ${earlier}`);
+    expect(result).toContain(`Loaded: ${MCP_ALPHA}`);
+    expect(loaded().filter(name => name === MCP_ALPHA)).toHaveLength(1);
   });
 
   it('reports select_tools as callable despite a profile allowlist omission, but respects an explicit deny', async () => {

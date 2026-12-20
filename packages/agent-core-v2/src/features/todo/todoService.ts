@@ -69,7 +69,7 @@ const todoReminder = fromCallback(({
     };
     telemetry.track2('todo_reminder_shown', properties);
     return reminder.text;
-  });
+  }, 'prompt');
   const change = runtime.onDidChange(() => { updatedInTurn = true; });
   const turnLifecycle = onCoreTurnLifecycle(bus, {
     onStarted: () => { updatedInTurn = false; },

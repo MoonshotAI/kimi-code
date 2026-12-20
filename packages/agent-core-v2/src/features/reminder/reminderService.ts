@@ -8,7 +8,7 @@ import {
   type AgentActorContext,
   type AgentActorRestoreEvent,
 } from '#/agent/actorService/agentActorService';
-import { historyEntryFromContext } from '#/agent/loop/history';
+import { historyEntryFromContext, promptReminderEntry } from '#/agent/loop/history';
 import { isCompactionSummaryMessage } from '#/agent/contextMemory/compactionHandoff';
 import { ContextSpliced } from '#/agent/contextMemory/contextEvents';
 import type { ContextMessage } from '#/agent/contextMemory/types';
@@ -28,7 +28,11 @@ import type {
   ReminderRegistration,
 } from './types';
 
+// Only opt in for disclosures that can be regenerated after undo. One-shot notices belong to the session.
+type ReminderScope = 'prompt' | 'session';
+
 interface ReminderEntry {
+  readonly scope: ReminderScope;
   readonly provider: ContextInjectionProvider;
   readonly variant: string;
 }
@@ -59,8 +63,9 @@ function actorContext(runtime: AgentActorContext<null>): ReminderActorContext {
   return runtime.getLogicState<ReminderActorContext>();
 }
 
-function appendContext(runtime: AgentActorContext<null>, message: ContextMessage): void {
-  runtime.get(IAgentLoopService).remind(historyEntryFromContext(message));
+function appendContext(runtime: AgentActorContext<null>, message: ContextMessage, scope: ReminderScope = 'session'): void {
+  const loop = runtime.get(IAgentLoopService);
+  loop.remind(scope === 'prompt' ? promptReminderEntry(message, loop.history()) : historyEntryFromContext(message));
 }
 
 function appendReminder(
@@ -142,11 +147,11 @@ function appendResult(
   const resolved = result.content;
   if (typeof resolved === 'string') {
     if (resolved.trim().length === 0) return;
-    appendContext(runtime,{
+    appendContext(runtime, {
       role: 'user',
       content: [{ type: 'text', text: wrapSystemReminder(resolved) }],
-        origin,
-    });
+      origin,
+    }, entry.scope);
     return;
   }
   if (isRawInjectionMessage(resolved)) {
@@ -155,27 +160,27 @@ function appendResult(
       return;
     }
     if (message.role === 'system') {
-      appendContext(runtime,{
+      appendContext(runtime, {
         role: 'system',
         content: [...message.content],
         tools: message.tools === undefined ? undefined : [...message.tools],
         origin,
-      });
+      }, entry.scope);
     } else {
-      appendContext(runtime,{
+      appendContext(runtime, {
         role: 'user',
         content: [...message.content],
         origin,
-      });
+      }, entry.scope);
     }
     return;
   }
   if (resolved.length === 0) return;
-  appendContext(runtime,{
+  appendContext(runtime, {
     role: 'user',
     content: [...resolved],
     origin,
-  });
+  }, entry.scope);
 }
 
 async function inject(
@@ -261,7 +266,7 @@ const reminderActorLogic = setup({
 
 export interface IAgentReminderService {
   readonly _serviceBrand: undefined;
-  register<D = unknown>(variant: string, provider: ContextInjectionProvider<D>): ReminderRegistration;
+  register<D = unknown>(variant: string, provider: ContextInjectionProvider<D>, scope?: ReminderScope): ReminderRegistration;
   notify(content: string, notification: ReminderNotification): void;
 }
 
@@ -283,8 +288,9 @@ export class AgentReminderService extends AgentActorService<null> implements IAg
     this._register(toDisposable(() => { this.disposed = true; }));
   }
 
-  register<D = unknown>(variant: string, provider: ContextInjectionProvider<D>): ReminderRegistration {
+  register<D = unknown>(variant: string, provider: ContextInjectionProvider<D>, scope: ReminderScope = 'session'): ReminderRegistration {
     const entry: ReminderEntry = {
+      scope,
       provider: provider as ContextInjectionProvider,
       variant,
     };

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  CompactCommand,
   initialState,
   InterruptedPromptCommand,
   McpToolsCommand,
@@ -9,6 +10,7 @@ import {
   PromptCommand,
   RestartCommand,
   SELECT_CALL,
+  ToolResultCommand,
   UndoCommand,
   UndoResubmitCommand,
   type ReplyPlan,
@@ -23,6 +25,85 @@ const ANSWER: ReplyPlan = { toolSteps: [], thinking: false, answers: [] };
 const ONE_CALL: ReplyPlan = { toolSteps: [['text+noNote']], thinking: false, answers: [] };
 const SELECT: ReplyPlan = { toolSteps: [[SELECT_CALL]], thinking: false, answers: [] };
 
+describe('undo restores the request before the removed input', () => {
+  it('preserves the request on resubmission both before and after a replacement', async () => {
+    expect(await runSequence(PLAIN, initialState(PLAIN), [
+      new PromptCommand(ANSWER), new UndoResubmitCommand(), new UndoCommand(), new PromptCommand(ANSWER), new UndoResubmitCommand(),
+    ])).toEqual([]);
+  });
+
+  it('resubmits the prompt before its auto permission reminder', async () => {
+    expect(await runSequence(
+      PLAIN,
+      initialState(PLAIN),
+      [new PromptCommand(ANSWER), new PermissionCommand('auto'), new PromptCommand(ANSWER), new UndoResubmitCommand()],
+      { knownBugs: 'checked' },
+    )).toEqual([]);
+  });
+
+  it('replays the transition out of plan mode after undo', async () => {
+    const prompt = new PromptCommand(ANSWER);
+    expect(await runSequence(PLAIN, initialState(PLAIN), [
+      new PlanModeCommand(), prompt, new PlanModeCommand(), prompt, new UndoResubmitCommand(),
+    ])).toEqual([]);
+  });
+
+  it('replays changes in both directions between manual and auto', async () => {
+    const prompt = new PromptCommand(ANSWER);
+    expect(await runSequence(PLAIN, initialState(PLAIN), [
+      new PermissionCommand('auto'), prompt, new PermissionCommand('manual'), prompt, new UndoResubmitCommand(),
+      new PermissionCommand('auto'), prompt, new UndoResubmitCommand(),
+    ])).toEqual([]);
+  });
+
+  it('uses the surviving plan file only for the latest plan notice', async () => {
+    const config: SequenceConfig = { ...LOADING, provider: 'google-genai' };
+    expect(await runSequence(config, initialState(config), [
+      new PlanModeCommand(), new PromptCommand(ANSWER),
+      new PromptCommand({ ...ANSWER, toolSteps: [['exit plan mode', 'text+noNote']] }, 'skill'),
+      new UndoResubmitCommand(),
+    ])).toEqual([]);
+  });
+
+  it.each(['kimi', 'google-genai'] as const)('keeps the resubmitted prompt before a new running task notice on %s', async provider => {
+    const config = { ...LOADING, provider };
+    expect(await runSequence(config, initialState(config), [
+      new ToolResultCommand('read after write', 0), new CompactCommand(false),
+      new PromptCommand({ ...ANSWER, toolSteps: [['background', 'exit plan mode']] }),
+      new UndoResubmitCommand(),
+    ])).toEqual([]);
+  });
+
+  it('drops the reminder for a withdrawn steer before another prompt', async () => {
+    expect(await runSequence(
+      PLAIN,
+      initialState(PLAIN),
+      [
+        new PlanModeCommand(),
+        new InterruptedPromptCommand(ANSWER, { interruption: 'steer', step: 0, partial: false }),
+        new UndoCommand(),
+        new PromptCommand(ANSWER),
+      ],
+      { knownBugs: 'checked' },
+    )).toEqual([]);
+  });
+
+  it('drops the reminder even when the sequence ends with undo', async () => {
+    expect(await runSequence(
+      PLAIN,
+      initialState(PLAIN),
+      [new PlanModeCommand(), new InterruptedPromptCommand(ANSWER, { interruption: 'steer', step: 0, partial: false }), new UndoCommand()],
+      { knownBugs: 'checked' },
+    )).toEqual([]);
+  });
+
+  it('resubmits the prompt before any schemas its tool call loaded', async () => {
+    expect(await runSequence(LOADING, initialState(LOADING), [new PromptCommand(ANSWER), new PromptCommand(SELECT), new UndoResubmitCommand()], {
+      knownBugs: 'checked',
+    })).toEqual([]);
+  });
+});
+
 interface Sentinel {
   readonly symptom: string;
   readonly shows: RegExp;
@@ -30,54 +111,6 @@ interface Sentinel {
 }
 
 const SENTINELS: Readonly<Record<string, readonly Sentinel[]>> = {
-  '084': [
-    {
-      symptom: 'the prompt sent again lands after the reminders its turn injected',
-      shows: /does the undone turn again, but differs from that turn's first request/,
-      run: () =>
-        runSequence(
-          PLAIN,
-          initialState(PLAIN),
-          [new PromptCommand(ANSWER), new PermissionCommand('auto'), new PromptCommand(ANSWER), new UndoResubmitCommand()],
-          { knownBugs: 'checked' },
-        ),
-    },
-    {
-      symptom: 'a reminder kept by undo repeats the reminder before it',
-      shows: /duplicates the previous user message/,
-      run: () =>
-        runSequence(
-          PLAIN,
-          initialState(PLAIN),
-          [
-            new PlanModeCommand(),
-            new InterruptedPromptCommand(ANSWER, { interruption: 'steer', step: 0, partial: false }),
-            new UndoCommand(),
-            new PromptCommand(ANSWER),
-          ],
-          { knownBugs: 'checked' },
-        ),
-    },
-    {
-      symptom: 'a reminder kept by an undo that ends the sequence repeats the reminder before it',
-      shows: /duplicates the previous user message/,
-      run: () =>
-        runSequence(
-          PLAIN,
-          initialState(PLAIN),
-          [new PlanModeCommand(), new InterruptedPromptCommand(ANSWER, { interruption: 'steer', step: 0, partial: false }), new UndoCommand()],
-          { knownBugs: 'checked' },
-        ),
-    },
-    {
-      symptom: 'the prompt sent again lands after the tool definition its turn loaded',
-      shows: /differs from that turn's first request #\d+: messages\[\d+\] user became messages\[\d+\] system/,
-      run: () =>
-        runSequence(LOADING, initialState(LOADING), [new PromptCommand(ANSWER), new PromptCommand(SELECT), new UndoResubmitCommand()], {
-          knownBugs: 'checked',
-        }),
-    },
-  ],
   '091': [
     {
       symptom: 'the agent resumed after undoing the turn that settled the tool list sends other tools',

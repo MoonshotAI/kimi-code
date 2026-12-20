@@ -149,6 +149,7 @@ const dateChangeInjection = fromCallback(({
         },
       };
     },
+    'prompt',
   );
   return () => { registration.dispose(); };
 });

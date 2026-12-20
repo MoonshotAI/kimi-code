@@ -193,7 +193,7 @@ export class AgentTaskRequestService extends Service implements IAgentTaskServic
           ...taskLines,
           'They remain running in the harness and each sends a <notification> when it completes. Use TaskList or TaskOutput to check their status; do not start duplicate tasks.',
         ].join('\n');
-      }),
+      }, 'prompt'),
     );
     this._register(this.toolExecutor.registerHook({
       observe: (event) => {

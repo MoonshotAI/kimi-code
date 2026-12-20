@@ -83,6 +83,15 @@ function historyEntryFromContextWithOptions(
   }
 }
 
+// A steer is independently undoable even while the opening prompt is still active.
+export function promptReminderEntry(entry: ContextMessage, history: readonly ContextMessage[]): Message {
+  const origin = entry.origin;
+  if (origin?.kind !== 'injection' || origin.ownerPromptId !== undefined) return historyEntryFromContext(entry);
+  const ownerPromptId = history.findLast(message => message.role === 'user' && message.id !== undefined)?.id;
+  if (ownerPromptId === undefined) return historyEntryFromContext(entry);
+  return historyEntryFromContext({ ...entry, origin: { ...origin, ownerPromptId } });
+}
+
 export function historyEntryFromContext(entry: ContextMessage): Message {
   return historyEntryFromContextWithOptions(entry, false);
 }
