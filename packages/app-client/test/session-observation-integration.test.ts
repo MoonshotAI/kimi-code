@@ -13,7 +13,7 @@ function compactionItem(trigger: 'manual' | 'auto'): CompactionItem {
 }
 
 function waitForItem(callId: string, input: unknown): ToolCallItem {
-  return { type: 'tool_call', item_id: callId, status: 'running', created_at: AT, started_at: AT, name: 'WaitFor', input };
+  return { type: 'tool_call', item_id: callId, status: 'running', created_at: AT, started_at: AT, name: 'TaskOutput', input };
 }
 
 const goalDefaults = {
@@ -561,7 +561,7 @@ it('executes the registered HMR cleanup against the real client runtime and modu
   expect(() => h.useKimiWebClient()).toThrow('Call startKimiClient() before useKimiWebClient().');
 });
 
-it('keeps sends queued while the main agent’s WaitFor waits and steers only on request', async () => {
+it('keeps sends queued while the main agent’s TaskOutput waits and steers only on request', async () => {
   const h = await setup();
   const api = h.api as typeof h.api & { submitPrompt: ReturnType<typeof vi.fn>; steerPrompts: ReturnType<typeof vi.fn> };
   api.submitPrompt = vi.fn(echoPromptSubmit('queued'));

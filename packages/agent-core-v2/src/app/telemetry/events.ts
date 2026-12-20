@@ -402,6 +402,14 @@ export interface BackgroundTaskCompletedEvent {
   status: 'running' | 'completed' | 'failed' | 'timed_out' | 'killed' | 'lost';
 }
 
+export interface TaskOutputCompletedEvent {
+  outcome: 'completed' | 'snapshot' | 'timed_out' | 'task_not_found' | 'aborted' | 'interrupted';
+  timeout_ms: number;
+  waited_ms: number;
+  has_task_id: boolean;
+  extra_completed_count: number;
+}
+
 export interface WaitForCompletedEvent {
   outcome: 'completed' | 'timed_out' | 'task_not_found' | 'aborted' | 'interrupted';
   timeout_ms: number;
@@ -1438,6 +1446,18 @@ export const telemetryEventDefinitions = {
       kind: 'Task kind',
       duration_ms: 'Task wall-clock time in milliseconds, null when unknown',
       status: 'Terminal task status',
+    },
+  }),
+  task_output_completed: defineAgentTelemetryEvent<TaskOutputCompletedEvent>({
+    owner: 'kimi-code',
+    comment: 'A TaskOutput tool call returns.',
+    properties: {
+      outcome:
+        'How the call ended: non-blocking snapshot, the task finished, the wait timed out, the task id was unknown, or the wait was aborted',
+      timeout_ms: 'Timeout argument in milliseconds',
+      waited_ms: 'Actual wall-clock wait time in milliseconds',
+      has_task_id: 'Whether a specific task id was given',
+      extra_completed_count: 'Number of additional tasks that finished within the wait window',
     },
   }),
   wait_for_completed: defineAgentTelemetryEvent<WaitForCompletedEvent>({
