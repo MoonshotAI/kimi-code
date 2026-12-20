@@ -180,6 +180,23 @@ def jobs(rows):
         for label in labels:
             pending[label].append(dict(pr=pr,tree=row['tree'],base=row['base'],desktop=False,
                                        browser=project=='web',check=project,files=paths,suffix='-control'))
+    # Independent negative controls across three adjacent changes. Keep the selector unchanged.
+    model='scenarios/model/subagents-use-the-model-picked-for-them.spec.ts'
+    mention='scenarios/files/mentioned-file-reaches-the-model.spec.ts'
+    narrow='scenarios/layout/narrow-window-keeps-steer-tip-aligned.spec.ts'
+    linux={'tui':[model],'tui-dom':[model,mention],'tui-kitty':[model],'tui-regular':[model],
+           'desktop':[model],'web':[model,narrow]}
+    for key,prs,controls in [('contrastLinux',[6550,6549,6564],linux),
+                             ('contrastWindows',[6549,6564],{'web':[narrow]})]:
+        pending[key]=[]
+        for pr in prs:
+            row,=[r for r in rows if r['pr']==pr]
+            assert {row['tree'],row['base']}<=builds
+            assert not git('diff','--name-only',row['base'],row['tree'],'--','tests/e2e/scenarios/*.spec.ts')
+            if pr==6549:
+                assert all(f.startswith(('tests/e2e/surfaces/','tests/e2e/probes/')) for f in row['paths'])
+            pending[key].append(dict(pr=pr,tree=row['tree'],base=row['base'],desktop='desktop' in controls,
+                                     browser=True,contrast=controls,suffix='-contrast'))
     return dict(units=units,builds=sorted(builds),native=native,**pending)
 
 

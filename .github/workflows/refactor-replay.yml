@@ -6,7 +6,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: matrix93-native-${{ github.event.pull_request.number }}
+  group: matrix93-contrast-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
@@ -22,6 +22,8 @@ jobs:
       mode: ${{ steps.control.outputs.mode }}
       extra: ${{ steps.control.outputs.extra }}
       units: ${{ steps.plan.outputs.units }}
+      contrastLinux: ${{ steps.plan.outputs.contrastLinux }}
+      contrastWindows: ${{ steps.plan.outputs.contrastWindows }}
       builds: ${{ steps.plan.outputs.builds }}
       linux: ${{ steps.plan.outputs.linux }}
       windows: ${{ steps.plan.outputs.windows }}
@@ -47,7 +49,7 @@ jobs:
         id: control
         working-directory: code
         run: |
-          echo mode=resume >> "$GITHUB_OUTPUT"
+          echo mode=contrast >> "$GITHUB_OUTPUT"
           python3 -B ../pilot/.github/refactor-observer/check_pool.py "$RUNNER_TEMP"
       - uses: actions/upload-artifact@v7
         with:
@@ -216,7 +218,7 @@ jobs:
 
   linux:
     needs: choose
-    if: ${{ !cancelled() && needs.choose.outputs.mode == 'resume' && needs.choose.outputs.linux != '[]' }}
+    if: ${{ !cancelled() && needs.choose.outputs.mode == 'contrast' && needs.choose.outputs.contrastLinux != '[]' }}
     name: Observe linux ${{ matrix.sample.pr }}${{ matrix.sample.suffix }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -225,7 +227,7 @@ jobs:
       fail-fast: false
       max-parallel: 5
       matrix:
-        sample: ${{ fromJSON(needs.choose.outputs.linux) }}
+        sample: ${{ fromJSON(needs.choose.outputs.contrastLinux) }}
     env:
       TASK: ${{ toJSON(matrix.sample) }}
     steps:
@@ -293,7 +295,7 @@ jobs:
 
   windows:
     needs: choose
-    if: ${{ !cancelled() && needs.choose.outputs.mode == 'resume' && needs.choose.outputs.windows != '[]' }}
+    if: ${{ !cancelled() && needs.choose.outputs.mode == 'contrast' && needs.choose.outputs.contrastWindows != '[]' }}
     name: Observe windows ${{ matrix.sample.pr }}${{ matrix.sample.suffix }}
     runs-on: windows-latest
     timeout-minutes: 40
@@ -302,7 +304,7 @@ jobs:
       fail-fast: false
       max-parallel: 4
       matrix:
-        sample: ${{ fromJSON(needs.choose.outputs.windows) }}
+        sample: ${{ fromJSON(needs.choose.outputs.contrastWindows) }}
     env:
       TASK: ${{ toJSON(matrix.sample) }}
     steps:

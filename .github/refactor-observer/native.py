@@ -180,11 +180,12 @@ def run_units():
 
 def run_e2e():
     check=TASK.get('check')
-    driver=PLAN['pr']==6549 and check=='web'
+    contrast=TASK.get('contrast')
+    driver=PLAN['pr']==6549 and bool(check=='web' or contrast)
     assert driver or not PLAN['driver']
     for stage,ref in [('A','base'),('C' if driver else 'B','tree')]:
         checkout(stage)
-        source=TMP/('out-'+stage)
+        source=TMP/('out-A' if ref=='base' else 'out-B')
         assert (source/'version').read_text().strip()==PLAN[ref]
         for folder in ['apps/kimi-code/dist','apps/kimi-code/web-dist','apps/kimi-code/native',
                        'apps/desktop/out','apps/desktop/desktop-dist']:
@@ -193,6 +194,10 @@ def run_e2e():
             assert not git('ls-files','--',folder).strip()
             if dest.exists(): shutil.rmtree(dest)
             shutil.copytree(source/folder,dest)
+        if contrast:
+            for project,files in sorted(contrast.items()):
+                measure(stage,files,project)
+            continue
         if check:
             measure(stage,TASK['files'],check)
             continue
