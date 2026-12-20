@@ -1,0 +1,169 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { titleId, verify } from './inventory.mjs';
+import { readE2E, readLog } from './ledger.mjs';
+
+const limits = { maxBuffer: 48 * 1024 * 1024, timeout: 45_000, stdio: ['ignore', 'pipe', 'pipe'] };
+
+function api(path) {
+  return execFileSync('gh', ['api', 'repos/' + process.env.GITHUB_REPOSITORY + '/' + path], limits);
+}
+
+export function query(path) {
+  return JSON.parse(api(path));
+}
+
+function pages(path, field) {
+  const rows = [];
+  for (let i = 1; i <= 10; i++) {
+    const data = query(path + (path.includes('?') ? '&' : '?') + 'per_page=100&page=' + i);
+    rows.push(...data[field]);
+    if (rows.length === data.total_count) return rows;
+    if (data[field].length < 100) break;
+  }
+  throw new Error('Incomplete Actions pagination');
+}
+
+function download(artifact, pattern = '*.json') {
+  if (!artifact || artifact.expired || artifact.size_in_bytes > 16 * 1024 * 1024) throw new Error('Missing or oversized artifact');
+  const dir = mkdtempSync(join(tmpdir(), 'observation-'));
+  try {
+    const file = join(dir, 'report.zip');
+    writeFileSync(file, api('actions/artifacts/' + artifact.id + '/zip'));
+    const args = ['-p', file, pattern];
+    return execFileSync('unzip', args, { ...limits, encoding: 'utf8' });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+export function census(runs, event, sha) {
+  return runs.filter(w => w.event === event && w.head_sha === sha && (event !== 'push' || w.head_branch === 'main')
+    && ['.github/workflows/ci.yml', '.github/workflows/e2e.yml'].includes(w.path)).map(w => ({
+    id: w.id, created: w.created_at, updated: w.updated_at, sha, event, kind: w.name,
+    attempt: w.run_attempt, status: w.conclusion ?? w.status,
+  }));
+}
+
+export function listRuns(event, sha) {
+  const runs = pages('actions/runs?event=' + event + '&head_sha=' + sha, 'workflow_runs');
+  return census(runs, event, sha);
+}
+
+export function inspectRun(w) {
+  const jobs = [];
+  for (let i = 1; i <= w.attempt; i++) {
+    for (const job of pages('actions/runs/' + w.id + '/attempts/' + i + '/jobs', 'jobs')) {
+      jobs.push({ id: job.id, name: job.name, attempt: i, status: job.conclusion ?? job.status,
+        started: job.started_at, finished: job.completed_at, assigned: Boolean(job.runner_id) });
+    }
+  }
+  const artifacts = pages('actions/runs/' + w.id + '/artifacts', 'artifacts')
+    .filter(a => a.workflow_run?.id === w.id && a.workflow_run.head_sha === w.sha);
+  return { ...w, jobs, artifacts };
+}
+
+export function parentIndex(runs, base) {
+  for (const w of runs) {
+    if (w.sha !== base || w.kind !== 'E2E' || w.event !== 'push') continue;
+    const artifact = w.artifacts.find(a => !a.expired && /^parent-inventory-\d+$/.test(a.name));
+    if (!artifact) continue;
+    const index = JSON.parse(download(artifact));
+    verify(index, base);
+    return index;
+  }
+}
+
+export function unitLogs(text, tag, expected) {
+  const records = text.trim().split(/\n(?=\{"schema":1,)/);
+  return records.map(line => {
+    const first = JSON.parse(line.split('\n')[0]);
+    const name = first.source;
+    if (tag === 'scripts' ? !/^receipts-(checks|scripts|smoke|install)$/.test(name) : name !== 'receipts-' + tag) throw new Error('Wrong unit source');
+    const runner = tag === 'scripts' || tag === 'pi-tui' ? 'node' : 'vitest';
+    const receipt = readLog(line, { ...expected, platform: 'linux', source: name, runner, stage: 'C' });
+    return { ...receipt, slot: { ...receipt.slot, stage: expected.stage } };
+  });
+}
+
+export function caseRecords(text, w, index) {
+  let attempt;
+  const entries = [];
+  for (const line of text.trim().split('\n')) {
+    const { case: item, run, attempt: result } = JSON.parse(line);
+    if (String(run.runId) !== w.run || run.commit !== w.commit || item.platform !== w.platform
+        || result.retry !== 0 || result.repeat !== 0 || !index.projects.includes(item.project)) throw new Error('Stale case record');
+    attempt ??= run.runAttempt;
+    if (attempt !== run.runAttempt) throw new Error('Mixed run attempts');
+    entries.push({ project: item.project, file: item.file.replaceAll('\\', '/'), id: titleId(item.title), status: result.status });
+  }
+  return { slot: { ...w, attempt }, entries, issues: [] };
+}
+
+function accept(w, receipt) {
+  if (!w.jobs.some(j => j.attempt === receipt.slot.attempt && j.assigned)) throw new Error('Unbound receipt attempt');
+  return receipt;
+}
+
+export function collect(w, context, faults) {
+  const { stage, commit, tree, index } = context;
+  const base = { stage, commit, tree, head: w.sha, run: String(w.id), created: Date.parse(w.created) };
+  const receipts = [];
+  if (!w.jobs.some(j => j.assigned)) faults.push(w.id + ':no-job');
+  let catalog;
+  for (const a of w.artifacts) {
+    try {
+      const match = /^receipts-(\d+)-(vitest-[1-5]|built|pi-tui|scripts)$/.exec(a.name);
+      if (match && w.kind === 'CI') {
+        const expected = { ...base, attempt: Number(match[1]) };
+        for (const receipt of unitLogs(download(a, '*.jsonl'), match[2], expected)) receipts.push(accept(w, receipt));
+      }
+      if (w.kind !== 'E2E') continue;
+      const name = stage === 'A' ? a.name.replace(/^e2e-records-/, 'e2e-results-') : a.name;
+      const report = index.reports.find(r => r.source === name);
+      if (!report) continue;
+      const slot = { ...base, runner: 'playwright', platform: report.platform, source: name };
+      if (stage === 'A' && a.name.startsWith('e2e-records-')) {
+        receipts.push(accept(w, caseRecords(download(a), slot, report)));
+      } else if (stage === 'C' && a.name.startsWith('e2e-results-')) {
+        catalog ??= JSON.parse(download(w.artifacts.find(item => item.name === 'e2e-catalog')));
+        const data = JSON.parse(download(a));
+        receipts.push(accept(w, readE2E(data, catalog, { ...slot, attempt: data.attempt })));
+      }
+    } catch {
+      faults.push(w.id + ':unreadable-' + a.id);
+    }
+  }
+  return receipts;
+}
+
+export function prior(runs, cutoff) {
+  return runs.filter(run => run.event === 'push' && run.kind === 'E2E' && ['success', 'failure'].includes(run.status)
+    && run.updated < cutoff).toSorted((a, b) => b.created.localeCompare(a.created) || b.id - a.id)[0];
+}
+
+export function recent(cutoff, index, runs, receipts) {
+  const { workflow_runs: heads } = query('actions/workflows/e2e.yml/runs?branch=main&event=push&per_page=100');
+  const history = heads.flatMap(w => census([w], 'push', w.head_sha));
+  const previous = prior(history, cutoff);
+  const units = [];
+  const e2e = [];
+  const source = { cutoff, run: previous?.id, completed: previous?.updated };
+  for (const w of runs.filter(r => r.kind === 'CI' && r.event === 'push' && r.updated < cutoff)) {
+    for (const log of receipts.filter(r => r.slot.run === String(w.id))) {
+      for (const r of log.entries) if (r.tests?.some(t => t[1] === 'failed')) units.push({ project: r.project, file: r.file });
+    }
+  }
+  if (previous?.status === 'failure') {
+    const issues = [];
+    const docs = runs.some(w => w.id === previous.id) ? receipts.filter(r => r.slot.run === String(previous.id))
+      : collect(inspectRun(previous), { stage: 'A', commit: previous.sha, index }, issues);
+    for (const doc of docs) for (const r of doc.entries) if (['failed', 'timedOut'].includes(r.status)) e2e.push(r);
+    source.reports = docs.length;
+    source.issues = issues.length;
+  }
+  return { units, e2e, source };
+}

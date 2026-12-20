@@ -1,5 +1,14 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+
+import { census, prior, unitLogs } from './test-infra/receipts/actions.mjs';
+import { orderedRuns, partition, testList } from './test-infra/receipts/e2e.mjs';
+import { batches } from './test-infra/receipts/execute.mjs';
+import { readE2E, readLog, reconcile } from './test-infra/receipts/ledger.mjs';
+import { outstanding, workers, workflowGaps } from './test-infra/receipts/observe.mjs';
 
 import { imports } from './test-infra/receipts/changes.mjs';
 import { digest, verify } from './test-infra/receipts/inventory.mjs';
@@ -22,7 +31,7 @@ function queue(touched, deleted = [], added = [], links = new Map(), history) {
     freeze: [...touched, ...added], fingerprint: 'snapshot' }, graph, history);
 }
 
-test('requires a matching parent and digest before accepting a manifest', () => {
+await test('requires a matching parent and digest before accepting a manifest', () => {
   assert.throws(() => verify(index, event.head));
   assert.throws(() => verify({ ...index, units: [] }, base));
   assert.throws(() => verify({ ...index, e2e: [] }, base));
@@ -31,7 +40,7 @@ test('requires a matching parent and digest before accepting a manifest', () => 
   assert.equal(queue(['unmapped.config']).status, 'full');
 });
 
-test('a rename retains both projects and never trades the deleted file for its replacement', () => {
+await test('a rename retains both projects and never trades the deleted file for its replacement', () => {
   const result = queue([file], [file], ['apps/kimi-code/test/tui/new.test.ts']);
   assert.deepEqual(result.units.map(r => r.project), projects);
   assert.deepEqual(modulePriorities(result.units), [[file, 0]]);
@@ -39,7 +48,7 @@ test('a rename retains both projects and never trades the deleted file for its r
   assert.ok(result.added[0].endsWith('new.test.ts'));
 });
 
-test('keeps all old platforms on a pure deletion, and expands an unrecognized project change', () => {
+await test('keeps all old platforms on a pure deletion, and expands an unrecognized project change', () => {
   const oldPath = 'tests/e2e/' + target;
   const removed = queue([oldPath], [oldPath]);
   assert.equal(removed.expected.e2e, 3);
@@ -49,7 +58,7 @@ test('keeps all old platforms on a pure deletion, and expands an unrecognized pr
   assert.ok(queue(['packages/unknown/src/service.ts']).e2e.every(row => row.reason === 'shared'));
 });
 
-test('lifts old consumers of changed fixtures into the first group, including aliases and snapshots', () => {
+await test('lifts old consumers of changed fixtures into the first group, including aliases and snapshots', () => {
   const stub = 'apps/kimi-code/test/tui/stubs.ts';
   const input = new Map([[stub.slice(0, -3), stub], ['apps/kimi-code/src/ui', 'apps/kimi-code/src/ui.ts']]);
   const direct = imports(file, "import { setup } from './stubs.js'; import '@/ui';", input);
@@ -60,10 +69,149 @@ test('lifts old consumers of changed fixtures into the first group, including al
   assert.ok(queue(['apps/kimi-code/src/ui.ts'], [], [], new Map([[file, dynamic]])).units.every(row => row.reason === 'full-project'));
 });
 
-test('uses prior failures by project and test identity without marking other projects executed', () => {
+await test('uses prior failures by project and test identity without marking other projects executed', () => {
   const history = { source: 11, units: [{ project: 'cli', file }], e2e: [{ project: 'web', file: target, id: 'old' }] };
   const result = queue(['apps/kimi-code/src/tui/start.ts'], [], [], new Map(), history);
   assert.equal(result.units[0].reason, 'history');
   assert.notEqual(result.units[1].reason, 'history');
   assert.equal(result.e2e.filter(r => r.reason === 'history').length, 3);
+});
+
+const moduleRow = (project, status, id = 'case') => ({ project, file, tests: [[id, status, 10, 0, 0]] });
+function receipt(stage, runner, entries, platform = 'linux', attempt = 1) {
+  const slot = { stage, runner, platform, source: 'suite', attempt, run: stage, commit: stage === 'A' ? base : event.checkout };
+  return { slot, entries, issues: [] };
+}
+const normal = stage => [
+  receipt(stage, 'vitest', projects.map(p => moduleRow(p, 'passed'))),
+  ...e2e.map(t => receipt(stage, 'playwright', [{ ...t, status: 'passed' }], t.os)),
+];
+const all = () => ['A', 'B', 'C'].flatMap(normal);
+const active = queue([file, 'tests/e2e/' + target]);
+
+await test('does not infer a run from a decision, even when all current tests pass', () => {
+  assert.equal(reconcile(index, active, all()).status, 'passed');
+  const audit = reconcile(index, active, normal('C'));
+  assert.equal(audit.status, 'review');
+  assert.equal(audit.groups.scenario.A.missing, 3);
+  assert.equal(audit.groups['vitest-modules'].B.missing, 2);
+  assert.equal(audit.reused, 0);
+  const identical = queue([], [], ['apps/kimi-code/src/tui/work.ts']);
+  const noChanges = { ...identical, freeze: [] };
+  const { digest: _, ...unsigned } = noChanges;
+  const result = reconcile(index, { ...unsigned, digest: digest(unsigned) }, [...normal('A'), ...normal('C')]);
+  assert.equal(result.reused, 5);
+  assert.equal(result.status, 'passed');
+});
+
+await test('keeps cross-project skips separate, including a test file in two Vitest projects', () => {
+  const records = all();
+  records[4].entries[1].tests[0][1] = 'skipped';
+  records[6].entries[0].status = 'skipped';
+  const audit = reconcile(index, active, records);
+  assert.equal(audit.status, 'review');
+  assert.deepEqual(audit.findings.map(x => x.key[0]), ['win32', 'linux']);
+  assert.equal(audit.groups.vitest.retained, 1);
+  assert.equal(audit.groups.vitest.inconclusive, 1);
+  assert.equal(audit.groups.scenario.B.executed, 2);
+});
+
+await test('deletion, timeout and blocked imports cannot be replaced by green C or a rerun', () => {
+  const records = all();
+  records[4].entries[0].tests[0][1] = 'timedOut';
+  records[4].entries[1].tests = [];
+  records[5].entries = [];
+  records.push(receipt('B', 'vitest', [moduleRow('cli', 'passed')], 'linux', 2));
+  const audit = reconcile(index, active, records);
+  assert.equal(audit.status, 'review');
+  assert.equal(audit.groups.scenario.B.missing, 1);
+  assert.equal(audit.groups.vitest.B.timedOut, 1);
+  assert.equal(audit.groups.vitest.B.blocked, 1);
+  assert.equal(audit.findings.find(f => f.B === 'timedOut').BLast, 'passed');
+});
+
+await test('keeps a red parent out of the protection denominator and counts repeated titles', () => {
+  const records = all();
+  records[0].entries[0].tests[0][1] = 'failed';
+  records[0].entries[1].tests.push(['case', 'passed', 10, 0, 0]);
+  const audit = reconcile(index, active, records);
+  assert.equal(audit.status, 'review');
+  assert.equal(audit.groups.vitest.A.ambiguous, 2);
+  assert.equal(audit.groups.vitest.A.failed, 1);
+  assert.equal(audit.groups.vitest.oldPassed, 0);
+  assert.equal(audit.groups.vitest.A.expected, 3);
+});
+
+await test('a stale checkout, a wrong attempt, a corrupt artifact and a cancelled job are not successes', () => {
+  const slot = { ...normal('C')[0].slot, source: 'receipts-vitest-1', tree: 'tree' };
+  const lines = [{ ...slot, schema: 1 }, { expected: [['cli', file]] }, moduleRow('cli', 'passed')].map(row => JSON.stringify(row));
+  const damaged = lines.join('\n') + '\n{';
+  assert.throws(() => readLog(damaged, { ...slot, attempt: 2 }));
+  assert.throws(() => readLog(damaged, { ...slot, commit: base }));
+  assert.throws(() => unitLogs(damaged, 'vitest-3', slot));
+  assert.throws(() => unitLogs('bad', 'vitest-1', slot));
+  const record = readLog(damaged, slot);
+  assert.equal(record.entries.length, 1);
+  assert.deepEqual(record.issues, ['corrupt','interrupted','incomplete-modules']);
+  assert.equal(reconcile(index, active, all(), ['cancelled']).status, 'review');
+  assert.deepEqual(workflowGaps([]), ['CI:not-triggered', 'E2E:not-triggered']);
+  assert.deepEqual(workflowGaps([{ event: 'pull_request', kind: 'CI', jobs: [] }]), ['CI:not-started','E2E:not-triggered']);
+});
+
+await test('requires both the PR head and the checkout behind native Playwright evidence', () => {
+  const slot = { ...normal('C')[1].slot, head: event.head, run: '123', source: 'e2e-results-web-1' };
+  const catalog = { runId: '123', attempt: 1, commit: event.head, checkout: event.checkout,
+    reports: [{ platform: 'linux', source: slot.source, projects: ['web'], shard: { current: 1, total: 2 } }] };
+  const result = { schema: 2, runId: '123', attempt: 1, commit: event.head, platform: 'linux', shardSource: slot.source, status: 'passed',
+    repeatEach: 1, shard: { current: 1, total: 2 }, cases: [{ projectName: 'web', repeat: 0, title: 't', file: target, status: 'passed' }] };
+  assert.equal(readE2E(result, catalog, slot).entries.length, 1);
+  assert.throws(() => readE2E(result, { ...catalog, checkout: base }, slot));
+  assert.throws(() => readE2E({ ...result, shard: { current: 2, total: 2 } }, catalog, slot));
+  assert.throws(() => readE2E({ ...result, attempt: 2 }, catalog, slot));
+});
+
+await test('deduplicates file filters without suppressing either project and retains the remainder', () => {
+  const files = [...active.units, { ...active.units[0], tier: 2, file: 'scripts/slow.test.mjs', runner: 'node', project: 'scripts' }];
+  assert.deepEqual(batches(files, 'complete').map(b => b.files), [[file], ['scripts/slow.test.mjs']]);
+  assert.deepEqual(batches(files, 'first').map(b => b.files), [[file]]);
+});
+
+await test('native sharding partitions must round-trip through test-list with no missing or repeated case', () => {
+  const tests = [target, 'self-test/list.spec.ts'].map(path => ({
+    project: 'web', file: path, location: 'support/scenario.ts', id: path, names: ['title'],
+  }));
+  const picked = queue(['tests/e2e/' + target]);
+  const { first, rest } = partition(tests, picked, 'linux');
+  assert.deepEqual(first, [tests[0]]);
+  assert.deepEqual(rest, [tests[1]]);
+  assert.match(testList(first), /support\/scenario.ts/);
+  const temp = mkdtempSync(join(tmpdir(), 'receipt-test-'));
+  try {
+    const args = ['--project=web','--shard=2/4'];
+    const list = flags => flags === args ? tests : flags[1].endsWith('first.txt') ? first : rest;
+    const runs = orderedRuns(picked, 'linux', args, list, temp);
+    assert.deepEqual(runs.map(r => r.count), [1,1]);
+    assert.ok(runs.every(r => r.args.length === 2 && !r.args.includes('--shard=2/4')));
+    assert.throws(() => orderedRuns(picked, 'linux', args, () => tests, temp));
+    assert.throws(() => testList([{ ...tests[0], names: ['bad\nname'] }]));
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+await test('prioritizes only completed earlier history and schedules native gaps independently of CI labels', () => {
+  const now = { name: 'E2E', id: 12, event: 'push', head_sha: base, head_branch: 'main', path: '.github/workflows/e2e.yml',
+    conclusion: 'failure', created_at: '10', updated_at: '20' };
+  const earlier = { ...now, id: 11, updated_at: '19' };
+  const runs = census([now, earlier, { ...now, head_branch: 'other' }], 'push', base);
+  assert.equal(prior(runs, '20').id, 11);
+  const reports = e2e.map(r => ({ platform: r.os, projects: [r.project], source: 'e2e-results-' + r.os }));
+  const docs = all();
+  docs.splice(6, 1);
+  const todo = outstanding({ ...index, reports }, active, reconcile(index, active, docs), docs);
+  const work = workers(todo, event, { B: 8 });
+  assert.equal(work.tests.length, 1);
+  assert.equal(work.tests[0].runner, 'windows-latest');
+  assert.equal(work.tests[0].stage, 'B');
+  assert.equal(work.compile.length, 0);
 });

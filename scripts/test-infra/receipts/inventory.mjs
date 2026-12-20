@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
 
-import { expectedCases } from '../plan.mjs';
+import { expectedCases, reportPlan } from '../plan.mjs';
 
 export const hash = value => createHash('sha256').update(value).digest('hex');
 export const digest = value => hash(JSON.stringify(value));
@@ -47,8 +47,10 @@ if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
     const cases = join(temp, 'catalog.json');
     const options = { stdio: 'inherit', env: { ...process.env, E2E_COMMIT: base, E2E_RUN_MACOS: 'true' } };
     execFileSync('pnpm', ['exec', 'vitest', 'list', '--filesOnly', '--json=' + files], options);
-    execFileSync(process.execPath, ['scripts/e2e-catalog.mjs', '--out', cases], options);
-    const index = inventory(base, read(files), read(cases), new Set(git('ls-files', '-z').split('\0')));
+    if (!process.argv[3]) execFileSync(process.execPath, ['scripts/e2e-catalog.mjs', '--out', cases], options);
+    const catalog = read(process.argv[3] ?? cases);
+    if (process.argv[3]) catalog.reports = reportPlan();
+    const index = inventory(base, read(files), catalog, new Set(git('ls-files', '-z').split('\0')));
     writeFileSync(process.argv[2], JSON.stringify(index) + '\n');
     console.log('Parent inventory', base, index.digest, index.units.length, index.e2e.length, index.problems.length);
   } finally {

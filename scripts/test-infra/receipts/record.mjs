@@ -1,5 +1,5 @@
 import { appendFileSync, writeFileSync } from 'node:fs';
-import { relative } from 'node:path';
+import { basename, relative } from 'node:path';
 
 import { git, slash, titleId } from './inventory.mjs';
 
@@ -7,7 +7,7 @@ export function header(runner, env = process.env) {
   const [commit, tree] = git('log', '-1', '--format=%H %T').trim().split(' ');
   return {
     schema: 1, runner, commit, tree: env.RECEIPT_TREE ?? tree, platform: process.platform,
-    run: env.GITHUB_RUN_ID, attempt: Number(env.GITHUB_RUN_ATTEMPT), source: env.RECEIPT_SOURCE,
+    run: env.GITHUB_RUN_ID, attempt: Number(env.GITHUB_RUN_ATTEMPT), source: env.RECEIPT_SOURCE ?? basename(env.TEST_RECEIPT, '.jsonl'),
     stage: env.RECEIPT_STAGE ?? 'C', started: Date.now(),
   };
 }

@@ -1,0 +1,37 @@
+name: Prepare isolated test inputs
+description: Check out one exact revision and restore the recorded test inputs before installation.
+inputs:
+  ref:
+    required: true
+    description: Full subject commit
+  stage:
+    required: true
+    description: Old or frozen test run
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v6
+      with:
+        ref: ${{ inputs.ref }}
+        fetch-depth: 2
+        persist-credentials: false
+        path: subject
+    - uses: actions/download-artifact@v8
+      with:
+        name: old-tests-${{ github.run_attempt }}
+        path: account
+    - uses: actions/setup-node@v6
+      with:
+        node-version-file: policy/.nvmrc
+    - name: Verify the full old input set
+      shell: bash
+      working-directory: subject
+      env:
+        STAGE: ${{ inputs.stage }}
+      run: |
+        set -euo pipefail
+        mkdir -p ../proof
+        RECEIPT_SANDBOX="$PWD" node ../policy/scripts/test-infra/receipts/freeze.mjs ../account/queue.json "$STAGE" > ../proof/stamp.json
+    - uses: pnpm/action-setup@v6
+      with:
+        package_json_file: policy/package.json

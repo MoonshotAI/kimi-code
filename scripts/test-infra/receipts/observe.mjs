@@ -1,0 +1,185 @@
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+
+import { collect, inspectRun, listRuns, parentIndex, query, recent } from './actions.mjs';
+import { revisions } from './changes.mjs';
+import { git, read } from './inventory.mjs';
+import { readLog, reconcile, summary } from './ledger.mjs';
+import { prepare } from './queue.mjs';
+
+const hosts = { linux: 'ubuntu-latest', win32: 'windows-latest', darwin: 'macos-15' };
+const key = (...parts) => JSON.stringify(parts);
+const save = (path, value) => writeFileSync(path, JSON.stringify(value) + '\n');
+const output = (name, value) => appendFileSync(process.env.GITHUB_OUTPUT, name + '=' + JSON.stringify(value) + '\n');
+
+export function workflowGaps(runs) {
+  return ['CI', 'E2E'].flatMap(kind => {
+    const found = runs.filter(w => w.event === 'pull_request' && w.kind === kind);
+    if (!found.length) return [kind + ':not-triggered'];
+    if (!found.some(w => w.jobs?.some(j => j.assigned))) return [kind + ':not-started'];
+    if (kind === 'E2E' && !found.some(w => w.jobs.some(j => j.assigned && /^(?:Windows |macOS )?(?:Web|TUI|ACP|Desktop)\b/.test(j.name)))) {
+      return ['E2E:preview-only'];
+    }
+    return [];
+  });
+}
+
+export function outstanding(index, queue, audit, receipts) {
+  if (['empty', 'documentation'].includes(queue.status)) return [];
+  const result = [];
+  for (const stage of ['A', 'B']) {
+    const seen = new Set();
+    const modules = new Set();
+    for (const { slot, entries } of receipts) {
+      if (slot.stage !== stage && !(stage === 'B' && slot.stage === 'C' && (audit.canReuse || (audit.reuseE2E && slot.runner === 'playwright')))) continue;
+      for (const r of entries) {
+        if (slot.runner === 'playwright') {
+          if (['passed', 'failed'].includes(r.status)) seen.add(key(slot.platform, r.project, r.file, r.id));
+        } else if (slot.platform === 'linux' && r.tests?.length && !r.loadErrors) modules.add(key(r.project, r.file));
+      }
+    }
+    const retry = new Set(audit.findings.filter(f => f.key[1] !== 'playwright' && !['passed','failed'].includes(f[stage])).map(f => key(f.key[2], f.key[3])));
+    const units = queue.units.filter(u => !modules.has(key(u.project, u.file)) || retry.has(key(u.project, u.file)));
+    const missing = new Set(index.e2e.filter(r => !seen.has(key(r.os, r.project, r.file, r.id))).map(r => key(r.os, r.project)));
+    const reports = index.reports.filter(r => r.projects.some(p => missing.has(key(r.platform, p))));
+    if (units.length || reports.length) result.push({ stage, units, reports });
+  }
+  return result;
+}
+
+export function workers(todo, event, builds = {}) {
+  const tests = [];
+  const compile = [];
+  for (const { stage, reports, units } of todo) {
+    const ref = stage === 'A' ? event.base : event.checkout;
+    const build = builds[stage] ?? 0;
+    const need = reports.length > 0 || units.some(u => u.file.includes('/test/reconnect/'));
+    if (need && !build) compile.push({ stage, ref });
+    const shards = Math.min(5, Math.ceil(units.length / 320));
+    for (let i = 1; i <= shards; i++) {
+      tests.push({ stage, ref, build, runner: hosts.linux, source: 'units-' + i, shard: i + '/' + shards,
+        cli: i === 1 && units.some(u => u.file.includes('/test/reconnect/')) });
+    }
+    for (const { source, platform, projects } of reports) {
+      if (!/^e2e-results-[\w-]+$/.test(source) || !Object.hasOwn(hosts, platform)) throw new Error('Invalid worker');
+      tests.push({ stage, ref, build, source, runner: hosts[platform], cli: true,
+        desktop: projects.includes('desktop'), browser: projects.includes('desktop') || projects.includes('web') });
+    }
+  }
+  return { tests, compile };
+}
+
+function inspect(event, dir) {
+  const runs = [];
+  const faults = [];
+  for (const [kind, sha] of [['push', event.base], ['pull_request', event.head]]) {
+    for (const job of listRuns(kind, sha)) {
+      try {
+        runs.push(inspectRun(job));
+      } catch {
+        faults.push(job.id + ':missing-job-list');
+      }
+    }
+  }
+  save(join(dir, 'runs.json'), { runs, faults });
+  try {
+    const index = parentIndex(runs, event.base);
+    if (index) save(join(dir, 'parent.json'), index);
+  } catch {
+    faults.push('index:rebuild');
+    save(join(dir, 'runs.json'), { runs, faults });
+  }
+  output('rebuild', !existsSync(join(dir, 'parent.json')));
+}
+
+function report(dir, index, queue, receipts, faults) {
+  const audit = reconcile(index, queue, receipts, faults);
+  save(join(dir, 'audit.json'), audit);
+  appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary(queue, audit));
+  return audit;
+}
+
+function observe(event, dir) {
+  const { runs, faults } = read(join(dir, 'runs.json'));
+  const index = read(join(dir, 'parent.json'));
+  const receipts = [];
+  const builds = {};
+  const events = runs.filter(w => w.event === 'pull_request').map(w => w.created).toSorted();
+  const cutoff = events[0];
+  faults.push(...workflowGaps(runs));
+  for (const w of runs) {
+    const stage = w.event === 'push' ? 'A' : 'C';
+    const commit = stage === 'A' ? event.base : event.checkout;
+    const tree = git('rev-parse', commit + '^{tree}').trim();
+    const logs = collect(w, { stage, index, commit, tree }, faults);
+    receipts.push(...logs);
+    if (w.kind === 'E2E' && w.attempt === 1 && logs.length && ['e2e-cli', 'e2e-desktop'].every(n => w.artifacts.some(a => a.name === n && !a.expired))) {
+      builds[stage === 'C' ? 'B' : 'A'] = w.id;
+    }
+  }
+  let history;
+  try {
+    if (cutoff) history = recent(cutoff, index, runs, receipts);
+  } catch {
+    faults.push('history:unavailable');
+  }
+  const queue = prepare(event, index, history);
+  if (queue.environment.length || queue.freeze.some(p => p.startsWith('packages/'))) delete builds.B;
+  const audit = report(dir, index, queue, receipts, faults);
+  const todo = outstanding(index, queue, audit, receipts);
+  const matrix = workers(todo, event, builds);
+  save(join(dir, 'queue.json'), queue);
+  for (const item of todo) save(join(dir, 'units-' + item.stage + '.json'), { units: item.units });
+  save(join(dir, 'receipts.json'), { receipts, faults });
+  save(join(dir, 'work.json'), matrix);
+  output('tests', matrix.tests);
+  output('compile', matrix.compile);
+  appendFileSync(process.env.GITHUB_STEP_SUMMARY, '\n优先单测项目文件 ' + queue.units.filter(r => r.tier < 2).length
+    + '，优先 E2E 身份 ' + queue.e2e.reduce((n, r) => n + (r.tier < 2 ? r.expected : 0), 0)
+    + '。待补 ' + matrix.tests.length + ' 个分片，另需构建 ' + matrix.compile.length + ' 次。\n');
+  save(join(dir, 'runs.json'), runs.map(({ artifacts, ...w }) => ({ ...w, artifacts: artifacts.map(a => a.id) })));
+}
+
+export function combine(dir, raw) {
+  const index = read(join(dir, 'parent.json'));
+  const queue = read(join(dir, 'queue.json'));
+  const { receipts, faults } = read(join(dir, 'receipts.json'));
+  const { tests } = read(join(dir, 'work.json'));
+  for (const task of tests) {
+    const path = join(raw, 'frozen-' + task.stage + '-' + task.source);
+    try {
+      const stamp = read(join(path, 'stamp.json'));
+      if (stamp.plan !== queue.digest || stamp.stage !== task.stage || stamp.commit !== task.ref) throw new Error('Wrong plan');
+      const commands = readFileSync(join(path, 'commands.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+      for (const row of commands) if (row.timedOut || row.code) faults.push(row.source + (row.timedOut ? ':timeout' : ':exit'));
+      for (const file of readdirSync(path).filter(p => p !== 'commands.jsonl' && p.endsWith('.jsonl'))) {
+        const source = file.slice(0, -6);
+        const platform = Object.keys(hosts).find(os => hosts[os] === task.runner);
+        const runner = task.shard ? /-(scripts|pi-tui)-/.test(source) ? 'node' : 'vitest' : 'playwright';
+        receipts.push(readLog(readFileSync(join(path, file), 'utf8'), {
+          stage: task.stage, commit: task.ref, tree: stamp.tree, source, runner, platform,
+          run: process.env.GITHUB_RUN_ID, attempt: Number(process.env.GITHUB_RUN_ATTEMPT), created: Date.now(),
+        }));
+      }
+    } catch {
+      faults.push(task.stage + '/' + task.source + ':missing-or-corrupt');
+    }
+  }
+  return report(dir, index, queue, receipts, faults);
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
+  const [action, dir, raw] = process.argv.slice(2);
+  mkdirSync(dir, { recursive: true });
+  if (action === 'combine') combine(dir, raw);
+  else {
+    const { PR_NUMBER: number, PR_BASE: base, PR_HEAD: head, CHECKOUT: checkout } = process.env;
+    if (!/^\d+$/.test(number)) throw new Error('Missing PR');
+    const pr = query('pulls/' + number);
+    if (pr.head.sha !== head || pr.base.sha !== base || pr.merge_commit_sha !== checkout) throw new Error('Superseded PR checkout');
+    const event = revisions({ base, head, checkout });
+    if (action === 'inspect') inspect(event, dir);
+    else if (action === 'observe') observe(event, dir);
+    else throw new Error('Unknown action');
+  }
+}

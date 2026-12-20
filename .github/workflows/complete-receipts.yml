@@ -1,0 +1,179 @@
+name: Complete test receipts
+
+on:
+  workflow_call:
+    inputs:
+      policy:
+        required: true
+        type: string
+      tests:
+        required: true
+        type: string
+      compile:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  build:
+    if: inputs.compile != '[]'
+    name: Build missing product (${{ matrix.stage }}, optional)
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.compile) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.policy }}
+          path: policy
+          sparse-checkout: |
+            scripts
+            .github/actions/frozen-inputs
+          persist-credentials: false
+      - uses: ./policy/.github/actions/frozen-inputs
+        with:
+          ref: ${{ matrix.ref }}
+          stage: ${{ matrix.stage }}
+      - run: pnpm install --frozen-lockfile && pnpm run build
+        working-directory: subject
+      - uses: actions/upload-artifact@v7
+        with:
+          name: frozen-product-${{ matrix.stage }}
+          path: |
+            subject/apps/kimi-code/dist/
+            subject/apps/kimi-code/web-dist/
+            subject/apps/kimi-code/native/
+            subject/apps/desktop/out/
+            subject/apps/desktop/desktop-dist/
+          retention-days: 1
+          if-no-files-found: error
+
+  run:
+    name: ${{ matrix.stage }} ${{ matrix.source }} (optional)
+    needs: build
+    if: ${{ !cancelled() && inputs.tests != '[]' }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 65
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.tests) }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.policy }}
+          path: policy
+          sparse-checkout: |
+            scripts
+            .github/actions/frozen-inputs
+          persist-credentials: false
+      - uses: ./policy/.github/actions/frozen-inputs
+        with:
+          ref: ${{ matrix.ref }}
+          stage: ${{ matrix.stage }}
+      - uses: actions/download-artifact@v8
+        if: matrix.cli && matrix.build
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ matrix.build }}
+          name: e2e-cli
+          path: subject/apps/kimi-code
+      - uses: actions/download-artifact@v8
+        if: matrix.desktop && matrix.build
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ matrix.build }}
+          name: e2e-desktop
+          path: subject/apps/desktop
+      - uses: actions/download-artifact@v8
+        if: matrix.cli && !matrix.build
+        with:
+          name: frozen-product-${{ matrix.stage }}
+          path: subject/apps
+      - run: pnpm install --frozen-lockfile
+        working-directory: subject
+        env:
+          KIMI_SKIP_DESKTOP_PTY_REBUILD: ${{ !matrix.desktop && '1' || '' }}
+      - name: Prepare the desktop and browser dependencies
+        if: matrix.browser
+        shell: bash
+        working-directory: subject
+        env:
+          DESKTOP: ${{ matrix.desktop }}
+        run: |
+          set -euo pipefail
+          pnpm --filter @moonshot-ai/e2e exec playwright install chromium
+          if [[ "$DESKTOP" == true ]]; then
+            if [[ "$RUNNER_OS" == Linux ]]; then bash scripts/test-infra/install-desktop-deps.sh; fi
+            if [[ "$RUNNER_OS" == Windows ]]; then pnpm --filter kimi-code-app run prepare:windows-bash; fi
+            pnpm --filter kimi-code-app exec node -e "require('electron')"
+          fi
+      - name: Run both queues without stopping at the first failure
+        working-directory: subject
+        shell: bash
+        env:
+          STAGE: ${{ matrix.stage }}
+          SOURCE: ${{ matrix.source }}
+          PART: ${{ matrix.shard }}
+          DESKTOP: ${{ matrix.desktop }}
+          E2E_DESKTOP_SOFTWARE_RENDERING: '1'
+        run: |
+          set -euo pipefail
+          tools=../policy/scripts/test-infra/receipts
+          if [[ -n "$PART" ]]; then
+            node "$tools/execute.mjs" "../account/units-$STAGE.json" ../proof "$STAGE" complete "$PART"
+          else
+            prefix=()
+            if [[ "$DESKTOP" == true && "$RUNNER_OS" == Linux ]]; then
+              prefix=(xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24")
+            fi
+            "${prefix[@]}" node "$tools/e2e.mjs" ../account/queue.json ../proof "$STAGE" "$SOURCE" ../account/parent.json
+          fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: frozen-${{ matrix.stage }}-${{ matrix.source }}
+          path: proof/
+          retention-days: 7
+          if-no-files-found: warn
+
+  summary:
+    name: Audit missing receipts (optional)
+    needs: run
+    if: always()
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.policy }}
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/download-artifact@v8
+        with:
+          name: old-tests-${{ github.run_attempt }}
+          path: account
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          pattern: frozen-[AB]-*
+          path: proof
+      - run: node scripts/test-infra/receipts/observe.mjs combine account proof
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: old-tests-audit-${{ github.run_attempt }}
+          path: account/audit.json
+          retention-days: 7

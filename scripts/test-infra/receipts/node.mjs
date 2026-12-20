@@ -5,7 +5,7 @@ import { classify, openLog } from './record.mjs';
 
 export default async function* reporter(stream) {
   const save = openLog('node');
-  const project = process.env.RECEIPT_PROJECT;
+  const project = process.env.RECEIPT_PROJECT ?? 'scripts';
   const root = process.env.RECEIPT_ROOT ?? process.cwd();
   let errors = 0;
   for await (const { type, data } of stream) {

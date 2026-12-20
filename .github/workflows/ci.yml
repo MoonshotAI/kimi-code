@@ -68,9 +68,20 @@ jobs:
             scripts/release-smoke/{cli.mjs,install-path.mjs,install-path.test.mjs,observe-npm.sh} .github/workflows/release-artifacts.yml)
           if [[ -n "$changed" ]]; then bash scripts/release-smoke/observe-npm.sh; fi
       - name: Test automatic reconnect on the built CLI
-        run: pnpm exec vitest run packages/app-core/test/reconnect/server-restart.test.ts
+        run: pnpm exec vitest run packages/app-core/test/reconnect/server-restart.test.ts --includeTaskLocation --reporter=default --reporter=./scripts/test-infra/receipts/record.mjs
         env:
           TESTKIT_CLI_BUILD: dist
+          TEST_RECEIPT: ${{ runner.temp }}/receipts-built.jsonl
+      - name: Keep advisory test receipts
+        if: always() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
+        uses: actions/upload-artifact@v7
+        continue-on-error: true
+        timeout-minutes: 1
+        with:
+          name: receipts-${{ github.run_attempt }}-built
+          path: ${{ runner.temp }}/receipts-*.jsonl
+          retention-days: 7
+          if-no-files-found: ignore
       - name: Save CLI Web assets for the tested release commit
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')
         uses: actions/upload-artifact@v7
@@ -123,12 +134,39 @@ jobs:
       - run: pnpm install --frozen-lockfile
         if: fromJSON(steps.select.outputs.shards) >= matrix.shard
       # Keep the KAP server suite and every tests/scenarios case in these shards.
-      - run: pnpm run test ${{ steps.select.outputs.filters }} --shard=${{ matrix.shard }}/${{ steps.select.outputs.shards }} --passWithNoTests --exclude='**/test/reconnect/**' --reporter=default --reporter=github-actions --reporter=./scripts/vitest-ci-evidence.mjs
+      - name: Prioritize old tests within the original timed shard
+        if: github.event_name == 'pull_request' && fromJSON(steps.select.outputs.shards) >= matrix.shard
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eo pipefail
+          policy="$RUNNER_TEMP/parent-policy"
+          mkdir -p "$policy"
+          if git cat-file -e "$PR_BASE:scripts/test-infra/receipts/priority.mjs"; then
+            git archive "$PR_BASE" scripts/test-infra/receipts scripts/test-infra/{plan,select}.mjs scripts/{e2e-targets,select-vitest-targets}.mjs | tar -x -C "$policy"
+            node "$policy/scripts/test-infra/receipts/priority.mjs" "$RUNNER_TEMP/order.json" ${{ matrix.shard == 1 && '--summary' || '' }}
+          fi
+      - run: pnpm run test ${{ steps.select.outputs.filters }} --shard=${{ matrix.shard }}/${{ steps.select.outputs.shards }} --passWithNoTests --exclude='**/test/reconnect/**' --reporter=default --reporter=github-actions --reporter=./scripts/vitest-ci-evidence.mjs --includeTaskLocation --reporter=./scripts/test-infra/receipts/record.mjs
         if: fromJSON(steps.select.outputs.shards) >= matrix.shard
         id: vitest
         env:
+          TEST_PRIORITY: ${{ runner.temp }}/order.json
+          TEST_RECEIPT: ${{ runner.temp }}/receipts-vitest-${{ matrix.shard }}.jsonl
           CI_TEST_EVIDENCE: ${{ runner.temp }}/ci-test-evidence.json
           CI_TEST_SUMMARY: ${{ github.event_name == 'pull_request' }}
+      - name: Keep advisory test receipts
+        if: always() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
+        uses: actions/upload-artifact@v7
+        continue-on-error: true
+        timeout-minutes: 1
+        with:
+          name: receipts-${{ github.run_attempt }}-vitest-${{ matrix.shard }}
+          path: ${{ runner.temp }}/receipts-*.jsonl
+          retention-days: 7
+          if-no-files-found: ignore
       - name: Save test diagnostics on failure or rerun
         if: always() && (steps.vitest.outcome == 'failure' || (github.run_attempt > 1 && steps.vitest.outcome == 'success'))
         continue-on-error: true
@@ -159,6 +197,21 @@ jobs:
       # `pnpm run test` does not execute it.
       - name: pi-tui (node:test)
         run: pnpm --filter @moonshot-ai/pi-tui test
+        env:
+          NODE_OPTIONS: --test-reporter=spec --test-reporter=${{ github.workspace }}/scripts/test-infra/receipts/node.mjs --test-reporter-destination=stdout --test-reporter-destination=stdout
+          RECEIPT_PROJECT: pi-tui
+          RECEIPT_ROOT: ${{ github.workspace }}
+          TEST_RECEIPT: ${{ runner.temp }}/receipts-pi-tui.jsonl
+      - name: Keep advisory test receipts
+        if: always() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
+        uses: actions/upload-artifact@v7
+        continue-on-error: true
+        timeout-minutes: 1
+        with:
+          name: receipts-${{ github.run_attempt }}-pi-tui
+          path: ${{ runner.temp }}/receipts-*.jsonl
+          retention-days: 7
+          if-no-files-found: ignore
 
   lint:
     runs-on: ubuntu-latest
@@ -192,8 +245,14 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run lint
       - run: node --test 'scripts/checks/*.test.mjs'
+        env:
+          NODE_OPTIONS: --test-reporter=spec --test-reporter=${{ github.workspace }}/scripts/test-infra/receipts/node.mjs --test-reporter-destination=stdout --test-reporter-destination=stdout
+          TEST_RECEIPT: ${{ runner.temp }}/receipts-checks.jsonl
       - name: Check npm command resolution and installation evidence
         run: node --test scripts/release-smoke/install-path.test.mjs
+        env:
+          NODE_OPTIONS: --test-reporter=spec --test-reporter=${{ github.workspace }}/scripts/test-infra/receipts/node.mjs --test-reporter-destination=stdout --test-reporter-destination=stdout
+          TEST_RECEIPT: ${{ runner.temp }}/receipts-install.jsonl
       - name: Validate changed desktop update notes
         if: github.event_name == 'pull_request' || github.event_name == 'push'
         env:
@@ -205,9 +264,25 @@ jobs:
       - name: Test top-level scripts and release workflows
         if: ${{ !cancelled() }}
         run: node --test 'scripts/*.test.mjs'
+        env:
+          NODE_OPTIONS: --test-reporter=spec --test-reporter=${{ github.workspace }}/scripts/test-infra/receipts/node.mjs --test-reporter-destination=stdout --test-reporter-destination=stdout
+          TEST_RECEIPT: ${{ runner.temp }}/receipts-scripts.jsonl
       - name: Release artifact smoke tests
         if: ${{ !cancelled() }}
         run: node --test scripts/release-smoke/cli.test.mjs scripts/release-smoke/cli-archive.test.mjs scripts/release-smoke/desktop.test.mjs scripts/release-smoke/metrics.test.mjs scripts/release-smoke/vscode.test.mjs
+        env:
+          NODE_OPTIONS: --test-reporter=spec --test-reporter=${{ github.workspace }}/scripts/test-infra/receipts/node.mjs --test-reporter-destination=stdout --test-reporter-destination=stdout
+          TEST_RECEIPT: ${{ runner.temp }}/receipts-smoke.jsonl
+      - name: Keep advisory test receipts
+        if: always() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
+        uses: actions/upload-artifact@v7
+        continue-on-error: true
+        timeout-minutes: 1
+        with:
+          name: receipts-${{ github.run_attempt }}-scripts
+          path: ${{ runner.temp }}/receipts-*.jsonl
+          retention-days: 7
+          if-no-files-found: ignore
       - run: pnpm run sherif
       - name: Check new code duplication
         id: duplication

@@ -188,7 +188,11 @@ export function main(args) {
     generatedAt: new Date().toISOString(),
   });
   catalog.problems.push(...scenarioInventoryProblems(catalog.cases, featureMap.scenarios));
-  if (process.env.GITHUB_RUN_ID) catalog.runId = process.env.GITHUB_RUN_ID;
+  if (process.env.GITHUB_RUN_ID) {
+    catalog.runId = process.env.GITHUB_RUN_ID;
+    catalog.checkout = gitCommit();
+    catalog.attempt = Number(process.env.GITHUB_RUN_ATTEMPT);
+  }
   catalog.reports = reportPlan({ macos: process.env.E2E_RUN_MACOS !== 'false' });
   if (process.env.E2E_REPEAT_DAY) catalog.repeat = repeatPlan(Number(process.env.E2E_REPEAT_DAY));
   mkdirSync(dirname(resolve(values.out)), { recursive: true });

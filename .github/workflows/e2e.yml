@@ -251,8 +251,13 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           SUITE_SELECTED: ${{ steps.decide.outputs.run }}
           CHECKOUT: ${{ steps.preview_checkout.outcome }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          if [[ "$CHECKOUT" != success ]] || ! node scripts/e2e-targets.mjs; then
+          preview="$RUNNER_TEMP/parent-preview"
+          mkdir -p "$preview"
+          if [[ "$CHECKOUT" != success || "$(git rev-parse HEAD^1)" != "$PR_BASE" ]] ||
+             ! (set -o pipefail; git archive "$PR_BASE" scripts/e2e-targets.mjs scripts/test-infra/select.mjs | tar -x -C "$preview") ||
+             ! node "$preview/scripts/e2e-targets.mjs"; then
             echo '### PR 定向 E2E 预览 · 证据不足，无法读取本次合并差异。' >> "$GITHUB_STEP_SUMMARY"
           fi
 
@@ -282,6 +287,19 @@ jobs:
           path: ${{ runner.temp }}/e2e-catalog/
           if-no-files-found: ignore
           retention-days: 7
+      - name: Index parent tests for advisory PR receipts
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        timeout-minutes: 2
+        run: node scripts/test-infra/receipts/inventory.mjs "$RUNNER_TEMP/parent.json" "$RUNNER_TEMP/e2e-catalog/catalog.json"
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        with:
+          name: parent-inventory-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/parent.json
+          retention-days: 7
+          if-no-files-found: ignore
       - run: pnpm run build
       - uses: actions/upload-artifact@v7
         with:

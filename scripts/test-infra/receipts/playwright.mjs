@@ -3,9 +3,9 @@ import { relative } from 'node:path';
 import { slash, titleId } from './inventory.mjs';
 import { openLog } from './record.mjs';
 
-export function identity(test, root) {
-  const file = slash(relative(root, test.location.file));
-  return { project: test.parent.project().name, file, id: titleId(test.title) };
+export function identity(test) {
+  const [, project, path] = test.titlePath();
+  return { project, file: path.replaceAll('\\', '/'), id: titleId(test.title) };
 }
 
 export default class PlaywrightReceipt {
@@ -14,12 +14,12 @@ export default class PlaywrightReceipt {
 
   onBegin(config, suite) {
     this.root = config.rootDir;
-    this.save(() => ({ expected: suite.allTests().map(test => identity(test, this.root)) }));
+    this.save(() => ({ expected: suite.allTests().map(test => ({ ...identity(test), names: test.titlePath().slice(3), location: slash(relative(this.root, test.location.file)) })) }));
   }
 
   onTestEnd(test, result) {
     this.save(() => ({
-      ...identity(test, this.root), status: result.status, retry: result.retry, repeat: test.repeatEachIndex,
+      ...identity(test), status: result.status, retry: result.retry, repeat: test.repeatEachIndex,
       finished: Date.now(), duration: result.duration,
     }));
   }
