@@ -64,8 +64,8 @@ export class AgentToolResultPipelineService extends Service implements IAgentToo
     const snapshot = this.toolExecutor.handler(context.taskId)?.snapshot();
     const hasResult = hasSettledToolResult(current);
     const working: AgentToolAfterContext = { ...context, result: current };
-    const partial = current.outcome.type === 'aborted' && current.outcome.error.type === 'abandoned'
-      ? context.prepared?.abandonedResult?.(current.outcome.error.reason)
+    const partial = current.outcome.type === 'aborted'
+      ? context.prepared?.interruptionResult?.(current.outcome.error)
       : undefined;
     let data: AgentToolResultData = partial ?? toolResultDataOf(working, hasResult);
     data = await this.toolDedupe.settleResult?.(
