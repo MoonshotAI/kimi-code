@@ -147,7 +147,7 @@ jobs:
           mkdir -p "$policy"
           revision="$PR_BASE"
           if [[ "$GITHUB_HEAD_REF" == kc-t/test-receipts-93 ]]; then
-            revision=338ea0d611ecdbb54f1750db419578e68be74ca5
+            revision=8f0edb6a6b8525bdc6a5d343d8636737f01bcfbb
             git fetch --no-tags --depth=1 origin "$revision"
           fi
           if git cat-file -e "$revision:scripts/test-infra/receipts/priority.mjs"; then

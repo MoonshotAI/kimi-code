@@ -95,7 +95,7 @@ jobs:
       - uses: actions/checkout@v6
         if: github.head_ref == 'kc-t/test-receipts-93' && github.event.pull_request.head.repo.full_name == github.repository
         with:
-          ref: 338ea0d611ecdbb54f1750db419578e68be74ca5
+          ref: 8f0edb6a6b8525bdc6a5d343d8636737f01bcfbb
           persist-credentials: false
           sparse-checkout: scripts/test-infra/receipts
           path: bootstrap

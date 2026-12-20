@@ -132,7 +132,51 @@ jobs:
             if [[ "$RUNNER_OS" == Windows ]]; then pnpm --filter kimi-code-app run prepare:windows-bash; fi
             pnpm --filter kimi-code-app exec node -e "require('electron')"
           fi
+      - name: Compare unit instrumentation with the original runner
+        if: matrix.benchmark
+        working-directory: subject
+        shell: bash
+        env:
+          PART: ${{ matrix.shard }}
+          PAIR: ${{ matrix.pair }}
+        run: |
+          node --input-type=module <<'EOF'
+          import { spawnSync } from "node:child_process";
+          import { createHash } from "node:crypto";
+          import { readFileSync, writeFileSync } from "node:fs";
+          import { resolve } from "node:path";
+          const { PART, PAIR } = process.env;
+          const read = file => JSON.parse(readFileSync(file));
+          const stamp = read("../proof/stamp.json");
+          const files = [...new Set(read("../account/units-C.json").units.map(t => t.file))];
+          const summary = [];
+          for (const mode of PAIR === "before" ? ["control","receipt"] : ["receipt","control"]) {
+            const source = "C-all-vitest-" + PART.split("/")[0];
+            const env = { ...process.env, CI_TEST_EVIDENCE: resolve("../evidence-" + mode + ".json"), CI_TEST_SUMMARY: "true" };
+            const args = ["node_modules/vitest/vitest.mjs","run","--shard="+PART,"--passWithNoTests","--exclude=**/test/reconnect/**",
+              "--reporter=default","--reporter=github-actions","--reporter=./scripts/vitest-ci-evidence.mjs"];
+            if (mode === "receipt") {
+              env.TEST_RECEIPT = resolve("../proof/"+source+".jsonl");
+              env.RECEIPT_SOURCE=source;
+              args.push("--includeTaskLocation","--reporter="+resolve("../policy/scripts/test-infra/receipts/record.mjs"));
+            }
+            const started=Date.now();
+            const proc=spawnSync(process.execPath,[...args,...files],{stdio:"inherit",env,timeout:720000});
+            const command={source,started,ended:Date.now(),code:proc.status??-1,timedOut:proc.error?.code==="ETIMEDOUT"};
+            if (mode==="receipt") writeFileSync("../proof/commands.jsonl",JSON.stringify(command)+"\n");
+            let identity;
+            try {
+              const report=read(env.CI_TEST_EVIDENCE);
+              const r=report.results;
+              const hash=createHash("sha256").update(JSON.stringify([r.passed.toSorted(),r.failed.toSorted(),r.ambiguous])).digest("hex");
+              identity={hash,passed:r.passed.length,failed:r.failed.length,ambiguous:r.ambiguous,counts:r.counts};
+            } catch { console.warn("Original unit evidence not comparable"); }
+            summary.push({mode,command,identity});
+            writeFileSync("../proof/pair.json",JSON.stringify(summary));
+          }
+          EOF
       - name: Run both queues without stopping at the first failure
+        if: ${{ !matrix.benchmark }}
         working-directory: subject
         shell: bash
         env:
