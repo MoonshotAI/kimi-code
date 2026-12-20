@@ -9,6 +9,7 @@ import {
   type AppSession,
   type AppWorkspace,
   type AppWorktreeHeldPrompt,
+  type AppWorktreeSetup,
   type PromptDelivery,
   type SessionWorktreeAction,
   type SessionWorktreeRetryInput,
@@ -59,6 +60,10 @@ const MAX_QUEUE_FLUSH_FAILURES = 3;
 const PROMPT_NOT_FOUND_CODE = 40402;
 const WORKSPACE_NOT_FOUND_CODE = 40410;
 const VALIDATION_FAILED_CODE = 40001;
+
+function sameSetup(a: AppWorktreeSetup | undefined, b: AppWorktreeSetup | undefined): boolean {
+  return a?.purpose === b?.purpose && a?.startedAt === b?.startedAt;
+}
 
 export interface PromptPipelineDeps {
   sideChat: UseSideChat;
@@ -278,22 +283,22 @@ export function usePromptPipeline(deps: PromptPipelineDeps) {
     return modelProvider.activateSkill(skillName, args, attachments, sid, opts);
   }
 
-  function applyWorktreeSession(session: AppSession): void {
-    sessionsStore().updateSession(session.id, (current) => ({
-      ...current,
-      cwd: session.cwd,
-      worktree: session.worktree,
-    }));
-    syncWorktreeHold(session.id);
-  }
-
   async function runSessionWorktreeAction(
     sid: string,
     action: SessionWorktreeAction,
     input?: SessionWorktreeRetryInput,
   ): Promise<boolean> {
     try {
-      applyWorktreeSession(await getClientApi().sessionWorktreeAction(sid, action, input));
+      const before = sessionOf(sid)?.worktree?.setup;
+      const session = await getClientApi().sessionWorktreeAction(sid, action, input);
+      const live = sessionOf(sid)?.worktree?.setup;
+      const reply = session.worktree?.setup;
+      const unchanged = sameSetup(before, live) && before?.status === live?.status;
+      const finishesLiveSetup = live?.status === 'running' && sameSetup(live, reply) && reply?.status !== 'running';
+      if (unchanged || finishesLiveSetup) {
+        sessionsStore().updateSession(sid, current => ({ ...current, cwd: session.cwd, worktree: session.worktree }));
+        syncWorktreeHold(sid);
+      }
       return true;
     } catch (err) {
       pushOperationFailure('sessionWorktree', err, { sessionId: sid });

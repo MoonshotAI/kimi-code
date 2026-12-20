@@ -3,6 +3,7 @@ import { expect, it } from 'vitest';
 
 import { switchTo } from './browser';
 import { compare, orders } from './compare';
+import { typeFollowUp } from './continue';
 import { observe, typeDraft } from './sampling';
 
 it('detects feedback deferred until a later frame even when each key has returned', async () => {
@@ -53,6 +54,28 @@ it('includes a late draft when timing the return to a conversation with an alrea
     });
     const elapsed = await switchTo(page, 'review', 'Review complete', 'Saved notes');
     expect(elapsed).toBeGreaterThanOrEqual(390);
+  } finally {
+    await browser.close();
+  }
+});
+
+it('counts the blocking card and waits for a usable send button even with an editor in the DOM', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent('<div data-worktree-invalid>Restoring</div><div role="combobox" aria-label="Message input" contenteditable></div><button disabled>Send ↵</button>');
+    const start = performance.now();
+    await page.evaluate(() => {
+      setTimeout(() => document.querySelector('[data-worktree-invalid]')!.remove(), 400);
+      document.addEventListener('input', () => {
+        setTimeout(() => { document.querySelector('button')!.disabled = false; }, 300);
+      }, { once: true });
+    });
+    const { key, echoed } = await typeFollowUp(page, 'check the file');
+    expect(key - start).toBeGreaterThanOrEqual(390);
+    expect(echoed).toBeGreaterThanOrEqual(key);
+    expect(performance.now() - key).toBeGreaterThanOrEqual(290);
+    expect(await page.getByRole('combobox').innerText()).toBe('check the file');
   } finally {
     await browser.close();
   }
