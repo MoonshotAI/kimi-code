@@ -22,8 +22,8 @@ async function fixture() {
   const path = test.info().outputPath('workspace', 'hold');
   await mkdir(dirname(path), { recursive: true });
   const stopped: number[] = [];
-  let sample: () => Promise<readonly ProcessEntry[]> = async () => [self];
-  const command = new HeldCommand(path, () => sample(), async entries => {
+  let sample: (timeoutMs?: number) => Promise<readonly ProcessEntry[]> = async () => [self];
+  const command = new HeldCommand(path, timeoutMs => sample(timeoutMs), async entries => {
     stopped.push(...entries.map(entry => entry.pid));
   });
   await command.create();
@@ -152,6 +152,70 @@ test('a receipt and PID reuse cannot conceal a still-running descendant or autho
     return [self, { ...sleep, parent: 1, started: '402' }];
   });
   expect((await exit()).problems.join(' ')).toContain('live processes');
+  expect(stopped).toEqual([]);
+});
+
+test('an exhausted listing budget still cleans up a confirmed survivor and retains the sampling failure', async () => {
+  const { command, root, sampleWith, exit, stopped } = await fixture();
+  command.capture([self, root]);
+  sampleWith(async (timeoutMs) => {
+    if (timeoutMs === 1) throw new Error('listing timed out');
+    return [self, root];
+  });
+  const result = await exit();
+  expect(result.problems.join(' ')).toContain('sampling failed');
+  expect(result.evidence.verifiedAfterExitMs).toBeNull();
+  expect(stopped).toEqual([root.pid]);
+});
+
+test('an exec by a tracked descendant cannot hide its subsequently reparented child', async () => {
+  const { command, root, sampleWith, receipt, stopped } = await fixture();
+  command.capture([self, root, sleep]);
+  const replacement = { ...sleep, command: 'worker', parent: 1 };
+  const child = { ...sleep, pid: sleep.pid + 1, parent: sleep.pid, started: '400' };
+  let sample = 0;
+  sampleWith(async () => {
+    sample++;
+    if (sample === 1) {
+      await receipt();
+      return [self, replacement, child];
+    }
+    if (sample === 2) return [self, { ...child, parent: 1 }];
+    return [self];
+  });
+  const result = await command.releaseOnExit(Promise.resolve(performance.now()));
+  expect(result.problems).toEqual([]);
+  expect(sample).toBe(3);
+  expect(stopped).toEqual([]);
+});
+
+for (const state of ['attached', 'orphaned'] as const) {
+  test('an ' + state + ' worker with a different command cannot grant kill authority to its child', async () => {
+    const { command, root, sampleWith, stopped, exit } = await fixture();
+    command.capture([self, root, sleep]);
+    const replacement = { ...sleep, parent: state === 'attached' ? root.pid : 1, command: 'new worker' };
+    const child = { ...sleep, pid: sleep.pid + 1, parent: sleep.pid, started: '400' };
+    sampleWith(async timeoutMs => timeoutMs === 1
+      ? [self, root, replacement, child]
+      : [self, { ...child, parent: 1 }]);
+    const result = await exit();
+    expect(result.problems.join(' ')).toContain('Cannot safely stop');
+    expect(result.evidence.verifiedAfterExitMs).toBeNull();
+    expect(stopped).toEqual([]);
+  });
+}
+
+test('a clean final sample cannot convert a failed observation into a verified exit', async () => {
+  const { command, root, sampleWith, stopped, receipt, exit } = await fixture();
+  command.capture([self, root]);
+  sampleWith(async timeoutMs => {
+    if (timeoutMs === 1) throw new Error('unavailable');
+    await receipt();
+    return [self];
+  });
+  const result = await exit();
+  expect(result.problems.join(' ')).toContain('sampling failed');
+  expect(result.evidence.verifiedAfterExitMs).toBeNull();
   expect(stopped).toEqual([]);
 });
 

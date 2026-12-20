@@ -32,6 +32,7 @@ export class HeldCommand {
   readonly marker = 'held-' + randomUUID();
   private root?: ProcessEntry;
   private tracked: readonly ProcessEntry[] = [];
+  private readonly owned = new Map<number, ProcessEntry>();
   private result?: Promise<HeldResult>;
 
   constructor(
@@ -54,9 +55,11 @@ export class HeldCommand {
     if (matches.length !== 1 || !identifiable(matches[0]!)) {
       throw new Error('Could not establish a unique background command PID and start time before shutdown.');
     }
+    const tree = processTree(matches[0]!.pid, table);
+    if (!tree.every(identifiable)) throw new Error('A background process has no usable identity.');
     this.root = matches[0]!;
-    this.tracked = processTree(this.root.pid, table);
-    if (!this.tracked.every(identifiable)) throw new Error('A background process has no usable identity.');
+    this.tracked = tree;
+    for (const entry of tree) this.owned.set(entry.pid, entry);
   }
 
   releaseOnExit(exited: Promise<number>, timeoutMs: number = TIMEOUTS.wait): Promise<HeldResult> {
@@ -67,7 +70,15 @@ export class HeldCommand {
     return this.result ??= this.finish(undefined, timeoutMs);
   }
 
-  private survivors(table: readonly ProcessEntry[], forCleanup = false): readonly ProcessEntry[] {
+  private confirmed(entry: ProcessEntry): boolean {
+    const original = this.owned.get(entry.pid);
+    if (!original || !sameProcess(original, entry)) return false;
+    return entry.pid === this.root?.pid
+      ? this.marked(entry)
+      : entry.command === original.command && entry.executable === original.executable;
+  }
+
+  private survivors(table: readonly ProcessEntry[]): readonly ProcessEntry[] {
     if (!table.some(entry => entry.pid === process.pid)) throw new IdentityError('Incomplete process listing.');
     const alive = new Map<number, ProcessEntry>();
     for (const entry of table) {
@@ -76,21 +87,28 @@ export class HeldCommand {
       if (known === undefined) continue;
       if (!identifiable(entry)) throw new IdentityError('Missing start time.');
       if (!sameProcess(known, entry)) continue;
-      const confirmed = entry.pid === this.root!.pid
-        ? this.marked(entry)
-        : entry.command === known.command && entry.executable === known.executable;
-      if (!confirmed) {
-        if (forCleanup) throw new IdentityError('The process can no longer be identified for cleanup.');
-        alive.set(entry.pid, known);
-        continue;
-      }
       for (const child of processTree(entry.pid, table)) {
         if (!identifiable(child)) throw new IdentityError('Missing descendant identity.');
+        const parent = alive.get(child.parent);
+        if (parent && this.confirmed(parent) && !this.owned.has(child.pid)) {
+          this.owned.set(child.pid, child);
+        }
         alive.set(child.pid, child);
       }
     }
     this.tracked = [...alive.values()];
     return this.tracked;
+  }
+
+  private async cleanup(problems: string[]): Promise<void> {
+    try {
+      const alive = this.survivors(await this.list());
+      const confirmed = alive.filter(entry => this.confirmed(entry));
+      if (confirmed.length !== alive.length) problems.push('Cannot safely stop every surviving background process.');
+      if (confirmed.length) await this.stop(confirmed, entry => 'pid ' + entry.pid);
+    } catch {
+      problems.push('Could not safely stop the surviving background processes.');
+    }
   }
 
   private async finish(exitedAt: number | undefined, timeoutMs: number): Promise<HeldResult> {
@@ -127,35 +145,33 @@ export class HeldCommand {
           return error instanceof IdentityError ? error.message : 'Process sampling failed.';
         }
       }, { timeoutMs: Math.max(0, timeoutMs - elapsed()), intervalMs: process.platform === 'win32' ? 1_000 : 200 });
-      if (observation !== 'gone') problems.push('Could not verify background process identities after exit. ' + observation);
+      if (observation !== 'gone') {
+        problems.push('Could not verify background process identities after exit. ' + observation);
+        await this.cleanup(problems);
+        return { evidence, problems };
+      }
     } catch (error) {
       if (error instanceof WaitTimeoutError) {
         problems.push('The background command left live processes after release. PIDs ' + this.tracked.map(entry => entry.pid).join(', '));
-        try {
-          const stillAlive = this.survivors(await this.list(), true);
-          if (stillAlive.length) await this.stop(stillAlive, entry => 'pid ' + entry.pid);
-        } catch {
-          problems.push('Could not safely stop the surviving background processes.');
-        }
       } else {
         problems.push('Background process verification failed.');
       }
+      await this.cleanup(problems);
+      return { evidence, problems };
     }
-    if (this.tracked.length === 0) {
-      try {
-        const receipt = await readFile(this.path + '.exit', 'utf8');
-        const [marker, code] = receipt.trim().split(' ');
-        if (marker !== this.marker || !code || !/^\d+$/.test(code) || receipt !== marker + ' ' + code + '\n') {
-          problems.push('The background exit receipt did not match the held command.');
-        } else {
-          evidence.exitCode = Number(code);
-          if (evidence.exitCode !== 0) problems.push('The background command exited with code ' + code + '.');
-          await rm(this.path + '.exit');
-          evidence.verifiedAfterExitMs = elapsed();
-        }
-      } catch {
-        problems.push('The background exit receipt was missing or could not be cleaned up.');
+    try {
+      const receipt = await readFile(this.path + '.exit', 'utf8');
+      const [marker, code] = receipt.trim().split(' ');
+      if (marker !== this.marker || !code || !/^\d+$/.test(code) || receipt !== marker + ' ' + code + '\n') {
+        problems.push('The background exit receipt did not match the held command.');
+      } else {
+        evidence.exitCode = Number(code);
+        if (evidence.exitCode !== 0) problems.push('The background command exited with code ' + code + '.');
+        await rm(this.path + '.exit');
+        evidence.verifiedAfterExitMs = elapsed();
       }
+    } catch {
+      problems.push('The background exit receipt was missing or could not be cleaned up.');
     }
     return { evidence, problems };
   }
