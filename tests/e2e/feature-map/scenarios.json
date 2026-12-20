@@ -238,6 +238,8 @@
     {"file": "config/mcp-server-started-by-a-command-on-the-path-answers.spec.ts", "features": ["G16"]},
     {"file": "sessions/session-in-use-by-a-terminal-sends-once-the-terminal-exits.spec.ts", "features": ["120"]},
     {"file": "config/mcp-server-that-needs-oauth-answers-once-the-user-authorizes-it.spec.ts", "features": ["44"]},
-    {"file": "plugins/plugin-app-that-needs-oauth-asks-on-install-and-offers-connect-after-a-restart.spec.ts", "features": ["17", "K015", "K083", "K085"]}
+    {"file": "plugins/plugin-app-that-needs-oauth-asks-on-install-and-offers-connect-after-a-restart.spec.ts", "features": ["17", "K015", "K083", "K085"]},
+    {"file": "projects/project-context-edits-reach-the-model-without-chat-messages.spec.ts", "features": ["132", "K169", "K170", "K171", "K172"]},
+    {"file": "projects/coordinator-spawns-thread-and-user-interjects-and-answers.spec.ts", "features": ["132", "K169", "K172", "K173", "L29", "L35", "L36", "L21"]}
   ]
 }

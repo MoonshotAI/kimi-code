@@ -122,6 +122,7 @@ const NO_ADD_DIR = {
   desktop: 'Desktop has no /add-dir: it adds a directory to the whole project in the project dialog, through the system folder picker that Playwright cannot drive.',
   web: 'The web UI has no /add-dir: it adds a directory to the whole project in the project dialog, which changes every session of the project rather than this one.',
 };
+const ONLY_THE_APP_HAS_PROJECTS = 'Projects Hub, Project/Overview/Thread side panels, and thread interjection exist only in Desktop and Web.';
 const ONLY_THE_APP_SHOWS_SUBAGENTS = {
   tui: 'The terminal UI has no dock of background agents and no view of a sub agent conversation; its /tasks browser lists sub agents with the other tasks and shows their recent activity.',
   acp: 'ACP has no request that lists the background agents or opens the conversation of one.',
@@ -363,6 +364,11 @@ export const VERBS = {
   signOut: { on: SURFACES, checksInterface: false },
   sendFeedback: { on: ['desktop', 'web'], absentBecause: FEEDBACK_IN_A_DIALOG, checksInterface: true },
   rateReply: { on: ['desktop', 'web'], absentBecause: RATINGS_UNDER_REPLIES, checksInterface: true },
+  createBetaProject: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  editProjectPanel: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  expectProjectOverview: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  sendInProjectThread: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  answerInProjectThread: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
 } as const satisfies Readonly<Record<string, VerbSpec>>;
 
 export type Verb = keyof typeof VERBS;
@@ -637,6 +643,26 @@ export const PERMISSION_MODE_NAMES: Readonly<Record<PermissionMode, string>> = {
   auto: 'Never Ask',
 };
 
+export interface BetaProjectSpec {
+  readonly name: string;
+  readonly description?: string;
+  readonly instructions?: string;
+}
+
+export interface BetaProjectEdit {
+  readonly instructions?: string;
+  readonly memory?: { readonly file: string; readonly content: string };
+  readonly textFile?: { readonly name: string; readonly content: string };
+}
+
+export type BetaProjectThreadStatus = 'waiting_on_you' | 'working' | 'idle' | 'done';
+
+export interface BetaProjectThreadExpectation {
+  readonly title: string;
+  readonly status: BetaProjectThreadStatus;
+  readonly summary?: string;
+}
+
 export interface Control<T> {
   readonly against: T;
 }
@@ -791,6 +817,11 @@ interface VerbSignatures {
   signOut(): Promise<void>;
   sendFeedback(text: string, options?: FeedbackOptions): Promise<void>;
   rateReply(reply: string, rating: ReplyRating, feedback?: ReplyFeedback): Promise<void>;
+  createBetaProject(spec: BetaProjectSpec): Promise<void>;
+  editProjectPanel(edit: BetaProjectEdit): Promise<void>;
+  expectProjectOverview(threads: readonly BetaProjectThreadExpectation[]): Promise<void>;
+  sendInProjectThread(title: string, text: string, expectedReply: string): Promise<void>;
+  answerInProjectThread(title: string, option: string): Promise<void>;
 }
 
 export type Actions = { readonly [Name in Verb]: VerbSignatures[Name] };

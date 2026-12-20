@@ -130,6 +130,7 @@
     {"id": "128", "feature": "回合结束时执行 Stop hook，收到拦截理由后只续跑一次", "surfaces": ["desktop", "web"], "risk": "P1", "sources": ["setup:config.hooks"], "tests": ["packages/agent-core-v2/test/features/externalHooks/integration.test.ts"]},
     {"id": "129", "feature": "按配置等待 MCP 启动，使首条消息即可使用已就绪工具", "surfaces": ["desktop", "web"], "risk": "P1", "sources": ["setup:mcp"], "tests": ["packages/agent-core-v2/test/features/mcp/session/sessionMcpService.test.ts"]},
     {"id": "130", "feature": "按配置关闭子 agent 超时后等待它正常完成", "surfaces": ["desktop", "web"], "risk": "P1", "sources": ["lane:subagent"], "tests": ["packages/agent-core-v2/test/features/subagent/session/runAgentTurn.test.ts"]},
-    {"id": "131", "feature": "从侧栏选择并导入 CLI 会话，在 Desktop 打开原对话", "surfaces": ["desktop"], "risk": "P1", "sources": ["verb:importCliSession"], "tests": ["packages/app-components/test/cliSessionImportDialog.test.ts"]}
+    {"id": "131", "feature": "从侧栏选择并导入 CLI 会话，在 Desktop 打开原对话", "surfaces": ["desktop"], "risk": "P1", "sources": ["verb:importCliSession"], "tests": ["packages/app-components/test/cliSessionImportDialog.test.ts"]},
+    {"id": "132", "feature": "从侧栏进入 Projects Hub 建项目、直连编辑指令/记忆/文件并在 Overview 与 Thread 面板协作", "surfaces": ["desktop", "web"], "risk": "P1", "sources": ["verb:createBetaProject", "verb:editProjectPanel", "verb:expectProjectOverview", "verb:sendInProjectThread", "verb:answerInProjectThread"], "tests": ["packages/app-components/test/projectPanels.test.ts", "packages/app-components/test/projectRenderers.test.ts", "tests/scenarios/projects-beta.test.ts"]}
   ]
 }

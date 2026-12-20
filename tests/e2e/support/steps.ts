@@ -229,6 +229,19 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   },
   sendFeedback: (text, options) =>
     `用户用 /feedback 提交反馈${quote(text)}，${options?.conversation === true ? '勾选附上这段对话' : '不附对话'}${options?.media === undefined || options.media.length === 0 ? '' : `，选上${options.media.map(quote).join('、')}`}${options?.diagnostics === true ? '，勾选附上诊断日志' : ''}`,
+  createBetaProject: (spec) => `用户打开侧栏 Projects 并新建项目${quote(spec.name)}，进入 Coordinator 会话`,
+  editProjectPanel: (edit) => {
+    const parts = [
+      ...(edit.instructions !== undefined ? ['直接保存指令'] : []),
+      ...(edit.memory !== undefined ? [`直接写入记忆 ${quote(edit.memory.file)}`] : []),
+      ...(edit.textFile !== undefined ? [`直接添加文本文件 ${quote(edit.textFile.name)}`] : []),
+    ];
+    return `用户在右侧 Project 面板中${parts.join('、')}`;
+  },
+  expectProjectOverview: (threads) =>
+    `用户切换到 Overview 标签，检查线程列表依次包含${threads.map((item) => `${quote(item.title)}（${item.status}）`).join('、')}`,
+  sendInProjectThread: (title, text) => `用户点开线程${quote(title)}的面板并直接插话${quote(text)}`,
+  answerInProjectThread: (title, option) => `用户在线程${quote(title)}的面板里选择${quote(option)}并提交回答`,
 };
 
 export const DISK_TITLES = {

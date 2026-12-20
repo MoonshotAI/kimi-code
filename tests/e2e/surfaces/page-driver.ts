@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import type { BrowserContext, Page } from '@playwright/test';
 
-import type { ApprovalExpectation, ApproveOptions, Control, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ProviderEdit, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges, WorktreeRecovery } from '../support/verbs';
+import type { ApprovalExpectation, ApproveOptions, BetaProjectEdit, BetaProjectSpec, BetaProjectThreadExpectation, Control, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ProviderEdit, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges, WorktreeRecovery } from '../support/verbs';
 import { REPLAY_TYPES, TRACE, type Recording } from '../support/replay';
 import { RendererSurface, WELCOME_DIALOG, type MenuPage } from './renderer';
 
@@ -131,6 +131,26 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   rateReply(reply: string, rating: ReplyRating, feedback?: ReplyFeedback): Promise<void> {
     return this.window().rateReply(reply, rating, feedback);
+  }
+
+  createBetaProject(spec: BetaProjectSpec): Promise<void> {
+    return this.window().createBetaProject(spec);
+  }
+
+  editProjectPanel(edit: BetaProjectEdit): Promise<void> {
+    return this.window().editProjectPanel(edit);
+  }
+
+  expectProjectOverview(threads: readonly BetaProjectThreadExpectation[]): Promise<void> {
+    return this.window().expectProjectOverview(threads);
+  }
+
+  sendInProjectThread(title: string, text: string, expectedReply: string): Promise<void> {
+    return this.window().sendInProjectThread(title, text, expectedReply);
+  }
+
+  answerInProjectThread(title: string, option: string): Promise<void> {
+    return this.window().answerInProjectThread(title, option);
   }
 
   quoteReply(word: string, text: string): Promise<void> {
