@@ -114,6 +114,7 @@ export { referencedSession } from './session-reference';
 export { feedbackArchive } from './feedback-archive';
 export { occupyImportedSession } from './imported-session';
 export { expect };
+export { expectCompactionChain, expectSummary, expectTrailingStub } from './compaction-cache';
 export type { SecondTerminal };
 
 export { solidPng } from '@moonshot-ai/testkit/fixtures';

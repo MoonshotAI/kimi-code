@@ -9,6 +9,14 @@
 - **检查**：`scripts/checks/e2e-cache-catalog.mjs` 保证每项都有测试或写明的缺口，每个场景都登记了；承诺保持的场景不能声明断点，承诺断开的场景要在同一次 `expectCacheBreak` 调用里声明清单的原因和位置。它还从产品代码和两份清单文件（`wire-manifest.d.ts`、`config-manifest.toml`）里找出全部来源，和 `sources` 对照：代码里多出没登记的来源、登记了代码里已经没有的来源，都会报错。产品新加一个能改请求的东西时，lint 会要求先想清楚它属于哪个条目、有没有测试。
 - **先证明操作生效**：缓存场景先确认操作真的发生了（用户看得到的效果，或者模型收到的内容），再断言前后请求的延续关系。否则操作没生效时，账本比较的是两次一样的请求，永远是绿的。
 
+## 压缩回归
+
+窗口用例从 128K 起，覆盖 128K、256K、512K 和 1M。在 128K 下分别检查默认预留、预留等于窗口和超过窗口 1 个 token 的情况。前一次读取的总量离触发点差一个 token，后一次正好到达。输入含 4096 个缓存读取 token，输出 1 个 token。分别固定回答用量，避免客户端工具清单大小影响下一轮。这里控制的是模型上报的用量，真实工具调用、压缩、重启、分叉和下一次发送都由产品执行。
+
+每次压缩检查上一条主请求、压缩请求、重建后的第一条主请求及后续接续。正常压缩时只允许重建历史，摘要必须恰好一份。A7 的 HTTP 拒绝与 A15 的截断响应分别检查。A10 还逐项比较换键时的请求前缀，A11 的服务端跨键命中仍未知。
+
+[进程崩溃恢复](../../../scenarios/compaction-cache-recovery.test.ts) 单独覆盖 A14。进程在提问落盘后崩溃，新窗口从 262144 缩到 131072。摘要只能覆盖已完成的部分，压缩请求必须保留提问前的前缀。被中断的问题和修正都要原样交给后续主请求，再重开时仍应逐条延续。
+
 ## 如何登记有意断开的请求
 
 - 在 `break.reason` 写明原因，在 `break.at` 标出 `header` 或 `history`。原因用字符串字面量或同一文件中的字符串常量，位置在调用的选项对象里直接写出。
@@ -36,6 +44,13 @@
 | `going-back-to-an-earlier-session-keeps-its-prefix` | A2 | 开新会话再回到旧会话，旧会话的前缀不变 | #5578 |
 | `manual-compaction-keeps-the-prefix-across-a-restart` | A3 | 手动压缩之后（含重启）前缀延续 | #5578 |
 | `automatic-compaction-keeps-the-prefix` | A4 | 回合中途触发自动压缩，前缀延续 | #5526 |
+| `automatic-compaction-at-window-boundaries` | A4 | 四档窗口、六种配置，检查触发时点、预留空间和工具占位 | 补 #6493 的触发边界和 #6310 的末次工具占位 |
+| `repeated-manual-compaction-keeps-large-reads-out-of-follow-ups` | A3 | 两次读大文件并手动压缩，检查重建与重启后的未复用增量 | 扩展 #5578 的手动压缩和 #5868 的工具恢复 |
+| `repeated-compaction-across-a-restart` | A3、A4 | 128K 和 256K 各跑一轮三次自动压缩，重启后手动压缩，旧摘要不回流 | 组合 #6161 的原文保留与 #6398 的压缩恢复 |
+| `fork-after-compaction-keeps-the-inherited-prefix` | A3、A10 | 分叉继承压缩后历史，分支再次压缩，再切回、重启 | 扩展 #6386 的分叉隔离与 #5868 的工具恢复 |
+| `compaction-retry-keeps-the-prefix` | A7 | 拒绝后缩短重试，重建与重启续接 | 扩展 #6456 的缩短重试 |
+| `compaction-protects-the-pending-prompt` | A15 | 摘要截断重试不吞掉待处理的修正 | 扩展 #6310 的窗口不足重试 |
+| `quit-during-the-first-reply-after-compaction` | A4、A6 | 拒绝写入，压缩后的第一份回复中途退出，再重启两次核对请求 | 组合 #5512 的中途退出与 #5851 的重启检查 |
 | `undo-breaks-only-the-history` | A5 | 撤销只在历史这一段断开，之后接着延续 | #5578 |
 | `tool-results-keep-the-prefix-across-a-restart-and-a-reload` | A8、A9 | 各种工具返回结果之后重启、重新加载，重建的历史和运行时一字不差 | 修 bug #5640（恢复后工具结果的附注发法不同）；#5659 补了并行工具调用的顺序 |
 | `permission-mode-changes-keep-the-prefix-across-a-restart` | B1 | 切到「Never Ask」再切回来，之后重启，前缀不变；权限模式的两条提醒在重启之后也被比较 | 补 #5838 的重建覆盖率摘要列出的缺口 |
