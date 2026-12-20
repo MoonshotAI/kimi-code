@@ -123,6 +123,7 @@ jobs:
           STAGE: ${{ matrix.stage }}
           SOURCE: ${{ matrix.source }}
           PART: ${{ matrix.shard }}
+          PAIR: ${{ matrix.pair }}
           DESKTOP: ${{ matrix.desktop }}
           E2E_DESKTOP_SOFTWARE_RENDERING: '1'
         run: |
@@ -135,7 +136,15 @@ jobs:
             if [[ "$DESKTOP" == true && "$RUNNER_OS" == Linux ]]; then
               prefix=(xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24")
             fi
-            "${prefix[@]}" node "$tools/e2e.mjs" ../account/queue.json ../proof "$STAGE" "$SOURCE" ../account/parent.json
+            calibration() {
+              mkdir -p ../proof/control
+              "${prefix[@]}" node "$tools/e2e.mjs" ../account/queue.json ../proof/control "$STAGE" "$SOURCE" ../account/sample.json baseline
+            }
+            catalog=../account/parent.json
+            if [[ -f ../account/sample.json ]]; then catalog=../account/sample.json; fi
+            if [[ "$PAIR" == before ]]; then calibration; fi
+            "${prefix[@]}" node "$tools/e2e.mjs" ../account/queue.json ../proof "$STAGE" "$SOURCE" "$catalog"
+            if [[ "$PAIR" == after ]]; then calibration; fi
           fi
       - uses: actions/upload-artifact@v7
         if: always()

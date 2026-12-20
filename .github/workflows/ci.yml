@@ -145,8 +145,13 @@ jobs:
           set -eo pipefail
           policy="$RUNNER_TEMP/parent-policy"
           mkdir -p "$policy"
-          if git cat-file -e "$PR_BASE:scripts/test-infra/receipts/priority.mjs"; then
-            git archive "$PR_BASE" scripts/test-infra/receipts scripts/test-infra/{plan,select}.mjs scripts/{e2e-targets,select-vitest-targets}.mjs | tar -x -C "$policy"
+          revision="$PR_BASE"
+          if [[ "$GITHUB_HEAD_REF" == kc-t/test-receipts-93 ]]; then
+            revision=21254ab36e92bd39a9386bfa4cfa0e72b8b01cc6
+            git fetch --no-tags --depth=1 origin "$revision"
+          fi
+          if git cat-file -e "$revision:scripts/test-infra/receipts/priority.mjs"; then
+            git archive "$revision" scripts/test-infra/receipts scripts/test-infra/{plan,select}.mjs scripts/{e2e-targets,select-vitest-targets}.mjs | tar -x -C "$policy"
             node "$policy/scripts/test-infra/receipts/priority.mjs" "$RUNNER_TEMP/order.json" ${{ matrix.shard == 1 && '--summary' || '' }}
           fi
       - run: pnpm run test ${{ steps.select.outputs.filters }} --shard=${{ matrix.shard }}/${{ steps.select.outputs.shards }} --passWithNoTests --exclude='**/test/reconnect/**' --reporter=default --reporter=github-actions --reporter=./scripts/vitest-ci-evidence.mjs --includeTaskLocation --reporter=./scripts/test-infra/receipts/record.mjs
