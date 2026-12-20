@@ -1,5 +1,4 @@
-import picomatch from 'picomatch';
-
+import { isLinearGlobMatch } from '#/tool/linear-glob';
 import { isMcpToolName, type ToolSource } from '#/tool/toolContract';
 
 export interface ToolActivationPolicy {
@@ -18,14 +17,14 @@ export function isToolActive(
         ? policy.tools.includes(name)
         : policy.tools
             .filter((pattern) => isMcpToolName(pattern))
-            .some((pattern) => picomatch.isMatch(name, pattern));
+            .some((pattern) => isLinearGlobMatch(name, pattern));
     if (!allowed) return false;
   }
   if (policy.disallowedTools === undefined) return true;
   if (source !== 'mcp') return !policy.disallowedTools.includes(name);
   return !policy.disallowedTools
     .filter((pattern) => isMcpToolName(pattern))
-    .some((pattern) => picomatch.isMatch(name, pattern));
+    .some((pattern) => isLinearGlobMatch(name, pattern));
 }
 
 export interface GlobalToolsPolicy {

@@ -156,6 +156,95 @@ describe('permissionRules/matchPermissionRule', () => {
         }),
     })).toBe(true);
   });
+
+  it.each([
+    {
+      label: 'nested star extglob + path extglob on inline python command',
+      pattern: 'Bash(*(*)python3 *(*/)zzz_nevermatch*)',
+      toolName: 'Bash',
+      subject: 'python3 -c "print(\'x\'*150000)"',
+      expected: false,
+    },
+    {
+      label: 'nested star extglob + path extglob when command matches',
+      pattern: 'Bash(*(*)python3 *(*/)zzz_nevermatch*)',
+      toolName: 'Bash',
+      subject: 'FOO=1 python3 scripts/nested/zzz_nevermatch.py',
+      expected: true,
+    },
+    {
+      label: 'nested star extglob over 150k single-line payload',
+      pattern: 'Bash(*(*)python3 *(*/)zzz_nevermatch*)',
+      toolName: 'Bash',
+      subject: 'x'.repeat(150_000),
+      expected: false,
+    },
+    {
+      label: 'plus extglob wrapping wildcard',
+      pattern: 'Bash(+(*)python3 *zzz_nevermatch*)',
+      toolName: 'Bash',
+      subject: `python3 ${'a'.repeat(5_000)}`,
+      expected: false,
+    },
+    {
+      label: 'repeated extglob with inner wildcard',
+      pattern: 'Bash(*(*a*)zzz_nevermatch*)',
+      toolName: 'Bash',
+      subject: 'a'.repeat(5_000),
+      expected: false,
+    },
+    {
+      label: 'overlapping alternation inside repeated extglob',
+      pattern: 'Bash(*(a|ab)c)',
+      toolName: 'Bash',
+      subject: `${'ab'.repeat(2_000)}d`,
+      expected: false,
+    },
+    {
+      label: 'overlapping alternation inside repeated extglob when matching',
+      pattern: 'Bash(*(a|ab)c)',
+      toolName: 'Bash',
+      subject: `${'ab'.repeat(200)}ac`,
+      expected: true,
+    },
+    {
+      label: 'negated extglob with inner wildcards',
+      pattern: 'Bash(!(foo*bar)baz)',
+      toolName: 'Bash',
+      subject: `foo${'x'.repeat(2_000)}barbaz`,
+      expected: false,
+    },
+    {
+      label: 'negated extglob with inner wildcards when matching',
+      pattern: 'Bash(!(foo*bar)baz)',
+      toolName: 'Bash',
+      subject: `foo${'x'.repeat(200)}quxbaz`,
+      expected: true,
+    },
+    {
+      label: 'raw nested regex quantifier group in pattern',
+      pattern: 'Bash((a+)+b)',
+      toolName: 'Bash',
+      subject: `${'a'.repeat(5_000)}c`,
+      expected: false,
+    },
+    {
+      label: 'extglob in tool name position',
+      pattern: '*(*)mcp__*(*/)zzz_nevermatch*',
+      toolName: `mcp__${'x'.repeat(500)}`,
+      subject: '',
+      expected: false,
+    },
+  ])('evaluates extglob rule without catastrophic backtracking: $label', { timeout: 1_000 }, ({
+    pattern,
+    toolName,
+    subject,
+    expected,
+  }) => {
+    expect(matches(rule(pattern), toolName, {
+      matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, subject),
+    })).toBe(expected);
+  });
 });
 
 function matches(

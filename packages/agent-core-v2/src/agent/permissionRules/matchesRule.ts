@@ -1,6 +1,5 @@
-import picomatch from 'picomatch';
-
 import { Error2, ErrorCodes } from '#/errors';
+import { isLinearGlobMatch } from '#/tool/linear-glob';
 import type { PermissionRule } from './permissionRules';
 
 export interface ParsedPattern {
@@ -68,7 +67,7 @@ export function matchPermissionRule({
     return undefined;
   }
 
-  if (parsed.toolName !== '*' && !picomatch.isMatch(toolName, parsed.toolName)) {
+  if (parsed.toolName !== '*' && !isLinearGlobMatch(toolName, parsed.toolName)) {
     return undefined;
   }
 

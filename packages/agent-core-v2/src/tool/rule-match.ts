@@ -1,7 +1,6 @@
 import { isAbsolute, join, parse } from 'pathe';
 
-import picomatch from 'picomatch';
-
+import { isLinearGlobMatch } from './linear-glob';
 import { canonicalizePath, type PathClass } from './path-access';
 
 export interface PermissionPathMatchOptions {
@@ -16,12 +15,12 @@ interface PathMatchSemantics {
 }
 
 export function globMatch(value: string, pattern: string, options?: { nocase?: boolean }): boolean {
-  if (picomatch.isMatch(value, pattern, options)) return true;
+  if (isLinearGlobMatch(value, pattern, options)) return true;
 
   const normalizedValue = stripLeadingDotSlash(value);
   const normalizedPattern = stripLeadingDotSlash(pattern);
   if (normalizedValue === value && normalizedPattern === pattern) return false;
-  return picomatch.isMatch(normalizedValue, normalizedPattern, options);
+  return isLinearGlobMatch(normalizedValue, normalizedPattern, options);
 }
 
 function stripLeadingDotSlash(value: string): string {
