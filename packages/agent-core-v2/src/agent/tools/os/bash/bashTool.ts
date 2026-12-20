@@ -389,7 +389,7 @@ export class BashTool implements IBashTool {
         prepared.abandonedResult = (message) => {
           if (builder.nChars === 0) return undefined;
           if (builder.nChars <= DEFAULT_TOOL_RESULT_MAX_CHARS) return builder.error(message);
-          return { ...builder.error(''), spill: { totalChars: builder.totalChars, suffix: message } };
+          return { ...builder.error(''), spill: { totalChars: builder.totalChars, separateNotice: message } };
         };
       }
       if (typeof reason === 'string') stopReason = reason;

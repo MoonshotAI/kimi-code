@@ -130,3 +130,18 @@ test('an unrelated shutdown reason does not opt into user interruption handling'
   expect(text).toContain('Session closed');
   expect(text).not.toContain('ready');
 });
+
+test('a stopped task keeps the current notice after a long log that quotes a previous stop', async ({ model }) => {
+  const reason = userCancellationReason().message;
+  const previous = `Previous status: ${reason}\n${reason}\n`;
+  const tail = '\nready\n';
+  const output = previous.padEnd(50_001 - tail.length, 'x') + tail;
+  const { results, text } = await runStopped(model, 'task', output);
+  expect(results).toHaveLength(1);
+  for (const message of [String(results[0]), text]) {
+    expect(message).toContain(previous);
+    expect(message).toContain('ready\n');
+    expect(message.slice(message.indexOf('ready\n'))).toContain(`\n${reason}`);
+    expect(message.split(reason)).toHaveLength(4);
+  }
+});
