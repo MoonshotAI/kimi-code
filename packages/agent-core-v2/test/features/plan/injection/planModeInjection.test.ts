@@ -117,6 +117,17 @@ describe('PlanModeService dynamic injection content', () => {
     expect(text).not.toContain('Continue with the approved plan');
   });
 
+  it('does not repeat an exit recorded before plan reminders had disclosures', async () => {
+    ctx.appendSystemReminder(
+      'Plan mode is no longer active. The read-only and plan-file-only restrictions from plan mode no longer apply. Continue with the approved plan using the normal tool and permission rules.',
+      { kind: 'injection', variant: 'plan_mode' },
+    );
+
+    await injectDynamic(ctx);
+
+    expect(planReminderMessages(context)).toHaveLength(1);
+  });
+
   it('does not inject anything when plan mode is inactive from the start', async () => {
     await injectDynamic(ctx);
 

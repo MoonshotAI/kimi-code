@@ -25,6 +25,7 @@ import {
   mcpToolName,
   OTHER_MODEL,
   QUESTION_TOOL,
+  planModeProblems,
   questionArgs,
   remindersAfterPrompt,
   REWRITTEN_SHAPE,
@@ -255,6 +256,7 @@ async function runScriptedTurn(
   const text = turnText(turn, 'Check the shapes.');
   const since = conversation.model.requests().length;
   const stops = conversation.stops;
+  const planning = state.planFile !== undefined;
   const script = { turn, text, steps, answers };
   if (kind === 'skill') await conversation.activateSkill(script);
   else await conversation.prompt(script, kind === 'image');
@@ -264,7 +266,9 @@ async function runScriptedTurn(
   const observed = conversation.turnRequests(turn, since);
   const requests = observed.map((request) => request.index);
   const finished = requests.length > 0 && conversation.stops === stops ? { turn, text, kind, requests } : undefined;
-  checkStep(state, conversation, step, checkResults?.(conversation.model.requests().slice(since)) ?? [], finished);
+  const problems = planModeProblems(observed[0], planning);
+  if (checkResults) problems.push(...checkResults(conversation.model.requests().slice(since)));
+  checkStep(state, conversation, step, problems, finished);
 }
 
 export function stepsOf(turn: number, plan: ReplyPlan, state: Readonly<SequenceState>): ScriptedStep[] {
@@ -540,6 +544,8 @@ export class InterruptedPromptCommand implements SequenceCommand {
   async run(state: SequenceState, conversation: Conversation): Promise<void> {
     const turn = state.nextTurn;
     state.nextTurn += 1;
+    const since = conversation.model.requests().length;
+    const planning = state.planFile !== undefined;
     const holdName = `turn ${String(turn)} streams`;
     const text = turnText(turn, 'Check the shapes.');
     const steps = stepsOf(turn, this.plan, state);
@@ -553,7 +559,8 @@ export class InterruptedPromptCommand implements SequenceCommand {
     const interrupted = request === undefined ? [] : await this.interrupt(state, conversation, { turn, text, hold, retriesToolCalls: retriedCalls.length > 0 });
     await conversation.settle();
     await syncPlan(state, conversation);
-    const problems = request === undefined ? [] : [...interrupted, ...steerMissedRetry(conversation, request.index, retriedCalls)];
+    const problems = planModeProblems(conversation.turnRequests(turn, since)[0], planning);
+    if (request) problems.push(...interrupted, ...steerMissedRetry(conversation, request.index, retriedCalls));
     checkStep(state, conversation, request === undefined ? `${this.toString()} (the turn ended before it reached the hold)` : this.toString(), problems);
   }
 
