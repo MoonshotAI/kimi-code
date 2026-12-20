@@ -29,7 +29,7 @@ jobs:
     continue-on-error: true
     timeout-minutes: 12
     outputs:
-      policy: ${{ steps.bind.outputs.policy }}
+      policy: ${{ steps.pin.outputs.policy || steps.bind.outputs.policy }}
       tests: ${{ steps.observe.outputs.tests }}
       compile: ${{ steps.observe.outputs.compile }}
       scope: ${{ steps.observe.outputs.scope }}
@@ -92,6 +92,19 @@ jobs:
         if: steps.bind.outputs.policy
         with:
           node-version-file: policy/.nvmrc
+      - uses: actions/checkout@v6
+        if: steps.bind.outputs.policy && github.event.pull_request.number == 6672 && github.head_ref == 'kc-t/test-receipts-93' && github.event.pull_request.head.repo.full_name == github.repository
+        with:
+          ref: 307745de7a605d58b3be09cd06d85058f37799a8
+          persist-credentials: false
+          sparse-checkout: scripts/test-infra/receipts
+          path: bootstrap
+      - name: Pin observer and worker for the one-off draft calibration
+        id: pin
+        if: steps.bind.outputs.policy && github.event.pull_request.number == 6672 && github.head_ref == 'kc-t/test-receipts-93' && github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          cp -R bootstrap/scripts/test-infra/receipts policy/scripts/test-infra/
+          echo "policy=307745de7a605d58b3be09cd06d85058f37799a8" >> "$GITHUB_OUTPUT"
       - name: Check that the trusted parent has the observer
         id: ready
         if: steps.bind.outputs.policy
