@@ -10,6 +10,16 @@ export const pluginGithubMetadataSchema = z.object({
   installed_sha: z.string().optional(),
 });
 
+export const pluginGitMetadataSchema = z.object({
+  repo_url: z.string(),
+  ref: z.object({
+    kind: z.enum(['branch', 'tag', 'sha']),
+    value: z.string(),
+  }),
+  subpath: z.string().optional(),
+  installed_sha: z.string().optional(),
+});
+
 export const pluginSummarySchema = z.object({
   id: z.string(),
   display_name: z.string(),
@@ -26,12 +36,13 @@ export const pluginSummarySchema = z.object({
   command_count: z.number(),
   has_errors: z.boolean(),
   managed: z.boolean().optional(),
-  source: z.enum(['local-path', 'zip-url', 'github']),
+  source: z.enum(['local-path', 'zip-url', 'github', 'git']),
   origin: z.enum(['marketplace', 'custom', 'unknown']),
   catalog_id: z.string().optional(),
   installed_at: z.string(),
   original_source: z.string().optional(),
   github: pluginGithubMetadataSchema.optional(),
+  git: pluginGitMetadataSchema.optional(),
 });
 export type PluginSummaryWire = z.infer<typeof pluginSummarySchema>;
 

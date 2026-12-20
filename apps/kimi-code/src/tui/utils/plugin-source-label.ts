@@ -18,6 +18,10 @@ export function formatPluginSourceLabel(plugin: PluginSourceSummary): string {
   if (plugin.source === 'github' && plugin.github !== undefined) {
     return `github ${plugin.github.owner}/${plugin.github.repo}@${plugin.github.ref.value}`;
   }
+  if (plugin.source === 'git' && plugin.git !== undefined) {
+    const subpath = plugin.git.subpath === undefined ? '' : `:${plugin.git.subpath}`;
+    return `git ${formatGitRepoLabel(plugin.git.repoUrl)}@${plugin.git.ref.value}${subpath}`;
+  }
   if (plugin.source === 'zip-url' && plugin.originalSource !== undefined) {
     const host = hostFromUrl(plugin.originalSource);
     if (host !== undefined) return `via ${host}`;
@@ -84,5 +88,20 @@ function hostFromUrl(raw: string): string | undefined {
     return url.hostname;
   } catch {
     return undefined;
+  }
+}
+
+function formatGitRepoLabel(repoUrl: string): string {
+  const scpMatch = /^(?:[A-Za-z0-9._-]+)@([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\]):(.+)$/.exec(repoUrl);
+  if (scpMatch !== null) {
+    return `${scpMatch[1]!}/${scpMatch[2]!.replace(/\.git$/i, '')}`;
+  }
+  try {
+    const url = new URL(repoUrl);
+    const host = url.port.length > 0 ? `${url.hostname}:${url.port}` : url.hostname;
+    const cleanPath = url.pathname.replace(/^\/+/, '').replace(/\.git$/i, '');
+    return cleanPath.length > 0 ? `${host}/${cleanPath}` : host;
+  } catch {
+    return repoUrl.replace(/\.git$/i, '');
   }
 }

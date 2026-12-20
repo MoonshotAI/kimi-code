@@ -583,6 +583,7 @@ GET /api/v1/plugins response 200.data.plugins[].description: string optional
 GET /api/v1/plugins response 200.data.plugins[].display_name: string
 GET /api/v1/plugins response 200.data.plugins[].enabled: boolean
 GET /api/v1/plugins response 200.data.plugins[].enabled_mcp_server_count: number
+GET /api/v1/plugins response 200.data.plugins[].git: shape 1c185769 optional
 GET /api/v1/plugins response 200.data.plugins[].github: shape 84d07548 optional
 GET /api/v1/plugins response 200.data.plugins[].has_errors: boolean
 GET /api/v1/plugins response 200.data.plugins[].hook_count: number
@@ -595,7 +596,7 @@ GET /api/v1/plugins response 200.data.plugins[].origin: enum "custom"|"marketpla
 GET /api/v1/plugins response 200.data.plugins[].original_source: string optional
 GET /api/v1/plugins response 200.data.plugins[].short_description: string optional
 GET /api/v1/plugins response 200.data.plugins[].skill_count: number
-GET /api/v1/plugins response 200.data.plugins[].source: enum "github"|"local-path"|"zip-url"
+GET /api/v1/plugins response 200.data.plugins[].source: enum "git"|"github"|"local-path"|"zip-url"
 GET /api/v1/plugins response 200.data.plugins[].state: enum "error"|"ok"
 GET /api/v1/plugins response 200.data.plugins[].version: string optional
 GET /api/v1/plugins response 200.data.plugins[]: object closed
@@ -666,6 +667,7 @@ GET /api/v1/plugins/{tail} response 200<code=0>.data.diagnostics[]: object close
 GET /api/v1/plugins/{tail} response 200<code=0>.data.display_name: string
 GET /api/v1/plugins/{tail} response 200<code=0>.data.enabled: boolean
 GET /api/v1/plugins/{tail} response 200<code=0>.data.enabled_mcp_server_count: number
+GET /api/v1/plugins/{tail} response 200<code=0>.data.git: shape 1c185769 optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.github: shape 84d07548 optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.has_errors: boolean
 GET /api/v1/plugins/{tail} response 200<code=0>.data.hook_count: number
@@ -705,7 +707,7 @@ GET /api/v1/plugins/{tail} response 200<code=0>.data.skills[].description: strin
 GET /api/v1/plugins/{tail} response 200<code=0>.data.skills[].display_name: string optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.skills[].name: string
 GET /api/v1/plugins/{tail} response 200<code=0>.data.skills[]: object closed
-GET /api/v1/plugins/{tail} response 200<code=0>.data.source: enum "github"|"local-path"|"zip-url"
+GET /api/v1/plugins/{tail} response 200<code=0>.data.source: enum "git"|"github"|"local-path"|"zip-url"
 GET /api/v1/plugins/{tail} response 200<code=0>.data.state: enum "error"|"ok"
 GET /api/v1/plugins/{tail} response 200<code=0>.data.updated_at: string optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.version: string optional
@@ -2562,6 +2564,7 @@ POST /api/v1/plugins response 200<code=0>.data.description: string optional
 POST /api/v1/plugins response 200<code=0>.data.display_name: string
 POST /api/v1/plugins response 200<code=0>.data.enabled: boolean
 POST /api/v1/plugins response 200<code=0>.data.enabled_mcp_server_count: number
+POST /api/v1/plugins response 200<code=0>.data.git: shape 1c185769 optional
 POST /api/v1/plugins response 200<code=0>.data.github: shape 84d07548 optional
 POST /api/v1/plugins response 200<code=0>.data.has_errors: boolean
 POST /api/v1/plugins response 200<code=0>.data.hook_count: number
@@ -2574,7 +2577,7 @@ POST /api/v1/plugins response 200<code=0>.data.origin: enum "custom"|"marketplac
 POST /api/v1/plugins response 200<code=0>.data.original_source: string optional
 POST /api/v1/plugins response 200<code=0>.data.short_description: string optional
 POST /api/v1/plugins response 200<code=0>.data.skill_count: number
-POST /api/v1/plugins response 200<code=0>.data.source: enum "github"|"local-path"|"zip-url"
+POST /api/v1/plugins response 200<code=0>.data.source: enum "git"|"github"|"local-path"|"zip-url"
 POST /api/v1/plugins response 200<code=0>.data.state: enum "error"|"ok"
 POST /api/v1/plugins response 200<code=0>.data.version: string optional
 POST /api/v1/plugins response 200<code=0>.data: object closed
@@ -5545,6 +5548,12 @@ shape 1a42e90c.request_id: string
 shape 1b0e86ef.number: integer minimum=-9007199254740991 maximum=9007199254740991
 shape 1b0e86ef.state: enum "closed"|"merged"|"open"
 shape 1b0e86ef.url: string
+shape 1c185769.installed_sha: string optional
+shape 1c185769.ref.kind: enum "branch"|"sha"|"tag"
+shape 1c185769.ref.value: string
+shape 1c185769.ref: object closed
+shape 1c185769.repo_url: string
+shape 1c185769.subpath: string optional
 shape 2128f315.id: string minLength=1 optional
 shape 2128f315.kind: enum "url"
 shape 2128f315.url: string minLength=1

@@ -118,6 +118,7 @@ export type {
 export type { ResumeGoalInput } from '@moonshot-ai/agent-core-v2/features/goal/goal';
 export type {
   PluginCommandDef,
+  PluginGitMetadata,
   PluginGithubMetadata,
   PluginGithubRef,
   PluginInfo,

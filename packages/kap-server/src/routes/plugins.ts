@@ -108,6 +108,15 @@ function toPluginSummaryWire(summary: PluginSummary): PluginSummaryWire {
             ref: { kind: summary.github.ref.kind, value: summary.github.ref.value },
             installed_sha: summary.github.installedSha,
           },
+    git:
+      summary.git === undefined
+        ? undefined
+        : {
+            repo_url: summary.git.repoUrl,
+            ref: { kind: summary.git.ref.kind, value: summary.git.ref.value },
+            subpath: summary.git.subpath,
+            installed_sha: summary.git.installedSha,
+          },
   };
 }
 

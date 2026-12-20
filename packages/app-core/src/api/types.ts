@@ -1287,7 +1287,7 @@ export interface AppCapabilityStatus {
   install: AppCapabilityInstallProgress;
 }
 
-export type AppPluginSource = 'local-path' | 'zip-url' | 'github';
+export type AppPluginSource = 'local-path' | 'zip-url' | 'github' | 'git';
 
 export type AppPluginOrigin = 'marketplace' | 'custom' | 'unknown';
 

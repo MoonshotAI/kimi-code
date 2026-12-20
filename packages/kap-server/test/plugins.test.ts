@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -1771,5 +1772,105 @@ describe('server-v2 /api/v1 plugins', () => {
       }),
     ]);
     await call('POST', '/api/v1/plugins/legacy-plugin:remove');
+  });
+
+  it('installs Git subdirectory and #subdir= ZIP plugin sources and returns git metadata over /api/v1/plugins', async () => {
+    const repoRoot = await mkdtemp(join(tmpdir(), 'kap-git-subdir-'));
+    const bareRepo = join(repoRoot, 'acme-plugins.git');
+    const workRepo = join(repoRoot, 'work');
+    await mkdir(bareRepo, { recursive: true });
+    await mkdir(join(workRepo, 'packages', 'acme-git-plugin'), { recursive: true });
+
+    const gitEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
+    execFileSync('git', ['init', '--bare', '--initial-branch=main'], { cwd: bareRepo, env: gitEnv });
+    execFileSync('git', ['init', '-b', 'main'], { cwd: workRepo, env: gitEnv });
+    execFileSync('git', ['remote', 'add', 'origin', bareRepo], { cwd: workRepo, env: gitEnv });
+    await writeFile(
+      join(workRepo, 'packages', 'acme-git-plugin', 'kimi.plugin.json'),
+      JSON.stringify({ name: 'acme-git-plugin', version: '1.3.0', description: 'Git subdir plugin' }),
+      'utf8',
+    );
+    execFileSync('git', ['add', '.'], { cwd: workRepo, env: gitEnv });
+    execFileSync(
+      'git',
+      ['-c', 'user.name=Bot', '-c', 'user.email=bot@example.com', '-c', 'commit.gpgsign=false', 'commit', '-m', 'init'],
+      { cwd: workRepo, env: gitEnv },
+    );
+    const headSha = execFileSync('git', ['rev-parse', 'HEAD'], {
+      cwd: workRepo,
+      encoding: 'utf8',
+      env: gitEnv,
+    }).trim();
+    execFileSync('git', ['push', 'origin', 'main'], { cwd: workRepo, env: gitEnv });
+
+    const monorepoZip = publishArchive(
+      cdn,
+      'acme-monorepo.zip',
+      Buffer.from(
+        zipArchive({
+          'packages/acme-zip-subdir/kimi.plugin.json': JSON.stringify({
+            name: 'acme-zip-subdir',
+            version: '2.1.0',
+          }),
+        }),
+      ),
+    );
+
+    const gitSource = `${pathToFileURL(bareRepo).href}#main:packages/acme-git-plugin`;
+    try {
+      const installedGit = await call<{
+        id: string;
+        version?: string;
+        source: string;
+        origin: string;
+        git?: {
+          repo_url: string;
+          ref: { kind: string; value: string };
+          subpath?: string;
+          installed_sha?: string;
+        };
+      }>('POST', '/api/v1/plugins', { source: gitSource });
+      expect(installedGit.body.code).toBe(0);
+      expect(installedGit.body.data).toMatchObject({
+        id: 'acme-git-plugin',
+        version: '1.3.0',
+        source: 'git',
+        origin: 'custom',
+        git: {
+          repo_url: bareRepo,
+          ref: { kind: 'branch', value: 'main' },
+          subpath: 'packages/acme-git-plugin',
+          installed_sha: headSha,
+        },
+      });
+
+      const installedZip = await call<{ id: string; version?: string; source: string }>(
+        'POST',
+        '/api/v1/plugins',
+        { source: `${monorepoZip.url}#subdir=packages/acme-zip-subdir` },
+      );
+      expect(installedZip.body.code).toBe(0);
+      expect(installedZip.body.data).toMatchObject({
+        id: 'acme-zip-subdir',
+        version: '2.1.0',
+        source: 'zip-url',
+      });
+
+      const listed = await call<{
+        plugins: Array<{ id: string; source: string; git?: { subpath?: string; installed_sha?: string } }>;
+      }>('GET', '/api/v1/plugins');
+      expect(listed.body.code).toBe(0);
+      expect(listed.body.data.plugins.find((entry) => entry.id === 'acme-git-plugin')).toMatchObject({
+        source: 'git',
+        git: {
+          subpath: 'packages/acme-git-plugin',
+          installed_sha: headSha,
+        },
+      });
+    } finally {
+      await call('POST', '/api/v1/plugins/acme-git-plugin:remove');
+      await call('POST', '/api/v1/plugins/acme-zip-subdir:remove');
+      await rm(repoRoot, { recursive: true, force: true });
+    }
   });
 });
