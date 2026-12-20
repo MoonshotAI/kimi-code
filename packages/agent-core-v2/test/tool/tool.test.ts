@@ -5275,7 +5275,6 @@ describe('Agent tools', () => {
         { model: model() },
         sessionService(IAgentLifecycleService, lifecycle),
         );
-      ctx.skipResumeCheck('the agent lifecycle stub is bound to the live session, so a resumed agent cannot share it');
       wireRealSubagentService(ctx, lifecycle);
     });
 
