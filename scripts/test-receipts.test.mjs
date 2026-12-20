@@ -11,7 +11,7 @@ import { batches } from './test-infra/receipts/execute.mjs';
 import { readE2E, readLog, reconcile, shardIssues } from './test-infra/receipts/ledger.mjs';
 import { outstanding, workers, workflowGaps } from './test-infra/receipts/observe.mjs';
 
-import { imports } from './test-infra/receipts/changes.mjs';
+import { fixtureChains, imports } from './test-infra/receipts/changes.mjs';
 import { digest, verify } from './test-infra/receipts/inventory.mjs';
 import { modulePriorities } from './test-infra/receipts/priority.mjs';
 import { plan } from './test-infra/receipts/queue.mjs';
@@ -68,6 +68,27 @@ await test('lifts old consumers of changed fixtures into the first group, includ
   assert.ok(queue([file.replace('old', '__snapshots__/old') + '.snap']).units.every(row => row.reason.startsWith('fixture:')));
   const dynamic = imports(file, 'import(dynamicName)', input);
   assert.ok(queue(['apps/kimi-code/src/ui.ts'], [], [], new Map([[file, dynamic]])).units.every(row => row.reason === 'full-project'));
+});
+
+await test('walks old fixture consumers through barrel exports and cycles without dropping project fallback', () => {
+  const dir = 'apps/kimi-code/test/tui/';
+  const seed = dir + 'keys.ts';
+  const texts = new Map([
+    [file, "import './shared'"],
+    [dir + 'shared/index.ts', "export * from '../setup'"],
+    [dir + 'setup.ts', "import './shared'; import './keys.js'"],
+    [seed, ''],
+    ['packages/other/test/shared.test.ts', "import '../../../apps/kimi-code/test/tui/keys'"],
+  ]);
+  const fixtures = fixtureChains([seed], [...texts.keys()], path => texts.get(path));
+  assert.deepEqual(fixtures.get(file), [file, dir + 'shared/index.ts', dir + 'setup.ts', seed]);
+  assert.equal(fixtures.size, 4);
+  const graph = { fixtures, links: new Map(), rules: [], scenarios: [] };
+  const diff = { paths: [seed], touched: [seed], deleted: [], added: [], freeze: [seed], fingerprint: 'keys' };
+  const planned = plan(event, index, diff, graph);
+  assert.ok(planned.units.every(u => u.tier === 1 && u.reason === 'shared-fixture:' + seed));
+  assert.deepEqual(planned.units.map(u => u.project), projects);
+  assert.equal(planned.expected.e2e, 3);
 });
 
 await test('uses prior failures by project and test identity without marking other projects executed', () => {

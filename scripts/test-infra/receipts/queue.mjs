@@ -44,6 +44,8 @@ function unitQueue(units, diff, graph, history, unknown) {
     if (mapped.has(file) || reads.some(rule => file.startsWith(rule.tests))) return row(0, 'contract');
     if (links.length) return row(1, 'import:' + links[0]);
     if (recent.has(key(project, file))) return row(1, 'history');
+    const via = graph.fixtures?.get(file);
+    if (via?.length > 2) return { ...row(1, 'shared-fixture:' + via.at(-1)), via };
     const root = owner(file);
     if (unknown || wide.has(undefined) || wide.has(root)) return row(2, 'full-project');
     if (roots.has(root)) return row(2, 'same-package');

@@ -85,15 +85,39 @@ export function imports(file, body, changed) {
   return { links: [...links], uncertain };
 }
 
+export function fixtureChains(seeds, inputs, body) {
+  const targets = new Map(inputs.map(file => [strip(file), file]));
+  const readers = new Map();
+  for (const file of inputs) {
+    for (const dependency of imports(file, body(file), targets).links) {
+      if (owner(dependency) !== owner(file)) continue;
+      if (!readers.has(dependency)) readers.set(dependency, []);
+      readers.get(dependency).push(file);
+    }
+  }
+  const via = new Map(seeds.map(file => [file, [file]]));
+  for (const [file, chain] of via) {
+    for (const reader of readers.get(file) ?? []) {
+      if (!via.has(reader)) via.set(reader, [reader, ...chain]);
+    }
+  }
+  return via;
+}
+
 export function dependencies({ paths, files }, units) {
   const roots = new Set(paths.map(owner));
   const changed = new Map(paths.map(file => [strip(file), file]));
   const modules = [...new Set(units.map(u => u.file))].filter(file => roots.has(owner(file)));
   const featureFiles = [...files.keys()].filter(path => /^tests\/e2e\/feature-map\/(?:features\/[^/]+|scenarios)\.json$/.test(path));
-  const texts = blobs([...new Set([...modules, ...featureFiles].map(file => files.get(file)))]);
+  const tests = new Set(modules);
+  const helper = file => protectedPath(file) && /\.[cm]?[tj]sx?$/.test(file);
+  const seeds = paths.filter(file => helper(file) && !tests.has(file) && files.has(file));
+  const affected = new Set(seeds.map(owner));
+  const inputs = [...files.keys()].filter(file => helper(file) && affected.has(owner(file)));
+  const texts = blobs([...new Set([...modules, ...featureFiles, ...inputs].map(file => files.get(file)))]);
   const body = path => texts.get(files.get(path));
   const links = new Map(modules.map(file => [file, imports(file, body(file), changed)]));
   const rules = featureFiles.flatMap(file => JSON.parse(body(file)).features ?? []);
   const scenarios = featureFiles.flatMap(file => JSON.parse(body(file)).scenarios ?? []);
-  return { links, rules, scenarios };
+  return { links, rules, scenarios, fixtures: fixtureChains(seeds, inputs, body) };
 }
