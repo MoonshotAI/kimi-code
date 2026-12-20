@@ -12,13 +12,27 @@ export function header(runner, env = process.env) {
   };
 }
 
+export function failureNotice(row, source) {
+  if (!row.file || !source) return;
+  const bad = status => ['failed', 'timedOut', 'interrupted'].includes(status);
+  const failures = row.tests?.filter(t => bad(t[1])) ?? [];
+  if (!failures.length && !row.loadErrors && !bad(row.status)) return;
+  return { source, project: row.project, file: row.file, failed: failures.length || Number(bad(row.status)),
+    loadErrors: row.loadErrors ?? 0, ids: row.id ? [row.id] : failures.slice(0, 3).map(t => t[0]) };
+}
+
 export function openLog(runner, path = process.env.TEST_RECEIPT) {
   if (!path) return () => {};
   let disabled = false;
   function save(data, initial = false) {
     if (disabled) return;
     try {
-      (initial ? writeFileSync : appendFileSync)(path, JSON.stringify(data()) + '\n');
+      const row = data();
+      (initial ? writeFileSync : appendFileSync)(path, JSON.stringify(row) + '\n');
+      if (process.env.RECEIPT_STAGE) {
+        const notice = failureNotice(row, process.env.RECEIPT_SOURCE);
+        if (notice) console.log('旧测试出现异常', JSON.stringify(notice));
+      }
     } catch {
       disabled = true;
       console.warn('Could not save advisory test receipts.');

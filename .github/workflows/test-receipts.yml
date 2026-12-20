@@ -45,6 +45,7 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           EVENT_BASE: ${{ github.event.pull_request.base.sha || github.event.workflow_run.pull_requests[0].base.sha }}
           PARENT_RUN: ${{ github.event.workflow_run.id }}
+          COMPLETE: ${{ inputs.complete }}
         run: |
           set -euo pipefail
           if [[ -z "$NUMBER" && "$HEAD_SHA" =~ ^[a-f0-9]{40}$ ]]; then
@@ -64,11 +65,11 @@ jobs:
           elif [[ "$(jq -r .base.ref <<< "$pr")" != "$DEFAULT_BRANCH" || ! "$merge" =~ ^[a-f0-9]{40}$ ]]; then
             echo '没有受信主线父版或有效合并提交，保留原检查。' >> "$GITHUB_STEP_SUMMARY"
           else
-            if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
+            if [[ "$GITHUB_EVENT_NAME" == workflow_run || "$COMPLETE" == true ]]; then
               pending=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?event=pull_request&head_sha=$head&per_page=100" |
                 jq -r --arg self "$PARENT_RUN" '[.workflow_runs[] | select((.path==".github/workflows/ci.yml" or .path==".github/workflows/e2e.yml") and (.id|tostring)!=$self and .status!="completed") | .id] | join(", ")')
               if [[ -n "$pending" ]]; then
-                echo "同一 head 的工作流 $pending 尚在执行，保留预览，由结束事件再汇总。" >> "$GITHUB_STEP_SUMMARY"
+                echo "同一 head 的工作流 $pending 尚在执行，暂不重复跑套件。结束事件会自动汇总，若需补测请等它结束后再发起。" >> "$GITHUB_STEP_SUMMARY"
                 exit 0
               fi
             fi
@@ -92,16 +93,6 @@ jobs:
         if: steps.bind.outputs.policy
         with:
           node-version-file: policy/.nvmrc
-      - uses: actions/checkout@v6
-        if: github.head_ref == 'kc-t/test-receipts-93' && github.event.pull_request.head.repo.full_name == github.repository
-        with:
-          ref: 8f0edb6a6b8525bdc6a5d343d8636737f01bcfbb
-          persist-credentials: false
-          sparse-checkout: scripts/test-infra/receipts
-          path: bootstrap
-      - name: Pin pilot policy until adoption
-        if: github.head_ref == 'kc-t/test-receipts-93' && github.event.pull_request.head.repo.full_name == github.repository
-        run: cp -R bootstrap/scripts/test-infra/receipts policy/scripts/test-infra/
       - name: Check that the trusted parent has the observer
         id: ready
         if: steps.bind.outputs.policy

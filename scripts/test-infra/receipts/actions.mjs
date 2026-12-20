@@ -147,7 +147,10 @@ export function collect(w, context, faults) {
       if (w.kind !== 'E2E') continue;
       const name = stage === 'A' ? a.name.replace(/^e2e-records-/, 'e2e-results-') : a.name;
       const report = index.reports.find(r => r.source === name);
-      if (!report) continue;
+      if (!report) {
+        if (stage === 'C' && name.startsWith('e2e-results-')) faults.push(w.id + ':unmapped-project-' + a.id);
+        continue;
+      }
       const slot = { ...base, runner: 'playwright', platform: report.platform, source: name };
       if (stage === 'A' && a.name.startsWith('e2e-records-')) {
         receipts.push(accept(w, caseRecords(download(a), slot, report), jobName(null, report), a));

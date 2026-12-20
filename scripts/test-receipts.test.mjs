@@ -15,6 +15,7 @@ import { fixtureChains, imports } from './test-infra/receipts/changes.mjs';
 import { digest, verify } from './test-infra/receipts/inventory.mjs';
 import { modulePriorities } from './test-infra/receipts/priority.mjs';
 import { plan } from './test-infra/receipts/queue.mjs';
+import { failureNotice } from './test-infra/receipts/record.mjs';
 
 const base = 'a'.repeat(40);
 const event = { base, checkout: 'b'.repeat(40), head: 'c'.repeat(40) };
@@ -110,6 +111,18 @@ const normal = stage => [
 ];
 const all = () => ['A', 'B', 'C'].flatMap(normal);
 const active = queue([file, 'tests/e2e/' + target]);
+
+await test('reports early failures from optional workers without publishing test details', () => {
+  const source = 'B-first-vitest-2';
+  assert.equal(failureNotice(moduleRow('cli', 'passed'), source), undefined);
+  assert.equal(failureNotice(moduleRow('cli', 'failed')), undefined);
+  const failed = failureNotice(moduleRow('cli', 'failed'), source);
+  assert.equal(failed.failed, 1);
+  assert.deepEqual(failed.ids, ['case']);
+  const timedOut = failureNotice({ ...e2e[0], status: 'timedOut', title: 'private', error: 'details' }, 'B-web-first');
+  assert.equal(timedOut.failed, 1);
+  assert.doesNotMatch(JSON.stringify(timedOut), /private|details/);
+});
 
 await test('does not infer a run from a decision, even when all current tests pass', () => {
   assert.equal(reconcile(index, active, all()).status, 'passed');
@@ -377,4 +390,20 @@ await test('a unique title moved in C is a clue only and duplicate titles are ne
   assert.equal(reconcile(index, active, docs).candidates, 0);
   docs[8].entries[0].tests[1][2] = 22;
   assert.equal(reconcile(index, active, docs).candidates, 0);
+});
+
+await test('keeps new current modules separate and queues missing old or damaged receipts', () => {
+  const docs = all();
+  docs[8].entries.push({ ...moduleRow('cli', 'passed'), file: file.replace('old', 'new') });
+  docs[9].entries.push({ ...e2e[0], id: 'added', status: 'passed' });
+  docs[4].issues = ['corrupt'];
+  const report = reconcile(index, active, docs);
+  assert.deepEqual(report.additional, { currentModules: 1, currentCases: 1, currentScenes: 1 });
+  assert.equal(report.groups.vitest.oldPassed, 2);
+  assert.equal(report.groups.scenario.oldPassed, 3);
+  assert.equal(report.status, 'review');
+  const todo = outstanding({ ...index, reports: [] }, active, report, docs);
+  assert.equal(todo.length, 1);
+  assert.equal(todo[0].stage, 'B');
+  assert.equal(todo[0].units.length, 2);
 });

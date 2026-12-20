@@ -37,7 +37,8 @@ export function outstanding(index, queue, audit, receipts) {
       for (const r of entries) {
         if (slot.runner === 'playwright') {
           if (['passed', 'failed'].includes(r.status)) seen.add(key(slot.platform, r.project, r.file, r.id));
-        } else if (slot.platform === 'linux' && r.tests?.length && !r.loadErrors) modules.add(key(r.project, r.file));
+        } else if (slot.platform === 'linux' && r.tests?.length && !r.loadErrors
+            && r.tests.every(t => ['passed', 'failed'].includes(t[1]) && !t[4])) modules.add(key(r.project, r.file));
       }
     }
     const retry = new Set(audit.findings.filter(f => f.key[1] !== 'playwright'
@@ -78,7 +79,7 @@ export function workers(todo, event, builds = {}) {
   return { tests, compile };
 }
 
-function inspect(event, dir) {
+export function inspect(event, dir) {
   const runs = [];
   const faults = [];
   for (const [kind, sha] of [['push', event.base], ['pull_request', event.head]]) {
@@ -108,7 +109,7 @@ function report(dir, index, queue, receipts, faults) {
   return audit;
 }
 
-function observe(event, dir) {
+export function observe(event, dir) {
   const { runs, faults } = read(join(dir, 'runs.json'));
   const index = read(join(dir, 'parent.json'));
   const receipts = [];
@@ -180,7 +181,7 @@ export function combine(dir, raw) {
   const { receipts, faults } = read(join(dir, 'receipts.json'));
   const { tests, trees } = read(join(dir, 'work.json'));
   for (const task of tests) {
-    const path = join(raw, 'frozen-' + task.stage + '-' + task.source);
+    const path = join(raw, ['frozen', process.env.GITHUB_RUN_ATTEMPT, task.stage, task.source].join('-'));
     try {
       const stamp = read(join(path, 'stamp.json'));
       const commands = readFileSync(join(path, 'commands.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));

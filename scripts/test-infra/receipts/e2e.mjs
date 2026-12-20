@@ -72,7 +72,7 @@ export async function runE2E(queue, output, stage, source, report, mode = 'compl
     const started = Date.now();
     let runs;
     try {
-      runs = mode === 'baseline' ? [{ name: 'baseline', args }] : orderedRuns(queue, process.platform, args, list, temp);
+      runs = orderedRuns(queue, process.platform, args, list, temp);
     } catch {
       console.warn('Order unavailable. Retaining the original complete shard.');
       runs = [{ name: 'fallback', args }];
@@ -80,7 +80,7 @@ export async function runE2E(queue, output, stage, source, report, mode = 'compl
     const plan = { source, started, ready: Date.now(), runs: runs.map(({ name, count, signature }) => ({ name, count, signature })) };
     const results = [];
     for (const run of runs) {
-      if (mode === 'list' || (mode === 'first' && run.name === 'rest')) continue;
+      if (mode === 'list') continue;
       const id = stage + '-' + source + '-' + run.name;
       const remaining = Math.max(1, started + 52 * 60_000 - Date.now());
       const row = await execute(process.execPath, [cli, 'test', ...run.args, reporter], id, dir, env, remaining, cwd);

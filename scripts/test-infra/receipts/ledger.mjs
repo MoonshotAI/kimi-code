@@ -150,6 +150,10 @@ export function reconcile(index, queue, receipts, issues = [], unitOS = 'linux')
   const loaded = new Map();
   const modules = new Map();
   const catalog = new Set(index.e2e.map(r => key(r.os, r.project, r.file, r.id)));
+  const unitIndex = new Set(index.units.map(r => key(r.runner, r.project, r.file)));
+  const otherModules = new Set();
+  const otherCases = new Set();
+  const otherScenes = new Set();
   const missing = new Set();
   const outside = { A: 0, B: 0, C: 0 };
   const order = receipts.toSorted((a, b) => (a.slot.created ?? 0) - (b.slot.created ?? 0) || a.slot.attempt - b.slot.attempt);
@@ -173,13 +177,24 @@ export function reconcile(index, queue, receipts, issues = [], unitOS = 'linux')
       if (runner === 'playwright') {
         if (!catalog.has(key(platform, project, file, row.id))) {
           if (row.status === 'skipped') outside[stage]++;
-          else missing.add(key(platform, project, file, row.id, stage));
+          else {
+            const name = key(platform, project, file, row.id, stage);
+            if (stage === 'C') otherScenes.add(name);
+            else missing.add(name);
+          }
           continue;
         }
         record(log, key(...root, row.id, stage), { run, attempt, source, retry: row.retry, status: valid(row.status) });
         continue;
       }
       if (!['vitest', 'node'].includes(runner) || !Array.isArray(row.tests)) throw new Error('Unknown module');
+      if (!unitIndex.has(key(runner, project, file))) {
+        if (stage === 'C') {
+          otherModules.add(key(...root));
+          for (const [hash, , line, column] of row.tests) otherCases.add(key(...root, hash, line, column));
+        } else missing.add(key(...root, stage));
+        continue;
+      }
       const state = row.suiteSkipped ? 'skipped' : row.loadErrors || !row.tests.length ? 'blocked' : 'loaded';
       const tag = key(...root, stage);
       if (!loaded.has(tag)) loaded.set(tag, new Map());
@@ -277,7 +292,9 @@ export function reconcile(index, queue, receipts, issues = [], unitOS = 'linux')
     }
   }
   const complete = !empty && !extra && !faults.length && !findings.length && Object.keys(groups).length > 0;
-  return { status: empty ? queue.status : complete ? 'passed' : 'review', canReuse, reuseE2E, reused, extra, candidates, unpaired, unitFiles, outside, groups, priority, faults, findings };
+  const additional = { currentModules: otherModules.size, currentCases: otherCases.size, currentScenes: otherScenes.size };
+  return { status: empty ? queue.status : complete ? 'passed' : 'review', canReuse, reuseE2E, reused, extra, candidates,
+    unpaired, unitFiles, additional, outside, groups, priority, faults, findings };
 }
 
 export function summary(queue, audit) {
@@ -302,6 +319,8 @@ export function summary(queue, audit) {
     '|---|---|---|---|---|', ...order, '',
     '单测用例分母来自 A，E2E 分母来自父版目录。没有回执的部分不能推断是否漏掉失败。旧测试通过不能证明还会拦住原缺陷。', '',
     'C 中另有 ' + audit.candidates + ' 个原位置缺失但同文件唯一同名的通过项。仅作核对线索，不能替代原断言。', '',
+    'C 在旧清单外另见 ' + audit.additional.currentModules + ' 份单测项目文件、其中 ' + audit.additional.currentCases
+      + ' 个身份，以及 ' + audit.additional.currentScenes + ' 个未跳过的 E2E 身份。新增和改名都需独立核对。', '',
     '清单以外的 E2E 跳过 A / B / C 为 ' + [audit.outside.A, audit.outside.B, audit.outside.C].join(' / ')
       + '。同项目清单内的跳过仍是未确认。', '',
     '核对异常 ' + audit.faults.length + '，明细 ' + audit.findings.length + '，未对齐项 ' + audit.extra
