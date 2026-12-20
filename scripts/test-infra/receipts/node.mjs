@@ -1,0 +1,26 @@
+import { relative, resolve } from 'node:path';
+
+import { slash, titleId } from './inventory.mjs';
+import { classify, openLog } from './record.mjs';
+
+export default async function* reporter(stream) {
+  const save = openLog('node');
+  const project = process.env.RECEIPT_PROJECT;
+  const root = process.env.RECEIPT_ROOT ?? process.cwd();
+  let errors = 0;
+  for await (const { type, data } of stream) {
+    if (type !== 'test:pass' && type !== 'test:fail') continue;
+    if (data.details?.type === 'suite' && type === 'test:pass') continue;
+    if (!data.file || data.name === data.file || data.details?.error?.failureType === 'subtestsFailed') {
+      if (type === 'test:fail') errors++;
+      continue;
+    }
+    save(() => {
+      const file = slash(relative(root, resolve(data.file)));
+      const status = data.skip || data.todo ? 'skipped' : type === 'test:pass' ? 'passed' : classify('failed', [data.details?.error]);
+      return { project, file, tests: [[titleId(data.name), status, data.line ?? 0, data.column ?? 0, 0]], finished: Date.now() };
+    });
+  }
+  save(() => ({ ended: Date.now(), errors }));
+  yield '';
+}

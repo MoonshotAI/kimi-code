@@ -3,6 +3,8 @@ import { relative, sep } from 'node:path';
 
 import { BaseSequencer } from 'vitest/node';
 
+import { readPriority } from './test-infra/receipts/priority.mjs';
+
 export const TIMINGS_FILE = new URL('./vitest-timings.json', import.meta.url);
 
 export function parseTimings(text) {
@@ -59,9 +61,13 @@ export class TimedSequencer extends BaseSequencer {
   async sort(files) {
     // oxlint-disable-next-line unicorn/no-array-sort -- Vitest's sequencer API names this method sort; it is not Array#sort
     if (!this.ctx.config.shard) return super.sort(files);
-    const entries = this.#entries(files).map((entry, index) => ({ ...entry, spec: files[index] }));
+    const priorities = readPriority(process.env.TEST_PRIORITY);
+    const entries = this.#entries(files).map((entry, index) => ({
+      ...entry, spec: files[index],
+      tier: priorities.get(relative(process.cwd(), files[index].moduleId).split(sep).join('/')) ?? 2,
+    }));
     return entries
-      .toSorted((a, b) => a.spec.project.config.sequence.groupOrder - b.spec.project.config.sequence.groupOrder || byCost(a, b))
+      .toSorted((a, b) => a.spec.project.config.sequence.groupOrder - b.spec.project.config.sequence.groupOrder || a.tier - b.tier || byCost(a, b))
       .map((entry) => entry.spec);
   }
 
