@@ -371,6 +371,15 @@ export function userMessageOriginOf(origin: PromptOrigin | undefined): UserMessa
       return origin.name === 'goal_continuation' ? { kind: 'goal' } : { kind: 'system' };
     case 'retry':
       return { kind: 'retry' };
+    case 'project_message':
+      return {
+        kind: 'project_message',
+        message_id: origin.messageId,
+        from_agent_id: origin.fromAgentId,
+        from_label: origin.fromLabel,
+        summary: origin.summary,
+        delivery: origin.delivery,
+      };
     default:
       return { kind: 'system' };
   }

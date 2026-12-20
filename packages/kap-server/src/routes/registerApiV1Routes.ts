@@ -27,6 +27,7 @@ import { registerMcpEntriesRoutes } from './mcpEntries';
 import { registerModelCatalogRoutes } from './modelCatalog';
 import { registerOAuthRoutes } from './oauth';
 import { registerPluginsRoutes } from './plugins';
+import { registerProjectsRoutes } from './projects';
 import { registerPromptsRoutes } from './prompts';
 import { registerRemoteControlRoutes, type RemoteControlRouteOptions } from './remoteControl';
 import { registerSessionMediaRoutes } from './sessionMedia';
@@ -227,6 +228,10 @@ export async function registerApiV1Routes(
         core,
       );
       registerFilesRoutes(apiV1 as unknown as Parameters<typeof registerFilesRoutes>[0], core);
+      registerProjectsRoutes(
+        apiV1 as unknown as Parameters<typeof registerProjectsRoutes>[0],
+        core,
+      );
       registerFeedbackRoutes(apiV1 as unknown as Parameters<typeof registerFeedbackRoutes>[0], core, {
         hostIdentity: opts.hostIdentity,
         conversations: opts.conversations,

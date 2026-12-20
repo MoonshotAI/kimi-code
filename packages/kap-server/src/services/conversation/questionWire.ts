@@ -18,7 +18,11 @@ export interface WireQuestionSource {
 
 function buildOption(opt: QuestionOption, itemIdx: number, optIdx: number): ProtocolQuestionOption {
   const base: ProtocolQuestionOption = { id: `opt_${itemIdx}_${optIdx}`, label: opt.label };
-  return opt.description === undefined ? base : { ...base, description: opt.description };
+  return {
+    ...base,
+    ...(opt.description === undefined ? {} : { description: opt.description }),
+    ...(opt.recommended === true ? { recommended: true } : {}),
+  };
 }
 
 function buildItem(item: QuestionItem, itemIdx: number): ProtocolQuestionItem {

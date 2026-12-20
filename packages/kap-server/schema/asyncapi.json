@@ -507,6 +507,9 @@
                                 "label": {
                                   "minLength": 1,
                                   "type": "string"
+                                },
+                                "recommended": {
+                                  "type": "boolean"
                                 }
                               },
                               "required": [
@@ -1176,6 +1179,10 @@
                         "approval",
                         "question"
                       ],
+                      "type": "string"
+                    },
+                    "project_id": {
+                      "minLength": 1,
                       "type": "string"
                     },
                     "title": {
@@ -1862,6 +1869,69 @@
                 "type",
                 "revision",
                 "changed",
+                "event_created_at"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "areas": {
+                  "items": {
+                    "enum": [
+                      "created",
+                      "meta",
+                      "instructions",
+                      "memory",
+                      "files",
+                      "outputs",
+                      "roles",
+                      "deleted"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "event_created_at": {
+                  "type": "string"
+                },
+                "project_id": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": {
+                  "const": "project.updated",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "project_id",
+                "areas",
+                "event_created_at"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "event_created_at": {
+                  "type": "string"
+                },
+                "session_id": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "thread_id": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": {
+                  "const": "session.threads.updated",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "session_id",
                 "event_created_at"
               ],
               "type": "object"
@@ -3561,6 +3631,42 @@
                     },
                     "required": [
                       "kind"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "properties": {
+                      "delivery": {
+                        "enum": [
+                          "turn",
+                          "steer"
+                        ],
+                        "type": "string"
+                      },
+                      "from_agent_id": {
+                        "type": "string"
+                      },
+                      "from_label": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "project_message",
+                        "type": "string"
+                      },
+                      "message_id": {
+                        "type": "string"
+                      },
+                      "summary": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "message_id",
+                      "from_agent_id",
+                      "from_label",
+                      "summary",
+                      "delivery"
                     ],
                     "type": "object"
                   },

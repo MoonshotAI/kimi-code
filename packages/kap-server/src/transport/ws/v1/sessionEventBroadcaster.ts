@@ -27,7 +27,9 @@ import {
   ISessionIndex,
   ISessionManager,
   ISessionMetadata,
+  ISessionThreadsService,
   IProjectService,
+  IProjectStoreService,
   followSessionLifecycles,
   isVisibleToClient,
   visibilityClientKind,
@@ -168,6 +170,8 @@ export class SessionEventBroadcaster {
   private readonly createSubscription: IDisposable | undefined;
   private readonly lifecycleSubscription: IDisposable;
   private readonly feedSubscription: IDisposable;
+  private readonly projectStoreSubscription: IDisposable | undefined;
+  private readonly threadSubscriptions = new Map<string, IDisposable>();
   private closed = false;
 
   constructor(
@@ -217,6 +221,18 @@ export class SessionEventBroadcaster {
     this.feedSubscription = opts.conversations.onDidCreateFeed((created) => {
       this.onFeedCreated(created);
     });
+    try {
+      const projectStore = opts.core.accessor.get(IProjectStoreService);
+      this.projectStoreSubscription = projectStore.onDidChangeProject((event) => {
+        this.enqueueGlobal('project.updated', () => ({
+          type: 'project.updated',
+          project_id: event.projectId,
+          areas: [...event.areas],
+        }));
+      });
+    } catch {
+      this.projectStoreSubscription = undefined;
+    }
   }
 
   publishHostChanged(hosts: HostChangedEvent['hosts']): void {
@@ -453,6 +469,9 @@ export class SessionEventBroadcaster {
     this.createSubscription?.dispose();
     this.lifecycleSubscription.dispose();
     this.feedSubscription.dispose();
+    this.projectStoreSubscription?.dispose();
+    for (const sub of this.threadSubscriptions.values()) sub.dispose();
+    this.threadSubscriptions.clear();
     for (const sessionId of this.workTrackers.keys()) this.untrackWork(sessionId);
     for (const state of this.sessions.values()) disposeSessionState(state);
     this.sessions.clear();
@@ -625,9 +644,26 @@ export class SessionEventBroadcaster {
       }),
     };
     this.workTrackers.set(sessionId, tracker);
+    try {
+      const threads = session.accessor.get(ISessionThreadsService);
+      const sub = threads.onDidChangeThreads((event) => {
+        this.enqueueGlobal('session.threads.updated', () => ({
+          type: 'session.threads.updated',
+          session_id: event.sessionId,
+          ...(event.threadId === undefined ? {} : { thread_id: event.threadId }),
+        }));
+      });
+      this.threadSubscriptions.set(sessionId, sub);
+    } catch {
+    }
   }
 
   private untrackWork(sessionId: string): void {
+    const threadSub = this.threadSubscriptions.get(sessionId);
+    if (threadSub !== undefined) {
+      this.threadSubscriptions.delete(sessionId);
+      threadSub.dispose();
+    }
     const tracker = this.workTrackers.get(sessionId);
     if (tracker === undefined) return;
     this.workTrackers.delete(sessionId);

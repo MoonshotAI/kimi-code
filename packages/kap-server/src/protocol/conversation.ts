@@ -113,6 +113,14 @@ export const userMessageOriginSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('hook'), hook_event: z.string() }),
   z.object({ kind: z.literal('goal') }),
   z.object({ kind: z.literal('retry') }),
+  z.object({
+    kind: z.literal('project_message'),
+    message_id: z.string(),
+    from_agent_id: z.string(),
+    from_label: z.string(),
+    summary: z.string(),
+    delivery: z.enum(['turn', 'steer']),
+  }),
   z.object({ kind: z.literal('system') }),
 ]);
 export type UserMessageOrigin = z.infer<typeof userMessageOriginSchema>;

@@ -4,6 +4,7 @@ import { isoDateTimeSchema } from './primitives';
 
 import { capabilityInstallProgressSchema } from './rest-capability';
 import { configResponseSchema } from './rest-config';
+import { projectChangeAreaSchema } from './rest-project';
 import { uiPreferencesChangedSchema } from './rest-ui-preferences';
 import { sessionSchema } from './session';
 import { workspaceSchema } from './workspace';
@@ -120,6 +121,20 @@ export const uiPreferencesGlobalEventSchema = z.object({
   ...eventCreatedAt,
 });
 
+export const projectUpdatedGlobalEventSchema = z.object({
+  type: z.literal('project.updated'),
+  project_id: z.string().min(1),
+  areas: z.array(projectChangeAreaSchema),
+  ...eventCreatedAt,
+});
+
+export const sessionThreadsUpdatedGlobalEventSchema = z.object({
+  type: z.literal('session.threads.updated'),
+  session_id: z.string().min(1),
+  thread_id: z.string().min(1).optional(),
+  ...eventCreatedAt,
+});
+
 export const pushEventSchema = z.discriminatedUnion('type', [
   sessionGlobalEventSchema,
   workspaceGlobalEventSchema,
@@ -128,4 +143,6 @@ export const pushEventSchema = z.discriminatedUnion('type', [
   capabilityGlobalEventSchema,
   hostGlobalEventSchema,
   uiPreferencesGlobalEventSchema,
+  projectUpdatedGlobalEventSchema,
+  sessionThreadsUpdatedGlobalEventSchema,
 ]);

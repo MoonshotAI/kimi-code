@@ -24,6 +24,7 @@ import {
   patchSessionMetadata,
   IHostFileSystem,
   IProjectService,
+  IProjectStoreService,
   IWireService,
   closeSessionById,
   drainSessionMetadataWrites,
@@ -272,6 +273,20 @@ export function registerSessionsRoutes(
         workDir = requestedRoot?.value ?? workspace.root;
       } else if (requestedRoot !== undefined) {
         workDir = requestedRoot.value;
+      } else if (body.project_id !== undefined) {
+        const projectStore = core.accessor.get(IProjectStoreService);
+        const project = await projectStore.get(body.project_id);
+        if (project === undefined) {
+          reply.send(
+            errEnvelope(
+              ErrorCode.PROJECT_NOT_FOUND,
+              `project ${body.project_id} does not exist`,
+              req.id,
+            ),
+          );
+          return;
+        }
+        workDir = project.workspacePath ?? projectStore.pathsOf(project.id).rootDir;
       } else {
         reply.send(
           buildValidationEnvelope(
@@ -306,6 +321,7 @@ export function registerSessionsRoutes(
           workDir,
           environmentId: LOCAL_ENVIRONMENT_ID,
           mainAgentBinding,
+          kimiProjectId: body.project_id,
           clientKind,
           prepare: async (session) => {
             if (Object.keys(custom).length > 0) {
@@ -1332,6 +1348,7 @@ export function toWireSession(
     metadata: buildWireMetadata(fields.custom),
     git,
     worktree: sessionWorktreeWire(fields.custom),
+    ...(fields.kimiProjectId === undefined ? {} : { project_id: fields.kimiProjectId }),
     client_kind: fields.clientKind,
     visibility: fields.visibility === undefined ? undefined : [...fields.visibility],
   };

@@ -29,6 +29,7 @@ export * from './protocol/rest-meta';
 export * from './protocol/rest-modelCatalog';
 export * from './protocol/rest-oauth';
 export * from './protocol/rest-plugin';
+export * from './protocol/rest-project';
 export * from './protocol/rest-prompt';
 export * from './protocol/rest-remote-control';
 export * from './protocol/rest-session';
