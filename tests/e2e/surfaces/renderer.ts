@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { basename, isAbsolute, join } from 'node:path';
 
 import { usingClipboard } from './clipboard';
+import { recordApprovalInterruption } from './approval-interruption';
 import { TIMEOUTS, until, WaitTimeoutError } from '@moonshot-ai/testkit/fixtures';
 import type { Locator, Page } from '@playwright/test';
 
@@ -4661,7 +4662,9 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       try {
         await card.waitForElementState('hidden', { timeout: TIMEOUTS.wait });
       } catch (cause) {
-        throw new Error(`The original tab did not clear the answered approval: ${reasonOf(cause)}`, { cause });
+        const error = new Error(`The original tab did not clear the answered approval: ${reasonOf(cause)}`, { cause });
+        recordApprovalInterruption(error, this.page, other.page);
+        throw error;
       }
       await checkTabs();
     } finally {

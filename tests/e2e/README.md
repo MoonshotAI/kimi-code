@@ -30,6 +30,12 @@ Desktop 连接独立服务和导入 CLI 会话都需要 CLI 构建产物。令�
 
 新增字段可缺省。老记录用自测标题和文件名交叉识别目标。归属不唯一时保留原始错误，记录里的候选步骤不能直接当作责任位置。诊断不改变原断言、等待条件、重试或退出码。
 
+## Web 跨页批准的关页对照
+
+`approval-sync.spec.ts` 用两张静态页面分别验证单次批准、会话批准和拒绝。新增对照用例仍由 `rejects.toThrow(/closed/i)` 和触发分支决定成败。`[approval-shadow]` 每行记录同一次操作的原判定 `legacy` 和仅供观察的 `candidate`。两者为真表示这次拒绝可以作为原页关页的证据，不表示命令执行成功。
+
+`overlap` 保留并发关页，`held` 先关原页、再让第二页按钮消失。`replacement` 在关页前换成同文新卡，`duplicate` 在夹具中再次点击，`foreign` 使用非预期的关闭原因。后三种均不能证明一次有效中断。`replayWithCurrentEvidence` 只把错误原因替换为[历史 Windows 失败](https://github.com/MoonshotAI/kimi-code/actions/runs/50516484575/job/155872987077)中的元素失联，复用本次其余证据。实际原因看 `cause`。缺失对照记录时需查日志，不能据此认定一致。
+
 ## 三类断言：什么时候能改
 
 每个目录的 README 在「改动须知」一列里，把不显而易见的断言归到这三类：
