@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 
 import { METRIC_PREFIX, parseMetric, type Metric } from './metrics';
+import { evidenceText, failureEvidence } from './failure-evidence';
 import { DEFINED_AT, RECORD_DATA, type RecordData } from './record-data';
 import { WINDOWS_CLEANUP, type DesktopCleanup } from './windows-desktop';
 import { PRODUCT_LOG, REPLAY_TYPES } from './replay';
@@ -126,10 +127,11 @@ export default class RunRecords {
   private projects = new Map<string, ReportedProject>();
   private readonly rows = new Map<string, ReadonlyMap<string, CaseRow>>();
   private readonly problems: string[] = [];
+  private readonly failures = new Map<string, { count: number; example: string }>();
   private written = 0;
   private readonly stepClocks = new WeakMap<ReportedStep, { started: number; elapsedMs?: number }>();
 
-  constructor(private readonly options: { readonly directory?: string; readonly diagnostic?: (message: string) => void } = {}) {}
+  constructor(private readonly options: { readonly directory?: string; readonly diagnostic?: (message: string) => void; readonly summary?: string } = {}) {}
 
   printsToStdio(): boolean {
     return false;
@@ -169,6 +171,16 @@ export default class RunRecords {
   }
 
   onEnd(): { status: 'failed' } | undefined {
+    const summary = this.options.summary ?? (this.options.directory ? undefined : process.env['GITHUB_STEP_SUMMARY']);
+    if (summary && this.failures.size) {
+      const lines = [...this.failures].slice(0, 20).map(([text, group]) => `- ${group.count} 次 · ${text} · ${group.example}`);
+      if (this.failures.size > lines.length) lines.push('其余失败见逐例记录。');
+      try {
+        appendFileSync(summary, `\n### E2E 失败定位${this.run.rerun ? '（复跑）' : ''}\n\n${lines.join('\n')}\n`);
+      } catch {
+        console.warn('E2E failure summary unavailable. Original results retained.');
+      }
+    }
     if (this.problems.length === 0) return undefined;
     const message = `✗ run records: ${this.problems.length} problem(s); ${this.written} record(s) written to ${this.directory}\n`;
     if (this.options.diagnostic) this.options.diagnostic(message);
@@ -202,10 +214,26 @@ export default class RunRecords {
     const name = `${createHash('sha256').update(`${project}\u0000${id}`).digest('hex').slice(0, 16)}-${test.repeatEachIndex}-${result.retry}${this.run.rerun ? '-rerun' : ''}`;
     const target = join(this.directory, 'records', project);
     mkdirSync(target, { recursive: true });
-    const final = invalid.length === 0 ? record : { ...record, problems: [...record.problems, ...invalid] };
+    const checked = invalid.length === 0 ? record : { ...record, problems: [...record.problems, ...invalid] };
+    const diagnosis = failureEvidence(checked);
+    const final = diagnosis ? { ...checked, diagnosis } : checked;
     writeFileSync(join(target, `${name}.json`), `${JSON.stringify(final)}\n`);
     writeFileSync(join(target, `${name}.md`), renderMarkdown(final));
     this.written += 1;
+    if (!diagnosis) return;
+    try {
+      const text = evidenceText(diagnosis);
+      const source = /^[\w./-]+$/.test(file) ? file : 'test';
+      const example = `${source} · records/${/^[\w-]+$/.test(project) ? project : 'project'}/${name}.json`;
+      const group = this.failures.get(text) ?? { count: 0, example };
+      group.count++;
+      this.failures.set(text, group);
+      const message = `[E2E 失败定位] ${text} · ${example}\n`;
+      if (this.options.diagnostic) this.options.diagnostic(message);
+      else process.stderr.write(message);
+    } catch {
+      console.warn('E2E failure note unavailable. See the original run record.');
+    }
   }
 
   private caseOf(test: ReportedTest, project: string, file: string, id: string): RecordCase {
