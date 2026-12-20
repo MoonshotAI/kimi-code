@@ -42,10 +42,12 @@ import { sliceOnCodePointBoundary } from '#/_base/text/code-points';
 import { isAbortError, userCancellationReason } from '#/_base/utils/abort';
 import bashDescriptionTemplate from './bash.md?raw';
 import {
+  BASH_INTERRUPTED_BY_USER,
   type BashInput,
   BashInputSchema,
   DEFAULT_TIMEOUT_S,
   IBashTool,
+  isBashUserCancellation,
   MAX_BACKGROUND_TIMEOUT_S,
   MAX_TIMEOUT_S,
 } from './bash';
@@ -383,6 +385,13 @@ export class BashTool implements IBashTool {
       };
     });
     const stop = ({ reason, abandon }: BashStopContext): void => {
+      if (!detached && isBashUserCancellation(reason)) {
+        prepared.abandonedResult = (message) => {
+          if (builder.nChars === 0) return undefined;
+          if (builder.nChars <= DEFAULT_TOOL_RESULT_MAX_CHARS) return builder.error(message);
+          return { ...builder.error(''), spill: { totalChars: builder.totalChars, separateNotice: message } };
+        };
+      }
       if (typeof reason === 'string') stopReason = reason;
       else if (isAbortError(reason)) stopReason = userCancellationReason().message;
       else if (reason instanceof Error) stopReason = reason.message;
@@ -492,7 +501,7 @@ export class BashTool implements IBashTool {
       current.status === 'killed' &&
       current.stopReason === userCancellationReason().message
     ) {
-      return builder.toErrorToolReturn(ctx, 'Interrupted by user', { brief: 'Interrupted by user' });
+      return builder.toErrorToolReturn(ctx, BASH_INTERRUPTED_BY_USER, { brief: BASH_INTERRUPTED_BY_USER });
     }
     if (
       (current.status === 'failed' || current.status === 'killed') &&
