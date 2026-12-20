@@ -2,4 +2,4 @@
 "kimi-code-app": patch
 ---
 
-Keep the session title in the sidebar when the first reply finishes.
+Keep sidebar titles intact after the first reply, follow-up messages, and renames in another client.

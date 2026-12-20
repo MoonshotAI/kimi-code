@@ -2,4 +2,4 @@
 "@moonshot-ai/agent-core-v2": patch
 ---
 
-Preserve the latest consumed prompt, session title and update time when a concurrent visibility update reloads session metadata from disk.
+Preserve the initial title, latest consumed prompt, and update time across metadata refreshes, and prevent stale writes from undoing a rename by another client.
