@@ -46,6 +46,14 @@ Or with pnpm:
 pnpm add -g @moonshot-ai/kimi-code
 ```
 
+On macOS and Linux, npm can skip installation scripts, leaving the old Python command first on `PATH`. After a global npm install or upgrade, check which `kimi` runs by starting the new CLI directly.
+
+```sh
+"$(npm prefix -g)/bin/kimi" doctor path
+```
+
+If the check offers `--fix`, [switch to the new CLI](https://moonshotai.github.io/kimi-code/en/guides/getting-started#check-the-npm-command) and keep the Python launcher as `kimi-legacy`.
+
 For upgrade and uninstall instructions, see the [Getting Started guide](https://moonshotai.github.io/kimi-code/en/guides/getting-started).
 
 ## Quick Start

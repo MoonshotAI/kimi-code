@@ -15,6 +15,16 @@ Kimi Code CLI 已完成重大版本升级，底层从 Python/uv 迁移至 Node.j
 
 ## 如何迁移
 
+如果已经在 macOS 或 Linux 上用 npm 安装了 Kimi Code CLI，迁移前先[确认 `kimi` 启动的是新版](./getting-started.md#检查-npm-安装的命令)。
+
+如果要在 Bash 或 Zsh 中一次完成安装并从 Python 版切换到新版，运行以下命令。即使 npm 跳过安装脚本，新版也会检查排在前面的 Python 启动器，在能够安全切换时将它保存为 `kimi-legacy`。这一步不会迁移配置和会话。
+
+```sh
+npm install -g @moonshot-ai/kimi-code &&
+  "$(npm prefix -g)/bin/kimi" doctor path --fix &&
+  hash -r && kimi --version
+```
+
 迁移有两种方式。
 
 装好 kimi-code 之后**第一次运行 `kimi`** 时，它会自动检测 `~/.kimi/` 下是否存在 kimi-cli 的数据。一旦检测到，就会弹出迁移提示，你可以选择立即迁移、稍后再说，或不再提示。

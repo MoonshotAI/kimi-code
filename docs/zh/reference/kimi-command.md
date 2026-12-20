@@ -305,6 +305,10 @@ kimi doctor config
 kimi doctor tui ./tui.toml
 ```
 
+对于 [macOS 和 Linux 上的 npm 全局安装](../guides/getting-started.md#检查-npm-安装的命令)，`kimi doctor path` 会按顺序检查 `PATH` 中的目录。找到的第一个可执行命令 `kimi` 指向这份安装时返回 `0`，否则返回 `1`。检查不会改动文件。终端里的别名和函数需另用 `type -a kimi` 检查。
+
+`kimi doctor path --fix` 只在确认旧命令为 Python 启动器、下一个 `kimi` 指向这份全局安装且备份名可用时，才把旧启动器保留为 `kimi-legacy`。它会复查结果再报告成功，不改动 npm 设置和终端启动文件。
+
 ### `kimi export`
 
 把一个会话打包成 ZIP 文件，便于分享、归档或提交问题反馈。

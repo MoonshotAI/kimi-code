@@ -56,6 +56,22 @@ pnpm add -g @moonshot-ai/kimi-code
 
 :::
 
+#### 检查 npm 安装的命令
+
+在 macOS 和 Linux 上，npm 可能跳过安装脚本。如果以前用过 Python 版，输入 `kimi` 可能仍会启动旧版。直接从 npm 的安装目录启动新版，运行 [PATH 检查](../reference/kimi-command.md#kimi-doctor)。
+
+```sh
+"$(npm prefix -g)/bin/kimi" doctor path
+```
+
+如果检查结果提示可以用 `--fix`，你可以把旧版 Python 启动器保留为 `kimi-legacy`，让 `kimi` 启动新版。在 Bash 或 Zsh 中运行以下命令，切换后清除终端记住的旧路径并核对版本。
+
+```sh
+"$(npm prefix -g)/bin/kimi" doctor path --fix && hash -r && kimi --version
+```
+
+如果想保留两个命令的位置，可以直接运行 `"$(npm prefix -g)/bin/kimi"`。还没有 `doctor path` 的早期版本也适用。
+
 ## 第一次启动
 
 进入项目目录后直接运行 `kimi` 启动交互界面：
@@ -159,6 +175,8 @@ kimi --version
 ```sh
 npm install -g @moonshot-ai/kimi-code@latest
 ```
+
+在 macOS 和 Linux 上，升级后请再次[检查 npm 安装的命令](#检查-npm-安装的命令)。
 
 **卸载**：脚本安装的用户删除 `kimi` 可执行文件即可；npm 安装的用户：
 

@@ -99,6 +99,13 @@ export async function isLegacyShim(p, platform = process.platform) {
   return Boolean(head && head.includes(PYTHON_MARKER));
 }
 
+export async function isPythonLauncher(path) {
+  const head = await readShimHead(path, process.platform);
+  return Boolean(head?.startsWith('#!') &&
+    /^from kimi_cli\.(?:__main__ import main|cli import cli)\s*$/m.test(head) &&
+    /^\s*sys\.exit\((?:main|cli)\(\)\)\s*$/m.test(head));
+}
+
 async function pathExists(p) {
   try {
     await fs.lstat(p);

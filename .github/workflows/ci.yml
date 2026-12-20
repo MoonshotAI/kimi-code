@@ -64,6 +64,7 @@ jobs:
         run: |
           set -euo pipefail
           changed=$(git diff --name-only --no-renames HEAD^ HEAD -- apps/kimi-code/scripts/postinstall{.mjs,/} \
+            apps/kimi-code/src/cli/sub/doctor{,-path}.ts \
             scripts/release-smoke/{cli.mjs,install-path.mjs,install-path.test.mjs,observe-npm.sh} .github/workflows/release-artifacts.yml)
           if [[ -n "$changed" ]]; then bash scripts/release-smoke/observe-npm.sh; fi
       - name: Test automatic reconnect on the built CLI

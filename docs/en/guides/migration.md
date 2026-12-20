@@ -15,6 +15,16 @@ If you are migrating from the legacy version, follow the steps below — a singl
 
 ## How to migrate
 
+If you already installed Kimi Code CLI with npm on macOS or Linux, [check which `kimi` runs](./getting-started.md#check-the-npm-command) before migrating.
+
+To install and switch from Python in one step using Bash or Zsh, run the following command. Even if npm skips installation scripts, the new CLI checks for a Python launcher ahead of it and saves it as `kimi-legacy` when safe. This step leaves your configuration and sessions in place.
+
+```sh
+npm install -g @moonshot-ai/kimi-code &&
+  "$(npm prefix -g)/bin/kimi" doctor path --fix &&
+  hash -r && kimi --version
+```
+
 There are two ways to migrate.
 
 The **first time you run `kimi`** after installing kimi-code, it automatically checks whether kimi-cli data exists under `~/.kimi/`. If it finds any, a migration prompt appears, and you can choose to migrate now, do it later, or never be asked again.

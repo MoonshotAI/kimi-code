@@ -33,8 +33,13 @@ export function installEnvironment(home, npm) {
   };
 }
 
-export function resolveCommand({ env, cwd, prefix, legacy }) {
-  const found = execFileSync('/bin/sh', ['-c', 'command -v kimi || :'], { env, cwd, encoding: 'utf8' }).trim();
+function commandPath({ env, cwd }, name) {
+  return execFileSync('/bin/sh', ['-c', 'command -v "$1" || :', 'sh', name], { env, cwd, encoding: 'utf8' }).trim();
+}
+
+export function resolveCommand(fixture) {
+  const { prefix, legacy } = fixture;
+  const found = commandPath(fixture, 'kimi');
   if (!found) return 'missing';
   const old = join(legacy, 'kimi');
   if (found === old && realpathSync(found) === old && readFileSync(old, 'utf8') === legacyCommand) return 'legacy';
@@ -51,9 +56,7 @@ export function legacyBackup(fixture) {
   const backup = join(fixture.legacy, 'kimi-legacy');
   const stat = lstatSync(backup, { throwIfNoEntry: false });
   if (!stat) return false;
-  const found = execFileSync('/bin/sh', ['-c', 'command -v kimi-legacy || :'], {
-    env: fixture.env, cwd: fixture.cwd, encoding: 'utf8',
-  }).trim();
+  const found = commandPath(fixture, 'kimi-legacy');
   if (!stat.isFile() || found !== backup || readFileSync(backup, 'utf8') !== legacyCommand ||
       versionOf('kimi-legacy', fixture) !== 'legacy-fixture') {
     throw new Error('Legacy backup exists but is not the original, runnable command');
@@ -95,7 +98,22 @@ async function printByName(home, fixture) {
   }
 }
 
-async function observe(row, npm, spec, reference, policy) {
+async function checkRepair(fixture, version) {
+  const { prefix, legacy, cwd, env } = fixture;
+  const bin = installedBin(prefix, 'global');
+  const launcher = join(cwd, 'python-launcher');
+  writeFileSync(launcher, '#!/usr/bin/env python3\nimport sys\nfrom kimi_cli.__main__ import main\nsys.exit(main())\n', { mode: 0o755, flag: 'wx' });
+  const old = join(legacy, 'kimi');
+  symlinkSync(launcher, old);
+  if (commandPath(fixture, 'kimi') !== old) throw new Error('Expected the Python launcher to be first before repair');
+  await exec(bin, ['doctor', 'path', '--fix'], { cwd, env, timeout: 30000 });
+  if (resolveCommand(fixture) !== 'installed' || versionOf('kimi', fixture) !== version ||
+      realpathSync(join(legacy, 'kimi-legacy')) !== launcher) {
+    throw new Error('Repair did not switch to the installed command and preserve the Python launcher');
+  }
+}
+
+async function observe(row, npm, spec, reference, policy, verifyRepair) {
   const { createTestHome } = await import('../../packages/testkit/src/fixtures/index.ts');
   const home = await createTestHome('npm-command');
   try {
@@ -138,6 +156,12 @@ async function observe(row, npm, spec, reference, policy) {
     if (!row.migration) {
       row.stage = 'print';
       await printByName(home, fixture);
+      if (verifyRepair) {
+        row.stage = 'repair';
+        await checkRepair(fixture, reference.version);
+        row.repair = 'passed';
+        console.log('PASS doctor path --fix switched the command and preserved the Python launcher');
+      }
     }
     row.status = 'passed';
   } finally {
@@ -147,12 +171,12 @@ async function observe(row, npm, spec, reference, policy) {
 
 async function main() {
   const { values } = parseArgs({ options: {
-    npm: { type: 'string' }, entry: { type: 'string' }, tarball: { type: 'string' },
+    npm: { type: 'string' }, entry: { type: 'string' }, tarball: { type: 'string' }, 'check-repair': { type: 'boolean' },
     registry: { type: 'boolean' }, previous: { type: 'string' }, policy: { type: 'string', default: 'default' }, results: { type: 'string' },
   } });
   if (process.platform === 'win32' || !values.npm || !values.entry || !values.results ||
       Boolean(values.registry) === Boolean(values.tarball) || !['default', 'allow', 'ignore'].includes(values.policy)) {
-    throw new Error('Use a POSIX runner with --npm <npm-cli.js> --entry <verified main.mjs> (--tarball <file> | --registry) [--previous <version>] [--policy default|allow|ignore] --results <file>');
+    throw new Error('Use a POSIX runner with --npm <npm-cli.js> --entry <verified main.mjs> (--tarball <file> | --registry) [--previous <version>] [--policy default|allow|ignore] [--check-repair] --results <file>');
   }
   if (values.previous !== undefined && !/^\d+\.\d+\.\d+$/.test(values.previous)) {
     throw new Error('--previous requires a pinned stable version');
@@ -173,7 +197,7 @@ async function main() {
     const row = { migration, stage: 'setup', status: 'incomplete' };
     rows.push(row);
     try {
-      await observe(row, npm, spec, report, values.policy);
+      await observe(row, npm, spec, report, values.policy, values['check-repair']);
     } catch (error) {
       row.status = 'incomplete';
       row.error = error.code ?? error.name;

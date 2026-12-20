@@ -77,9 +77,25 @@ export async function handleDoctor(deps: DoctorDeps, options: DoctorOptions): Pr
 export function registerDoctorCommand(parent: Command, deps?: Partial<DoctorDeps>): void {
   const doctor = parent
     .command('doctor')
-    .description('Validate Kimi Code configuration files.')
+    .description('Check Kimi Code configuration files or command resolution.')
     .action(async () => {
       await runDoctorCommand(deps, {});
+    });
+
+  doctor
+    .command('path')
+    .description('Check which kimi runs on PATH after a global npm install on macOS or Linux.')
+    .option('--fix', 'Save a shadowing Python launcher as kimi-legacy when this installation is next on PATH.')
+    .action(async ({ fix }: { fix?: boolean }) => {
+      const resolved = resolveDeps(deps);
+      try {
+        const { checkKimiPath } = await import('./doctor-path');
+        const message = await checkKimiPath(process.argv[1], process.env['PATH'] ?? '', fix === true);
+        resolved.stdout.write(message + '\n');
+      } catch (error) {
+        resolved.stderr.write((error instanceof Error ? error.message : String(error)) + '\n');
+        resolved.exit(1);
+      }
     });
 
   doctor
