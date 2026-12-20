@@ -1,92 +1,90 @@
-name: Frozen E2E replay
+name: PR test preservation pilot
 on:
   pull_request:
     types: [opened, synchronize, reopened, converted_to_draft]
 permissions:
   contents: read
+concurrency:
+  group: preservation-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 jobs:
-  replay:
+  plan:
     if: >-
       github.event.pull_request.draft &&
       github.head_ref == 'kc-t/refactor-replay-93' &&
       github.event.pull_request.head.repo.full_name == github.repository
-    name: Replay ${{ matrix.sample.id }} on ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 22
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-        sample:
-          - id: 6461
-            revision: c2f6eb69483d88762863508e2df210e072ecb688
-            scenarios: config/mcp-server-started-by-a-command-on-the-path-answers config/slow-mcp-server-tools-reach-the-first-request
-          - id: 6512
-            revision: 4037599eba7fde96ff2900fd344ffda581a1e72c
-            scenarios: files/read-and-edit approval/reject-keeps-file
-          - id: 6455
-            revision: 716027a41e8dde6463f6b8bfa42a9769b65dc07f
-            scenarios: turn/stop-mid-turn conversation/chinese-prompt-and-reply
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      samples: ${{ steps.select.outputs.samples }}
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ matrix.sample.revision }}
+          fetch-depth: 2
+          persist-credentials: false
+          sparse-checkout: .github/refactor-observer
+      - id: select
+        run: python3 .github/refactor-observer/observe.py plan
+
+  observe:
+    needs: plan
+    if: needs.plan.outputs.samples != ''
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        sample: ${{ fromJSON(needs.plan.outputs.samples) }}
+    name: Observe PR ${{ matrix.sample.pr }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      SAMPLE: ${{ toJSON(matrix.sample) }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: pilot
+          persist-credentials: false
+          sparse-checkout: .github/refactor-observer
+      - uses: actions/checkout@v6
+        with:
+          path: code
+          ref: ${{ matrix.sample.tree }}
           fetch-depth: 2
           persist-credentials: false
       - uses: pnpm/action-setup@v6
+        with:
+          version: 10.33.0
       - uses: actions/setup-node@v6
         with:
-          node-version-file: .nvmrc
+          node-version-file: code/.nvmrc
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+          cache-dependency-path: code/pnpm-lock.yaml
+      - name: Install historical dependencies
+        working-directory: code
+        run: pnpm install --frozen-lockfile
         env:
           KIMI_SKIP_DESKTOP_PTY_REBUILD: '1'
-      - name: Run selected scenarios without retries on three historical trees
-        shell: bash
-        env:
-          REV: ${{ matrix.sample.revision }}
-          CASES: ${{ matrix.sample.scenarios }}
+      - name: Measure frozen checks and changed statements
+        working-directory: code
+        run: python3 ../pilot/.github/refactor-observer/observe.py measure
+      - name: Calibrate against plain runs and independent line markers
+        working-directory: code
+        run: python3 ../pilot/.github/refactor-observer/observe.py calibrate
+      - name: Report observations
+        if: always()
         run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$REV"
-          git log -2 --format='%H %s'
-          git diff --exit-code HEAD^ HEAD -- pnpm-lock.yaml
-          replay() {
-            cd tests/e2e
-            STAGE="$1" node --input-type=module <<'JS'
-          import { spawnSync } from 'node:child_process';
-          import { readFileSync } from 'node:fs';
-          import { join } from 'node:path';
-          const { RUNNER_TEMP, STAGE, CASES } = process.env;
-          const file = join(RUNNER_TEMP, STAGE + '.json');
-          const args = CASES.split(' ').map(s => 'scenarios/' + s + '.spec.ts');
-          const run = spawnSync(process.execPath, ['node_modules/@playwright/test/cli.js', 'test',
-            '--project=acp', '--project=tui', '--workers=2', '--reporter=json', ...args],
-            { stdio: 'inherit', env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_FILE: file } });
-          const report = JSON.parse(readFileSync(file, 'utf8'));
-          function collect(suite) {
-            return [...(suite.suites || []).flatMap(collect), ...(suite.specs || []).flatMap(s =>
-              s.tests.map(t => [t.projectName, s.title, t.results.map(r => r.status)]))];
-          }
-          const rows = collect(report);
-          console.log('REPLAY_JSON ' + JSON.stringify({ stage: STAGE, code: run.status, errors: report.errors.length, rows }));
-          if (run.status || report.errors.length || rows.length !== 4 || rows.some(r => r[2].length !== 1 || r[2][0] !== 'passed')) {
-            process.exitCode = 1;
-          }
-          JS
-            local result=$?
-            cd ../..
-            return "$result"
-          }
-          export failed=0
-          git checkout --detach "$REV^"
-          replay A || failed=1
-          git restore --source="$REV" --staged --worktree -- ':(glob)apps/*/src/**' ':(glob)packages/*/src/**' ':(exclude)packages/testkit/**'
-          git diff --exit-code HEAD -- tests/e2e packages/testkit
-          git diff --exit-code "$REV" -- ':(glob)apps/*/src/**' ':(glob)packages/*/src/**' ':(exclude)packages/testkit/**'
-          replay B || failed=1
-          git restore --source="$REV" --staged --worktree -- .
-          git diff --exit-code "$REV"
-          replay C || failed=1
-          exit "$failed"
+          if test -f pilot/.github/refactor-observer/observe.py; then
+            python3 pilot/.github/refactor-observer/observe.py summary
+          else
+            echo 'No result. Observer checkout failed.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: preservation-${{ matrix.sample.pr }}
+          path: ${{ runner.temp }}/observation.json
+          if-no-files-found: warn
+          retention-days: 7
