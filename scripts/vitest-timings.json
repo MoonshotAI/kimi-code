@@ -208,7 +208,6 @@
     "kimi-sdk test/worktree-session-move.test.ts": 4500,
     "klient test/invalid-input-matrix.test.ts": 6600,
     "klient test/ipc.test.ts": 3500,
-    "klient test/legacy-server-settings.test.ts": 2300,
     "klient test/memory.test.ts": 4200,
     "product test/client-configs.test.ts": 3300,
     "product test/entry-points.test.ts": 2500,
