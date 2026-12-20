@@ -82,8 +82,8 @@ jobs:
           export failed=0
           git checkout --detach "$REV^"
           replay A || failed=1
-          git restore --source="$REV" --worktree -- ':(glob)apps/*/src/**' ':(glob)packages/*/src/**' ':(exclude)packages/testkit/**'
-          git diff --exit-code -- tests/e2e packages/testkit
+          git restore --source="$REV" --staged --worktree -- ':(glob)apps/*/src/**' ':(glob)packages/*/src/**' ':(exclude)packages/testkit/**'
+          git diff --exit-code HEAD -- tests/e2e packages/testkit
           git diff --exit-code "$REV" -- ':(glob)apps/*/src/**' ':(glob)packages/*/src/**' ':(exclude)packages/testkit/**'
           replay B || failed=1
           git restore --source="$REV" --staged --worktree -- .
