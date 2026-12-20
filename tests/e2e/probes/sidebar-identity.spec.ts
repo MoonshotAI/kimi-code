@@ -115,3 +115,19 @@ test('a switch during the title read cannot turn an active-session refusal into 
     return [{ id: 'A', title: 'Here' }, { id: 'B', title: 'There' }];
   }, () => current, 0)).rejects.toThrow('open session changed');
 });
+
+test('reading the session badge moves the pointer off the row to reveal its unread mark', async ({ page }) => {
+  const driver = await sidebar(page, session('A', 'Here') + session('B', 'There', unread));
+  const mark = page.getByTestId('session-unread');
+  await page.addStyleTag({ content: '[data-session-id]:hover [data-testid="session-unread"] { visibility: hidden }' });
+  await page.getByText('There').hover();
+  await expect(mark).toBeHidden();
+  await driver.expectSessionBadge('There', 'unread');
+  await expect(mark).toBeVisible();
+});
+
+test('an unread mark that stays hidden does not count as visible', async ({ page }) => {
+  const driver = await sidebar(page, session('A', 'Here', unread));
+  await page.addStyleTag({ content: '[data-testid="session-unread"] { visibility: hidden }' });
+  await expect(driver.expectSessionBadge('Here', 'unread')).rejects.toThrow('but it shows no mark');
+});

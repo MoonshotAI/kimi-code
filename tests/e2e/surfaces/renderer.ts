@@ -2727,6 +2727,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const ready = row.filter({ hasNot: busy });
     const unmarked = ready.filter({ hasNot: unread.or(approval).or(question) });
     try {
+      await this.page.mouse.move(0, 0);
       await waitForSessionBadge(title, badge, async () => {
         if (this.page.isClosed()) return 'closed';
         const shown: SessionBadge[] = [];
