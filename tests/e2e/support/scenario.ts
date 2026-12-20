@@ -187,6 +187,7 @@ export interface ScenarioOptions {
 export interface WorktreeCheckout {
   readonly path: string;
   read(file: string): Promise<string>;
+  expectMissing(file: string): Promise<void>;
 }
 
 export interface Workspace {
@@ -196,7 +197,7 @@ export interface Workspace {
   holdUntilShutdown(path: string): Promise<void>;
   expectFile(path: string, content: string): Promise<void>;
   expectMissing(path: string): Promise<void>;
-  git(args: readonly string[]): Promise<void>;
+  git(args: readonly string[]): Promise<string>;
   worktrees(): Promise<readonly WorktreeCheckout[]>;
 }
 
@@ -224,6 +225,7 @@ export interface ScenarioContext<S extends Surface> {
   readonly releasedSession: ReleasedSession;
   readonly newerReleaseSession: NewerReleaseSession;
   readonly clock: (time: string) => Promise<void>;
+  readonly expectGlobalInstructions: (content: string) => Promise<void>;
   readonly configure: (edit: (config: KimiConfig) => KimiConfig) => Promise<void>;
   readonly freeServerFolder: () => Promise<void>;
   readonly secondClient: () => Promise<SecondClient>;
@@ -243,6 +245,7 @@ interface RunningContext {
   readonly releasedSession: ReleasedSession;
   readonly newerReleaseSession: NewerReleaseSession;
   readonly clock: (time: string) => Promise<void>;
+  readonly expectGlobalInstructions: (content: string) => Promise<void>;
   readonly configure: (edit: (config: KimiConfig) => KimiConfig) => Promise<void>;
   readonly freeServerFolder: () => Promise<void>;
   readonly secondClient: () => Promise<SecondClient>;
@@ -425,6 +428,17 @@ function assertEffort(effort: string): void {
   }
 }
 
+function recoveredSession(verb: Verb, args: readonly unknown[]): string | undefined {
+  if (verb === 'refreshWorktrees' && typeof args[2] === 'string') return args[2];
+  const choice = args[0];
+  if (verb === 'resolveWorktreeFailure' && typeof choice === 'object' && choice !== null && 'session' in choice) return String(choice.session);
+  return undefined;
+}
+
+function rebuildsHistory(verb: Verb, args: readonly unknown[]): boolean {
+  return REBUILDS.has(verb) || recoveredSession(verb, args) !== undefined;
+}
+
 function assertApprovalExpectation(expectation: ApprovalExpectation): void {
   const { name, target } = expectation;
   if (!/^[ -~]+$/.test(target) || target !== target.trim()) {
@@ -449,7 +463,7 @@ function assertObjective(objective: string): void {
   }
 }
 
-function workspaceFileCheck(verb: 'mention' | 'attach' | 'pasteImage' | 'addAttachment' | 'removeAttachment' | 'sendFeedback' | 'expectTurnChanges' | 'expectGitChanges'): (path: string) => void {
+function workspaceFileCheck(verb: 'mention' | 'attach' | 'pasteImage' | 'addAttachment' | 'removeAttachment' | 'sendFeedback' | 'expectTurnChanges' | 'expectGitChanges' | 'previewTreeFile' | 'sendTreeFile'): (path: string) => void {
   return (path) => {
     if (!/^[!-~]+$/.test(path) || workspaceKey(path) !== path || path.endsWith('/')) {
       throw new Error(`${verb}() takes a file as a normalized path relative to the workspace, without spaces, like "src/app.ts", got ${JSON.stringify(path)}`);
@@ -585,6 +599,11 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   sendWhileInUse: (text) => promptCheck('sendWhileInUse')(text),
   pasteWindowsImage: promptCheck('pasteImage'),
   pasteImage: assertPastedImage,
+  previewTreeFile: workspaceFileCheck('previewTreeFile'),
+  sendTreeFile: (path, text) => {
+    workspaceFileCheck('sendTreeFile')(path);
+    promptCheck('send')(text);
+  },
   mention: (path, text) => {
     workspaceFileCheck('mention')(path);
     promptCheck('mention')(text);
@@ -876,6 +895,14 @@ class ScenarioSession {
           },
           stepOptions({ action: 'clock', args: [time] }, callerLocation()),
         ),
+      expectGlobalInstructions: (content) =>
+        base.step(
+          '检查 Kimi 用户目录中的全局 AGENTS.md',
+          async () => {
+            expect(await readIfPresent(join(home.dataDir, 'AGENTS.md')), 'global AGENTS.md').toBe(content);
+          },
+          stepOptions({ action: 'expectGlobalInstructions', args: [content] }, callerLocation()),
+        ),
       configure: (edit) =>
         base.step(
           CONFIG_TITLE,
@@ -1122,7 +1149,7 @@ class ScenarioSession {
         } finally {
           this.stepRequests.push({ step: number, before, after: this.requestCount() });
         }
-        if (REBUILDS.has(verb)) this.rebuilds.push({ step: `${number} ${title}`, before, after: this.requestCount() });
+        if (rebuildsHistory(verb, args)) this.rebuilds.push({ step: `${number} ${title}`, before, after: this.requestCount() });
         const checksAbsence = verb === 'expectTranscript' && args[1] === 0;
         if (verbSpec(verb).checksInterface && !checksAbsence) this.interfaceChecks += 1;
         if (this.frames === 'every-step') await this.show(`${number} ${title}之后`, client);
@@ -1140,7 +1167,7 @@ class ScenarioSession {
     if (this.firstSend === undefined) {
       if (verb === 'send' && client?.kind !== 'terminal' && this.model !== undefined) this.firstSend = { at: dispatchedAt, requestIndex: this.model.requests('main').length };
     } else if (this.actedAfterFirstSend === undefined && !onlyObserves(verb)) this.actedAfterFirstSend = dispatchedAt;
-    if (client === undefined && this.secondClients.some((other) => other.kind === 'tab') && REBUILDS.has(verb)) {
+    if (client === undefined && this.secondClients.some((other) => other.kind === 'tab') && rebuildsHistory(verb, args)) {
       throw new Error(`${verb}() rebuilds the product while a second tab is open; the second tab only follows the product it opened, so rebuild before secondClient().`);
     }
     if (verb === 'restart') {
@@ -1191,7 +1218,8 @@ class ScenarioSession {
     }
     if (image) this.pastedImages.push(image);
     const conversation = client?.kind === 'terminal' ? client.conversation : this.conversation;
-    if (verb === 'send' || verb === 'queue' || verb === 'steer' || verb === 'submit' || verb === 'startGoal') {
+    if (verb === 'renameSession') conversation.title = String(args[0]);
+    if (verb === 'send' || verb === 'sendToBlockedWorktree' || verb === 'queue' || verb === 'steer' || verb === 'submit' || verb === 'startGoal') {
       const prompt = String(args[0]);
       conversation.title ??= prompt;
       conversation.lastPrompt = prompt;
@@ -1210,11 +1238,15 @@ class ScenarioSession {
     if (verb === 'editPastedText') this.conversation.lastPrompt = String(args[2]);
     if (verb === 'quoteReply' || verb === 'pasteSessionLink') this.conversation.lastPrompt = String(args[1]);
     if (verb === 'pasteWindowsImage') this.conversation.lastPrompt = String(args[0]);
-    if (verb === 'mention' || verb === 'attach' || verb === 'pasteImage') this.conversation.lastPrompt = String(args[1]);
+    if (verb === 'mention' || verb === 'attach' || verb === 'pasteImage' || verb === 'sendTreeFile') this.conversation.lastPrompt = String(args[1]);
     if (verb === 'undo') this.conversation.lastPrompt = undefined;
-    if (verb === 'newSession' || verb === 'newWorktreeSession' || verb === 'addWorkspace') {
+    if (verb === 'newSession' || verb === 'switchWorktree' || verb === 'newWorktreeSession' || verb === 'addWorkspace') {
       this.conversation = {};
       this.conversations.push(this.conversation);
+    }
+    const recovered = recoveredSession(verb, args);
+    if (recovered !== undefined) {
+      this.conversation = this.conversations.find((item) => item.title === recovered) ?? { title: recovered };
     }
     if (verb === 'removeWorkspace') this.conversation = {};
     if (verb === 'fork') {
@@ -1488,9 +1520,10 @@ class ScenarioSession {
         base.step(GIT_TITLE(args), async () => {
           if (!this.gitWorkspace) throw new Error('workspace.git() runs git in the workspace like the user in a terminal; make the workspace a repository with the git option.');
           const before = await this.workTreeSnapshot(root);
-          await runGit(root, args);
+          const output = await runGit(root, args);
           const after = await this.workTreeSnapshot(root);
           for (const { path } of directoryChanges(before, after)) this.declared.set(path, Object.hasOwn(after, path) ? after[path] : undefined);
+          return output;
         }, stepOptions({ action: 'workspace.git', args: [...args] }, callerLocation())),
       worktrees: () =>
         base.step(DISK_TITLES.worktrees(), async () => {
@@ -1502,6 +1535,13 @@ class ScenarioSession {
             if (path === undefined) throw new Error(`git worktree list returned a checkout without a path: ${JSON.stringify(record)}`);
             return {
               path,
+              expectMissing: (file) => base.step(
+                `检查工作树 ${path} 中没有 ${file}`,
+                async () => {
+                  expect(await readIfPresent(join(path, workspaceKey(file))), `worktree file ${file} should not exist`).toBeUndefined();
+                },
+                stepOptions({ action: 'worktree.expectMissing', args: [path, file] }, callerLocation()),
+              ),
               read: (file) => base.step(DISK_TITLES.worktreeRead(path, file), () => readFile(join(path, workspaceKey(file)), 'utf8'), stepOptions({ action: 'worktree.read', args: [path, file] }, callerLocation())),
             };
           });

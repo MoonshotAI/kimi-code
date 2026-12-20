@@ -173,6 +173,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       pull-requests: read
+      contents: read
     outputs:
       run: ${{ steps.decide.outputs.run }}
       macos: ${{ steps.decide.outputs.macos }}
@@ -224,6 +225,34 @@ jobs:
             echo "### PR E2E · 仅选测，实际执行 0 项" >> "$GITHUB_STEP_SUMMARY"
             echo "run=false" >> "$GITHUB_OUTPUT"
             echo "E2E skipped: this pull request does not change the E2E suite or the parts of testkit it loads. Add the \`e2e\` label to run it, or \`e2e-macos\` to run it on macOS as well." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # Observe the exact merge tree independently of the live PR files API.
+      # Neither step supplies outputs to the gate, build or test jobs.
+      - name: Read the PR merge for the targeted E2E preview
+        if: github.event_name == 'pull_request'
+        id: preview_checkout
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/e2e-targets.mjs
+            /scripts/test-infra/select.mjs
+      - name: Preview targeted E2E cases without running them
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          SUITE_SELECTED: ${{ steps.decide.outputs.run }}
+          CHECKOUT: ${{ steps.preview_checkout.outcome }}
+        run: |
+          if [[ "$CHECKOUT" != success ]] || ! node scripts/e2e-targets.mjs; then
+            echo '### PR 定向 E2E 预览 · 证据不足，无法读取本次合并差异。' >> "$GITHUB_STEP_SUMMARY"
           fi
 
   build:
@@ -966,6 +995,14 @@ jobs:
           path: ${{ runner.temp }}/e2e-results/
           retention-days: 7
 
+  interaction:
+    name: Performance (interaction)
+    needs: [gate, build]
+    if: ${{ needs.gate.outputs.run == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    uses: ./.github/workflows/interaction-performance.yml
+    with:
+      day: ${{ needs.gate.outputs.day }}
+
   windows-unit:
     name: Windows unit tests
     needs: gate
@@ -1250,7 +1287,7 @@ jobs:
 
   notify:
     name: Notify Feishu about nightly failures
-    needs: [gate, build, tui, acp, desktop, web, windows, macos, engine-random, perf, windows-unit, macos-unit, node-unit, unit-coverage, code-coverage, code-coverage-report, repeat, artifacts, macos-artifacts]
+    needs: [gate, build, tui, acp, desktop, web, windows, macos, engine-random, perf, interaction, windows-unit, macos-unit, node-unit, unit-coverage, code-coverage, code-coverage-report, repeat, artifacts, macos-artifacts]
     if: ${{ always() && (github.event_name == 'schedule' || inputs.notify || inputs.notify_run_id != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
