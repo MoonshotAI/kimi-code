@@ -110,7 +110,11 @@ jobs:
           DESKTOP: ${{ matrix.desktop }}
         run: |
           set -euo pipefail
-          pnpm --filter @moonshot-ai/e2e exec playwright install chromium
+          if [[ "$DESKTOP" == true && "$RUNNER_OS" == Linux ]]; then
+            pnpm --filter @moonshot-ai/e2e exec playwright install chromium --only-shell
+          else
+            pnpm --filter @moonshot-ai/e2e exec playwright install chromium
+          fi
           if [[ "$DESKTOP" == true ]]; then
             if [[ "$RUNNER_OS" == Linux ]]; then bash scripts/test-infra/install-desktop-deps.sh; fi
             if [[ "$RUNNER_OS" == Windows ]]; then pnpm --filter kimi-code-app run prepare:windows-bash; fi
@@ -125,25 +129,25 @@ jobs:
           PART: ${{ matrix.shard }}
           PAIR: ${{ matrix.pair }}
           DESKTOP: ${{ matrix.desktop }}
-          E2E_DESKTOP_SOFTWARE_RENDERING: '1'
+          E2E_DESKTOP_SOFTWARE_RENDERING: ${{ runner.os == 'Linux' && matrix.desktop && '1' || '' }}
         run: |
           set -euo pipefail
           tools=../policy/scripts/test-infra/receipts
           if [[ -n "$PART" ]]; then
             node "$tools/execute.mjs" "../account/units-$STAGE.json" ../proof "$STAGE" complete "$PART"
           else
-            prefix=()
+            command=(node)
             if [[ "$DESKTOP" == true && "$RUNNER_OS" == Linux ]]; then
-              prefix=(xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24")
+              command=(xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" node)
             fi
             calibration() {
               mkdir -p ../proof/control
-              "${prefix[@]}" node "$tools/e2e.mjs" ../account/queue.json ../proof/control "$STAGE" "$SOURCE" ../account/sample.json baseline
+              "${command[@]}" "$tools/e2e.mjs" ../account/queue.json ../proof/control "$STAGE" "$SOURCE" ../account/sample.json baseline
             }
             catalog=../account/parent.json
             if [[ -f ../account/sample.json ]]; then catalog=../account/sample.json; fi
             if [[ "$PAIR" == before ]]; then calibration; fi
-            "${prefix[@]}" node "$tools/e2e.mjs" ../account/queue.json ../proof "$STAGE" "$SOURCE" "$catalog"
+            "${command[@]}" "$tools/e2e.mjs" ../account/queue.json ../proof "$STAGE" "$SOURCE" "$catalog"
             if [[ "$PAIR" == after ]]; then calibration; fi
           fi
       - uses: actions/upload-artifact@v7

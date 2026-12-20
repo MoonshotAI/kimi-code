@@ -28,7 +28,7 @@ export function readLog(text, slot) {
       const row = JSON.parse(line);
       if (finished) throw new Error('trailing records');
       if (row.ended) finished = row;
-      else if (row.expected) expected = row.expected;
+      else if (Array.isArray(row.expected) && !expected) expected = row.expected;
       else if (row.project && row.file) entries.push(row);
       else throw new Error('unknown record');
     } catch {
@@ -37,8 +37,37 @@ export function readLog(text, slot) {
   }
   if (!finished) issues.push('interrupted');
   else if (finished.errors || finished.reason === 'interrupted' || finished.reason === 'timedout') issues.push('run-errors');
-  if (slot.runner === 'vitest' && (!expected || expected.length !== entries.length || entries.length !== finished?.modules)) issues.push('incomplete-modules');
-  return { slot, entries, issues, started: meta.started, ended: finished?.ended };
+  const receipt = { slot, entries, issues, started: meta.started, ended: finished?.ended };
+  if (slot.runner === 'vitest') {
+    if (!expected || entries.length !== finished?.modules) issues.push('incomplete-modules');
+    else receipt.selection = expected.map(([project, file]) => key(project, file)).toSorted();
+  }
+  if (slot.runner === 'playwright') {
+    const identity = r => key(r.project, r.file, r.id);
+    const results = entries.filter(r => !r.retry).map(identity).toSorted();
+    if (!expected || digest(expected.map(identity).toSorted()) !== digest(results)) issues.push('incomplete-cases');
+  }
+  return receipt;
+}
+
+export function shardIssues(receipts) {
+  const partitions = new Map();
+  const faults = [];
+  for (const { slot, entries, selection } of receipts) {
+    if (!selection) continue;
+    const { stage, platform, run, attempt, source } = slot;
+    const group = source.replace(/-vitest-\d+$/, '-vitest');
+    const name = key(stage, platform, run, attempt, group);
+    const signature = digest(selection);
+    if (!partitions.has(name)) partitions.set(name, { signature, files: [] });
+    const part = partitions.get(name);
+    if (part.signature !== signature) faults.push(source + ':different-selection');
+    for (const row of entries) part.files.push(key(row.project, row.file));
+  }
+  for (const [name, { signature, files }] of partitions) {
+    if (digest(files.toSorted()) !== signature) faults.push(name + ':incomplete-shards');
+  }
+  return faults;
 }
 
 export function readE2E(result, catalog, slot) {
@@ -71,7 +100,7 @@ export function reconcile(index, queue, receipts, issues = [], unitOS = 'linux')
   verify(index, queue.base);
   const { digest: claim, ...body } = queue;
   if (queue.inventory !== index.digest || digest(body) !== claim) throw new Error('Plan does not match inventory');
-  const faults = [...issues, ...queue.problems];
+  const faults = [...issues, ...queue.problems, ...shardIssues(receipts)];
   const log = new Map();
   const loaded = new Map();
   const modules = new Map();
@@ -121,6 +150,8 @@ export function reconcile(index, queue, receipts, issues = [], unitOS = 'linux')
   const findings = [];
   let reused = 0;
   let extra = missing.size;
+  let unpaired = 0;
+  const unitFiles = { A: 0, B: 0, C: 0 };
   function compare(root, id, kind, tier) {
     const group = groups[kind] ??= { A: counts(), B: counts(), C: counts(), oldPassed: 0, retained: 0, broken: 0, inconclusive: 0 };
     const item = { key: [...root, id], tier };
@@ -159,7 +190,12 @@ export function reconcile(index, queue, receipts, issues = [], unitOS = 'linux')
       const root = [unitOS, runner, project, file];
       const ids = modules.get(key(...root));
       const oldIds = [...(ids ?? [])].filter(([, stages]) => stages.has('A'));
-      extra += (ids?.size ?? 0) - oldIds.length;
+      if (oldIds.length) extra += ids.size - oldIds.length;
+      else unpaired += ids?.size ?? 0;
+      const loadedOn = stage => loaded.get(key(...root, stage))?.some(row => row.status === 'loaded');
+      if (loadedOn('A')) unitFiles.A++;
+      if (loadedOn('B') || (canReuse && loadedOn('C'))) unitFiles.B++;
+      if (loadedOn('C')) unitFiles.C++;
       const tier = unitLevels.get(key(project, file));
       if (!oldIds.length) compare(root, null, runner + '-modules', tier);
       for (const [id] of oldIds) {
@@ -170,7 +206,7 @@ export function reconcile(index, queue, receipts, issues = [], unitOS = 'linux')
     }
   }
   const complete = !empty && !extra && !faults.length && !findings.length && Object.keys(groups).length > 0;
-  return { status: empty ? queue.status : complete ? 'passed' : 'review', canReuse, reuseE2E, reused, extra, groups, faults, findings };
+  return { status: empty ? queue.status : complete ? 'passed' : 'review', canReuse, reuseE2E, reused, extra, unpaired, unitFiles, groups, faults, findings };
 }
 
 export function summary(queue, audit) {
@@ -185,6 +221,8 @@ export function summary(queue, audit) {
     '| 旧身份 | A 通过 / 失败 / 未确认 | B 同左 | C 同左 | B 保留 / A 通过 | A 通过但 B 未确认 |',
     '|---|---|---|---|---|---|', ...table, '',
     'A 为父版，B 为新实现加旧测试，C 为当前套件。首轮计数，重跑另存。缺少 A 用例时按模块单列。',
+    '已加载旧单测项目文件 A / B / C 为 ' + [audit.unitFiles.A, audit.unitFiles.B, audit.unitFiles.C].join(' / ')
+      + '。缺 A 无法配对 ' + audit.unpaired + ' 项。加载本身不算用例执行通过。', '',
     '核对异常 ' + audit.faults.length + '，明细 ' + audit.findings.length + '，B 复用 ' + audit.reused + '。仅作观察。',
   ].join('\n') + '\n';
 }

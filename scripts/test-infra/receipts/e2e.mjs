@@ -82,7 +82,8 @@ export async function runE2E(queue, output, stage, source, report, mode = 'compl
     for (const run of runs) {
       if (mode === 'list' || (mode === 'first' && run.name === 'rest')) continue;
       const id = stage + '-' + source + '-' + run.name;
-      const row = await execute(process.execPath, [cli, 'test', ...run.args, reporter], id, dir, env, 28 * 60_000, cwd);
+      const remaining = Math.max(1, started + 52 * 60_000 - Date.now());
+      const row = await execute(process.execPath, [cli, 'test', ...run.args, reporter], id, dir, env, remaining, cwd);
       results.push(row);
     }
     return { ...plan, results };

@@ -253,9 +253,10 @@ jobs:
           CHECKOUT: ${{ steps.preview_checkout.outcome }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          preview="$RUNNER_TEMP/parent-preview"
-          mkdir -p "$preview"
-          if [[ "$CHECKOUT" != success || "$(git rev-parse HEAD^1)" != "$PR_BASE" ]] ||
+          preview="${RUNNER_TEMP:-}/parent-preview"
+          if [[ "$CHECKOUT" != success || -z "${RUNNER_TEMP:-}" || -z "${PR_BASE:-}" ]] ||
+             [[ "$(git rev-parse HEAD^1)" != "$PR_BASE" ]] ||
+             ! mkdir -p "$preview" ||
              ! (set -o pipefail; git archive "$PR_BASE" scripts/e2e-targets.mjs scripts/test-infra/select.mjs | tar -x -C "$preview") ||
              ! node "$preview/scripts/e2e-targets.mjs"; then
             echo '### PR 定向 E2E 预览 · 证据不足，无法读取本次合并差异。' >> "$GITHUB_STEP_SUMMARY"

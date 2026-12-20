@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { census, prior, unitLogs } from './test-infra/receipts/actions.mjs';
 import { orderedRuns, partition, testList } from './test-infra/receipts/e2e.mjs';
 import { batches } from './test-infra/receipts/execute.mjs';
-import { readE2E, readLog, reconcile } from './test-infra/receipts/ledger.mjs';
+import { readE2E, readLog, reconcile, shardIssues } from './test-infra/receipts/ledger.mjs';
 import { outstanding, workers, workflowGaps } from './test-infra/receipts/observe.mjs';
 
 import { imports } from './test-infra/receipts/changes.mjs';
@@ -96,6 +96,9 @@ await test('does not infer a run from a decision, even when all current tests pa
   assert.equal(audit.groups.scenario.A.missing, 3);
   assert.equal(audit.groups['vitest-modules'].B.missing, 2);
   assert.equal(audit.reused, 0);
+  assert.equal(audit.unpaired, 2);
+  assert.equal(audit.extra, 0);
+  assert.deepEqual(audit.unitFiles, { A: 0, B: 0, C: 2 });
   const identical = queue([], [], ['apps/kimi-code/src/tui/work.ts']);
   const noChanges = { ...identical, freeze: [] };
   const { digest: _, ...unsigned } = noChanges;
@@ -214,4 +217,21 @@ await test('prioritizes only completed earlier history and schedules native gaps
   assert.equal(work.tests[0].runner, 'windows-latest');
   assert.equal(work.tests[0].stage, 'B');
   assert.equal(work.compile.length, 0);
+});
+
+await test('validates the whole discovered Vitest selection once per partition and attempt', () => {
+  function shard(n, which, attempt = 1, expected = projects) {
+    const slot = { ...normal('C')[0].slot, source: 'receipts-vitest-' + n, tree: 'tree', attempt };
+    const lines = [{ ...slot, schema: 1 }, { expected: expected.map(p => [p, file]) },
+      moduleRow(projects[which], 'passed'), { ended: 1, modules: 1 }];
+    return readLog(lines.map(row => JSON.stringify(row)).join('\n'), slot);
+  }
+  const a = shard(1, 0);
+  const b = shard(2, 1);
+  assert.deepEqual(a.issues, []);
+  assert.deepEqual(shardIssues([a, b]), []);
+  assert.equal(shardIssues([a]).length, 1);
+  assert.equal(shardIssues([a, shard(2, 0)]).length, 1);
+  assert.equal(shardIssues([a, shard(2, 1, 2)]).length, 2);
+  assert.equal(shardIssues([a, shard(2, 1, 1, projects.slice(1))]).length, 1);
 });

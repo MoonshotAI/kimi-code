@@ -38,7 +38,8 @@ export function outstanding(index, queue, audit, receipts) {
         } else if (slot.platform === 'linux' && r.tests?.length && !r.loadErrors) modules.add(key(r.project, r.file));
       }
     }
-    const retry = new Set(audit.findings.filter(f => f.key[1] !== 'playwright' && !['passed','failed'].includes(f[stage])).map(f => key(f.key[2], f.key[3])));
+    const retry = new Set(audit.findings.filter(f => f.key[1] !== 'playwright'
+      && f.key[4] !== null && !['passed','failed'].includes(f[stage])).map(f => key(f.key[2], f.key[3])));
     const units = queue.units.filter(u => !modules.has(key(u.project, u.file)) || retry.has(key(u.project, u.file)));
     const missing = new Set(index.e2e.filter(r => !seen.has(key(r.os, r.project, r.file, r.id))).map(r => key(r.os, r.project)));
     const reports = index.reports.filter(r => r.projects.some(p => missing.has(key(r.platform, p))));
@@ -124,8 +125,8 @@ function observe(event, dir) {
     faults.push('history:unavailable');
   }
   const queue = prepare(event, index, history);
-  if (queue.environment.length || queue.freeze.some(p => p.startsWith('packages/'))) delete builds.B;
   const audit = report(dir, index, queue, receipts, faults);
+  if (!audit.reuseE2E) delete builds.B;
   const todo = outstanding(index, queue, audit, receipts);
   const matrix = workers(todo, event, builds);
   save(join(dir, 'queue.json'), queue);
