@@ -1,4 +1,3 @@
-// Node's test runner reports suite results as well as cases. Store only leaf outcomes.
 export default async function* capture(source) {
   for await (const {type, data} of source) {
     if (!['test:pass','test:fail'].includes(type) || data.details?.type === 'suite') continue;
