@@ -9,6 +9,7 @@ import subprocess as sp
 import sys
 from time import monotonic
 from catalog import identity
+from check_pool import runner
 from matrix import CAT,git,ls
 
 TMP=Path(os.environ['RUNNER_TEMP'])
@@ -80,6 +81,21 @@ def scenario(report,files,project):
     return actual
 
 
+def node_records(output,files):
+    actual={f:dict(cases=[],state='passed',missing='') for f in files}
+    for test in map(json.loads,output.read_bytes().splitlines()):
+        path=Path(test['file']).relative_to(Path.cwd()).as_posix()
+        suite=actual[path]
+        if test['state']=='failed':
+            suite['state']='failed'
+        if test['reason']=='testCodeFailure' and (not test.get('line') or test['name']==path):
+            suite['missing']='node:load'
+        else:
+            suite['cases'].append([identity(test['name']),test.get('line'),test.get('column'),test['state'],test['reason']])
+    assert all(s['cases'] or s['missing'] for s in actual.values())
+    return actual
+
+
 def measure(stage,files,project='unit',retry=False):
     if not files: return
     result=TMP/('report-'+str(len(RESULT['groups']))+'.json')
@@ -88,9 +104,15 @@ def measure(stage,files,project='unit',retry=False):
     save()
     env=os.environ.copy()
     cwd=Path.cwd()
-    if project=='unit':
+    is_unit=project in ('unit','cli','cli-tui-dom','node:test')
+    if project=='node:test':
+        reporter=Path(__file__).with_name('node-results.mjs').resolve()
+        command=['node','--test','--test-concurrency=2','--test-reporter='+str(reporter),
+                 '--test-reporter-destination='+str(result),*files]
+    elif is_unit:
         command=['node_modules/.bin/vitest','run','--maxWorkers=2','--includeTaskLocation',
                  '--reporter=json','--outputFile='+str(result),*files]
+        if project!='unit': command.insert(2,'--project='+project)
     else:
         cwd=cwd/'tests/e2e'
         filters=[r'(^|[\\/])'+re.escape(Path(path).name)+'$' for path in files]
@@ -101,13 +123,16 @@ def measure(stage,files,project='unit',retry=False):
             env.update(E2E_EXPECT_WINDOWS_BASH='fallback')
     start=monotonic()
     try:
-        proc=sp.run(command,cwd=cwd,env=env,timeout=200 if project=='unit' else 360,stdout=sp.PIPE,stderr=sp.STDOUT)
+        proc=sp.run(command,cwd=cwd,env=env,timeout=200 if is_unit else 360,stdout=sp.PIPE,stderr=sp.STDOUT)
         item.update(exit=proc.returncode,cleanup=b'Timeout terminating' in proc.stdout)
-        doc=json.loads(result.read_bytes())
-        records=units(doc,files) if project=='unit' else scenario(doc,files,project)
+        if project=='node:test':
+            records=node_records(result,files)
+        else:
+            doc=json.loads(result.read_bytes())
+            records=units(doc,files) if is_unit else scenario(doc,files,project)
         item['records']=records
         if proc.returncode:
-            if project=='unit':
+            if is_unit:
                 red=any(v['state']=='failed' or any(c[3]=='failed' for c in v['cases']) for v in records.values())
             else:
                 red=any(c[1] in ('failed','timedOut') for v in records.values() for c in v)
@@ -117,19 +142,32 @@ def measure(stage,files,project='unit',retry=False):
     item['seconds']=round(monotonic()-start,3)
     save()
     print(stage,project,len(files),item.get('exit'),item.get('error',''),item['seconds'],flush=True)
-    if project=='unit' and 'error' in item and len(files)>1:
-        for f in files: measure(stage,[f],retry=True)
+    if is_unit and 'error' in item and len(files)>1:
+        for f in files: measure(stage,[f],project,retry=True)
 
 
 def run_units():
-    start=TASK['offset']
-    files=PLAN['unit'][start:start+12]
+    mode=TASK.get('mode','main')
+    if mode=='main':
+        start=TASK['offset']
+        files=PLAN['unit'][start:start+12]
+    else:
+        batch=json.loads((TMP/'decision/extras.json').read_bytes())
+        item,=[r for r in batch if all(r[k]==v for k,v in TASK.items())]
+        files=item['files']
     current=ls(PLAN['tree'])
-    for stage in 'ABC':
+    for stage in ('AB' if mode=='audit' else 'ABC'):
         checkout(stage)
-        group=[f for f in files if stage!='C' or f in current]
-        for pos in range(0,len(group),4):
-            measure(stage,group[pos:pos+4])
+        if mode=='tool' and stage=='B':
+            scripts=[p for p in PLAN['paths'] if p.startswith(('scripts/','.github/workflows/')) and not p.endswith('.test.mjs')]
+            if scripts:
+                git('restore','--source='+PLAN['tree'],'--staged','--worktree','--',*scripts)
+                git('diff','--quiet',PLAN['base'],'--',*files)
+                RESULT['stages'][stage]=git('write-tree').strip()
+        for project in ('unit','cli','cli-tui-dom','node:test'):
+            group=[f for f in files if (stage!='C' or f in current) and project in runner(f)]
+            for pos in range(0,len(group),4):
+                measure(stage,group[pos:pos+4],project)
 
 
 def run_e2e():
@@ -152,13 +190,13 @@ def run_e2e():
 if __name__=='__main__':
     start=monotonic()
     save()
-    if sys.argv[1]=='unit': run_units()
+    if sys.argv[1] in ('unit','extra'): run_units()
     else: run_e2e()
     RESULT['seconds']=round(monotonic()-start,3)
     save()
     with open(os.environ['GITHUB_STEP_SUMMARY'],'a',encoding='utf-8') as note:
         print(f"Historical #{PLAN['pr']} on {sys.platform}. Read-only comparison. Incomplete groups are unknown.",file=note)
         for g in RESULT['groups']:
-            state=Counter(c[3] if g['project']=='unit' else c[1] for x in g.get('records',{}).values()
-                          for c in (x['cases'] if g['project']=='unit' else x))
+            state=Counter(c[3] if g['project'] in ('unit','cli','cli-tui-dom','node:test') else c[1] for x in g.get('records',{}).values()
+                          for c in (x['cases'] if g['project'] in ('unit','cli','cli-tui-dom','node:test') else x))
             print('-',g['stage'],g['project'],dict(state),g.get('error',''),g.get('warning',''),g['seconds'],'s',file=note)

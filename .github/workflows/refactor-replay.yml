@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: matrix93-${{ github.event.pull_request.number }}
+  group: matrix93-followup-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
@@ -18,6 +18,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     outputs:
+      mode: ${{ steps.control.outputs.mode }}
+      extra: ${{ steps.control.outputs.extra }}
       units: ${{ steps.plan.outputs.units }}
       builds: ${{ steps.plan.outputs.builds }}
       native: ${{ steps.plan.outputs.native }}
@@ -37,16 +39,78 @@ jobs:
         id: plan
         working-directory: code
         run: python3 -B ../pilot/.github/refactor-observer/matrix.py "$RUNNER_TEMP/plan.json"
+      - name: Enumerate unmatched direct imports and alternate runners
+        id: control
+        working-directory: code
+        run: |
+          echo mode=audit >> "$GITHUB_OUTPUT"
+          python3 -B ../pilot/.github/refactor-observer/check_pool.py "$RUNNER_TEMP"
       - uses: actions/upload-artifact@v7
         with:
           name: matrix-plan
-          path: ${{ runner.temp }}/plan.json
+          path: |
+            ${{ runner.temp }}/plan.json
+            ${{ runner.temp }}/extras.json
+          retention-days: 7
+          if-no-files-found: error
+
+  extra:
+    needs: choose
+    if: ${{ !cancelled() && needs.choose.outputs.extra != '' }}
+    name: Control ${{ matrix.sample.pr }}-${{ matrix.sample.mode }}-${{ matrix.sample.offset }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        sample: ${{ fromJSON(needs.choose.outputs.extra) }}
+    env:
+      TASK: ${{ toJSON(matrix.sample) }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: pilot
+          persist-credentials: false
+          sparse-checkout: .github/refactor-observer
+      - uses: actions/checkout@v6
+        with:
+          path: code
+          ref: ${{ matrix.sample.tree }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: matrix-plan
+          path: ${{ runner.temp }}/decision
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.33.0
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: code/.nvmrc
+          cache: pnpm
+          cache-dependency-path: code/pnpm-lock.yaml
+      - name: Install locked dependencies
+        working-directory: code
+        run: pnpm install --frozen-lockfile
+        env:
+          KIMI_SKIP_DESKTOP_PTY_REBUILD: '1'
+      - name: Measure frozen groups
+        working-directory: code
+        run: python3 -B ../pilot/.github/refactor-observer/native.py extra
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: control-${{ matrix.sample.pr }}-${{ matrix.sample.mode }}-${{ matrix.sample.offset }}
+          path: ${{ runner.temp }}/observed.json
           retention-days: 7
           if-no-files-found: error
 
   build:
     needs: choose
-    if: needs.choose.outputs.builds != ''
+    if: needs.choose.outputs.mode == 'full' && needs.choose.outputs.builds != ''
     name: Build ${{ matrix.revision }}
     runs-on: ubuntu-latest
     continue-on-error: true
@@ -90,7 +154,7 @@ jobs:
 
   unit:
     needs: choose
-    if: ${{ !cancelled() && needs.choose.outputs.units != '' }}
+    if: ${{ !cancelled() && needs.choose.outputs.mode == 'full' && needs.choose.outputs.units != '' }}
     name: Observe unit ${{ matrix.sample.pr }}-${{ matrix.sample.offset }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -144,7 +208,7 @@ jobs:
 
   linux:
     needs: [choose, build]
-    if: ${{ !cancelled() && needs.choose.outputs.native != '' }}
+    if: ${{ !cancelled() && needs.choose.outputs.mode == 'full' && needs.choose.outputs.native != '' }}
     name: Observe linux ${{ matrix.sample.pr }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -217,7 +281,7 @@ jobs:
 
   windows:
     needs: [choose, build]
-    if: ${{ !cancelled() && needs.choose.outputs.native != '' }}
+    if: ${{ !cancelled() && needs.choose.outputs.mode == 'full' && needs.choose.outputs.native != '' }}
     name: Observe windows ${{ matrix.sample.pr }}
     runs-on: windows-latest
     timeout-minutes: 40
@@ -301,7 +365,7 @@ jobs:
 
   macos:
     needs: [choose, build]
-    if: ${{ !cancelled() && needs.choose.outputs.native != '' }}
+    if: ${{ !cancelled() && needs.choose.outputs.mode == 'full' && needs.choose.outputs.native != '' }}
     name: Observe macos ${{ matrix.sample.pr }}
     runs-on: macos-15
     timeout-minutes: 40
