@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: 21254ab36e92bd39a9386bfa4cfa0e72b8b01cc6
+          ref: 338ea0d611ecdbb54f1750db419578e68be74ca5
           persist-credentials: false
           path: policy
           sparse-checkout: scripts
@@ -82,6 +82,8 @@ jobs:
           }
           let i=0;
           for (const t of work.tests) if (!t.shard && !whole.has(t.source)) t.pair = ++i % 2 ? "before" : "after";
+          work.tests = work.tests.filter(t => t.runner === "macos-15");
+          if (work.tests.length !== 4) throw Error("Unexpected retry scope");
           save("sample",calibration);
           save("units-A",{units}); save("units-B",{units});
           save("work",work);save("receipts",{receipts:[],faults:["partial-calibration"]});
@@ -97,6 +99,6 @@ jobs:
     needs: prepare
     uses: ./.github/workflows/complete-receipts.yml
     with:
-      policy: 21254ab36e92bd39a9386bfa4cfa0e72b8b01cc6
+      policy: 338ea0d611ecdbb54f1750db419578e68be74ca5
       tests: ${{ needs.prepare.outputs.tests }}
       compile: '[]'

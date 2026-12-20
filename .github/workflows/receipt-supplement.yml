@@ -1,0 +1,97 @@
+name: Unscheduled Web and Desktop calibration
+
+on:
+  push:
+    branches: [kc-t/test-receipts-93]
+    paths: [.github/workflows/receipt-supplement.yml]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  prepare:
+    name: Bind recorded PR checkout and reuse original products
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    outputs:
+      tests: ${{ steps.plan.outputs.tests }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: 338ea0d611ecdbb54f1750db419578e68be74ca5
+          persist-credentials: false
+          path: policy
+          sparse-checkout: scripts
+      - uses: actions/checkout@v6
+        with:
+          ref: 550105685a40db6bac6d354abd85f997e436669b
+          persist-credentials: false
+          path: parent
+      - uses: actions/checkout@v6
+        with:
+          ref: 419b3cd861cf32a45e4fce14e0b47c349cb6bd86
+          fetch-depth: 2
+          persist-credentials: false
+          path: subject
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: parent/package.json
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: parent/.nvmrc
+          cache: pnpm
+          cache-dependency-path: parent/pnpm-lock.yaml
+      - name: Verify same event and products
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/50640608646" | jq -e '.head_sha=="bdd763306a71f3c3b7f1a784f626783122c7ae26" and .run_attempt==1 and .event=="pull_request"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/50641444699" | jq -e '.head_sha=="f767203d85b8898fc6a2859fa3b1ed53541aefda" and .run_attempt==1 and .event=="push"'
+          gh api "repos/$GITHUB_REPOSITORY/git/commits/f767203d85b8898fc6a2859fa3b1ed53541aefda" | jq -e --arg tree "$(git -C subject rev-parse 'HEAD^{tree}')" '.tree.sha==$tree'
+          for id in 17372416105 17372067632; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" | jq -e '.workflow_run.id==50641444699 and .expired==false'
+          done
+      - name: Enumerate parent tests
+        working-directory: parent
+        run: |
+          mkdir ../account
+          pnpm install --ignore-scripts --frozen-lockfile
+          node ../policy/scripts/test-infra/receipts/inventory.mjs ../account/parent.json
+      - name: Compare with frozen queue and schedule complete Linux Web and Desktop projects
+        id: plan
+        working-directory: subject
+        run: |
+          set -eu
+          echo '{"e2e":[],"source":{"completed":"2026-12-20T14:31:38Z","cutoff":"2026-12-20T14:57:58Z","reports":0,"run":50634888255,"status":"success"},"units":[]}' > ../previous.json
+          node ../policy/scripts/test-infra/receipts/queue.mjs 550105685a40db6bac6d354abd85f997e436669b bdd763306a71f3c3b7f1a784f626783122c7ae26 419b3cd861cf32a45e4fce14e0b47c349cb6bd86 ../account/parent.json ../account/queue.json ../previous.json
+          cd ..
+          node --input-type=module -e '
+          import { appendFileSync, writeFileSync } from "node:fs";
+          import { read } from "./policy/scripts/test-infra/receipts/inventory.mjs";
+          import { workers } from "./policy/scripts/test-infra/receipts/observe.mjs";
+          const index = read("account/parent.json"), queue = read("account/queue.json");
+          if (queue.digest !== "5e159dc231876fd148cf5efcfa1d2bbb838bf9a462482207f442080e1dfd6df7") throw Error("Changed inventory or decisions");
+          const save = (name, data) => writeFileSync("account/" + name + ".json", JSON.stringify(data));
+          const units = queue.units.filter(t => t.tier < 2 || t.project === "@moonshot-ai/app-client");
+          const reports = index.reports.filter(t => t.platform === "linux" && t.projects.some(p => ["web", "desktop"].includes(p)));
+          if (reports.length !== 9 || queue.freeze.length !== 1 || queue.freeze[0] !== "packages/app-client/test/pluginShelfLoading.test.ts") throw Error("Wrong replay inputs");
+          const work = workers([{stage:"A", units, reports:[]}, {stage:"B", units, reports}],queue,{B:50641444699});
+          save("units-A",{units}); save("units-B",{units});
+          save("work",work);save("receipts",{receipts:[],faults:["partial-calibration"]});
+          console.log(JSON.stringify(work.tests));
+          appendFileSync(process.env.GITHUB_OUTPUT,"tests=" + JSON.stringify(work.tests) + "\n");
+          '
+      - uses: actions/upload-artifact@v7
+        with:
+          name: old-tests-${{ github.run_attempt }}
+          path: account/
+          retention-days: 7
+  replay:
+    needs: prepare
+    uses: ./.github/workflows/complete-receipts.yml
+    with:
+      policy: 338ea0d611ecdbb54f1750db419578e68be74ca5
+      tests: ${{ needs.prepare.outputs.tests }}
+      compile: '[]'
