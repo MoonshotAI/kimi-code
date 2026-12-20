@@ -973,26 +973,39 @@ export function toAppEvent(wire: WireEvent): AppEvent {
       return { type: 'uiPreferencesChanged', revision: event.revision, changed: event.changed as Record<string, unknown> };
     }
 
-    case 'project.updated':
-      if (typeof w.project_id === 'string' && typeof w.area === 'string' && typeof w.updated_at === 'string') {
+    case 'project.updated': {
+      const event = wire as {
+        readonly project_id?: unknown;
+        readonly area?: unknown;
+        readonly updated_at?: unknown;
+      };
+      if (
+        typeof event.project_id === 'string' &&
+        typeof event.area === 'string' &&
+        typeof event.updated_at === 'string'
+      ) {
         return {
           type: 'projectUpdated',
-          projectId: w.project_id,
-          area: w.area as AppProjectChangeArea,
-          updatedAt: w.updated_at,
+          projectId: event.project_id,
+          area: event.area as AppProjectChangeArea,
+          updatedAt: event.updated_at,
         };
       }
       return { type: 'unknown', raw: wire };
+    }
 
-    case 'session.threads.updated':
-      if (typeof w.session_id === 'string' && Array.isArray(w.threads)) {
+    case 'session.threads.updated': {
+      const event = wire as { readonly session_id?: unknown; readonly threads?: unknown };
+      if (typeof event.session_id === 'string' && Array.isArray(event.threads)) {
+        const rawThreads = event.threads as WireProjectThread[];
         return {
           type: 'sessionThreadsUpdated',
-          sessionId: w.session_id,
-          threads: w.threads.map((thread: WireProjectThread) => toAppProjectThread(thread)),
+          sessionId: event.session_id,
+          threads: rawThreads.map((thread) => toAppProjectThread(thread)),
         };
       }
       return { type: 'unknown', raw: wire };
+    }
 
     default:
       return { type: 'unknown', raw: wire };

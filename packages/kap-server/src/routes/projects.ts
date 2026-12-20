@@ -1025,7 +1025,7 @@ function sendProjectError(
 
 function readMultipartField(field: unknown): string | undefined {
   if (field === undefined || field === null) return undefined;
-  const candidate = Array.isArray(field) ? field[0] : field;
+  const candidate: unknown = Array.isArray(field) ? (field as unknown[])[0] : field;
   if (
     candidate !== null &&
     typeof candidate === 'object' &&

@@ -107,7 +107,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
 
   async list(): Promise<readonly ProjectThreadRecord[]> {
     await this.ready;
-    return [...this.threadsById.values()].sort((a, b) => b.updatedAt - a.updatedAt);
+    return [...this.threadsById.values()].toSorted((a, b) => b.updatedAt - a.updatedAt);
   }
 
   async get(threadId: string): Promise<ProjectThreadRecord | undefined> {
@@ -608,14 +608,20 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   private async loadFromDisk(): Promise<void> {
     try {
       const raw = await readFile(this.threadsFilePath, 'utf8');
-      const parsed = JSON.parse(raw) as Partial<ThreadsFilePayload>;
+      const parsed = JSON.parse(raw) as { threads?: unknown };
       if (!Array.isArray(parsed.threads)) return;
-      for (const entry of parsed.threads) {
-        if (entry === null || typeof entry !== 'object') continue;
+      for (const rawEntry of parsed.threads as unknown[]) {
+        if (rawEntry === null || typeof rawEntry !== 'object') continue;
+        const entry = rawEntry as Partial<ProjectThreadRecord>;
         if (typeof entry.id !== 'string' || typeof entry.title !== 'string') continue;
+        const rawStatus = entry.status;
+        const status: ProjectThreadStatus =
+          rawStatus === 'working' || rawStatus === undefined ? 'idle' : rawStatus;
         const normalized: ProjectThreadRecord = {
-          ...entry,
-          status: entry.status === 'working' ? 'idle' : entry.status,
+          ...(entry as ProjectThreadRecord),
+          id: entry.id,
+          title: entry.title,
+          status,
           turnProgress: undefined,
         };
         this.threadsById.set(entry.id, normalized);

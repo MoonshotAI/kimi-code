@@ -478,14 +478,18 @@ describe('Project Beta Stage 2: Threads, Messaging & Interaction Bridge', () => 
       },
     });
 
-    await new Promise((r) => setTimeout(r, 15));
-    expect((await threads.get(t1.id))?.status).toBe('waiting_on_you');
+    await vi.waitFor(async () => {
+      expect((await threads.get(t1.id))?.status).toBe('waiting_on_you');
+    });
     expect(coordinator.submitted.length).toBe(0);
 
     coordinator.handle.accessor.get(IAgentPermissionModeService).setMode('auto');
-    await new Promise((r) => setTimeout(r, 15));
-    expect(coordinator.submitted.length).toBe(1);
-    const forwardedText = (coordinator.submitted[0]?.content[0] as { text: string }).text;
+    await vi.waitFor(() => {
+      expect(coordinator.submitted.length).toBe(1);
+    });
+    const firstSubmitted = coordinator.submitted[0];
+    expect(firstSubmitted).toBeDefined();
+    const forwardedText = (firstSubmitted!.content[0] as { text: string }).text;
     expect(forwardedText).toContain('question_shared_1');
     expect(forwardedText).toContain('[Recommended]');
 
@@ -501,8 +505,9 @@ describe('Project Beta Stage 2: Threads, Messaging & Interaction Bridge', () => 
     const answer = await pendingPromise;
     expect(answer).toEqual({ answers: { 'Which palette should we use?': 'Slate' } });
 
-    await new Promise((r) => setTimeout(r, 15));
-    expect((await threads.get(t1.id))?.status).toBe('idle');
+    await vi.waitFor(async () => {
+      expect((await threads.get(t1.id))?.status).toBe('idle');
+    });
 
     const alreadyRes = await resolveTool.execute({
       args: {
