@@ -5,7 +5,7 @@ import { normalizeToolName } from '../lib/normalizeToolName';
 
 function parseArg(arg: string): Record<string, unknown> | null {
   const s = arg.trim();
-  if (!s.startsWith('{')) return null;
+  if (!s.startsWith('{') || !s.endsWith('}')) return null;
   try {
     const v = JSON.parse(s);
     return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
