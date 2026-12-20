@@ -179,7 +179,9 @@ export class ThinkingComponent implements DomComponent {
   }
 
   setLayoutWidth(width: number): void {
-    this.shownWidth = Math.max(1, width);
+    const next = Math.max(1, width);
+    if (next === this.shownWidth) return;
+    this.shownWidth = next;
     this.syncTreeChildren();
   }
 

@@ -44,6 +44,7 @@ export class ShellRunComponent extends Container implements DomComponent {
   private disposed = false;
   private expanded = false;
   private runningHidesRows = false;
+  private layoutWidth = 76;
   private readonly startedAt = Date.now();
   private timer: ReturnType<typeof setInterval> | undefined;
 
@@ -82,7 +83,7 @@ export class ShellRunComponent extends Container implements DomComponent {
     if (this.running) return this.runningHidesRows;
     if (this.finalOutput.split('\n').length > SHELL_OUTPUT_PREVIEW_LINES + 1) return true;
     if (this.domElement?.isConnected === true && this.finishedOutput !== undefined) {
-      const width = this.domElement.getBoundingClientRect().width;
+      const width = this.domElement.getBoundingClientRect().width || this.layoutWidth;
       if (width > 0) return this.finishedOutput.wasTruncatedAt(width);
     }
     return this.finishedOutput?.wasTruncated() ?? false;
@@ -114,6 +115,13 @@ export class ShellRunComponent extends Container implements DomComponent {
     return this.domElement;
   }
 
+  setLayoutWidth(width: number): void {
+    const next = Math.max(1, width);
+    if (next === this.layoutWidth) return;
+    this.layoutWidth = next;
+    this.finishedOutput?.setLayoutWidth(next);
+  }
+
   setExpanded(expanded: boolean): void {
     if (this.disposed || this.expanded === expanded) return;
     this.expanded = expanded;
@@ -133,6 +141,7 @@ export class ShellRunComponent extends Container implements DomComponent {
         maxLines: SHELL_OUTPUT_PREVIEW_LINES,
         expandHint: true,
       });
+      next.setLayoutWidth(this.layoutWidth);
       this.finishedOutput = next;
       this.clear();
       this.addChild(next);

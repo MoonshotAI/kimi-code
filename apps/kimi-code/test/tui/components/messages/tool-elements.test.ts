@@ -94,13 +94,16 @@ function appState(): AppState {
   };
 }
 
-async function mount(height = HEIGHT): Promise<{ state: State; vt: VirtualTerminal; screen: TuiDomScreen }> {
+async function mount(
+  height = HEIGHT,
+  width = WIDTH,
+): Promise<{ state: State; vt: VirtualTerminal; screen: TuiDomScreen }> {
   const state = createTUIState({
     initialAppState: appState(),
     startup: { continueLast: false, yolo: false, auto: false, plan: false },
     tuiDom: true,
   });
-  const vt = new VirtualTerminal(WIDTH, height);
+  const vt = new VirtualTerminal(width, height);
   (state.ui as { terminal: Terminal }).terminal = vt;
   mountFooter(state);
   state.editorContainer.addChild(state.editor);
@@ -975,5 +978,252 @@ describe('native span links and group rows on the DOM host', () => {
     expect(tool.isExpanded()).toBe(true);
     expect(vi.mocked(openUrl).mock.calls).toHaveLength(1);
     screen.stop();
+  });
+
+  it('slices folded ShellRunComponent output to the real narrow layout width without leaking clipped wrapped tails into selection copy, and reslices across 120 -> 46 -> 120 resizes', async () => {
+    const token = (line: number, slot: string, fill: string): string =>
+      `L${String(line)}${slot}-${fill.repeat(25)}`;
+    const makeLines = (count: number): string =>
+      Array.from({ length: count }, (_, i) =>
+        `${token(i, 'A', 'x')} ${token(i, 'B', 'y')} ${token(i, 'C', 'z')}`,
+      ).join('\n');
+
+    const narrowOutput = makeLines(6);
+    const legacy42 = new ShellRunComponent(() => {});
+    legacy42.finish(narrowOutput, '', false);
+    const expectedNarrowPlain = legacy42.render(42).map((line) => stripAnsi(line).trimEnd());
+
+    const { state, vt, screen } = await mount(40, 46);
+    try {
+      const run = new ShellRunComponent(() => screen.requestRender());
+      state.transcriptContainer.addChild(run);
+      run.finish(narrowOutput, '', false);
+      addUser(state, 'u-after-run', 'after shell');
+      screen.renderNow();
+      await vt.flush();
+
+      const firstRow = rowOf(vt, 'L0A-');
+      const afterRow = rowOf(vt, 'after shell');
+      expect(firstRow).toBeGreaterThanOrEqual(0);
+      expect(afterRow).toBeGreaterThan(firstRow);
+      const copied = await drag(vt, [0, firstRow], [45, afterRow]);
+      expect(copied).not.toContain('L3B-');
+      expect(copied).not.toContain('L4A-');
+      expect(copied).toBe(
+        [
+          `${token(0, 'A', 'x')} ${token(0, 'B', 'y')} ${token(0, 'C', 'z')}`,
+          `${token(1, 'A', 'x')} ${token(1, 'B', 'y')} ${token(1, 'C', 'z')}`,
+          `${token(2, 'A', 'x')} ${token(2, 'B', 'y')} ${token(2, 'C', 'z')}`,
+          token(3, 'A', 'x'),
+          '',
+          'after shell',
+        ].join('\n'),
+      );
+      expect(rowOf(vt, '… (8 more lines, ctrl+o to expand)')).toBeGreaterThan(firstRow);
+      expect(expectedNarrowPlain.at(-1)).toContain('… (8 more lines, ctrl+o to expand)');
+
+      state.transcriptContainer.clear();
+      const longOutput = makeLines(14);
+      const resizable = new ShellRunComponent(() => screen.requestRender());
+      state.transcriptContainer.addChild(resizable);
+      resizable.finish(longOutput, '', false);
+      addUser(state, 'u-after-resize', 'after resize');
+
+      vt.resize(120, 40);
+      await vt.waitForRender();
+      expect(rowOf(vt, 'L9C-')).toBeGreaterThanOrEqual(0);
+      expect(rowOf(vt, '… (4 more lines, ctrl+o to expand)')).toBeGreaterThanOrEqual(0);
+
+      vt.resize(46, 40);
+      await vt.waitForRender();
+      expect(rowOf(vt, '… (32 more lines, ctrl+o to expand)')).toBeGreaterThanOrEqual(0);
+      const resizedCopy = await drag(vt, [0, rowOf(vt, 'L0A-')], [45, rowOf(vt, 'after resize')]);
+      expect(resizedCopy).not.toContain('L3B-');
+
+      resizable.invalidate();
+      screen.renderNow();
+      await vt.flush();
+      expect(rowOf(vt, '… (32 more lines, ctrl+o to expand)')).toBeGreaterThanOrEqual(0);
+
+      vt.resize(120, 40);
+      await vt.waitForRender();
+      expect(rowOf(vt, 'L9C-')).toBeGreaterThanOrEqual(0);
+      expect(rowOf(vt, '… (4 more lines, ctrl+o to expand)')).toBeGreaterThanOrEqual(0);
+
+      run.dispose();
+      resizable.dispose();
+    } finally {
+      screen.stop();
+    }
+  });
+
+  it('syncs ToolCallComponent error output, subagent windows, TranscriptRowComponent, and expanded TranscriptGroupComponent details across widths and ANSI SGR output', async () => {
+    const subTok = (tag: string, fill: string): string => `${tag}-${fill.repeat(24)}`;
+    const subText = [
+      `${subTok('S1A', 'a')} ${subTok('S1B', 'b')}`,
+      `${subTok('S2A', 'c')} ${subTok('S2B', 'd')} ${subTok('S2C', 'e')}`,
+    ].join('\n');
+
+    const errTok = (line: number, slot: string): string => `E${String(line)}${slot}-${'w'.repeat(23)}`;
+    const errOutput = Array.from({ length: 4 }, (_, i) =>
+      `${errTok(i, 'A')} ${errTok(i, 'B')} ${errTok(i, 'C')}`,
+    ).join('\n');
+
+    const { state, vt, screen } = await mount(44, 46);
+    try {
+      state.transcriptContainer.setPresentationOptions({
+        fullscreen: true,
+        toolCallDensity: 'balanced',
+        thinking: 'grouped',
+      });
+      addUser(state, 'u-sub', 'run subagent');
+
+      const agent = new ToolCallComponent(
+        { id: 'tc-sub-width', name: 'Agent', args: { description: 'inspect widths', subagent_type: 'explore' } },
+        undefined,
+        screen,
+      );
+      agent.onSubagentSpawned({ agentId: 'a-width', agentName: 'explore', runInBackground: false });
+      agent.appendSubagentText(subText, 'text');
+      state.transcriptContainer.addChild(agent);
+      addUser(state, 'u-after-sub', 'after subagent');
+      screen.renderNow();
+      await vt.flush();
+
+      const joined46 = screenRows(vt).join('\n');
+      expect(joined46).not.toContain('S2A-');
+      expect(joined46).toContain('S2B-');
+      expect(joined46).toContain('S2C-');
+      const subCopied = await drag(vt, [0, rowOf(vt, 'S2B-')], [45, rowOf(vt, 'after subagent')]);
+      expect(subCopied).not.toContain('S2A-');
+      expect(subCopied).toContain('S2B-');
+      expect(subCopied).toContain('S2C-');
+
+      vt.resize(120, 44);
+      await vt.waitForRender();
+      const joined120 = screenRows(vt).join('\n');
+      expect(joined120).toContain('S1A-');
+      expect(joined120).toContain('S2C-');
+
+      vt.resize(46, 44);
+      await vt.waitForRender();
+      expect(screenRows(vt).join('\n')).not.toContain('S2A-');
+      expect(screenRows(vt).join('\n')).toContain('S2B-');
+      expect(screenRows(vt).join('\n')).toContain('S2C-');
+
+      state.transcriptContainer.clear();
+      state.transcriptContainer.setPresentationOptions({
+        fullscreen: true,
+        toolCallDensity: 'ungrouped',
+        thinking: 'ungrouped',
+      });
+      const bashErr = new ToolCallComponent(
+        { id: 'tc-bash-err', name: 'Bash', args: { command: 'false' } },
+        { tool_call_id: 'tc-bash-err', output: errOutput, is_error: true },
+        undefined,
+        '/work',
+      );
+      state.transcriptContainer.addChild(bashErr);
+      addUser(state, 'u-after-err', 'after error');
+      screen.renderNow();
+      await vt.flush();
+
+      const errHint46 = rowOf(vt, '… (9 more lines, ctrl+o to expand)');
+      expect(errHint46).toBeGreaterThanOrEqual(0);
+      const errCopy46 = await drag(vt, [0, rowOf(vt, 'E0A-')], [45, rowOf(vt, 'after error')]);
+      expect(errCopy46).toContain(errTok(0, 'C'));
+      expect(errCopy46).not.toContain('E1A-');
+
+      vt.resize(120, 44);
+      await vt.waitForRender();
+      expect(rowOf(vt, 'E3C-')).toBeGreaterThanOrEqual(0);
+      expect(rowOf(vt, 'more lines')).toBe(-1);
+
+      vt.resize(46, 44);
+      await vt.waitForRender();
+      expect(rowOf(vt, '… (9 more lines, ctrl+o to expand)')).toBeGreaterThanOrEqual(0);
+
+      state.transcriptContainer.clear();
+      state.transcriptContainer.setPresentationOptions({
+        fullscreen: true,
+        toolCallDensity: 'compact',
+        thinking: 'grouped',
+      });
+      addUser(state, 'u-grp', 'grouped subagent');
+      const readOk = new ToolCallComponent(
+        { id: 'g-ok', name: 'Read', args: { path: '/work/a.ts' } },
+        { tool_call_id: 'g-ok', output: 'const a = 1;', is_error: false },
+        undefined,
+        '/work',
+      );
+      const groupedAgent = new ToolCallComponent(
+        { id: 'g-sub', name: 'Agent', args: { description: 'check detail width' } },
+        { tool_call_id: 'g-sub', output: 'done', is_error: false },
+        undefined,
+        '/work',
+      );
+      groupedAgent.onSubagentSpawned({ agentId: 'a-grp', agentName: 'explore', runInBackground: false });
+      groupedAgent.appendSubagentText(subText, 'text');
+      groupedAgent.onSubagentCompleted({ resultSummary: subText });
+      state.transcriptContainer.addChild(readOk);
+      state.transcriptContainer.addChild(groupedAgent);
+      addUser(state, 'u-after-grp', 'after group');
+      screen.renderNow();
+      await vt.flush();
+
+      await click(vt, rowOf(vt, 'Read 1 file'));
+      await click(vt, rowOf(vt, 'Agent check detail width'));
+      expect(screenRows(vt).join('\n')).not.toContain('S2A-');
+      expect(screenRows(vt).join('\n')).toContain('S2B-');
+      expect(screenRows(vt).join('\n')).toContain('S2C-');
+      const groupCopy46 = await drag(vt, [0, rowOf(vt, 'S2B-')], [45, rowOf(vt, 'after group')]);
+      expect(groupCopy46).not.toContain('S2A-');
+      expect(groupCopy46).toContain('S2C-');
+
+      vt.resize(120, 44);
+      await vt.waitForRender();
+      expect(screenRows(vt).join('\n')).toContain('S1A-');
+      expect(screenRows(vt).join('\n')).toContain('S2C-');
+
+      state.transcriptContainer.clear();
+      state.transcriptContainer.setPresentationOptions({
+        fullscreen: true,
+        toolCallDensity: 'ungrouped',
+        thinking: 'ungrouped',
+      });
+      const ansiShort = Array.from({ length: 3 }, (_, line) =>
+        Array.from({ length: 4 }, (__, word) => `\u001B[38;2;255;120;40mW${String(line)}${String(word)}\u001B[39m`).join(' '),
+      ).join('\n');
+      const shortAnsiComp = new TruncatedOutputComponent(ansiShort, {
+        expanded: false,
+        isError: false,
+        maxLines: 4,
+      });
+      expect(shortAnsiComp.wasTruncatedAt(80)).toBe(false);
+
+      const ansiLong = Array.from({ length: 7 }, (_, line) =>
+        `\u001B[38;2;80;200;120mA${String(line)}-head\u001B[39m \u001B[1;33mA${String(line)}-tail\u001B[22;39m`,
+      ).join('\n');
+      const longAnsiComp = new TruncatedOutputComponent(ansiLong, {
+        expanded: false,
+        isError: false,
+        maxLines: 4,
+      });
+      state.transcriptContainer.addChild(shortAnsiComp);
+      state.transcriptContainer.addChild(longAnsiComp);
+      vt.resize(80, 44);
+      await vt.waitForRender();
+
+      const ansiScreen = screenRows(vt).join('\n');
+      expect(ansiScreen).toContain('W23');
+      expect(ansiScreen).toContain('A3-tail');
+      expect(ansiScreen).not.toContain('A4-head');
+      expect(ansiScreen).toContain('… (3 more lines, ctrl+o to expand)');
+      expect(ansiScreen).not.toContain('[38;2');
+
+      agent.dispose();
+    } finally {
+      screen.stop();
+    }
   });
 });

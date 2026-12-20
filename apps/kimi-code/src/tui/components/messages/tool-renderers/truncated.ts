@@ -1,8 +1,7 @@
-import { Text, truncateToWidth, visibleWidth, type Component } from '@moonshot-ai/pi-tui';
+import { Text, truncateToWidth, wrapTextWithAnsi } from '@moonshot-ai/pi-tui';
 import {
   Box,
-  DOM_ELEMENT,
-  renderElementToAnsiLines,
+  Span,
   spansFromAnsi,
   TextBlock,
   themeColor,
@@ -14,11 +13,9 @@ import { isRenderCacheEnabled } from '#/tui/utils/render-cache';
 
 import { bindPointerLook, POINTER_BACKGROUNDS } from '../truncated-header-line';
 import { outcomeRows } from './outcome';
-import type { CloneableDomComponent, ResultRenderer } from './types';
-import { PREVIEW_LINES } from './types';
+import { PREVIEW_LINES, WidthAwareDomBox, type ResultRenderer } from './types';
 
 const DEFAULT_INDENT = 2;
-const DEFAULT_DOM_WIDTH = 76;
 
 export function trimTrailingEmptyLines(lines: string[]): string[] {
   let end = lines.length;
@@ -63,7 +60,85 @@ export function buildExpandHintRow(indent: number, hintText: string, interactive
   return hintBox;
 }
 
-export class TruncatedOutputComponent implements Component, CloneableDomComponent {
+interface ParsedContent {
+  readonly plain: string;
+  readonly nodes: readonly (Span | string)[] | undefined;
+  readonly hardLines: readonly { readonly start: number; readonly end: number }[];
+}
+
+function splitPlainHardLines(
+  plain: string,
+): readonly { readonly start: number; readonly end: number }[] {
+  const lines: { readonly start: number; readonly end: number }[] = [];
+  const pattern = /\r\n|\r|\n/g;
+  let start = 0;
+  for (let match = pattern.exec(plain); match !== null; match = pattern.exec(plain)) {
+    lines.push({ start, end: match.index });
+    start = match.index + match[0].length;
+  }
+  lines.push({ start, end: plain.length });
+  return lines;
+}
+
+function rowBoundaryInHardLine(
+  line: string,
+  wrapped: readonly string[],
+  targetRow: number,
+  edge: 'start' | 'end',
+): number {
+  let cursor = 0;
+  for (let r = 0; r <= targetRow; r++) {
+    const row = wrapped[r] ?? '';
+    if (row.length === 0) {
+      if (r === targetRow) return cursor;
+      continue;
+    }
+    if (r > 0) {
+      while (cursor < line.length && /^\s$/.test(line[cursor]!)) cursor++;
+    }
+    if (r === targetRow && edge === 'start') return cursor;
+    for (let ri = 0; ri < row.length && cursor < line.length; ) {
+      if (line[cursor] === '\t' && row.startsWith('   ', ri)) {
+        cursor += 1;
+        ri += 3;
+      } else {
+        cursor += 1;
+        ri += 1;
+      }
+    }
+    if (r === targetRow && edge === 'end') return cursor;
+  }
+  return cursor;
+}
+
+function sliceInlineNodes(
+  nodes: readonly (Span | string)[],
+  start: number,
+  end: number,
+): (Span | string)[] {
+  const sliced: (Span | string)[] = [];
+  let offset = 0;
+  for (const node of nodes) {
+    const text = typeof node === 'string' ? node : node.textContent;
+    const nodeStart = offset;
+    const nodeEnd = offset + text.length;
+    offset = nodeEnd;
+    if (nodeEnd <= start || nodeStart >= end) continue;
+    const piece = text.slice(Math.max(0, start - nodeStart), Math.min(text.length, end - nodeStart));
+    if (piece.length === 0) continue;
+    if (typeof node === 'string') {
+      sliced.push(piece);
+    } else {
+      const copy = new Span(piece);
+      Object.assign(copy.style, node.style);
+      if (node.href !== undefined) copy.href = node.href;
+      sliced.push(copy);
+    }
+  }
+  return sliced;
+}
+
+export class TruncatedOutputComponent extends WidthAwareDomBox {
   private textComponent: Text;
   private readonly cleaned: string;
   private readonly isError: boolean;
@@ -76,7 +151,7 @@ export class TruncatedOutputComponent implements Component, CloneableDomComponen
   private truncatedAtLastRender = false;
   private renderCache: { width: number; source: readonly string[]; lines: string[] } | undefined;
   private measuredRowsCache: { contentWidth: number; rows: number } | undefined;
-  private domElement: Box | undefined;
+  private parsedCache: ParsedContent | undefined;
 
   constructor(
     output: string,
@@ -90,6 +165,7 @@ export class TruncatedOutputComponent implements Component, CloneableDomComponen
       color?: keyof ColorPalette;
     },
   ) {
+    super();
     this.expanded = options.expanded;
     this.maxLines = options.maxLines ?? PREVIEW_LINES;
     this.indent = options.indent ?? DEFAULT_INDENT;
@@ -107,13 +183,11 @@ export class TruncatedOutputComponent implements Component, CloneableDomComponen
     );
   }
 
-  invalidate(): void {
+  protected override onInvalidate(): void {
     this.renderCache = undefined;
     this.measuredRowsCache = undefined;
+    this.parsedCache = undefined;
     this.textComponent.invalidate();
-    if (this.domElement !== undefined) {
-      this.populateDomBox(this.domElement, this.domElement.getBoundingClientRect().width || DEFAULT_DOM_WIDTH);
-    }
   }
 
   private renderHint(width: number, hint: string): string {
@@ -130,27 +204,34 @@ export class TruncatedOutputComponent implements Component, CloneableDomComponen
     return this.measureVisualRows(width) > this.maxLines + 1;
   }
 
-  [DOM_ELEMENT](): Box {
-    if (this.domElement === undefined) {
-      this.domElement = this.createDomElement();
+  private getParsedContent(): ParsedContent {
+    if (this.parsedCache !== undefined) return this.parsedCache;
+    const tone: keyof ColorPalette = this.isError ? 'error' : this.successColor;
+    if (this.cleaned.includes('\u001B')) {
+      const nodes = spansFromAnsi(currentTheme.fg(tone, this.cleaned));
+      const plain = nodes.map((node) => (typeof node === 'string' ? node : node.textContent)).join('');
+      this.parsedCache = { plain, nodes, hardLines: splitPlainHardLines(plain) };
+    } else {
+      this.parsedCache = {
+        plain: this.cleaned,
+        nodes: undefined,
+        hardLines: splitPlainHardLines(this.cleaned),
+      };
     }
-    return this.domElement;
+    return this.parsedCache;
   }
 
-  createDomElement(width: number = DEFAULT_DOM_WIDTH): Box {
-    const box = new Box();
-    this.populateDomBox(box, width);
-    return box;
-  }
-
-  private buildContentBlock(source: string = this.cleaned): TextBlock {
+  private buildContentBlock(range?: readonly [start: number, end: number]): TextBlock {
+    const parsed = this.getParsedContent();
+    const start = range?.[0] ?? 0;
+    const end = range?.[1] ?? parsed.plain.length;
     const block = new TextBlock();
     const tone: keyof ColorPalette = this.isError ? 'error' : this.successColor;
-    if (source.includes('\u001B')) {
-      block.append(...spansFromAnsi(currentTheme.fg(tone, source)));
+    if (parsed.nodes !== undefined) {
+      block.append(...sliceInlineNodes(parsed.nodes, start, end));
     } else {
       block.style.color = themeColor(tone);
-      block.textContent = source;
+      block.textContent = parsed.plain.slice(start, end);
     }
     return block;
   }
@@ -162,69 +243,44 @@ export class TruncatedOutputComponent implements Component, CloneableDomComponen
   }
 
   private measureVisualRows(width: number): number {
-    if (this.cleaned.trim().length === 0) return 0;
+    const parsed = this.getParsedContent();
+    if (parsed.plain.trim().length === 0) return 0;
     const contentWidth = this.contentWidthAt(width);
     if (this.measuredRowsCache?.contentWidth === contentWidth) {
       return this.measuredRowsCache.rows;
     }
-    const probe = new TextBlock(this.cleaned);
-    const rows = renderElementToAnsiLines(probe, contentWidth).length;
+    const rows = wrapTextWithAnsi(parsed.plain.replaceAll('\t', '   '), contentWidth).length;
     this.measuredRowsCache = { contentWidth, rows };
     return rows;
   }
 
-  private sliceVisibleSource(width: number): string {
+  private sliceVisibleRange(width: number): readonly [start: number, end: number] {
+    const { plain, hardLines } = this.getParsedContent();
     const contentWidth = this.contentWidthAt(width);
-    const hardLines = this.cleaned.split('\n');
-    if (
-      !this.cleaned.includes('\u001B') &&
-      hardLines.every((line) => visibleWidth(line.replaceAll('\t', '   ')) <= contentWidth)
-    ) {
-      return (
-        this.tail
-          ? hardLines.slice(hardLines.length - this.maxLines)
-          : hardLines.slice(0, this.maxLines)
-      ).join('\n');
-    }
-
-    const rowsOf = (slice: string): number =>
-      slice.length === 0 ? 0 : renderElementToAnsiLines(new TextBlock(slice), contentWidth).length;
-
-    if (!this.tail) {
-      let low = 1;
-      let high = this.cleaned.length;
-      let best = 1;
-      while (low <= high) {
-        const mid = (low + high) >>> 1;
-        if (rowsOf(this.cleaned.slice(0, mid)) <= this.maxLines) {
-          best = mid;
-          low = mid + 1;
-        } else {
-          high = mid - 1;
-        }
+    let usedRows = 0;
+    for (let step = 0; step < hardLines.length; step++) {
+      const index = this.tail ? hardLines.length - 1 - step : step;
+      const { start, end } = hardLines[index]!;
+      const line = plain.slice(start, end);
+      const wrapped = wrapTextWithAnsi(line.replaceAll('\t', '   '), contentWidth);
+      if (usedRows + wrapped.length < this.maxLines) {
+        usedRows += wrapped.length;
+        continue;
       }
-      if (this.cleaned[best - 1] === '\n') best = Math.max(1, best - 1);
-      return this.cleaned.slice(0, best);
-    }
-
-    let low = 0;
-    let high = Math.max(0, this.cleaned.length - 1);
-    let best = high;
-    while (low <= high) {
-      const mid = (low + high) >>> 1;
-      if (rowsOf(this.cleaned.slice(mid)) <= this.maxLines) {
-        best = mid;
-        high = mid - 1;
-      } else {
-        low = mid + 1;
+      if (usedRows + wrapped.length === this.maxLines) {
+        return this.tail ? [start, plain.length] : [0, end];
       }
+      const keepRows = this.maxLines - usedRows;
+      return this.tail
+        ? [start + rowBoundaryInHardLine(line, wrapped, wrapped.length - keepRows, 'start'), plain.length]
+        : [0, start + rowBoundaryInHardLine(line, wrapped, keepRows - 1, 'end')];
     }
-    if (this.cleaned[best] === '\n') best = Math.min(this.cleaned.length, best + 1);
-    return this.cleaned.slice(best);
+    return [0, plain.length];
   }
 
-  private populateDomBox(box: Box, width: number): void {
-    if (this.cleaned.trim().length === 0) {
+  protected override populateDomBox(box: Box, width: number): void {
+    const parsed = this.getParsedContent();
+    if (parsed.plain.trim().length === 0) {
       this.truncatedAtLastRender = false;
       box.replaceChildren();
       return;
@@ -246,13 +302,15 @@ export class TruncatedOutputComponent implements Component, CloneableDomComponen
       return;
     }
     const remaining = totalRows - this.maxLines;
+    const range = this.sliceVisibleRange(width);
     const clipBox = new Box();
     Object.assign(clipBox.style, {
       paddingLeft: this.indent,
       paddingRight: this.indent,
+      minHeight: range[0] === range[1] ? 1 : undefined,
       maxHeight: this.maxLines,
     });
-    clipBox.append(this.buildContentBlock(this.sliceVisibleSource(width)));
+    clipBox.append(this.buildContentBlock(range));
 
     if (this.tail) {
       const hintRow = buildExpandHintRow(

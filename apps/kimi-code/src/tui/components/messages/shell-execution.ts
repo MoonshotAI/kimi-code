@@ -25,6 +25,8 @@ export class ShellExecutionComponent extends Container implements CloneableDomCo
   private readonly options: ShellExecutionOptions;
   private outputComponent: TruncatedOutputComponent | undefined;
   private domElement: Box | undefined;
+  private cardLayoutWidth = 76;
+  private detailLayoutWidth = 76;
   private renderCache:
     | { width: number; lines: string[]; childRefs: Component[]; childLines: (readonly string[])[] }
     | undefined;
@@ -62,6 +64,20 @@ export class ShellExecutionComponent extends Container implements CloneableDomCo
     const box = new Box();
     this.populateDomBox(box, true);
     return box;
+  }
+
+  setLayoutWidth(width: number): void {
+    const next = Math.max(1, width);
+    if (next === this.cardLayoutWidth) return;
+    this.cardLayoutWidth = next;
+    this.outputComponent?.setLayoutWidth(next);
+  }
+
+  setDetailLayoutWidth(width: number): void {
+    const next = Math.max(1, width);
+    if (next === this.detailLayoutWidth) return;
+    this.detailLayoutWidth = next;
+    this.outputComponent?.setDetailLayoutWidth(next);
   }
 
   private populateDomBox(box: Box, cloneOutput: boolean): void {

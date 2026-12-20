@@ -56,6 +56,7 @@ import { appendStreamingArgsPreview } from '#/tui/utils/event-payload';
 import { isDetachableForegroundToolCall } from '#/tui/utils/foreground-task';
 import { createMarkdownOptions } from '#/tui/utils/markdown-options';
 import { notifyResultState } from '#/tui/utils/notify-result';
+import { hasDetailLayoutWidth, hasLayoutWidth } from '#/tui/utils/component-capabilities';
 import { isExperimentalFlagEnabled } from '#/tui/commands/experimental-flags';
 import { decodeMcpToolName } from '#/tui/utils/mcp-tool-name';
 import { isRenderCacheEnabled } from '#/tui/utils/render-cache';
@@ -92,6 +93,7 @@ import {
   isSpilledToolOutput,
   styledToolSpan,
   ToolTextComponent,
+  WidthAwareDomBox,
   type CloneableDomComponent,
 } from './tool-renderers/types';
 import { isGenericToolResult, pickResultRenderer } from './tool-renderers/registry';
@@ -550,7 +552,7 @@ function lastNonEmptyLine(text: string): string | undefined {
   return undefined;
 }
 
-class PrefixedWrappedLine extends CloneableDomBox {
+class PrefixedWrappedLine extends WidthAwareDomBox {
   private renderCache: { width: number; lines: string[] } | undefined;
 
   constructor(
@@ -567,14 +569,13 @@ class PrefixedWrappedLine extends CloneableDomBox {
     this.renderCache = undefined;
   }
 
-  protected override populateDomBox(box: Box): void {
+  protected override populateDomBox(box: Box, boxWidth: number): void {
     const prefixWidth = Math.max(
       visibleWidth(this.firstPrefix),
       visibleWidth(this.continuationPrefix),
     );
-    const boxWidth = box.getBoundingClientRect().width || 76;
     const contentWidth = Math.max(1, boxWidth - prefixWidth);
-    const wrapped = wrapTextWithAnsi(this.text, contentWidth);
+    const wrapped = wrapTextWithAnsi(this.text.replaceAll('\t', '   '), contentWidth);
     const tail =
       this.tailLines !== undefined && wrapped.length > this.tailLines
         ? wrapped.slice(wrapped.length - this.tailLines)
@@ -1128,6 +1129,8 @@ export class ToolCallComponent extends Container implements DomComponent {
   private domElement: Box | undefined;
   private domBodyBox: Box | undefined;
   private domRowDetail: Box | undefined;
+  private cardLayoutWidth = 80;
+  private detailLayoutWidth = 80;
   private headerLook: PointerLook | undefined;
 
   private subagentAgentId: string | undefined;
@@ -1191,6 +1194,7 @@ export class ToolCallComponent extends Container implements DomComponent {
     this.buildLiveOutputBlock();
     this.buildContent();
     this.buildSubagentBlock();
+    this.syncChildrenLayoutWidths();
     this.syncStreamingProgressTimer();
     this.syncSubagentElapsedTimer();
   }
@@ -1326,6 +1330,36 @@ export class ToolCallComponent extends Container implements DomComponent {
     return this.domRowDetail;
   }
 
+  setLayoutWidth(width: number): void {
+    const next = Math.max(1, width);
+    if (next === this.cardLayoutWidth) return;
+    this.cardLayoutWidth = next;
+    for (let index = CARD_PREAMBLE_CHILDREN; index < this.children.length; index++) {
+      const child = this.children[index];
+      if (hasLayoutWidth(child)) child.setLayoutWidth(next);
+    }
+    this.syncHeaderPointerLook();
+  }
+
+  setDetailLayoutWidth(width: number): void {
+    const next = Math.max(1, width);
+    if (next === this.detailLayoutWidth) return;
+    this.detailLayoutWidth = next;
+    for (let index = CARD_PREAMBLE_CHILDREN; index < this.children.length; index++) {
+      const child = this.children[index];
+      if (hasDetailLayoutWidth(child)) child.setDetailLayoutWidth(next);
+    }
+    this.syncHeaderPointerLook();
+  }
+
+  private syncChildrenLayoutWidths(): void {
+    for (let index = CARD_PREAMBLE_CHILDREN; index < this.children.length; index++) {
+      const child = this.children[index];
+      if (hasLayoutWidth(child)) child.setLayoutWidth(this.cardLayoutWidth);
+      if (hasDetailLayoutWidth(child)) child.setDetailLayoutWidth(this.detailLayoutWidth);
+    }
+  }
+
   private syncDomContainers(): void {
     this.syncDomCardBody();
     this.syncDomRowDetail();
@@ -1371,9 +1405,9 @@ export class ToolCallComponent extends Container implements DomComponent {
     if (this.hiddenContent || this.truncatedAtLastRender) return true;
     const domWidth =
       this.domElement?.isConnected === true
-        ? this.domElement.getBoundingClientRect().width
+        ? this.domElement.getBoundingClientRect().width || this.cardLayoutWidth
         : this.domRowDetail?.isConnected === true
-          ? this.domRowDetail.getBoundingClientRect().width
+          ? this.domRowDetail.getBoundingClientRect().width || this.detailLayoutWidth
           : 0;
     return domWidth > 0 ? this.computeTruncatedAtWidth(domWidth) : false;
   }
@@ -2329,6 +2363,7 @@ export class ToolCallComponent extends Container implements DomComponent {
     this.buildLiveOutputBlock();
     this.buildContent();
     this.buildSubagentBlock();
+    this.syncChildrenLayoutWidths();
     this.syncDomContainers();
     this.syncHeaderPointerLook();
   }
@@ -2346,6 +2381,7 @@ export class ToolCallComponent extends Container implements DomComponent {
     this.buildLiveOutputBlock();
     this.buildContent();
     this.buildSubagentBlock();
+    this.syncChildrenLayoutWidths();
     this.syncDomContainers();
     this.syncHeaderPointerLook();
   }

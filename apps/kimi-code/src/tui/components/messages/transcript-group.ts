@@ -27,6 +27,7 @@ import type { ColorPalette } from '#/tui/theme/colors';
 import { mixColors } from '#/tui/theme/color-mix';
 import type { PointerLook } from '#/tui/theme/theme';
 import {
+  hasDetailLayoutWidth,
   hasRowDetail,
   hasStatusMarker,
   isExpandable,
@@ -264,6 +265,13 @@ export class TranscriptGroupComponent implements DomComponent {
     return box;
   }
 
+  setLayoutWidth(width: number): void {
+    const next = Math.max(1, width);
+    if (next === this.lastWidth && !this.model.expanded) return;
+    this.lastWidth = next;
+    if (this.model.expanded) this.syncElement(next);
+  }
+
   syncElement(width: number = this.lastWidth): void {
     const box = this.element;
     if (box === undefined) return;
@@ -444,6 +452,9 @@ export class TranscriptGroupComponent implements DomComponent {
         slot.look = undefined;
       }
       if (spec.open) {
+        if (hasDetailLayoutWidth(spec.item.display)) {
+          spec.item.display.setDetailLayoutWidth(spec.columns);
+        }
         if (spec.item.display instanceof ThinkingComponent) {
           applyBranchGuideStyle(slot.detailWrapper, branch, borderColor, { middlePad: 3, indentPad: 4, barePad: 2 });
           setBoxChildren(slot.detailWrapper, [spec.item.display.rowDetailElement()]);
@@ -1003,6 +1014,7 @@ interface RowFrame {
 export class TranscriptRowComponent implements DomComponent {
   private frame: RowFrame | undefined;
   private lastElementStatus: string | undefined;
+  private lastWidth = 80;
   private frameRequest: number | undefined;
   private disposed = false;
 
@@ -1023,8 +1035,20 @@ export class TranscriptRowComponent implements DomComponent {
   setItem(item: LogicalTranscriptItem, timeline: TimelineReader): void {
     this.item = item;
     this.timeline = timeline;
+    if (hasDetailLayoutWidth(item.display)) {
+      item.display.setDetailLayoutWidth(this.lastWidth);
+    }
     this.syncFrames();
     if (this.element !== undefined) this.syncElement();
+  }
+
+  setLayoutWidth(width: number): void {
+    const next = Math.max(1, width);
+    if (next === this.lastWidth) return;
+    this.lastWidth = next;
+    if (hasDetailLayoutWidth(this.item.display)) {
+      this.item.display.setDetailLayoutWidth(next);
+    }
   }
 
   invalidate(): void {
@@ -1086,6 +1110,9 @@ export class TranscriptRowComponent implements DomComponent {
 
     const children: Element[] = [this.rowBox!];
     if (shown && hasRowDetailElement(display)) {
+      if (hasDetailLayoutWidth(display)) {
+        display.setDetailLayoutWidth(this.lastWidth);
+      }
       children.push(display.rowDetailElement());
     }
     setBoxChildren(box, children);

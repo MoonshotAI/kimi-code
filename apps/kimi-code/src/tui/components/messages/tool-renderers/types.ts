@@ -13,6 +13,7 @@ import {
 import { RESULT_PREVIEW_LINES } from '#/tui/constant/rendering';
 import { currentTheme } from '#/tui/theme';
 import type { ToolCallBlockData, ToolResultBlockData } from '#/tui/types';
+import { hasLayoutWidth } from '#/tui/utils/component-capabilities';
 
 export interface RendererContext {
   readonly expanded: boolean;
@@ -77,6 +78,10 @@ export class CardOnly implements Component, DomComponent {
     }
     return this.element;
   }
+
+  setLayoutWidth(width: number): void {
+    if (hasLayoutWidth(this.inner)) this.inner.setLayoutWidth(width);
+  }
 }
 
 export interface ToolTextDomSpec {
@@ -115,6 +120,83 @@ export abstract class CloneableDomBox implements Component, CloneableDomComponen
   protected onInvalidate(): void {}
 
   protected abstract populateDomBox(box: Box): void;
+}
+
+export abstract class WidthAwareDomBox implements Component, CloneableDomComponent {
+  private domElement: Box | undefined;
+  private cardLayoutWidth = 76;
+  private renderedCardWidth = 0;
+  private detailLayoutWidth = 76;
+  private readonly detailBoxes: { readonly box: Box; width: number }[] = [];
+
+  abstract render(width: number): readonly string[];
+
+  invalidate(): void {
+    this.onInvalidate();
+    if (this.domElement !== undefined) {
+      const width = this.domElement.getBoundingClientRect().width || this.cardLayoutWidth;
+      this.renderedCardWidth = width;
+      this.populateDomBox(this.domElement, width);
+    }
+    for (const entry of this.detailBoxes) {
+      const width = entry.box.getBoundingClientRect().width || this.detailLayoutWidth;
+      entry.width = width;
+      this.populateDomBox(entry.box, width);
+    }
+  }
+
+  setLayoutWidth(width: number): void {
+    const next = Math.max(1, width);
+    if (
+      next === this.cardLayoutWidth &&
+      (this.domElement === undefined || this.renderedCardWidth === next)
+    ) {
+      return;
+    }
+    this.cardLayoutWidth = next;
+    if (this.domElement !== undefined && this.renderedCardWidth !== next) {
+      this.renderedCardWidth = next;
+      this.populateDomBox(this.domElement, next);
+    }
+  }
+
+  setDetailLayoutWidth(width: number): void {
+    const next = Math.max(1, width);
+    if (next === this.detailLayoutWidth && this.detailBoxes.every((entry) => entry.width === next)) {
+      return;
+    }
+    this.detailLayoutWidth = next;
+    for (const entry of this.detailBoxes) {
+      if (entry.width !== next) {
+        entry.width = next;
+        this.populateDomBox(entry.box, next);
+      }
+    }
+  }
+
+  [DOM_ELEMENT](): Box {
+    if (this.domElement === undefined) {
+      const box = new Box();
+      this.renderedCardWidth = this.cardLayoutWidth;
+      this.populateDomBox(box, this.cardLayoutWidth);
+      this.domElement = box;
+    }
+    return this.domElement;
+  }
+
+  createDomElement(width?: number): Box {
+    const targetWidth = Math.max(1, width ?? this.detailLayoutWidth);
+    const box = new Box();
+    this.populateDomBox(box, targetWidth);
+    if (width === undefined) {
+      this.detailBoxes.push({ box, width: targetWidth });
+    }
+    return box;
+  }
+
+  protected onInvalidate(): void {}
+
+  protected abstract populateDomBox(box: Box, width: number): void;
 }
 
 export interface ToolCardFrame {
