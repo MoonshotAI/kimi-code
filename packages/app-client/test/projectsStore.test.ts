@@ -74,8 +74,9 @@ describe('projectsStore and thread references', () => {
       .mockResolvedValueOnce(SAMPLE_DETAIL)
       .mockResolvedValueOnce({ ...SAMPLE_DETAIL, instructions: 'Updated instructions' });
     const listProjects = vi.fn().mockResolvedValue([SAMPLE_SUMMARY]);
+    const listSessionThreads = vi.fn().mockResolvedValue([SAMPLE_THREAD, SAMPLE_THREAD_WAITING]);
 
-    initClientApi(createFakeKimiWebApi({ listProjects, getProject }));
+    initClientApi(createFakeKimiWebApi({ listProjects, getProject, listSessionThreads }));
 
     await projectsStore().loadProjects();
     await projectsStore().loadProject('proj_1');
@@ -86,7 +87,7 @@ describe('projectsStore and thread references', () => {
       handleProjectPushEvent({
         type: 'projectUpdated',
         projectId: 'proj_1',
-        area: 'instructions',
+        areas: ['instructions'],
         updatedAt: '2026-01-01T02:00:00.000Z',
       }),
     ).toBe(true);
@@ -98,16 +99,18 @@ describe('projectsStore and thread references', () => {
       handleProjectPushEvent({
         type: 'sessionThreadsUpdated',
         sessionId: 'sess_1',
-        threads: [SAMPLE_THREAD, SAMPLE_THREAD_WAITING],
+        threadId: 'thread_fe',
       }),
     ).toBe(true);
-    expect(projectsStore().threadsFor('sess_1')).toHaveLength(2);
+    await vi.waitFor(() => {
+      expect(projectsStore().threadsFor('sess_1')).toHaveLength(2);
+    });
 
     expect(
       handleProjectPushEvent({
         type: 'projectUpdated',
         projectId: 'proj_1',
-        area: 'deleted',
+        areas: ['deleted'],
         updatedAt: '2026-01-01T03:00:00.000Z',
       }),
     ).toBe(true);

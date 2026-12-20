@@ -976,32 +976,48 @@ export function toAppEvent(wire: WireEvent): AppEvent {
     case 'project.updated': {
       const event = wire as {
         readonly project_id?: unknown;
+        readonly areas?: unknown;
         readonly area?: unknown;
+        readonly created_at?: unknown;
         readonly updated_at?: unknown;
       };
-      if (
-        typeof event.project_id === 'string' &&
-        typeof event.area === 'string' &&
-        typeof event.updated_at === 'string'
-      ) {
+      const areas = Array.isArray(event.areas)
+        ? (event.areas.filter((item): item is string => typeof item === 'string') as AppProjectChangeArea[])
+        : typeof event.area === 'string'
+          ? [event.area as AppProjectChangeArea]
+          : undefined;
+      if (typeof event.project_id === 'string' && areas !== undefined) {
+        const updatedAt =
+          typeof event.updated_at === 'string'
+            ? event.updated_at
+            : typeof event.created_at === 'string'
+              ? event.created_at
+              : undefined;
         return {
           type: 'projectUpdated',
           projectId: event.project_id,
-          area: event.area as AppProjectChangeArea,
-          updatedAt: event.updated_at,
+          areas,
+          ...(updatedAt === undefined ? {} : { updatedAt }),
         };
       }
       return { type: 'unknown', raw: wire };
     }
 
     case 'session.threads.updated': {
-      const event = wire as { readonly session_id?: unknown; readonly threads?: unknown };
-      if (typeof event.session_id === 'string' && Array.isArray(event.threads)) {
-        const rawThreads = event.threads as WireProjectThread[];
+      const event = wire as {
+        readonly session_id?: unknown;
+        readonly thread_id?: unknown;
+        readonly threads?: unknown;
+      };
+      if (typeof event.session_id === 'string') {
+        const rawThreads = Array.isArray(event.threads)
+          ? (event.threads as WireProjectThread[]).map((thread) => toAppProjectThread(thread))
+          : undefined;
         return {
           type: 'sessionThreadsUpdated',
           sessionId: event.session_id,
-          threads: rawThreads.map((thread) => toAppProjectThread(thread)),
+          ...(typeof event.thread_id === 'string' ? { threadId: event.thread_id } : {}),
+          ...(rawThreads === undefined ? {} : { threads: rawThreads }),
         };
       }
       return { type: 'unknown', raw: wire };

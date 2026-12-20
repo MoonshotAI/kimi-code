@@ -35,8 +35,11 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
   const threadsLoadingBySession = ref<Record<string, boolean>>({});
 
   let listRefreshInFlight: Promise<AppProjectSummary[]> | null = null;
+  let listDirty = false;
   const detailInFlight = new Map<string, Promise<AppProjectDetail | null>>();
+  const detailDirty = new Set<string>();
   const threadsInFlight = new Map<string, Promise<AppProjectThread[]>>();
+  const threadsDirty = new Set<string>();
 
   function upsertSummary(summary: AppProjectSummary): void {
     const idx = projects.value.findIndex((item) => item.id === summary.id);
@@ -66,7 +69,10 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
   }
 
   async function loadProjects(options?: { background?: boolean }): Promise<AppProjectSummary[]> {
-    if (listRefreshInFlight !== null) return listRefreshInFlight;
+    if (listRefreshInFlight !== null) {
+      listDirty = true;
+      return listRefreshInFlight;
+    }
     if (!options?.background) listLoading.value = true;
     const task = getClientApi()
       .listProjects({ background: options?.background })
@@ -78,6 +84,10 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
       .finally(() => {
         listLoading.value = false;
         if (listRefreshInFlight === task) listRefreshInFlight = null;
+        if (listDirty) {
+          listDirty = false;
+          void loadProjects({ background: true });
+        }
       });
     listRefreshInFlight = task;
     return task;
@@ -88,7 +98,10 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     options?: { background?: boolean },
   ): Promise<AppProjectDetail | null> {
     const pending = detailInFlight.get(projectId);
-    if (pending !== undefined) return pending;
+    if (pending !== undefined) {
+      detailDirty.add(projectId);
+      return pending;
+    }
     if (!options?.background) {
       detailLoadingById.value = { ...detailLoadingById.value, [projectId]: true };
     }
@@ -104,6 +117,9 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
         delete next[projectId];
         detailLoadingById.value = next;
         if (detailInFlight.get(projectId) === task) detailInFlight.delete(projectId);
+        if (detailDirty.delete(projectId)) {
+          void loadProject(projectId, { background: true });
+        }
       });
     detailInFlight.set(projectId, task);
     return task;
@@ -250,7 +266,10 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     options?: { background?: boolean },
   ): Promise<AppProjectThread[]> {
     const pending = threadsInFlight.get(sessionId);
-    if (pending !== undefined) return pending;
+    if (pending !== undefined) {
+      threadsDirty.add(sessionId);
+      return pending;
+    }
     if (!options?.background) {
       threadsLoadingBySession.value = { ...threadsLoadingBySession.value, [sessionId]: true };
     }
@@ -266,6 +285,9 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
         delete next[sessionId];
         threadsLoadingBySession.value = next;
         if (threadsInFlight.get(sessionId) === task) threadsInFlight.delete(sessionId);
+        if (threadsDirty.delete(sessionId)) {
+          void loadSessionThreads(sessionId, { background: true });
+        }
       });
     threadsInFlight.set(sessionId, task);
     return task;
@@ -321,8 +343,8 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     await getClientApi().cancelSession(sessionId, { agentId: threadId });
   }
 
-  function applyProjectUpdated(projectId: string, area: AppProjectChangeArea): void {
-    if (area === 'deleted') {
+  function applyProjectUpdated(projectId: string, areas: readonly AppProjectChangeArea[]): void {
+    if (areas.includes('deleted')) {
       removeProjectLocal(projectId);
       return;
     }
@@ -351,8 +373,11 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     threadsBySession.value = {};
     threadsLoadingBySession.value = {};
     listRefreshInFlight = null;
+    listDirty = false;
     detailInFlight.clear();
+    detailDirty.clear();
     threadsInFlight.clear();
+    threadsDirty.clear();
   }
 
   return {
@@ -401,11 +426,15 @@ export function projectsStore() {
 
 export function handleProjectPushEvent(event: AppEvent): boolean {
   if (event.type === 'projectUpdated') {
-    projectsStore().applyProjectUpdated(event.projectId, event.area);
+    projectsStore().applyProjectUpdated(event.projectId, event.areas);
     return true;
   }
   if (event.type === 'sessionThreadsUpdated') {
-    projectsStore().setSessionThreads(event.sessionId, event.threads);
+    if (event.threads !== undefined) {
+      projectsStore().setSessionThreads(event.sessionId, event.threads);
+    } else {
+      void projectsStore().loadSessionThreads(event.sessionId, { background: true });
+    }
     return true;
   }
   return false;

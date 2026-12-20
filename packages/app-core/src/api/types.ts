@@ -925,8 +925,8 @@ export type AppEvent =
   | { type: 'capabilityChanged'; capabilityId: string; install: AppCapabilityInstallProgress }
   | { type: 'hostsChanged'; hosts: AppHost[] }
   | { type: 'uiPreferencesChanged'; revision: number; changed: Record<string, unknown> }
-  | { type: 'projectUpdated'; projectId: string; area: AppProjectChangeArea; updatedAt: string }
-  | { type: 'sessionThreadsUpdated'; sessionId: string; threads: AppProjectThread[] }
+  | { type: 'projectUpdated'; projectId: string; areas: AppProjectChangeArea[]; updatedAt?: string }
+  | { type: 'sessionThreadsUpdated'; sessionId: string; threadId?: string; threads?: AppProjectThread[] }
   | {
       type: 'modelCatalogChanged';
       changed: { providerId: string; providerName: string; added: number; removed: number }[];

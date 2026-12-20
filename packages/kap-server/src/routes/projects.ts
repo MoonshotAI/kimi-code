@@ -26,6 +26,7 @@ import {
 import { errEnvelope, okEnvelope } from '../envelope';
 import { buildContentDisposition } from '../lib/contentDisposition';
 import { requestClientKind } from '../lib/requestClientKind';
+import { creationMainAgentBinding } from './sessionAgentConfig';
 import {
   defineRoute,
   type DeleteRouteHost,
@@ -627,9 +628,11 @@ export function registerProjectsRoutes(app: ProjectsRouteHost, core: Scope): voi
         const paths = store.pathsOf(project.id);
         const workDir = req.body.workspace_root ?? project.workspacePath ?? paths.rootDir;
         const clientKind = requestClientKind(core, req);
+        const mainAgentBinding = await creationMainAgentBinding(core, {});
         const handle = await core.accessor.get(ISessionManager).create({
           workDir,
           environmentId: LOCAL_ENVIRONMENT_ID,
+          mainAgentBinding,
           kimiProjectId: project.id,
           ensureMainAgent: true,
           clientKind,
