@@ -56,15 +56,15 @@ jobs:
         run: pnpm -C apps/kimi-code run smoke
       - name: Pack the CLI, install it outside the repository and globally, and smoke test the installed copies
         run: node scripts/release-smoke/cli.mjs --work "$RUNNER_TEMP/kimi-cli" --global
-      - name: Check default npm 12 installs on PRs touching the CLI installer or its checks
+      - name: Verify the documented npm 12 install and check the raw command on installer PRs
         if: github.event_name == 'pull_request'
-        continue-on-error: true
         timeout-minutes: 4
         shell: bash
         run: |
           set -euo pipefail
           changed=$(git diff --name-only --no-renames HEAD^ HEAD -- apps/kimi-code/scripts/postinstall{.mjs,/} \
-            apps/kimi-code/src/cli/sub/doctor{,-path}.ts \
+            apps/kimi-code/src/cli/sub/doctor{,-path}.ts apps/kimi-code/src/cli/update/{npm-install,preflight,source}.ts \
+            apps/kimi-code/README.md docs/{en,zh}/guides/{getting-started,migration}.md \
             scripts/release-smoke/{cli.mjs,install-path.mjs,install-path.test.mjs,observe-npm.sh} .github/workflows/release-artifacts.yml)
           if [[ -n "$changed" ]]; then bash scripts/release-smoke/observe-npm.sh; fi
       - name: Test automatic reconnect on the built CLI

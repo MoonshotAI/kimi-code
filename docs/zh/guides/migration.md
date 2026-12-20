@@ -15,17 +15,15 @@ Kimi Code CLI 已完成重大版本升级，底层从 Python/uv 迁移至 Node.j
 
 ## 如何迁移
 
-如果已经在 macOS 或 Linux 上用 npm 安装了 Kimi Code CLI，迁移前先[确认 `kimi` 启动的是新版](./getting-started.md#检查-npm-安装的命令)。
-
-如果要在 Bash 或 Zsh 中一次完成安装并从 Python 版切换到新版，运行以下命令。即使 npm 跳过安装脚本，新版也会检查排在前面的 Python 启动器，在能够安全切换时将它保存为 `kimi-legacy`。这一步不会迁移配置和会话。
+在 macOS 或 Linux 上使用 npm 的用户，可以在 Bash 或 Zsh 里复制整个命令块来安装或升级。命令会跳过本次 npm 安装脚本，在安装完成后检查终端里的 `kimi`。如果只有一个用户级 Python 启动器挡在新版前面，且备份名可用，就将它保留为 `kimi-legacy` 并切换到新版。遇到冲突时请看[命令检查说明](./getting-started.md#检查-npm-安装的命令)。
 
 ```sh
-npm install -g @moonshot-ai/kimi-code &&
-  "$(npm prefix -g)/bin/kimi" doctor path --fix &&
+npm install -g @moonshot-ai/kimi-code --ignore-scripts &&
+  hash -r && node "$(npm root -g)/@moonshot-ai/kimi-code/dist/main.mjs" doctor path --fix "$(command -v kimi)" &&
   hash -r && kimi --version
 ```
 
-迁移有两种方式。
+切换启动器不会改动配置和会话。迁移数据有两种方式。
 
 装好 kimi-code 之后**第一次运行 `kimi`** 时，它会自动检测 `~/.kimi/` 下是否存在 kimi-cli 的数据。一旦检测到，就会弹出迁移提示，你可以选择立即迁移、稍后再说，或不再提示。
 
@@ -44,7 +42,7 @@ kimi migrate
 **不会被迁移的内容**：OAuth 登录凭证和 MCP 服务的授权都不会被复制，迁移后需要在 kimi-code 里重新执行 `/login` 和重新授权 MCP 服务。`config.toml` 中的旧版 [`[experimental]`](../configuration/config-files.md#experimental) 实验开关与 kimi-cli 的插件也不会被迁移；迁移后可在 `~/.kimi-code/config.toml` 中或通过 `/lab` 重新配置实验功能。
 
 ::: tip 提示
-迁移**不会改动或删除** `~/.kimi/` 下的任何旧数据。kimi-cli 仍可照常使用，两者互不影响。迁移也可以重复运行，已经迁移过的会话不会被重复导入。
+迁移**不会改动或删除** `~/.kimi/` 下的任何旧数据。保留旧启动器不会恢复已停用的 Python 版功能。迁移也可以重复运行，已经迁移过的会话不会被重复导入。
 :::
 
 迁移完成后，从 kimi-cli 导入的会话会带上 `[imported]` 标记，方便你与新建的会话区分。

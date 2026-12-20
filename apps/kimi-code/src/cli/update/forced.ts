@@ -13,6 +13,7 @@ import {
   canAutoInstall,
   installCommandFor,
   installUpdate,
+  NpmActivationError,
   renderInstallSuccessMessage,
   renderManualUpdateMessage,
 } from './preflight';
@@ -176,7 +177,9 @@ export async function runForcedUpgradePreflight(
       stdout.write(renderInstallSuccessMessage(plan));
       return 'exit';
     } catch (error) {
-      lastError = `Failed to install ${NPM_PACKAGE_NAME}@${plan.target.version}: ${errorMessage(error)}`;
+      lastError = error instanceof NpmActivationError
+        ? `${error.message}\n${error.hint}`
+        : `Failed to install ${NPM_PACKAGE_NAME}@${plan.target.version}: ${errorMessage(error)}`;
       transition('error', attempt, 'download', 'install_failed');
     }
   }

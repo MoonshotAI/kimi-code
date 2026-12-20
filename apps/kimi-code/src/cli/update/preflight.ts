@@ -9,12 +9,14 @@ import {
   nativeInstallCommandUnix,
   nativeInstallCommandWin,
 } from '#/constant/app';
+import { npmInstallArgs, npmInstallCommand } from '../../../scripts/postinstall/reach.mjs';
 import { loadTuiConfig } from '#/tui/config';
 import { resolveCommandPath } from '#/utils/process/resolve-command';
 
 import { readUpdateCache } from './cache';
 import { tryAcquireUpdateInstallLock } from './install-lock';
 import { emptyUpdateInstallState, readUpdateInstallState, writeUpdateInstallState } from './install-state';
+import { activateNpmUpdate } from './npm-install';
 import {
   CHANGELOG_URL,
   promptForInstallChoice,
@@ -89,8 +91,9 @@ export function installCommandFor(
     return `${CLI_COMMAND_NAME} update --yes`;
   }
   switch (source) {
+    case 'unsupported':
     case 'npm-global':
-      return `npm install -g ${NPM_PACKAGE_NAME}@${version}`;
+      return npmInstallCommand(`${NPM_PACKAGE_NAME}@${version}`, platform);
     case 'pnpm-global':
       return `pnpm add -g ${NPM_PACKAGE_NAME}@${version}`;
     case 'yarn-global':
@@ -101,8 +104,6 @@ export function installCommandFor(
       return 'brew upgrade kimi-code';
     case 'native':
       return platform === 'win32' ? nativeInstallCommandWin() : nativeInstallCommandUnix();
-    case 'unsupported':
-      return `npm install -g ${NPM_PACKAGE_NAME}@${version}`;
   }
 }
 
@@ -134,7 +135,7 @@ export function spawnForSource(
 ): SpawnCommand {
   switch (source) {
     case 'npm-global':
-      return { cmd: withCmdSuffix('npm', platform), args: ['install', '-g', `${NPM_PACKAGE_NAME}@${version}`] };
+      return { cmd: withCmdSuffix('npm', platform), args: npmInstallArgs(`${NPM_PACKAGE_NAME}@${version}`, platform) };
     case 'pnpm-global':
       return { cmd: withCmdSuffix('pnpm', platform), args: ['add', '-g', `${NPM_PACKAGE_NAME}@${version}`] };
     case 'yarn-global':
@@ -571,6 +572,17 @@ async function promptInstall(
   return promptForInstallChoice(options);
 }
 
+export class NpmActivationError extends Error {
+  constructor(readonly hint: string) {
+    super('npm finished but the new kimi command is not ready.');
+  }
+}
+
+export function installFailureMessage(version: string, error: unknown): string {
+  if (error instanceof NpmActivationError) return `${error.message}\n${error.hint}`;
+  return `failed to install ${NPM_PACKAGE_NAME}@${version}: ${formatErrorMessage(error)}`;
+}
+
 export async function installUpdate(
   source: InstallSource,
   plan: ActionableUpdatePlan,
@@ -597,6 +609,14 @@ export async function installUpdate(
       reject(new Error(`update install exited with ${detail}`));
     });
   });
+  if (source === 'npm-global' && platform !== 'win32') {
+    try {
+      const notice = activateNpmUpdate(plan.target.version);
+      if (notice) process.stderr.write(notice + '\n');
+    } catch (error) {
+      throw new NpmActivationError(formatErrorMessage(error));
+    }
+  }
 }
 
 async function startBackgroundInstall(
@@ -709,7 +729,16 @@ async function startBackgroundInstall(
       windowsHide: platform === 'win32' ? true : undefined,
     });
     child.once('error', () => { finish(false); });
-    child.once('exit', (code) => { finish(code === 0); });
+    child.once('exit', (code) => {
+      if (settled || code !== 0) return finish(false);
+      try {
+        if (source === 'npm-global' && platform !== 'win32') activateNpmUpdate(target.version);
+        finish(true);
+      } catch (error) {
+        logUpdateWarn(logger, 'could not activate the npm update', { error: formatErrorMessage(error) });
+        finish(false);
+      }
+    });
     child.unref();
   } finally {
     await lock.release().catch(() => {});
@@ -917,10 +946,7 @@ export async function runUpdatePreflight(
       stdout.write(renderInstallSuccessMessage(plan));
       return 'exit';
     } catch (error) {
-      stderr.write(
-        `warning: failed to install ${NPM_PACKAGE_NAME}@${plan.target.version}: ` +
-          `${formatErrorMessage(error)}\n`,
-      );
+      stderr.write(`warning: ${installFailureMessage(plan.target.version, error)}\n`);
       return 'continue';
     }
   } catch {

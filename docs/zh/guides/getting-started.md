@@ -44,9 +44,17 @@ irm https://code.kimi.com/kimi-code/install.ps1 | iex
 node --version
 ```
 
+在 macOS 或 Linux 的 Bash 或 Zsh 中，复制整个 npm 命令块。安装后会自动检查终端运行的是哪一个 `kimi`。如果用户工具目录里的旧 Python 启动器挡在新版前面，命令会先将它保留为 `kimi-legacy`，再切换到新版并显示版本号。`--ignore-scripts` 只跳过这次安装的脚本，让新版在安装完成后检查并切换命令，不改动 npm 设置。
+
 ::: code-group
 
-```sh [npm]
+```sh [npm (Bash / Zsh)]
+npm install -g @moonshot-ai/kimi-code --ignore-scripts &&
+  hash -r && node "$(npm root -g)/@moonshot-ai/kimi-code/dist/main.mjs" doctor path --fix "$(command -v kimi)" &&
+  hash -r && kimi --version
+```
+
+```powershell [npm (PowerShell)]
 npm install -g @moonshot-ai/kimi-code
 ```
 
@@ -58,19 +66,15 @@ pnpm add -g @moonshot-ai/kimi-code
 
 #### 检查 npm 安装的命令
 
-在 macOS 和 Linux 上，npm 可能跳过安装脚本。如果以前用过 Python 版，输入 `kimi` 可能仍会启动旧版。直接从 npm 的安装目录启动新版，运行 [PATH 检查](../reference/kimi-command.md#kimi-doctor)。
+如果终端仍然指向其他程序，或旧版属于项目虚拟环境，安装检查会说明原因并给出直接启动新版的命令。它不会覆盖已有的备份。可以先退出虚拟环境，或用 `type -a kimi` 检查别名和函数，再重新运行上面的命令块。
+
+如果你之前只运行了 `npm install -g`，也可以从 npm 安装目录直接执行[只读检查](../reference/kimi-command.md#kimi-doctor)。
 
 ```sh
 "$(npm prefix -g)/bin/kimi" doctor path
 ```
 
-如果检查结果提示可以用 `--fix`，你可以把旧版 Python 启动器保留为 `kimi-legacy`，让 `kimi` 启动新版。在 Bash 或 Zsh 中运行以下命令，切换后清除终端记住的旧路径并核对版本。
-
-```sh
-"$(npm prefix -g)/bin/kimi" doctor path --fix && hash -r && kimi --version
-```
-
-如果想保留两个命令的位置，可以直接运行 `"$(npm prefix -g)/bin/kimi"`。还没有 `doctor path` 的早期版本也适用。
+如果安装的早期版本没有 `doctor path`，可以直接运行 `"$(npm prefix -g)/bin/kimi"`。
 
 ## 第一次启动
 
@@ -172,11 +176,19 @@ kimi --version
 
 **升级**：运行 `kimi upgrade`，CLI 会检查最新版本并展示更新选项。选择 `Install update now` 后根据当前安装来源执行升级；也可以直接用包管理器：
 
-```sh
+::: code-group
+
+```sh [npm (Bash / Zsh)]
+npm install -g @moonshot-ai/kimi-code@latest --ignore-scripts &&
+  hash -r && node "$(npm root -g)/@moonshot-ai/kimi-code/dist/main.mjs" doctor path --fix "$(command -v kimi)" &&
+  hash -r && kimi --version
+```
+
+```powershell [npm (PowerShell)]
 npm install -g @moonshot-ai/kimi-code@latest
 ```
 
-在 macOS 和 Linux 上，升级后请再次[检查 npm 安装的命令](#检查-npm-安装的命令)。
+:::
 
 **卸载**：脚本安装的用户删除 `kimi` 可执行文件即可；npm 安装的用户：
 

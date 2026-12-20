@@ -1,7 +1,9 @@
 import { execFile } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
+
+import { globalPackageDirs } from '../../../scripts/postinstall/reach.mjs';
 
 import { getHostPackageRoot } from '#/cli/version';
 import { resolveCommandPath } from '#/utils/process/resolve-command';
@@ -103,19 +105,6 @@ function normalizeResolvedPath(filePath: string, platform: NodeJS.Platform): str
   return platform === 'win32' ? resolvedPath.toLowerCase() : resolvedPath;
 }
 
-function candidateGlobalPackageDirs(
-  globalPrefix: string,
-  platform: NodeJS.Platform,
-): readonly string[] {
-  if (platform === 'win32') {
-    return [join(globalPrefix, 'node_modules', NPM_PACKAGE_NAME)];
-  }
-  return [
-    join(globalPrefix, 'lib', 'node_modules', NPM_PACKAGE_NAME),
-    join(globalPrefix, 'node_modules', NPM_PACKAGE_NAME),
-  ];
-}
-
 export function classifyInstallSource(
   packageRoot: string,
   globalPrefix: string,
@@ -124,7 +113,7 @@ export function classifyInstallSource(
   const normalizedPackageRoot = normalizePathForComparison(packageRoot, platform);
   if (normalizedPackageRoot === null) return 'unsupported';
 
-  for (const candidate of candidateGlobalPackageDirs(globalPrefix, platform)) {
+  for (const candidate of globalPackageDirs(globalPrefix, NPM_PACKAGE_NAME, platform)) {
     if (normalizePathForComparison(candidate, platform) === normalizedPackageRoot) {
       return 'npm-global';
     }

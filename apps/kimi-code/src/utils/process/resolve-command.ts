@@ -22,7 +22,7 @@ function candidateNames(command: string, extensions: readonly string[]): readonl
   return extensions.map((ext) => command + ext);
 }
 
-export function isExecutableFile(candidate: string, platform: NodeJS.Platform): boolean {
+function isExecutableFile(candidate: string, platform: NodeJS.Platform): boolean {
   try {
     if (!statSync(candidate).isFile()) return false;
     if (platform !== 'win32') accessSync(candidate, constants.X_OK);

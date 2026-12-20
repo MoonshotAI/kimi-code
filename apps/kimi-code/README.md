@@ -36,7 +36,17 @@ kimi --version
 
 If you prefer npm, use Node.js 22.19.0 or later:
 
+In Bash or Zsh on macOS or Linux, copy the whole block. It checks which `kimi` your terminal runs and preserves a blocking user-wide Python launcher as `kimi-legacy` before switching. If the switch is unsafe, it stops with a command to run the new CLI directly.
+
 ```sh
+npm install -g @moonshot-ai/kimi-code --ignore-scripts &&
+  hash -r && node "$(npm root -g)/@moonshot-ai/kimi-code/dist/main.mjs" doctor path --fix "$(command -v kimi)" &&
+  hash -r && kimi --version
+```
+
+In PowerShell, use the npm global install command.
+
+```powershell
 npm install -g @moonshot-ai/kimi-code
 ```
 
@@ -45,14 +55,6 @@ Or with pnpm:
 ```sh
 pnpm add -g @moonshot-ai/kimi-code
 ```
-
-On macOS and Linux, npm can skip installation scripts, leaving the old Python command first on `PATH`. After a global npm install or upgrade, check which `kimi` runs by starting the new CLI directly.
-
-```sh
-"$(npm prefix -g)/bin/kimi" doctor path
-```
-
-If the check offers `--fix`, [switch to the new CLI](https://moonshotai.github.io/kimi-code/en/guides/getting-started#check-the-npm-command) and keep the Python launcher as `kimi-legacy`.
 
 For upgrade and uninstall instructions, see the [Getting Started guide](https://moonshotai.github.io/kimi-code/en/guides/getting-started).
 

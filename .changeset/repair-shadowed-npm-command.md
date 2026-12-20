@@ -2,4 +2,4 @@
 "@moonshot-ai/kimi-code": patch
 ---
 
-On macOS and Linux, run `"$(npm prefix -g)/bin/kimi" doctor path --fix` if `kimi` still starts the old Python CLI after a global npm install.
+The documented npm install and upgrade commands for macOS and Linux now switch `kimi` to the new CLI when safe, keeping one user-wide Python launcher as `kimi-legacy` and leaving other commands untouched.

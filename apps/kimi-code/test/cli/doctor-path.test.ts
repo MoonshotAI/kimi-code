@@ -2,9 +2,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpat
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { checkKimiPath } from '#/cli/sub/doctor-path';
+import { activateNpmUpdate } from '#/cli/update/npm-install';
 
 const python = '#!/usr/bin/python3\nimport sys\nfrom kimi_cli.__main__ import main\nif __name__ == "__main__":\n    sys.exit(main())\n';
 
@@ -19,6 +20,7 @@ describe.skipIf(process.platform === 'win32')('kimi doctor path', () => {
     root = realpathSync(mkdtempSync(join(tmpdir(), 'kimi path 测-')));
     const uv = join(root, 'uv');
     const bin = join(root, 'bin');
+    vi.stubEnv('UV_TOOL_BIN_DIR', uv);
     mkdirSync(uv);
     mkdirSync(bin);
     old = join(uv, 'kimi');
@@ -45,6 +47,35 @@ describe.skipIf(process.platform === 'win32')('kimi doctor path', () => {
     expect(readFileSync(backup, 'utf8')).toBe(python);
     await expect(checkKimiPath(entry, path, true)).resolves.toContain(entry);
     expect(readlinkSync(backup)).toBe('../python-launcher');
+  });
+
+  it('stops for a shell alias or function instead of trusting the PATH scan', async () => {
+    writeFileSync(old, python, { mode: 0o755 });
+    for (const resolution of ['kimi', 'alias kimi=other', '', entry]) {
+      await expect(checkKimiPath(entry, path, true, resolution)).rejects.toThrow('aliases and functions');
+    }
+    expect(readFileSync(old, 'utf8')).toBe(python);
+    expect(existsSync(backup)).toBe(false);
+  });
+
+  it('preserves a uv launcher with a space in the interpreter path', async () => {
+    const launcher = python.replace('#!/usr/bin/python3', `#!/bin/sh\n'''exec' '/my tools/venv/bin/python' "$0" "$@"\n' '''`);
+    writeFileSync(old, launcher, { mode: 0o755 });
+    await expect(checkKimiPath(entry, path, true, old)).resolves.toContain(entry);
+    expect(readFileSync(backup, 'utf8')).toBe(launcher);
+    expect(existsSync(old)).toBe(false);
+  });
+
+  it('checks the actual package version before a foreground or background upgrade switches the command', () => {
+    const pkg = join(root, 'lib', 'node_modules', '@moonshot-ai', 'kimi-code');
+    writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: '@moonshot-ai/kimi-code', version: '2.10.1' }));
+    writeFileSync(old, python, { mode: 0o755 });
+    vi.stubEnv('PATH', path);
+    expect(() => activateNpmUpdate('2.10.2', pkg)).toThrow('2.10.2');
+    expect(existsSync(old)).toBe(true);
+    expect(activateNpmUpdate('2.10.1', pkg)).toContain(backup);
+    expect(existsSync(old)).toBe(false);
+    expect(activateNpmUpdate('2.10.1', pkg)).toBeUndefined();
   });
 
   it('preserves a standalone Python launcher using the earlier console entry point', async () => {

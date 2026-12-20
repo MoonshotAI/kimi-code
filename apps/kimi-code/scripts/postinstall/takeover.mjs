@@ -1,98 +1,88 @@
-import { findFirstResolvableKimi } from './reach.mjs';
-import {
-  classifyShim,
-  deleteShim,
-  detectLegacyShims,
-  renameInPlace,
-} from './migrate.mjs';
+import { lstatSync, realpathSync } from 'node:fs';
+import { dirname, isAbsolute, join } from 'node:path';
 
-export async function planTakeover(ownRoot, detectionPath, reachabilityPath, platform) {
-  const detections = await detectLegacyShims(ownRoot, detectionPath, platform);
-  if (detections.length === 0) return { kind: /** @type {const} */ ('noop') };
+import { isPythonLauncher, isUserBin, preserveLauncher, readShimHead, renameTargetFor } from './migrate.mjs';
+import { commandLocation, firstCommand, globalPackageDirs } from './reach.mjs';
 
-  const classifications = await Promise.all(
-    detections.map(async (detection) => {
-      const c = await classifyShim(detection.shimPath, platform);
-      return { ...c, detection };
-    }),
-  );
-
-  const actionable = classifications.filter((c) => c.kind !== 'blocked');
-  const blocked = classifications.filter((c) => c.kind === 'blocked');
-  const blocker = await findFirstResolvableKimi(
-    ownRoot,
-    reachabilityPath,
-    actionable.map((c) => c.shimPath),
-    classifications.map((c) => c.shimPath),
-    platform,
-  );
-
-  if (blocker.kind === 'own') {
-    return { kind: /** @type {const} */ ('proceed'), detections, classifications, actionable, blocked };
-  }
-  if (blocker.kind === 'blocked-legacy') {
-    return { kind: /** @type {const} */ ('blocked'), blocked, actionable };
-  }
-  if (blocker.kind === 'foreign') {
-    return { kind: /** @type {const} */ ('foreign'), path: blocker.path };
-  }
-  return { kind: /** @type {const} */ ('not-on-path'), detection: detections[0] };
+function pointsTo(file, entry) {
+  if (!file) return false;
+  if (realpathSync(file) === entry) return true;
+  if (process.platform !== 'win32') return false;
+  const target = 'node_modules/@moonshot-ai/kimi-code/dist/main.mjs';
+  return readShimHead(file).replaceAll('\\', '/').includes(target) &&
+    realpathSync(join(dirname(file), target)) === entry;
 }
 
-export async function executeTakeover(classifications) {
-  const renames = [];
-  const consolidates = [];
-  const skippedForeignTarget = [];
-  const deletes = [];
-  const errors = [];
-  let preserved = false;
-
-  for (const c of classifications) {
-    if (c.kind === 'blocked') continue;
-
-    if (!preserved) {
-      if (c.kind === 'renameable') {
-        const r = await renameInPlace(c.shimPath, c.target);
-        if (r.success) {
-          renames.push(c);
-          preserved = true;
-        } else {
-          errors.push({ ...c, ...r });
-        }
-        continue;
-      }
-      if (c.kind === 'consolidate') {
-        const r = await deleteShim(c.shimPath);
-        if (r.success) {
-          consolidates.push(c);
-          preserved = true;
-        } else {
-          errors.push({ ...c, ...r });
-        }
-        continue;
-      }
-      if (c.kind === 'delete-only') {
-        const r = await deleteShim(c.shimPath);
-        if (r.success) {
-          skippedForeignTarget.push(c);
-        } else {
-          errors.push({ ...c, ...r });
-        }
-        continue;
-      }
-    } else {
-      const r = await deleteShim(c.shimPath);
-      if (r.success) {
-        deletes.push(c);
-      } else {
-        errors.push({ ...c, ...r });
-      }
+function isGlobalNpmBin(file, entry) {
+  const prefix = process.platform === 'win32' ? dirname(file) : dirname(dirname(file));
+  const roots = globalPackageDirs(prefix, '@moonshot-ai/kimi-code', process.platform);
+  return roots.some(root => {
+    try {
+      return realpathSync(join(root, 'dist', 'main.mjs')) === entry;
+    } catch {
+      return false;
     }
-  }
-
-  return { renames, consolidates, skippedForeignTarget, deletes, errors, preserved };
+  });
 }
 
-export async function verifyTakeover(ownRoot, reachabilityPath, allDetectedShimPaths, platform) {
-  return findFirstResolvableKimi(ownRoot, reachabilityPath, [], allDetectedShimPaths, platform);
+function useDirectly(entry) {
+  const quoted = process.platform === 'win32'
+    ? "'" + entry.replaceAll("'", "''") + "'"
+    : "'" + entry.replaceAll("'", "'\\''") + "'";
+  return `Run this installation directly with node ${quoted}`;
+}
+
+export function ensureKimiCommand(entry, path, options) {
+  const target = realpathSync(entry);
+  try {
+    return resolveOrSwitch(target, path, options);
+  } catch (error) {
+    throw new Error(`${error.message}\n${useDirectly(target)}`, { cause: error });
+  }
+}
+
+function resolveOrSwitch(target, path, { fix, shellCommand = undefined, env = process.env, pm = 'npm' }) {
+  const current = firstCommand(path, 'kimi');
+  if (shellCommand !== undefined && (shellCommand || current) && (!isAbsolute(shellCommand) || commandLocation(shellCommand) !== current)) {
+    throw new Error(`The shell and PATH disagree about kimi. Check aliases and functions.`);
+  }
+  if (pointsTo(current, target)) return { command: current, backup: undefined };
+
+  const selected = current ? `PATH selects ${current}.` : 'No kimi command found on PATH.';
+  const next = current && firstCommand(path, 'kimi', current);
+  if (!current || !next || !pointsTo(next, target)) {
+    throw new Error(`${selected} Check the order of directories on PATH.`);
+  }
+  if (pm === 'npm' && !isGlobalNpmBin(next, target)) {
+    throw new Error(`${selected} ${next} is not a global npm installation.`);
+  }
+  const original = lstatSync(current);
+  if (!isUserBin(current, env) || !isPythonLauncher(current)) {
+    throw new Error(`${selected} Only a user-wide Python kimi-cli launcher can be moved.`);
+  }
+  const backup = renameTargetFor(current);
+  if (lstatSync(backup, { throwIfNoEntry: false }) || firstCommand(path, 'kimi-legacy')) {
+    throw new Error(`${selected} An existing kimi-legacy prevents a safe backup.`);
+  }
+  if (!fix) {
+    throw new Error(`${selected} Run the same command with --fix to save the Python launcher as ${backup} and use ${next}.`);
+  }
+  try {
+    preserveLauncher(current, backup, original);
+  } catch (error) {
+    throw new Error(`Could not switch ${current}: ${error.message}.`);
+  }
+  const active = firstCommand(path, 'kimi');
+  if (!pointsTo(active, target) || firstCommand(path, 'kimi-legacy') !== backup) {
+    throw new Error(`Saved the Python launcher as ${backup}, but could not verify the switch.`);
+  }
+  return { command: active, backup };
+}
+
+export function commandStatus({ command, backup }, refreshShell = true) {
+  if (!backup) return `PATH selects this installation: ${command}`;
+  const message = `Saved the Python launcher as ${backup}. PATH now selects ${command}.`;
+  if (!refreshShell) return message;
+  const refresh = process.platform === 'win32' ? 'open a new terminal.' : 'run hash -r or open a new terminal.';
+  return `${message} If your shell remembers the old path, ${refresh}`;
 }

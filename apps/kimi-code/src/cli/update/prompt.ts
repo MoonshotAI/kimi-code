@@ -1,4 +1,4 @@
-import { clearLine, cursorTo, emitKeypressEvents, moveCursor } from 'node:readline';
+import { emitKeypressEvents } from 'node:readline';
 
 import chalk from 'chalk';
 
@@ -11,6 +11,8 @@ import {
   UPDATE_PROMPT_TEXT_DIM,
   UPDATE_PROMPT_WARNING,
 } from '#/constant/update';
+
+import { writePromptFrame } from './prompt-frame';
 
 import { type ActionableUpdatePlan, type InstallSource } from './types';
 
@@ -117,27 +119,6 @@ function renderInstallPrompt(
   }
 
   return lines;
-}
-
-function writePromptFrame(
-  output: NodeJS.WriteStream,
-  lines: readonly string[],
-  previousLineCount: number,
-): number {
-  if (previousLineCount > 0) {
-    moveCursor(output, 0, -(previousLineCount - 1));
-  }
-
-  for (let i = 0; i < lines.length; i++) {
-    clearLine(output, 0);
-    cursorTo(output, 0);
-    output.write(lines[i] ?? '');
-    if (i < lines.length - 1) {
-      output.write('\n');
-    }
-  }
-
-  return lines.length;
 }
 
 export async function promptForInstallChoice(
