@@ -118,7 +118,7 @@ import {
   type TurnResult,
 } from './loop';
 import { TurnCancel, turnKey } from './turnOps';
-import { EMPTY_LOOP_PROMPT, historyEntryFromContext } from './history';
+import { EMPTY_LOOP_PROMPT, promptReminderEntry } from './history';
 import {
   createLoop,
   createMaxStepsHook,
@@ -309,7 +309,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
         steerSignal: this.turns.steerSignal,
         requestId: this.turns.requestTrace?.requestId,
         trace: this.turns.requestTrace,
-        remind: (message: SystemMessage | UserMessage) => this.remind(historyEntryFromContext(message)),
+        remind: (message: SystemMessage | UserMessage) => this.remind(promptReminderEntry(message, this.history())),
       }),
       hook: this.loopHooks.hook,
       input: snapshot.input,

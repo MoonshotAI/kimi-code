@@ -38,6 +38,7 @@ export class AgentSubagentModelsReminderService
       reminder.register<SubagentModelsDisclosure>(
         SUBAGENT_MODELS_REMINDER_VARIANT,
         (context) => this.inject(context),
+        'prompt',
       ),
     );
   }

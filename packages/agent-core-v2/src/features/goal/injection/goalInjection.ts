@@ -38,7 +38,7 @@ export class GoalInjection extends Service {
   ) {
     super();
     this._register(
-      injector.register<GoalReminderDisclosure>('goal', (injection) => this.reminder(injection)),
+      injector.register<GoalReminderDisclosure>('goal', (injection) => this.reminder(injection), 'prompt'),
     );
   }
 

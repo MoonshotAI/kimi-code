@@ -40,6 +40,7 @@ export class TowerModeInjection extends Service {
           if (variant === 'sparse') return TOWER_MODE_SPARSE_REMINDER;
           return undefined;
         },
+        'prompt',
       ),
     );
   }

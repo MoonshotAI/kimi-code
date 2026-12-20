@@ -3,7 +3,7 @@ import { PassThrough, Readable } from 'node:stream';
 
 import * as fc from 'fast-check';
 import type { ContentPart, ToolDescription } from '@moonshot-ai/core/llm/message';
-import { ONE_PIXEL_PNG_BASE64, startFakeMcpHttpServer, type FakeMcpHttpServer, type FakeMcpTool } from '@moonshot-ai/testkit/fixtures';
+import { createTestHome, type TestHome, ONE_PIXEL_PNG_BASE64, startFakeMcpHttpServer, type FakeMcpHttpServer, type FakeMcpTool } from '@moonshot-ai/testkit/fixtures';
 import {
   createFakeModel,
   httpError,
@@ -55,7 +55,6 @@ import { LIFECYCLE_HOOKS, TurnLedger, type LifecycleHook } from './lifecycle';
 import {
   KNOWN_BUGS,
   UNDO_DROPS_SETTLED_TOOLS,
-  UNDO_KEEPS_TURN_REMINDERS,
   type KnownBug,
 } from './knownBugs';
 
@@ -147,7 +146,6 @@ const TURN_MARKER = /\[turn (\d+)\]/;
 const TURN_MARKERS = new RegExp(TURN_MARKER.source, 'g');
 const TASK_NOTICE = /<notification [^>]*category="task"/;
 const COMPACTION_INSTRUCTION = renderCompactionInstruction({});
-const DUPLICATE_MESSAGE = /^messages\[(\d+)\] \(user\) duplicates the previous user message$/;
 
 export type ApprovalAnswer = 'approve' | 'approve for the session' | 'reject' | 'reject with feedback' | 'stop';
 
@@ -349,14 +347,6 @@ export function planModeProblems(request: ModelRequest | undefined, active: bool
   return [`request #${String(request.index)}: plan mode is ${active ? 'on' : 'off'} but the latest plan reminder is ${last?.slice(0, 32) ?? 'missing'}`];
 }
 
-export function remindersAfterPrompt(request: ModelRequest, prompt: string): readonly string[] | undefined {
-  const messages = request.view.messages;
-  const at = messages.findLastIndex((message) => message.role === 'user' && message.text.includes(prompt));
-  if (at < 0) return undefined;
-  const own = messages[at]!.text;
-  return [own.slice(own.lastIndexOf(prompt) + prompt.length), ...messages.slice(at + 1).map((message) => message.text)].flatMap(remindersIn);
-}
-
 export interface SequenceSetup<S extends object> {
   readonly config: fc.Arbitrary<SequenceConfig>;
   readonly commands: (config: SequenceConfig) => fc.Arbitrary<fc.AsyncCommand<S, Conversation>>[];
@@ -445,10 +435,9 @@ export async function checkSeed<S extends object>(
   seed: number,
   setup: SequenceSetup<S>,
   parameters: fc.Parameters<[Sequence<S>]>,
-  onHistory?: (records: readonly WireRecord[], reminders: ReadonlyMap<number, string>) => void,
+  onHistory?: (records: readonly WireRecord[]) => void,
 ): Promise<SeedCheck<S>> {
   let history: readonly WireRecord[] | undefined;
-  let reminders = new Map<number, string>();
   let failure: FailedSequence<S> | undefined;
   let accepting = true;
   const running = new Map<Conversation, SequenceConfig>();
@@ -472,7 +461,6 @@ export async function checkSeed<S extends object>(
         // release it after the original sequence (including its checks) succeeds.
         if (onHistory) {
           history = await conversation.agent.persistedWireRecords();
-          reminders = new Map(conversation.reportedLeftovers);
         }
         await conversation.finish();
       } catch (error) {
@@ -504,7 +492,7 @@ export async function checkSeed<S extends object>(
   } catch {
     notes.push(`${String(running.size)} sequence(s) that a time limit cut off were still running ${String(SEQUENCE_DRAIN_TIMEOUT_MS)} ms later`);
   }
-  if (!details.failed && history) onHistory?.(history, reminders);
+  if (!details.failed && history) onHistory?.(history);
   return failure === undefined ? { details, notes } : { details, failure, notes };
 }
 
@@ -580,8 +568,6 @@ export class Conversation {
   readonly compactedTools = new Map<number, CompactedTools>();
   private readonly answers: ApprovalAnswer[] = [];
   private readonly lanes = new Map<number, Lane>();
-  private readonly keptReminders = new Set<string>();
-  readonly reportedLeftovers = new Map<number, string>();
   private cursor = 0;
   private requestsChecked = 0;
   private breakpointsChecked = 0;
@@ -606,6 +592,7 @@ export class Conversation {
     readonly ledger: TurnLedger,
     private readonly hooks: boolean,
     private readonly options: ConversationOptions,
+    private readonly home: TestHome,
   ) {}
 
   static async start(config: SequenceConfig, options: ConversationOptions = {}): Promise<Conversation> {
@@ -619,13 +606,15 @@ export class Conversation {
     const processes = new ShellProcesses();
     let entries: () => TestAgentContext['snapshots']['entries'] = () => [];
     const ledger = new TurnLedger({ hooks: config.hooks, running: () => processes.owned }, () => entries());
+    // Shell commands must not discover instructions from the checkout running the test.
+    const home = await createTestHome('random-sequence');
     const agent = await openTestAgent(
       permissionRulesServices([{ decision: 'deny', scope: 'user', pattern: DENIED_TOOL, reason: 'The random sequences deny this tool.' }]),
       skillServices(skills),
       mcpServices({ manager: mcp.manager }),
       execEnvServices({ processRunner: processes.service }),
       appService(IHostClock, clock),
-      { model, ...(config.hooks ? { hookEngine: sequenceHooks(ledger, ledger.epoch) } : {}) },
+      { model, cwd: home.workspace, ...(config.hooks ? { hookEngine: sequenceHooks(ledger, ledger.epoch) } : {}) },
     );
     entries = () => agent.snapshots.entries;
     const modelCapabilities = {
@@ -649,7 +638,7 @@ export class Conversation {
     tools.register(shapeTool(GUARDED_TOOL, SHAPES));
     await mcp.manager.connectAll({ [MCP_SERVER]: { transport: 'http', url: mcp.server.url } });
     if (config.thinking) await agent.rpc.setThinking({ level: THINKING_LEVEL });
-    const conversation = new Conversation(model, agent, mcp, clock, processes, ledger, config.hooks, options);
+    const conversation = new Conversation(model, agent, mcp, clock, processes, ledger, config.hooks, options, home);
     conversation.observeAutomaticCompaction();
     conversation.steps.push(describeConfig(config));
     return conversation;
@@ -717,10 +706,6 @@ export class Conversation {
   }
 
   async undo(prompt: string, breaks: boolean): Promise<void> {
-    if (this.excludes(UNDO_KEEPS_TURN_REMINDERS)) {
-      const reminders = this.model.requests().map((request) => remindersAfterPrompt(request, prompt)).findLast((found) => found !== undefined) ?? [];
-      for (const reminder of reminders) this.keptReminders.add(reminder);
-    }
     while (this.handleNextEntry());
     const sent = this.model.requests().length;
     this.ledger.act();
@@ -1030,6 +1015,7 @@ export class Conversation {
     await this.model.close();
     await this.mcp.manager.shutdown();
     await this.mcp.server.close();
+    await this.home.remove();
     await Promise.all([...this.planFiles].map((file) => rm(file, { force: true })));
   }
 
@@ -1228,18 +1214,7 @@ export class Conversation {
     const problems: string[] = [];
     for (const request of requests.slice(this.requestsChecked)) {
       for (const problem of messageProblems(request.view.messages)) {
-        if (!this.leftBehindByUndo(request, problem)) problems.push(`request #${String(request.index)} (${request.lane}): ${problem}`);
-      }
-      if (request.lane === 'compaction' && !this.rejected(request.index)) {
-        const retained = new Set(this.loop().history().flatMap((message) =>
-          message.origin?.kind === 'injection'
-            ? message.content.flatMap((part) => part.type === 'text' ? remindersIn(part.text) : [])
-            : [],
-        ));
-        for (const reminder of this.keptReminders) {
-          if (!retained.has(reminder)) this.keptReminders.delete(reminder);
-        }
-        this.reportedLeftovers.clear();
+        problems.push(`request #${String(request.index)} (${request.lane}): ${problem}`);
       }
     }
     this.requestsChecked = requests.length;
@@ -1256,19 +1231,6 @@ export class Conversation {
     const { problems, notes } = breakpointFindings(this.model, entries);
     this.log.push(...notes.map((note) => `  ${note}`));
     return problems;
-  }
-
-  private leftBehindByUndo(request: ModelRequest, problem: string): boolean {
-    const at = DUPLICATE_MESSAGE.exec(problem)?.[1];
-    if (at === undefined) return false;
-    const text = request.view.messages[Number(at)]?.text ?? '';
-    const reminders = remindersIn(text);
-    if (withoutReminders(text) !== '' || reminders.length === 0 || !reminders.every((reminder) => this.keptReminders.has(reminder))) return false;
-    if (!this.reportedLeftovers.has(Number(at))) {
-      this.reportedLeftovers.set(Number(at), text);
-      this.log.push(`  request #${String(request.index)}: messages[${at}] repeats a reminder that undo left behind; not reported because of ${UNDO_KEEPS_TURN_REMINDERS.issue} ${UNDO_KEEPS_TURN_REMINDERS.title}`);
-    }
-    return true;
   }
 
   private unexplainedBreaks(): string[] {

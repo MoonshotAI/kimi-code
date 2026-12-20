@@ -20,7 +20,7 @@ export class AgentToolSelectAnnouncementsService extends Service implements IAge
           isToolSelectAnnouncementDisclosure(lastDisclosure) ? lastDisclosure : undefined,
           false,
         );
-      }),
+      }, 'prompt'),
     );
   }
 }

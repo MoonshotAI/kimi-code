@@ -7,10 +7,13 @@ import { batch, call, disconnect, held, read, say, streamError, think, thinkSign
 
 import { toolResultProblems } from './compactedTools';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { IAgentTaskService } from '#/features/task/agent/task';
+import PLAN_FULL from '../../../../src/features/plan/injection/plan-mode-full-reminder.md?raw';
+import PLAN_REENTRY from '../../../../src/features/plan/injection/plan-mode-reentry-reminder.md?raw';
 import { IAgentPlanService } from '#/features/plan/plan';
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
 
-import { STEER_MISSES_RETRIED_TOOL_CALLS, UNDO_KEEPS_TURN_REMINDERS } from './knownBugs';
+import { STEER_MISSES_RETRIED_TOOL_CALLS } from './knownBugs';
 import {
   BACKGROUND_COMMAND,
   BASIC_SHAPES,
@@ -27,7 +30,6 @@ import {
   QUESTION_TOOL,
   planModeProblems,
   questionArgs,
-  remindersAfterPrompt,
   REWRITTEN_SHAPE,
   SHAPE_TOOL,
   THINKING_LEVEL,
@@ -689,6 +691,40 @@ export class UndoCommand implements SequenceCommand {
   }
 }
 
+// A task launched during the withdrawn turn can still be running after compaction.
+// Its new notice may extend the original request, never precede or replace any of it.
+function addsRunningTasks(first: ModelRequest, again: ModelRequest, conversation: Conversation): boolean {
+  const last = again.view.messages.at(-1);
+  const notice = last?.parts.at(-1);
+  if (last?.role !== 'user' || notice?.type !== 'text' ||
+    !notice.text.startsWith('<system-reminder>\nBackground tasks are still running after context compaction:')) return false;
+  const tasks = conversation.agent.get(IAgentTaskService).list(true).filter(task => task.detached);
+  if (!tasks.length || !tasks.every(task => notice.text.includes(`- ${task.taskId} (${task.kind}): ${task.description}`))) return false;
+  // Providers may put adjacent user messages in one message with multiple parts.
+  const messages = again.view.messages.slice(0, -1);
+  if (last.parts.length > 1) messages.push({ ...last, text: last.text.slice(0, -notice.text.length), parts: last.parts.slice(0, -1) });
+  return JSON.stringify(first.view) === JSON.stringify({ ...again.view, messages });
+}
+
+// Undo restores plan mode but leaves the file written by the original turn on disk.
+// A new reentry notice is valid only in place of that turn's full notice, with the rest identical.
+async function planFileReentry(first: ModelRequest, again: ModelRequest, conversation: Conversation, prompt: string): Promise<boolean> {
+  const plan = await conversation.agent.rpc.getPlan({});
+  if (!plan?.path || plan.content !== PLAN_TEXT) return false;
+  const original = PLAN_FULL + '\n\nPlan file: ' + plan.path;
+  const reentry = PLAN_REENTRY + '\n\nPlan file: ' + plan.path;
+  const last = first.view.messages.findLastIndex(message => message.role === 'user' && message.text.includes(original));
+  const input = first.view.messages.findLastIndex(message => message.role === 'user' && message.text.includes(prompt));
+  if (input < 0 || last < input) return false;
+  const message = first.view.messages[last]!;
+  const messages = first.view.messages.with(last, {
+    ...message,
+    text: message.text.replace(original, reentry),
+    parts: message.parts.map(part => part.type === 'text' ? { ...part, text: part.text.replace(original, reentry) } : part),
+  });
+  return JSON.stringify({ ...first.view, messages }) === JSON.stringify(again.view);
+}
+
 export class UndoResubmitCommand implements SequenceCommand {
   check(state: Readonly<SequenceState>): boolean {
     return state.lastTurn !== undefined && state.turnPrompts.at(-1) === state.lastTurn.text;
@@ -698,10 +734,8 @@ export class UndoResubmitCommand implements SequenceCommand {
     const undone = state.lastTurn!;
     const first = conversation.model.request(undone.requests[0]!);
     const grew = conversation.model.promptDifference(first.index, undone.requests.at(-1)!) !== undefined;
-    const injected = (remindersAfterPrompt(first, undone.text) ?? []).length > 0;
-    const excluded = injected && conversation.excludes(UNDO_KEEPS_TURN_REMINDERS);
     state.turnPrompts.pop();
-    await conversation.undo(undone.text, grew || excluded);
+    await conversation.undo(undone.text, grew);
     await syncUndoneModes(state, conversation);
     const since = conversation.model.requests().length;
     const script = { turn: undone.turn, text: undone.text, steps: [say(`Turn ${String(undone.turn)} is done again.`)], answers: [] };
@@ -718,15 +752,14 @@ export class UndoResubmitCommand implements SequenceCommand {
       conversation.log.push(`  request #${String(again.index)} does turn ${String(undone.turn)} again after the history was compacted, so it is not compared with request #${String(first.index)}`);
     } else {
       const difference = conversation.model.promptDifference(first.index, again.index);
-      const beforePrompt = difference !== undefined && conversation.excludes(UNDO_KEEPS_TURN_REMINDERS)
-        ? conversation.model.promptDifference(first.index, again.index, { keepsBefore: undone.text })
-        : difference;
-      if (beforePrompt !== undefined) {
-        problems.push(`request #${String(again.index)} does the undone turn again, but differs from that turn's first request #${String(first.index)}: ${beforePrompt}`);
-      } else if (difference !== undefined) {
-        conversation.log.push(
-          `  request #${String(again.index)} differs from request #${String(first.index)} only from the prompt on (${difference}); not reported because of ${UNDO_KEEPS_TURN_REMINDERS.issue} ${UNDO_KEEPS_TURN_REMINDERS.title}`,
+      if (difference !== undefined) {
+        const prefix = conversation.model.promptDifference(first.index, again.index, { keepsBefore: undone.text });
+        const expected = prefix === undefined && (
+          addsRunningTasks(first, again, conversation) || await planFileReentry(first, again, conversation, undone.text)
         );
+        if (!expected) {
+          problems.push(`request #${String(again.index)} does the undone turn again, but differs from that turn's first request #${String(first.index)}: ${difference}`);
+        }
       }
     }
     checkStep(state, conversation, this.toString(), problems);

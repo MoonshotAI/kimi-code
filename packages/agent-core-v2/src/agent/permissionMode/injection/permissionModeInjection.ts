@@ -1,6 +1,7 @@
 import { Service } from '#/_base/di/service';
 import { defineState } from '#/state/state';
 import type { IAgentReminderService } from '#/features/reminder/reminderService';
+import { systemReminderContent } from '#/features/reminder/systemReminder';
 import type { ContextInjectionContext } from '#/features/reminder/types';
 import type { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
@@ -24,7 +25,7 @@ export class PermissionModeInjection extends Service {
     super();
     this.states.contributeState(permissionModeLastModeKey);
     this._register(
-      injector.register(PERMISSION_MODE_INJECTION_VARIANT, (ctx) => this.reminder(ctx)),
+      injector.register(PERMISSION_MODE_INJECTION_VARIANT, (ctx) => this.reminder(ctx), 'prompt'),
     );
   }
 
@@ -36,9 +37,18 @@ export class PermissionModeInjection extends Service {
     this.states.set(permissionModeLastModeKey, value);
   }
 
-  private reminder({ injectedPositions }: ContextInjectionContext): string | undefined {
+  private reminder({ injectedPositions, lastInjection }: ContextInjectionContext): string | undefined {
     const currentMode = this.permissionMode.mode;
     const previousMode = this.lastMode;
+    if (lastInjection) {
+      // Undo may have withdrawn the most recent transition while the mode stayed the same.
+      const last = systemReminderContent(lastInjection);
+      this.lastMode = currentMode;
+      if (currentMode === 'auto') {
+        return previousMode === undefined || last === AUTO_MODE_EXIT_REMINDER.trim() ? AUTO_MODE_ENTER_REMINDER : undefined;
+      }
+      return last === AUTO_MODE_ENTER_REMINDER.trim() ? AUTO_MODE_EXIT_REMINDER : undefined;
+    }
     if (currentMode === previousMode) {
       if (injectedPositions.length > 0 || currentMode !== 'auto') return undefined;
       return AUTO_MODE_ENTER_REMINDER;

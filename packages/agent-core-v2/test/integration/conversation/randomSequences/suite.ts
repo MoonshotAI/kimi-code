@@ -143,7 +143,7 @@ async function explore(providers: Providers, exploration: Exploration, ranges: S
   async function check(seed: number, setup: NightlySetup, points?: RecoveryPoint[]) {
     const found = await checkSeed(
       seed, setup, { endOnFailure: true, plugins: [fc.timeout(SEED_TIMEOUT_MS)] },
-      points && points.length < MAX_RECOVERY_POINTS ? (records, reminders) => sampleRecoveryPoints(points, seed, records, reminders) : undefined,
+      points && points.length < MAX_RECOVERY_POINTS ? records => sampleRecoveryPoints(points, seed, records) : undefined,
     );
     exploration.notes.push(...found.notes);
     if (found.details.failed && !first) {

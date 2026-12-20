@@ -6,8 +6,7 @@ import { expect, it } from 'vitest';
 import { failureCard, readResults } from '../../../../../../scripts/e2e-nightly-notify.mjs';
 import { nightlyProblems, nightlyResults, nightlySummary, writeNightlyOutcome } from './nightlyReport';
 import { requiredSeeds, runRequiredSeeds, type SeedCoverage } from './nightlySeeds';
-import { onlyUndoReminder, recoveryNotes, recoveryPlanSeed, recoveryProblems, sampleRecoveryPoints, undoReminder, type RecoveryPoint, type RecoveryTrace } from './recovery';
-import type { WireRecord } from '#/wire/record';
+import { recoveryNotes, recoveryPlanSeed, recoveryProblems, type RecoveryTrace } from './recovery';
 
 it('covers every PR seed every night and all 700 nightly seeds twice in any week', async () => {
   for (let start = 0; start < 7; start++) {
@@ -58,37 +57,7 @@ it('keeps the recovery plan stable when unrelated wire events shift the sampled 
   expect(recoveryPlanSeed(point)).not.toBe(recoveryPlanSeed({ ...point, pending: 0 }));
 });
 
-it('only carries the original reminder finding across a prefix with an undo', () => {
-  const points: RecoveryPoint[] = [];
-  const reminders = new Map([[2, '<system-reminder>Plan mode</system-reminder>']]);
-  sampleRecoveryPoints(points, 705, [
-    { type: 'context.append_loop_event', event: { type: 'step.end' } },
-    { type: 'interaction.request', kind: 'question' },
-    { type: 'context.undo' },
-    { type: 'interaction.request', kind: 'approval' },
-  ] as WireRecord[], reminders);
-  expect(points.map(point => point.reminders)).toEqual([undefined, reminders]);
-});
-
-it('only classifies the exact reminder pair left by undo, including on an inherited request', () => {
-  const reminder = { role: 'user', text: '<system-reminder>Plan mode</system-reminder>' };
-  const input = { role: 'user', text: '[recovery-3]' };
-  const pair = undoReminder([reminder, input, reminder], input.text)!;
-  const kept = new Map([[pair.index, pair.text]]);
-  const problem = 'request #0 (main): messages[2] (user) duplicates the previous user message';
-  const body = { messages: [{ role: 'system' }, reminder, reminder] };
-  const requests = [{ index: 0, lane: 'main', body, view: { messages: [reminder, reminder] } }];
-  expect(onlyUndoReminder(kept, [problem], requests)).toBe(true);
-  expect(onlyUndoReminder(kept, [problem.replace('main', 'compaction')], [{ ...requests[0]!, lane: 'compaction' }])).toBe(true);
-  expect(onlyUndoReminder(new Map(), [problem], requests)).toBe(false);
-  expect(onlyUndoReminder(kept, [problem, 'cache break'], requests)).toBe(false);
-  expect(onlyUndoReminder(kept, [problem.replace('[2]', '[1]')], requests)).toBe(false);
-  expect(onlyUndoReminder(kept, [problem], [{ index: 0, lane: 'main', body, view: { messages: [input, input] } }])).toBe(false);
-  expect(undoReminder([input, input, input], input.text)).toBeUndefined();
-  expect(undoReminder([reminder, input], input.text)).toBeUndefined();
-  const known = { ...row, knownReminderOnly: true };
-  expect(recoveryProblems([known])).toEqual([]);
-  expect(recoveryNotes([known], 'kimi.test.ts').join(' ')).toContain('084');
+it('blocks recovery failures even when every user input was delivered', () => {
   expect(recoveryProblems([row])).toHaveLength(1);
 });
 
