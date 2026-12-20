@@ -8,6 +8,7 @@ import { modelFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
 import { expect, test as base, vi } from 'vitest';
 
 import { userCancellationReason } from '#/_base/utils/abort';
+import { escapeXml } from '#/_base/utils/xml-escape';
 import type { RunShellCommandResult } from '#/agent/shellCommand/shellCommand';
 import { ToolResultEvent, ToolUpdated } from '#/agent/toolExecutor/toolExecutorEvents';
 import { ISessionEventBus } from '#/app/event/eventBus';
@@ -144,4 +145,15 @@ test('a stopped task keeps the current notice after a long log that quotes a pre
     expect(message.slice(message.indexOf('ready\n'))).toContain(`\n${reason}`);
     expect(message.split(reason)).toHaveLength(4);
   }
+});
+
+test.for(['timely', 'delayed'] as const)('an interrupted shell keeps the full %s stream out of history', async (exit, { model }) => {
+  const output = 'build step\n'.repeat(6000) + 'ready\n';
+  const { text, shellResult } = await runStopped(model, 'shell', output, exit === 'timely');
+  expect(shellResult?.stdout).toBe(output);
+  expect(text.length).toBeLessThan(50_000);
+  expect(text).toContain('output_path: ');
+  const reason = escapeXml(shellResult!.stderr);
+  expect(text).toContain(`<bash-stderr>${reason}</bash-stderr>`);
+  expect(text.split(reason)).toHaveLength(2);
 });

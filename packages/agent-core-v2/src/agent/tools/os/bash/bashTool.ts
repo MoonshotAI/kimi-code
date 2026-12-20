@@ -386,10 +386,22 @@ export class BashTool implements IBashTool {
     });
     const stop = ({ reason, abandon }: BashStopContext): void => {
       if (!detached && isBashUserCancellation(reason)) {
-        prepared.abandonedResult = (message) => {
+        prepared.interruptionResult = (abort) => {
           if (builder.nChars === 0) return undefined;
-          if (builder.nChars <= DEFAULT_TOOL_RESULT_MAX_CHARS) return builder.error(message);
-          return { ...builder.error(''), spill: { totalChars: builder.totalChars, separateNotice: message } };
+          if (builder.nChars <= DEFAULT_TOOL_RESULT_MAX_CHARS) {
+            return abort.type === 'abandoned' ? builder.error(abort.reason) : undefined;
+          }
+          const log = ctx.output(0);
+          const saved = log.error === undefined && ctx.snapshot().outputError === undefined && log.totalBytes > 0;
+          const notice = abort.type === 'stopped' ? BASH_INTERRUPTED_BY_USER : abort.reason;
+          return {
+            ...builder.error(''),
+            spill: {
+              totalChars: builder.totalChars,
+              outputPath: saved ? log.path : undefined,
+              separateNotice: ctx.context.origin === 'shellCommand' ? undefined : notice,
+            },
+          };
         };
       }
       if (typeof reason === 'string') stopReason = reason;
@@ -478,6 +490,7 @@ export class BashTool implements IBashTool {
   ): Promise<ToolReturn> {
     const exitCode = current.exitCode;
     const result = this.buildCompletionReturn(ctx, builder, foregroundTimeoutMs, current, exitCode);
+    if (ctx.prepared.interruptionResult !== undefined) return result;
     return this.addOutputReference(ctx, taskId, result, totalChars);
   }
 
@@ -530,8 +543,8 @@ export class BashTool implements IBashTool {
 
     const taskInfo =
       `task_id: ${taskId}\n` +
-      `output_size_bytes: ${String(output.outputSizeBytes)}\n` +
-      `next_step: Use TaskOutput(task_id="${taskId}") to query the task output.`;
+      `output_size_bytes: ${String(output.outputSizeBytes)}` +
+      (ctx.snapshot().detached ? `\nnext_step: Use TaskOutput(task_id="${taskId}") to query the task output.` : '');
     const existingSuffix = ctx.fields().spill?.suffix;
     ctx.set({
       spill: {
