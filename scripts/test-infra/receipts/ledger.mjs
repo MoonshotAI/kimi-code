@@ -297,6 +297,31 @@ export function reconcile(index, queue, receipts, issues = [], unitOS = 'linux')
     unpaired, unitFiles, additional, outside, groups, priority, faults, findings };
 }
 
+function changedResults(findings) {
+  const files = new Map();
+  for (const item of findings) {
+    if (!passed(item.A) || !['failed', 'blocked', 'timedOut'].includes(item.B)) continue;
+    const owner = item.key.slice(0, 4);
+    const id = key(...owner);
+    if (!files.has(id)) files.set(id, { owner, failed: 0, late: 0, green: 0, blocked: 0, timedOut: 0 });
+    const row = files.get(id);
+    row[item.B]++;
+    if (item.B === 'failed' && item.tier >= 2) row.late++;
+    if (item.B === 'failed' && passed(item.C)) row.green++;
+  }
+  if (!files.size) return [];
+  const sorted = [...files.values()].toSorted((a, b) => b.failed - a.failed || b.blocked - a.blocked || b.timedOut - a.timedOut);
+  const display = name => '`' + name.slice(0, 240).replace(/[^\p{L}\p{N}@._/+-]/gu, '?') + '`';
+  return [
+    '#### A 通过后，B 失败、加载受阻或超时的旧测试', '',
+    '按系统、运行器、项目、旧文件分组，共 ' + files.size + ' 组，最多列 5 组。后两列仅统计 B 失败项。', '',
+    '| 旧测试 | B 失败 | B 受阻 | B 超时 | 首批外失败 | C 同身份通过 |',
+    '|---|---|---|---|---|---|',
+    ...sorted.slice(0, 5).map(r => '| ' + [r.owner.map(display).join(' '), r.failed, r.blocked, r.timedOut, r.late, r.green].join(' | ') + ' |'),
+    '', 'C 通过不能抵消 B 失败。请结合已发布契约、夹具和原断言核对。全部身份见 audit.json 的 findings。', '',
+  ];
+}
+
 export function summary(queue, audit) {
   const processErrors = audit.faults.filter(f => typeof f === 'string' && f.endsWith(':run-errors')).length;
   const order = Object.entries(audit.priority).map(([kind, row]) => {
@@ -315,6 +340,7 @@ export function summary(queue, audit) {
     '| 旧身份 | A 通过 / 失败 / 未确认 | B 同左 | C 同左 | B 保留 / A 通过 | A 通过但 B 未确认 |',
     '|---|---|---|---|---|---|', ...table, '',
     'A 为父版，B 为新实现加旧测试，C 为当前套件。首轮计数，重跑另存。缺少 A 用例时按模块单列。',
+    '', ...changedResults(audit.findings),
     '已加载旧单测项目文件 A / B / C 为 ' + [audit.unitFiles.A, audit.unitFiles.B, audit.unitFiles.C].join(' / ')
       + '。缺 A 无法配对 ' + audit.unpaired + ' 项。加载本身不算用例执行通过。', '',
     '| 可核对身份 | B 首批执行 / 应有 | B 后续执行 / 应有 | 首批外 A 通过而 B 失败 | 首批外 C 失败 |',

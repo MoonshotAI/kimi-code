@@ -113,6 +113,31 @@ const normal = stage => [
 const all = () => ['A', 'B', 'C'].flatMap(normal);
 const active = queue([file, 'tests/e2e/' + target]);
 
+await test('shows where passing old tests broke, even after current tests or reruns pass', () => {
+  const records = all();
+  assert.doesNotMatch(summary(active, reconcile(index, active, records)), /C 同身份通过/);
+  records[0].entries[1].tests[0][1] = 'failed';
+  for (const row of records[4].entries) row.tests[0][1] = 'failed';
+  records[5].entries[0].status = 'timedOut';
+  records[6].entries[0].status = 'failed';
+  records[10].entries = [];
+  records.push(receipt('B', 'vitest', [moduleRow('cli', 'passed')], 'linux', 2));
+  const later = queue(['packages/unrelated/src/new.ts']);
+  const audit = reconcile(index, later, records);
+  const text = summary(later, audit);
+  assert.match(text, /共 3 组/);
+  assert.ok(text.includes('`cli` `' + file + '` | 1 | 0 | 0 | 1 | 1 |'));
+  assert.ok(text.includes('`linux` `playwright` `web` `' + target + '` | 0 | 0 | 1 | 0 | 0 |'));
+  assert.ok(text.includes('`win32` `playwright` `web` `' + target + '` | 1 | 0 | 0 | 1 | 0 |'));
+  const findings = Array.from({ length: 7 }, (_, n) => ({
+    key: ['linux', 'node', 'scripts', 'file|\n`<b>' + n, 'x'], A: 'passed', B: 'blocked', C: 'passed',
+  }));
+  const bounded = summary(active, { ...audit, findings });
+  assert.match(bounded, /共 7 组/);
+  assert.doesNotMatch(bounded, /<b>|file\|/);
+  assert.equal(bounded.split('| 0 | 1 | 0 | 0 | 0 |').length - 1, 5);
+});
+
 await test('shows process errors even when every reported case passed', () => {
   const records = all();
   assert.doesNotMatch(summary(active, reconcile(index, active, records)), /run-errors/);
