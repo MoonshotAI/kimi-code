@@ -53,10 +53,16 @@ export class SessionRunGateService extends Disposable implements ISessionRunGate
     this.checkWritable();
   }
 
+  private isReadOnly(): boolean {
+    return this.openedReadOnly || this.agents.list().some((agent) =>
+      this.agents.handleOf(agent.agentId)?.accessor.get(IWireService).readOnly === true,
+    );
+  }
+
   private checkWritable(): void {
     const sessionId = this.ctx.sessionId;
     const stale =
-      this.openedReadOnly ||
+      this.isReadOnly() ||
       this.agents
         .list()
         .some(
@@ -79,7 +85,7 @@ export class SessionRunGateService extends Disposable implements ISessionRunGate
   }
 
   tryAcquire(): SessionLockLease | undefined {
-    if (this.openedReadOnly || !this.sessionLocks.tryHold(this.ctx.sessionId)) {
+    if (this.isReadOnly() || !this.sessionLocks.tryHold(this.ctx.sessionId)) {
       this.openedReadOnly = true;
       return undefined;
     }
