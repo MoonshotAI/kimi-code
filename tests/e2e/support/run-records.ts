@@ -4,7 +4,7 @@ import { basename, dirname, join } from 'node:path';
 
 import { METRIC_PREFIX, parseMetric, type Metric } from './metrics';
 import { evidenceText, failureEvidence } from './failure-evidence';
-import { DEFINED_AT, RECORD_DATA, type RecordData } from './record-data';
+import { CLEANUP_ERROR, DEFINED_AT, RECORD_DATA, SELF_TEST, type RecordData } from './record-data';
 import { WINDOWS_CLEANUP, type DesktopCleanup } from './windows-desktop';
 import { PRODUCT_LOG, REPLAY_TYPES } from './replay';
 import {
@@ -25,7 +25,7 @@ import {
   type ReportedStep,
   type ReplayText,
 } from './run-record';
-import { SURFACES, type Surface } from './verbs';
+import { SURFACES, VERB_NAMES, type Surface } from './verbs';
 
 interface ReportedTest {
   readonly title: string;
@@ -36,6 +36,7 @@ interface ReportedTest {
 }
 
 interface ReportedResult {
+  readonly annotations?: ReportedTest['annotations'];
   readonly status: AttemptStatus;
   readonly duration: number;
   readonly retry: number;
@@ -192,6 +193,7 @@ export default class RunRecords {
     const id = caseId(file, test.title);
     const recordProblemsSeen: string[] = [];
     const data = this.recordData(result, recordProblemsSeen);
+    const cleanup = (result.annotations ?? test.annotations).find(item => item.type === CLEANUP_ERROR)?.description;
     const { media, replays, logs } = this.attachmentsOf(result, data);
     const record = buildRecord({
       case: this.caseOf(test, project, file, id),
@@ -201,6 +203,7 @@ export default class RunRecords {
       steps: result.steps,
       elapsedMsOf: (step) => this.stepClocks.get(step)?.elapsedMs,
       errors: result.errors,
+      cleanupError: cleanup === 'home' || cleanup === 'services' ? cleanup : undefined,
       data,
       media,
       replays,
@@ -222,9 +225,10 @@ export default class RunRecords {
     this.written += 1;
     if (!diagnosis) return;
     try {
-      const text = evidenceText(diagnosis);
+      const label = /^[\w-]+$/.test(project) ? project : 'project';
+      const text = `[${label}] ${evidenceText(diagnosis)}`;
       const source = /^[\w./-]+$/.test(file) ? file : 'test';
-      const example = `${source} · records/${/^[\w-]+$/.test(project) ? project : 'project'}/${name}.json`;
+      const example = `${source} · records/${label}/${name}.json`;
       const group = this.failures.get(text) ?? { count: 0, example };
       group.count++;
       this.failures.set(text, group);
@@ -239,7 +243,11 @@ export default class RunRecords {
   private caseOf(test: ReportedTest, project: string, file: string, id: string): RecordCase {
     const use = this.projects.get(project)?.use;
     const row = file.startsWith('scenarios/') ? this.rowOf(file) : undefined;
+    const declared = test.annotations.find(item => item.type === SELF_TEST)?.description;
+    const [name, kind] = declared?.split(' ') ?? [];
+    const verb = name && VERB_NAMES.find(action => action === name);
     return {
+      ...(verb && (kind === 'positive' || kind === 'negative') ? { selfTest: { verb, kind } } : {}),
       id,
       file,
       line: lineOf(test),

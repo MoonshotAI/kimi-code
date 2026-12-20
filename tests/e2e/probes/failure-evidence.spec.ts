@@ -4,10 +4,10 @@ import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 
 import { evidenceText, failureEvidence } from '../support/failure-evidence';
-import type { RecordData } from '../support/record-data';
-import { RECORD_DATA } from '../support/record-data';
+import { RECORD_DATA, SELF_TEST, type ActionCall, type DriverEvidence, type RecordData } from '../support/record-data';
 import type { RecordStep, RunRecord } from '../support/run-record';
 import RunRecords from '../support/run-records';
+import { RendererSurface } from '../surfaces/renderer';
 
 const file = 'self-test/expect-reply.spec.ts';
 const title = 'expectReply negative: does not take an earlier reply';
@@ -92,23 +92,74 @@ test('a main request received during stop remains visible even if the request en
   expect(show('main', 1)).not.toContain('主通道请求');
 });
 
+test('the driver records submitting a shortcut separately from seeing its effect', async ({ page }) => {
+  const surface = new RendererSurface(page, '/project', async () => page, undefined, undefined);
+  const blank = '<input role="combobox" aria-label="Message input">';
+  await page.setContent(blank);
+  const refused: DriverEvidence = {};
+  await expect(surface.queue('Next', refused)).rejects.toThrow('needs a running turn');
+  expect(refused).toEqual({});
+  for (const queued of [false, true]) {
+    await page.setContent(`${blank}<button id="interrupt">Interrupt</button>
+      <script>
+        document.querySelector('input').onkeydown = event => {
+          if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey)) return;
+          document.querySelector('#interrupt').remove();
+          if (${queued}) document.body.insertAdjacentHTML('beforeend',
+            '<section><span>1 waiting to send</span><button>Next</button><button>Remove</button></section>');
+        };
+      </script>`);
+    const evidence: DriverEvidence = {};
+    if (queued) await surface.queue('Next', evidence);
+    else await expect(surface.queue('Next', evidence)).rejects.toThrow('did not see');
+    expect(evidence).toEqual(queued ? { input: 'queue-key', observed: 'queued' } : { input: 'queue-key' });
+  }
+});
+
+test('a recorded target with no matching report step cannot be declared absent', () => {
+  const record = sample();
+  const declared = { ...record.case, selfTest: { verb: 'expectReply', kind: 'negative' } as const };
+  const steps = [...record.steps.slice(0, 3), { ...step(4, 'queue', error), callId: '03' }];
+  const call: ActionCall = { step: '03', action: 'queue', client: 0, phase: 'driver', outcome: 'threw', input: 'queue-key' };
+  const given = { ...record, steps, case: declared };
+  expect(failureEvidence(given)?.phase).toBe('unknown');
+  expect(failureEvidence({ ...given, calls: [call, call] })?.phase).toBe('unknown');
+  expect(failureEvidence({ ...given, calls: [call, { ...call, step: '04', action: 'secondTerminal.expectReply' }] })?.phase).toBe('unknown');
+  const matched = failureEvidence({ ...given, calls: [{ ...call, step: '02', observed: 'queued' }, call] })!;
+  expect(matched.phase).toBe('unseen');
+  expect(evidenceText(matched)).toContain('已发送排队快捷键');
+  expect(evidenceText(matched)).not.toContain('队列已显示');
+});
+
+test('later cleanup and an earlier check failure remain separate', () => {
+  const record = sample();
+  const checked = { ...record, cleanupError: 'services' as const, checks: ['model' as const], closing: { ran: true, problems: ['failed'] } };
+  const failure = failureEvidence({ ...checked, steps: [...record.steps.slice(0, 3), step(4, 'closing', error)] })!;
+  expect(failure.phase).toBe('closing');
+  expect(failure.signals).toEqual(['模型对账', '服务关闭报错']);
+  expect(failureEvidence({ ...checked, closing: { ran: true, problems: [] } })?.phase).toBe('cleanup');
+});
+
 test('the reporter shows the same safe diagnosis locally, in Markdown and in the job summary', () => {
   const directory = test.info().outputPath('evidence');
   const summary = join(directory, 'summary.md');
   const lines: string[] = [];
   const writer = new RunRecords({ directory, summary, diagnostic: line => lines.push(line) });
   writer.onBegin({ rootDir: directory, projects: [{ name: 'web', use: { surface: 'web' } }], shard: null });
-  const data: RecordData = { steps: [], requests: [], recordings: [], setup: {}, disk: [], closing: { ran: false, problems: [] }, timeOrigin: 0, launches: 1 };
+  const data: RecordData = {
+    steps: [], requests: [], recordings: [], setup: {}, disk: [], closing: { ran: false, problems: [] }, timeOrigin: 0, launches: 1,
+    calls: [{ step: '03', action: 'queue', client: 0, phase: 'driver', outcome: 'threw', input: 'queue-key' }],
+  };
   const record = sample();
   const startTime = new Date(record.attempt.startedAt);
   const original = error + secret;
   writer.onTestEnd(
-    { title, titlePath: () => ['', 'web', file, title], annotations: [], location: { file, line: 5 }, repeatEachIndex: 0 },
+    { title, titlePath: () => ['', 'web', file, title], annotations: [{ type: SELF_TEST, description: 'expectReply negative' }], location: { file, line: 5 }, repeatEachIndex: 0 },
     {
       ...record.attempt, startTime, duration: 99, workerIndex: 0, errors: [{ message: original }],
       attachments: [{ name: RECORD_DATA, body: Buffer.from(JSON.stringify(data)), contentType: 'application/json' }],
       steps: record.steps.map(s => ({
-        title: s.title, category: 'test.step', params: { action: s.action }, startTime, duration: 5,
+        title: s.title, category: 'test.step', params: { action: s.action, step: String(s.index - 1).padStart(2, '0') }, startTime, duration: 5,
         error: s.error ? { message: original } : undefined, steps: [], attachments: [],
       })),
     },
@@ -118,6 +169,11 @@ test('the reporter shows the same safe diagnosis locally, in Markdown and in the
   const name = readdirSync(folder).find(f => f.endsWith('.json'))!;
   const result = JSON.parse(readFileSync(join(folder, name), 'utf8')) as RunRecord;
   expect(result.attempt.status).toBe('failed');
+  expect(result.case.selfTest).toEqual({ verb: 'expectReply', kind: 'negative' });
+  expect(result.calls).toEqual(data.calls);
+  expect(result.steps[3]?.callId).toBe('03');
+  expect(result.steps[3]?.params).toBeUndefined();
+  expect(result.diagnosis?.targetSource).toBe('declaration');
   expect(result.failure?.message).toBe(original);
   const text = evidenceText(result.diagnosis!);
   expect(text).toContain('第 4 步 queue');

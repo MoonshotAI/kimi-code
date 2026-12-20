@@ -1,7 +1,7 @@
 import type { DesktopCleanup } from './windows-desktop';
 import type { Metric } from './metrics';
 import { evidenceText, failureEvidence, type FailureEvidence } from './failure-evidence';
-import { CLOSING_TITLE, type DiskChange, type RecordData, type ReplySummary } from './record-data';
+import { CLOSING_TITLE, type DiskChange, type RecordData, type ReplySummary, type SelfTestTarget } from './record-data';
 import { logExcerpt, logTimeline, markerProblems, replayMarkers, SECOND_TERMINAL_CAST, type LogLine, type LogSpan } from './replay';
 import { SECOND_TERMINAL_VERBS, VERB_NAMES } from './verbs';
 
@@ -45,6 +45,7 @@ export interface CaseRow {
 }
 
 export interface RecordCase {
+  readonly selfTest?: SelfTestTarget;
   readonly id: string;
   readonly file: string;
   readonly line: number;
@@ -109,6 +110,7 @@ export interface ReplayText {
 
 export interface RecordStep {
   readonly index: number;
+  readonly callId?: string;
   readonly title: string;
   readonly action: string;
   readonly startMs: number;
@@ -154,6 +156,9 @@ type CleanupRecord = Omit<DesktopCleanup, 'samples'> & { readonly samples: reado
 export interface RunRecord {
   readonly schema: typeof RECORD_SCHEMA;
   readonly diagnosis?: FailureEvidence;
+  readonly calls?: RecordData['calls'];
+  readonly checks?: RecordData['checks'];
+  readonly cleanupError?: 'home' | 'services';
   readonly case: RecordCase;
   readonly run: RecordRun;
   readonly attempt: RecordAttempt;
@@ -172,6 +177,7 @@ export interface RunRecord {
 }
 
 export interface RecordInput {
+  readonly cleanupError?: RunRecord['cleanupError'];
   readonly case: RecordCase;
   readonly run: RecordRun;
   readonly attempt: RecordAttempt;
@@ -382,6 +388,7 @@ export function buildRecord(input: RecordInput): RunRecord {
       : startMs + Math.round(recovered ? elapsed : step.duration);
     return {
       index: offset + 1,
+      ...(input.data?.calls && typeof step.params?.['step'] === 'string' ? { callId: step.params['step'] } : {}),
       title: step.title,
       action: actionOf(step),
       startMs,
@@ -407,6 +414,9 @@ export function buildRecord(input: RecordInput): RunRecord {
     run: input.run,
     attempt: input.attempt,
     steps,
+    ...(data?.calls ? { calls: data.calls } : {}),
+    ...(data?.checks?.length ? { checks: data.checks } : {}),
+    ...(input.cleanupError ? { cleanupError: input.cleanupError } : {}),
     model: modelOf(data, input.startTime),
     setup: data?.setup ?? null,
     disk: data?.disk ?? null,
