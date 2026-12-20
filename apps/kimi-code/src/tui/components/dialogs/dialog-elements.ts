@@ -16,6 +16,7 @@ import {
 import { SELECT_POINTER } from '#/tui/constant/symbols';
 import type { ColorToken } from '#/tui/theme';
 import type { MouseRowRegion } from '#/tui/utils/mouse-hit-test';
+import type { SearchableList } from '#/tui/utils/searchable-list';
 import { isSettlingClick } from '#/tui/utils/terminal-focus';
 
 export const UNFOCUSED_OPACITY = 0.55;
@@ -201,14 +202,18 @@ export class PointerPressTracker {
     );
   }
 
+  pressedX(): number | undefined {
+    return this.press?.x;
+  }
+
   isPlainClick(event: TuiPointerEvent): boolean {
     const { press } = this;
     return (
       event.button === 'left' &&
       press !== undefined &&
       !press.moved &&
-      press.x === event.x &&
-      press.y === event.y
+      press.y === event.y &&
+      Math.abs(press.x - event.x) <= 1
     );
   }
 
@@ -230,6 +235,37 @@ export class PointerPressTracker {
       if (isSettlingClick(options.shownAt)) return;
       options.select();
       options.activate(event);
+    });
+  }
+
+  bindListItem<TItem>(
+    element: Element,
+    list: SearchableList<TItem>,
+    options: {
+      readonly active: () => boolean;
+      readonly shownAt: number;
+      readonly index: () => number;
+      readonly onChange: () => void;
+      readonly activate: (item: TItem) => void;
+    },
+  ): void {
+    this.bind(element, {
+      active: options.active,
+      shownAt: options.shownAt,
+      select: () => {
+        const index = options.index();
+        if (list.view().selectedIndex !== index) {
+          list.moveTo(index);
+          options.onChange();
+        }
+      },
+      activate: () => {
+        const item = list.view().items[options.index()];
+        if (item !== undefined) {
+          options.activate(item);
+          options.onChange();
+        }
+      },
     });
   }
 }

@@ -114,6 +114,7 @@ describe('ProviderManagerComponent on the new host', () => {
       [false, true].map(async (asElements) => {
         const picked: string[] = [];
         const panel = manager(PROVIDERS, (event) => picked.push(event));
+        if (asElements) Object.assign(panel, { handleMouse: () => undefined });
         const screen = await showOnDomHost(asElements ? panel : asLines(panel), { width: 60 });
         const pointed = (): string[] =>
           screen.vt.getViewport().filter((row) => row.includes('❯')).map((row) => row.trim());

@@ -10,7 +10,11 @@ import { Box, Span, themeColor } from '@moonshot-ai/pi-tui/dom';
 import { finishDialogLines } from '#/tui/components/chrome/dock-section';
 import { SELECT_POINTER } from '#/tui/constant/symbols';
 import { currentTheme, type ColorToken } from '#/tui/theme';
-import { handleSearchableListMouse, type MouseRowRegion } from '#/tui/utils/mouse-hit-test';
+import {
+  focusOnUnfocusedMouse,
+  handleSearchableListMouse,
+  type MouseRowRegion,
+} from '#/tui/utils/mouse-hit-test';
 import { SearchableList } from '#/tui/utils/searchable-list';
 
 import {
@@ -19,7 +23,7 @@ import {
   ElementDialog,
   fadeUnlessFocused,
   indented,
-  rowRegions,
+  PointerPressTracker,
   ruledFrame,
   showChoice,
   singleLine,
@@ -54,13 +58,13 @@ interface ChoiceRow<TValue extends string> {
   readonly item: AlignedChoiceItem<TValue>;
   readonly pointer: Span;
   readonly label: Span;
+  index: number;
 }
 
 interface ChoiceElements<TValue extends string> {
   readonly root: Box;
   readonly rows: Box;
   options: ChoiceRow<TValue>[];
-  firstRow: number;
 }
 
 export function noteLines(text: string | undefined, tone: ColorToken, bold = false): AlignedChoiceNote[] {
@@ -73,6 +77,7 @@ export abstract class AlignedChoiceDialogComponent<
 > extends ElementDialog<ChoiceElements<TValue>> {
   private readonly list: SearchableList<AlignedChoiceItem<TValue>>;
   private readonly shownAt = Date.now();
+  private readonly press = new PointerPressTracker();
   private choiceRegions: readonly MouseRowRegion[] = [];
 
   protected constructor(
@@ -103,15 +108,14 @@ export abstract class AlignedChoiceDialogComponent<
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-    const elements = this.elements;
+    if (this.elements?.root.isConnected === true) {
+      return this.focused ? undefined : focusOnUnfocusedMouse(event);
+    }
     const result = handleSearchableListMouse(this.list, {
       event,
       focused: this.focused,
       shownAt: this.shownAt,
-      regions:
-        elements?.root.isConnected === true
-          ? rowRegions(elements.rows.children, elements.root, elements.firstRow)
-          : this.choiceRegions,
+      regions: this.choiceRegions,
       activate: (chosen) => {
         this.onSelect(chosen.value);
       },
@@ -172,6 +176,7 @@ export abstract class AlignedChoiceDialogComponent<
       title.append(span(`  ${header.titleNote}`, { color: themeColor('textMuted') }));
     }
     const root = ruledFrame();
+    this.press.watch(root);
     const rows = new Box();
     root.append(
       indented(1, title),
@@ -181,7 +186,7 @@ export abstract class AlignedChoiceDialogComponent<
       rows,
       blankRow(),
     );
-    return { root, rows, options: [], firstRow: 0 };
+    return { root, rows, options: [] };
   }
 
   protected syncElements(elements: ChoiceElements<TValue>): void {
@@ -192,12 +197,22 @@ export abstract class AlignedChoiceDialogComponent<
       elements.options.some((row, offset) => row.item !== shown[offset])
     ) {
       const width = labelWidth(view.items);
-      elements.options = shown.map((item) => optionRow(item, width));
+      elements.options = shown.map((item) => {
+        const row = optionRow(item, width);
+        this.press.bindListItem(row.element, this.list, {
+          active: () => this.focused,
+          shownAt: this.shownAt,
+          index: () => row.index,
+          onChange: () => this.updateElements(),
+          activate: (chosen) => this.onSelect(chosen.value),
+        });
+        return row;
+      });
       elements.rows.replaceChildren(...elements.options.map((row) => row.element));
     }
-    elements.firstRow = view.page.start;
     elements.options.forEach((row, offset) => {
-      showChoice(row.pointer, row.label, view.page.start + offset === view.selectedIndex);
+      row.index = view.page.start + offset;
+      showChoice(row.pointer, row.label, row.index === view.selectedIndex);
     });
     fadeUnlessFocused(elements.root, this.focused);
   }
@@ -227,5 +242,5 @@ function optionRow<TValue extends string>(item: AlignedChoiceItem<TValue>, width
     description.style.flexGrow = 1;
     element.append(description);
   }
-  return { element, item, pointer, label };
+  return { element, item, pointer, label, index: 0 };
 }

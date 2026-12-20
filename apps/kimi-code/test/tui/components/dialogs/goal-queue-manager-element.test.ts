@@ -123,6 +123,7 @@ describe('GoalQueueManagerComponent on the new host', () => {
       [false, true].map(async (asElements) => {
         const picked: string[] = [];
         const panel = manager(GOALS, (action) => picked.push(action));
+        if (asElements) Object.assign(panel, { handleMouse: () => undefined });
         const screen = await showOnDomHost(asElements ? panel : asLines(panel), { width: 72 });
         const pointed = (): string[] =>
           screen.vt.getViewport().filter((row) => row.includes('❯')).map((row) => row.trim());

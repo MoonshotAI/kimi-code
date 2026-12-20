@@ -16,11 +16,7 @@ import {
 
 import { SELECT_POINTER } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
-import {
-  focusOnUnfocusedMouse,
-  handleSearchableListMouse,
-  handleSearchableListWheel,
-} from '#/tui/utils/mouse-hit-test';
+import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
 import { printableChar } from '#/tui/utils/printable-key';
 import { renderSearchableListStatus, SearchableList } from '#/tui/utils/searchable-list';
 
@@ -29,7 +25,7 @@ import {
   choiceLine,
   ElementDialog,
   indented,
-  rowRegions,
+  PointerPressTracker,
   ruledFrame,
   showChoice,
   singleLine,
@@ -89,6 +85,7 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
     active: () => this.focused,
     onAct: () => this.updateElements(),
   });
+  private readonly press = new PointerPressTracker();
 
   constructor(opts: ExperimentsSelectorOptions) {
     super();
@@ -158,28 +155,8 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-    const elements = this.elements;
-    if (elements?.root.isConnected !== true) return undefined;
-    if (!this.focused) return focusOnUnfocusedMouse(event);
-    const result =
-      this.buttons.handleMouse(event) ??
-      (event.type === 'wheel'
-        ? handleSearchableListWheel(this.list, event)
-        : handleSearchableListMouse(this.list, {
-            event,
-            focused: this.focused,
-            shownAt: this.shownAt,
-            regions: rowRegions(
-              elements.items.map((row) => row.element),
-              elements.root,
-              elements.firstItem,
-            ),
-            activate: (item) => {
-              this.toggleDraft(item);
-            },
-          }));
-    this.updateElements();
-    return result;
+    if (this.elements?.root.isConnected !== true) return undefined;
+    return this.focused ? undefined : focusOnUnfocusedMouse(event);
   }
 
   render(width: number): string[] {
@@ -271,8 +248,19 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
       applyButton,
       summary,
       items: [],
-      firstItem: 0,
     };
+    this.press.watch(elements.root);
+    elements.root.addEventListener('wheel', (event) => {
+      if (!this.focused) return;
+      event.preventDefault();
+      const view = this.list.view();
+      if (view.page.pageCount > 1 && event.deltaY !== 0) {
+        const before = view.selectedIndex;
+        if (event.deltaY < 0) this.list.pageUp();
+        else this.list.pageDown();
+        if (this.list.view().selectedIndex !== before) this.updateElements();
+      }
+    });
     elements.root.append(
       indented(1, title),
       indented(1, elements.hint),
@@ -306,9 +294,9 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
       elements.items = shown.map((item) => this.itemRow(item));
       elements.rows.replaceChildren(...groupedRows(elements.items));
     }
-    elements.firstItem = view.page.start;
     elements.items.forEach((row, offset) => {
-      this.showItem(row, view.page.start + offset === view.selectedIndex);
+      row.index = view.page.start + offset;
+      this.showItem(row, row.index === view.selectedIndex);
     });
     const more = view.items.length - view.page.end;
     elements.tally.hidden = view.query.length === 0 && more <= 0;
@@ -336,7 +324,15 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
     element.append(line, indented(4, detail));
     const description = wrapped(item.description, 'textMuted');
     if (description !== undefined) element.append(indented(4, description));
-    return { element, item, pointer, title, status, detail };
+    const row: LabItemRow = { element, item, pointer, title, status, detail, index: 0 };
+    this.press.bindListItem(element, this.list, {
+      active: () => this.focused,
+      shownAt: this.shownAt,
+      index: () => row.index,
+      onChange: () => this.updateElements(),
+      activate: (chosen) => this.toggleDraft(chosen),
+    });
+    return row;
   }
 
   private showItem(row: LabItemRow, selected: boolean): void {
@@ -481,7 +477,6 @@ interface LabElements {
   readonly applyButton: TextBlock;
   readonly summary: Span;
   items: LabItemRow[];
-  firstItem: number;
 }
 
 interface LabItemRow {
@@ -491,6 +486,7 @@ interface LabItemRow {
   readonly title: Span;
   readonly status: Span;
   readonly detail: TextBlock;
+  index: number;
 }
 
 const GROUP_HEADINGS: Readonly<Record<SelectorGroup, readonly [string, string]>> = {

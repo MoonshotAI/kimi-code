@@ -11,13 +11,20 @@ import type { ThinkingEffort } from '@moonshot-ai/kimi-code-sdk';
 
 import { finishDialogLines, warningLines } from '#/tui/components/chrome/dock-section';
 import { currentTheme } from '#/tui/theme';
-import { handleSegmentedMouse, type MouseColRegion } from '#/tui/utils/mouse-hit-test';
+import {
+  focusOnUnfocusedMouse,
+  handleSegmentedMouse,
+  type MouseColRegion,
+} from '#/tui/utils/mouse-hit-test';
+
+import { isSettlingClick } from '#/tui/utils/terminal-focus';
 
 import {
   blankRow,
   ElementDialog,
   fadeUnlessFocused,
   indented,
+  PointerPressTracker,
   ruledFrame,
   showText,
   singleLine,
@@ -54,6 +61,7 @@ export class EffortSelectorComponent extends ElementDialog<EffortElements> {
   private readonly opts: EffortSelectorOptions;
   private activeIndex: number;
   private readonly shownAt = Date.now();
+  private readonly press = new PointerPressTracker();
   private segmentRow = -1;
   private segmentRegions: readonly MouseColRegion[] = [];
 
@@ -88,13 +96,15 @@ export class EffortSelectorComponent extends ElementDialog<EffortElements> {
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-    const elements = this.elements?.root.isConnected === true ? this.elements : undefined;
+    if (this.elements?.root.isConnected === true) {
+      return this.focused ? undefined : focusOnUnfocusedMouse(event);
+    }
     const result = handleSegmentedMouse({
       event,
       focused: this.focused,
       shownAt: this.shownAt,
-      row: elements === undefined ? this.segmentRow : laidOutRow(elements),
-      regions: elements === undefined ? this.segmentRegions : laidOutRegions(elements),
+      row: this.segmentRow,
+      regions: this.segmentRegions,
       selectOnHover: true,
       select: (index) => {
         const changed = this.activeIndex !== index;
@@ -102,17 +112,21 @@ export class EffortSelectorComponent extends ElementDialog<EffortElements> {
         return changed;
       },
       activate: (index, clickEvent) => {
-        const effort = this.opts.efforts[index];
-        if (effort === undefined) return;
-        if (clickEvent.alt && this.opts.onSessionOnlySelect !== undefined) {
-          this.opts.onSessionOnlySelect(effort);
-          return;
-        }
-        this.opts.onSelect(effort);
+        this.activateEffort(index, clickEvent.alt);
       },
     });
     this.updateElements();
     return result;
+  }
+
+  private activateEffort(index: number, altKey: boolean): void {
+    const effort = this.opts.efforts[index];
+    if (effort === undefined) return;
+    if (altKey && this.opts.onSessionOnlySelect !== undefined) {
+      this.opts.onSessionOnlySelect(effort);
+      return;
+    }
+    this.opts.onSelect(effort);
   }
 
   render(width: number): string[] {
@@ -185,6 +199,25 @@ export class EffortSelectorComponent extends ElementDialog<EffortElements> {
       ? singleLine('', { color: themeColor('textMuted'), height: 1 })
       : undefined;
     const root = ruledFrame();
+    this.press.watch(root);
+    row.addEventListener('pointermove', (event) => {
+      if (event.buttons !== 0 || !this.focused) return;
+      const index = segmentAt(segments, event.x);
+      if (index !== undefined && this.activeIndex !== index) {
+        this.activeIndex = index;
+        this.updateElements();
+      }
+    });
+    row.addEventListener('click', (event) => {
+      if (!this.focused || !this.press.isPlainClick(event)) return;
+      const index = segmentAt(segments, this.press.pressedX() ?? event.x);
+      if (index === undefined) return;
+      event.preventDefault();
+      if (isSettlingClick(this.shownAt)) return;
+      this.activeIndex = index;
+      this.activateEffort(index, event.altKey);
+      this.updateElements();
+    });
     root.append(
       indented(1, singleLine(this.title(), { color: themeColor('primary'), bold: true })),
       indented(1, singleLine(this.hint(), { color: themeColor('textMuted') })),
@@ -209,14 +242,10 @@ export class EffortSelectorComponent extends ElementDialog<EffortElements> {
   }
 }
 
-function laidOutRow({ root, row }: EffortElements): number {
-  return row.getBoundingClientRect().y - root.getBoundingClientRect().y;
-}
-
-function laidOutRegions({ root, segments }: EffortElements): MouseColRegion[] {
-  const left = root.getBoundingClientRect().x;
-  return segments.map(({ whole }, index) => {
+function segmentAt(segments: readonly Segment[], x: number): number | undefined {
+  const index = segments.findIndex(({ whole }) => {
     const rect = whole.getBoundingClientRect();
-    return { start: rect.x - left, end: rect.x + rect.width - left, index };
+    return x >= rect.x && x < rect.x + rect.width;
   });
+  return index >= 0 ? index : undefined;
 }

@@ -3,8 +3,6 @@ import {
   Key,
   decodeKittyPrintable,
   type TuiMode,
-  type TuiMouseEvent,
-  type TuiMouseEventResult,
   truncateToWidth,
 } from '@moonshot-ai/pi-tui';
 import { Box, ScrollView, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
@@ -92,14 +90,6 @@ export class HelpPanelComponent extends ElementDialog<HelpElements> {
   constructor(opts: HelpPanelOptions) {
     super();
     this.opts = opts;
-  }
-
-  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-    if (this.elements?.root.isConnected !== true || event.type !== 'wheel' || !this.scrolls()) return undefined;
-    const before = this.scrollTop;
-    this.scrollTop += event.wheelDelta ?? 0;
-    this.updateElements();
-    return { handled: true, render: this.scrollTop !== before };
   }
 
   protected applyInput(data: string): void {
@@ -220,6 +210,13 @@ export class HelpPanelComponent extends ElementDialog<HelpElements> {
     );
     const scrollNote = singleLine('', { color: themeColor('textMuted') });
     const elements: HelpElements = { root: ruledFrame(), content, scrollRow: indented(1, scrollNote), scrollNote };
+    elements.root.addEventListener('wheel', (event) => {
+      if (!this.scrolls()) return;
+      event.preventDefault();
+      if (event.deltaY === 0) return;
+      this.scrollTop += event.deltaY;
+      this.updateElements();
+    });
     elements.root.append(content, elements.scrollRow);
     return elements;
   }

@@ -248,6 +248,21 @@ describe('TrustPromptComponent on the new host', () => {
       click('Exit'),
     ]);
     expect(picked).toEqual(['distrust']);
+
+    const onSelect = vi.fn();
+    const direct = Object.assign(prompt(MIXED, onSelect), { handleMouse: () => undefined });
+    const screen = await showOnDomHost(direct, { width: 60, height: rows });
+    try {
+      pastClickGuard(screen);
+      pointer(35, 'Exit')(screen);
+      await screen.vt.waitForRender();
+      expect(screen.vt.getViewport().find((row) => row.includes('Exit'))).toContain('❯ Exit');
+      click('Trust and continue')(screen);
+      await screen.vt.waitForRender();
+      expect(onSelect).toHaveBeenCalledExactlyOnceWith('trust');
+    } finally {
+      screen.state.ui.stop();
+    }
   });
 
   it('follows a theme switch as the lines did', async () => {
