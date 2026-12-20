@@ -381,11 +381,6 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
             );
           }
           if ((args as { readonly run_in_background?: unknown }).run_in_background === true) return undefined;
-          const backgroundAvailable =
-            this.toolPolicy.isToolActive('TaskList') &&
-            this.toolPolicy.isToolActive('TaskOutput') &&
-            this.toolPolicy.isToolActive('TaskStop');
-          if (!backgroundAvailable) return undefined;
           return rejectToolCall(
             context,
             denyToolExecution(
