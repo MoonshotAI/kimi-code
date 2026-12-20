@@ -17,7 +17,7 @@ export function workflowGaps(runs) {
     const found = runs.filter(w => w.event === 'pull_request' && w.kind === kind);
     if (!found.length) return [kind + ':not-triggered'];
     if (!found.some(w => w.jobs?.some(j => j.assigned))) return [kind + ':not-started'];
-    if (kind === 'E2E' && !found.some(w => w.jobs.some(j => j.assigned && /^(?:Windows |macOS )?(?:Web|TUI|ACP|Desktop)\b/.test(j.name)))) {
+    if (kind === 'E2E' && !found.some(w => w.jobs.some(j => j.assigned && /^(?:Windows |macOS )?(?:Web|TUI|ACP|Desktop)\b/i.test(j.name)))) {
       return ['E2E:preview-only'];
     }
     return [];
@@ -59,6 +59,7 @@ export function workers(todo, event, builds = {}) {
     const shards = Math.min(5, Math.ceil(units.length / 320));
     for (let i = 1; i <= shards; i++) {
       tests.push({ stage, ref, build, runner: hosts.linux, source: 'units-' + i, shard: i + '/' + shards,
+        clipboard: i === 1 && units.some(u => u.file === 'packages/pi-tui/test/native-clipboard-linux.test.ts'),
         cli: i === 1 && units.some(u => u.file.includes('/test/reconnect/')) });
     }
     for (const { source, platform, projects } of reports) {

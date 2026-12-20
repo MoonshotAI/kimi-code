@@ -132,7 +132,7 @@ export function reconcile(index, queue, receipts, issues = [], unitOS = 'linux')
         continue;
       }
       if (!['vitest', 'node'].includes(runner) || !Array.isArray(row.tests)) throw new Error('Unknown module');
-      const state = row.loadErrors || !row.tests.length ? 'blocked' : 'loaded';
+      const state = row.suiteSkipped ? 'skipped' : row.loadErrors || !row.tests.length ? 'blocked' : 'loaded';
       record(loaded, key(...root, stage), { run, attempt, source, status: state });
       if (!modules.has(key(...root))) modules.set(key(...root), new Map());
       const ids = modules.get(key(...root));
@@ -169,7 +169,11 @@ export function reconcile(index, queue, receipts, issues = [], unitOS = 'linux')
         }
       }
       const result = attempts(list);
-      if (!list && module?.some(row => row.status === 'blocked')) result.first = result.last = 'blocked';
+      if (!list && module?.length) {
+        const blocked = module.some(row => row.status === 'blocked');
+        const skipped = module.every(row => row.status === 'skipped');
+        if (blocked || skipped) result.first = result.last = blocked ? 'blocked' : 'skipped';
+      }
       item[stage] = result.first;
       if (result.first !== result.last) item[stage + 'Last'] = result.last;
       increment(group[stage], result.first);

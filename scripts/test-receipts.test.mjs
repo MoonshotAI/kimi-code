@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { census, prior, unitLogs } from './test-infra/receipts/actions.mjs';
+import { accept, census, jobName, prior, unitLogs } from './test-infra/receipts/actions.mjs';
 import { orderedRuns, partition, testList } from './test-infra/receipts/e2e.mjs';
 import { batches } from './test-infra/receipts/execute.mjs';
 import { readE2E, readLog, reconcile, shardIssues } from './test-infra/receipts/ledger.mjs';
@@ -259,4 +259,27 @@ await test('a Node file that cannot load still reports its module and no execute
   assert.deepEqual(row.tests, []);
   assert.equal(row.loadErrors, 1);
   assert.equal(end.errors, 1);
+});
+
+await test('correlates a receipt with the actual allocated job and attempt', () => {
+  const log = receipt('C', 'vitest', [moduleRow('cli', 'passed')]);
+  const job = { id: 32, name: 'test (2)', assigned: true, attempt: 1, status: 'success' };
+  const run = { jobs: [job, { ...job, attempt: 2, name: 'test (1)' }] };
+  const artifact = { id: 102 };
+  assert.throws(() => accept(run, log, jobName('vitest-1'), artifact));
+  assert.throws(() => accept({ jobs: [{ ...job, assigned: false }] }, log, job.name, artifact));
+  const { slot } = accept(run, log, jobName('vitest-2'), artifact);
+  assert.equal(slot.artifact, 102);
+  assert.equal(slot.job, job.id);
+  const win = { platform: 'win32', projects: ['web', 'web-insecure'], shard: { current: 2, total: 4 } };
+  assert.equal(jobName(null, win), 'Windows web (optional, 2/4)');
+});
+
+await test('an entirely skipped suite remains distinct from a missing or blocked file', () => {
+  const docs = all();
+  docs[4].entries[0] = { project: projects[0], file, tests: [], suiteSkipped: true };
+  const audit = reconcile(index, active, docs);
+  assert.equal(audit.groups.vitest.B.skipped, 1);
+  assert.equal(audit.groups.vitest.inconclusive, 1);
+  assert.equal(audit.status, 'review');
 });

@@ -82,8 +82,11 @@ export function unitLogs(text, tag, expected) {
   return records.map(line => {
     const first = JSON.parse(line.split('\n')[0]);
     const name = first.source;
-    if (tag === 'scripts' ? !/^receipts-(checks|scripts|smoke|install)$/.test(name) : name !== 'receipts-' + tag) throw new Error('Wrong unit source');
-    const runner = tag === 'scripts' || tag === 'pi-tui' ? 'node' : 'vitest';
+    const valid = tag === 'scripts' ? /^receipts-(checks|scripts|smoke|install)$/.test(name)
+      : tag === 'infrastructure' ? /^receipts-infra-(selection|failures|playwright|budget)$/.test(name)
+      : name === 'receipts-' + tag;
+    if (!valid) throw new Error('Wrong unit source');
+    const runner = ['scripts', 'pi-tui', 'infrastructure'].includes(tag) ? 'node' : 'vitest';
     const receipt = readLog(line, { ...expected, platform: 'linux', source: name, runner, stage: 'C' });
     return { ...receipt, slot: { ...receipt.slot, stage: expected.stage } };
   });
@@ -103,9 +106,24 @@ export function caseRecords(text, w, index) {
   return { slot: { ...w, attempt }, entries, issues: [] };
 }
 
-function accept(w, receipt) {
-  if (!w.jobs.some(j => j.attempt === receipt.slot.attempt && j.assigned)) throw new Error('Unbound receipt attempt');
-  return receipt;
+export function jobName(tag, report) {
+  if (report) {
+    if (report.push) return report.push.name;
+    const project = report.projects[0];
+    const host = { win32: 'Windows', darwin: 'macOS' }[report.platform];
+    const suffix = report.shard ? ', ' + report.shard.current + '/' + report.shard.total : '';
+    return host + ' ' + project + ' (optional' + suffix + ')';
+  }
+  if (tag.startsWith('vitest-')) return 'test (' + tag.slice(7) + ')';
+  return { built: 'build', 'pi-tui': 'test-standalone-suites', scripts: 'lint',
+    infrastructure: 'test-infrastructure / Test infrastructure (ubuntu-latest)' }[tag];
+}
+
+export function accept(w, receipt, label, artifact) {
+  const job = w.jobs.find(j => j.name === label && j.attempt === receipt.slot.attempt && j.assigned);
+  if (!job || job.status === 'skipped') throw new Error('Unbound receipt attempt');
+  const slot = { ...receipt.slot, job: job.id, artifact: artifact.id };
+  return { ...receipt, slot };
 }
 
 export function collect(w, context, faults) {
@@ -113,13 +131,18 @@ export function collect(w, context, faults) {
   const base = { stage, commit, tree, head: w.sha, run: String(w.id), created: Date.parse(w.created) };
   const receipts = [];
   if (!w.jobs.some(j => j.assigned)) faults.push(w.id + ':no-job');
+  for (const job of w.jobs) {
+    if (['cancelled', 'timed_out', 'startup_failure', 'stale', 'action_required'].includes(job.status)) {
+      faults.push(w.id + '/' + job.id + ':' + job.status);
+    }
+  }
   let catalog;
   for (const a of w.artifacts) {
     try {
-      const match = /^receipts-(\d+)-(vitest-[1-5]|built|pi-tui|scripts)$/.exec(a.name);
+      const match = /^receipts-(\d+)-(vitest-[1-5]|built|pi-tui|scripts|infrastructure)$/.exec(a.name);
       if (match && w.kind === 'CI') {
         const expected = { ...base, attempt: Number(match[1]) };
-        for (const receipt of unitLogs(download(a, '*.jsonl'), match[2], expected)) receipts.push(accept(w, receipt));
+        for (const receipt of unitLogs(download(a, '*.jsonl'), match[2], expected)) receipts.push(accept(w, receipt, jobName(match[2]), a));
       }
       if (w.kind !== 'E2E') continue;
       const name = stage === 'A' ? a.name.replace(/^e2e-records-/, 'e2e-results-') : a.name;
@@ -127,11 +150,11 @@ export function collect(w, context, faults) {
       if (!report) continue;
       const slot = { ...base, runner: 'playwright', platform: report.platform, source: name };
       if (stage === 'A' && a.name.startsWith('e2e-records-')) {
-        receipts.push(accept(w, caseRecords(download(a), slot, report)));
+        receipts.push(accept(w, caseRecords(download(a), slot, report), jobName(null, report), a));
       } else if (stage === 'C' && a.name.startsWith('e2e-results-')) {
         catalog ??= JSON.parse(download(w.artifacts.find(item => item.name === 'e2e-catalog')));
         const data = JSON.parse(download(a));
-        receipts.push(accept(w, readE2E(data, catalog, { ...slot, attempt: data.attempt })));
+        receipts.push(accept(w, readE2E(data, catalog, { ...slot, attempt: data.attempt }), jobName(null, report), a));
       }
     } catch {
       faults.push(w.id + ':unreadable-' + a.id);

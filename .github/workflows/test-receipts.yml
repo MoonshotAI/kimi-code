@@ -43,6 +43,8 @@ jobs:
           NUMBER: ${{ inputs.pr || github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          EVENT_BASE: ${{ github.event.pull_request.base.sha || github.event.workflow_run.pull_requests[0].base.sha }}
+          PARENT_RUN: ${{ github.event.workflow_run.id }}
         run: |
           set -euo pipefail
           if [[ -z "$NUMBER" && "$HEAD_SHA" =~ ^[a-f0-9]{40}$ ]]; then
@@ -54,12 +56,22 @@ jobs:
           fi
           pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER")
           read -r base head merge < <(jq -r '[.base.sha,.head.sha,.merge_commit_sha] | @tsv' <<< "$pr")
-          echo "PR #$NUMBER · 事件 head ${HEAD_SHA:-$head}" >> "$GITHUB_STEP_SUMMARY"
+          echo "PR #$NUMBER · 事件 head ${HEAD_SHA:-$head} · 事件父版 ${EVENT_BASE:-$base} · 当前合并版本 $merge" >> "$GITHUB_STEP_SUMMARY"
           if [[ "$(jq -r .state <<< "$pr")" != open || ( -n "$HEAD_SHA" && "$head" != "$HEAD_SHA" ) ]]; then
             echo 'PR 已关闭或 head 已更新，不把本次回执用于新版本。' >> "$GITHUB_STEP_SUMMARY"
+          elif [[ ( -n "$EVENT_BASE" && "$base" != "$EVENT_BASE" ) || ( "$GITHUB_EVENT_NAME" == pull_request && "$merge" != "$GITHUB_SHA" ) ]]; then
+            echo '事件的父版或合并版本已经变化，旧检查不能给新版本作证。' >> "$GITHUB_STEP_SUMMARY"
           elif [[ "$(jq -r .base.ref <<< "$pr")" != "$DEFAULT_BRANCH" || ! "$merge" =~ ^[a-f0-9]{40}$ ]]; then
             echo '没有受信主线父版或有效合并提交，保留原检查。' >> "$GITHUB_STEP_SUMMARY"
           else
+            if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
+              pending=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?event=pull_request&head_sha=$head&per_page=100" |
+                jq -r --arg self "$PARENT_RUN" '[.workflow_runs[] | select((.path==".github/workflows/ci.yml" or .path==".github/workflows/e2e.yml") and (.id|tostring)!=$self and .status!="completed") | .id] | join(", ")')
+              if [[ -n "$pending" ]]; then
+                echo "同一 head 的工作流 $pending 尚在执行，保留预览，由结束事件再汇总。" >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+            fi
             printf 'PR_NUMBER=%s\nPR_BASE=%s\nPR_HEAD=%s\nCHECKOUT=%s\n' "$NUMBER" "$base" "$head" "$merge" >> "$GITHUB_ENV"
             echo "policy=$base" >> "$GITHUB_OUTPUT"
           fi

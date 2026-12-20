@@ -102,6 +102,18 @@ jobs:
         working-directory: subject
         env:
           KIMI_SKIP_DESKTOP_PTY_REBUILD: ${{ !matrix.desktop && '1' || '' }}
+      - name: Prepare native clipboard tests on the optional Linux replay
+        if: matrix.clipboard
+        shell: bash
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          if ! (command -v cc && command -v Xvfb && command -v xclip && pkg-config --exists xcb); then
+            options=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+            sudo apt-get "${options[@]}" --no-list-cleanup update
+            sudo apt-get "${options[@]}" install -y --no-upgrade --no-install-recommends xvfb xclip libxcb1-dev pkg-config gcc
+          fi
       - name: Prepare the desktop and browser dependencies
         if: matrix.browser
         shell: bash
