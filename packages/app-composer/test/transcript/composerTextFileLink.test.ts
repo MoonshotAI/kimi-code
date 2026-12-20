@@ -124,3 +124,30 @@ it('keeps numeric HTML fragments as URL suffixes', async () => {
   expect(openFileLink).toHaveBeenCalledWith({ path: 'site/index.html', urlSuffix: '#78' }, openFile);
   expect(openFile).not.toHaveBeenCalled();
 });
+
+it('renders full long file names in sent mention and attachment pills', () => {
+  const name = '2026-01-10-客户端消息列表长文本通用排版显示与窄窗口边界适配场景测试说明.md';
+  const snapshot: ComposerDocumentSnapshot = {
+    version: 1,
+    doc: {
+      type: 'doc',
+      content: [{
+        type: 'paragraph',
+        content: [
+          { type: 'mention', attrs: { kind: 'file', name, path: `docs/${name}` } },
+          { type: 'attachment', attrs: { attId: '1', kind: 'file', name } },
+        ],
+      }],
+    },
+    attachments: [],
+    attachmentOrder: ['1'],
+  };
+  const host = document.createElement('div');
+  document.body.append(host);
+  const app = createApp({ render: () => h(ComposerText, { text: '', snapshot }) });
+  app.mount(host);
+  expect(host.querySelector('.mention-pill-name')?.textContent).toBe(name);
+  expect(host.querySelector('.attachment-pill-name')?.textContent).toBe(name);
+  app.unmount();
+  host.remove();
+});
