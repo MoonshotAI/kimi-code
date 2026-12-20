@@ -5,6 +5,8 @@ import { describe, expect, it } from 'vitest';
 
 import { loadCommand, saveCommand, sequenceSetup, ToolResultCommand, type SavedCommand, type SequenceState } from './grammar';
 import { nightlyProblems, REPLAYS, writeNightlyOutcome, type NightlyFailure, type NightlyOutcome, type Replays } from './nightlyReport';
+import { MAX_RECOVERY_POINTS, sampleRecoveryPoints, type RecoveryPoint } from './recovery';
+import { checkRecoverySequences, reportRecoveryPoints } from './recoverySequences';
 import { checkSeed, replaySequence, runSeed, type FailedSequence, type SeedCheck, type SequenceConfig, type SequenceProvider, type SequenceSetup } from './runner';
 
 export const MAX_COMMANDS = 20;
@@ -32,6 +34,7 @@ interface Exploration {
   readonly minutes: number;
   readonly testFile: string;
   readonly notes: string[];
+  readonly recovery?: RecoveryPoint[];
 }
 
 interface FoundAt {
@@ -56,7 +59,15 @@ function describeMode(providers: Providers, suite: string, first: number, last: 
   else describeFixedSeeds(providers, first, last);
 }
 
+function describeRecovery(): void {
+  it('replays interrupted sequences with undo, fork and steer', async () => {
+    const sampled = await checkRecoverySequences(MAX_COMMANDS);
+    expect(sampled, 'no interrupted conversation to replay').toBeGreaterThan(0);
+  }, SEED_TIMEOUT_MS);
+}
+
 function describeFixedSeeds(providers: Providers, first: number, last: number): void {
+  if (providers.includes('kimi')) describeRecovery();
   const seeds = Array.from({ length: last - first + 1 }, (_, index) => first + index);
   it.each(seeds)(
     'seed %i',
@@ -93,10 +104,17 @@ function describeNightly(providers: Providers, suite: string, firstSeed: number)
   it(
     `explore sequences from seed ${String(firstSeed)} for ${String(minutes)} minutes`,
     async ({ task }) => {
-      const exploration: Exploration = { firstSeed, minutes, testFile: relative(process.cwd(), task.file.filepath), notes: [] };
+      const exploration: Exploration = {
+        firstSeed, minutes, testFile: relative(process.cwd(), task.file.filepath), notes: [],
+        ...(providers.includes('kimi') ? { recovery: [] } : {}),
+      };
       let outcome: NightlyOutcome = { suite, firstSeed, sequences: 0, minutes, errors: [], notes: exploration.notes };
       try {
         outcome = { ...outcome, ...(await explore(sequenceSetup(MAX_COMMANDS, providers, 'nightly'), exploration)) };
+        if (exploration.recovery && !outcome.failure && !outcome.errors.length) {
+          const notes = await reportRecoveryPoints(exploration.recovery, exploration.testFile, places.resultsDir);
+          exploration.notes.push(...notes);
+        }
       } catch (error) {
         outcome = { ...outcome, errors: [error instanceof Error ? (error.stack ?? error.message) : String(error)] };
         throw error;
@@ -113,7 +131,11 @@ async function explore(setup: NightlySetup, exploration: Exploration): Promise<P
   const started = Date.now();
   const deadline = started + exploration.minutes * MINUTE_MS;
   for (let seed = exploration.firstSeed; ; seed += 1) {
-    const found = await checkSeed(seed, setup, { endOnFailure: true, plugins: [fc.timeout(SEED_TIMEOUT_MS)] });
+    const points = exploration.recovery;
+    const found = await checkSeed(
+      seed, setup, { endOnFailure: true, plugins: [fc.timeout(SEED_TIMEOUT_MS)] },
+      points && points.length < MAX_RECOVERY_POINTS ? records => sampleRecoveryPoints(points, seed, records) : undefined,
+    );
     exploration.notes.push(...found.notes);
     const sequences = seed - exploration.firstSeed + 1;
     if (found.details.failed) {

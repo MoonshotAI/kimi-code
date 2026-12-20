@@ -425,7 +425,13 @@ function problemsOf(error: unknown): readonly string[] {
   return [error instanceof Error ? error.message : String(error)];
 }
 
-export async function checkSeed<S extends object>(seed: number, setup: SequenceSetup<S>, parameters: fc.Parameters<[Sequence<S>]>): Promise<SeedCheck<S>> {
+export async function checkSeed<S extends object>(
+  seed: number,
+  setup: SequenceSetup<S>,
+  parameters: fc.Parameters<[Sequence<S>]>,
+  onHistory?: (records: readonly WireRecord[]) => void,
+): Promise<SeedCheck<S>> {
+  let history: readonly WireRecord[] | undefined;
   let failure: FailedSequence<S> | undefined;
   let accepting = true;
   const running = new Map<Conversation, SequenceConfig>();
@@ -445,6 +451,9 @@ export async function checkSeed<S extends object>(seed: number, setup: SequenceS
       try {
         await fc.asyncModelRun(() => ({ model: setup.state(config), real: conversation }), commands);
         fc.pre(conversation.model.requests().length > 0);
+        // finish() sends comparison prompts. Take the prefix before them, and only
+        // release it after the original sequence (including its checks) succeeds.
+        if (onHistory) history = await conversation.agent.persistedWireRecords();
         await conversation.finish();
       } catch (error) {
         if (accepting && !fc.PreconditionFailure.isFailure(error)) {
@@ -475,6 +484,7 @@ export async function checkSeed<S extends object>(seed: number, setup: SequenceS
   } catch {
     notes.push(`${String(running.size)} sequence(s) that a time limit cut off were still running ${String(SEQUENCE_DRAIN_TIMEOUT_MS)} ms later`);
   }
+  if (!details.failed && history) onHistory?.(history);
   return failure === undefined ? { details, notes } : { details, failure, notes };
 }
 
