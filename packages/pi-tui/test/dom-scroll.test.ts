@@ -466,6 +466,19 @@ describe("ScrollView scroll bars", () => {
 		pointer.handle(input("release", 2, 2), false);
 		assert.deepStrictEqual([view.scrollLeft, pressed], [10, [view, rows[2]]]);
 	});
+
+	it("drags a vertical thin thumb from the bottom-right corner when the horizontal thin thumb is elsewhere", () => {
+		const { document, render } = createDocument(10, 4);
+		const view = scrollView({ flexGrow: 1, flexBasis: 0, overflowX: "auto", scrollbarWidth: "thin" }, ...wideRows(8, 20));
+		shownPopover(document, 10, 4, view);
+		view.scrollTop = 4;
+		assert.strictEqual(render()[3]?.[9], "┃");
+		const pointer = new DocumentPointer(document);
+		pointer.handle(input("press", 9, 3), false);
+		pointer.handle(input("drag", 9, 0), false);
+		pointer.handle(input("release", 9, 0), false);
+		assert.strictEqual(view.scrollTop, 0);
+	});
 });
 
 describe("The wheel on TuiDomScreen", () => {

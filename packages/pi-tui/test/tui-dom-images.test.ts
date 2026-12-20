@@ -8,7 +8,7 @@ import { VStack } from "../src/components/v-stack.ts";
 import { parseAnsiLine } from "../src/dom/ansi-line.ts";
 import { AnsiComponentElement, DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-element.ts";
 import { renderElementToAnsiLines } from "../src/dom/document.ts";
-import { Box as ElementBox, CellCanvas, type PaintContext } from "../src/dom/element.ts";
+import { Box as ElementBox, CellCanvas, type PaintContext, ScrollView as ElementScrollView } from "../src/dom/element.ts";
 import { Dialog } from "../src/dom/dialog.ts";
 import { Image as ImageElement } from "../src/dom/image.ts";
 import { Popover } from "../src/dom/popover.ts";
@@ -536,6 +536,31 @@ describe("TuiDomScreen image elements", () => {
 		popover.close();
 		await tui.draw();
 		assert.match(tui.writes.at(-1)!, /\x1b\[1;1H\x1b_Ga=p,q=2,C=1,c=8,r=3,i=\d+\x1b\\/);
+		tui.stop();
+	});
+
+	it("skips a horizontally clipped legacy image when the page scrolls past its first row", async () => {
+		setCapabilities(KITTY);
+		const mounted = new MountedBox();
+		const sideways = new ElementScrollView();
+		Object.assign(sideways.style, { overflowX: "auto", scrollbarWidth: "none" });
+		const legacy = new AnsiComponentElement(
+			new Lines([...imageLines(0), ...Array.from({ length: 12 }, (_, index) => `row ${index}`)]),
+		);
+		Object.assign(legacy.style, { width: 30, flexShrink: 0 });
+		sideways.append(legacy);
+		mounted.box.append(sideways);
+		const transcript = new ScrollView(mounted, { follow: "end", primary: true, scrollbar: "hidden" });
+		const tui = new TestTui(20, 6);
+		await tui.start();
+		tui.host.setLayoutRoot(new VStack([{ component: transcript, basis: 0, grow: 1, minSize: 1 }]));
+		transcript.scrollTo(0);
+		await tui.draw();
+		sideways.scrollLeft = 4;
+		await tui.draw();
+		transcript.scrollTo(1);
+		const screen = await tui.draw();
+		assert.strictEqual(screen[0], "");
 		tui.stop();
 	});
 });

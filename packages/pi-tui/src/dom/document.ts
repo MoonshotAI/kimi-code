@@ -1,6 +1,7 @@
 import type { TerminalColors } from "../terminal-colors.ts";
+import { isImageLine } from "../terminal-image.ts";
 import { SEGMENT_RESET } from "../tui.ts";
-import { sliceByColumn, visibleWidth } from "../utils.ts";
+import { sliceWithWidth, visibleWidth } from "../utils.ts";
 import { type ParsedLine, serializeCells, shownWidth } from "./ansi-line.ts";
 import { AnsiComponentElement, renderedSymbol } from "./ansi-component-element.ts";
 import {
@@ -232,17 +233,29 @@ function collectComponentLines(element: Element, rect: Rect, clip: Rect, bound: 
 		forEachVisibleChild(element, rect, clip, bound, collectComponentLines, rows);
 		return;
 	}
-	if (!(element instanceof AnsiComponentElement)) return;
+	if (!(element instanceof AnsiComponentElement) || clip.width <= 0) return;
 	const { lines, lineOffset } = element[renderedSymbol];
-	const boxStart = rect.x;
-	const boxEnd = Math.min(rect.x + rect.width, clip.x + clip.width);
+	const clipped = clip.x !== rect.x || clip.width !== rect.width;
+	const start = clip.x - rect.x;
+	const boxStart = clip.x;
+	const boxEnd = clip.x + clip.width;
 	for (let y = clip.y; y < clip.y + clip.height; y++) {
 		let line = lines[lineOffset + y - rect.y];
-		if (!line) continue;
-		let lineWidth = visibleWidth(line);
-		if (lineWidth > boxEnd - boxStart) {
-			line = sliceByColumn(line, 0, boxEnd - boxStart, true);
+		if (!line || (clipped && isImageLine(line))) continue;
+		let lineWidth: number;
+		if (start > 0) {
+			const gap = Math.max(0, sliceWithWidth(line, 0, start).width - start);
+			const sliced = sliceWithWidth(line, start + gap, clip.width - gap, true);
+			if (gap === 0 && !sliced.text) continue;
+			line = " ".repeat(gap) + sliced.text;
+			lineWidth = gap + sliced.width;
+		} else {
 			lineWidth = visibleWidth(line);
+			if (lineWidth > clip.width) {
+				const sliced = sliceWithWidth(line, 0, clip.width, true);
+				line = sliced.text;
+				lineWidth = sliced.width;
+			}
 		}
 		(rows[y] ??= []).push({ line, lineWidth, boxStart, boxEnd });
 	}

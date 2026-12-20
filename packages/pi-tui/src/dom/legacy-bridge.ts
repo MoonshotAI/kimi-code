@@ -330,7 +330,7 @@ function addAnsiComponentImageLines(
 		forEachVisibleChild(element, rect, clip, bound, addAnsiComponentImageLines, search);
 		return;
 	}
-	if (!(element instanceof AnsiComponentElement)) return;
+	if (!(element instanceof AnsiComponentElement) || clip.x !== rect.x || clip.width !== rect.width) return;
 	const { lines, lineOffset } = element[renderedSymbol];
 	const { imageLines, contentRect } = search;
 	for (let y = clip.y; y < clip.y + clip.height; y++) {

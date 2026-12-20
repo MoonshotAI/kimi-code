@@ -344,7 +344,7 @@ export class DocumentPointer {
 			const geometry = scrollbarGeometry(target, rect, axis);
 			const on = geometry && onTrack(geometry, input.x, input.y);
 			if (!on) continue;
-			if (on === "track" && thumbOverContent(target, axis)) return false;
+			if (on === "track" && thumbOverContent(target, axis)) continue;
 			const pressed = axis === "x" ? input.x : input.y;
 			const grabOffset = on === "thumb" ? pressed - geometry.thumbStart : Math.floor(geometry.thumbLength / 2);
 			this.dragged = { view: target, axis, grabOffset };
