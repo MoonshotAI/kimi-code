@@ -76,8 +76,13 @@ def scenario(report,files,project):
         actual[path]=cases
     assert set(actual)==set(files)
     for path,tests in actual.items():
-        expected=[k for k,p,_ in CAT[PLAN['catalog']][path] if project in p]
-        assert Counter(t[0] for t in tests)==Counter(expected)
+        # --project also emits skipped titles belonging to other surfaces in this file.
+        catalog=CAT[PLAN['catalog']][path]
+        known={k for k,_,_ in catalog}
+        eligible={k for k,projects,excluded in catalog if project in projects and sys.platform not in excluded}
+        seen=Counter(t[0] for t in tests)
+        assert eligible<=set(seen)<=known and max(seen.values())==1
+        assert all(key in eligible or state=='skipped' for key,state,_ in tests)
     return actual
 
 
@@ -123,7 +128,7 @@ def measure(stage,files,project='unit',retry=False):
             env.update(E2E_EXPECT_WINDOWS_BASH='fallback')
     start=monotonic()
     try:
-        proc=sp.run(command,cwd=cwd,env=env,timeout=200 if is_unit else 360,stdout=sp.PIPE,stderr=sp.STDOUT)
+        proc=sp.run(command,cwd=cwd,env=env,timeout=1200 if TASK.get('slow') else 200 if is_unit else 360,stdout=sp.PIPE,stderr=sp.STDOUT)
         item.update(exit=proc.returncode,cleanup=b'Timeout terminating' in proc.stdout)
         if project=='node:test':
             records=node_records(result,files)
@@ -156,7 +161,10 @@ def run_units():
         item,=[r for r in batch if all(r[k]==v for k,v in TASK.items())]
         files=item['files']
     current=ls(PLAN['tree'])
-    for stage in ('AB' if mode=='audit' else 'ABC'):
+    if TASK.get('slow'):
+        files=['apps/kimi-code/test/cli/v2-run-print.test.ts']
+        assert TASK['pr']==6455 and files[0] in PLAN['unit']
+    for stage in ('AB' if mode=='audit' or TASK.get('slow') else 'ABC'):
         checkout(stage)
         if mode=='tool' and stage=='B':
             scripts=[p for p in PLAN['paths'] if p.startswith(('scripts/','.github/workflows/')) and not p.endswith('.test.mjs')]
@@ -171,8 +179,10 @@ def run_units():
 
 
 def run_e2e():
-    assert not PLAN['driver']
-    for stage,ref in [('A','base'),('B','tree')]:
+    check=TASK.get('check')
+    driver=PLAN['pr']==6549 and check=='web'
+    assert driver or not PLAN['driver']
+    for stage,ref in [('A','base'),('C' if driver else 'B','tree')]:
         checkout(stage)
         source=TMP/('out-'+stage)
         assert (source/'version').read_text().strip()==PLAN[ref]
@@ -183,8 +193,12 @@ def run_e2e():
             assert not git('ls-files','--',folder).strip()
             if dest.exists(): shutil.rmtree(dest)
             shutil.copytree(source/folder,dest)
+        if check:
+            measure(stage,TASK['files'],check)
+            continue
         for project,items in sorted(PLAN['e2e'][sys.platform].items()):
-            measure(stage,[f for f,_ in items],project)
+            if project in TASK.get('projects',[project]):
+                measure(stage,[f for f,_ in items],project)
 
 
 if __name__=='__main__':

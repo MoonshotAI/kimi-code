@@ -151,7 +151,36 @@ def jobs(rows):
             builds.update((row['base'],row['tree']))
             native.append(dict(pr=pr,tree=row['tree'],base=row['base'],desktop='desktop' in row['surfaces'],
                                browser=bool({'desktop','web'}&set(row['surfaces']))))
-    return dict(units=units,builds=sorted(builds),native=native)
+    # Only resume whole project pairs that have no complete observation from the first job.
+    complete=json.loads((HERE/'complete.json').read_bytes())
+    pending={}
+    for label,system in [('windows','win32'),('macos','darwin'),('linux','linux')]:
+        pending[label]=[]
+        for task in native:
+            row,=[r for r in rows if r['pr']==task['pr']]
+            existing=complete.get(system,{}).get(str(row['pr']),[])
+            projects=set(row['e2e'][system])
+            assert set(existing)<=projects
+            needed=sorted(projects-set(existing))
+            if needed:
+                pending[label].append(dict(task,projects=needed,desktop='desktop' in needed,
+                                           browser=bool(set(needed)&{'desktop','web','web-insecure'})))
+    # Separate post-hoc controls. Never count these as selected.
+    for pr,labels,project,files in [
+        (6549,['linux','windows'],'web',['layout/narrow-window-keeps-steer-tip-aligned']),
+        (6583,['windows'],'web',['sessions/archived-session-leaves-the-list-and-others-stay',
+                                  'sidebar/pinned-conversation-stays-separate-from-work-queued-in-another-session']),
+        (6571,['linux'],'tui-dom',['files/mentioned-file-reaches-the-model']),
+    ]:
+        row,=[r for r in rows if r['pr']==pr]
+        assert {row['tree'],row['base']}<=builds
+        paths=['scenarios/'+f+'.spec.ts' for f in files]
+        assert all(f in CAT[row['catalog']] for f in paths)
+        assert not git('diff','--name-only',row['base'],row['tree'],'--','tests/e2e/scenarios/*.spec.ts')
+        for label in labels:
+            pending[label].append(dict(pr=pr,tree=row['tree'],base=row['base'],desktop=False,
+                                       browser=project=='web',check=project,files=paths,suffix='-control'))
+    return dict(units=units,builds=sorted(builds),native=native,**pending)
 
 
 if __name__=='__main__':
