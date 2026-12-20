@@ -2,6 +2,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { createGitRepository, runGit } from '@moonshot-ai/testkit/fixtures';
+import type { KapSocket } from '@moonshot-ai/testkit/kap';
 import { read, say } from '@moonshot-ai/testkit/model';
 import type { Page } from '@playwright/test';
 import { expect, it } from 'vitest';
@@ -20,15 +21,26 @@ interface Checkout {
   worktree: { path: string; branch: string; setup: { purpose: string; status: string; started_at: string } };
 }
 
+async function readyCheckout(socket: KapSocket, id: string, purpose: 'create' | 'recreate') {
+  const frame = await socket.waitFor(frame => {
+    const change = frame['session'] as Checkout | undefined;
+    const setup = change?.worktree?.setup;
+    return frame.type === 'session' && change?.id === id && setup?.purpose === purpose && setup.status !== 'running';
+  });
+  const at = performance.now();
+  const { worktree } = frame['session'] as Checkout;
+  expect(worktree.setup.status).toBe('ready');
+  return { at, worktree };
+}
+
 async function missingCheckout(session: Session) {
   const { server, home } = session;
   await createGitRepository(home.workspace);
+  const socket = await server.connect();
   const { id } = await server.rest.post<{ id: string }>('/api/v1/sessions', {
     workspace_root: home.workspace, title: 'Inventory', worktree: { source_branch: 'main' },
   });
-  const get = () => server.rest.get<Checkout>(`/api/v1/sessions/${id}`);
-  await expect.poll(async () => (await get()).worktree.setup.status).toBe('ready');
-  const { path, branch } = (await get()).worktree;
+  const { worktree: { path, branch } } = await readyCheckout(socket, id, 'create');
   expect(branch).toBeTruthy();
   expect(branch).not.toBe('main');
   await writeFile(join(path, filename), inventory + '\n');
@@ -73,18 +85,14 @@ async function recreate(page: Page, session: Session, id: string) {
   try {
     const socket = await session.server.connect();
     const [signal, response] = await Promise.all([
-      socket.waitFor(frame => {
-        const change = frame['session'] as Checkout | undefined;
-        const setup = change?.worktree?.setup;
-        return frame.type === 'session' && change?.id === id && setup?.purpose === 'recreate' && setup.status === 'ready';
-      }).then(frame => ({ at: performance.now(), checkout: frame['session'] as Checkout })),
+      readyCheckout(socket, id, 'recreate'),
       page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith(path)),
       card.getByRole('button', { name: 'Recreate Worktree', exact: true }).click(),
     ]);
     await page.waitForFunction(g => g.held(), gate);
     await page.locator('[data-worktree-invalid]').waitFor({ state: 'hidden' });
     await input(page).waitFor();
-    return { ready: signal.at, released: performance.now(), response, started: signal.checkout.worktree.setup.started_at };
+    return { ready: signal.at, released: performance.now(), response, started: signal.worktree.setup.started_at };
   } finally {
     await gate.evaluate(g => g.release());
     await gate.dispose();
