@@ -67,7 +67,7 @@ import {
 import { mismatch, observe, ObservedMismatch, sameRows } from './observation';
 import { CastRecorder, recordMode, REPLAY_TYPES, SECOND_TERMINAL_CAST, type Recording } from '../support/replay';
 import { productEnv } from './environment';
-import { hasTaskAbove, lastEntryStopsTheTurn, mayRead, pinnedProvesSent, rowsSince, squash, taskDetails, TURN_STOPPED, WORKTREE_FORM_HINT, WORKTREE_FORM_TITLE, worktreeForm, worktreeLayer, worktreePanel, type WorktreeRow } from './tui-evidence';
+import { hasTaskAbove, lastEntryStopsTheTurn, mayRead, pinnedProvesSent, promptBlockedSince, rowsSince, squash, taskDetails, TURN_STOPPED, WORKTREE_FORM_HINT, WORKTREE_FORM_TITLE, worktreeForm, worktreeLayer, worktreePanel, type WorktreeRow } from './tui-evidence';
 import { offlineStubs } from './offline';
 import { windowsLauncher } from './windows-console';
 import type { WindowsStartup } from './tui-startup';
@@ -2704,7 +2704,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     this.recalled = undefined;
     this.write(KEYS.enter);
     await this.wait(`the user message ${JSON.stringify(text)} to appear in the transcript`, (current) =>
-      this.sentMessage(screen, current, text) ? true : undefined,
+      this.sentMessage(screen, current, text) || promptBlockedSince(screen.transcript, current.transcript) ? true : undefined,
     );
   }
 
@@ -3976,6 +3976,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
       screen.status.some((line) => line.startsWith(TURN_COMPLETED)) ||
       this.appeared(since, screen, (shown) => statusLines(shown, TURN_STOPPED)) ||
       this.appeared(since, screen, (shown) => statusLines(shown, TURN_FAILED)) ||
+      promptBlockedSince(since.transcript, screen.transcript) ||
       GOAL_TURN_CANCELLED.some((line) => this.appeared(since, screen, (shown) => statusLines(shown, line)))
     );
   }

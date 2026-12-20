@@ -15,6 +15,7 @@ ACP 上编辑器在一个回合里只能发一个 `session/prompt`，所以排�
 | `stop-running-command` | 停止正在跑的命令后，它已经打印的内容留在卡片上，也交给了模型 | #5365 | 契约。被停的命令显示为 `failed` 是现状 |
 | `stop-while-the-prompt-hook-runs-drops-the-prompt` | 发出提示后 `UserPromptSubmit` hook 还在跑时立即停止：提示被取消、不发给模型，下一条提示照常回答 | #5587（并入 #5831） | 契约：被停的提示不进任何模型请求，hook 子进程随取消结束 |
 | `stop-in-hook-then-steer-and-restart` | 在 `UserPromptSubmit` hook 运行期停止并撤回首问后，下一问中途插话再重启：被撤回的提示不进任何请求，插话中断旧流，未输出的尾文在重启前后和模型历史中都不出现 | #5831（477 C09b / C11b） | 契约：撤回回合复用编号、插话只进当前回合；ACP 排除是协议不支持插话 |
+| `blocked-first-prompt-allows-follow-up` | 首句被钩子拒绝后，在同一终端直接改问另一条问题 | 守 #5337 至 #6454 之间的终端回归 | 契约：显示本次拒绝原因，首句不触发模型，下一问只送达一次并显示回复。只跑 TUI，覆盖终端撤下回显后的本地提交与排队。 |
 | `blocked-prompt-allows-compact-and-stays-out-of-requests` | 一轮正常对话后提示被 `UserPromptSubmit` hook 拦截：手动压缩不报忙，被拦的提示和拦截原因都不进压缩请求和下一问，下一问正常回答 | #5831（守 #5241 / #5518）；refact-533 改为被拦提示只记结局 | 契约：被拦提示的正文和拦截原因不进上下文，压缩只带拦截之前的对话。refact-533 过渡期被拦提示不显示用户消息，`send()` 看不到提示送达，TUI、Desktop、Web 排除；被拦提示的交互提交恢复用户消息后放开全部面 |
 | `queued-messages-run-in-order` | 回合中排队的两条消息，在回合结束后按顺序各作为一个新回合发出 | #5373 | 契约：顺序和「各一回合」 |
 | `queued-message-can-steer-after-a-page-refresh` | Web 回复中排队一条消息，刷新页面再将它转为插话。原请求中止，插话生效，追问时不能再执行一遍 | 延伸 #6042 的队列恢复与 #5623 的插话 | 契约。刷新时服务进程保持运行。按消息在界面和模型历史里的出现次数检查 |
