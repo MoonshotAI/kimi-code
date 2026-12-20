@@ -1,3 +1,5 @@
+import type { PermissionMode } from '#/agent/permissionPolicy/types';
+
 export type TowerAgentKind = 'worker' | 'reviewer';
 
 export interface TowerRosterEntry {
@@ -38,6 +40,7 @@ export interface TowerMissionTask {
   text: string;
   done: boolean;
   dropped?: boolean;
+  acceptance?: boolean;
 }
 
 export interface TowerRebaseWaiver {
@@ -77,6 +80,20 @@ export interface TowerState {
   inboxAckIds?: string[];
   roster: TowerRoster;
   missions: TowerMission[];
+  handover?: TowerHandoverState;
+  handoverNeedsUserRestart?: boolean;
+}
+
+export interface TowerHandoverState {
+  readonly vision: string;
+  readonly boundaries: string;
+  readonly directions: readonly string[];
+  readonly forbiddenScopes?: readonly string[];
+  readonly verifyCommands?: readonly string[];
+  readonly baseTipAtStart?: string;
+  readonly startedAt: string;
+  readonly deadlineAt: string;
+  readonly permissionModeBefore: PermissionMode;
 }
 
 export type TowerFindingType = 'bug' | 'improve' | 'vuln' | 'idea';

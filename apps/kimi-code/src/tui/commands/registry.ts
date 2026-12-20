@@ -30,6 +30,7 @@ const SWARM_ARG_COMPLETIONS: readonly ArgCompletionSpec[] = [
 const TOWER_ARG_COMPLETIONS: readonly ArgCompletionSpec[] = [
   { value: 'status', description: 'Report tower status' },
   { value: 'teardown', description: 'Tear down the tower' },
+  { value: 'handover', description: 'Hand over product decisions for a bounded window' },
   { value: 'on', description: 'Turn tower mode on' },
   { value: 'off', description: 'Turn tower mode off' },
 ];
@@ -195,9 +196,9 @@ export const BUILTIN_SLASH_COMMANDS = [
   {
     name: 'tower',
     aliases: [],
-    description: 'Report tower status, toggle tower mode, or turn it on with a base branch',
+    description: 'Report tower status, toggle tower mode, hand over decisions, or set a base branch',
     priority: 100,
-    argumentHint: '[status|teardown|on|off] | <base-branch>',
+    argumentHint: '[status|teardown|handover|on|off] | <base-branch>',
     completeArgs: towerArgumentCompletions,
     availability: 'always',
     experimentalFlag: 'tower',

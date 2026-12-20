@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { HANDOVER_MAX_HOURS, HANDOVER_MIN_HOURS } from '../handover';
+
 export const TowerInitInputSchema = z
   .object({
     base: z.string().min(1).optional(),
@@ -15,7 +17,14 @@ export const TowerPlanInputSchema = z
           .object({
             title: z.string(),
             scope: z.array(z.string()).min(1),
-            tasks: z.array(z.string()).optional(),
+            tasks: z
+      .array(
+        z.union([
+          z.string(),
+          z.object({ text: z.string().min(1), acceptance: z.boolean().optional() }).strict(),
+        ]),
+      )
+      .optional(),
             context: z.string().optional(),
             deps: z.array(z.string()).optional(),
             kind: z.enum(['build', 'survey', 'artifact']).optional(),
@@ -176,4 +185,23 @@ export const TowerInboxAckInputSchema = z
   })
   .strict();
 export type TowerTeardownInput = z.infer<typeof TowerTeardownInputSchema>;
+
+export const TowerHandoverStartInputSchema = z
+  .object({
+    vision: z.string().trim().min(1).max(20_000),
+    boundaries: z.string().trim().max(20_000).optional(),
+    directions: z.array(z.string().trim().min(1).max(4_000)).max(50).optional(),
+    forbiddenScopes: z.array(z.string().trim().min(1).max(500)).max(50).optional(),
+    verifyCommands: z.array(z.string().trim().min(1).max(2_000)).max(30).optional(),
+    hours: z.number().min(HANDOVER_MIN_HOURS).max(HANDOVER_MAX_HOURS).optional(),
+  })
+  .strict();
+export type TowerHandoverStartInput = z.infer<typeof TowerHandoverStartInputSchema>;
+
+export const TowerHandoverStopInputSchema = z
+  .object({
+    reason: z.string().trim().max(4_000).optional(),
+  })
+  .strict();
+export type TowerHandoverStopInput = z.infer<typeof TowerHandoverStopInputSchema>;
 

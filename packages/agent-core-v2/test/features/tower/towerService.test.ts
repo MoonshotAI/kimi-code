@@ -18,19 +18,23 @@ import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle'
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { registerAppendLogStore } from '../../persistence/appendLog';
 import { createReminderStub } from '../reminder/stubs';
-import type { ContextMessage } from '#/agent/contextMemory/types';
+import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { TurnEnded } from '#/agent/loop/turnOps';
 import type { KimiErrorPayload } from '#/_base/errors/serialize';
 import { PromptSubmitted } from '#/agent/prompt/promptEvents';
+import { WarningIssued } from '#/agent/profile/profileOps';
 import { isUserCancellation, userCancellationReason } from '#/_base/utils/abort';
 import { runWillBeginStepHooks, stubLoopWithHooks, type StubLoop } from '../../agent/loop/stubs';
+import { TOWER_HANDOVER_ORIGIN_NAME, handoverAutoStopAtMs } from '#/features/tower/handover';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import type { ToolAuthorizationDecision } from '#/agent/permissionPolicy/types';
+import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
+import { stubPermissionModeService } from '../../agent/permissionMode/stubs';
 
 import { STATE_FILE, TowerStore, type TowerState } from '#/features/tower/protocol/index';
 import { TowerCompleteOp, TowerReviewOp, TowerSendOp } from '#/features/tower/sandbox/ops/messaging';
@@ -224,6 +228,7 @@ describe('AgentTowerService', () => {
     ix.stub(ITelemetryService, { track2: telemetryTrack2 });
     towerFlagOn = true;
     ix.stub(IFlagService, stubFlag((id) => towerFlagOn && id === TOWER_FLAG_ID));
+    ix.stub(IAgentPermissionModeService, stubPermissionModeService(() => 'manual'));
     liveSessions = new Map();
     ix.stub(ISessionManager, {
       get: (id: string) => {
@@ -5346,6 +5351,287 @@ describe('AgentTowerService', () => {
 
       expect(vetoOf(decision)?.isError).toBe(true);
       expect(vetoOf(decision)?.output).toContain('could not parse');
+    });
+  });
+
+  describe('handover lifecycle', () => {
+    let loop: StubLoop;
+    let mode: 'manual' | 'yolo' | 'auto';
+    const baseTime = Date.parse('2031-01-01T00:00:00.000Z');
+
+    beforeEach(() => {
+      loop = stubLoopWithHooks();
+      ix.stub(IAgentLoopService, loop);
+      ix.stub(ISessionEventBus, ix.get(IEventBus) as ISessionEventBus);
+      mode = 'yolo';
+      ix.stub(IAgentPermissionModeService, {
+        _serviceBrand: undefined,
+        get mode() {
+          return mode;
+        },
+        applyStartupDefault: () => {},
+        setMode: (next: 'manual' | 'yolo' | 'auto') => {
+          mode = next;
+        },
+        setModeAndBroadcast: (next: 'manual' | 'yolo' | 'auto') => {
+          mode = next;
+        },
+        onDidChangeMode: Event.None,
+      } as unknown as IAgentPermissionModeService);
+    });
+
+    async function setupHandover(
+      hours = 2,
+      startedAtMs = baseTime,
+    ): Promise<{ repo: string; store: TowerStore; tower: IAgentTowerService; reconcileTick: () => Promise<void> }> {
+      const repo = await mkdtemp(join(tmpdir(), 'tower-handover-lifecycle-'));
+      await initGitRepo(repo);
+      await writeFile(join(repo, 'README.md'), '# fixture\n');
+      await execFileAsync('git', ['add', 'README.md'], { cwd: repo });
+      await execFileAsync('git', ['commit', '-m', 'initial'], { cwd: repo });
+      const store = new TowerStore(repo);
+      await store.init('session-main');
+      ix.stub(ISessionContext, { cwd: repo, sessionId: 'session-main' } as unknown as ISessionContext);
+      ix.stub(IAgentLifecycleService, { handleOf: () => undefined } as unknown as IAgentLifecycleService);
+      const tower = ix.get(IAgentTowerService);
+      await tower.enter();
+      const handover = await store.startHandover({
+        vision: 'Make world exploration compelling',
+        boundaries: 'Never push',
+        directions: ['Explore economy balance'],
+        verifyCommands: ['pnpm run lint', 'pnpm run test'],
+        startedAt: new Date(startedAtMs).toISOString(),
+        deadlineAt: new Date(startedAtMs + hours * 3_600_000).toISOString(),
+        permissionModeBefore: 'yolo',
+      });
+      tower.syncHandoverState?.(handover);
+      mode = 'auto';
+      const internals = tower as unknown as { reconcileTick(): Promise<void> };
+      return { repo, store, tower, reconcileTick: () => internals.reconcileTick() };
+    }
+
+    async function tickAt(reconcileTick: () => Promise<void>, nowMs: number): Promise<void> {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(nowMs);
+        await reconcileTick();
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+
+    function drainTexts(): ContextMessage[] {
+      const start = loop.history().length;
+      loop.drainNextBatch(loop);
+      return loop.history().slice(start);
+    }
+
+    function textOf(message: ContextMessage): string {
+      return message.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
+    }
+
+    async function publishHandoverTurnStart(
+      turnId: number,
+      trigger: 'normal' | 'notify',
+      origin: PromptSubmitted['origin'],
+    ): Promise<void> {
+      publishAsMain(ix, new CoreLoopEvent({
+        agentId: 'main',
+        event: {
+          type: 'turn.started', promptIds: [],
+          turnId,
+          trigger,
+          message: { role: 'user', content: [{ type: 'text', text: 'prompt' }], attributes: { origin } },
+        },
+      }));
+      publishAsMain(ix, new CoreLoopEvent({
+        agentId: 'main',
+        event: { type: 'step.started', turnId, step: 1, stepId: `step-ho-${String(turnId)}` },
+      }));
+      await Promise.resolve();
+    }
+
+    it('wakes an idle handover main agent after the idle threshold via a system_trigger origin and respects provider wake backoff', async () => {
+      const { repo, reconcileTick } = await setupHandover(2, baseTime);
+      try {
+        await tickAt(reconcileTick, baseTime + 1_000);
+        expect(loop.queue.hasPendingRequests()).toBe(false);
+        await tickAt(reconcileTick, baseTime + 30_000);
+        expect(loop.queue.hasPendingRequests()).toBe(false);
+
+        await tickAt(reconcileTick, baseTime + 62_000);
+        const messages = drainTexts();
+        expect(messages).toHaveLength(1);
+        expect(textOf(messages[0]!)).toContain('Handover continuation tick');
+        expect(messages[0]?.origin).toEqual({ kind: 'system_trigger', name: TOWER_HANDOVER_ORIGIN_NAME });
+
+        await publishHandoverTurnStart(501, 'notify', { kind: 'system_trigger', name: TOWER_HANDOVER_ORIGIN_NAME } as PromptSubmitted['origin']);
+        await ix.get(IEventDispatcher).dispatch(new TurnEnded({
+          agentId: 'main',
+          turnId: 501,
+          reason: 'failed',
+          error: { statusCode: 529, kind: 'overloaded', message: 'overloaded', retryAfterMs: 120_000, headers: null, retryable: true, requestId: 'req-ho-1' } as never,
+        }));
+        await tickAt(reconcileTick, baseTime + 64_000);
+        await tickAt(reconcileTick, baseTime + 65_000);
+        expect(loop.queue.hasPendingRequests()).toBe(false);
+      } finally {
+        await rm(repo, { recursive: true, force: true });
+      }
+    });
+
+    it('backs off idle nudges after repeated completed turns without mission or journal progress', async () => {
+      const { repo, reconcileTick } = await setupHandover(2, baseTime);
+      try {
+        let now = baseTime + 1_000;
+        await tickAt(reconcileTick, now);
+        for (let round = 0; round < 3; round += 1) {
+          now += 61_000;
+          await tickAt(reconcileTick, now);
+          expect(loop.queue.hasPendingRequests()).toBe(true);
+          drainTexts();
+          publishAsMain(ix, new CoreLoopEvent({
+            agentId: 'main',
+            event: {
+              type: 'turn.started', promptIds: [],
+              turnId: 600 + round,
+              trigger: 'notify',
+              message: { role: 'user', content: [{ type: 'text', text: 'wake' }], attributes: { origin: { kind: 'system_trigger', name: TOWER_HANDOVER_ORIGIN_NAME } as unknown as PromptOrigin } },
+            },
+          }));
+          publishAsMain(ix, new CoreLoopEvent({
+            agentId: 'main',
+            event: { type: 'step.started', turnId: 600 + round, step: 1, stepId: `step-${String(round)}` },
+          }));
+          await ix.get(IEventDispatcher).dispatch(new TurnEnded({ agentId: 'main', turnId: 600 + round, reason: 'completed' }));
+        }
+
+        await tickAt(reconcileTick, now + 1_000);
+        await tickAt(reconcileTick, now + 70_000);
+        expect(loop.queue.hasPendingRequests()).toBe(false);
+
+        await tickAt(reconcileTick, now + 16 * 60_000);
+        await tickAt(reconcileTick, now + 16 * 60_000 + 61_000);
+        expect(loop.queue.hasPendingRequests()).toBe(true);
+      } finally {
+        await rm(repo, { recursive: true, force: true });
+      }
+    });
+
+    it('enters closing phase after deadline and auto-exits after closing grace with permission restored', async () => {
+      const startedAt = baseTime - 2 * 3_600_000;
+      const { repo, store, tower, reconcileTick } = await setupHandover(2, startedAt);
+      const handover = (await store.load()).handover!;
+      try {
+        await tickAt(reconcileTick, baseTime + 1_000);
+        expect((await store.load()).handover).toBeDefined();
+        await tickAt(reconcileTick, baseTime + 62_000);
+        const closingMessages = drainTexts();
+        expect(closingMessages).toHaveLength(1);
+        expect(textOf(closingMessages[0]!)).toContain('Handover closing tick');
+
+        const dispatchSpy = vi.spyOn(ix.get(IEventDispatcher), 'dispatch');
+        await tickAt(reconcileTick, handoverAutoStopAtMs(handover) + 1_000);
+        expect((await store.load()).handover).toBeUndefined();
+        expect(tower.handoverState?.()).toBeUndefined();
+        expect(mode).toBe('yolo');
+        expect(loop.queue.hasPendingRequests()).toBe(false);
+        expect(drainTexts()).toHaveLength(0);
+
+        const reportPushes = dispatchSpy.mock.calls
+          .map((call) => call[0])
+          .filter((event): event is WarningIssued => event instanceof WarningIssued && event.code === 'tower.handover_report');
+        expect(reportPushes).toHaveLength(1);
+        expect(reportPushes[0]!.message).toContain('时间预算与收官宽限耗尽');
+        expect(reportPushes[0]!.message).toContain('`pnpm run test`');
+        expect(await readFile(join(repo, '.tower', 'HANDOVER-REPORT.md'), 'utf8')).toContain('代码生成');
+
+        await tickAt(reconcileTick, handoverAutoStopAtMs(handover) + 5 * 60_000);
+        expect(loop.queue.hasPendingRequests()).toBe(false);
+        expect(dispatchSpy.mock.calls.filter((call) => call[0] instanceof WarningIssued && (call[0] as WarningIssued).code === 'tower.handover_report')).toHaveLength(1);
+        dispatchSpy.mockRestore();
+      } finally {
+        await rm(repo, { recursive: true, force: true });
+      }
+    });
+
+    it('exits handover in prepareHandoverTurn on a human turn origin and exposes a one-time handoff notice', async () => {
+      const { repo, store, tower } = await setupHandover(2, baseTime);
+      try {
+        await publishHandoverTurnStart(1, 'notify', { kind: 'system_trigger', name: TOWER_HANDOVER_ORIGIN_NAME } as PromptSubmitted['origin']);
+        await tower.prepareHandoverTurn?.();
+        expect((await store.load()).handover).toBeDefined();
+        expect(mode).toBe('auto');
+
+        await publishHandoverTurnStart(2, 'normal', { kind: 'user' });
+        await tower.prepareHandoverTurn?.();
+
+        expect((await store.load()).handover).toBeUndefined();
+        expect(mode).toBe('yolo');
+        expect(tower.handoverState?.()).toBeUndefined();
+        const notice = tower.takeHandoverExitNotice?.();
+        expect(notice).toContain('Handover mode (交接模式) ended');
+        expect(notice).toContain('"yolo"');
+        expect(tower.takeHandoverExitNotice?.()).toBeUndefined();
+
+        publishAsMain(ix, new PromptSubmitted({
+          agentId: 'main',
+          promptId: 'after-exit',
+          userMessageId: 'after-exit',
+          status: 'queued',
+          content: [{ type: 'text', text: 'second message' }],
+          origin: { kind: 'user' },
+          createdAt: new Date().toISOString(),
+        }));
+        expect(tower.takeHandoverExitNotice?.()).toBeUndefined();
+
+        const restarted = await store.startHandover({
+          vision: 'Second run',
+          boundaries: 'Bounds',
+          directions: [],
+          startedAt: new Date(baseTime + 60_000).toISOString(),
+          deadlineAt: new Date(baseTime + 120_000).toISOString(),
+          permissionModeBefore: 'yolo',
+        });
+        tower.syncHandoverState?.(restarted);
+        mode = 'auto';
+        await tower.prepareHandoverTurn?.();
+        expect((await store.load()).handover?.vision).toBe('Second run');
+
+        await publishHandoverTurnStart(3, 'normal', { kind: 'user' });
+        await tower.prepareHandoverTurn?.();
+        expect((await store.load()).handover).toBeUndefined();
+        expect(mode).toBe('yolo');
+      } finally {
+        await rm(repo, { recursive: true, force: true });
+      }
+    });
+
+    it('clears the agent self-restart lock when a human speaks even if handover was already stopped', async () => {
+      const { repo, store, tower } = await setupHandover(2, baseTime);
+      try {
+        await store.stopHandover('agent chose to stop early');
+        tower.syncHandoverState?.(undefined);
+        expect((await store.load()).handoverNeedsUserRestart).toBe(true);
+
+        await publishHandoverTurnStart(77, 'normal', { kind: 'user' });
+        await tower.prepareHandoverTurn?.();
+
+        expect((await store.load()).handoverNeedsUserRestart).toBeUndefined();
+        expect(tower.takeHandoverExitNotice?.()).toBeUndefined();
+
+        const restarted = await store.startHandover({
+          vision: 'Human-requested next handover',
+          boundaries: 'Bounds',
+          directions: [],
+          startedAt: new Date(baseTime + 120_000).toISOString(),
+          deadlineAt: new Date(baseTime + 480_000).toISOString(),
+          permissionModeBefore: 'yolo',
+        });
+        expect(restarted.vision).toBe('Human-requested next handover');
+      } finally {
+        await rm(repo, { recursive: true, force: true });
+      }
     });
   });
 });

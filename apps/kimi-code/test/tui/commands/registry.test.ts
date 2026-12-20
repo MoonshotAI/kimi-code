@@ -90,8 +90,9 @@ describe('built-in slash command registry', () => {
       return items === null ? null : items.map((item) => item.value);
     };
 
-    expect(values('')).toEqual(['status', 'teardown', 'on', 'off']);
+    expect(values('')).toEqual(['status', 'teardown', 'handover', 'on', 'off']);
     expect(values('T')).toEqual(['teardown']);
+    expect(values('han')).toEqual(['handover']);
     expect(towerArgumentCompletions('tea')).toEqual([
       { value: 'teardown', label: 'teardown', description: 'Tear down the tower' },
     ]);

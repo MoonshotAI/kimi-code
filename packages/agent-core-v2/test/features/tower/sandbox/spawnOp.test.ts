@@ -444,6 +444,44 @@ describe('TowerSpawnOp', () => {
     expect(mission?.owner).toBeUndefined();
   });
 
+  it('blocks new worker spawns after the handover deadline while leaving reviewer spawns and normal mode alone', async () => {
+    const now = Date.now();
+    await store.startHandover({
+      vision: 'Vision',
+      boundaries: 'Bounds',
+      directions: [],
+      startedAt: new Date(now - 2 * 3_600_000).toISOString(),
+      deadlineAt: new Date(now - 1_000).toISOString(),
+      permissionModeBefore: 'auto',
+    });
+    const spawnCallsBefore = createAgent.mock.calls.length;
+
+    const closingWorker = await execute(WORKER_ARGS);
+
+    expect(closingWorker.output).toContain('closing phase');
+    expect(createAgent.mock.calls.length).toBe(spawnCallsBefore);
+
+    await store.stopHandover('test done');
+    expect(await execute(WORKER_ARGS).then((r) => r.output)).not.toContain('closing phase');
+  });
+
+  it('briefs reviewers with the handover P2 merge rule only during handover', async () => {
+    await execute(argsFor('reviewer'));
+    expect(lastPrompt()).not.toContain('In handover mode, merge approval comes');
+
+    const now = Date.now();
+    await store.startHandover({
+      vision: 'Vision',
+      boundaries: 'Bounds',
+      directions: [],
+      startedAt: new Date(now).toISOString(),
+      deadlineAt: new Date(now + 3_600_000).toISOString(),
+      permissionModeBefore: 'auto',
+    });
+    await execute({ ...argsFor('reviewer'), name: 'reviewer-handover' });
+    expect(lastPrompt()).toContain('In handover mode, merge approval comes');
+  });
+
   it('leaves the mission untouched when the launch fails', async () => {
     createAgent.mockRejectedValue(new Error('provider unavailable'));
 

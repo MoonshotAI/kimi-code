@@ -1,6 +1,6 @@
 import type { Session } from '@moonshot-ai/kimi-code-sdk';
 
-import { TOWER_TEARDOWN_PROMPT } from '../constant/kimi-tui';
+import { HANDOVER_START_PROMPT, TOWER_TEARDOWN_PROMPT } from '../constant/kimi-tui';
 import { formatErrorMessage } from '../utils/event-payload';
 import type { SlashCommandHost } from './dispatch';
 
@@ -29,6 +29,18 @@ export async function handleTowerCommand(host: SlashCommandHost, args: string): 
   }
   if (sub === 'teardown') {
     host.sendNormalUserInput(TOWER_TEARDOWN_PROMPT);
+    return;
+  }
+  if (sub === 'handover' || sub.startsWith('handover ')) {
+    const rest = input.slice('handover'.length).trim();
+    if (!(await setTowerMode(host, true))) return;
+    host.showNotice(
+      'Handover: 收集契约中',
+      '开始交接后，你发来的任何一条消息（任何交互）都会立即退出交接模式并恢复原权限。',
+    );
+    host.sendNormalUserInput(
+      rest.length === 0 ? HANDOVER_START_PROMPT : `${HANDOVER_START_PROMPT}\n\nThe human's initial notes for this handover:\n${rest}`,
+    );
     return;
   }
 
