@@ -1,4 +1,4 @@
-name: PR test preservation pilot
+name: Test selection experiment
 on:
   pull_request:
     types: [opened, synchronize, reopened, converted_to_draft]
@@ -9,39 +9,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  plan:
+  profile:
     if: >-
       github.event.pull_request.draft &&
       github.head_ref == 'kc-t/refactor-replay-93' &&
       github.event.pull_request.head.repo.full_name == github.repository
     continue-on-error: true
     runs-on: ubuntu-latest
-    timeout-minutes: 3
-    outputs:
-      samples: ${{ steps.select.outputs.samples }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 2
-          persist-credentials: false
-          sparse-checkout: .github/refactor-observer
-      - id: select
-        run: python3 .github/refactor-observer/observe.py plan
-
-  observe:
-    needs: plan
-    if: needs.plan.outputs.samples != ''
-    continue-on-error: true
+    timeout-minutes: 26
     strategy:
+      max-parallel: 6
       fail-fast: false
-      max-parallel: 4
       matrix:
-        sample: ${{ fromJSON(needs.plan.outputs.samples) }}
-    name: Observe PR ${{ matrix.sample.pr }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 18
+        version:
+          - {name: prior, sha: '8a0018e6a8a1bd5ad3d6e4e86d9bc3f6eaa5852f'}
+          - {name: check, sha: '4c099cb1c7c14390848ecc26248cb242f45ca607'}
+        shard: [1, 2, 3, 4, 5, 6]
+    name: Index ${{ matrix.version.name }} ${{ matrix.shard }}
     env:
-      SAMPLE: ${{ toJSON(matrix.sample) }}
+      TREE: ${{ matrix.version.sha }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -51,8 +37,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           path: code
-          ref: ${{ matrix.sample.tree }}
-          fetch-depth: 2
+          ref: ${{ matrix.version.sha }}
           persist-credentials: false
       - uses: pnpm/action-setup@v6
         with:
@@ -62,26 +47,33 @@ jobs:
           node-version-file: code/.nvmrc
           cache: pnpm
           cache-dependency-path: code/pnpm-lock.yaml
-      - name: Install historical dependencies
+      - name: Install
         working-directory: code
         run: pnpm install --frozen-lockfile
         env:
           KIMI_SKIP_DESKTOP_PTY_REBUILD: '1'
-      - name: Measure frozen checks and changed statements
-        working-directory: code
-        run: python3 ../pilot/.github/refactor-observer/observe.py measure
-      - name: Report observations
-        if: always()
+      - name: Run TUI and ACP in isolated case order
+        working-directory: code/tests/e2e
+        env:
+          E2E_CODE_COVERAGE_DIR: ${{ runner.temp }}/raw
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/raw/report.json
+          PART: ${{ matrix.shard }}
         run: |
-          if test -f pilot/.github/refactor-observer/observe.py; then
-            python3 pilot/.github/refactor-observer/observe.py summary
-          else
-            echo 'No result. Observer checkout failed.' >> "$GITHUB_STEP_SUMMARY"
-          fi
+          mkdir "$E2E_CODE_COVERAGE_DIR"
+          reporter="$GITHUB_WORKSPACE/pilot/.github/refactor-observer/boundary.mjs"
+          node node_modules/@playwright/test/cli.js test '^.*scenarios/.*\.spec\.ts$' \
+            --project=tui --project=acp --workers=1 --shard="$PART/6" --reporter="json,$reporter" || {
+              test -s "$PLAYWRIGHT_JSON_OUTPUT_FILE" && echo 'Check individual test failures in report'
+            }
+      - name: Match V8 processes to cases
+        working-directory: code
+        env:
+          E2E_CODE_COVERAGE_DIR: ${{ runner.temp }}/raw
+        run: node ../pilot/.github/refactor-observer/profile.mjs
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: preservation-${{ matrix.sample.pr }}
-          path: ${{ runner.temp }}/observation.json
-          if-no-files-found: warn
+          name: profile-${{ matrix.version.name }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/raw/cases.jsonl
           retention-days: 7
+          if-no-files-found: error
