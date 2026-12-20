@@ -15,7 +15,6 @@ import {
 
 import { SELECT_POINTER } from '#/tui/constant/symbols';
 import type { ColorToken } from '#/tui/theme';
-import type { MouseRowRegion } from '#/tui/utils/mouse-hit-test';
 import type { SearchableList } from '#/tui/utils/searchable-list';
 import { isSettlingClick } from '#/tui/utils/terminal-focus';
 
@@ -159,14 +158,6 @@ export function fadeUnlessFocused(box: Box, focused: boolean): void {
   box.style.opacity = focused ? undefined : UNFOCUSED_OPACITY;
 }
 
-export function rowRegions(rows: readonly Element[], origin: Element, firstIndex: number): MouseRowRegion[] {
-  const top = origin.getBoundingClientRect().y;
-  return rows.map((row, offset) => {
-    const rect = row.getBoundingClientRect();
-    return { start: rect.y - top, end: rect.y + rect.height - top, index: firstIndex + offset };
-  });
-}
-
 export interface SelectableItemBinding {
   readonly active?: () => boolean;
   readonly clickActive?: () => boolean;
@@ -200,6 +191,11 @@ export class PointerPressTracker {
       },
       { capture: true },
     );
+    root.addEventListener('pointerleave', ({ x, y }) => {
+      if (this.press !== undefined && (x !== this.press.x || y !== this.press.y)) {
+        this.press.moved = true;
+      }
+    });
   }
 
   pressedX(): number | undefined {

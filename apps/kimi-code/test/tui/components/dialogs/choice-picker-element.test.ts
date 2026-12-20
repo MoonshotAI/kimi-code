@@ -507,4 +507,29 @@ describe('PreviewChoicePickerComponent on the new host', () => {
       screen.state.ui.stop();
     }
   });
+
+  it('does not commit an option after dragging outside the picker and returning directly to the pressed cell', async () => {
+    const onSelect = vi.fn();
+    const picker = new ChoicePickerComponent({
+      title: 'Fruit',
+      options: fruits,
+      onSelect,
+      onCancel: vi.fn(),
+    });
+    const screen = await showOnDomHost(picker, { width: 80 });
+    try {
+      pastClickGuard(screen);
+      const row = screen.vt.getViewport().findIndex((line) => line.includes('Apple'));
+      expect(row).toBeGreaterThan(0);
+      const col = 8;
+      screen.vt.sendInput(`\u001B[<0;${String(col)};${String(row + 1)}M`);
+      screen.vt.sendInput(`\u001B[<32;${String(col)};1M`);
+      screen.vt.sendInput(`\u001B[<32;${String(col)};${String(row + 1)}M`);
+      screen.vt.sendInput(`\u001B[<0;${String(col)};${String(row + 1)}m`);
+      await settle(screen);
+      expect(onSelect).not.toHaveBeenCalled();
+    } finally {
+      screen.state.ui.stop();
+    }
+  });
 });
