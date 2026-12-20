@@ -335,6 +335,13 @@ const MODEL_COMMAND = '/model';
 const MODEL_PICKER = 'Select a model';
 const MODEL_PICKER_ROW = /^(?:❯ )?(.+?) {2,}(.+?)( ← current)?$/;
 const PICKER_CURSOR = '❯ ';
+const MODAL_TOP = /╭─+╮/g;
+const MODAL_BOTTOM = /^╰─+╯$/;
+const MODAL_RIGHT_BORDER = /^[│┃█]$/;
+const MODAL_CURSOR = ' ▪ ';
+const MODAL_IDLE = '   ';
+const MODAL_CURRENT = '  ● current';
+const MODAL_PROVIDER_COLUMN = /^(.+) {2,}(\S(?: ?\S)*)$/;
 const MODEL_SWITCHED = 'Switched to ';
 const EFFORT_COMMAND = '/effort';
 const EFFORT_PICKER = 'Select thinking effort';
@@ -1174,10 +1181,111 @@ function groupsOf(lines: readonly string[]): string[][] {
   return groups.filter((group) => group.length > 0);
 }
 
-function modelPicker(screen: Screen, title = MODEL_PICKER): ModelPicker | undefined {
-  const region = pickerRegion(screen, (line) => line.startsWith(title) || (title === SUBAGENT_MODEL_PICKER && line.startsWith(SUBAGENT_POOL_PICKER)));
-  const rows = groupsOf(region ?? []).find((group) => group.some((line) => line.startsWith(PICKER_CURSOR)));
+function sliceColumns(row: string, startCol: number, endCol: number): string {
+  let col = 0;
+  let out = '';
+  for (const ch of row) {
+    const width = cellsOf(ch);
+    const next = col + width;
+    if (next > startCol && col < endCol) {
+      out += col >= startCol && next <= endCol ? ch : ' ';
+    }
+    col = next;
+    if (col >= endCol) break;
+  }
+  const taken = cellsOf(out);
+  return taken < endCol - startCol ? out + ' '.repeat(endCol - startCol - taken) : out;
+}
+
+function modalDialogRows(
+  viewport: readonly string[],
+  matchesTitle: (line: string) => boolean,
+): { readonly rows: readonly string[]; readonly innerWidth: number } | undefined {
+  for (let top = viewport.length - 1; top >= 0; top -= 1) {
+    const topLine = viewport[top] ?? '';
+    for (const match of topLine.matchAll(MODAL_TOP)) {
+      const boxWidth = match[0].length;
+      if (boxWidth < 20) continue;
+      const leftCol = cellsOf(topLine.slice(0, match.index ?? 0));
+      const rightCol = leftCol + boxWidth - 1;
+      const interior: string[] = [];
+      for (let r = top + 1; r < viewport.length; r += 1) {
+        const row = viewport[r] ?? '';
+        if (MODAL_BOTTOM.test(sliceColumns(row, leftCol, rightCol + 1))) {
+          const titleAt = interior.findIndex((line) => {
+            const trimmed = line.trim();
+            return trimmed.endsWith(' esc') && matchesTitle(trimmed.replace(/\s+esc$/, ''));
+          });
+          if (titleAt >= 0) {
+            return { rows: interior.slice(titleAt + 1), innerWidth: boxWidth - 2 };
+          }
+          break;
+        }
+        if (
+          sliceColumns(row, leftCol, leftCol + 1) !== '│' ||
+          !MODAL_RIGHT_BORDER.test(sliceColumns(row, rightCol, rightCol + 1))
+        ) {
+          break;
+        }
+        interior.push(sliceColumns(row, leftCol + 1, rightCol));
+      }
+    }
+  }
+  return undefined;
+}
+
+function modalModelPicker(
+  screen: Screen,
+  matchesTitle: (line: string) => boolean,
+): ModelPicker | undefined {
+  const modal = modalDialogRows(screen.viewport, matchesTitle);
+  if (modal === undefined) return undefined;
+  const groups: string[][] = [[]];
+  for (const row of modal.rows) {
+    if (row.trim() === '') groups.push([]);
+    else groups.at(-1)?.push(row);
+  }
+  const rows = groups.find(
+    (group) =>
+      group.some((line) => line.startsWith(MODAL_CURSOR)) &&
+      group.every(
+        (line) =>
+          (line.startsWith(MODAL_CURSOR) || line.startsWith(MODAL_IDLE)) &&
+          line.slice(MODAL_CURSOR.length).trim() !== '',
+      ),
+  );
   if (rows === undefined) return undefined;
+  const rightAlignedWidth = modal.innerWidth - 3;
+  const hasProvider = rows.every((line) => {
+    const trimmedRight = line.trimEnd();
+    if (cellsOf(trimmedRight) !== rightAlignedWidth) return false;
+    const match = MODAL_PROVIDER_COLUMN.exec(trimmedRight.slice(MODAL_CURSOR.length));
+    return match !== null && match[2] !== '● current';
+  });
+  const items = rows.map((line) => {
+    const cursor = line.startsWith(MODAL_CURSOR);
+    const body = line.slice(MODAL_CURSOR.length).trimEnd();
+    const left = hasProvider ? (MODAL_PROVIDER_COLUMN.exec(body)?.[1]?.trimEnd() ?? body) : body;
+    const current = left.endsWith(MODAL_CURRENT);
+    const name = (current ? left.slice(0, -MODAL_CURRENT.length) : left).trim();
+    return { name, cursor, current };
+  });
+  if (items.some((item) => item.name === '') || items.filter((item) => item.cursor).length !== 1) {
+    return undefined;
+  }
+  return {
+    names: items.map((item) => item.name),
+    cursor: items.find((item) => item.cursor)?.name,
+    current: items.find((item) => item.current)?.name,
+  };
+}
+
+export function modelPicker(screen: Screen, title = MODEL_PICKER): ModelPicker | undefined {
+  const matchesTitle = (line: string): boolean =>
+    line.startsWith(title) || (title === SUBAGENT_MODEL_PICKER && line.startsWith(SUBAGENT_POOL_PICKER));
+  const region = pickerRegion(screen, matchesTitle);
+  const rows = groupsOf(region ?? []).find((group) => group.some((line) => line.startsWith(PICKER_CURSOR)));
+  if (rows === undefined) return modalModelPicker(screen, matchesTitle);
   const items = rows.map((line) => ({ cursor: line.startsWith(PICKER_CURSOR), match: MODEL_PICKER_ROW.exec(line) }));
   const names = items.flatMap(({ match }) => (match?.[1] === undefined ? [] : [match[1]]));
   if (names.length !== rows.length) return undefined;

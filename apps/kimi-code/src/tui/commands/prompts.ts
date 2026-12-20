@@ -9,6 +9,7 @@ import {
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { TuiDomScreen } from '@moonshot-ai/pi-tui';
 import { Span } from '@moonshot-ai/pi-tui/dom';
 import { capabilitiesForModel } from '@moonshot-ai/kimi-code-account';
 import type {
@@ -24,6 +25,7 @@ import {
 } from '../components/dialogs/choice-picker';
 import { blankRow, indented, singleLine, span } from '../components/dialogs/dialog-elements';
 import { FeedbackInputDialogComponent, type FeedbackInputDialogResult } from '../components/dialogs/feedback-input-dialog';
+import { ModelPickerDialog } from '../components/dialogs/model-picker-dialog';
 import { ModelSelectorComponent } from '../components/dialogs/model-selector';
 import { PlatformSelectorComponent } from '../components/dialogs/platform-selector';
 import { DOCK_MODEL_SELECTOR_ROWS, DOCK_PREVIEW_ROWS } from '../constant/rendering';
@@ -384,10 +386,27 @@ export function runModelSelector(
   host: SlashCommandHost,
   modelDict: Record<string, ModelAlias>,
 ): Promise<{ alias: string; thinking: ThinkingEffort } | undefined> {
+  const firstAlias = Object.keys(modelDict)[0] ?? '';
+  const caps = modelDict[firstAlias]?.capabilities ?? [];
+  const initialThinking = caps.includes('always_thinking') || caps.includes('thinking');
+  const ui = host.state.ui;
+  if (ui instanceof TuiDomScreen) {
+    return new Promise((resolve) => {
+      new ModelPickerDialog(ui, host.state, {
+        models: modelDict,
+        providers: host.state.appState.availableProviders,
+        currentValue: firstAlias,
+        currentThinkingEffort: initialThinking ? 'on' : 'off',
+        onSelect: ({ alias, thinking }) => {
+          resolve({ alias, thinking });
+        },
+        onCancel: () => {
+          resolve(undefined);
+        },
+      }).open();
+    });
+  }
   return new Promise((resolve) => {
-    const firstAlias = Object.keys(modelDict)[0] ?? '';
-    const caps = modelDict[firstAlias]?.capabilities ?? [];
-    const initialThinking = caps.includes('always_thinking') || caps.includes('thinking');
     const selector = new ModelSelectorComponent({
       models: modelDict,
       currentValue: firstAlias,

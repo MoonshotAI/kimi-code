@@ -233,6 +233,7 @@ export interface TUIState {
     | 'model-switch-confirm'
     | 'goal-start'
     | 'report'
+    | 'model'
     | null;
   editorReplacementMounted: boolean;
   tasksBrowser: TasksBrowserState | undefined;
