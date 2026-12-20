@@ -2,7 +2,6 @@ import { existsSync } from 'node:fs';
 import { basename, isAbsolute, join } from 'node:path';
 
 import { usingClipboard } from './clipboard';
-import { recordApprovalInterruption } from './approval-interruption';
 import { TIMEOUTS, until, WaitTimeoutError } from '@moonshot-ai/testkit/fixtures';
 import type { Locator, Page } from '@playwright/test';
 
@@ -415,6 +414,23 @@ type Ask = 'approval' | 'question' | 'plan';
 
 function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+export class ApprovalCardWaitError extends Error {
+  readonly #original?: WeakRef<Page>;
+  readonly #answering?: WeakRef<Page>;
+
+  constructor(original: Page, answering: Page, cause: unknown) {
+    super(`The original tab did not clear the answered approval: ${reasonOf(cause)}`, { cause });
+    if (original.isClosed() && !answering.isClosed()) {
+      this.#original = new WeakRef(original);
+      this.#answering = new WeakRef(answering);
+    }
+  }
+
+  lostOriginal(original: Page, answering: Page): boolean {
+    return this.#original?.deref() === original && this.#answering?.deref() === answering;
+  }
 }
 
 export async function withToolDiagnostics<T>(stuck: readonly string[], observation: Promise<T>): Promise<T> {
@@ -4662,9 +4678,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       try {
         await card.waitForElementState('hidden', { timeout: TIMEOUTS.wait });
       } catch (cause) {
-        const error = new Error(`The original tab did not clear the answered approval: ${reasonOf(cause)}`, { cause });
-        recordApprovalInterruption(error, this.page, other.page);
-        throw error;
+        throw new ApprovalCardWaitError(this.page, other.page, cause);
       }
       await checkTabs();
     } finally {
