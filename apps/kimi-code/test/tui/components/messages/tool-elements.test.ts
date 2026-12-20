@@ -22,8 +22,16 @@ import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import chalk from 'chalk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { AgentGroupComponent } from '#/tui/components/messages/agent-group';
+import { ReadGroupComponent } from '#/tui/components/messages/read-group';
+import { ShellExecutionComponent } from '#/tui/components/messages/shell-execution';
+import { ShellRunComponent } from '#/tui/components/messages/shell-run';
 import { ThinkingComponent } from '#/tui/components/messages/thinking';
 import { ToolCallComponent } from '#/tui/components/messages/tool-call';
+import { TodoCardBody } from '#/tui/components/messages/tool-renderers/todo';
+import { TruncatedOutputComponent } from '#/tui/components/messages/tool-renderers/truncated';
+import { CardOnly } from '#/tui/components/messages/tool-renderers/types';
+import { TruncatedHeaderLine } from '#/tui/components/messages/truncated-header-line';
 import { UserMessageComponent } from '#/tui/components/messages/user-message';
 import { CHROME_GUTTER } from '#/tui/constant/rendering';
 import { createTUIState } from '#/tui/kimi-tui';
@@ -400,6 +408,234 @@ describe('native span links and group rows on the DOM host', () => {
       [WIDTH - 1, bashRow],
     );
     expect(copied).toBe('run write command\n\nBash npm run build');
+    screen.stop();
+  });
+
+  it('mounts ReadGroupComponent as native elements with header hover light, click expansion, and clean copy', async () => {
+    const { state, vt, screen } = await mount();
+    await reportDarkBackground(vt);
+    state.transcriptContainer.setPresentationOptions({
+      fullscreen: true,
+      toolCallDensity: 'ungrouped',
+      thinking: 'ungrouped',
+    });
+    state.transcriptContainer.addChild(new Swatches());
+    addUser(state, 'u1', 'read two files');
+
+    const group = new ReadGroupComponent(screen);
+    group.attach(
+      'r1',
+      new ToolCallComponent(
+        { id: 'r1', name: 'Read', args: { path: 'src/alpha.ts' } },
+        { tool_call_id: 'r1', output: 'a\nb\nc', is_error: false },
+      ),
+    );
+    group.attach(
+      'r2',
+      new ToolCallComponent(
+        { id: 'r2', name: 'Read', args: { path: 'src/beta.ts' } },
+        { tool_call_id: 'r2', output: 'd\ne', is_error: false },
+      ),
+    );
+    state.transcriptContainer.addChild(group);
+    screen.renderNow();
+    await vt.flush();
+
+    expect(DOM_ELEMENT in group).toBe(true);
+    const groupEl = (group as unknown as DomComponent)[DOM_ELEMENT]();
+    expect(countAnsiLeaves(groupEl)).toBe(0);
+
+    const hovered = backgroundAt(vt, [CHROME_GUTTER, rowOf(vt, 'hovered swatch')]);
+    const pressed = backgroundAt(vt, [CHROME_GUTTER, rowOf(vt, 'pressed swatch')]);
+    const headerRow = rowOf(vt, 'Read 2 files · 5 lines');
+    expect(headerRow).toBeGreaterThan(0);
+
+    await pointer(vt, 35, 'M', [CHROME_GUTTER + 4, headerRow]);
+    expect(backgroundAt(vt, [CHROME_GUTTER + 4, headerRow])).toBe(hovered);
+    await pointer(vt, 0, 'M', [CHROME_GUTTER + 4, headerRow]);
+    expect(backgroundAt(vt, [CHROME_GUTTER + 4, headerRow])).toBe(pressed);
+    await pointer(vt, 0, 'm', [CHROME_GUTTER + 4, headerRow]);
+
+    expect(group.isExpanded()).toBe(true);
+    expect(countAnsiLeaves(groupEl)).toBe(0);
+    expect(rowOf(vt, '├─ src/alpha.ts · 3 lines')).toBe(headerRow + 1);
+    const lastFileRow = rowOf(vt, '└─ src/beta.ts · 2 lines');
+    expect(lastFileRow).toBe(headerRow + 2);
+
+    const copied = await drag(vt, [0, headerRow], [WIDTH - 1, lastFileRow]);
+    expect(copied).toBe(
+      ['Read 2 files · 5 lines', 'src/alpha.ts · 3 lines', 'src/beta.ts · 2 lines'].join('\n'),
+    );
+    screen.stop();
+  });
+
+  it('mounts AgentGroupComponent as native elements and copies rows without bullets, tree guides, or detach hint', async () => {
+    const { state, vt, screen } = await mount();
+    addUser(state, 'u1', 'spawn two agents');
+
+    const group = new AgentGroupComponent(screen);
+    const running = new ToolCallComponent(
+      { id: 'ag1', name: 'Agent', args: { description: 'inspect repo' } },
+      undefined,
+      screen,
+    );
+    running.onSubagentSpawned({ agentId: 'sub_1', agentName: 'explore', runInBackground: false });
+    running.onSubagentStarted({ agentId: 'sub_1', agentName: 'explore', runInBackground: false });
+    running.markForegroundTaskRunning();
+
+    const failed = new ToolCallComponent(
+      { id: 'ag2', name: 'Agent', args: { description: 'run checks' } },
+      undefined,
+      screen,
+    );
+    failed.onSubagentSpawned({ agentId: 'sub_2', agentName: 'coder', runInBackground: false });
+    failed.onSubagentFailed({ error: 'lint failed' });
+
+    group.attach('ag1', running);
+    group.attach('ag2', failed);
+    state.transcriptContainer.addChild(group);
+    addUser(state, 'u2', 'after agents');
+    screen.renderNow();
+    await vt.flush();
+
+    expect(DOM_ELEMENT in group).toBe(true);
+    const groupEl = (group as unknown as DomComponent)[DOM_ELEMENT]();
+    expect(countAnsiLeaves(groupEl)).toBe(0);
+    expect(rowOf(vt, 'Press Ctrl+B to run in background')).toBeGreaterThan(0);
+
+    const copied = await drag(
+      vt,
+      [0, rowOf(vt, 'Running 2 agents')],
+      [WIDTH - 1, rowOf(vt, 'after agents')],
+    );
+    expect(copied).toBeDefined();
+    expect(copied).not.toContain('●');
+    expect(copied).not.toContain('├─');
+    expect(copied).not.toContain('└─');
+    expect(copied).not.toContain('│');
+    expect(copied).not.toContain('✗');
+    expect(copied).not.toContain('Press Ctrl+B');
+    expect(copied).toContain('explore · inspect repo');
+    expect(copied).toContain('Still working…');
+    expect(copied).toContain('coder · run checks');
+    expect(copied).toContain('Error: lint failed');
+
+    group.dispose();
+    running.dispose();
+    failed.dispose();
+    screen.stop();
+  });
+
+  it('mounts ShellExecutionComponent, TruncatedOutputComponent, TodoCardBody, CardOnly, and TruncatedHeaderLine as native elements with clean copy', async () => {
+    const { state, vt, screen } = await mount();
+    state.transcriptContainer.setPresentationOptions({
+      fullscreen: true,
+      toolCallDensity: 'ungrouped',
+      thinking: 'ungrouped',
+    });
+
+    const header = new TruncatedHeaderLine({
+      marker: '● ',
+      head: 'Ran a command · $ ',
+      flex: { text: 'echo clean', keep: 'head' },
+      tail: ' · 5 lines',
+    });
+    const shell = new ShellExecutionComponent({
+      command: 'printf hello\nprintf world',
+      showCommand: true,
+      result: {
+        tool_call_id: 'sh-1',
+        output: 'line1\nline2\nline3\nline4\nline5',
+        is_error: false,
+      },
+      expanded: false,
+    });
+    const todos = new TodoCardBody(
+      [
+        { title: 'done task', status: 'done' },
+        { title: 'active task', status: 'in_progress' },
+        { title: 'queued 1', status: 'pending' },
+        { title: 'queued 2', status: 'pending' },
+      ],
+      false,
+    );
+    const cardOnly = new CardOnly(new TruncatedOutputComponent('alpha\nbeta', { expanded: true, isError: false }));
+
+    for (const part of [header, shell, todos, cardOnly]) {
+      expect(DOM_ELEMENT in part).toBe(true);
+      expect(countAnsiLeaves((part as unknown as DomComponent)[DOM_ELEMENT]())).toBe(0);
+      state.transcriptContainer.addChild(part);
+    }
+    screen.renderNow();
+    await vt.flush();
+
+    const copied = await drag(
+      vt,
+      [0, rowOf(vt, 'Ran a command')],
+      [WIDTH - 1, rowOf(vt, 'beta')],
+    );
+    expect(copied).toBe(
+      [
+        'Ran a command · $ echo clean · 5 lines',
+        'printf hello',
+        'printf world',
+        'line1',
+        'line2',
+        'line3',
+        'done task',
+        'active task',
+        'alpha',
+        'beta',
+      ].join('\n'),
+    );
+    screen.stop();
+  });
+
+  it('mounts ShellRunComponent as native elements with hover light on its fold hint, click expansion, and clean copy', async () => {
+    const { state, vt, screen } = await mount();
+    await reportDarkBackground(vt);
+    state.transcriptContainer.addChild(new Swatches());
+    addUser(state, 'u1', '$ seq 1 15');
+
+    const run = new ShellRunComponent(() => screen.requestRender());
+    state.transcriptContainer.addChild(run);
+    run.finish(
+      Array.from({ length: 15 }, (_, index) => `out-${String(index + 1)}`).join('\n'),
+      '',
+      false,
+    );
+    screen.renderNow();
+    await vt.flush();
+
+    expect(DOM_ELEMENT in run).toBe(true);
+    const runEl = (run as unknown as DomComponent)[DOM_ELEMENT]();
+    expect(countAnsiLeaves(runEl)).toBe(0);
+
+    const hovered = backgroundAt(vt, [CHROME_GUTTER, rowOf(vt, 'hovered swatch')]);
+    const pressed = backgroundAt(vt, [CHROME_GUTTER, rowOf(vt, 'pressed swatch')]);
+    const hintRow = rowOf(vt, '… (5 more lines, ctrl+o to expand)');
+    expect(hintRow).toBeGreaterThan(0);
+
+    await pointer(vt, 35, 'M', [CHROME_GUTTER + 4, hintRow]);
+    expect(backgroundAt(vt, [CHROME_GUTTER + 4, hintRow])).toBe(hovered);
+    await pointer(vt, 0, 'M', [CHROME_GUTTER + 4, hintRow]);
+    expect(backgroundAt(vt, [CHROME_GUTTER + 4, hintRow])).toBe(pressed);
+
+    const copiedCollapsed = await drag(
+      vt,
+      [0, rowOf(vt, 'out-1')],
+      [WIDTH - 1, hintRow],
+    );
+    expect(copiedCollapsed).toBe(
+      Array.from({ length: 10 }, (_, index) => `out-${String(index + 1)}`).join('\n'),
+    );
+
+    await click(vt, hintRow);
+    expect(run.isExpanded()).toBe(true);
+    expect(countAnsiLeaves(runEl)).toBe(0);
+    expect(rowOf(vt, 'out-15')).toBeGreaterThan(0);
+
+    run.dispose();
     screen.stop();
   });
 });

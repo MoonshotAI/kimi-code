@@ -15,8 +15,6 @@ import {
   spansFromAnsi,
   TextBlock,
   themeColor,
-  withAlpha,
-  type AlphaColor,
   type DomComponent,
   type Element,
   type SpanStyle,
@@ -28,7 +26,7 @@ import { ThinkingComponent } from '#/tui/components/messages/thinking';
 import { currentTheme } from '#/tui/theme';
 import type { ColorPalette } from '#/tui/theme/colors';
 import { mixColors } from '#/tui/theme/color-mix';
-import { POINTER_TEXT_ALPHA, type PointerLook } from '#/tui/theme/theme';
+import type { PointerLook } from '#/tui/theme/theme';
 import {
   hasRowDetail,
   hasStatusMarker,
@@ -58,7 +56,12 @@ import {
   type TimelineReader,
 } from '#/tui/utils/turn-timeline';
 import { TitleSweep } from './running-title';
-import { renderHeaderContent, TruncatedHeaderLine } from './truncated-header-line';
+import {
+  bindPointerLook,
+  POINTER_BACKGROUNDS,
+  renderHeaderContent,
+  TruncatedHeaderLine,
+} from './truncated-header-line';
 
 export interface TranscriptGroupModel extends GroupViewInput {
   readonly anchor: Component;
@@ -174,11 +177,6 @@ const MARKER = '●';
 const TITLE_INDENT = '  ';
 const TAIL_HEAD = `${TITLE_INDENT}└ `;
 const MIN_WRAPPED_SUBJECT_WIDTH = 8;
-
-const POINTER_BACKGROUNDS: Readonly<Record<PointerLook, AlphaColor>> = {
-  hovered: withAlpha(themeColor('text'), POINTER_TEXT_ALPHA.hovered),
-  pressed: withAlpha(themeColor('text'), POINTER_TEXT_ALPHA.pressed),
-};
 
 function styledSpan(text: string, style: SpanStyle): Span {
   const node = new Span(text);
@@ -1248,21 +1246,6 @@ export class TranscriptRowComponent implements DomComponent {
     this.interaction.cancelAnimationFrame(this.frameRequest);
     this.frameRequest = undefined;
   }
-}
-
-function bindPointerLook(element: Element, onChange: (look: PointerLook | undefined) => void): void {
-  let current: PointerLook | undefined;
-  const set = (next: PointerLook | undefined): void => {
-    if (current === next) return;
-    current = next;
-    onChange(next);
-  };
-  element.addEventListener('pointerenter', () => set('hovered'));
-  element.addEventListener('pointerleave', () => set(undefined));
-  element.addEventListener('pointerdown', (event) => set(event.button === 'left' ? 'pressed' : 'hovered'));
-  element.addEventListener('pointerup', () => {
-    if (current !== undefined) set('hovered');
-  });
 }
 
 function bodyOf(model: TranscriptGroupModel, view: GroupView): GroupBody {
