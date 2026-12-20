@@ -374,8 +374,10 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     return this.states.get(loopDisposingKey);
   }
 
-  private set disposing(value: boolean) {
-    this.states.set(loopDisposingKey, value);
+  private beginClose(): void {
+    if (this.disposing) return;
+    this.states.set(loopDisposingKey, true);
+    this.wire.beginClose?.();
   }
 
   get hasPersistedState(): boolean {
@@ -594,10 +596,12 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   }
 
   setModel(alias: string): Promise<ProfileSetModelResult> {
+    this.runGate.begin();
     return this.profileAdapter.setModel(alias);
   }
 
   setThinking(level: string): void {
+    this.runGate.begin();
     this.profileAdapter.setThinking(level);
   }
 
@@ -830,7 +834,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   close(): Promise<void> {
     if (this.closePromise !== undefined) return this.closePromise;
-    this.disposing = true;
+    this.beginClose();
     const reason = abortError('Agent loop disposed');
     this.prompts.close();
     this.notifications.close();
@@ -863,7 +867,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   quiesceAndClose(options: QuiesceAndCloseOptions = {}): Promise<void> {
     if (this.quiesceClosePromise !== undefined) return this.quiesceClosePromise;
     if (this.closePromise !== undefined) return this.closePromise;
-    this.disposing = true;
+    this.beginClose();
     const reason = options.reason ?? abortError('Agent loop disposed');
     const activeTurnId = this.loop.state.turn?.id;
     if (activeTurnId !== undefined) {
