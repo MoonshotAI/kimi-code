@@ -4,4 +4,4 @@
 "kimi-code": patch
 ---
 
-Keep visible command output in the conversation when a stopped command takes a while to exit.
+Keep command output visible once in the conversation when you stop a running command.

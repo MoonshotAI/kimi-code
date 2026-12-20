@@ -2,4 +2,4 @@
 "@moonshot-ai/agent-core-v2": patch
 ---
 
-Let a tool supply a partial result when cancellation outlasts the stop grace period. Foreground Bash preserves accumulated output and the interruption notice through normal result processing.
+Preserve partial Bash output and its interruption notice when a foreground command stops late. Keep streamed shell output out of the cancellation error.
