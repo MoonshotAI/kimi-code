@@ -12,13 +12,13 @@ import type { EnvironmentResolver } from '#/app/environment/environment';
 
 import {
   buildRequestOptions,
+  callMcpTool,
   KIMI_MCP_CLIENT_NAME,
   KIMI_MCP_CLIENT_VERSION,
   MCP_LIVENESS_PROBE_TIMEOUT_MS,
   McpClassifiedStartupError,
   McpToolListChangeSource,
   toMcpToolDefinition,
-  toMcpToolResult,
   type SessionEvidence,
   type SessionEvidenceListener,
 } from './client-shared';
@@ -133,8 +133,7 @@ export class StdioMcpClient extends McpToolListChangeSource implements MCPClient
     signal?: AbortSignal,
   ): Promise<MCPToolResult> {
     const requestOptions = buildRequestOptions(this.toolCallTimeoutMs, signal);
-    const result = await this.client.callTool({ name, arguments: args }, undefined, requestOptions);
-    return toMcpToolResult(result);
+    return callMcpTool(this.client, name, args, requestOptions);
   }
 
   async ping(signal?: AbortSignal): Promise<void> {

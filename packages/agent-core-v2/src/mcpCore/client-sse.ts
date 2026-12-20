@@ -6,12 +6,12 @@ import { SSEClientTransport, SseError } from '@modelcontextprotocol/sdk/client/s
 
 import {
   buildRequestOptions,
+  callMcpTool,
   KIMI_MCP_CLIENT_NAME,
   KIMI_MCP_CLIENT_VERSION,
   MCP_LIVENESS_PROBE_TIMEOUT_MS,
   McpToolListChangeSource,
   toMcpToolDefinition,
-  toMcpToolResult,
   type SessionEvidence,
   type SessionEvidenceListener,
 } from './client-shared';
@@ -113,8 +113,7 @@ export class SseMcpClient extends McpToolListChangeSource implements MCPClient {
     signal?: AbortSignal,
   ): Promise<MCPToolResult> {
     const requestOptions = buildRequestOptions(this.toolCallTimeoutMs, signal);
-    const result = await this.client.callTool({ name, arguments: args }, undefined, requestOptions);
-    return toMcpToolResult(result);
+    return callMcpTool(this.client, name, args, requestOptions);
   }
 
   async ping(signal?: AbortSignal): Promise<void> {
