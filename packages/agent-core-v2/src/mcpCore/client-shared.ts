@@ -1,7 +1,5 @@
-import { isAbortError } from '#/_base/utils/abort';
 import { getCoreVersion } from '#/_base/version';
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPError } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import {
   ErrorCode,
   McpError,
@@ -127,33 +125,6 @@ export class McpToolOutcomeUnknownError extends Error {
   constructor(cause: Error) {
     super(cause.message, { cause });
     this.name = 'McpToolOutcomeUnknownError';
-  }
-}
-
-export async function callMcpTool(
-  client: Client,
-  name: string,
-  args: Record<string, unknown>,
-  options: McpRequestOptions | undefined,
-): Promise<MCPToolResult> {
-  // The SDK clears transport on close, even for calls already in flight.
-  // Only a missing transport at entry proves the SDK could not send the call.
-  const transport = client.transport;
-  const sessionId = transport?.sessionId;
-  try {
-    const result = await client.callTool({ name, arguments: args }, undefined, options);
-    return toMcpToolResult(result);
-  } catch (error) {
-    if (!transport || options?.signal?.aborted || isAbortError(error)) throw error;
-    // An HTTP 404 for an established MCP session explicitly rejects that session.
-    if (sessionId && error instanceof StreamableHTTPError && error.code === 404) {
-      throw new McpError(ErrorCode.ConnectionClosed, 'MCP session expired');
-    }
-    const timedOut = error instanceof McpError && error.code === ErrorCode.RequestTimeout;
-    if (error instanceof Error && (isMcpTransportFailure(error) || timedOut)) {
-      throw new McpToolOutcomeUnknownError(error);
-    }
-    throw error;
   }
 }
 
