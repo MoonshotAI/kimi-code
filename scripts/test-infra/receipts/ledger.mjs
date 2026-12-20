@@ -298,6 +298,7 @@ export function reconcile(index, queue, receipts, issues = [], unitOS = 'linux')
 }
 
 export function summary(queue, audit) {
+  const processErrors = audit.faults.filter(f => typeof f === 'string' && f.endsWith(':run-errors')).length;
   const order = Object.entries(audit.priority).map(([kind, row]) => {
     const ranOf = part => part.executed + ' / ' + part.expected;
     return '| ' + [kind, ranOf(row.first), ranOf(row.rest), row.lateFailures, row.lateCurrent].join(' | ') + ' |';
@@ -308,6 +309,7 @@ export function summary(queue, audit) {
   });
   return [
     '### 旧测试核对 · ' + audit.status, '',
+    ...(processErrors ? ['**运行器异常 ' + processErrors + ' 份。** 保留已落盘的用例状态，相关命令仍待复核。请检查 audit.json 中的 run-errors。', ''] : []),
     '父版 ' + queue.base + '，head ' + queue.head + '，实际检出 ' + queue.checkout + '。',
     '清单 ' + queue.inventory + '。旧单测项目文件 ' + queue.expected.unitModules + '，E2E 身份 ' + queue.expected.e2e + '。', '',
     '| 旧身份 | A 通过 / 失败 / 未确认 | B 同左 | C 同左 | B 保留 / A 通过 | A 通过但 B 未确认 |',

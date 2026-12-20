@@ -64,6 +64,8 @@ jobs:
     continue-on-error: true
     strategy:
       fail-fast: false
+      # Leave two shared Mac slots for normal builds, as the PR E2E workflow does.
+      max-parallel: ${{ contains(inputs.tests, 'macos-') && 3 || 10 }}
       matrix:
         include: ${{ fromJSON(inputs.tests) }}
     steps:

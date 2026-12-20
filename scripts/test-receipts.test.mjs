@@ -9,7 +9,7 @@ import { parse } from 'yaml';
 import { accept, census, jobName, prior, unitLogs } from './test-infra/receipts/actions.mjs';
 import { orderedRuns, partition, testList } from './test-infra/receipts/e2e.mjs';
 import { batches } from './test-infra/receipts/execute.mjs';
-import { readE2E, readLog, reconcile, shardIssues } from './test-infra/receipts/ledger.mjs';
+import { readE2E, readLog, reconcile, shardIssues, summary } from './test-infra/receipts/ledger.mjs';
 import { checkWorker, firstUnits, missingStarts, outstanding, readPriorityRun, workers, workflowGaps, workflowValue } from './test-infra/receipts/observe.mjs';
 
 import { fixtureChains, imports } from './test-infra/receipts/changes.mjs';
@@ -112,6 +112,16 @@ const normal = stage => [
 ];
 const all = () => ['A', 'B', 'C'].flatMap(normal);
 const active = queue([file, 'tests/e2e/' + target]);
+
+await test('shows process errors even when every reported case passed', () => {
+  const records = all();
+  assert.doesNotMatch(summary(active, reconcile(index, active, records)), /run-errors/);
+  records[0].issues = ['run-errors'];
+  const audit = reconcile(index, active, records);
+  assert.equal(audit.status, 'review');
+  assert.equal(audit.groups.vitest.retained, 2);
+  assert.match(summary(active, audit), /运行器异常 1 份.*run-errors/);
+});
 
 await test('records why a check cannot start and never trusts a stacked PR as its own policy', t => {
   if (process.platform === 'win32' || spawnSync('jq', ['--version']).status !== 0) return t.skip('The workflow uses Bash and jq on Linux');
