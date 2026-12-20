@@ -45,10 +45,12 @@ def note(message):
 
 def plan():
     pr = read(Path(os.environ['GITHUB_EVENT_PATH']))['pull_request']
-    current = dict(pr=pr['number'], base=pr['base']['sha'], head=pr['head']['sha'], tree=os.environ['GITHUB_SHA'])
+    # The PR payload's base can lag the actual test merge. Pair both trees from the checkout.
+    current = dict(pr=pr['number'], base=git('rev-parse','HEAD^1'), head=pr['head']['sha'], tree=os.environ['GITHUB_SHA'])
+    print('merge', current['tree'], 'first parent', current['base'], 'payload base', pr['base']['sha'],
+          'second parent', git('rev-parse','HEAD^2'), 'PR head', current['head'])
     check(git('rev-parse','HEAD') == current['tree'], 'unexpected event tree')
-    check(git('rev-parse','HEAD^1') == current['base'] and git('rev-parse','HEAD^2') == current['head'],
-          'event parent mismatch')
+    check(git('rev-parse','HEAD^2') == current['head'], 'PR head is not the second parent')
     matched = select(changed(current['base'],current['tree']))
     # Only the owner's draft is enabled by the workflow. Other PRs are pinned snapshots.
     rows = ([current] if matched else []) + read(HERE/'samples.json')
