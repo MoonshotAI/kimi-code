@@ -1,3 +1,4 @@
+export { startHttpFixture, type HttpEndpoint } from '#/model/http-transport';
 export { TestkitError, WaitTimeoutError } from '#/errors';
 export { startBrowserSite, type BrowserSite } from '#/fixtures/browser-site';
 export {
@@ -75,6 +76,7 @@ export {
   type FakeMcpHttpServer,
   type FakeMcpHttpServerOptions,
 } from '#/fixtures/mcp-http';
+export { startMcpIssuer, type McpIssuerOptions } from '#/fixtures/mcp-issuer';
 export { FAKE_MCP_OAUTH_APPROVE, FAKE_MCP_OAUTH_PATHS, type FakeMcpOAuthLog } from '#/fixtures/mcp-oauth';
 export { BROKEN_DATA_URLS, dataUrl, mp4Header, ONE_PIXEL_PNG_BASE64, solidPng } from '#/fixtures/media';
 export {
