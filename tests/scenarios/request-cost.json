@@ -97,10 +97,10 @@
         "toolCount": 23
       },
       {
-        "bytes": 39164,
+        "bytes": 39725,
         "lane": "subagent",
-        "messageBytes": 367,
-        "messageCount": 2,
+        "messageBytes": 927,
+        "messageCount": 3,
         "systemBytes": 11435,
         "toolBytes": 27114,
         "toolCount": 15

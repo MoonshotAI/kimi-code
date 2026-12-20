@@ -30,7 +30,7 @@ import {
   formatNoTasksText,
   listRunningTasks,
   runningTaskHandlers,
-  startTaskWaitProgress,
+  startWaitProgress,
   type TurnWaitTally,
   type WaitProgressHandle,
   waitProgressUpdate,
@@ -71,7 +71,7 @@ export function startTaskOutputProgress(
   onUpdate: ((update: AgentToolUpdate) => void) | undefined,
   startedAt: number,
 ): TaskOutputProgressHandle {
-  return startTaskWaitProgress(args.timeout ?? 0, tasks, onUpdate, startedAt);
+  return startWaitProgress(args.timeout ?? 0, tasks, onUpdate, startedAt);
 }
 
 export class TaskOutputTool implements ITaskOutputTool {

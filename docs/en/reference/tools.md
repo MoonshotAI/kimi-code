@@ -152,24 +152,21 @@ Existing sessions keep their notification tool availability and prompt unchanged
 
 ## Background Tasks
 
-Background task tools manage tasks started via `Bash`, `Agent`, or `AskUserQuestion`. When a task reaches a terminal state, its status and saved output path (or, for questions, the answer itself) are automatically delivered back to the Agent; use `TaskOutput` to check progress early, or `WaitFor` to wait for a result inside the current turn.
+Background task tools manage tasks started via `Bash`, `Agent`, or `AskUserQuestion`. When a task reaches a terminal state, its status and output (inlined directly when 2 KB or smaller, otherwise a saved output path; for questions, the answer itself) are automatically delivered back to the Agent; use `TaskList` to enumerate current tasks and `TaskOutput` to read incremental output or wait for a result inside the current turn. After a context compaction, the Agent receives a reminder listing background tasks that are still running.
 
 | Tool | Default Approval | Description |
 | --- | --- | --- |
 | `TaskList` | Auto-allow | List background tasks |
-| `TaskOutput` | Auto-allow | View the output of a background task |
+| `TaskOutput` | Auto-allow | Read incremental output of a background task, or wait for background tasks to finish |
 | `TaskStop` | Requires approval | Stop a running background task |
-| `WaitFor` | Auto-allow | Wait for background tasks to finish |
 
 **`TaskList`** returns the list of background tasks. Optional parameters: `active_only` (defaults to true; lists only running tasks) and `limit` (defaults to 20; range 1–100).
 
-**`TaskOutput`** returns the status and output of a task given its `task_id`. The inline preview includes at most the most recent 32 KB of content; the full log is saved to disk, and the tool also returns an `output_path` with a suggestion to use `Read` for paginated access. The call is always non-blocking — it returns the current snapshot immediately, and task completion is delivered via automatic notification.
+**`TaskOutput`** reads a background task's incremental output immediately, or suspends the current turn until a background task finishes, the timeout elapses, or a steer message arrives. Parameters: `task_id` (required when `timeout` is `0`) and `timeout` (optional, in seconds, 0–1500 with a hard cap of 25 minutes, default 0). With `task_id` and `timeout` omitted or `0`, it returns an immediate non-blocking snapshot (`output_status: snapshot`). Every call with `task_id` (snapshot, completion, timeout, or interruption) returns `[old_output]` (up to 20 lines of already-seen context) and `[new_output]` (only bytes produced since the last `TaskOutput` on that task, up to 32 KB); the full log is saved to disk at `output_path` for `Read`. Without `task_id` and with a positive `timeout`, the call ends as soon as any background task that was running at call time finishes; when no background tasks are running, it returns immediately. A timeout is not an error — the result includes the latest incremental output for `task_id` and lists the tasks still running, and the agent can wait again or do other work meanwhile.
 
 **`TaskStop`** accepts a `task_id` and an optional `reason` (defaults to `Stopped by TaskStop`) and returns the task status. It's safe to call on a task that has already ended. After stopping a background subagent, call `TaskOutput` with the same `task_id` to read any text the subagent wrote, marked as incomplete. If the user asks to continue the work, call `Agent` with `resume` set to the `agent_id` from the original `Agent` response.
 
-**`WaitFor`** (experimental; off by default — enable **WaitFor tool** in `/lab`, enable **Wait for background tasks** in **Settings > Lab** in the desktop app or web UI, set `wait_for = true` under `[experimental.cli]` or `[experimental.desktop]` in `config.toml`, or set `KIMI_CODE_EXPERIMENTAL_WAIT_FOR=1`) suspends the current turn until a background task finishes, the timeout elapses, or a steer message arrives. Parameters: `timeout` (required, in seconds, max 90) and optional `task_id`. Without `task_id`, the wait ends as soon as any background task that was running at call time finishes; when no background tasks are running, it returns immediately. A timeout is not an error — the result lists the tasks still running, and the agent can wait again or do other work meanwhile. A new message ends the wait early.
-
-In the terminal, pressing `Enter` while the agent waits steers the message into the turn, and messages already queued when the wait starts are steered in automatically too. If the queue holds a shell command or skill, automatic steering is skipped and the queue and new input stay queued until the turn ends. Press `Ctrl-S` to manually steer non-shell inputs from the editor and the queue. Steered text stays faded until the agent reads it, even if an interrupted turn carries it into a later turn. Background tasks keep running and still notify the agent on completion. A task whose result was reported by `WaitFor` does not also produce an automatic completion notification.
+In the terminal, pressing `Enter` while the agent waits in a positive-timeout `TaskOutput` call steers the message into the turn, and messages already queued when the wait starts are steered in automatically too. If the queue holds a shell command or skill, automatic steering is skipped and the queue and new input stay queued until the turn ends. Press `Ctrl-S` to manually steer non-shell inputs from the editor and the queue. Steered text stays faded until the agent reads it, even if an interrupted turn carries it into a later turn. Background tasks keep running and still notify the agent on completion.
 
 ## Scheduled Tasks
 

@@ -3,6 +3,7 @@ import { IInstantiationService } from '#/_base/di/instantiation';
 import { toDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { Service } from '#/_base/di/service';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { SELECT_TOOLS_TOOL_NAME } from '#/features/toolSelect/toolSelect';
 import { toolSelectKey } from '#/features/toolSelect/toolSelectOps';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
@@ -44,6 +45,7 @@ export class AgentToolActivationService extends Service implements IAgentToolAct
   constructor(
     @IInstantiationService private readonly instantiationService: IInstantiationService,
     @IAgentToolRegistryService private readonly toolRegistry: IAgentToolRegistryService,
+    @IAgentToolExecutorService private readonly toolExecutor: IAgentToolExecutorService,
     @IAgentToolPolicyService private readonly toolPolicy: IAgentToolPolicyService,
     @IAgentStateService private readonly states: IAgentStateService,
     @AgentToolContribution private readonly contributions: CollectionView<AgentToolContribution>,
@@ -84,6 +86,10 @@ export class AgentToolActivationService extends Service implements IAgentToolAct
         const { id, options } = record;
         if (this.toolRegistry.resolve(options.name) !== undefined) continue;
         const tool = accessor.get(id);
+        if (options.deprecated === true) {
+          this.registrations.set(record, this.toolExecutor.registerRetiredTool(tool));
+          continue;
+        }
         const registration = this.toolRegistry.register(tool, {
           source: options.source,
           disclosure: options.disclosure,

@@ -2812,7 +2812,7 @@ describe('useWorkspaceState — snapshot prompt recovery', () => {
     expect(apiMock.submitPrompt).toHaveBeenCalledOnce();
   });
 
-  it('queues a normal send instead of steering while the main agent waits in WaitFor', async () => {
+  it('queues a normal send instead of steering while the main agent waits in TaskOutput', async () => {
 
     resetClientState();
     promptStore().inFlightBySession = { sess_1: true };
@@ -3042,7 +3042,7 @@ describe('useWorkspaceState — snapshot prompt recovery', () => {
     modeStore().towerModeBySession = {};
   });
 
-  it('queues a normal send while busy when no WaitFor is waiting', async () => {
+  it('queues a normal send while busy when no TaskOutput is waiting', async () => {
     resetClientState();
     promptStore().inFlightBySession = { sess_1: true };
     apiMock.submitPrompt.mockImplementation(echoPromptSubmit('queued'));

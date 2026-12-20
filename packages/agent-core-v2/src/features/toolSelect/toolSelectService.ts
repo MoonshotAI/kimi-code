@@ -461,6 +461,7 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     const removed = [
       ...current.filter((tool) =>
         !activeNames.has(tool.name) &&
+        !(this.toolPolicy.isToolRetired(tool.name, tool.source) && this.toolPolicy.isToolActive(tool.name, tool.source)) &&
         !(tool.source === 'mcp' && pendingMcpPrefixes.some((prefix) => tool.name.startsWith(prefix)))),
       ...replaced.map((change) => change.removed),
     ];

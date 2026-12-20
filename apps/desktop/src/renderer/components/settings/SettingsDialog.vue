@@ -129,13 +129,6 @@ const notifyUserEnabled = computed(
 const notifyUserLockedByEnv = computed(() => notifyUserFeature.value?.source === 'env');
 const notifyUserLocked = computed(() => notifyUserLockedByEnv.value || labProfilePending.value);
 
-const waitForFeature = computed(() => findExperimentalFeature('wait_for'));
-const waitForToggleEnabled = computed(
-  () => waitForFeature.value?.enabled ?? configStore().experimentalFlags['wait_for'] === true,
-);
-const waitForLockedByEnv = computed(() => waitForFeature.value?.source === 'env');
-const waitForLocked = computed(() => waitForLockedByEnv.value || labProfilePending.value);
-
 const readMediaMergedFeature = computed(() => findExperimentalFeature('read_media_merged'));
 const readMediaMergedToggleEnabled = computed(
   () => readMediaMergedFeature.value?.enabled ?? configStore().experimentalFlags['read_media_merged'] === true,
@@ -207,12 +200,6 @@ async function onPromptPredictionChange(on: boolean): Promise<void> {
 async function onNotifyUserChange(on: boolean): Promise<void> {
   if (await configStore().setNotifyUserEnabled(on)) {
     track('settings_changed', { key: 'notify-user', value: on ? 'on' : 'off', source_panel: 'settings' });
-  }
-}
-
-async function onWaitForChange(on: boolean): Promise<void> {
-  if (await configStore().setExperimentalFlag('wait_for', on)) {
-    track('settings_changed', { key: 'wait-for', value: on ? 'on' : 'off', source_panel: 'settings' });
   }
 }
 
@@ -1480,21 +1467,6 @@ defineExpose({ confirmDiscard });
                 :disabled="notifyUserLocked"
                 :label="t('settings.lab.notifyUser')"
                 @update:model-value="onNotifyUserChange"
-              />
-            </label>
-            <label class="row">
-              <span class="rlabel">
-                {{ t('settings.lab.waitFor') }}
-                <span class="hint">{{ t('settings.lab.waitForHint') }}</span>
-                <span v-if="waitForLockedByEnv && waitForFeature" class="hint">
-                  {{ t('settings.lab.lockedByEnv', { env: waitForFeature.env }) }}
-                </span>
-              </span>
-              <Switch
-                :model-value="waitForToggleEnabled"
-                :disabled="waitForLocked"
-                :label="t('settings.lab.waitFor')"
-                @update:model-value="onWaitForChange"
               />
             </label>
             <label class="row">

@@ -7,13 +7,11 @@ import {
   type AgentToolFields,
   IAgentToolExecutorService,
 } from '#/agent/toolExecutor/toolExecutor';
-import { failedToolReturn, type AgentToolPrepared, type AgentToolUpdate } from '#/agent/toolExecutor/toolPrepared';
+import { type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import { IAgentTaskHistoryService } from '#/features/task/agent/taskService';
 import { agentTaskInfo } from '#/features/task/agent/handler';
 import type { AgentTaskInfo } from '#/features/task/agent/task';
 import { formatPlainObject, formatTaskRecord, terminalReason } from '#/features/task/agent/tools/format';
-import { IFlagService } from '#/app/flag/flag';
-import { WAIT_FOR_FLAG_ID } from './flag';
 import { IAgentGoalService } from '#/features/goal/goalService';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
@@ -27,31 +25,10 @@ import {
   executeTaskWait,
   formatNoTasksText,
   listRunningTasks,
-  startTaskWaitProgress,
   type TurnWaitTally,
-  type WaitProgressHandle,
-  waitProgressUpdate,
 } from '../taskWaitSupport';
 
 type WaitForOutcome = 'completed' | 'timed_out' | 'task_not_found' | 'aborted' | 'interrupted';
-
-export function waitForProgressUpdate(
-  args: WaitForInput,
-  runningCount: number,
-  startedAt: number,
-  now: number,
-): AgentToolUpdate {
-  return waitProgressUpdate(args.timeout, runningCount, startedAt, now);
-}
-
-export function startWaitProgress(
-  args: WaitForInput,
-  tasks: { list(activeOnly?: boolean): readonly AgentTaskInfo[] },
-  onUpdate: ((update: AgentToolUpdate) => void) | undefined,
-  startedAt: number,
-): WaitProgressHandle {
-  return startTaskWaitProgress(args.timeout, tasks, onUpdate, startedAt);
-}
 
 export class WaitForTool implements IWaitForTool {
   declare readonly _serviceBrand: undefined;
@@ -66,7 +43,6 @@ export class WaitForTool implements IWaitForTool {
     @IAgentToolExecutorService private readonly toolExecutor: IAgentToolExecutorService,
     @IAgentTaskHistoryService private readonly history: IAgentTaskHistoryService,
     @ITelemetryService private readonly telemetry: ITelemetryService,
-    @IFlagService private readonly flags: IFlagService,
     @IAgentGoalService private readonly goals: IAgentGoalService,
     @IAgentScopeContext scopeContext: IAgentScopeContext,
   ) {
@@ -85,9 +61,6 @@ export class WaitForTool implements IWaitForTool {
     ctx: ToolExecuteContext<WaitForInput, AgentToolContext, AgentToolFields, AgentToolPrepared>,
   ): Promise<ToolReturn> {
     const { args } = ctx;
-    if (!this.flags.enabled(WAIT_FOR_FLAG_ID)) {
-      return failedToolReturn('WaitFor is disabled: the wait_for experimental flag is off.');
-    }
     const tally = this.countCall(ctx.context.turnId);
     const startedAt = Date.now();
     const timeoutMs = args.timeout * 1000;
