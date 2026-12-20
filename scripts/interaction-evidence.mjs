@@ -1,13 +1,17 @@
 const groups = {
-  daily: ['stream', 'terminal'],
+  daily: ['stream', 'terminal', 'continuation', 'worktree'],
   web: ['history', 'reading', 'background', 'recovery', 'instrument'],
-  desktop: ['history', 'stream', 'reading', 'background', 'recovery'],
+  desktop: ['history', 'stream', 'reading', 'background', 'recovery', 'continuation', 'worktree'],
   sessions: ['long', 'editor'],
-  windows: ['cost', 'stream'],
-  macos: ['terminal', 'history'],
+  windows: ['cost', 'stream', 'continuation'],
+  macos: ['terminal', 'history', 'worktree'],
 };
 
+const worktreeLimits = { echo: 500, dispatch: 1000 };
+
 export const indicators = {
+  continuation: ['echo', 'dispatch'],
+  worktree: Object.keys(worktreeLimits),
   stream: ['ready', 'sent', 'dispatch', 'first', 'feedback', 'output', 'stop', 'abort', 'resume', 'draft_dispatch'],
   terminal: ['ready', 'first', 'feedback', 'stop', 'resume'],
   editor: ['progress', 'stop', 'resume'],
@@ -20,7 +24,7 @@ export const indicators = {
   output: ['panel', 'feedback'],
 };
 
-const casesPerFile = { background: 3, instrument: 2 };
+const casesPerFile = { background: 3, instrument: 3 };
 
 const weekly = ['web', 'desktop', 'sessions', 'windows', 'web', 'macos', 'sessions'];
 
@@ -58,6 +62,7 @@ export function checkMeasurements(profile, commit, results, metrics, platform = 
       continue;
     }
     const rows = matches[0].metrics;
+    if (name === 'worktree' && rows.length !== 3 * indicators.worktree.length) problems.push(name);
     if (name === 'cost') {
       const types = new Set(rows.filter(item => item.name === 'interaction.cost.bytes' && item.value > 0 && item.baseline > 0).map(item => item.labels.type));
       if (rows.length !== 5 || !['kimi', 'openai', 'openai_responses', 'anthropic', 'google-genai'].every(type => types.has(type))) problems.push(name);
@@ -71,9 +76,25 @@ export function checkMeasurements(profile, commit, results, metrics, platform = 
         return fields.length === 1 ? fields[0] : undefined;
       };
       const timing = find('');
+      const stalls = find('.stalls');
+      if (name === 'worktree') {
+        const over = find('.over');
+        const limit = worktreeLimits[indicator];
+        if ([timing, over, stalls].some(item => !item || !Number.isFinite(item.value) ||
+          item.labels.mode !== 'budget' || item.labels.profile !== profile || item.labels.samples !== '4' ||
+          item.labels.surface !== (profile === 'desktop' ? 'desktop' : 'web') ||
+          !item.labels.candidate || item.labels.candidate !== timing.labels.candidate) ||
+          timing.kind !== 'wallclock' || timing.unit !== 'ms' || timing.value <= 0 || timing.baseline !== limit ||
+          [over, stalls].some(item => item.kind !== 'count' || item.unit !== 'samples' || !Number.isInteger(item.value) || item.value < 0) ||
+          over.value >= 3 || stalls.value > over.value || (limit === 1000 && stalls.value !== over.value)) {
+          problems.push(metric);
+          continue;
+        }
+        lines.push(`${metric}: ${timing.value.toFixed(1)} ms, ${over.value}/4 at least ${limit} ms`);
+        continue;
+      }
       const hits = find('.hits');
       const ratio = find('.ratio');
-      const stalls = find('.stalls');
       const delta = find('.delta');
       const fields = [timing, hits, ratio, stalls, delta];
       if (fields.some(item => !item || !Number.isFinite(item.value) || item.labels.mode !== 'compare' ||
@@ -119,22 +140,24 @@ export function interactionSummary(metrics, problems = []) {
   for (const metric of metrics) {
     const profile = metric.labels.profile;
     if (!profile || !metric.name.startsWith('interaction.')) continue;
-    const row = rows.get(profile) ?? { signals: 0, suspects: [], pauses: [], costs: 0 };
+    const row = rows.get(profile) ?? { signals: 0, suspects: [], pauses: [], budgets: [], costs: 0 };
     const name = metric.name.split('.').slice(1, -1).join('.');
     if (metric.name.endsWith('.hits')) {
       row.signals++;
       if (metric.value >= 3) row.suspects.push(name);
     }
     if (metric.name.endsWith('.stalls') && metric.value > 0) row.pauses.push(`${name} ${metric.value}/4`);
+    if (metric.name.endsWith('.over')) row.budgets.push(`${name} ${metric.value}/4`);
     if (metric.name === 'interaction.cost.bytes') row.costs++;
     rows.set(profile, row);
   }
   if (!rows.size) return [];
-  const lines = ['### 交互性能', '', '每个计时指标同机比较四对。至少三对同时越过两条线才提示疑似回归。达到一秒的操作另列，启动和加载也可能超过一秒。缺报见本页数据问题。', ''];
+  const lines = ['### 交互性能', '', '版本对照在同机比较四对。至少三对同时越过两条线才提示疑似回归。工作树恢复按候选四次的耗时预算单列。达到一秒的操作另列，启动和加载也可能超过一秒。缺报见本页数据问题。', ''];
   for (const [profile, row] of rows) {
     const incomplete = problems.some(problem => problem.startsWith(`交互性能 ${profile} `));
     const status = incomplete ? '证据不完整' : '无';
-    lines.push(`- ${profile} · ${row.signals} 个计时指标${row.costs ? `，${row.costs} 种协议的请求成本` : ''}。疑似回归 ${row.suspects.join('、') || status}。达到一秒 ${row.pauses.join('、') || status}。`);
+    const budgets = row.budgets.length ? `恢复超预算 ${row.budgets.join('、')}。` : '';
+    lines.push(`- ${profile} · ${row.signals} 个计时指标${row.costs ? `，${row.costs} 种协议的请求成本` : ''}。疑似回归 ${row.suspects.join('、') || status}。${budgets}达到一秒 ${row.pauses.join('、') || status}。`);
   }
   return [...lines, ''];
 }

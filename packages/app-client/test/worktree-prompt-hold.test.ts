@@ -442,7 +442,7 @@ describe('worktree first-prompt hold', () => {
     await action;
 
     expect(sessionsStore().sessions[0]?.worktree).toEqual(latest);
-    if (status === 'local') expect(sessionsStore().sessions[0]?.cwd).toBe('/workspace');
+    expect(sessionsStore().sessions[0]?.cwd).toBe(latest.path ?? '/workspace');
   });
 
   it('accepts a new recreation but ignores the previous start reply after a retry', async () => {

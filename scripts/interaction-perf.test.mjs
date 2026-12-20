@@ -18,9 +18,9 @@ await test('runs the daily comparison on every UTC day and covers all profiles i
 await test('requires unskipped results and current measurements even for a successful performance job', () => {
   const results = {
     suite: 'perf', platform: 'linux', status: 'passed',
-    files: ['stream', 'terminal'].map(name => ({ file: name + '.perf.ts', project: 'interaction-perf-daily', passed: 1, failed: 0, skipped: 0 })),
+    files: ['stream', 'terminal', 'continuation', 'worktree'].map(name => ({ file: name + '.perf.ts', project: 'interaction-perf-daily', passed: 1, failed: 0, skipped: 0 })),
   };
-  const documents = ['stream', 'terminal'].map(name => ({
+  const documents = ['stream', 'terminal', 'continuation'].map(name => ({
     source: 'perf', platform: 'linux', commit: 'today',
     metrics: indicators[name].flatMap(key => ['', '.hits', '.ratio', '.delta', '.stalls'].map(suffix => ({
       name: `interaction.${name}.${key}${suffix}`, kind: suffix ? 'ratio' : 'wallclock',
@@ -28,8 +28,18 @@ await test('requires unskipped results and current measurements even for a succe
       labels: { mode: 'compare', profile: 'daily', pairs: '4', reference: 'base', candidate: 'head' },
     }))),
   }));
+  const labels = { mode: 'budget', profile: 'daily', surface: 'web', samples: '4', candidate: 'head' };
+  const worktree = ['echo', 'dispatch'].flatMap(key => {
+    const name = 'interaction.worktree.' + key;
+    return [
+      { name, value: 90, kind: 'wallclock', unit: 'ms', baseline: key === 'echo' ? 500 : 1000, labels },
+      { name: name + '.over', value: 0, kind: 'count', unit: 'samples', labels },
+      { name: name + '.stalls', value: 0, kind: 'count', unit: 'samples', labels },
+    ];
+  });
+  documents.push({ source: 'perf', platform: 'linux', commit: 'today', metrics: worktree });
   const verify = () => checkMeasurements('daily', 'today', results, { documents, problems: [] }, 'linux');
-  assert.equal(verify().length, indicators.stream.length + indicators.terminal.length);
+  assert.equal(verify().length, indicators.stream.length + indicators.terminal.length + 4);
   const record = {
     run: { sha: 'today' }, jobs: [{ name: 'Performance (interaction) / Performance (daily)', conclusion: 'success' }],
     results: [{ ...results, source: 'e2e-results-interaction-daily' }],
@@ -40,6 +50,18 @@ await test('requires unskipped results and current measurements even for a succe
   const summary = interactionSummary(documents.flatMap(doc => doc.metrics)).join(' ');
   assert.match(summary, /疑似回归 无/);
   assert.match(summary, /stream.dispatch 1\/4/);
+  assert.match(summary, /worktree.echo 0\/4/);
+  assert.match(interactionProblems(record, documents.slice(0, -1))[0], /worktree/);
+  assert.match(interactionProblems(record, documents.filter((_, i) => i !== 2))[0], /continuation/);
+  labels.samples = '3';
+  assert.throws(verify, /worktree/);
+  labels.samples = '4';
+  worktree[1].value = 3;
+  assert.throws(verify, /worktree.echo/);
+  worktree[1].value = 0;
+  const last = worktree.pop();
+  assert.throws(verify, /worktree/);
+  worktree.push(last);
   const completed = {
     ...record,
     run: { ...record.run, id: 1, createdAt: '2026-12-19T20:07:00Z', url: 'https://example.org/1' },
@@ -63,6 +85,6 @@ await test('requires unskipped results and current measurements even for a succe
   documents[0].metrics.pop();
   documents[0].metrics.splice(0, 5);
   assert.throws(verify, /ready/);
-  documents.pop();
+  documents.splice(1, 1);
   assert.throws(verify, /terminal/);
 });

@@ -32,6 +32,49 @@ async function fingerprint(entry: string, surface: string) {
   return hash.digest('hex');
 }
 
+export async function budgeted(name: string, limits: Readonly<Record<string, number>>, measure: (entry: string) => Promise<Sample>) {
+  const entry = process.env['PERF_CANDIDATE_ENTRY'] ?? current;
+  const surface = process.env['PERF_SURFACE'] ?? 'web';
+  const candidate = await fingerprint(entry, surface);
+  const mode = process.env['PERF_MODE'] ?? 'compare';
+  if (mode === 'smoke') {
+    if (process.env['CI']) throw new Error('A local smoke sample cannot stand in for a CI measurement');
+    const sample = await measure(entry);
+    process.stdout.write(`Smoke only: ${name} ${JSON.stringify(sample.durations)}\n`);
+    await save(`${name}-smoke`, sample);
+    return;
+  }
+  if (mode !== 'compare' && mode !== 'self') throw new Error(`Unknown PERF_MODE: ${mode}`);
+  const labels = { mode: 'budget', profile: process.env['PERF_PROFILE'] ?? 'local', surface, candidate, samples: String(orders.length) };
+  const identity = { name, labels, commit: process.env['GITHUB_SHA'], run: process.env['GITHUB_RUN_ID'], attempt: process.env['GITHUB_RUN_ATTEMPT'], node: process.version, platform: process.platform };
+  const samples: Sample[] = [];
+  for (const index of orders.keys()) {
+    const file = `${name}-${index}-candidate`;
+    await save(file, { ...identity, index, status: 'started' });
+    const sample = await measure(entry);
+    await save(file, { ...identity, index, status: 'measured', sample });
+    process.stdout.write(`${name} ${index + 1} candidate ${JSON.stringify(sample.durations)}\n`);
+    samples.push(sample);
+  }
+  const metrics = new PerfReport(`interaction-${name}`);
+  const results = Object.entries(limits).map(([key, limit]) => {
+    const values = samples.map(sample => sample.durations[key]!);
+    if (!values.every(value => Number.isFinite(value) && value > 0)) throw new Error(`Invalid ${name}.${key} measurement`);
+    const value = median(values);
+    const over = values.filter(ms => ms >= limit).length;
+    const stalls = values.filter(ms => ms >= 1_000).length;
+    const metric = `interaction.${name}.${key}`;
+    metrics.add({ name: metric, kind: 'wallclock', unit: 'ms', value, baseline: limit, labels });
+    metrics.add({ name: `${metric}.over`, kind: 'count', unit: 'samples', value: over, labels });
+    metrics.add({ name: `${metric}.stalls`, kind: 'count', unit: 'samples', value: stalls, labels });
+    return { key, limit, values, value, over, stalls };
+  });
+  await save(name, { ...identity, results });
+  await metrics.write();
+  const failed = results.filter(row => row.over >= 3);
+  if (failed.length) throw new Error(`${name} exceeded the recovery budget: ${JSON.stringify(failed)}`);
+}
+
 export async function paired(name: string, limits: Readonly<Record<string, Limit>>, measure: (entry: string, side: Side) => Promise<Sample>) {
   const reference = process.env['PERF_REFERENCE_ENTRY'];
   const candidate = process.env['PERF_CANDIDATE_ENTRY'] ?? current;
