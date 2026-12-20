@@ -194,7 +194,7 @@ describe('editor terminal output', () => {
     const text = await collectSnapshots(read, async () => {
       await vi.advanceTimersByTimeAsync(750);
     }, async () => {
-      await new Promise<void>(resolve => setImmediate(resolve));
+      await vi.advanceTimersByTimeAsync(250);
       expect(read).toHaveBeenCalledTimes(1);
       pending.resolve({ output: 'first\nmiddle\n', truncated: false });
     });
