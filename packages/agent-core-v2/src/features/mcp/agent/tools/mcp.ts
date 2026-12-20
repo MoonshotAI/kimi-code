@@ -14,7 +14,6 @@ import { qualifyMcpToolName } from '#/mcpCore/tool-naming';
 import type { MCPClient, MCPToolResult } from '#/mcpCore/types';
 import {
   isMcpConnectionClosedError,
-  isMcpMalformedResultError,
   isMcpTransportFailure,
   probeMcpLiveness,
 } from '#/mcpCore/client-shared';
@@ -114,10 +113,7 @@ async function retryAfterReconnect(
 ): Promise<MCPToolResult> {
   const reconnect = options.reconnect;
   const isUnrecoverable = (e: unknown): boolean =>
-    context.signal.aborted ||
-    isAbortError(e) ||
-    !isMcpTransportFailure(e) ||
-    isMcpMalformedResultError(e);
+    context.signal.aborted || isAbortError(e) || !isMcpTransportFailure(e);
   if (reconnect === undefined || isUnrecoverable(error)) {
     throw error;
   }
