@@ -871,6 +871,7 @@ export interface Reopen {
 }
 
 export interface SurfaceControls {
+  readonly processExit?: Promise<number>;
   idle(): Promise<boolean>;
   reopenState(): ReopenState;
   frame(): Promise<Frame>;

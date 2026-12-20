@@ -73,6 +73,7 @@ export interface ClosingChecks {
 }
 
 export interface RecordData {
+  readonly desktopCommands?: number;
   readonly desktopShutdown?: readonly DesktopShutdown[];
   readonly desktopCleanup?: DesktopCleanup;
   readonly expectsDesktopCleanup?: true;
