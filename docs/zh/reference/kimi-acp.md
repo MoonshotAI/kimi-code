@@ -12,7 +12,7 @@ kimi acp
 
 Kimi 自己发起回合时（汇报已完成的后台任务、`Stop` hook 拦截后续跑、执行定时任务），`kimi acp` 会通过 `session/update` 把回复和工具调用发送给 IDE，即使上一次 `session/prompt` 已经结束。这时提交新消息会收到 `turn.agent_busy`，可以等这个回合结束后重发。
 
-当 Agent 完成目标或遇到阻碍时，编辑器会通过 `session/update` 收到完成总结或受阻原因。客户端收到 `end_turn` 后应继续监听该会话的更新，无需开启额外能力。
+当 Agent 完成目标或遇到阻碍时，编辑器会通过 `session/update` 收到完成总结或受阻原因。客户端收到 `end_turn` 后应继续监听该会话的更新，无需开启额外能力。目标运行期间发送 `session/cancel` 或新的 `session/prompt` 会中断当前续跑回合并暂停自动续跑，直到目标恢复。
 
 ::: tip 谁会调用它？
 你通常不需要手动跑 `kimi acp`——这个命令是给 IDE 的子进程入口准备的。IDE 端的配置见[在 IDE 中使用](../customization/ides.md)。

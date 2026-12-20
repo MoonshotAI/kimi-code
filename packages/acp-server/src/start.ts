@@ -9,6 +9,7 @@ import {
   drainSessionMetadataWrites,
   getLiveSessionById,
   IAgentEnvironmentOverlay,
+  IAgentGoalService,
   IAgentLifecycleService,
   IAgentPermissionModeService,
   IAgentStateService,
@@ -41,7 +42,10 @@ import { AcpServer, type AcpServerOptions, createAcpAgentApp } from './server';
 
 const ACP_CLIENT_KIND = 'acp' satisfies ClientKind;
 
-export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSessionMode' | 'resolveMainAgentBus' | 'resolveMediaStore'> {
+export interface RunAcpServerOptions extends Omit<
+  AcpServerOptions,
+  'resolveSessionMode' | 'resolveMainAgentBus' | 'resolveMediaStore' | 'resolveGoalService'
+> {
   readonly homeDir?: string;
   readonly configPath?: string;
   readonly input?: NodeJS.ReadableStream;
@@ -133,6 +137,10 @@ export async function runAcpServerWithStream(
     resolveMainAgentBus: (sessionId) => {
       const session = getLiveSessionById(core.accessor, sessionId);
       return session?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)?.accessor.get(IEventBus);
+    },
+    resolveGoalService: (sessionId) => {
+      const session = getLiveSessionById(core.accessor, sessionId);
+      return session?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)?.accessor.get(IAgentGoalService);
     },
   });
   resolveServer(server);
