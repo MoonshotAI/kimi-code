@@ -173,6 +173,12 @@ export class TaskOutputTool implements ITaskOutputTool {
     return 'Stop blocking on TaskOutput. Repeated waiting wastes the user\'s time and is almost never the right move. Do not wait again in this turn unless the user explicitly asked you to wait; use timeout=0 only for a non-blocking snapshot. Do something useful now — another part of the task, or verifying earlier work — or end your turn with a progress update. Finished background tasks notify you automatically, so you will not miss the result.';
   }
 
+  private formatRunningList(running: readonly AgentTaskInfo[]): string {
+    return formatTaskList(running, true, {
+      outputSizeBytes: (taskId) => this.tasks.outputSizeBytes(taskId),
+    });
+  }
+
   private readonly getTask = (taskId: string): AgentTaskInfo | undefined =>
     this.tasks.getTask(taskId);
 
@@ -195,7 +201,7 @@ export class TaskOutputTool implements ITaskOutputTool {
     ];
     const running = listRunningTasks(this.toolExecutor);
     if (running.length > 0) {
-      lines.push('', '[still_running]', formatTaskList(running, true));
+      lines.push('', '[still_running]', this.formatRunningList(running));
     }
     return lines.join('\n');
   }
@@ -223,7 +229,7 @@ export class TaskOutputTool implements ITaskOutputTool {
     }
     const running = listRunningTasks(this.toolExecutor);
     if (running.length > 0) {
-      lines.push('', '[still_running]', formatTaskList(running, true));
+      lines.push('', '[still_running]', this.formatRunningList(running));
     }
     return lines.join('\n');
   }
@@ -264,7 +270,7 @@ export class TaskOutputTool implements ITaskOutputTool {
     }
     const running = listRunningTasks(this.toolExecutor);
     if (running.length > 0) {
-      lines.push('', '[still_running]', formatTaskList(running, true));
+      lines.push('', '[still_running]', this.formatRunningList(running));
     }
     return lines.join('\n');
   }
