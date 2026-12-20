@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import type { BrowserContext, Page } from '@playwright/test';
 
+import type { DriverEvidence } from '../support/record-data';
 import type { ApprovalExpectation, ApproveOptions, Control, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ProviderEdit, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges, WorktreeRecovery } from '../support/verbs';
 import { REPLAY_TYPES, TRACE, type Recording } from '../support/replay';
 import { RendererSurface, WELCOME_DIALOG, type MenuPage } from './renderer';
@@ -157,8 +158,8 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().send(text);
   }
 
-  queue(text: string): Promise<void> {
-    return this.window().queue(text);
+  queue(text: string, evidence?: DriverEvidence): Promise<void> {
+    return this.window().queue(text, evidence);
   }
 
   steer(text: string): Promise<void> {
@@ -253,8 +254,8 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().connectPluginApp(plugin, app);
   }
 
-  stop(): Promise<void> {
-    return this.window().stop();
+  stop(evidence?: DriverEvidence): Promise<void> {
+    return this.window().stop(evidence);
   }
 
   waitIdle(): Promise<void> {
@@ -265,8 +266,8 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().expectTool(expectation);
   }
 
-  expectReply(text: string): Promise<void> {
-    return this.window().expectReply(text);
+  expectReply(text: string, evidence?: DriverEvidence): Promise<void> {
+    return this.window().expectReply(text, evidence);
   }
 
   expectError(text: string): Promise<void> {
