@@ -14,3 +14,36 @@ jobs:
   observe:
     if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion != 'skipped'
     uses: ./.github/workflows/test-receipts.yml
+
+  # A PR with merge conflicts may have no pull_request run to reconcile.
+  census:
+    if: github.event.workflow_run.event == 'schedule' && github.event.workflow_run.name == 'E2E'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    continue-on-error: true
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/test-infra/receipts
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+      - name: Find PR heads without a matching workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        timeout-minutes: 4
+        run: node scripts/test-infra/receipts/census.mjs "$RUNNER_TEMP/pr-heads.json"
+      - name: Keep the independent list even for a partial query
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pr-heads-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pr-heads.json
+          if-no-files-found: warn
+          retention-days: 7

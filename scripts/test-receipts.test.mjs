@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { parse } from 'yaml';
 
 import { accept, census, jobName, prior, unitLogs } from './test-infra/receipts/actions.mjs';
+import { overview, survey } from './test-infra/receipts/census.mjs';
 import { orderedRuns, partition, testList } from './test-infra/receipts/e2e.mjs';
 import { batches } from './test-infra/receipts/execute.mjs';
 import { readE2E, readLog, reconcile, shardIssues, summary } from './test-infra/receipts/ledger.mjs';
@@ -27,6 +28,56 @@ const units = projects.map(project => ({ runner: 'vitest', project, file }));
 const e2e = ['linux', 'win32', 'darwin'].map(os => ({ os, project: 'web', file: target, id: 'old', kind: 'scenario' }));
 const old = { base, units, e2e, problems: [] };
 const index = { ...old, digest: digest(old) };
+
+function snapshot(number, head, suites = [], more = false) {
+  const commit = { oid: head, checkSuites: { pageInfo: { hasPreviousPage: more }, nodes: suites } };
+  return { number, state: 'OPEN', isDraft: false, baseRefName: 'main', headRefOid: head, commits: { nodes: [{ commit }] } };
+}
+
+function pageOf(nodes, next = false, totalCount = nodes.length) {
+  return { defaultBranchRef: { name: 'main' },
+    pullRequests: { nodes, totalCount, pageInfo: { hasNextPage: next, endCursor: 'cursor' } } };
+}
+
+await test('finds heads even without a PR event and keeps cancelled and skipped checks distinct', () => {
+  const suite = (file, trigger, conclusion, id) => ({ status: 'COMPLETED', conclusion,
+    workflowRun: { event: trigger, databaseId: id, workflow: { resourcePath: '/org/repo/actions/workflows/' + file } } });
+  const missing = snapshot(1, base, [suite('ci.yml', 'push', 'SUCCESS', 10)]);
+  const current = snapshot(2, event.head, [suite('ci.yml', 'pull_request', 'CANCELLED', 11),
+    suite('e2e.yml', 'pull_request', 'SKIPPED', 12), suite('other.yml', 'pull_request', 'SUCCESS', 13)], true);
+  const closed = { ...snapshot(3, event.checkout), state: 'MERGED', closedAt: '2026-09-23T08:00:00Z' };
+  const older = { ...closed, number: 4, closedAt: '2026-09-23T07:59:59Z', updatedAt: '2026-09-23T07:59:59Z' };
+  const result = survey('Org/Repo', new Date('2026-09-25T08:00:00Z'), (_, open, cursor) => open
+    ? pageOf([cursor ? current : missing], !cursor, 2) : pageOf([closed, older], true, 999));
+  assert.deepEqual(result.issues, []);
+  assert.equal(result.pages, 3);
+  assert.deepEqual(result.entries.map(r => r.pr), [1, 2, 3]);
+  assert.equal(result.entries[0].checks.ci.signal, 'no-match');
+  const { ci, e2e: clients, observer } = result.entries[1].checks;
+  assert.equal(ci.runs[0].conclusion, 'CANCELLED');
+  assert.equal(clients.runs[0].conclusion, 'SKIPPED');
+  assert.equal(observer.signal, 'unknown');
+  assert.match(overview(result), /#1、#3/);
+});
+
+await test('surfaces ambiguous heads, stale results, broken pagination and incomplete API access', () => {
+  const prs = [snapshot(1, base), snapshot(2, base), { ...snapshot(3, event.checkout), headRefOid: event.head }];
+  const result = survey('org/repo', new Date(), (_, open) => {
+    if (!open) throw new Error('no access to closed PRs');
+    return pageOf(prs, true);
+  });
+  assert.deepEqual(result.entries.map(r => r.reason), ['shared-head', 'shared-head', 'head-mismatch']);
+  assert.ok(result.entries.every(r => r.checks.ci.signal === 'unknown'));
+  assert.deepEqual(result.issues, ['invalid-or-repeated-pr', 'invalid-cursor', 'closed-query-failed']);
+  assert.match(overview(result), /清单不完整/);
+  const workflow = parse(readFileSync(new URL('../.github/workflows/test-receipts-finish.yml', import.meta.url), 'utf8'));
+  const job = workflow.jobs.census;
+  assert.equal(job['continue-on-error'], true);
+  assert.match(job.if, /event == 'schedule'/);
+  assert.ok(Object.values(job.permissions).every(v => v === 'read'));
+  assert.equal(job.steps[0].with['persist-credentials'], false);
+  assert.equal(job.steps[0].with.ref, undefined);
+});
 
 function queue(touched, deleted = [], added = [], links = new Map(), history) {
   const graph = { links, rules: [], scenarios: [] };
