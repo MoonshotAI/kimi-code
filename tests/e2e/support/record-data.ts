@@ -5,10 +5,13 @@ import { fileURLToPath } from 'node:url';
 import type { DesktopShutdown } from './desktop-shutdown';
 import type { DesktopCleanup } from './windows-desktop';
 import type { RecordingStart } from './replay';
+import type { Verb } from './verbs';
 
 export const RECORD_DATA = 'e2e-record-data';
 export const CLOSING_TITLE = '收尾检查';
 export const DEFINED_AT = 'defined at';
+export const SELF_TEST = 'tested action';
+export const CLEANUP_ERROR = 'failed cleanup';
 export const EXCLUSIONS = { surface: 'not run on surface', platform: 'not run on platform', variant: 'not run on variant' } as const;
 
 const LONGEST_TEXT = 200;
@@ -37,6 +40,26 @@ export interface StepRequests {
   readonly before: number;
   readonly after: number;
 }
+
+export interface SelfTestTarget {
+  readonly verb: Verb;
+  readonly kind: 'positive' | 'negative';
+}
+
+export interface DriverEvidence {
+  input?: 'queue-key' | 'interrupt-click' | 'escape' | 'cancel-notification';
+  observed?: 'queued' | 'stopped' | 'reply-found' | 'reply-missing' | 'reply-repeated';
+}
+
+export interface ActionCall extends DriverEvidence {
+  readonly step: string;
+  readonly action: string;
+  readonly client: number;
+  phase: 'entered' | 'validated' | 'dispatch' | 'driver';
+  outcome?: 'returned' | 'threw';
+}
+
+export type CheckSource = 'model' | 'service' | 'network' | 'image' | 'workspace' | 'cache' | 'process';
 
 export interface ReplySummary {
   readonly kind: ScriptedStep['kind'];
@@ -73,6 +96,8 @@ export interface ClosingChecks {
 }
 
 export interface RecordData {
+  readonly calls?: readonly ActionCall[];
+  readonly checks?: readonly CheckSource[];
   readonly desktopShutdown?: readonly DesktopShutdown[];
   readonly desktopCleanup?: DesktopCleanup;
   readonly expectsDesktopCleanup?: true;
