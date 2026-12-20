@@ -137,6 +137,7 @@ type AccountEndpoint = Extract<KimiEndpoint, 'models' | 'user-info' | 'workspace
 
 export type AccountReply =
   | { readonly status: number; readonly body: unknown }
+  | { readonly status: number; readonly text: string }
   | { readonly disconnect: true };
 
 export interface KimiServicesOptions {
@@ -144,8 +145,8 @@ export interface KimiServicesOptions {
   readonly managedModels?: readonly ManagedModel[];
   readonly searchResults?: readonly { readonly title: string; readonly url: string; readonly snippet: string }[];
   readonly refreshToken?: string;
-  readonly nextTokens?: { readonly access: string; readonly refresh: string };
-  readonly deviceCode?: { readonly userCode: string; readonly interval: number };
+  readonly nextTokens?: { readonly access: string; readonly refresh: string; readonly scope?: string };
+  readonly deviceCode?: { readonly userCode: string; readonly interval: number; readonly omitOptionalFields?: boolean };
   readonly accessToken?: string;
   readonly model?: FakeModel;
 }
@@ -622,12 +623,17 @@ class KimiServicesImpl implements KimiServices {
   private issueTokens(): Record<string, unknown> {
     this.issuedTokens += 1;
     const suffix = this.issuedTokens === 1 ? '' : `-${String(this.issuedTokens)}`;
-    const next = this.issuedTokens === (this.options.accessToken === undefined ? 1 : 2) ? this.options.nextTokens : undefined;
-    const tokens = { access: next?.access ?? `${this.options.accessToken ?? SIGNED_IN_ACCESS_TOKEN}${suffix}`, refresh: next?.refresh ?? `${SIGNED_IN_REFRESH_TOKEN}${suffix}`, expired: false };
+    const firstGrant = this.options.accessToken === undefined ? 1 : 2;
+    const next = this.issuedTokens === firstGrant ? this.options.nextTokens : undefined;
+    const tokens = {
+      access: next?.access ?? `${this.options.accessToken ?? SIGNED_IN_ACCESS_TOKEN}${suffix}`,
+      refresh: next?.refresh ?? `${SIGNED_IN_REFRESH_TOKEN}${suffix}`,
+      expired: false,
+    };
     this.tokens = tokens;
     this.issuedAccessTokens.add(tokens.access);
     this.issuedRefreshTokens.add(tokens.refresh);
-    return { access_token: tokens.access, refresh_token: tokens.refresh, expires_in: TOKEN_LIFETIME_SECONDS, scope: 'kimi-code', token_type: 'Bearer' };
+    return { access_token: tokens.access, refresh_token: tokens.refresh, expires_in: TOKEN_LIFETIME_SECONDS, scope: next?.scope ?? 'kimi-code', token_type: 'Bearer' };
   }
 
   private authorizeDevice(request: ServiceRequest, path: string, sink: PlaybackSink): void {
@@ -652,9 +658,8 @@ class KimiServicesImpl implements KimiServices {
     respond(sink, 200, {
       user_code: grant.userCode,
       device_code: grant.deviceCode,
-      verification_uri: page,
+      ...(this.options.deviceCode?.omitOptionalFields ? {} : { verification_uri: page, expires_in: DEVICE_CODE_LIFETIME_SECONDS }),
       verification_uri_complete: grant.verificationUrl,
-      expires_in: DEVICE_CODE_LIFETIME_SECONDS,
       interval: this.options.deviceCode?.interval ?? 1,
     });
   }
@@ -884,10 +889,12 @@ function etagOf(upload: MutableUpload): string {
   return `"testkit-etag-${String(upload.id)}"`;
 }
 
-
 function answerAccount(sink: PlaybackSink, reply: AccountReply): void {
-  if ('disconnect' in reply) sink.resetConnection();
-  else respond(sink, reply.status, reply.body);
+  if ('disconnect' in reply) return sink.resetConnection();
+  if ('body' in reply) return respond(sink, reply.status, reply.body);
+  sink.head(reply.status, { 'content-type': 'text/plain;charset=UTF-8' });
+  sink.write(reply.text);
+  sink.end();
 }
 
 function respondPage(sink: PlaybackSink, status: number, title: string): void {

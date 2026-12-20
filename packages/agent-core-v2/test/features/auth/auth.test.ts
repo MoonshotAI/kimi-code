@@ -285,8 +285,7 @@ describe('OAuthService', () => {
 
   function stubGatedManagedModelsFetch(models = managedModels) {
     const { account, fetchMock } = serveAccount({ managedModels: models });
-    const gate = account.holdNext('models');
-    return { fetchMock, releaseFetch: () => gate.release() };
+    return { fetchMock, gate: account.holdNext('models') };
   }
 
   it('startLogin resolves a device-code flow and flips to authenticated on success', async () => {
@@ -1068,32 +1067,39 @@ describe('OAuthService', () => {
     let inFlight = 0;
     let maxInFlight = 0;
     const { fetchMock, account } = serveAccount({ managedModels: [k2] });
+    const first = account.holdNext('models');
     fetchMock.mockImplementation(async (input, init) => {
       inFlight++;
       maxInFlight = Math.max(maxInFlight, inFlight);
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      inFlight--;
-      return account.fetch(input, init);
+      try {
+        return await account.fetch(input, init);
+      } finally {
+        inFlight--;
+      }
     });
     const svc = createService();
 
-    await Promise.all([svc.refreshOAuthProviderModels(), svc.refreshOAuthProviderModels()]);
+    const refreshes = Promise.all([svc.refreshOAuthProviderModels(), svc.refreshOAuthProviderModels()]);
+    await first.reached();
+    first.release();
+    await refreshes;
 
     expect(maxInFlight).toBe(1);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('aborts the refresh write when the managed provider was edited mid-fetch', async () => {
-    const { fetchMock, releaseFetch } = stubGatedManagedModelsFetch([k2]);
+    const { fetchMock, gate } = stubGatedManagedModelsFetch([k2]);
     const svc = createService();
 
     const pending = svc.refreshOAuthProviderModels();
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    await gate.reached();
+    expect(fetchMock).toHaveBeenCalled();
     providers = {
       ...providers,
       [OAUTH_PROVIDER]: { ...providers[OAUTH_PROVIDER]!, baseUrl: 'https://api.changed.example.com' },
     };
-    releaseFetch();
+    gate.release();
 
     await expect(pending).resolves.toEqual({ changed: [], unchanged: [], failed: [] });
     expect(configReplace).not.toHaveBeenCalled();
@@ -1152,7 +1158,7 @@ describe('OAuthService', () => {
   });
 
   it('keeps the default model the user selects while a refresh is in flight', async () => {
-    const { fetchMock, releaseFetch } = stubGatedManagedModelsFetch();
+    const { fetchMock, gate } = stubGatedManagedModelsFetch();
     models = {
       'kimi-code/kimi-k2': managedK2Alias,
       'kimi-code/kimi-k2.5': managedK25Alias,
@@ -1161,9 +1167,10 @@ describe('OAuthService', () => {
     const svc = createService();
 
     const refresh = svc.refreshOAuthProviderModels();
-    await vi.waitFor(() => { expect(fetchMock).toHaveBeenCalled(); });
+    await gate.reached();
+    expect(fetchMock).toHaveBeenCalled();
     await configReplace('defaultModel', 'kimi-code/kimi-k2.5');
-    releaseFetch();
+    gate.release();
     const result = await refresh;
 
     expect(result.failed).toEqual([]);
@@ -1180,7 +1187,7 @@ describe('OAuthService', () => {
   });
 
   it('writes back the refreshed catalog and default when the user does not intervene mid-flight', async () => {
-    const { fetchMock, releaseFetch } = stubGatedManagedModelsFetch();
+    const { fetchMock, gate } = stubGatedManagedModelsFetch();
     models = {
       'kimi-code/kimi-k2': managedK2Alias,
       'kimi-code/kimi-k2.5': managedK25Alias,
@@ -1189,8 +1196,9 @@ describe('OAuthService', () => {
     const svc = createService();
 
     const refresh = svc.refreshOAuthProviderModels();
-    await vi.waitFor(() => { expect(fetchMock).toHaveBeenCalled(); });
-    releaseFetch();
+    await gate.reached();
+    expect(fetchMock).toHaveBeenCalled();
+    gate.release();
     const result = await refresh;
 
     expect(result.failed).toEqual([]);
@@ -1213,7 +1221,7 @@ describe('OAuthService', () => {
   });
 
   it('keeps the thinking selection the user makes while a refresh is in flight', async () => {
-    const { fetchMock, releaseFetch } = stubGatedManagedModelsFetch();
+    const { fetchMock, gate } = stubGatedManagedModelsFetch();
     models = {
       'kimi-code/kimi-k2': managedK2Alias,
       'kimi-code/kimi-k2.5': managedK25Alias,
@@ -1223,9 +1231,10 @@ describe('OAuthService', () => {
     const svc = createService();
 
     const refresh = svc.refreshOAuthProviderModels();
-    await vi.waitFor(() => { expect(fetchMock).toHaveBeenCalled(); });
+    await gate.reached();
+    expect(fetchMock).toHaveBeenCalled();
     await configReplace('thinking', { enabled: false });
-    releaseFetch();
+    gate.release();
     const result = await refresh;
 
     expect(result.failed).toEqual([]);

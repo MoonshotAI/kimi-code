@@ -168,11 +168,13 @@ it('wires feedbackProxy and export lock counters through upload telemetry, keeps
 
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   onTestFinished(() => { vi.useRealTimers(); });
+  vi.mocked(timerPromisesSetTimeout).mockClear();
   const attached = server.app.inject({
     method: 'POST', url: `/api/v1/feedback/${feedbackId}/attachments/session`, headers: authHeaders(server),
     payload: { session_id: sessionId },
   });
-  await vi.waitFor(() => expect(kimi.requests('storage')).toHaveLength(1));
+  await vi.waitFor(() => expect(timerPromisesSetTimeout).toHaveBeenCalledWith(1_000, undefined, expect.anything()));
+  expect(kimi.requests('storage')).toHaveLength(1);
   await vi.advanceTimersByTimeAsync(1_000);
   const succeeded = await attached;
 

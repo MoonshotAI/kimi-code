@@ -1379,7 +1379,7 @@ describe('host account', () => {
     const account = createKimiServices({
       accessToken: 'remote-access',
       refreshToken: 'remote-refresh',
-      nextTokens: { access: 'remote-access-2', refresh: 'remote-refresh-next' },
+      nextTokens: { access: 'remote-access-2', refresh: 'remote-refresh-next', scope: '' },
       deviceCode: { userCode: 'ABCD-1234', interval: 600 },
       managedModels: [{ id: 'test-model', limit: { context: 100_000 } }],
     });
@@ -1430,6 +1430,7 @@ describe('host account', () => {
         expect(started).toMatchObject({ status: 200, body: { code: 0 } });
         expect(JSON.stringify(started.body.data)).toContain('ABCD-1234');
         await expect(remoteJson('DELETE', '/api/v1/oauth/login')).resolves.toMatchObject({ status: 200 });
+        expect(account.requests().filter(({ endpoint }) => !['refresh', 'models', 'device-authorization', 'token'].includes(endpoint))).toEqual([]);
         account.verify();
       },
     );

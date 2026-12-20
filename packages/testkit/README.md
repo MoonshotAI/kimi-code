@@ -222,7 +222,7 @@ For OpenAI chat completions, `request.texts('system')` returns the individual sy
 
 ### File failures and custom ids
 
-Use `createFakeModel({ files: { upload, read } })` when exercising media recovery. The callbacks receive the parsed upload facts and the file id respectively. Return `{ status, body }` or `{ disconnect: true }`. A successful upload may set `body.id`. Only stored uploads can be retrieved. The default endpoint still returns ready files. `model.uploads()` records rejected and aborted requests alongside successful uploads.
+Use `createFakeModel({ files: { upload, read } })` when exercising media recovery. The callbacks receive the parsed upload facts and the file id respectively. Return `{ status, body }` or `{ disconnect: true }`. A successful upload may set `body.id`. Only stored uploads can be retrieved. If a retry reuses an id, reads use the latest successfully stored file. The default endpoint still returns ready files. `model.uploads()` records rejected and aborted requests alongside successful uploads.
 
 ## The fake Kimi services
 
@@ -244,9 +244,9 @@ Use `createFakeModel({ files: { upload, read } })` when exercising media recover
 
 ### Account scenarios
 
-Use `managedModels` for the managed catalog and `searchResults` for the optional search endpoint. The normal device flow still requires approval. Visit the sign-in's `verificationUrl` through `services.fetch` to approve a simulated login. Set `deviceCode: { userCode, interval }` to control the first code and the polling interval. `refreshToken` pairs with an initial `accessToken`. `nextTokens: { access, refresh }` sets the first issued replacement pair. Later grants rotate as usual.
+Use `managedModels` for the managed catalog and `searchResults` for the optional search endpoint. The normal device flow still requires approval. Visit the sign-in's `verificationUrl` through `services.fetch` to approve a simulated login. Set `deviceCode: { userCode, interval }` to control the first code and the polling interval. Set `omitOptionalFields: true` on `deviceCode` to send only the complete verification URL, codes and interval. `refreshToken` pairs with an initial `accessToken`. `nextTokens: { access, refresh }` sets the first issued replacement pair. Add `scope: ''` to this pair to test an empty scope. Later grants rotate as usual.
 
-`accountReply(endpoint, reply)` queues a one-off raw reply for `models`, `user-info`, `workspaces`, `usages`, `refresh` or `workspace-switch`. Use this for account client payloads and failure paths. Scripted grants return the supplied payload without issuing stateful credentials. Use the normal sign-in and refresh methods when testing credential rotation. Replies are selected when a request arrives, before a hold is released. `verify()` reports unused replies.
+`accountReply(endpoint, reply)` queues a one-off raw reply for `models`, `user-info`, `workspaces`, `usages`, `refresh` or `workspace-switch`. Use `{ status, body }` for JSON, `{ status, text }` for an empty or plain-text body and `{ disconnect: true }` for network failure. Scripted grants return the supplied payload without issuing stateful credentials. Use the normal sign-in and refresh methods when testing credential rotation. Replies are selected when a request arrives, before a hold is released. `verify()` reports unused replies.
 
 ```ts
 const services = createKimiServices({ managedModels: [{ id: 'demo', limit: { context: 131072 } }] })

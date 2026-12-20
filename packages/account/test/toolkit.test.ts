@@ -73,6 +73,18 @@ function accountForTest(options: KimiServicesOptions = {}) {
   return account;
 }
 
+function rejectedWorkspaceSwitch(description = 'workspace switch rejected') {
+  const account = accountForTest();
+  account.accountReply('workspace-switch', {
+    status: 400,
+    body: { error: 'invalid_grant', error_description: description },
+  });
+  onTestFinished(() => {
+    expect(account.requests().map(({ endpoint }) => endpoint)).toEqual(['workspace-switch', 'workspaces']);
+  });
+  return account;
+}
+
 function deviceLogin(account: ReturnType<typeof createKimiServices>) {
   return vi.fn<typeof fetch>(async (input, init) => {
     if (typeof init?.body !== 'string') throw new TypeError('expected form body');
@@ -214,7 +226,7 @@ describe('KimiOAuthToolkit', () => {
     const account = accountForTest({
       accessToken: 'expired-dev-access',
       refreshToken: 'refresh-expired-dev-access',
-      nextTokens: { access: 'rotated-dev-access', refresh: 'rotated-dev-refresh' },
+      nextTokens: { access: 'rotated-dev-access', refresh: 'rotated-dev-refresh', scope: '' },
     });
     const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
       expect(fetchInputUrl(input)).toBe(`${oauthHost}/api/oauth/token`);
@@ -344,6 +356,8 @@ describe('KimiOAuthToolkit', () => {
     storage.tokens.set('kimi-code', { ...token(jwt({ user_id: 'u_biz_1' })), expiresAt: 5 });
     let now = 100;
     const account = accountForTest();
+    account.accountReply('user-info', { status: 404, text: 'not found' });
+    account.accountReply('user-info', { status: 404, text: 'not found' });
     let workspaceLookups = 0;
     const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
       const url = fetchInputUrl(input);
@@ -422,7 +436,7 @@ describe('KimiOAuthToolkit', () => {
     const storage = new MemoryTokenStorage();
     storage.tokens.set('kimi-code', token(jwt({ user_id: 'u_1' })));
     const account = accountForTest();
-    account.accountReply('workspaces', { status: 500, body: 'boom' });
+    account.accountReply('workspaces', { status: 500, text: 'boom' });
     account.accountReply('workspaces', { status: 200, body: workspaces('none') });
     account.accountReply('workspaces', { status: 200, body: workspaces('business') });
     const toolkit = new KimiOAuthToolkit({
@@ -442,7 +456,8 @@ describe('KimiOAuthToolkit', () => {
     storage.tokens.set('kimi-code', token(jwt({ user_id: 'u_3' })));
     const gate = account.holdNext('workspaces');
     const lookup = toolkit.ensureIdentity();
-    await vi.waitFor(() => expect(account.requests('workspaces')).toHaveLength(3));
+    await gate.reached();
+    expect(account.requests('workspaces')).toHaveLength(3);
     await toolkit.logout();
     gate.release();
     await expect(lookup).resolves.toBeNull();
@@ -512,7 +527,7 @@ describe('KimiOAuthToolkit', () => {
       const account = accountForTest({
         accessToken: 'stale-access',
         refreshToken: 'refresh-stale-access',
-        nextTokens: { access: 'rotated-access', refresh: 'rotated-refresh' },
+        nextTokens: { access: 'rotated-access', refresh: 'rotated-refresh', scope: '' },
       });
       account.accountReply('models', {
         status,
@@ -589,7 +604,7 @@ describe('KimiOAuthToolkit', () => {
     const write = vi.fn();
     const account = accountForTest({
       deviceCode: { userCode: 'WDJB-MJHT', interval: 1 },
-      nextTokens: { access: 'dev-access', refresh: 'dev-refresh' },
+      nextTokens: { access: 'dev-access', refresh: 'dev-refresh', scope: '' },
     });
     const fetchMock = vi.fn(account.fetch);
     const oauthFetch = deviceLogin(account);
@@ -642,7 +657,7 @@ describe('KimiOAuthToolkit', () => {
     const onDeviceCode = vi.fn();
     const account = accountForTest({
       deviceCode: { userCode: 'WDJB-MJHT', interval: 1 },
-      nextTokens: { access: 'fresh-access', refresh: 'fresh-refresh' },
+      nextTokens: { access: 'fresh-access', refresh: 'fresh-refresh', scope: '' },
     });
     account.accountReply('refresh', {
       status: 400,
@@ -805,7 +820,7 @@ describe('KimiOAuthToolkit', () => {
     const storage = new MemoryTokenStorage();
     storage.tokens.set('kimi-code', token('access-1'));
     const account = accountForTest();
-    account.accountReply('user-info', { status: 401, body: '' });
+    account.accountReply('user-info', { status: 401, text: '' });
     const fetchImpl = account.fetch;
     vi.stubGlobal('fetch', fetchImpl);
     const toolkit = new KimiOAuthToolkit({
@@ -855,7 +870,7 @@ describe('KimiOAuthToolkit', () => {
     storage.tokens.set('kimi-code', token('removed-access'));
     const account = accountForTest({
       accessToken: 'removed-access',
-      deviceCode: { userCode: 'ABCD-1234', interval: 1 },
+      deviceCode: { userCode: 'ABCD-1234', interval: 1, omitOptionalFields: true },
       nextTokens: { access: 'device-fresh-access', refresh: 'device-fresh-refresh' },
       managedModels: [{ id: 'kimi-for-coding', limit: { context: 200000 } }],
     });
@@ -887,6 +902,7 @@ describe('KimiOAuthToolkit', () => {
       .map((request) => new URLSearchParams(request.body).get('grant_type'));
     expect(account.requests('models').map((request) => request.authorization)).toEqual(['Bearer removed-access', 'Bearer device-fresh-access']);
     expect(tokenCalls).toEqual(['urn:ietf:params:oauth:grant-type:device_code']);
+    expect(account.requests().map(({ endpoint }) => endpoint)).toEqual(['models', 'device-authorization', 'sign-in-page', 'token', 'models']);
   });
 
   it('serializes logout behind an in-flight switchWorkspace so config and credentials end cleared', async () => {
@@ -894,6 +910,22 @@ describe('KimiOAuthToolkit', () => {
     storage.tokens.set('kimi-code', token('initial-access'));
 
     const account = accountForTest({ managedModels: [{ id: 'kimi-for-coding', limit: { context: 200000 } }] });
+    account.accountReply('user-info', {
+      status: 200,
+      body: {
+        user_id: 'u-1', nickname: 'Alex', status: 'USER_STATUS_NORMAL', region: 'REGION_CN',
+        user_level: 50, user_level_name: 'Premium', domain: 1, domain_name: 'DOMAIN_EXAMPLE', workspace_name: 'Acme AI',
+      },
+    });
+    account.accountReply('workspaces', {
+      status: 200,
+      body: {
+        workspaces: [{
+          kind: 'business', business_id: 'biz-1', name: 'Acme AI', status: 'STATUS_ACTIVE',
+          current: true, disabled: false, roles: ['ROLE_MEMBER'],
+        }],
+      },
+    });
     const gate = account.holdNext('workspace-switch');
     account.accountReply('workspace-switch', {
       status: 200,
@@ -931,6 +963,7 @@ describe('KimiOAuthToolkit', () => {
 
     await pendingSwitch;
     await pendingLogout;
+    expect(account.requests().map(({ endpoint }) => endpoint).toSorted()).toEqual(['models', 'user-info', 'workspace-switch', 'workspaces']);
 
     await expect(storage.load('kimi-code')).resolves.toBeUndefined();
     expect(config.providers[KIMI_CODE_PROVIDER_NAME]).toBeUndefined();
@@ -974,6 +1007,7 @@ describe('KimiOAuthToolkit', () => {
     gate.release();
 
     await expect(pendingSwitch).resolves.toMatchObject({ ok: true });
+    expect(account.requests().map(({ endpoint }) => endpoint)).toEqual(['workspace-switch', 'models']);
     expect(write).not.toHaveBeenCalled();
   });
 
@@ -1074,11 +1108,7 @@ describe('KimiOAuthToolkit', () => {
   it('reclassifies 400 invalid_grant as target-scoped revocation when GET /workspaces omits the target business', async () => {
     const storage = new MemoryTokenStorage();
     storage.tokens.set('kimi-code', token('business-a-access'));
-    const account = accountForTest();
-    account.accountReply('workspace-switch', {
-      status: 400,
-      body: { error: 'invalid_grant', error_description: 'workspace switch rejected' },
-    });
+    const account = rejectedWorkspaceSwitch();
     account.accountReply('workspaces', {
       status: 200,
       body: {
@@ -1126,11 +1156,7 @@ describe('KimiOAuthToolkit', () => {
     async ({ target }) => {
       const storage = new MemoryTokenStorage();
       storage.tokens.set('kimi-code', token('business-a-access'));
-      const account = accountForTest();
-      account.accountReply('workspace-switch', {
-        status: 400,
-        body: { error: 'invalid_grant', error_description: 'workspace switch rejected' },
-      });
+      const account = rejectedWorkspaceSwitch();
       account.accountReply('workspaces', {
         status: 401,
         body: {
@@ -1167,11 +1193,7 @@ describe('KimiOAuthToolkit', () => {
   it('reclassifies 400 invalid_grant as business_workspace_disabled when GET /workspaces marks target STATUS_DISABLED', async () => {
     const storage = new MemoryTokenStorage();
     storage.tokens.set('kimi-code', token('business-a-access'));
-    const account = accountForTest();
-    account.accountReply('workspace-switch', {
-      status: 400,
-      body: { error: 'invalid_grant', error_description: 'workspace switch rejected' },
-    });
+    const account = rejectedWorkspaceSwitch();
     account.accountReply('workspaces', {
       status: 200,
       body: {
@@ -1220,11 +1242,7 @@ describe('KimiOAuthToolkit', () => {
   it('rethrows original invalid_grant error when GET /workspaces still shows the target business as STATUS_ACTIVE', async () => {
     const storage = new MemoryTokenStorage();
     storage.tokens.set('kimi-code', token('business-a-access'));
-    const account = accountForTest();
-    account.accountReply('workspace-switch', {
-      status: 400,
-      body: { error: 'invalid_grant', error_description: 'workspace switch rejected' },
-    });
+    const account = rejectedWorkspaceSwitch();
     account.accountReply('workspaces', {
       status: 200,
       body: {
@@ -1271,11 +1289,7 @@ describe('KimiOAuthToolkit', () => {
   it('rethrows original invalid_grant error when switching to Personal fails and GET /workspaces succeeds', async () => {
     const storage = new MemoryTokenStorage();
     storage.tokens.set('kimi-code', token('business-a-access'));
-    const account = accountForTest();
-    account.accountReply('workspace-switch', {
-      status: 400,
-      body: { error: 'invalid_grant', error_description: 'SSO restriction prevents personal switch' },
-    });
+    const account = rejectedWorkspaceSwitch('SSO restriction prevents personal switch');
     account.accountReply('workspaces', {
       status: 200,
       body: {
@@ -1324,11 +1338,7 @@ describe('KimiOAuthToolkit', () => {
     async ({ failWorkspaces }) => {
       const storage = new MemoryTokenStorage();
       storage.tokens.set('kimi-code', token('business-a-access'));
-      const account = accountForTest();
-      account.accountReply('workspace-switch', {
-        status: 400,
-        body: { error: 'invalid_grant', error_description: 'workspace switch rejected' },
-      });
+      const account = rejectedWorkspaceSwitch();
       account.accountReply('workspaces', failWorkspaces);
       const fetchImpl = account.fetch;
       vi.stubGlobal('fetch', fetchImpl);
@@ -1364,11 +1374,7 @@ describe('KimiOAuthToolkit', () => {
     storage.tokens.set('kimi-code', expiredToken);
     const saveSpy = vi.spyOn(storage, 'save');
 
-    const account = accountForTest();
-    account.accountReply('workspace-switch', {
-      status: 400,
-      body: { error: 'invalid_grant', error_description: 'workspace switch rejected' },
-    });
+    const account = rejectedWorkspaceSwitch();
     account.accountReply('workspaces', {
       status: 200,
       body: {
@@ -1418,11 +1424,7 @@ describe('KimiOAuthToolkit', () => {
   it('rethrows original invalid_grant error when GET /workspaces returns an empty 200 workspaces list', async () => {
     const storage = new MemoryTokenStorage();
     storage.tokens.set('kimi-code', token('business-a-access'));
-    const account = accountForTest();
-    account.accountReply('workspace-switch', {
-      status: 400,
-      body: { error: 'invalid_grant', error_description: 'workspace switch rejected' },
-    });
+    const account = rejectedWorkspaceSwitch();
     account.accountReply('workspaces', { status: 200, body: { workspaces: [] } });
     const fetchImpl = account.fetch;
     vi.stubGlobal('fetch', fetchImpl);
@@ -1456,11 +1458,7 @@ describe('KimiOAuthToolkit', () => {
     async ({ target }) => {
       const storage = new MemoryTokenStorage();
       storage.tokens.set('kimi-code', token('business-a-access'));
-      const account = accountForTest();
-      account.accountReply('workspace-switch', {
-        status: 400,
-        body: { error: 'invalid_grant', error_description: 'workspace switch rejected' },
-      });
+      const account = rejectedWorkspaceSwitch();
       account.accountReply('workspaces', {
         status: 401,
         body: {

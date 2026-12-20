@@ -6,6 +6,7 @@ import { Error2, ErrorCodes } from '@moonshot-ai/agent-core-v2';
 import { UploadPartHttpError, UploadPartMissingEtagError, UploadPartTimeoutError } from '@moonshot-ai/agent-core-v2/features/feedback/upload';
 import { startHttpFixture } from '@moonshot-ai/testkit/fixtures';
 import { createKimiServices } from '@moonshot-ai/testkit/services';
+import { nextTimeout } from '@moonshot-ai/testkit/vitest/timers';
 import { describe, expect, it, vi } from 'vitest';
 
 import { ErrorCode } from '../src/protocol/error-codes';
@@ -182,12 +183,17 @@ describe('feedback upload telemetry classification', () => {
     onTestFinished(() => { vi.useRealTimers(); });
 
     const gateway = new FeedbackGateway(new URL(feedbackUrl), 'sk-example-token');
+    const backoff = [1_000, 2_000, 4_000] as const;
+    let retryScheduled = nextTimeout(backoff[0]);
     const settled = gateway.upload(feedback.id, file).then(
       () => { throw new Error('expected missing ETag failure'); },
       (error: unknown) => classifyFeedbackUploadError(error),
     );
-    for (const [index, delay] of [1_000, 2_000, 4_000].entries()) {
-      await vi.waitFor(() => expect(services.requests('storage')).toHaveLength(index + 1));
+    for (const [index, delay] of backoff.entries()) {
+      await Promise.race([retryScheduled, settled]);
+      expect(services.requests('storage')).toHaveLength(index + 1);
+      const next = backoff[index + 1];
+      if (next !== undefined) retryScheduled = nextTimeout(next);
       await vi.advanceTimersByTimeAsync(delay);
     }
     const failure = await settled;

@@ -537,8 +537,8 @@ export class FakeModelImpl implements FakeModel {
       respondPlain(sink, 401, { error: { message: 'Invalid API key', type: 'invalid_request_error', code: 'invalid_api_key' } });
       return;
     }
-    const upload = this.fileUploads.find((candidate) => candidate.id === id);
-    if (upload === undefined || upload.state !== 'stored') {
+    const upload = this.fileUploads.findLast((candidate) => candidate.id === id && candidate.state === 'stored');
+    if (upload === undefined) {
       this.problem(`request GET ${incoming.path} asked for a file that was never uploaded`);
       respondPlain(sink, 404, { error: { message: `No file ${id}`, type: 'not_found' } });
       return;

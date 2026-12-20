@@ -34,17 +34,47 @@ describe('scripted service behavior', () => {
     const account = createKimiServices({
       accessToken: 'old',
       refreshToken: 'previous',
-      nextTokens: { access: 'new', refresh: 'next' },
+      nextTokens: { access: 'new', refresh: 'next', scope: '' },
     });
     const refresh = (value: string) => account.fetch('https://auth.test/api/oauth/token', {
       method: 'POST', body: `grant_type=refresh_token&refresh_token=${value}`,
     });
-    expect(await (await refresh('previous')).json()).toMatchObject({ access_token: 'new', refresh_token: 'next' });
+    expect(await (await refresh('previous')).json()).toMatchObject({ access_token: 'new', refresh_token: 'next', scope: '' });
     expect((await refresh('previous')).status).toBe(401);
     expect((await account.fetch(models, { headers: { authorization: 'Bearer old' } })).status).toBe(401);
     expect((await account.fetch(models, { headers: { authorization: 'Bearer new' } })).status).toBe(200);
-    expect((await refresh('next')).status).toBe(200);
+    const renewed = await refresh('next');
+    expect(renewed.status).toBe(200);
+    expect(await renewed.json()).toMatchObject({ scope: 'kimi-code' });
     expect(account.accessToken).not.toBe('new');
+    account.verify();
+  });
+
+  it('can omit optional device authorization fields while keeping the approval URL usable', async () => {
+    const account = createKimiServices({ deviceCode: { userCode: 'A-B', interval: 2, omitOptionalFields: true } });
+    const response = await account.fetch('https://auth.test/api/oauth/device_authorization', { method: 'POST', body: 'client_id=cli' });
+    const grant = await response.json() as Record<string, string>;
+    expect(grant).toEqual({
+      user_code: 'A-B', interval: 2, device_code: expect.any(String), verification_uri_complete: expect.any(String),
+    });
+    expect((await account.fetch(grant['verification_uri_complete']!)).status).toBe(200);
+    const token = await account.fetch('https://auth.test/api/oauth/token', {
+      method: 'POST',
+      body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code: grant['device_code']! }),
+    });
+    expect(token.status).toBe(200);
+    account.verify();
+  });
+
+  it('keeps empty and non-JSON error responses distinct from JSON strings', async () => {
+    const account = createKimiServices();
+    for (const text of ['', 'not found']) {
+      account.accountReply('user-info', { status: 401, text });
+      const response = await account.fetch('https://api.test/v1/me');
+      expect(response.status).toBe(401);
+      expect(response.headers.get('content-type')).toContain('text/plain');
+      expect(await response.text()).toBe(text);
+    }
     account.verify();
   });
 
@@ -118,6 +148,23 @@ describe('scripted service behavior', () => {
     model.verify();
     expect((await model.fetch(`${files}/file-1`, { headers })).status).toBe(404);
     expect(() => model.verify()).toThrow(/never uploaded/);
+  });
+
+  it('reads a successful retry even when a rejected upload had the same id', async ({ onTestFinished }) => {
+    const model = createFakeModel({
+      files: { upload: ({ filename }) => ({ status: filename === 'retry.png' ? 200 : 503, body: { id: 'same' } }) },
+    });
+    onTestFinished(() => model.close());
+    for (const name of ['initial.png', 'retry.png']) {
+      const body = new FormData();
+      body.set('file', new File(['image'], name));
+      await model.fetch(files, { method: 'POST', headers, body });
+    }
+    expect(model.uploads().map(({ state }) => state)).toEqual(['rejected', 'stored']);
+    const response = await model.fetch(`${files}/same`, { headers });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ id: 'same', filename: 'retry.png' });
+    model.verify();
   });
 
   it('keeps the last Webbridge status and records binary downloads separately', async () => {
