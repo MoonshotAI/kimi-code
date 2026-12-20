@@ -5,7 +5,7 @@ import { expect, test } from '@playwright/test';
 
 import { evidenceText, failureEvidence } from '../support/failure-evidence';
 import { RECORD_DATA, SELF_TEST, type ActionCall, type DriverEvidence, type RecordData } from '../support/record-data';
-import type { RecordStep, RunRecord } from '../support/run-record';
+import { renderMarkdown, type RecordStep, type RunRecord } from '../support/run-record';
 import RunRecords from '../support/run-records';
 import { RendererSurface } from '../surfaces/renderer';
 
@@ -65,6 +65,11 @@ test('two expected failures followed by a cleanup error do not implicate the las
   expect(failureEvidence({ ...record, steps })).toMatchObject({ phase: 'unknown', calls: [2, 4] });
   const cleanup = { home: 'failed' as const, pending: [], samples: [] };
   expect(failureEvidence({ ...record, steps, closing: { ran: true, problems: [] }, desktopCleanup: cleanup })?.phase).toBe('cleanup');
+  const late = { ...record, steps, closing: { ran: true, problems: [] }, cleanupError: 'home' as const };
+  const markdown = renderMarkdown(late);
+  expect(markdown).toContain('- 失败阶段：收尾之后的清理');
+  expect(markdown).not.toContain('- 哪一步：4 expectReply');
+  expect(late.failure?.step).toBe(4);
   expect(failureEvidence({ ...record, steps: [...record.steps, step(5, 'queue', error)] })?.phase).toBe('unknown');
   expect(failureEvidence({ ...record, problems: ['missing evidence'] })?.phase).toBe('unknown');
   expect(failureEvidence({ ...record, attempt: { ...record.attempt, status: 'timedOut' } })?.phase).toBe('unknown');

@@ -518,7 +518,8 @@ export function renderMarkdown(record: RunRecord): string {
   if (failure !== null) {
     const failed = record.steps.find((step) => step.index === failure.step);
     const label = diagnosis?.phase === 'unknown' ? '记录位置（未确认）' : '哪一步';
-    lines.push('', '## 失败', '', `- ${label}：${failed === undefined ? '没有明确步骤' : `${failed.index} ${failed.title}${failed.location === null ? '' : `（${failed.location}）`}`}`);
+    const where = failed === undefined ? '没有明确步骤' : `${failed.index} ${failed.title}${failed.location === null ? '' : `（${failed.location}）`}`;
+    lines.push('', '## 失败', '', diagnosis?.phase === 'cleanup' ? '- 失败阶段：收尾之后的清理' : `- ${label}：${where}`);
     if (failure.expected !== null) lines.push(`- 期望：${failure.expected}`);
     if (failure.actual !== null) lines.push(`- 实际：${failure.actual}`);
     const message = failure.message.length > LONGEST_MESSAGE ? `${failure.message.slice(0, LONGEST_MESSAGE)}\n…（完整报错在 JSON 记录的 failure.message 里）` : failure.message;
