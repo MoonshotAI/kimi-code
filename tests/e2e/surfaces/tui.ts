@@ -17,6 +17,7 @@ import {
 import { FAKE_PROVIDER_DEFAULTS } from '@moonshot-ai/testkit/model';
 import type { IPty } from 'node-pty';
 
+import type { DriverEvidence } from '../support/record-data';
 import {
   APPROVAL_PENDING,
   describeApproval,
@@ -2687,7 +2688,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     }
   }
 
-  async queue(text: string): Promise<void> {
+  async queue(text: string, evidence?: DriverEvidence): Promise<void> {
     const screen = await this.read();
     this.assertTurnRunning('queue()', screen);
     this.assertEmptyInput('queue()', screen);
@@ -2696,6 +2697,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     }
     this.write(paste(text));
     this.write(KEYS.queue);
+    if (evidence) evidence.input = 'queue-key';
     const settled = await this.settle(`the message ${JSON.stringify(text)} to wait in the queue`, (current) => {
       if (queuedMessages(current).includes(text)) return 'queued' as const;
       return queuedCutShort(current, text) ? ('cut' as const) : undefined;
@@ -2707,6 +2709,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     if (settled.found === 'cut') {
       throw this.failure(`queue() put ${JSON.stringify(text)} in the queue, but the queue cuts it short to fit one line; queue a shorter message.`, await this.read());
     }
+    if (evidence) evidence.observed = 'queued';
   }
 
   async steer(text: string): Promise<void> {
@@ -3467,7 +3470,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     }
   }
 
-  async stop(): Promise<void> {
+  async stop(evidence?: DriverEvidence): Promise<void> {
     const screen = await this.read();
     if (showsQuestion(screen)) {
       throw this.failure(
@@ -3483,12 +3486,14 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     }
     if (this.turnOver(screen)) throw this.failure('stop() needs a running turn, but the product is idle.', screen);
     this.write(KEYS.escape);
+    if (evidence) evidence.input = 'escape';
     const settled = await this.settle('the turn to stop', (current) =>
       this.appeared(screen, current, (shown) => statusLines(shown, TURN_STOPPED)) && !showsActivity(current) && endsWithStopNotice(current) ? true : undefined,
     );
     if ('over' in settled) {
       throw this.failure('stop() did not interrupt the turn: it ended on its own before the stop took effect.', settled.over);
     }
+    if (evidence) evidence.observed = 'stopped';
   }
 
   async expectStopped(): Promise<void> {
@@ -3534,15 +3539,15 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     }
   }
 
-  async expectReply(text: string): Promise<void> {
+  async expectReply(text: string, evidence?: DriverEvidence): Promise<void> {
     if (this.fullscreen) {
-      await this.inExpandedView((view) => this.checkReply(text, view));
+      await this.inExpandedView((view) => this.checkReply(text, view, evidence));
       return;
     }
-    await this.checkReply(text, PLAIN_VIEW);
+    await this.checkReply(text, PLAIN_VIEW, evidence);
   }
 
-  private async checkReply(text: string, view: ReadingView): Promise<void> {
+  private async checkReply(text: string, view: ReadingView, evidence?: DriverEvidence): Promise<void> {
     const { isGroup } = view;
     const whole = async (shown: Screen): Promise<Screen> => (this.turnOver(shown) ? view.whole(shown, (page) => showsTurnStart(page, [])) : shown);
     const replied = (screen: Screen): Screen | undefined => (showsReply(screen, text, isGroup) ? screen : undefined);
@@ -3550,9 +3555,11 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     const shown = 'over' in settled ? settled.over : settled.found;
     const screen = await whole(shown);
     if (!showsReply(screen, text, isGroup)) {
+      if (evidence) evidence.observed = 'reply-missing';
       throw this.failure(`expectReply() did not find ${JSON.stringify(text)} in an assistant reply. The turn ended and it shows:\n${latestTurnEntries(screen)}`, shown);
     }
     const times = replyCount(screen, text, isGroup);
+    if (evidence && times > 0) evidence.observed = times > 1 ? 'reply-repeated' : 'reply-found';
     if (times > 1) {
       throw this.failure(
         `expectReply() found ${JSON.stringify(text)} ${times} times in the replies of the latest turn; it must appear exactly once.\n${latestTurnEntries(screen)}`,

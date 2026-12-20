@@ -35,6 +35,7 @@ import {
 } from '@agentclientprotocol/sdk';
 import { killProcessTree, kimiCliCommand, kimiCliEnv, TestProcess, TIMEOUTS, until, type TestHome } from '@moonshot-ai/testkit/fixtures';
 
+import type { DriverEvidence } from '../support/record-data';
 import { recordMode, REPLAY_TYPES, WireRecorder, type Recording } from '../support/replay';
 import { quote, TOOL_STATUS_WORDS } from '../support/steps';
 import {
@@ -1034,7 +1035,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     return target;
   }
 
-  async stop(): Promise<void> {
+  async stop(evidence?: DriverEvidence): Promise<void> {
     const turn = this.turn;
     if (turn === undefined || turn.done) throw new Error(`stop() needs a running turn, but the product is idle.\n${this.describe()}`);
     if (this.permissions.some(asksQuestion)) {
@@ -1043,6 +1044,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
       );
     }
     await this.connection.agent.notify(methods.agent.session.cancel, { sessionId: this.sessionId });
+    if (evidence) evidence.input = 'cancel-notification';
     const unanswered: PendingPermission[] = [];
     const cancelPending = (): void => {
       for (const pending of this.permissions.splice(0)) {
@@ -1062,6 +1064,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     if (turn.stopReason !== 'cancelled') {
       throw new Error(`stop() did not interrupt the turn: it ended with stop reason ${String(turn.stopReason)}.\n${this.describe()}`);
     }
+    if (evidence) evidence.observed = 'stopped';
   }
 
   async waitIdle(): Promise<void> {
@@ -1140,16 +1143,18 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     throw mismatch(`expectTodos() wanted ${describeTodos(todos)}, but ${got}.\n${this.describe()}`, !!expected && !!plan && sameRows(plan, expected));
   }
 
-  async expectReply(text: string): Promise<void> {
+  async expectReply(text: string, evidence?: DriverEvidence): Promise<void> {
     const state = await this.wait(`the reply ${JSON.stringify(text)}`, () => {
       if (repliesOf(this.turnUpdates()).some((reply) => reply.includes(text))) return 'shown' as const;
       return this.turnOver() ? ('over' as const) : undefined;
     });
     if (state === 'over') {
       this.assertPromptValid();
+      if (evidence) evidence.observed = 'reply-missing';
       throw new Error(`expectReply() did not find ${JSON.stringify(text)} in an assistant reply. The turn ended and it shows:\n${this.describe()}`);
     }
     const times = repliesOf(this.turnUpdates()).reduce((sum, reply) => sum + reply.split(text).length - 1, 0);
+    if (evidence && times > 0) evidence.observed = times > 1 ? 'reply-repeated' : 'reply-found';
     if (times > 1) {
       throw new Error(`expectReply() found ${JSON.stringify(text)} ${times} times in the replies of this turn; it must appear exactly once.\n${this.describe()}`);
     }
