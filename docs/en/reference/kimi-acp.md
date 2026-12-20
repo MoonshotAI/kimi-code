@@ -12,7 +12,7 @@ The command exits when the client closes stdin. On `SIGINT`, `SIGTERM` or `SIGHU
 
 When Kimi starts a turn on its own — to report a completed background task, to continue after a `Stop` hook blocks, or to run a scheduled task — `kimi acp` sends the reply and tool calls to the IDE through `session/update`, even after the previous `session/prompt` has ended. A new prompt sent while that turn is running receives `turn.agent_busy` and can be retried when the turn is complete.
 
-When the agent completes a goal or gets blocked, the editor receives a summary or an explanation of the blocker through `session/update`. Keep listening for updates on that session after `end_turn`. No extra client capability is required.
+When the agent completes a goal or gets blocked, the editor receives a summary or an explanation of the blocker through `session/update`. Keep listening for updates on that session after `end_turn`. No extra client capability is required. Sending `session/cancel` or a new `session/prompt` while a goal is active interrupts the running continuation turn and pauses automatic continuation until the goal is resumed.
 
 ::: tip Who calls this?
 You typically do not need to run `kimi acp` manually — this command is the subprocess entry point for IDEs. For IDE-side configuration, see [Using in IDEs](../customization/ides.md).

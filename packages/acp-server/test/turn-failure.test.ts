@@ -1,10 +1,11 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { ClientCapabilities, SessionNotification } from '@agentclientprotocol/sdk';
 import {
   CoreLoopEvent,
   getLiveSessionById,
+  IAgentGoalService,
   IAgentLifecycleService,
   IAgentLoopService,
   IEventBus,
@@ -275,6 +276,225 @@ test('delivers each goal outcome once to its own session after both prompts end'
     expect(replies()).toEqual([summary + 'No differences.', blocker + 'I will use Friday.']);
     const followUps = model.requests('main').slice(-2);
     expect(followUps.map((request) => request.texts('assistant').filter(Boolean))).toEqual([[summary], [blocker]]);
+  });
+});
+
+test('cancels a running goal continuation on session/cancel, stops further automatic continuations, and answers the next prompt', { timeout: 30_000 }, async ({ model, testHome }) => {
+  model.script(
+    createGoal('Inspect the repository.'),
+    say('Goal started.'),
+    say('Inspected the first directory.'),
+    held('second-continuation', say('Inspected the second directory.')),
+    say('2 + 2 is 4.'),
+    say('Ready for the next request.'),
+  );
+
+  await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
+    client.onRequest('session/request_permission', () => ({
+      outcome: { outcome: 'selected', optionId: 'approve_once' },
+    }));
+
+    const ended = { result: { stopReason: 'end_turn' } };
+    expect(await promptAnswer(client, sessionId, 'Set a goal to inspect the repository.')).toEqual(ended);
+
+    const secondContinuation = model.hold('second-continuation');
+    await secondContinuation.reached();
+    await expect.poll(() => agentText(client, sessionId)).toBe('Goal started.Inspected the first directory.');
+
+    client.notify('session/cancel', { sessionId });
+    const followUp = promptAnswer(client, sessionId, 'Stop and answer: what is 2 + 2?');
+
+    try {
+      await expect.poll(() => model.requests('main')[3]?.state, { timeout: 5_000 }).toBe('aborted');
+    } finally {
+      secondContinuation.release();
+    }
+
+    expect(await followUp).toEqual(ended);
+    expect(agentText(client, sessionId)).toBe('Goal started.Inspected the first directory.2 + 2 is 4.');
+
+    const live = getLiveSessionById(client.server.core.accessor, sessionId)!;
+    const goalService = live.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!.accessor.get(IAgentGoalService);
+    expect(goalService.getGoal().goal).toMatchObject({
+      status: 'paused',
+      terminalReason: 'Paused after interruption',
+    });
+
+    const answered = model.requests('main')[4];
+    expect(answered?.userTextsSinceReply.at(-1)).toBe('Stop and answer: what is 2 + 2?');
+    expect(answered?.remindersSinceReply.join('\n')).toContain('There is a goal, currently paused (Paused after interruption).');
+
+    expect(await promptAnswer(client, sessionId, 'Are you waiting for instructions?')).toEqual(ended);
+    expect(agentText(client, sessionId)).toBe(
+      'Goal started.Inspected the first directory.2 + 2 is 4.Ready for the next request.',
+    );
+    expect(model.requests('main').map((request) => request.state)).toEqual([
+      'finished',
+      'finished',
+      'finished',
+      'aborted',
+      'finished',
+      'finished',
+    ]);
+  });
+
+  const dataFiles = await readdir(testHome.dataDir, { recursive: true });
+  const wirePath = dataFiles.find((file) => file.endsWith('wire.jsonl'));
+  expect(wirePath).toBeDefined();
+  const wireRecords = (await readFile(join(testHome.dataDir, wirePath!), 'utf8'))
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line) as { type?: string; reason?: string });
+  expect(wireRecords).toContainEqual(expect.objectContaining({
+    type: 'turn.cancel',
+    reason: 'user_cancelled',
+  }));
+});
+
+test('delivers a follow-up prompt sent directly during a running goal continuation by pausing automatic continuations until resumed', { timeout: 30_000 }, async ({ model, testHome }) => {
+  model.script(
+    createGoal('Audit every module.'),
+    say('Starting audit.'),
+    held('continuing', say('Auditing module B.')),
+    say('4.'),
+    updateGoal('active'),
+    say('Resuming audit.'),
+    updateGoal('complete'),
+    say('Audit complete.'),
+  );
+
+  await inAcpSession({ model, testHome }, { defaultPermissionMode: 'auto' }, async (client, sessionId) => {
+    const ended = { result: { stopReason: 'end_turn' } };
+    expect(await promptAnswer(client, sessionId, 'Audit every module.')).toEqual(ended);
+
+    const continuing = model.hold('continuing');
+    await continuing.reached();
+
+    const interruptPrompt = promptAnswer(client, sessionId, 'Hold on: what is 2 + 2?');
+    try {
+      await expect.poll(() => model.requests('main')[2]?.state, { timeout: 5_000 }).toBe('aborted');
+    } finally {
+      continuing.release();
+    }
+
+    expect(await interruptPrompt).toEqual(ended);
+    expect(agentText(client, sessionId)).toBe('Starting audit.4.');
+
+    const live = getLiveSessionById(client.server.core.accessor, sessionId)!;
+    const goalService = live.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!.accessor.get(IAgentGoalService);
+    expect(goalService.getGoal().goal).toMatchObject({
+      status: 'paused',
+      terminalReason: 'Paused after interruption',
+    });
+
+    expect(await promptAnswer(client, sessionId, 'Resume the goal and finish the audit.')).toEqual(ended);
+    await expect.poll(() => agentText(client, sessionId), { timeout: 5_000 }).toBe(
+      'Starting audit.4.Resuming audit.Audit complete.',
+    );
+    expect(goalService.getGoal().goal).toBeNull();
+  });
+});
+
+test('accepts session/prompt and session/cancel in the gap while the next goal continuation is queued before its turn starts', { timeout: 30_000 }, async ({ model, testHome }) => {
+  model.script(
+    createGoal('Validate the workspace.'),
+    held('first-starter', say('Started validation.')),
+    say('Answered in the gap.'),
+    createGoal('Check the configuration.'),
+    held('second-starter', say('Started configuration check.')),
+    say('Idle after gap cancel.'),
+  );
+
+  await inAcpSession({ model, testHome }, { defaultPermissionMode: 'auto' }, async (client, firstSessionId) => {
+    const ended = { result: { stopReason: 'end_turn' } };
+    const { sessionId: secondSessionId } = await client.send('session/new', {
+      cwd: testHome.workspace,
+      mcpServers: [],
+    }) as { sessionId: string };
+
+    const parkAtContinuationGap = async (sessionId: string, holdName: string, promptText: string) => {
+      const prompt = promptAnswer(client, sessionId, promptText);
+      const starterHold = model.hold(holdName);
+      await starterHold.reached();
+      const live = getLiveSessionById(client.server.core.accessor, sessionId)!;
+      const main = live.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
+      const loop = main.accessor.get(IAgentLoopService);
+      const goalService = main.accessor.get(IAgentGoalService);
+      const gate = loop.acquireGate();
+      expect(gate).toBeDefined();
+      starterHold.release();
+      expect(await prompt).toEqual(ended);
+      await vi.waitFor(() => {
+        expect(goalService.getGoal().goal?.status).toBe('active');
+        expect(loop.snapshot().queue).toHaveLength(1);
+      });
+      return { gate: gate!, loop, goalService };
+    };
+
+    const firstGap = await parkAtContinuationGap(firstSessionId, 'first-starter', 'Start workspace validation.');
+    try {
+      const gapPrompt = promptAnswer(client, firstSessionId, 'Answer in the gap.');
+      await vi.waitFor(() => {
+        expect(firstGap.goalService.getGoal().goal?.status).toBe('paused');
+      });
+      firstGap.gate.dispose();
+      expect(await gapPrompt).toEqual(ended);
+    } finally {
+      firstGap.gate.dispose();
+    }
+    expect(agentText(client, firstSessionId)).toBe('Started validation.Answered in the gap.');
+
+    const secondGap = await parkAtContinuationGap(secondSessionId, 'second-starter', 'Start configuration check.');
+    try {
+      client.notify('session/cancel', { sessionId: secondSessionId });
+      await vi.waitFor(() => {
+        expect(secondGap.goalService.getGoal().goal?.status).toBe('paused');
+        expect(secondGap.loop.snapshot().queue).toHaveLength(0);
+      });
+    } finally {
+      secondGap.gate.dispose();
+    }
+    expect(await promptAnswer(client, secondSessionId, 'Are you idle now?')).toEqual(ended);
+    expect(agentText(client, secondSessionId)).toBe('Started configuration check.Idle after gap cancel.');
+    expect(model.requests('main')).toHaveLength(6);
+  });
+});
+
+test('activates a slash skill during a running goal continuation while rejecting a concurrent second prompt', { timeout: 30_000 }, async ({ model, testHome }) => {
+  model.script(
+    createGoal('Review the build scripts.'),
+    say('Started script review.'),
+    held('skill-interrupted', say('Checking another script.')),
+    held('skill-reply', say('Drafted the revised objective.')),
+  );
+
+  await inAcpSession({ model, testHome }, { defaultPermissionMode: 'auto' }, async (client, sessionId) => {
+    const ended = { result: { stopReason: 'end_turn' } };
+    await client.waitForSessionUpdate('available_commands_update', 10_000);
+    expect(await promptAnswer(client, sessionId, 'Review the build scripts.')).toEqual(ended);
+
+    const interrupted = model.hold('skill-interrupted');
+    await interrupted.reached();
+
+    const skillPrompt = promptAnswer(client, sessionId, '/write-goal refine the scope');
+    const overlapping = promptAnswer(client, sessionId, 'Overlapping prompt.');
+    expect(await overlapping).toMatchObject({
+      error: { code: -32600, data: { code: 'turn.agent_busy' } },
+    });
+
+    try {
+      await expect.poll(() => model.requests('main')[2]?.state, { timeout: 5_000 }).toBe('aborted');
+    } finally {
+      interrupted.release();
+    }
+
+    const skillReply = model.hold('skill-reply');
+    await skillReply.reached();
+    skillReply.release();
+    expect(await skillPrompt).toEqual(ended);
+    expect(agentText(client, sessionId)).toBe('Started script review.Drafted the revised objective.');
+    expect(model.requests('main')[3]?.rawBody).toContain('write-goal');
+    expect(model.requests('main')[3]?.rawBody).not.toContain('Overlapping prompt.');
   });
 });
 

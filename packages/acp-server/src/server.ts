@@ -44,7 +44,14 @@ import type {
   SessionRestoreOptions,
   SessionSummary,
 } from '@moonshot-ai/klient';
-import { ErrorCodes, isError2, type IEventBus, type ISessionMediaStore, type VisibilityClientKind } from '@moonshot-ai/agent-core-v2';
+import {
+  ErrorCodes,
+  isError2,
+  type IAgentGoalService,
+  type IEventBus,
+  type ISessionMediaStore,
+  type VisibilityClientKind,
+} from '@moonshot-ai/agent-core-v2';
 import { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { RPCError } from '@moonshot-ai/klient';
 
@@ -90,6 +97,7 @@ export interface AcpServerOptions {
   readonly resolveMediaStore?: (sessionId: string) => ISessionMediaStore | undefined;
   readonly resolveSessionMode?: (sessionId: string) => AcpModeId | undefined;
   readonly resolveMainAgentBus: (sessionId: string) => IEventBus | undefined;
+  readonly resolveGoalService?: (sessionId: string) => IAgentGoalService | undefined;
   readonly slashCommands?: SlashCommandsResolver;
 }
 
@@ -102,6 +110,7 @@ export class AcpServer {
   private readonly resolveMediaStore: ((sessionId: string) => ISessionMediaStore | undefined) | undefined;
   private readonly resolveSessionMode: AcpServerOptions['resolveSessionMode'];
   private readonly resolveMainAgentBus: AcpServerOptions['resolveMainAgentBus'];
+  private readonly resolveGoalService: AcpServerOptions['resolveGoalService'];
   private readonly resolveSlashCommands: (
     session: SessionHandle,
   ) => Promise<ReadonlyArray<AvailableCommand> | SlashCommandsSnapshot>;
@@ -120,6 +129,7 @@ export class AcpServer {
     this.resolveMediaStore = opts.resolveMediaStore;
     this.resolveSessionMode = opts.resolveSessionMode;
     this.resolveMainAgentBus = opts.resolveMainAgentBus;
+    this.resolveGoalService = opts.resolveGoalService;
     const slashCommands = opts.slashCommands;
     this.resolveSlashCommands =
       typeof slashCommands === 'function'
@@ -443,6 +453,7 @@ export class AcpServer {
       this.resolveMainAgentBus,
       hostCommands,
       Boolean(this.clientCapabilities?.session?.notices),
+      this.resolveGoalService,
     );
     await acpSession.init(() => this.resolveSessionMode?.(sessionId));
     return acpSession;
