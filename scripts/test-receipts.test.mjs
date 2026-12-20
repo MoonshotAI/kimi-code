@@ -815,6 +815,49 @@ await test('separates later failures of old cases from the first group and retai
   assert.equal(report.priority.scenario.rest.executed, 3);
 });
 
+await test('C failures remain visible with no A cases and have no effect on the old denominator', () => {
+  const order = queue(['apps/desktop/src/main/file.ts']);
+  const row = moduleRow('cli', 'failed');
+  row.tests.push(['case', 'failed', 10, 0, 0], ['other', 'timedOut', 11, 0, 0], ['retried', 'failed', 12, 0, 1]);
+  const report = reconcile(index, order, [
+    receipt('C', 'vitest', [row]), receipt('C', 'vitest', [moduleRow('cli', 'passed')], 'linux', 2),
+    receipt('B', 'vitest', [moduleRow('cli', 'failed')]),
+  ]);
+  assert.equal(report.priority.vitest, undefined);
+  assert.equal(report.currentFailures.length, 3);
+  assert.ok(report.currentFailures.every(r => r.band === 'rest' && !r.listed));
+  assert.match(summary(order, report), /失败为 0 \/ 2 \/ 0，另有超时 1/);
+  assert.equal(report.status, 'review');
+});
+
+await test('distinguishes a failed C identity from another failure in the same old file and a new file', () => {
+  const docs = all();
+  docs[8].entries[0].tests[0][1] = 'failed';
+  docs[8].entries[0].tests.push(['changed', 'failed', 41, 0, 0]);
+  docs[8].entries.push({ ...moduleRow('cli', 'failed'), file: 'new|unsafe.test.ts' });
+  docs[9].entries[0].status = 'failed';
+  const report = reconcile(index, active, docs);
+  assert.deepEqual(report.currentFailures.map(r => [r.band, r.listed]),
+    [['first', true], ['first', false], ['unranked', false], ['first', true]]);
+  assert.equal(report.groups.vitest.oldPassed, 2);
+  assert.equal(report.groups.vitest.retained, 2);
+  assert.doesNotMatch(summary(active, report), /new\|unsafe/);
+});
+
+await test('a new C failure calls for review even when every previous identity is green', () => {
+  const docs = all();
+  const newer = { ...e2e[0], id: 'new', status: 'failed' };
+  docs[9].entries.push(newer);
+  docs.push(receipt('C', 'playwright', [newer], 'linux', 2));
+  const report = reconcile(index, active, docs);
+  assert.equal(report.status, 'review');
+  assert.equal(report.findings.length, 0);
+  assert.equal(report.currentFailures.length, 1);
+  assert.equal(report.currentFailures[0].listed, false);
+  docs[9].slot.commit = base;
+  assert.deepEqual(reconcile(index, active, docs).currentFailures, []);
+});
+
 await test('only admits a complete command list from its own worker and independently predicted tree', () => {
   const task = { stage: 'B', shard: '2/4', ref: event.checkout };
   const trees = { B: 'expected' };

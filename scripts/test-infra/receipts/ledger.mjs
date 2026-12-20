@@ -148,6 +148,18 @@ function sameTitleCandidates(ids) {
   return result;
 }
 
+function firstAttemptFailures(slot, row, failures) {
+  const { run, job, attempt, source, platform, runner, stage } = slot;
+  if (stage !== 'C' || attempt !== 1 || slot.missingFirst) return;
+  const note = (id, status, retry) => {
+    if (!retry && (status === 'failed' || status === 'timedOut')) {
+      failures.push({ run, job, source, key: [platform, runner, row.project, row.file, id], status });
+    }
+  };
+  if (runner === 'playwright') note(row.id, row.status, row.retry);
+  else for (const [hash, status, line, column, retry] of row.tests) note(key(hash, line, column), status, retry);
+}
+
 export function reconcile(index, queue, receipts, issues = [], unitOS = 'linux') {
   verify(index, queue.base);
   const { digest: claim, ...body } = queue;
@@ -161,6 +173,7 @@ export function reconcile(index, queue, receipts, issues = [], unitOS = 'linux')
   const otherModules = new Set();
   const otherCases = new Set();
   const otherScenes = new Set();
+  const currentFailures = [];
   const missing = new Set();
   const outside = { A: 0, B: 0, C: 0 };
   const order = receipts.toSorted((a, b) => (a.slot.created ?? 0) - (b.slot.created ?? 0) || a.slot.attempt - b.slot.attempt);
@@ -181,6 +194,7 @@ export function reconcile(index, queue, receipts, issues = [], unitOS = 'linux')
     for (const row of entries) {
       const { project, file } = row;
       const root = [platform, runner, project, file];
+      firstAttemptFailures(slot, row, currentFailures);
       if (runner === 'playwright') {
         if (!catalog.has(key(platform, project, file, row.id))) {
           if (row.status === 'skipped') outside[stage]++;
@@ -282,12 +296,19 @@ export function reconcile(index, queue, receipts, issues = [], unitOS = 'linux')
     }
     if (!passed(item.A) || !passed(item.B) || !passed(item.C) || item.ALast || item.BLast || item.CLast) findings.push(item);
   }
+  const levels = new Map(queue.e2e.map(r => [key(r.os, r.project, r.file), r.tier]));
+  const unitLevels = new Map(queue.units.map(r => [key(r.project, r.file), r.tier]));
+  for (const row of currentFailures) {
+    const [os, runner, project, file, id] = row.key;
+    const scene = runner === 'playwright';
+    const tier = scene ? levels.get(key(os, project, file)) : os === unitOS ? unitLevels.get(key(project, file)) : undefined;
+    row.band = tier === undefined ? 'unranked' : tier < 2 ? 'first' : 'rest';
+    row.listed = scene ? catalog.has(key(os, project, file, id)) : log.has(key(...row.key, 'A'));
+  }
   if (!empty) {
-    const levels = new Map(queue.e2e.map(r => [key(r.os, r.project, r.file), r.tier]));
     for (const { os, project, file, id, kind } of index.e2e) {
       compare([os, 'playwright', project, file], id, kind, levels.get(key(os, project, file)));
     }
-    const unitLevels = new Map(queue.units.map(r => [key(r.project, r.file), r.tier]));
     for (const { project, runner, file } of index.units) {
       const root = [unitOS, runner, project, file];
       const ids = modules.get(key(...root));
@@ -312,10 +333,37 @@ export function reconcile(index, queue, receipts, issues = [], unitOS = 'linux')
       }
     }
   }
-  const complete = !empty && !extra && !faults.length && !findings.length && Object.keys(groups).length > 0;
+  const complete = !empty && !extra && !faults.length && !findings.length && !currentFailures.length && Object.keys(groups).length > 0;
   const additional = { currentModules: otherModules.size, currentCases: otherCases.size, currentScenes: otherScenes.size };
   return { status: empty ? queue.status : complete ? 'passed' : 'review', canReuse, reuseE2E, reused, extra, candidates,
-    unpaired, unitFiles, executedFiles, loadedWithoutExecution, additional, outside, groups, priority, faults, findings };
+    unpaired, unitFiles, executedFiles, loadedWithoutExecution, additional, outside, groups, priority, faults, findings, currentFailures };
+}
+
+const display = name => '`' + name.slice(0, 240).replace(/[^\p{L}\p{N}@._/+-]/gu, '?') + '`';
+
+function currentTable(failures) {
+  if (!failures?.length) return [];
+  const files = new Map();
+  const labels = { first: '首批', rest: '后续', unranked: '未排队' };
+  for (const row of failures) {
+    const owner = row.key.slice(0, 4);
+    const id = key(...owner);
+    if (!files.has(id)) files.set(id, { owner, band: row.band, failed: 0, timedOut: 0, unmatched: 0 });
+    const file = files.get(id);
+    file[row.status]++;
+    if (!row.listed) file.unmatched++;
+  }
+  const totals = Object.keys(labels).map(band => failures.filter(r => r.band === band && r.status === 'failed').length);
+  const top = [...files.values()].toSorted((a, b) => b.failed - a.failed || b.timedOut - a.timedOut).slice(0, 5);
+  return [
+    '#### 当前套件 C 的原始失败', '',
+    '按工作流第一次尝试的回执逐条统计。首批 / 后续 / 未排队文件中的失败为 ' + totals.join(' / ')
+      + '，另有超时 ' + failures.filter(r => r.status === 'timedOut').length + '。文件分组最多列 5 组。', '',
+    '| 系统、运行器、项目、文件 | 文件优先级 | 失败 | 超时 | 其中无旧身份记录 |',
+    '|---|---|---|---|---|',
+    ...top.map(r => '| ' + [r.owner.map(display).join(' '), labels[r.band], r.failed, r.timedOut, r.unmatched].join(' | ') + ' |'),
+    '', '旧身份记录来自 A 的单测用例和父版 E2E 目录。未配对项不进入旧测试保留率。重复身份按记录次计，未取得回执的失败无法统计。详见 audit.json 的 currentFailures。', '',
+  ];
 }
 
 function changedResults(findings) {
@@ -332,7 +380,6 @@ function changedResults(findings) {
   }
   if (!files.size) return [];
   const sorted = [...files.values()].toSorted((a, b) => b.failed - a.failed || b.blocked - a.blocked || b.timedOut - a.timedOut);
-  const display = name => '`' + name.slice(0, 240).replace(/[^\p{L}\p{N}@._/+-]/gu, '?') + '`';
   return [
     '#### A 通过后，B 失败、加载受阻或超时的旧测试', '',
     '按系统、运行器、项目、旧文件分组，共 ' + files.size + ' 组，最多列 5 组。后两列仅统计 B 失败项。', '',
@@ -390,6 +437,7 @@ export function summary(queue, audit) {
   });
   return [
     '### 旧测试核对 · ' + audit.status, '',
+    ...currentTable(audit.currentFailures),
     ...progressTable(audit.progress),
     ...(processErrors ? ['**运行器异常 ' + processErrors + ' 份。** 保留已落盘的用例状态，相关命令仍待复核。请检查 audit.json 中的 run-errors。', ''] : []),
     '父版 ' + queue.base + '，head ' + queue.head + '，实际检出 ' + queue.checkout + '。',
@@ -401,7 +449,7 @@ export function summary(queue, audit) {
     '已加载旧单测项目文件 A / B / C 为 ' + [audit.unitFiles.A, audit.unitFiles.B, audit.unitFiles.C].join(' / ')
       + '，其中首轮至少一条通过或失败的文件为 ' + [audit.executedFiles.A, audit.executedFiles.B, audit.executedFiles.C].join(' / ')
       + '。仅加载而无执行证据的文件见 loadedWithoutExecution。缺 A 无法配对 ' + audit.unpaired + ' 项。', '',
-    '| 可核对身份 | B 首批执行 / 应有 | B 后续执行 / 应有 | 首批外 A 通过而 B 失败 | 首批外 C 失败 |',
+    '| 可核对身份 | B 首批执行 / 应有 | B 后续执行 / 应有 | 首批外 A 通过而 B 失败 | 首批外旧身份 C 失败 |',
     '|---|---|---|---|---|', ...order, '',
     '单测用例分母来自 A，E2E 分母来自父版目录。没有回执的部分不能推断是否漏掉失败。旧测试通过不能证明还会拦住原缺陷。', '',
     'C 中另有 ' + audit.candidates + ' 个原位置缺失但同文件唯一同名的通过项。仅作核对线索，不能替代原断言。', '',
