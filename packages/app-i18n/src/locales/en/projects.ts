@@ -152,7 +152,7 @@ export default {
   thread: {
     backToOverview: 'Overview',
     context: 'Context',
-    composerPlaceholder: 'Message this thread directly… Use @ to mention files or threads',
+    composerPlaceholder: "Message this thread directly… Use {'@'} to mention files or threads",
     emptyHint: 'Send a message to guide or check in with this thread directly.',
     stop: 'Stop thread',
     markDone: 'Mark done',

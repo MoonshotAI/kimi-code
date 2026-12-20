@@ -712,6 +712,7 @@ export class SessionEventBroadcaster {
               lastTurnReason: meta.lastTurnReason,
               clientKind: meta.clientKind,
               visibility: meta.visibility,
+              kimiProjectId: meta.kimiProjectId,
             };
           } catch {
             summary = undefined;

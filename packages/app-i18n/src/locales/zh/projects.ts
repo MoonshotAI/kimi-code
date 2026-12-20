@@ -152,7 +152,7 @@ export default {
   thread: {
     backToOverview: '总览',
     context: '上下文',
-    composerPlaceholder: '直接向此线程插话… 输入 @ 可引用文件或其他线程',
+    composerPlaceholder: "直接向此线程插话… 输入 {'@'} 可引用文件或其他线程",
     emptyHint: '直接发送消息来引导此线程或了解最新进展。',
     stop: '停止线程',
     markDone: '标记完成',

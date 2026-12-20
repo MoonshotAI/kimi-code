@@ -683,6 +683,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         lastTurnReason: restoredMeta.lastTurnReason,
         clientKind: restoredMeta.clientKind,
         visibility: restoredMeta.visibility,
+        kimiProjectId: restoredMeta.kimiProjectId,
       }),
     );
     await this.appendSessionIndexEntry(sessionId, oldWorkDir, restoredMeta.clientKind, restoredMeta.visibility);
@@ -1445,6 +1446,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         lastTurnReason: turnSlice === undefined ? sourceMeta?.lastTurnReason : turnSlice.lastTurnReason,
         clientKind,
         visibility,
+        kimiProjectId: sourceMeta?.kimiProjectId,
       };
       await this.docs.set(
         sessionScopeOf(this.handlerScope, targetId),
@@ -1468,6 +1470,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
           lastTurnReason: meta.lastTurnReason,
           clientKind: meta.clientKind,
           visibility: meta.visibility,
+          kimiProjectId: meta.kimiProjectId,
         }),
       );
       await this.appendSessionIndexEntry(
