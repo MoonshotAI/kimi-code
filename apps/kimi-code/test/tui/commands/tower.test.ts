@@ -307,7 +307,7 @@ describe('handleTowerCommand', () => {
     expect(host.sendNormalUserInput).not.toHaveBeenCalled();
   });
 
-  it('enables tower mode and starts contract collection for /tower handover', async () => {
+  it('enables tower mode via tower on logic when tower is off and collects the handover contract', async () => {
     const { host, session } = makeHost({ towerMode: false });
 
     await handleTowerCommand(host, 'handover');
@@ -319,6 +319,28 @@ describe('handleTowerCommand', () => {
       'Handover: 收集契约中',
       expect.stringContaining('任何一条消息'),
     );
+  });
+
+  it('starts handover contract collection on a running tower', async () => {
+    const { host, session } = makeHost({ towerMode: true });
+
+    await handleTowerCommand(host, 'handover');
+
+    expect(session.setTowerMode).toHaveBeenCalledWith(true, undefined);
+    expect(host.state.appState.towerMode).toBe(true);
+    expect(host.sendNormalUserInput).toHaveBeenCalledWith(HANDOVER_START_PROMPT);
+    expect(host.showNotice).toHaveBeenCalledWith(
+      'Handover: 收集契约中',
+      expect.stringContaining('在跑 worker 不会被杀'),
+    );
+  });
+
+  it('guides handover question candidates from existing missions and inherited work', () => {
+    expect(HANDOVER_START_PROMPT).toContain('tower.missions()');
+    expect(HANDOVER_START_PROMPT).toContain('tower.inbox.list()');
+    expect(HANDOVER_START_PROMPT).toContain('接着当前目标和在跑任务推进（默认）');
+    expect(HANDOVER_START_PROMPT).toContain('NEVER generic unrelated feature ideas when tasks are already running');
+    expect(HANDOVER_START_PROMPT).toContain('Inherited Live Board');
   });
 
   it('appends user notes to the handover collection prompt when tower is already on', async () => {

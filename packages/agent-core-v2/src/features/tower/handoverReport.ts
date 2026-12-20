@@ -54,6 +54,28 @@ function clipOneLine(text: string, max = 160): string {
   return single.length <= max ? single : `${single.slice(0, max - 1)}…`;
 }
 
+function isClosedStatus(mission: TowerMission): boolean {
+  return mission.status === 'merged' || mission.status === 'abandoned';
+}
+
+function renderMissionLine(
+  mission: TowerMission,
+  review: HandoverReportReviewSummary | undefined,
+): string {
+  const totalTasks = mission.tasks.filter((task) => task.dropped !== true).length;
+  const doneTasks = mission.tasks.filter((task) => task.done).length;
+  const reviewText =
+    review === undefined
+      ? '无评审记录'
+      : `review ${review.status} / ${review.merge} by ${review.reviewer}@${shortSha(review.reviewedCommit)}`;
+  const blockers = mission.blockers.length > 0 ? `；blockers ${String(mission.blockers.length)}` : '';
+  const artifacts =
+    mission.keyArtifacts !== undefined && mission.keyArtifacts.length > 0
+      ? `；产物 ${mission.keyArtifacts.slice(0, 5).map((p) => `\`${p}\``).join('、')}`
+      : '';
+  return `- \`${mission.id}\` **${mission.status}** ${clipOneLine(mission.title, 80)}（分支 \`${mission.branch}\`，任务 ${String(doneTasks)}/${String(totalTasks)}${blockers}；${reviewText}${artifacts}）`;
+}
+
 export function renderHandoverReportMarkdown(data: HandoverReportData): string {
   const startedMs = Date.parse(data.handover.startedAt);
   const durationMin = Number.isFinite(startedMs)
@@ -88,25 +110,35 @@ export function renderHandoverReportMarkdown(data: HandoverReportData): string {
   const forbidden = data.handover.forbiddenScopes ?? [];
   const forbiddenText = forbidden.length === 0 ? '（无额外路径红线）' : forbidden.map((g) => `\`${g}\``).join('、');
 
-  const missionDetails = data.missions.filter((mission) => mission.status !== 'planned' || mission.tasks.length > 0).slice(0, 30);
-  const missionLines =
-    missionDetails.length === 0
-      ? ['- （未创建 mission）']
-      : missionDetails.map((mission) => {
-          const totalTasks = mission.tasks.filter((task) => task.dropped !== true).length;
-          const doneTasks = mission.tasks.filter((task) => task.done).length;
-          const review = data.latestReviewByBranch.get(mission.branch);
-          const reviewText =
-            review === undefined
-              ? '无评审记录'
-              : `review ${review.status} / ${review.merge} by ${review.reviewer}@${shortSha(review.reviewedCommit)}`;
-          const blockers = mission.blockers.length > 0 ? `；blockers ${String(mission.blockers.length)}` : '';
-          const artifacts =
-            mission.keyArtifacts !== undefined && mission.keyArtifacts.length > 0
-              ? `；产物 ${mission.keyArtifacts.slice(0, 5).map((p) => `\`${p}\``).join('、')}`
-              : '';
-          return `- \`${mission.id}\` **${mission.status}** ${clipOneLine(mission.title, 80)}（分支 \`${mission.branch}\`，任务 ${String(doneTasks)}/${String(totalTasks)}${blockers}；${reviewText}${artifacts}）`;
-        });
+  let missionLines: string[];
+  if (data.handover.inheritedMissionIds === undefined) {
+    const missionDetails = data.missions.filter((mission) => mission.status !== 'planned' || mission.tasks.length > 0).slice(0, 30);
+    missionLines =
+      missionDetails.length === 0
+        ? ['- （未创建 mission）']
+        : missionDetails.map((mission) => renderMissionLine(mission, data.latestReviewByBranch.get(mission.branch)));
+  } else {
+    const inheritedIds = new Set(data.handover.inheritedMissionIds);
+    const inheritedMissions = data.missions
+      .filter((mission) => inheritedIds.has(mission.id))
+      .map((mission, index) => ({ mission, index }))
+      .toSorted((a, b) => {
+        const closedDelta = Number(isClosedStatus(a.mission)) - Number(isClosedStatus(b.mission));
+        return closedDelta !== 0 ? closedDelta : a.index - b.index;
+      })
+      .map((entry) => entry.mission);
+    const newMissions = data.missions.filter((mission) => !inheritedIds.has(mission.id));
+    missionLines = [
+      `- 接班时板上已有的 mission（共 ${String(inheritedMissions.length)} 个，未完结优先列出前 20）：`,
+      ...(inheritedMissions.length === 0
+        ? ['  - （无）']
+        : inheritedMissions.slice(0, 20).map((mission) => `  ${renderMissionLine(mission, data.latestReviewByBranch.get(mission.branch))}`)),
+      `- 交接期间新建的 mission（共 ${String(newMissions.length)} 个，列出前 20）：`,
+      ...(newMissions.length === 0
+        ? ['  - （无）']
+        : newMissions.slice(0, 20).map((mission) => `  ${renderMissionLine(mission, data.latestReviewByBranch.get(mission.branch))}`)),
+    ];
+  }
 
   const runningText =
     data.runningAgentCount === undefined ? '见普通 Tower roster' : `${String(data.runningAgentCount)} 个`;

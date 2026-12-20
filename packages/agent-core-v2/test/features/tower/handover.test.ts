@@ -12,7 +12,7 @@ import { IFlagService } from '#/app/flag/flag';
 import { TowerStore } from '#/features/tower/protocol/index';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { renderHandoverReportMarkdown } from '#/features/tower/handoverReport';
-import type { TowerHandoverState, TowerReviewInfo } from '#/features/tower/protocol/index';
+import type { TowerHandoverState, TowerMission, TowerReviewInfo } from '#/features/tower/protocol/index';
 import { IAgentTowerService, TOWER_FLAG_ID } from '#/features/tower/tower';
 import { _setTowerFeatureAssembledForTests } from '#/features/tower/towerFeature';
 import {
@@ -141,6 +141,50 @@ describe('handover pure rules', () => {
     expect(md).not.toContain('HANDOVER.md 模型撰写');
   });
 
+  it('splits inherited missions from handover-created missions in report section 3', () => {
+    const mission = (id: string, title: string, status: TowerMission['status']): TowerMission => ({
+      id,
+      title,
+      slug: id.toLowerCase(),
+      kind: 'build',
+      scope: ['src/**'],
+      branch: `feat/${id.toLowerCase()}`,
+      worktree: `wt-${id}`,
+      deps: [],
+      status,
+      tasks: [{ text: 't1', done: status === 'merged' }],
+      notes: [],
+      blockers: [],
+    });
+    const md = renderHandoverReportMarkdown({
+      exitKind: 'agent-stop',
+      generatedAtMs: Date.parse('2030-06-01T03:00:00.000Z'),
+      handover: handoverFixture({ inheritedMissionIds: ['M0', 'M1'] }),
+      base: 'main',
+      baseCommits: [],
+      baseCommitTotal: 0,
+      missions: [
+        mission('M0', 'pre-closed mission', 'merged'),
+        mission('M1', 'inherited live mission', 'active'),
+        mission('M2', 'brand new handover mission', 'completed'),
+      ],
+      latestReviewByBranch: new Map(),
+      unreadInbox: 0,
+      totalInbox: 0,
+      permissionAfter: 'yolo',
+      permissionRestored: true,
+    });
+
+    expect(md).toContain('接班时板上已有的 mission（共 2 个');
+    expect(md).toContain('交接期间新建的 mission（共 1 个');
+    const m1Idx = md.indexOf('inherited live mission');
+    const m0Idx = md.indexOf('pre-closed mission');
+    const m2Idx = md.indexOf('brand new handover mission');
+    expect(m1Idx).toBeGreaterThan(0);
+    expect(m0Idx).toBeGreaterThan(m1Idx);
+    expect(m2Idx).toBeGreaterThan(m0Idx);
+  });
+
   it('measures progress from mission completion and branch commits rather than notes or journal churn', () => {
     const branch = 'feat/handover-bet';
     const baseState = {
@@ -255,6 +299,7 @@ describe('handover engine session flow', () => {
           expect(startPromptText).toContain('NON-BINDING HINTS');
           expect(startPromptText).toContain('External entropy');
           expect(startPromptText).toContain('reference only');
+          expect(startPromptText).toContain('Take over the live board first');
 
           fakeModel.script(say('交接简报：已退出，做了这些……'));
           const exitNoticeMarker = '[Handover mode (交接模式) ended — human message received.';

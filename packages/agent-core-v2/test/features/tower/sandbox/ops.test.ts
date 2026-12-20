@@ -2759,6 +2759,50 @@ describe('handover ops and review gates', () => {
     expect((await store.load()).handover).toBeUndefined();
   });
 
+  it('records inherited live board at handover start and splits inherited vs new missions in the exit report', async () => {
+    const store = await setupBuildBranch();
+    await store.registerAgent({
+      name: 'w-engine',
+      kind: 'worker',
+      agentId: 'agent-w-engine',
+      missionId: 'M1',
+      spawnedAt: new Date().toISOString(),
+    });
+    currentPermissionMode = 'yolo';
+
+    const started = await run(ix.createInstance(TowerHandoverStartOp), {
+      vision: 'Continue co-op engine work and converge in-flight branches',
+      boundaries: 'Never push',
+    });
+
+    expect(started.isError).toBeFalsy();
+    expect(started.output).toContain('1 open mission(s) inherited');
+    expect(started.output).toContain('Take over the live board FIRST');
+
+    const activeState = await store.load();
+    expect(activeState.handover?.inheritedMissionIds).toEqual(['M1']);
+    const journal = await readFile(join(repo, '.tower', 'HANDOVER.md'), 'utf8');
+    expect(journal).toContain('## Inherited Live Board');
+    expect(journal).toContain('M1 [completed/build] Build engine');
+    expect(journal).toContain('w-engine (worker) mission M1');
+
+    const planned = await run(ix.createInstance(TowerPlanOp), {
+      missions: [{ title: 'Follow-up handover bet', scope: ['src/ui/**'] }],
+    });
+    expect(planned.isError).toBeFalsy();
+
+    const stopped = await run(ix.createInstance(TowerHandoverStopOp), { reason: 'shift done' });
+    expect(stopped.isError).toBeFalsy();
+    const reportText = typeof stopped.output === 'string' ? stopped.output : JSON.stringify(stopped.output);
+    expect(reportText).toContain('接班时板上已有的 mission（共 1 个');
+    expect(reportText).toContain('交接期间新建的 mission（共 1 个');
+    const inheritedIdx = reportText.indexOf('`M1` **completed** Build engine');
+    const newIdx = reportText.indexOf('`M2` **');
+    expect(inheritedIdx).toBeGreaterThan(0);
+    expect(newIdx).toBeGreaterThan(inheritedIdx);
+    expect(currentPermissionMode).toBe('yolo');
+  });
+
   it('does not persist handover state when switching to Never Ask fails', async () => {
     const store = new TowerStore(repo);
     await initViaTool();

@@ -36,7 +36,7 @@ export async function handleTowerCommand(host: SlashCommandHost, args: string): 
     if (!(await setTowerMode(host, true))) return;
     host.showNotice(
       'Handover: 收集契约中',
-      '开始交接后，你发来的任何一条消息（任何交互）都会立即退出交接模式并恢复原权限。',
+      '将先盘点当前 Tower 板上已有任务、在跑 worker 和既定目标，再给出贴合现场的交接候选；交接开始后你发来的任何一条消息（任何交互）都会立即退出交接并恢复原权限，在跑 worker 不会被杀。',
     );
     host.sendNormalUserInput(
       rest.length === 0 ? HANDOVER_START_PROMPT : `${HANDOVER_START_PROMPT}\n\nThe human's initial notes for this handover:\n${rest}`,

@@ -30,7 +30,7 @@ const SWARM_ARG_COMPLETIONS: readonly ArgCompletionSpec[] = [
 const TOWER_ARG_COMPLETIONS: readonly ArgCompletionSpec[] = [
   { value: 'status', description: 'Report tower status' },
   { value: 'teardown', description: 'Tear down the tower' },
-  { value: 'handover', description: 'Hand over product decisions for a bounded window' },
+  { value: 'handover', description: 'Hand over a running tower to delegated decisions for a bounded window' },
   { value: 'on', description: 'Turn tower mode on' },
   { value: 'off', description: 'Turn tower mode off' },
 ];
