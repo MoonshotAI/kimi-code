@@ -300,7 +300,7 @@ export interface IAgentLoopService extends EffectiveProfileReader {
 
   detachTool(task: LoopDetachedTask, text?: string): void;
 
-  suppressTaskNotifications(taskIds: readonly string[]): void;
+  suppressTaskNotifications(taskIds: readonly string[], options?: { readonly onRestore?: boolean }): void;
 
   abortTool(toolCallId: string, reason?: unknown): void;
 

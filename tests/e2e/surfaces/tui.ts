@@ -54,6 +54,7 @@ import {
   type PlanModeState,
   type Reopen,
   type ReopenState,
+  type SessionPick,
   type SurfaceDriver,
   StartupFailure,
   type SurfaceLaunch,
@@ -1648,7 +1649,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     });
   }
 
-  async ready(workspaceTrust?: SurfaceLaunch['workspaceTrust'], pick?: string, migration?: SurfaceLaunch['kimiCliMigration']): Promise<void> {
+  async ready(workspaceTrust?: SurfaceLaunch['workspaceTrust'], pick?: SessionPick, migration?: SurfaceLaunch['kimiCliMigration']): Promise<void> {
     if (migration !== undefined) await this.migrateKimiCliData();
     if (workspaceTrust !== undefined) {
       await this.wait('the workspace trust prompt', (screen) =>
@@ -1710,14 +1711,14 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     this.write(KEYS.enter);
   }
 
-  private async pickStartupSession(title: string): Promise<void> {
+  private async pickStartupSession({ pick: title, firstPrompt }: SessionPick): Promise<void> {
     const cards = await this.showProjectSessions(await this.wait('kimi -S to show the session picker', (screen) => sessionCards(screen)));
     const target = cards.find((card) => card.title === title);
     if (target === undefined) {
       const listed = cards.length === 0 ? '(no sessions)' : cards.map((card) => card.title).join('\n');
       throw this.failure(`relaunch() found no session titled ${JSON.stringify(title)} in the picker kimi -S showed. It lists:\n${listed}`, await this.read());
     }
-    await this.resumePickedSession('relaunch()', title, cards, target);
+    await this.resumePickedSession('relaunch()', title, cards, target, firstPrompt);
   }
 
   async idle(): Promise<boolean> {
@@ -1951,10 +1952,54 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     await this.wait('the new worktree session to be idle', (screen) => (this.turnOver(screen) ? true : undefined));
   }
 
+  async switchWorktree(name: string): Promise<void> {
+    const verb = 'switchWorktree()';
+    const before = await this.idleScreen(verb);
+    this.assertEmptyInput(verb, before);
+    const rows = await this.openWorktreePanel(verb, before);
+    try {
+      await this.selectCheckout(verb, name, rows);
+    } catch (error) {
+      await this.closeWorktreePanel();
+      throw error;
+    }
+    this.write(KEYS.enter);
+    const source = basename(this.workspace);
+    await this.wait(`the terminal to enter ${name}`, (screen) => {
+      if (screen.input !== 'editor' || worktreeLayer(screen.viewport) !== undefined) return undefined;
+      const notice = screen.viewport.map((line) => line.trim()).findLast((line) => /^(?:Back in |Now working in worktree )/.test(line));
+      const arrived = name === source
+        ? notice?.startsWith('Back in ') && notice.replaceAll('\\', '/').endsWith(`/${source}`)
+        : notice === `Now working in worktree ${name}`;
+      return arrived ? true : undefined;
+    });
+    this.turn = undefined;
+    this.queued = [];
+    this.recalled = undefined;
+    await this.wait('the selected checkout to be ready', (screen) => this.turnOver(screen) || undefined);
+  }
+
+  private async selectCheckout(verb: string, name: string, initial: readonly WorktreeRow[]): Promise<void> {
+    let rows = initial;
+    if (rows.filter((row) => row.name === name).length !== 1) {
+      throw this.failure(`${verb} needs one checkout named ${JSON.stringify(name)}, found ${JSON.stringify(rows.map((row) => row.name))}.`, await this.read());
+    }
+    for (let moves = 0; !rows.some((row) => row.name === name && row.selected); moves += 1) {
+      const from = rows.findIndex((row) => row.selected);
+      const to = rows.findIndex((row) => row.name === name);
+      if (from < 0 || to < 0 || moves >= initial.length) throw this.failure(`${verb} could not move the selection to ${name}.`, await this.read());
+      this.write(to > from ? KEYS.down : KEYS.up);
+      rows = await this.wait('the worktree selection to move', (screen) => {
+        const next = worktreePanel(screen.viewport)?.rows;
+        return next !== undefined && next.findIndex((row) => row.selected) !== from ? next : undefined;
+      });
+    }
+  }
+
   async deleteWorktree(choice: 'keep' | 'delete', uncommittedFiles: number): Promise<void> {
     const before = await this.idleScreen('deleteWorktree()');
     this.assertEmptyInput('deleteWorktree()', before);
-    let rows = await this.openWorktreePanel('deleteWorktree()', before);
+    const rows = await this.openWorktreePanel('deleteWorktree()', before);
     try {
       const source = this.workspace.slice(Math.max(this.workspace.lastIndexOf('/'), this.workspace.lastIndexOf('\\')) + 1);
       const targets = rows.filter((row) => row.name !== source);
@@ -1962,15 +2007,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
         throw this.failure(`deleteWorktree() needs exactly one worktree besides the source checkout; found ${targets.length}: ${JSON.stringify(rows.map((row) => row.name))}.`, await this.read());
       }
       const target = targets[0]!;
-      for (let moves = 0; !rows.some((row) => row.name === target.name && row.selected); moves += 1) {
-        const from = rows.findIndex((row) => row.selected);
-        if (from < 0 || moves >= rows.length) throw this.failure(`deleteWorktree() could not move the selection to ${target.name}.`, await this.read());
-        this.write(rows.findIndex((row) => row.name === target.name) > from ? KEYS.down : KEYS.up);
-        rows = await this.wait('the worktree selection to move', (screen) => {
-          const next = worktreePanel(screen.viewport)?.rows;
-          return next !== undefined && next.findIndex((row) => row.selected) !== from ? next : undefined;
-        });
-      }
+      await this.selectCheckout('deleteWorktree()', target.name, rows);
       this.write(KEYS.deleteWorktree);
       const asked = await this.wait(`the ${JSON.stringify(`Delete worktree ${target.name}?`)} confirmation, or a notice refusing it`, (screen) => {
         if (screen.viewport.some((line) => line.includes(`Delete worktree ${target.name}?`))) return { kind: 'asked' as const, screen };
@@ -2031,6 +2068,25 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
       );
       layer = back;
     }
+  }
+
+  async renameSession(title: string): Promise<void> {
+    const before = await this.idleScreen('renameSession()');
+    this.assertEmptyInput('renameSession()', before);
+    if (!title.trim() || title.trim() !== title || /[\r\n]/.test(title)) {
+      throw this.failure('renameSession() needs a nonempty single-line title without surrounding whitespace.', before);
+    }
+    const command = async (screen: Screen, input: string, notice: string): Promise<Screen> => {
+      this.write(paste(input));
+      this.write(KEYS.enter);
+      return this.wait(`${input} to report ${JSON.stringify(notice)}`, (now) => {
+        const error = lastCommandFailure(now, screen);
+        if (error !== undefined) throw this.failure(`renameSession() failed: ${error}`, now);
+        return this.turnOver(now) && this.appeared(screen, now, (shown) => shown.transcript.filter((row) => row.trim() === notice).length) ? now : undefined;
+      });
+    };
+    const changed = await command(before, `/title ${title}`, `Session title set to: ${title}`);
+    await command(changed, '/title', `Session title: ${title}`);
   }
 
   async openSession(title: string): Promise<void> {
@@ -2108,7 +2164,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     await this.resumePickedSession('searchSession()', title, cards, matching[0]!);
   }
 
-  private async resumePickedSession(verb: string, title: string, shown: readonly SessionCard[], target: SessionCard): Promise<void> {
+  private async resumePickedSession(verb: string, title: string, shown: readonly SessionCard[], target: SessionCard, firstPrompt = firstPromptOf(title)): Promise<void> {
     let cards = shown;
     for (let moves = 0; cards.find((card) => card.selected)?.id !== target.id; moves += 1) {
       const from = cards.findIndex((card) => card.selected);
@@ -2123,8 +2179,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     }
     const failed = resumeFailures(await this.read());
     this.write(KEYS.enter);
-    const firstPrompt = firstPromptOf(title);
-    const outcome = await this.wait(`the terminal UI to resume session ${target.id} and show ${JSON.stringify(title)} in its conversation`, (screen) => {
+    const outcome = await this.wait(`the terminal UI to resume session ${target.id} and show ${JSON.stringify(firstPrompt)} in its conversation`, (screen) => {
       if (resumeFailures(screen) > failed) return 'failed' as const;
       if (screen.input !== 'editor' || !resumedSession(screen, target.id)) return undefined;
       if (title === target.id || userMessages(screen, firstPrompt) > 0) return 'resumed' as const;
@@ -2575,6 +2630,19 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     }
   }
 
+  async recallNext(): Promise<void> {
+    const screen = await this.idleScreen('recallNext()');
+    const before = composerText(screen);
+    if (!before || before !== this.recalled) {
+      throw this.failure('recallNext() needs a prompt recalled from the input history.', screen);
+    }
+    this.write(KEYS.down);
+    this.recalled = await this.wait('a newer history entry to replace the recalled prompt', (now) => {
+      const text = composerText(now);
+      return text !== undefined && text !== before ? text : undefined;
+    });
+  }
+
   async undo(): Promise<void> {
     const screen = await this.read();
     if (!this.turnOver(screen)) {
@@ -2928,6 +2996,31 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     await this.wait('the transcript to record that the question was dismissed', (current) =>
       this.appeared(screen, current, dismissedQuestions) ? true : undefined,
     );
+  }
+
+  async usePermissionShortcut(mode: 'auto' | 'yolo', decision: 'confirm' | 'cancel'): Promise<void> {
+    const before = await this.idleScreen('usePermissionShortcut()');
+    this.assertEmptyInput('usePermissionShortcut()', before);
+    this.write(paste(`/${mode}`));
+    this.write(KEYS.enter);
+    const picker = await this.wait(`/${mode} to open the permission picker`, permissionPicker);
+    const name = PERMISSION_MODE_NAMES[mode];
+    if (picker.cursor !== name || picker.current === name || decision === 'cancel') {
+      this.write(KEYS.escape);
+      const closed = await this.wait('Esc to close the permission picker', (screen) =>
+        screen.input === 'editor' && permissionPicker(screen) === undefined ? screen : undefined,
+      );
+      if (picker.cursor !== name) throw this.failure(`/${mode} preselected ${picker.cursor} instead of ${name}.`, closed);
+      if (picker.current === name) throw this.failure(`/${mode} already has ${name} active.`, closed);
+      return;
+    }
+    this.write(KEYS.enter);
+    const result = await this.wait(`/${mode} to report the confirmed permission mode`, (now) =>
+      this.appeared(before, now, permissionNotices) && this.turnOver(now) ? now : undefined,
+    );
+    if (!this.appeared(before, result, (shown) => permissionSet(shown, name))) {
+      throw this.failure(`/${mode} did not confirm ${name}.`, result);
+    }
   }
 
   async setPermissionMode(mode: PermissionMode): Promise<void> {
@@ -4171,7 +4264,7 @@ export async function startTui({ home, reopen, variant, workspaceTrust, kimiAcco
   const models = [...(reopen?.state.models ?? []), ...(flagged === undefined ? [] : [flagged]), ...(configuredModel === undefined ? [] : [configuredModel])];
   const driver = new TuiDriver(pty, networkLog, exitMarker, { workspace: home.workspace, lastPrompt: reopen?.lastPrompt, size, kitty: variant === 'kitty-keyboard', fullscreen: variant !== 'regular', floatingMenu: variant === 'dom', models, clipboard: clipboard?.file, account: kimiAccount, browser, terminalLagMs, cast, castFile: join(home.root, secondTerminal ? SECOND_TERMINAL_CAST : `tui-${launch}.cast`) }, startup);
   try {
-    await driver.ready(reopen === undefined ? workspaceTrust : undefined, typeof reopen?.relaunch === 'object' ? reopen.relaunch.pick : undefined, reopen === undefined ? kimiCliMigration : undefined);
+    await driver.ready(reopen === undefined ? workspaceTrust : undefined, typeof reopen?.relaunch === 'object' ? reopen.relaunch : undefined, reopen === undefined ? kimiCliMigration : undefined);
   } catch (error) {
     const diagnostics = await driver.diagnostics();
     await driver.kill();

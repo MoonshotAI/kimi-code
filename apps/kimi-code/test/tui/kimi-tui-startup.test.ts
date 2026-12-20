@@ -5526,6 +5526,57 @@ describe('KimiTUI work location', () => {
     expect(suggestFilesStream.mock.calls.at(-1)?.[0]).toBe(worktree);
   });
 
+  it('restores input history on startup and keeps older prompts when a new one is submitted', async () => {
+    vi.stubEnv('KIMI_CODE_HOME', tempDir('kimi-history-home-'));
+    const workDir = tempDir('kimi-history-dir-');
+    interface HistoryDriver extends LocationDriver, Pick<KimiTUI, 'sendNormalUserInput' | 'requestExit'> {
+      loadPersistedInputHistory(): Promise<void>;
+    }
+    const launch = async () => {
+      const driver = makeDriver(makeHarness(), { ...makeStartupInput({ model: 'k2' }), workDir }) as HistoryDriver;
+      const send = vi.spyOn(driver, 'sendNormalUserInput').mockResolvedValue(undefined);
+      vi.spyOn(driver, 'requestExit').mockResolvedValue(undefined);
+      const load = vi.spyOn(driver, 'loadPersistedInputHistory');
+      const save = vi.spyOn(driver, 'persistInputHistory');
+      await driver.initMainTui();
+      await load.mock.results[0]?.value;
+      const editor = driver.state.editor;
+      return {
+        editor,
+        send,
+        async submit(text?: string) {
+          if (text !== undefined) editor.setText(text);
+          editor.handleInput('\r');
+          await save.mock.results.at(-1)?.value;
+        },
+      };
+    };
+
+    const previous = await launch();
+    await previous.submit('Shipment A');
+    await previous.submit('Shipment B');
+    await previous.submit('/exit');
+
+    const current = await launch();
+    const { editor } = current;
+    editor.handleInput('\u001B[A');
+    expect(editor.getText()).toBe('/exit');
+    editor.handleInput('\u001B[B');
+    expect(editor.getText()).toBe('');
+
+    await current.submit('Shipment C');
+    for (const expected of ['Shipment C', '/exit', 'Shipment B', 'Shipment A']) {
+      editor.handleInput('\u001B[A');
+      expect(editor.getText()).toBe(expected);
+    }
+    editor.handleInput('\u001B[B');
+    expect(editor.getText()).toBe('Shipment B');
+    await current.submit();
+    expect(current.send.mock.calls.map(([text]) => text)).toEqual(['Shipment C', 'Shipment B']);
+    const saved = await loadInputHistory(getInputHistoryFile(workDir));
+    expect(saved.map(entry => entry.content)).toEqual(['Shipment A', 'Shipment B', '/exit', 'Shipment C', 'Shipment B']);
+  });
+
   it('reloads input history when switching working directories', async () => {
     vi.stubEnv('KIMI_CODE_HOME', tempDir('kimi-location-home-'));
     const projectA = tempDir('kimi-location-a-');
