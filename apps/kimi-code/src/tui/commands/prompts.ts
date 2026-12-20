@@ -9,6 +9,7 @@ import {
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { Span } from '@moonshot-ai/pi-tui/dom';
 import { capabilitiesForModel } from '@moonshot-ai/kimi-code-account';
 import type {
   ManagedKimiCodeModelInfo,
@@ -21,6 +22,7 @@ import {
   PreviewChoicePickerComponent,
   type ChoiceOption,
 } from '../components/dialogs/choice-picker';
+import { blankRow, indented, singleLine, span } from '../components/dialogs/dialog-elements';
 import { FeedbackInputDialogComponent, type FeedbackInputDialogResult } from '../components/dialogs/feedback-input-dialog';
 import { ModelSelectorComponent } from '../components/dialogs/model-selector';
 import { PlatformSelectorComponent } from '../components/dialogs/platform-selector';
@@ -165,6 +167,68 @@ export function promptFeedbackAttachment(
             ...(scroll > 0 ? ['  ← previous page'] : []),
             '',
             '  session.zip also includes the application log, which may mention other sessions.',
+          ];
+        },
+        elements: () => {
+          if (session === undefined) {
+            return [
+              indented(
+                2,
+                singleLine('Session file list unavailable. session.zip is still uploaded on submit.'),
+              ),
+            ];
+          }
+          if (session.files.length === 0) {
+            return [
+              indented(2, singleLine('No session files yet.')),
+              blankRow(),
+              indented(
+                2,
+                singleLine(
+                  'session.zip also includes the application log, which may mention other sessions.',
+                ),
+              ),
+            ];
+          }
+          const shown = session.files.slice(scroll, scroll + 5);
+          const last = scroll + shown.length;
+          return [
+            indented(
+              2,
+              singleLine(
+                `${String(session.files.length)} session files · showing ${String(scroll + 1)}–${String(last)}`,
+              ),
+            ),
+            ...shown.map((entry) => {
+              const absolute = join(session.sessionDir, entry);
+              const link = new Span(absolute);
+              link.href = pathToFileURL(absolute).href;
+              const row = singleLine('');
+              row.append(link);
+              return indented(2, row);
+            }),
+            ...(last < session.files.length
+              ? [
+                  (() => {
+                    const more = singleLine('');
+                    more.append(
+                      `${String(session.files.length - last)} more files`,
+                      span(' · → next page', { userSelect: 'none' }),
+                    );
+                    return indented(2, more);
+                  })(),
+                ]
+              : []),
+            ...(scroll > 0
+              ? [indented(2, singleLine('← previous page', { userSelect: 'none' }))]
+              : []),
+            blankRow(),
+            indented(
+              2,
+              singleLine(
+                'session.zip also includes the application log, which may mention other sessions.',
+              ),
+            ),
           ];
         },
         invalidate: () => {},

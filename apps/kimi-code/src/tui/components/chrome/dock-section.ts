@@ -4,14 +4,23 @@ import {
   VStack,
   wrapTextWithAnsi,
   type Component,
+  type Focusable,
   type TuiMouseDispatchResult,
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
-import { DOM_ELEMENT, setLegacyUserSelect, type Box } from '@moonshot-ai/pi-tui/dom';
+import {
+  AnsiComponentElement,
+  Box,
+  DOM_ELEMENT,
+  ScrollView as DomScrollView,
+  setLegacyUserSelect,
+  type Element,
+} from '@moonshot-ai/pi-tui/dom';
 
 import { CHROME_GUTTER } from '#/tui/constant/rendering';
 import { currentTheme } from '#/tui/theme';
+import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
 
 import { ElementGutter, GutterContainer } from './gutter-container';
 
@@ -97,6 +106,12 @@ export abstract class DockSection extends VStack {
   private currentLayout: DockLayout | undefined;
   private bodyScroll: OverflowScrollView | undefined;
   private pendingEnsureRange: { readonly start: number; readonly end: number } | undefined;
+  private partViews: Partial<Record<DockPart, Component>> = {};
+  private domRoot: Box | undefined;
+  private domScroll: DomScrollView | undefined;
+  private domFollowingEnd = false;
+  private lastDomScrollTop = 0;
+  private lastDomCanScroll = false;
 
   constructor(layout?: DockLayout) {
     super();
@@ -115,6 +130,13 @@ export abstract class DockSection extends VStack {
   private mountLayout(layout?: DockLayout): void {
     this.currentLayout = layout;
     this.pendingEnsureRange = undefined;
+    this.domRoot = undefined;
+    this.domScroll = undefined;
+    this.domFollowingEnd = layout?.follow === 'end';
+    this.lastDomScrollTop = 0;
+    this.lastDomCanScroll = false;
+    Reflect.deleteProperty(this, DOM_ELEMENT);
+    Reflect.deleteProperty(this, 'handleMouse');
     this.clear();
     const view = (part: DockPart): Component => {
       const component = createInteractiveChildView(
@@ -136,14 +158,21 @@ export abstract class DockSection extends VStack {
       let element: Box | undefined;
       return Object.assign(component, { [DOM_ELEMENT]: () => (element ??= createElement()) });
     };
+    const head = view('head');
+    const body = view('body');
+    const foot = view('foot');
+    this.partViews = { head, body, foot };
+    if (DOM_ELEMENT in head || DOM_ELEMENT in body || DOM_ELEMENT in foot) {
+      Object.assign(this, { [DOM_ELEMENT]: () => this.ensureDomRoot() });
+    }
     if (layout === undefined) {
       this.bodyScroll = undefined;
-      this.addChild(view('head'));
-      this.addChild(view('body'));
-      this.addChild(view('foot'));
+      this.addChild(head);
+      this.addChild(body);
+      this.addChild(foot);
       return;
     }
-    this.bodyScroll = new OverflowScrollView(padded(view('body')), {
+    this.bodyScroll = new OverflowScrollView(padded(body), {
       follow: layout.follow,
       onScroll: () => {
         this.onBodyScrolled();
@@ -156,21 +185,124 @@ export abstract class DockSection extends VStack {
       },
     });
     setLegacyUserSelect(this.bodyScroll, 'contain');
-    this.addChild(padded(view('head')), { shrink: 0 });
+    this.addChild(padded(head), { shrink: 0 });
     this.addChild(this.bodyScroll, { shrink: 1, minSize: 0, maxSize: layout.maxBodyRows });
-    this.addChild(padded(view('foot')), { shrink: 0 });
+    this.addChild(padded(foot), { shrink: 0 });
+  }
+
+  private ensureDomRoot(): Box {
+    if (this.domRoot !== undefined) return this.domRoot;
+    Object.assign(this, {
+      handleMouse: (event: TuiMouseEvent) => this.handleDomHostMouse(event),
+    });
+    const partNode = (part: DockPart): Element => {
+      const create = this.partElement(part);
+      if (create !== undefined) return create();
+      return new AnsiComponentElement(this.partViews[part]!);
+    };
+    const root = new Box();
+    const layout = this.currentLayout;
+    if (layout === undefined) {
+      root.append(partNode('head'), partNode('body'), partNode('foot'));
+      this.domRoot = root;
+      return root;
+    }
+    const head = gutterBox(partNode('head'));
+    head.style.flexShrink = 0;
+    const scroll = new DomScrollView();
+    Object.assign(scroll.style, {
+      flexShrink: 1,
+      minHeight: 0,
+      maxHeight: layout.maxBodyRows,
+      overscrollBehavior: 'contain',
+      userSelect: 'contain',
+    });
+    scroll.append(gutterBox(partNode('body')));
+    if (layout.follow === 'end') {
+      this.domFollowingEnd = true;
+      scroll.scrollTop = Number.MAX_SAFE_INTEGER;
+    }
+    const foot = gutterBox(partNode('foot'));
+    foot.style.flexShrink = 0;
+    root.append(head, scroll, foot);
+    root.addEventListener('wheel', (event) => {
+      if (event.defaultPrevented || this.domScroll === undefined) return;
+      if (event.deltaY !== 0) this.scrollBody(event.deltaY);
+      event.preventDefault();
+    });
+    this.domScroll = scroll;
+    this.domRoot = root;
+    return root;
+  }
+
+  private handleDomHostMouse(event: TuiMouseEvent): TuiMouseDispatchResult | undefined {
+    const result = this.handleDomFocusMouse(event);
+    if (result === undefined || (!result.handled && !result.capture && !result.focus)) {
+      return undefined;
+    }
+    return {
+      ...result,
+      handled: true,
+      focusTarget: result.focus === true ? this : undefined,
+      target: mouseTarget(this, event),
+    };
+  }
+
+  protected handleDomFocusMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (!isFocusable(this) || this.focused) return undefined;
+    return focusOnUnfocusedMouse(event);
   }
 
   scrollBody(lines: number): boolean {
+    const dom = this.domScroll;
+    if (dom?.isConnected === true) {
+      const delta = Number.isFinite(lines) ? Math.trunc(lines) : 0;
+      if (delta === 0) return false;
+      this.pendingEnsureRange = undefined;
+      const max = Math.max(0, dom.scrollHeight - dom.clientHeight);
+      const start = this.domFollowingEnd ? max : dom.scrollTop;
+      const next = Math.max(0, Math.min(max, start + delta));
+      const moved = next !== dom.scrollTop;
+      this.domFollowingEnd = this.currentLayout?.follow === 'end' && next === max;
+      if (!moved) return false;
+      dom.scrollTop = next;
+      this.lastDomScrollTop = next;
+      this.onBodyScrolled();
+      return true;
+    }
     if (this.bodyScroll === undefined) return false;
     this.pendingEnsureRange = undefined;
     return this.bodyScroll.scrollBy(lines) !== lines;
   }
 
   protected ensureBodyVisible(startRow: number, endRow: number): void {
+    const dom = this.domScroll;
+    if (dom?.isConnected === true) {
+      this.pendingEnsureRange = { start: startRow, end: endRow };
+      this.scrollDomRangeIntoView(dom, startRow, endRow);
+      return;
+    }
     if (this.bodyScroll === undefined) return;
     this.pendingEnsureRange = { start: startRow, end: endRow };
     this.scrollRangeIntoView(startRow, endRow);
+  }
+
+  protected ensureBodyElementVisible(element: Element): void {
+    this.pendingEnsureRange = undefined;
+    this.domFollowingEnd = false;
+    element.scrollIntoView({ block: 'nearest' });
+  }
+
+  private scrollDomRangeIntoView(scroll: DomScrollView, startRow: number, endRow: number): void {
+    const viewport = scroll.clientHeight;
+    if (viewport <= 0) return;
+    this.pendingEnsureRange = undefined;
+    this.domFollowingEnd = false;
+    if (startRow < scroll.scrollTop) {
+      scroll.scrollTop = Math.max(0, startRow);
+    } else if (endRow > scroll.scrollTop + viewport) {
+      scroll.scrollTop = Math.max(0, endRow - viewport);
+    }
   }
 
   private scrollRangeIntoView(startRow: number, endRow: number): void {
@@ -186,12 +318,23 @@ export abstract class DockSection extends VStack {
   }
 
   protected isBodyScrolledNearEnd(thresholdRows = 3): boolean {
+    const dom = this.domScroll;
+    if (dom?.isConnected === true) {
+      return (
+        dom.scrollHeight > dom.clientHeight &&
+        dom.scrollTop + dom.clientHeight + thresholdRows >= dom.scrollHeight
+      );
+    }
     const scroll = this.bodyScroll;
     if (scroll === undefined || !scroll.canScroll) return false;
     return scroll.scrollTop + scroll.viewportHeight + thresholdRows >= scroll.measuredContentHeight;
   }
 
   protected bodyOverflows(partWidth: number): boolean {
+    const dom = this.domScroll;
+    if (dom?.isConnected === true) {
+      return dom.scrollHeight > dom.clientHeight;
+    }
     if (this.layout === undefined || this.bodyScroll === undefined) return false;
     return (
       this.bodyScroll.canScroll ||
@@ -201,10 +344,45 @@ export abstract class DockSection extends VStack {
 
   scrollBodyToTop(): void {
     this.pendingEnsureRange = undefined;
+    const dom = this.domScroll;
+    if (dom !== undefined) {
+      const moved = dom.scrollTop !== 0;
+      dom.scrollTop = 0;
+      this.lastDomScrollTop = 0;
+      this.domFollowingEnd =
+        this.currentLayout?.follow === 'end' && dom.scrollHeight <= dom.clientHeight;
+      if (moved && dom.isConnected) this.onBodyScrolled();
+    }
     this.bodyScroll?.scrollToStart();
   }
 
   consumeOverflowChange(): boolean {
+    const dom = this.domScroll;
+    if (dom?.isConnected === true) {
+      let changed = false;
+      const maxScroll = Math.max(0, dom.scrollHeight - dom.clientHeight);
+      const range = this.pendingEnsureRange;
+      if (range !== undefined && dom.clientHeight > 0) {
+        const before = dom.scrollTop;
+        this.scrollDomRangeIntoView(dom, range.start, range.end);
+        if (dom.scrollTop !== before) changed = true;
+      } else if (this.domFollowingEnd && dom.scrollTop !== maxScroll) {
+        dom.scrollTop = maxScroll;
+        changed = true;
+      }
+      if (dom.scrollTop !== this.lastDomScrollTop) {
+        this.lastDomScrollTop = dom.scrollTop;
+        this.domFollowingEnd =
+          this.currentLayout?.follow === 'end' && dom.scrollTop >= maxScroll;
+        this.onBodyScrolled();
+      }
+      const canScroll = dom.scrollHeight > dom.clientHeight;
+      if (canScroll !== this.lastDomCanScroll) {
+        this.lastDomCanScroll = canScroll;
+        changed = true;
+      }
+      return changed;
+    }
     return this.bodyScroll?.consumeOverflowChange() ?? false;
   }
 
@@ -219,6 +397,17 @@ export abstract class DockSection extends VStack {
   protected handlePartMouse(_part: DockPart, _event: TuiMouseEvent): TuiMouseEventResult | undefined {
     return undefined;
   }
+}
+
+function isFocusable(value: unknown): value is Focusable {
+  return typeof value === 'object' && value !== null && 'focused' in value;
+}
+
+function gutterBox(child: Element): Box {
+  const box = new Box();
+  Object.assign(box.style, { paddingLeft: CHROME_GUTTER, paddingRight: CHROME_GUTTER });
+  box.append(child);
+  return box;
 }
 
 function padded(component: Component): GutterContainer {

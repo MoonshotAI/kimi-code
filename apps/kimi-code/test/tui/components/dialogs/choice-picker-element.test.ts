@@ -1,3 +1,4 @@
+import { DOM_ELEMENT } from '@moonshot-ai/pi-tui/dom';
 import chalk from 'chalk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -8,7 +9,13 @@ import {
   type ChoicePreview,
   type PreviewChoicePickerOptions,
 } from '#/tui/components/dialogs/choice-picker';
+import { promptFeedbackAttachment, type FeedbackSessionPreview } from '#/tui/commands/prompts';
+import type { SlashCommandHost } from '#/tui/commands/dispatch';
 import type { DockPart } from '#/tui/components/chrome/dock-section';
+import {
+  ThinkingDisplaySelectorComponent,
+  ToolCallDensitySelectorComponent,
+} from '#/tui/components/dialogs/settings-selector';
 import { createWorktreeDeletePrompt } from '#/tui/components/dialogs/worktree-choices';
 import { currentTheme } from '#/tui/theme';
 import { darkColors, lightColors } from '#/tui/theme/colors';
@@ -18,11 +25,15 @@ import {
   asLines,
   blurToEditor,
   click,
+  copyRows,
   expectSameBothWays,
   key,
   pastClickGuard,
   pointer,
+  settle,
   showOnDomHost,
+  wheel,
+  type Shown,
   type Step,
 } from '../../../helpers/element-parity';
 
@@ -216,17 +227,20 @@ describe('ChoicePickerComponent on the new host', () => {
   });
 
   it('copies its rows without the pointer, the current mark or the indentation', async () => {
+    const onSelect = vi.fn();
     const picker = new ChoicePickerComponent({
       title: 'Fruit',
       options: FRUITS.slice(0, 3),
       currentValue: 'banana',
-      onSelect: vi.fn(),
+      onSelect,
       onCancel: vi.fn(),
     });
     const screen = await showOnDomHost(picker);
     try {
+      pastClickGuard(screen);
       const rows = screen.vt.getViewport();
       const top = rows.findIndex((row) => row.includes('Fruit'));
+      const banana = rows.findIndex((row) => row.includes('Banana'));
       const below = rows.findIndex((row) => row.includes('Cherry')) + 1;
       const from = rows[top]!.indexOf('Fruit') + 1;
       screen.vt.sendInput(`\u001B[<0;${String(from)};${String(top + 1)}M`);
@@ -234,6 +248,25 @@ describe('ChoicePickerComponent on the new host', () => {
       screen.vt.sendInput(`\u001B[<0;1;${String(below + 1)}m`);
       for (let frame = 0; frame < 20 && copies.length === 0; frame++) await screen.vt.waitForRender();
       expect(copies).toEqual(['Fruit\n↑↓ navigate · Enter select · Esc cancel\n\nApple\nBanana\nCherry']);
+      expect(onSelect).not.toHaveBeenCalled();
+
+      const bananaStart = rows[banana]!.indexOf('Banana') + 1;
+      screen.vt.sendInput(`\u001B[<0;${String(bananaStart)};${String(banana + 1)}M`);
+      screen.vt.sendInput(`\u001B[<32;${String(bananaStart + 5)};${String(banana + 1)}M`);
+      screen.vt.sendInput(`\u001B[<0;${String(bananaStart + 5)};${String(banana + 1)}m`);
+      for (let frame = 0; frame < 20 && copies.length < 2; frame++) await screen.vt.waitForRender();
+      expect(copies[1]).toBe('Banana');
+      expect(onSelect).not.toHaveBeenCalled();
+
+      blurToEditor(screen);
+      await settle(screen);
+      click('Banana')(screen);
+      await settle(screen);
+      expect(onSelect).not.toHaveBeenCalled();
+      expect(screen.state.ui.getFocusedComponent()).toBe(picker);
+      click('Banana')(screen);
+      await settle(screen);
+      expect(onSelect).toHaveBeenCalledExactlyOnceWith('banana');
     } finally {
       screen.state.ui.stop();
     }
@@ -341,5 +374,137 @@ describe('PreviewChoicePickerComponent on the new host', () => {
         },
       ],
     );
+  });
+
+  it('scrolls the preview with the wheel and by dragging the ScrollView thumb', async () => {
+    const picker = new PreviewChoicePickerComponent({
+      title: 'Fruit',
+      options: fruits,
+      preview: numberedPreview(() => 12),
+      layout: { maxBodyRows: 4 },
+      onSelect: vi.fn(),
+      onCancel: vi.fn(),
+    });
+    const screen = await showOnDomHost(picker, { width: 80 });
+    try {
+      expect(DOM_ELEMENT in picker).toBe(true);
+      wheel('apple row 1', true)(screen);
+      await settle(screen);
+      expect(screen.vt.getViewport().some((row) => row.includes('apple row 0'))).toBe(false);
+      expect(screen.vt.getViewport().some((row) => row.includes('apple row 4'))).toBe(true);
+
+      const barY = screen.vt.getViewport().findIndex((row) => row.includes('apple row 1'));
+      const barX = screen.vt.columns;
+      screen.vt.sendInput(`\u001B[<0;${String(barX)};${String(barY + 1)}M`);
+      screen.vt.sendInput(`\u001B[<32;${String(barX)};${String(barY + 4)}M`);
+      screen.vt.sendInput(`\u001B[<0;${String(barX)};${String(barY + 4)}m`);
+      await settle(screen);
+      expect(screen.vt.getViewport().some((row) => row.includes('apple row 11'))).toBe(true);
+    } finally {
+      screen.state.ui.stop();
+    }
+  });
+
+  it('draws transcript setting previews as elements and copies them without indentation or decorations', async () => {
+    const current = { toolCallDensity: 'compact' as const, thinking: 'grouped' as const };
+    const density = new ToolCallDensitySelectorComponent({
+      current,
+      layout: { maxBodyRows: 12 },
+      onSelect: vi.fn(),
+      onCancel: vi.fn(),
+    });
+    const densityScreen = await showOnDomHost(density, { width: 80 });
+    try {
+      density.handleInput('\u001B[B');
+      density.handleInput('\u001B[B');
+      densityScreen.state.ui.requestRender();
+      await settle(densityScreen);
+      const copied = await copyRows(densityScreen, copies, 'Thought for 3s', '12 tests passed');
+      expect(copied).toContain('Thought for 3s');
+      expect(copied).toContain('start()');
+      expect(copied).toContain('start(port = 3000)');
+      expect(copied).toContain('12 tests passed');
+      expect(copied).not.toMatch(/^[▸●⎿ ]/m);
+      expect(copied).not.toMatch(/1 [+-] /);
+    } finally {
+      densityScreen.state.ui.stop();
+      density.dispose();
+    }
+
+    const thinking = new ThinkingDisplaySelectorComponent({
+      current,
+      layout: { maxBodyRows: 10 },
+      onSelect: vi.fn(),
+      onCancel: vi.fn(),
+    });
+    const thinkingScreen = await showOnDomHost(thinking, { width: 80 });
+    try {
+      thinking.handleInput('\u001B[B');
+      thinkingScreen.state.ui.requestRender();
+      await settle(thinkingScreen);
+      const copied = await copyRows(thinkingScreen, copies, 'Check how the app starts', 'Read 1 file');
+      expect(copied).toBe(
+        [
+          'Check how the app starts before changing it.',
+          'start() in src/app.ts takes no arguments, so the port is fixed.',
+          '',
+          'Read 1 file, ran 1 command, edited 1 file +1 -1',
+        ].join('\n'),
+      );
+    } finally {
+      thinkingScreen.state.ui.stop();
+      thinking.dispose();
+    }
+  });
+
+  it('draws the feedback attachment preview as elements with clean copy and paging', async () => {
+    const session: FeedbackSessionPreview = {
+      sessionId: 'ses_feedback',
+      sessionDir: '/tmp/sessions/ses_feedback',
+      files: ['a.jsonl', 'b.jsonl', 'c.jsonl', 'd.jsonl', 'e.jsonl', 'f.jsonl'],
+    };
+    let mounted: Shown | undefined;
+    const host = {
+      state: { dockContainer: {} },
+      mountEditorReplacement: (panel: Shown) => {
+        mounted = panel;
+      },
+      restoreEditor: vi.fn(),
+    } as unknown as SlashCommandHost;
+    void promptFeedbackAttachment(host, false, session);
+    const screen = await showOnDomHost(mounted!, { width: 90 });
+    try {
+      const firstPage = await copyRows(screen, copies, '6 session files', 'application log');
+      expect(firstPage).toBe(
+        [
+          '6 session files · showing 1–5',
+          '/tmp/sessions/ses_feedback/a.jsonl',
+          '/tmp/sessions/ses_feedback/b.jsonl',
+          '/tmp/sessions/ses_feedback/c.jsonl',
+          '/tmp/sessions/ses_feedback/d.jsonl',
+          '/tmp/sessions/ses_feedback/e.jsonl',
+          '1 more files',
+          '',
+          'session.zip also includes the application log, which may mention other sessions.',
+        ].join('\n'),
+      );
+      screen.vt.sendInput('\u001B[C');
+      await settle(screen);
+      const secondPage = await copyRows(screen, copies, '6 session files', 'application log');
+      expect(secondPage).toBe(
+        [
+          '6 session files · showing 2–6',
+          '/tmp/sessions/ses_feedback/b.jsonl',
+          '/tmp/sessions/ses_feedback/c.jsonl',
+          '/tmp/sessions/ses_feedback/d.jsonl',
+          '/tmp/sessions/ses_feedback/e.jsonl',
+          '/tmp/sessions/ses_feedback/f.jsonl',
+          '',
+          'session.zip also includes the application log, which may mention other sessions.',
+        ].join('\n'),
+      );
+    } finally {
+      screen.state.ui.stop();
+    }
   });
 });

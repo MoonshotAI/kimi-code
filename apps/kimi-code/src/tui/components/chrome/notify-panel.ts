@@ -410,18 +410,22 @@ export class NotifyPanelComponent extends DockSection implements Focusable {
     head.box.replaceChildren(row);
   }
 
+  protected override handleDomFocusMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (event.button !== 'left') return undefined;
+    if (event.type === 'press' && !this.hasFocus) return { handled: true };
+    if (event.type === 'click' && this.pendingMouseFocus) {
+      this.pendingMouseFocus = false;
+      return { handled: true, focus: true };
+    }
+    return undefined;
+  }
+
   protected override handlePartMouse(
     part: DockPart,
     event: TuiMouseEvent,
   ): TuiMouseEventResult | undefined {
     if (this.head?.box.isConnected === true) {
-      if (event.button !== 'left') return undefined;
-      if (event.type === 'press' && !this.hasFocus) return { handled: true };
-      if (event.type === 'click' && this.pendingMouseFocus) {
-        this.pendingMouseFocus = false;
-        return { handled: true, focus: true };
-      }
-      return undefined;
+      return this.handleDomFocusMouse(event);
     }
     if (event.button !== 'left') return undefined;
     const target =

@@ -9,11 +9,13 @@ import {
   type Element,
   type SpanStyle,
   type TextBlockStyle,
+  type TuiPointerEvent,
 } from '@moonshot-ai/pi-tui/dom';
 
 import { SELECT_POINTER } from '#/tui/constant/symbols';
 import type { ColorToken } from '#/tui/theme';
 import type { MouseRowRegion } from '#/tui/utils/mouse-hit-test';
+import { isSettlingClick } from '#/tui/utils/terminal-focus';
 
 export const UNFOCUSED_OPACITY = 0.55;
 
@@ -150,6 +152,74 @@ export function rowRegions(rows: readonly Element[], origin: Element, firstIndex
     const rect = row.getBoundingClientRect();
     return { start: rect.y - top, end: rect.y + rect.height - top, index: firstIndex + offset };
   });
+}
+
+export interface SelectableItemBinding {
+  readonly active?: () => boolean;
+  readonly clickActive?: () => boolean;
+  readonly selectOnHover?: () => boolean;
+  readonly shownAt: number;
+  readonly select: () => void;
+  readonly activate: (event: TuiPointerEvent) => void;
+}
+
+export class PointerPressTracker {
+  private press: { readonly x: number; readonly y: number; moved: boolean } | undefined;
+
+  watch(root: Element): void {
+    root.addEventListener(
+      'pointerdown',
+      ({ x, y, button }) => {
+        this.press = button === 'left' ? { x, y, moved: false } : undefined;
+      },
+      { capture: true },
+    );
+    root.addEventListener(
+      'pointermove',
+      ({ x, y, buttons }) => {
+        if (
+          this.press !== undefined &&
+          buttons !== 0 &&
+          (x !== this.press.x || y !== this.press.y)
+        ) {
+          this.press.moved = true;
+        }
+      },
+      { capture: true },
+    );
+  }
+
+  isPlainClick(event: TuiPointerEvent): boolean {
+    const { press } = this;
+    return (
+      event.button === 'left' &&
+      press !== undefined &&
+      !press.moved &&
+      press.x === event.x &&
+      press.y === event.y
+    );
+  }
+
+  bind(element: Element, options: SelectableItemBinding): void {
+    const canSelect = (): boolean =>
+      (options.active?.() ?? true) && (options.selectOnHover?.() ?? true);
+    element.addEventListener('pointermove', (event) => {
+      if (event.buttons === 0 && canSelect()) options.select();
+    });
+    element.addEventListener('pointerdown', (event) => {
+      if (event.button === 'left' && canSelect()) options.select();
+    });
+    element.addEventListener('click', (event) => {
+      if (!this.isPlainClick(event)) return;
+      const canClick =
+        options.clickActive !== undefined ? options.clickActive() : (options.active?.() ?? true);
+      if (!canClick) return;
+      event.preventDefault();
+      if (isSettlingClick(options.shownAt)) return;
+      options.select();
+      options.activate(event);
+    });
+  }
 }
 
 export abstract class ElementDialog<TElements extends { readonly root: Box }>
