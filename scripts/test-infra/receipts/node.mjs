@@ -11,8 +11,14 @@ export default async function* reporter(stream) {
   for await (const { type, data } of stream) {
     if (type !== 'test:pass' && type !== 'test:fail') continue;
     if (data.details?.type === 'suite' && type === 'test:pass') continue;
-    if (!data.file || data.name === data.file || data.details?.error?.failureType === 'subtestsFailed') {
-      if (type === 'test:fail') errors++;
+    if (data.details?.error?.failureType === 'subtestsFailed') continue;
+    if (!data.file || data.name === data.file) {
+      if (type === 'test:fail') {
+        errors++;
+        if (data.file) save(() => ({
+          project, file: slash(relative(root, resolve(data.file))), tests: [], loadErrors: 1, finished: Date.now(),
+        }));
+      }
       continue;
     }
     save(() => {

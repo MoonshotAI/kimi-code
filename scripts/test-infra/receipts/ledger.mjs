@@ -106,6 +106,7 @@ export function reconcile(index, queue, receipts, issues = [], unitOS = 'linux')
   const modules = new Map();
   const catalog = new Set(index.e2e.map(r => key(r.os, r.project, r.file, r.id)));
   const missing = new Set();
+  const outside = { A: 0, B: 0, C: 0 };
   const order = receipts.toSorted((a, b) => (a.slot.created ?? 0) - (b.slot.created ?? 0) || a.slot.attempt - b.slot.attempt);
   const record = (map, name, data) => {
     if (!map.has(name)) map.set(name, []);
@@ -122,8 +123,9 @@ export function reconcile(index, queue, receipts, issues = [], unitOS = 'linux')
       const { project, file } = row;
       const root = [platform, runner, project, file];
       if (runner === 'playwright') {
-        if (!catalog.has(key(platform, project, file, row.id)) && row.status !== 'skipped') {
-          missing.add(key(platform, project, file, row.id, stage));
+        if (!catalog.has(key(platform, project, file, row.id))) {
+          if (row.status === 'skipped') outside[stage]++;
+          else missing.add(key(platform, project, file, row.id, stage));
           continue;
         }
         record(log, key(...root, row.id, stage), { run, attempt, source, retry: row.retry, status: valid(row.status) });
@@ -206,7 +208,7 @@ export function reconcile(index, queue, receipts, issues = [], unitOS = 'linux')
     }
   }
   const complete = !empty && !extra && !faults.length && !findings.length && Object.keys(groups).length > 0;
-  return { status: empty ? queue.status : complete ? 'passed' : 'review', canReuse, reuseE2E, reused, extra, unpaired, unitFiles, groups, faults, findings };
+  return { status: empty ? queue.status : complete ? 'passed' : 'review', canReuse, reuseE2E, reused, extra, unpaired, unitFiles, outside, groups, faults, findings };
 }
 
 export function summary(queue, audit) {
@@ -223,6 +225,8 @@ export function summary(queue, audit) {
     'A 为父版，B 为新实现加旧测试，C 为当前套件。首轮计数，重跑另存。缺少 A 用例时按模块单列。',
     '已加载旧单测项目文件 A / B / C 为 ' + [audit.unitFiles.A, audit.unitFiles.B, audit.unitFiles.C].join(' / ')
       + '。缺 A 无法配对 ' + audit.unpaired + ' 项。加载本身不算用例执行通过。', '',
+    '清单以外的 E2E 跳过 A / B / C 为 ' + [audit.outside.A, audit.outside.B, audit.outside.C].join(' / ')
+      + '。同项目清单内的跳过仍是未确认。', '',
     '核对异常 ' + audit.faults.length + '，明细 ' + audit.findings.length + '，B 复用 ' + audit.reused + '。仅作观察。',
   ].join('\n') + '\n';
 }

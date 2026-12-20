@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -117,6 +118,11 @@ await test('keeps cross-project skips separate, including a test file in two Vit
   assert.equal(audit.groups.vitest.retained, 1);
   assert.equal(audit.groups.vitest.inconclusive, 1);
   assert.equal(audit.groups.scenario.B.executed, 2);
+  const extra = receipt('B', 'playwright', [{ ...e2e[0], id: 'different surface', status: 'skipped' }]);
+  const withSkip = reconcile(index, active, [...all(), extra]);
+  assert.equal(withSkip.outside.B, 1);
+  assert.equal(withSkip.groups.scenario.B.executed, 3);
+  assert.equal(withSkip.status, 'passed');
 });
 
 await test('deletion, timeout and blocked imports cannot be replaced by green C or a rerun', () => {
@@ -234,4 +240,23 @@ await test('validates the whole discovered Vitest selection once per partition a
   assert.equal(shardIssues([a, shard(2, 0)]).length, 1);
   assert.equal(shardIssues([a, shard(2, 1, 2)]).length, 2);
   assert.equal(shardIssues([a, shard(2, 1, 1, projects.slice(1))]).length, 1);
+});
+
+await test('a Node file that cannot load still reports its module and no executed cases', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'module-error-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const output = join(dir, 'record.jsonl');
+  const script = join(dir, 'failed.test.mjs');
+  const reporter = join(import.meta.dirname, 'test-infra', 'receipts', 'node.mjs');
+  writeFileSync(script, "import './missing-dependency.mjs';");
+  const env = { ...process.env, TEST_RECEIPT: output, RECEIPT_ROOT: dir, RECEIPT_PROJECT: 'scripts' };
+  delete env.NODE_OPTIONS;
+  delete env.NODE_TEST_CONTEXT;
+  const result = spawnSync(process.execPath, ['--test', '--test-reporter=' + reporter, script], { env });
+  assert.equal(result.status, 1);
+  const [, row, end] = readFileSync(output, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  assert.equal(row.file, 'failed.test.mjs');
+  assert.deepEqual(row.tests, []);
+  assert.equal(row.loadErrors, 1);
+  assert.equal(end.errors, 1);
 });
