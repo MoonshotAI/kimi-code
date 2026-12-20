@@ -1,10 +1,10 @@
 import * as fc from 'fast-check';
 import { expect } from 'vitest';
-import { createFakeModel, held, say, withUsage, type FakeModel } from '@moonshot-ai/testkit/model';
+import { createFakeModel, FakeModelVerificationError, held, say, withUsage, type FakeModel } from '@moonshot-ai/testkit/model';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { InMemoryWireRecordPersistence, MOCK_PROVIDER, testAgent, type TestAgentContext } from '../../../harness';
 import { sequenceSetup } from './grammar';
-import { receipts, recoveryNotes, sampleRecoveryPoints, type RecoveryPoint, type RecoveryTrace } from './recovery';
+import { onlyUndoReminder, receipts, recoveryNotes, recoveryPlanSeed, recoveryProblems, sampleRecoveryPoints, undoReminder, type RecoveryPoint, type RecoveryTrace } from './recovery';
 import { checkSeed, compactionRoleOf, OTHER_MODEL } from './runner';
 
 const operations = ['undo', 'fork', 'steer'] as const;
@@ -39,6 +39,8 @@ async function exercise(point: RecoveryPoint, pressure: boolean, path: RecoveryT
   const agents: TestAgentContext[] = [];
   const steps: string[] = [];
   const failures: unknown[] = [];
+  const reminders = new Map(point.reminders);
+  let knownFailures = 0;
   let mismatch: { expected: string[]; received: string[] } | undefined;
   const branches: Branch[] = [];
   let serial = 0;
@@ -147,6 +149,8 @@ async function exercise(point: RecoveryPoint, pressure: boolean, path: RecoveryT
         if (current.expected.length === 1) await send(current);
         if (path.reopenFirst) await reopen(current);
         const removed = current.expected.pop()!;
+        const reminder = undoReminder(current.model.requests('main').at(-1)!.view.messages, removed);
+        if (reminder) reminders.set(reminder.index, reminder.text);
         expect(await current.agent.rpc.undoHistory({ count: 1 })).toBe(1);
         current.model.expectCacheBreak('undo removes only the latest user input', {
           at: 'history',
@@ -184,6 +188,9 @@ async function exercise(point: RecoveryPoint, pressure: boolean, path: RecoveryT
         m.verify();
       } catch (error) {
         failures.push(error);
+        if (error instanceof FakeModelVerificationError && onlyUndoReminder(reminders, error.problems, m.requests())) {
+          knownFailures++;
+        }
       }
       try {
         await m.close();
@@ -193,7 +200,10 @@ async function exercise(point: RecoveryPoint, pressure: boolean, path: RecoveryT
     }
   }
   const { seed, index, kind, pending } = point;
-  const run: RecoveryTrace = { seed, index, kind, pending, pressure, path, steps, mismatch, failures: failures.length };
+  const run: RecoveryTrace = {
+    seed, index, kind, pending, pressure, path, steps, mismatch, failures: failures.length,
+    ...(knownFailures > 0 && knownFailures === failures.length ? { knownReminderOnly: true } : {}),
+  };
   return { run, failures };
 }
 
@@ -212,14 +222,11 @@ export async function checkRecoverySequences(maxCommands: number): Promise<numbe
     throw new Error('Recovery exploration requires an integer seed and a positive count');
   }
   const points: RecoveryPoint[] = [];
-  const setup = sequenceSetup(
-    maxCommands,
-    ['kimi'],
-    process.env['RANDOM_SEQUENCES_RECOVERY_NIGHTLY'] === '1' ? 'nightly' : 'pr',
-  );
+  const nightly = process.env['RANDOM_SEQUENCES_RECOVERY_NIGHTLY'] === '1';
+  const setup = sequenceSetup(maxCommands, ['kimi'], nightly ? 'nightly' : 'pr');
   for (let seed = first; seed < first + count; seed++) {
-    const base = await checkSeed(seed, setup, { endOnFailure: true }, (history) =>
-      sampleRecoveryPoints(points, seed, history),
+    const base = await checkSeed(seed, setup, { endOnFailure: true }, (history, reminders) =>
+      sampleRecoveryPoints(points, seed, history, reminders),
     );
     if (base.details.failed)
       throw new Error('Source sequence failed at seed ' + seed, { cause: base.details.errorInstance });
@@ -228,6 +235,7 @@ export async function checkRecoverySequences(maxCommands: number): Promise<numbe
     points,
     pressure,
     pressure || process.env['RANDOM_SEQUENCES_RECOVERY_START'] !== undefined,
+    nightly,
   );
   if (result.errors.length)
     throw new AggregateError(result.errors, result.errors.map((error) => error.message).join('\n'));
@@ -235,11 +243,11 @@ export async function checkRecoverySequences(maxCommands: number): Promise<numbe
   return points.length;
 }
 
-async function replayPoints(points: readonly RecoveryPoint[], pressure: boolean, trace: boolean) {
+async function replayPoints(points: readonly RecoveryPoint[], pressure: boolean, trace: boolean, nightly: boolean) {
   const errors: Error[] = [];
   const traces: RecoveryTrace[] = [];
   for (const point of points) {
-    for (const path of plans(point.seed * 1000 + point.index)) {
+    for (const path of plans(nightly ? recoveryPlanSeed(point) : point.seed * 1000 + point.index)) {
       for (const compact of pressure ? [false, true] : [false]) {
         const { run, failures } = await exercise(point, compact, path);
         traces.push(run);
@@ -252,10 +260,8 @@ async function replayPoints(points: readonly RecoveryPoint[], pressure: boolean,
   return { errors, traces };
 }
 
-// Preserve the original nightly verdict and shrink/replay path. Additional
-// recovery observations go to the job summary; the focused replay fails hard.
-export async function reportRecoveryPoints(points: readonly RecoveryPoint[], testFile: string, resultsDir?: string): Promise<string[]> {
-  const { errors, traces } = await replayPoints(points, true, true);
+export async function reportRecoveryPoints(points: readonly RecoveryPoint[], testFile: string, resultsDir?: string) {
+  const { errors, traces } = await replayPoints(points, true, true, true);
   for (const error of errors) console.error(error.message);
-  return recoveryNotes(traces, testFile, resultsDir);
+  return { notes: recoveryNotes(traces, testFile, resultsDir), errors: recoveryProblems(traces) };
 }
