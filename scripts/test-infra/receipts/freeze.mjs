@@ -1,9 +1,24 @@
 import { execFileSync } from 'node:child_process';
-import { realpathSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 
 import { changes } from './changes.mjs';
 import { digest, git, read, sha } from './inventory.mjs';
+
+export function expectedTree(queue, stage) {
+  if (stage === 'A' || !queue.freeze.length) return git('rev-parse', (stage === 'A' ? queue.base : queue.checkout) + '^{tree}').trim();
+  const dir = mkdtempSync(join(tmpdir(), 'old-test-index-'));
+  const env = { ...process.env, GIT_INDEX_FILE: join(dir, 'index') };
+  const run = (args, input) => execFileSync('git', ['--literal-pathspecs', ...args], { env, input, encoding: 'utf8' }).trim();
+  try {
+    run(['read-tree', queue.checkout]);
+    run(['restore', '--staged', '--source=' + queue.base, '--pathspec-from-file=-', '--pathspec-file-nul'], queue.freeze.join('\0') + '\0');
+    return run(['write-tree']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 export function checkoutStage(queue, stage, sandbox) {
   const { digest: signature, ...body } = queue;

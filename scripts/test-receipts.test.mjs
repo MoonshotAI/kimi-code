@@ -9,7 +9,7 @@ import { accept, census, jobName, prior, unitLogs } from './test-infra/receipts/
 import { orderedRuns, partition, testList } from './test-infra/receipts/e2e.mjs';
 import { batches } from './test-infra/receipts/execute.mjs';
 import { readE2E, readLog, reconcile, shardIssues } from './test-infra/receipts/ledger.mjs';
-import { outstanding, workers, workflowGaps } from './test-infra/receipts/observe.mjs';
+import { checkWorker, outstanding, workers, workflowGaps } from './test-infra/receipts/observe.mjs';
 
 import { fixtureChains, imports } from './test-infra/receipts/changes.mjs';
 import { digest, verify } from './test-infra/receipts/inventory.mjs';
@@ -194,7 +194,8 @@ await test('requires both the PR head and the checkout behind native Playwright 
     reports: [{ platform: 'linux', source: slot.source, projects: ['web'], shard: { current: 1, total: 2 } }] };
   const result = { schema: 2, runId: '123', attempt: 1, commit: event.head, platform: 'linux', shardSource: slot.source, status: 'passed',
     repeatEach: 1, shard: { current: 1, total: 2 }, cases: [{ projectName: 'web', repeat: 0, title: 't', file: target, status: 'passed' }] };
-  assert.equal(readE2E(result, catalog, slot).entries.length, 1);
+  assert.equal(readE2E(result, catalog, slot, catalog.reports[0]).entries.length, 1);
+  assert.throws(() => readE2E(result, catalog, slot, { ...catalog.reports[0], projects: ['desktop'] }));
   assert.throws(() => readE2E(result, { ...catalog, checkout: base }, slot));
   assert.throws(() => readE2E({ ...result, shard: { current: 2, total: 2 } }, catalog, slot));
   assert.throws(() => readE2E({ ...result, attempt: 2 }, catalog, slot));
@@ -303,4 +304,77 @@ await test('an entirely skipped suite remains distinct from a missing or blocked
   assert.equal(audit.groups.vitest.B.skipped, 1);
   assert.equal(audit.groups.vitest.inconclusive, 1);
   assert.equal(audit.status, 'review');
+});
+
+await test('an earlier load failure remains visible when a later attempt runs the cases', () => {
+  const records = all();
+  const blocked = { project: projects[0], file, tests: [], loadErrors: 1 };
+  records[4].entries[0] = blocked;
+  records.push(receipt('B', 'vitest', [moduleRow(projects[0], 'passed')], 'linux', 2));
+  const report = reconcile(index, active, records);
+  assert.equal(report.groups.vitest.B.blocked, 1);
+  assert.equal(report.findings[0].BLast, 'passed');
+  assert.equal(report.unitFiles.B, 1);
+  assert.equal(report.priority.vitest.first.executed, 1);
+  assert.equal(report.groups.vitest.retained, 1);
+});
+
+await test('one malformed entry does not erase its peers or turn an interrupted first attempt green', () => {
+  const slot = { ...normal('B')[0].slot, tree: 'digest' };
+  const lines = [{ ...slot, schema: 1 }, { expected: [null] }, moduleRow('cli', 'passed'),
+    { project: 'cli', file, tests: [null] }, { project: 'cli', file, tests: [['case', 'passed']] }, { ended: 5, modules: 2 }];
+  const result = readLog(lines.map(row => JSON.stringify(row)).join('\n'), slot);
+  assert.equal(result.entries.length, 1);
+  assert.ok(result.issues.includes('corrupt'));
+  const docs = all();
+  const worker = { ...docs[6].slot, tree: 'digest' };
+  const interrupted = [{ ...worker, schema: 1 }, { expected: [e2e[1]] }];
+  docs[6] = readLog(interrupted.map(r => JSON.stringify(r)).join('\n'), worker);
+  docs.push(receipt('B', 'playwright', [{ ...e2e[1], status: 'passed' }], 'win32', 2));
+  const report = reconcile(index, active, docs);
+  assert.equal(report.findings[0].B, 'missing');
+  assert.equal(report.findings[0].BLast, 'passed');
+  assert.equal(report.groups.scenario.retained, 2);
+  assert.equal(report.status, 'review');
+});
+
+await test('separates later failures of old cases from the first group and retains their system', () => {
+  const docs = all();
+  docs[6].entries[0].status = 'failed';
+  docs[10].entries[0].status = 'failed';
+  const report = reconcile(index, queue(['apps/desktop/src/main/file.ts']), docs);
+  assert.equal(report.priority.scenario.lateFailures, 1);
+  assert.equal(report.priority.scenario.lateCurrent, 1);
+  assert.equal(report.findings[0].key[0], 'win32');
+  assert.equal(report.priority.scenario.rest.executed, 3);
+});
+
+await test('only admits a complete command list from its own worker and independently predicted tree', () => {
+  const task = { stage: 'B', shard: '2/4', ref: event.checkout };
+  const trees = { B: 'expected' };
+  const stamp = { stage: 'B', commit: task.ref, inventory: active.inventory, plan: active.digest, tree: trees.B };
+  const command = { source: 'B-first-vitest-2', code: 1, timedOut: false, started: 100, ended: 123 };
+  assert.doesNotThrow(() => checkWorker(task, active, trees, stamp, [command]));
+  assert.throws(() => checkWorker(task, active, trees, { ...stamp, tree: 'wrong' }, [command]));
+  assert.throws(() => checkWorker(task, active, trees, stamp, [command, command]));
+  assert.throws(() => checkWorker(task, active, trees, stamp, []));
+  assert.throws(() => checkWorker(task, active, trees, stamp, [{ ...command, source: 'B-first-vitest-1' }]));
+  assert.throws(() => checkWorker(task, active, trees, stamp, [{ ...command, source: 'B-first-scripts-2' }]));
+  const e2e = { stage: 'B', ref: task.ref, source: 'e2e-results-web-2' };
+  assert.doesNotThrow(() => checkWorker(e2e, active, trees, stamp, [{ ...command, source: 'B-e2e-results-web-2-fallback' }]));
+  assert.throws(() => checkWorker(e2e, active, trees, stamp, [{ ...command, source: 'B-e2e-results-web-3-first' }]));
+});
+
+await test('a unique title moved in C is a clue only and duplicate titles are never promoted', () => {
+  const docs = all();
+  docs[8].entries[0].tests[0][2] = 22;
+  const shifted = reconcile(index, active, docs);
+  assert.equal(shifted.groups.vitest.C.missing, 1);
+  assert.equal(shifted.candidates, 1);
+  assert.equal(shifted.status, 'review');
+  assert.equal(JSON.parse(shifted.findings[0].currentTitleCandidate)[1], 22);
+  docs[8].entries[0].tests.push(['case', 'passed', 30, 0, 0]);
+  assert.equal(reconcile(index, active, docs).candidates, 0);
+  docs[8].entries[0].tests[1][2] = 22;
+  assert.equal(reconcile(index, active, docs).candidates, 0);
 });

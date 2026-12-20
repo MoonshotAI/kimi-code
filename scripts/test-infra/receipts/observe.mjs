@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 
 import { collect, inspectRun, listRuns, parentIndex, query, recent } from './actions.mjs';
 import { revisions } from './changes.mjs';
+import { expectedTree } from './freeze.mjs';
 import { git, read } from './inventory.mjs';
 import { readLog, reconcile, summary } from './ledger.mjs';
 import { prepare } from './queue.mjs';
@@ -30,7 +31,8 @@ export function outstanding(index, queue, audit, receipts) {
   for (const stage of ['A', 'B']) {
     const seen = new Set();
     const modules = new Set();
-    for (const { slot, entries } of receipts) {
+    for (const { slot, entries, issues } of receipts) {
+      if (issues?.length) continue;
       if (slot.stage !== stage && !(stage === 'B' && slot.stage === 'C' && (audit.canReuse || (audit.reuseE2E && slot.runner === 'playwright')))) continue;
       for (const r of entries) {
         if (slot.runner === 'playwright') {
@@ -42,6 +44,11 @@ export function outstanding(index, queue, audit, receipts) {
       && f.key[4] !== null && !['passed','failed'].includes(f[stage])).map(f => key(f.key[2], f.key[3])));
     const units = queue.units.filter(u => !modules.has(key(u.project, u.file)) || retry.has(key(u.project, u.file)));
     const missing = new Set(index.e2e.filter(r => !seen.has(key(r.os, r.project, r.file, r.id))).map(r => key(r.os, r.project)));
+    for (const finding of audit.findings) {
+      if (finding.key[1] === 'playwright' && !['passed', 'failed'].includes(finding[stage])) {
+        missing.add(key(finding.key[0], finding.key[2]));
+      }
+    }
     const reports = index.reports.filter(r => r.projects.some(p => missing.has(key(r.platform, p))));
     if (units.length || reports.length) result.push({ stage, units, reports });
   }
@@ -130,6 +137,7 @@ function observe(event, dir) {
   if (!audit.reuseE2E) delete builds.B;
   const todo = outstanding(index, queue, audit, receipts);
   const matrix = workers(todo, event, builds);
+  matrix.trees = Object.fromEntries(todo.map(({ stage }) => [stage, expectedTree(queue, stage)]));
   save(join(dir, 'queue.json'), queue);
   for (const item of todo) save(join(dir, 'units-' + item.stage + '.json'), { units: item.units });
   save(join(dir, 'receipts.json'), { receipts, faults });
@@ -142,26 +150,55 @@ function observe(event, dir) {
   save(join(dir, 'runs.json'), runs.map(({ artifacts, ...w }) => ({ ...w, artifacts: artifacts.map(a => a.id) })));
 }
 
+export function checkWorker(task, queue, trees, stamp, commands) {
+  if (!['A', 'B'].includes(task.stage) || task.ref !== (task.stage === 'A' ? queue.base : queue.checkout)
+      || stamp.plan !== queue.digest || stamp.inventory !== queue.inventory || stamp.stage !== task.stage
+      || stamp.commit !== task.ref || !stamp.tree || stamp.tree !== trees[task.stage]) throw new Error('Unbound frozen worker');
+  const valid = new Set();
+  if (task.shard) {
+    const part = task.shard.split('/')[0];
+    for (const name of ['first', 'rest']) {
+      for (const kind of part === '1' ? ['vitest', 'built', 'scripts', 'pi-tui'] : ['vitest']) {
+        valid.add([task.stage, name, kind, part].join('-'));
+      }
+    }
+  } else {
+    for (const name of ['first', 'rest', 'fallback']) valid.add([task.stage, task.source, name].join('-'));
+  }
+  for (const row of commands) {
+    if (!valid.delete(row.source) || !Number.isInteger(row.code) || typeof row.timedOut !== 'boolean'
+       || !Number.isSafeInteger(row.started) || !Number.isSafeInteger(row.ended) || row.ended < row.started) {
+      throw new Error('Unexpected or repeated command');
+    }
+  }
+  if (!commands.length) throw new Error('Missing commands');
+}
+
 export function combine(dir, raw) {
   const index = read(join(dir, 'parent.json'));
   const queue = read(join(dir, 'queue.json'));
   const { receipts, faults } = read(join(dir, 'receipts.json'));
-  const { tests } = read(join(dir, 'work.json'));
+  const { tests, trees } = read(join(dir, 'work.json'));
   for (const task of tests) {
     const path = join(raw, 'frozen-' + task.stage + '-' + task.source);
     try {
       const stamp = read(join(path, 'stamp.json'));
-      if (stamp.plan !== queue.digest || stamp.stage !== task.stage || stamp.commit !== task.ref) throw new Error('Wrong plan');
       const commands = readFileSync(join(path, 'commands.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
-      for (const row of commands) if (row.timedOut || row.code) faults.push(row.source + (row.timedOut ? ':timeout' : ':exit'));
-      for (const file of readdirSync(path).filter(p => p !== 'commands.jsonl' && p.endsWith('.jsonl'))) {
-        const source = file.slice(0, -6);
+      checkWorker(task, queue, trees, stamp, commands);
+      const files = readdirSync(path).filter(p => p !== 'commands.jsonl' && p.endsWith('.jsonl'));
+      if (files.some(file => !commands.some(c => file === c.source + '.jsonl'))) faults.push(task.source + ':extra-log');
+      for (const { source, timedOut, code } of commands) {
+        if (timedOut || code) faults.push(source + (timedOut ? ':timeout' : ':exit'));
         const platform = Object.keys(hosts).find(os => hosts[os] === task.runner);
         const runner = task.shard ? /-(scripts|pi-tui)-/.test(source) ? 'node' : 'vitest' : 'playwright';
-        receipts.push(readLog(readFileSync(join(path, file), 'utf8'), {
-          stage: task.stage, commit: task.ref, tree: stamp.tree, source, runner, platform,
-          run: process.env.GITHUB_RUN_ID, attempt: Number(process.env.GITHUB_RUN_ATTEMPT), created: Date.now(),
-        }));
+        try {
+          receipts.push(readLog(readFileSync(join(path, source + '.jsonl'), 'utf8'), {
+            stage: task.stage, commit: task.ref, tree: stamp.tree, source, runner, platform,
+            run: process.env.GITHUB_RUN_ID, attempt: Number(process.env.GITHUB_RUN_ATTEMPT), created: Date.now(),
+          }));
+        } catch {
+          faults.push(source + ':missing-or-corrupt');
+        }
       }
     } catch {
       faults.push(task.stage + '/' + task.source + ':missing-or-corrupt');

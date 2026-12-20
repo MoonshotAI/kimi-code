@@ -5,6 +5,12 @@ const known = new Set(['passed', 'failed', 'timedOut', 'skipped', 'interrupted',
 const valid = status => known.has(status) ? status : 'unknown';
 const passed = status => status === 'passed';
 const ran = status => status === 'passed' || status === 'failed';
+const text = value => typeof value === 'string' && value.length > 0;
+const position = value => Number.isSafeInteger(value) && value >= 0;
+const scene = item => text(item?.project) && text(item.file) && text(item.id);
+const moduleCase = item => Array.isArray(item) && item.length === 5 && text(item[0]) && text(item[1])
+  && item.slice(2).every(position);
+const moduleSpec = item => Array.isArray(item) && item.length === 2 && item.every(text);
 const counts = () => ({ expected: 0, executed: 0, passed: 0, failed: 0 });
 const increment = (target, state) => {
   target.expected++;
@@ -12,8 +18,8 @@ const increment = (target, state) => {
   target[state] = (target[state] ?? 0) + 1;
 };
 
-export function readLog(text, slot) {
-  const lines = text.trimEnd().split('\n');
+export function readLog(contents, slot) {
+  const lines = contents.trimEnd().split('\n');
   const meta = JSON.parse(lines.shift());
   for (const field of ['run', 'attempt', 'source', 'platform', 'stage', 'commit', 'tree', 'runner']) {
     if (!slot[field] || meta[field] !== slot[field]) throw new Error('Receipt mismatch: ' + field);
@@ -27,9 +33,12 @@ export function readLog(text, slot) {
     try {
       const row = JSON.parse(line);
       if (finished) throw new Error('trailing records');
-      if (row.ended) finished = row;
-      else if (Array.isArray(row.expected) && !expected) expected = row.expected;
-      else if (row.project && row.file) entries.push(row);
+      if (row.ended && position(row.ended)) finished = row;
+      else if (Array.isArray(row.expected) && !expected && row.expected.every(slot.runner === 'playwright' ? scene : moduleSpec)) {
+        expected = row.expected;
+      } else if (slot.runner === 'playwright' && scene(row) && row.repeat === 0 && position(row.retry) && text(row.status)) entries.push(row);
+      else if (slot.runner !== 'playwright' && text(row.project) && text(row.file)
+          && Array.isArray(row.tests) && row.tests.every(moduleCase)) entries.push(row);
       else throw new Error('unknown record');
     } catch {
       issues.push('corrupt');
@@ -45,7 +54,11 @@ export function readLog(text, slot) {
   if (slot.runner === 'playwright') {
     const identity = r => key(r.project, r.file, r.id);
     const results = entries.filter(r => !r.retry).map(identity).toSorted();
-    if (!expected || digest(expected.map(identity).toSorted()) !== digest(results)) issues.push('incomplete-cases');
+    if (!expected || digest(expected.map(identity).toSorted()) !== digest(results)) {
+      issues.push('incomplete-cases');
+      const seen = new Set(results);
+      receipt.absent = expected?.filter(r => !seen.has(identity(r))) ?? [];
+    }
   }
   return receipt;
 }
@@ -70,12 +83,15 @@ export function shardIssues(receipts) {
   return faults;
 }
 
-export function readE2E(result, catalog, slot) {
+export function readE2E(result, catalog, slot, parent) {
   if (result.schema !== 2 || result.repeatEach !== 1 || result.commit !== slot.head || result.runId !== slot.run
       || result.attempt !== slot.attempt || result.shardSource !== slot.source || result.platform !== slot.platform
       || catalog.checkout !== slot.commit || catalog.runId !== slot.run || catalog.commit !== slot.head
       || catalog.attempt !== slot.attempt) throw new Error('Stale E2E receipt');
   const report = catalog.reports.find(r => r.source === slot.source && r.platform === slot.platform);
+  if (parent && (!report || digest(report.projects.toSorted()) !== digest(parent.projects.toSorted())
+      || (report.shard?.current ?? null) !== (parent.shard?.current ?? null)
+      || (report.shard?.total ?? null) !== (parent.shard?.total ?? null))) throw new Error('E2E matrix changed');
   if (!report || (report.shard?.current ?? null) !== (result.shard?.current ?? null)
       || (report.shard?.total ?? null) !== (result.shard?.total ?? null)) throw new Error('Wrong E2E shard');
   const entries = result.cases.map(c => {
@@ -96,6 +112,35 @@ export function attempts(items) {
   return { first: states[0], last: states.at(-1) };
 }
 
+function withModuleStates(items, modules) {
+  if (!modules?.size) return items;
+  const byRun = new Map();
+  for (const row of items ?? []) {
+    const id = key(row.run, row.attempt);
+    if (!byRun.has(id)) byRun.set(id, []);
+    byRun.get(id).push(row);
+  }
+  return [...modules].flatMap(([id, row]) => byRun.get(id) ?? [{ ...row, status: row.status === 'loaded' ? 'missing' : row.status }]);
+}
+
+function sameTitleCandidates(ids) {
+  const unique = { A: new Map(), C: new Map() };
+  for (const [id, stages] of ids ?? []) {
+    const [title] = JSON.parse(id);
+    for (const stage of ['A', 'C']) {
+      if (!stages.has(stage)) continue;
+      const keys = unique[stage];
+      keys.set(title, keys.has(title) ? null : id);
+    }
+  }
+  const result = new Map();
+  for (const [title, old] of unique.A) {
+    const current = unique.C.get(title);
+    if (old && current && old !== current) result.set(old, current);
+  }
+  return result;
+}
+
 export function reconcile(index, queue, receipts, issues = [], unitOS = 'linux') {
   verify(index, queue.base);
   const { digest: claim, ...body } = queue;
@@ -112,13 +157,16 @@ export function reconcile(index, queue, receipts, issues = [], unitOS = 'linux')
     if (!map.has(name)) map.set(name, []);
     map.get(name).push(data);
   };
-  for (const { slot, entries, issues: anomalies } of order) {
+  for (const { slot, entries, issues: anomalies, absent = [] } of order) {
     const { runner, stage, platform, run, attempt, source } = slot;
     if (!['A', 'B', 'C'].includes(stage) || slot.commit !== (stage === 'A' ? queue.base : queue.checkout)) {
       faults.push('wrong-revision');
       continue;
     }
     for (const issue of anomalies) faults.push(source + ':' + issue);
+    for (const { project, file, id } of absent) {
+      record(log, key(platform, runner, project, file, id, stage), { run, attempt, source, status: 'missing' });
+    }
     for (const row of entries) {
       const { project, file } = row;
       const root = [platform, runner, project, file];
@@ -133,7 +181,12 @@ export function reconcile(index, queue, receipts, issues = [], unitOS = 'linux')
       }
       if (!['vitest', 'node'].includes(runner) || !Array.isArray(row.tests)) throw new Error('Unknown module');
       const state = row.suiteSkipped ? 'skipped' : row.loadErrors || !row.tests.length ? 'blocked' : 'loaded';
-      record(loaded, key(...root, stage), { run, attempt, source, status: state });
+      const tag = key(...root, stage);
+      if (!loaded.has(tag)) loaded.set(tag, new Map());
+      const history = loaded.get(tag);
+      const id = key(run, attempt);
+      const previous = history.get(id);
+      if (!previous || state === 'blocked' || previous.status === 'skipped') history.set(id, { run, attempt, source, status: state });
       if (!modules.has(key(...root))) modules.set(key(...root), new Map());
       const ids = modules.get(key(...root));
       for (const [hash, status, line, column, retry] of row.tests) {
@@ -149,12 +202,14 @@ export function reconcile(index, queue, receipts, issues = [], unitOS = 'linux')
   const reuseE2E = !queue.environment.length && queue.freeze.every(file => !file.startsWith('tests/e2e/')
     && /^(?:packages|apps)\/[^/]+\/tests?\/.*\.test\.[cm]?[jt]sx?$/.test(file));
   const groups = {};
+  const priority = {};
   const findings = [];
   let reused = 0;
+  let candidates = 0;
   let extra = missing.size;
   let unpaired = 0;
   const unitFiles = { A: 0, B: 0, C: 0 };
-  function compare(root, id, kind, tier) {
+  function compare(root, id, kind, tier, candidate) {
     const group = groups[kind] ??= { A: counts(), B: counts(), C: counts(), oldPassed: 0, retained: 0, broken: 0, inconclusive: 0 };
     const item = { key: [...root, id], tier };
     for (const stage of ['A', 'B', 'C']) {
@@ -168,21 +223,30 @@ export function reconcile(index, queue, receipts, issues = [], unitOS = 'linux')
           item.reused = true;
         }
       }
-      const result = attempts(list);
-      if (!list && module?.length) {
-        const blocked = module.some(row => row.status === 'blocked');
-        const skipped = module.every(row => row.status === 'skipped');
-        if (blocked || skipped) result.first = result.last = blocked ? 'blocked' : 'skipped';
-      }
+      const result = attempts(withModuleStates(list, module));
       item[stage] = result.first;
       if (result.first !== result.last) item[stage + 'Last'] = result.last;
       increment(group[stage], result.first);
+    }
+    if (candidate && passed(item.A) && item.C === 'missing') {
+      const match = attempts(withModuleStates(log.get(key(...root, candidate, 'C')), loaded.get(key(...root, 'C'))));
+      if (match.first === 'passed' && match.last === 'passed') {
+        item.currentTitleCandidate = candidate;
+        candidates++;
+      }
     }
     if (passed(item.A)) {
       group.oldPassed++;
       if (passed(item.B)) group.retained++;
       else if (item.B === 'failed') group.broken++;
       else group.inconclusive++;
+    }
+    if (id !== null) {
+      const band = priority[kind] ??= { first: counts(), rest: counts(), lateFailures: 0, lateCurrent: 0 };
+      const early = tier < 2;
+      increment(early ? band.first : band.rest, item.B);
+      if (!early && passed(item.A) && item.B === 'failed') band.lateFailures++;
+      if (!early && item.C === 'failed') band.lateCurrent++;
     }
     if (!passed(item.A) || !passed(item.B) || !passed(item.C) || item.ALast || item.BLast || item.CLast) findings.push(item);
   }
@@ -195,10 +259,11 @@ export function reconcile(index, queue, receipts, issues = [], unitOS = 'linux')
     for (const { project, runner, file } of index.units) {
       const root = [unitOS, runner, project, file];
       const ids = modules.get(key(...root));
+      const hints = sameTitleCandidates(ids);
       const oldIds = [...(ids ?? [])].filter(([, stages]) => stages.has('A'));
       if (oldIds.length) extra += ids.size - oldIds.length;
       else unpaired += ids?.size ?? 0;
-      const loadedOn = stage => loaded.get(key(...root, stage))?.some(row => row.status === 'loaded');
+      const loadedOn = stage => loaded.get(key(...root, stage))?.values().next().value?.status === 'loaded';
       if (loadedOn('A')) unitFiles.A++;
       if (loadedOn('B') || (canReuse && loadedOn('C'))) unitFiles.B++;
       if (loadedOn('C')) unitFiles.C++;
@@ -207,15 +272,19 @@ export function reconcile(index, queue, receipts, issues = [], unitOS = 'linux')
       for (const [id] of oldIds) {
         const rows = log.get(key(...root, id, 'A'));
         const multiplicity = rows.filter(r => r.run === rows[0].run && r.attempt === rows[0].attempt).length;
-        for (let i = 0; i < multiplicity; i++) compare(root, id, runner, tier);
+        for (let i = 0; i < multiplicity; i++) compare(root, id, runner, tier, hints.get(id));
       }
     }
   }
   const complete = !empty && !extra && !faults.length && !findings.length && Object.keys(groups).length > 0;
-  return { status: empty ? queue.status : complete ? 'passed' : 'review', canReuse, reuseE2E, reused, extra, unpaired, unitFiles, outside, groups, faults, findings };
+  return { status: empty ? queue.status : complete ? 'passed' : 'review', canReuse, reuseE2E, reused, extra, candidates, unpaired, unitFiles, outside, groups, priority, faults, findings };
 }
 
 export function summary(queue, audit) {
+  const order = Object.entries(audit.priority).map(([kind, row]) => {
+    const ranOf = part => part.executed + ' / ' + part.expected;
+    return '| ' + [kind, ranOf(row.first), ranOf(row.rest), row.lateFailures, row.lateCurrent].join(' | ') + ' |';
+  });
   const table = Object.entries(audit.groups).map(([kind, g]) => {
     const fmt = r => [r.passed, r.failed, r.expected - r.executed].join(' / ');
     return '| ' + [kind, fmt(g.A), fmt(g.B), fmt(g.C), g.retained + ' / ' + g.oldPassed, g.inconclusive].join(' | ') + ' |';
@@ -229,8 +298,13 @@ export function summary(queue, audit) {
     'A 为父版，B 为新实现加旧测试，C 为当前套件。首轮计数，重跑另存。缺少 A 用例时按模块单列。',
     '已加载旧单测项目文件 A / B / C 为 ' + [audit.unitFiles.A, audit.unitFiles.B, audit.unitFiles.C].join(' / ')
       + '。缺 A 无法配对 ' + audit.unpaired + ' 项。加载本身不算用例执行通过。', '',
+    '| 可核对身份 | B 首批执行 / 应有 | B 后续执行 / 应有 | 首批外 A 通过而 B 失败 | 首批外 C 失败 |',
+    '|---|---|---|---|---|', ...order, '',
+    '单测用例分母来自 A，E2E 分母来自父版目录。没有回执的部分不能推断是否漏掉失败。旧测试通过不能证明还会拦住原缺陷。', '',
+    'C 中另有 ' + audit.candidates + ' 个原位置缺失但同文件唯一同名的通过项。仅作核对线索，不能替代原断言。', '',
     '清单以外的 E2E 跳过 A / B / C 为 ' + [audit.outside.A, audit.outside.B, audit.outside.C].join(' / ')
       + '。同项目清单内的跳过仍是未确认。', '',
-    '核对异常 ' + audit.faults.length + '，明细 ' + audit.findings.length + '，B 复用 ' + audit.reused + '。仅作观察。',
+    '核对异常 ' + audit.faults.length + '，明细 ' + audit.findings.length + '，未对齐项 ' + audit.extra
+      + '，B 复用 ' + audit.reused + '。参阅工件中的 queue.json 与 audit.json。仅作观察。',
   ].join('\n') + '\n';
 }

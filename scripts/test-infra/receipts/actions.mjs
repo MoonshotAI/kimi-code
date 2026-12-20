@@ -154,7 +154,7 @@ export function collect(w, context, faults) {
       } else if (stage === 'C' && a.name.startsWith('e2e-results-')) {
         catalog ??= JSON.parse(download(w.artifacts.find(item => item.name === 'e2e-catalog')));
         const data = JSON.parse(download(a));
-        receipts.push(accept(w, readE2E(data, catalog, { ...slot, attempt: data.attempt }), jobName(null, report), a));
+        receipts.push(accept(w, readE2E(data, catalog, { ...slot, attempt: data.attempt }, report), jobName(null, report), a));
       }
     } catch {
       faults.push(w.id + ':unreadable-' + a.id);
