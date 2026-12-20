@@ -34,6 +34,7 @@ export interface Session {
   updatedAt?: string;
   lastPrompt?: string;
   workspaceId?: string;
+  projectId?: string;
   workspaceName?: string;
   hostId?: string;
   pinned?: boolean;
@@ -184,7 +185,14 @@ export interface TurnCompactionError {
   requestId?: string;
 }
 
-export type TurnRole = 'user' | 'assistant' | 'compaction' | 'cron' | 'goal';
+export type TurnRole = 'user' | 'assistant' | 'compaction' | 'cron' | 'goal' | 'project_message';
+
+export interface ProjectMessageTurnData {
+  fromAgentId: string;
+  fromLabel?: string;
+  summary?: string;
+  delivery?: 'turn' | 'steer';
+}
 
 export interface FilePreviewRequest {
   path: string;
@@ -284,6 +292,7 @@ export interface ChatTurn {
   skillActivations?: { name: string; path?: string; args?: string }[];
   pluginCommand?: { pluginId: string; commandName: string; args?: string };
   cron?: CronTurnData;
+  projectMessage?: ProjectMessageTurnData;
   goalContinuation?: boolean;
   contextBefore?: readonly ContextCue[];
   contextAfter?: readonly ContextCue[];

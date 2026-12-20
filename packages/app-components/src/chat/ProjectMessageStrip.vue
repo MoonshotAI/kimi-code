@@ -1,0 +1,216 @@
+<script setup lang="ts">
+import { computed, inject, ref } from 'vue';
+import { useI18n } from 'vue-i18n';
+import { Icon } from '@moonshot-ai/app-ui';
+import { Markdown } from '@moonshot-ai/app-markdown';
+import { OpenThreadLinkKey } from '@moonshot-ai/app-core/contracts';
+import type { ProjectMessageTurnData } from '@moonshot-ai/app-core/client/types';
+import { projectsStore, sessionsStore } from '@moonshot-ai/app-client/stores';
+import MessageTime from './MessageTime.vue';
+
+const props = defineProps<{
+  text: string;
+  message?: ProjectMessageTurnData;
+  turnId?: string;
+  createdAt?: string;
+}>();
+
+const { t } = useI18n();
+const resolveOpenThreadLink = inject(OpenThreadLinkKey, undefined);
+
+const expanded = ref(false);
+
+const fromAgentId = computed(() => props.message?.fromAgentId ?? '');
+const isFromCoordinator = computed(() => fromAgentId.value === 'main' || fromAgentId.value === '');
+
+const resolvedThreadTitle = computed(() => {
+  if (isFromCoordinator.value) return '';
+  const sid = sessionsStore().activeSessionId ?? undefined;
+  const found = projectsStore().threadsFor(sid).find((th) => th.id === fromAgentId.value);
+  return found?.title ?? props.message?.fromLabel ?? fromAgentId.value;
+});
+
+const senderLabel = computed(() =>
+  isFromCoordinator.value
+    ? t('projects.messages.fromCoordinator')
+    : t('projects.messages.fromThread', { name: resolvedThreadTitle.value }),
+);
+
+const canOpenSender = computed(
+  () => !isFromCoordinator.value && resolveOpenThreadLink?.() !== undefined,
+);
+
+const isSteer = computed(() => props.message?.delivery === 'steer');
+
+const bodyText = computed(() => {
+  const raw = props.text ?? '';
+  const stripped = raw.replace(/^\[(?:Message|Steer)\s+from[^\]]*\]\s*/i, '');
+  return stripped.trim();
+});
+
+const summaryText = computed(() => {
+  if (props.message?.summary && props.message.summary.trim().length > 0) {
+    return props.message.summary.trim();
+  }
+  const firstLine = bodyText.value.split('\n').find((line) => line.trim().length > 0) ?? '';
+  return firstLine.replace(/^#+\s*/, '').trim();
+});
+
+function openSender(): void {
+  if (!canOpenSender.value) return;
+  resolveOpenThreadLink?.()?.(fromAgentId.value);
+}
+</script>
+
+<template>
+  <div
+    class="pms-strip"
+    :class="{ open: expanded, 'turn-anchor': !!turnId }"
+    :data-turn-id="turnId"
+    role="note"
+  >
+    <div
+      class="pms-head"
+      role="button"
+      tabindex="0"
+      :aria-expanded="expanded"
+      @click="expanded = !expanded"
+      @keydown.enter.prevent="expanded = !expanded"
+      @keydown.space.prevent="expanded = !expanded"
+    >
+      <span class="pms-icon" aria-hidden="true">
+        <Icon :name="isFromCoordinator ? 'message' : 'side-chat'" size="sm" />
+      </span>
+      <button
+        v-if="canOpenSender"
+        type="button"
+        class="pms-sender pms-sender-link"
+        @click.stop="openSender"
+      >
+        {{ senderLabel }}
+      </button>
+      <span v-else class="pms-sender">{{ senderLabel }}</span>
+      <span v-if="isSteer" class="pms-steer">{{ t('projects.messages.steerBadge') }}</span>
+      <span v-if="summaryText" class="pms-summary">{{ summaryText }}</span>
+      <span class="pms-tail">
+        <MessageTime v-if="createdAt" :time="createdAt" class="pms-time" />
+        <Icon name="chevron-right" size="sm" class="pms-chevron" aria-hidden="true" />
+      </span>
+    </div>
+
+    <div class="pms-body-wrap" :class="{ open: expanded }" :inert="!expanded">
+      <div class="pms-body-inner">
+        <div class="pms-body">
+          <Markdown :text="bodyText" />
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.pms-strip {
+  width: 100%;
+  margin: var(--space-1-5) 0;
+  border-radius: var(--radius-lg);
+  background: var(--color-fill-1);
+  transition: background var(--duration-fast) var(--ease-out);
+}
+.pms-strip:hover {
+  background: var(--color-fill-2);
+}
+.pms-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  cursor: pointer;
+  user-select: none;
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+}
+.pms-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--color-text-faint);
+  flex: none;
+}
+.pms-sender {
+  flex: none;
+  font-weight: var(--weight-medium);
+  color: var(--color-text-muted);
+}
+.pms-sender-link {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+  color: var(--color-text);
+  transition: color var(--duration-fast) var(--ease-out);
+}
+.pms-sender-link:hover {
+  color: var(--color-accent);
+  text-decoration: underline;
+}
+.pms-steer {
+  flex: none;
+  padding: 0 var(--space-1-5);
+  border-radius: var(--radius-full);
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
+  line-height: 1.6;
+}
+.pms-summary {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text-muted);
+}
+.pms-tail {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  color: var(--color-text-faint);
+}
+.pms-time {
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+.pms-chevron {
+  transition: transform var(--duration-base) var(--ease-out);
+}
+.pms-strip.open .pms-chevron {
+  transform: rotate(90deg);
+}
+.pms-body-wrap {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--duration-base) var(--ease-out);
+}
+.pms-body-wrap.open {
+  grid-template-rows: 1fr;
+}
+.pms-body-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+.pms-body {
+  padding: 0 var(--space-3) var(--space-3);
+  color: var(--color-text);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+}
+@media (prefers-reduced-motion: reduce) {
+  .pms-chevron,
+  .pms-body-wrap {
+    transition: none;
+  }
+}
+</style>

@@ -330,6 +330,26 @@ function projectTurns(
         open(item.item_id, undefined, turn, item.created_at, true);
         return chat;
       }
+      case 'project_message': {
+        if (item.text.length === 0) return undefined;
+        markFinal();
+        close(false);
+        const chat: ChatTurn = {
+          id: item.item_id,
+          role: 'project_message',
+          no: no++,
+          text: item.text,
+          createdAt: item.created_at,
+          projectMessage: {
+            fromAgentId: origin.from_agent_id,
+            ...(origin.from_label !== undefined ? { fromLabel: origin.from_label } : {}),
+            ...(origin.summary !== undefined ? { summary: origin.summary } : {}),
+            ...(origin.delivery !== undefined ? { delivery: origin.delivery } : {}),
+          },
+        };
+        out.push(chat);
+        return chat;
+      }
       case 'user':
         if (item.text.length === 0 && item.attachments.length === 0 && item.skills.length === 0) return undefined;
         break;
@@ -491,6 +511,7 @@ function userMessageCueOf(item: UserMessageItem): ContextCue | undefined {
     case 'user':
     case 'cron':
     case 'goal':
+    case 'project_message':
     case 'retry':
     case 'system':
       return undefined;

@@ -39,6 +39,7 @@ import ActivityNotice from './ActivityNotice.vue';
 import LiveCompactionRow from './LiveCompactionRow.vue';
 import CronNotice from './CronNotice.vue';
 import GoalNotice from './GoalNotice.vue';
+import ProjectMessageStrip from './ProjectMessageStrip.vue';
 import MessageTime from './MessageTime.vue';
 import MediaLightbox from './MediaLightbox.vue';
 import { openFileContextMenu } from './fileContextMenu';
@@ -1103,7 +1104,7 @@ function copyConversation(onCopied?: (ok: boolean) => void): void {
   }
   const lines: string[] = [];
   for (const turn of props.turns) {
-    if (turn.role === 'compaction' || turn.role === 'cron' || turn.role === 'goal') continue;
+    if (turn.role === 'compaction' || turn.role === 'cron' || turn.role === 'goal' || turn.role === 'project_message') continue;
     const roleLabel = turn.role === 'user' ? 'User' : 'Assistant';
     const content = turnToMarkdown(turn);
     if (content.trim()) {
@@ -1739,6 +1740,14 @@ function streamingTailIndex(turn: ChatTurn): number | null {
       <CronNotice v-else-if="turn.role === 'cron'" :text="turn.text" :cron="turn.cron" :turn-id="turn.id" :created-at="turn.createdAt" />
 
       <GoalNotice v-else-if="turn.role === 'goal'" :text="turn.text" :turn-id="turn.id" :created-at="turn.createdAt" />
+
+      <ProjectMessageStrip
+        v-else-if="turn.role === 'project_message'"
+        :text="turn.text"
+        :message="turn.projectMessage"
+        :turn-id="turn.id"
+        :created-at="turn.createdAt"
+      />
 
       <!-- Assistant turn → left-aligned, no name/role label. Everything before
            the final text block folds into a TurnFold row once the turn
