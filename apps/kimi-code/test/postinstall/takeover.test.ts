@@ -10,7 +10,7 @@ import {
   isGlobalInstall,
   ownPackageRoot,
 } from '../../scripts/postinstall/reach.mjs';
-import { renameTargetFor, isSystemOwnedDir } from '../../scripts/postinstall/migrate.mjs';
+import { isPythonLauncher, renameTargetFor, isSystemOwnedDir } from '../../scripts/postinstall/migrate.mjs';
 import { executableCandidates } from '../../scripts/postinstall/platform.mjs';
 
 let root: string;
@@ -58,6 +58,50 @@ describe.skipIf(process.platform === 'win32')('global CLI takeover', () => {
   function install(...dirs: string[]) {
     return ensureKimiCommand(entry, dirs.join(delimiter), { fix: true, env });
   }
+
+  const uvScript = `#!/usr/bin/python3
+# -*- coding: utf-8 -*-
+import sys
+from kimi_cli.__main__ import main
+if __name__ == "__main__":
+    if sys.argv[0].endswith("-script.pyw"):
+        sys.argv[0] = sys.argv[0][:-11]
+    elif sys.argv[0].endswith(".exe"):
+        sys.argv[0] = sys.argv[0][:-4]
+    sys.exit(main())
+`;
+  const pipScript = String.raw`#!/usr/bin/python3
+# -*- coding: utf-8 -*-
+import re
+import sys
+from kimi_cli.__main__ import main
+if __name__ == '__main__':
+    sys.argv[0] = re.sub(r'(-script\.pyw|\.exe)?$', '', sys.argv[0])
+    sys.exit(main())
+`;
+
+  it.each([
+    ['uv', uvScript],
+    ['pip', pipScript],
+    ['pip with deferred import', pipScript.replace("from kimi_cli.__main__ import main\nif __name__ == '__main__':",
+      "if __name__ == '__main__':\n    from kimi_cli.__main__ import main")],
+  ])('preserves the full %s console script', async (_, script) => {
+    await writeFile(old, script);
+    expect(install(uv, bin).backup).toBe(backup);
+    await expect(readFile(backup, 'utf8')).resolves.toBe(script);
+  });
+
+  it.each([
+    ['a profile override', uvScript.replace('import sys', 'import sys, os\nos.environ["KIMI_SHARE_DIR"] = "/work"')],
+    ['a custom interpreter flag', uvScript.replace('python3', 'python3 -I')],
+    ['code after the console entry', pipScript + 'print("other usage")\n'],
+    ['content beyond the read limit', uvScript + '\n'.repeat(4096) + 'print("other usage")\n'],
+  ])('does not move a launcher with %s', async (_, script) => {
+    await writeFile(old, script);
+    expect(() => install(uv, bin)).toThrow(old);
+    await expect(readFile(old, 'utf8')).resolves.toBe(script);
+    expect(existsSync(backup)).toBe(false);
+  });
 
   it('backs up only the launcher ahead of this installation and checks the new winner', async () => {
     const behind = join(env.PIPX_BIN_DIR, 'kimi');
@@ -137,6 +181,18 @@ describe.skipIf(process.platform === 'win32')('global CLI takeover', () => {
 });
 
 describe('package-manager and own-root detection', () => {
+  it('requires a console entry in a Windows launcher, even if the executable mentions kimi_cli', async () => {
+    const exe = join(root, 'kimi.exe');
+    await writeFile(exe, 'MZ...kimi_cli');
+    expect(isPythonLauncher(exe, 'win32')).toBe(false);
+    const header = 'MZ...PK\x03\x04' + '\0'.repeat(26) + '__main__.py';
+    const body = python.slice(python.indexOf('\n') + 1);
+    await writeFile(exe, header + body + 'PK\x01\x02');
+    expect(isPythonLauncher(exe, 'win32')).toBe(true);
+    await writeFile(exe, header + 'import os\n' + body + 'PK\x01\x02');
+    expect(isPythonLauncher(exe, 'win32')).toBe(false);
+  });
+
   it('detects the package manager from npm_config_user_agent', () => {
     vi.stubEnv('npm_config_user_agent', 'pnpm/9.1.0 npm/? node/v22.0.0 darwin arm64');
     expect(detectPackageManager()).toBe('pnpm');

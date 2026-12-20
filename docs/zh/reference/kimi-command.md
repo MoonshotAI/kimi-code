@@ -307,7 +307,9 @@ kimi doctor tui ./tui.toml
 
 在 [macOS 和 Linux 的 npm 全局安装](../guides/getting-started.md#检查-npm-安装的命令)中，`kimi doctor path` 按顺序查找 `PATH` 中的可执行文件，默认只读。第一个 `kimi` 指向这份安装时返回 `0`，否则返回 `1`。
 
-安装和升级命令会调用 `doctor path --fix`，并传入当前终端的 `command -v kimi` 结果。仅当终端与 PATH 一致、旧命令是用户级 Python 启动器、下一个命令确实是这份全局安装且备份名空闲时，才将旧入口保留为 `kimi-legacy`。切换后会再次检查。它不会修改虚拟环境、npm 设置和终端启动文件。
+Bash 和 Zsh 的推荐命令会在安装前检查 npm 的命令路径，然后调用 `doctor path --fix`，传入当前终端对 `kimi` 和 `kimi-legacy` 的查询结果。仅当终端与 PATH 一致、旧命令是标准的用户级 Python 启动器、下一个命令确实是这份全局安装且备份名空闲时，才将旧入口保留为 `kimi-legacy`。切换后会再次核对两个命令。它不会修改自定义启动器、虚拟环境、npm 设置和终端启动文件。
+
+在 macOS 和 Linux 上，`kimi upgrade` 也会在安装前检查 npm 的全局命令。后台 npm 更新会验证结果，不会移动 Python 启动器。
 
 ### `kimi export`
 

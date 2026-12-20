@@ -14,7 +14,7 @@ import {
 
 import { writePromptFrame } from './prompt-frame';
 
-import { type ActionableUpdatePlan, type InstallSource } from './types';
+import { type ActionableUpdatePlan, type InstallSource, NPM_PACKAGE_NAME } from './types';
 
 export const CHANGELOG_URL = 'https://moonshotai.github.io/kimi-code/en/release-notes/changelog.html';
 
@@ -78,7 +78,7 @@ function renderInstallPrompt(
   const currentVersion = chalk.hex(UPDATE_PROMPT_WARNING).bold(options.currentVersion);
   const targetVersion = chalk.hex(UPDATE_PROMPT_SUCCESS).bold(options.plan.target.version);
   const sourceLabel = chalk.hex(UPDATE_PROMPT_PRIMARY).bold(options.installSource);
-  const command = chalk.hex(UPDATE_PROMPT_PRIMARY)(options.installCommand);
+  const guardedNpm = options.installSource === 'npm-global' && process.platform !== 'win32';
   const changelogText = chalk.hex(UPDATE_PROMPT_PRIMARY).underline(`View changelog: ${CHANGELOG_URL}`);
   const switching = options.plan.kind === 'switch-channel';
   const channelSwitch = switching
@@ -99,7 +99,12 @@ function renderInstallPrompt(
     `${label('Current')}  ${currentVersion}`,
     `${label('Target ')}  ${targetVersion}`,
     `${label('Source ')}  ${sourceLabel}`,
-    `${label('Command')}  ${command}`,
+    ...(guardedNpm
+      ? [
+          `${label('Package')}  ${chalk.hex(UPDATE_PROMPT_PRIMARY)(NPM_PACKAGE_NAME)}`,
+          'Checks the npm command first. A blocking Python launcher may be saved as kimi-legacy.',
+        ]
+      : [`${label('Command')}  ${chalk.hex(UPDATE_PROMPT_PRIMARY)(options.installCommand)}`]),
     '',
     chalk.hex(UPDATE_PROMPT_MUTED)('↑↓ choose · Enter confirm · Esc continue'),
     '',

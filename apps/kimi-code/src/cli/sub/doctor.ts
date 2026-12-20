@@ -86,12 +86,13 @@ export function registerDoctorCommand(parent: Command, deps?: Partial<DoctorDeps
     .command('path')
     .description('Check which kimi runs on PATH after a global npm install on macOS or Linux.')
     .argument('[shell-command]', 'Check the shell result of command -v kimi before switching.')
+    .argument('[shell-backup]', 'Check whether the shell already has a kimi-legacy command.')
     .option('--fix', 'Save a shadowing user-wide Python launcher as kimi-legacy when this installation is next on PATH.')
-    .action(async (shellCommand: string | undefined, { fix }: { fix?: boolean }) => {
+    .action(async (shellCommand: string | undefined, shellBackup: string | undefined, { fix }: { fix?: boolean }) => {
       const resolved = resolveDeps(deps);
       try {
         const { checkKimiPath } = await import('./doctor-path');
-        const message = await checkKimiPath(process.argv[1], process.env['PATH'] ?? '', fix === true, shellCommand);
+        const message = await checkKimiPath(process.argv[1], process.env['PATH'] ?? '', fix === true, shellCommand, shellBackup);
         resolved.stdout.write(message + '\n');
       } catch (error) {
         resolved.stderr.write((error instanceof Error ? error.message : String(error)) + '\n');

@@ -44,14 +44,18 @@ irm https://code.kimi.com/kimi-code/install.ps1 | iex
 node --version
 ```
 
-在 macOS 或 Linux 的 Bash 或 Zsh 中，复制整个 npm 命令块。安装后会自动检查终端运行的是哪一个 `kimi`。如果用户工具目录里的旧 Python 启动器挡在新版前面，命令会先将它保留为 `kimi-legacy`，再切换到新版并显示版本号。`--ignore-scripts` 只跳过这次安装的脚本，让新版在安装完成后检查并切换命令，不改动 npm 设置。
+在 macOS 或 Linux 的 Bash 或 Zsh 中，复制整个 npm 命令块。它先检查 npm 目录下的 `bin/kimi`，安装后再核对终端实际运行的 `kimi`。如果用户工具目录里的标准 Python 启动器挡在新版前面，命令会将它保留为 `kimi-legacy`，切换到新版并显示版本号。`--ignore-scripts` 只跳过本次安装的脚本，不改动 npm 设置。
 
 ::: code-group
 
 ```sh [npm (Bash / Zsh)]
-npm install -g @moonshot-ai/kimi-code --ignore-scripts &&
-  hash -r && node "$(npm root -g)/@moonshot-ai/kimi-code/dist/main.mjs" doctor path --fix "$(command -v kimi)" &&
-  hash -r && kimi --version
+( prefix=$(npm prefix -g) || exit 1;
+  bin="$prefix/bin/kimi"; cli="$prefix/lib/node_modules/@moonshot-ai/kimi-code/dist/main.mjs";
+  [[ ! -e $bin && ! -L $bin || -L $bin && $bin -ef $cli ]] ||
+    { echo "Refusing to replace $bin. Check the existing command first." >&2; exit 1; };
+  npm install -g @moonshot-ai/kimi-code --ignore-scripts && hash -r &&
+    node "$cli" doctor path --fix "$(command -v kimi)" "$(command -v kimi-legacy)"
+) && hash -r && kimi --version
 ```
 
 ```powershell [npm (PowerShell)]
@@ -66,15 +70,17 @@ pnpm add -g @moonshot-ai/kimi-code
 
 #### 检查 npm 安装的命令
 
-如果终端仍然指向其他程序，或旧版属于项目虚拟环境，安装检查会说明原因并给出直接启动新版的命令。它不会覆盖已有的备份。可以先退出虚拟环境，或用 `type -a kimi` 检查别名和函数，再重新运行上面的命令块。
+看到 `Refusing to replace` 时，安装已在 npm 覆盖文件或链接之前停止。用 `ls -l` 查看提示中的路径。如果需要保留原命令，可选择 PATH 上另一个 npm 安装目录，或处理好重名问题后再试。单独运行 `npm install -g` 会跳过这项检查，升级时可能覆盖原命令。
+
+如果终端仍然指向自定义启动器或其他程序，或旧版属于项目虚拟环境，安装检查会说明原因并给出直接启动新版的命令。它不会覆盖已有的备份。可以先退出虚拟环境，或用 `type -a kimi` 检查别名和函数，再重新运行上面的命令块。
 
 如果你之前只运行了 `npm install -g`，也可以从 npm 安装目录直接执行[只读检查](../reference/kimi-command.md#kimi-doctor)。
 
 ```sh
-"$(npm prefix -g)/bin/kimi" doctor path
+node "$(npm root -g)/@moonshot-ai/kimi-code/dist/main.mjs" doctor path
 ```
 
-如果安装的早期版本没有 `doctor path`，可以直接运行 `"$(npm prefix -g)/bin/kimi"`。
+如果安装的早期版本没有 `doctor path`，可以直接运行 `node "$(npm root -g)/@moonshot-ai/kimi-code/dist/main.mjs"`。
 
 ## 第一次启动
 
@@ -179,9 +185,13 @@ kimi --version
 ::: code-group
 
 ```sh [npm (Bash / Zsh)]
-npm install -g @moonshot-ai/kimi-code@latest --ignore-scripts &&
-  hash -r && node "$(npm root -g)/@moonshot-ai/kimi-code/dist/main.mjs" doctor path --fix "$(command -v kimi)" &&
-  hash -r && kimi --version
+( prefix=$(npm prefix -g) || exit 1;
+  bin="$prefix/bin/kimi"; cli="$prefix/lib/node_modules/@moonshot-ai/kimi-code/dist/main.mjs";
+  [[ ! -e $bin && ! -L $bin || -L $bin && $bin -ef $cli ]] ||
+    { echo "Refusing to replace $bin. Check the existing command first." >&2; exit 1; };
+  npm install -g @moonshot-ai/kimi-code@latest --ignore-scripts && hash -r &&
+    node "$cli" doctor path --fix "$(command -v kimi)" "$(command -v kimi-legacy)"
+) && hash -r && kimi --version
 ```
 
 ```powershell [npm (PowerShell)]

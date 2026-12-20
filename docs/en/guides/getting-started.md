@@ -44,14 +44,18 @@ Requires Node.js 22.19.0 or later:
 node --version
 ```
 
-In Bash or Zsh on macOS or Linux, copy the entire npm command block. It checks which `kimi` your terminal runs. If an old Python launcher in your user tools directory takes precedence, the command saves it as `kimi-legacy` before switching to the new CLI and printing its version. `--ignore-scripts` skips install scripts for this invocation so the new CLI can check and switch the command after installation. Your npm settings stay unchanged.
+In Bash or Zsh on macOS or Linux, copy the entire npm block. It checks npm’s `bin/kimi` before installing, then verifies which `kimi` your shell runs. If a standard Python launcher in your user tools directory takes precedence, the command saves it as `kimi-legacy` and prints the new version. `--ignore-scripts` skips install scripts for this operation only. Your npm settings stay unchanged.
 
 ::: code-group
 
 ```sh [npm (Bash / Zsh)]
-npm install -g @moonshot-ai/kimi-code --ignore-scripts &&
-  hash -r && node "$(npm root -g)/@moonshot-ai/kimi-code/dist/main.mjs" doctor path --fix "$(command -v kimi)" &&
-  hash -r && kimi --version
+( prefix=$(npm prefix -g) || exit 1;
+  bin="$prefix/bin/kimi"; cli="$prefix/lib/node_modules/@moonshot-ai/kimi-code/dist/main.mjs";
+  [[ ! -e $bin && ! -L $bin || -L $bin && $bin -ef $cli ]] ||
+    { echo "Refusing to replace $bin. Check the existing command first." >&2; exit 1; };
+  npm install -g @moonshot-ai/kimi-code --ignore-scripts && hash -r &&
+    node "$cli" doctor path --fix "$(command -v kimi)" "$(command -v kimi-legacy)"
+) && hash -r && kimi --version
 ```
 
 ```powershell [npm (PowerShell)]
@@ -66,15 +70,17 @@ pnpm add -g @moonshot-ai/kimi-code
 
 #### Check the npm command
 
-If a different program takes precedence or the old launcher belongs to a project environment, the check explains why it stopped and shows how to launch the new CLI directly. It leaves existing backups intact. Deactivate the environment or use `type -a kimi` to check aliases and functions, then run the block again.
+If you see `Refusing to replace`, installation stopped before npm could overwrite a file or link. Inspect the reported path with `ls -l`. Keep the existing command and use a separate npm prefix on your PATH, or resolve the name conflict before retrying. Running `npm install -g` alone skips this check and can replace the command during an upgrade.
+
+If a custom launcher or a different program takes precedence or the old launcher belongs to a project environment, the check explains why it stopped and shows how to launch the new CLI directly. It leaves existing backups intact. Deactivate the environment or use `type -a kimi` to check aliases and functions, then run the block again.
 
 If you previously ran only `npm install -g`, you can also start the [read-only check](../reference/kimi-command.md#kimi-doctor) from the npm installation directory.
 
 ```sh
-"$(npm prefix -g)/bin/kimi" doctor path
+node "$(npm root -g)/@moonshot-ai/kimi-code/dist/main.mjs" doctor path
 ```
 
-If you installed an earlier release without `doctor path`, run `"$(npm prefix -g)/bin/kimi"` directly.
+If you installed an earlier release without `doctor path`, run `node "$(npm root -g)/@moonshot-ai/kimi-code/dist/main.mjs"` directly.
 
 ## First launch
 
@@ -179,9 +185,13 @@ kimi --version
 ::: code-group
 
 ```sh [npm (Bash / Zsh)]
-npm install -g @moonshot-ai/kimi-code@latest --ignore-scripts &&
-  hash -r && node "$(npm root -g)/@moonshot-ai/kimi-code/dist/main.mjs" doctor path --fix "$(command -v kimi)" &&
-  hash -r && kimi --version
+( prefix=$(npm prefix -g) || exit 1;
+  bin="$prefix/bin/kimi"; cli="$prefix/lib/node_modules/@moonshot-ai/kimi-code/dist/main.mjs";
+  [[ ! -e $bin && ! -L $bin || -L $bin && $bin -ef $cli ]] ||
+    { echo "Refusing to replace $bin. Check the existing command first." >&2; exit 1; };
+  npm install -g @moonshot-ai/kimi-code@latest --ignore-scripts && hash -r &&
+    node "$cli" doctor path --fix "$(command -v kimi)" "$(command -v kimi-legacy)"
+) && hash -r && kimi --version
 ```
 
 ```powershell [npm (PowerShell)]

@@ -307,7 +307,9 @@ kimi doctor tui ./tui.toml
 
 For [global npm installs on macOS and Linux](../guides/getting-started.md#check-the-npm-command), `kimi doctor path` checks the executable files on `PATH` in order without writing. It returns `0` if the first `kimi` points to this installation and `1` otherwise.
 
-The install and upgrade commands call `doctor path --fix` with the shell's `command -v kimi` result. It saves a user-wide Python launcher as `kimi-legacy` only if the shell agrees with PATH, this global installation is next and the backup name is free. It checks the result after switching. It leaves virtual environments, npm settings and shell startup files unchanged.
+The Bash and Zsh instructions check npm’s command path before installing. They then run `doctor path --fix` with the shell’s results for both `kimi` and `kimi-legacy`. The check saves one standard user-wide Python launcher as `kimi-legacy` only if the shell and PATH agree, this global installation is next and the backup name is free. It checks both names after switching. It leaves custom launchers, virtual environments, npm settings and shell startup files unchanged.
+
+On macOS and Linux, `kimi upgrade` also checks the global npm command before installing. Background npm updates verify the result without moving Python launchers.
 
 ### `kimi export`
 

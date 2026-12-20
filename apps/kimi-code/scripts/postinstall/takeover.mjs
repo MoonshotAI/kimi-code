@@ -1,28 +1,26 @@
 import { lstatSync, realpathSync } from 'node:fs';
-import { dirname, isAbsolute, join } from 'node:path';
+import { basename, dirname, isAbsolute, join } from 'node:path';
 
-import { isPythonLauncher, isUserBin, preserveLauncher, readShimHead, renameTargetFor } from './migrate.mjs';
-import { commandLocation, firstCommand, globalPackageDirs } from './reach.mjs';
+import { isPythonLauncher, isUserBin, preserveLauncher, readShim, renameTargetFor } from './migrate.mjs';
+import { commandLocation, firstCommand, npmPackageDir } from './reach.mjs';
 
 function pointsTo(file, entry) {
   if (!file) return false;
   if (realpathSync(file) === entry) return true;
   if (process.platform !== 'win32') return false;
   const target = 'node_modules/@moonshot-ai/kimi-code/dist/main.mjs';
-  return readShimHead(file).replaceAll('\\', '/').includes(target) &&
+  return readShim(file).replaceAll('\\', '/').includes(target) &&
     realpathSync(join(dirname(file), target)) === entry;
 }
 
 function isGlobalNpmBin(file, entry) {
+  if (process.platform !== 'win32' && basename(dirname(file)) !== 'bin') return false;
   const prefix = process.platform === 'win32' ? dirname(file) : dirname(dirname(file));
-  const roots = globalPackageDirs(prefix, '@moonshot-ai/kimi-code', process.platform);
-  return roots.some(root => {
-    try {
-      return realpathSync(join(root, 'dist', 'main.mjs')) === entry;
-    } catch {
-      return false;
-    }
-  });
+  try {
+    return realpathSync(join(npmPackageDir(prefix, '@moonshot-ai/kimi-code'), 'dist', 'main.mjs')) === entry;
+  } catch {
+    return false;
+  }
 }
 
 function useDirectly(entry) {
@@ -41,7 +39,7 @@ export function ensureKimiCommand(entry, path, options) {
   }
 }
 
-function resolveOrSwitch(target, path, { fix, shellCommand = undefined, env = process.env, pm = 'npm' }) {
+function resolveOrSwitch(target, path, { fix, shellCommand = undefined, shellBackup = undefined, env = process.env, pm = 'npm' }) {
   const current = firstCommand(path, 'kimi');
   if (shellCommand !== undefined && (shellCommand || current) && (!isAbsolute(shellCommand) || commandLocation(shellCommand) !== current)) {
     throw new Error(`The shell and PATH disagree about kimi. Check aliases and functions.`);
@@ -61,7 +59,7 @@ function resolveOrSwitch(target, path, { fix, shellCommand = undefined, env = pr
     throw new Error(`${selected} Only a user-wide Python kimi-cli launcher can be moved.`);
   }
   const backup = renameTargetFor(current);
-  if (lstatSync(backup, { throwIfNoEntry: false }) || firstCommand(path, 'kimi-legacy')) {
+  if (shellBackup || lstatSync(backup, { throwIfNoEntry: false }) || firstCommand(path, 'kimi-legacy')) {
     throw new Error(`${selected} An existing kimi-legacy prevents a safe backup.`);
   }
   if (!fix) {

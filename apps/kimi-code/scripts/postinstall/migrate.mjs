@@ -6,27 +6,66 @@ import { pathFlavor } from './platform.mjs';
 
 const LEGACY_RENAME = 'kimi-legacy';
 
-export function readShimHead(file) {
+export function readShim(file, platform = process.platform) {
   const handle = openSync(file, 'r');
   try {
-    const limit = process.platform === 'win32' ? 256 * 1024 : 4096;
-    const buffer = Buffer.alloc(Math.min(fstatSync(handle).size, limit));
-    return buffer.subarray(0, readSync(handle, buffer)).toString('latin1');
+    const limit = platform === 'win32' ? 256 * 1024 : 4096;
+    const size = fstatSync(handle).size;
+    if (size > limit) return '';
+    const buffer = Buffer.alloc(size);
+    return readSync(handle, buffer) === size ? buffer.toString('latin1') : '';
   } finally {
     closeSync(handle);
   }
 }
 
-export function isPythonLauncher(file) {
-  const head = readShimHead(file);
-  if (process.platform === 'win32' && head.startsWith('MZ')) return head.includes('kimi_cli');
-  const [shebang, trampoline] = head.split('\n', 2);
-  const python = /(?:\/| )python(?:\d+(?:\.\d+)?)?['"]?(?:\s|$)/;
-  if (!shebang.startsWith('#!') || !(python.test(shebang) ||
-      (shebang === '#!/bin/sh' && trampoline?.startsWith("'''exec' ") && python.test(trampoline)))) return false;
-  const main = /^from kimi_cli\.__main__ import main\s*$/m.test(head) && /^\s*sys\.exit\(main\(\)\)\s*$/m.test(head);
-  const cli = /^from kimi_cli\.cli import cli\s*$/m.test(head) && /^\s*sys\.exit\(cli\(\)\)\s*$/m.test(head);
-  return main || cli;
+const UV_ARGV = `if sys.argv[0].endswith('-script.pyw'):
+sys.argv[0] = sys.argv[0][:-11]
+elif sys.argv[0].endswith('.exe'):
+sys.argv[0] = sys.argv[0][:-4]`;
+const PIP_ARGV = String.raw`sys.argv[0] = re.sub(r'(-script\.pyw|\.exe)?$', '', sys.argv[0])`;
+const MAIN_GUARD = "if __name__ == '__main__':";
+
+function isConsoleScript(body) {
+  const lines = body.trimEnd().split('\n').map(line => line.trim().replaceAll('"', "'"));
+  if (lines[0] === '# -*- coding: utf-8 -*-') lines.shift();
+  if (lines[0] === 'import re') lines.shift();
+  if (lines.shift() !== 'import sys') return false;
+  const deferred = lines[0] === MAIN_GUARD;
+  if (deferred) lines.shift();
+  const entry = lines.shift();
+  if (entry === 'from kimi_cli.__main__ import main') {
+    if (lines.pop() !== 'sys.exit(main())') return false;
+  } else if (entry === 'from kimi_cli.cli import cli') {
+    if (lines.pop() !== 'sys.exit(cli())') return false;
+  } else return false;
+  if (!deferred && lines[0] === MAIN_GUARD) lines.shift();
+  return !lines.length || [UV_ARGV, PIP_ARGV].includes(lines.join('\n'));
+}
+
+export function isPythonLauncher(file, platform = process.platform) {
+  const script = readShim(file, platform);
+  if (platform === 'win32' && script.startsWith('MZ')) {
+    const marker = '__main__.py';
+    const header = script.indexOf('PK\x03\x04');
+    if (header < 0) return false;
+    const start = header + 30;
+    if (!script.startsWith(marker, start)) return false;
+    const end = script.indexOf('PK\x01\x02', start);
+    return end > start && isConsoleScript(script.slice(start + marker.length, end));
+  }
+  const lines = script.replaceAll('\r\n', '\n').split('\n');
+  const shebang = lines.shift();
+  if (shebang === '#!/bin/sh') {
+    const trampoline = lines.shift() ?? '';
+    const match = /^'''exec' ('[^']+'|"[^"$`]+"|[\w./-]+) "\$0" "\$@"$/.exec(trampoline);
+    if (!match || lines.shift() !== "' '''") return false;
+    const interpreter = match[1].replace(/^['"]|['"]$/g, '');
+    if (!/^\/.+\/python(?:\d+(?:\.\d+)?)?$/.test(interpreter)) return false;
+  } else if (!/^#!(?:\/usr\/bin\/env |\/\S*\/)python(?:\d+(?:\.\d+)?)?$/.test(shebang)) {
+    return false;
+  }
+  return isConsoleScript(lines.join('\n'));
 }
 
 export function renameTargetFor(shimPath, platform = process.platform) {

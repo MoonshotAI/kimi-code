@@ -1,11 +1,11 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { checkKimiPath } from '#/cli/sub/doctor-path';
-import { activateNpmUpdate } from '#/cli/update/npm-install';
+import { activateNpmUpdate, checkNpmUpdateTarget } from '#/cli/update/npm-install';
 
 const python = '#!/usr/bin/python3\nimport sys\nfrom kimi_cli.__main__ import main\nif __name__ == "__main__":\n    sys.exit(main())\n';
 
@@ -54,6 +54,7 @@ describe.skipIf(process.platform === 'win32')('kimi doctor path', () => {
     for (const resolution of ['kimi', 'alias kimi=other', '', entry]) {
       await expect(checkKimiPath(entry, path, true, resolution)).rejects.toThrow('aliases and functions');
     }
+    await expect(checkKimiPath(entry, path, true, old, 'kimi-legacy')).rejects.toThrow('existing kimi-legacy');
     expect(readFileSync(old, 'utf8')).toBe(python);
     expect(existsSync(backup)).toBe(false);
   });
@@ -66,16 +67,40 @@ describe.skipIf(process.platform === 'win32')('kimi doctor path', () => {
     expect(existsSync(old)).toBe(false);
   });
 
-  it('checks the actual package version before a foreground or background upgrade switches the command', () => {
+  it('accepts the npm link or a missing bin, but stops on a replaced file, foreign link or stale prefix', async () => {
+    const pkg = join(root, 'lib', 'node_modules', '@moonshot-ai', 'kimi-code');
+    const npm = join(root, 'bin', 'npm');
+    writeFileSync(npm, '#!/bin/sh\n[ "$1 $2" = "prefix -g" ] && echo "$HOME"\n', { mode: 0o755 });
+    vi.stubEnv('HOME', root);
+    await checkNpmUpdateTarget(npm, pkg);
+    unlinkSync(entry);
+    await checkNpmUpdateTarget(npm, pkg);
+    writeFileSync(entry, python, { mode: 0o755 });
+    await expect(checkNpmUpdateTarget(npm, pkg)).rejects.toThrow(entry);
+    expect(readFileSync(entry, 'utf8')).toBe(python);
+    unlinkSync(entry);
+    writeFileSync(old, python, { mode: 0o755 });
+    symlinkSync(old, entry);
+    await expect(checkNpmUpdateTarget(npm, pkg)).rejects.toThrow(entry);
+    expect(readlinkSync(entry)).toBe(old);
+    unlinkSync(old);
+    await expect(checkNpmUpdateTarget(npm, pkg)).rejects.toThrow(entry);
+    expect(readlinkSync(entry)).toBe(old);
+    vi.stubEnv('HOME', join(root, 'other'));
+    await expect(checkNpmUpdateTarget(npm, pkg)).rejects.toThrow('prefix');
+  });
+
+  it('checks the actual version before switching and never moves a launcher in the background', () => {
     const pkg = join(root, 'lib', 'node_modules', '@moonshot-ai', 'kimi-code');
     writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: '@moonshot-ai/kimi-code', version: '2.10.1' }));
     writeFileSync(old, python, { mode: 0o755 });
     vi.stubEnv('PATH', path);
-    expect(() => activateNpmUpdate('2.10.2', pkg)).toThrow('2.10.2');
+    expect(() => activateNpmUpdate('2.10.2', { fix: true, root: pkg })).toThrow('2.10.2');
+    expect(() => activateNpmUpdate('2.10.1', { fix: false, root: pkg })).toThrow('--fix');
     expect(existsSync(old)).toBe(true);
-    expect(activateNpmUpdate('2.10.1', pkg)).toContain(backup);
+    expect(activateNpmUpdate('2.10.1', { fix: true, root: pkg })).toContain(backup);
     expect(existsSync(old)).toBe(false);
-    expect(activateNpmUpdate('2.10.1', pkg)).toBeUndefined();
+    expect(activateNpmUpdate('2.10.1', { fix: false, root: pkg })).toBeUndefined();
   });
 
   it('preserves a standalone Python launcher using the earlier console entry point', async () => {
@@ -127,6 +152,14 @@ describe.skipIf(process.platform === 'win32')('kimi doctor path', () => {
     writeFileSync(local, '#!/usr/bin/env node\n', { mode: 0o755 });
     writeFileSync(old, python, { mode: 0o755 });
     await expect(checkKimiPath(local, [join(root, 'uv'), bin].join(delimiter), true)).rejects.toThrow('not a global npm installation');
+    const dist = join(root, 'project', 'node_modules', '@moonshot-ai', 'kimi-code', 'dist');
+    const projectBin = join(root, 'project', 'bin');
+    mkdirSync(dist, { recursive: true });
+    mkdirSync(projectBin);
+    const script = join(dist, 'main.mjs');
+    writeFileSync(script, '#!/usr/bin/env node\n', { mode: 0o755 });
+    symlinkSync(script, join(projectBin, 'kimi'));
+    await expect(checkKimiPath(script, [join(root, 'uv'), projectBin].join(delimiter), true)).rejects.toThrow('not a global npm installation');
     expect(readFileSync(old, 'utf8')).toBe(python);
     expect(existsSync(backup)).toBe(false);
   });

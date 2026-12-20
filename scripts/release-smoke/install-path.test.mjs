@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -75,16 +75,42 @@ await test('the known npm 12 observation cannot hide a broken clean install or a
   assert.equal(observationExitCode({ rows: [] }), 1);
 });
 
+await test('stop before npm can retire a replaced global bin during an upgrade', { skip: process.platform === 'win32' }, t => {
+  const root = mkdtempSync(join(tmpdir(), 'npm collision 测-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const bin = join(root, 'bin');
+  mkdirSync(bin);
+  const wrapper = '#!/bin/sh\necho mine\n';
+  writeFileSync(join(bin, 'npm'), '#!/bin/sh\nif [ "$1" = prefix ]; then echo "$HOME"; else echo unexpected > "$HOME/spawned"; exit 1; fi\n', { mode: 0o755 });
+  const env = { PATH: bin, HOME: root };
+  const target = join(bin, 'kimi');
+  const check = () => {
+    assert.throws(() => execFileSync('/bin/bash', ['-c', npmInstallCommand('pkg')], { env, cwd: root, stdio: 'pipe' }),
+      error => error.stderr.toString().includes(target));
+    assert.equal(existsSync(join(root, 'spawned')), false);
+  };
+  writeFileSync(target, wrapper, { mode: 0o755 });
+  check();
+  renameSync(target, join(root, 'other'));
+  symlinkSync('../other', target);
+  check();
+  renameSync(join(root, 'other'), join(root, 'saved'));
+  check();
+  assert.equal(readFileSync(join(root, 'saved'), 'utf8'), wrapper);
+});
+
 await test('the first Bash/Zsh install and upgrade snippets run the verified npm command', () => {
   const snippets = path => {
     const text = readFileSync(new URL('../../' + path, import.meta.url), 'utf8');
-    return [...text.matchAll(/^```sh(?: .*?)?\n(npm install -g [^`]+)```/gm)].map(match => match[1].trim().replaceAll(/\s+/g, ' '));
+    return [...text.matchAll(/^```sh(?: .*?)?\n([^`]+)```/gm)]
+      .filter(match => match[1].includes('npm install -g '))
+      .map(match => match[1].trim().replaceAll(/\s+/g, ' '));
   };
   const install = npmInstallCommand('@moonshot-ai/kimi-code', 'linux');
   const upgrade = npmInstallCommand('@moonshot-ai/kimi-code@latest', 'darwin');
   for (const command of [install, upgrade]) {
     assert.match(command, /--ignore-scripts && hash -r && node /);
-    assert.ok(command.endsWith('doctor path --fix "$(command -v kimi)" && hash -r && kimi --version'));
+    assert.ok(command.endsWith('doctor path --fix "$(command -v kimi)" "$(command -v kimi-legacy)" ) && hash -r && kimi --version'));
   }
   assert.deepEqual(snippets('apps/kimi-code/README.md'), [install]);
   for (const locale of ['en', 'zh']) {

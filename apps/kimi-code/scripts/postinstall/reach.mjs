@@ -19,7 +19,15 @@ export function npmInstallArgs(spec, platform) {
 export function npmInstallCommand(spec, platform = process.platform) {
   const install = ['npm', ...npmInstallArgs(spec, platform)].join(' ');
   if (platform === 'win32') return install;
-  return `${install} && hash -r && node "$(npm root -g)/@moonshot-ai/kimi-code/dist/main.mjs" doctor path --fix "$(command -v kimi)" && hash -r && kimi --version`;
+  return [
+    '( prefix=$(npm prefix -g) || exit 1;',
+    'bin="$prefix/bin/kimi"; cli="$prefix/lib/node_modules/@moonshot-ai/kimi-code/dist/main.mjs";',
+    '[[ ! -e $bin && ! -L $bin || -L $bin && $bin -ef $cli ]] ||',
+    '{ echo "Refusing to replace $bin. Check the existing command first." >&2; exit 1; };',
+    `${install} && hash -r &&`,
+    'node "$cli" doctor path --fix "$(command -v kimi)" "$(command -v kimi-legacy)"',
+    ') && hash -r && kimi --version',
+  ].join(' ');
 }
 
 export function isGlobalInstall() {
@@ -105,7 +113,6 @@ export function firstCommand(path, name, skip = '') {
   return undefined;
 }
 
-export function globalPackageDirs(prefix, name, platform) {
-  const modules = join(prefix, 'node_modules', name);
-  return platform === 'win32' ? [modules] : [join(prefix, 'lib', 'node_modules', name), modules];
+export function npmPackageDir(prefix, name, platform = process.platform) {
+  return join(prefix, platform === 'win32' ? '' : 'lib', 'node_modules', name);
 }

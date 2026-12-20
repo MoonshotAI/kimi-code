@@ -1,9 +1,9 @@
 import { execFile } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 
-import { globalPackageDirs } from '../../../scripts/postinstall/reach.mjs';
+import { npmPackageDir } from '../../../scripts/postinstall/reach.mjs';
 
 import { getHostPackageRoot } from '#/cli/version';
 import { resolveCommandPath } from '#/utils/process/resolve-command';
@@ -70,8 +70,7 @@ function npmCommand(platform: NodeJS.Platform): string {
   return platform === 'win32' ? 'npm.cmd' : 'npm';
 }
 
-function npmGlobalPrefix(platform: NodeJS.Platform): Promise<string> {
-  const resolved = resolveCommandPath(npmCommand(platform));
+export function npmGlobalPrefix(platform: NodeJS.Platform, resolved = resolveCommandPath(npmCommand(platform))): Promise<string> {
   if (resolved === undefined) {
     return Promise.reject(new Error('npm was not found in PATH'));
   }
@@ -113,7 +112,9 @@ export function classifyInstallSource(
   const normalizedPackageRoot = normalizePathForComparison(packageRoot, platform);
   if (normalizedPackageRoot === null) return 'unsupported';
 
-  for (const candidate of globalPackageDirs(globalPrefix, NPM_PACKAGE_NAME, platform)) {
+  const candidates = [npmPackageDir(globalPrefix, NPM_PACKAGE_NAME, platform)];
+  if (platform !== 'win32') candidates.push(join(globalPrefix, 'node_modules', NPM_PACKAGE_NAME));
+  for (const candidate of candidates) {
     if (normalizePathForComparison(candidate, platform) === normalizedPackageRoot) {
       return 'npm-global';
     }

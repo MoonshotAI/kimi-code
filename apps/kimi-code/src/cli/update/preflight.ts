@@ -16,7 +16,7 @@ import { resolveCommandPath } from '#/utils/process/resolve-command';
 import { readUpdateCache } from './cache';
 import { tryAcquireUpdateInstallLock } from './install-lock';
 import { emptyUpdateInstallState, readUpdateInstallState, writeUpdateInstallState } from './install-state';
-import { activateNpmUpdate } from './npm-install';
+import { activateNpmUpdate, checkNpmUpdateTarget } from './npm-install';
 import {
   CHANGELOG_URL,
   promptForInstallChoice,
@@ -573,8 +573,8 @@ async function promptInstall(
 }
 
 export class NpmActivationError extends Error {
-  constructor(readonly hint: string) {
-    super('npm finished but the new kimi command is not ready.');
+  constructor(readonly hint: string, message = 'npm finished but the new kimi command is not ready.') {
+    super(message);
   }
 }
 
@@ -594,6 +594,13 @@ export async function installUpdate(
       `${spawnForSource(source, plan.target.version, platform).cmd} was not found in PATH; cannot install the update`,
     );
   }
+  if (source === 'npm-global' && platform !== 'win32') {
+    try {
+      await checkNpmUpdateTarget(spawnTarget.resolvedCmd);
+    } catch (error) {
+      throw new NpmActivationError(formatErrorMessage(error), 'Could not verify the npm command before updating.');
+    }
+  }
   await new Promise<void>((resolve, reject) => {
     const child = spawn(spawnTarget.resolvedCmd, [...spawnTarget.args], {
       stdio: 'inherit',
@@ -611,7 +618,7 @@ export async function installUpdate(
   });
   if (source === 'npm-global' && platform !== 'win32') {
     try {
-      const notice = activateNpmUpdate(plan.target.version);
+      const notice = activateNpmUpdate(plan.target.version, { fix: true });
       if (notice) process.stderr.write(notice + '\n');
     } catch (error) {
       throw new NpmActivationError(formatErrorMessage(error));
@@ -722,6 +729,15 @@ async function startBackgroundInstall(
       finish(false);
       return;
     }
+    if (source === 'npm-global' && platform !== 'win32') {
+      try {
+        await checkNpmUpdateTarget(spawnTarget.resolvedCmd);
+      } catch (error) {
+        logUpdateWarn(logger, 'could not verify the npm command before updating', { error: formatErrorMessage(error) });
+        finish(false);
+        return;
+      }
+    }
     const child = spawn(spawnTarget.resolvedCmd, [...spawnTarget.args], {
       detached: true,
       stdio: 'ignore',
@@ -732,7 +748,7 @@ async function startBackgroundInstall(
     child.once('exit', (code) => {
       if (settled || code !== 0) return finish(false);
       try {
-        if (source === 'npm-global' && platform !== 'win32') activateNpmUpdate(target.version);
+        if (source === 'npm-global' && platform !== 'win32') activateNpmUpdate(target.version, { fix: false });
         finish(true);
       } catch (error) {
         logUpdateWarn(logger, 'could not activate the npm update', { error: formatErrorMessage(error) });

@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { npmInstallCommand } from '../../../scripts/postinstall/reach.mjs';
 import { readUpdateCache } from '#/cli/update/cache';
 import {
   emptyUpdateInstallState,
@@ -29,6 +30,7 @@ import type { TuiConfig } from '#/tui/config';
 import { resetKimiRegionCache } from '#/utils/region';
 
 const mocks = vi.hoisted(() => ({
+  checkNpmUpdateTarget: vi.fn(),
   activateNpmUpdate: vi.fn(),
   readUpdateCache: vi.fn(),
   readUpdateInstallState: vi.fn(),
@@ -51,6 +53,7 @@ vi.mock('#/utils/process/resolve-command', () => ({
 }));
 
 vi.mock('../../../src/cli/update/npm-install', () => ({
+  checkNpmUpdateTarget: mocks.checkNpmUpdateTarget,
   activateNpmUpdate: mocks.activateNpmUpdate,
 }));
 
@@ -256,8 +259,7 @@ function npmArgs(version: string): string[] {
 }
 
 function npmInstructions(version: string): string {
-  const install = `npm install -g @moonshot-ai/kimi-code@${version}`;
-  return process.platform === 'win32' ? install : install + ' --ignore-scripts && hash -r && node "$(npm root -g)/@moonshot-ai/kimi-code/dist/main.mjs" doctor path --fix "$(command -v kimi)" && hash -r && kimi --version';
+  return npmInstallCommand(`@moonshot-ai/kimi-code@${version}`);
 }
 
 function mockSpawnExit(code: number, signal: NodeJS.Signals | null = null): void {
@@ -466,10 +468,36 @@ describe('runUpdatePreflight', () => {
     }
   });
 
+  it('stops a foreground update before npm can replace an unrelated command', async () => {
+    mocks.checkNpmUpdateTarget.mockRejectedValueOnce(new Error('conflict at /my/bin/kimi'));
+    mockSpawnExit(0);
+    await expect(installUpdate('npm-global', upgradePlan('latest', '0.5.0'), 'linux')).rejects.toMatchObject({
+      message: 'Could not verify the npm command before updating.',
+      hint: 'conflict at /my/bin/kimi',
+    });
+    expect(mocks.spawn).not.toHaveBeenCalled();
+    expect(mocks.activateNpmUpdate).not.toHaveBeenCalled();
+  });
+
+  it.skipIf(process.platform === 'win32')('stops a background update before npm can replace an unrelated command', async () => {
+    mocks.readUpdateCache.mockResolvedValue(cacheWith('0.5.0'));
+    mocks.refreshUpdateCache.mockResolvedValue(cacheWith('0.5.0'));
+    mocks.detectInstallSource.mockResolvedValue('npm-global');
+    mocks.checkNpmUpdateTarget.mockRejectedValueOnce(new Error('conflicting command'));
+    mockSpawnExit(0);
+    const { options } = captureOutput();
+    await expect(runUpdatePreflight('0.4.0', options)).resolves.toBe('continue');
+    await flushBackgroundInstall();
+    expect(mocks.spawn).not.toHaveBeenCalled();
+    expect(writeUpdateInstallState).toHaveBeenLastCalledWith(expect.objectContaining({
+      active: null, lastSuccess: null, lastFailure: expect.objectContaining({ version: '0.5.0' }),
+    }));
+  });
+
   it('only reports a successful npm update after verifying the installed command', async () => {
     mockSpawnExit(0);
     await installUpdate('npm-global', upgradePlan('latest', '0.5.0'), 'linux');
-    expect(mocks.activateNpmUpdate).toHaveBeenCalledWith('0.5.0');
+    expect(mocks.activateNpmUpdate).toHaveBeenCalledWith('0.5.0', { fix: true });
     mocks.activateNpmUpdate.mockImplementationOnce(() => { throw new Error('still shadowed'); });
     await expect(installUpdate('npm-global', upgradePlan('latest', '0.6.0'), 'darwin')).rejects.toMatchObject({
       message: 'npm finished but the new kimi command is not ready.',
@@ -486,6 +514,7 @@ describe('runUpdatePreflight', () => {
     const { options } = captureOutput();
     await expect(runUpdatePreflight('0.4.0', options)).resolves.toBe('continue');
     await flushBackgroundInstall();
+    expect(mocks.activateNpmUpdate).toHaveBeenCalledWith('0.5.0', { fix: false });
     expect(writeUpdateInstallState).toHaveBeenLastCalledWith(expect.objectContaining({
       lastSuccess: null, lastFailure: expect.objectContaining({ version: '0.5.0' }),
     }));

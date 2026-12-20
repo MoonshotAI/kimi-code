@@ -15,12 +15,16 @@ Kimi Code CLI 已完成重大版本升级，底层从 Python/uv 迁移至 Node.j
 
 ## 如何迁移
 
-在 macOS 或 Linux 上使用 npm 的用户，可以在 Bash 或 Zsh 里复制整个命令块来安装或升级。命令会跳过本次 npm 安装脚本，在安装完成后检查终端里的 `kimi`。如果只有一个用户级 Python 启动器挡在新版前面，且备份名可用，就将它保留为 `kimi-legacy` 并切换到新版。遇到冲突时请看[命令检查说明](./getting-started.md#检查-npm-安装的命令)。
+在 macOS 或 Linux 上使用 npm 的用户，可以在 Bash 或 Zsh 里复制整个命令块来安装或升级。命令会先检查 npm 目录下的 `bin/kimi`，跳过本次安装脚本，安装后再检查终端里的 `kimi`。如果只有一个标准的用户级 Python 启动器挡在新版前面，且备份名可用，就将它保留为 `kimi-legacy` 并切换到新版。遇到冲突时请看[命令检查说明](./getting-started.md#检查-npm-安装的命令)。
 
 ```sh
-npm install -g @moonshot-ai/kimi-code --ignore-scripts &&
-  hash -r && node "$(npm root -g)/@moonshot-ai/kimi-code/dist/main.mjs" doctor path --fix "$(command -v kimi)" &&
-  hash -r && kimi --version
+( prefix=$(npm prefix -g) || exit 1;
+  bin="$prefix/bin/kimi"; cli="$prefix/lib/node_modules/@moonshot-ai/kimi-code/dist/main.mjs";
+  [[ ! -e $bin && ! -L $bin || -L $bin && $bin -ef $cli ]] ||
+    { echo "Refusing to replace $bin. Check the existing command first." >&2; exit 1; };
+  npm install -g @moonshot-ai/kimi-code --ignore-scripts && hash -r &&
+    node "$cli" doctor path --fix "$(command -v kimi)" "$(command -v kimi-legacy)"
+) && hash -r && kimi --version
 ```
 
 切换启动器不会改动配置和会话。迁移数据有两种方式。

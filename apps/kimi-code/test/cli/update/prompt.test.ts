@@ -93,7 +93,7 @@ describe('promptForInstallChoice', () => {
         sourceChannel: 'latest',
         target: { channel: 'canary', version: '2.3.3-canary.20261028012345-0123456' },
       },
-      installCommand: 'npm install -g @moonshot-ai/kimi-code@2.3.3-canary.20261028012345-0123456',
+      installCommand: npmInstallCommand('@moonshot-ai/kimi-code@2.3.3-canary.20261028012345-0123456'),
       installSource: 'npm-global',
       input,
       output,
@@ -108,6 +108,9 @@ describe('promptForInstallChoice', () => {
     expect(rendered).toContain('latest -> canary');
     expect(rendered).toContain('2.3.3');
     expect(rendered).toContain('2.3.3-canary.20261028012345-0123456');
+    expect(rendered).toContain('@moonshot-ai/kimi-code');
+    expect(rendered).toContain(process.platform === 'win32' ? 'npm install -g' : 'kimi-legacy');
+    expect(rendered).not.toContain('npm prefix -g');
   });
 });
 
