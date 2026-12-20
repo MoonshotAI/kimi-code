@@ -1378,6 +1378,7 @@ export interface AgentStateSnapshot {
     readonly command: string;
     readonly pid: number;
     readonly exitCode: number | null;
+    readonly outputMayGrow?: boolean;
     readonly stopCode?: string;
     readonly parentToolCallId?: string;
     readonly taskId: string;
