@@ -56,7 +56,7 @@ jobs:
         run: pnpm -C apps/kimi-code run smoke
       - name: Pack the CLI, install it outside the repository and globally, and smoke test the installed copies
         run: node scripts/release-smoke/cli.mjs --work "$RUNNER_TEMP/kimi-cli" --global
-      - name: Verify the documented npm 12 install and check the raw command on installer PRs
+      - name: Check npm 12 installation and recovery on installer PRs
         if: github.event_name == 'pull_request'
         timeout-minutes: 4
         shell: bash

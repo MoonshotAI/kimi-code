@@ -5,6 +5,9 @@ import { isPythonLauncher, isUserBin, preserveLauncher, readShim, renameTargetFo
 import { pendingPnpmBin, pnpmBinTargets, pnpmUserPath } from './pnpm.mjs';
 import { commandLocation, firstCommand, npmPackageDir } from './reach.mjs';
 
+export const NPM_PATH_REPAIR = 'hash -r && node "$(npm root -g)/@moonshot-ai/kimi-code/dist/main.mjs" doctor path --fix ' +
+  '"$(command -v kimi)" "$(command -v kimi-legacy)" && hash -r && kimi --version';
+
 function pointsTo(file, entry, pm, env) {
   if (!file) return false;
   if (pm === 'pnpm' && process.platform !== 'win32') return pnpmBinTargets(file, entry, env);
@@ -68,7 +71,7 @@ function resolveOrSwitch(target, rawPath, { fix, shellCommand = undefined, shell
     throw new Error(`${selected} An existing kimi-legacy prevents a safe backup.`);
   }
   if (!fix) {
-    throw new Error(`${selected} Run the same command with --fix to save the Python launcher as ${backup} and use ${next}.`);
+    throw new Error(`${selected} To save the Python launcher as ${backup} and switch to ${next}, run in Bash or Zsh:\n${NPM_PATH_REPAIR}`);
   }
   try {
     if (pending) {

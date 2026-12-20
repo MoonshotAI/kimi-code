@@ -1,4 +1,4 @@
-import { emitKeypressEvents } from 'node:readline';
+import { clearLine, cursorTo, emitKeypressEvents, moveCursor } from 'node:readline';
 
 import chalk from 'chalk';
 
@@ -10,8 +10,6 @@ import {
   UPDATE_PROMPT_TEXT_DIM,
   UPDATE_PROMPT_WARNING,
 } from '#/constant/update';
-
-import { writePromptFrame } from './prompt-frame';
 
 export type ForcedUpgradePromptAction = 'install' | 'retry' | 'skip' | 'exit';
 
@@ -64,6 +62,19 @@ function renderLines(options: ForcedUpgradePromptOptions, selectedIndex: number)
   return lines;
 }
 
+function writeFrame(output: NodeJS.WriteStream, lines: readonly string[], previousLineCount: number): number {
+  if (previousLineCount > 0) {
+    moveCursor(output, 0, -(previousLineCount - 1));
+  }
+  for (let index = 0; index < lines.length; index++) {
+    clearLine(output, 0);
+    cursorTo(output, 0);
+    output.write(lines[index] ?? '');
+    if (index < lines.length - 1) output.write('\n');
+  }
+  return lines.length;
+}
+
 export async function promptForForcedUpgradeChoice(
   options: ForcedUpgradePromptOptions,
 ): Promise<ForcedUpgradePromptAction> {
@@ -77,7 +88,7 @@ export async function promptForForcedUpgradeChoice(
     const hadRawMode = 'isRaw' in input ? input.isRaw : false;
     const canSetRawMode = typeof input.setRawMode === 'function';
     const render = (): void => {
-      lineCount = writePromptFrame(output, renderLines(options, selectedIndex), lineCount);
+      lineCount = writeFrame(output, renderLines(options, selectedIndex), lineCount);
     };
     const timer = setInterval(render, 250);
     const cleanup = (): void => {

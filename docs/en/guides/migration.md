@@ -15,19 +15,7 @@ If you are migrating from the legacy version, follow the steps below — a singl
 
 ## How to migrate
 
-To install or upgrade with npm on macOS or Linux, copy this entire block into Bash or Zsh. The command checks npm’s `bin/kimi` before installing, skips install scripts for this operation and checks which `kimi` runs afterward. If a single standard user-wide Python launcher is in the way and the backup name is free, it saves the launcher as `kimi-legacy` and switches to the new CLI. For conflicts, see [Check the npm command](./getting-started.md#check-the-npm-command).
-
-```sh
-( prefix=$(npm prefix -g) || exit 1;
-  bin="$prefix/bin/kimi"; cli="$prefix/lib/node_modules/@moonshot-ai/kimi-code/dist/main.mjs";
-  [[ ! -e $bin && ! -L $bin || -L $bin && $bin -ef $cli ]] ||
-    { echo "Refusing to replace $bin. Check the existing command first." >&2; exit 1; };
-  npm install -g @moonshot-ai/kimi-code --ignore-scripts && hash -r &&
-    node "$cli" doctor path --fix "$(command -v kimi)" "$(command -v kimi-legacy)"
-) && hash -r && kimi --version
-```
-
-Switching launchers leaves your configuration and sessions in place. There are two ways to migrate the data.
+If `kimi --version` still shows the Python version after installing with npm, [repair the npm command](./getting-started.md#check-the-npm-command) first. Switching launchers leaves your configuration and sessions in place. There are two ways to migrate the data.
 
 The **first time you run `kimi`** after installing kimi-code, it automatically checks whether kimi-cli data exists under `~/.kimi/`. If it finds any, a migration prompt appears, and you can choose to migrate now, do it later, or never be asked again.
 

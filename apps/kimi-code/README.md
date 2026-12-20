@@ -36,29 +36,17 @@ kimi --version
 
 If you prefer npm, use Node.js 22.19.0 or later:
 
-In Bash or Zsh on macOS or Linux, copy the whole block. It stops before installation if another command occupies npm’s `bin/kimi`. After installation, it checks which `kimi` your shell runs. If a single standard Python launcher blocks the new CLI, the command saves it as `kimi-legacy` before switching. For other conflicts, see [Check the npm command](https://moonshotai.github.io/kimi-code/en/guides/getting-started.html#check-the-npm-command).
-
 ```sh
-( prefix=$(npm prefix -g) || exit 1;
-  bin="$prefix/bin/kimi"; cli="$prefix/lib/node_modules/@moonshot-ai/kimi-code/dist/main.mjs";
-  [[ ! -e $bin && ! -L $bin || -L $bin && $bin -ef $cli ]] ||
-    { echo "Refusing to replace $bin. Check the existing command first." >&2; exit 1; };
-  npm install -g @moonshot-ai/kimi-code --ignore-scripts && hash -r &&
-    node "$cli" doctor path --fix "$(command -v kimi)" "$(command -v kimi-legacy)"
-) && hash -r && kimi --version
-```
-
-In PowerShell, use the npm global install command.
-
-```powershell
 npm install -g @moonshot-ai/kimi-code
 ```
 
-For a clean install, you can also use pnpm. If you are switching from Python, use the Bash or Zsh block above on macOS or Linux. pnpm can skip the install script and leave the old command first.
+Or with pnpm:
 
 ```sh
 pnpm add -g @moonshot-ai/kimi-code
 ```
+
+If `kimi --version` still shows the Python version or you see a retirement notice, [repair the npm command](https://moonshotai.github.io/kimi-code/en/guides/getting-started.html#check-the-npm-command) without reinstalling.
 
 For upgrade and uninstall instructions, see the [Getting Started guide](https://moonshotai.github.io/kimi-code/en/guides/getting-started).
 

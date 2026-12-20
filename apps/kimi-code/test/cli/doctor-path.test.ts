@@ -5,7 +5,7 @@ import { delimiter, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { checkKimiPath } from '#/cli/sub/doctor-path';
-import { activateNpmUpdate, checkNpmUpdateTarget } from '#/cli/update/npm-install';
+import { checkNpmUpdateTarget, verifyNpmUpdate } from '#/cli/update/npm-install';
 
 const python = '#!/usr/bin/python3\nimport sys\nfrom kimi_cli.__main__ import main\nif __name__ == "__main__":\n    sys.exit(main())\n';
 
@@ -90,17 +90,18 @@ describe.skipIf(process.platform === 'win32')('kimi doctor path', () => {
     await expect(checkNpmUpdateTarget(npm, pkg)).rejects.toThrow('prefix');
   });
 
-  it('checks the actual version before switching and never moves a launcher in the background', () => {
+  it('verifies CLI updates without moving a Python launcher', async () => {
     const pkg = join(root, 'lib', 'node_modules', '@moonshot-ai', 'kimi-code');
     writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: '@moonshot-ai/kimi-code', version: '2.10.1' }));
     writeFileSync(old, python, { mode: 0o755 });
     vi.stubEnv('PATH', path);
-    expect(() => activateNpmUpdate('2.10.2', { fix: true, root: pkg })).toThrow('2.10.2');
-    expect(() => activateNpmUpdate('2.10.1', { fix: false, root: pkg })).toThrow('--fix');
-    expect(existsSync(old)).toBe(true);
-    expect(activateNpmUpdate('2.10.1', { fix: true, root: pkg })).toContain(backup);
-    expect(existsSync(old)).toBe(false);
-    expect(activateNpmUpdate('2.10.1', { fix: false, root: pkg })).toBeUndefined();
+    expect(() => verifyNpmUpdate('2.10.2', pkg)).toThrow('2.10.2');
+    expect(() => verifyNpmUpdate('2.10.1', pkg)).toThrow('doctor path --fix');
+    expect(readFileSync(old, 'utf8')).toBe(python);
+    expect(existsSync(backup)).toBe(false);
+    await checkKimiPath(entry, path, true, old, '');
+    expect(readFileSync(backup, 'utf8')).toBe(python);
+    expect(verifyNpmUpdate('2.10.1', pkg)).toBeUndefined();
   });
 
   it('preserves a standalone Python launcher using the earlier console entry point', async () => {

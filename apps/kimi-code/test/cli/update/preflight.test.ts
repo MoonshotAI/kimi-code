@@ -3,7 +3,6 @@ import { EventEmitter } from 'node:events';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { npmInstallCommand } from '../../../scripts/postinstall/reach.mjs';
 import { readUpdateCache } from '#/cli/update/cache';
 import {
   emptyUpdateInstallState,
@@ -31,7 +30,7 @@ import { resetKimiRegionCache } from '#/utils/region';
 
 const mocks = vi.hoisted(() => ({
   checkNpmUpdateTarget: vi.fn(),
-  activateNpmUpdate: vi.fn(),
+  verifyNpmUpdate: vi.fn(),
   readUpdateCache: vi.fn(),
   readUpdateInstallState: vi.fn(),
   writeUpdateInstallState: vi.fn(),
@@ -54,7 +53,7 @@ vi.mock('#/utils/process/resolve-command', () => ({
 
 vi.mock('../../../src/cli/update/npm-install', () => ({
   checkNpmUpdateTarget: mocks.checkNpmUpdateTarget,
-  activateNpmUpdate: mocks.activateNpmUpdate,
+  verifyNpmUpdate: mocks.verifyNpmUpdate,
 }));
 
 vi.mock('../../../src/cli/update/cache', () => ({
@@ -258,10 +257,6 @@ function npmArgs(version: string): string[] {
   return process.platform === 'win32' ? args : [...args, '--ignore-scripts'];
 }
 
-function npmInstructions(version: string): string {
-  return npmInstallCommand(`@moonshot-ai/kimi-code@${version}`);
-}
-
 function mockSpawnExit(code: number, signal: NodeJS.Signals | null = null): void {
   mocks.spawn.mockImplementation(() => {
     const child = Object.assign(new EventEmitter(), { unref: vi.fn() });
@@ -405,7 +400,7 @@ describe('runUpdatePreflight', () => {
     await expect(runUpdatePreflight('0.4.0', options)).resolves.toBe('exit');
     expect(mocks.promptForInstallChoice).toHaveBeenCalledWith(
       expect.objectContaining({
-        installCommand: npmInstructions('0.5.0'),
+        installCommand: 'npm install -g @moonshot-ai/kimi-code@0.5.0',
         installSource: 'npm-global',
       }),
     );
@@ -432,7 +427,7 @@ describe('runUpdatePreflight', () => {
     expect(mocks.promptForInstallChoice).toHaveBeenCalledWith(
       expect.objectContaining({
         plan: upgradePlan('latest', '0.7.0'),
-        installCommand: npmInstructions('0.7.0'),
+        installCommand: 'npm install -g @moonshot-ai/kimi-code@0.7.0',
       }),
     );
     expect(mocks.spawn).toHaveBeenCalledWith(
@@ -460,7 +455,7 @@ describe('runUpdatePreflight', () => {
       expect(mocks.promptForInstallChoice).toHaveBeenCalledWith(
         expect.objectContaining({
           plan: upgradePlan('latest', '0.6.0'),
-          installCommand: npmInstructions('0.6.0'),
+          installCommand: 'npm install -g @moonshot-ai/kimi-code@0.6.0',
         }),
       );
     } finally {
@@ -476,7 +471,7 @@ describe('runUpdatePreflight', () => {
       hint: 'conflict at /my/bin/kimi',
     });
     expect(mocks.spawn).not.toHaveBeenCalled();
-    expect(mocks.activateNpmUpdate).not.toHaveBeenCalled();
+    expect(mocks.verifyNpmUpdate).not.toHaveBeenCalled();
   });
 
   it.skipIf(process.platform === 'win32')('stops a background update before npm can replace an unrelated command', async () => {
@@ -497,8 +492,8 @@ describe('runUpdatePreflight', () => {
   it('only reports a successful npm update after verifying the installed command', async () => {
     mockSpawnExit(0);
     await installUpdate('npm-global', upgradePlan('latest', '0.5.0'), 'linux');
-    expect(mocks.activateNpmUpdate).toHaveBeenCalledWith('0.5.0', { fix: true });
-    mocks.activateNpmUpdate.mockImplementationOnce(() => { throw new Error('still shadowed'); });
+    expect(mocks.verifyNpmUpdate).toHaveBeenCalledWith('0.5.0');
+    mocks.verifyNpmUpdate.mockImplementationOnce(() => { throw new Error('still shadowed'); });
     await expect(installUpdate('npm-global', upgradePlan('latest', '0.6.0'), 'darwin')).rejects.toMatchObject({
       message: 'npm finished but the new kimi command is not ready.',
       hint: 'still shadowed',
@@ -509,12 +504,12 @@ describe('runUpdatePreflight', () => {
     mocks.readUpdateCache.mockResolvedValue(cacheWith('0.5.0'));
     mocks.refreshUpdateCache.mockResolvedValue(cacheWith('0.5.0'));
     mocks.detectInstallSource.mockResolvedValue('npm-global');
-    mocks.activateNpmUpdate.mockImplementationOnce(() => { throw new Error('still shadowed'); });
+    mocks.verifyNpmUpdate.mockImplementationOnce(() => { throw new Error('still shadowed'); });
     mockSpawnExit(0);
     const { options } = captureOutput();
     await expect(runUpdatePreflight('0.4.0', options)).resolves.toBe('continue');
     await flushBackgroundInstall();
-    expect(mocks.activateNpmUpdate).toHaveBeenCalledWith('0.5.0', { fix: false });
+    expect(mocks.verifyNpmUpdate).toHaveBeenCalledWith('0.5.0');
     expect(writeUpdateInstallState).toHaveBeenLastCalledWith(expect.objectContaining({
       lastSuccess: null, lastFailure: expect.objectContaining({ version: '0.5.0' }),
     }));

@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { test } from 'node:test';
 
 import { parse } from 'yaml';
-import { npmInstallCommand } from '../../apps/kimi-code/scripts/postinstall/reach.mjs';
+import { NPM_PATH_REPAIR } from '../../apps/kimi-code/scripts/postinstall/takeover.mjs';
 import { globalInstallProblem, installedBin, installedPackageDir, POSTINSTALL_WARNING } from './cli.mjs';
 import { installEnvironment, legacyBackup, legacyCommand, observationExitCode, resolveCommand, verificationExitCode } from './install-path.mjs';
 
@@ -75,52 +75,41 @@ await test('the known npm 12 observation cannot hide a broken clean install or a
   assert.equal(observationExitCode({ rows: [] }), 1);
 });
 
-await test('stop before npm can retire a replaced global bin during an upgrade', { skip: process.platform === 'win32' }, t => {
-  const root = mkdtempSync(join(tmpdir(), 'npm collision 测-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const bin = join(root, 'bin');
-  mkdirSync(bin);
-  const wrapper = '#!/bin/sh\necho mine\n';
-  writeFileSync(join(bin, 'npm'), '#!/bin/sh\nif [ "$1" = prefix ]; then echo "$HOME"; else echo unexpected > "$HOME/spawned"; exit 1; fi\n', { mode: 0o755 });
-  const env = { PATH: bin, HOME: root };
-  const target = join(bin, 'kimi');
-  const check = () => {
-    assert.throws(() => execFileSync('/bin/bash', ['-c', npmInstallCommand('pkg')], { env, cwd: root, stdio: 'pipe' }),
-      error => error.stderr.toString().includes(target));
-    assert.equal(existsSync(join(root, 'spawned')), false);
-  };
-  writeFileSync(target, wrapper, { mode: 0o755 });
-  check();
-  renameSync(target, join(root, 'other'));
-  symlinkSync('../other', target);
-  check();
-  renameSync(join(root, 'other'), join(root, 'saved'));
-  check();
-  assert.equal(readFileSync(join(root, 'saved'), 'utf8'), wrapper);
-});
-
-await test('the first Bash/Zsh install and upgrade snippets run the verified npm command', () => {
+await test('npm stays a single command and only the recovery guide runs the verified repair', () => {
   const snippets = path => {
     const text = readFileSync(new URL('../../' + path, import.meta.url), 'utf8');
     return [...text.matchAll(/^```sh(?: .*?)?\n([^`]+)```/gm)]
-      .filter(match => match[1].includes('npm install -g '))
-      .map(match => match[1].trim().replaceAll(/\s+/g, ' '));
+      .map(match => match[1].trim().replaceAll(/\\\n\s*/g, ''))
+      .filter(command => /npm install -g |doctor path --fix/.test(command));
   };
-  const install = npmInstallCommand('@moonshot-ai/kimi-code', 'linux');
-  const upgrade = npmInstallCommand('@moonshot-ai/kimi-code@latest', 'darwin');
-  for (const command of [install, upgrade]) {
-    assert.match(command, /--ignore-scripts && hash -r && node /);
-    assert.ok(command.endsWith('doctor path --fix "$(command -v kimi)" "$(command -v kimi-legacy)" ) && hash -r && kimi --version'));
-  }
+  const install = 'npm install -g @moonshot-ai/kimi-code';
   assert.deepEqual(snippets('apps/kimi-code/README.md'), [install]);
   for (const locale of ['en', 'zh']) {
-    assert.deepEqual(snippets(`docs/${locale}/guides/getting-started.md`), [install, upgrade]);
-    assert.deepEqual(snippets(`docs/${locale}/guides/migration.md`), [install]);
+    assert.deepEqual(snippets(`docs/${locale}/guides/getting-started.md`), [install, install + '@latest', NPM_PATH_REPAIR]);
+    assert.deepEqual(snippets(`docs/${locale}/guides/migration.md`), []);
   }
-  assert.equal(npmInstallCommand('pkg', 'win32'), 'npm install -g pkg');
 });
 
-await test('a failed documented install cannot be hidden by the raw npm 12 observation', () => {
+await test('a failed repair never runs an unknown kimi or installs anything', { skip: process.platform === 'win32' }, t => {
+  const root = mkdtempSync(join(tmpdir(), 'npm recovery 测-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const env = { PATH: root, HOME: root };
+  const tool = (name, script) => writeFileSync(join(root, name), '#!/bin/sh\n' + script + '\n', { mode: 0o755 });
+  tool('npm', '[ "$*" = "root -g" ] && echo "$HOME" || exit 2');
+  tool('kimi', 'echo unexpected; exit 3');
+  tool('node', 'printf "%s\\n" "$@"; exit 4');
+  assert.throws(() => execFileSync('/bin/bash', ['-c', 'kimi() { echo unexpected; }; kimi-legacy() { :; }; ' + NPM_PATH_REPAIR], {
+    env, cwd: root, stdio: 'pipe', encoding: 'utf8',
+  }), error => {
+    assert.equal(error.status, 4);
+    assert.deepEqual(error.stdout.trim().split('\n'), [
+      join(root, '@moonshot-ai/kimi-code/dist/main.mjs'), 'doctor', 'path', '--fix', 'kimi', 'kimi-legacy',
+    ]);
+    return true;
+  });
+});
+
+await test('a failed documented recovery cannot be hidden by the raw npm 12 observation', () => {
   const report = {
     npm: '12.2.3', policy: 'default',
     rows: [{ migration: false, status: 'passed' }, { migration: true, status: 'legacy-first' }],

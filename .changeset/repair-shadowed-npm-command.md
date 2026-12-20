@@ -2,4 +2,4 @@
 "@moonshot-ai/kimi-code": patch
 ---
 
-On macOS and Linux, the documented npm install and upgrade commands now save one blocking Python launcher as `kimi-legacy` and switch to the new CLI. They stop on conflicts instead of overwriting commands or deleting extra launchers.
+On macOS and Linux, use `doctor path` from the global npm installation to check why `kimi` still opens the Python CLI. The recovery command can save a single blocking launcher as `kimi-legacy` without overwriting a backup. CLI-managed npm updates check the destination before installing and leave Python launchers in place.

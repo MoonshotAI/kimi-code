@@ -2,8 +2,6 @@ import { EventEmitter } from 'node:events';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { npmInstallCommand } from '../../../scripts/postinstall/reach.mjs';
-import { writePromptFrame } from '#/cli/update/prompt-frame';
 import { promptForForcedUpgradeChoice, remainingSkipSeconds } from '#/cli/update/forced-prompt';
 
 import {
@@ -14,21 +12,6 @@ import {
 } from '#/cli/update/prompt';
 
 describe('install prompt helpers', () => {
-  it('redraws from the top after the npm command wraps or recovery instructions use several lines', () => {
-    const writes: string[] = [];
-    const output = {
-      columns: 80,
-      write: (chunk: string) => { writes.push(chunk); return true; },
-    } as NodeJS.WriteStream;
-    const command = npmInstallCommand('@moonshot-ai/kimi-code@2.10.1', 'linux');
-    const height = writePromptFrame(output, ['Update', `Command  ${command}`, '', 'Install now'], 0);
-    expect(height).toBe(3 + Math.ceil((command.length + 9) / 80));
-    expect(writes.join('')).toContain(command);
-    writes.length = 0;
-    expect(writePromptFrame(output, ['Could not switch\nRun the new command directly'], height)).toBe(2);
-    expect(writes[0]).toBe(`\u001B[${height - 1}A`);
-  });
-
   it('defaults the selection to "Install update now"', () => {
     const choices = createInstallPromptChoices({
       kind: 'upgrade',
@@ -93,7 +76,7 @@ describe('promptForInstallChoice', () => {
         sourceChannel: 'latest',
         target: { channel: 'canary', version: '2.3.3-canary.20261028012345-0123456' },
       },
-      installCommand: npmInstallCommand('@moonshot-ai/kimi-code@2.3.3-canary.20261028012345-0123456'),
+      installCommand: 'npm install -g @moonshot-ai/kimi-code@2.3.3-canary.20261028012345-0123456',
       installSource: 'npm-global',
       input,
       output,
@@ -108,9 +91,6 @@ describe('promptForInstallChoice', () => {
     expect(rendered).toContain('latest -> canary');
     expect(rendered).toContain('2.3.3');
     expect(rendered).toContain('2.3.3-canary.20261028012345-0123456');
-    expect(rendered).toContain('@moonshot-ai/kimi-code');
-    expect(rendered).toContain(process.platform === 'win32' ? 'npm install -g' : 'kimi-legacy');
-    expect(rendered).not.toContain('npm prefix -g');
   });
 });
 

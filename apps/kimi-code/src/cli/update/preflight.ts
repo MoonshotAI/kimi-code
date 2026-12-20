@@ -9,14 +9,13 @@ import {
   nativeInstallCommandUnix,
   nativeInstallCommandWin,
 } from '#/constant/app';
-import { npmInstallArgs, npmInstallCommand } from '../../../scripts/postinstall/reach.mjs';
 import { loadTuiConfig } from '#/tui/config';
 import { resolveCommandPath } from '#/utils/process/resolve-command';
 
 import { readUpdateCache } from './cache';
 import { tryAcquireUpdateInstallLock } from './install-lock';
 import { emptyUpdateInstallState, readUpdateInstallState, writeUpdateInstallState } from './install-state';
-import { activateNpmUpdate, checkNpmUpdateTarget } from './npm-install';
+import { checkNpmUpdateTarget, verifyNpmUpdate } from './npm-install';
 import {
   CHANGELOG_URL,
   promptForInstallChoice,
@@ -91,9 +90,8 @@ export function installCommandFor(
     return `${CLI_COMMAND_NAME} update --yes`;
   }
   switch (source) {
-    case 'unsupported':
     case 'npm-global':
-      return npmInstallCommand(`${NPM_PACKAGE_NAME}@${version}`, platform);
+      return `npm install -g ${NPM_PACKAGE_NAME}@${version}`;
     case 'pnpm-global':
       return `pnpm add -g ${NPM_PACKAGE_NAME}@${version}`;
     case 'yarn-global':
@@ -104,6 +102,8 @@ export function installCommandFor(
       return 'brew upgrade kimi-code';
     case 'native':
       return platform === 'win32' ? nativeInstallCommandWin() : nativeInstallCommandUnix();
+    case 'unsupported':
+      return `npm install -g ${NPM_PACKAGE_NAME}@${version}`;
   }
 }
 
@@ -134,8 +134,11 @@ export function spawnForSource(
   platform: NodeJS.Platform,
 ): SpawnCommand {
   switch (source) {
-    case 'npm-global':
-      return { cmd: withCmdSuffix('npm', platform), args: npmInstallArgs(`${NPM_PACKAGE_NAME}@${version}`, platform) };
+    case 'npm-global': {
+      const args = ['install', '-g', `${NPM_PACKAGE_NAME}@${version}`];
+      if (platform !== 'win32') args.push('--ignore-scripts');
+      return { cmd: withCmdSuffix('npm', platform), args };
+    }
     case 'pnpm-global':
       return { cmd: withCmdSuffix('pnpm', platform), args: ['add', '-g', `${NPM_PACKAGE_NAME}@${version}`] };
     case 'yarn-global':
@@ -618,8 +621,7 @@ export async function installUpdate(
   });
   if (source === 'npm-global' && platform !== 'win32') {
     try {
-      const notice = activateNpmUpdate(plan.target.version, { fix: true });
-      if (notice) process.stderr.write(notice + '\n');
+      verifyNpmUpdate(plan.target.version);
     } catch (error) {
       throw new NpmActivationError(formatErrorMessage(error));
     }
@@ -748,10 +750,10 @@ async function startBackgroundInstall(
     child.once('exit', (code) => {
       if (settled || code !== 0) return finish(false);
       try {
-        if (source === 'npm-global' && platform !== 'win32') activateNpmUpdate(target.version, { fix: false });
+        if (source === 'npm-global' && platform !== 'win32') verifyNpmUpdate(target.version);
         finish(true);
       } catch (error) {
-        logUpdateWarn(logger, 'could not activate the npm update', { error: formatErrorMessage(error) });
+        logUpdateWarn(logger, 'could not verify the npm update', { error: formatErrorMessage(error) });
         finish(false);
       }
     });

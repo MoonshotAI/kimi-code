@@ -5,7 +5,7 @@ import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 
-import { npmInstallCommand } from '../../apps/kimi-code/scripts/postinstall/reach.mjs';
+import { NPM_PATH_REPAIR } from '../../apps/kimi-code/scripts/postinstall/takeover.mjs';
 import { globalBinDir, installedBin, installedPackageDir, PACKAGE } from './cli.mjs';
 
 export const legacyCommand = '#!/usr/bin/python3\nimport sys\nfrom kimi_cli.__main__ import main\nsys.exit(main())\n';
@@ -103,11 +103,12 @@ async function printByName(home, fixture) {
   }
 }
 
-async function installAsDocumented(spec, { cwd, env }, version) {
+async function installAndRepair(spec, { cwd, env }, version) {
   const script = [
     'set -e',
     'kimi --version',
-    npmInstallCommand('"$1"') + ' || exit 1',
+    'npm install -g "$1"',
+    NPM_PATH_REPAIR + ' || exit 1',
     'command -v kimi',
   ].join('\n');
   const { stdout } = await exec('/bin/bash', ['--noprofile', '--norc', '-c', script, 'bash', spec], { cwd, env, timeout: 90000 });
@@ -139,7 +140,7 @@ async function observe(row, npm, spec, reference, policy, documented) {
     if (row.before !== expected) throw new Error('Unexpected PATH before installation');
     const flags = policy === 'allow' ? [`--allow-scripts=${PACKAGE}`] : policy === 'ignore' ? ['--ignore-scripts'] : [];
     row.stage = 'install';
-    if (documented) await installAsDocumented(spec, fixture, reference.version);
+    if (documented) await installAndRepair(spec, fixture, reference.version);
     else await exec(process.execPath, [npm, 'install', '--global', '--prefix', prefix, '--no-fund', '--no-audit', ...flags, spec], { cwd, env, timeout: 90000 });
     row.stage = 'direct';
     const entry = join(installedPackageDir(prefix, 'global'), 'dist', 'main.mjs');
@@ -182,7 +183,7 @@ async function main() {
   if (values.previous !== undefined && !/^\d+\.\d+\.\d+$/.test(values.previous)) {
     throw new Error('--previous requires a pinned stable version');
   }
-  if (values['check-repair'] && values.policy !== 'default') throw new Error('Use the default npm policy for the documented install');
+  if (values['check-repair'] && values.policy !== 'default') throw new Error('Use the default npm policy for the documented recovery');
   const npm = realpathSync(values.npm);
   const entry = realpathSync(values.entry);
   const pkg = JSON.parse(readFileSync(join(dirname(entry), '..', 'package.json'), 'utf8'));
@@ -195,9 +196,9 @@ async function main() {
     run: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT, sha: process.env.GITHUB_SHA,
     npm: JSON.parse(readFileSync(join(dirname(npm), '..', 'package.json'), 'utf8')).version, rows,
   };
-  const cases = values['check-repair'] ? ['clean', 'legacy first', 'documented install'] : ['clean', 'legacy first'];
+  const cases = values['check-repair'] ? ['clean', 'legacy first', 'documented recovery'] : ['clean', 'legacy first'];
   for (const name of cases) {
-    const documented = name === 'documented install';
+    const documented = name === 'documented recovery';
     const row = { migration: name !== 'clean', stage: 'setup', status: 'incomplete' };
     if (documented) report.documented = row;
     else rows.push(row);
@@ -214,7 +215,7 @@ async function main() {
   }
   if (process.env.GITHUB_STEP_SUMMARY) {
     const lines = rows.map(row => `- ${row.migration ? 'Legacy first' : 'Clean'}: ${row.status} (${row.stage})`);
-    if (report.documented) lines.push(`- Documented install: ${report.documented.status} (${report.documented.stage})`);
+    if (report.documented) lines.push(`- Documented recovery: ${report.documented.status} (${report.documented.stage})`);
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, ['### npm command resolution', ...lines, ''].join('\n'));
   }
   process.exitCode = values['check-repair'] ? verificationExitCode(report) : report.rawExitCode;

@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { npmInstallCommand } from '../../scripts/postinstall/reach.mjs';
 import { handleUpgrade } from '#/cli/sub/upgrade';
 import { NpmActivationError } from '#/cli/update/preflight';
 import type { InstallPromptChoiceValue } from '#/cli/update/prompt';
@@ -119,7 +118,7 @@ describe('handleUpgrade', () => {
     expect(deps.promptForInstallChoice).toHaveBeenCalledWith({
       currentVersion: '0.4.0',
       plan,
-      installCommand: npmInstallCommand('@moonshot-ai/kimi-code@0.5.0', 'darwin'),
+      installCommand: 'npm install -g @moonshot-ai/kimi-code@0.5.0',
       installSource: 'npm-global',
     });
     expect(deps.refreshUpdateCache).toHaveBeenCalledWith('latest');
@@ -214,7 +213,7 @@ describe('handleUpgrade', () => {
       target_version: '0.5.0',
       source: 'unsupported',
     }));
-    expect(stdout.join('')).toContain(`To update manually, run: ${npmInstallCommand('@moonshot-ai/kimi-code@0.5.0', 'darwin')}`);
+    expect(stdout.join('')).toContain('To update manually, run: npm install -g @moonshot-ai/kimi-code@0.5.0');
   });
 
   it('prints the manual update command without prompting when not interactive, and installs directly with yes', async () => {
@@ -229,7 +228,7 @@ describe('handleUpgrade', () => {
       target_version: '0.5.0',
       source: 'npm-global',
     }));
-    expect(stdout.join('')).toContain(`To update manually, run: ${npmInstallCommand('@moonshot-ai/kimi-code@0.5.0', 'darwin')}`);
+    expect(stdout.join('')).toContain('To update manually, run: npm install -g @moonshot-ai/kimi-code@0.5.0');
 
     const yesRun = captureOutput();
     const yesDeps = createDeps({ latest: '0.5.0', source: 'npm-global', isInteractive: false });

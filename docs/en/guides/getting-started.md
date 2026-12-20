@@ -44,21 +44,9 @@ Requires Node.js 22.19.0 or later:
 node --version
 ```
 
-In Bash or Zsh on macOS or Linux, copy the entire npm block. It checks npm’s `bin/kimi` before installing, then verifies which `kimi` your shell runs. If a standard Python launcher in your user tools directory takes precedence, the command saves it as `kimi-legacy` and prints the new version. `--ignore-scripts` skips install scripts for this operation only. Your npm settings stay unchanged.
-
 ::: code-group
 
-```sh [npm (Bash / Zsh)]
-( prefix=$(npm prefix -g) || exit 1;
-  bin="$prefix/bin/kimi"; cli="$prefix/lib/node_modules/@moonshot-ai/kimi-code/dist/main.mjs";
-  [[ ! -e $bin && ! -L $bin || -L $bin && $bin -ef $cli ]] ||
-    { echo "Refusing to replace $bin. Check the existing command first." >&2; exit 1; };
-  npm install -g @moonshot-ai/kimi-code --ignore-scripts && hash -r &&
-    node "$cli" doctor path --fix "$(command -v kimi)" "$(command -v kimi-legacy)"
-) && hash -r && kimi --version
-```
-
-```powershell [npm (PowerShell)]
+```sh [npm]
 npm install -g @moonshot-ai/kimi-code
 ```
 
@@ -68,21 +56,7 @@ pnpm add -g @moonshot-ai/kimi-code
 
 :::
 
-#### Check the npm command
-
-If you are switching from Python on macOS or Linux, use the npm block above. pnpm can skip the install script and leave the old command first.
-
-If you see `Refusing to replace`, installation stopped before npm could overwrite a file or link. Inspect the reported path with `ls -l`. Keep the existing command and use a separate npm prefix on your PATH, or resolve the name conflict before retrying. Running `npm install -g` alone skips this check and can replace the command during an upgrade.
-
-If a custom launcher or a different program takes precedence or the old launcher belongs to a project environment, the check explains why it stopped and shows how to launch the new CLI directly. It leaves existing backups intact. Deactivate the environment or use `type -a kimi` to check aliases and functions, then run the block again.
-
-If you previously ran only `npm install -g`, you can also start the [read-only check](../reference/kimi-command.md#kimi-doctor) from the npm installation directory.
-
-```sh
-node "$(npm root -g)/@moonshot-ai/kimi-code/dist/main.mjs" doctor path
-```
-
-If you installed an earlier release without `doctor path`, run `node "$(npm root -g)/@moonshot-ai/kimi-code/dist/main.mjs"` directly.
+If you previously installed the Python CLI, run `kimi --version` first. If you see an old version, a retirement notice or a missing command, [repair the npm command](#check-the-npm-command).
 
 ## First launch
 
@@ -182,31 +156,32 @@ After installation, verify that the executable is ready:
 kimi --version
 ```
 
-**Upgrade**: run `kimi upgrade` — the CLI checks for the latest version and presents update options. Choose `Install update now` to upgrade based on your current install source. You can also upgrade directly via the package manager:
+**Upgrade**: run `kimi upgrade` — the CLI checks for the latest version and presents update options. Choose `Install update now` to upgrade based on your current install source. You can also upgrade directly with npm.
 
-::: code-group
+If you replaced npm’s `bin/kimi` with your own file or link, back it up first. A direct npm upgrade can overwrite it.
 
-```sh [npm (Bash / Zsh)]
-( prefix=$(npm prefix -g) || exit 1;
-  bin="$prefix/bin/kimi"; cli="$prefix/lib/node_modules/@moonshot-ai/kimi-code/dist/main.mjs";
-  [[ ! -e $bin && ! -L $bin || -L $bin && $bin -ef $cli ]] ||
-    { echo "Refusing to replace $bin. Check the existing command first." >&2; exit 1; };
-  npm install -g @moonshot-ai/kimi-code@latest --ignore-scripts && hash -r &&
-    node "$cli" doctor path --fix "$(command -v kimi)" "$(command -v kimi-legacy)"
-) && hash -r && kimi --version
-```
-
-```powershell [npm (PowerShell)]
+```sh
 npm install -g @moonshot-ai/kimi-code@latest
 ```
-
-:::
 
 **Uninstall**: if you installed via the script, delete the `kimi` executable. If you installed via npm:
 
 ```sh
 npm uninstall -g @moonshot-ai/kimi-code
 ```
+
+### Check the npm command
+
+npm may have skipped migration, or your shell may remember an old path. You can fix this without reinstalling.
+
+In Bash or Zsh on macOS or Linux, paste both lines together. This runs the [path check](../reference/kimi-command.md#kimi-doctor) directly from the npm package. It saves a single standard user-wide Python launcher as `kimi-legacy` only if the npm installation is next and the backup name is free. It then prints the new version.
+
+```sh
+hash -r && node "$(npm root -g)/@moonshot-ai/kimi-code/dist/main.mjs" doctor path --fix \
+  "$(command -v kimi)" "$(command -v kimi-legacy)" && hash -r && kimi --version
+```
+
+For conflicts, use `type -a kimi kimi-legacy` to check for aliases, functions and other executables. Leave any active Python virtual environment and try again. To start the npm version immediately, including versions without `doctor path`, run `node "$(npm root -g)/@moonshot-ai/kimi-code/dist/main.mjs"`.
 
 ## Next steps
 

@@ -2,7 +2,7 @@ import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 
 import { npmPackageDir } from '../../../scripts/postinstall/reach.mjs';
-import { commandStatus, ensureKimiCommand } from '../../../scripts/postinstall/takeover.mjs';
+import { ensureKimiCommand } from '../../../scripts/postinstall/takeover.mjs';
 import { getHostPackageRoot } from '../version';
 import { npmGlobalPrefix } from './source';
 import { NPM_PACKAGE_NAME } from './types';
@@ -20,11 +20,10 @@ export async function checkNpmUpdateTarget(npm: string, root = getHostPackageRoo
   throw new Error(`Refusing to replace ${bin}. Check the existing command first.`);
 }
 
-export function activateNpmUpdate(version: string, { fix, root = getHostPackageRoot() }: { fix: boolean; root?: string }): string | undefined {
+export function verifyNpmUpdate(version: string, root = getHostPackageRoot()): void {
   const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { name?: string; version?: string };
   if (pkg.name !== NPM_PACKAGE_NAME || pkg.version !== version) {
     throw new Error(`npm exited successfully but ${root} does not contain ${NPM_PACKAGE_NAME}@${version}.`);
   }
-  const result = ensureKimiCommand(join(root, 'dist', 'main.mjs'), process.env['PATH'] ?? '', { fix });
-  return result.backup ? commandStatus(result) : undefined;
+  ensureKimiCommand(join(root, 'dist', 'main.mjs'), process.env['PATH'] ?? '', { fix: false });
 }

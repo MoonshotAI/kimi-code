@@ -10,26 +10,6 @@ export function detectPackageManager() {
   return 'npm';
 }
 
-export function npmInstallArgs(spec, platform) {
-  const args = ['install', '-g', spec];
-  if (platform !== 'win32') args.push('--ignore-scripts');
-  return args;
-}
-
-export function npmInstallCommand(spec, platform = process.platform) {
-  const install = ['npm', ...npmInstallArgs(spec, platform)].join(' ');
-  if (platform === 'win32') return install;
-  return [
-    '( prefix=$(npm prefix -g) || exit 1;',
-    'bin="$prefix/bin/kimi"; cli="$prefix/lib/node_modules/@moonshot-ai/kimi-code/dist/main.mjs";',
-    '[[ ! -e $bin && ! -L $bin || -L $bin && $bin -ef $cli ]] ||',
-    '{ echo "Refusing to replace $bin. Check the existing command first." >&2; exit 1; };',
-    `${install} && hash -r &&`,
-    'node "$cli" doctor path --fix "$(command -v kimi)" "$(command -v kimi-legacy)"',
-    ') && hash -r && kimi --version',
-  ].join(' ');
-}
-
 export function isGlobalInstall() {
   return (
     process.env['npm_config_global'] === 'true' ||
