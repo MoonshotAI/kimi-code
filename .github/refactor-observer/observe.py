@@ -151,16 +151,19 @@ def e2e_result(doc, files, projects):
     check(not doc['errors'], 'runner errors')
     states = {}
     planned = {(p,f) for p in projects for f in files}
+    found = set()
     for suite in doc['suites']:
         check(not suite.get('suites'), 'unexpected grouping')
         for spec in suite['specs']:
             for case in spec['tests']:
                 key = (case['projectName'],suite['file'])
                 check(key in planned and len(case['results'])==1, 'extra, repeated or missing result')
-                planned.remove(key)
-                states['|'.join((*key,spec['title']))] = case['results'][0]['status']
+                found.add(key)
+                uid = '|'.join((*key,spec['title']))
+                check(uid not in states, 'duplicate E2E title in project/file')
+                states[uid] = case['results'][0]['status']
     values = list(states.values())
-    check(not planned and values.count('passed')==doc['stats']['expected']
+    check(found==planned and values.count('passed')==doc['stats']['expected']
           and values.count('skipped')==doc['stats']['skipped'], 'E2E plan mismatch')
     return states, []
 
