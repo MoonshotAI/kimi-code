@@ -516,16 +516,29 @@ export class SubagentTool implements ISubagentTool {
       }
 
       let stopCode: string | undefined;
-      let outputWritten = false;
-      const writeOutput = (text: string): void => {
-        if (outputWritten) return;
-        outputWritten = true;
-        if (text.length > 0) ctx.write(text);
-      };
-      const writePartialOutput = (): void => {
+      const partialOutput = (): string => {
         const text = handle.partialOutput?.().trim() ?? '';
-        writeOutput(text.length === 0 ? '' : `${PARTIAL_OUTPUT_NOTICE}\n\n${text}`);
+        return text.length === 0 ? '' : `${PARTIAL_OUTPUT_NOTICE}\n\n${text}`;
       };
+      let writtenPartial: string | undefined;
+      const writePartialOutput = (): void => {
+        if (writtenPartial !== undefined) return;
+        writtenPartial = partialOutput();
+        if (writtenPartial.length > 0) ctx.write(writtenPartial);
+      };
+      ctx.onAbandon?.((reason) => {
+        const why = errorMessage(reason);
+        const text = writtenPartial ?? partialOutput();
+        return {
+          appendOutput: writtenPartial === undefined ? text : undefined,
+          result: failedToolReturn(formatForegroundAgentFailure(
+            handle,
+            formatSubagentStoppedMessage(why),
+            killedStopReason(why),
+            text,
+          )),
+        };
+      });
       let timedOut = false;
       let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
       let forceHandle: ReturnType<typeof setTimeout> | undefined;
@@ -756,14 +769,16 @@ function nextStep(reason: SubagentStopReason): string | undefined {
   return NEXT_STEP_BY_REASON[reason];
 }
 
+function killedStopReason(reason: string | undefined): SubagentStopReason {
+  return reason?.trim() === userCancellationReason().message ? 'cancelled' : 'stopped';
+}
+
 function failureStopReason(
   info: AgentTaskInfo | undefined,
   stopCode: string | undefined,
 ): SubagentStopReason {
   if (info?.status === 'timed_out') return 'timed_out';
-  if (info?.status === 'killed') {
-    return info.stopReason?.trim() === userCancellationReason().message ? 'cancelled' : 'stopped';
-  }
+  if (info?.status === 'killed') return killedStopReason(info.stopReason);
   if (stopCode === undefined) return 'error';
   return STOP_REASON_BY_CODE[stopCode] ?? 'error';
 }
