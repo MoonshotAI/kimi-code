@@ -1,9 +1,10 @@
 import { v4 as randomUUID } from 'uuid';
 import { createActor, type Actor, type ActorControl, type ProcessControl } from '#/actor/index';
-import type { UserMessage } from '#/llm/message';
+import type { Message, UserMessage } from '#/llm/message';
 import type { LlmOutcome, LlmTiming } from '#/llm/response';
 import { withAbort, type AbortScope } from '#/utils/abort';
 import type { LlmMessageTiming } from '../contract/emitted';
+import type { QueuedItem } from '../contract/inbox';
 import {
   convergeTurnOutcome,
   STEERED,
@@ -13,9 +14,10 @@ import {
   type TurnOutcome,
 } from '../contract/outcome';
 import type { LoopProfile } from '../contract/profile';
-import { hookFailureReports, runtimeFailure, type HookFailure } from '#/hook/loop/failure';
+import { hookFailureMessage, hookFailureReports, runtimeFailure, type HookFailure } from '#/hook/loop/failure';
 import { isAbortError } from '#/llm/protocol/errors';
 import {
+  runMessageAppending,
   runStepEnding as runStepEndingHooks,
   runStepStarting,
   runToolBatchStarting,
@@ -39,9 +41,10 @@ import type {
   TurnToolBatchResult,
 } from './contract';
 
+type CommittedInput = Pick<TurnMessage, 'kind' | 'blocked' | 'failure'> & { readonly message: Message };
+
 interface OwnerRun<D> {
   readonly decision?: D;
-  readonly appended: readonly TurnMessage[];
 }
 
 function llmMessageTiming(timing: LlmTiming | undefined): LlmMessageTiming | undefined {
@@ -50,6 +53,11 @@ function llmMessageTiming(timing: LlmTiming | undefined): LlmMessageTiming | und
     llmFirstTokenLatencyMs: timing.firstTokenLatencyMs,
     llmStreamDurationMs: timing.streamDurationMs,
   };
+}
+
+function toQueuedItem(item: TurnMessage): QueuedItem {
+  if (item.kind === 'remind') return { kind: 'remind', message: item.message };
+  return { kind: item.kind, message: item.message };
 }
 
 type TurnControl = ActorControl<TurnState>;
@@ -87,6 +95,14 @@ function terminalFromHookFailures(
   return { type: 'failed', error: blocking.error };
 }
 
+function failureNotices(failures: readonly HookFailure[]): TurnMessage[] {
+  return failures.map((failure) => ({
+    kind: 'notify',
+    message: hookFailureMessage('message.appending', failure.error),
+    failure,
+  }));
+}
+
 function isFilteredDraft(step: TurnStep, draft: StepOutcome): boolean {
   if (draft.type !== 'done' && draft.type !== 'continue') return false;
   const llm = step.llm;
@@ -100,19 +116,21 @@ class ActorTurn implements Turn {
   private readonly scope: AbortScope;
   private readonly actor: Actor<TurnState>;
   private currentStep: TurnStep | undefined;
-  private requester: FullLoopLlmRequester | undefined;
-  private profile: LoopProfile | undefined;
+  private closingInput: object | undefined;
+  private readonly requester: FullLoopLlmRequester | undefined;
+  private readonly profile: LoopProfile;
+  private readonly startedAt: number;
+  private stopReason: string | undefined;
   private requestId: string | undefined;
   private toolsSettled = false;
   private filtered = false;
   private terminal: TerminalTurnOutcome | undefined;
   private started = false;
+  private closeStarted = false;
   private abortFrom: 'created' | TurnPhase | undefined;
   private abortSettling = false;
   private abortGrace: ReturnType<typeof setTimeout> | undefined;
   private readonly expireAbortCallback: () => void;
-  private activeBuffer: { active: boolean; messages: TurnMessage[] } | undefined;
-  private uncommitted: TurnMessage[];
   private forceCloseRequested = false;
   private bypassCloseWait: (() => void) | undefined;
   private doneSettled = false;
@@ -124,7 +142,13 @@ class ActorTurn implements Turn {
       initial: { ...input, phase: 'created' },
     });
     this.expireAbortCallback = this.actor.bind(() => this.expireAbort());
-    this.uncommitted = [...input.initialPending];
+    const profile = runtime.read().profile;
+    this.profile = {
+      ...profile,
+      tools: profile.tools === undefined ? undefined : [...profile.tools],
+    };
+    this.requester = runtime.requester();
+    this.startedAt = Date.now();
     this.done = new Promise((resolve) => {
       this.resolveDone = resolve;
     });
@@ -147,7 +171,7 @@ class ActorTurn implements Turn {
   }
 
   private get closing(): boolean {
-    return this.phase === 'finishing';
+    return this.closeStarted || this.phase === 'finishing';
   }
 
   private get finished(): boolean {
@@ -236,15 +260,6 @@ class ActorTurn implements Turn {
 
   private async execute(proc: TurnProcess): Promise<void> {
     try {
-      // 1. Snapshot the profile and requester once for the whole turn.
-      const profile = this.runtime.read().profile;
-      this.profile = {
-        ...profile,
-        tools: profile.tools === undefined ? undefined : [...profile.tools],
-      };
-      this.requester = this.runtime.requester();
-
-      // 2. Let the owner run starting hooks and produce the initial message batch.
       this.setPhase(proc, 'starting');
       const starting = await proc.step(() => this.invokeOwner<Extract<TurnOutcome, { type: 'done' | 'blocked' }>>(
         'starting',
@@ -253,41 +268,31 @@ class ActorTurn implements Turn {
       ));
       if (!this.running()) return;
 
-      // 3. A starting decision skips the initial commit and every later step.
-      this.setPhase(proc, 'appending');
       if (starting.decision !== undefined) {
-        this.uncommitted.push(...starting.appended);
+        const blocked = starting.decision.type === 'blocked' ? starting.decision.cause : undefined;
+        await this.runInputs(proc, blocked);
+        if (!this.running()) return;
         this.setOutcome(proc, starting.decision);
         return;
       }
 
-      // 4. Commit one initial batch before entering the step loop.
-      const appended = starting.appended.length > 0 ? starting.appended : this.state.initialPending;
-      this.uncommitted = [];
-      this.runtime.transition(() => {
-        this.runtime.committed(this.id);
-        for (const message of appended) this.commit(message);
-      });
+      await this.runInputs(proc, undefined);
       if (!this.running()) return;
 
-      // 5. Prompt-only turns finish after their initial append without requesting a model.
       if (this.state.promptOnly) {
         this.setOutcome(proc, { type: 'done', cause: { by: 'loop', reason: 'prompt_only' } });
         return;
       }
 
-      // 6. Run complete steps until one produces a turn outcome or the turn closes.
       while (this.running() && this.state.outcome === undefined) {
         await this.executeStep(proc);
       }
     } catch (error) {
-      // Preserve the first execution failure and let the shared close own terminal events.
       if (!this.closing && !this.finished) {
         this.setOutcome(proc, { type: 'failed', error });
         if (this.currentStep !== undefined) this.currentStep.outcome = { type: 'failed', error };
       }
     } finally {
-      // Normal completion, failure, and abort all enter the same asynchronous close.
       this.finishTurn();
     }
   }
@@ -318,28 +323,23 @@ class ActorTurn implements Turn {
     signal: AbortSignal,
   ): Promise<OwnerRun<D>> {
     const hook = this.runtime.hooks[point] as ((event: never, ctx: TurnHookContext) => Promise<D | void>) | undefined;
-    if (hook === undefined) return { appended: [] };
-    const buffer: { active: boolean; messages: TurnMessage[] } = { active: true, messages: [] };
-    this.activeBuffer = buffer;
-    const close = (): void => {
-      buffer.active = false;
-      if (this.activeBuffer === buffer) this.activeBuffer = undefined;
-    };
+    if (hook === undefined) return {};
+    let active = true;
     try {
       const decision = await hook(event as never, {
         signal,
         append: (...messages) => {
-          if (!buffer.active) throw new Error('turn hook context is no longer active');
-          buffer.messages.push(...messages);
+          if (!active || this.closing || this.finished) throw new Error('turn hook context is no longer active');
+          this.runtime.queueInput(this.id, messages, 'tail');
         },
       });
-      return { decision: decision ?? undefined, appended: buffer.messages };
+      return { decision: decision ?? undefined };
     } finally {
-      close();
+      active = false;
     }
   }
 
-  private commit(message: TurnMessage): void {
+  private commit(message: CommittedInput, step?: TurnStep): void {
     if (message.failure !== undefined) {
       this.runtime.report(
         'message.appending',
@@ -348,25 +348,88 @@ class ActorTurn implements Turn {
         false,
       );
     }
-    this.runtime.emit({
-      type: 'message.appended',
-      ...this.point,
+    const promptId = message.message.role === 'user' ? message.message.attributes?.promptId : undefined;
+    const appended = {
+      type: 'message.appended' as const,
+      turnId: this.id,
+      ...(step === undefined ? {} : { step: step.number }),
       source: message.kind,
-      message: message.message,
-      blocked: message.blocked,
-    });
+      ...(promptId === undefined ? {} : { promptId }),
+    };
+    if (message.blocked !== undefined) {
+      this.runtime.emit({ ...appended, blocked: message.blocked });
+      return;
+    }
+    this.runtime.emit({ ...appended, message: message.message });
   }
 
   private emit(event: TurnEmitted): void {
     this.runtime.emit(event);
   }
 
+  private async runInputs(
+    proc: TurnProcess,
+    blocked: Cause | undefined,
+    step?: TurnStep,
+  ): Promise<void> {
+    while (this.running()) {
+      const item = this.runtime.peekInput(this.id);
+      if (item === undefined) return;
+      if (!(await this.appendInput(proc, item, blocked, step))) return;
+    }
+  }
+
+  private async runStepInputs(proc: TurnProcess, step: TurnStep): Promise<boolean> {
+    if (this.runtime.peekInput(this.id) === undefined) return true;
+    await this.runInputs(proc, undefined, step);
+    return this.accepts(step);
+  }
+
+  private acceptsInput(step: TurnStep | undefined): boolean {
+    return this.running() && this.phase !== 'aborting' && this.currentStep === step;
+  }
+
+  private async appendInput(
+    proc: TurnProcess,
+    item: TurnMessage,
+    blocked: Cause | undefined,
+    step?: TurnStep,
+  ): Promise<boolean> {
+    if (!this.acceptsInput(step)) return false;
+    const resumePhase = this.phase;
+    this.setPhase(proc, 'appending');
+
+    const effectiveBlocked = blocked ?? item.blocked;
+    let message = item.message;
+    let decisionBlocked: Cause | undefined;
+    let failures: HookFailure[] = [];
+    if (effectiveBlocked === undefined && item.failure === undefined) {
+      const run = await proc.step(() => runMessageAppending(
+        this.runtime.extensions,
+        { turnId: this.id, ...(step === undefined ? {} : { step: step.number }), item: toQueuedItem(item) },
+        step?.scope.signal ?? this.scope.signal,
+      ));
+      if (!this.acceptsInput(step)) return false;
+      message = run.message;
+      decisionBlocked = run.blocked;
+      failures = run.failures;
+    }
+
+    this.runtime.transition(() => {
+      this.runtime.committed(this.id, item);
+      this.commit({ ...item, message, blocked: effectiveBlocked ?? decisionBlocked }, step);
+      if (failures.length > 0) this.runtime.queueInput(this.id, failureNotices(failures), 'head');
+    });
+    if (step !== undefined) this.setPhase(proc, resumePhase, step.number);
+    return true;
+  }
+
   private async executeStep(proc: TurnProcess): Promise<void> {
-    // 1. Create the step and publish its start before invoking any extension hook.
     const scope = withAbort(this.scope.signal);
     const number = this.step + 1;
     const step: TurnStep = {
       id: randomUUID(),
+      number,
       scope,
       batch: { turnId: this.id, step: number, calls: [], signal: scope.signal },
       steerRequested: false,
@@ -375,11 +438,10 @@ class ActorTurn implements Turn {
     this.setPhase(proc, 'stepStarting', number);
     this.currentStep = step;
     this.runtime.transition(() => {
-      this.emit({ type: 'step.started', ...this.point, stepId: step.id });
+      this.emit({ type: 'step.started', turnId: this.id, step: number, stepId: step.id });
     });
     if (!this.accepts(step) || this.finishSteeredStep(proc, step)) return;
 
-    // 2. Run step.starting and preserve its outcome before choosing the next phase.
     const starting = await proc.step(() => this.stepStarting(step));
     if (!this.accepts(step) || this.finishSteeredStep(proc, step)) return;
     this.runtime.transition(() => {
@@ -393,19 +455,16 @@ class ActorTurn implements Turn {
         step.outcome = { type: 'blocked', at: 'step.starting', cause: starting.blocked };
         this.terminal ??= terminalFromHookFailures(starting.failures, step.scope.signal);
         this.setOutcome(proc, step.outcome);
-      } else {
-        this.setPhase(proc, 'requesting');
       }
     });
     if (!this.accepts(step) || this.finishSteeredStep(proc, step)) return;
 
-    // 3. A blocked start skips requesting and every regular step-ending hook.
     if (starting.blocked !== undefined) {
       this.finalizeStep(proc, step);
       return;
     }
 
-    // 4. Let the owner settle completions, reminders, or a direct terminal decision.
+    this.setPhase(proc, 'requesting', step.number);
     const requesting = await proc.step(() => this.invokeOwner<Extract<TurnOutcome, { type: 'done' }>>(
       'requesting',
       this.state,
@@ -413,22 +472,17 @@ class ActorTurn implements Turn {
     ));
     if (!this.accepts(step) || this.finishSteeredStep(proc, step)) return;
     if (requesting.decision?.type === 'done') {
-      this.uncommitted.push(...requesting.appended);
       step.outcome = requesting.decision;
       this.finalizeStep(proc, step);
       return;
     }
 
-    this.runtime.transition(() => {
-      for (const message of requesting.appended) this.commit(message);
-    });
-    if (!this.accepts(step) || this.finishSteeredStep(proc, step)) return;
+    if (!(await this.runStepInputs(proc, step)) || this.finishSteeredStep(proc, step)) return;
 
     const turnOutcome = this.state.outcome;
     const requester = this.requester;
     const profile = this.profile;
 
-    // 5. Resolve short terminal paths before starting any new request work.
     if (turnOutcome?.type === 'aborted') {
       this.completeRequest(step, {
         type: 'aborted',
@@ -439,7 +493,7 @@ class ActorTurn implements Turn {
       this.finalizeStep(proc, step);
       return;
     }
-    if (requester === undefined || profile === undefined) {
+    if (requester === undefined) {
       step.outcome = { type: 'failed', error: new Error('loop has no requester') };
       this.setOutcome(proc, step.outcome);
       this.finalizeStep(proc, step);
@@ -452,7 +506,6 @@ class ActorTurn implements Turn {
       });
     }
 
-    // 6. Settle a late request through the abort-only path without normal batch hooks.
     const outcome = await this.executeRequest(proc, step, requester, profile);
     if (this.phase === 'aborting') {
       if (!this.acceptsAbort(step) || this.abortSettling) return;
@@ -473,7 +526,6 @@ class ActorTurn implements Turn {
     if (outcome.type !== 'done' && this.finishSteeredStep(proc, step)) return;
 
     if (step.batch.calls.length > 0) {
-      // 7. Run blocked and regular batches through the same awaited runtime boundary.
       this.setPhase(proc, 'batching');
       const batchStarting = await proc.step(() => this.batchStarting(step));
       if (this.acceptsAbort(step)) {
@@ -507,7 +559,6 @@ class ActorTurn implements Turn {
       this.completeToolBatch(step, result);
     }
 
-    // 8. Aborts skip regular ending; every other outcome reuses one ending promise.
     if (this.state.outcome?.type === 'aborted') {
       this.finalizeStep(proc, step);
       return;
@@ -528,7 +579,6 @@ class ActorTurn implements Turn {
     });
     if (!this.accepts(step)) return;
 
-    // 9. Terminal endings finish immediately; only continue invokes the owner.
     if (ending.outcome.type !== 'continue') {
       this.finalizeStep(proc, step);
       return;
@@ -540,15 +590,11 @@ class ActorTurn implements Turn {
     ));
     if (!this.accepts(step)) return;
     if (continuing.decision?.type === 'done') {
-      this.uncommitted.push(...continuing.appended);
       step.outcome = continuing.decision;
       this.finalizeStep(proc, step);
       return;
     }
-    this.runtime.transition(() => {
-      for (const message of continuing.appended) this.commit(message);
-    });
-    if (!this.accepts(step)) return;
+    if (!(await this.runStepInputs(proc, step))) return;
     this.finalizeStep(proc, step);
   }
 
@@ -557,7 +603,12 @@ class ActorTurn implements Turn {
       const { messages, profile } = this.runtime.read();
       return await runStepStarting(
         this.runtime.extensions,
-        { ...this.point, messages, profile },
+        {
+          turnId: this.id,
+          step: step.number,
+          messages,
+          profile,
+        },
         step.scope.signal,
       );
     } catch (error) {
@@ -582,7 +633,7 @@ class ActorTurn implements Turn {
     requester: FullLoopLlmRequester,
     profile: LoopProfile,
   ): Promise<LlmOutcome> {
-    this.setPhase(proc, 'requesting');
+    this.setPhase(proc, 'requesting', step.number);
     return proc.step((_signal, requestStep) => {
       const onProgress = requestStep.bind((_ctrl, event: LoopRequestProgress) => {
         if (!this.accepts(step) || this.phase !== 'requesting') return;
@@ -618,6 +669,9 @@ class ActorTurn implements Turn {
     this.runtime.transition(() => {
       step.llm = outcome;
       if (typeof outcome.requestId === 'string') this.requestId = outcome.requestId;
+      if (outcome.type === 'done' && outcome.message.toolCalls.length === 0) {
+        this.stopReason = outcome.finish?.finishReason ?? 'completed';
+      }
       const toolCalls = outcome.type === 'done' ? outcome.message.toolCalls : [];
       step.batch.calls.push(...toolCalls.map((toolCall, index) => ({ key: `${this.id}:${this.step}:${index}`, toolCall })));
       this.emit({ type: 'llm.ended', ...this.point, outcome });
@@ -643,7 +697,7 @@ class ActorTurn implements Turn {
     try {
       return await runToolBatchStarting(
         this.runtime.extensions,
-        { ...this.point, toolCalls: step.batch.calls.map((call) => call.toolCall) },
+        { turnId: this.id, step: step.number, toolCalls: step.batch.calls.map((call) => call.toolCall) },
         this.scope.signal,
       );
     } catch (error) {
@@ -678,7 +732,8 @@ class ActorTurn implements Turn {
     const draft = draftOutcome(step);
     try {
       const input: StepEndingInput = {
-        ...this.point,
+        turnId: this.id,
+        step: step.number,
         draft,
         messages: this.runtime.read().messages,
       };
@@ -697,7 +752,8 @@ class ActorTurn implements Turn {
   private endedStep(step: TurnStep): Extract<TurnEmitted, { type: 'step.ended' }> {
     return {
       type: 'step.ended',
-      ...this.point,
+      turnId: this.id,
+      step: step.number,
       outcome: step.outcome ?? { type: 'aborted' },
       timing: step.llm?.timing,
       llmTiming: llmMessageTiming(step.llm?.timing),
@@ -708,6 +764,9 @@ class ActorTurn implements Turn {
     if (this.currentStep !== step) return;
     const outcome = step.outcome ?? { type: 'aborted' as const };
     step.outcome = outcome;
+    if (outcome.type === 'done' && outcome.cause?.reason === 'stop_turn') {
+      this.stopReason = outcome.cause.message ?? 'stop_turn';
+    }
     this.runtime.transition(() => {
       this.emit(this.endedStep(step));
     });
@@ -755,14 +814,10 @@ class ActorTurn implements Turn {
     this.actor.act((ctrl) => {
       if (this.closing || this.finished) return;
       const at = this.abortFrom ?? this.phase;
+      this.closeStarted = true;
       this.setPhase(ctrl, 'finishing');
       if (this.abortGrace !== undefined) clearTimeout(this.abortGrace);
       this.abortGrace = undefined;
-      if (this.activeBuffer !== undefined) {
-        this.activeBuffer.active = false;
-        this.uncommitted.push(...this.activeBuffer.messages);
-        this.activeBuffer = undefined;
-      }
       const step = this.currentStep;
       ctrl.spawn((proc) => this.closeTurn(proc, at, step));
     });
@@ -770,14 +825,56 @@ class ActorTurn implements Turn {
 
   private closeStep<T>(proc: TurnProcess, task: () => Promise<T> | T): Promise<T | undefined> {
     return proc.step<T | undefined>((_signal, step) => {
-      const bypass = () => step.resolve(undefined);
+      let bypassed = false;
+      const bypass = () => {
+        bypassed = true;
+        step.resolve(undefined);
+      };
       this.bypassCloseWait = bypass;
       step.onExit(() => {
         if (this.bypassCloseWait === bypass) this.bypassCloseWait = undefined;
       });
-      if (this.forceCloseRequested) bypass();
-      return task();
+      let result: Promise<T> | T;
+      try {
+        result = task();
+      } catch (error) {
+        if (bypassed || this.forceCloseRequested) return undefined;
+        throw error;
+      }
+      const promise = Promise.resolve(result);
+      void promise.catch(() => undefined);
+      if (this.forceCloseRequested) {
+        bypass();
+        return undefined;
+      }
+      return promise;
     });
+  }
+
+  private async executeClosingInput(item: TurnMessage): Promise<readonly TurnMessage[]> {
+    const token = {};
+    this.closingInput = token;
+    let message = item.message;
+    let blocked = item.blocked;
+    let failures: HookFailure[] = [];
+    if (!this.forceCloseRequested && blocked === undefined && item.failure === undefined) {
+      const run = await runMessageAppending(
+        this.runtime.extensions,
+        { turnId: this.id, item: toQueuedItem(item) },
+        this.scope.signal,
+      );
+      if (this.doneSettled || this.closingInput !== token) return [];
+      message = run.message;
+      blocked = run.blocked;
+      failures = run.failures;
+    }
+    if (this.doneSettled || this.closingInput !== token) return [];
+
+    this.runtime.transition(() => {
+      this.commit({ ...item, message, blocked });
+      this.closingInput = undefined;
+    });
+    return failureNotices(failures);
   }
 
   private async closeTurn(
@@ -822,33 +919,50 @@ class ActorTurn implements Turn {
     let outcome: TurnOutcome = this.state.outcome ?? { type: 'aborted' };
     const appended: TurnMessage[] = [];
     const buffer = { active: true, messages: appended };
-    this.activeBuffer = buffer;
     const turnEnding: TurnEnding = {
       turn: { ...this.state, outcome },
       at,
-      uncommitted: this.uncommitted,
     };
     try {
-      await this.closeStep(proc, async () => {
-        await this.runtime.hooks.ending?.(turnEnding, {
-          append: (...messages) => {
-            if (!buffer.active) throw new Error('turn hook context is no longer active');
-            buffer.messages.push(...messages);
-          },
-        });
-      });
+      await this.closeStep(proc, () => this.runtime.hooks.ending?.(turnEnding, {
+        append: (...messages) => {
+          if (!buffer.active) throw new Error('turn hook context is no longer active');
+          buffer.messages.push(...messages);
+        },
+      }));
     } catch (error) {
       outcome = { type: 'failed', error };
       this.setOutcome(proc, outcome);
     } finally {
       buffer.active = false;
-      this.activeBuffer = undefined;
     }
+    const closingQueue = [...appended];
+    try {
+      while (closingQueue.length > 0) {
+        const item = closingQueue.shift()!;
+        const followUps = await this.closeStep(proc, () => this.executeClosingInput(item));
+        if (followUps !== undefined) closingQueue.unshift(...followUps);
+      }
+    } catch (error) {
+      outcome = { type: 'failed', error };
+    }
+    const stopReason = this.state.promptOnly ? 'prompt_only' : this.stopReason;
     this.runtime.transition(() => {
+      this.closingInput = undefined;
       this.doneSettled = true;
-      for (const message of appended) this.commit(message);
-      this.uncommitted = [];
-      this.emit({ type: 'turn.ended', turnId: this.id, outcome, requestId: this.requestId });
+      this.setPhase(proc, 'finished');
+      this.emit({
+        type: 'turn.ended',
+        turnId: this.id,
+        outcome,
+        promptIds: this.state.initialPending.flatMap((item) =>
+          item.kind !== 'remind' && item.message.attributes?.promptId !== undefined
+            ? [item.message.attributes.promptId]
+            : []),
+        durationMs: this.state.promptOnly ? 0 : Date.now() - this.startedAt,
+        ...(stopReason === undefined ? {} : { stopReason }),
+        requestId: this.requestId,
+      });
       this.resolveDone(outcome);
       proc.defer(() => {
         void this.actor.close();

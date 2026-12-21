@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { once } from 'node:events';
+import { deferred } from '@moonshot-ai/testkit/fixtures';
+import { describe, expect, it, vi } from 'vitest';
 
 import { fakeEnvironment } from '../../agent-core-v2/test/environment/stubs';
 import { makeSessionContext } from '../../agent-core-v2/src/session/sessionContext/sessionContext';
@@ -113,5 +115,114 @@ describe('AcpEnvironmentOverlay', () => {
     const decorated = new AcpEnvironmentOverlay(session, makeConnection()).decorate(original);
     expect(decorated).toBe(original);
     expect(decorated.environment.identity.environmentId).toBe('test-remote');
+  });
+});
+
+type Snapshot = Awaited<ReturnType<IAcpTerminalHandle['currentOutput']>>;
+
+async function collectSnapshots(
+  currentOutput: IAcpTerminalHandle['currentOutput'],
+  beforeExit: () => Promise<void>,
+  afterExit?: () => Promise<void>,
+): Promise<string> {
+  const exit = deferred<{ exitCode: number }>();
+  const handle = { ...makeTerminalHandle(), currentOutput, waitForExit: () => exit.promise };
+  const connection = makeConnection({ createTerminal: () => handle });
+  const local = { _serviceBrand: undefined, spawn: async () => { throw new Error('unexpected local spawn'); } };
+  const decorated = new AcpEnvironmentOverlay(session, connection).decorate(lease('local', local));
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const proc = await decorated.environment.process!.spawn('/bin/bash', ['-c', 'build'], { env: bashEnv });
+  try {
+    const end = once(proc.stdout, 'end');
+    let text = '';
+    proc.stdout.setEncoding('utf8');
+    proc.stdout.on('data', (chunk: string) => { text += chunk; });
+    await beforeExit();
+    exit.resolve({ exitCode: 3 });
+    await afterExit?.();
+    expect(await proc.wait()).toBe(3);
+    await end;
+    return text;
+  } finally {
+    vi.useRealTimers();
+    await proc.dispose();
+    decorated.dispose();
+  }
+}
+
+function replay(...snapshots: Snapshot[]): Promise<string> {
+  let index = 0;
+  return collectSnapshots(
+    async () => snapshots[index++]!,
+    () => vi.advanceTimersByTimeAsync(250 * (snapshots.length - 1)).then(() => {}),
+  );
+}
+
+describe('editor terminal output', () => {
+  it('keeps a diagnostic when the window first rolls and when a full window moves again', async () => {
+    const text = await replay(
+      { output: 'start\n编译🎉\n', truncated: false },
+      { output: '编译🎉\nerror\n', truncated: true },
+      { output: 'error\nfinal\n', truncated: true },
+    );
+    expect(text).toBe('start\n编译🎉\nerror\nfinal\n');
+  });
+
+  it('keeps both sides of a gap and identifies an incomplete first snapshot', async () => {
+    const text = await replay(
+      { output: 'first failure\n', truncated: true },
+      { output: 'last failure\n', truncated: true },
+    );
+    expect(text).toMatch(/missing.*\nfirst failure\n.*missing.*\nlast failure\n/);
+  });
+
+  it('marks ambiguous repeated lines without copying a whole window on every poll', async () => {
+    const old = { output: 'step\n'.repeat(1000), truncated: false };
+    const moved = { output: 'step\n'.repeat(999) + 'oops\n', truncated: true };
+    const text = await replay(old, moved, moved);
+    expect(text).toContain(old.output);
+    expect(text.split('oops')).toHaveLength(2);
+    expect(text).toMatch(/oops\n\[.*missing or repeated/);
+    expect(text.length).toBeLessThan(old.output.length + 150);
+  });
+
+  it('finishes an outstanding poll before the final read even when more timer ticks arrive', async () => {
+    const pending = deferred<Snapshot>();
+    const read = vi.fn<IAcpTerminalHandle['currentOutput']>()
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValue({ output: 'middle\nlast\n', truncated: true });
+    const text = await collectSnapshots(read, async () => {
+      await vi.advanceTimersByTimeAsync(750);
+    }, async () => {
+      await vi.advanceTimersByTimeAsync(250);
+      expect(read).toHaveBeenCalledTimes(1);
+      pending.resolve({ output: 'first\nmiddle\n', truncated: false });
+    });
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(text).toBe('first\nmiddle\nlast\n');
+  });
+
+  it('keeps the entire next snapshot if only a single character matches', async () => {
+    const text = await replay(
+      { output: 'done: E', truncated: false },
+      { output: 'ERROR 71', truncated: true },
+    );
+    expect(text).toMatch(/done: E\n.*missing or repeated.*\nERROR 71/);
+  });
+
+  it('keeps the earlier output and warns if the final snapshot is unavailable', async () => {
+    const read = vi.fn<IAcpTerminalHandle['currentOutput']>()
+      .mockResolvedValueOnce({ output: 'build failed', truncated: false })
+      .mockRejectedValueOnce(new Error('terminal closed'));
+    const text = await collectSnapshots(read, async () => { await vi.advanceTimersByTimeAsync(250); });
+    expect(text).toMatch(/^build failed\n.*missing or repeated/);
+  });
+
+  it('passes ordinary cumulative output through unchanged', async () => {
+    expect(await replay(
+      { output: 'ab', truncated: false },
+      { output: 'ab', truncated: false },
+      { output: 'abc', truncated: false },
+    )).toBe('abc');
   });
 });

@@ -12,12 +12,12 @@ import {
   ScrollView,
   spansFromAnsi,
   TextBlock,
-  type Rect,
   type TextBlockStyle,
 } from '@moonshot-ai/pi-tui/dom';
 
-import { CHROME_GUTTER } from '#/tui/constant/rendering';
 import { currentTheme } from '#/tui/theme';
+
+import { editorFrame } from './editor-frame';
 
 export const COMPLETION_MENU_ROWS = 8;
 
@@ -83,6 +83,7 @@ export class CompletionMenu {
       paddingRight: 1,
       maxHeight: COMPLETION_MENU_ROWS + 2,
     });
+    this.view.style.overscrollBehavior = 'contain';
     this.popover.append(this.view);
     this.popover.addEventListener('cancel', () => editor.closeAutocomplete());
     this.popover.addEventListener('wheel', () => {
@@ -214,19 +215,6 @@ export class CompletionMenu {
     Object.assign(current.marker.style, this.styles.selected);
     Object.assign(current.name.style, this.styles.selected);
   }
-}
-
-function editorFrame(host: TuiDomScreen, anchor: Component): Rect | null {
-  const element = host.elementOf(anchor);
-  if (element === undefined || !element.isConnected) return null;
-  const rect = element.getBoundingClientRect();
-  if (rect.width <= 2 * CHROME_GUTTER || rect.height === 0) return null;
-  return {
-    x: rect.x + CHROME_GUTTER,
-    y: rect.y,
-    width: rect.width - 2 * CHROME_GUTTER,
-    height: rect.height,
-  };
 }
 
 function labelOf(item: SelectItem, prefix: string): string {

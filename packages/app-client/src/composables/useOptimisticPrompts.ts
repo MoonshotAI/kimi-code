@@ -1,5 +1,5 @@
 import type { AppMessage } from '@moonshot-ai/app-core/api';
-import { findPromptMessage } from '@moonshot-ai/app-core/conversation';
+import { findPromptTurn } from '@moonshot-ai/app-core/conversation';
 import { promptStore } from '../stores/prompt';
 import { useMainConversation } from './useMainConversation';
 
@@ -41,7 +41,7 @@ export function useOptimisticPrompts() {
     const turns = entry?.view.turns ?? [];
     return optimistic.filter((message) => {
       const promptId = promptIdOf(message);
-      return promptId === undefined || findPromptMessage(turns, promptId) === undefined;
+      return promptId === undefined || findPromptTurn(turns, promptId) === undefined;
     });
   }
 
@@ -81,7 +81,7 @@ export function useOptimisticPrompts() {
       const promptId = promptIdOf(message);
       if (promptId === undefined) return false;
       if (queued.has(promptId) || isAwaitingServerQueue(message) || isUnlaunchedAcceptedSteer(message)) return true;
-      return findPromptMessage(turns, promptId) !== undefined;
+      return findPromptTurn(turns, promptId) !== undefined;
     });
     if (remaining.length !== current.length) promptStore().setOptimisticMessages(sid, remaining);
   }

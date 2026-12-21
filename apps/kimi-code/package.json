@@ -71,8 +71,8 @@
     "clean": "rm -rf dist",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "pnpm -w run build:packages && vitest run",
-    "e2e": "pnpm -w run build:packages && KIMI_E2E=1 vitest run test/e2e",
-    "e2e:real": "pnpm -w run build:packages && KIMI_E2E_REAL=1 vitest run test/e2e/real-llm-smoke.e2e.test.ts",
+    "e2e": "pnpm -w run build:packages && vitest run test/cli/logging-export.test.ts test/cli/harness-turn.test.ts",
+    "e2e:real": "pnpm -w run build:packages && tsx --tsconfig tsconfig.dev.json --import ../../build/register-raw-text-loader.mjs test/cli/live-harness-turn.ts",
     "postinstall": "node scripts/postinstall.mjs"
   },
   "optionalDependencies": {

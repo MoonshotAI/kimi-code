@@ -1,6 +1,8 @@
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import type { SeedCoverage } from './nightlySeeds';
+
 export const REPLAYS = 3;
 
 const PROJECT = '引擎随机序列';
@@ -32,6 +34,8 @@ export interface NightlyOutcome {
   readonly failure?: NightlyFailure;
   readonly errors: readonly string[];
   readonly notes: readonly string[];
+  readonly coverage?: readonly SeedCoverage[];
+  readonly recoveryFailures?: readonly string[];
 }
 
 interface ResultsFailure {
@@ -58,6 +62,9 @@ export interface NightlyPlaces {
 
 export function nightlyResults(outcome: NightlyOutcome, platform: NodeJS.Platform = process.platform): NightlyResults {
   const failures = outcome.failure === undefined ? [] : [resultsFailure(outcome.failure)];
+  for (const title of outcome.recoveryFailures ?? []) {
+    failures.push({ project: `${PROJECT} · kimi`, title, status: 'failed', note: '单种子复跑命令见作业摘要' });
+  }
   return {
     platform,
     shard: null,
@@ -70,7 +77,7 @@ export function nightlyResults(outcome: NightlyOutcome, platform: NodeJS.Platfor
 
 export function nightlyProblems(outcome: NightlyOutcome): readonly string[] {
   const failure = outcome.failure === undefined ? [] : [...outcome.failure.problems, 'after:', ...outcome.failure.steps, 'replay:', outcome.failure.replay];
-  return [...failure, ...outcome.errors];
+  return [...failure, ...outcome.errors, ...(outcome.recoveryFailures ?? [])];
 }
 
 function resultsFailure(failure: NightlyFailure): ResultsFailure {
@@ -118,8 +125,12 @@ function failureLines(failure: NightlyFailure): string[] {
 }
 
 export function nightlySummary(outcome: NightlyOutcome): string {
-  const passed = outcome.failure === undefined && outcome.errors.length === 0;
+  const passed = nightlyProblems(outcome).length === 0;
   const lines = [`### ${PROJECT} · ${outcome.suite}：${passed ? '通过' : '没通过'}`, '', `从种子 ${String(outcome.firstSeed)} 起跑了 ${String(outcome.sequences)} 条序列，预算 ${String(outcome.minutes)} 分钟。`];
+  for (const row of outcome.coverage ?? []) {
+    const failed = row.failed.length ? `，失败种子 ${row.failed.join(', ')}` : '';
+    lines.push(`- ${row.ops} 种子 ${row.first}–${row.last} 完成 ${row.completed}/${row.last - row.first + 1}${failed}`);
+  }
   if (outcome.failure !== undefined) lines.push('', ...failureLines(outcome.failure));
   if (outcome.errors.length > 0) lines.push('', '不属于任何序列的错误：', '', '```text', ...outcome.errors, '```');
   if (outcome.notes.length > 0) lines.push('', ...outcome.notes.map((note) => `- ${note}`));
@@ -129,7 +140,11 @@ export function nightlySummary(outcome: NightlyOutcome): string {
 export function writeNightlyOutcome(outcome: NightlyOutcome, places: NightlyPlaces): void {
   if (places.resultsDir !== undefined) {
     mkdirSync(places.resultsDir, { recursive: true });
-    writeFileSync(join(places.resultsDir, `${outcome.suite.replaceAll(/[^\w]+/g, '-')}.json`), `${JSON.stringify(nightlyResults(outcome), null, 2)}\n`);
+    const name = outcome.suite.replaceAll(/[^\w]+/g, '-');
+    writeFileSync(join(places.resultsDir, `${name}.json`), `${JSON.stringify(nightlyResults(outcome), null, 2)}\n`);
+    if (outcome.coverage?.length) {
+      writeFileSync(join(places.resultsDir, `${name}-seeds.jsonl`), outcome.coverage.map(row => JSON.stringify(row) + '\n').join(''));
+    }
   }
   if (places.summaryFile !== undefined) appendFileSync(places.summaryFile, nightlySummary(outcome));
 }

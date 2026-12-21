@@ -1,7 +1,7 @@
 import type { ContentPart } from '#/llm/message';
 import { generateTaskId, TaskControl } from '#/task/control';
 import { isPromiseLike } from '#/utils/promise';
-import { abortedToolOutput, isUserCancellation } from '#/utils/abort';
+import { abortedToolOutput, isUserCancellation, onAbort } from '#/utils/abort';
 import { clock } from '#/utils/clock';
 import { log, type LogContext } from '#/utils/log';
 import { now } from '#/utils/now';
@@ -17,6 +17,7 @@ import type {
   AfterExecuteHookContext,
   ExecutableTool,
   ExternalToolOutput,
+  ToolAbandonHandler,
   ToolAbortType,
   ToolAcknowledgement,
   ToolCall,
@@ -199,6 +200,7 @@ class CallControl<TContext> {
   private settledResult: ToolResult | undefined;
   private structured: Record<string, unknown> = {};
   private stopping: ((reason: unknown) => void) | undefined;
+  private abandonHandler: ToolAbandonHandler | undefined;
   private detachedAck: ToolDetachAck | undefined;
   private externalOutput: ExternalToolOutput | undefined;
   private detachAck: ((reason: unknown) => ToolAcknowledgement) | undefined;
@@ -396,6 +398,9 @@ class CallControl<TContext> {
         ...this.view,
         detach: (reason, acknowledgement) => this.detach(reason, acknowledgement),
         onDetach: (acknowledge) => this.onDetach(acknowledge),
+        onAbandon: (handler) => {
+          if (!this.frozen) this.abandonHandler = handler;
+        },
         write: (text) => this.write(text),
         useOutputFile: () => this.useOutputFile(),
         flush: () => this.flush(),
@@ -580,6 +585,10 @@ class CallControl<TContext> {
 
   write(text: string): number | undefined {
     if (text.length === 0 || this.frozen) return undefined;
+    return this.appendOutput(text);
+  }
+
+  private appendOutput(text: string): number | undefined {
     const log = this.outputLog();
     const offset = log.append(text);
     if (offset !== undefined && log.onAppend === undefined) this.emit({ type: 'output', offset, text });
@@ -703,6 +712,7 @@ class CallControl<TContext> {
   seal(): void {
     this.task.seal();
     this.stopping = undefined;
+    this.abandonHandler = undefined;
     this.detachAck = undefined;
     this.execution?.end();
   }
@@ -800,7 +810,20 @@ class CallControl<TContext> {
       ...this.logContext('tool.abandoned'),
       reason: stopReasonText(stopped.reason),
     }, 'tool event');
-    const { value, durationMs } = this.pendingAbandon ?? {};
+    const { durationMs } = this.pendingAbandon ?? {};
+    let value = this.pendingAbandon?.value;
+    if (value === undefined && this.abandonHandler !== undefined) {
+      try {
+        const final = this.abandonHandler(stopped.reason);
+        value = final?.result;
+        if (final?.appendOutput) this.appendOutput(final.appendOutput);
+      } catch (error) {
+        log.warn({
+          ...this.logContext('tool.abandon_handler_failed'),
+          reason: errorMessage(error),
+        }, 'tool event');
+      }
+    }
     const error = abortedError(this.call, this.currentPhase, 'abandoned', stopped.reason);
     const measured = durationMs ?? value?.durationMs ??
       (this.pendingAbandon === undefined && this.execution !== undefined && !this.execution.ended
@@ -867,10 +890,11 @@ class CallControl<TContext> {
     return new Promise<ToolResult>((resolve, reject) => {
       let done = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
+      let abortListener: Disposable | undefined;
       const abortSignal = signal;
       const cleanup = (): void => {
         if (timer !== undefined) clearTimeout(timer);
-        abortSignal?.removeEventListener('abort', onAbort);
+        abortListener?.[Symbol.dispose]();
       };
       const finish = (complete: () => void): void => {
         if (done) return;
@@ -878,12 +902,13 @@ class CallControl<TContext> {
         cleanup();
         complete();
       };
-      const onAbort = (): void => finish(() => reject(abortSignal?.reason));
       if (delay !== undefined) {
         timer = setTimeout(() => finish(() => reject(new ToolTimeoutError(delay))), delay);
         timer.unref?.();
       }
-      abortSignal?.addEventListener('abort', onAbort, { once: true });
+      if (abortSignal !== undefined) {
+        abortListener = onAbort(abortSignal, () => finish(() => reject(abortSignal.reason)));
+      }
       completion.then(
         (result) => finish(() => resolve(result)),
         (error: unknown) => finish(() => reject(error)),
