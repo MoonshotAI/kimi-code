@@ -81,9 +81,14 @@ interface ComponentLine {
 export const MANY_CHILDREN = 32;
 
 export const cellColorsSymbol = Symbol("pi-tui.dom.cellColors");
+export const selectionEndpointsSymbol = Symbol("pi-tui.dom.selectionEndpoints");
 
 /** The document of each document root, so an element can find the colors it is painted with. */
 const documents = new WeakMap<Element, TuiDocument>();
+
+export function documentOf(root: Element): TuiDocument | undefined {
+	return documents.get(root);
+}
 
 export class TuiDocument {
 	/**
@@ -97,6 +102,8 @@ export class TuiDocument {
 	readonly [textSweepSymbol] = new TextSweep();
 	/** @internal The theme and the colors the terminal reported, which the cells of the document are painted with. */
 	[cellColorsSymbol] = PLAIN_CELL_COLORS;
+	/** @internal */
+	[selectionEndpointsSymbol]: (() => readonly [Element, Element] | undefined) | undefined = undefined;
 
 	constructor(host: DocumentHost) {
 		this.root = createDocumentRoot(host);

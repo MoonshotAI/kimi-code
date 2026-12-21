@@ -47,3 +47,4 @@ export {
 	type TextControlEventMap,
 	type TextControlStyle,
 } from "./text-control.ts";
+export { type VirtualItemKey, VirtualList } from "./virtual-list.ts";

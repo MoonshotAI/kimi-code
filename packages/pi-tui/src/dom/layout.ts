@@ -160,7 +160,7 @@ function innerWidth(box: Box, width: number): number {
 	return contentWidth - insets.left - insets.right;
 }
 
-function columnChildWidth(child: Element, width: number): number {
+export function columnChildWidth(child: Element, width: number): number {
 	return child[layoutSymbol].style.width ?? width;
 }
 
@@ -217,7 +217,7 @@ function allocateMainAxis(
 }
 
 /** The height a child of a column takes when the column neither grows nor shrinks it. */
-function flowHeight(child: Element, width: number, item = sizingOf(child, "column")): number {
+export function flowHeight(child: Element, width: number, item = sizingOf(child, "column")): number {
 	const basis = typeof item.basis === "number" ? item.basis : naturalHeight(child, width);
 	return clampSize(basis, item);
 }
@@ -402,7 +402,7 @@ function forgetLayout(element: Element): void {
  * was laid out. The parent then lowers its firstDirtyChild to the element's index, so the parent returns true as
  * well.
  */
-function placeElement(element: Element, x: number, y: number, width: number, height: number): boolean {
+export function placeElement(element: Element, x: number, y: number, width: number, height: number): boolean {
 	const node = element[layoutSymbol];
 	const placed = node.rect;
 	if (!needsLayout(node) && placed !== EMPTY_RECT && placed.width === width && placed.height === height) {
@@ -422,7 +422,7 @@ function placeElement(element: Element, x: number, y: number, width: number, hei
 	return needsLayout(node);
 }
 
-function needsLayout(node: LayoutNode): boolean {
+export function needsLayout(node: LayoutNode): boolean {
 	return node.dirty || node.firstDirtyChild !== NO_DIRTY_CHILD || isVolatile(node);
 }
 
@@ -432,14 +432,18 @@ function placeContent(box: Box, from: number): void {
 	const width = innerWidth(box, rect.width);
 	if (width <= 0) {
 		node.flowWidth = -1;
-		for (const child of node.children) {
-			const childNode = child[layoutSymbol];
-			if (!childNode.topLayer && !childNode.placedAbsolutely) clearLayout(child);
-		}
-		if (box instanceof ScrollView) {
-			const metrics = box[scrollMetricsSymbol];
-			metrics.contentWidth = 0;
-			metrics.contentHeight = 0;
+		if (box instanceof ScrollView && box[hooksSymbol].placeChildren) {
+			box[hooksSymbol].placeChildren(0, rect.height, 0, 0);
+		} else {
+			for (const child of node.children) {
+				const childNode = child[layoutSymbol];
+				if (!childNode.topLayer && !childNode.placedAbsolutely) clearLayout(child);
+			}
+			if (box instanceof ScrollView) {
+				const metrics = box[scrollMetricsSymbol];
+				metrics.contentWidth = 0;
+				metrics.contentHeight = 0;
+			}
 		}
 		if ((node.extras?.absoluteChildren ?? 0) > 0) placePositioned(box);
 		return;
@@ -450,6 +454,8 @@ function placeContent(box: Box, from: number): void {
 		const height = Math.max(0, rect.height - insets.top - insets.bottom);
 		if (row) placeRow(box, width, height, insets.left, insets.top);
 		else placeColumn(box, from, width, height, insets.left, insets.top);
+	} else if (box[hooksSymbol].placeChildren) {
+		box[hooksSymbol].placeChildren(width, rect.height, insets.left, insets.top);
 	} else {
 		const bottom = row
 			? insets.top + placeRow(box, width, undefined, insets.left, insets.top)

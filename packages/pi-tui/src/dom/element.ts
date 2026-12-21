@@ -500,6 +500,7 @@ export interface BoxHooks extends LayoutHooks {
 export interface ScrollHooks extends BoxHooks {
 	contentWidth(width: number): number;
 	afterLayout(contentHeight: number, viewportHeight: number): void;
+	placeChildren?(width: number, height: number, left: number, top: number): void;
 }
 
 export type SavedFocus =
@@ -1196,6 +1197,24 @@ export class Box extends Element {
 
 export const scrollMetricsSymbol = Symbol("pi-tui.dom.scrollMetrics");
 export const scrollToSymbol = Symbol("pi-tui.dom.scrollTo");
+export const scrollByRowsSymbol = Symbol("pi-tui.dom.scrollByRows");
+export const scrollControlSymbol = Symbol("pi-tui.dom.scrollControl");
+
+export interface ScrollControl {
+	isStick(): boolean;
+	isFollowingBottom(): boolean;
+	hasLaidOut(): boolean;
+	setFollowingBottom(following: boolean): void;
+	consumePending(): {
+		readonly scrollToBottom: boolean;
+		readonly explicitTop: boolean;
+		readonly targetTop: number | undefined;
+	};
+	syncScrollTop(scrollTop: number, contentHeight: number): void;
+	finishVirtualLayout(scrollTop: number, contentHeight: number, viewportHeight: number): void;
+	scrollTo(scrollTop: number, disableFollow?: boolean): void;
+	onExplicitScroll: ((kind: "top" | "bottom" | "stick", targetTop: number, disableFollow: boolean) => void) | undefined;
+}
 
 export interface ScrollViewEventMap<TSelf = ScrollView> extends ElementEventMap<TSelf> {
 	/** Sent after scrollTop or scrollLeft changes. Does not bubble. */
@@ -1276,6 +1295,47 @@ export class ScrollView extends Box {
 		viewportHeight: 0,
 		dragged: undefined,
 	};
+	/** @internal */
+	readonly [scrollControlSymbol]: ScrollControl = {
+		isStick: () => this.stick,
+		isFollowingBottom: () => this.followingBottom,
+		hasLaidOut: () => this.hasLaidOut,
+		setFollowingBottom: (following) => {
+			this.followingBottom = this.stick && following;
+		},
+		consumePending: () => {
+			const pending = {
+				scrollToBottom: this.pendingScrollToBottom,
+				explicitTop: this.pendingExplicitTop,
+				targetTop: this.pendingTargetTop,
+			};
+			this.pendingScrollToBottom = false;
+			this.pendingExplicitTop = false;
+			this.pendingTargetTop = undefined;
+			return pending;
+		},
+		syncScrollTop: (scrollTop, contentHeight) => {
+			const metrics = this[scrollMetricsSymbol];
+			metrics.contentHeight = contentHeight;
+			const maxTop = Math.max(0, contentHeight - metrics.viewportHeight);
+			this.currentScrollTop = Math.max(0, Math.min(scrollTop, maxTop));
+		},
+		finishVirtualLayout: (scrollTop, contentHeight, viewportHeight) => {
+			this.layOutAcross();
+			const metrics = this[scrollMetricsSymbol];
+			const adjustedViewport = Math.max(0, viewportHeight - scrollbarRows(this));
+			metrics.contentHeight = contentHeight;
+			metrics.viewportHeight = adjustedViewport;
+			this.hasLaidOut = true;
+			const maxTop = Math.max(0, contentHeight - adjustedViewport);
+			this.currentScrollTop = Math.max(0, Math.min(scrollTop, maxTop));
+			this.emitScrollIfChanged(this.currentScrollLeft, this.currentScrollTop);
+		},
+		scrollTo: (scrollTop, disableFollow = false) => {
+			this.scrollToInternal(this.currentScrollLeft, scrollTop, disableFollow);
+		},
+		onExplicitScroll: undefined,
+	};
 	private currentScrollLeft = 0;
 	private currentScrollTop = 0;
 	private emittedScrollLeft = 0;
@@ -1287,6 +1347,7 @@ export class ScrollView extends Box {
 	private hasLaidOut = false;
 	private pendingScrollToBottom = false;
 	private pendingExplicitTop = false;
+	private pendingDisableFollow = false;
 
 	/**
 	 * When true, initial layout and subsequent content or viewport growth keep the view pinned to maxScrollTop.
@@ -1301,12 +1362,15 @@ export class ScrollView extends Box {
 		if (stick === this.stick) return;
 		this.stick = stick;
 		this.followingBottom = stick;
+		this.pendingDisableFollow = false;
 		if (!stick) {
 			this.pendingScrollToBottom = false;
+			this[scrollControlSymbol].onExplicitScroll?.("stick", this.currentScrollTop, false);
 			return;
 		}
 		this.pendingExplicitTop = false;
 		this.pendingTargetTop = undefined;
+		this[scrollControlSymbol].onExplicitScroll?.("stick", this.currentScrollTop, false);
 		if (this.hasLaidOut && !this[layoutSymbol].dirty) {
 			const maxTop = this.maxScrollTop();
 			if (this.currentScrollTop !== maxTop) {
@@ -1326,7 +1390,9 @@ export class ScrollView extends Box {
 	scrollToBottom(): void {
 		if (this.stick) this.followingBottom = true;
 		this.pendingExplicitTop = false;
+		this.pendingDisableFollow = false;
 		this.pendingTargetTop = undefined;
+		this[scrollControlSymbol].onExplicitScroll?.("bottom", this.currentScrollTop, false);
 		if (!this.hasLaidOut || this[layoutSymbol].dirty) {
 			this.pendingScrollToBottom = true;
 			invalidateLayout(this)?.requestRender();
@@ -1366,11 +1432,30 @@ export class ScrollView extends Box {
 
 	/** @internal Updates both scroll axes at once so a diagonal wheel or scrollIntoView emits at most one scroll event. */
 	[scrollToSymbol](scrollLeft: number, scrollTop: number): void {
+		this.scrollToInternal(scrollLeft, scrollTop, false);
+	}
+
+	/** @internal */
+	[scrollByRowsSymbol](deltaY: number): number {
+		const requested = Number.isFinite(deltaY) ? Math.trunc(deltaY) : 0;
+		if (requested === 0 || this[layoutSymbol].style.overflowY === "hidden") return requested;
+		const maxTop = this.maxScrollTop();
+		const start = this.stick && this.followingBottom && this.hasLaidOut ? maxTop : this.currentScrollTop;
+		const next = Math.max(0, Math.min(maxTop, start + requested));
+		const moved = next - start;
+		if (moved !== 0 || (this.stick && this.followingBottom !== (next >= maxTop))) {
+			this.scrollToInternal(this.currentScrollLeft, next, false);
+		}
+		return requested - moved;
+	}
+
+	private scrollToInternal(scrollLeft: number, scrollTop: number, disableFollow: boolean): void {
 		const nextLeft = normalizeScrollOffset(scrollLeft);
 		const nextTop = normalizeScrollOffset(scrollTop);
 		const leftChanged = nextLeft !== this.currentScrollLeft;
 		const topChanged = nextTop !== this.currentScrollTop;
-		if (!leftChanged && !topChanged) return;
+		const followSuppression = disableFollow && this.followingBottom;
+		if (!leftChanged && !topChanged && !followSuppression) return;
 		const clean = this.hasLaidOut && !this[layoutSymbol].dirty;
 		if (leftChanged) {
 			if (clean) {
@@ -1382,19 +1467,23 @@ export class ScrollView extends Box {
 				this.currentScrollLeft = nextLeft;
 			}
 		}
-		if (topChanged) {
+		if (topChanged || followSuppression) {
 			this.pendingScrollToBottom = false;
 			if (clean) {
 				const maxTop = this.maxScrollTop();
 				const clampedTop = Math.min(nextTop, maxTop);
-				if (this.stick) this.followingBottom = clampedTop >= maxTop;
+				if (this.stick) this.followingBottom = !disableFollow && clampedTop >= maxTop;
+				this.pendingDisableFollow = false;
 				this.pendingTargetTop = nextTop > maxTop ? nextTop : undefined;
 				this.currentScrollTop = clampedTop;
 			} else {
 				this.pendingTargetTop = undefined;
 				this.pendingExplicitTop = true;
+				this.pendingDisableFollow = disableFollow;
+				if (disableFollow) this.followingBottom = false;
 				this.currentScrollTop = nextTop;
 			}
+			this[scrollControlSymbol].onExplicitScroll?.("top", this.currentScrollTop, disableFollow);
 		}
 		invalidateLayout(this)?.requestRender();
 		if (clean) {
@@ -1516,11 +1605,13 @@ export class ScrollView extends Box {
 			this.currentScrollTop = maxTop;
 		} else {
 			const explicitTop = this.pendingExplicitTop;
+			const disableFollow = this.pendingDisableFollow;
 			this.pendingExplicitTop = false;
+			this.pendingDisableFollow = false;
 			const targetTop = this.pendingTargetTop ?? this.currentScrollTop;
 			this.pendingTargetTop = undefined;
 			this.currentScrollTop = Math.max(0, Math.min(targetTop, maxTop));
-			if (this.stick && explicitTop) this.followingBottom = this.currentScrollTop >= maxTop;
+			if (this.stick && explicitTop) this.followingBottom = !disableFollow && this.currentScrollTop >= maxTop;
 		}
 		this.emitScrollIfChanged(this.currentScrollLeft, this.currentScrollTop);
 	}
@@ -1581,7 +1672,7 @@ export function scrollIntoViewNow(
  * Where to scroll a view that shows `shown` cells of its content on an axis, and is scrolled to `current`, to put an
  * item there `size` cells long, which starts `start` cells into the content.
  */
-function scrollTarget(
+export function scrollTarget(
 	position: ScrollLogicalPosition,
 	current: number,
 	start: number,
