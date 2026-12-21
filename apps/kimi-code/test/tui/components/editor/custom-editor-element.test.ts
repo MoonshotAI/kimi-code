@@ -765,6 +765,16 @@ describe('CustomEditor native DOM TextArea', () => {
       expect(editor.getText()).toBe('prefix [paste #1 +12 lines]');
       expect(editor.getExpandedText()).toBe(`prefix ${twelveLines}`);
 
+      vt.sendInput('\u0005');
+      vt.sendInput('\u0015');
+      await settle(vt, (s) => !s.some((r) => r.includes('[paste #1 +12 lines]')));
+      expect(editor.getText()).toBe('');
+
+      vt.sendInput('\u0019');
+      await settle(vt, (s) => s.some((r) => r.includes('[paste #1 +12 lines]')));
+      expect(editor.getText()).toBe('prefix [paste #1 +12 lines]');
+      expect(editor.getExpandedText()).toBe(`prefix ${twelveLines}`);
+
       const submitted: string[] = [];
       editor.onSubmit = (value) => submitted.push(value);
       vt.sendInput('\r');

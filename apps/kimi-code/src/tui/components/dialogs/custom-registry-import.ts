@@ -218,8 +218,10 @@ export class CustomRegistryImportDialogComponent extends FormDialogContainer<Reg
     });
     control.addEventListener('focus', () => {
       if (this.done) return;
-      this.activeField = id;
-      this.hint = 'none';
+      if (this.activeField !== id) {
+        this.activeField = id;
+        this.hint = 'none';
+      }
       this.syncDom(false);
     });
     control.addEventListener('input', () => {

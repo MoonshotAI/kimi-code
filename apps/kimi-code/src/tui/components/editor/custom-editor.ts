@@ -191,6 +191,7 @@ interface CustomEditorOptions {
 type DomKeyEditKind =
   | { readonly kind: 'printable'; readonly text: string }
   | { readonly kind: 'delete' }
+  | { readonly kind: 'yank' }
   | { readonly kind: 'other' };
 
 const BLOCK_CURSOR = /\u001B\[7m(.*?)\u001B\[0m/u;
@@ -900,8 +901,10 @@ export class CustomEditor
     internals.state.cursorLine = cursor.line;
     internals.state.cursorCol = cursor.col;
 
-    internals.pastes.clear();
     let maxPasteId = 0;
+    for (const id of internals.pastes.keys()) {
+      if (id > maxPasteId) maxPasteId = id;
+    }
     for (const mark of dom.textArea.marks) {
       if (!mark.atomic || mark.expandedText === undefined) continue;
       const slice = value.slice(mark.start, mark.end);
@@ -1400,6 +1403,11 @@ export class CustomEditor
       (hasSelection && (matchesKey(seq, 'ctrl+x') || matchesKey(seq, 'super+x')))
     ) {
       this.lastDomKeyEdit = { kind: 'delete' };
+    } else if (
+      kb.matches(seq, 'tui.editor.yank') ||
+      kb.matches(seq, 'tui.editor.yankPop')
+    ) {
+      this.lastDomKeyEdit = { kind: 'yank' };
     } else if (printable !== undefined) {
       if (!internals.disablePasteBurst) {
         internals.pasteBurst.onPlainChar(Date.now());
@@ -1427,9 +1435,42 @@ export class CustomEditor
     });
   }
 
+  private restoreDomPasteMarks(): void {
+    const dom = this.dom;
+    if (dom === undefined) return;
+    const pastes = this.internals().pastes;
+    if (pastes.size === 0) return;
+    const text = dom.textArea.value;
+    if (!text.includes('[paste #')) return;
+    const existing = dom.textArea.marks.filter((mark) => mark.atomic);
+    this.syncingDom = true;
+    try {
+      for (const match of text.matchAll(PASTE_MARKER_RE)) {
+        const start = match.index;
+        const end = start + match[0].length;
+        if (existing.some((mark) => mark.start < end && mark.end > start)) continue;
+        const expandedText = pastes.get(Number(match[1]));
+        if (expandedText !== undefined) {
+          dom.textArea.addMark({
+            id: `paste-${String(++this.domPasteMarkSeq)}`,
+            start,
+            end,
+            atomic: true,
+            expandedText,
+          });
+        }
+      }
+    } finally {
+      this.syncingDom = false;
+    }
+  }
+
   private afterDomTextEdited(editKind: DomKeyEditKind | undefined): void {
     const internals = this.internals();
     this.exitDomHistoryBrowsing();
+    if (editKind?.kind === 'yank') {
+      this.restoreDomPasteMarks();
+    }
     this.syncBaseStateFromDom(editKind);
     this.refreshDomDecorations();
     this.onChange?.(this.getText());

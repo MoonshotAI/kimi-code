@@ -168,4 +168,22 @@ describe('CustomRegistryImportDialogComponent on TuiDomScreen', () => {
       },
     ]);
   });
+
+  it('shows the empty-URL validation hint and returns focus to URL when submitting from token with an empty URL', async () => {
+    const results: CustomRegistryImportResult[] = [];
+    const dialog = new CustomRegistryImportDialogComponent((res) => results.push(res));
+    const screen = await mountDialog(dialog);
+    const dom = screen.state.ui as TuiDomScreen;
+    const urlInput = dom.document.activeElement as Input;
+
+    screen.vt.sendInput('\t');
+    await settle(screen);
+    expect(dom.document.activeElement).not.toBe(urlInput);
+
+    screen.vt.sendInput('\r');
+    await settle(screen);
+    expect(results).toEqual([]);
+    expect(dom.document.activeElement).toBe(urlInput);
+    expect(screen.vt.getViewport().join('\n')).toContain('Registry URL cannot be empty.');
+  });
 });
