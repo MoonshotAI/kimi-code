@@ -93,6 +93,8 @@ export * from './useSessionCleanup';
 export * from './useSessionWorkReconcile';
 export * from './useKimiEvents';
 export * from './useKimiConnection';
+export * from './useSessionAdmin';
+export * from './useSessionToasts';
 export * from './useWorktreeManageDialogs';
 export * from './useCliSessionImportNotice';
 export * from './useCliSessionImportActions';
