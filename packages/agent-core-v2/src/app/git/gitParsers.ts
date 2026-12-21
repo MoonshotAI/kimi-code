@@ -126,7 +126,7 @@ function parseBranchHeader(rest: string): {
 }
 
 export function parseHeadBranch(head: string): string {
-  const match = /^ref:\s*refs\/heads\/(\S+)\s*$/.exec(head.split(/\r?\n/, 1)[0] ?? '');
+  const match = /^ref:[\t ]*refs\/heads\/(.+?)[\t ]*$/.exec(head.split(/\r?\n/, 1)[0] ?? '');
   return match?.[1] ?? '';
 }
 

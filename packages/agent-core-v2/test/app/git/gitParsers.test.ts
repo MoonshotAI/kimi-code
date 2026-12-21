@@ -51,6 +51,8 @@ describe('parseHeadBranch', () => {
     { head: 'ref: refs/heads/main\n', branch: 'main' },
     { head: 'ref: refs/heads/feature/x\r\n', branch: 'feature/x' },
     { head: 'ref:refs/heads/main', branch: 'main' },
+    { head: 'ref: refs/heads/feature/\u3000topic\n', branch: 'feature/\u3000topic' },
+    { head: 'ref: refs/heads/topic\u00a0\n', branch: 'topic\u00a0' },
     { head: '3f786850e387550fdab836ed7e6dc881de23001b\n', branch: '' },
     { head: 'ref: refs/remotes/origin/main\n', branch: '' },
     { head: '', branch: '' },
