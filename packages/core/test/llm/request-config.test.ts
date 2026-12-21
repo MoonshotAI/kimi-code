@@ -19,7 +19,7 @@ import {
   resolveThinkingEffortForModel,
   resolveThinkingKeep,
 } from '#/llm/thinking';
-import type { LlmRequestModel, LlmRequestProfile } from '#/llm/request';
+import type { LlmRequestModel, LlmRequestProfile, ModelThinkingMetadata } from '#/llm/request';
 
 import { asyncChunks, runGenerate, TEST_MODEL, testModule } from './harness';
 
@@ -451,10 +451,14 @@ describe('Google thinking levels', () => {
   const LEVEL_XHIGH = { includeThoughts: true, thinkingLevel: 'XHIGH' };
   const CANNOT_DISABLE = { error: 'thinking-cannot-disable' };
 
-  function encodedThinkingConfig(name: string, effort: string): unknown {
+  function encodedThinkingConfig(
+    name: string,
+    effort: string,
+    thinking?: ModelThinkingMetadata,
+  ): unknown {
     try {
       const request = googleGenAIProtocol.encode(modelWith({
-        model: { ...TEST_MODEL, spec: { ...TEST_MODEL.spec, name }, thinking: { effort } },
+        model: { ...TEST_MODEL, spec: { ...TEST_MODEL.spec, name, thinking }, thinking: { effort } },
       }));
       return record(record(request.params)['config'])['thinkingConfig'];
     } catch (error) {
@@ -479,4 +483,22 @@ describe('Google thinking levels', () => {
   )('encodes $name with effort $effort from its name alone', ({ name, effort, expected }) => {
     expect(encodedThinkingConfig(name, effort)).toEqual(expected);
   });
+
+  const EFFORTS_WITH_XHIGH = ['low', 'medium', 'high', 'xhigh'];
+  const EFFORTS_WITHOUT_XHIGH = ['low', 'medium', 'high'];
+
+  it.each([
+    { name: 'company-best', supportEfforts: EFFORTS_WITH_XHIGH, effort: 'off', expected: LEVEL_MINIMAL },
+    { name: 'company-best', supportEfforts: EFFORTS_WITH_XHIGH, effort: 'high', expected: LEVEL_HIGH },
+    { name: 'company-best', supportEfforts: EFFORTS_WITH_XHIGH, effort: 'xhigh', expected: LEVEL_XHIGH },
+    { name: 'company-best', supportEfforts: EFFORTS_WITH_XHIGH, effort: 'max', expected: LEVEL_XHIGH },
+    { name: 'gemini-3-pro-preview', supportEfforts: EFFORTS_WITH_XHIGH, effort: 'xhigh', expected: LEVEL_XHIGH },
+    { name: 'company-best', supportEfforts: EFFORTS_WITHOUT_XHIGH, effort: 'high', expected: BUDGET_HIGH },
+    { name: 'gemini-4-neon', supportEfforts: EFFORTS_WITHOUT_XHIGH, effort: 'xhigh', expected: LEVEL_XHIGH },
+  ])(
+    'encodes $name with effort $effort when it declares $supportEfforts',
+    ({ name, supportEfforts, effort, expected }) => {
+      expect(encodedThinkingConfig(name, effort, { supportEfforts })).toEqual(expected);
+    },
+  );
 });
