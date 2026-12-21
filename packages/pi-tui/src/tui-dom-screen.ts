@@ -18,6 +18,7 @@ import {
 	dispatchEvent,
 	type Element,
 	hooksSymbol,
+	nearestTopLayerOf,
 	type Rect,
 	type TopLayerHooks,
 	topLayerOf,
@@ -196,7 +197,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	private searchBox: SearchBoxElement | undefined;
 	private searchComponent: AltScreenSearchComponent | undefined;
 	private searchOverlay: SearchBox | undefined;
-	private syncingFocus = false;
+	private syncingFocusDepth = 0;
 	private inDomPaste = false;
 	private domPasteBuffer = "";
 	private readonly selectionModel: ElementSelectionModel;
@@ -234,21 +235,21 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	}
 
 	override setFocus(component: Component | null): void {
-		if (this.syncingFocus) {
+		if (this.syncingFocusDepth > 0) {
 			super.setFocus(component);
 			return;
 		}
 		if (component !== null && component === this.searchComponent) {
-			this.syncingFocus = true;
+			this.syncingFocusDepth++;
 			try {
 				super.setFocus(component);
 			} finally {
-				this.syncingFocus = false;
+				this.syncingFocusDepth--;
 			}
 			this.searchBox?.focusInput();
 			return;
 		}
-		this.syncingFocus = true;
+		this.syncingFocusDepth++;
 		try {
 			if (component !== null) {
 				for (const element of topLayerOf(this.document.root).toReversed()) {
@@ -257,25 +258,30 @@ export class TuiDomScreen extends AltScreenTuiBase {
 				if (this.document.activeElement !== null) {
 					clearActiveElement(this.document.root, true);
 				}
+			} else if (this.document.activeElement !== null && topModalOf(this.document.root) === undefined) {
+				clearActiveElement(this.document.root, true);
 			}
 			super.setFocus(component);
 		} finally {
-			this.syncingFocus = false;
+			this.syncingFocusDepth--;
 		}
 	}
 
 	private handleDomFocusChange(active: Element | null): void {
-		if (this.syncingFocus) return;
-		this.syncingFocus = true;
+		if (this.syncingFocusDepth > 0) return;
+		this.syncingFocusDepth++;
 		try {
 			if (active !== null && this.searchBox && active === this.searchBox.input) {
 				if (this.searchOverlay) this.searchOverlay.focus();
 				else if (this.searchComponent) super.setFocus(this.searchComponent);
 			} else if (active !== null) {
+				if (nearestTopLayerOf(active) === undefined) {
+					this.closeSearch();
+				}
 				super.setFocus(null);
 			}
 		} finally {
-			this.syncingFocus = false;
+			this.syncingFocusDepth--;
 		}
 	}
 
@@ -283,11 +289,11 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		const focused = this.getFocusedComponent();
 		if (!focused) return undefined;
 		return () => {
-			this.syncingFocus = true;
+			this.syncingFocusDepth++;
 			try {
 				super.setFocus(focused);
 			} finally {
-				this.syncingFocus = false;
+				this.syncingFocusDepth--;
 			}
 		};
 	}
@@ -377,7 +383,14 @@ export class TuiDomScreen extends AltScreenTuiBase {
 			const token = normalizeCapsLockedCtrl(rawToken);
 			if (isKeyRelease(token)) continue;
 			const target = this.domKeyboardTarget();
-			if (target === undefined) break;
+			if (target === undefined) {
+				const legacy = super.getFocusedComponent();
+				if (legacy?.handleInput && (!isKeyRelease(rawToken) || legacy.wantsKeyRelease)) {
+					legacy.handleInput(rawToken);
+					handledAny = true;
+				}
+				continue;
+			}
 			handledAny = true;
 			const info = describeKeyEvent(token);
 			const event = new TuiKeyboardEvent("keydown", {
@@ -551,12 +564,12 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		this.searchBox = box;
 		this.searchComponent = component;
 		let overlay: SearchBox | undefined;
-		this.syncingFocus = true;
+		this.syncingFocusDepth++;
 		try {
 			box.show(this.document);
 			overlay = super[showSearchBoxSymbol](component, actions);
 		} finally {
-			this.syncingFocus = false;
+			this.syncingFocusDepth--;
 		}
 		this.searchOverlay = overlay;
 		return {
@@ -573,11 +586,11 @@ export class TuiDomScreen extends AltScreenTuiBase {
 					this.searchComponent = undefined;
 					this.searchOverlay = undefined;
 				}
-				this.syncingFocus = true;
+				this.syncingFocusDepth++;
 				try {
 					overlay?.hide();
 				} finally {
-					this.syncingFocus = false;
+					this.syncingFocusDepth--;
 				}
 				box.hide();
 			},

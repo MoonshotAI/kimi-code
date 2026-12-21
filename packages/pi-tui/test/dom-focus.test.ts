@@ -302,4 +302,47 @@ describe("DOM focus and events", () => {
 			{ x: 0, y: 1, width: 5, height: 1 },
 		]);
 	});
+
+	it("fires blur on element removal, ignores hidden modal dialogs, and falls back to host focus when a saved element is removed", () => {
+		const { document, render, setLegacyFocus, getLegacyFocus } = createHarness(20, 6);
+		const field = focusableBox();
+		const outside = focusableBox();
+		const dialog = new Dialog();
+		const modalInput = focusableBox();
+		modalInput.autoFocus = true;
+		dialog.append(modalInput);
+		document.root.append(field, outside, dialog);
+		render();
+
+		const events: string[] = [];
+		field.addEventListener("blur", () => events.push("blur"));
+		field.addEventListener("focusout", () => events.push("focusout"));
+		field.focus();
+		setLegacyFocus("owner-component");
+		assert.strictEqual(document.activeElement, field);
+
+		dialog.showModal();
+		assert.strictEqual(document.activeElement, modalInput);
+		assert.deepStrictEqual(events, ["blur", "focusout"]);
+
+		field.remove();
+		dialog.close();
+		assert.strictEqual(document.activeElement, null);
+		assert.strictEqual(getLegacyFocus(), "owner-component");
+
+		const hiddenDialog = new Dialog();
+		hiddenDialog.hidden = true;
+		document.root.append(hiddenDialog);
+		outside.focus();
+		hiddenDialog.showModal();
+		outside.focus();
+		assert.strictEqual(document.activeElement, outside);
+		hiddenDialog.close();
+
+		const events2: string[] = [];
+		outside.addEventListener("blur", () => events2.push("blur"));
+		outside.remove();
+		assert.strictEqual(document.activeElement, null);
+		assert.deepStrictEqual(events2, ["blur"]);
+	});
 });

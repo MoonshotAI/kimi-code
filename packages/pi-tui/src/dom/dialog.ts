@@ -61,6 +61,7 @@ export class Dialog extends Box {
 		modal: true,
 		placeInTopLayer: (columns, rows) => this.placeInTopLayer(columns, rows),
 		leaveTopLayer: () => this.leaveTopLayer(),
+		savedFocus: () => this.savedFocus,
 		retargetSavedFocus: (closingLayer, fallback) => this.retargetSavedFocus(closingLayer, fallback),
 	};
 	/**
@@ -109,7 +110,8 @@ export class Dialog extends Box {
 		this.savedFocus = { kind: "none" };
 		retargetTopLayerFocus(root, this, saved);
 		const stack = topLayerOf(root);
-		stack.splice(stack.indexOf(this), 1);
+		const index = stack.indexOf(this);
+		if (index >= 0) stack.splice(index, 1);
 		hostOf(this)?.requestRender();
 		this.leaveTopLayer();
 		if (hadFocus) restoreFocusSnapshot(root, saved);

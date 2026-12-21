@@ -281,4 +281,47 @@ describe("TuiDomScreen top layer", () => {
 		assert.strictEqual(view.scrollTop, 2);
 		tui.stop();
 	});
+
+	it("forwards trailing keystrokes in a batched chunk to the restored legacy component after Escape closes a DOM modal", async () => {
+		const tui = new TestTui(30, 8);
+		await tui.start();
+		const keys = new Keys();
+		const host = new Mounted();
+		const dialog = new Dialog();
+		dialog.append(new TextBlock("Modal"));
+		host.box.append(dialog);
+		tui.host.setLayoutRoot(
+			new VStack([
+				{ component: keys, basis: 1, shrink: 0 },
+				{ component: host, basis: 1, shrink: 0 },
+			]),
+		);
+		tui.host.setFocus(keys);
+		await tui.draw();
+
+		dialog.showModal();
+		await tui.draw();
+		assert.strictEqual(dialog.open, true);
+
+		tui.terminal.sendInput("\x1b[27uhi");
+		await tui.draw();
+		assert.strictEqual(dialog.open, false);
+		assert.deepStrictEqual(keys.keys, ["h", "i"]);
+
+		dialog.showModal();
+		await tui.draw();
+		tui.host.openSearch("Modal");
+		await tui.draw();
+		assert.strictEqual(tui.screen().some((line) => line.includes("Find in")), false);
+		dialog.close();
+
+		const inlineInput = new Input();
+		host.box.append(inlineInput);
+		await tui.draw();
+		inlineInput.focus();
+		assert.strictEqual(tui.document.activeElement, inlineInput);
+		tui.host.setFocus(null);
+		assert.strictEqual(tui.document.activeElement, null);
+		tui.stop();
+	});
 });

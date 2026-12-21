@@ -89,6 +89,7 @@ export class Popover extends Box {
 	override readonly [hooksSymbol]: TopLayerHooks = {
 		placeInTopLayer: (columns, rows) => this.placeInTopLayer(columns, rows),
 		leaveTopLayer: () => this.leaveTopLayer(),
+		savedFocus: () => this.savedFocus,
 		retargetSavedFocus: (closingLayer, fallback) => this.retargetSavedFocus(closingLayer, fallback),
 	};
 	/** Whether a click outside the popover and its anchor closes it, after a cancel event nobody cancelled. */
@@ -164,7 +165,8 @@ export class Popover extends Box {
 		this.savedFocus = { kind: "none" };
 		retargetTopLayerFocus(root, this, saved);
 		const stack = topLayerOf(root);
-		stack.splice(stack.indexOf(this), 1);
+		const index = stack.indexOf(this);
+		if (index >= 0) stack.splice(index, 1);
 		hostOf(this)?.requestRender();
 		this.leaveTopLayer();
 		if (hadFocus) restoreFocusSnapshot(root, saved);

@@ -283,4 +283,51 @@ describe("DOM Input and TextArea", () => {
 		assert.strictEqual(area.value.slice(area.selectionStart, area.selectionEnd), "word");
 		assert.deepStrictEqual(env.copied.splice(0), ["word"]);
 	});
+
+	it("keeps TextArea right-edge caret visible with and without right padding and scrolls Input onto straddling CJK graphemes", () => {
+		const env = createTestEnv(10, 4, { showHardwareCursor: false });
+		const unpadded = new TextArea();
+		env.document.root.append(unpadded);
+		unpadded.focus();
+		for (const ch of "012345678") env.sendKey(unpadded, ch);
+		env.render();
+		assert.deepStrictEqual(env.cursor(), { row: 0, col: 9 });
+		assert.strictEqual((env.buffer().attrs[9]! & CellAttr.Inverse) !== 0, true);
+
+		env.sendKey(unpadded, "9");
+		env.render();
+		assert.deepStrictEqual(env.cursor(), { row: 1, col: 1 });
+		assert.strictEqual((env.buffer().attrs[10 + 1]! & CellAttr.Inverse) !== 0, true);
+
+		const paddedEnv = createTestEnv(12, 4, { showHardwareCursor: false });
+		const padded = new TextArea();
+		Object.assign(padded.style, { paddingLeft: 1, paddingRight: 1 });
+		paddedEnv.document.root.append(padded);
+		padded.focus();
+		for (const ch of "0123456789") paddedEnv.sendKey(padded, ch);
+		paddedEnv.render();
+		assert.deepStrictEqual(paddedEnv.cursor(), { row: 0, col: 11 });
+		assert.strictEqual((paddedEnv.buffer().attrs[11]! & CellAttr.Inverse) !== 0, true);
+
+		const cjkEnv = createTestEnv(9, 2, { showHardwareCursor: false });
+		const cjkInput = new Input();
+		cjkEnv.document.root.append(cjkInput);
+		cjkInput.focus();
+		for (const ch of "你好世界呀") cjkEnv.sendKey(cjkInput, ch);
+		cjkInput.setSelectionRange(0, 0);
+		cjkEnv.render();
+		assert.strictEqual(cjkInput.scrollLeft, 0);
+		for (let i = 0; i < 4; i++) cjkEnv.sendKey(cjkInput, "\x1b[C");
+		const row = cjkEnv.render()[0]!;
+		assert.ok(row.includes("呀"));
+		assert.deepStrictEqual(cjkEnv.cursor(), { row: 0, col: 6 });
+
+		cjkInput.value = "a\x1bb\x07c";
+		assert.strictEqual(cjkInput.value, "abc");
+		cjkInput.setSelectionRange(Number.NaN, Number.NaN);
+		assert.strictEqual(cjkInput.selectionStart, 3);
+		unpadded.scrollTop = Number.NaN;
+		assert.strictEqual(unpadded.scrollTop, 0);
+		assert.strictEqual(Object.isFrozen(unpadded.marks), true);
+	});
 });

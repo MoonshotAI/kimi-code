@@ -480,7 +480,7 @@ export interface ScrollHooks extends BoxHooks {
 }
 
 export type SavedFocus =
-	| { readonly kind: "element"; readonly element: Element }
+	| { readonly kind: "element"; readonly element: Element; readonly fallback?: (() => void) | undefined }
 	| { readonly kind: "host"; readonly restore: () => void }
 	| { readonly kind: "none" };
 
@@ -494,6 +494,8 @@ export interface TopLayerHooks extends BoxHooks {
 	 * events, as a browser does.
 	 */
 	leaveTopLayer(): void;
+	/** The focus snapshot saved when the layer was shown, if any. */
+	savedFocus?(): SavedFocus;
 	/** Updates a saved focus target pointing into `closingLayer` when `closingLayer` closes underneath this layer. */
 	retargetSavedFocus?(closingLayer: Element, fallback: SavedFocus): void;
 }
@@ -551,7 +553,7 @@ export function topModalOf(root: Element): Element | undefined {
 	if (!stack) return undefined;
 	for (let index = stack.length - 1; index >= 0; index--) {
 		const element = stack[index]!;
-		if ((element[hooksSymbol] as TopLayerHooks | undefined)?.modal === true) return element;
+		if ((element[hooksSymbol] as TopLayerHooks | undefined)?.modal === true && rendered(element)) return element;
 	}
 	return undefined;
 }
@@ -576,7 +578,8 @@ export function canFocusElement(element: Element): boolean {
 	if (!stack || stack.length === 0) return true;
 	let topModalIndex = -1;
 	for (let index = stack.length - 1; index >= 0; index--) {
-		if ((stack[index]![hooksSymbol] as TopLayerHooks | undefined)?.modal === true) {
+		const layer = stack[index]!;
+		if ((layer[hooksSymbol] as TopLayerHooks | undefined)?.modal === true && rendered(layer)) {
 			topModalIndex = index;
 			break;
 		}
@@ -619,8 +622,8 @@ export function findInitialFocus(container: Element, requireAutoFocus: boolean):
 
 export function captureFocusSnapshot(root: Element): SavedFocus {
 	const extras = root[layoutSymbol].extras;
-	if (extras?.activeElement) return { kind: "element", element: extras.activeElement };
 	const restore = extras?.host?.captureLegacyFocus?.();
+	if (extras?.activeElement) return { kind: "element", element: extras.activeElement, fallback: restore };
 	return restore ? { kind: "host", restore } : { kind: "none" };
 }
 
@@ -636,9 +639,15 @@ export function retargetTopLayerFocus(root: Element, closingLayer: Element, fall
 
 export function restoreFocusSnapshot(root: Element, saved: SavedFocus): void {
 	clearActiveElement(root, true);
-	if (saved.kind === "element" && canFocusElement(saved.element)) {
-		saved.element.focus();
-		return;
+	if (saved.kind === "element") {
+		if (canFocusElement(saved.element)) {
+			saved.element.focus();
+			return;
+		}
+		if (saved.fallback && topModalOf(root) === undefined) {
+			saved.fallback();
+			return;
+		}
 	}
 	if (saved.kind === "host" && topModalOf(root) === undefined) {
 		saved.restore();
@@ -654,12 +663,16 @@ function leaveTopLayerIfRemoved(root: Element): void {
 	if (stack && stack.length > 0) {
 		for (const element of stack.slice()) {
 			if (rootOf(element) === root) continue;
-			stack.splice(stack.indexOf(element), 1);
-			(element[hooksSymbol] as TopLayerHooks).leaveTopLayer();
+			const hooks = element[hooksSymbol] as TopLayerHooks;
+			const fallback = hooks.savedFocus?.() ?? { kind: "none" };
+			retargetTopLayerFocus(root, element, fallback);
+			const index = stack.indexOf(element);
+			if (index >= 0) stack.splice(index, 1);
+			hooks.leaveTopLayer();
 		}
 	}
 	const active = root[layoutSymbol].extras?.activeElement ?? null;
-	if (active !== null && !canFocusElement(active)) clearActiveElement(root, false);
+	if (active !== null && !canFocusElement(active)) clearActiveElement(root, true);
 }
 
 /** Sends the event to the target and its ancestors; returns false when a listener cancelled it. */

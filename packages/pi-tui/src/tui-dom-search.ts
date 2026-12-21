@@ -610,6 +610,7 @@ export class SearchBoxElement extends Box {
 			this.savedFocus = { kind: "none" };
 			clearLayout(this);
 		},
+		savedFocus: () => this.savedFocus,
 		retargetSavedFocus: (closingLayer, fallback) => {
 			if (this.savedFocus.kind === "element" && nearestTopLayerOf(this.savedFocus.element) === closingLayer) {
 				this.savedFocus = fallback;
@@ -670,8 +671,11 @@ export class SearchBoxElement extends Box {
 		if (!this.isShown || !canFocusElement(this.input)) return;
 		const stack = topLayerOf(rootOf(this));
 		if (stack.at(-1) !== this) {
-			stack.splice(stack.indexOf(this), 1);
-			stack.push(this);
+			const index = stack.indexOf(this);
+			if (index >= 0) {
+				stack.splice(index, 1);
+				stack.push(this);
+			}
 		}
 		this.input.focus();
 	}
@@ -691,7 +695,8 @@ export class SearchBoxElement extends Box {
 		this.savedFocus = { kind: "none" };
 		retargetTopLayerFocus(root, this, saved);
 		const stack = topLayerOf(root);
-		stack.splice(stack.indexOf(this), 1);
+		const index = stack.indexOf(this);
+		if (index >= 0) stack.splice(index, 1);
 		hostOf(this)?.requestRender();
 		this.isShown = false;
 		clearLayout(this);

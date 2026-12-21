@@ -514,6 +514,14 @@ function hasWhitespaceText(text: string): boolean {
 	return false;
 }
 
+const EMPTY_MARKS: readonly TextAreaMark[] = Object.freeze([]);
+
+function finiteInt(value: number, fallback: number): number {
+	if (Number.isNaN(value)) return fallback;
+	if (!Number.isFinite(value)) return value > 0 ? 0x3fffffff : 0;
+	return Math.floor(value);
+}
+
 export abstract class TextControl extends Element {
 	declare readonly style: TextControlStyle;
 	/** @internal */
@@ -542,7 +550,7 @@ export abstract class TextControl extends Element {
 	protected lastWrapWidth = 80;
 	private cachedLayout: ControlLayout | undefined;
 	private cachedMarksRef: readonly TextAreaMark[] | undefined;
-	protected markList: TextAreaMark[] = [];
+	protected markList: readonly TextAreaMark[] = EMPTY_MARKS;
 	private readonly undoStack: TextSnapshot[] = [];
 	private readonly redoStack: TextSnapshot[] = [];
 	private readonly killRing = new KillRing();
@@ -574,7 +582,7 @@ export abstract class TextControl extends Element {
 		this.rawValue = normalized;
 		this.undoStack.length = 0;
 		this.redoStack.length = 0;
-		this.markList = [];
+		this.markList = EMPTY_MARKS;
 		this.lastEditKind = null;
 		this.preferredColumn = null;
 		this.anchorOffset = normalized.length;
@@ -619,7 +627,7 @@ export abstract class TextControl extends Element {
 
 	set scrollTop(next: number) {
 		this.pendingCaretReveal = false;
-		const clamped = Math.max(0, Math.floor(next));
+		const clamped = Math.max(0, finiteInt(next, this.currentScrollTop));
 		if (clamped === this.currentScrollTop) return;
 		this.currentScrollTop = clamped;
 		invalidateLayout(this)?.requestRender();
@@ -631,7 +639,7 @@ export abstract class TextControl extends Element {
 
 	set scrollLeft(next: number) {
 		this.pendingCaretReveal = false;
-		const clamped = Math.max(0, Math.floor(next));
+		const clamped = Math.max(0, finiteInt(next, this.currentScrollLeft));
 		if (clamped === this.currentScrollLeft) return;
 		this.currentScrollLeft = clamped;
 		invalidateLayout(this)?.requestRender();
@@ -654,8 +662,10 @@ export abstract class TextControl extends Element {
 	}
 
 	setSelectionRange(start: number, end: number): void {
-		const low = Math.min(start, end);
-		const high = Math.max(start, end);
+		const safeStart = finiteInt(start, this.selectionStart);
+		const safeEnd = finiteInt(end, safeStart);
+		const low = Math.min(safeStart, safeEnd);
+		const high = Math.max(safeStart, safeEnd);
 		if (low === high) {
 			const snapped = this.snapOffset(low, 0);
 			this.anchorOffset = snapped;
@@ -676,8 +686,8 @@ export abstract class TextControl extends Element {
 		end?: number,
 		selectMode: "select" | "start" | "end" | "preserve" = "preserve",
 	): void {
-		const rawStart = start === undefined && end === undefined ? this.selectionStart : (start ?? 0);
-		const rawEnd = start === undefined && end === undefined ? this.selectionEnd : (end ?? rawStart);
+		const rawStart = start === undefined && end === undefined ? this.selectionStart : finiteInt(start ?? 0, 0);
+		const rawEnd = start === undefined && end === undefined ? this.selectionEnd : finiteInt(end ?? rawStart, rawStart);
 		const orderedStart = Math.max(0, Math.min(this.rawValue.length, Math.min(rawStart, rawEnd)));
 		const orderedEnd = Math.max(orderedStart, Math.min(this.rawValue.length, Math.max(rawStart, rawEnd)));
 		const s = orderedStart === orderedEnd ? this.snapOffset(orderedStart, 0) : this.snapOffset(orderedStart, -1);
@@ -745,21 +755,23 @@ export abstract class TextControl extends Element {
 		const innerHeight = Math.max(0, metrics.viewportHeight - insets.top - insets.bottom);
 		if (innerWidth <= 0 || innerHeight <= 0) return [];
 
-		const layout = this.getLayout(innerWidth);
+		const wrapWidth = this.wrapWidthFor(innerWidth);
+		const layout = this.getLayout(wrapWidth);
 		const len = this.rawValue.length;
-		const s = Math.max(0, Math.min(len, start ?? 0));
-		const e = Math.max(0, Math.min(len, end ?? s));
+		const s = Math.max(0, Math.min(len, finiteInt(start ?? 0, 0)));
+		const e = Math.max(0, Math.min(len, finiteInt(end ?? s, s)));
 		const from = Math.min(s, e);
 		const to = Math.max(s, e);
 		const contentLeft = boxRect.x + insets.left;
 		const contentTop = boxRect.y + insets.top;
+		const caretLimit = innerWidth + (!this.isSingleLine() && this.hasRightPadding() ? 1 : 0);
 
 		if (from === to) {
 			const pos = positionInLayout(layout, from);
 			const relY = pos.line - this.currentScrollTop;
 			const relX = pos.column - this.currentScrollLeft;
 			if (relY < 0 || relY >= innerHeight || relX < 0 || relX > innerWidth) return [];
-			const x = contentLeft + Math.min(innerWidth - 1, relX);
+			const x = contentLeft + Math.min(Math.max(0, caretLimit - 1), relX);
 			return [{ x, y: contentTop + relY, width: 1, height: 1 }];
 		}
 
@@ -1148,7 +1160,8 @@ export abstract class TextControl extends Element {
 
 	/** @internal */
 	[wheelScrollSymbol](deltaY: number): boolean {
-		if (this.isSingleLine() || deltaY === 0) return false;
+		if (this.isSingleLine() || deltaY === 0 || !Number.isFinite(deltaY)) return false;
+		this.pendingCaretReveal = false;
 		const metrics = this[scrollMetricsSymbol];
 		const maxTop = Math.max(0, metrics.contentHeight - metrics.viewportHeight);
 		const nextTop = Math.max(0, Math.min(maxTop, this.currentScrollTop + deltaY));
@@ -1161,9 +1174,10 @@ export abstract class TextControl extends Element {
 
 	/** @internal */
 	[userScrollSymbol](nextTop: number): void {
+		this.pendingCaretReveal = false;
 		const metrics = this[scrollMetricsSymbol];
 		const maxTop = Math.max(0, metrics.contentHeight - metrics.viewportHeight);
-		const clamped = Math.max(0, Math.min(maxTop, Math.floor(nextTop)));
+		const clamped = Math.max(0, Math.min(maxTop, finiteInt(nextTop, this.currentScrollTop)));
 		if (clamped === this.currentScrollTop) return;
 		this.currentScrollTop = clamped;
 		invalidateLayout(this)?.requestRender();
@@ -1171,7 +1185,7 @@ export abstract class TextControl extends Element {
 	}
 
 	protected normalizeText(text: string): string {
-		return this.isSingleLine() ? text.replace(/\r\n|\r|\n/g, "") : text.replace(/\r\n?/g, "\n");
+		return stripDisallowedControls(text, this.isSingleLine());
 	}
 
 	protected getSelectedCopyText(): string {
@@ -1201,7 +1215,7 @@ export abstract class TextControl extends Element {
 	}
 
 	protected snapOffset(offset: number, bias: -1 | 0 | 1): number {
-		const clamped = Math.max(0, Math.min(this.rawValue.length, Math.floor(offset)));
+		const clamped = Math.max(0, Math.min(this.rawValue.length, finiteInt(offset, 0)));
 		const { graphemes } = this.getLayout();
 		let snapped = clamped;
 		const idx = findGraphemeIndex(graphemes, clamped);
@@ -1468,7 +1482,7 @@ export abstract class TextControl extends Element {
 					}
 				}
 			}
-			this.markList = nextMarks;
+			this.markList = Object.freeze(nextMarks);
 		}
 		this.invalidateControlLayout();
 	}
@@ -1478,7 +1492,7 @@ export abstract class TextControl extends Element {
 			value: this.rawValue,
 			anchor: this.anchorOffset,
 			focus: this.focusOffset,
-			marks: this.markList.slice(),
+			marks: this.markList,
 		};
 	}
 
@@ -1489,7 +1503,7 @@ export abstract class TextControl extends Element {
 
 	private restoreSnapshot(snapshot: TextSnapshot): void {
 		this.rawValue = snapshot.value;
-		this.markList = snapshot.marks.slice();
+		this.markList = snapshot.marks;
 		this.anchorOffset = snapshot.anchor;
 		this.focusOffset = snapshot.focus;
 		this.lastEditKind = null;
@@ -1516,7 +1530,7 @@ export abstract class TextControl extends Element {
 			}
 		}
 
-		const layout = this.getLayout(innerWidth);
+		const layout = this.getLayout(this.wrapWidthFor(innerWidth));
 		const relRow = Math.max(0, Math.min(innerHeight - 1, screenY - contentTop));
 		const visualRow = this.isSingleLine() ? 0 : this.currentScrollTop + relRow;
 		const visualCol = Math.max(0, this.currentScrollLeft + (screenX - contentLeft));
@@ -1528,7 +1542,7 @@ export abstract class TextControl extends Element {
 		const metrics = this[scrollMetricsSymbol];
 		const innerWidth = metrics.viewportWidth - insets.left - insets.right;
 		const innerHeight = metrics.viewportHeight - insets.top - insets.bottom;
-		const layout = this.getLayout(innerWidth > 0 ? innerWidth : this.lastWrapWidth);
+		const layout = this.getLayout(innerWidth > 0 ? this.wrapWidthFor(innerWidth) : this.lastWrapWidth);
 		const pos = positionInLayout(layout, this.focusOffset);
 
 		if (this.isSingleLine()) {
@@ -1544,9 +1558,15 @@ export abstract class TextControl extends Element {
 				this.currentScrollLeft = 0;
 				return;
 			}
+			const focusIdx = findGraphemeIndex(layout.graphemes, this.focusOffset);
+			const focusGrapheme = layout.graphemes[focusIdx];
+			const caretSpan = Math.min(
+				innerWidth,
+				focusGrapheme && focusGrapheme.start === this.focusOffset ? Math.max(1, focusGrapheme.width) : 1,
+			);
 			let nextLeft = this.currentScrollLeft;
 			if (pos.column < nextLeft) nextLeft = pos.column;
-			else if (pos.column >= nextLeft + innerWidth) nextLeft = pos.column - innerWidth + 1;
+			else if (pos.column + caretSpan > nextLeft + innerWidth) nextLeft = pos.column + caretSpan - innerWidth;
 			nextLeft = Math.max(0, Math.min(nextLeft, Math.max(0, totalWidth + 1 - innerWidth)));
 
 			let col = 0;
@@ -1588,6 +1608,16 @@ export abstract class TextControl extends Element {
 		return borders.top + borders.bottom;
 	}
 
+	private hasRightPadding(): boolean {
+		const style = this[layoutSymbol].style;
+		return insetsOf(style).right > bordersOf(style).right;
+	}
+
+	private wrapWidthFor(innerWidth: number): number {
+		if (this.isSingleLine()) return Math.max(1, innerWidth);
+		return Math.max(1, innerWidth - (this.hasRightPadding() ? 0 : 1));
+	}
+
 	private measureWidth(_availableWidth: number): number {
 		const insets = insetsOf(this[layoutSymbol].style);
 		const layout = this.getLayout(0x3fffffff);
@@ -1607,8 +1637,9 @@ export abstract class TextControl extends Element {
 		const insets = insetsOf(this[layoutSymbol].style);
 		if (this.isSingleLine()) return insets.top + 1 + insets.bottom;
 		const innerWidth = Math.max(1, width - insets.left - insets.right);
-		this.lastWrapWidth = innerWidth;
-		const layout = this.getLayout(innerWidth);
+		const wrapWidth = this.wrapWidthFor(innerWidth);
+		this.lastWrapWidth = wrapWidth;
+		const layout = this.getLayout(wrapWidth);
 		let rows = layout.rows.length;
 		if (this.rawValue.length === 0 && this.currentPlaceholder.length > 0) {
 			const placeholderLayout = buildControlLayout(this.currentPlaceholder, innerWidth, false, false, []);
@@ -1635,7 +1666,8 @@ export abstract class TextControl extends Element {
 		}
 
 		const fullInnerWidth = Math.max(1, rect.width - insets.left - insets.right);
-		let layout = this.getLayout(fullInnerWidth);
+		let wrapWidth = this.wrapWidthFor(fullInnerWidth);
+		let layout = this.getLayout(wrapWidth);
 		let viewportWidth = rect.width;
 		const scrollbarMode = style.scrollbarWidth ?? "auto";
 		if (
@@ -1644,9 +1676,10 @@ export abstract class TextControl extends Element {
 			rect.width - insets.left - insets.right > 1
 		) {
 			viewportWidth = rect.width - 1;
-			layout = this.getLayout(Math.max(1, viewportWidth - insets.left - insets.right));
+			wrapWidth = this.wrapWidthFor(Math.max(1, viewportWidth - insets.left - insets.right));
+			layout = this.getLayout(wrapWidth);
 		}
-		this.lastWrapWidth = Math.max(1, viewportWidth - insets.left - insets.right);
+		this.lastWrapWidth = wrapWidth;
 		metrics.viewportWidth = viewportWidth;
 		metrics.viewportHeight = rect.height;
 		metrics.contentWidth = insets.left + layout.maxLineWidth + insets.right;
@@ -1685,7 +1718,8 @@ export abstract class TextControl extends Element {
 
 		if (innerWidth <= 0 || innerHeight <= 0) return;
 
-		const layout = this.getLayout(innerWidth);
+		const wrapWidth = this.wrapWidthFor(innerWidth);
+		const layout = this.getLayout(wrapWidth);
 		const hasThaiAm = !this.isPassword() && THAI_LAO_AM_REGEX.test(this.rawValue);
 		const selStart = this.selectionStart;
 		const selEnd = this.selectionEnd;
@@ -1698,7 +1732,14 @@ export abstract class TextControl extends Element {
 		const caretPos = positionInLayout(layout, this.focusOffset);
 		const caretRelY = caretPos.line - this.currentScrollTop;
 		const caretRelX = caretPos.column - this.currentScrollLeft;
-		const caretVisible = focused && caretRelY >= 0 && caretRelY < innerHeight && caretRelX >= 0 && caretRelX < innerWidth;
+		const caretAreaWidth = innerWidth + (!this.isSingleLine() && this.hasRightPadding() ? 1 : 0);
+		const caretVisible =
+			focused &&
+			caretRelY >= 0 &&
+			caretRelY < innerHeight &&
+			caretRelX >= 0 &&
+			(caretRelX < caretAreaWidth || (caretAreaWidth === 1 && caretRelX >= 1));
+		const shownCaretX = Math.min(Math.max(0, caretAreaWidth - 1), caretRelX);
 		const drawFakeCaret = caretVisible && !hasSelection && hostOf(this)?.showHardwareCursor?.() === false;
 
 		if (this.rawValue.length === 0) {
@@ -1764,7 +1805,7 @@ export abstract class TextControl extends Element {
 			const isCaretRow = caretVisible && rowOffset === caretRelY;
 			if (!row && !isCaretRow) continue;
 
-			rowCells.reserve(innerWidth);
+			rowCells.reserve(caretAreaWidth);
 			for (let col = 0; col < innerWidth; col++) rowCells.set(col, SPACE, baseStyle.fg, baseStyle.bg, 0);
 			let maxWritten = 0;
 
@@ -1824,26 +1865,26 @@ export abstract class TextControl extends Element {
 			}
 
 			if (drawFakeCaret && rowOffset === caretRelY) {
-				if (caretRelX >= maxWritten) {
-					for (let fill = maxWritten; fill < caretRelX; fill++) {
+				if (shownCaretX >= maxWritten) {
+					for (let fill = maxWritten; fill < shownCaretX; fill++) {
 						rowCells.set(fill, SPACE, baseStyle.fg, baseStyle.bg, 0);
 					}
-					rowCells.set(caretRelX, SPACE, baseStyle.fg, baseStyle.bg, baseStyle.attrs | CellAttr.Inverse);
-					maxWritten = caretRelX + 1;
+					rowCells.set(shownCaretX, SPACE, baseStyle.fg, baseStyle.bg, baseStyle.attrs | CellAttr.Inverse);
+					maxWritten = shownCaretX + 1;
 				} else {
-					rowCells.attrs[caretRelX]! |= CellAttr.Inverse;
-					for (let c = caretRelX + 1; c < maxWritten && rowCells.chars[c] === CONTINUATION; c++) {
+					rowCells.attrs[shownCaretX]! |= CellAttr.Inverse;
+					for (let c = shownCaretX + 1; c < maxWritten && rowCells.chars[c] === CONTINUATION; c++) {
 						rowCells.attrs[c]! |= CellAttr.Inverse;
 					}
 				}
 			}
 
-			rowCells.width = baseStyle.bg !== 0 ? innerWidth : maxWritten;
+			rowCells.width = baseStyle.bg !== 0 ? Math.max(innerWidth, maxWritten) : maxWritten;
 			if (rowCells.width > 0) context.writeLine(rowCells, insets.left, insets.top + rowOffset);
 		}
 
 		if (caretVisible) {
-			context.setHardwareCursor(insets.left + caretRelX, insets.top + caretRelY);
+			context.setHardwareCursor(insets.left + shownCaretX, insets.top + caretRelY);
 		}
 	}
 }
@@ -1881,26 +1922,31 @@ export class TextArea extends TextControl {
 
 	addMark(init: TextAreaMarkInit): TextAreaMark {
 		const len = this.rawValue.length;
-		const rawStart = Math.max(0, Math.min(len, Math.min(init.start, init.end)));
-		const rawEnd = Math.max(rawStart, Math.min(len, Math.max(init.start, init.end)));
+		const a = finiteInt(init.start, 0);
+		const b = finiteInt(init.end, a);
+		const rawStart = Math.max(0, Math.min(len, Math.min(a, b)));
+		const rawEnd = Math.max(rawStart, Math.min(len, Math.max(a, b)));
 		const start = this.snapGraphemeOnly(rawStart, -1);
 		const end = Math.max(start, this.snapGraphemeOnly(rawEnd, 1));
 		const id = init.id ?? `mark-${++this.nextMarkCounter}`;
+		const isAtomic = init.atomic ?? false;
 		const mark: TextAreaMark = Object.freeze({
 			id,
 			start,
 			end,
-			atomic: init.atomic ?? false,
+			atomic: isAtomic,
 			...(init.style === undefined ? {} : { style: { ...init.style } }),
 			...(init.expandedText === undefined ? {} : { expandedText: init.expandedText }),
 		});
-		const filtered = this.markList.filter((entry) => entry.id !== id);
+		const filtered = this.markList.filter(
+			(entry) => entry.id !== id && !(isAtomic && entry.atomic && start < end && entry.start < end && entry.end > start),
+		);
 		if (start < end) {
 			let insertAt = 0;
 			while (insertAt < filtered.length && filtered[insertAt]!.start <= start) insertAt++;
 			filtered.splice(insertAt, 0, mark);
 		}
-		this.markList = filtered;
+		this.markList = Object.freeze(filtered);
 		this.invalidateControlLayout();
 		if (mark.atomic && start < end) {
 			this.anchorOffset = this.snapOffset(this.anchorOffset, 0);
@@ -1914,7 +1960,7 @@ export class TextArea extends TextControl {
 		const id = typeof markOrId === "string" ? markOrId : markOrId.id;
 		const index = this.markList.findIndex((entry) => entry.id === id);
 		if (index < 0) return false;
-		this.markList = [...this.markList.slice(0, index), ...this.markList.slice(index + 1)];
+		this.markList = Object.freeze([...this.markList.slice(0, index), ...this.markList.slice(index + 1)]);
 		this.invalidateControlLayout();
 		invalidateLayout(this)?.requestRender();
 		return true;
@@ -1922,15 +1968,17 @@ export class TextArea extends TextControl {
 
 	clearMarks(): void {
 		if (this.markList.length === 0) return;
-		this.markList = [];
+		this.markList = EMPTY_MARKS;
 		this.invalidateControlLayout();
 		invalidateLayout(this)?.requestRender();
 	}
 
 	getExpandedValue(start = 0, end = this.rawValue.length): string {
 		const len = this.rawValue.length;
-		const s = Math.max(0, Math.min(len, Math.min(start, end)));
-		const e = Math.max(s, Math.min(len, Math.max(start, end)));
+		const a = finiteInt(start, 0);
+		const b = finiteInt(end, len);
+		const s = Math.max(0, Math.min(len, Math.min(a, b)));
+		const e = Math.max(s, Math.min(len, Math.max(a, b)));
 		if (this.markList.length === 0) return this.rawValue.slice(s, e);
 		let out = "";
 		let cursor = s;
