@@ -440,7 +440,13 @@ describe('PluginsView skills tab', () => {
     expect((await openMenu('global-notes')).map((item) => item.textContent?.trim())).toEqual(['查看详情', '删除技能']);
     await closeMenu();
 
-    expect(rowByTitle('write-goal').querySelector('.ext-row-menu')).toBeNull();
+    const builtinItems = await openMenu('write-goal');
+    expect(builtinItems.map((item) => item.textContent?.trim())).toEqual(['查看详情']);
+    builtinItems[0]!.click();
+    await settle();
+    expect(host.querySelector('.skill-details__name')?.textContent).toBe('write-goal');
+    host.querySelector<HTMLButtonElement>('.plugin-details__back')!.click();
+    await settle();
 
     const pluginItems = await openMenu('acme-helper');
     expect(pluginItems.map((item) => item.textContent?.trim())).toEqual(['查看详情', '管理所属插件']);

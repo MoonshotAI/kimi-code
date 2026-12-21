@@ -71,7 +71,6 @@ export function useSkillsPanel(options: {
   }
 
   function menuItems(entry: AppSkillEntry): SkillsPanelMenuItem[] {
-    if (entry.source === 'builtin') return [];
     const items: SkillsPanelMenuItem[] = [
       { key: 'details', label: t('plugins.viewDetails'), icon: 'info' },
     ];
