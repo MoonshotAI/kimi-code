@@ -42,6 +42,7 @@ import { track } from '@moonshot-ai/app-client/contracts';
 import { PinScrollKey } from '@moonshot-ai/app-core/contracts';
 import './toolPanel.css';
 import { RecoveredToolKey, SoleItemOpenKey } from './toolStatusContext';
+import { useToolRowHoverIntent } from './useToolRowHoverIntent';
 
 const props = withDefaults(
   defineProps<{
@@ -126,6 +127,13 @@ function toggle(): void {
 const chevronLabel = computed(() =>
   effectiveOpen.value ? t('tools.disclosure.collapse') : t('tools.disclosure.expand'),
 );
+
+const {
+  hoverIntent,
+  hoverSkip,
+  onPointerEnter: onHeadPointerEnter,
+  onPointerLeave: onHeadPointerLeave,
+} = useToolRowHoverIntent(headEl, () => props.expandable && !effectiveOpen.value);
 </script>
 
 <template>
@@ -133,6 +141,8 @@ const chevronLabel = computed(() =>
     ref="rootEl"
     class="tool-line"
     :data-motion-paused="status === 'running' && (offscreen || windowInactive) ? '' : undefined"
+    :data-hover-intent="hoverIntent ? '' : undefined"
+    :data-hover-skip="hoverSkip ? '' : undefined"
     :class="{
       open: effectiveOpen,
       expandable,
@@ -142,8 +152,28 @@ const chevronLabel = computed(() =>
       'is-cancelled': status === 'cancelled',
     }"
   >
-    <div ref="headEl" class="tl-head" :class="{ clickable: expandable }" @click="toggle">
-      <span class="tl-ic" aria-hidden="true"><slot name="leading" /></span>
+    <div
+      ref="headEl"
+      class="tl-head"
+      :class="{ clickable: expandable }"
+      @click="toggle"
+      @pointerenter="onHeadPointerEnter"
+      @pointerleave="onHeadPointerLeave"
+    >
+      <span class="tl-slot">
+        <span class="tl-ic" aria-hidden="true"><slot name="leading" /></span>
+        <Tooltip v-if="expandable" :text="chevronLabel">
+          <button
+            class="tl-car"
+            type="button"
+            :aria-expanded="effectiveOpen"
+            :aria-label="chevronLabel"
+            @click.stop="toggle"
+          >
+            <Icon class="tl-car-ic" name="chevron-right" size="sm" aria-hidden="true" />
+          </button>
+        </Tooltip>
+      </span>
       <span class="tl-main">
         <span class="tl-lead">
           <slot />
@@ -161,17 +191,6 @@ const chevronLabel = computed(() =>
               :aria-label="status"
             >· {{ t('tools.agent.status.cancelled') }}</span>
           </slot>
-          <Tooltip v-if="expandable" :text="chevronLabel">
-            <button
-              class="tl-car"
-              type="button"
-              :aria-expanded="effectiveOpen"
-              :aria-label="chevronLabel"
-              @click.stop="toggle"
-            >
-              <Icon class="tl-car-ic" name="chevron-right" size="sm" aria-hidden="true" />
-            </button>
-          </Tooltip>
         </span>
         <span class="tl-tail">
           <slot name="trailing" />
@@ -221,7 +240,8 @@ const chevronLabel = computed(() =>
   color: var(--color-text-muted);
 }
 
-.tl-ic {
+.tl-slot {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -229,6 +249,17 @@ const chevronLabel = computed(() =>
   width: var(--tl-gutter);
   height: var(--tl-gutter);
   color: inherit;
+}
+.tl-ic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  color: inherit;
+  transition: opacity 140ms cubic-bezier(0.4, 0, 1, 1),
+    scale 140ms cubic-bezier(0.4, 0, 1, 1),
+    filter 140ms cubic-bezier(0.4, 0, 1, 1);
 }
 .tl-ic :deep(.kw-icon) {
   width: var(--tool-row-icon-size);
@@ -276,13 +307,19 @@ const chevronLabel = computed(() =>
   color: var(--color-text-faint);
 }
 
+.tl-slot > :deep(.ui-tip) {
+  position: absolute;
+  inset: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
 .tl-car {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  align-self: center;
-  width: 12px;
-  height: 12px;
+  width: var(--tl-gutter);
+  height: var(--tl-gutter);
   padding: 0;
   border: none;
   border-radius: var(--radius-sm);
@@ -290,6 +327,12 @@ const chevronLabel = computed(() =>
   color: inherit;
   cursor: pointer;
   flex: none;
+  opacity: 0;
+  scale: 0.65;
+  filter: blur(2px);
+  transition: opacity 140ms cubic-bezier(0.4, 0, 1, 1),
+    scale 140ms cubic-bezier(0.4, 0, 1, 1),
+    filter 140ms cubic-bezier(0.4, 0, 1, 1);
 }
 .tl-car:hover {
   color: var(--color-text-muted);
@@ -297,6 +340,32 @@ const chevronLabel = computed(() =>
 .tl-car:focus-visible {
   outline: none;
   box-shadow: var(--p-focus-ring);
+  opacity: 1;
+  scale: 1;
+  filter: none;
+  transition: none;
+}
+.tl-slot:has(.tl-car:focus-visible) .tl-ic {
+  opacity: 0;
+  transition: none;
+}
+.tool-line.open .tl-car,
+.tool-line[data-hover-intent] .tl-car {
+  opacity: 1;
+  scale: 1;
+  filter: blur(0);
+  transition: opacity 180ms cubic-bezier(0.25, 0.1, 0, 1),
+    scale 180ms cubic-bezier(0.25, 0.1, 0, 1),
+    filter 180ms cubic-bezier(0.25, 0.1, 0, 1);
+}
+.tool-line[data-hover-skip] .tl-car {
+  transition-duration: 140ms;
+}
+.tool-line.open .tl-ic,
+.tool-line[data-hover-intent] .tl-ic {
+  opacity: 0;
+  scale: 0.65;
+  filter: blur(2px);
 }
 .tl-car-ic {
   width: 12px;
@@ -305,9 +374,6 @@ const chevronLabel = computed(() =>
 }
 .tool-line.open .tl-car-ic {
   transform: rotate(90deg);
-}
-.tool-line:not(.open) .tl-car {
-  display: none;
 }
 
 .tl-body {
@@ -325,6 +391,12 @@ const chevronLabel = computed(() =>
 @media (prefers-reduced-motion: reduce) {
   .tl-body,
   .tl-car-ic { transition: none; }
+  .tl-ic,
+  .tl-car {
+    scale: 1;
+    filter: none;
+    transition-property: opacity;
+  }
 }
 .tl-body-inner {
   position: relative;

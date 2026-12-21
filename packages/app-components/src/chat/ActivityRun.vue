@@ -16,6 +16,7 @@ import BrowserLiveEntry from './tool-calls/browser/BrowserLiveEntry.vue';
 import BrowserRetryRun from './tool-calls/browser/BrowserRetryRun.vue';
 import { BrowserToolContextKey } from './tool-calls/browserToolContext';
 import { SoleItemOpenKey } from './tool-calls/toolStatusContext';
+import { provideToolRowHoverIntentGroup } from './tool-calls/useToolRowHoverIntent';
 import { browserToolFailed } from './tool-calls/browserToolPresentation';
 import { foldBrowserRetries, type ActivityRunItem } from './tool-calls/browserRetries';
 import { toolNoteCue, toolStackKey, type ActivityItem } from '../chatTurnRendering';
@@ -42,6 +43,8 @@ const emit = defineEmits<{
   openMedia: [payload: OpenMediaRequest];
   detach: [toolCallId: string];
 }>();
+
+provideToolRowHoverIntentGroup();
 
 const lastItem = computed(() => props.items.at(-1));
 

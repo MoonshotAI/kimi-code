@@ -16,6 +16,7 @@ import { useDebugContextOverlay } from '@moonshot-ai/app-client/composables';
 import { formatDuration } from '@moonshot-ai/app-core/lib';
 import { renderBlockKey, toolNoteCue, turnWorkMs, type AssistantRenderBlock } from '../chatTurnRendering';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
+import { provideToolRowHoverIntentGroup } from './tool-calls/useToolRowHoverIntent';
 import type { OpenMediaRequest } from '@moonshot-ai/app-core/client/types';
 
 const props = withDefaults(
@@ -54,6 +55,7 @@ const emit = defineEmits<{
 }>();
 
 const panelApi = inject(panelApiKey, undefined);
+provideToolRowHoverIntentGroup();
 
 const { t, locale } = useI18n();
 const { debugModeEnabled, showDebugContext } = useDebugContextOverlay();
