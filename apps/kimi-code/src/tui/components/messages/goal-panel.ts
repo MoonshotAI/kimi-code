@@ -5,20 +5,32 @@ import {
   wrapTextWithAnsi,
   type Component,
 } from '@moonshot-ai/pi-tui';
+import {
+  Box,
+  DOM_ELEMENT,
+  TextBlock,
+  themeColor,
+  type DomComponent,
+} from '@moonshot-ai/pi-tui/dom';
 import type { GoalSnapshot, GoalStatus } from '@moonshot-ai/kimi-code-sdk';
 
 import { MESSAGE_INDENT } from '#/tui/constant/rendering';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
 import type { ColorToken } from '#/tui/theme';
+import type { HasLayoutWidth } from '#/tui/utils/component-capabilities';
 import { formatTokenCount } from '#/utils/usage/usage-format';
 import { formatGoalElapsed } from './goal-format';
+import { createMarkerContentDom, createSimpleMarkerLineDom } from './marker-row-dom';
 import { UsagePanelComponent } from './usage-panel';
 
 const WRAP_WIDTH = 72;
 const MAX_OBJECTIVE_LINES = 6;
 const MAX_CRITERION_LINES = 3;
 const LABEL_WIDTH = 11;
+
+const UPCOMING_GOAL_LABEL =
+  'Upcoming goal added. It will start after the current goal is complete.';
 
 function renderLifecycleLine(label: string, width: number): string[] {
   if (width <= 0) return [''];
@@ -34,29 +46,75 @@ function renderLifecycleLine(label: string, width: number): string[] {
   ];
 }
 
-export class GoalSetMessageComponent implements Component {
+export class GoalSetMessageComponent implements Component, DomComponent {
+  private element: Box | undefined;
+
   invalidate(): void {}
+
+  [DOM_ELEMENT](): Box {
+    this.element ??= createSimpleMarkerLineDom(STATUS_BULLET, 'Goal set', 'primary', {
+      bold: true,
+    });
+    return this.element;
+  }
 
   render(width: number): string[] {
     return renderLifecycleLine('Goal set', width);
   }
 }
 
-export class UpcomingGoalAddedMessageComponent implements Component {
+export class UpcomingGoalAddedMessageComponent implements Component, DomComponent {
+  private element: Box | undefined;
+
   invalidate(): void {}
 
+  [DOM_ELEMENT](): Box {
+    this.element ??= createSimpleMarkerLineDom(STATUS_BULLET, UPCOMING_GOAL_LABEL, 'primary', {
+      bold: true,
+    });
+    return this.element;
+  }
+
   render(width: number): string[] {
-    return renderLifecycleLine(
-      'Upcoming goal added. It will start after the current goal is complete.',
-      width,
-    );
+    return renderLifecycleLine(UPCOMING_GOAL_LABEL, width);
   }
 }
 
-export class GoalCompletionMessageComponent implements Component {
+export class GoalCompletionMessageComponent implements Component, DomComponent {
+  private element: Box | undefined;
+
   constructor(private readonly message: string) {}
 
   invalidate(): void {}
+
+  [DOM_ELEMENT](): Box {
+    if (this.element !== undefined) return this.element;
+    const [headline = '', ...details] = this.message.trim().split(/\r?\n/);
+    if (headline.length === 0) {
+      const empty = new Box();
+      empty.hidden = true;
+      this.element = empty;
+      return empty;
+    }
+
+    const { root, markerBlock, content } = createMarkerContentDom();
+    Object.assign(markerBlock.style, { color: themeColor('success'), bold: true });
+    markerBlock.textContent = STATUS_BULLET;
+
+    const headlineBlock = new TextBlock(headline);
+    Object.assign(headlineBlock.style, { color: themeColor('success'), bold: true });
+    content.append(headlineBlock);
+
+    const detailText = details.join('\n').trim();
+    if (detailText.length > 0) {
+      const detailBlock = new TextBlock(detailText);
+      detailBlock.style.color = themeColor('textDim');
+      content.append(detailBlock);
+    }
+
+    this.element = root;
+    return root;
+  }
 
   render(width: number): string[] {
     const [headline = '', ...details] = this.message.trim().split(/\r?\n/);
@@ -87,10 +145,41 @@ export class GoalCompletionMessageComponent implements Component {
   }
 }
 
-export class GoalStatusMessageComponent implements Component {
-  constructor(private readonly goal: GoalSnapshot) {}
+export class GoalStatusMessageComponent implements Component, DomComponent, HasLayoutWidth {
+  private layoutWidth = 80;
+  private readonly panel: UsagePanelComponent;
+  private element: Box | undefined;
 
-  invalidate(): void {}
+  constructor(private readonly goal: GoalSnapshot) {
+    this.panel = new UsagePanelComponent(
+      () => buildGoalReportLines(this.goal, Math.max(1, this.layoutWidth - 6)),
+      'primary',
+      goalPanelTitle(this.goal),
+    );
+  }
+
+  invalidate(): void {
+    this.panel.invalidate();
+  }
+
+  setLayoutWidth(width: number): void {
+    const next = Math.max(1, width);
+    if (next === this.layoutWidth) return;
+    this.layoutWidth = next;
+    this.panel.invalidate();
+    this.panel.setLayoutWidth(next);
+  }
+
+  [DOM_ELEMENT](): Box {
+    if (this.element === undefined) {
+      const root = new Box();
+      root.style.paddingTop = 1;
+      this.panel.setLayoutWidth(this.layoutWidth);
+      root.append(this.panel[DOM_ELEMENT]());
+      this.element = root;
+    }
+    return this.element;
+  }
 
   render(width: number): string[] {
     const panelContentWidth = Math.max(1, width - 6);

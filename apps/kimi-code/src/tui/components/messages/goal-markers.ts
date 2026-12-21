@@ -1,30 +1,49 @@
 import { truncateToWidth, type Component } from '@moonshot-ai/pi-tui';
+import {
+  Box,
+  DOM_ELEMENT,
+  Span,
+  TextBlock,
+  themeColor,
+  type DomComponent,
+} from '@moonshot-ai/pi-tui/dom';
 import type { GoalChange } from '@moonshot-ai/kimi-code-sdk';
 
 import { STATUS_BULLET } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
 import type { ColorToken } from '#/tui/theme';
+import { bindInteractiveRow } from './marker-row-dom';
 
 const HEAD_INDENT = '  ';
 const DETAIL_INDENT = '    ';
 
 type GoalMarkerActor = 'user' | 'model' | 'runtime' | 'system';
 
-interface GoalMarkerOptions {
+export interface GoalMarkerOptions {
   readonly marker?: string;
   readonly textToken?: ColorToken;
   readonly expandable?: boolean;
   readonly indent?: string;
   readonly leadingBlank?: boolean;
+  readonly onToggle?: (expanded: boolean) => void;
 }
 
-export class GoalMarkerComponent implements Component {
+interface GoalMarkerDom {
+  readonly root: Box;
+  readonly hintSpan: Span;
+  readonly detailBox: Box;
+  readonly syncLook: () => void;
+}
+
+export class GoalMarkerComponent implements Component, DomComponent {
   private expanded = false;
   private readonly marker: string;
   private readonly textToken: ColorToken;
   private readonly expandable: boolean;
   private readonly indent: string;
   private readonly leadingBlank: boolean;
+  private readonly onToggle: ((expanded: boolean) => void) | undefined;
+  private dom: GoalMarkerDom | undefined;
 
   constructor(
     private readonly headline: string,
@@ -37,12 +56,15 @@ export class GoalMarkerComponent implements Component {
     this.expandable = options.expandable ?? true;
     this.indent = options.indent ?? HEAD_INDENT;
     this.leadingBlank = options.leadingBlank ?? false;
+    this.onToggle = options.onToggle;
   }
 
   invalidate(): void {}
 
   setExpanded(expanded: boolean): void {
+    if (this.expanded === expanded) return;
     this.expanded = expanded;
+    this.syncDomState();
   }
 
   hasHiddenContent(): boolean {
@@ -55,6 +77,81 @@ export class GoalMarkerComponent implements Component {
 
   omitsExpandHint(): boolean {
     return true;
+  }
+
+  [DOM_ELEMENT](): Box {
+    if (this.dom !== undefined) return this.dom.root;
+    const root = new Box();
+    if (this.leadingBlank) root.style.paddingTop = 1;
+
+    const headerRow = new Box();
+    Object.assign(headerRow.style, {
+      flexDirection: 'row',
+      paddingLeft: this.indent.length,
+    });
+
+    const headBlock = new TextBlock();
+    Object.assign(headBlock.style, {
+      textWrap: 'nowrap',
+      textOverflow: 'ellipsis',
+      flexShrink: 1,
+    });
+    const markerSpan = new Span(`${this.marker} `);
+    Object.assign(markerSpan.style, {
+      color: themeColor(this.accentToken),
+      userSelect: 'none',
+    });
+    const headlineSpan = new Span(this.headline);
+    headlineSpan.style.color = themeColor(this.textToken);
+    const hintSpan = new Span(' (ctrl+o)');
+    Object.assign(hintSpan.style, {
+      color: themeColor('textMuted'),
+      userSelect: 'none',
+    });
+    headBlock.append(markerSpan, headlineSpan, hintSpan);
+
+    const padBlock = new TextBlock();
+    Object.assign(padBlock.style, {
+      flexGrow: 1,
+      flexBasis: 0,
+      textWrap: 'nowrap',
+      userSelect: 'none',
+    });
+    headerRow.append(headBlock, padBlock);
+
+    const detailBox = new Box();
+    detailBox.style.paddingLeft = DETAIL_INDENT.length;
+    const detailBlock = new TextBlock(
+      this.detail !== undefined ? this.detail.replaceAll(/\s+/g, ' ').trim() : '',
+    );
+    detailBlock.style.color = themeColor('textDim');
+    detailBox.append(detailBlock);
+
+    const syncLook = bindInteractiveRow(headerRow, {
+      isEnabled: () => this.hasHiddenContent(),
+      onActivate: () => {
+        this.setExpanded(!this.expanded);
+        this.onToggle?.(this.expanded);
+      },
+      onLook: (background) => {
+        headBlock.style.backgroundColor = background;
+        padBlock.style.backgroundColor = background;
+      },
+    });
+
+    root.append(headerRow, detailBox);
+    this.dom = { root, hintSpan, detailBox, syncLook };
+    this.syncDomState();
+    return root;
+  }
+
+  private syncDomState(): void {
+    const dom = this.dom;
+    if (dom === undefined) return;
+    const canToggle = this.hasHiddenContent();
+    dom.hintSpan.hidden = !(canToggle && !this.expanded);
+    dom.detailBox.hidden = !(canToggle && this.expanded);
+    dom.syncLook();
   }
 
   render(width: number): string[] {

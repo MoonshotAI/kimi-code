@@ -1,7 +1,12 @@
-import type { Component } from '@moonshot-ai/pi-tui';
 import { truncateToWidth, visibleWidth } from '@moonshot-ai/pi-tui';
+import { Box, Span, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
 
+import {
+  bindLinkSpanLook,
+  WidthAwareElementComponent,
+} from '#/tui/components/messages/titled-card-dom';
 import { currentTheme } from '#/tui/theme';
+import { setBoxChildren } from '#/tui/utils/message-lines';
 
 export interface DeviceCodeBoxParams {
   readonly title: string;
@@ -10,14 +15,110 @@ export interface DeviceCodeBoxParams {
   readonly hint?: string;
 }
 
-export class DeviceCodeBoxComponent implements Component {
+interface DeviceCodeDom {
+  readonly root: Box;
+  readonly card: Box;
+  readonly body: Box;
+}
+
+function singleLineBlock(text = ''): TextBlock {
+  const block = new TextBlock(text);
+  Object.assign(block.style, {
+    textWrap: 'nowrap',
+    textOverflow: 'ellipsis',
+  });
+  return block;
+}
+
+function blankGapBox(): Box {
+  const gap = new Box();
+  Object.assign(gap.style, { height: 1, userSelect: 'none' });
+  return gap;
+}
+
+export class DeviceCodeBoxComponent extends WidthAwareElementComponent {
   private readonly params: DeviceCodeBoxParams;
+  private dom: DeviceCodeDom | undefined;
 
   constructor(params: DeviceCodeBoxParams) {
+    super();
     this.params = params;
   }
 
-  invalidate(): void {}
+  override invalidate(): void {}
+
+  protected createDom(): Box {
+    const { title, url, code, hint } = this.params;
+
+    const root = new Box();
+    root.style.paddingTop = 1;
+
+    const card = new Box();
+    Object.assign(card.style, {
+      borderStyle: 'rounded',
+      borderColor: themeColor('primary'),
+      paddingTop: 1,
+      paddingBottom: 1,
+    });
+
+    const body = new Box();
+
+    const titleBlock = singleLineBlock(title);
+    Object.assign(titleBlock.style, {
+      color: themeColor('textStrong'),
+      bold: true,
+    });
+
+    const promptBlock = singleLineBlock('Visit the URL below in your browser to authorize:');
+    promptBlock.style.color = themeColor('textDim');
+
+    const urlBlock = singleLineBlock();
+    const urlSpan = bindLinkSpanLook(new Span(url));
+    urlSpan.style.color = themeColor('primary');
+    urlSpan.href = url.length > 0 ? url : undefined;
+    urlBlock.append(urlSpan);
+
+    const codeBlock = singleLineBlock();
+    const codeLabelSpan = new Span('Verification code:  ');
+    Object.assign(codeLabelSpan.style, {
+      color: themeColor('textDim'),
+      bold: true,
+    });
+    const codeValueSpan = new Span(code);
+    Object.assign(codeValueSpan.style, {
+      color: themeColor('accent'),
+      bold: true,
+    });
+    codeBlock.append(codeLabelSpan, codeValueSpan);
+
+    body.append(titleBlock, blankGapBox(), promptBlock, urlBlock, blankGapBox(), codeBlock);
+
+    if (hint !== undefined && hint.length > 0) {
+      const hintBlock = singleLineBlock(hint);
+      hintBlock.style.color = themeColor('textDim');
+      body.append(blankGapBox(), hintBlock);
+    }
+
+    this.dom = { root, card, body };
+    return root;
+  }
+
+  protected syncDom(width: number): void {
+    const dom = this.dom;
+    if (dom === undefined) return;
+    this.widthTracker.rendered = width;
+
+    if (width < 4) {
+      dom.root.style.paddingBottom = 0;
+      setBoxChildren(dom.root, [dom.body]);
+      return;
+    }
+
+    dom.root.style.paddingBottom = 1;
+    dom.card.style.paddingLeft = width >= 6 ? 2 : 0;
+    setBoxChildren(dom.card, [dom.body]);
+    setBoxChildren(dom.root, [dom.card]);
+  }
 
   render(width: number): string[] {
     const { title, url, code, hint } = this.params;

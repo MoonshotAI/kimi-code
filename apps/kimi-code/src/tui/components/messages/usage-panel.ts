@@ -1,5 +1,12 @@
 import type { Component } from '@moonshot-ai/pi-tui';
 import { truncateToWidth, visibleWidth } from '@moonshot-ai/pi-tui';
+import {
+  Box,
+  DOM_ELEMENT,
+  TextBlock,
+  themeColor,
+  type DomComponent,
+} from '@moonshot-ai/pi-tui/dom';
 import { formatDuration } from '@moonshot-ai/kimi-code-account';
 import type { SessionUsage, TokenUsage } from '@moonshot-ai/kimi-code-sdk';
 
@@ -13,6 +20,15 @@ import {
 } from '#/utils/usage/usage-format';
 import { currentTheme } from '#/tui/theme';
 import type { ColorToken } from '#/tui/theme';
+import type { HasLayoutWidth } from '#/tui/utils/component-capabilities';
+import { setBoxChildren } from '#/tui/utils/message-lines';
+import {
+  createTitledCardDom,
+  LayoutWidthTracker,
+  splitAnsiLineForDom,
+  syncTitledCardFrame,
+  type TitledCardDom,
+} from './titled-card-dom';
 
 const LEFT_MARGIN = 2;
 const SIDE_PADDING = 1;
@@ -308,8 +324,18 @@ export function buildUsageReportLines(options: UsageReportOptions): string[] {
   return lines;
 }
 
-export class UsagePanelComponent implements Component {
+interface PanelRowSlot {
+  readonly box: Box;
+  readonly block: TextBlock;
+}
+
+export class UsagePanelComponent implements Component, DomComponent, HasLayoutWidth {
   private lines: readonly string[];
+  private readonly widthTracker = new LayoutWidthTracker();
+  private domDirty = true;
+  private cardDom: TitledCardDom | undefined;
+  private fallbackTitleBlock: TextBlock | undefined;
+  private readonly rowSlots: PanelRowSlot[] = [];
 
   constructor(
     private readonly buildLines: () => readonly string[],
@@ -321,6 +347,112 @@ export class UsagePanelComponent implements Component {
 
   invalidate(): void {
     this.lines = this.buildLines();
+    this.domDirty = true;
+    if (this.cardDom !== undefined) {
+      this.syncDom(this.widthTracker.width);
+    }
+  }
+
+  setLayoutWidth(width: number): void {
+    const next = this.widthTracker.update(width, this.cardDom !== undefined, this.domDirty);
+    if (next !== undefined) this.syncDom(next);
+  }
+
+  [DOM_ELEMENT](): Box {
+    if (this.cardDom === undefined) {
+      this.cardDom = createTitledCardDom('rounded', themeColor(this.borderToken), SIDE_PADDING);
+      const fallbackTitle = new TextBlock();
+      Object.assign(fallbackTitle.style, {
+        userSelect: 'none',
+        textWrap: 'nowrap',
+        textOverflow: 'ellipsis',
+        color: themeColor(this.borderToken),
+      });
+      this.fallbackTitleBlock = fallbackTitle;
+      this.syncDom(this.widthTracker.width);
+    }
+    return this.cardDom.root;
+  }
+
+  private measurePanelBox(availableInterior: number): {
+    readonly contentWidth: number;
+    readonly horzLen: number;
+    readonly title: string;
+  } {
+    const longestLine = this.lines.reduce((max, line) => Math.max(max, visibleWidth(line)), 0);
+    const contentWidth = Math.max(
+      1,
+      Math.min(availableInterior, Math.max(longestLine, visibleWidth(this.title))),
+    );
+    const horzLen = contentWidth + 2 * SIDE_PADDING;
+    return {
+      contentWidth,
+      horzLen,
+      title: truncateToWidth(this.title, horzLen, '…'),
+    };
+  }
+
+  private syncDom(width: number): void {
+    const card = this.cardDom;
+    const fallbackTitle = this.fallbackTitleBlock;
+    if (card === undefined || fallbackTitle === undefined) return;
+    this.domDirty = false;
+    this.widthTracker.rendered = width;
+
+    const availableInterior = width - BOX_OVERHEAD;
+    if (availableInterior < 1) {
+      fallbackTitle.textContent = truncateToWidth(this.title.trim(), width, '…');
+      this.syncRows(card.body, width);
+      syncTitledCardFrame(card, {
+        bordered: false,
+        leftMargin: LEFT_MARGIN,
+        fallbackChildren: [fallbackTitle, card.body],
+      });
+      return;
+    }
+
+    const { contentWidth, horzLen, title } = this.measurePanelBox(availableInterior);
+    card.titleBlock.textContent = title;
+    this.syncRows(card.body, contentWidth);
+    syncTitledCardFrame(card, {
+      bordered: true,
+      leftMargin: LEFT_MARGIN,
+      cardWidth: horzLen + 2,
+    });
+  }
+
+  private syncRows(body: Box, maxLineWidth: number): void {
+    while (this.rowSlots.length < this.lines.length) {
+      const box = new Box();
+      const block = new TextBlock();
+      block.style.textWrap = 'nowrap';
+      box.append(block);
+      this.rowSlots.push({ box, block });
+    }
+    for (let index = 0; index < this.lines.length; index += 1) {
+      const slot = this.rowSlots[index]!;
+      const rawLine = this.lines[index]!;
+      const clipped =
+        visibleWidth(rawLine) > maxLineWidth ? truncateToWidth(rawLine, maxLineWidth) : rawLine;
+      const { indent, nodes } = splitAnsiLineForDom(clipped);
+      if (nodes.length === 0) {
+        slot.box.style.height = 1;
+        slot.box.style.paddingLeft = 0;
+        slot.box.style.userSelect = 'none';
+        slot.block.hidden = true;
+        slot.block.replaceChildren();
+      } else {
+        slot.box.style.height = undefined;
+        slot.box.style.paddingLeft = indent;
+        slot.box.style.userSelect = undefined;
+        slot.block.hidden = false;
+        slot.block.replaceChildren(...nodes);
+      }
+    }
+    setBoxChildren(
+      body,
+      this.rowSlots.slice(0, this.lines.length).map((slot) => slot.box),
+    );
   }
 
   render(width: number): string[] {
@@ -337,13 +469,7 @@ export class UsagePanelComponent implements Component {
     }
 
     const indent = ' '.repeat(LEFT_MARGIN);
-    const longestLine = this.lines.reduce((max, line) => Math.max(max, visibleWidth(line)), 0);
-    const contentWidth = Math.max(
-      1,
-      Math.min(availableInterior, Math.max(longestLine, visibleWidth(this.title))),
-    );
-    const horzLen = contentWidth + 2 * SIDE_PADDING;
-    const title = truncateToWidth(this.title, horzLen, '…');
+    const { contentWidth, horzLen, title } = this.measurePanelBox(availableInterior);
 
     const trailingDashLen = Math.max(0, horzLen - visibleWidth(title));
     const top =

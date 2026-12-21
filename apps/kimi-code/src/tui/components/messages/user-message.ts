@@ -188,8 +188,20 @@ function normalizeSkillTokenName(name: string): string {
   return name.startsWith('skill:') ? name.slice('skill:'.length) : name;
 }
 
-export class ReplayTurnBoundaryComponent implements Component {
+export class ReplayTurnBoundaryComponent implements Component, DomComponent {
+  private element: Box | undefined;
+
   invalidate(): void {}
+
+  [DOM_ELEMENT](): Box {
+    if (this.element === undefined) {
+      const box = new Box();
+      box.hidden = true;
+      this.element = box;
+    }
+    return this.element;
+  }
+
   render(_width: number): string[] {
     return [];
   }
