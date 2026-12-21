@@ -1,5 +1,13 @@
 # @moonshot-ai/core
 
+## 0.4.1
+
+### Patch Changes
+
+- [#6716](https://github.com/MoonshotAI/kimi-code/pull/6716) [`189b313`](https://github.com/MoonshotAI/kimi-code/commit/189b31389f061d0d3dc3f277abec47117f526411) Thanks [@sailist](https://github.com/sailist)! - Keep Anthropic `redacted_thinking` blocks marked as redacted on think parts and send them back as `redacted_thinking` with their original `data`, instead of as `thinking` blocks carrying the redacted data in `signature`. Parts saved before this fix have no marker and keep the old shape.
+
+- [#6707](https://github.com/MoonshotAI/kimi-code/pull/6707) [`4470efa`](https://github.com/MoonshotAI/kimi-code/commit/4470efa34c77ec150fcfd1d834684cbe443bd0a6) Thanks [@sailist](https://github.com/sailist)! - Default the Kimi provider's output token limit to the model's context window across OpenAI, OpenAI Responses, and Anthropic protocols instead of clamping it to the client's estimated remaining window, and classify empty or thinking-only responses that stop on length within 1000 tokens of the context window as non-retryable context overflow.
+
 ## 0.4.0
 
 ### Minor Changes
