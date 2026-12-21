@@ -29,8 +29,10 @@ export type OpenAIRawUsage = {
   total_tokens?: number;
   cached_tokens?: number;
   prompt_cache_hit_tokens?: number;
+  cache_read_input_tokens?: number;
   cache_creation_input_tokens?: number;
   prompt_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number } | null;
+  completion_tokens_details?: { reasoning_tokens?: number } | null;
 };
 
 export type OpenAIRawStreamToolCallDelta = {

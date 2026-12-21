@@ -238,26 +238,59 @@ function normalizeFinishReason(raw: string | null | undefined): FinishInfo {
   return { finishReason, rawFinishReason: raw };
 }
 
+function finiteTokens(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
 export function parseUsage(usage: RawUsage | null | undefined): Partial<TokenUsage> | undefined {
   if (usage === null || usage === undefined) {
     return undefined;
   }
-  const promptTokens = usage.prompt_tokens ?? 0;
-  const completionTokens = usage.completion_tokens ?? 0;
-  const inputCacheRead =
-    usage.cached_tokens ?? usage.prompt_tokens_details?.cached_tokens ?? usage.prompt_cache_hit_tokens;
-  const inputCacheCreation =
-    usage.prompt_tokens_details?.cache_write_tokens ?? usage.cache_creation_input_tokens ?? 0;
-  const cacheTokens = (inputCacheRead ?? 0) + inputCacheCreation;
-  const promptExcludesCache =
-    cacheTokens > promptTokens ||
-    (cacheTokens > 0 && usage.total_tokens === promptTokens + completionTokens + cacheTokens);
+  const prompt = finiteTokens(usage.prompt_tokens);
+  const completion = finiteTokens(usage.completion_tokens);
+  const total = finiteTokens(usage.total_tokens);
+  const cacheRead =
+    finiteTokens(usage.cached_tokens) ??
+    finiteTokens(usage.prompt_tokens_details?.cached_tokens) ??
+    finiteTokens(usage.prompt_cache_hit_tokens) ??
+    finiteTokens(usage.cache_read_input_tokens);
+  const detailedCacheWrite = finiteTokens(usage.prompt_tokens_details?.cache_write_tokens);
+  const topLevelCacheWrite = finiteTokens(usage.cache_creation_input_tokens);
+  const reasoning = finiteTokens(usage.completion_tokens_details?.reasoning_tokens) ?? 0;
+  const read = cacheRead ?? 0;
+  const detailedWrite = detailedCacheWrite ?? 0;
+  const reported = { output: completion ?? 0, raw: usage as Record<string, unknown> };
+
+  if (prompt === undefined) {
+    if (total === undefined || completion === undefined) return reported;
+    const uncached = total - completion - read - detailedWrite;
+    if (uncached < 0) return reported;
+    return { inputOther: uncached, inputCacheRead: cacheRead, inputCacheCreation: detailedWrite, ...reported };
+  }
+
+  const exclusiveWrite = detailedCacheWrite ?? topLevelCacheWrite ?? 0;
+  const tokensOnlyInTotal =
+    total === undefined || completion === undefined ? undefined : total - prompt - completion;
+  const totalCountsCacheBesidePrompt =
+    read + exclusiveWrite > 0 &&
+    tokensOnlyInTotal === read + exclusiveWrite &&
+    !(reasoning > 0 && tokensOnlyInTotal === reasoning);
+  if (read + detailedWrite > prompt || totalCountsCacheBesidePrompt) {
+    return { inputOther: prompt, inputCacheRead: cacheRead, inputCacheCreation: exclusiveWrite, ...reported };
+  }
+
+  const writeOnlyInTotal =
+    detailedCacheWrite === undefined &&
+    topLevelCacheWrite !== undefined &&
+    topLevelCacheWrite > 0 &&
+    tokensOnlyInTotal === topLevelCacheWrite
+      ? topLevelCacheWrite
+      : 0;
   return {
-    inputOther: promptExcludesCache ? promptTokens : promptTokens - cacheTokens,
-    output: completionTokens,
-    inputCacheRead,
-    inputCacheCreation,
-    raw: usage as Record<string, unknown>,
+    inputOther: prompt - read - detailedWrite,
+    inputCacheRead: cacheRead,
+    inputCacheCreation: detailedWrite + writeOnlyInTotal,
+    ...reported,
   };
 }
 
