@@ -5,10 +5,11 @@ import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IFlagService } from '#/app/flag/flag';
 import type { TowerHandoverState } from '#/features/tower/protocol/types';
 import { IAgentTowerService, TOWER_FLAG_ID } from '#/features/tower/tower';
-import { handoverPhase } from '#/features/tower/handover';
+import { handoverPhase, isHumanPromptOrigin } from '#/features/tower/handover';
 import TOWER_MODE_EXIT_REMINDER from './tower-mode-exit-reminder.md?raw';
 import TOWER_MODE_FULL_REMINDER from './tower-mode-full-reminder.md?raw';
 import TOWER_MODE_SPARSE_REMINDER from './tower-mode-sparse-reminder.md?raw';
+import HANDOVER_COLLECT_REMINDER from './handover-collect-reminder.md?raw';
 import HANDOVER_MODE_REMINDER from './handover-mode-reminder.md?raw';
 
 const TOWER_MODE_DEDUP_MIN_TURNS = 2;
@@ -16,6 +17,7 @@ const TOWER_MODE_FULL_REFRESH_TURNS = 5;
 const TOWER_MODE_INJECTION_VARIANT = 'tower_mode';
 const TOWER_MODE_EXIT_DISCLOSURE = 'exit';
 const TOWER_HANDOVER_EXIT_DISCLOSURE = 'handover-exit';
+const TOWER_HANDOVER_COLLECT_DISCLOSURE = 'handover-collect';
 const TOWER_HANDOVER_ACTIVE_DISCLOSURE = 'handover';
 
 export class TowerModeInjection extends Service {
@@ -30,6 +32,7 @@ export class TowerModeInjection extends Service {
       injector.register<
         | typeof TOWER_MODE_EXIT_DISCLOSURE
         | typeof TOWER_HANDOVER_EXIT_DISCLOSURE
+        | typeof TOWER_HANDOVER_COLLECT_DISCLOSURE
         | typeof TOWER_HANDOVER_ACTIVE_DISCLOSURE
       >(TOWER_MODE_INJECTION_VARIANT, async ({ injectedPositions, lastInjectedAt: injectedAt, lastDisclosure }) => {
           await this.tower.prepareHandoverTurn?.();
@@ -46,6 +49,15 @@ export class TowerModeInjection extends Service {
           if (!this.flags.enabled(TOWER_FLAG_ID)) return undefined;
           const handover = this.tower.handoverState?.();
           const handoverActive = handover !== undefined;
+          if (!handoverActive) {
+            const commandIndex = lastHandoverCommandIndex(this.context.history());
+            if (commandIndex !== -1 && commandIndex > (injectedAt ?? -1)) {
+              return {
+                content: `${HANDOVER_COLLECT_REMINDER}\n\n---\n\n${TOWER_MODE_FULL_REMINDER}`,
+                disclosure: TOWER_HANDOVER_COLLECT_DISCLOSURE,
+              };
+            }
+          }
           if (handoverActive) {
             const full = `${renderHandoverReminder(handover, Date.now())}\n\n---\n\n${TOWER_MODE_FULL_REMINDER}`;
             if (injectedPositions.length === 0 || lastDisclosure !== TOWER_HANDOVER_ACTIVE_DISCLOSURE) {
@@ -75,6 +87,23 @@ export class TowerModeInjection extends Service {
 }
 
 type TowerModeReminderVariant = 'full' | 'sparse';
+
+function lastHandoverCommandIndex(history: readonly ContextMessage[]): number {
+  for (let i = history.length - 1; i >= 0; i -= 1) {
+    const message = history[i];
+    if (message === undefined || message.role !== 'user' || !isHumanPromptOrigin(message.origin)) continue;
+    const text = message.content
+      .filter((part) => part.type === 'text')
+      .map((part) => (part.type === 'text' ? part.text : ''))
+      .join('')
+      .trim();
+    if (text === '/tower handover' || text.startsWith('/tower handover ') || text.startsWith('/tower handover\n')) {
+      return i;
+    }
+    return -1;
+  }
+  return -1;
+}
 
 function renderHandoverReminder(handover: TowerHandoverState, nowMs: number): string {
   const directions =

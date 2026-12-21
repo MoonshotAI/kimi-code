@@ -26,6 +26,8 @@ export const TOWER_MAIN_EXECUTION_TOOL_NAMES: readonly string[] = [
   ...Object.keys(REMOVED_TOWER_TOOL_API).filter(
     (name) => name !== 'TowerComplete' && name !== 'TowerInbox' && name !== 'TowerStatus',
   ),
+  'TowerHandoverStart',
+  'TowerHandoverStop',
 ];
 
 export const TOWER_WORKER_EXECUTION_TOOL_NAMES: readonly string[] = [

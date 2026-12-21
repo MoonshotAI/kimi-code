@@ -1,6 +1,6 @@
 import type { Session } from '@moonshot-ai/kimi-code-sdk';
 
-import { HANDOVER_START_PROMPT, TOWER_TEARDOWN_PROMPT } from '../constant/kimi-tui';
+import { TOWER_TEARDOWN_PROMPT } from '../constant/kimi-tui';
 import { formatErrorMessage } from '../utils/event-payload';
 import type { SlashCommandHost } from './dispatch';
 
@@ -38,9 +38,7 @@ export async function handleTowerCommand(host: SlashCommandHost, args: string): 
       'Handover: 收集契约中',
       '将先盘点当前 Tower 板上已有任务、在跑 worker 和既定目标，再给出贴合现场的交接候选；交接开始后你发来的任何一条消息（任何交互）都会立即退出交接并恢复原权限，在跑 worker 不会被杀。',
     );
-    host.sendNormalUserInput(
-      rest.length === 0 ? HANDOVER_START_PROMPT : `${HANDOVER_START_PROMPT}\n\nThe human's initial notes for this handover:\n${rest}`,
-    );
+    host.sendNormalUserInput(rest.length === 0 ? '/tower handover' : `/tower handover ${rest}`);
     return;
   }
 

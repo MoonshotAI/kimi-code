@@ -4,7 +4,7 @@ import type { Session } from '@moonshot-ai/kimi-code-sdk';
 
 import { handleTowerCommand } from '#/tui/commands/index';
 import type { SlashCommandHost } from '#/tui/commands/dispatch';
-import { HANDOVER_START_PROMPT, TOWER_TEARDOWN_PROMPT } from '#/tui/constant/kimi-tui';
+import { TOWER_TEARDOWN_PROMPT } from '#/tui/constant/kimi-tui';
 
 function makeHost(
   overrides: {
@@ -314,50 +314,39 @@ describe('handleTowerCommand', () => {
 
     expect(session.setTowerMode).toHaveBeenCalledWith(true, undefined);
     expect(host.state.appState.towerMode).toBe(true);
-    expect(host.sendNormalUserInput).toHaveBeenCalledWith(HANDOVER_START_PROMPT);
+    expect(host.sendNormalUserInput).toHaveBeenCalledWith('/tower handover');
     expect(host.showNotice).toHaveBeenCalledWith(
       'Handover: 收集契约中',
       expect.stringContaining('任何一条消息'),
     );
   });
 
-  it('starts handover contract collection on a running tower', async () => {
+  it('sends only the short /tower handover line on a running tower without pasting the playbook prompt', async () => {
     const { host, session } = makeHost({ towerMode: true });
 
     await handleTowerCommand(host, 'handover');
 
     expect(session.setTowerMode).toHaveBeenCalledWith(true, undefined);
     expect(host.state.appState.towerMode).toBe(true);
-    expect(host.sendNormalUserInput).toHaveBeenCalledWith(HANDOVER_START_PROMPT);
+    expect(host.sendNormalUserInput).toHaveBeenCalledTimes(1);
+    expect(host.sendNormalUserInput).toHaveBeenCalledWith('/tower handover');
     expect(host.showNotice).toHaveBeenCalledWith(
       'Handover: 收集契约中',
       expect.stringContaining('在跑 worker 不会被杀'),
     );
   });
 
-  it('guides handover question candidates from existing missions and inherited work', () => {
-    expect(HANDOVER_START_PROMPT).toContain('tower.missions()');
-    expect(HANDOVER_START_PROMPT).toContain('tower.inbox.list()');
-    expect(HANDOVER_START_PROMPT).toContain('接着当前目标和在跑任务推进（默认）');
-    expect(HANDOVER_START_PROMPT).toContain('NEVER generic unrelated feature ideas when tasks are already running');
-    expect(HANDOVER_START_PROMPT).toContain('Inherited Live Board');
-  });
-
-  it('appends user notes to the handover collection prompt when tower is already on', async () => {
+  it('appends user notes inline to the short /tower handover input', async () => {
     const { host, session } = makeHost({ towerMode: true });
 
     await handleTowerCommand(host, 'handover 重点做联机体验');
 
     expect(session.setTowerMode).toHaveBeenCalledWith(true, undefined);
-    expect(host.sendNormalUserInput).toHaveBeenCalledWith(
-      expect.stringContaining(HANDOVER_START_PROMPT),
-    );
-    expect(host.sendNormalUserInput).toHaveBeenCalledWith(
-      expect.stringContaining('重点做联机体验'),
-    );
+    expect(host.sendNormalUserInput).toHaveBeenCalledTimes(1);
+    expect(host.sendNormalUserInput).toHaveBeenCalledWith('/tower handover 重点做联机体验');
   });
 
-  it('does not send the handover prompt when tower mode cannot be enabled', async () => {
+  it('does not send the handover input when tower mode cannot be enabled', async () => {
     const { host } = makeHost({ towerMode: false, refuseTowerEntry: true });
 
     await handleTowerCommand(host, 'handover');
@@ -365,13 +354,12 @@ describe('handleTowerCommand', () => {
     expect(host.sendNormalUserInput).not.toHaveBeenCalled();
   });
 
-  it('does not parse special stop subcommands after handover, treating them as ordinary user input', async () => {
+  it('treats trailing words after handover as ordinary command notes rather than stop subcommands', async () => {
     const { host, session } = makeHost({ towerMode: true });
 
     await handleTowerCommand(host, 'handover off');
 
     expect(session.setTowerMode).toHaveBeenCalledWith(true, undefined);
-    expect(host.sendNormalUserInput).toHaveBeenCalledWith(expect.stringContaining(HANDOVER_START_PROMPT));
-    expect(host.sendNormalUserInput).toHaveBeenCalledWith(expect.stringContaining('for this handover:\noff'));
+    expect(host.sendNormalUserInput).toHaveBeenCalledWith('/tower handover off');
   });
 });

@@ -2055,6 +2055,45 @@ describe('TowerReviewOp', () => {
     expect(accepted.output).toContain('next: feat/build-engine is merge-ready');
   });
 
+  it('refuses a merge-approved P2 review while reviewer background tasks are running and accepts after they finish', async () => {
+    const store = await setupReviewableBranch();
+    let testStatus = 'running';
+    ix.stub(IAgentToolExecutorService, {
+      handlers: () => [backgroundProcessHandler('task-test-p2', 'pnpm test', testStatus)],
+    } as unknown as IAgentToolExecutorService);
+
+    const refused = await run(ix.createInstance(TowerReviewOp), {
+      target: 'feat/build-engine',
+      status: 'p2-1items',
+      merge: 'merge',
+      findings: 'minor naming nit',
+      decision: 'merge once tests pass',
+    });
+    expect(refused.isError).toBe(true);
+    expect(refused.output).toContain('cannot submit a merge-approved review');
+    expect(refused.output).toContain('1 background task(s) are still running');
+    expect(await store.latestReview('feat/build-engine')).toBeUndefined();
+
+    const nonMerge = await run(ix.createInstance(TowerReviewOp), {
+      target: 'feat/build-engine',
+      status: 'p2-1items',
+      merge: 'fix-then-merge',
+      findings: 'minor naming nit',
+      decision: 'report while tests run without merge verdict',
+    });
+    expect(nonMerge.isError).toBeFalsy();
+
+    testStatus = 'success';
+    const accepted = await run(ix.createInstance(TowerReviewOp), {
+      target: 'feat/build-engine',
+      status: 'p2-1items',
+      merge: 'merge',
+      findings: 'minor naming nit',
+      decision: 'tests exited 0',
+    });
+    expect(accepted.isError).toBeFalsy();
+  });
+
   it('checks an explicit reviewed_tip against the target tip at submission', async () => {
     const store = await setupReviewableBranch();
     const tip = await git(repo, 'rev-parse', 'feat/build-engine');
@@ -2801,6 +2840,17 @@ describe('handover ops and review gates', () => {
     expect(inheritedIdx).toBeGreaterThan(0);
     expect(newIdx).toBeGreaterThan(inheritedIdx);
     expect(currentPermissionMode).toBe('yolo');
+  });
+
+  it('does not switch permission to auto when handover prerequisites fail to load', async () => {
+    currentPermissionMode = 'manual';
+    towerActive = true;
+
+    const result = await run(ix.createInstance(TowerHandoverStartOp), { vision: 'Uninitialized tower' });
+
+    expect(result.isError).toBe(true);
+    expect(currentPermissionMode).toBe('manual');
+    expect(await stat(join(repo, '.tower', 'HANDOVER.md')).catch(() => undefined)).toBeUndefined();
   });
 
   it('does not persist handover state when switching to Never Ask fails', async () => {
