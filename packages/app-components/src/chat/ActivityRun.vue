@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, nextTick, ref, watch } from 'vue';
+import { computed, inject, nextTick, provide, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, Tooltip } from '@moonshot-ai/app-ui';
 import { HistoryStateKey, PinScrollKey } from '@moonshot-ai/app-core/contracts';
@@ -15,6 +15,7 @@ import BrowserReceiptStrip from './tool-calls/browser/BrowserReceiptStrip.vue';
 import BrowserLiveEntry from './tool-calls/browser/BrowserLiveEntry.vue';
 import BrowserRetryRun from './tool-calls/browser/BrowserRetryRun.vue';
 import { BrowserToolContextKey } from './tool-calls/browserToolContext';
+import { SoleItemOpenKey } from './tool-calls/toolStatusContext';
 import { browserToolFailed } from './tool-calls/browserToolPresentation';
 import { foldBrowserRetries, type ActivityRunItem } from './tool-calls/browserRetries';
 import { toolNoteCue, toolStackKey, type ActivityItem } from '../chatTurnRendering';
@@ -71,7 +72,18 @@ const runStatus = computed<'running' | 'error' | 'done'>(() => {
 
 const historyState = inject(HistoryStateKey, undefined);
 const openKey = `activity:${props.items[0] ? itemKey(props.items[0]) : ''}`;
-const open = ref((historyState?.get(openKey) as boolean | undefined) ?? (runStatus.value === 'running'));
+const isSingleItem = computed(() => props.items.length === 1);
+const soleItemOpen = ref(false);
+provide(
+  SoleItemOpenKey,
+  computed<boolean | undefined>({
+    get: () => (isSingleItem.value ? soleItemOpen.value : undefined),
+    set: (value) => {
+      if (isSingleItem.value && value !== undefined) soleItemOpen.value = value;
+    },
+  }),
+);
+const open = ref((historyState?.get(openKey) as boolean | undefined) ?? (runStatus.value === 'running' && !isSingleItem.value));
 watch(open, value => historyState?.set(openKey, value), { flush: 'sync' });
 const { activityRunFolding } = useActivityRunFolding();
 const { debugModeEnabled, showDebugContext } = useDebugContextOverlay();
@@ -115,26 +127,32 @@ const pinScroll = inject(PinScrollKey, () => {});
 const headEl = ref<HTMLElement | null>(null);
 
 watch(
-  runStatus,
-  (status, prev) => {
+  [runStatus, isSingleItem],
+  ([status, single], prev) => {
+    const prevStatus = prev?.[0];
+    const prevSingle = prev?.[1];
     if (status === 'running') {
-      if (prev !== undefined && prev !== 'running') open.value = true;
+      if (!single && prevStatus !== undefined && (prevStatus !== 'running' || prevSingle === true)) {
+        open.value = true;
+      }
       return;
     }
-    if (prev === 'running') {
+    if (prevStatus === 'running') {
       open.value = false;
+      soleItemOpen.value = false;
     }
   },
   { immediate: true },
 );
 
 watch(activityRunFolding, () => {
-  open.value = runStatus.value === 'running';
+  open.value = runStatus.value === 'running' && !isSingleItem.value;
 });
 
 function toggle(): void {
   if (props.forceOpen) return;
   open.value = !open.value;
+  if (isSingleItem.value) soleItemOpen.value = open.value;
   if (props.streaming) return;
   const el = headEl.value;
   if (el) nextTick(() => pinScroll(el));

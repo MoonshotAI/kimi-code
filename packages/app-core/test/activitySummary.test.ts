@@ -57,6 +57,12 @@ describe('summarizeActivity', () => {
     expect(render(s.clauses)).toBe('读取了 1 个文件');
   });
 
+  it('summarizes a thinking-only run as 思考过程', () => {
+    const s = summarizeActivity(t, [thinking]);
+    expect(render(s.clauses)).toBe('思考过程');
+    expect(s.plain).toBe('思考过程');
+  });
+
   it('appends the duration faint when given', () => {
     const s = summarizeActivity(t, [tool('read')], { durationMs: 26_800 });
     expect(s.clauses.at(-1)?.fragments).toEqual([{ text: '26s', tone: 'faint' }]);

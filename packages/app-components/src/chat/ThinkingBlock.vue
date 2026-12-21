@@ -6,6 +6,7 @@ import { Icon } from '@moonshot-ai/app-ui';
 import { track } from '@moonshot-ai/app-client/contracts';
 import { PinScrollKey } from '@moonshot-ai/app-core/contracts';
 import { summarizeThinking } from '@moonshot-ai/app-core/lib';
+import { SoleItemOpenKey } from './tool-calls/toolStatusContext';
 import { useScrollFade } from './useScrollFade';
 import './scrollFade.css';
 
@@ -23,6 +24,14 @@ const props = withDefaults(
 );
 
 const open = useHistoryState('thinking:open', false);
+const soleItemOpen = inject(SoleItemOpenKey, undefined);
+watch(
+  () => soleItemOpen?.value,
+  (next) => {
+    if (next !== undefined) open.value = next;
+  },
+  { immediate: true },
+);
 const { t } = useI18n();
 const showIcon = computed(() => props.nested || props.streaming);
 const title = computed(() => {
@@ -117,7 +126,7 @@ function onHeadClick(): void {
 .think-head {
   display: flex;
   align-items: center;
-  gap: var(--think-gap);
+  gap: var(--space-1);
   width: 100%;
   height: var(--tool-row-line-height);
   min-height: var(--tool-row-line-height);
@@ -136,9 +145,6 @@ function onHeadClick(): void {
 .think-head:hover {
   color: var(--color-text-muted);
 }
-.think.no-icon .think-head {
-  gap: var(--space-1);
-}
 .think-head:focus-visible {
   outline: none;
   border-radius: var(--radius-sm);
@@ -152,6 +158,7 @@ function onHeadClick(): void {
   flex: none;
   width: var(--think-gutter);
   height: var(--think-gutter);
+  margin-right: calc(var(--think-gap) - var(--space-1));
   color: inherit;
 }
 .think-ic :deep(.kw-icon) {
