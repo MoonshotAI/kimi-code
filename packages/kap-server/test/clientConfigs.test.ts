@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { KIMI_REGION_PROFILES } from '@moonshot-ai/kimi-code-account';
-import { serviceError, startKimiServices, type KimiServices } from '@moonshot-ai/testkit/services';
+import { createKimiServices, serviceError, startKimiServices, type KimiServices } from '@moonshot-ai/testkit/services';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -48,27 +48,19 @@ describe('clientConfigsBaseUrl', () => {
 
 describe('fetchClientConfig', () => {
   it('posts the config name and parses the envelope payload', async () => {
-    const fetchImpl = vi.fn(async () =>
-      jsonResponse({
-        name: MODEL_SWITCH_CONFIRM_CONFIG_NAME,
-        config: {
-          enable: true,
-          rules: [{ session_type: 'old', from: 'kimi-k2.5', to: 'kimi-k3', hint: { en: 'heads-up', zh: '注意' } }],
-        },
-      }),
-    );
-    const config = await fetchClientConfig(
-      MODEL_SWITCH_CONFIRM_CONFIG_NAME,
-      'https://example.com/coding/v1',
-      fetchImpl as unknown as typeof fetch,
-    );
-    expect(config).toEqual({
+    const service = createKimiServices();
+    const payload = {
       enable: true,
       rules: [{ session_type: 'old', from: 'kimi-k2.5', to: 'kimi-k3', hint: { en: 'heads-up', zh: '注意' } }],
-    });
+    };
+    service.clientConfig(MODEL_SWITCH_CONFIRM_CONFIG_NAME, payload);
+    const fetchImpl = vi.fn(service.fetch);
+    const config = await fetchClientConfig(MODEL_SWITCH_CONFIRM_CONFIG_NAME, service.baseUrl, fetchImpl);
+    service.verify();
+    expect(config).toEqual(payload);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
-    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe('https://example.com/coding/v1/client_configs');
+    const [url, init] = fetchImpl.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe(new URL('client_configs', service.baseUrl + '/').href);
     expect(init.method).toBe('POST');
     expect(init.body).toBe(JSON.stringify({ name: MODEL_SWITCH_CONFIRM_CONFIG_NAME }));
     expect((init.headers as Record<string, string>)['content-type']).toBe('application/json');

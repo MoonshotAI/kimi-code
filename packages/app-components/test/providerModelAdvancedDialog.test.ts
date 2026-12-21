@@ -131,7 +131,7 @@ async function clickFoot(variant: 'primary' | 'secondary'): Promise<void> {
 
 describe('ProviderModelTable advanced settings', () => {
   it('keeps the three columns and puts the gear left of the delete button', () => {
-    mountTable([modelRow(), modelRow({ model: 'kimi-k3-mini' })]);
+    mountTable([modelRow(), modelRow({ model: 'test-model-b' })]);
     const head = [...host.querySelectorAll('.pmt-head > span')].map((el) => el.textContent?.trim());
     expect(head).toEqual(['Model ID *', 'Context *', 'Display name', '']);
     const [gear, trash] = rowActions();

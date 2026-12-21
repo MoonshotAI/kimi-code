@@ -227,10 +227,12 @@ export const VERBS = {
   answerOther: { on: ['tui', 'desktop', 'web'], absentBecause: NO_FREE_TEXT_OVER_ACP, checksInterface: false },
   dismissQuestion: { on: SURFACES, checksInterface: false },
   setPermissionMode: { on: SURFACES, checksInterface: false },
+  usePermissionShortcut: { on: ['tui'], absentBecause: 'Only the terminal UI opens the permission picker with /auto and /yolo.', checksInterface: true },
   stop: { on: SURFACES, checksInterface: false },
   expectStopped: { on: ['tui', 'desktop', 'web'], absentBecause: NO_STOP_MARK_OVER_ACP, checksInterface: true },
   waitIdle: { on: SURFACES, checksInterface: false },
   waitForUsageUpdates: { on: ['acp'], absentBecause: 'This action waits for usage updates delivered to an ACP editor.', checksInterface: false },
+  listEditorTasks: { on: ['acp'], absentBecause: 'Only the editor receives the /tasks list as an ACP prompt reply.', checksInterface: true },
   expectTool: { on: SURFACES, checksInterface: true },
   expectReply: { on: SURFACES, checksInterface: true },
   expectNotice: { on: SURFACES, checksInterface: true },
@@ -241,6 +243,7 @@ export const VERBS = {
   restartDuringTurn: { on: SURFACES, checksInterface: false, bySession: true },
   undo: { on: ['tui', 'desktop', 'web'], absentBecause: NO_UNDO_OVER_ACP, checksInterface: false },
   recallPrevious: { on: ['tui', 'desktop', 'web'], absentBecause: INPUT_IN_THE_EDITOR, checksInterface: false },
+  recallNext: { on: ['tui'], absentBecause: 'The driver only walks forward through directory-scoped input history in the terminal UI.', checksInterface: false },
   submit: { on: ['tui', 'desktop', 'web'], absentBecause: INPUT_IN_THE_EDITOR, checksInterface: false },
   expectComposer: { on: ['tui', 'desktop', 'web'], absentBecause: INPUT_IN_THE_EDITOR, checksInterface: true },
   reopenOnAnotherPort: { on: ['web'], absentBecause: ONLY_THE_WEB_UI_HAS_AN_ADDRESS, checksInterface: false, bySession: true },
@@ -249,11 +252,17 @@ export const VERBS = {
   pinSession: { on: ['desktop', 'web'], absentBecause: NO_SESSION_LIST, checksInterface: false },
   expectPinned: { on: ['desktop', 'web'], absentBecause: NO_SESSION_LIST, checksInterface: true },
   newSession: { on: SURFACES, checksInterface: false },
+  renameSession: { on: ['tui'], absentBecause: 'Only the terminal UI sets and reads a session title with /title.', checksInterface: true },
   newWorktreeSession: {
     on: ['tui', 'desktop', 'web'],
     absentBecause: { acp: 'ACP has no request that creates a worktree; an editor can only open a session in a folder that already is one.' },
     checksInterface: false,
   },
+  switchWorktree: { on: ['tui'], absentBecause: 'Only the terminal offers /worktree to start a session at an existing checkout.', checksInterface: true },
+  sendToBlockedWorktree: { on: ['desktop', 'web'], absentBecause: 'Only window clients hold the first message behind a worktree setup card.', checksInterface: true },
+  expectWorktreeWrite: { on: ['desktop', 'web'], absentBecause: 'Only the windows show the absolute target of the pending write during checkout recovery.', checksInterface: true },
+  resolveWorktreeFailure: { on: ['desktop', 'web'], absentBecause: 'Only the window clients show checkout failure and recreation cards.', checksInterface: true },
+  refreshWorktrees: { on: ['desktop', 'web'], absentBecause: 'Only window clients show checkout disk usage by session in Settings.', checksInterface: true },
   deleteWorktree: {
     on: ['tui', 'desktop', 'web'],
     absentBecause: { acp: 'ACP has no request that deletes a worktree.' },
@@ -267,6 +276,12 @@ export const VERBS = {
   expectSessionTarget: { on: ['desktop', 'web'], absentBecause: 'The window exposes the current session and identifies the rendered reply the user selected.', checksInterface: true },
   expectSessionBadge: { on: ['desktop', 'web'], absentBecause: NO_SESSION_BADGES, checksInterface: true },
   removeWorkspace: { on: ['desktop', 'web'], absentBecause: NO_PROJECT_LIST, checksInterface: false },
+  renameProject: { on: ['desktop', 'web'], absentBecause: NO_PROJECT_LIST, checksInterface: true },
+  setProjectPinned: { on: ['desktop', 'web'], absentBecause: NO_PROJECT_LIST, checksInterface: true },
+  importProjectDirectory: { on: ['desktop', 'web'], absentBecause: NO_PROJECT_LIST, checksInterface: true },
+  previewTreeFile: { on: ['desktop', 'web'], absentBecause: 'Only the app and Web show a project file tree and preview.', checksInterface: true },
+  reopenFilesPanel: { on: ['desktop', 'web'], absentBecause: 'Only the app and Web keep file previews in a side panel.', checksInterface: true },
+  sendTreeFile: { on: ['desktop', 'web'], absentBecause: 'Only the app and Web can add a file to chat from the project tree.', checksInterface: false },
   addWorkspace: { on: ['web'], absentBecause: PROJECTS_ON_THE_WEB, checksInterface: false },
   compact: { on: SURFACES, checksInterface: false },
   resize: { on: ['tui', 'web'], absentBecause: NO_WINDOW_TO_RESIZE, checksInterface: false },
@@ -292,6 +307,11 @@ export const VERBS = {
   init: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_INITS, checksInterface: false },
   useSkill: { on: SURFACES, checksInterface: false },
   switchModel: { on: SURFACES, checksInterface: false },
+  editGlobalInstructions: {
+    on: ['desktop', 'web'],
+    absentBecause: 'Only Desktop and Web have a settings editor for the global AGENTS.md file.',
+    checksInterface: true,
+  },
   setSubagentModel: {
     on: ['tui', 'desktop', 'web'],
     absentBecause: 'An ACP editor picks only the model of the session it shows; ACP offers no option for the model subagents use.',
@@ -462,6 +482,11 @@ export interface TaskExpectation {
   readonly output?: string;
 }
 
+export interface EditorTask {
+  readonly id: string;
+  readonly description: string;
+}
+
 export interface TaskPanelExpectation {
   readonly description: string;
   readonly output: readonly string[];
@@ -570,6 +595,7 @@ export type BrowserControl = 'on' | 'off';
 export type PageDialogAnswerer = 'agent' | 'user';
 
 export type SitePermissionSetting = 'Ask' | 'Allow' | 'Block';
+export type WorktreeRecovery = 'retry' | 'local' | { readonly session: string; readonly branch: string };
 export type PlanModeState = 'on' | 'off';
 
 export type SwarmModeState = 'on' | 'off';
@@ -611,6 +637,10 @@ export const PERMISSION_MODE_NAMES: Readonly<Record<PermissionMode, string>> = {
   auto: 'Never Ask',
 };
 
+export interface Control<T> {
+  readonly against: T;
+}
+
 interface VerbSignatures {
   quoteReply(word: string, text: string): Promise<void>;
   cancelBusySend(): Promise<void>;
@@ -629,16 +659,16 @@ interface VerbSignatures {
   steer(text: string): Promise<void>;
   steerQueued(): Promise<void>;
   background(): Promise<void>;
-  expectTask(expectation: TaskExpectation): Promise<void>;
+  expectTask(expectation: TaskExpectation, control?: Control<readonly string[]>): Promise<void>;
   openTask(description: string): Promise<void>;
-  expectTaskPanel(expectation: TaskPanelExpectation): Promise<void>;
-  expectSubagents(agents: readonly SubagentExpectation[]): Promise<void>;
+  expectTaskPanel(expectation: TaskPanelExpectation, control?: Control<readonly string[]>): Promise<void>;
+  expectSubagents(agents: readonly SubagentExpectation[], control?: Control<readonly SubagentExpectation[]>): Promise<void>;
   setSwarmMode(state: SwarmModeState): Promise<void>;
   expectSwarm(description: string, members: readonly SwarmMemberStatus[]): Promise<void>;
-  expectSubagentConversation(description: string, conversation: SubagentConversation): Promise<void>;
+  expectSubagentConversation(description: string, conversation: SubagentConversation, control?: Control<readonly string[]>): Promise<void>;
   expectComposerLayout(): Promise<void>;
-  expectTurnChanges(files: TurnChanges): Promise<void>;
-  expectGitChanges(files: GitChanges): Promise<void>;
+  expectTurnChanges(files: TurnChanges, control?: Control<TurnChanges>): Promise<void>;
+  expectGitChanges(files: GitChanges, control?: Control<GitChanges>): Promise<void>;
   stopTask(description: string): Promise<void>;
   approve(options?: ApproveOptions): Promise<void>;
   reject(): Promise<void>;
@@ -647,15 +677,17 @@ interface VerbSignatures {
   approvePlan(approach?: string): Promise<void>;
   revisePlan(feedback: string): Promise<void>;
   rejectPlanAndExit(): Promise<void>;
-  expectPlanReview(text: string): Promise<void>;
+  expectPlanReview(text: string, control?: Control<readonly string[]>): Promise<void>;
   answer(option: string): Promise<void>;
   answerOther(text: string): Promise<void>;
   dismissQuestion(): Promise<void>;
   setPermissionMode(mode: PermissionMode): Promise<void>;
+  usePermissionShortcut(mode: 'auto' | 'yolo', decision: 'confirm' | 'cancel'): Promise<void>;
   stop(): Promise<void>;
   expectStopped(): Promise<void>;
   waitIdle(): Promise<void>;
   waitForUsageUpdates(count: number): Promise<void>;
+  listEditorTasks(expected: readonly EditorTask[]): Promise<void>;
   expectTool(expectation: ToolExpectation): Promise<void>;
   expectReply(text: string): Promise<void>;
   expectNotice(text: string): Promise<void>;
@@ -666,6 +698,7 @@ interface VerbSignatures {
   restartDuringTurn(): Promise<void>;
   undo(): Promise<void>;
   recallPrevious(): Promise<void>;
+  recallNext(): Promise<void>;
   submit(text: string): Promise<void>;
   expectComposer(text: string): Promise<void>;
   reopenOnAnotherPort(): Promise<void>;
@@ -674,16 +707,28 @@ interface VerbSignatures {
   pinSession(): Promise<void>;
   expectPinned(): Promise<void>;
   newSession(): Promise<void>;
+  renameSession(title: string): Promise<void>;
   newWorktreeSession(): Promise<void>;
+  switchWorktree(name: string): Promise<void>;
+  sendToBlockedWorktree(text: string): Promise<void>;
+  expectWorktreeWrite(checkout: string, file: string): Promise<void>;
+  resolveWorktreeFailure(choice: WorktreeRecovery): Promise<void>;
+  refreshWorktrees(sizesMB: Readonly<Record<string, number>>, totalMB: number, open?: string): Promise<void>;
   deleteWorktree(choice: 'keep' | 'delete', uncommittedFiles: number): Promise<void>;
   fork(): Promise<void>;
   deleteSession(title: string): Promise<void>;
   archiveSession(title: string): Promise<void>;
   restoreSession(title: string): Promise<void>;
-  expectSessions(titles: readonly string[]): Promise<void>;
+  expectSessions(titles: readonly string[], control?: Control<readonly string[]>): Promise<void>;
   expectSessionTarget(reply: string, sessionId: string, replyId?: string): Promise<void>;
   expectSessionBadge(title: string, badge: SessionBadge): Promise<void>;
   removeWorkspace(): Promise<void>;
+  renameProject(from: string, to: string): Promise<void>;
+  setProjectPinned(name: string, pinned: boolean): Promise<void>;
+  importProjectDirectory(directory: string): Promise<void>;
+  previewTreeFile(path: string, line: string, switchTo?: string): Promise<void>;
+  reopenFilesPanel(line: string): Promise<void>;
+  sendTreeFile(path: string, text: string): Promise<void>;
   addWorkspace(): Promise<void>;
   compact(): Promise<void>;
   resize(size: WindowSize): Promise<void>;
@@ -698,6 +743,7 @@ interface VerbSignatures {
   init(): Promise<void>;
   useSkill(name: string): Promise<void>;
   switchModel(name: string): Promise<void>;
+  editGlobalInstructions(previous: string, draft: string, action: 'save' | 'discard'): Promise<void>;
   setSubagentModel(name: string): Promise<void>;
   setThinkingEffort(effort: string): Promise<void>;
   installPlugin(name: string): Promise<void>;
@@ -726,7 +772,7 @@ interface VerbSignatures {
   startGoal(objective: string): Promise<void>;
   controlGoal(action: GoalAction): Promise<void>;
   expectGoal(state: GoalState): Promise<void>;
-  expectTodos(todos: readonly TodoItem[]): Promise<void>;
+  expectTodos(todos: readonly TodoItem[], control?: Control<readonly TodoItem[]>): Promise<void>;
   addProvider(provider: CustomProvider): Promise<void>;
   editProvider(name: string, change: ProviderEdit): Promise<void>;
   deleteProvider(name: string): Promise<void>;
@@ -799,7 +845,13 @@ export type Frame = { readonly kind: 'image'; readonly png: Buffer } | { readonl
 
 type SessionVerb = { [Name in Verb]: (typeof VERBS)[Name] extends { readonly bySession: true } ? Name : never }[Verb];
 
-export type Relaunch = 'printed-resume-command' | { readonly pick: string; readonly model?: string };
+export interface SessionPick {
+  readonly pick: string;
+  readonly model?: string;
+  readonly firstPrompt?: string;
+}
+
+export type Relaunch = 'printed-resume-command' | SessionPick;
 
 export interface ReopenState {
   readonly sessionId?: string;

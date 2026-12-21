@@ -200,7 +200,7 @@ test('keeps the tool list when a user tool is registered or removed between turn
   expect(textAddedSince(second!, third!)).toContain('UserMid');
 });
 
-test('keeps the tool list when the subagent model pool changes between turns, and sends the new Agent description in a reminder', async ({
+test('keeps the tool list when the subagent model pool changes between turns, and announces the new pool without resending the Agent description', async ({
   agent,
   model,
 }) => {
@@ -232,10 +232,10 @@ test('keeps the tool list when the subagent model pool changes between turns, an
   expect(second!.view.tools).toEqual(first!.view.tools);
   expect(third!.view.tools).toEqual(first!.view.tools);
   expect(textAddedSince(first!, second!)).toContain('provider/vision');
-  expect(textAddedSince(first!, second!)).toContain(liveAgent);
+  expect(textAddedSince(first!, second!)).not.toContain(liveAgent);
 });
 
-test('keeps the Read tool description when the Read limits change between turns, and sends the new description in a reminder', async ({
+test('keeps the Read tool description when the Read limits change between turns, without a description reminder', async ({
   agent,
   model,
 }) => {
@@ -252,7 +252,7 @@ test('keeps the Read tool description when the Read limits change between turns,
   expect(liveRead).not.toBe(requestToolDescription(first!, 'Read'));
   expect(second!.view.tools).toEqual(first!.view.tools);
   expect(third!.view.tools).toEqual(first!.view.tools);
-  expect(textAddedSince(first!, second!)).toContain(liveRead);
+  expect(textAddedSince(first!, second!)).not.toContain(liveRead);
 });
 
 test('keeps the tool list when a tool is disabled and enabled again in the configuration', async ({
@@ -277,6 +277,19 @@ test('keeps the tool list when a tool is disabled and enabled again in the confi
   expect(third!.view.tools).toEqual(first!.view.tools);
 });
 
+function expectRefreshConversation(model: TestkitAgentFixtures['model']): void {
+  const requests = model.requests('main');
+  const cache = model.promptCache().filter((entry) => entry.role === 'main');
+  expect(requests).toHaveLength(3);
+  const [first, second, third] = requests;
+  expect(cache[0]?.cacheKey).toBeTruthy();
+  expect(cache.map((entry) => entry.baseline)).toEqual([undefined, first!.index, second!.index]);
+  expect(requests.map((request) => request.userTextsSinceReply)).toEqual([['first'], ['second'], ['third']]);
+  expect(second!.texts('assistant')).toEqual(['turn one']);
+  expect(third!.texts('assistant')).toEqual(['turn one', 'turn two']);
+  expect(third!.view.messages.slice(0, second!.view.messages.length)).toEqual(second!.view.messages);
+}
+
 test('keeps the prefix when a model catalog refresh changes the thinking support or the context window of the session model', async ({
   agent,
   model,
@@ -294,6 +307,7 @@ test('keeps the prefix when a model catalog refresh changes the thinking support
   await runTurn(agent, 'third');
 
   const [first, second, third] = model.requests('main');
+  expectRefreshConversation(model);
   expect(maxOutputTokens(first!)).toBeGreaterThan(64_000);
   expect(maxOutputTokens(third!)).toBeLessThan(64_000);
   expect(second!.view.tools).toEqual(first!.view.tools);
@@ -302,9 +316,10 @@ test('keeps the prefix when a model catalog refresh changes the thinking support
 
 for (const { capability, tool } of [
   { capability: 'image_in', tool: 'ReadMediaFile' },
+  { capability: 'video_in', tool: 'ReadMediaFile' },
   { capability: 'dynamically_loaded_tools', tool: 'select_tools' },
 ]) {
-  test(`issue 125: a model catalog refresh that gives the session model ${capability} puts ${tool} into the tool list`, async ({
+  test(`breaks the prefix once when a catalog refresh adds ${tool} for ${capability}`, async ({
     agent,
     model,
   }) => {
@@ -317,15 +332,19 @@ for (const { capability, tool } of [
       capabilities: [...(record.capabilities ?? []), capability],
     }));
     await runTurn(agent, 'second');
-    model.expectCacheBreak(
-      `issue 125: the catalog refresh gave the session model ${capability}, and the request tool list gained ${tool}`,
-      { at: 'header' },
-    );
+    model.expectCacheBreak('a model catalog refresh added a tool to the request', { at: 'header' });
     await runTurn(agent, 'third');
 
     const [first, second, third] = model.requests('main');
     expect(toolNames(first!)).not.toContain(tool);
     expect(second!.view.tools).toEqual(first!.view.tools);
     expect(toolNames(third!)).toContain(tool);
+    expectRefreshConversation(model);
+    expect(third!.view.tools).toHaveLength(second!.view.tools.length + 1);
+    expect(third!.view.tools.filter((item) => item.name !== tool)).toEqual(second!.view.tools);
+    expect(third!.view.system).toBe(second!.view.system);
+    expect(model.promptCache().find((entry) => entry.request === third!.index)?.break?.region).toBe('tools');
+    expect(model.promptCache().filter((entry) => entry.role === 'main').map((entry) => entry.break?.part))
+      .toEqual([undefined, undefined, 'header']);
   });
 }

@@ -259,7 +259,7 @@ export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
       }
       deps?.beforePendingPromptSend?.(pending);
       const started = await client.startSessionAndSendPrompt(wsId, pending.prompt);
-      if (started.promptRejected || (started.sessionId === null && started.concurrent !== true)) {
+      if (started.promptRejected || started.promptStopped === true || (started.sessionId === null && started.concurrent !== true)) {
         deps?.restorePendingComposer(pending, started.sessionId ?? undefined);
       }
     }

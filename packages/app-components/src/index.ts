@@ -36,6 +36,7 @@ export { default as AgentDetailPanel } from './chat/AgentDetailPanel.vue';
 export { default as AgentPanel } from './chat/AgentPanel.vue';
 export { default as AuthMedia } from './chat/AuthMedia.vue';
 export { default as ChatPane } from './chat/ChatPane.vue';
+export { default as TurnFailedCard } from './chat/TurnFailedCard.vue';
 export { default as ConversationToc, type ConversationTocItem } from './chat/ConversationToc.vue';
 export { default as CronNotice } from './chat/CronNotice.vue';
 export { default as DiffView } from './chat/DiffView.vue';

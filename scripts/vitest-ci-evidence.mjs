@@ -77,15 +77,35 @@ export function outcomes(modules, onDuplicate = () => {}) {
   return { passed: select('passed'), failed: select('failed'), timings, ambiguous: collisions.size };
 }
 
-function appendCaseSummary(identity, outcome, duplicates) {
+export function failureEvidence(result, matched) {
+  if (!result) return '缺少用例结果，请核对作业日志';
+  const identified = result.failed.length;
+  const failed = Math.max(result.counts?.failed ?? 0, identified);
+  const facts = [];
+  if (failed) facts.push(`用例失败 ${failed} 项${failed > identified ? `，其中 ${failed - identified} 项无独立标识` : ''}`);
+  else facts.push(result.counts ? '未记录失败用例' : '未记录失败用例 ID');
+  if (matched !== undefined && identified > matched) facts.push(`${identified - matched} 个失败用例 ID 没有匹配注解`);
+  if (result.unhandled > 0) facts.push(`未处理异常 ${result.unhandled} 个`);
+  if (result.reason === 'interrupted') facts.push('运行中断');
+  if (Number.isInteger(result.exitCode)) facts.push(`进程退出 ${result.exitCode}`);
+  if (!failed && !result.unhandled) facts.push('请查作业日志和套件错误');
+  return facts.join(' · ');
+}
+
+function appendCaseSummary(identity, outcome, duplicates, failure) {
   const file = process.env.GITHUB_STEP_SUMMARY;
-  if (process.env.CI_TEST_SUMMARY !== 'true' || !file) return;
+  if (!file) return;
   try {
+    if (process.env.CI_TEST_SUMMARY !== 'true') {
+      if (failure) appendFileSync(file, `\n**Vitest 失败定位**　${failure}\n`);
+      return;
+    }
     const rows = [...duplicates.values()];
     const total = key => rows.reduce((sum, row) => sum + row[key], 0);
     const label = value => String(value || 'default').replace(/[\r\n`|<>]/g, '_').slice(0, 220);
     const lines = [
       `### Vitest 用例标识 · 分片 ${identity.shard}/${identity.shards}`,
+      ...(failure ? [`**失败定位**　${failure}`, ''] : []),
       `本片返回 ${outcome.counts.files} 个测试文件，发现 ${total('groups')} 组重名，涉及 ${total('cases')} 条用例，${total('excluded')} 条通过或失败结果无法独立归因。`,
     ];
     if (rows.length) {
@@ -152,8 +172,13 @@ export default class CiEvidence {
 
   onTestRunEnd(modules, errors, reason) {
     clearInterval(this.timer);
-    if (!this.file) return;
     try {
+      if (!this.file) {
+        if (!process.env.CI_TEST_EVIDENCE && (reason !== 'passed' || errors.length)) {
+          console.warn(`[Vitest 失败定位] ${failureEvidence({ ...outcomes(modules), unhandled: errors.length, reason })}`);
+        }
+        return;
+      }
       const duplicates = new Map();
       const cases = outcomes(modules, (file, _, { project, cases, excluded }) => {
         const key = JSON.stringify([project, file]);
@@ -170,7 +195,9 @@ export default class CiEvidence {
       if (!this.file) return;
       onVitestExit({ modules, discovered: this.discovered, vitestReason: reason, unhandled: errors.length }, outcome => {
         writeSnapshot(this.file, { ...this.identity, samples: this.samples, results: { ...cases, ...outcome } });
-        appendCaseSummary(this.identity, outcome, duplicates);
+        const failure = outcome.reason === 'passed' ? undefined : failureEvidence({ ...cases, ...outcome });
+        if (failure) writeSync(1, `[Vitest 失败定位] ${failure}\n`);
+        appendCaseSummary(this.identity, outcome, duplicates, failure);
         writeSync(1, `CI diagnostics: ${this.samples.length} samples, ${cases.passed.length} passed, ${cases.failed.length} failed, ${cases.ambiguous} ambiguous case IDs\n`);
       });
     } catch {

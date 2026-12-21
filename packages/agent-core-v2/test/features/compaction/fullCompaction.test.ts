@@ -1875,18 +1875,18 @@ describe('FullCompaction', () => {
       states.set(fullCompactionConsecutiveOverflowCompactionsKey, 1);
       states.set(fullCompactionActiveTurnIdKey, 7);
 
-      bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId: 0, trigger: 'normal' } }));
+      bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', promptIds: [], turnId: 0, trigger: 'normal' } }));
       bus.publish(new CoreLoopEvent({
         agentId: 'main',
         event: {
-          type: 'turn.ended',
+          type: 'turn.ended', promptIds: [],
           turnId: 0,
           outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'gate', reason: 'blocked' } },
         },
       }));
       bus.publish(new CoreLoopEvent({
         agentId: 'main',
-        event: { type: 'turn.ended', turnId: 1, outcome: { type: 'aborted' } },
+        event: { type: 'turn.ended', promptIds: [], turnId: 1, outcome: { type: 'aborted' } },
       }));
 
       expect(states.get(fullCompactionCompactionCountInTurnKey)).toBe(2);
@@ -1896,7 +1896,7 @@ describe('FullCompaction', () => {
 
       bus.publish(new CoreLoopEvent({
         agentId: 'main',
-        event: { type: 'turn.started', turnId: 2, trigger: 'notify', promptOnly: true },
+        event: { type: 'turn.started', promptIds: [], turnId: 2, trigger: 'notify', promptOnly: true },
       }));
       expect(states.get(fullCompactionCompactionCountInTurnKey)).toBe(0);
       expect(states.get(fullCompactionLastCompactedTokenCountKey)).toBeNull();
@@ -1905,7 +1905,7 @@ describe('FullCompaction', () => {
 
       bus.publish(new CoreLoopEvent({
         agentId: 'main',
-        event: { type: 'turn.ended', turnId: 2, outcome: { type: 'done' } },
+        event: { type: 'turn.ended', promptIds: [], turnId: 2, outcome: { type: 'done' } },
       }));
       expect(states.get(fullCompactionActiveTurnIdKey)).toBeUndefined();
     },
@@ -2464,7 +2464,7 @@ describe('FullCompaction', () => {
     await ctx.get(IAgentToolSelectService).prepareForRequest();
     registry.unregister('mcp__demo__alpha');
     registry.register(
-      { ...mcpTool('mcp__demo__alpha', {}), description: 'mcp__demo__alpha desc v2' },
+      mcpTool('mcp__demo__alpha', { type: 'object', properties: { query: { type: 'string' } } }),
       { source: 'mcp' },
     );
     ctx.appendExchange(1, 'old user one', 'old assistant one', 20);
@@ -4448,7 +4448,7 @@ describe('prompt deferral during full compaction', () => {
     const launch = await ctx.rpc.prompt({
       input: [{ type: 'text', text: 'deferred prompt' }],
     });
-    expect(launch).toBeUndefined();
+    expect(launch.acceptedAs).toBe('queue');
 
     model().hold('deferred-compaction').release();
     await completed;
@@ -4486,7 +4486,7 @@ describe('prompt deferral during full compaction', () => {
     const launch = await ctx.rpc.prompt({
       input: [{ type: 'text', text: 'deferred prompt' }],
     });
-    expect(launch).toBeUndefined();
+    expect(launch.acceptedAs).toBe('queue');
 
     model().hold('deferred-compaction').release();
     await cancelled;
@@ -4825,7 +4825,7 @@ describe('goal reminder re-injection after full compaction', () => {
     const launch = await ctx.rpc.prompt({
       input: [{ type: 'text', text: 'deferred prompt' }],
     });
-    expect(launch).toBeUndefined();
+    expect(launch.acceptedAs).toBe('queue');
 
     compaction.release();
     await completed;
