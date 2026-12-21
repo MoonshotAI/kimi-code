@@ -442,7 +442,19 @@ describe("TuiDomScreen interaction", () => {
 			await pair.input("click in the query", press(input.x + 4, input.y), release(input.x + 4, input.y));
 			await pair.input("type at the caret", "X");
 			assert.ok(screenOf(pair.alt).some((line) => line.includes("│ alXpha")));
-			await pair.step("focus another component", (side) => side.tui.setFocus(side.fixture.slider));
+			for (const side of [pair.alt, pair.dom]) {
+				side.tui.setFocus(side.fixture.slider);
+				side.tui.renderNow();
+			}
+			await Promise.all([pair.alt.terminal.flush(), pair.dom.terminal.flush()]);
+			assert.deepStrictEqual(screenOf(pair.dom), screenOf(pair.alt));
+			assert.deepStrictEqual(observe(pair.dom), observe(pair.alt));
+			assert.strictEqual(observe(pair.dom).focus, "slider");
+			// Unlike legacy Input, native DOM Input hides its block cursor when unfocused.
+			assert.strictEqual(
+				cellsOf(pair.dom, input.y - 1).some((cell) => cell.inverse),
+				false,
+			);
 			await pair.input("click in the query again", press(input.x + 2, input.y), release(input.x + 2, input.y));
 			await pair.input("type at the new caret", "Y");
 			assert.ok(screenOf(pair.alt).some((line) => line.includes("│ YalXpha")));

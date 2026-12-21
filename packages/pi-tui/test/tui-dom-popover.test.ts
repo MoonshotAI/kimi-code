@@ -6,6 +6,7 @@ import { Dialog } from "../src/dom/dialog.ts";
 import { Box, ScrollView } from "../src/dom/element.ts";
 import { Popover } from "../src/dom/popover.ts";
 import { TextBlock } from "../src/dom/text.ts";
+import { Input, TextArea } from "../src/dom/text-control.ts";
 import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
 import { type Component, CURSOR_MARKER, type TuiMouseEvent, type TuiMouseEventResult } from "../src/tui.ts";
 import { TestTui } from "./test-tui.ts";
@@ -133,13 +134,18 @@ describe("TuiDomScreen top layer", () => {
 		tui.stop();
 	});
 
-	it("closes the modal dialogs before Ctrl+F opens the search, so Escape gives the keys to the component they gave them back to", async () => {
+	it("suppresses Ctrl+F while a modal dialog is open, and restores focus across modal dialog -> search -> main input on Escape", async () => {
 		const tui = new TestTui(40, 12);
 		const input = new Keys();
-		const owner = new Keys();
 		tui.host.addChild(input);
 		tui.host.setFocus(input);
 		await tui.start();
+		await tui.draw();
+
+		tui.terminal.sendInput("\x06");
+		await tui.flush();
+		assert.ok((await tui.draw()).some((row) => row.includes("Find in transcript")));
+
 		const popover = new Popover();
 		popover.append(new TextBlock("menu"));
 		const dialog = new Dialog();
@@ -147,25 +153,90 @@ describe("TuiDomScreen top layer", () => {
 		tui.document.root.append(popover, dialog);
 		popover.show();
 		dialog.showModal();
-		tui.host.setFocus(owner);
-		let focusedOnClose: Component | null = null;
-		dialog.addEventListener("close", () => {
-			focusedOnClose = tui.host.getFocusedComponent();
-			if (focusedOnClose === owner) tui.host.setFocus(input);
-		});
 		await tui.draw();
 
+		const dialogKeys: string[] = [];
+		dialog.addEventListener("keydown", (event) => {
+			dialogKeys.push(`${event.ctrlKey ? "ctrl+" : ""}${event.key}`);
+		});
 		tui.terminal.sendInput("\x06");
-		assert.strictEqual(dialog.open, false);
-		assert.strictEqual(focusedOnClose, owner);
-		assert.strictEqual(popover.open, true);
-		assert.ok((await tui.draw()).some((row) => row.includes("Find in transcript")));
-		tui.terminal.sendInput("x");
+		await tui.flush();
+		assert.strictEqual(dialog.open, true);
+		assert.deepStrictEqual(dialogKeys, ["ctrl+f"]);
+
 		tui.terminal.sendInput("\x1b");
+		await tui.flush();
+		assert.strictEqual(dialog.open, false);
+		assert.strictEqual(popover.open, true);
+		assert.ok(tui.document.activeElement instanceof Input);
+
+		tui.terminal.sendInput("x");
+		await tui.flush();
+		assert.ok((await tui.draw()).some((row) => row.includes("│ x")));
+
+		tui.terminal.sendInput("\x1b");
+		await tui.flush();
+		assert.ok(!(await tui.draw()).some((row) => row.includes("Find in transcript")));
+
 		tui.terminal.sendInput("a");
 		await tui.flush();
 		assert.deepStrictEqual(input.keys, ["a"]);
-		assert.deepStrictEqual(owner.keys, []);
+		tui.stop();
+	});
+
+	it("runs the built-in Escape chain and decodes split bracketed paste with tmux CSI-u newlines into focused TextArea", async () => {
+		const tui = new TestTui(40, 12);
+		const mounted = new Mounted();
+		const transcript = new TextBlock("selectable line");
+		const editor = new TextArea();
+		mounted.box.append(transcript, editor);
+		await tui.start();
+		tui.host.setLayoutRoot(mounted);
+		await tui.draw();
+
+		const dialog = new Dialog();
+		const area = new TextArea();
+		area.autoFocus = true;
+		dialog.append(new TextBlock("dialog body"), area);
+		tui.document.root.append(dialog);
+		dialog.showModal();
+		await tui.draw();
+		assert.strictEqual(tui.document.activeElement, area);
+
+		tui.terminal.sendInput("\x1b[200~alpha\x1b[13u");
+		tui.terminal.sendInput("beta\x1b[27;1;13~gamma\x1b[201~");
+		await tui.flush();
+		assert.strictEqual(area.value, "alpha\nbeta\ngamma");
+
+		area.setSelectionRange(0, 5);
+		assert.strictEqual(area.selectionStart, 0);
+		assert.strictEqual(area.selectionEnd, 5);
+
+		const topPopover = new Popover();
+		topPopover.closeOnEscape = true;
+		topPopover.append(new TextBlock("tip"));
+		tui.document.root.append(topPopover);
+		topPopover.show();
+		await tui.draw();
+
+		// 1st Escape collapses the focused TextArea's non-empty selection while keeping popover and dialog open.
+		tui.terminal.sendInput("\x1b");
+		await tui.flush();
+		assert.strictEqual(area.selectionStart, 5);
+		assert.strictEqual(area.selectionEnd, 5);
+		assert.strictEqual(topPopover.open, true);
+		assert.strictEqual(dialog.open, true);
+
+		// 2nd Escape closes the closeOnEscape popover shown above the modal dialog.
+		tui.terminal.sendInput("\x1b");
+		await tui.flush();
+		assert.strictEqual(topPopover.open, false);
+		assert.strictEqual(dialog.open, true);
+
+		// 3rd Escape closes the modal dialog itself.
+		tui.terminal.sendInput("\x1b");
+		await tui.flush();
+		assert.strictEqual(dialog.open, false);
 		tui.stop();
 	});
 

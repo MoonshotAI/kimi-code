@@ -13,14 +13,26 @@ import {
 	TuiDocument,
 	topLayerRects,
 } from "./dom/document.ts";
-import { type Element, type Rect, topLayerOf } from "./dom/element.ts";
-import type { TuiPointerEvent } from "./dom/events.ts";
+import {
+	clearActiveElement,
+	dispatchEvent,
+	type Element,
+	hooksSymbol,
+	type Rect,
+	type TopLayerHooks,
+	topLayerOf,
+	topModalOf,
+} from "./dom/element.ts";
+import { TuiCancelEvent, TuiKeyboardEvent, TuiPasteEvent, type TuiPointerEvent } from "./dom/events.ts";
 import { FramePresenter } from "./dom/frame-presenter.ts";
 import { paintHighlights, setHighlights } from "./dom/highlight.ts";
 import { type FrameLayer, type ImagePlacement, placeImageLine, uncoveredImages } from "./dom/image-placement.ts";
 import { LegacyComponentBridge } from "./dom/legacy-bridge.ts";
 import { DocumentPointer, type PointerRoute } from "./dom/pointer.ts";
+import { Popover } from "./dom/popover.ts";
 import { type ElementPoint, ElementSelectionModel } from "./dom/selection.ts";
+import { collapseSelectionSymbol, handleKeySymbol, handlePasteSymbol, TextControl } from "./dom/text-control.ts";
+import { describeKeyEvent, isKeyRelease, matchesKey, normalizeCapsLockedCtrl } from "./keys.ts";
 import {
 	getScrollbarPaint,
 	type LayoutBox,
@@ -30,6 +42,7 @@ import {
 	type ScrollbarPaint,
 	scrollbarGlyph,
 } from "./layout.ts";
+import { splitInputSequences } from "./stdin-buffer.ts";
 import type { TerminalColors } from "./terminal-colors.ts";
 import { getTerminalColorMode, isImageLine } from "./terminal-image.ts";
 import type { Terminal } from "./terminal.ts";
@@ -68,6 +81,9 @@ export interface TuiDomScreenOptions
 
 /** How long a terminal has to report its colors before frames are painted without the ones it has not reported. */
 const TERMINAL_COLORS_TIMEOUT_MS = 1000;
+const BRACKETED_PASTE_START = "\x1b[200~";
+const BRACKETED_PASTE_END = "\x1b[201~";
+const TMUX_PASTED_NEWLINE_RE = /\x1b\[(?:13(?:;1)?(?::1)?u|27;1;13~)/g;
 
 class StyleCodes {
 	private readonly codes: string;
@@ -178,6 +194,11 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	/** Counts the layouts that read the content anew, rather than the output of the frame before. */
 	private contentLayouts = 0;
 	private searchBox: SearchBoxElement | undefined;
+	private searchComponent: AltScreenSearchComponent | undefined;
+	private searchOverlay: SearchBox | undefined;
+	private syncingFocus = false;
+	private inDomPaste = false;
+	private domPasteBuffer = "";
 	private readonly selectionModel: ElementSelectionModel;
 	private readonly pointer: DocumentPointer;
 	protected override readonly textSelection: TextSelection<ElementPoint>;
@@ -186,7 +207,18 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		super(terminal, undefined, undefined, options);
 		const colorMode = options.colorMode ?? getTerminalColorMode();
 		this.presenter = new FramePresenter(colorMode);
-		this.document = new TuiDocument({ requestRender: () => this.requestRender(), colorMode });
+		this.document = new TuiDocument({
+			requestRender: () => this.requestRender(),
+			colorMode,
+			showHardwareCursor: () => this.getShowHardwareCursor(),
+			onDomFocusChange: (active) => this.handleDomFocusChange(active),
+			captureLegacyFocus: () => this.captureLegacyFocus(),
+			clearPageSelection: () => this.clearTextSelection(),
+			copyToClipboard: (text) => {
+				void this.copyTextToClipboard(text);
+			},
+			copyOnSelect: () => this.getCopyOnSelect(),
+		});
 		this.onTerminalColorSchemeChange(() => this.queryDocumentColors());
 		this.selectionModel = new ElementSelectionModel(this.document, () => this.buffer);
 		this.textSelection = new TextSelection(this.selectionModel);
@@ -201,12 +233,207 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		return this.bridge.elementOf(component);
 	}
 
-	/** Closes the open modal dialogs first, top one first: they make the page inert, and the search is for the page. */
-	override openSearch(query?: string): void {
-		for (const element of topLayerOf(this.document.root).toReversed()) {
-			if (element instanceof Dialog) element.close();
+	override setFocus(component: Component | null): void {
+		if (this.syncingFocus) {
+			super.setFocus(component);
+			return;
 		}
-		super.openSearch(query);
+		if (component !== null && component === this.searchComponent) {
+			this.syncingFocus = true;
+			try {
+				super.setFocus(component);
+			} finally {
+				this.syncingFocus = false;
+			}
+			this.searchBox?.focusInput();
+			return;
+		}
+		this.syncingFocus = true;
+		try {
+			if (component !== null) {
+				for (const element of topLayerOf(this.document.root).toReversed()) {
+					if (element instanceof Dialog) element.close();
+				}
+				if (this.document.activeElement !== null) {
+					clearActiveElement(this.document.root, true);
+				}
+			}
+			super.setFocus(component);
+		} finally {
+			this.syncingFocus = false;
+		}
+	}
+
+	private handleDomFocusChange(active: Element | null): void {
+		if (this.syncingFocus) return;
+		this.syncingFocus = true;
+		try {
+			if (active !== null && this.searchBox && active === this.searchBox.input) {
+				if (this.searchOverlay) this.searchOverlay.focus();
+				else if (this.searchComponent) super.setFocus(this.searchComponent);
+			} else if (active !== null) {
+				super.setFocus(null);
+			}
+		} finally {
+			this.syncingFocus = false;
+		}
+	}
+
+	private captureLegacyFocus(): (() => void) | undefined {
+		const focused = this.getFocusedComponent();
+		if (!focused) return undefined;
+		return () => {
+			this.syncingFocus = true;
+			try {
+				super.setFocus(focused);
+			} finally {
+				this.syncingFocus = false;
+			}
+		};
+	}
+
+	protected override isTranscriptInert(): boolean {
+		return topModalOf(this.document.root) !== undefined;
+	}
+
+	protected override handlesSearchCloseInKeyboardPipeline(): boolean {
+		return true;
+	}
+
+	private domKeyboardTarget(): Element | undefined {
+		if (this.document.activeElement !== null) return this.document.activeElement;
+		return topModalOf(this.document.root);
+	}
+
+	protected override dispatchKeyboardInput(raw: string): boolean {
+		if (this.inDomPaste) {
+			this.domPasteBuffer += raw;
+			return this.flushDomPasteBuffer();
+		}
+		const initialTarget = this.domKeyboardTarget();
+		if (initialTarget !== undefined && raw.includes(BRACKETED_PASTE_START)) {
+			const startIndex = raw.indexOf(BRACKETED_PASTE_START);
+			if (startIndex > 0) {
+				this.dispatchKeyboardTokens(raw.slice(0, startIndex));
+			}
+			this.inDomPaste = true;
+			this.domPasteBuffer = raw.slice(startIndex + BRACKETED_PASTE_START.length);
+			return this.flushDomPasteBuffer();
+		}
+		if (initialTarget !== undefined) {
+			this.dispatchKeyboardTokens(raw);
+			return true;
+		}
+
+		// Even when focus is still on an unmigrated legacy component, handle non-modal Escape priority
+		// (clearing active page selection or closing search / closeOnEscape popovers) when autocomplete is closed.
+		const normalized = normalizeCapsLockedCtrl(raw);
+		if (matchesKey(normalized, "escape") && !isKeyRelease(normalized)) {
+			const focused = this.getFocusedComponent();
+			const legacyAutocompleteOpen =
+				(focused as { isShowingAutocomplete?: () => boolean } | null)?.isShowingAutocomplete?.() === true;
+			const legacyOverlayFocused =
+				this.isOverlayFocused() && (this.searchComponent === undefined || focused !== this.searchComponent);
+			if (!legacyAutocompleteOpen && !legacyOverlayFocused && !focused?.capturesViewportInput) {
+				if (this.hasActiveSelection()) {
+					this.resetTextSelection();
+					this.requestImmediateRender();
+					return true;
+				}
+				if (this.closeTopmostEscapeLayer()) {
+					this.requestImmediateRender();
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	private flushDomPasteBuffer(): boolean {
+		const endIndex = this.domPasteBuffer.indexOf(BRACKETED_PASTE_END);
+		if (endIndex === -1) return true;
+		const rawPasted = this.domPasteBuffer.slice(0, endIndex);
+		const remaining = this.domPasteBuffer.slice(endIndex + BRACKETED_PASTE_END.length);
+		this.inDomPaste = false;
+		this.domPasteBuffer = "";
+		const pastedText = rawPasted.replace(TMUX_PASTED_NEWLINE_RE, "\n").replace(/\r\n?/g, "\n");
+		const target = this.domKeyboardTarget();
+		if (target !== undefined) {
+			const event = new TuiPasteEvent(pastedText);
+			if (dispatchEvent(target, event, true) && target instanceof TextControl) {
+				target[handlePasteSymbol](event.text);
+			}
+			this.requestImmediateRender();
+		}
+		if (remaining.length > 0) {
+			this.dispatchKeyboardInput(remaining);
+		}
+		return true;
+	}
+
+	private dispatchKeyboardTokens(chunk: string): void {
+		let handledAny = false;
+		for (const rawToken of splitInputSequences(chunk)) {
+			const token = normalizeCapsLockedCtrl(rawToken);
+			if (isKeyRelease(token)) continue;
+			const target = this.domKeyboardTarget();
+			if (target === undefined) break;
+			handledAny = true;
+			const info = describeKeyEvent(token);
+			const event = new TuiKeyboardEvent("keydown", {
+				key: info.key,
+				sequence: token,
+				repeat: info.repeat,
+				shiftKey: info.shiftKey,
+				altKey: info.altKey,
+				ctrlKey: info.ctrlKey,
+				metaKey: info.metaKey,
+			});
+			if (!dispatchEvent(target, event, true)) continue;
+			if (matchesKey(token, "escape")) {
+				this.runDefaultEscapeAction(target);
+			} else if (target instanceof TextControl) {
+				target[handleKeySymbol](event);
+			}
+		}
+		if (handledAny) this.requestImmediateRender();
+	}
+
+	private runDefaultEscapeAction(target: Element): void {
+		if (this.hasActiveSelection()) {
+			this.resetTextSelection();
+			return;
+		}
+		if (target instanceof TextControl && target[collapseSelectionSymbol]()) {
+			return;
+		}
+		this.closeTopmostEscapeLayer();
+	}
+
+	private closeTopmostEscapeLayer(): boolean {
+		const stack = topLayerOf(this.document.root);
+		for (let index = stack.length - 1; index >= 0; index--) {
+			const layer = stack[index]!;
+			const isModal = (layer[hooksSymbol] as TopLayerHooks | undefined)?.modal === true;
+			if (layer instanceof SearchBoxElement) {
+				this.closeSearch();
+				return true;
+			}
+			if (layer instanceof Popover && layer.open && layer.closeOnEscape) {
+				if (dispatchEvent(layer, new TuiCancelEvent("escape"), false)) {
+					layer.close();
+				}
+				return true;
+			}
+			if (layer instanceof Dialog && layer.open) {
+				if (layer.closeOnEscape && dispatchEvent(layer, new TuiCancelEvent("escape"), false)) {
+					layer.close();
+				}
+				return true;
+			}
+			if (isModal) return false;
+		}
+		return false;
 	}
 
 	protected override handleDocumentPointer(event: TuiMouseEvent, hostBusy: boolean): PointerRoute {
@@ -278,6 +505,8 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	}
 
 	protected override beforeTerminalStop(options: TuiStopOptions): void {
+		this.inDomPaste = false;
+		this.domPasteBuffer = "";
 		super.beforeTerminalStop(options);
 		this.bridge.detach(this.document);
 	}
@@ -296,7 +525,6 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		reusableOutput: LayoutRenderCache | undefined,
 	): LayoutFrame {
 		if (reusableOutput === undefined) this.contentLayouts++;
-		this.searchBox?.raise();
 		const projected = this.getLayoutRoot() === undefined && this.children.length === 0 ? undefined : root;
 		return this.bridge.layout(this.document, projected, width, height, reusableOutput);
 	}
@@ -307,30 +535,51 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	}
 
 	/**
-	 * @internal Shows the search box in the document's top layer, above what the top layer shows after it. The search
-	 * component keeps its place in the overlay stack, where it takes the keyboard focus and gives it back as an overlay
-	 * does, but renders no lines there.
+	 * @internal Shows the search box in the document's top layer using a native DOM Input while keeping its entry in
+	 * the legacy overlay stack so legacy overlay focus handoffs stay coordinated.
 	 */
 	override [showSearchBoxSymbol](component: AltScreenSearchComponent, actions: SearchBoxActions): SearchBox {
 		const box = new SearchBoxElement(
 			component,
-			(width) => this.resolveFakeCursors([component.renderInput(width)])[0]!,
-			(event, part) => this.pressSearchBox(box, component, actions, event, part),
+			(query) => {
+				component.setQuery(query);
+				this.updateSearchQuery(query);
+			},
+			(event, part) => this.pressSearchBox(actions, event, part),
 		);
 		component.rendersBox = false;
-		const overlay = super[showSearchBoxSymbol](component, actions);
 		this.searchBox = box;
-		box.show(this.document);
+		this.searchComponent = component;
+		let overlay: SearchBox | undefined;
+		this.syncingFocus = true;
+		try {
+			box.show(this.document);
+			overlay = super[showSearchBoxSymbol](component, actions);
+		} finally {
+			this.syncingFocus = false;
+		}
+		this.searchOverlay = overlay;
 		return {
 			focus: () => {
-				box.raise();
-				overlay.focus();
+				box.focusInput();
 			},
-			isFocused: () => overlay.isFocused(),
+			setQuery: (query) => {
+				box.setQuery(query);
+			},
+			isFocused: () => box.input.isFocused,
 			hide: () => {
+				if (this.searchBox === box) {
+					this.searchBox = undefined;
+					this.searchComponent = undefined;
+					this.searchOverlay = undefined;
+				}
+				this.syncingFocus = true;
+				try {
+					overlay?.hide();
+				} finally {
+					this.syncingFocus = false;
+				}
 				box.hide();
-				if (this.searchBox === box) this.searchBox = undefined;
-				overlay.hide();
 			},
 			getBounds: () => undefined,
 			update: () => box.update(Math.max(1, this.terminal.columns)),
@@ -338,42 +587,20 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	}
 
 	/**
-	 * Does what a press on the search box overlay of TuiAltScreen does: the buttons go to the next or previous match,
-	 * the query takes the caret and the focus, the main button anywhere else on the box ends the selection, and the
-	 * right button pastes where TuiAltScreen pastes on a right click.
+	 * Does what a press on the search box overlay of TuiAltScreen does: the buttons go to the next or previous match
+	 * without blurring the query input, the main button anywhere on the box ends any transcript selection, and the right
+	 * button pastes where TuiAltScreen pastes on a right click.
 	 */
-	private pressSearchBox(
-		box: SearchBoxElement,
-		component: AltScreenSearchComponent,
-		actions: SearchBoxActions,
-		event: TuiPointerEvent,
-		part: SearchBoxPart,
-	): void {
+	private pressSearchBox(actions: SearchBoxActions, event: TuiPointerEvent, part: SearchBoxPart): void {
 		if (event.button === "right") {
 			if (!event.shiftKey && !event.altKey && !event.ctrlKey) actions.pasteOnRightClick();
 			return;
 		}
 		if (event.button !== "left") return;
 		if (part === "previous" || part === "next") {
+			event.preventDefault();
 			actions.navigate(part === "previous" ? -1 : 1);
 			return;
-		}
-		if (part === "input") {
-			const rect = box.getBoundingClientRect();
-			const result = component.handleMouse({
-				type: "press",
-				button: "left",
-				x: event.x - rect.x,
-				y: event.y - rect.y,
-				screenX: event.x,
-				screenY: event.y - this.contentOffset,
-				width: rect.width,
-				height: rect.height,
-				shift: event.shiftKey,
-				alt: event.altKey,
-				ctrl: event.ctrlKey,
-			});
-			if (result?.focus) this.setFocus(component);
 		}
 		actions.clearSelection();
 		this.requestRender();

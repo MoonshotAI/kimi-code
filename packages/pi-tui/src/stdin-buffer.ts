@@ -19,6 +19,9 @@
 
 import { EventEmitter } from "events";
 import { decodePrintableKey, isKeyRelease, LEGACY_SEQUENCES, parseKey } from "./keys.ts";
+import { getGraphemeSegmenter } from "./utils.ts";
+
+const graphemeSegmenter = getGraphemeSegmenter();
 
 const ESC = "\x1b";
 const DEFAULT_SEQUENCE_TIMEOUT_MS = 50;
@@ -285,6 +288,39 @@ function extractCompleteSequences(buffer: string): { sequences: string[]; remain
 	}
 
 	return { sequences, remainder: "" };
+}
+
+/**
+ * Splits a synchronous input chunk (such as VirtualTerminal.sendInput) into individual terminal escape sequences and
+ * grapheme clusters, flushing any trailing lone ESC or incomplete control sequence as-is.
+ */
+export function splitInputSequences(data: string): string[] {
+	if (data.length === 0) return [];
+	const tokens: string[] = [];
+	let pos = 0;
+	while (pos < data.length) {
+		const nextEsc = data.indexOf(ESC, pos);
+		if (nextEsc !== pos) {
+			const plainEnd = nextEsc === -1 ? data.length : nextEsc;
+			for (const seg of graphemeSegmenter.segment(data.slice(pos, plainEnd))) {
+				tokens.push(seg.segment);
+			}
+			pos = plainEnd;
+			if (pos >= data.length) break;
+		}
+		const { sequences, remainder } = extractCompleteSequences(data.slice(pos));
+		if (sequences.length > 0) {
+			const first = sequences[0]!;
+			tokens.push(first);
+			pos += first.length;
+		} else if (remainder.length > 0) {
+			tokens.push(remainder);
+			break;
+		} else {
+			break;
+		}
+	}
+	return tokens;
 }
 
 export type StdinBufferOptions = {

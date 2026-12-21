@@ -15,14 +15,20 @@ import { forEachVisibleChild, type TuiDocument } from "./dom/document.ts";
 import {
 	Box,
 	bordersOf,
+	canFocusElement,
+	captureFocusSnapshot,
 	type Element,
 	EMPTY_RECT,
 	hooksSymbol,
 	hostOf,
 	invalidateLayout,
 	layoutSymbol,
+	nearestTopLayerOf,
 	type Rect,
+	restoreFocusSnapshot,
+	retargetTopLayerFocus,
 	rootOf,
+	type SavedFocus,
 	ScrollView,
 	type TopLayerHooks,
 	topLayerOf,
@@ -32,8 +38,8 @@ import type { HighlightRange } from "./dom/highlight.ts";
 import { Image } from "./dom/image.ts";
 import { canvasHooksOf, clearLayout } from "./dom/layout.ts";
 import { selectableText, TextBlock, textChangesOf, withTemporaryText } from "./dom/text.ts";
+import { Input } from "./dom/text-control.ts";
 import type { LayoutBox } from "./layout.ts";
-import type { Component } from "./tui.ts";
 import type { SearchIndex } from "./tui-alt-screen.ts";
 import { stripTerminalSequences } from "./utils.ts";
 
@@ -589,8 +595,8 @@ function searchBoxWidth(columns: number): number {
 /**
  * The box of an open search on TuiDomScreen, in the document's top layer, where TuiAltScreen shows its search
  * overlay: at the top right of the screen, a row below the top and a column left of the right edge, three rows high.
- * A border frames the query input and the result, and the navigation buttons stand on the bottom border. The host
- * keeps it above whatever the top layer shows after it.
+ * A border frames the native query Input and the result, and the navigation buttons stand on the bottom border.
+ * Standard top-layer stacking applies: overlays shown after the search box render over it.
  */
 export class SearchBoxElement extends Box {
 	/** @internal */
@@ -601,31 +607,38 @@ export class SearchBoxElement extends Box {
 		},
 		leaveTopLayer: () => {
 			this.isShown = false;
+			this.savedFocus = { kind: "none" };
 			clearLayout(this);
 		},
+		retargetSavedFocus: (closingLayer, fallback) => {
+			if (this.savedFocus.kind === "element" && nearestTopLayerOf(this.savedFocus.element) === closingLayer) {
+				this.savedFocus = fallback;
+			}
+		},
 	};
+	readonly input = new Input();
 	private readonly search: AltScreenSearchComponent;
-	private readonly input: AnsiComponentElement;
 	private readonly result = new TextBlock();
 	private readonly navigation = new Box();
 	private readonly previous = new TextBlock();
 	private readonly separator = new TextBlock();
 	private readonly next = new TextBlock();
 	private isShown = false;
+	private savedFocus: SavedFocus = { kind: "none" };
 
-	/**
-	 * `renderInput` renders the query input of `search` on one line at a width; `onPress` takes a press on the box and
-	 * the part of it the press is on.
-	 */
 	constructor(
 		search: AltScreenSearchComponent,
-		renderInput: (width: number) => string,
+		onQueryInput: (query: string) => void,
 		onPress: (event: TuiPointerEvent, part: SearchBoxPart) => void,
 	) {
 		super();
 		this[layoutSymbol].topLayer = true;
 		this.search = search;
-		this.input = new AnsiComponentElement({ render: (width) => [renderInput(width)], invalidate: () => {} });
+		this.input.placeholder = "Find in transcript";
+		this.input.autoFocus = true;
+		this.input.style.paddingLeft = 1;
+		this.input.value = search.getQuery();
+		this.input.addEventListener("input", () => onQueryInput(this.input.value));
 		this.result.style.dim = true;
 		const frame = new Box();
 		Object.assign(frame.style, { borderStyle: "solid", flexDirection: "row", flexGrow: 1 });
@@ -641,33 +654,49 @@ export class SearchBoxElement extends Box {
 		});
 	}
 
-	/** Puts the box in the document and shows it on top of its top layer. */
+	/** Puts the box in the document, shows it on top of its top layer, and focuses its input. */
 	show(document: TuiDocument): void {
 		if (this.isShown) return;
+		this.savedFocus = captureFocusSnapshot(document.root);
 		document.root.append(this);
 		this.isShown = true;
 		topLayerOf(document.root).push(this);
+		this.input.focus();
 		invalidateLayout(this)?.requestRender();
 	}
 
-	/** Takes the box out of the top layer and the document. */
+	/** Focuses the query input and raises the search box when it is not inert below a modal dialog. */
+	focusInput(): void {
+		if (!this.isShown || !canFocusElement(this.input)) return;
+		const stack = topLayerOf(rootOf(this));
+		if (stack.at(-1) !== this) {
+			stack.splice(stack.indexOf(this), 1);
+			stack.push(this);
+		}
+		this.input.focus();
+	}
+
+	/** Syncs a programmatic query update into the native input. */
+	setQuery(query: string): void {
+		if (this.input.value !== query) this.input.value = query;
+	}
+
+	/** Takes the box out of the top layer and the document, restoring focus when focus was inside it. */
 	hide(): void {
 		if (!this.isShown) return;
-		const stack = topLayerOf(rootOf(this));
+		const root = rootOf(this);
+		const active = root[layoutSymbol].extras?.activeElement ?? null;
+		const hadFocus = active !== null && this.contains(active);
+		const saved = this.savedFocus;
+		this.savedFocus = { kind: "none" };
+		retargetTopLayerFocus(root, this, saved);
+		const stack = topLayerOf(root);
 		stack.splice(stack.indexOf(this), 1);
 		hostOf(this)?.requestRender();
 		this.isShown = false;
 		clearLayout(this);
 		this.remove();
-	}
-
-	/** Puts the box back on top of the top layer, over what the top layer showed after it. */
-	raise(): void {
-		if (!this.isShown) return;
-		const stack = topLayerOf(rootOf(this));
-		if (stack.at(-1) === this) return;
-		stack.splice(stack.indexOf(this), 1);
-		stack.push(this);
+		if (hadFocus) restoreFocusSnapshot(root, saved);
 	}
 
 	/**

@@ -19,7 +19,7 @@ import { AltScreenFlashContainer } from "./components/alt-screen-flash.ts";
 import { ScrollView } from "./components/scroll-view.ts";
 import type { PointerRoute } from "./dom/pointer.ts";
 import { getKeybindings } from "./keybindings.ts";
-import { isKeyRelease } from "./keys.ts";
+import { isKeyRelease, matchesKey, normalizeCapsLockedCtrl } from "./keys.ts";
 import {
 	getLayoutBoxesAt,
 	getScrollbarGeometry,
@@ -207,6 +207,8 @@ export interface SearchBox {
 	hide(): void;
 	/** Where the box is on screen, when the host gives the pointer events over it to the search; undefined otherwise. */
 	getBounds(): OverlayBounds | undefined;
+	/** Syncs a programmatic query update into a host-managed search input. */
+	setQuery?(query: string): void;
 	/**
 	 * Shows what the search found after it ran in a layout pass, and returns whether the frame has to be laid out again
 	 * for that. A box that renders its lines with the frame, as an overlay does, has none.
@@ -888,6 +890,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 			existing.box?.focus();
 			if (sanitized !== undefined) {
 				existing.component.setQuery(sanitized);
+				existing.box?.setQuery?.(sanitized);
 				if (sanitized !== existing.query) {
 					existing.query = sanitized;
 					existing.component.setResult(-1, 0);
@@ -962,7 +965,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		this.openSearch();
 	}
 
-	private closeSearch(): void {
+	protected closeSearch(): void {
 		const search = this.activeSearch;
 		if (!search) return;
 		this.activeSearch = undefined;
@@ -970,7 +973,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		this.requestRender();
 	}
 
-	private updateSearchQuery(query: string): void {
+	protected updateSearchQuery(query: string): void {
 		const search = this.activeSearch;
 		if (!search || query === search.query) return;
 		const selected = search.matches[search.selectedIndex];
@@ -1088,8 +1091,17 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		this.flashes.flash(message, durationMs);
 	}
 
+	protected isTranscriptInert(): boolean {
+		return false;
+	}
+
+	protected handlesSearchCloseInKeyboardPipeline(): boolean {
+		return false;
+	}
+
 	/** Focused overlays and components that capture viewport input receive viewport keys instead of the transcript. */
 	private shouldDeferViewportInput(): boolean {
+		if (this.isTranscriptInert()) return true;
 		if (this.getFocusedComponent()?.capturesViewportInput) return true;
 		return this.isOverlayFocused() && this.activeSearch?.box?.isFocused() !== true;
 	}
@@ -1156,72 +1168,80 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		}
 		if (this.isMouseSequence(data)) return { consume: true };
 
+		const keyData = normalizeCapsLockedCtrl(data);
 		const keybindings = getKeybindings();
-		const isRelease = isKeyRelease(data);
+		const isRelease = isKeyRelease(keyData);
 		// When the primary scroll view has nothing to scroll (short content, or a
 		// full-screen component mounted as the layout root), let navigation keys
 		// fall through to the focused component instead of consuming them.
 		const primaryScrollable = this.getPrimaryScrollView().canScroll;
-		if (keybindings.matches(data, "tui.altScreen.search") && (this.activeSearch || this.hasSearchableScrollView())) {
+		if (
+			!this.isTranscriptInert() &&
+			keybindings.matches(keyData, "tui.altScreen.search") &&
+			(this.activeSearch || this.hasSearchableScrollView())
+		) {
 			if (!isRelease) this.toggleSearch();
 			return { consume: true };
 		}
-		if (this.activeSearch?.box?.isFocused()) {
-			if (keybindings.matches(data, "tui.altScreen.searchNext")) {
+		if (!this.isTranscriptInert() && this.activeSearch?.box?.isFocused()) {
+			if (keybindings.matches(keyData, "tui.altScreen.searchNext")) {
 				if (!isRelease) this.navigateSearch(1);
 				return { consume: true };
 			}
-			if (keybindings.matches(data, "tui.altScreen.searchPrevious")) {
+			if (keybindings.matches(keyData, "tui.altScreen.searchPrevious")) {
 				if (!isRelease) this.navigateSearch(-1);
 				return { consume: true };
 			}
-			if (keybindings.matches(data, "tui.altScreen.searchClose")) {
+			if (
+				keybindings.matches(keyData, "tui.altScreen.searchClose") &&
+				!(this.handlesSearchCloseInKeyboardPipeline() && matchesKey(keyData, "escape"))
+			) {
 				if (!isRelease) this.closeSearch();
 				return { consume: true };
 			}
 		}
 		if (this.shouldDeferViewportInput()) return undefined;
-		if (primaryScrollable && keybindings.matches(data, "tui.altScreen.pageUp")) {
+		if (primaryScrollable && keybindings.matches(keyData, "tui.altScreen.pageUp")) {
 			if (!isRelease) {
 				this.scrollBy(-Math.max(1, this.getPrimaryScrollView().viewportHeight - PAGE_SCROLL_OVERLAP));
 			}
 			return { consume: true };
 		}
-		if (primaryScrollable && keybindings.matches(data, "tui.altScreen.pageDown")) {
+		if (primaryScrollable && keybindings.matches(keyData, "tui.altScreen.pageDown")) {
 			if (!isRelease) {
 				this.scrollBy(Math.max(1, this.getPrimaryScrollView().viewportHeight - PAGE_SCROLL_OVERLAP));
 			}
 			return { consume: true };
 		}
-		if (primaryScrollable && keybindings.matches(data, "tui.altScreen.halfPageUp")) {
+		if (primaryScrollable && keybindings.matches(keyData, "tui.altScreen.halfPageUp")) {
 			if (!isRelease) this.scrollBy(-Math.max(1, Math.floor(this.getPrimaryScrollView().viewportHeight / 2)));
 			return { consume: true };
 		}
-		if (primaryScrollable && keybindings.matches(data, "tui.altScreen.halfPageDown")) {
+		if (primaryScrollable && keybindings.matches(keyData, "tui.altScreen.halfPageDown")) {
 			if (!isRelease) this.scrollBy(Math.max(1, Math.floor(this.getPrimaryScrollView().viewportHeight / 2)));
 			return { consume: true };
 		}
-		if (primaryScrollable && keybindings.matches(data, "tui.altScreen.lineUp")) {
+		if (primaryScrollable && keybindings.matches(keyData, "tui.altScreen.lineUp")) {
 			if (!isRelease) this.scrollBy(-1);
 			return { consume: true };
 		}
-		if (primaryScrollable && keybindings.matches(data, "tui.altScreen.lineDown")) {
+		if (primaryScrollable && keybindings.matches(keyData, "tui.altScreen.lineDown")) {
 			if (!isRelease) this.scrollBy(1);
 			return { consume: true };
 		}
-		if (primaryScrollable && keybindings.matches(data, "tui.altScreen.previousPrompt")) {
+		if (primaryScrollable && keybindings.matches(keyData, "tui.altScreen.previousPrompt")) {
 			if (!isRelease) this.scrollToPrompt(-1);
 			return { consume: true };
 		}
-		if (primaryScrollable && keybindings.matches(data, "tui.altScreen.nextPrompt")) {
+		if (primaryScrollable && keybindings.matches(keyData, "tui.altScreen.nextPrompt")) {
 			if (!isRelease) this.scrollToPrompt(1);
 			return { consume: true };
 		}
-		if (primaryScrollable && keybindings.matches(data, "tui.altScreen.top")) {
+		if (primaryScrollable && keybindings.matches(keyData, "tui.altScreen.top")) {
 			if (!isRelease) this.scrollToTop();
 			return { consume: true };
 		}
-		if (primaryScrollable && keybindings.matches(data, "tui.altScreen.bottom")) {
+		if (primaryScrollable && keybindings.matches(keyData, "tui.altScreen.bottom")) {
 			if (!isRelease) this.scrollToBottom();
 			return { consume: true };
 		}
@@ -1337,7 +1357,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		return count;
 	}
 
-	private clearTextSelection(): void {
+	protected clearTextSelection(): void {
 		this.stopSelectionAutoScroll();
 		this.textSelection.clear();
 	}
@@ -1759,7 +1779,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		return this.copyTextToClipboard(text);
 	}
 
-	private async copyTextToClipboard(text: string): Promise<boolean> {
+	protected async copyTextToClipboard(text: string): Promise<boolean> {
 		// Prefer an injected clipboard implementation (native clipboard + platform tools with a
 		// verified success path) when the host app provides one. A bare OSC 52 write can show
 		// "Copied!" while leaving the system clipboard untouched (e.g. macOS Terminal.app, tmux
