@@ -1,6 +1,7 @@
 import { computed, nextTick, ref, watch, type Ref } from 'vue';
 import { useKimiI18n } from '@moonshot-ai/app-i18n';
 import type { AppSkillEntry, AppSkillFileContent, AppSkillFileEntry } from '@moonshot-ai/app-core/api';
+import type { IconName } from '@moonshot-ai/app-ui/icons';
 import { copyTextToClipboard, isMacosDesktop, isWindowsDesktop } from '@moonshot-ai/app-core/lib';
 import { toast } from '../../client/toast';
 import { flattenSkillFileTree, isMarkdownFile, skillFileName } from './skillFileTree';
@@ -16,9 +17,17 @@ export interface SkillFileMenuTarget {
   kind?: 'file' | 'folder';
 }
 
+export interface SkillDetailsMenuItem {
+  key: 'delete' | 'manage-plugin';
+  label: string;
+  icon: IconName;
+  danger?: boolean;
+}
+
 export function useSkillDetails(options: {
   skill: Ref<AppSkillEntry>;
   projectName: Ref<string | undefined>;
+  canManagePlugin?: () => boolean;
   listFiles: (entry: AppSkillEntry) => Promise<AppSkillFileEntry[]>;
   readFile: (entry: AppSkillEntry, file: string) => Promise<AppSkillFileContent>;
   revealInFolder?: (path: string) => Promise<boolean>;
@@ -84,11 +93,16 @@ export function useSkillDetails(options: {
     }
   }
 
-  const menuItems = computed(() =>
-    skill.value.source === 'custom' && skill.value.path !== undefined
-      ? [{ key: 'delete', label: t('plugins.skills.delete'), icon: 'trash' as const, danger: true }]
-      : [],
-  );
+  const menuItems = computed<SkillDetailsMenuItem[]>(() => {
+    const current = skill.value;
+    if (current.source === 'custom' && current.path !== undefined) {
+      return [{ key: 'delete', label: t('plugins.skills.delete'), icon: 'trash', danger: true }];
+    }
+    if (current.source === 'plugin' && current.plugin !== undefined && options.canManagePlugin?.() !== false) {
+      return [{ key: 'manage-plugin', label: t('plugins.skills.managePlugin'), icon: 'plugin' }];
+    }
+    return [];
+  });
 
   const files = ref<AppSkillFileEntry[]>([]);
   const filesLoading = ref(false);

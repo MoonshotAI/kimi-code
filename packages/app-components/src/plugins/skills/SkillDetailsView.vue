@@ -19,17 +19,25 @@ const props = withDefaults(defineProps<{
   skill: AppSkillEntry;
   projectName?: string;
   busy?: boolean;
+  canManagePlugin?: boolean;
   listFiles: (entry: AppSkillEntry) => Promise<AppSkillFileEntry[]>;
   readFile: (entry: AppSkillEntry, file: string) => Promise<AppSkillFileContent>;
 }>(), {
   projectName: undefined,
   busy: false,
+  canManagePlugin: true,
 });
 
 const emit = defineEmits<{
   toggle: [enabled: boolean];
   delete: [];
+  managePlugin: [];
 }>();
+
+function onMenuSelect(key: string): void {
+  if (key === 'delete') emit('delete');
+  else if (key === 'manage-plugin') emit('managePlugin');
+}
 
 const { t } = useI18n();
 const revealInFolder = inject(RevealInFolderKey, undefined);
@@ -63,6 +71,7 @@ const {
 } = useSkillDetails({
   skill: toRef(props, 'skill'),
   projectName: toRef(props, 'projectName'),
+  canManagePlugin: () => props.canManagePlugin,
   listFiles: props.listFiles,
   readFile: props.readFile,
   revealInFolder,
@@ -91,7 +100,7 @@ const {
         </p>
       </div>
       <div v-if="skill.toggleable || menuItems.length > 0" class="skill-details__actions" @click.stop>
-        <RowMenu :items="menuItems" @select="emit('delete')" />
+        <RowMenu :items="menuItems" @select="onMenuSelect" />
         <EnableSwitch
           v-if="skill.toggleable && !skill.overriddenBy"
           :model-value="skill.enabled"

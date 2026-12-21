@@ -528,7 +528,7 @@ describe('PluginsView skills tab', () => {
     expect(host.querySelector('.skill-details__note')?.textContent).toBe('由插件 Acme Tools 提供，停用或删除请到插件详情');
     expect(host.querySelector('.skill-details__meta')?.textContent).toContain('跟随插件 Acme Tools');
     expect(host.querySelector('.skill-details [role="switch"]')).toBeNull();
-    expect(host.querySelector('.skill-details .ext-row-menu')).toBeNull();
+    expect(host.querySelector('.skill-details .ext-row-menu')).not.toBeNull();
 
     host.querySelector<HTMLButtonElement>('.plugin-details__back')!.click();
     await settle();
@@ -560,6 +560,32 @@ describe('PluginsView skills tab', () => {
     expect(apiMock.deleteSkillEntry).toHaveBeenCalledWith('/Users/me/.kimi-code/skills/global-notes/SKILL.md');
     expect(host.querySelector('.skill-details')).toBeNull();
     expect(group('custom')).toBeNull();
+  });
+
+  it('opens the owning plugin from a plugin skill details menu and hides the menu for builtin skills', async () => {
+    await mountView();
+    await openSkillsTab();
+
+    rowByTitle('acme-helper').querySelector<HTMLButtonElement>('.ext-item__main')!.click();
+    await settle();
+    host.querySelector<HTMLButtonElement>('.skill-details .ext-row-menu .ui-icon-button')!.click();
+    await settle();
+    const items = [...host.querySelectorAll<HTMLButtonElement>('.skill-details .ext-row-menu__menu [role="menuitem"]')];
+    expect(items.map((item) => item.textContent?.trim())).toEqual(['管理所属插件']);
+    expect(items[0]!.querySelector('svg')).not.toBeNull();
+    items[0]!.click();
+    await settle();
+
+    expect(host.querySelector('.skill-details')).toBeNull();
+    expect(host.querySelector('.plugin-details')).not.toBeNull();
+    expect(host.textContent).toContain('Acme Tools');
+
+    host.querySelector<HTMLButtonElement>('.plugin-details__back')!.click();
+    await settle();
+    await openSkillsTab();
+    rowByTitle('write-goal').querySelector<HTMLButtonElement>('.ext-item__main')!.click();
+    await settle();
+    expect(host.querySelector('.skill-details .ext-row-menu')).toBeNull();
   });
 
   it('hides skills of a disabled plugin from the list', async () => {

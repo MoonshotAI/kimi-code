@@ -190,6 +190,7 @@ function openPluginById(pluginId: string): void {
   const row = installedRows.value.find((item) => item.installedPlugin?.id === pluginId);
   if (row === undefined) return;
   if (topTab.value !== 'installed') topTab.value = 'installed';
+  selectedSkillKey.value = null;
   void openDetails(row);
 }
 
@@ -333,8 +334,10 @@ function onPluginAdded(name: string): void {
             :busy="selectedSkill.path !== undefined && skills.busy[selectedSkill.path] === true"
             :list-files="skills.listFiles"
             :read-file="skills.readFile"
+            :can-manage-plugin="selectedSkill.plugin !== undefined && skills.isPluginInstalled(selectedSkill.plugin.id) !== undefined"
             @toggle="onSkillToggle(selectedSkill, $event)"
             @delete="openSkillDelete(selectedSkill)"
+            @manage-plugin="selectedSkill.plugin !== undefined && openPluginById(selectedSkill.plugin.id)"
           />
         </div>
       </div>
