@@ -58,7 +58,7 @@ import { runComposerMenuEdit } from '@moonshot-ai/app-composer/runtime';
 import { startMentionTooltip } from '@moonshot-ai/app-composer/transcript';
 import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
 import { sweepPendingQuotes, captureQuoteSource, PANEL_QUOTE_CONTAINER, type SelectionActionPayload } from '@moonshot-ai/app-client/lib';
-import type { ColorScheme, FontScale, PromptAttachment, ChatGateVerdict } from '@moonshot-ai/app-client/client';
+import type { ColorScheme, PromptAttachment, ChatGateVerdict } from '@moonshot-ai/app-client/client';
 import type { OpenMediaRequest, ToolMedia, TurnAttachment, WorkspaceView } from './types';
 import { usePageTitle } from '@moonshot-ai/app-client/composables';
 import { useSidebarLayout } from '@moonshot-ai/app-client/composables';
@@ -275,7 +275,6 @@ const {
   config,
   serverVersion,
   colorScheme,
-  fontScale,
   flatSessions,
   flatSessionsHasMore,
   flatSessionsLoadingMore,
@@ -2562,14 +2561,6 @@ function setColorSchemeFromSettings(
   track('settings_changed', { key: 'theme', value: scheme, source_panel: sourcePanel });
 }
 
-function setFontScaleFromSettings(
-  scale: FontScale,
-  sourcePanel: 'settings' | 'mobile_settings' = 'settings',
-): void {
-  client.setFontScale(scale);
-  track('settings_changed', { key: 'font-size', value: scale, source_panel: sourcePanel });
-}
-
 function handleCreateSession(): void {
   if (openNewSessionDraft()) focusComposerAfterDraft();
 }
@@ -2927,7 +2918,6 @@ function openPr(url: string): void {
       v-if="showSettings"
       ref="settingsDialogRef"
       :color-scheme="colorScheme"
-      :font-scale="fontScale"
       :managed-provider-status="managedProviderStatus"
       :managed-user-info="managedUserInfo"
       :on-fetch-usage="getUsage"
@@ -2943,7 +2933,6 @@ function openPr(url: string): void {
       :initial-browser-section="settingsBrowserSection"
       :initial-shortcut-action="settingsShortcutAction"
       @set-color-scheme="setColorSchemeFromSettings($event)"
-      @set-font-scale="setFontScaleFromSettings($event)"
       @set-notify="setNotifyEnabled($event)"
       @set-notify-sound="setNotifySound($event)"
       @update-config="handleUpdateConfig($event)"
@@ -3034,7 +3023,6 @@ function openPr(url: string): void {
       :tower-mode="client.towerMode.value"
       :tower-enabled="towerEnabled"
       :color-scheme="colorScheme"
-      :font-scale="fontScale"
       :managed-provider-status="managedProviderStatus"
       :managed-user-info="managedUserInfo"
       :server-version="serverVersion"
@@ -3047,7 +3035,6 @@ function openPr(url: string): void {
       @toggle-tower="onToggleTower"
       @set-permission="setPermission($event)"
       @set-color-scheme="setColorSchemeFromSettings($event, 'mobile_settings')"
-      @set-font-scale="setFontScaleFromSettings($event, 'mobile_settings')"
       :notify="notifyEnabled"
       :notify-permission="notifyPermission"
       @set-notify="setNotifyEnabled($event)"

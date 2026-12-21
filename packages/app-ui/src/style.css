@@ -4,11 +4,14 @@
 :root {
   --panel2: rgba(0, 0, 0, 0.05);
   --star: #eab308;
+  --base-font: 14px;
+  --user-transcript-size: 14px;
+  --user-code-size: 12px;
   --content-font-size: var(--md-b1);
   /* Standalone code surfaces (diff view, file preview, tool cards): one step
      below body text, 12px at Medium. Prose-embedded code (markdown blocks)
      stays on the --md-* ramp. */
-  --code-font-size: calc(var(--content-font-size) - 2px);
+  --code-font-size: var(--user-code-size, 12px);
   color-scheme: light dark;
 }
 
@@ -536,7 +539,7 @@ html[data-color-scheme="dark"] {
   --weight-semibold: 700;
 
   --ui-shift: calc(var(--base-font, 14px) - 14px);
-  --md-shift: var(--ui-shift);
+  --md-shift: calc(var(--user-transcript-size, 14px) - 14px);
   --ui-t0: min(calc(20px + var(--ui-shift)), 24px);
   --ui-t1: min(calc(18px + var(--ui-shift)), 22px);
   --ui-t2: calc(16px + var(--ui-shift));
@@ -550,9 +553,9 @@ html[data-color-scheme="dark"] {
   /* Body levels anchor to the UI body (14px @ Medium), not the spec's +2px;
      the MD group keeps only its looser line-height ratios. b2/b3 sit one rung
      below body so quotes/tables/code stay secondary. */
-  --md-b1: calc(14px + var(--md-shift));
-  --md-b2: calc(13px + var(--md-shift));
-  --md-b3: calc(13px + var(--md-shift));
+  --md-b1: var(--user-transcript-size, 14px);
+  --md-b2: calc(var(--user-transcript-size, 14px) - 1px);
+  --md-b3: calc(var(--user-transcript-size, 14px) - 1px);
 
   /* -- focus ring ----------------------------------------------------------- */
   /* The ring's spread width as its own token: anything that must reserve
@@ -724,19 +727,15 @@ html[data-color-scheme="dark"] {
   :root { --p-hairline: 1px; }
 }
 
-/* Font-scale steps — the only state the type system switches on. :root doubles
-   as the Medium fallback, so an unknown/missing value degrades to Medium. */
-:root,
-html[data-font-scale="medium"]  { --base-font: 14px; --tool-row-font-size: 14px; }
-html[data-font-scale="small"]   { --base-font: 12px; --tool-row-font-size: 12px; }
-html[data-font-scale="large"]   { --base-font: 16px; --tool-row-font-size: 15px; }
-html[data-font-scale="xlarge"]  { --base-font: 18px; --tool-row-font-size: 16px; }
+/* Independent UI / Chat / Code font sizes (12–18px). UI spacing stays additive
+   via --ui-shift; tool panel code follows --user-code-size with fixed geometry. */
 :root {
+  --tool-row-font-size: var(--base-font);
   --tool-row-line-height: calc(20px + var(--ui-shift));
   --tool-row-icon-size: calc(14px + var(--ui-shift) * 0.5);
   --tool-row-item-gap: max(4px, calc(4px + var(--ui-shift) * 0.5));
-  --tool-panel-font-size: 12px;
-  --tool-panel-line-height: 18px;
+  --tool-panel-font-size: var(--user-code-size, 12px);
+  --tool-panel-line-height: round(calc(var(--tool-panel-font-size) * 1.5), 1px);
   --tool-panel-padding-y: 8px;
   --tool-panel-padding-x: 12px;
   --tool-panel-radius: 8px;

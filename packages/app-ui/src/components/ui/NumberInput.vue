@@ -230,15 +230,16 @@ defineExpose({ focus, el });
   gap: var(--space-1);
   width: 100%;
   padding: 0 var(--space-1);
-  border: var(--p-hairline) solid var(--color-line-strong);
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
-  background: var(--color-surface-overlay);
-  box-shadow: var(--shadow-xs);
+  background: var(--color-fill-1);
+  box-shadow: none;
   transition: border-color var(--duration-base) var(--ease-out),
-    box-shadow var(--duration-base) var(--ease-out);
+    background var(--duration-base) var(--ease-out);
 }
 .ui-number-input--md { height: 38px; }
 .ui-number-input--sm { height: 32px; border-radius: var(--radius-sm); }
+.ui-number-input:hover:not(.is-disabled):not(:focus-within) { background: var(--color-fill-2); }
 .ui-number-input:focus-within { border-color: var(--color-accent); box-shadow: var(--p-focus-ring); }
 .ui-number-input.is-disabled { opacity: 0.5; cursor: not-allowed; }
 .ui-number-input__field {

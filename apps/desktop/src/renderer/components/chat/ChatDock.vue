@@ -7,7 +7,7 @@ import type { ApprovalBlock, TaskItem, TodoView, TurnAttachment, UIQuestion } fr
 import type { GlobalShortcutFailureReason } from '../../../shared/global-shortcut';
 import type { QuestionResponse, SessionPlan } from '../../api/types';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { useAppearance } from '@moonshot-ai/app-core/composables';
+import { useFontPrefs } from '@moonshot-ai/app-core/composables';
 import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
 import { Composer, type ComposerEmits } from '@moonshot-ai/app-components';
 import { GoalPanel } from '@moonshot-ai/app-components';
@@ -68,7 +68,8 @@ const emit = defineEmits<ComposerEmits & {
 
 const { t, locale } = useI18n();
 const { confirm, isConfirmOpen } = useConfirmDialog();
-const { fontScale } = useAppearance();
+const { fontPrefs } = useFontPrefs();
+const uiFontSize = computed(() => fontPrefs.value.ui.size);
 
 const client = useKimiWebClient();
 const { anyOverlayOpen } = useAppDialogs();
@@ -395,7 +396,7 @@ watch(
     bashPillLabel,
     subagentPillLabel,
     todosPillLabel,
-    fontScale,
+    uiFontSize,
     () => visiblePillKeys.value.map((key) => `${key}:${pillPriority.value[key]}`).join('|'),
   ],
   resetPillCollapse,
