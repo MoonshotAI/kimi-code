@@ -1,10 +1,15 @@
-import { KIMI_CODE_PROVIDER_NAME, OAuthUnauthorizedError } from '@moonshot-ai/kimi-code-account';
-import { serviceError, startKimiServices, type KimiServices } from '@moonshot-ai/testkit/services';
+import { KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-account';
+import { startKimiServices, type KimiServices } from '@moonshot-ai/testkit/services';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { DisposableStore } from '#/_base/di/lifecycle';
+import { createServices } from '#/_base/di/test';
 import { Emitter } from '#/_base/event';
-import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import type { IConfigService } from '#/app/config/config';
+import { ILogService } from '#/_base/log/log';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { IConfigService } from '#/app/config/config';
+import { IKimiCodeClientConfigService } from '#/app/kimiCodeClientConfig/kimiCodeClientConfig';
+import { KimiCodeClientConfigService } from '#/app/kimiCodeClientConfig/kimiCodeClientConfigService';
 import { CLOUD_INSTRUCTIONS_SECTION } from '#/app/modelSystemPrompt/configSection';
 import {
   matchModelSystemPromptRule,
@@ -13,10 +18,10 @@ import {
   modelSystemPromptConfigSchema,
 } from '#/app/modelSystemPrompt/modelSystemPrompt';
 import { ModelSystemPromptService } from '#/app/modelSystemPrompt/modelSystemPromptService';
-import { noopTelemetryService, type ITelemetryService } from '#/app/telemetry/telemetry';
-import type { IOAuthService, OAuthIdentityChange } from '#/features/auth/auth';
+import { ITelemetryService } from '#/app/telemetry/telemetry';
+import { IOAuthService, type OAuthIdentityChange } from '#/features/auth/auth';
 import type { Model } from '#/features/providerCatalog/catalog/model/catalog';
-import type { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const CLI = { platform: 'kimi_code_cli', version: '2.11.0' };
 
@@ -89,23 +94,19 @@ describe('model_system_prompt rules', () => {
 
 describe('ModelSystemPromptService', () => {
   let services: KimiServices;
-  let identity: Emitter<OAuthIdentityChange>;
+  let disposables: DisposableStore;
   let telemetry: { event: string; properties: unknown }[];
-  let accessToken: string | undefined;
-  const services_: ModelSystemPromptService[] = [];
 
   const managedModel = { providerName: KIMI_CODE_PROVIDER_NAME, spec: { name: 'kimi-for-coding' } } as Model;
 
   beforeEach(async () => {
     services = await startKimiServices({ accessToken: 'tok' });
-    identity = new Emitter<OAuthIdentityChange>();
+    disposables = new DisposableStore();
     telemetry = [];
-    accessToken = 'tok';
   });
 
   afterEach(async () => {
-    for (const service of services_.splice(0)) service.dispose();
-    identity.dispose();
+    disposables.dispose();
     await services.close();
   });
 
@@ -113,45 +114,39 @@ describe('ModelSystemPromptService', () => {
     platform = CLI.platform,
     settings: Readonly<Record<string, unknown>> = {},
   ): ModelSystemPromptService {
-    const bootstrap = {
-      clientIdentity: { productName: 'Kimi Code CLI', version: CLI.version, platform },
-      args: { requestHeaders: { 'x-host': 'test' } },
-      getEnv: () => undefined,
-    } as unknown as IBootstrapService;
-    const config = {
-      ready: Promise.resolve(),
-      get: (key: string) => settings[key],
-    } as unknown as IConfigService;
-    const oauth = {
-      onDidChangeIdentity: identity.event,
-      getRegion: () => 'global',
-      resolveTokenProvider: () => ({
-        getAccessToken: async () => {
-          if (accessToken === undefined) throw new OAuthUnauthorizedError('logged out');
-          return accessToken;
-        },
-      }),
-    } as unknown as IOAuthService;
-    const providers = {
-      ready: Promise.resolve(),
-      getProviderConfig: (name: string) =>
-        name === KIMI_CODE_PROVIDER_NAME
-          ? { type: 'kimi', baseUrl: services.baseUrl, oauth: { storage: 'file', key: 'kimi-code' } }
-          : undefined,
-    } as unknown as IProviderCatalogService;
-    const recorder = {
-      ...noopTelemetryService,
-      track2: (event: string, properties?: unknown) => telemetry.push({ event, properties }),
-    } as ITelemetryService;
-    const service = new ModelSystemPromptService(bootstrap, config, oauth, providers, recorder);
-    services_.push(service);
-    return service;
-  }
-
-  function refreshOutcomes(): unknown[] {
-    return telemetry
-      .filter((entry) => entry.event === 'model_system_prompt_refresh')
-      .map((entry) => (entry.properties as { outcome: string }).outcome);
+    const ix = createServices(disposables, {
+      additionalServices: (reg) => {
+        reg.define(IKimiCodeClientConfigService, KimiCodeClientConfigService);
+        reg.definePartialInstance(IBootstrapService, {
+          clientIdentity: { productName: 'Kimi Code CLI', version: CLI.version, platform },
+          args: { requestHeaders: { 'x-host': 'test' } },
+          getEnv: () => undefined,
+        });
+        reg.definePartialInstance(IConfigService, {
+          ready: Promise.resolve(),
+          get: (<T>(key: string) => settings[key] as T) as IConfigService['get'],
+        });
+        reg.definePartialInstance(IOAuthService, {
+          onDidChangeIdentity: disposables.add(new Emitter<OAuthIdentityChange>()).event,
+          getRegion: () => 'global',
+          resolveTokenProvider: () => ({ getAccessToken: async () => 'tok' }),
+        });
+        reg.definePartialInstance(IProviderCatalogService, {
+          ready: Promise.resolve(),
+          getProviderConfig: (name: string) =>
+            name === KIMI_CODE_PROVIDER_NAME
+              ? { type: 'kimi', baseUrl: services.baseUrl, oauth: { storage: 'file', key: 'kimi-code' } }
+              : undefined,
+        });
+        reg.definePartialInstance(ILogService, { warn: () => {} });
+        reg.definePartialInstance(ITelemetryService, {
+          track2: ((event: string, properties?: unknown) => {
+            telemetry.push({ event, properties });
+          }) as ITelemetryService['track2'],
+        });
+      },
+    });
+    return disposables.add(ix.createInstance(ModelSystemPromptService));
   }
 
   it('waits for the startup fetch and serves the matching rule', async () => {
@@ -175,31 +170,10 @@ describe('ModelSystemPromptService', () => {
       json: { name: MODEL_SYSTEM_PROMPT_CONFIG_NAME },
       headers: expect.objectContaining({ 'x-host': 'test' }),
     });
-    expect(refreshOutcomes()[0]).toBe('success');
-  });
-
-  it('serves a config update to the next resolve after a background refresh', async () => {
-    services.clientConfig(MODEL_SYSTEM_PROMPT_CONFIG_NAME, { rules: [rule({ system_prompt: 'first' })] });
-    const service = create();
-    await expect(service.resolveForModel(managedModel)).resolves.toMatchObject({ systemPrompt: 'first' });
-
-    services.clientConfig(MODEL_SYSTEM_PROMPT_CONFIG_NAME, { rules: [rule({ system_prompt: 'second' })] });
-
-    await vi.waitFor(async () => {
-      expect(await service.resolveForModel(managedModel)).toMatchObject({ systemPrompt: 'second' });
+    expect(telemetry.find((entry) => entry.event === 'client_config_refresh')?.properties).toMatchObject({
+      name: MODEL_SYSTEM_PROMPT_CONFIG_NAME,
+      outcome: 'success',
     });
-  });
-
-  it('falls back to the local instructions when the fetch fails, and reports why', async () => {
-    services.clientConfig(MODEL_SYSTEM_PROMPT_CONFIG_NAME, serviceError(500));
-    const failing = create();
-    await expect(failing.resolveForModel(managedModel)).resolves.toBeUndefined();
-    expect(refreshOutcomes()[0]).toBe('http_error');
-
-    services.clientConfig(MODEL_SYSTEM_PROMPT_CONFIG_NAME, 'not an object');
-    const invalid = create();
-    await expect(invalid.resolveForModel(managedModel)).resolves.toBeUndefined();
-    expect(refreshOutcomes()).toContain('invalid_schema');
   });
 
   it('ignores models outside the official OAuth provider and hosts outside Kimi Code', async () => {
@@ -220,21 +194,5 @@ describe('ModelSystemPromptService', () => {
 
     await expect(service.resolveForModel(managedModel)).resolves.toBeUndefined();
     expect(services.requests('client-configs')).toHaveLength(0);
-  });
-
-  it('drops the config on Kimi Code logout and fetches it again after login', async () => {
-    services.clientConfig(MODEL_SYSTEM_PROMPT_CONFIG_NAME, { rules: [rule()] });
-    const service = create();
-    await expect(service.resolveForModel(managedModel)).resolves.toBeDefined();
-
-    accessToken = undefined;
-    identity.fire({ provider: KIMI_CODE_PROVIDER_NAME, kind: 'logged_out' });
-    await expect(service.resolveForModel(managedModel)).resolves.toBeUndefined();
-
-    accessToken = 'tok';
-    identity.fire({ provider: KIMI_CODE_PROVIDER_NAME, kind: 'authenticated' });
-    await vi.waitFor(async () => {
-      expect(await service.resolveForModel(managedModel)).toMatchObject({ systemPrompt: 'cloud' });
-    });
   });
 });

@@ -419,7 +419,8 @@ export interface ModelSystemPromptAppliedEvent {
   config_version?: number;
 }
 
-export interface ModelSystemPromptRefreshEvent {
+export interface ClientConfigRefreshEvent {
+  name: string;
   outcome: 'success' | 'http_error' | 'timeout' | 'network_error' | 'invalid_schema';
   duration_ms: number;
 }
@@ -1465,10 +1466,11 @@ export const telemetryEventDefinitions = {
       config_version: 'version field of the model_system_prompt config; absent when the config omits it',
     },
   }),
-  model_system_prompt_refresh: defineTelemetryEvent<ModelSystemPromptRefreshEvent>({
+  client_config_refresh: defineTelemetryEvent<ClientConfigRefreshEvent>({
     owner: 'kimi-code',
-    comment: 'A network fetch of the model_system_prompt client config finished.',
+    comment: 'A network fetch of a client config with the Kimi Code OAuth identity finished.',
     properties: {
+      name: 'Client config name, such as business_system_prompt or model_system_prompt',
       outcome:
         'How the fetch ended: success, http_error for a non-OK status, timeout, network_error for other transport failures, or invalid_schema for an unusable payload',
       duration_ms: 'Fetch duration in milliseconds',

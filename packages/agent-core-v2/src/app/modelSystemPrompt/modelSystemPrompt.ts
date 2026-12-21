@@ -6,7 +6,6 @@ import type { Model } from '#/features/providerCatalog/catalog/model/catalog';
 
 export const MODEL_SYSTEM_PROMPT_CONFIG_NAME = 'model_system_prompt';
 export const MODEL_SYSTEM_PROMPT_MAX_LENGTH = 64 * 1024;
-export const MODEL_SYSTEM_PROMPT_FETCH_TIMEOUT_MS = 5_000;
 
 const ruleSchema = z.object({
   platform: z.string(),
@@ -35,15 +34,6 @@ export const modelSystemPromptConfigSchema = z.object({
 });
 
 export type ModelSystemPromptConfig = z.infer<typeof modelSystemPromptConfigSchema>;
-
-const responseSchema = z.object({
-  name: z.literal(MODEL_SYSTEM_PROMPT_CONFIG_NAME),
-  config: modelSystemPromptConfigSchema,
-});
-
-export type ModelSystemPromptFetchOutcome =
-  | { readonly kind: 'success'; readonly config: ModelSystemPromptConfig }
-  | { readonly kind: 'http_error' | 'timeout' | 'network_error' | 'invalid_schema' };
 
 export interface ModelSystemPrompt {
   readonly systemPrompt: string;
@@ -85,39 +75,4 @@ function meetsVersion(
   const target = valid(bound);
   const current = valid(version);
   return target !== null && current !== null && compare(current, target);
-}
-
-export async function fetchModelSystemPromptConfig(options: {
-  readonly baseUrl: string;
-  readonly accessToken: string;
-  readonly headers?: Readonly<Record<string, string>>;
-  readonly signal: AbortSignal;
-  readonly fetchImpl?: typeof fetch;
-}): Promise<ModelSystemPromptFetchOutcome> {
-  let response: Response;
-  try {
-    response = await (options.fetchImpl ?? fetch)(
-      `${options.baseUrl.replace(/\/+$/, '')}/client_configs`,
-      {
-        method: 'POST',
-        headers: {
-          ...options.headers,
-          accept: 'application/json',
-          'content-type': 'application/json',
-          authorization: `Bearer ${options.accessToken}`,
-        },
-        body: JSON.stringify({ name: MODEL_SYSTEM_PROMPT_CONFIG_NAME }),
-        signal: options.signal,
-      },
-    );
-  } catch (error) {
-    return { kind: error instanceof Error && error.name === 'TimeoutError' ? 'timeout' : 'network_error' };
-  }
-  if (!response.ok) return { kind: 'http_error' };
-  try {
-    const parsed = responseSchema.safeParse(await response.json());
-    return parsed.success ? { kind: 'success', config: parsed.data.config } : { kind: 'invalid_schema' };
-  } catch {
-    return { kind: 'invalid_schema' };
-  }
 }
