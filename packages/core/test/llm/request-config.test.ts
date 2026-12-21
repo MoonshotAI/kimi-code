@@ -495,6 +495,8 @@ describe('Google thinking levels', () => {
     { name: 'gemini-3-pro-preview', supportEfforts: EFFORTS_WITH_XHIGH, effort: 'xhigh', expected: LEVEL_XHIGH },
     { name: 'company-best', supportEfforts: EFFORTS_WITHOUT_XHIGH, effort: 'high', expected: BUDGET_HIGH },
     { name: 'gemini-4-neon', supportEfforts: EFFORTS_WITHOUT_XHIGH, effort: 'xhigh', expected: LEVEL_XHIGH },
+    { name: 'company-best', supportEfforts: ['low', 'medium', 'high', ' xhigh '], effort: 'xhigh', expected: LEVEL_XHIGH },
+    { name: 'company-best', supportEfforts: ['LOW', 'MEDIUM', 'HIGH', 'XHIGH'], effort: 'xhigh', expected: LEVEL_XHIGH },
   ])(
     'encodes $name with effort $effort when it declares $supportEfforts',
     ({ name, supportEfforts, effort, expected }) => {
