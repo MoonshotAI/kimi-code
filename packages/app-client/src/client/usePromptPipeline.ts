@@ -98,7 +98,7 @@ export interface PromptPipelineDeps {
   watchDraftEntry: () => () => boolean;
 }
 
-export function usePromptPipeline(deps: PromptPipelineDeps) {
+export function createPromptPipeline(deps: PromptPipelineDeps) {
   const {
     sideChat,
     modelProvider,
@@ -1152,4 +1152,4 @@ export function usePromptPipeline(deps: PromptPipelineDeps) {
   };
 }
 
-export type UsePromptPipeline = ReturnType<typeof usePromptPipeline>;
+export type UsePromptPipeline = ReturnType<typeof createPromptPipeline>;

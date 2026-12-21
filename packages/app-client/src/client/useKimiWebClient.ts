@@ -25,8 +25,6 @@ import { notifyPluginsShelfEvent, openArchivedSettings, openModelPicker, track }
 import { isDesktop, logWarn, workspaceRootKey } from '@moonshot-ai/app-core/lib';
 import {
   classifySessionEnvironment,
-  sessionWorktreeBlocksSend,
-  sessionWorktreeHoldsPrompts,
   type SessionEnvironmentKind,
 } from '@moonshot-ai/app-core/lib';
 import { buildApprovalBlock } from '@moonshot-ai/app-core/client';
@@ -60,9 +58,7 @@ import { createPromptPrediction } from './promptPrediction';
 import { subagentDisplayName } from '@moonshot-ai/app-core/client';
 import { sessionPlansOf } from '@moonshot-ai/app-core/client';
 import {
-  findPromptTurn,
   turnResult,
-  undoableOpener,
   type CompactionItem,
   type ConversationContinuation,
   type ConversationNotice,
@@ -84,11 +80,12 @@ import { useConversationStatus } from '../composables/useConversationStatus';
 import { useSessionRoute, useSessionSelection } from '../composables/useSessionSelection';
 import { useSideChat } from '../composables/useSideChat';
 import { useTaskViews } from '../composables/useTaskViews';
+import { usePromptPipeline } from '../composables/usePromptPipeline';
+import { useSessionActions } from '../composables/useSessionActions';
+import { useSessionWorktreeSync } from '../composables/useSessionWorktreeSync';
 import { useDebugContextOverlay } from '../composables/useDebugContextOverlay';
 import { createWorkspaceBoot } from './boot';
 import { sessionReadScope, workspaceReadScope } from './observationScope';
-import { createSessionActions } from './sessionActions';
-import { usePromptPipeline } from './usePromptPipeline';
 import { createChatMcpAutoOpen } from '../composables/chatMcpAuthorization';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
 import { useGoalActions } from '../composables/useGoalActions';
@@ -212,7 +209,7 @@ export type {
   PromptAttachment,
 } from './types';
 
-const { setSessions, updateSession, upsertSessionSorted, removeSession } = sessionsStore();
+const { setSessions, removeSession } = sessionsStore();
 const { setActiveSessionId, scheduleSessionRowRefresh } = useSessionMutations();
 const {
   applyMainAgentState,
@@ -220,7 +217,7 @@ const {
   observeNewSessionAgentState,
 } = useMainAgentState();
 const { chatHostId, isLocalManagedSession } = useSessionHost();
-const { persistSessionProfile, whenSessionProfileSettled } = useSessionProfile();
+const { persistSessionProfile } = useSessionProfile();
 const {
   mainConversations,
   auxiliaryConversations,
@@ -237,19 +234,16 @@ const {
   activeMainConversation,
   sessionExecutionState,
   awaitSessionExecutionState,
-  mainWaitForWaiting,
   openerPromptId,
   observeActiveMainConversation,
   observeDebugContext,
 } = useMainConversation();
 const {
   promptIdOf,
-  nextOptimisticMsgId,
   unechoedOptimisticMessages,
   pruneEchoedPrompts: pruneEchoedOptimisticPrompts,
   pruneSettledOptimisticPrompts,
   keepQueuedOptimisticPrompts,
-  mainPromptIdToAbort,
 } = useOptimisticPrompts();
 const { turns, activeModelContext, getFileUrl, getSessionMediaUrl } = useMainTranscript();
 const {
@@ -268,7 +262,6 @@ const {
   ensureChatReady,
   sendFailureVerdict,
   dismissSendFailureVerdict,
-  mapSendAuthFailure,
 } = useChatGate();
 
 const { listenToPageEvents } = usePageEvents();
@@ -290,6 +283,7 @@ const {
 } = useWorkspaceViews();
 const { reconcileOrder, observeWorkspaceRecency } = useWorkspaceRecency();
 const { sessionsForView, isMainTurnActive } = useSessionViews();
+const { observeSessionWorktrees } = useSessionWorktreeSync();
 const { ensureFlatSessions } = useFlatSessions();
 const { unpinSession, unpinSessions, unpinWorkspace } = usePinnedOrdering();
 
@@ -1771,21 +1765,11 @@ const activeSessionArchived = computed<boolean>(() => {
   return sessionsStore().sessions.find((s) => s.id === id)?.archived === true;
 });
 
-const mainUndoTarget = (sessionId: string, turnId?: string): { turnId: string; text: string } | null => {
-  const turns = mainTurnsOf(sessionId);
-  const turn = turnId === undefined
-    ? turns.findLast((candidate) => undoableOpener(candidate) !== undefined)
-    : turns.find((candidate) => candidate.turn_id === turnId);
-  const opener = turn === undefined ? undefined : undoableOpener(turn);
-  return turn === undefined || opener === undefined ? null : { turnId: turn.turn_id, text: opener.text };
-};
-
 const { selectSession, openSessionLink, refreshSessionSidecars } = useSessionSelection();
 const {
   openDraft,
   leaveToDraft,
   leaveSession,
-  watchDraftEntry,
   openSessionAdmin,
   closeSessionAdmin,
   bindSessionRoute,
@@ -1810,75 +1794,9 @@ const { addWorkspaceByPath, createWorkspace, saveWorkspace, setWorkspacePrimary,
   navigation: workspaceNavigation,
 });
 
-const promptPipeline = usePromptPipeline({
-  sideChat,
-  modelProvider,
-  activity,
-  nextOptimisticMsgId,
-  persistSessionProfile,
-  whenSessionProfileSettled,
-  mapSendAuthFailure,
-  isMainTurnRunning: mainTurnRunning,
-  hasUnechoedPrompt: (sessionId) => unechoedOptimisticMessages(sessionId).length > 0,
-  transcriptHasPrompt: (sessionId, promptId) => findPromptTurn(mainTurnsOf(sessionId), promptId) !== undefined,
-  isCompacting: isMainCompactingOrStarting,
-  isQueueHeld: (sessionId) => modelSwitchConfirmStore().holdsPromptQueue(sessionId),
-  isMainWaitForWaiting: mainWaitForWaiting,
-  promptIdToAbort: mainPromptIdToAbort,
-  lastAgentTurnId: (sessionId) => mainTurnsOf(sessionId).findLast((turn) => turn.kind === 'agent')?.turn_id,
-  selectSession,
-  upsertSessionSorted,
-  watchDraftEntry,
-});
+const promptPipeline = usePromptPipeline();
 
-watch(
-  () =>
-    sessionsStore().sessions
-      .filter((session) => sessionWorktreeHoldsPrompts(session) || sessionWorktreeBlocksSend(session))
-      .map((session) => session.id)
-      .join('\n'),
-  (next, previous) => {
-    const stillGated = new Set(next === '' ? [] : next.split('\n'));
-    for (const id of previous === '' ? [] : previous.split('\n')) {
-      if (stillGated.has(id)) continue;
-      promptPipeline.syncWorktreeHold(id);
-      reloadSessionDirectoryViews(id);
-    }
-  },
-);
-
-watch(
-  () =>
-    sessionsStore().sessions.flatMap((session) => {
-      const held = session.worktree?.heldPrompt;
-      return held === undefined ? [] : [`${session.id} ${held.promptId} ${held.failure === undefined ? 'held' : 'failed'}`];
-    }),
-  (next, previous = []) => {
-    const changed = new Set([...next, ...previous].filter((entry) => !next.includes(entry) || !previous.includes(entry)));
-    for (const id of new Set([...changed].map((entry) => entry.split(' ')[0]!))) promptPipeline.syncWorktreeHold(id);
-  },
-  { immediate: true },
-);
-
-function reloadSessionDirectoryViews(id: string): void {
-  if (!sessionsStore().sessions.some((session) => session.id === id)) return;
-  const readOptions = id === sessionsStore().activeSessionId
-    ? sessionReadScope.options(id)
-    : sessionReadScope.offscreenOptions(id);
-  filesStore().clearSessionFileTree(id);
-  void loadGitStatus(id, readOptions);
-  void refreshSessionInfo(id, readOptions);
-}
-
-watch(
-  () => new Map(sessionsStore().sessions.map((session) => [session.id, session.cwd])),
-  (next, previous) => {
-    for (const [id, cwd] of next) {
-      const before = previous.get(id);
-      if (before !== undefined && before !== cwd) reloadSessionDirectoryViews(id);
-    }
-  },
-);
+observeSessionWorktrees();
 
 const activeSessionWorktree = computed<AppSession['worktree']>(
   () => sessionsStore().sessions.find((session) => session.id === sessionsStore().activeSessionId)?.worktree,
@@ -1888,14 +1806,7 @@ const activeSessionEnvironment = computed<SessionEnvironmentKind>(() =>
   classifySessionEnvironment({ worktree: activeSessionWorktree.value }),
 );
 
-const sessionActions = createSessionActions({
-  mainUndoTarget,
-  updateSession,
-  selectSession,
-  upsertSessionSorted,
-  promptBacklog: promptPipeline.promptBacklog,
-  isCompactionRunning: (sessionId) => isMainCompactingOrStarting(sessionId),
-});
+const sessionActions = useSessionActions();
 
 const workspaceBoot = createWorkspaceBoot({
   connectEventsIfNeeded,
