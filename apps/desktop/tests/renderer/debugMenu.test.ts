@@ -336,12 +336,9 @@ describe('DebugMenu capsule with PR preview and custom backend environment', () 
       active: activeInfo,
       lastRollback: null,
       update: {
-        pr: 12345,
-        currentCommitSha: activeInfo.commitSha,
         latestCommitSha: 'e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8',
         latestShortSha: 'e5f6a7b',
         phase: 'pending' as 'pending' | 'ready',
-        checkedAt: '2026-12-04T00:02:00.000Z',
       },
     };
     const stateListeners: Array<(next: typeof currentState) => void> = [];
@@ -450,6 +447,7 @@ describe('DebugMenu capsule with PR preview and custom backend environment', () 
 
     updateMenuItem!.click();
     await flushPromises();
+    expect(prPreview.modalOpen.value).toBe(false);
     expect(startPrPreview).toHaveBeenCalledExactlyOnceWith('12345');
   });
 });

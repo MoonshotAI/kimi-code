@@ -62,12 +62,9 @@ export interface PrPreviewRollbackNotice {
 export type PrPreviewUpdatePhase = 'pending' | 'ready';
 
 export interface PrPreviewUpdateInfo {
-  pr: number;
-  currentCommitSha: string;
   latestCommitSha: string;
   latestShortSha: string;
   phase: PrPreviewUpdatePhase;
-  checkedAt: string;
 }
 
 export interface PrPreviewState {
@@ -222,28 +219,13 @@ export function asPrPreviewRollbackNotice(v: unknown): PrPreviewRollbackNotice |
 }
 
 export function asPrPreviewUpdateInfo(v: unknown): PrPreviewUpdateInfo | null {
-  if (
-    !isRecord(v) ||
-    !isPosInt(v['pr']) ||
-    !isCommitSha(v['currentCommitSha']) ||
-    !isCommitSha(v['latestCommitSha']) ||
-    !isStr(v['latestShortSha']) ||
-    !isStr(v['phase']) ||
-    !UPDATE_PHASES.has(v['phase']) ||
-    !isStr(v['checkedAt'])
-  ) {
+  if (!isRecord(v) || !isCommitSha(v['latestCommitSha']) || !isStr(v['latestShortSha']) || !isStr(v['phase']) || !UPDATE_PHASES.has(v['phase'])) {
     return null;
   }
-  const currentCommitSha = v['currentCommitSha'].toLowerCase();
-  const latestCommitSha = v['latestCommitSha'].toLowerCase();
-  if (currentCommitSha === latestCommitSha) return null;
   return {
-    pr: v['pr'],
-    currentCommitSha,
-    latestCommitSha,
+    latestCommitSha: v['latestCommitSha'].toLowerCase(),
     latestShortSha: v['latestShortSha'],
     phase: v['phase'] as PrPreviewUpdatePhase,
-    checkedAt: v['checkedAt'],
   };
 }
 
@@ -252,9 +234,7 @@ export function normalizeActivePrPreviewUpdate(
   update: PrPreviewUpdateInfo | null | undefined,
 ): PrPreviewUpdateInfo | null {
   if (active === null || update === null || update === undefined) return null;
-  if (update.pr !== active.pr || update.currentCommitSha !== active.commitSha) return null;
-  if (update.latestCommitSha === active.commitSha) return null;
-  return update;
+  return update.latestCommitSha === active.commitSha ? null : update;
 }
 
 export function asPrPreviewState(v: unknown): PrPreviewState | null {

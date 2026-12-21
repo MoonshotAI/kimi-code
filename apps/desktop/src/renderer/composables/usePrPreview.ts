@@ -28,10 +28,6 @@ export type {
 
 const FOCUS_UPDATE_CHECK_COOLDOWN_MS = 10_000;
 
-export interface PrPreviewOpenModalOptions {
-  autoStart?: boolean;
-}
-
 export interface PrPreviewController {
   available: Ref<boolean>;
   hostVersion: Ref<string>;
@@ -42,10 +38,8 @@ export interface PrPreviewController {
   progress: Ref<PrPreviewProgress | null>;
   modalOpen: Ref<boolean>;
   requestedPrInput: Ref<string | null>;
-  autoStartRequested: Ref<boolean>;
-  openModal: (prefill?: string, options?: PrPreviewOpenModalOptions) => void;
+  openModal: (prefill?: string) => void;
   clearRequestedPrInput: () => void;
-  clearAutoStartRequested: () => void;
   refreshState: () => Promise<void>;
   checkUpdate: () => Promise<void>;
   start: (input: string) => Promise<PrPreviewStartResult>;
@@ -73,7 +67,6 @@ export function createPrPreviewController(bridge: PrPreviewBridge | undefined): 
   const progress = shallowRef<PrPreviewProgress | null>(null);
   const modalOpen = ref(false);
   const requestedPrInput = ref<string | null>(null);
-  const autoStartRequested = ref(false);
 
   let unsubscribeProgress: (() => void) | null = null;
   let unsubscribeState: (() => void) | null = null;
@@ -94,43 +87,33 @@ export function createPrPreviewController(bridge: PrPreviewBridge | undefined): 
   }
 
   if (bridge !== undefined && typeof bridge.onPrPreviewState === 'function') {
-    unsubscribeState = bridge.onPrPreviewState((nextState) => {
-      applyState(nextState);
-    });
+    unsubscribeState = bridge.onPrPreviewState(applyState);
   }
 
   const checkUpdate = async (): Promise<void> => {
-    if (bridge === undefined || typeof bridge.checkPrPreviewUpdate !== 'function') return;
-    if (active.value === null || busy.value) return;
+    if (typeof bridge?.checkPrPreviewUpdate !== 'function' || active.value === null || busy.value) return;
     lastUpdateCheckAt = Date.now();
     try {
-      const nextState = await bridge.checkPrPreviewUpdate();
-      applyState(nextState);
+      applyState(await bridge.checkPrPreviewUpdate());
     } catch {}
   };
 
   const refreshState = async (): Promise<void> => {
     if (bridge === undefined) return;
     try {
-      const state = await bridge.getPrPreviewState();
-      applyState(state);
+      applyState(await bridge.getPrPreviewState());
     } catch {}
   };
 
-  const openModal = (prefill?: string, options?: PrPreviewOpenModalOptions): void => {
+  const openModal = (prefill?: string): void => {
     if (prefill !== undefined) {
       requestedPrInput.value = prefill;
     }
-    autoStartRequested.value = options?.autoStart === true && prefill !== undefined;
     modalOpen.value = true;
   };
 
   const clearRequestedPrInput = (): void => {
     requestedPrInput.value = null;
-  };
-
-  const clearAutoStartRequested = (): void => {
-    autoStartRequested.value = false;
   };
 
   const start = async (input: string): Promise<PrPreviewStartResult> => {
@@ -174,9 +157,9 @@ export function createPrPreviewController(bridge: PrPreviewBridge | undefined): 
   };
 
   const onWindowFocus = (): void => {
-    if (active.value === null || busy.value) return;
-    if (Date.now() - lastUpdateCheckAt < FOCUS_UPDATE_CHECK_COOLDOWN_MS) return;
-    void checkUpdate();
+    if (active.value !== null && !busy.value && Date.now() - lastUpdateCheckAt >= FOCUS_UPDATE_CHECK_COOLDOWN_MS) {
+      void checkUpdate();
+    }
   };
 
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
@@ -185,9 +168,7 @@ export function createPrPreviewController(bridge: PrPreviewBridge | undefined): 
 
   if (bridge !== undefined) {
     void refreshState().then(() => {
-      if (active.value !== null) {
-        void checkUpdate();
-      }
+      if (active.value !== null) void checkUpdate();
     });
   }
 
@@ -201,10 +182,8 @@ export function createPrPreviewController(bridge: PrPreviewBridge | undefined): 
     progress,
     modalOpen,
     requestedPrInput,
-    autoStartRequested,
     openModal,
     clearRequestedPrInput,
-    clearAutoStartRequested,
     refreshState,
     checkUpdate,
     start,

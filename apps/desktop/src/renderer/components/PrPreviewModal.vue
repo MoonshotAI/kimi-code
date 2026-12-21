@@ -23,13 +23,10 @@ const prInput = ref('');
 const errorMessage = ref<string | null>(null);
 const exiting = ref(false);
 
-const activeUpdate = computed(() => {
-  const activePr = prPreview.active.value;
-  const upd = prPreview.update.value;
-  if (activePr === null || upd === null) return null;
-  if (upd.pr !== activePr.pr || upd.currentCommitSha !== activePr.commitSha) return null;
-  return upd;
-});
+const activeUpdate = computed(() => (prPreview.active.value === null ? null : prPreview.update.value));
+const canUpdateCurrentInPlace = computed(
+  () => prInput.value.trim() === '' && activeUpdate.value?.phase === 'ready' && prPreview.active.value !== null,
+);
 
 watch(
   () => props.open,
@@ -42,21 +39,14 @@ watch(
 );
 
 watch(
-  [() => props.open, () => prPreview.requestedPrInput.value, () => prPreview.autoStartRequested.value],
-  ([isOpen, requested, shouldAutoStart]) => {
+  [() => props.open, () => prPreview.requestedPrInput.value],
+  ([isOpen, requested]) => {
     if (!isOpen || requested === null) return;
     if (!prPreview.busy.value) {
       prInput.value = requested;
       errorMessage.value = null;
-      prPreview.clearRequestedPrInput();
-      if (shouldAutoStart) {
-        prPreview.clearAutoStartRequested();
-        void submitPreview();
-      }
-      return;
     }
     prPreview.clearRequestedPrInput();
-    prPreview.clearAutoStartRequested();
   },
   { immediate: true },
 );
@@ -133,8 +123,10 @@ const progressText = computed<string>(() => {
 });
 
 async function submitPreview(): Promise<void> {
-  const value = prInput.value.trim();
-  if (value === '' || prPreview.busy.value) return;
+  if (prPreview.busy.value) return;
+  const typed = prInput.value.trim();
+  const value = typed !== '' ? typed : canUpdateCurrentInPlace.value ? String(prPreview.active.value!.pr) : '';
+  if (value === '') return;
   errorMessage.value = null;
   const result = await prPreview.start(value);
   if (result.status === 'error') {
@@ -142,13 +134,6 @@ async function submitPreview(): Promise<void> {
   } else if (result.status === 'relaunching') {
     emit('update:open', false);
   }
-}
-
-async function onUpdateCurrentPr(): Promise<void> {
-  const active = prPreview.active.value;
-  if (active === null || prPreview.busy.value) return;
-  prInput.value = String(active.pr);
-  await submitPreview();
 }
 
 async function onExitPreview(): Promise<void> {
@@ -184,39 +169,28 @@ function openPullInBrowser(prNumber: number): void {
   >
     <form class="prp" @submit.prevent="submitPreview">
       <div v-if="prPreview.active.value !== null" class="prp-current">
-        <button
-          type="button"
-          class="prp-current-link"
-          @click="openPullInBrowser(prPreview.active.value.pr)"
+        <div class="prp-current-row">
+          <button
+            type="button"
+            class="prp-current-link"
+            @click="openPullInBrowser(prPreview.active.value.pr)"
+          >
+            PR #{{ prPreview.active.value.pr }} · {{ prPreview.active.value.shortSha }}
+          </button>
+          <span class="prp-current-branch">{{ prPreview.active.value.branch }}</span>
+        </div>
+        <span
+          v-if="activeUpdate !== null"
+          class="prp-current-status"
+          :class="activeUpdate.phase === 'ready' ? 'is-ready' : 'is-pending'"
+          role="status"
         >
-          PR #{{ prPreview.active.value.pr }} · {{ prPreview.active.value.shortSha }}
-        </button>
-        <span class="prp-current-branch">{{ prPreview.active.value.branch }}</span>
-      </div>
-
-      <div
-        v-if="activeUpdate !== null && !prPreview.busy.value"
-        class="prp-update"
-        :class="activeUpdate.phase === 'ready' ? 'prp-update--ready' : 'prp-update--pending'"
-        role="status"
-      >
-        <span class="prp-update-text">
           {{
             activeUpdate.phase === 'ready'
-              ? t('settings.prPreviewModalUpdateReadyHint', { sha: activeUpdate.latestShortSha })
-              : t('settings.prPreviewModalOutdatedHint', { sha: activeUpdate.latestShortSha })
+              ? t('settings.prPreviewMenuUpdateReady', { sha: activeUpdate.latestShortSha })
+              : t('settings.prPreviewMenuOutdated', { sha: activeUpdate.latestShortSha })
           }}
         </span>
-        <Button
-          v-if="activeUpdate.phase === 'ready'"
-          class="prp-update-btn"
-          size="sm"
-          variant="primary"
-          type="button"
-          @click="onUpdateCurrentPr"
-        >
-          {{ t('settings.prPreviewModalUpdateBtn') }}
-        </Button>
       </div>
 
       <Input
@@ -266,9 +240,9 @@ function openPullInBrowser(prNumber: number): void {
           class="prp-submit"
           variant="primary"
           type="submit"
-          :disabled="prInput.trim() === ''"
+          :disabled="prInput.trim() === '' && !canUpdateCurrentInPlace"
         >
-          {{ t('settings.prPreviewApplyBtn') }}
+          {{ canUpdateCurrentInPlace ? t('settings.prPreviewModalUpdateBtn') : t('settings.prPreviewApplyBtn') }}
         </Button>
       </div>
     </form>
@@ -284,14 +258,20 @@ function openPullInBrowser(prNumber: number): void {
 
 .prp-current {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
+  flex-direction: column;
+  gap: var(--space-1);
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
   background: var(--color-surface-sunken);
   border: var(--p-hairline) solid var(--color-line);
   font-size: var(--text-xs);
+}
+
+.prp-current-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
 }
 
 .prp-current-link {
@@ -317,36 +297,16 @@ function openPullInBrowser(prNumber: number): void {
   white-space: nowrap;
 }
 
-.prp-update {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-md);
-  font-size: var(--text-xs);
+.prp-current-status {
   line-height: var(--leading-normal);
+  font-variant-numeric: tabular-nums;
 }
-
-.prp-update--pending {
-  background: var(--color-warning-soft);
-  border: var(--p-hairline) solid var(--color-warning-bd);
+.prp-current-status.is-pending {
   color: var(--color-warning);
 }
-
-.prp-update--ready {
-  background: var(--color-success-soft);
-  border: var(--p-hairline) solid var(--color-success-bd);
+.prp-current-status.is-ready {
   color: var(--color-success);
-}
-
-.prp-update-text {
-  min-width: 0;
-  flex: 1;
-}
-
-.prp-update-btn {
-  flex: none;
+  font-weight: var(--weight-medium);
 }
 
 .prp-progress {

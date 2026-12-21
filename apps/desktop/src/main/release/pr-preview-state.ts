@@ -274,24 +274,21 @@ export function findLatestCompatibleCachedBundleForPrSync(
   hostCompat: HostCompatFingerprint,
   platform: NodeJS.Platform = process.platform,
   arch: string = process.arch,
-): { bundleDir: string; manifest: PrPreviewManifest } | null {
-  const candidates: Array<{ bundleDir: string; manifest: PrPreviewManifest; builtAtMs: number; mtimeMs: number }> = [];
+): string | null {
+  let bestDir: string | null = null;
+  let bestScore = -1;
   for (const item of inspectCachedBundlesSync(userDataDir)) {
     const manifest = readBundleManifestSync(item.path);
     if (manifest === null || manifest.pr !== pr) continue;
-    const compat = checkBundleCompatibility(item.path, manifest, hostCompat, platform, arch);
-    if (!compat.ok) continue;
-    const parsedBuiltAt = Date.parse(manifest.builtAt);
-    candidates.push({
-      bundleDir: item.path,
-      manifest,
-      builtAtMs: Number.isFinite(parsedBuiltAt) ? parsedBuiltAt : 0,
-      mtimeMs: item.mtimeMs,
-    });
+    if (!checkBundleCompatibility(item.path, manifest, hostCompat, platform, arch).ok) continue;
+    const builtAtMs = Date.parse(manifest.builtAt);
+    const score = Number.isFinite(builtAtMs) ? builtAtMs : item.mtimeMs;
+    if (score > bestScore) {
+      bestScore = score;
+      bestDir = item.path;
+    }
   }
-  candidates.sort((a, b) => (b.builtAtMs !== a.builtAtMs ? b.builtAtMs - a.builtAtMs : b.mtimeMs - a.mtimeMs));
-  const best = candidates[0];
-  return best === undefined ? null : { bundleDir: best.bundleDir, manifest: best.manifest };
+  return bestDir;
 }
 
 export function pruneCachedBundlesSync(

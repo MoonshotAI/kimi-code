@@ -9,7 +9,6 @@ import {
   type HostCompatFingerprint,
   type PrPreviewActiveInfo,
   type PrPreviewExitResult,
-  type PrPreviewManifest,
   type PrPreviewProgress,
   type PrPreviewStartResult,
   type PrPreviewState,
@@ -70,48 +69,16 @@ export interface PrPreviewUpdateMonitorOptions extends PrPreviewServiceDeps {
   idleIntervalMs?: number;
 }
 
-interface CachedPullEtagEntry {
-  etag: string;
-  headSha?: string;
-  isFirstParty: boolean;
-}
+type PullMetadataOutcome =
+  | { ok: true; pull: ResolvedGitHubPull }
+  | { ok: false; result: PrPreviewStartResult };
 
 let activeAbortController: AbortController | null = null;
 let stopActiveUpdateMonitor: (() => void) | null = null;
-const pullEtagCache = new Map<string, CachedPullEtagEntry>();
+const pullEtagCache = new Map<string, { etag: string; outcome: PullMetadataOutcome }>();
 const inFlightUpdateChecks = new Map<string, Promise<PrPreviewState>>();
-const stateListeners = new Set<(state: PrPreviewState) => void>();
 
-export function onPrPreviewStateChange(listener: (state: PrPreviewState) => void): () => void {
-  stateListeners.add(listener);
-  return () => {
-    stateListeners.delete(listener);
-  };
-}
-
-function emitStateChanged(state: PrPreviewState, extra?: (state: PrPreviewState) => void): void {
-  extra?.(state);
-  for (const listener of stateListeners) {
-    try {
-      listener(state);
-    } catch {}
-  }
-}
-
-function pkgPrNewTarballUrl(ref: string): string {
-  return `${PKG_PR_NEW_BASE}/${PR_PREVIEW_REPO_FULL_NAME}/${PR_PREVIEW_PACKAGE_NAME}@${ref}`;
-}
-
-function parsePkgPrNewCommitKey(headerValue: string | null): string | null {
-  if (headerValue === null) return null;
-  const trimmed = headerValue.trim();
-  const expectedPrefix = `${PR_PREVIEW_REPO_FULL_NAME.toLowerCase()}:`;
-  if (!trimmed.toLowerCase().startsWith(expectedPrefix)) return null;
-  const sha = trimmed.slice(expectedPrefix.length).toLowerCase();
-  return /^[0-9a-f]{40}$/.test(sha) ? sha : null;
-}
-
-function githubHeaders(): Record<string, string> {
+function githubHeaders(ifNoneMatch?: string): Record<string, string> {
   const headers: Record<string, string> = {
     accept: 'application/vnd.github+json',
     'user-agent': 'kimi-code-desktop-pr-preview',
@@ -119,6 +86,9 @@ function githubHeaders(): Record<string, string> {
   const token = process.env['GITHUB_TOKEN']?.trim() || process.env['GH_TOKEN']?.trim();
   if (token) {
     headers['authorization'] = `Bearer ${token}`;
+  }
+  if (ifNoneMatch !== undefined) {
+    headers['if-none-match'] = ifNoneMatch;
   }
   return headers;
 }
@@ -176,11 +146,13 @@ async function resolvePullRequestMetadata(
   pr: number,
   fetchImpl: typeof fetch,
   signal: AbortSignal,
-): Promise<{ ok: true; pull: ResolvedGitHubPull } | { ok: false; result: PrPreviewStartResult }> {
+  etagKey?: string,
+): Promise<PullMetadataOutcome> {
+  const cached = etagKey !== undefined ? pullEtagCache.get(etagKey) : undefined;
   const url = `${GITHUB_API_BASE}/repos/${PR_PREVIEW_REPO_FULL_NAME}/pulls/${pr}`;
   let response: Response;
   try {
-    response = await fetchImpl(url, { headers: githubHeaders(), signal });
+    response = await fetchImpl(url, { headers: githubHeaders(cached?.etag), signal });
   } catch (error) {
     if (signal.aborted) {
       return { ok: false, result: { status: 'cancelled' } };
@@ -194,6 +166,10 @@ async function resolvePullRequestMetadata(
         detail: error instanceof Error ? error.message : String(error),
       },
     };
+  }
+
+  if (response.status === 304 && cached !== undefined) {
+    return cached.outcome;
   }
 
   if (response.status === 404) {
@@ -227,8 +203,16 @@ async function resolvePullRequestMetadata(
   const headRepo = head?.['repo'] as Record<string, unknown> | null | undefined;
   const headFullName = typeof headRepo?.['full_name'] === 'string' ? headRepo['full_name'] : '';
 
+  const cacheAndReturn = (outcome: PullMetadataOutcome): PullMetadataOutcome => {
+    const etag = response.headers.get('etag')?.trim();
+    if (etagKey !== undefined && etag) {
+      pullEtagCache.set(etagKey, { etag, outcome });
+    }
+    return outcome;
+  };
+
   if (headFullName.toLowerCase() !== PR_PREVIEW_REPO_FULL_NAME.toLowerCase()) {
-    return {
+    return cacheAndReturn({
       ok: false,
       result: {
         status: 'error',
@@ -236,7 +220,7 @@ async function resolvePullRequestMetadata(
         message: 'External fork pull requests are blocked for security',
         detail: headFullName || 'unknown fork',
       },
-    };
+    });
   }
 
   const headSha = typeof head?.['sha'] === 'string' && /^[0-9a-f]{40}$/i.test(head['sha'])
@@ -247,7 +231,7 @@ async function resolvePullRequestMetadata(
   const user = data['user'] as Record<string, unknown> | undefined;
   const author = typeof user?.['login'] === 'string' ? user['login'] : undefined;
 
-  return {
+  return cacheAndReturn({
     ok: true,
     pull: {
       pr,
@@ -256,7 +240,28 @@ async function resolvePullRequestMetadata(
       ...(title !== undefined ? { title } : {}),
       ...(author !== undefined ? { author } : {}),
     },
-  };
+  });
+}
+
+async function probePkgPrNewHead(
+  ref: string,
+  fetchImpl: typeof fetch,
+  signal: AbortSignal,
+): Promise<{ status: 'ready'; commitSha: string | null } | { status: 'not-found' | 'unavailable' }> {
+  try {
+    const res = await fetchImpl(`${PKG_PR_NEW_BASE}/${PR_PREVIEW_REPO_FULL_NAME}/${PR_PREVIEW_PACKAGE_NAME}@${ref}`, {
+      method: 'HEAD',
+      signal,
+    });
+    if (res.status === 404) return { status: 'not-found' };
+    if (!res.ok) return { status: 'unavailable' };
+    const rawKey = res.headers.get('x-commit-key')?.trim() ?? '';
+    const prefix = `${PR_PREVIEW_REPO_FULL_NAME.toLowerCase()}:`;
+    const sha = rawKey.toLowerCase().startsWith(prefix) ? rawKey.slice(prefix.length).toLowerCase() : '';
+    return { status: 'ready', commitSha: /^[0-9a-f]{40}$/.test(sha) ? sha : null };
+  } catch {
+    return { status: 'unavailable' };
+  }
 }
 
 async function downloadTarballBuffer(
@@ -333,134 +338,6 @@ async function downloadTarballBuffer(
   return { ok: true, buffer: Buffer.concat(chunks, downloadedBytes) };
 }
 
-interface UnpackedBundleSuccess {
-  ok: true;
-  bundleDir: string;
-  manifest: PrPreviewManifest;
-}
-
-interface UnpackedBundleFailure {
-  ok: false;
-  result: PrPreviewStartResult;
-}
-
-async function unpackAndStageDownloadedBundle(options: {
-  buffer: Buffer;
-  pr: number;
-  expectedCommitSha?: string;
-  userDataDir: string;
-  hostCompat: HostCompatFingerprint;
-  platform: NodeJS.Platform;
-  arch: string;
-  emitProgress?: (progress: PrPreviewProgress) => void;
-}): Promise<UnpackedBundleSuccess | UnpackedBundleFailure> {
-  const { buffer, pr, expectedCommitSha, userDataDir, hostCompat, platform, arch, emitProgress } = options;
-  emitProgress?.({ pr, phase: 'extracting' });
-  const stageDir = `${prPreviewStagingDir(userDataDir)}/${randomUUID()}`;
-  try {
-    await extractNpmTarballToDirectory(buffer, stageDir);
-    emitProgress?.({ pr, phase: 'verifying' });
-    const manifest = readBundleManifestSync(stageDir);
-    if (manifest === null) {
-      return {
-        ok: false,
-        result: {
-          status: 'error',
-          code: 'corrupt-bundle',
-          message: 'Downloaded preview package does not contain a valid manifest.json',
-        },
-      };
-    }
-    if (manifest.pr !== pr) {
-      return {
-        ok: false,
-        result: {
-          status: 'error',
-          code: 'corrupt-bundle',
-          message: `Bundle PR mismatch (expected #${pr}, got #${manifest.pr})`,
-        },
-      };
-    }
-    if (expectedCommitSha !== undefined && manifest.commitSha !== expectedCommitSha) {
-      return {
-        ok: false,
-        result: {
-          status: 'error',
-          code: 'corrupt-bundle',
-          message: `Bundle commit SHA mismatch (expected ${expectedCommitSha.slice(0, 7)}, got ${manifest.commitSha.slice(0, 7)})`,
-        },
-      };
-    }
-    const compat = checkBundleCompatibility(stageDir, manifest, hostCompat, platform, arch);
-    if (!compat.ok) {
-      return {
-        ok: false,
-        result: {
-          status: 'error',
-          code: compat.code,
-          message: compat.message,
-          ...(compat.detail !== undefined ? { detail: compat.detail } : {}),
-        },
-      };
-    }
-
-    await mkdir(prPreviewBundlesDir(userDataDir), { recursive: true });
-    const destDir = prPreviewBundleDir(userDataDir, manifest.commitSha);
-    await rm(destDir, { recursive: true, force: true });
-    await rename(stageDir, destDir);
-    return { ok: true, bundleDir: destDir, manifest };
-  } catch (error) {
-    return {
-      ok: false,
-      result: {
-        status: 'error',
-        code: 'corrupt-bundle',
-        message: 'Failed to unpack PR preview bundle',
-        detail: error instanceof Error ? error.message : String(error),
-      },
-    };
-  } finally {
-    await rm(stageDir, { recursive: true, force: true }).catch(() => {});
-  }
-}
-
-async function probePkgPrNewHead(
-  ref: string,
-  fetchImpl: typeof fetch,
-  signal: AbortSignal,
-): Promise<
-  | { status: 'ready'; commitSha: string | null }
-  | { status: 'not-found' }
-  | { status: 'unavailable' }
-> {
-  try {
-    const response = await fetchImpl(pkgPrNewTarballUrl(ref), { method: 'HEAD', signal });
-    if (response.status === 404) return { status: 'not-found' };
-    if (!response.ok) return { status: 'unavailable' };
-    return {
-      status: 'ready',
-      commitSha: parsePkgPrNewCommitKey(response.headers.get('x-commit-key')),
-    };
-  } catch {
-    return { status: 'unavailable' };
-  }
-}
-
-function readCompatibleCachedBundleBySha(
-  userDataDir: string,
-  pr: number,
-  commitSha: string,
-  hostCompat: HostCompatFingerprint,
-  platform: NodeJS.Platform,
-  arch: string,
-): string | null {
-  const cachedDir = prPreviewBundleDir(userDataDir, commitSha);
-  const cachedManifest = readBundleManifestSync(cachedDir);
-  if (cachedManifest === null || cachedManifest.pr !== pr) return null;
-  const cachedCompat = checkBundleCompatibility(cachedDir, cachedManifest, hostCompat, platform, arch);
-  return cachedCompat.ok ? cachedDir : null;
-}
-
 export async function startPrPreview(
   rawInput: string,
   deps: PrPreviewServiceDeps = {},
@@ -500,142 +377,59 @@ export async function startPrPreview(
     const { pull } = resolved;
     let finalBundleDir: string | null = null;
 
+    const cachedForSha = (sha: string): string | null => {
+      const dir = prPreviewBundleDir(userDataDir, sha);
+      const manifest = readBundleManifestSync(dir);
+      if (manifest !== null && manifest.pr === pr && checkBundleCompatibility(dir, manifest, hostCompat, platform, arch).ok) {
+        return dir;
+      }
+      return null;
+    };
+
     if (pull.headSha !== undefined) {
-      finalBundleDir = readCompatibleCachedBundleBySha(
-        userDataDir,
-        pr,
-        pull.headSha,
-        hostCompat,
-        platform,
-        arch,
-      );
+      finalBundleDir = cachedForSha(pull.headSha);
     }
 
-    if (finalBundleDir === null) {
-      const ref = pull.headSha ?? String(pr);
-      const download = await downloadTarballBuffer(
-        pkgPrNewTarballUrl(ref),
-        pr,
-        fetchImpl,
-        controller.signal,
-        emitProgress,
-      );
+    const candidateRefs = pull.headSha !== undefined ? [pull.headSha, String(pr)] : [String(pr)];
+    for (const ref of candidateRefs) {
+      if (finalBundleDir !== null) break;
+      const isExactHead = pull.headSha !== undefined && ref === pull.headSha;
+      const tarballUrl = `${PKG_PR_NEW_BASE}/${PR_PREVIEW_REPO_FULL_NAME}/${PR_PREVIEW_PACKAGE_NAME}@${ref}`;
+      const download = await downloadTarballBuffer(tarballUrl, pr, fetchImpl, controller.signal, emitProgress);
 
       if (controller.signal.aborted) {
         return { status: 'cancelled' };
       }
 
-      if (download.ok) {
-        const unpacked = await unpackAndStageDownloadedBundle({
-          buffer: download.buffer,
-          pr,
-          ...(pull.headSha !== undefined ? { expectedCommitSha: pull.headSha } : {}),
-          userDataDir,
-          hostCompat,
-          platform,
-          arch,
-          ...(emitProgress !== undefined ? { emitProgress } : {}),
-        });
-        if (!unpacked.ok) {
-          return unpacked.result;
-        }
-        finalBundleDir = unpacked.bundleDir;
-      } else if (download.status === 404 && pull.headSha !== undefined) {
-        const cachedForPr = findLatestCompatibleCachedBundleForPrSync(
-          userDataDir,
-          pr,
-          hostCompat,
-          platform,
-          arch,
-        );
-        let cursorNotFound = false;
-        let expectedCursorSha: string | undefined;
-
-        if (cachedForPr !== null) {
-          const probe = await probePkgPrNewHead(String(pr), fetchImpl, controller.signal);
-          if (controller.signal.aborted) {
-            return { status: 'cancelled' };
-          }
-          if (probe.status === 'not-found') {
-            cursorNotFound = true;
-            finalBundleDir = cachedForPr.bundleDir;
-          } else if (probe.status === 'ready' && probe.commitSha !== null) {
-            expectedCursorSha = probe.commitSha;
-            finalBundleDir = readCompatibleCachedBundleBySha(
-              userDataDir,
-              pr,
-              probe.commitSha,
-              hostCompat,
-              platform,
-              arch,
-            );
-          }
-        }
-
-        if (finalBundleDir === null && !cursorNotFound) {
-          const fallbackDownload = await downloadTarballBuffer(
-            pkgPrNewTarballUrl(String(pr)),
-            pr,
-            fetchImpl,
-            controller.signal,
-            emitProgress,
-          );
-          if (controller.signal.aborted) {
-            return { status: 'cancelled' };
-          }
-          if (fallbackDownload.ok) {
-            const unpacked = await unpackAndStageDownloadedBundle({
-              buffer: fallbackDownload.buffer,
-              pr,
-              ...(expectedCursorSha !== undefined ? { expectedCommitSha: expectedCursorSha } : {}),
-              userDataDir,
-              hostCompat,
-              platform,
-              arch,
-              ...(emitProgress !== undefined ? { emitProgress } : {}),
-            });
-            if (!unpacked.ok) {
-              return unpacked.result;
+      if (!download.ok) {
+        if (download.status === 404 && isExactHead) {
+          const cachedForPr = findLatestCompatibleCachedBundleForPrSync(userDataDir, pr, hostCompat, platform, arch);
+          if (cachedForPr !== null) {
+            const probe = await probePkgPrNewHead(String(pr), fetchImpl, controller.signal);
+            if (controller.signal.aborted) return { status: 'cancelled' };
+            if (probe.status === 'not-found') {
+              finalBundleDir = cachedForPr;
+              break;
             }
-            finalBundleDir = unpacked.bundleDir;
-          } else if (cachedForPr !== null) {
-            finalBundleDir = cachedForPr.bundleDir;
-          } else if (fallbackDownload.status === 404) {
-            return {
-              status: 'error',
-              code: 'artifact-not-ready',
-              message: `Preview bundle for PR #${pr} is not ready yet`,
-              detail: pull.headSha.slice(0, 7),
-            };
-          } else {
-            return {
-              status: 'error',
-              code: 'network-error',
-              message: fallbackDownload.status !== undefined
-                ? `Failed to download preview bundle (HTTP ${fallbackDownload.status})`
-                : 'Failed to download preview bundle',
-              ...(fallbackDownload.error !== undefined ? { detail: fallbackDownload.error } : {}),
-            };
+            if (probe.status === 'ready' && probe.commitSha !== null) {
+              finalBundleDir = cachedForSha(probe.commitSha);
+            }
           }
+          continue;
         }
-      } else if (download.status === 404) {
-        const cachedForPr = findLatestCompatibleCachedBundleForPrSync(
-          userDataDir,
-          pr,
-          hostCompat,
-          platform,
-          arch,
-        );
-        if (cachedForPr !== null) {
-          finalBundleDir = cachedForPr.bundleDir;
-        } else {
+        const cachedForPr = findLatestCompatibleCachedBundleForPrSync(userDataDir, pr, hostCompat, platform, arch);
+        if (cachedForPr !== null && (download.status === 404 || !isExactHead)) {
+          finalBundleDir = cachedForPr;
+          break;
+        }
+        if (download.status === 404) {
           return {
             status: 'error',
             code: 'artifact-not-ready',
             message: `Preview bundle for PR #${pr} is not ready yet`,
+            ...(pull.headSha !== undefined ? { detail: pull.headSha.slice(0, 7) } : {}),
           };
         }
-      } else {
         return {
           status: 'error',
           code: 'network-error',
@@ -645,19 +439,63 @@ export async function startPrPreview(
           ...(download.error !== undefined ? { detail: download.error } : {}),
         };
       }
+
+      emitProgress?.({ pr, phase: 'extracting' });
+      const stageDir = `${prPreviewStagingDir(userDataDir)}/${randomUUID()}`;
+      try {
+        await extractNpmTarballToDirectory(download.buffer, stageDir);
+        emitProgress?.({ pr, phase: 'verifying' });
+        const manifest = readBundleManifestSync(stageDir);
+        if (manifest === null) {
+          return {
+            status: 'error',
+            code: 'corrupt-bundle',
+            message: 'Downloaded preview package does not contain a valid manifest.json',
+          };
+        }
+        if (manifest.pr !== pr) {
+          return {
+            status: 'error',
+            code: 'corrupt-bundle',
+            message: `Bundle PR mismatch (expected #${pr}, got #${manifest.pr})`,
+          };
+        }
+        if (isExactHead && pull.headSha !== undefined && manifest.commitSha !== pull.headSha) {
+          return {
+            status: 'error',
+            code: 'corrupt-bundle',
+            message: `Bundle commit SHA mismatch (expected ${pull.headSha.slice(0, 7)}, got ${manifest.commitSha.slice(0, 7)})`,
+          };
+        }
+        const compat = checkBundleCompatibility(stageDir, manifest, hostCompat, platform, arch);
+        if (!compat.ok) {
+          return {
+            status: 'error',
+            code: compat.code,
+            message: compat.message,
+            ...(compat.detail !== undefined ? { detail: compat.detail } : {}),
+          };
+        }
+
+        await mkdir(prPreviewBundlesDir(userDataDir), { recursive: true });
+        const destDir = prPreviewBundleDir(userDataDir, manifest.commitSha);
+        await rm(destDir, { recursive: true, force: true });
+        await rename(stageDir, destDir);
+        finalBundleDir = destDir;
+      } catch (error) {
+        return {
+          status: 'error',
+          code: 'corrupt-bundle',
+          message: 'Failed to unpack PR preview bundle',
+          detail: error instanceof Error ? error.message : String(error),
+        };
+      } finally {
+        await rm(stageDir, { recursive: true, force: true }).catch(() => {});
+      }
     }
 
-    if (finalBundleDir === null) {
-      return {
-        status: 'error',
-        code: 'artifact-not-ready',
-        message: `Preview bundle for PR #${pr} is not ready yet`,
-        ...(pull.headSha !== undefined ? { detail: pull.headSha.slice(0, 7) } : {}),
-      };
-    }
-
-    const finalManifest = readBundleManifestSync(finalBundleDir);
-    if (finalManifest === null) {
+    const finalManifest = finalBundleDir === null ? null : readBundleManifestSync(finalBundleDir);
+    if (finalBundleDir === null || finalManifest === null) {
       return {
         status: 'error',
         code: 'corrupt-bundle',
@@ -676,29 +514,14 @@ export async function startPrPreview(
 
     const isOutdated = pull.headSha !== undefined && finalManifest.commitSha !== pull.headSha;
     const initialUpdate: PrPreviewUpdateInfo | null = isOutdated
-      ? {
-          pr: finalManifest.pr,
-          currentCommitSha: finalManifest.commitSha,
-          latestCommitSha: pull.headSha!,
-          latestShortSha: pull.headSha!.slice(0, 7),
-          phase: 'pending',
-          checkedAt: new Date().toISOString(),
-        }
+      ? { latestCommitSha: pull.headSha!, latestShortSha: pull.headSha!.slice(0, 7), phase: 'pending' }
       : null;
 
-    const currentRuntimeActive = getPrPreviewRuntimeContext()?.active;
-    if (
-      isOutdated &&
-      currentRuntimeActive !== undefined &&
-      currentRuntimeActive.pr === finalManifest.pr &&
-      currentRuntimeActive.commitSha === finalManifest.commitSha
-    ) {
+    const runtimeActive = getPrPreviewRuntimeContext()?.active;
+    if (isOutdated && runtimeActive?.pr === finalManifest.pr && runtimeActive.commitSha === finalManifest.commitSha) {
       const persisted = readPersistedPrPreviewState(userDataDir);
-      writePersistedPrPreviewState(userDataDir, {
-        ...persisted,
-        update: initialUpdate,
-      });
-      emitStateChanged(getPrPreviewState(deps), deps.onStateChanged);
+      writePersistedPrPreviewState(userDataDir, { ...persisted, update: initialUpdate });
+      deps.onStateChanged?.(getPrPreviewState(deps));
       return {
         status: 'error',
         code: 'artifact-not-ready',
@@ -733,7 +556,7 @@ export async function startPrPreview(
     });
 
     pruneCachedBundlesSync(userDataDir, new Set([activeInfo.commitSha]));
-    emitStateChanged(getPrPreviewState(deps), deps.onStateChanged);
+    deps.onStateChanged?.(getPrPreviewState(deps));
     emitProgress?.({ pr, phase: 'ready' });
     (deps.triggerRelaunch ?? scheduleDesktopRelaunch)();
     return { status: 'relaunching', info: activeInfo };
@@ -755,103 +578,15 @@ export async function startPrPreview(
   }
 }
 
-function arePrPreviewUpdatesEquivalent(
-  a: PrPreviewUpdateInfo | null,
-  b: PrPreviewUpdateInfo | null,
-): boolean {
-  if (a === b) return true;
-  if (a === null || b === null) return false;
-  return (
-    a.pr === b.pr &&
-    a.currentCommitSha === b.currentCommitSha &&
-    a.latestCommitSha === b.latestCommitSha &&
-    a.phase === b.phase
-  );
-}
-
-async function resolvePullHeadShaWithEtag(
-  userDataDir: string,
-  pr: number,
-  fetchImpl: typeof fetch,
-  signal: AbortSignal,
-): Promise<{ status: 'ok'; headSha?: string } | { status: 'fork' } | { status: 'unavailable' }> {
-  const cacheKey = `${userDataDir}:${pr}`;
-  const cached = pullEtagCache.get(cacheKey);
-  const headers = githubHeaders();
-  if (cached !== undefined) {
-    headers['if-none-match'] = cached.etag;
-  }
-
-  let response: Response;
-  try {
-    response = await fetchImpl(`${GITHUB_API_BASE}/repos/${PR_PREVIEW_REPO_FULL_NAME}/pulls/${pr}`, {
-      headers,
-      signal,
-    });
-  } catch {
-    return { status: 'unavailable' };
-  }
-
-  if (response.status === 304 && cached !== undefined) {
-    if (!cached.isFirstParty) return { status: 'fork' };
-    return { status: 'ok', ...(cached.headSha !== undefined ? { headSha: cached.headSha } : {}) };
-  }
-
-  if (!response.ok) {
-    return { status: 'unavailable' };
-  }
-
-  let data: Record<string, unknown>;
-  try {
-    data = (await response.json()) as Record<string, unknown>;
-  } catch {
-    return { status: 'unavailable' };
-  }
-
-  const head = data['head'] as Record<string, unknown> | undefined;
-  const headRepo = head?.['repo'] as Record<string, unknown> | null | undefined;
-  const headFullName = typeof headRepo?.['full_name'] === 'string' ? headRepo['full_name'] : '';
-  const isFirstParty = headFullName.toLowerCase() === PR_PREVIEW_REPO_FULL_NAME.toLowerCase();
-  const headSha =
-    typeof head?.['sha'] === 'string' && /^[0-9a-f]{40}$/i.test(head['sha'])
-      ? head['sha'].toLowerCase()
-      : undefined;
-
-  const etag = response.headers.get('etag');
-  if (etag !== null && etag.trim() !== '') {
-    pullEtagCache.set(cacheKey, {
-      etag: etag.trim(),
-      ...(headSha !== undefined ? { headSha } : {}),
-      isFirstParty,
-    });
-  }
-
-  if (!isFirstParty) return { status: 'fork' };
-  return { status: 'ok', ...(headSha !== undefined ? { headSha } : {}) };
-}
-
-function hasCachedManifestForPrAndSha(userDataDir: string, pr: number, commitSha: string): boolean {
-  try {
-    const manifest = readBundleManifestSync(prPreviewBundleDir(userDataDir, commitSha));
-    return manifest !== null && manifest.pr === pr && manifest.commitSha === commitSha;
-  } catch {
-    return false;
-  }
-}
-
 export async function checkPrPreviewUpdate(deps: PrPreviewServiceDeps = {}): Promise<PrPreviewState> {
-  const initialState = getPrPreviewState(deps);
-  const active = initialState.active;
-  if (!initialState.available || active === null) {
-    return initialState;
-  }
+  const initial = getPrPreviewState(deps);
+  const active = initial.active;
+  if (!initial.available || active === null) return initial;
 
   const userDataDir = deps.userDataDir ?? app.getPath('userData');
   const inflightKey = `${userDataDir}:${active.pr}:${active.commitSha}`;
   const existing = inFlightUpdateChecks.get(inflightKey);
-  if (existing !== undefined) {
-    return existing;
-  }
+  if (existing !== undefined) return existing;
 
   const task = (async (): Promise<PrPreviewState> => {
     const fetchImpl = deps.fetchImpl ?? fetch;
@@ -861,105 +596,61 @@ export async function checkPrPreviewUpdate(deps: PrPreviewServiceDeps = {}): Pro
 
     try {
       const persisted = readPersistedPrPreviewState(userDataDir);
-      const previousUpdate = normalizeActivePrPreviewUpdate(active, persisted.update);
-      const pullCheck = await resolvePullHeadShaWithEtag(
-        userDataDir,
-        active.pr,
-        fetchImpl,
-        controller.signal,
-      );
+      const previous = normalizeActivePrPreviewUpdate(active, persisted.update);
+      const resolved = await resolvePullRequestMetadata(active.pr, fetchImpl, controller.signal, `${userDataDir}:${active.pr}`);
+      let next: PrPreviewUpdateInfo | null = previous;
 
-      let nextUpdate: PrPreviewUpdateInfo | null = previousUpdate;
-      const nowIso = new Date().toISOString();
-
-      if (pullCheck.status === 'fork') {
-        nextUpdate = null;
-      } else if (pullCheck.status === 'ok' && pullCheck.headSha !== undefined) {
-        const latestSha = pullCheck.headSha;
-        if (latestSha === active.commitSha) {
-          nextUpdate = null;
-        } else {
-          let phase: PrPreviewUpdatePhase = 'pending';
-          if (
-            (previousUpdate?.latestCommitSha === latestSha && previousUpdate.phase === 'ready') ||
-            hasCachedManifestForPrAndSha(userDataDir, active.pr, latestSha)
-          ) {
-            phase = 'ready';
-          } else {
-            const headProbe = await probePkgPrNewHead(latestSha, fetchImpl, controller.signal);
-            if (headProbe.status === 'ready') {
-              phase = 'ready';
-            }
+      if (!resolved.ok) {
+        if (resolved.result.status === 'error' && resolved.result.code === 'fork-not-allowed') {
+          next = null;
+        } else if (previous?.phase === 'pending') {
+          if ((await probePkgPrNewHead(previous.latestCommitSha, fetchImpl, controller.signal)).status === 'ready') {
+            next = { ...previous, phase: 'ready' };
           }
-          nextUpdate = {
-            pr: active.pr,
-            currentCommitSha: active.commitSha,
-            latestCommitSha: latestSha,
-            latestShortSha: latestSha.slice(0, 7),
-            phase,
-            checkedAt: nowIso,
-          };
+        }
+      } else if (resolved.pull.headSha !== undefined) {
+        const latestSha = resolved.pull.headSha;
+        if (latestSha === active.commitSha) {
+          next = null;
+        } else {
+          const cached = readBundleManifestSync(prPreviewBundleDir(userDataDir, latestSha));
+          let phase: PrPreviewUpdatePhase =
+            (previous?.latestCommitSha === latestSha && previous.phase === 'ready') ||
+            (cached !== null && cached.pr === active.pr)
+              ? 'ready'
+              : 'pending';
+          if (phase === 'pending' && (await probePkgPrNewHead(latestSha, fetchImpl, controller.signal)).status === 'ready') {
+            phase = 'ready';
+          }
+          next = { latestCommitSha: latestSha, latestShortSha: latestSha.slice(0, 7), phase };
+        }
+      } else if (previous?.phase === 'pending') {
+        if ((await probePkgPrNewHead(previous.latestCommitSha, fetchImpl, controller.signal)).status === 'ready') {
+          next = { ...previous, phase: 'ready' };
         }
       } else {
-        if (previousUpdate !== null && previousUpdate.phase === 'pending') {
-          const headProbe = await probePkgPrNewHead(
-            previousUpdate.latestCommitSha,
-            fetchImpl,
-            controller.signal,
-          );
-          if (headProbe.status === 'ready') {
-            nextUpdate = {
-              ...previousUpdate,
-              phase: 'ready',
-              checkedAt: nowIso,
-            };
-          }
-        } else {
-          const cursorProbe = await probePkgPrNewHead(
-            String(active.pr),
-            fetchImpl,
-            controller.signal,
-          );
-          if (
-            cursorProbe.status === 'ready' &&
-            cursorProbe.commitSha !== null &&
-            cursorProbe.commitSha !== active.commitSha
-          ) {
-            nextUpdate = {
-              pr: active.pr,
-              currentCommitSha: active.commitSha,
-              latestCommitSha: cursorProbe.commitSha,
-              latestShortSha: cursorProbe.commitSha.slice(0, 7),
-              phase: 'ready',
-              checkedAt: nowIso,
-            };
-          }
+        const cursor = await probePkgPrNewHead(String(active.pr), fetchImpl, controller.signal);
+        if (cursor.status === 'ready' && cursor.commitSha !== null && cursor.commitSha !== active.commitSha) {
+          next = { latestCommitSha: cursor.commitSha, latestShortSha: cursor.commitSha.slice(0, 7), phase: 'ready' };
         }
       }
 
       const latestPersisted = readPersistedPrPreviewState(userDataDir);
       const currentActive = getPrPreviewRuntimeContext()?.active ?? latestPersisted.active;
+      const currentUpdate = normalizeActivePrPreviewUpdate(currentActive, latestPersisted.update);
       if (
-        currentActive !== null &&
-        currentActive.pr === active.pr &&
+        currentActive?.pr === active.pr &&
         currentActive.commitSha === active.commitSha &&
-        !arePrPreviewUpdatesEquivalent(
-          normalizeActivePrPreviewUpdate(currentActive, latestPersisted.update),
-          nextUpdate,
-        )
+        (currentUpdate?.latestCommitSha !== next?.latestCommitSha || currentUpdate?.phase !== next?.phase)
       ) {
-        const nextPersisted = { ...latestPersisted };
-        if (nextUpdate === null) {
-          delete nextPersisted.update;
-        } else {
-          nextPersisted.update = nextUpdate;
-        }
-        writePersistedPrPreviewState(userDataDir, nextPersisted);
+        const updatedPersisted = { ...latestPersisted };
+        if (next === null) delete updatedPersisted.update;
+        else updatedPersisted.update = next;
+        writePersistedPrPreviewState(userDataDir, updatedPersisted);
         const updatedState = getPrPreviewState(deps);
-        emitStateChanged(updatedState, deps.onStateChanged);
+        deps.onStateChanged?.(updatedState);
         return updatedState;
       }
-
       return getPrPreviewState(deps);
     } finally {
       clearTimeout(timer);
@@ -970,9 +661,7 @@ export async function checkPrPreviewUpdate(deps: PrPreviewServiceDeps = {}): Pro
   try {
     return await task;
   } finally {
-    if (inFlightUpdateChecks.get(inflightKey) === task) {
-      inFlightUpdateChecks.delete(inflightKey);
-    }
+    if (inFlightUpdateChecks.get(inflightKey) === task) inFlightUpdateChecks.delete(inflightKey);
   }
 }
 
@@ -984,44 +673,31 @@ export function stopPrPreviewUpdateMonitor(): void {
 export function startPrPreviewUpdateMonitor(options: PrPreviewUpdateMonitorOptions = {}): () => void {
   stopPrPreviewUpdateMonitor();
   const initial = getPrPreviewState(options);
-  if (!initial.available || initial.active === null) {
-    return () => {};
-  }
+  if (!initial.available || initial.active === null) return () => {};
 
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const initialDelay = options.initialDelayMs ?? INITIAL_UPDATE_CHECK_DELAY_MS;
-  const pendingInterval = options.pendingIntervalMs ?? PENDING_UPDATE_POLL_MS;
-  const idleInterval = options.idleIntervalMs ?? IDLE_UPDATE_POLL_MS;
-
-  const scheduleNext = (delayMs: number): void => {
+  const schedule = (delayMs: number): void => {
     if (stopped) return;
     timer = setTimeout(() => {
-      void (async () => {
-        if (stopped) return;
-        let state: PrPreviewState;
-        try {
-          state = await checkPrPreviewUpdate(options);
-        } catch {
-          state = getPrPreviewState(options);
-        }
-        if (stopped || !state.available || state.active === null) return;
-        const nextDelay = state.update?.phase === 'pending' ? pendingInterval : idleInterval;
-        scheduleNext(nextDelay);
-      })();
+      void checkPrPreviewUpdate(options)
+        .catch(() => getPrPreviewState(options))
+        .then((state) => {
+          if (stopped || !state.available || state.active === null) return;
+          schedule(
+            state.update?.phase === 'pending'
+              ? (options.pendingIntervalMs ?? PENDING_UPDATE_POLL_MS)
+              : (options.idleIntervalMs ?? IDLE_UPDATE_POLL_MS),
+          );
+        });
     }, delayMs);
     timer.unref?.();
   };
 
-  scheduleNext(initialDelay);
-
+  schedule(options.initialDelayMs ?? INITIAL_UPDATE_CHECK_DELAY_MS);
   const stop = (): void => {
-    if (stopped) return;
     stopped = true;
-    if (timer !== undefined) {
-      clearTimeout(timer);
-      timer = undefined;
-    }
+    if (timer !== undefined) clearTimeout(timer);
   };
   stopActiveUpdateMonitor = stop;
   return stop;

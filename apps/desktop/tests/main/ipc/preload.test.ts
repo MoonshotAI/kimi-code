@@ -1211,12 +1211,9 @@ describe('kimiDesktop preload bridge', () => {
       },
       lastRollback: null,
       update: {
-        pr: 42,
-        currentCommitSha: 'a'.repeat(40),
         latestCommitSha: 'b'.repeat(40),
         latestShortSha: 'bbbbbbb',
         phase: 'ready',
-        checkedAt: '2026-12-20T00:02:00Z',
       },
     });
     listeners.get('kimi:pr-preview-state')?.({}, { available: 'bad' });

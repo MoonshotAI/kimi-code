@@ -178,15 +178,17 @@ const hasSavedTestOverrides = computed(
   () => Object.keys(runtimeEnv.overrides.value).length > 0 && runtimeEnv.loadError.value === null,
 );
 
-const activeUpdate = computed(() => {
-  const activePr = prPreview.active.value;
-  const upd = prPreview.update.value;
-  if (activePr === null || upd === null) return null;
-  if (upd.pr !== activePr.pr || upd.currentCommitSha !== activePr.commitSha) return null;
-  return upd;
-});
+const activeUpdate = computed(() => (prPreview.active.value === null ? null : prPreview.update.value));
+const updatingInBackground = computed(() => prPreview.busy.value && !prPreview.modalOpen.value);
 
 const prStatusBadge = computed(() => {
+  if (updatingInBackground.value) {
+    const prog = prPreview.progress.value;
+    if (prog?.phase === 'downloading' && prog.totalBytes !== undefined && prog.totalBytes > 0) {
+      return `${Math.min(100, Math.round(((prog.downloadedBytes ?? 0) / prog.totalBytes) * 100))}%`;
+    }
+    return t('settings.prPreviewPillUpdating');
+  }
   if (activeUpdate.value?.phase === 'ready') return t('settings.prPreviewPillUpdateReady');
   if (activeUpdate.value?.phase === 'pending') return t('settings.prPreviewPillOutdated');
   return '';
@@ -243,11 +245,14 @@ function openPrPreviewModal(): void {
   prPreview.openModal();
 }
 
-function onUpdateActivePrPreview(): void {
+async function onUpdateActivePrPreview(): Promise<void> {
   const active = prPreview.active.value;
-  if (active === null) return;
+  if (active === null || prPreview.busy.value) return;
   closeMenu();
-  prPreview.openModal(String(active.pr), { autoStart: true });
+  const result = await prPreview.start(String(active.pr));
+  if (result.status === 'error') {
+    await showResult(t('settings.prPreviewTitle'), result.message);
+  }
 }
 
 function openEnvModal(): void {
@@ -370,7 +375,7 @@ watch(
   >
     <Tooltip :text="pillTooltip">
       <button class="dbg-pill" type="button" :aria-label="pillLabel" @click="toggleMenu">
-        <Spinner v-if="checking" size="xs" />
+        <Spinner v-if="checking || updatingInBackground" size="xs" />
         <Icon
           v-else-if="prPreview.active.value !== null && activeUpdate?.phase === 'ready'"
           class="dbg-pill-icon"
@@ -467,6 +472,7 @@ watch(
         <MenuItem
           v-if="activeUpdate?.phase === 'ready' && prPreview.active.value !== null"
           role="menuitem"
+          :disabled="prPreview.busy.value"
           @click="onUpdateActivePrPreview"
         >
           <Icon class="dbg-update-icon" name="download" size="sm" />
