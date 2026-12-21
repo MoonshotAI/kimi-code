@@ -86,7 +86,7 @@ export function useSkillDetails(options: {
 
   const menuItems = computed(() =>
     skill.value.source === 'custom' && skill.value.path !== undefined
-      ? [{ key: 'delete', label: t('plugins.delete'), icon: 'trash' as const, danger: true }]
+      ? [{ key: 'delete', label: t('plugins.skills.delete'), icon: 'trash' as const, danger: true }]
       : [],
   );
 

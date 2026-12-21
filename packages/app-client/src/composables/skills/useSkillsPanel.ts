@@ -1,6 +1,7 @@
 import { computed } from 'vue';
 import { useKimiI18n } from '@moonshot-ai/app-i18n';
 import type { AppSkillEntry } from '@moonshot-ai/app-core/api';
+import type { IconName } from '@moonshot-ai/app-ui/icons';
 import { itemProjectLabel, matchesItemQuery } from '../plugins/itemUtils';
 
 export interface SkillsPanelGroups {
@@ -19,7 +20,7 @@ export interface SkillsPanelSection {
 export interface SkillsPanelMenuItem {
   key: string;
   label: string;
-  icon?: 'info' | 'trash';
+  icon?: IconName;
   danger?: boolean;
   separatorBefore?: boolean;
 }
@@ -75,7 +76,7 @@ export function useSkillsPanel(options: {
       { key: 'details', label: t('plugins.viewDetails'), icon: 'info' },
     ];
     if (entry.source === 'custom' && entry.path !== undefined) {
-      items.push({ key: 'delete', label: t('plugins.delete'), icon: 'trash', danger: true, separatorBefore: true });
+      items.push({ key: 'delete', label: t('plugins.skills.delete'), icon: 'trash', danger: true, separatorBefore: true });
     }
     if (entry.source === 'plugin' && entry.plugin !== undefined && options.canManagePlugin()?.(entry) !== false) {
       items.push({ key: 'manage-plugin', label: t('plugins.skills.managePlugin'), icon: 'plugin' });

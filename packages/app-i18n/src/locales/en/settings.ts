@@ -138,7 +138,7 @@ export default {
     webbridgeStopProcessesConfirmTitle: 'Stop processes and update',
     webbridgeStopProcessesConfirmMessage: '{name} processes are still running. Stop them to update. The service will be briefly unavailable, and ongoing browser tasks may be interrupted',
     webbridgeStopProcessesConfirmAction: 'Stop and update',
-    removeConfirmMessage: 'Uninstalling {name} deletes its local files along with its bundled skills and MCP servers. You can reinstall it later.',
+    removeConfirmMessage: 'Uninstalling {name} deletes its local files and bundled skills and MCP servers',
     enabled: 'Enabled',
     homepage: 'Homepage',
     mcp: 'MCP',

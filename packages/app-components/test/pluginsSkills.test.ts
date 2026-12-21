@@ -437,7 +437,7 @@ describe('PluginsView skills tab', () => {
       return [...row.querySelectorAll<HTMLElement>('.ext-row-menu__menu .ui-menu-item')];
     };
 
-    expect((await openMenu('global-notes')).map((item) => item.textContent?.trim())).toEqual(['查看详情', '删除']);
+    expect((await openMenu('global-notes')).map((item) => item.textContent?.trim())).toEqual(['查看详情', '删除技能']);
     await closeMenu();
 
     expect(rowByTitle('write-goal').querySelector('.ext-row-menu')).toBeNull();
@@ -548,7 +548,7 @@ describe('PluginsView skills tab', () => {
     host.querySelector<HTMLButtonElement>('.skill-details .ext-row-menu .ui-icon-button')!.click();
     await settle();
     [...host.querySelectorAll<HTMLButtonElement>('.skill-details .ext-row-menu__menu [role="menuitem"]')]
-      .find((item) => item.textContent?.trim() === '删除')!
+      .find((item) => item.textContent?.trim() === '删除技能')!
       .click();
     await settle();
     expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('global-notes');
@@ -577,14 +577,14 @@ describe('PluginsView skills tab', () => {
 
     rowByTitle('acme-helper').querySelector<HTMLButtonElement>('[aria-label="更多操作"]')!.click();
     await settle();
-    expect([...document.body.querySelectorAll<HTMLElement>('.ext-row-menu__menu [role="menuitem"]')].map((item) => item.textContent?.trim())).not.toContain('删除');
+    expect([...document.body.querySelectorAll<HTMLElement>('.ext-row-menu__menu [role="menuitem"]')].map((item) => item.textContent?.trim())).not.toContain('删除技能');
     document.body.click();
     await settle();
 
     rowByTitle('global-notes').querySelector<HTMLButtonElement>('[aria-label="更多操作"]')!.click();
     await settle();
     const deleteItem = [...document.body.querySelectorAll<HTMLButtonElement>('.ext-row-menu__menu [role="menuitem"]')]
-      .find((item) => item.textContent?.trim() === '删除')!;
+      .find((item) => item.textContent?.trim() === '删除技能')!;
     expect(deleteItem).toBeDefined();
     deleteItem.click();
     await settle();
@@ -601,7 +601,7 @@ describe('PluginsView skills tab', () => {
     rowByTitle('global-notes').querySelector<HTMLButtonElement>('[aria-label="更多操作"]')!.click();
     await settle();
     [...document.body.querySelectorAll<HTMLButtonElement>('.ext-row-menu__menu [role="menuitem"]')]
-      .find((item) => item.textContent?.trim() === '删除')!
+      .find((item) => item.textContent?.trim() === '删除技能')!
       .click();
     await settle();
     [...document.body.querySelectorAll<HTMLElement>('[role="dialog"] button')]
@@ -629,7 +629,7 @@ describe('PluginsView skills tab', () => {
     rowByTitle('global-notes').querySelector<HTMLButtonElement>('[aria-label="更多操作"]')!.click();
     await settle();
     [...document.body.querySelectorAll<HTMLButtonElement>('.ext-row-menu__menu [role="menuitem"]')]
-      .find((item) => item.textContent?.trim() === '删除')!
+      .find((item) => item.textContent?.trim() === '删除技能')!
       .click();
     await settle();
     [...document.body.querySelectorAll<HTMLElement>('[role="dialog"] button')]

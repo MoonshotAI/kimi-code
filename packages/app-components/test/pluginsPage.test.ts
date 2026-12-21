@@ -1509,7 +1509,7 @@ describe('PluginsView', () => {
       await settle();
 
       expect(trigger.getAttribute('aria-expanded')).toBe('true');
-      expect(host.querySelectorAll('.ext-item .plugin-actions__menu .ui-menu-item').length).toBe(3);
+      expect(host.querySelectorAll('.ext-item .plugin-actions__menu .ui-menu-item').length).toBe(2);
       const docMouseDown = addDocumentListener.mock.calls.findLast(([type]) => type === 'mousedown')?.[1];
       const docKeyDown = addDocumentListener.mock.calls.findLast(([type]) => type === 'keydown')?.[1];
       const winResize = addWindowListener.mock.calls.findLast(([type]) => type === 'resize')?.[1];
@@ -1648,11 +1648,6 @@ describe('PluginsView', () => {
     expect(document.activeElement).toBe(item);
 
     item.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
-    const checkItem = host.querySelectorAll<HTMLButtonElement>('.plugin-actions__menu .ui-menu-item')[1]!;
-    expect(document.activeElement).toBe(checkItem);
-    expect(checkItem.textContent).toContain('检查更新');
-    expect(checkItem.querySelector('svg')).not.toBeNull();
-    checkItem.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
     const removeItem = [...host.querySelectorAll<HTMLButtonElement>('.plugin-actions__menu .ui-menu-item')].at(-1)!;
     expect(document.activeElement).toBe(removeItem);
     expect(removeItem.textContent).toContain('卸载');
@@ -3506,10 +3501,10 @@ describe('PluginsView', () => {
         host.querySelector<HTMLButtonElement>('.ext-item [aria-label="更多操作"]')!.click();
         await settle();
         const menuItems = [...host.querySelectorAll<HTMLButtonElement>('.plugin-actions__menu .ui-menu-item')];
-        expect(menuItems.map((item) => item.textContent?.trim())).toEqual(['查看详情', '检查更新', '卸载插件']);
+        expect(menuItems.map((item) => item.textContent?.trim())).toEqual(['查看详情', '卸载插件']);
         menuItems.at(-1)!.click();
         await settle();
-        expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('卸载 team-kit 将删除其本地文件及自带的技能与 MCP，之后可以重新安装。');
+        expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('卸载 team-kit 将删除其本地文件及自带的技能与 MCP。');
         document.body.querySelector<HTMLButtonElement>('.confirm-dialog__confirm')!.click();
         await settle();
       },

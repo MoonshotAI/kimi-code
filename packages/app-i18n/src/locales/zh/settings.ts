@@ -138,7 +138,7 @@ export default {
     webbridgeStopProcessesConfirmTitle: '停止进程并更新',
     webbridgeStopProcessesConfirmMessage: '{name} 的相关进程仍在运行。更新前需停止这些进程，期间服务短暂不可用，正在进行的浏览器任务可能中断',
     webbridgeStopProcessesConfirmAction: '停止并更新',
-    removeConfirmMessage: '卸载 {name} 将删除其本地文件及自带的技能与 MCP，之后可以重新安装。',
+    removeConfirmMessage: '卸载 {name} 将删除其本地文件及自带的技能与 MCP。',
     enabled: '启用',
     homepage: '主页',
     mcp: 'MCP',

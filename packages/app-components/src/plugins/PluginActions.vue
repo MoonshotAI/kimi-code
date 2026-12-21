@@ -24,7 +24,6 @@ import {
   pluginUnsupportedTooltip,
   usePluginInstallFlow,
 } from '@moonshot-ai/app-client/composables';
-import { toast } from '@moonshot-ai/app-client/client';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import ConfirmDialog from '../dialogs/ConfirmDialog.vue';
 import EnableSwitch from './EnableSwitch.vue';
@@ -43,7 +42,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{ installed: [row: PluginViewModel]; details: [] }>();
 const { t } = useI18n();
 const plugins = usePlugins();
-const { state, rows, remove, setEnabled, refresh, busyKey } = plugins;
+const { state, remove, setEnabled, busyKey } = plugins;
 const { authorizePlugin } = useMcpAuthorization();
 const membership = useCodeMembership();
 
@@ -145,30 +144,6 @@ const removeConfirmOpen = ref(false);
 function viewDetails(): void {
   close();
   emit('details');
-}
-
-const checkingUpdates = ref(false);
-
-async function checkUpdates(): Promise<void> {
-  close();
-  restoreFocus();
-  if (checkingUpdates.value) return;
-  checkingUpdates.value = true;
-  try {
-    await refresh(true);
-    const current = rows.value.find((item) => item.id === props.row.id);
-    const version = current?.updateAvailable ? current.catalogEntry?.version : undefined;
-    toast({
-      layout: 'bar',
-      mode: 'replace',
-      title: version !== undefined
-        ? t('plugins.updateAvailableToast', { version })
-        : t('plugins.noUpdateAvailableToast'),
-      duration: 3_000,
-    });
-  } finally {
-    checkingUpdates.value = false;
-  }
 }
 
 async function onToggle(enabled: boolean): Promise<void> {
@@ -393,10 +368,6 @@ async function removePlugin(): Promise<void> {
           <MenuItem v-if="surface !== 'detail'" :disabled="rowBusy" @click="viewDetails">
             <Icon name="info" size="sm" />
             {{ t('plugins.viewDetails') }}
-          </MenuItem>
-          <MenuItem v-if="surface !== 'detail'" :disabled="rowBusy || checkingUpdates" @click="checkUpdates">
-            <Icon name="refresh" size="sm" />
-            {{ t('plugins.checkUpdates') }}
           </MenuItem>
           <MenuItem v-if="surface !== 'detail'" separator />
           <MenuItem danger :disabled="rowBusy || managed" @click="requestRemove">
