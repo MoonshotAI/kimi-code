@@ -95,4 +95,13 @@ describe("CellBuffer", () => {
 
 		assert.strictEqual(buffer.rowText(0), " ".repeat(WIDTH));
 	});
+
+	it("clears OSC 8 hyperlinks on cells where wide graphemes are blanked by clip edges", () => {
+		const { buffer, write } = createBuffer();
+		const linked = "\x1b]8;;https://example.com\x07世界\x1b]8;;\x07";
+		// Clip cuts left half of "世" (col 0..1) at clipStart=1 and right half of "界" (col 2..3) at clipEnd=3.
+		write(linked, 0, 1, 3);
+		assert.strictEqual(buffer.rowText(0), " ".repeat(WIDTH));
+		assert.deepStrictEqual(buffer.links, new Array(WIDTH).fill(""));
+	});
 });

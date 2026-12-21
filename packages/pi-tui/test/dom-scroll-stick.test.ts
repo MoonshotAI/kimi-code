@@ -200,4 +200,98 @@ describe("ScrollView stickToBottom, isAtBottom, scrollToBottom(), and scroll eve
 		render();
 		assert.strictEqual(count, 2);
 	});
+
+	it("treats same-value scrollTop/scrollLeft writebacks as pure no-ops without cancelling stickToBottom or scrollToBottom()", () => {
+		const { document, render } = createHarness(16, 3);
+		const view = new ScrollView();
+		Object.assign(view.style, { flexGrow: 1, flexBasis: 0, scrollbarWidth: "none" });
+		view.stickToBottom = true;
+		for (let index = 0; index < 6; index++) {
+			view.append(new TextBlock(`line ${index}`));
+		}
+		document.root.append(view);
+		render();
+		assert.strictEqual(view.scrollTop, 3);
+		assert.strictEqual(view.isAtBottom, true);
+
+		// Dirtying via append, then writing back current scrollTop must NOT cancel bottom-following.
+		view.append(new TextBlock("line 6"));
+		view.scrollTop = view.scrollTop;
+		view.scrollLeft = view.scrollLeft;
+		render();
+		assert.strictEqual(view.scrollTop, 4);
+		assert.strictEqual(view.isAtBottom, true);
+
+		// Detaching upward, appending, calling scrollToBottom(), then writing back current scrollTop must NOT discard scrollToBottom().
+		view.scrollTop = 1;
+		render();
+		assert.strictEqual(view.isAtBottom, false);
+		view.append(new TextBlock("line 7"));
+		view.scrollToBottom();
+		view.scrollTop = view.scrollTop;
+		render();
+		assert.strictEqual(view.scrollTop, 5);
+		assert.strictEqual(view.isAtBottom, true);
+	});
+
+	it("clamps scrollTop and scrollLeft before firing scroll on a clean view so listeners observe painted offsets", () => {
+		const { document, render } = createHarness(10, 3);
+		const view = new ScrollView();
+		Object.assign(view.style, { flexGrow: 1, flexBasis: 0, overflowX: "auto", scrollbarWidth: "none" });
+		for (let index = 0; index < 6; index++) {
+			const line = new TextBlock(`0123456789abcdef-${index}`);
+			line.style.width = 18;
+			view.append(line);
+		}
+		document.root.append(view);
+		render();
+
+		const observed: string[] = [];
+		view.addEventListener("scroll", (event) => {
+			const target = event.currentTarget;
+			observed.push(`${target.scrollLeft},${target.scrollTop},${target.isAtBottom}`);
+		});
+
+		view.scrollTop = 99;
+		assert.strictEqual(view.scrollTop, 3);
+		assert.deepStrictEqual(observed, ["0,3,true"]);
+		render();
+		assert.strictEqual(view.scrollTop, 3);
+		assert.deepStrictEqual(observed, ["0,3,true"]);
+
+		view.scrollLeft = 99;
+		assert.strictEqual(view.scrollLeft, 8);
+		assert.deepStrictEqual(observed, ["0,3,true", "8,3,true"]);
+		render();
+		assert.strictEqual(view.scrollLeft, 8);
+		assert.deepStrictEqual(observed, ["0,3,true", "8,3,true"]);
+	});
+
+	it("does not silently re-arm bottom-following when content shrinks up to a detached scrollTop", () => {
+		const { document, render } = createHarness(16, 3);
+		const view = new ScrollView();
+		Object.assign(view.style, { flexGrow: 1, flexBasis: 0, scrollbarWidth: "none" });
+		view.stickToBottom = true;
+		const rows = Array.from({ length: 8 }, (_, index) => new TextBlock(`row ${index}`));
+		view.append(...rows);
+		document.root.append(view);
+		render();
+		assert.strictEqual(view.scrollTop, 5);
+
+		// User scrolls up to detach from bottom.
+		view.scrollTop = 2;
+		render();
+		assert.strictEqual(view.isAtBottom, false);
+
+		// Collapsing content so maxScrollTop becomes 2 (<= current scrollTop 2) clamps without re-arming bottom-following.
+		for (let index = 5; index < 8; index++) rows[index]!.remove();
+		render();
+		assert.strictEqual(view.scrollTop, 2);
+
+		// Appending new lines must stay at scrollTop = 2 rather than auto-tailing again.
+		view.append(new TextBlock("tail a"), new TextBlock("tail b"));
+		render();
+		assert.strictEqual(view.scrollTop, 2);
+		assert.strictEqual(view.isAtBottom, false);
+	});
 });

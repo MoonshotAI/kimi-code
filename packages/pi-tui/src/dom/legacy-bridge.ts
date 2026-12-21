@@ -280,8 +280,14 @@ function setChildren(box: Box, nodes: readonly BridgeNode[]): void {
 
 function reparent(element: Element, parent: Box | null): void {
 	if (element[layoutSymbol].parent === parent) return;
-	detach(element);
-	if (parent) insertChild(parent, element, parent[layoutSymbol].children.length);
+	if (!parent) {
+		detach(element);
+		return;
+	}
+	const oldRoot = element.parent ? rootOf(element) : undefined;
+	detach(element, false);
+	insertChild(parent, element, parent[layoutSymbol].children.length);
+	if (oldRoot) leaveTopLayerIfRemoved(oldRoot);
 }
 
 class ScrollLayoutBox implements LayoutBox {

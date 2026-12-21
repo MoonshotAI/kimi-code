@@ -5,12 +5,14 @@ import { DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-elemen
 import { CellBuffer } from "../src/dom/cell-buffer.ts";
 import { Dialog } from "../src/dom/dialog.ts";
 import { paintDocument, TuiDocument } from "../src/dom/document.ts";
-import { Box, type Element } from "../src/dom/element.ts";
+import { Box, type Element, ScrollView } from "../src/dom/element.ts";
 import { layoutDocument } from "../src/dom/layout.ts";
 import { DocumentPointer, hitTest, type PointerInput } from "../src/dom/pointer.ts";
 import { Popover } from "../src/dom/popover.ts";
-import { Span, TextBlock } from "../src/dom/text.ts";
+import { SplitPane } from "../src/dom/split-pane.ts";
+import { moveTextWhileLayingOut, Span, TextBlock } from "../src/dom/text.ts";
 import { Input } from "../src/dom/text-control.ts";
+import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
 import { TestTui } from "./test-tui.ts";
 
 function createHarness(columns = 30, rows = 10) {
@@ -366,8 +368,184 @@ describe("DOM pointer capture and inline Span hit-testing", () => {
 
 			assert.strictEqual(handle.hasPointerCapture(), false);
 			assert.deepStrictEqual(log, ["lost:cap=false", "leave"]);
+
+			// A delayed release packet arriving after refocus (even after a move) must be swallowed instead of firing pointerup.
+			const target = new Box();
+			Object.assign(target.style, { width: 4, height: 2 });
+			root.append(target);
+			const targetLog: string[] = [];
+			target.addEventListener("pointerup", () => targetLog.push("target:up"));
+			target.addEventListener("click", () => targetLog.push("target:click"));
+			await tui.draw();
+
+			tui.terminal.sendInput("\x1b[I");
+			tui.terminal.sendInput(sgrMove(1, 2));
+			tui.terminal.sendInput(sgrRelease(1, 2));
+			await tui.draw();
+			assert.deepStrictEqual(targetLog, []);
+
+			// Subsequent normal click on target works as expected.
+			tui.terminal.sendInput(sgrPress(1, 2));
+			tui.terminal.sendInput(sgrRelease(1, 2));
+			await tui.draw();
+			assert.deepStrictEqual(targetLog, ["target:up", "target:click"]);
 		} finally {
 			tui.stop();
+		}
+	});
+
+	it("delivers lostpointercapture to a re-entrant capture holder before applying the outer capture transfer", () => {
+		const { document, pointer, render } = createHarness(20, 4);
+		const a = new Box();
+		const b = new Box();
+		const c = new Box();
+		for (const box of [a, b, c]) Object.assign(box.style, { width: 4, height: 1 });
+		document.root.append(a, b, c);
+		render();
+
+		const log: string[] = [];
+		a.addEventListener("pointerdown", () => a.setPointerCapture());
+		a.addEventListener("lostpointercapture", () => {
+			log.push(`a:lost:capA=${a.hasPointerCapture()}`);
+			c.setPointerCapture();
+			log.push(`a:reentered-c:capC=${c.hasPointerCapture()}`);
+		});
+		c.addEventListener("lostpointercapture", () => {
+			log.push(`c:lost:capC=${c.hasPointerCapture()}`);
+		});
+
+		pointer.handle(input("press", 1, 0), false);
+		assert.strictEqual(a.hasPointerCapture(), true);
+
+		b.setPointerCapture();
+		assert.strictEqual(a.hasPointerCapture(), false);
+		assert.strictEqual(c.hasPointerCapture(), false);
+		assert.strictEqual(b.hasPointerCapture(), true);
+		assert.deepStrictEqual(log, ["a:lost:capA=false", "a:reentered-c:capC=true", "c:lost:capC=false"]);
+	});
+
+	it("preserves pointer capture across synchronous same-document reparenting of Box and inline Span", () => {
+		const { document, pointer, render } = createHarness(20, 6);
+		const boxA = new Box();
+		const boxB = new Box();
+		Object.assign(boxA.style, { width: 8, height: 2 });
+		Object.assign(boxB.style, { width: 8, height: 2 });
+		const handle = new Box();
+		Object.assign(handle.style, { width: 4, height: 1 });
+		boxA.append(handle);
+		document.root.append(boxA, boxB);
+		render();
+
+		const log: string[] = [];
+		handle.addEventListener("pointerdown", () => {
+			handle.setPointerCapture();
+			boxB.append(handle);
+			log.push(`down:connected=${handle.isConnected}:cap=${handle.hasPointerCapture()}`);
+		});
+		handle.addEventListener("lostpointercapture", () => log.push("handle:lost"));
+		handle.addEventListener("pointerup", () => log.push("handle:up"));
+		handle.addEventListener("click", () => log.push("handle:click"));
+		boxB.addEventListener("click", (event) => {
+			if (event.target === boxB) log.push("boxB:stray-click");
+		});
+
+		pointer.handle(input("press", 1, 0), false);
+		render();
+		assert.strictEqual(handle.hasPointerCapture(), true);
+		pointer.handle(input("release", 1, 3), false);
+		assert.deepStrictEqual(log, ["down:connected=true:cap=true", "handle:up", "handle:lost", "handle:click"]);
+
+		// Inline Span reparented via moveTextWhileLayingOut also preserves active pointer capture.
+		const textA = new TextBlock();
+		const textB = new TextBlock();
+		const span = new Span("drag");
+		textA.append(span);
+		document.root.replaceChildren(textA, textB);
+		render();
+
+		const spanLog: string[] = [];
+		span.addEventListener("pointerdown", () => span.setPointerCapture());
+		span.addEventListener("lostpointercapture", () => spanLog.push("span:lost"));
+		span.addEventListener("click", () => spanLog.push("span:click"));
+
+		pointer.handle(input("press", 1, 0), false);
+		assert.strictEqual(span.hasPointerCapture(), true);
+		moveTextWhileLayingOut(textA, textB);
+		render();
+		assert.strictEqual(span.hasPointerCapture(), true);
+		assert.deepStrictEqual(spanLog, []);
+
+		pointer.handle(input("release", 1, 1), false);
+		assert.deepStrictEqual(spanLog, ["span:lost", "span:click"]);
+	});
+
+	it("does not hit or leak links/cursor on blanked half-cut wide CJK cells in SplitPane or ScrollView, while ellipsis still hits", () => {
+		setCapabilities({ images: null, trueColor: true, hyperlinks: true });
+		try {
+			const document = new TuiDocument({ requestRender: () => {} });
+			const pointer = new DocumentPointer(document);
+
+			// 1. SplitPane leading width 5, nowrap "你好" (cols 0..3) + linked Span("世界") (cols 4..7 -> "世" half-cut at col 4).
+			const split = new SplitPane();
+			split.sizedPane = "leading";
+			split.paneSize = 5;
+			split.style.height = 1;
+			const line = new TextBlock();
+			line.style.textWrap = "nowrap";
+			const link = new Span("世界");
+			link.href = "https://example.com";
+			line.append("你好", link);
+			split.leading.append(line);
+			split.trailing.append(new TextBlock("右"));
+
+			// 2. Horizontal ScrollView width 5 scrolled to scrollLeft = 1 and scrollLeft = 2.
+			const scroller = new ScrollView();
+			Object.assign(scroller.style, { width: 5, height: 1, overflowX: "auto", scrollbarWidth: "none" });
+			const scrollLine = new TextBlock();
+			Object.assign(scrollLine.style, { textWrap: "nowrap", width: 8 });
+			const scrollLink = new Span("世界");
+			scrollLink.href = "https://example.com/scroll";
+			scrollLine.append(scrollLink, "你好");
+			scroller.append(scrollLine);
+
+			// 3. Ellipsis width 5: "你好" + Span("世界") -> col 4 paints 1-cell "…" belonging to Span.
+			const ellipsed = new TextBlock();
+			Object.assign(ellipsed.style, { width: 5, textWrap: "nowrap", textOverflow: "ellipsis" });
+			const ellipsisLink = new Span("世界");
+			ellipsisLink.href = "https://example.com/ellipsis";
+			ellipsed.append("你好", ellipsisLink);
+
+			document.root.append(split, scroller, ellipsed);
+			const buffer = new CellBuffer(12, 4);
+			layoutDocument(document, 12, 4);
+			paintDocument(document, buffer);
+
+			// SplitPane col 4 is blanked space left of sash (col 5): no Span hit, default cursor, empty OSC 8 link!
+			assert.strictEqual(buffer.chars[4], " ");
+			assert.strictEqual(buffer.links[4], "");
+			assert.strictEqual(hitTest(document, 4, 0)?.element, line);
+			pointer.handle(input("move", 4, 0), false);
+			assert.strictEqual(pointer.cursorStyle(), "default");
+
+			// Horizontal ScrollView at scrollLeft = 1 cuts left half of "世" -> cell (0, 1) is blanked and must not hit scrollLink!
+			scroller.scrollLeft = 1;
+			const buf2 = new CellBuffer(12, 4);
+			layoutDocument(document, 12, 4);
+			paintDocument(document, buf2);
+			assert.strictEqual(buf2.chars[12 + 0], " ");
+			assert.strictEqual(buf2.links[12 + 0], "");
+			assert.strictEqual(hitTest(document, 0, 1)?.element, scrollLine);
+			// "界" at cells (1, 1) and (2, 1) is fully visible and hits scrollLink!
+			assert.strictEqual(hitTest(document, 1, 1)?.element, scrollLink);
+			assert.strictEqual(hitTest(document, 2, 1)?.element, scrollLink);
+
+			// Ellipsis at cell (4, 2) painted single-width "…" -> hits ellipsisLink with "pointer" cursor!
+			assert.strictEqual(buf2.chars[24 + 4], "…");
+			assert.strictEqual(hitTest(document, 4, 2)?.element, ellipsisLink);
+			pointer.handle(input("move", 4, 2), false);
+			assert.strictEqual(pointer.cursorStyle(), "pointer");
+		} finally {
+			resetCapabilitiesCache();
 		}
 	});
 });

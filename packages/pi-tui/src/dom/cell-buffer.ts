@@ -334,12 +334,18 @@ export class CellBuffer {
 		}
 
 		for (let column = start; column < end && line.chars[column - x] === CONTINUATION; column++) {
-			this.chars[row + column] = SPACE;
+			const cell = row + column;
+			this.chars[cell] = SPACE;
+			this.links[cell] = "";
 		}
 		if (end - x < line.width && line.chars[end - x] === CONTINUATION) {
 			let column = end - 1;
 			while (column > start && line.chars[column - x] === CONTINUATION) column--;
-			for (; column < end; column++) this.chars[row + column] = SPACE;
+			for (; column < end; column++) {
+				const cell = row + column;
+				this.chars[cell] = SPACE;
+				this.links[cell] = "";
+			}
 		}
 	}
 

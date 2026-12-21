@@ -160,15 +160,17 @@ function parseBooleanCapabilityOverride(value: string | undefined): boolean | un
 }
 
 /**
- * Whether the terminal accepts OSC 22 mouse pointer cursor shapes without corrupting output. Apple Terminal does not
- * implement OSC 22, and bare multiplexers (tmux / GNU screen) drop or mangle unwrapped OSC 22 sequences.
+ * Whether the terminal accepts CSS cursor names via OSC 22 without corrupting output. Apple Terminal lacks OSC 22,
+ * iTerm2 only accepts X11 cursor-font names and resets cursor rects on CSS names, and bare multiplexers drop or mangle it.
  */
 export function supportsPointerCursorShape(env: NodeJS.ProcessEnv = process.env): boolean {
 	const term = env["TERM"]?.toLowerCase() ?? "";
 	if (term === "dumb" || term === "linux" || term.startsWith("tmux") || term.startsWith("screen")) {
 		return false;
 	}
-	if (env["TERM_PROGRAM"]?.toLowerCase() === "apple_terminal") return false;
+	const termProgram = env["TERM_PROGRAM"]?.toLowerCase();
+	if (termProgram === "apple_terminal" || termProgram === "iterm.app") return false;
+	if (env["LC_TERMINAL"]?.toLowerCase() === "iterm2") return false;
 	if (Boolean(env["TMUX"]) || Boolean(env["STY"])) return false;
 	return true;
 }

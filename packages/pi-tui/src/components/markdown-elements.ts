@@ -12,7 +12,9 @@ import {
 	insertChild,
 	invalidateLayout,
 	layoutSymbol,
+	leaveTopLayerIfRemoved,
 	type PaintContext,
+	rootOf,
 } from "../dom/element.ts";
 import { intrinsicWidth, naturalHeight } from "../dom/layout.ts";
 import { moveTextWhileLayingOut, replaceTextWhileLayingOut, Span, TextBlock } from "../dom/text.ts";
@@ -129,19 +131,27 @@ export function setChildren(box: Box, children: readonly Element[]): void {
 	const current = box[layoutSymbol].children;
 	if (current.length === children.length && children.every((child, index) => current[index] === child)) return;
 	if (current.length === 0) {
-		for (const child of children) detach(child);
+		let oldRoots: Set<Element> | undefined;
+		for (const child of children) {
+			if (child.parent) (oldRoots ??= new Set()).add(rootOf(child));
+			detach(child, false);
+		}
 		appendChildren(box, children);
+		if (oldRoots) for (const oldRoot of oldRoots) leaveTopLayerIfRemoved(oldRoot);
 		return;
 	}
 	const kept = new Set(children);
 	for (const child of [...current]) {
 		if (!kept.has(child)) detach(child);
 	}
+	let oldRoots: Set<Element> | undefined;
 	for (const [index, child] of children.entries()) {
 		if (current[index] === child) continue;
-		detach(child);
+		if (child.parent) (oldRoots ??= new Set()).add(rootOf(child));
+		detach(child, false);
 		insertChild(box, child, index);
 	}
+	if (oldRoots) for (const oldRoot of oldRoots) leaveTopLayerIfRemoved(oldRoot);
 }
 
 /** Paints a line of ANSI text, made for the width it is laid out at, on each of its rows. Nothing in it is text. */

@@ -34,7 +34,7 @@ async function withTerminalEnv<T>(
 	overrides: Readonly<Record<string, string | undefined>>,
 	run: () => Promise<T> | T,
 ): Promise<T> {
-	const keys = ["TERM", "TERM_PROGRAM", "TMUX", "STY", ...Object.keys(overrides)];
+	const keys = ["TERM", "TERM_PROGRAM", "LC_TERMINAL", "TMUX", "STY", ...Object.keys(overrides)];
 	const saved = new Map<string, string | undefined>();
 	for (const key of keys) {
 		saved.set(key, process.env[key]);
@@ -54,17 +54,18 @@ async function withTerminalEnv<T>(
 }
 
 describe("style.cursor resolution and OSC 22 terminal pointer protocol", () => {
-	it("gates OSC 22 support across modern terminals, Apple_Terminal, dumb terminals, and multiplexers", () => {
+	it("gates OSC 22 support across modern terminals, Apple_Terminal, iTerm2, dumb terminals, and multiplexers", () => {
 		assert.strictEqual(supportsPointerCursorShape({ TERM: "xterm-256color", TERM_PROGRAM: "ghostty" }), true);
 		assert.strictEqual(supportsPointerCursorShape({ TERM: "xterm-kitty" }), true);
 		assert.strictEqual(supportsPointerCursorShape({ TERM: "xterm-256color", TERM_PROGRAM: "WezTerm" }), true);
-		assert.strictEqual(supportsPointerCursorShape({ TERM: "xterm-256color", TERM_PROGRAM: "iTerm.app" }), true);
 		assert.strictEqual(supportsPointerCursorShape({ TERM: "foot" }), true);
 		assert.strictEqual(supportsPointerCursorShape({ TERM: "alacritty" }), true);
 		assert.strictEqual(supportsPointerCursorShape({ TERM: "xterm-256color", TERM_PROGRAM: "vscode" }), true);
 
 		assert.strictEqual(supportsPointerCursorShape({ TERM: "dumb", TERM_PROGRAM: "ghostty" }), false);
 		assert.strictEqual(supportsPointerCursorShape({ TERM: "xterm-256color", TERM_PROGRAM: "Apple_Terminal" }), false);
+		assert.strictEqual(supportsPointerCursorShape({ TERM: "xterm-256color", TERM_PROGRAM: "iTerm.app" }), false);
+		assert.strictEqual(supportsPointerCursorShape({ TERM: "xterm-256color", LC_TERMINAL: "iTerm2" }), false);
 		assert.strictEqual(
 			supportsPointerCursorShape({ TERM: "xterm-256color", TERM_PROGRAM: "ghostty", TMUX: "/tmp/tmux-501/default,1,0" }),
 			false,
@@ -74,11 +75,19 @@ describe("style.cursor resolution and OSC 22 terminal pointer protocol", () => {
 		assert.strictEqual(supportsPointerCursorShape({ TERM: "xterm-256color", STY: "1234.pts-0" }), false);
 	});
 
-	it("emits nothing when gated off by Apple_Terminal, dumb TERM, or TMUX", async () => {
+	it("emits nothing when gated off by Apple_Terminal, iTerm2, dumb TERM, or TMUX", async () => {
 		for (const env of [
-			{ TERM: "dumb", TERM_PROGRAM: "ghostty", TMUX: undefined, STY: undefined },
-			{ TERM: "xterm-256color", TERM_PROGRAM: "Apple_Terminal", TMUX: undefined, STY: undefined },
-			{ TERM: "xterm-256color", TERM_PROGRAM: "ghostty", TMUX: "/tmp/tmux-501/default,1,0", STY: undefined },
+			{ TERM: "dumb", TERM_PROGRAM: "ghostty", LC_TERMINAL: undefined, TMUX: undefined, STY: undefined },
+			{ TERM: "xterm-256color", TERM_PROGRAM: "Apple_Terminal", LC_TERMINAL: undefined, TMUX: undefined, STY: undefined },
+			{ TERM: "xterm-256color", TERM_PROGRAM: "iTerm.app", LC_TERMINAL: undefined, TMUX: undefined, STY: undefined },
+			{ TERM: "xterm-256color", TERM_PROGRAM: undefined, LC_TERMINAL: "iTerm2", TMUX: undefined, STY: undefined },
+			{
+				TERM: "xterm-256color",
+				TERM_PROGRAM: "ghostty",
+				LC_TERMINAL: undefined,
+				TMUX: "/tmp/tmux-501/default,1,0",
+				STY: undefined,
+			},
 		]) {
 			await withTerminalEnv(env, async () => {
 				const tui = new TestTui(20, 4);
@@ -101,7 +110,7 @@ describe("style.cursor resolution and OSC 22 terminal pointer protocol", () => {
 
 	it("resolves explicit style.cursor, ancestor inheritance, Span.href default 'pointer', Input/TextArea default 'text', and scrollbar 'default' with deduplication", async () => {
 		await withTerminalEnv(
-			{ TERM: "xterm-256color", TERM_PROGRAM: "ghostty", TMUX: undefined, STY: undefined },
+			{ TERM: "xterm-256color", TERM_PROGRAM: "ghostty", LC_TERMINAL: undefined, TMUX: undefined, STY: undefined },
 			async () => {
 				const tui = new TestTui(30, 8);
 				const root = new Box();
@@ -192,7 +201,7 @@ describe("style.cursor resolution and OSC 22 terminal pointer protocol", () => {
 
 	it("locks cursor shape to the captured element during drag and reconciles after release or Escape", async () => {
 		await withTerminalEnv(
-			{ TERM: "xterm-256color", TERM_PROGRAM: "ghostty", TMUX: undefined, STY: undefined },
+			{ TERM: "xterm-256color", TERM_PROGRAM: "ghostty", LC_TERMINAL: undefined, TMUX: undefined, STY: undefined },
 			async () => {
 				const tui = new TestTui(24, 4);
 				const root = new Box();
@@ -241,7 +250,7 @@ describe("style.cursor resolution and OSC 22 terminal pointer protocol", () => {
 
 	it("resets OSC 22 to default on FOCUS_OUT (\\x1b[O), Dialog backdrop, stop(), and exit restore prefix", async () => {
 		await withTerminalEnv(
-			{ TERM: "xterm-256color", TERM_PROGRAM: "ghostty", TMUX: undefined, STY: undefined },
+			{ TERM: "xterm-256color", TERM_PROGRAM: "ghostty", LC_TERMINAL: undefined, TMUX: undefined, STY: undefined },
 			async () => {
 				const tui = new TestTui(24, 6);
 				const root = new Box();

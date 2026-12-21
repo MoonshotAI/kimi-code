@@ -12,6 +12,7 @@ import {
 	nearestTopLayerOf,
 	type PointerCaptureController,
 	type Rect,
+	rootOf,
 	ScrollView,
 	scrollMetricsSymbol,
 	scrollToSymbol,
@@ -105,7 +106,7 @@ function hitWithin(element: Element, rect: Rect, x: number, y: number): Element 
 	const placed = elementAt(element, rect, rect, rect, x, y);
 	let hit = placed?.element ?? element;
 	if (hit instanceof TextBlock && placed) {
-		hit = spanAtCell(hit, placed.rect, x, y) ?? hit;
+		hit = spanAtCell(hit, placed.rect, placed.clip, x, y) ?? hit;
 	}
 	let over = hit;
 	// A view draws its bars after all that is inside it, so the outermost thumb on the cell is on top.
@@ -241,7 +242,7 @@ export class DocumentPointer implements PointerCaptureController {
 
 	setCapture(element: Element): void {
 		if (this.buttonsDown === 0 || !element.isConnected || this.captured === element) return;
-		if (this.captured !== undefined) {
+		while (this.captured !== undefined && this.captured !== element) {
 			const previous = this.captured;
 			this.captured = undefined;
 			dispatchEvent(previous, new TuiEvent("lostpointercapture"), true);
@@ -269,7 +270,7 @@ export class DocumentPointer implements PointerCaptureController {
 	cancelCapture(): boolean {
 		const element = this.captured;
 		if (!element) return false;
-		this.abortedButton = this.pressed?.button;
+		this.abortedButton = this.pressed?.button ?? "left";
 		this.captured = undefined;
 		this.buttonsDown = 0;
 		this.endGesture();
@@ -280,7 +281,7 @@ export class DocumentPointer implements PointerCaptureController {
 
 	handleRemovedFromDocument(): void {
 		const element = this.captured;
-		if (!element || element.isConnected) return;
+		if (!element || rootOf(element) === this.document.root) return;
 		this.captured = undefined;
 		this.buttonsDown = 0;
 		this.endGesture();
@@ -299,7 +300,7 @@ export class DocumentPointer implements PointerCaptureController {
 		this.position = { x: input.x, y: input.y };
 		this.cancelledClick = false;
 		if (this.abortedButton !== undefined) {
-			if (input.type === "press" || input.type === "move") {
+			if (input.type === "press") {
 				this.abortedButton = undefined;
 			} else if (input.type === "drag") {
 				this.updateHover();
@@ -469,6 +470,7 @@ export class DocumentPointer implements PointerCaptureController {
 
 	/** Forgets the pointer when it leaves the terminal, and ends whatever it was doing. */
 	leave(): void {
+		const activeButton = this.pressed?.button ?? (this.captured || this.dragged ? "left" : undefined);
 		if (this.captured) {
 			const captured = this.captured;
 			this.captured = undefined;
@@ -476,7 +478,7 @@ export class DocumentPointer implements PointerCaptureController {
 		}
 		this.position = undefined;
 		this.buttonsDown = 0;
-		this.abortedButton = undefined;
+		this.abortedButton = activeButton ?? this.abortedButton;
 		this.endGesture();
 		this.updateHover();
 	}

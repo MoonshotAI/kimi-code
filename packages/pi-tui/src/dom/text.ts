@@ -355,13 +355,15 @@ function assertCanContain(container: TextBlock | Span, nodes: readonly InlineNod
 	}
 }
 
-function appendNodes(container: TextBlock | Span, nodes: readonly InlineNode[]): void {
+function appendNodes(container: TextBlock | Span, nodes: readonly InlineNode[]): Set<Element> | undefined {
 	const content = container[contentSymbol];
 	const list = content.nodes;
 	const wasEmpty = list.length === 0;
+	let oldRoots: Set<Element> | undefined;
 	for (const node of nodes) {
 		if (typeof node !== "string") {
-			removeSpan(node);
+			if (node.parent) (oldRoots ??= new Set()).add(rootOf(node));
+			removeSpan(node, false);
 			node[layoutSymbol].parent = container;
 			list.push(node);
 			childrenIfRead(container)?.push(node);
@@ -373,9 +375,10 @@ function appendNodes(container: TextBlock | Span, nodes: readonly InlineNode[]):
 	}
 	// Pushing leaves room for more children, which most blocks and spans never get: keep a copy without it.
 	if (wasEmpty && list.length > 0) content.nodes = list.slice();
+	return oldRoots;
 }
 
-function removeSpan(span: Span): void {
+function removeSpan(span: Span, notifyRemoved = true): void {
 	const parent = span.parent;
 	if (!(parent instanceof TextBlock || parent instanceof Span)) return;
 	const root = rootOf(parent);
@@ -385,7 +388,7 @@ function removeSpan(span: Span): void {
 	children?.splice(children.indexOf(span), 1);
 	span[layoutSymbol].parent = null;
 	relayoutText(parent);
-	leaveTopLayerIfRemoved(root);
+	if (notifyRemoved) leaveTopLayerIfRemoved(root);
 }
 
 function clearNodes(container: TextBlock | Span): boolean {
@@ -405,17 +408,19 @@ function clearNodes(container: TextBlock | Span): boolean {
 
 function append(container: TextBlock | Span, nodes: readonly InlineNode[]): void {
 	assertCanContain(container, nodes);
-	appendNodes(container, nodes);
+	const oldRoots = appendNodes(container, nodes);
 	relayoutText(container);
+	if (oldRoots) for (const oldRoot of oldRoots) leaveTopLayerIfRemoved(oldRoot);
 }
 
 function replaceChildren(container: TextBlock | Span, nodes: readonly InlineNode[]): void {
 	assertCanContain(container, nodes);
 	const root = rootOf(container);
 	const removedSpan = clearNodes(container);
-	appendNodes(container, nodes);
+	const oldRoots = appendNodes(container, nodes);
 	relayoutText(container);
-	if (removedSpan) leaveTopLayerIfRemoved(root);
+	if (oldRoots) for (const oldRoot of oldRoots) if (oldRoot !== root) leaveTopLayerIfRemoved(oldRoot);
+	if (removedSpan || oldRoots?.has(root)) leaveTopLayerIfRemoved(root);
 }
 
 /**
@@ -426,12 +431,14 @@ export function replaceTextWhileLayingOut(container: TextBlock | Span, nodes: re
 	assertCanContain(container, nodes);
 	const root = rootOf(container);
 	const removedSpan = clearNodes(container);
-	appendNodes(container, nodes);
+	const oldRoots = appendNodes(container, nodes);
 	const block = blockAround(container);
-	if (!block) return;
-	changed(block[contentSymbol]);
-	invalidateLayout(block);
-	if (removedSpan) leaveTopLayerIfRemoved(root);
+	if (block) {
+		changed(block[contentSymbol]);
+		invalidateLayout(block);
+	}
+	if (oldRoots) for (const oldRoot of oldRoots) if (oldRoot !== root) leaveTopLayerIfRemoved(oldRoot);
+	if (removedSpan || oldRoots?.has(root)) leaveTopLayerIfRemoved(root);
 }
 
 /** Moves the children of `from` into `to`, in place of its own, as replaceTextWhileLayingOut() replaces them. */
@@ -580,15 +587,21 @@ function deepestSpanAtOffset(nodes: readonly InlineNode[], offset: number): Span
 	return undefined;
 }
 
-/** The deepest visible Span painted at screen cell (x, y) inside `block` placed at `blockRect`, if any. */
-export function spanAtCell(block: TextBlock, blockRect: Rect, x: number, y: number): Span | undefined {
+/**
+ * The deepest visible Span painted at screen cell (x, y) inside `block` placed at `blockRect` and clipped to `clip`,
+ * ignoring wide graphemes whose half-cut cells `CellBuffer.writeLine` blanks at a clip edge.
+ */
+export function spanAtCell(block: TextBlock, blockRect: Rect, clip: Rect, x: number, y: number): Span | undefined {
 	const content = block[contentSymbol];
-	if (blockRect.width <= 0 || blockRect.height <= 0 || !hasVisibleSpan(content.nodes)) return undefined;
+	if (blockRect.width <= 0 || blockRect.height <= 0 || clip.width <= 0 || clip.height <= 0) return undefined;
+	if (!hasVisibleSpan(content.nodes)) return undefined;
+	const clipLeft = Math.max(blockRect.x, clip.x);
+	const clipRight = Math.min(blockRect.x + blockRect.width, clip.x + clip.width);
+	const clipTop = Math.max(blockRect.y, clip.y);
+	const clipBottom = Math.min(blockRect.y + blockRect.height, clip.y + clip.height);
+	if (x < clipLeft || x >= clipRight || y < clipTop || y >= clipBottom) return undefined;
 	const lineIndex = y - blockRect.y;
 	const targetCol = x - blockRect.x;
-	if (lineIndex < 0 || lineIndex >= blockRect.height || targetCol < 0 || targetCol >= blockRect.width) {
-		return undefined;
-	}
 	return withTemporaryText(() => {
 		const layout = layOut(content, blockRect.width);
 		if (layout.text === "" || lineIndex >= layout.lines.length) return undefined;
@@ -601,11 +614,15 @@ export function spanAtCell(block: TextBlock, blockRect: Rect, x: number, y: numb
 			const width = layout.graphemeWidth(index);
 			if (width === 0) continue;
 			const start = layout.graphemeStart(index);
-			const cellWidth = text.charCodeAt(start) === TAB ? TAB_WIDTH : width;
+			const isTab = layout.graphemeEnd(index) - start === 1 && text.charCodeAt(start) === TAB;
+			const cellWidth = isTab ? TAB_WIDTH : width;
 			if (col + cellWidth > cut) {
 				return cut >= 0 && targetCol === col ? deepestSpanAtOffset(content.nodes, start) : undefined;
 			}
 			if (targetCol >= col && targetCol < col + cellWidth) {
+				if (!isTab && (blockRect.x + col < clipLeft || blockRect.x + col + cellWidth > clipRight)) {
+					return undefined;
+				}
 				return deepestSpanAtOffset(content.nodes, start);
 			}
 			col += width;

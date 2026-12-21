@@ -861,10 +861,11 @@ function notifyingStyle(element: Element, values: BoxStyle): BoxStyle {
 }
 
 /** Takes the element out of its parent's children, and returns the host of the document it leaves, if any. */
-export function detach(element: Element): DocumentHost | undefined {
+export function detach(element: Element, notifyRemoved = true): DocumentHost | undefined {
 	const node = element[layoutSymbol];
 	const parent = node.parent;
 	if (!parent) return undefined;
+	const oldRoot = rootOf(parent);
 	const siblings = ensureChildArray(parent);
 	const index = siblings.lastIndexOf(element);
 	siblings.splice(index, 1);
@@ -872,7 +873,7 @@ export function detach(element: Element): DocumentHost | undefined {
 	node.rect = EMPTY_RECT;
 	recount(parent, childKinds(element), 0);
 	const host = childrenChanged(parent, index);
-	leaveTopLayerIfRemoved(rootOf(parent));
+	if (notifyRemoved) leaveTopLayerIfRemoved(oldRoot);
 	return host;
 }
 
@@ -1154,10 +1155,16 @@ export class Box extends Element {
 
 	append(...elements: Element[]): void {
 		for (const element of elements) assertCanContain(this, element);
-		for (const element of elements) detach(element)?.requestRender();
+		let oldRoots: Set<Element> | undefined;
+		for (const element of elements) {
+			if (!element.parent) continue;
+			(oldRoots ??= new Set()).add(rootOf(element));
+			detach(element, false)?.requestRender();
+		}
 		const distinct = elements.length < 2 || new Set(elements).size === elements.length;
 		const appended = distinct ? elements : elements.filter((element, index) => elements.lastIndexOf(element) === index);
 		appendChildren(this, appended)?.requestRender();
+		if (oldRoots) for (const oldRoot of oldRoots) leaveTopLayerIfRemoved(oldRoot);
 	}
 
 	/** Insert `element` before `child`, or last when `child` is null, moving it out of its current parent. */
@@ -1166,8 +1173,10 @@ export class Box extends Element {
 		assertCanContain(this, element);
 		const children = this[layoutSymbol].children;
 		const before = child === element ? (children[children.indexOf(element) + 1] ?? null) : child;
-		detach(element)?.requestRender();
+		const oldRoot = element.parent ? rootOf(element) : undefined;
+		detach(element, false)?.requestRender();
 		insertChild(this, element, before === null ? children.length : children.indexOf(before))?.requestRender();
+		if (oldRoot) leaveTopLayerIfRemoved(oldRoot);
 	}
 
 	replaceChildren(...elements: Element[]): void {
@@ -1271,6 +1280,8 @@ export class ScrollView extends Box {
 	private currentScrollTop = 0;
 	private emittedScrollLeft = 0;
 	private emittedScrollTop = 0;
+	private pendingTargetLeft: number | undefined;
+	private pendingTargetTop: number | undefined;
 	private stick = false;
 	private followingBottom = false;
 	private hasLaidOut = false;
@@ -1295,6 +1306,7 @@ export class ScrollView extends Box {
 			return;
 		}
 		this.pendingExplicitTop = false;
+		this.pendingTargetTop = undefined;
 		if (this.hasLaidOut && !this[layoutSymbol].dirty) {
 			const maxTop = this.maxScrollTop();
 			if (this.currentScrollTop !== maxTop) {
@@ -1314,6 +1326,7 @@ export class ScrollView extends Box {
 	scrollToBottom(): void {
 		if (this.stick) this.followingBottom = true;
 		this.pendingExplicitTop = false;
+		this.pendingTargetTop = undefined;
 		if (!this.hasLaidOut || this[layoutSymbol].dirty) {
 			this.pendingScrollToBottom = true;
 			invalidateLayout(this)?.requestRender();
@@ -1331,22 +1344,15 @@ export class ScrollView extends Box {
 
 	/**
 	 * The columns the view is scrolled by from the left edge of its content, as Element.scrollLeft is in a browser: from
-	 * 0, which shows that edge, to scrollWidth - clientWidth, which shows the right edge. Setting it scrolls the view,
-	 * which moves what the view shows over its content, as setting scrollTop does. Unlike a browser, which keeps what is
-	 * set in that range at once, the view keeps it as it is until its next layout brings it into the range.
+	 * 0, which shows that edge, to scrollWidth - clientWidth, which shows the right edge. When the view is laid out and
+	 * clean, setting it clamps immediately to that range; while dirty, the next layout clamps it.
 	 */
 	get scrollLeft(): number {
 		return this.currentScrollLeft;
 	}
 
 	set scrollLeft(scrollLeft: number) {
-		if (scrollLeft === this.currentScrollLeft) return;
-		const clean = this.hasLaidOut && !this[layoutSymbol].dirty;
-		this.currentScrollLeft = scrollLeft;
-		invalidateLayout(this)?.requestRender();
-		if (clean) {
-			this.emitScrollIfChanged(Math.max(0, Math.min(scrollLeft, this.maxScrollLeft())), this.emittedScrollTop);
-		}
+		this[scrollToSymbol](scrollLeft, this.currentScrollTop);
 	}
 
 	get scrollTop(): number {
@@ -1355,39 +1361,44 @@ export class ScrollView extends Box {
 
 	/** Scrolling moves what the view shows over its content, which stays where it was laid out. */
 	set scrollTop(scrollTop: number) {
-		this.pendingScrollToBottom = false;
-		const clean = this.hasLaidOut && !this[layoutSymbol].dirty;
-		if (clean) {
-			if (this.stick) this.followingBottom = scrollTop >= this.maxScrollTop();
-		} else {
-			this.pendingExplicitTop = true;
-		}
-		if (scrollTop === this.currentScrollTop) return;
-		this.currentScrollTop = scrollTop;
-		invalidateLayout(this)?.requestRender();
-		if (clean) {
-			this.emitScrollIfChanged(this.emittedScrollLeft, Math.max(0, Math.min(scrollTop, this.maxScrollTop())));
-		}
+		this[scrollToSymbol](this.currentScrollLeft, scrollTop);
 	}
 
 	/** @internal Updates both scroll axes at once so a diagonal wheel or scrollIntoView emits at most one scroll event. */
 	[scrollToSymbol](scrollLeft: number, scrollTop: number): void {
-		this.pendingScrollToBottom = false;
+		const nextLeft = normalizeScrollOffset(scrollLeft);
+		const nextTop = normalizeScrollOffset(scrollTop);
+		const leftChanged = nextLeft !== this.currentScrollLeft;
+		const topChanged = nextTop !== this.currentScrollTop;
+		if (!leftChanged && !topChanged) return;
 		const clean = this.hasLaidOut && !this[layoutSymbol].dirty;
-		if (clean) {
-			if (this.stick) this.followingBottom = scrollTop >= this.maxScrollTop();
-		} else if (scrollTop !== this.currentScrollTop) {
-			this.pendingExplicitTop = true;
+		if (leftChanged) {
+			if (clean) {
+				const maxLeft = this.maxScrollLeft();
+				this.pendingTargetLeft = nextLeft > maxLeft ? nextLeft : undefined;
+				this.currentScrollLeft = Math.min(nextLeft, maxLeft);
+			} else {
+				this.pendingTargetLeft = undefined;
+				this.currentScrollLeft = nextLeft;
+			}
 		}
-		if (scrollLeft === this.currentScrollLeft && scrollTop === this.currentScrollTop) return;
-		this.currentScrollLeft = scrollLeft;
-		this.currentScrollTop = scrollTop;
+		if (topChanged) {
+			this.pendingScrollToBottom = false;
+			if (clean) {
+				const maxTop = this.maxScrollTop();
+				const clampedTop = Math.min(nextTop, maxTop);
+				if (this.stick) this.followingBottom = clampedTop >= maxTop;
+				this.pendingTargetTop = nextTop > maxTop ? nextTop : undefined;
+				this.currentScrollTop = clampedTop;
+			} else {
+				this.pendingTargetTop = undefined;
+				this.pendingExplicitTop = true;
+				this.currentScrollTop = nextTop;
+			}
+		}
 		invalidateLayout(this)?.requestRender();
 		if (clean) {
-			this.emitScrollIfChanged(
-				Math.max(0, Math.min(scrollLeft, this.maxScrollLeft())),
-				Math.max(0, Math.min(scrollTop, this.maxScrollTop())),
-			);
+			this.emitScrollIfChanged(this.currentScrollLeft, this.currentScrollTop);
 		}
 	}
 
@@ -1483,7 +1494,9 @@ export class ScrollView extends Box {
 		metrics.contentWidth = right + insets.right;
 		metrics.viewportWidth = this.contentWidth(node.rect.width);
 		const maxScrollLeft = metrics.contentWidth - metrics.viewportWidth;
-		this.currentScrollLeft = Math.max(0, Math.min(this.currentScrollLeft, maxScrollLeft));
+		const targetLeft = this.pendingTargetLeft ?? this.currentScrollLeft;
+		this.pendingTargetLeft = undefined;
+		this.currentScrollLeft = Math.max(0, Math.min(targetLeft, maxScrollLeft));
 	}
 
 	protected afterLayout(contentHeight: number, viewportHeight: number): void {
@@ -1495,17 +1508,26 @@ export class ScrollView extends Box {
 		if (this.pendingScrollToBottom) {
 			this.pendingScrollToBottom = false;
 			this.pendingExplicitTop = false;
+			this.pendingTargetTop = undefined;
 			this.currentScrollTop = maxTop;
 			if (this.stick) this.followingBottom = true;
 		} else if (this.stick && this.followingBottom && !this.pendingExplicitTop) {
+			this.pendingTargetTop = undefined;
 			this.currentScrollTop = maxTop;
 		} else {
+			const explicitTop = this.pendingExplicitTop;
 			this.pendingExplicitTop = false;
-			this.currentScrollTop = Math.max(0, Math.min(this.currentScrollTop, maxTop));
-			if (this.stick) this.followingBottom = this.currentScrollTop >= maxTop;
+			const targetTop = this.pendingTargetTop ?? this.currentScrollTop;
+			this.pendingTargetTop = undefined;
+			this.currentScrollTop = Math.max(0, Math.min(targetTop, maxTop));
+			if (this.stick && explicitTop) this.followingBottom = this.currentScrollTop >= maxTop;
 		}
 		this.emitScrollIfChanged(this.currentScrollLeft, this.currentScrollTop);
 	}
+}
+
+function normalizeScrollOffset(offset: number): number {
+	return Number.isNaN(offset) ? 0 : Math.max(0, Math.trunc(offset));
 }
 
 /**
