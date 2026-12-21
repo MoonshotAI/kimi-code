@@ -174,7 +174,7 @@ describe('engine host bridge', () => {
       controller = run as { assertActive(): void };
       return new Promise(() => {});
     });
-    void engineSide.browser.run(runRequest(5));
+    engineSide.browser.run(runRequest(5)).catch(() => {});
     await expect.poll(() => controller).toBeDefined();
 
     worker.set({ running: false, eligible: true });
