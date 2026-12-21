@@ -3227,6 +3227,70 @@ describe('PluginsView', () => {
     });
   });
 
+  it('shows only the highest-priority row action after the switch: authorize, then configure, then update', async () => {
+    rowData.push(
+      row('github', {
+        catalogEntry: entry('github', 'GitHub', { version: '2.0.0' }),
+        installedPlugin: installed('github', 'marketplace', {
+          version: '1.0.0',
+          mcpServerCount: 1,
+          enabledMcpServerCount: 1,
+        }),
+        displayName: 'GitHub',
+        updateAvailable: true,
+      }),
+      row('kimi-browser-extension', {
+        installId: 'kimi-webbridge',
+        catalogEntry: entry('kimi-browser-extension', 'Kimi Browser Extension', {
+          capabilityId: 'kimi-webbridge',
+          version: '2.0.0',
+        }),
+        installedPlugin: installed('kimi-browser-extension', 'marketplace', { version: '1.0.0' }),
+        capability: {
+          id: 'kimi-webbridge',
+          pluginId: 'kimi-browser-extension',
+          displayName: 'Kimi Browser Extension',
+          description: 'Browser control',
+          supported: true,
+          state: 'partial',
+          steps: [
+            { id: 'daemon', state: 'ok' },
+            { id: 'skill', state: 'ok' },
+            { id: 'extension', state: 'missing', optional: true },
+          ],
+          install: { running: false },
+        },
+        capabilityRequired: true,
+        displayName: 'Kimi Browser Extension',
+        updateAvailable: true,
+      }),
+      row('cloudbase', {
+        catalogEntry: entry('cloudbase', 'CloudBase', { version: '2.0.0' }),
+        installedPlugin: installed('cloudbase', 'marketplace', { version: '1.0.0' }),
+        displayName: 'CloudBase',
+        updateAvailable: true,
+      }),
+    );
+    await mountPanel('zh');
+    authorization.states['plugin-github:github'] = { status: 'oauth-required', phase: 'idle' };
+    clickButton('已安装');
+    await settle();
+
+    const actionButtons = (id: string) => {
+      const actions = host.querySelector(`[data-plugin-row="${id}"]`)!.closest('.ext-item')!.querySelector('.ext-item__actions')!;
+      const toggle = actions.querySelector('[role="switch"]')!;
+      const buttons = [...actions.querySelectorAll<HTMLButtonElement>('.ui-button')];
+      return buttons.map((button) => ({
+        label: button.textContent?.trim(),
+        afterSwitch: Boolean(toggle.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING),
+      }));
+    };
+
+    expect(actionButtons('github')).toEqual([{ label: '授权', afterSwitch: true }]);
+    expect(actionButtons('kimi-browser-extension')).toEqual([{ label: '配置', afterSwitch: true }]);
+    expect(actionButtons('cloudbase')).toEqual([{ label: '更新', afterSwitch: true }]);
+  });
+
   it('shows pending authorization on a marketplace card and restores the installed mark after authorizing', async () => {
     rowData.push(row('github', {
       catalogEntry: entry('github', 'GitHub'),

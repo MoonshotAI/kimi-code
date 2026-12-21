@@ -63,7 +63,12 @@ const broken = computed(() => props.row.installedPlugin?.state === 'error');
 const rowBusy = computed(() =>
   installBusy.value || removeBusy.value || toggleBusy.value || running.value,
 );
-const showInstall = computed(() => !managed.value && !broken.value && pluginRowShowsInstall(props.row));
+const showInstall = computed(() =>
+  !managed.value &&
+  !broken.value &&
+  (props.surface === 'detail' || !props.hasAction) &&
+  pluginRowShowsInstall(props.row),
+);
 const installing = computed(() => showInstall.value && (installBusy.value || running.value));
 const showInstalledMark = computed(() =>
   props.surface === 'marketplace' &&
@@ -244,11 +249,11 @@ async function removePlugin(): Promise<void> {
           <Icon name="dots-horizontal" size="md" />
         </IconButton>
       </span>
-      <span v-if="$slots.action" class="plugin-actions__item plugin-actions__slot">
+      <span v-if="surface === 'detail' && $slots.action" class="plugin-actions__item plugin-actions__slot">
         <slot name="action" />
       </span>
       <Button
-        v-if="showInstall"
+        v-if="showInstall && surface === 'detail'"
         size="xs"
         variant="secondary"
         class="plugin-actions__item"
@@ -295,6 +300,19 @@ async function removePlugin(): Promise<void> {
         class="plugin-actions__item plugin-actions__spacer"
         aria-hidden="true"
       />
+      <Button
+        v-if="showInstall && surface !== 'detail'"
+        size="xs"
+        variant="secondary"
+        class="plugin-actions__item"
+        :disabled="installDisabled"
+        @click="requestInstall"
+      >
+        {{ installLabel }}
+      </Button>
+      <span v-if="surface !== 'detail' && $slots.action" class="plugin-actions__item plugin-actions__slot">
+        <slot name="action" />
+      </span>
     </template>
     <Button
       v-else-if="installing"
