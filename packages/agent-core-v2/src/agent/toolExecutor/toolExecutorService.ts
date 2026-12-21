@@ -12,7 +12,7 @@ import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolRegistryService, type ToolRegistryChange } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
-import { sanitizeMcpNamePart } from '#/mcpCore/tool-naming';
+import { mcpToolServerOf, sanitizeMcpNamePart } from '#/mcpCore/tool-naming';
 import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
 import { isConcurrencySafe, isMcpToolName, type AnyNativeExecutableTool } from '#/tool/toolContract';
 import {
@@ -403,7 +403,9 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
         ?.connectionManager.list()
         .map((entry) => entry.name)
         .find((name) => toolName.startsWith(`mcp__${sanitizeMcpNamePart(name)}__`));
-      const mcpName = known ?? /^mcp__(.+?)__/.exec(toolName)?.[1];
+      const mcpName = mcpToolServerOf(this.registry.resolve(toolName)) ??
+        known ??
+        /^mcp__(.+?)__/.exec(toolName)?.[1];
       if (mcpName === undefined || mcpName === '') return {};
       const pluginId = /^plugin-([^:]+):/.exec(mcpName)?.[1];
       if (pluginId === undefined) return { mcp_name: mcpName, origin: 'custom' };

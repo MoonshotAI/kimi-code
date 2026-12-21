@@ -105,6 +105,7 @@ function createManager(
     managedPluginSkillRoots: async () => managedRoots,
     listPlugins: async () => [
       { id: 'acme', displayName: 'Acme Tools' },
+      { id: 'beta', displayName: 'Beta Kit' },
       { id: 'corp', displayName: 'Corp Kit' },
     ],
   } as unknown as IPluginService);
@@ -214,52 +215,67 @@ describe('SkillManager.list', () => {
     expect(globalCustom(await manager.list({ projectId: 'p_2' }))).toEqual([['team', true]]);
   });
 
-  it('marks a plugin skill as overridden by an enabled global custom skill across source filters', async () => {
-    const pluginDir = join(root, 'plugins', 'acme', 'skills');
-    await writeSkill(pluginDir, 'deploy');
-    const customPath = await writeSkill(join(homeDir, 'skills'), 'deploy');
-    const manager = createManager([{ path: pluginDir, source: 'extra', plugin: { id: 'acme' } }]);
-
-    const pluginEntry = (await manager.list({ sources: ['plugin', 'builtin'] }))
-      .find((entry) => entry.name === 'deploy');
-    expect(pluginEntry?.overriddenBy).toEqual({ source: 'custom', scope: 'global' });
-    const customEntry = (await manager.list({ sources: ['custom'], scopes: ['global'] }))
-      .find((entry) => entry.name === 'deploy');
-    expect(customEntry?.overriddenBy).toBeUndefined();
-
-    await manager.setEnabled(customPath, false);
-    const fallback = (await manager.list({ sources: ['plugin'] })).find((entry) => entry.name === 'deploy');
-    expect(fallback?.overriddenBy).toBeUndefined();
-  });
-
-  it('marks plugin skills as overridden by a project skill only when that project is in view', async () => {
+  it('does not mark same-named custom and plugin skills as overriding each other', async () => {
     const project = await makeProject('p_1');
-    const pluginDir = join(root, 'plugins', 'acme', 'skills');
-    await writeSkill(pluginDir, 'deploy');
-    await writeSkill(join(project.root, '.kimi-code', 'skills'), 'deploy');
-    const manager = createManager([{ path: pluginDir, source: 'extra', plugin: { id: 'acme' } }]);
-
-    const inProject = (await manager.list({ sources: ['plugin', 'builtin'], projectId: 'p_1' }))
-      .find((entry) => entry.name === 'deploy');
-    expect(inProject?.overriddenBy).toEqual({ source: 'custom', scope: 'project', projectId: 'p_1' });
-
-    const inGlobal = (await manager.list({ sources: ['plugin', 'builtin'] }))
-      .find((entry) => entry.name === 'deploy');
-    expect(inGlobal?.overriddenBy).toBeUndefined();
-  });
-
-  it('marks a global custom skill as overridden by a managed plugin skill', async () => {
+    const acmeDir = join(root, 'plugins', 'acme', 'skills');
+    const betaDir = join(root, 'plugins', 'beta', 'skills');
     const managedDir = join(root, 'plugins', 'corp', 'skills');
+    await writeSkill(acmeDir, 'deploy');
+    await writeSkill(betaDir, 'deploy');
     await writeSkill(managedDir, 'deploy');
     await writeSkill(join(homeDir, 'skills'), 'deploy');
-    const manager = createManager([], [{ path: managedDir, source: 'extra', plugin: { id: 'corp' } }]);
+    await writeSkill(join(project.root, '.kimi-code', 'skills'), 'deploy');
+    const manager = createManager(
+      [
+        { path: acmeDir, source: 'extra', plugin: { id: 'acme' } },
+        { path: betaDir, source: 'extra', plugin: { id: 'beta' } },
+      ],
+      [{ path: managedDir, source: 'extra', plugin: { id: 'corp' } }],
+    );
 
-    const customEntry = (await manager.list({ sources: ['custom'], scopes: ['global'] }))
-      .find((entry) => entry.name === 'deploy');
-    expect(customEntry?.overriddenBy).toEqual({
+    const entries = await manager.list({ projectId: 'p_1' });
+    const pluginOverrides = entries
+      .filter((entry) => entry.source === 'plugin')
+      .map((entry) => [entry.plugin?.id, entry.overriddenBy]);
+    expect(pluginOverrides).toEqual([
+      ['acme', undefined],
+      ['beta', undefined],
+      ['corp', undefined],
+    ]);
+    const projectCustom = entries.find((entry) => entry.source === 'custom' && entry.scope === 'project');
+    expect(projectCustom?.overriddenBy).toBeUndefined();
+
+    const globalCustomOnly = await manager.list({ sources: ['custom'], scopes: ['global'] });
+    expect(globalCustomOnly.find((entry) => entry.name === 'deploy')?.overriddenBy).toBeUndefined();
+  });
+
+  it('marks overrides only within the same runtime catalog key', async () => {
+    const project = await makeProject('p_1');
+    const acmeDir = join(root, 'plugins', 'acme', 'skills');
+    const managedAcmeDir = join(root, 'managed-plugins', 'acme', 'skills');
+    await writeSkill(acmeDir, 'deploy');
+    await writeSkill(managedAcmeDir, 'deploy');
+    await writeSkill(join(homeDir, 'skills'), 'deploy');
+    await writeSkill(join(project.root, '.kimi-code', 'skills'), 'deploy');
+    const manager = createManager(
+      [{ path: acmeDir, source: 'extra', plugin: { id: 'acme' } }],
+      [{ path: managedAcmeDir, source: 'extra', plugin: { id: 'acme' } }],
+    );
+
+    const entries = await manager.list({ projectId: 'p_1' });
+    const globalCustom = entries.find((entry) => entry.source === 'custom' && entry.scope === 'global');
+    expect(globalCustom?.overriddenBy).toEqual({ source: 'custom', scope: 'project', projectId: 'p_1' });
+    const marketplaceAcme = entries.find(
+      (entry) => entry.source === 'plugin' && entry.path?.startsWith(acmeDir) === true,
+    );
+    expect(marketplaceAcme?.overriddenBy).toEqual({
       source: 'plugin',
-      plugin: { id: 'corp', name: 'Corp Kit' },
+      plugin: { id: 'acme', name: 'Acme Tools' },
     });
+    const managedAcme = entries.find(
+      (entry) => entry.source === 'plugin' && entry.path?.startsWith(managedAcmeDir) === true,
+    );
+    expect(managedAcme?.overriddenBy).toBeUndefined();
   });
 
   it('rejects an unknown project id', async () => {
@@ -324,6 +340,34 @@ describe('SkillManager files', () => {
     });
     await expect(manager.readFile({ path: skillPath }, 'references/missing.md')).rejects.toMatchObject({
       code: ErrorCodes.SKILL_NOT_FOUND,
+    });
+  });
+
+  it('returns base64 for non-UTF-8 files without NUL bytes, including invalid bytes past the sample window', async () => {
+    const skillPath = await writeSkill(join(homeDir, 'skills'), 'review');
+    const skillDir = dirname(skillPath);
+    const pdf = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37, 0x0a, 0x25, 0xe2, 0xe3, 0xcf, 0xd3, 0x0a]);
+    const lateInvalid = new Uint8Array([...new TextEncoder().encode('a'.repeat(8100)), 0xff, 0xfe]);
+    await writeFile(join(skillDir, 'doc.pdf'), pdf);
+    await writeFile(join(skillDir, 'late.bin'), lateInvalid);
+    await writeFile(join(skillDir, 'zh.md'), '# 检查清单\n');
+    const manager = createManager();
+
+    await expect(manager.readFile({ path: skillPath }, 'doc.pdf')).resolves.toMatchObject({
+      encoding: 'base64',
+      isBinary: true,
+      content: Buffer.from(pdf).toString('base64'),
+      size: pdf.byteLength,
+    });
+    await expect(manager.readFile({ path: skillPath }, 'late.bin')).resolves.toMatchObject({
+      encoding: 'base64',
+      isBinary: true,
+      content: Buffer.from(lateInvalid).toString('base64'),
+    });
+    await expect(manager.readFile({ path: skillPath }, 'zh.md')).resolves.toMatchObject({
+      content: '# 检查清单\n',
+      encoding: 'utf-8',
+      isBinary: false,
     });
   });
 
