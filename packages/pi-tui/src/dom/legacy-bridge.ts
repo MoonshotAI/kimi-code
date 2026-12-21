@@ -359,7 +359,14 @@ function addAnsiComponentImageLines(
 	}
 }
 
-function layoutBoxOf(node: BridgeNode, parent: LayoutBox | undefined, rect: Rect, clip: Rect, bound: Rect): LayoutBox {
+function layoutBoxOf(
+	node: BridgeNode,
+	parent: LayoutBox | undefined,
+	rect: Rect,
+	clip: Rect,
+	bound: Rect,
+	projected: ReadonlyMap<Element, BridgeNode>,
+): LayoutBox {
 	if (node.kind === "leaf") return ansiComponentBox(node.element as LegacyLeafElement, rect, clip, parent);
 	const box: LayoutBox =
 		node.kind === "scroll"
@@ -368,7 +375,7 @@ function layoutBoxOf(node: BridgeNode, parent: LayoutBox | undefined, rect: Rect
 	if (parent) box.parent = parent;
 	switch (node.kind) {
 		case "mounted":
-			forEachVisibleChild(node.element as Box, rect, clip, bound, addAnsiComponentBoxes, box);
+			forEachVisibleChild(node.element as Box, rect, clip, bound, addAnsiComponentBoxes, { parent: box, projected });
 			return box;
 		case "box":
 			box.paintFrame = node.paintFrame;
@@ -382,7 +389,7 @@ function layoutBoxOf(node: BridgeNode, parent: LayoutBox | undefined, rect: Rect
 		const childRect = screenRect(content, placed);
 		const childClip = intersect(content.clip, childRect);
 		if (node.kind !== "hstack" || childRect.width > 0) {
-			box.children.push(layoutBoxOf(child, box, childRect, childClip, content.clip));
+			box.children.push(layoutBoxOf(child, box, childRect, childClip, content.clip, projected));
 			continue;
 		}
 		const insideScroll = (node.element as LegacyBoxElement).clipAtRect;
@@ -434,9 +441,59 @@ function elementLinesBox(element: AnsiComponentElement, rect: Rect, clip: Rect, 
 	return box;
 }
 
-function addAnsiComponentBoxes(element: Element, rect: Rect, clip: Rect, bound: Rect, parent: LayoutBox): void {
-	if (element instanceof AnsiComponentElement) parent.children.push(elementLinesBox(element, rect, clip, parent));
-	else if (element instanceof Box) forEachVisibleChild(element, rect, clip, bound, addAnsiComponentBoxes, parent);
+interface MountedBoxWalk {
+	readonly parent: LayoutBox;
+	readonly projected: ReadonlyMap<Element, BridgeNode>;
+}
+
+function addAnsiComponentBoxes(
+	element: Element,
+	rect: Rect,
+	clip: Rect,
+	bound: Rect,
+	walk: MountedBoxWalk,
+): void {
+	const subNode = walk.projected.get(element);
+	if (subNode !== undefined) {
+		walk.parent.children.push(layoutBoxOf(subNode, walk.parent, rect, clip, bound, walk.projected));
+		return;
+	}
+	if (element instanceof AnsiComponentElement) {
+		walk.parent.children.push(elementLinesBox(element, rect, clip, walk.parent));
+	} else if (element instanceof Box) {
+		forEachVisibleChild(element, rect, clip, bound, addAnsiComponentBoxes, walk);
+	}
+}
+
+function syncSlotFlexStyle(slot: AnsiComponentElement, target: Element, parent: Box): void {
+	const src = slot[layoutSymbol].style;
+	if (ownedByBridge(target)) {
+		ensureExtras(target[layoutSymbol]).sizing = undefined;
+		const dst = target.style;
+		dst.width = src.width;
+		dst.height = src.height;
+		dst.flexGrow = src.flexGrow;
+		dst.flexShrink = src.flexShrink;
+		dst.flexBasis = src.flexBasis;
+		dst.minWidth = src.minWidth;
+		dst.maxWidth = src.maxWidth;
+		dst.minHeight = src.minHeight;
+		dst.maxHeight = src.maxHeight;
+		dst.position = src.position;
+		dst.top = src.top;
+		dst.right = src.right;
+		dst.bottom = src.bottom;
+		dst.left = src.left;
+		return;
+	}
+	const row = parent[layoutSymbol].style.flexDirection === "row";
+	ensureExtras(target[layoutSymbol]).sizing = {
+		basis: src.flexBasis ?? (row ? src.width : src.height),
+		grow: src.flexGrow,
+		shrink: src.flexShrink,
+		minSize: row ? src.minWidth : src.minHeight,
+		maxSize: row ? src.maxWidth : src.maxHeight,
+	};
 }
 
 function ownedByBridge(element: Element): boolean {
@@ -454,13 +511,13 @@ function unmount(box: Element): void {
 }
 
 /** Projects the tree the bridge attached, starting from where the document root puts its children. */
-function rootBoxOf(documentRoot: Box, root: BridgeNode): LayoutBox {
+function rootBoxOf(documentRoot: Box, root: BridgeNode, projected: ReadonlyMap<Element, BridgeNode>): LayoutBox {
 	const placed = root.element[layoutSymbol].rect;
-	if (placed === EMPTY_RECT) return layoutBoxOf(root, undefined, EMPTY_RECT, EMPTY_RECT, EMPTY_RECT);
+	if (placed === EMPTY_RECT) return layoutBoxOf(root, undefined, EMPTY_RECT, EMPTY_RECT, EMPTY_RECT, projected);
 	const { rect } = documentRoot[layoutSymbol];
 	const frame = contentFrame(documentRoot, rect, rect);
 	const rootRect = screenRect(frame, placed);
-	return layoutBoxOf(root, undefined, rootRect, intersect(frame.clip, rootRect), frame.clip);
+	return layoutBoxOf(root, undefined, rootRect, intersect(frame.clip, rootRect), frame.clip, projected);
 }
 
 const NO_COMPONENT: Component = { render: () => NO_LINES, invalidate: () => {} };
@@ -476,6 +533,10 @@ export class LegacyComponentBridge implements LegacyMeasures {
 	private previousNodes = new Map<Component, BridgeNode>();
 	private mounted: BridgeNode[] = [];
 	private previousMounted: BridgeNode[] = [];
+	private slottedNodes = new Map<AnsiComponentElement, BridgeNode>();
+	private previousSlottedNodes = new Map<AnsiComponentElement, BridgeNode>();
+	private projectedElements = new Map<Element, BridgeNode>();
+	private previousProjectedElements = new Set<Element>();
 	private focusableBoxes = new Map<Component, Box>();
 	private focusableOwners = new Map<Element, Component>();
 	private newlyMountedFocusable = new Set<Component>();
@@ -499,6 +560,10 @@ export class LegacyComponentBridge implements LegacyMeasures {
 		this.nodes = new Map();
 		this.previousMounted = this.mounted;
 		this.mounted = [];
+		this.previousSlottedNodes = this.slottedNodes;
+		this.slottedNodes = new Map();
+		this.previousProjectedElements = new Set(this.projectedElements.keys());
+		this.projectedElements = new Map();
 		this.primaryScrollView = undefined;
 		this.primaryElement = undefined;
 		const root =
@@ -515,7 +580,7 @@ export class LegacyComponentBridge implements LegacyMeasures {
 		layoutDocument(document, width, height, reusableOutput === undefined);
 		document.scrollingElement = this.primaryElement ?? null;
 		const rootBox: LayoutBox = root
-			? rootBoxOf(document.root, root)
+			? rootBoxOf(document.root, root, this.projectedElements)
 			: { component: NO_COMPONENT, rect: EMPTY_RECT, clip: EMPTY_RECT, children: [], layer: 0 };
 		const lines = Array.from({ length: height }, () => "");
 		paintBox(rootBox, lines, width);
@@ -560,6 +625,16 @@ export class LegacyComponentBridge implements LegacyMeasures {
 	}
 
 	detach(document: TuiDocument): void {
+		for (const [slot, subNode] of this.slottedNodes) {
+			slot[layoutSymbol].hidden = false;
+			const node = subNode.element[layoutSymbol];
+			if (node.extras) node.extras.sizing = undefined;
+			if (node.parent) detach(subNode.element);
+		}
+		this.slottedNodes.clear();
+		this.previousSlottedNodes.clear();
+		this.projectedElements.clear();
+		this.previousProjectedElements.clear();
 		this.attachRoot(document.root, undefined);
 		this.focusableBoxes.clear();
 		this.focusableOwners.clear();
@@ -611,6 +686,20 @@ export class LegacyComponentBridge implements LegacyMeasures {
 
 	private unmountRemovedBoxes(documentRoot: Box): void {
 		let removed = false;
+		for (const [slot, subNode] of this.previousSlottedNodes) {
+			if (this.slottedNodes.get(slot)?.element !== subNode.element) {
+				if (slot[layoutSymbol].hidden) {
+					slot[layoutSymbol].hidden = false;
+					invalidateLayout(slot);
+				}
+				if (this.nodes.get(subNode.component)?.element !== subNode.element) {
+					const node = subNode.element[layoutSymbol];
+					if (node.extras) node.extras.sizing = undefined;
+					if (node.parent) detach(subNode.element);
+					removed = true;
+				}
+			}
+		}
 		for (const node of this.previousMounted) {
 			if (this.nodes.get(node.component)?.element !== node.element) {
 				unmount(node.element);
@@ -628,6 +717,7 @@ export class LegacyComponentBridge implements LegacyMeasures {
 		ensureExtras(node.element[layoutSymbol]).sizing = placement.sizing;
 		if (node.kind === "mounted") {
 			this.mounted.push(node);
+			this.projectMountedSlots(node.element as Box, placement.insideScroll);
 			return node;
 		}
 		node.children.length = 0;
@@ -649,6 +739,69 @@ export class LegacyComponentBridge implements LegacyMeasures {
 		}
 		if (node.element instanceof Box) setChildren(node.element, node.children);
 		return node;
+	}
+
+	/** Projects legacy layout containers and DomComponents placed in AnsiComponentElement slots inside a mounted Box. */
+	private projectMountedSlots(box: Box, insideScroll: boolean): void {
+		const rawChildren = box[layoutSymbol].children;
+		if (rawChildren.length === 0) return;
+		const children = rawChildren.slice();
+		for (const child of children) {
+			if (child[layoutSymbol].topLayer || ownedByBridge(child) || this.projectedElements.has(child)) continue;
+			if (!(child instanceof AnsiComponentElement) && this.previousProjectedElements.has(child)) continue;
+			if (child instanceof AnsiComponentElement) {
+				if (child[layoutSymbol].hidden && !this.previousSlottedNodes.has(child)) continue;
+				if (this.canProjectSlot(child.component, box)) {
+					this.projectSlot(child, box, insideScroll);
+				}
+			} else if (child instanceof Box) {
+				this.projectMountedSlots(child, insideScroll || child instanceof ScrollView);
+			}
+		}
+	}
+
+	private canProjectSlot(component: Component, parent: Box): boolean {
+		if (this.nodes.has(component)) return false;
+		if (isDomComponent(component)) {
+			const target = component[DOM_ELEMENT]();
+			if (target === parent || target.contains(parent)) return false;
+			return target[layoutSymbol].parent === null || this.previousProjectedElements.has(target);
+		}
+		return getLayoutNode(component) !== undefined;
+	}
+
+	private projectSlot(slot: AnsiComponentElement, parent: Box, insideScroll: boolean): void {
+		const style = slot[layoutSymbol].style;
+		const parentRow = parent[layoutSymbol].style.flexDirection === "row";
+		const definite =
+			!insideScroll &&
+			(style.height !== undefined ||
+				typeof style.flexBasis === "number" ||
+				(style.flexGrow ?? 0) > 0 ||
+				(parentRow && (parent[layoutSymbol].style.alignItems ?? "stretch") === "stretch"));
+		const subNode = this.project(slot.component, {
+			definite,
+			insideScroll,
+			measureMode: definite ? "stack" : "flow",
+			sizing: definite ? FILL : AUTO,
+		});
+		syncSlotFlexStyle(slot, subNode.element, parent);
+		if (!slot[layoutSymbol].hidden) {
+			slot[layoutSymbol].hidden = true;
+			invalidateLayout(slot);
+		}
+		const siblings = ensureChildArray(parent);
+		const slotIndex = siblings.indexOf(slot);
+		if (siblings[slotIndex + 1] !== subNode.element) {
+			detach(subNode.element);
+			insertChild(parent, subNode.element, siblings.indexOf(slot) + 1);
+		}
+		markContainsPolled(parent, subNode.element);
+		if (ownedByBridge(subNode.element) && this.context.reusableOutput === undefined) {
+			invalidateLayout(subNode.element);
+		}
+		this.slottedNodes.set(slot, subNode);
+		this.projectedElements.set(subNode.element, subNode);
 	}
 
 	private projectBox(node: BridgeNode, legacy: BoxLayoutNode, placement: Placement): void {
