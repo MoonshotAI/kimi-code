@@ -10,8 +10,8 @@ export const MODEL_SYSTEM_PROMPT_MAX_LENGTH = 64 * 1024;
 const ruleSchema = z.object({
   platform: z.string(),
   models: z.array(z.string()),
-  min_version: z.string().optional(),
-  max_version: z.string().optional(),
+  min_version: z.string().nullish(),
+  max_version: z.string().nullish(),
   system_prompt: z
     .string()
     .max(MODEL_SYSTEM_PROMPT_MAX_LENGTH)
@@ -20,18 +20,23 @@ const ruleSchema = z.object({
 
 type ModelSystemPromptRule = z.infer<typeof ruleSchema>;
 
-export const modelSystemPromptConfigSchema = z.object({
-  version: z.number().int().optional().catch(undefined),
-  rules: z
-    .array(z.unknown())
-    .catch([])
-    .transform((rules) =>
-      rules.flatMap((rule) => {
+export function createModelSystemPromptConfigSchema(onSkippedRules?: (count: number) => void) {
+  return z.object({
+    version: z.number().int().optional().catch(undefined),
+    rules: z.array(z.unknown()).transform((rules) => {
+      const validRules: ModelSystemPromptRule[] = [];
+      for (const rule of rules) {
         const parsed = ruleSchema.safeParse(rule);
-        return parsed.success ? [parsed.data] : [];
-      }),
-    ),
-});
+        if (parsed.success) validRules.push(parsed.data);
+      }
+      const skipped = rules.length - validRules.length;
+      if (skipped > 0) onSkippedRules?.(skipped);
+      return validRules;
+    }),
+  });
+}
+
+export const modelSystemPromptConfigSchema = createModelSystemPromptConfigSchema();
 
 export type ModelSystemPromptConfig = z.infer<typeof modelSystemPromptConfigSchema>;
 
@@ -67,11 +72,11 @@ export function matchModelSystemPromptRule(
 }
 
 function meetsVersion(
-  bound: string | undefined,
+  bound: string | null | undefined,
   version: string,
   compare: (current: string, bound: string) => boolean,
 ): boolean {
-  if (bound === undefined || bound.length === 0) return true;
+  if (bound === undefined || bound === null || bound.length === 0) return true;
   const target = valid(bound);
   const current = valid(version);
   return target !== null && current !== null && compare(current, target);

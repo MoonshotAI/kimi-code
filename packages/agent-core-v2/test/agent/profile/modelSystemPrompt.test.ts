@@ -130,7 +130,7 @@ describe('model system prompt', () => {
   it('uses the cloud built-in instructions verbatim ahead of the local runtime context', async () => {
     const events: { event: string; properties: unknown }[] = [];
     const loop = await open(
-      { 'first-wire': 'You are ${product_name} from the cloud.' },
+      { 'first-wire': 'You are ${product_name} from the cloud.\r\n' },
       telemetryServices(recordingTelemetry(events)),
     );
 
@@ -169,11 +169,11 @@ describe('model system prompt', () => {
   it('keeps a SYSTEM.md-style override that replaces the whole prompt on its own text', async () => {
     const events: { event: string; properties: unknown }[] = [];
     const loop = await open({ 'first-wire': CLOUD }, telemetryServices(recordingTelemetry(events)));
-    overrideMainAgent('Custom main agent.');
+    overrideMainAgent(`Custom main agent (${CLOUD}).`);
 
     await loop.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: 'first-model' });
 
-    expect(loop.getSystemPrompt()).toBe('Custom main agent.');
+    expect(loop.getSystemPrompt()).toBe(`Custom main agent (${CLOUD}).`);
     expect(appliedEvents(events)).toEqual([]);
   });
 

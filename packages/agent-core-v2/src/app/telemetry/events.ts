@@ -1460,7 +1460,7 @@ export const telemetryEventDefinitions = {
   model_system_prompt_applied: defineAgentTelemetryEvent<ModelSystemPromptAppliedEvent>({
     owner: 'kimi-code',
     comment:
-      'The main agent system prompt uses cloud built-in instructions from the model_system_prompt client config, at session bind or model switch.',
+      'The main agent system prompt uses cloud built-in instructions from the model_system_prompt client config at session bind.',
     properties: {
       model: 'Model alias',
       config_version: 'version field of the model_system_prompt config; absent when the config omits it',

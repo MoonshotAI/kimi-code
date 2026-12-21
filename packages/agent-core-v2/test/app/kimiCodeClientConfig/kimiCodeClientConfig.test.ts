@@ -287,6 +287,45 @@ describe('KimiCodeClientConfigService', () => {
     expect(services.requests('client-configs').at(-1)?.path).toMatch(/^\/other\/v1\//);
   });
 
+  it('aborts an in-flight fetch for a previous configured identity and does not commit stale results', async () => {
+    services.clientConfig(NAME, serviceError(503));
+    const startup = services.holdNext('client-configs');
+    const stale = services.holdNext('client-configs');
+    const config = create();
+    const first = config.get();
+    await startup.reached();
+    services.clientConfig(NAME, 'stale');
+    startup.release();
+    await expect(first).resolves.toBeUndefined();
+    await stale.reached();
+
+    services.clientConfig(NAME, 'fresh');
+    provider = { ...provider!, baseUrl: `${services.origin}/other/v1` };
+    await expect(config.get()).resolves.toBeUndefined();
+    stale.release();
+
+    await vi.waitFor(async () => {
+      await expect(config.get()).resolves.toBe('fresh');
+    });
+    expect(services.requests('client-configs').at(-1)?.path).toMatch(/^\/other\/v1\//);
+  });
+
+  it('reports body read timeout as timeout instead of invalid_schema', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        json: async () => {
+          throw new DOMException('timed out', 'TimeoutError');
+        },
+      })),
+    );
+    const config = create();
+
+    await expect(config.get()).resolves.toBeUndefined();
+    expect(refreshes()[0]).toMatchObject({ name: NAME, outcome: 'timeout' });
+  });
+
   it('neither fetches nor warns without a managed OAuth provider', async () => {
     provider = undefined;
     const config = create();

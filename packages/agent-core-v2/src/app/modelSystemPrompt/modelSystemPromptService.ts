@@ -1,6 +1,7 @@
 import { KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-account';
 
 import { Disposable } from '#/_base/di/lifecycle';
+import { ILogService } from '#/_base/log/log';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import {
@@ -11,12 +12,12 @@ import type { Model } from '#/features/providerCatalog/catalog/model/catalog';
 
 import { cloudInstructionsEnabled } from './configSection';
 import {
+  createModelSystemPromptConfigSchema,
   IModelSystemPromptService,
   matchModelSystemPromptRule,
   MODEL_SYSTEM_PROMPT_CONFIG_NAME,
   type ModelSystemPrompt,
   type ModelSystemPromptConfig,
-  modelSystemPromptConfigSchema,
 } from './modelSystemPrompt';
 
 export class ModelSystemPromptService extends Disposable implements IModelSystemPromptService {
@@ -28,12 +29,15 @@ export class ModelSystemPromptService extends Disposable implements IModelSystem
     @IBootstrapService private readonly bootstrap: IBootstrapService,
     @IConfigService config: IConfigService,
     @IKimiCodeClientConfigService clientConfigs: IKimiCodeClientConfigService,
+    @ILogService log: ILogService,
   ) {
     super();
     this.rules = this._register(
       clientConfigs.track({
         name: MODEL_SYSTEM_PROMPT_CONFIG_NAME,
-        schema: modelSystemPromptConfigSchema,
+        schema: createModelSystemPromptConfigSchema((count) => {
+          log.warn('skipped invalid model_system_prompt rules', { count });
+        }),
         enabled: () => cloudInstructionsEnabled(config),
       }),
     );

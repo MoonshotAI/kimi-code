@@ -52,13 +52,16 @@ describe('model_system_prompt rules', () => {
     expect(match([rule({ models: ['kimi'] })])).toBeUndefined();
   });
 
-  it('treats min_version as inclusive and max_version as exclusive', () => {
+  it('treats min_version as inclusive, max_version as exclusive, and null bounds as unbounded', () => {
     const ranged = [rule({ min_version: '2.11.0', max_version: '2.12.0' })];
 
     expect(match(ranged, { version: '2.10.9' })).toBeUndefined();
     expect(match(ranged, { version: '2.11.0' })).toBe('cloud');
     expect(match(ranged, { version: '2.11.5' })).toBe('cloud');
     expect(match(ranged, { version: '2.12.0' })).toBeUndefined();
+    expect(match([rule({ min_version: null, max_version: null })], { version: 'dev' })).toBe(
+      'cloud',
+    );
   });
 
   it('does not match a rule whose version bound or the client version is not valid semver', () => {
@@ -79,7 +82,7 @@ describe('model_system_prompt rules', () => {
     ).toBe('first');
   });
 
-  it('skips malformed, blank, and oversized rules without dropping the rest', () => {
+  it('skips malformed, blank, and oversized rules without dropping the rest, and rejects non-array rules', () => {
     const parsed = config(
       { platform: 'kimi_code_cli', models: 'kimi-for-coding', system_prompt: 'bad models' },
       rule({ system_prompt: ' \n ' }),
@@ -88,7 +91,8 @@ describe('model_system_prompt rules', () => {
     );
 
     expect(parsed.rules.map((entry) => entry.system_prompt)).toEqual(['kept']);
-    expect(modelSystemPromptConfigSchema.parse({ rules: 'nope' })).toEqual({ rules: [] });
+    expect(modelSystemPromptConfigSchema.safeParse({ rules: 'nope' }).success).toBe(false);
+    expect(modelSystemPromptConfigSchema.safeParse({}).success).toBe(false);
   });
 });
 
@@ -96,6 +100,7 @@ describe('ModelSystemPromptService', () => {
   let services: KimiServices;
   let disposables: DisposableStore;
   let telemetry: { event: string; properties: unknown }[];
+  let warn: ReturnType<typeof vi.fn<(message: string, payload?: unknown) => void>>;
 
   const managedModel = { providerName: KIMI_CODE_PROVIDER_NAME, spec: { name: 'kimi-for-coding' } } as Model;
 
@@ -103,6 +108,7 @@ describe('ModelSystemPromptService', () => {
     services = await startKimiServices({ accessToken: 'tok' });
     disposables = new DisposableStore();
     telemetry = [];
+    warn = vi.fn<(message: string, payload?: unknown) => void>();
   });
 
   afterEach(async () => {
@@ -138,7 +144,7 @@ describe('ModelSystemPromptService', () => {
               ? { type: 'kimi', baseUrl: services.baseUrl, oauth: { storage: 'file', key: 'kimi-code' } }
               : undefined,
         });
-        reg.definePartialInstance(ILogService, { warn: () => {} });
+        reg.definePartialInstance(ILogService, { warn });
         reg.definePartialInstance(ITelemetryService, {
           track2: ((event: string, properties?: unknown) => {
             telemetry.push({ event, properties });
@@ -194,5 +200,34 @@ describe('ModelSystemPromptService', () => {
 
     await expect(service.resolveForModel(managedModel)).resolves.toBeUndefined();
     expect(services.requests('client-configs')).toHaveLength(0);
+  });
+
+  it('warns when skipping invalid rules and keeps previous rules when an update has a malformed rules field', async () => {
+    services.clientConfig(MODEL_SYSTEM_PROMPT_CONFIG_NAME, {
+      version: 3,
+      rules: [{ platform: 'kimi_code_cli', models: 'bad', system_prompt: 'drop' }, rule()],
+    });
+    const startup = services.holdNext('client-configs');
+    const service = create();
+    const first = service.resolveForModel(managedModel);
+    await startup.reached();
+    services.clientConfig(MODEL_SYSTEM_PROMPT_CONFIG_NAME, { rules: 'nope' });
+    startup.release();
+
+    await expect(first).resolves.toEqual({
+      systemPrompt: 'cloud',
+      configVersion: 3,
+    });
+    expect(warn).toHaveBeenCalledWith('skipped invalid model_system_prompt rules', { count: 1 });
+
+    await vi.waitFor(() => {
+      expect(
+        telemetry.filter((entry) => entry.event === 'client_config_refresh').map((entry) => entry.properties),
+      ).toContainEqual(expect.objectContaining({ name: MODEL_SYSTEM_PROMPT_CONFIG_NAME, outcome: 'invalid_schema' }));
+    });
+    await expect(service.resolveForModel(managedModel)).resolves.toEqual({
+      systemPrompt: 'cloud',
+      configVersion: 3,
+    });
   });
 });

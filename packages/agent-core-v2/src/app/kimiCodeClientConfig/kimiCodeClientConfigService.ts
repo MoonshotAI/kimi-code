@@ -73,7 +73,7 @@ export class KimiCodeClientConfigService implements IKimiCodeClientConfigService
 class TrackedClientConfig<T> extends Disposable implements KimiCodeClientConfig<T> {
   private readonly startup: Promise<void>;
   private committed: { readonly config: T; readonly identityKey: string } | undefined;
-  private inFlight: AbortController | undefined;
+  private inFlight: { readonly controller: AbortController; identityKey?: string } | undefined;
   private generation = 0;
   private disposed = false;
 
@@ -101,9 +101,11 @@ class TrackedClientConfig<T> extends Disposable implements KimiCodeClientConfig<
   async get(): Promise<T | undefined> {
     await this.startup;
     if (this.disposed || this.options.enabled?.() === false) return undefined;
+    const currentIdentityKey = resolveManagedAuth(this.deps)?.identityKey;
     if (
-      this.committed !== undefined &&
-      this.committed.identityKey !== resolveManagedAuth(this.deps)?.identityKey
+      (this.committed !== undefined && this.committed.identityKey !== currentIdentityKey) ||
+      (this.inFlight?.identityKey !== undefined &&
+        this.inFlight.identityKey !== currentIdentityKey)
     ) {
       this.reset();
     }
@@ -121,22 +123,28 @@ class TrackedClientConfig<T> extends Disposable implements KimiCodeClientConfig<
     const generation = this.generation;
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(FETCH_TIMEOUT_MS)]);
-    this.inFlight = controller;
-    return this.performRefresh(signal, generation)
+    const entry: { readonly controller: AbortController; identityKey?: string } = { controller };
+    this.inFlight = entry;
+    return this.performRefresh(entry, signal, generation)
       .catch((error: unknown) => {
         if (generation === this.generation) this.warn(error);
       })
       .finally(() => {
-        if (this.inFlight === controller) this.inFlight = undefined;
+        if (this.inFlight === entry) this.inFlight = undefined;
       });
   }
 
-  private async performRefresh(signal: AbortSignal, generation: number): Promise<void> {
+  private async performRefresh(
+    entry: { readonly controller: AbortController; identityKey?: string },
+    signal: AbortSignal,
+    generation: number,
+  ): Promise<void> {
     const { bootstrap, config, oauth, providers, telemetry } = this.deps;
     await Promise.all([config.ready, providers.ready]);
     if (generation !== this.generation || this.options.enabled?.() === false) return;
     const auth = resolveManagedAuth(this.deps);
     if (auth === undefined) return;
+    entry.identityKey = auth.identityKey;
     const tokenProvider = oauth.resolveTokenProvider(KIMI_CODE_PROVIDER_NAME, auth.oauthRef);
     if (tokenProvider === undefined) return;
     let accessToken: string;
@@ -165,12 +173,18 @@ class TrackedClientConfig<T> extends Disposable implements KimiCodeClientConfig<
       this.warn(outcome.kind);
       return;
     }
+    if (
+      this.options.enabled?.() === false ||
+      resolveManagedAuth(this.deps)?.identityKey !== auth.identityKey
+    ) {
+      return;
+    }
     this.committed = { config: outcome.config, identityKey: auth.identityKey };
   }
 
   private reset(): void {
     this.generation += 1;
-    this.inFlight?.abort();
+    this.inFlight?.controller.abort();
     this.inFlight = undefined;
     this.committed = undefined;
   }
@@ -237,15 +251,27 @@ async function fetchClientConfig<T>(
       signal: request.signal,
     });
   } catch (error) {
-    return { kind: error instanceof Error && error.name === 'TimeoutError' ? 'timeout' : 'network_error' };
+    return transportFailure(error, request.signal);
   }
   if (!response.ok) return { kind: 'http_error' };
+  let body: unknown;
   try {
-    const parsed = z
-      .object({ name: z.literal(options.name), config: options.schema })
-      .safeParse(await response.json());
-    return parsed.success ? { kind: 'success', config: parsed.data.config } : { kind: 'invalid_schema' };
-  } catch {
-    return { kind: 'invalid_schema' };
+    body = await response.json();
+  } catch (error) {
+    if (error instanceof SyntaxError) return { kind: 'invalid_schema' };
+    return transportFailure(error, request.signal);
   }
+  const parsed = z
+    .object({ name: z.literal(options.name), config: options.schema })
+    .safeParse(body);
+  return parsed.success
+    ? { kind: 'success', config: parsed.data.config }
+    : { kind: 'invalid_schema' };
+}
+
+function transportFailure(error: unknown, signal: AbortSignal): FetchOutcome<never> {
+  const isTimeout =
+    (error instanceof Error && error.name === 'TimeoutError') ||
+    (signal.aborted && signal.reason instanceof Error && signal.reason.name === 'TimeoutError');
+  return { kind: isTimeout ? 'timeout' : 'network_error' };
 }

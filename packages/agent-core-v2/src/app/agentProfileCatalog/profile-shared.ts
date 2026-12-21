@@ -218,6 +218,7 @@ export function renderPromptTemplateResult(
   return {
     text: renderPrompt(template, vars),
     environment: mergeEnvironmentDisclosure(environmentForTemplate(context), baseResult?.environment),
+    ...(baseResult?.builtinInstructionsApplied === true ? { builtinInstructionsApplied: true } : {}),
   };
 }
 
@@ -237,6 +238,7 @@ export function renderSystemPromptResult(
   return {
     text: `${builtinInstructions}\n\n${renderPrompt(RUNTIME_CONTEXT_TEMPLATE, vars)}`,
     environment: environmentForTemplate(context),
+    ...(options.builtinInstructions !== undefined ? { builtinInstructionsApplied: true } : {}),
   };
 }
 

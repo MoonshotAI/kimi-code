@@ -448,14 +448,17 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       this.assertThinkingEffortSupported(input.thinking, model, alias);
     }
     await this.sessionToolPolicy.ready;
-    const modelSystemPrompt = await this.resolveModelSystemPrompt(model);
+    const [modelSystemPrompt, baseContext] = await Promise.all([
+      this.resolveModelSystemPrompt(model),
+      this.buildSystemPromptContext(profile),
+    ]);
     const context = {
-      ...(await this.buildSystemPromptContext(profile)),
+      ...baseContext,
       builtinInstructions: modelSystemPrompt?.systemPrompt,
     };
     this.assertBindable(profile.name, current?.profileName);
     const rendered = renderAgentProfilePrompt(profile, context);
-    if (modelSystemPrompt !== undefined && rendered.text.includes(modelSystemPrompt.systemPrompt)) {
+    if (modelSystemPrompt !== undefined && rendered.builtinInstructionsApplied === true) {
       this.telemetry.track2('model_system_prompt_applied', {
         model: alias,
         ...(modelSystemPrompt.configVersion === undefined
@@ -506,7 +509,10 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       return undefined;
     }
     const { displayName } = await this.identity.resolved();
-    if (displayName !== this.bootstrap.args.displayName?.trim()) return undefined;
+    const hostDisplayName = this.bootstrap.args.displayName?.trim();
+    const expectedDisplayName =
+      hostDisplayName === undefined || hostDisplayName.length === 0 ? undefined : hostDisplayName;
+    if (displayName !== expectedDisplayName) return undefined;
     return this.modelSystemPrompt.resolveForModel(model);
   }
 
@@ -954,6 +960,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     profile: ResolvedAgentProfile,
     options?: ApplyProfileOptions,
   ): Promise<SystemPromptContext> {
+    // Wait for SessionNotify to inspect the journal before the first profile.bind is written.
     await this.notify.ready;
     const organizationInstructions =
       (await this.sessionSnapshots.get('organizationInstructions')) ?? undefined;
