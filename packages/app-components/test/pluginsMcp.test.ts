@@ -477,6 +477,24 @@ describe('PluginsView MCP tab', () => {
     expect(apiMock.beginMcpAuth).toHaveBeenCalledWith({ source: 'global', name: 'linear' });
   });
 
+  it('hides the authorized badge and reset action for plugin MCP servers while keeping them for custom ones', async () => {
+    authByName = { linear: 'oauth-authorized', 'plugin-acme:tools': 'oauth-authorized' };
+    await mountView();
+    await openMcpTab();
+    await vi.waitFor(() =>
+      expect(rowByTitle('linear').querySelector('.ext-status-badge--success')?.textContent).toContain('已授权'),
+    );
+
+    const tools = rowByTitle('tools');
+    expect(tools.querySelector('.ext-status-badge')).toBeNull();
+    tools.querySelector<HTMLButtonElement>('[aria-label="更多操作"]')!.click();
+    await settle();
+    expect(
+      [...document.body.querySelectorAll<HTMLButtonElement>('.ext-row-menu__menu [role="menuitem"]')]
+        .map((item) => item.textContent?.trim()),
+    ).toEqual(['管理所属插件']);
+  });
+
   it('shows a refresh failure toast with retry when a config file is broken', async () => {
     apiMock.listMcpEntries.mockRejectedValue(new DaemonApiError({
       code: 40001,

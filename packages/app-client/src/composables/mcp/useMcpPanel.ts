@@ -102,7 +102,12 @@ export function useMcpPanel(options: {
   }
 
   function authVisible(entry: AppMcpEntry): boolean {
-    return isMcpAuthVisible(authState(entry));
+    const state = authState(entry);
+    if (!isMcpAuthVisible(state)) return false;
+    if (entry.source === 'plugin' && isMcpAuthAuthorized(state) && state.phase === 'idle' && state.error === undefined) {
+      return false;
+    }
+    return true;
   }
 
   function authTargetOf(entry: AppMcpEntry): McpAuthorizationTarget {
@@ -123,6 +128,7 @@ export function useMcpPanel(options: {
   }
 
   function canResetAuth(entry: AppMcpEntry): boolean {
+    if (entry.source !== 'custom') return false;
     const state = authState(entry);
     return isMcpAuthAuthorized(state) && state?.phase === 'idle';
   }
