@@ -3654,7 +3654,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
         />
 
         <Transition name="ui-menu-pop">
-          <div v-if="addMenuOpen && !isMobile" ref="addMenuRef" class="add-menu" @click.stop @keydown="onAddMenuKeydown">
+          <div v-if="addMenuOpen && !isMobile" ref="addMenuRef" class="add-menu ui-frosted-menu" @click.stop @keydown="onAddMenuKeydown">
             <div ref="addScrollRef" class="am-scroll" role="menu" @scroll="onAddMenuScroll">
               <div v-for="item in addItems" :key="item.id" class="am-entry">
                 <button
@@ -4596,12 +4596,6 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
   left: 0;
   right: 0;
   z-index: var(--z-dropdown);
-  background: var(--color-menu-bg-frost);
-  -webkit-backdrop-filter: var(--p-menu-backdrop);
-  backdrop-filter: var(--p-menu-backdrop);
-  border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-menu);
   padding: var(--space-1-5) var(--space-3);
   display: flex;
   flex-direction: column;

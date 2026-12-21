@@ -5,6 +5,7 @@ export default {
   dismiss: '关闭',
   loading: '加载中',
   copy: '复制',
+  copied: '已复制',
   decrease: '减小',
   increase: '增大',
   errorBoundaryTitle: '出错了',

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, nextTick, ref, watch } from 'vue';
+import { computed, inject, nextTick, provide, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, Tooltip } from '@moonshot-ai/app-ui';
 import { HistoryStateKey, PinScrollKey } from '@moonshot-ai/app-core/contracts';
@@ -15,13 +15,16 @@ import BrowserReceiptStrip from './tool-calls/browser/BrowserReceiptStrip.vue';
 import BrowserLiveEntry from './tool-calls/browser/BrowserLiveEntry.vue';
 import BrowserRetryRun from './tool-calls/browser/BrowserRetryRun.vue';
 import { BrowserToolContextKey } from './tool-calls/browserToolContext';
+import { SoleItemOpenKey } from './tool-calls/toolStatusContext';
+import { provideToolRowHoverIntentGroup } from './tool-calls/useToolRowHoverIntent';
 import { browserToolFailed } from './tool-calls/browserToolPresentation';
 import { foldBrowserRetries, type ActivityRunItem } from './tool-calls/browserRetries';
-import { formatDuration } from '@moonshot-ai/app-core/lib';
 import { toolNoteCue, toolStackKey, type ActivityItem } from '../chatTurnRendering';
 import type { OpenMediaRequest } from '@moonshot-ai/app-core/client/types';
 import { summarizeActivity, summarizeLive, type SummaryClause, type SummaryTone } from '../lib/activitySummary';
 import type { ToolCall as ToolCallData } from '@moonshot-ai/app-core/client/types';
+import { useScrollFade } from './useScrollFade';
+import './scrollFade.css';
 
 const props = withDefaults(
   defineProps<{
@@ -40,6 +43,8 @@ const emit = defineEmits<{
   openMedia: [payload: OpenMediaRequest];
   detach: [toolCallId: string];
 }>();
+
+provideToolRowHoverIntentGroup();
 
 const lastItem = computed(() => props.items.at(-1));
 
@@ -70,61 +75,87 @@ const runStatus = computed<'running' | 'error' | 'done'>(() => {
 
 const historyState = inject(HistoryStateKey, undefined);
 const openKey = `activity:${props.items[0] ? itemKey(props.items[0]) : ''}`;
-const open = ref((historyState?.get(openKey) as boolean | undefined) ?? (runStatus.value === 'running'));
+const isSingleItem = computed(() => props.items.length === 1);
+const soleItemOpen = ref(false);
+provide(
+  SoleItemOpenKey,
+  computed<boolean | undefined>({
+    get: () => (isSingleItem.value ? soleItemOpen.value : undefined),
+    set: (value) => {
+      if (isSingleItem.value && value !== undefined) soleItemOpen.value = value;
+    },
+  }),
+);
+const open = ref((historyState?.get(openKey) as boolean | undefined) ?? (runStatus.value === 'running' && !isSingleItem.value));
 watch(open, value => historyState?.set(openKey, value), { flush: 'sync' });
 const { activityRunFolding } = useActivityRunFolding();
 const { debugModeEnabled, showDebugContext } = useDebugContextOverlay();
 const effectiveOpen = computed(() => props.forceOpen || !activityRunFolding.value || open.value);
 const { bodyMounted, bodyOpen } = useAnimatedFoldBody(effectiveOpen);
+const bodyInnerEl = ref<HTMLElement | null>(null);
+
+function syncChildAllowance(el: HTMLElement): void {
+  let extra = 0;
+  el.querySelectorAll('.tool-line.open > .tl-body, .think.open > .think-body').forEach((panel) => {
+    const h = panel.getBoundingClientRect().height;
+    if (h > 0) extra += Math.min(h, 260) + 6;
+  });
+  const next = `${Math.min(Math.round(extra), 320)}px`;
+  if (el.style.getPropertyValue('--ar-extra') !== next) el.style.setProperty('--ar-extra', next);
+}
+
+const { fade, scrollable, followToEnd, resetToStart, measure } = useScrollFade(bodyInnerEl, bodyOpen, syncChildAllowance);
+
+watch(
+  effectiveOpen,
+  (now) => {
+    if (!now) return;
+    nextTick(() => {
+      if (runStatus.value === 'running') followToEnd(true);
+      else resetToStart();
+    });
+  },
+  { flush: 'post' },
+);
+
+watch(
+  () => folded.value.items.length,
+  (len, prev) => {
+    if (!bodyOpen.value || prev === undefined || len <= prev) return;
+    nextTick(() => followToEnd());
+  },
+);
 
 const pinScroll = inject(PinScrollKey, () => {});
 const headEl = ref<HTMLElement | null>(null);
 
-const startedMs = ref<number | null>(null);
-const settledDurationMs = useHistoryState<number | undefined>(`${openKey}:duration`, undefined);
-const nowMs = ref(Date.now());
-
-const seededStartMs = computed<number | null>(() => {
-  let best: number | null = null;
-  for (const item of props.items) {
-    if (item.kind === 'thinking' && item.startedAt !== undefined) {
-      const ms = Date.parse(item.startedAt);
-      if (Number.isFinite(ms) && (best === null || ms < best)) best = ms;
-    }
-  }
-  return best;
-});
-
 watch(
-  runStatus,
-  (status, prev, onCleanup) => {
+  [runStatus, isSingleItem],
+  ([status, single], prev) => {
+    const prevStatus = prev?.[0];
+    const prevSingle = prev?.[1];
     if (status === 'running') {
-      if (prev !== undefined && prev !== 'running') open.value = true;
-      if (startedMs.value === null) startedMs.value = seededStartMs.value ?? Date.now();
-      settledDurationMs.value = undefined;
-      nowMs.value = Date.now();
-      const timer = setInterval(() => {
-        nowMs.value = Date.now();
-      }, 1000);
-      onCleanup(() => clearInterval(timer));
+      if (!single && prevStatus !== undefined && (prevStatus !== 'running' || prevSingle === true)) {
+        open.value = true;
+      }
       return;
     }
-    if (prev === 'running') {
+    if (prevStatus === 'running') {
       open.value = false;
-      if (startedMs.value !== null) settledDurationMs.value = Date.now() - startedMs.value;
-      startedMs.value = null;
+      soleItemOpen.value = false;
     }
   },
   { immediate: true },
 );
 
 watch(activityRunFolding, () => {
-  open.value = runStatus.value === 'running';
+  open.value = runStatus.value === 'running' && !isSingleItem.value;
 });
 
 function toggle(): void {
   if (props.forceOpen) return;
   open.value = !open.value;
+  if (isSingleItem.value) soleItemOpen.value = open.value;
   if (props.streaming) return;
   const el = headEl.value;
   if (el) nextTick(() => pinScroll(el));
@@ -132,28 +163,20 @@ function toggle(): void {
 
 const browserSummary = computed(() => ({ contextOf, recovered: folded.value.recovered }));
 
-const { t, locale } = useI18n();
+const { t } = useI18n();
 const live = computed(() => summarizeLive(t, props.items, currentItem.value, browserSummary.value));
-const settled = computed(() => summarizeActivity(t, props.items, { durationMs: settledDurationMs.value, locale: locale.value, browser: browserSummary.value }));
-
-const elapsedLabel = computed(() => {
-  if (runStatus.value !== 'running' || startedMs.value === null) return '';
-  return formatDuration(nowMs.value - startedMs.value, locale.value);
-});
+const settled = computed(() => summarizeActivity(t, props.items, { browser: browserSummary.value }));
 
 const displayClauses = computed<SummaryClause[]>(() => {
   if (runStatus.value !== 'running') return settled.value.clauses;
   const clauses: SummaryClause[] = [];
   if (live.value.current) clauses.push(live.value.current);
   clauses.push(...live.value.done);
-  if (elapsedLabel.value) clauses.push({ fragments: [{ text: elapsedLabel.value, tone: 'faint' }] });
   return clauses;
 });
 
 const plainTitle = computed(() => {
-  const summary = runStatus.value === 'running'
-    ? [live.value.plain, elapsedLabel.value].filter(Boolean).join(' · ')
-    : settled.value.plain;
+  const summary = runStatus.value === 'running' ? live.value.plain : settled.value.plain;
   const detail = runStatus.value === 'running' ? live.value.detail : settled.value.detail;
   return [summary, detail].filter(Boolean).join(' · ');
 });
@@ -188,7 +211,7 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
         <component
           :is="forceOpen ? 'div' : 'button'"
           ref="headEl"
-          class="ar-head disclosure-head"
+          class="ar-head disclosure-head stream-fold-head"
           :class="{ 'is-static': forceOpen }"
           v-bind="forceOpen ? {} : { type: 'button', 'aria-expanded': effectiveOpen }"
           @click="toggle"
@@ -210,9 +233,17 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
       <BrowserLiveEntry v-if="showLive" :items="items" />
     </div>
     <div v-if="!historyState || bodyMounted" class="ar-body" :class="{ open: bodyOpen }" :inert="!effectiveOpen">
-      <div class="ar-body-inner">
+      <div
+        ref="bodyInnerEl"
+        class="ar-body-inner"
+        :class="{ 'scroll-fade-region': bodyOpen }"
+        :data-fade="fade || undefined"
+        :tabindex="scrollable ? 0 : undefined"
+        :role="scrollable ? 'region' : undefined"
+        :aria-label="scrollable ? plainTitle : undefined"
+      >
         <BrowserReceiptStrip :items="items" @open-media="emit('openMedia', $event)" />
-        <BlockList :items="folded.items" :item-key="itemKey" :enabled="!!historyState" :scope="openKey" :gap="(_, index) => index ? 4 : 0"><template #default="{ item }">
+        <BlockList :items="folded.items" :item-key="itemKey" :enabled="!!historyState" :scope="openKey" :gap="(_, index) => index ? 'var(--tool-row-item-gap)' : '0px'"><template #default="{ item }">
           <ThinkingBlock
             v-if="item.kind === 'thinking'"
             :text="item.thinking"
@@ -221,6 +252,7 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
             :started-at="item.startedAt"
             :duration-ms="item.durationMs"
             :instant-reveal="forceOpen"
+            nested
           />
           <BrowserRetryRun
             v-else-if="item.kind === 'browser-retry'"
@@ -262,15 +294,6 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
   gap: var(--space-2);
   min-width: 0;
 }
-.ar-head {
-  flex: 1;
-  color: var(--color-text-muted);
-  font-family: var(--font-ui);
-  transition: color var(--duration-base) var(--ease-out);
-}
-.ar-head:hover {
-  color: var(--color-text);
-}
 .ar-head.is-static,
 .ar-head.is-static:hover {
   cursor: default;
@@ -307,7 +330,7 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
   color: var(--color-text-faint);
 }
 .ar-car {
-  color: var(--color-text-faint);
+  color: inherit;
   flex: none;
   width: 12px;
   height: 12px;
@@ -315,6 +338,9 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
 }
 .activity-run.open .ar-car {
   transform: rotate(90deg);
+}
+.activity-run:not(.open) .ar-car {
+  display: none;
 }
 
 .ar-body {
@@ -333,6 +359,10 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
 }
 .ar-body.open > .ar-body-inner {
   opacity: 1;
+  max-height: calc(min(18rem, 50dvh) + var(--ar-extra, 0px));
+  overflow-y: auto;
+  overflow-x: hidden;
+  transition: opacity var(--duration-base) var(--ease-out), max-height var(--duration-base) var(--ease-out);
 }
 @media (prefers-reduced-motion: reduce) {
   .ar-body,
@@ -345,12 +375,12 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
-  padding-top: 6px;
+  gap: var(--tool-row-item-gap);
+  padding-top: var(--tool-row-item-gap);
   padding-right: var(--space-1-5);
 }
 .ar-body-inner > :deep(.tool-line.open + *),
 .ar-body-inner > :deep(.block-list > .history-row:has(> .tool-line.open) + .history-row > *:not(.history-navigation)) {
-  margin-top: 4px;
+  margin-top: var(--tool-row-item-gap);
 }
 </style>

@@ -29,7 +29,7 @@ watch(() => props.initiallyOpen, (next) => {
 .bfold {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 0;
   min-width: 0;
 }
 .bfold-head {
@@ -37,25 +37,28 @@ watch(() => props.initiallyOpen, (next) => {
   align-items: center;
   align-self: flex-start;
   gap: var(--space-1);
+  height: 20px;
   padding: 0;
   border: none;
   border-radius: var(--radius-xs);
   background: transparent;
-  color: var(--color-text-muted);
+  color: var(--color-text-faint);
   font-family: var(--font-ui);
-  font-size: var(--text-base);
-  line-height: 20px;
+  font-size: var(--tool-panel-font-size);
+  line-height: 18px;
   cursor: pointer;
   user-select: none;
 }
 .bfold-head:hover {
-  color: var(--color-text);
+  color: var(--color-text-muted);
 }
 .bfold-head:focus-visible {
   outline: none;
   box-shadow: var(--p-focus-ring);
 }
 .bfold-car {
+  width: 12px;
+  height: 12px;
   color: var(--color-text-faint);
   transition: transform var(--duration-base) var(--ease-out);
 }
@@ -63,7 +66,7 @@ watch(() => props.initiallyOpen, (next) => {
   transform: rotate(90deg);
 }
 .bfold-meta {
-  color: var(--color-text-faint);
+  color: var(--color-text-quaternary);
   font-variant-numeric: tabular-nums;
 }
 .bfold-body {

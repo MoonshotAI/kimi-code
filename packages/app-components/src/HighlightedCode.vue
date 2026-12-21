@@ -13,13 +13,14 @@ const props = withDefaults(
     lines?: DiffViewLine[];
     path?: string;
     lineNumbers?: boolean | number[];
+    expectedMaxLine?: number;
     framed?: boolean;
     fullTexts?: DiffFullTexts | null;
     lineClass?: (lineNo: number) => Record<string, boolean> | undefined;
     wrap?: boolean;
     boldWords?: readonly string[];
   }>(),
-  { code: undefined, lines: undefined, path: undefined, lineNumbers: false, framed: true, fullTexts: null, lineClass: undefined, wrap: false },
+  { code: undefined, lines: undefined, path: undefined, lineNumbers: false, expectedMaxLine: undefined, framed: true, fullTexts: null, lineClass: undefined, wrap: false },
 );
 
 const isDark = useIsDark();
@@ -117,7 +118,7 @@ onUnmounted(() => {
 });
 
 const gutterCh = computed(() => {
-  let maxNo = 0;
+  let maxNo = props.expectedMaxLine ?? 0;
   if (Array.isArray(props.lineNumbers)) {
     for (const n of props.lineNumbers) if (n > maxNo) maxNo = n;
   } else {
@@ -126,7 +127,7 @@ const gutterCh = computed(() => {
       if (l.newNo !== undefined && l.newNo > maxNo) maxNo = l.newNo;
     }
   }
-  return Math.max(4, String(maxNo).length);
+  return Math.max(1, String(maxNo).length);
 });
 
 function rowTokens(line: DiffViewLine): ThemedToken[] | null {
@@ -350,7 +351,7 @@ function sign(line: DiffViewLine): string {
 .hl-gutter {
   flex: none;
   box-sizing: content-box;
-  min-width: var(--gutter-ch, 4ch);
+  min-width: var(--gutter-ch, 1ch);
   padding: 0 var(--space-2);
   text-align: right;
   color: var(--color-text-faint);

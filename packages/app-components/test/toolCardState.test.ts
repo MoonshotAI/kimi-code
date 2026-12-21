@@ -145,7 +145,8 @@ describe('tool card disclosure state', () => {
     await settle();
     const indicator = host.querySelector('.tl-status.cancelled');
     expect(indicator).not.toBeNull();
-    expect(indicator?.querySelector('[data-icon="close"]')).not.toBeNull();
+    expect(indicator?.textContent).toBe('· Cancelled');
+    expect(indicator?.querySelector('[data-icon="close"]')).toBeNull();
   });
 });
 
@@ -182,6 +183,33 @@ describe('refactored tool cards render and interact', () => {
 
     host.querySelector<HTMLButtonElement>('.tl-file')!.click();
     expect(openFile).toHaveBeenCalledExactlyOnceWith({ path: '/repo/src/app.ts' });
+  });
+
+  it('EditTool hides the repeated file header inside the expanded panel when the row names the file', async () => {
+    mountTool(EditTool, tool('ed2', 'Edit', JSON.stringify({
+      path: '/repo/src/app.ts',
+      old_string: 'const a = 1;',
+      new_string: 'const a = 2;',
+    }), 'ok'));
+    await settle();
+    head().click();
+    await settle();
+    const panel = host.querySelector('.tl-body .tp')!;
+    expect(panel.querySelector('.tp-head')).toBeNull();
+    expect(host.querySelector('.tl-tail .tl-actions button[aria-label="Copy"]')).not.toBeNull();
+    expect(host.querySelector('.tl-lead .tl-file')?.textContent).toBe('app.ts');
+    expect(host.querySelector('.tl-lead .tl-add')?.textContent).toBe('+1');
+  });
+
+  it('ReadTool keeps copy in the row tail and never overlays a floating button on code', async () => {
+    mountTool(ReadTool, tool('rd2', 'Read', '{"path":"/repo/src/long.ts"}', 'ok', {
+      output: ['1\tconst longUrl = "https://example.com/' + 'a'.repeat(120) + '";'],
+    }));
+    await settle();
+    head().click();
+    await settle();
+    expect(host.querySelector('.read-panel .tp-head')).toBeNull();
+    expect(host.querySelector('.tl-tail .tl-actions button[aria-label="Copy"]')).not.toBeNull();
   });
 
   it('GenericTool translates computer-use fields when expanded', async () => {

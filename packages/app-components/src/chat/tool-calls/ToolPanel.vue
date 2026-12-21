@@ -46,7 +46,7 @@ async function copy(): Promise<void> {
         :tooltip="t('common.copy')"
         @click.stop="copy"
       >
-        <Icon :name="copied ? 'check' : 'copy'" size="md" />
+        <Icon :name="copied ? 'check' : 'copy'" size="sm" />
       </IconButton>
     </div>
     <div class="tp-body" :class="{ scroll }">
@@ -59,17 +59,18 @@ async function copy(): Promise<void> {
 .tp {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--tool-panel-gap-block);
   width: 100%;
   min-width: 0;
-  padding: var(--space-3);
-  border-radius: var(--radius-md);
-  background: var(--color-fill-1);
+  padding: var(--tool-panel-padding-y) var(--tool-panel-padding-x);
+  border: var(--p-hairline) solid var(--color-line);
+  border-radius: var(--tool-panel-radius);
+  background: transparent;
   overflow: clip;
 }
 .tp.flush {
-  gap: 0;
-  padding: 0;
+  gap: 6px;
+  padding: var(--tool-panel-padding-y) var(--tool-panel-padding-x);
 }
 
 .tp-head {
@@ -102,14 +103,17 @@ async function copy(): Promise<void> {
   font-size: var(--text-sm);
 }
 .tp-title {
-  color: var(--color-text);
+  color: var(--color-text-faint);
+  font-family: var(--font-mono);
+  font-weight: var(--weight-regular);
   flex: none;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .tp-meta {
-  color: var(--color-text-muted);
+  color: var(--color-text-faint);
+  font-family: var(--font-mono);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -127,8 +131,8 @@ async function copy(): Promise<void> {
 }
 
 .tp-body :deep(.hl-code) {
-  font-size: var(--content-font-size);
-  line-height: 1.571;
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
 }
 
 .tp-body :deep(.tp-pre) {

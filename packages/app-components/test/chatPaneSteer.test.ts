@@ -175,7 +175,8 @@ describe('ChatPane steer progress', () => {
     const continuation = turn({ ...emptyContinuation, id: 'a-after-final', text: 'Continuing' });
     turns.value = [previousAssistant, injectedSteer, emptyContinuation, continuation];
     await nextTick();
-    expect(host.querySelector('.wi-label')?.textContent).toBe('Working…');
+    expect(host.querySelector('.wi-label')?.textContent).toBe('0s');
+    expect(host.querySelector('.working-indicator')?.getAttribute('aria-label')).toBe('Working…');
     expect(host.querySelector('.u-steer-receipt')).toBeNull();
     expect(host.querySelectorAll('button[aria-label="Fork from here"]')).toHaveLength(1);
 
@@ -218,7 +219,8 @@ describe('ChatPane steer progress', () => {
     turns.value = [opener, steer1, step2Thinking];
     await nextTick();
     expect(host.querySelectorAll('.u-steer-receipt')).toHaveLength(0);
-    expect(host.querySelector('.wi-label')?.textContent).toBe('Working…');
+    expect(host.querySelector('.wi-label')?.textContent).toBe('0s');
+    expect(host.querySelector('.working-indicator')?.getAttribute('aria-label')).toBe('Working…');
 
     const steer2Sending = turn({
       id: 'opt-steer-2',

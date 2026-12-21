@@ -75,8 +75,8 @@ describe('conversationToTurns final answer rounds', () => {
       tool('call-2', 3, 'Read'),
       answer('second-final', 4, 'Second final answer'),
     ])])));
-    expect(folded.map((block) => block.kind)).toEqual(['tool']);
-    expect(visible.map((block) => block.kind)).toEqual(['text', 'notification', 'tool', 'text']);
+    expect(folded.map((block) => block.kind)).toEqual(['activity-run']);
+    expect(visible.map((block) => block.kind)).toEqual(['text', 'notification', 'activity-run', 'text']);
     expect(visible[0]).toMatchObject({ text: 'First final answer' });
     expect(visible.at(-1)).toMatchObject({ text: 'Second final answer' });
   });
@@ -89,7 +89,7 @@ describe('conversationToTurns final answer rounds', () => {
       tool('call-2', 2, 'Read'),
       answer('latest', 2, 'Latest answer'),
     ])])));
-    expect(folded.map((block) => block.kind)).toEqual(['tool', 'text', 'tool']);
+    expect(folded.map((block) => block.kind)).toEqual(['activity-run', 'text', 'activity-run']);
     expect(visible).toEqual([expect.objectContaining({ kind: 'text', text: 'Latest answer' })]);
   });
 

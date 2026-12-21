@@ -565,6 +565,7 @@ export default {
     unknown: '{count} 个未知工具',
     empty: '暂无结果',
     failure: '工具加载失败',
+    skipped: '已跳过',
     field: {
       requested: '请求的工具',
       loaded: '已加载',
@@ -661,6 +662,7 @@ export default {
     backgroundAgent: '后台 Agent',
     status: {
       running: '运行中',
+      runningProgram: '正在运行 {program}',
       ok: '已完成',
       error: '失败',
       cancelled: '已取消',
@@ -803,6 +805,7 @@ export default {
     doing: {
       read: '正在读取 {subject}',
       bash: '正在运行命令',
+      bashProgram: '正在运行 {program}',
       grep: '正在搜索 {subject}',
       search: '正在搜索 {subject}',
       glob: '正在匹配 {subject}',

@@ -566,6 +566,7 @@ export default {
     unknown: '{count} unknown tool | {count} unknown tools',
     empty: 'No result',
     failure: 'Couldn’t load tools',
+    skipped: 'Skipped',
     field: {
       requested: 'Requested tools',
       loaded: 'Loaded',
@@ -662,6 +663,7 @@ export default {
     backgroundAgent: 'Background Agent',
     status: {
       running: 'Running',
+      runningProgram: 'Running {program}',
       ok: 'Completed',
       error: 'Failed',
       cancelled: 'Cancelled',
@@ -804,6 +806,7 @@ export default {
     doing: {
       read: 'Reading {subject}',
       bash: 'Running a command',
+      bashProgram: 'Running {program}',
       grep: 'Searching {subject}',
       search: 'Searching {subject}',
       glob: 'Matching {subject}',

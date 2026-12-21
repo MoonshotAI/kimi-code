@@ -223,7 +223,7 @@ const emptyOutput = computed(() => t(props.running ? 'tools.output.waiting' : 't
           <div class="btd-stack">
             <div v-for="group in restGroups" :key="group.source" class="btd-rest">
               <div class="btd-rest-title">{{ t(group.source === 'args' ? 'tools.browser.detail.rawRequest' : 'tools.browser.detail.rawResult') }}</div>
-              <dl class="btd-rest-rows">
+              <dl class="btd-rest-rows tp-kv-grid">
                 <template v-for="entry in group.entries" :key="entry.path">
                   <dt>{{ entry.path }}</dt>
                   <dd>{{ restValue(entry.value) }}</dd>
@@ -264,25 +264,32 @@ const emptyOutput = computed(() => t(props.running ? 'tools.output.waiting' : 't
 </template>
 
 <style scoped>
-.btd,
-.btd-raw {
+.btd {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 0;
   min-width: 0;
 }
 .btd-stack {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--tool-panel-gap-block);
   min-width: 0;
+}
+.btd > .bfold,
+.btd > .tp + .bfold {
+  margin-top: 12px;
+}
+.btd > .bfold + .bfold {
+  margin-top: 4px;
 }
 .btd-error {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
-  font-size: var(--text-base);
-  line-height: var(--leading-normal);
+  font-family: var(--font-mono);
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
   color: var(--color-text);
 }
 .btd-error-head {
@@ -294,34 +301,42 @@ const emptyOutput = computed(() => t(props.running ? 'tools.output.waiting' : 't
 .btd-error-code {
   color: var(--color-danger);
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
+  font-size: var(--tool-panel-font-size);
   text-autospace: no-autospace;
 }
 .btd-error-message {
   color: var(--color-text-muted);
+  font-family: var(--font-mono);
   overflow-wrap: anywhere;
 }
 .btd-changes {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  font-size: var(--text-base);
-  line-height: var(--leading-normal);
+  gap: var(--space-1);
+  font-family: var(--font-ui);
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
 }
 .btd-changes-title,
 .btd-changes-note {
-  color: var(--color-text-faint);
-  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  font-family: var(--font-ui);
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
   user-select: none;
+}
+.btd-changes-title {
+  color: var(--color-text);
 }
 .btd-change-rows {
   display: grid;
-  grid-template-columns: fit-content(40%) minmax(0, 1fr);
-  gap: var(--space-1) var(--space-4);
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--tool-panel-gap-item) var(--tool-panel-padding-x);
   margin: 0;
+  font-family: var(--font-mono);
 }
 .btd-change-rows dt {
-  color: var(--color-text-muted);
+  color: var(--color-text-faint);
   user-select: none;
 }
 .btd-change-rows dd {
@@ -351,14 +366,17 @@ const emptyOutput = computed(() => t(props.running ? 'tools.output.waiting' : 't
 .btd-arrow {
   flex: none;
   align-self: center;
+  width: 12px;
+  height: 12px;
   color: var(--color-text-faint);
 }
 .btd-blocks {
   display: grid;
   grid-template-columns: max-content max-content minmax(0, 1fr);
-  gap: 2px var(--space-2);
-  font-size: var(--text-base);
-  line-height: var(--leading-normal);
+  gap: var(--space-1) var(--space-2);
+  font-family: var(--font-mono);
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
 }
 .btd-block-id,
 .btd-block-kind {
@@ -371,12 +389,14 @@ const emptyOutput = computed(() => t(props.running ? 'tools.output.waiting' : 't
 }
 .btd-block-text {
   min-width: 0;
-  color: var(--color-text);
+  font-family: var(--font-mono);
+  color: var(--color-text-muted);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .btd-block-text.is-heading {
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-regular);
+  color: var(--color-text);
 }
 .btd-block-note {
   margin-left: var(--space-2);
@@ -387,34 +407,34 @@ const emptyOutput = computed(() => t(props.running ? 'tools.output.waiting' : 't
 }
 .btd-rest-title {
   margin-bottom: var(--space-1);
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
+  color: var(--color-text-faint);
+  font-family: var(--font-mono);
+  font-size: var(--tool-panel-font-size);
   user-select: none;
 }
 .btd-rest-rows {
-  display: grid;
-  grid-template-columns: fit-content(50%) minmax(0, 1fr);
-  gap: 2px var(--space-4);
-  margin: 0;
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  line-height: var(--leading-normal);
   text-autospace: no-autospace;
 }
 .btd-rest-rows dt {
-  color: var(--color-text-muted);
-  overflow-wrap: anywhere;
-}
-.btd-rest-rows dd {
-  min-width: 0;
-  margin: 0;
-  color: var(--color-text);
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .btd-note {
   color: var(--color-text-muted);
-  font-size: var(--text-base);
-  line-height: var(--leading-normal);
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
+}
+.btd :deep(.bfold-body > .tp),
+.btd-raw > .tp {
+  padding: 4px 0 0;
+  gap: 4px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+}
+.btd-raw {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 4px;
 }
 </style>

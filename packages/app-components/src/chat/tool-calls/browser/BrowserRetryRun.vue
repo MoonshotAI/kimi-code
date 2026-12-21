@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject } from 'vue';
+import { computed, inject, provide } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon } from '@moonshot-ai/app-ui';
 import { HistoryStateKey } from '@moonshot-ai/app-core/contracts';
@@ -11,21 +11,19 @@ import ThinkingBlock from '../../ThinkingBlock.vue';
 import ToolCall from '../../ToolCall.vue';
 import ToolDisclosure from '../ToolDisclosure.vue';
 import type { BrowserRetryItem } from '../browserRetries';
-import { BrowserToolContextKey } from '../browserToolContext';
-import { browserToolGlyph, browserToolPresentation, browserToolReceipt } from '../browserToolPresentation';
-import BrowserReceiptThumb from './BrowserReceiptThumb.vue';
+import { RecoveredToolKey } from '../toolStatusContext';
+import BrowserRowReceipt from './BrowserRowReceipt.vue';
+import { useBrowserToolSummary } from './useBrowserToolSummary';
+import BrowserToolSummary from './BrowserToolSummary.vue';
 
 const props = withDefaults(defineProps<{ item: BrowserRetryItem; mobile?: boolean }>(), { mobile: false });
 const emit = defineEmits<{ openMedia: [payload: OpenMediaRequest]; detach: [toolCallId: string] }>();
 const { t } = useI18n();
-const contexts = inject(BrowserToolContextKey, undefined);
+const { context, presentation, glyph, receiptId } = useBrowserToolSummary(() => props.item.tool);
 const historyState = inject(HistoryStateKey, undefined);
-const context = computed(() => contexts?.value.get(props.item.tool) ?? {});
-const presentation = computed(() => browserToolPresentation(props.item.tool, context.value, t));
-const glyph = computed(() => browserToolGlyph(props.item.tool));
-const receiptId = computed(() => browserToolReceipt(props.item.tool));
 const calls = computed(() => props.item.attempts.filter((attempt) => attempt.kind === 'tool').length);
 const open = useHistoryState(`tool:${props.item.tool.id}:retries-open`, false);
+provide(RecoveredToolKey, () => true);
 
 function attemptKey(attempt: ActivityItem): string {
   return attempt.kind === 'tool' ? `tool-${attempt.tool.id || attempt.sourceIndex}` : `thinking-${attempt.sourceIndex}`;
@@ -45,17 +43,9 @@ function attemptState(attempt: ActivityItem): Map<string, unknown> | undefined {
 <template>
   <ToolDisclosure class="browser-retry" status="ok" :open="open" expandable @toggle="open = !open">
     <template #leading><Icon :name="glyph.icon" size="sm" /></template>
-    <span :class="glyph.quiet ? 'tl-chip' : 'tl-name'">{{ presentation.label }}</span>
-    <span v-if="presentation.detail" :class="glyph.quiet ? 'tl-faint' : 'tl-dim'">{{ presentation.detail }}</span>
+    <BrowserToolSummary :quiet="glyph.quiet" :label="presentation.label" :detail="presentation.detail" />
     <template #trailing>
-      <BrowserReceiptThumb
-        v-if="receiptId && context.sessionId"
-        variant="row"
-        :session-id="context.sessionId"
-        :receipt-id="receiptId"
-        :label="t('tools.browser.detail.receiptOpen')"
-        @open-media="emit('openMedia', $event)"
-      />
+      <BrowserRowReceipt :session-id="context.sessionId" :receipt-id="receiptId" @open-media="emit('openMedia', $event)" />
       <span class="tl-pill brr-chip">
         <Icon name="refresh" size="sm" aria-hidden="true" />{{ t('tools.browser.retry.chip', { count: item.retries }) }}
       </span>
@@ -71,6 +61,7 @@ function attemptState(attempt: ActivityItem): Map<string, unknown> | undefined {
               :mobile="mobile"
               :started-at="attempt.startedAt"
               :duration-ms="attempt.durationMs"
+              nested
             />
             <ToolCall
               v-else

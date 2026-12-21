@@ -58,7 +58,7 @@ const plain = computed(() => {
 <style scoped>
 .bv {
   min-width: 0;
-  color: var(--color-text);
+  color: inherit;
   overflow-wrap: anywhere;
 }
 .bv-empty {
@@ -70,7 +70,7 @@ const plain = computed(() => {
 .bv-code,
 .bv-ref {
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
+  font-size: var(--tool-panel-font-size);
   text-autospace: no-autospace;
 }
 .bv-num {

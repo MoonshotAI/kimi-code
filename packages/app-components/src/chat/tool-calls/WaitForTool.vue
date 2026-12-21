@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Badge, Icon } from '@moonshot-ai/app-ui';
+import { Icon } from '@moonshot-ai/app-ui';
 import { formatDuration, parseWaitForResult, type WaitForResult } from '@moonshot-ai/app-core/lib';
 import { str } from './toolArgs';
 import ToolDisclosure from './ToolDisclosure.vue';
@@ -27,21 +27,6 @@ const finishedStatusLabel = computed(() => {
   if (!s) return '';
   const key = FINISHED_STATUS_KEYS[s];
   return key ? t(key) : s;
-});
-
-const statusBadgeVariant = computed<'success' | 'danger' | 'warning' | 'neutral'>(() => {
-  switch (result.value?.finishedStatus) {
-    case 'completed':
-      return 'success';
-    case 'failed':
-    case 'lost':
-      return 'danger';
-    case 'timed_out':
-    case 'killed':
-      return 'warning';
-    default:
-      return 'neutral';
-  }
 });
 
 const firstOutputLine = computed(() => props.tool.output?.find((line) => line.trim().length > 0) ?? '');
@@ -125,13 +110,14 @@ const { open } = useToolCardExpansion(props, canExpand);
     <span class="tl-name">{{ toolNameLabel }}</span>
     <span v-if="headline" class="tl-dim">{{ headline }}</span>
     <span v-if="chip" class="tl-faint">{{ chip }}</span>
-    <template #trailing>
-      <Badge v-if="result?.status === 'timed_out'" variant="warning" size="sm">{{ t('tools.waitfor.timedOut') }}</Badge>
-      <Badge v-else-if="result?.status === 'completed' && finishedStatusLabel" :variant="statusBadgeVariant" size="sm">{{ finishedStatusLabel }}</Badge>
+    <template #status>
+      <span v-if="result?.status === 'timed_out'" class="tl-status-soft">· {{ t('tools.waitfor.timedOut') }}</span>
+      <span v-else-if="status === 'error' || (result?.status === 'completed' && (result.finishedStatus === 'failed' || result.finishedStatus === 'lost'))" class="tl-status-err">· {{ finishedStatusLabel || t('tools.agent.status.error') }}</span>
+      <span v-else-if="result?.status === 'completed' && (result.finishedStatus === 'killed' || result.finishedStatus === 'timed_out')" class="tl-status-dim">· {{ finishedStatusLabel }}</span>
     </template>
     <template #body>
       <ToolPanel scroll>
-        <dl v-if="details.length > 0" class="wf-fields">
+        <dl v-if="details.length > 0" class="wf-fields tp-kv-grid">
           <template v-for="row in details" :key="row.key">
             <dt>{{ row.label }}</dt>
             <dd v-if="row.items" class="wf-list-cell">
@@ -155,24 +141,6 @@ const { open } = useToolCardExpansion(props, canExpand);
 </template>
 
 <style scoped>
-.wf-fields {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: var(--space-1) var(--space-3);
-  margin: 0;
-  font-size: var(--text-base);
-  line-height: 20px;
-}
-.wf-fields dt {
-  color: var(--color-text-faint);
-}
-.wf-fields dd {
-  margin: 0;
-  min-width: 0;
-  color: var(--color-text);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
 .wf-fields dd.wf-list-cell {
   white-space: normal;
 }

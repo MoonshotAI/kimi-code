@@ -78,4 +78,34 @@ describe('useToastTimer', () => {
     vi.advanceTimersByTime(2000);
     expect(onExpire).not.toHaveBeenCalled();
   });
+
+  it('pauses while the window is blurred and resumes with the remaining time on focus', () => {
+    vi.useFakeTimers();
+    const onExpire = vi.fn();
+    createTimer(1000, onExpire);
+    vi.advanceTimersByTime(300);
+    window.dispatchEvent(new Event('blur'));
+    vi.advanceTimersByTime(10000);
+    expect(onExpire).not.toHaveBeenCalled();
+    window.dispatchEvent(new Event('focus'));
+    vi.advanceTimersByTime(699);
+    expect(onExpire).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(onExpire).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for every hold reason to clear before resuming', () => {
+    vi.useFakeTimers();
+    const onExpire = vi.fn();
+    const timer = createTimer(1000, onExpire);
+    vi.advanceTimersByTime(500);
+    timer.pause();
+    window.dispatchEvent(new Event('blur'));
+    window.dispatchEvent(new Event('focus'));
+    vi.advanceTimersByTime(5000);
+    expect(onExpire).not.toHaveBeenCalled();
+    timer.resume();
+    vi.advanceTimersByTime(500);
+    expect(onExpire).toHaveBeenCalledTimes(1);
+  });
 });

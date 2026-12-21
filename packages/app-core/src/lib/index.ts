@@ -1,4 +1,5 @@
 export * from './activitySummary';
+export * from './shellCommandLabel';
 export * from './bootStage';
 export * from './browserToolName';
 export * from './computerUseToolName';
@@ -85,6 +86,7 @@ export * from './stripSurroundingQuotes';
 export * from './submenuPlacement';
 export * from './swarmMode';
 export * from './taskOutput';
+export * from './thinkingSummary';
 export * from './toolText';
 export * from './towerMode';
 export * from './transcriptScroll';

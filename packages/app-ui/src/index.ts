@@ -8,6 +8,7 @@ export { default as Button } from './components/ui/Button.vue';
 export { default as Card } from './components/ui/Card.vue';
 export { default as Checkbox } from './components/ui/Checkbox.vue';
 export { default as ContextRing } from './components/ui/ContextRing.vue';
+export { default as CopyCheckIcon } from './components/ui/CopyCheckIcon.vue';
 export { default as Dialog } from './components/ui/Dialog.vue';
 export { default as EmptyState } from './components/ui/EmptyState.vue';
 export { default as Favicon } from './components/ui/Favicon.vue';
