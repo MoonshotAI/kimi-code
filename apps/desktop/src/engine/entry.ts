@@ -39,6 +39,7 @@ serveEngineBridge(utilityParentPort(parentPort), async (request, { main, browser
     logger: createEngineServerLogger(request.info.packaged, (payload) => main.notify('serverLog', payload)),
     webAssetsDir: request.webAssetsDir,
     corsOrigins: request.corsOrigins,
+    port: request.port,
     browser,
     resolveProxy: (url) => main.request('resolveProxy', [url]),
     onSessionDeleted: (sessionId) => main.notify('sessionDeleted', sessionId),

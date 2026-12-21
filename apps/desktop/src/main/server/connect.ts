@@ -3,7 +3,7 @@ import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { app } from 'electron';
-import type { MainWindow } from '../window/window-registry';
+import { getMainWindow, type MainWindow } from '../window/window-registry';
 import { resolveKimiHome } from '@moonshot-ai/agent-core-v2/app/bootstrap/bootstrap';
 import { serverTokenPath } from '@moonshot-ai/kap-server/server-token';
 
@@ -22,6 +22,7 @@ import { continueSessionsAfterRestart } from './session-continue';
 import { resolvePrPreviewRendererDistRoot } from '../release/pr-preview-runtime';
 import { IPC } from '../ipc/ipc-channels';
 import type { StartupConnectResultEvent } from '../diagnostics/telemetry-events';
+import { resolveEngineProcessMode, type EngineProcessMode } from './engine-mode';
 
 let serverHandle: DesktopServerHandle | null = null;
 let closingServerHandle: DesktopServerHandle | null = null;
@@ -133,6 +134,46 @@ export function shutdownServerTelemetry(): Promise<void> | null {
   })();
 }
 
+function showEngineFailure(message: string): void {
+  const win = getMainWindow();
+  if (win === null || win.isDestroyed()) return;
+  void win.loadURL(dataUrl(errorHtml(message, diagnosticRoots()))).catch((error: unknown) => {
+    log.error('[kimi-desktop] engine failure screen load failed', error);
+  });
+}
+
+async function closeStoppedEngine(handle: DesktopServerHandle): Promise<void> {
+  try {
+    await handle.close();
+  } catch (error) {
+    log.error('[kimi-desktop] failed to clean up the stopped engine', error);
+  }
+}
+
+function followEngine(handle: DesktopServerHandle): void {
+  let origin = handle.origin;
+  handle.onDidRestart((next) => {
+    if (serverHandle !== handle) return;
+    setEmbeddedServerOrigin(next);
+    if (next === origin) {
+      log.info(`[kimi-desktop] engine restarted on ${redactUrlForLog(next)}`);
+      return;
+    }
+    log.info(`[kimi-desktop] engine restarted on a new address ${redactUrlForLog(next)}; reloading the window`);
+    origin = next;
+    const win = getMainWindow();
+    if (win !== null && !win.isDestroyed()) void connect(win);
+  });
+  handle.onDidFail((failure) => {
+    if (serverHandle !== handle) return;
+    serverHandle = null;
+    setEmbeddedServerOrigin(undefined);
+    log.error(`[kimi-desktop] engine stopped: ${failure.message}`);
+    void closeStoppedEngine(handle);
+    showEngineFailure(failure.message);
+  });
+}
+
 export function connect(win: MainWindow): Promise<void> {
   if (serverCloseRequested) return serverClosePromise ?? Promise.resolve();
   const run = connectQueue.then(() => connectOnce(win));
@@ -167,6 +208,7 @@ async function loadRenderer(win: MainWindow, targetUrl: string): Promise<void> {
 async function connectOnce(win: MainWindow): Promise<void> {
   if (serverCloseRequested) return;
   let failureStage: ConnectFailureStage = 'load_url';
+  let engineProcess: EngineProcessMode | undefined;
   try {
     let origin: string;
     let token: string | undefined;
@@ -175,6 +217,7 @@ async function connectOnce(win: MainWindow): Promise<void> {
     await startShellEnvProbe();
     logStartup('shell-env-ready', `waited=${Date.now() - shellEnvWaitStartedAt}ms`);
     const target = resolveConnectTarget(process.env['KIMI_SERVER_URL'], readServerToken);
+    if (!target.external) engineProcess = serverHandle?.engineProcess ?? resolveEngineProcessMode();
     if (target.external) {
       ({ origin, token } = target);
       log.info(`[kimi-desktop] connected to external server ${redactUrlForLog(origin)}`);
@@ -193,6 +236,7 @@ async function connectOnce(win: MainWindow): Promise<void> {
               failure_phase: 'timeout',
               retry_count: consecutiveConnectFailures,
               error_class: 'WebAssetsWaitTimeout',
+              ...(engineProcess === undefined ? {} : { engine_process: engineProcess }),
             });
             log.error('[kimi-desktop] timed out waiting for web assets');
             if (!win.isDestroyed()) {
@@ -221,6 +265,7 @@ async function connectOnce(win: MainWindow): Promise<void> {
           });
           logStartup('server-ready', `took=${Date.now() - serverStartedAt}ms`);
           serverHandle = handle;
+          followEngine(handle);
           return handle;
         })();
         serverInitialization = initialization;
@@ -270,7 +315,7 @@ async function connectOnce(win: MainWindow): Promise<void> {
       }
       logStartup('load-url-done', `took=${Date.now() - loadStartedAt}ms`);
       consecutiveConnectFailures = 0;
-      trackDesktopEvent('startup_connect_result', { ok: true });
+      trackDesktopEvent('startup_connect_result', { ok: true, ...(engineProcess === undefined ? {} : { engine_process: engineProcess }) });
     }
   } catch (error) {
     consecutiveConnectFailures += 1;
@@ -285,6 +330,7 @@ async function connectOnce(win: MainWindow): Promise<void> {
       failure_phase: failurePhase,
       retry_count: consecutiveConnectFailures,
       error_class: error instanceof Error ? error.name : 'unknown',
+      ...(engineProcess === undefined ? {} : { engine_process: engineProcess }),
     });
     log.error(`[kimi-desktop] connect failed (stage=${failureStage}): ${message}`);
     logStartup('connect-failed', `stage=${failureStage}`);

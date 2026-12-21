@@ -12,6 +12,7 @@ import type {
 import { DESKTOP_BROWSER_MESSAGES, DESKTOP_BROWSER_TOOL } from './browser/browser-tool-definition';
 import type { EngineHost } from './engine-host';
 import type { EngineHostInfo, EngineLog } from './host';
+import { monitorEventLoop, type EventLoopDelay, type EventLoopDelayMonitor } from './event-loop';
 import { createRpcEndpoint, type RpcEndpoint, type RpcPort, type RpcSide } from './rpc';
 import type { ServerLogPayload } from './server-log';
 import type { EngineTelemetry } from './telemetry';
@@ -56,6 +57,8 @@ export interface EngineStartRequest {
   readonly webAssetsDir?: string;
   readonly corsOrigins: readonly string[];
   readonly browserControlEnabled: boolean;
+  readonly keptBrowserSessions: readonly string[];
+  readonly port: number;
   readonly parentPid: number;
   readonly preloads: readonly string[];
 }
@@ -69,6 +72,7 @@ export interface EngineAddress {
 export interface EngineApi extends RpcSide {
   readonly requests: {
     start(request: EngineStartRequest): Promise<EngineAddress>;
+    eventLoopDelay(): Promise<EventLoopDelay | undefined>;
     sessionCount(): Promise<number>;
     imageMaxEdgePx(): Promise<number>;
     wireTelemetry(request: EngineTelemetryRequest): Promise<boolean>;
@@ -84,6 +88,7 @@ export interface EngineApi extends RpcSide {
 
 export interface RemoteHostBrowser extends IHostBrowser, IDisposable {
   setControlEnabled(enabled: boolean): void;
+  restoreKeptSessions(sessionIds: readonly string[]): void;
 }
 
 function subagentKey(sessionId: string, agentId: string): string {
@@ -117,6 +122,9 @@ export function createRemoteHostBrowser(main: RpcEndpoint<MainHostApi>, controlE
       enabled = next;
       if (next) kept.clear();
       availability.fire();
+    },
+    restoreKeptSessions: (sessionIds) => {
+      for (const sessionId of sessionIds) kept.add(sessionId);
     },
     allows: (sessionId) => enabled || kept.has(sessionId),
     keepSession: (sessionId) => {
@@ -185,6 +193,7 @@ export type EngineStarter = (request: EngineStartRequest, bridge: EngineBridge) 
 export function serveEngineBridge(port: RpcPort, start: EngineStarter): EngineBridge {
   let engine: EngineHost | undefined;
   let starting: Promise<EngineAddress> | undefined;
+  let eventLoop: EventLoopDelayMonitor | undefined;
   let telemetry: EngineTelemetry | null = null;
   let track: ((event: string, properties: TelemetryProperties | undefined) => void) | undefined;
   const ready = (): EngineHost => {
@@ -195,12 +204,15 @@ export function serveEngineBridge(port: RpcPort, start: EngineStarter): EngineBr
     requests: {
       start: (_signal, request) => (starting ??= (async () => {
         browser.setControlEnabled(request.browserControlEnabled);
+        browser.restoreKeptSessions(request.keptBrowserSessions);
+        eventLoop = monitorEventLoop();
         const started = await start(request, bridge);
         engine = started;
         main.notify('trackedProcesses', started.trackedProcessIds());
         started.onDidChangeTrackedProcesses(() => main.notify('trackedProcesses', started.trackedProcessIds()));
         return { host: started.host, port: started.port, deviceId: started.deviceId };
       })()),
+      eventLoopDelay: () => eventLoop?.take(),
       sessionCount: () => ready().sessionCount(),
       imageMaxEdgePx: () => ready().imageMaxEdgePx(),
       wireTelemetry: async (_signal, request) => {

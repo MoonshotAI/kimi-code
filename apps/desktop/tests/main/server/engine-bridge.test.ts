@@ -98,7 +98,7 @@ async function connect(engine: EngineHost = fakeEngine(), start = vi.fn(async ()
   };
   const main = serveMainBridge(nodeMessagePort(channel.port1), deps, new TrackedProcessMirror((pid) => killed.push(pid)));
   const engineSide = serveEngineBridge(nodeMessagePort(channel.port2), start);
-  const address = await main.engine.request('start', [{ info: HOST_INFO, authSecret: 'launch-secret', corsOrigins: ['app://renderer'], browserControlEnabled: control.enabled(), parentPid: 1, preloads: [] }]);
+  const address = await main.engine.request('start', [{ info: HOST_INFO, authSecret: 'launch-secret', corsOrigins: ['app://renderer'], browserControlEnabled: control.enabled(), keptBrowserSessions: [], port: 0, parentPid: 1, preloads: [] }]);
   const remote = createRemoteEngineHost(main, address);
   return { control, browser, deps, main, engineSide, remote, killed, start, address };
 }
@@ -129,13 +129,13 @@ describe('engine host bridge', () => {
   it('starts the engine once with the settings the main process sends and answers with its address', async () => {
     const { main, start, address } = await connect();
 
-    const again = await main.engine.request('start', [{ info: HOST_INFO, authSecret: 'launch-secret', corsOrigins: [], browserControlEnabled: true, parentPid: 1, preloads: [] }]);
+    const again = await main.engine.request('start', [{ info: HOST_INFO, authSecret: 'launch-secret', corsOrigins: [], browserControlEnabled: true, keptBrowserSessions: [], port: 0, parentPid: 1, preloads: [] }]);
 
     expect(address).toEqual({ host: '127.0.0.1', port: 50123, deviceId: 'device-1' });
     expect(again).toEqual(address);
     expect(start).toHaveBeenCalledOnce();
     expect(start).toHaveBeenCalledWith(
-      { info: HOST_INFO, authSecret: 'launch-secret', corsOrigins: ['app://renderer'], browserControlEnabled: true, parentPid: 1, preloads: [] },
+      { info: HOST_INFO, authSecret: 'launch-secret', corsOrigins: ['app://renderer'], browserControlEnabled: true, keptBrowserSessions: [], port: 0, parentPid: 1, preloads: [] },
       expect.objectContaining({ main: expect.anything(), browser: expect.anything() }),
     );
   });
@@ -148,10 +148,40 @@ describe('engine host bridge', () => {
     const main = serveMainBridge(nodeMessagePort(channel.port1), { browser, log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() }, resolveProxy: vi.fn(), onSessionDeleted: vi.fn(), serverLog: vi.fn() });
     const engineSide = serveEngineBridge(nodeMessagePort(channel.port2), async () => fakeEngine());
 
-    await main.engine.request('start', [{ info: HOST_INFO, authSecret: 'launch-secret', corsOrigins: [], browserControlEnabled: control.enabled(), parentPid: 1, preloads: [] }]);
+    await main.engine.request('start', [{ info: HOST_INFO, authSecret: 'launch-secret', corsOrigins: [], browserControlEnabled: control.enabled(), keptBrowserSessions: [], port: 0, parentPid: 1, preloads: [] }]);
 
     expect(engineSide.browser.allows('session-1')).toBe(false);
   });
+  it('keeps the sessions the main process kept when an engine starts again with agent control off', async () => {
+    const channel = new MessageChannel();
+    channels.push(channel);
+    const browser = createDesktopBrowserHost(createControl(false), createControl());
+    const main = serveMainBridge(nodeMessagePort(channel.port1), { browser, log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() }, resolveProxy: vi.fn(), onSessionDeleted: vi.fn(), serverLog: vi.fn() });
+    const engineSide = serveEngineBridge(nodeMessagePort(channel.port2), async () => fakeEngine());
+
+    await main.engine.request('start', [{ info: HOST_INFO, authSecret: 'launch-secret', corsOrigins: [], browserControlEnabled: false, keptBrowserSessions: ['session-kept'], port: 0, parentPid: 1, preloads: [] }]);
+
+    expect([engineSide.browser.allows('session-kept'), engineSide.browser.allows('session-other')]).toEqual([true, false]);
+  });
+
+  it('finishes the subagent browser runs of an engine whose connection is gone', async () => {
+    const { browser, engineSide } = await connect();
+    const closeSubagent = vi.spyOn(browser, 'closeSubagent');
+    engineSide.browser.attachSubagent('session-1', subagent({ running: true, turnId: 3, eligible: true }).agent);
+    await expect.poll(() => browser.runs.resolve('session-1', { agentId: 'worker', generation: 2, turnId: 3 })).not.toBeNull();
+
+    engineSide.main.close();
+
+    await expect.poll(() => closeSubagent.mock.calls).toEqual([['session-1', 'worker', 2]]);
+  });
+
+  it('reports how long the engine event loop was blocked', async () => {
+    const { main } = await connect();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    await expect(main.engine.request('eventLoopDelay', [])).resolves.toEqual({ p99Ms: expect.any(Number), maxMs: expect.any(Number) });
+  });
+
   it('lets a subagent use the browser in the turn it has just started', async () => {
     const { engineSide } = await connect();
     const worker = subagent({ running: false, eligible: true, profile: 'coder' });

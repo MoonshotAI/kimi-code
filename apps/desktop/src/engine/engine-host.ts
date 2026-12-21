@@ -28,6 +28,7 @@ export interface EngineHostOptions {
   readonly logger: NonNullable<ServerStartOptions['logger']>;
   readonly webAssetsDir?: string;
   readonly corsOrigins: readonly string[];
+  readonly port?: number;
   readonly browser: IHostBrowser;
   readonly resolveProxy: (url: string) => Promise<string>;
   readonly onSessionDeleted: (sessionId: string) => void;
@@ -59,7 +60,7 @@ export async function createEngineHost(options: EngineHostOptions): Promise<Engi
 
   const server = await startServer({
     host: '127.0.0.1',
-    port: 0,
+    port: options.port ?? 0,
     logger: options.logger,
     webAssetsDir: options.webAssetsDir,
     env: { ...process.env },

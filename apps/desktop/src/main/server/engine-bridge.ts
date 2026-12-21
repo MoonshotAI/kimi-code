@@ -124,13 +124,18 @@ export function serveMainBridge(port: RpcPort, deps: MainBridgeDeps, processes =
     },
   });
   const availability = browser.onDidChangeAvailability(() => engine.notify('browserAvailability', browser.control.enabled()));
+  engine.onDidClose(() => {
+    availability.dispose();
+    for (const [key, entry] of subagents) {
+      const [, agentId, generation] = JSON.parse(key) as [string, string, number];
+      browser.closeSubagent(entry.sessionId, agentId, generation);
+    }
+    subagents.clear();
+  });
   return {
     engine,
     processes,
-    dispose: () => {
-      availability.dispose();
-      engine.close();
-    },
+    dispose: () => engine.close(),
   };
 }
 

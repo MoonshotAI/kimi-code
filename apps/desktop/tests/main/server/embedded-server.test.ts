@@ -39,7 +39,7 @@ const {
   startBrowserTestEndpointMock: vi.fn(),
   testEndpointCloseMock: vi.fn().mockResolvedValue(undefined),
   isPackagedMock: vi.fn(() => true),
-  browserHost: { dispose: vi.fn() },
+  browserHost: { dispose: vi.fn(), kept: new Set<string>() },
   forgetSessionBrowserDialogsMock: vi.fn(),
   collectBrowserDialogReminderMock: vi.fn(),
   startUtilityEngineMock: vi.fn(),
@@ -190,6 +190,7 @@ describe('startDesktopServer', () => {
 
     expect(wireDesktopTelemetryMock).toHaveBeenCalledWith(expect.objectContaining({ wireTelemetry: expect.any(Function), sessionCount: expect.any(Function) }), {
       deviceId: 'device-1',
+      engineProcess: 'inline',
     });
 
     expect(handle.origin).toBe('http://127.0.0.1:54321');
@@ -305,6 +306,7 @@ describe('startDesktopServer', () => {
     expect(createKimiDeviceIdMock).toHaveBeenCalledWith('/tmp/kimi-test');
     expect(wireDesktopTelemetryMock).toHaveBeenCalledWith(expect.objectContaining({ wireTelemetry: expect.any(Function), sessionCount: expect.any(Function) }), {
       deviceId: 'device-new',
+      engineProcess: 'inline',
     });
   });
 
@@ -435,6 +437,9 @@ describe('startDesktopServer', () => {
       onDidChangeTrackedProcesses: () => ({ dispose: () => {} }),
       killTrackedProcessesSync: vi.fn(),
       close: engineClose,
+      pid: 4242,
+      eventLoopDelay: vi.fn(),
+      onDidExit: () => ({ dispose: () => {} }),
     });
 
     const handle = await startDesktopServer({ webAssetsDir: '/app/web-dist', extraCorsOrigins: ['http://localhost:5173'] });
@@ -445,9 +450,12 @@ describe('startDesktopServer', () => {
       authSecret: desktopServerSecret(),
       webAssetsDir: '/app/web-dist',
       corsOrigins: ['app://renderer', 'http://localhost:5173'],
+      port: 0,
+      keptBrowserSessions: [],
       deps: expect.objectContaining({ browser: browserHost, onSessionDeleted: forgetSessionBrowserDialogsMock }),
     });
-    expect(wireDesktopTelemetryMock).toHaveBeenCalledWith(expect.anything(), { deviceId: 'device-utility' });
+    expect(wireDesktopTelemetryMock).toHaveBeenCalledWith(expect.anything(), { deviceId: 'device-utility', engineProcess: 'utility', engineEventLoopDelay: expect.any(Function) });
+    expect(handle.engineProcess).toBe('utility');
     await handle.close();
     expect(engineClose).toHaveBeenCalledOnce();
   });
