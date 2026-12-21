@@ -14,10 +14,13 @@ import {
 	topLayerRects,
 } from "./dom/document.ts";
 import {
+	canFocusElement,
 	clearActiveElement,
 	dispatchEvent,
 	type Element,
+	findInitialFocus,
 	hooksSymbol,
+	layoutSymbol,
 	nearestTopLayerOf,
 	type Rect,
 	type TopLayerHooks,
@@ -197,6 +200,8 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	private searchBox: SearchBoxElement | undefined;
 	private searchComponent: AltScreenSearchComponent | undefined;
 	private searchOverlay: SearchBox | undefined;
+	private pendingAutoFocus: Component | undefined;
+	private inLayoutPass = false;
 	private syncingFocusDepth = 0;
 	private inDomPaste = false;
 	private domPasteBuffer = "";
@@ -209,7 +214,9 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		const colorMode = options.colorMode ?? getTerminalColorMode();
 		this.presenter = new FramePresenter(colorMode);
 		this.document = new TuiDocument({
-			requestRender: () => this.requestRender(),
+			requestRender: () => {
+				if (!this.inLayoutPass) this.requestRender();
+			},
 			colorMode,
 			showHardwareCursor: () => this.getShowHardwareCursor(),
 			onDomFocusChange: (active) => this.handleDomFocusChange(active),
@@ -234,12 +241,22 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		return this.bridge.elementOf(component);
 	}
 
+	override getFocusedComponent(): Component | null {
+		const active = this.document.activeElement;
+		if (active !== null && nearestTopLayerOf(active) === undefined) {
+			const owner = this.bridge.focusableOwnerOf(active);
+			if (owner !== undefined) return owner;
+		}
+		return super.getFocusedComponent();
+	}
+
 	override setFocus(component: Component | null): void {
 		if (this.syncingFocusDepth > 0) {
 			super.setFocus(component);
 			return;
 		}
 		if (component !== null && component === this.searchComponent) {
+			this.pendingAutoFocus = undefined;
 			this.syncingFocusDepth++;
 			try {
 				super.setFocus(component);
@@ -255,16 +272,45 @@ export class TuiDomScreen extends AltScreenTuiBase {
 				for (const element of topLayerOf(this.document.root).toReversed()) {
 					if (element instanceof Dialog) element.close();
 				}
-				if (this.document.activeElement !== null) {
-					clearActiveElement(this.document.root, true);
-				}
-			} else if (this.document.activeElement !== null && topModalOf(this.document.root) === undefined) {
+			}
+			const active = this.document.activeElement;
+			const box = component !== null ? this.bridge.elementOf(component) : undefined;
+			const keepsActive =
+				active !== null &&
+				component !== null &&
+				nearestTopLayerOf(active) === undefined &&
+				box !== undefined &&
+				box.contains(active);
+			if (
+				!keepsActive &&
+				active !== null &&
+				(component !== null || topModalOf(this.document.root) === undefined)
+			) {
 				clearActiveElement(this.document.root, true);
 			}
 			super.setFocus(component);
+			if (component === null || keepsActive) {
+				this.pendingAutoFocus = undefined;
+			} else if (box?.isConnected && topModalOf(this.document.root) === undefined) {
+				this.pendingAutoFocus = undefined;
+				const initial = findInitialFocus(box, true);
+				if (initial && canFocusElement(initial)) initial.focus();
+			} else {
+				this.pendingAutoFocus = component;
+			}
 		} finally {
 			this.syncingFocusDepth--;
 		}
+	}
+
+	handleInput(data: string): void {
+		if (this.stopped) return;
+		if (this.dispatchKeyboardInput(data)) return;
+		const focused = super.getFocusedComponent();
+		if (!focused?.handleInput) return;
+		if (isKeyRelease(data) && !focused.wantsKeyRelease) return;
+		focused.handleInput(data);
+		this.requestImmediateRender();
 	}
 
 	private handleDomFocusChange(active: Element | null): void {
@@ -275,10 +321,12 @@ export class TuiDomScreen extends AltScreenTuiBase {
 				if (this.searchOverlay) this.searchOverlay.focus();
 				else if (this.searchComponent) super.setFocus(this.searchComponent);
 			} else if (active !== null) {
-				if (nearestTopLayerOf(active) === undefined) {
+				this.pendingAutoFocus = undefined;
+				const inMainTree = nearestTopLayerOf(active) === undefined;
+				if (inMainTree) {
 					this.closeSearch();
 				}
-				super.setFocus(null);
+				super.setFocus(inMainTree ? (this.bridge.focusableOwnerOf(active) ?? null) : null);
 			}
 		} finally {
 			this.syncingFocusDepth--;
@@ -389,6 +437,16 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		for (const rawToken of splitInputSequences(chunk)) {
 			const token = normalizeCapsLockedCtrl(rawToken);
 			if (isKeyRelease(token)) continue;
+			if (
+				matchesKey(token, "escape") &&
+				(this.getFocusedComponent() as { isShowingAutocomplete?: () => boolean } | null)?.isShowingAutocomplete?.() !==
+					true &&
+				this.hasActiveSelection()
+			) {
+				this.resetTextSelection();
+				handledAny = true;
+				continue;
+			}
 			const target = this.domKeyboardTarget();
 			if (target === undefined) {
 				const legacy = super.getFocusedComponent();
@@ -458,7 +516,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 
 	protected override handleDocumentPointer(event: TuiMouseEvent, hostBusy: boolean): PointerRoute {
 		if (event.type === "click") return "host";
-		return this.pointer.handle(
+		const route = this.pointer.handle(
 			{
 				type: event.type,
 				x: event.screenX,
@@ -471,6 +529,18 @@ export class TuiDomScreen extends AltScreenTuiBase {
 			},
 			hostBusy,
 		);
+		if (
+			route === "document" &&
+			event.type === "press" &&
+			event.button === "right" &&
+			!event.shift &&
+			!event.alt &&
+			!event.ctrl &&
+			!this.pointer.pressCancelled
+		) {
+			this.pasteOnRightClick();
+		}
+		return route;
 	}
 
 	/**
@@ -525,6 +595,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	}
 
 	protected override beforeTerminalStop(options: TuiStopOptions): void {
+		this.pendingAutoFocus = undefined;
 		this.inDomPaste = false;
 		this.domPasteBuffer = "";
 		super.beforeTerminalStop(options);
@@ -546,7 +617,31 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	): LayoutFrame {
 		if (reusableOutput === undefined) this.contentLayouts++;
 		const projected = this.getLayoutRoot() === undefined && this.children.length === 0 ? undefined : root;
-		return this.bridge.layout(this.document, projected, width, height, reusableOutput);
+		const frame = this.bridge.layout(this.document, projected, width, height, reusableOutput);
+		if (!this.activateInitialDomFocus()) return frame;
+		return this.bridge.layout(this.document, projected, width, height, frame.renderCache);
+	}
+
+	private activateInitialDomFocus(): boolean {
+		const focused = super.getFocusedComponent();
+		if (focused === null || topModalOf(this.document.root) !== undefined) return false;
+		const newlyMounted = this.bridge.consumeNewlyMountedFocusable(focused);
+		if (this.pendingAutoFocus !== focused && newlyMounted === undefined) return false;
+		const box = newlyMounted ?? this.bridge.elementOf(focused);
+		if (!box?.isConnected) return false;
+		this.pendingAutoFocus = undefined;
+		if (this.document.activeElement !== null) return false;
+		const initial = findInitialFocus(box, true);
+		if (!initial || !canFocusElement(initial)) return false;
+		this.inLayoutPass = true;
+		this.syncingFocusDepth++;
+		try {
+			initial.focus();
+		} finally {
+			this.syncingFocusDepth--;
+			this.inLayoutPass = false;
+		}
+		return this.document.root[layoutSymbol].dirty;
 	}
 
 	/** @internal Searches the text of the elements in the primary scroll view, rather than lines rendered for it. */
@@ -623,15 +718,10 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	}
 
 	/**
-	 * Does what a press on the search box overlay of TuiAltScreen does: the buttons go to the next or previous match
-	 * without blurring the query input, the main button anywhere on the box ends any transcript selection, and the right
-	 * button pastes where TuiAltScreen pastes on a right click.
+	 * Does what a primary-button press on the search box overlay of TuiAltScreen does: the buttons go to the next or
+	 * previous match without blurring the query input, and pressing anywhere else on the box ends any transcript selection.
 	 */
 	private pressSearchBox(actions: SearchBoxActions, event: TuiPointerEvent, part: SearchBoxPart): void {
-		if (event.button === "right") {
-			if (!event.shiftKey && !event.altKey && !event.ctrlKey) actions.pasteOnRightClick();
-			return;
-		}
 		if (event.button !== "left") return;
 		if (part === "previous" || part === "next") {
 			event.preventDefault();
@@ -698,12 +788,20 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		for (const flash of frame.flashes) this.drawPatch(buffer, flash);
 		const images = uncoveredImages(layers);
 
-		const shiftedDocumentCursor =
-			documentCursor && documentCursor.row >= contentOffset
-				? { row: documentCursor.row - contentOffset, col: documentCursor.col }
-				: null;
-		const underneath = this.findCursor(frame, scrollbars) ?? shiftedDocumentCursor;
-		const cursor = topLayerCursor ?? (underneath && !covers(popovers, underneath) ? underneath : null);
+		let cursor: { row: number; col: number } | null;
+		if (topLayerCursor !== null) {
+			cursor = topLayerCursor;
+		} else {
+			const shiftedDocumentCursor =
+				documentCursor && documentCursor.row >= contentOffset
+					? { row: documentCursor.row - contentOffset, col: documentCursor.col }
+					: null;
+			const underneath =
+				shiftedDocumentCursor !== null && frame.overlays.length === 0
+					? shiftedDocumentCursor
+					: (this.findCursor(frame, scrollbars) ?? shiftedDocumentCursor);
+			cursor = underneath && !covers(popovers, underneath) ? underneath : null;
+		}
 		const imageFrame = this.imageFrame(
 			images.map(({ sequence }) => sequence),
 			fullRedraw,

@@ -658,7 +658,7 @@ export function restoreFocusSnapshot(root: Element, saved: SavedFocus): void {
 }
 
 /** Takes the elements that are no longer in the document out of its top layer, after a removal from it. */
-function leaveTopLayerIfRemoved(root: Element): void {
+export function leaveTopLayerIfRemoved(root: Element): void {
 	const stack = root[layoutSymbol].extras?.topLayer;
 	if (stack && stack.length > 0) {
 		for (const element of stack.slice()) {
@@ -763,10 +763,44 @@ const LONGHANDS: ReadonlyMap<PropertyKey, readonly PropertyKey[]> = new Map([
 	["borderColor", ["borderTopColor", "borderRightColor", "borderBottomColor", "borderLeftColor"]],
 ]);
 
+function isStyleColor(value: unknown): value is StyleColor {
+	if (typeof value !== "object" || value === null) return false;
+	const kind = (value as { readonly kind?: unknown }).kind;
+	return kind === "theme" || kind === "alpha" || kind === "rgb" || kind === "indexed" || kind === "oklch";
+}
+
+function sameStyleColor(a: StyleColor, b: StyleColor): boolean {
+	if (a === b) return true;
+	if (a.kind !== b.kind) return false;
+	switch (a.kind) {
+		case "theme":
+			return a.name === (b as typeof a).name;
+		case "indexed":
+			return a.index === (b as typeof a).index;
+		case "rgb": {
+			const other = b as typeof a;
+			return a.r === other.r && a.g === other.g && a.b === other.b;
+		}
+		case "oklch": {
+			const other = b as typeof a;
+			return Object.is(a.l, other.l) && Object.is(a.c, other.c) && Object.is(a.h, other.h);
+		}
+		case "alpha": {
+			const other = b as typeof a;
+			return Object.is(a.alpha, other.alpha) && sameStyleColor(a.color, other.color);
+		}
+	}
+}
+
+function sameStyleValue(prev: unknown, next: unknown): boolean {
+	if (Object.is(prev, next)) return true;
+	return isStyleColor(prev) && isStyleColor(next) && sameStyleColor(prev, next);
+}
+
 const notifyingHandler: ProxyHandler<OwnedStyle> = {
 	set(target, key, value) {
 		clearLonghands(target, key);
-		if (!Object.is(Reflect.get(target, key), value)) {
+		if (!sameStyleValue(Reflect.get(target, key), value)) {
 			Reflect.set(target, key, value);
 			target[ownerSymbol][styleChangedSymbol](key);
 		}

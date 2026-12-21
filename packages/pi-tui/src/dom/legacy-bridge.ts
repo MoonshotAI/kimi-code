@@ -23,7 +23,7 @@ import {
 	type StackLayoutNode,
 } from "../layout-node.ts";
 import { isImageLine } from "../terminal-image.ts";
-import { type Component, SEGMENT_RESET } from "../tui.ts";
+import { type Component, isFocusable, SEGMENT_RESET } from "../tui.ts";
 import { sliceWithWidth } from "../utils.ts";
 import {
 	AnsiComponentElement,
@@ -46,6 +46,7 @@ import {
 	insetsOf,
 	invalidateLayout,
 	layoutSymbol,
+	leaveTopLayerIfRemoved,
 	markContainsPolled,
 	type Rect,
 	recountChildren,
@@ -458,6 +459,9 @@ export class LegacyComponentBridge implements LegacyMeasures {
 	private previousNodes = new Map<Component, BridgeNode>();
 	private mounted: BridgeNode[] = [];
 	private previousMounted: BridgeNode[] = [];
+	private focusableBoxes = new Map<Component, Box>();
+	private focusableOwners = new Map<Element, Component>();
+	private newlyMountedFocusable = new Set<Component>();
 	private attached: Element | undefined;
 	private primaryScrollView: LegacyScrollView | undefined;
 	private primaryElement: LegacyScrollElement | undefined;
@@ -485,7 +489,12 @@ export class LegacyComponentBridge implements LegacyMeasures {
 				? undefined
 				: this.project(component, { definite: true, insideScroll: false, measureMode: "stack", sizing: FILL });
 		this.attachRoot(document.root, root?.element);
-		this.unmountRemovedBoxes();
+		this.unmountRemovedBoxes(document.root);
+		const previousFocusable = this.focusableBoxes;
+		this.focusableBoxes = new Map();
+		this.focusableOwners = new Map();
+		this.newlyMountedFocusable.clear();
+		for (const node of this.mounted) this.indexFocusable(node.component, previousFocusable);
 		layoutDocument(document, width, height, reusableOutput === undefined);
 		document.scrollingElement = this.primaryElement ?? null;
 		const rootBox: LayoutBox = root
@@ -535,12 +544,46 @@ export class LegacyComponentBridge implements LegacyMeasures {
 
 	detach(document: TuiDocument): void {
 		this.attachRoot(document.root, undefined);
+		this.focusableBoxes.clear();
+		this.focusableOwners.clear();
+		this.newlyMountedFocusable.clear();
 		document.scrollingElement = null;
 	}
 
 	/** The element that shows the component in the last frame, if it showed. */
 	elementOf(component: Component): Element | undefined {
-		return this.nodes.get(component)?.element;
+		return this.nodes.get(component)?.element ?? this.focusableBoxes.get(component);
+	}
+
+	/** The nearest projected Focusable DomComponent whose mounted box contains `element` outside the top layer. */
+	focusableOwnerOf(element: Element): Component | undefined {
+		for (let current: Element | null = element; current; current = current.parent) {
+			if (current[layoutSymbol].topLayer) return undefined;
+			const owner = this.focusableOwners.get(current);
+			if (owner !== undefined) return owner;
+		}
+		return undefined;
+	}
+
+	/** Returns `component`'s box once when its Focusable DomComponent subtree was newly mounted in this frame. */
+	consumeNewlyMountedFocusable(component: Component): Box | undefined {
+		if (!this.newlyMountedFocusable.delete(component)) return undefined;
+		return this.focusableBoxes.get(component);
+	}
+
+	private indexFocusable(component: Component, previous: ReadonlyMap<Component, Box>): void {
+		if (isFocusable(component) && isDomComponent(component)) {
+			const box = component[DOM_ELEMENT]();
+			if (box.isConnected && !this.focusableBoxes.has(component)) {
+				this.focusableBoxes.set(component, box);
+				this.focusableOwners.set(box, component);
+				if (previous.get(component) !== box) this.newlyMountedFocusable.add(component);
+			}
+		}
+		const children = (component as { readonly children?: unknown }).children;
+		if (Array.isArray(children)) {
+			for (const child of children as readonly Component[]) this.indexFocusable(child, previous);
+		}
 	}
 
 	private attachRoot(parent: Box, element: Element | undefined): void {
@@ -549,10 +592,15 @@ export class LegacyComponentBridge implements LegacyMeasures {
 		this.attached = element;
 	}
 
-	private unmountRemovedBoxes(): void {
+	private unmountRemovedBoxes(documentRoot: Box): void {
+		let removed = false;
 		for (const node of this.previousMounted) {
-			if (this.nodes.get(node.component)?.element !== node.element) unmount(node.element);
+			if (this.nodes.get(node.component)?.element !== node.element) {
+				unmount(node.element);
+				removed = true;
+			}
 		}
+		if (removed) leaveTopLayerIfRemoved(documentRoot);
 	}
 
 	private project(component: Component, placement: Placement): BridgeNode {

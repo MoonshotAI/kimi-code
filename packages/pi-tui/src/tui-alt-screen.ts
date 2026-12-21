@@ -1567,7 +1567,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	 * Pastes the clipboard into the focused component for a press of the right button without modifiers, on Windows,
 	 * in terminals that do not paste on a right click themselves. Returns whether it pasted.
 	 */
-	private pasteOnRightClick(): boolean {
+	protected pasteOnRightClick(): boolean {
 		if (!this.onRightClickPaste || process.platform !== "win32" || terminalPastesOnRightClick()) return false;
 		try {
 			this.onRightClickPaste();
