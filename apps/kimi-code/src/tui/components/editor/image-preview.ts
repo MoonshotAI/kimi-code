@@ -1,11 +1,17 @@
 import type { Component, TuiDomScreen } from '@moonshot-ai/pi-tui';
-import { Image, Popover, themeColor } from '@moonshot-ai/pi-tui/dom';
+import { Image, Popover } from '@moonshot-ai/pi-tui/dom';
 
 import { imageSource, type ImageAttachmentStore } from '#/tui/utils/image-attachment-store';
 import { findMediaPlaceholders } from '#/tui/utils/image-placeholder';
 
 import type { CustomEditor } from './custom-editor';
-import { editorFrame } from './editor-frame';
+import {
+  cursorToOffset,
+  EDITOR_TEXT_AREA,
+  EDITOR_THEME_COLORS,
+  editorFrame,
+  hasEditorTextArea,
+} from './editor-frame';
 
 const MAX_COLUMNS = 40;
 const MAX_ROWS = 11;
@@ -34,7 +40,9 @@ export function previewedMarker(input: {
   if (atCaret !== undefined) return atCaret;
   const pasted = imageMarkers(input.pastedText ?? '', 0)[0];
   if (pasted === undefined) return undefined;
-  return lines.flatMap((text, line) => imageMarkers(text, line)).find((marker) => marker.id === pasted.id);
+  return lines
+    .flatMap((text, line) => imageMarkers(text, line))
+    .find((marker) => marker.id === pasted.id);
 }
 
 function imageMarkers(text: string, line: number): ImageMarker[] {
@@ -67,7 +75,10 @@ export class ImagePreview {
     this.popover.anchor = { getBoundingClientRect: () => editorFrame(host, anchor) };
     this.popover.placement = 'top-start';
     this.popover.closeOnOutsideClick = true;
-    Object.assign(this.popover.style, { borderStyle: 'rounded', borderColor: themeColor('border') });
+    Object.assign(this.popover.style, {
+      borderStyle: 'rounded',
+      borderColor: EDITOR_THEME_COLORS.border,
+    });
     this.popover.append(this.image);
     this.popover.addEventListener('cancel', () => {
       this.dismissed = this.shown?.id;
@@ -89,10 +100,28 @@ export class ImagePreview {
     this.popover.remove();
   }
 
+  private markerLeft(
+    lines: readonly string[],
+    marker: ImageMarker,
+    frameX: number,
+  ): number | undefined {
+    const textArea = hasEditorTextArea(this.editor)
+      ? this.editor[EDITOR_TEXT_AREA]()
+      : undefined;
+    if (textArea !== undefined && textArea.isConnected) {
+      const startOffset = cursorToOffset(lines, marker.line, marker.start);
+      const endOffset = cursorToOffset(lines, marker.line, marker.end);
+      const rect = textArea.getClientRects(startOffset, endOffset)[0];
+      return rect === undefined ? undefined : Math.max(0, rect.x - frameX);
+    }
+    return this.editor.cellAt(marker.line, marker.start)?.x;
+  }
+
   private sync(): boolean {
     const { editor } = this;
+    const lines = editor.getLines();
     const marker = previewedMarker({
-      lines: editor.getLines(),
+      lines,
       caret: editor.getCursor(),
       pastedText: editor.pastedText,
     });
@@ -111,10 +140,15 @@ export class ImagePreview {
     ) {
       return this.hide();
     }
+    const left = this.markerLeft(lines, marker, frame.x);
+    if (left === undefined) return this.hide();
     this.image.src = imageSource(attachment);
     if (this.image.naturalWidth === 0) return this.hide();
-    Object.assign(this.image.style, { maxWidth: MAX_COLUMNS, maxHeight: Math.min(MAX_ROWS, frame.y - 2) });
-    this.popover.style.left = editor.cellAt(marker.line, marker.start)?.x ?? 0;
+    Object.assign(this.image.style, {
+      maxWidth: MAX_COLUMNS,
+      maxHeight: Math.min(MAX_ROWS, frame.y - 2),
+    });
+    this.popover.style.left = left;
     this.shown = marker;
     if (this.popover.open) return false;
     this.popover.show();

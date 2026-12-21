@@ -421,6 +421,31 @@ describe('completion menu on the DOM host', () => {
     expect(state.editor.isShowingAutocomplete()).toBe(false);
     state.ui.stop();
   });
+
+  it('keeps TextArea focus and exact double-width CJK physical cursor coordinates when @ menu opens', async () => {
+    const provider = new FileMentionProvider(
+      [],
+      process.cwd(),
+      null,
+      [],
+      () => 'prompt',
+      undefined,
+      async function* (): AsyncIterable<MentionSuggestEvent> {
+        yield { phase: 'final', items: [{ path: 'readme.md', kind: 'file' as const }] };
+      },
+    );
+    const { state, vt } = await start(true, provider);
+    const emptyCursor = vt.getCursorPosition();
+    vt.sendInput('中文说明 ');
+    await settle(vt, shows('中文说明'));
+    expect(vt.getCursorPosition()).toEqual({ x: emptyCursor.x + 9, y: emptyCursor.y });
+
+    vt.sendInput('@');
+    await settle(vt, shows('→ readme.md'));
+    expect(vt.getCursorPosition()).toEqual({ x: emptyCursor.x + 10, y: emptyCursor.y });
+    expect(state.ui.getFocusedComponent()).toBe(state.editor);
+    state.ui.stop();
+  });
 });
 
 describe('completion list on the old fullscreen host', () => {

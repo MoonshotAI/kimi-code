@@ -17,7 +17,7 @@ import {
 
 import { currentTheme } from '#/tui/theme';
 
-import { editorFrame } from './editor-frame';
+import { EDITOR_THEME_COLORS, editorFrame } from './editor-frame';
 
 export const COMPLETION_MENU_ROWS = 8;
 
@@ -69,7 +69,7 @@ export class CompletionMenu {
   private followPointer = false;
   private scrolledByPointer = false;
   private palette = currentTheme.palette;
-  private styles = menuStyles();
+  private styles = menuStyles(false);
 
   constructor(host: TuiDomScreen, editor: CompletionMenuEditor, anchor: Component) {
     this.host = host;
@@ -142,7 +142,7 @@ export class CompletionMenu {
 
   private build(list: CompletionList): void {
     this.palette = currentTheme.palette;
-    this.styles = menuStyles();
+    this.styles = menuStyles(this.host.document.theme !== null);
     this.popover.style.borderColor = this.styles.border.color;
     const labels = list.suggestions.map((item) => labelOf(item, list.prefix));
     const widest = labels.reduce((max, label) => Math.max(max, visibleWidth(label)), 0);
@@ -232,7 +232,15 @@ function singleLine(): Pick<TextBlockStyle, 'textWrap' | 'textOverflow'> {
   return { textWrap: 'nowrap', textOverflow: 'ellipsis' };
 }
 
-function menuStyles() {
+function menuStyles(hasDocumentTheme: boolean) {
+  if (hasDocumentTheme) {
+    return {
+      border: { color: EDITOR_THEME_COLORS.primary },
+      selected: { color: EDITOR_THEME_COLORS.primary, bold: true },
+      name: { color: EDITOR_THEME_COLORS.text, bold: false },
+      dim: { color: EDITOR_THEME_COLORS.textDim },
+    };
+  }
   return {
     border: charStyle(currentTheme.fg('primary', 'x')),
     selected: { ...charStyle(currentTheme.boldFg('primary', 'x')), bold: true },
