@@ -1,8 +1,7 @@
 
 import { computed, h, watch, watchEffect, type Component } from 'vue';
-import { formatDuration as formatTaskDuration } from '@moonshot-ai/app-core/lib';
 import { getClientApi } from './api';
-import { t, clientLocale } from './deps';
+import { t } from './deps';
 import { notifySessionDeleted, notifySessionDestroyed, notifyWorkspaceDestroyed } from './sessionLifecycle';
 import { traceKeyEvent } from '../lib/trace';
 import { dismissToastByKey, nextToastKey, onToast, toast, toastReplaceRevision } from './toast';
@@ -58,7 +57,7 @@ import {
 } from '@moonshot-ai/app-core/lib';
 import { liveComposerEditorFor } from '@moonshot-ai/app-composer/runtime';
 import { createPromptPrediction } from './promptPrediction';
-import { sessionTasksToAppTasks, subagentDisplayName } from '@moonshot-ai/app-core/client';
+import { subagentDisplayName } from '@moonshot-ai/app-core/client';
 import { sessionPlansOf } from '@moonshot-ai/app-core/client';
 import {
   findPromptTurn,
@@ -73,8 +72,6 @@ import { useAppearance, useSidebarTabs } from '@moonshot-ai/app-core/composables
 import { shouldNotifyCompletion } from '../composables/useNotification';
 import { notificationsStore } from '../stores/notifications';
 import { promptAttachmentToTurnAttachment, queuedContentAttachment } from './attachmentsToContent';
-import { useSideChat } from './useSideChat';
-import { useTaskClock } from './useTaskClock';
 import { useTaskOutputStream } from './useTaskOutputStream';
 import type { ManagedMembership } from './types';
 import { setConversationHooks, useConversations, type ConversationEntry } from '../composables/useConversations';
@@ -85,6 +82,8 @@ import { useSessionActivity } from '../composables/useSessionActivity';
 import { useChatGate, useModelProvider } from '../composables/useModelProvider';
 import { useConversationStatus } from '../composables/useConversationStatus';
 import { useSessionRoute, useSessionSelection } from '../composables/useSessionSelection';
+import { useSideChat } from '../composables/useSideChat';
+import { useTaskViews } from '../composables/useTaskViews';
 import { useDebugContextOverlay } from '../composables/useDebugContextOverlay';
 import { createWorkspaceBoot } from './boot';
 import { sessionReadScope, workspaceReadScope } from './observationScope';
@@ -166,7 +165,6 @@ import type {
   AppSession,
   SessionPlan,
   AppSkill,
-  AppTask,
   ApprovalDecision,
   KimiEventHandlers,
   KimiEventMeta,
@@ -184,8 +182,7 @@ import {
   type KimiClientState,
 } from '@moonshot-ai/app-core/api';
 
-import { buildSwarmGroups, countSwarmMembers, swarmMembersByToolCall } from '@moonshot-ai/app-core/client';
-import type { SwarmGroup, SwarmMember } from '@moonshot-ai/app-core/client';
+import { countSwarmMembers } from '@moonshot-ai/app-core/client';
 import type {
   ActivationBadges,
   ApprovalBlock,
@@ -193,8 +190,6 @@ import type {
   PermissionMode,
   QueuedPromptView,
   Session,
-  TaskItem,
-  TaskState,
   TodoView,
   UIQuestion,
   Workspace,
@@ -271,7 +266,6 @@ const {
 const {
   chatGateVerdict,
   ensureChatReady,
-  ensureSideChatReady,
   sendFailureVerdict,
   dismissSendFailureVerdict,
   mapSendAuthFailure,
@@ -1057,114 +1051,6 @@ function toUiQuestion(q: AppQuestionRequest): UIQuestion {
   };
 }
 
-const bashCommandIndex = computed<Map<string, string>>(() => {
-  const conversation = activeMainConversation();
-  const index = new Map<string, string>();
-  if (conversation === null) return index;
-  for (const turn of conversation.view.turns) {
-    for (const item of turn.items) {
-      if (item.type !== 'tool_call' || (item.name !== 'Bash' && item.name !== 'bash')) continue;
-      const input = item.input as { command?: unknown } | undefined;
-      if (typeof input?.command !== 'string') continue;
-      if (item.task_id !== undefined) index.set(item.task_id, input.command);
-    }
-  }
-  return index;
-});
-
-function findBashCommandForTask(task: AppTask): string | undefined {
-  return bashCommandIndex.value.get(task.id);
-}
-
-const agentPromptIndex = computed<Map<string, string | string[]>>(() => {
-  const conversation = activeMainConversation();
-  const index = new Map<string, string | string[]>();
-  if (conversation === null) return index;
-  for (const turn of conversation.view.turns) {
-    for (const item of turn.items) {
-      if (item.type !== 'tool_call') continue;
-      const input = item.input as { prompt?: unknown; items?: unknown } | undefined;
-      const prompt = typeof input?.prompt === 'string' ? input.prompt : undefined;
-      if (prompt && !index.has(item.item_id)) index.set(item.item_id, prompt);
-      const items = input?.items;
-      if (!prompt && Array.isArray(items) && !index.has(item.item_id)) {
-        const texts = items.filter((entry): entry is string => typeof entry === 'string');
-        if (texts.length > 0) index.set(item.item_id, texts);
-      }
-    }
-  }
-  return index;
-});
-
-function findSubagentPromptForTask(task: AppTask): string | undefined {
-  if (!task.parentToolCallId) return undefined;
-  const entry = agentPromptIndex.value.get(task.parentToolCallId);
-  if (Array.isArray(entry)) {
-    return task.swarmIndex !== undefined ? entry[task.swarmIndex] : undefined;
-  }
-  return entry;
-}
-
-function toUiTask(task: AppTask): TaskItem {
-  let state: TaskState;
-  if (task.status === 'running') {
-    state = 'run';
-  } else if (task.status === 'completed') {
-    state = 'done';
-  } else if (task.status === 'cancelled') {
-    state = 'cancelled';
-  } else {
-    state = 'fail';
-  }
-
-  let timing = '';
-  let durationMs: number | undefined;
-  if (task.status === 'running' && task.startedAt) {
-    durationMs = Date.now() - new Date(task.startedAt).getTime();
-    const elapsed = Math.round(durationMs / 1000);
-    const m = Math.floor(elapsed / 60);
-    const s = elapsed % 60;
-    timing = t('tasks.timingRunning', { time: `${m}:${String(s).padStart(2, '0')}` });
-  } else if (task.completedAt && task.startedAt) {
-    durationMs = new Date(task.completedAt).getTime() - new Date(task.startedAt).getTime();
-    timing = t('tasks.timingDone', {
-      time: formatTaskDuration(durationMs, clientLocale()),
-    });
-  } else {
-    timing = task.status;
-  }
-
-  const output: string[] | undefined =
-    task.outputLines && task.outputLines.length > 0 ? task.outputLines : undefined;
-
-  const command = task.command ?? findBashCommandForTask(task);
-  const meta =
-    task.kind === 'bash' && command
-      ? `$ ${command}`
-      : task.kind === 'subagent'
-        ? (findSubagentPromptForTask(task) ?? task.subagentType)
-        : undefined;
-
-  return {
-    id: task.id,
-    agentId: task.agentId,
-    name: task.description,
-    kind: task.kind,
-    state,
-    timing,
-    durationMs,
-    meta,
-    output,
-    runInBackground: task.runInBackground,
-    parentToolCallId: task.parentToolCallId,
-    swarmIndex: task.swarmIndex,
-    completedAt: task.completedAt,
-    createdAt: task.createdAt,
-    model: task.model,
-    thinkingEffort: task.thinkingEffort,
-  };
-}
-
 const workspace = computed<Workspace>(() => {
   const activeSession = sessionsStore().sessions.find((s) => s.id === sessionsStore().activeSessionId);
   const branch = activeSession ? activeSession.cwd.split('/').pop() ?? activeSession.cwd : 'main';
@@ -1208,41 +1094,16 @@ const skillsLoaded = computed<boolean>(() => {
   return wid ? modelProvider.skillsFetchedByWorkspace.value[wid] === true : false;
 });
 
-const sideChat = useSideChat({
-  api: getClientApi,
-  conversations: auxiliaryConversations,
-  pushOperationFailure,
-  nextOptimisticMsgId,
-  resolveThinkingForPrompt: (sessionId, modelId) =>
-    modelProvider.resolveThinkingForPrompt(sessionId, modelId),
-  mapSendAuthFailure,
-  ensureSideChatReady,
-  onSideChatClosed: (sessionId, agentId) => {
-    const approvals = approvalsStore();
-    for (const approval of approvalsStore().approvalsBySession[sessionId] ?? []) {
-      if (approval.agentId === agentId) approvals.removePendingApproval(sessionId, approval.approvalId);
-    }
-    for (const question of approvalsStore().questionsBySession[sessionId] ?? []) {
-      if (question.agentId === agentId) approvals.removePendingQuestion(sessionId, question.questionId);
-    }
-  },
-});
+const sideChat = useSideChat();
 
-const activeAppTasks = computed<AppTask[]>(() => {
-  const sid = sessionsStore().activeSessionId;
-  if (!sid) return [];
-  const hiddenBtwAgentIds = new Set(
-    (sideChat.sideChatTargetBySession.value[sid] ?? []).map((target) => target.agentId),
-  );
-  const hidesBtwRow = (agentId: string | undefined): boolean =>
-    agentId !== undefined &&
-    (hiddenBtwAgentIds.has(agentId) || sideChat.isClosedSideChatAgent(sid, agentId));
-  return sessionTasksToAppTasks(tasksStore().tasksOf(sid, 'main'), sid).filter(
-    (task) => !hidesBtwRow(task.agentId ?? task.id),
-  );
-});
-
-const taskClock = useTaskClock(activeAppTasks);
+const {
+  activeAppTasks,
+  tasks,
+  swarms,
+  swarmMembersByToolCallId,
+  findBashCommandForTask,
+  taskClock,
+} = useTaskViews();
 const taskOutputStream = useTaskOutputStream({
   connection: () => {
     connectEventsIfNeeded();
@@ -1425,33 +1286,6 @@ function onMainNotice(sessionId: string, notice: ConversationNotice): void {
   }
   warningsStore().pushWarning({ severity: notice.level, title: t('warnings.noteLabel'), message: notice.title });
 }
-const tasks = computed<TaskItem[]>(() => {
-  const _trackedTick = taskClock.tick.value;
-  const items = activeAppTasks.value.map(toUiTask);
-  const sid = sessionsStore().activeSessionId;
-  if (sid) {
-    const runtime = sessionRuntimeStore().runtimeFor(sid);
-    let serials = runtime.subagentCardSerials;
-    if (!serials) {
-      serials = new Map();
-      runtime.subagentCardSerials = serials;
-    }
-    const cards = items.filter((item) => item.kind === 'subagent' && item.runInBackground);
-    const unnumbered = cards
-      .filter((item) => !serials.has(item.agentId ?? item.id))
-      .sort((a, b) => (a.createdAt ?? '').localeCompare(b.createdAt ?? ''));
-    let next = serials.size === 0 ? 0 : Math.max(...serials.values()) + 1;
-    for (const item of unnumbered) serials.set(item.agentId ?? item.id, next++);
-    for (const item of cards) item.swarmIndex = serials.get(item.agentId ?? item.id);
-  }
-  return items;
-});
-
-const swarms = computed<SwarmGroup[]>(() => buildSwarmGroups(activeAppTasks.value));
-const swarmMembersByToolCallId = computed<Map<string, SwarmMember[]>>(() =>
-  swarmMembersByToolCall(activeAppTasks.value),
-);
-
 const goal = computed<AppGoal | null>(() => {
   const sid = sessionsStore().activeSessionId;
   if (!sid) return null;

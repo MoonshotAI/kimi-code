@@ -77,6 +77,8 @@ export * from './useSessionActivity';
 export * from './useModelProvider';
 export * from './useConversationStatus';
 export * from './useSessionSelection';
+export * from './useSideChat';
+export * from './useTaskViews';
 export * from './useWorktreeManageDialogs';
 export * from './useCliSessionImportNotice';
 export * from './useCliSessionImportActions';
