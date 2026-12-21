@@ -323,6 +323,7 @@ function handleWith(
     [
       IAgentLoopService,
       {
+        ready: async () => {},
         submit: (input: unknown) => {
           prompts.push(input);
           void Promise.resolve(turn).then((t) => {

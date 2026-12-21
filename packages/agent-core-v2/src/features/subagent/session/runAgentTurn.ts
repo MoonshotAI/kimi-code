@@ -45,6 +45,8 @@ export async function runAgentTurn(
 ): Promise<AgentRunHandle> {
   options.signal.throwIfAborted();
   const loop = target.accessor.get(IAgentLoopService);
+  await loop.ready();
+  options.signal.throwIfAborted();
   const bus = target.accessor.get(IEventBus);
   if (request.kind === 'retry') {
     const output = collectLoopOutput(bus, options.onReady);
