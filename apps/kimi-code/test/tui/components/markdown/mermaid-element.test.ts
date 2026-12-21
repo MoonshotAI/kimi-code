@@ -254,24 +254,25 @@ describe('MermaidBlock on TuiDomScreen', () => {
       const artCell: Cell = [CHROME_GUTTER + 4, artRow];
       const wheel = async (button: number, count: number): Promise<void> => {
         for (let step = 0; step < count; step++) {
-          now += 16;
+          now += 100;
           await emitPointer(vt, screen, button, 'M', artCell);
         }
       };
 
-      await wheel(67, 4);
+      await wheel(67, 3);
       expect(view.scrollLeft).toBeGreaterThan(0);
       const afterSideways = view.scrollLeft;
 
-      await wheel(69, 3);
+      await wheel(69, 2);
       expect(view.scrollLeft).toBeGreaterThan(afterSideways);
       const afterShiftDown = view.scrollLeft;
 
-      await wheel(68, 2);
+      await wheel(68, 1);
       expect(view.scrollLeft).toBeLessThan(afterShiftDown);
+      const afterShiftUp = view.scrollLeft;
 
-      await wheel(66, 2);
-      expect(view.scrollLeft).toBeLessThan(afterShiftDown);
+      await wheel(66, 1);
+      expect(view.scrollLeft).toBeLessThan(afterShiftUp);
 
       const barRect = view.getBoundingClientRect();
       const thumbX = screenRows(vt)[barRow]!.indexOf('━');
@@ -327,7 +328,7 @@ describe('MermaidBlock on TuiDomScreen', () => {
 
       const pointerAt: Cell = [CHROME_GUTTER + 6, 4];
       for (const button of [65, 65, 67, 65, 66, 65, 67, 65, 67, 65, 66, 65, 67, 65]) {
-        now += 16;
+        now += 80;
         await emitPointer(vt, screen, button, 'M', pointerAt);
       }
 
@@ -338,7 +339,7 @@ describe('MermaidBlock on TuiDomScreen', () => {
       expect(diagramRow).toBeGreaterThanOrEqual(0);
       now += 250;
       for (const button of [67, 67, 67]) {
-        now += 16;
+        now += 100;
         await emitPointer(vt, screen, button, 'M', [CHROME_GUTTER + 6, diagramRow]);
       }
       expect(view.scrollLeft).toBeGreaterThan(0);
@@ -640,14 +641,14 @@ describe('MermaidBlock on TuiDomScreen', () => {
       expect(notifyArtRow).toBeGreaterThanOrEqual(0);
       const notifyArtCell: Cell = [CHROME_GUTTER + 4, notifyArtRow];
       for (const button of [67, 67, 67]) {
-        now += 16;
+        now += 100;
         await emitPointer(vt, screen, button, 'M', notifyArtCell);
       }
       expect(notifyMermaid.scrollLeft).toBeGreaterThan(0);
       const afterNotifySideways = notifyMermaid.scrollLeft;
 
       for (const button of [69, 69]) {
-        now += 16;
+        now += 100;
         await emitPointer(vt, screen, button, 'M', notifyArtCell);
       }
       expect(notifyMermaid.scrollLeft).toBeGreaterThan(afterNotifySideways);
@@ -655,7 +656,7 @@ describe('MermaidBlock on TuiDomScreen', () => {
       expect(screenRows(vt).join('\n')).not.toContain('row 6');
       now += 250;
       for (const button of [65, 65, 65]) {
-        now += 16;
+        now += 100;
         await emitPointer(vt, screen, button, 'M', notifyArtCell);
       }
       expect(screenRows(vt).join('\n')).toContain('row 6');
@@ -693,14 +694,14 @@ describe('MermaidBlock on TuiDomScreen', () => {
       const pickerArtCell: Cell = [CHROME_GUTTER + 5, pickerArtRow];
       now += 250;
       for (const button of [67, 67, 67]) {
-        now += 16;
+        now += 100;
         await emitPointer(vt, screen, button, 'M', pickerArtCell);
       }
       expect(pickerMermaid.scrollLeft).toBeGreaterThan(0);
       const afterPickerSideways = pickerMermaid.scrollLeft;
 
       for (const button of [69, 69]) {
-        now += 16;
+        now += 100;
         await emitPointer(vt, screen, button, 'M', pickerArtCell);
       }
       expect(pickerMermaid.scrollLeft).toBeGreaterThan(afterPickerSideways);

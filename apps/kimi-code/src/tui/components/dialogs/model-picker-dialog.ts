@@ -53,6 +53,9 @@ const BRACKET_PASTE_START = '\u001B[200~';
 const BRACKET_PASTE_END = '\u001B[201~';
 const DOUBLE_CLICK_WINDOW_MS = 480;
 const WIDE_DIALOG_THRESHOLD = 80;
+const COMPACT_HEIGHT_THRESHOLD = 22;
+const TIGHT_CHROME_HEIGHT_THRESHOLD = 20;
+const SINGLE_LINE_WARNING_HEIGHT_THRESHOLD = 13;
 const DEFAULT_FALLBACK_COLS = 120;
 const DEFAULT_FALLBACK_ROWS = 36;
 const DEFAULT_PAGE_STEP = 8;
@@ -774,9 +777,10 @@ class ThinkingWorkbench extends Box {
     readonly item: ModelItem | undefined;
     readonly activeEffort: string;
     readonly dialogWidth: number;
+    readonly compactHeight?: boolean;
     readonly effortDescriptions: Readonly<Record<string, string>> | undefined;
   }): void {
-    const { item, activeEffort, dialogWidth, effortDescriptions } = params;
+    const { item, activeEffort, dialogWidth, compactHeight, effortDescriptions } = params;
     this.currentItem = item;
     this.activeEffort = activeEffort;
     const singleLineLayout = dialogWidth >= WIDE_DIALOG_THRESHOLD;
@@ -875,6 +879,10 @@ class ThinkingWorkbench extends Box {
       this.rightDescText.hidden = desc.length === 0;
       this.rightDescText.textContent = desc;
       this.descRow.hidden = true;
+    } else if (compactHeight === true) {
+      this.topSpacer.hidden = true;
+      this.rightDescText.hidden = true;
+      this.descRow.hidden = true;
     } else {
       this.topSpacer.hidden = true;
       this.rightDescText.hidden = true;
@@ -900,6 +908,7 @@ class DialogFooterBar extends Box {
     Object.assign(this.style, {
       flexDirection: 'row',
       alignItems: 'center',
+      gap: 1,
       paddingLeft: 3,
       paddingRight: 3,
       height: 1,
@@ -1019,9 +1028,11 @@ export class ModelPickerDialog implements Component, Focusable {
   private readonly providerCount: number;
   private readonly thinkingOverrides = new Map<string, string>();
   private readonly dialog = new Dialog();
+  private readonly headerBox = new Box();
   private readonly titleText: TextBlock;
   private readonly warningRow = new Box();
   private readonly warningText: TextBlock;
+  private readonly afterTitleSpacer = spacerRow(1);
   private readonly searchRow = new Box();
   private readonly searchInputLine: TextBlock;
   private readonly searchCountText: TextBlock;
@@ -1029,6 +1040,7 @@ export class ModelPickerDialog implements Component, Focusable {
   private readonly searchTabSpacer = spacerRow(1);
   private readonly tabBar: ProviderTabBar;
   private readonly list: ModelListView;
+  private readonly footerBox = new Box();
   private readonly workbench: ThinkingWorkbench;
   private readonly beforeFooterSpacer = spacerRow(1);
   private readonly footerBar: DialogFooterBar;
@@ -1076,8 +1088,7 @@ export class ModelPickerDialog implements Component, Focusable {
     this.dialog.closeOnOutsideClick = true;
     this.dialog.style.flexDirection = 'column';
 
-    const headerBox = new Box();
-    Object.assign(headerBox.style, {
+    Object.assign(this.headerBox.style, {
       flexDirection: 'column',
       flexShrink: 0,
       borderStyle: 'rounded',
@@ -1192,10 +1203,10 @@ export class ModelPickerDialog implements Component, Focusable {
     this.searchTabSpacer.hidden = !showTabs;
     this.tabBar.hidden = !showTabs;
 
-    headerBox.append(
+    this.headerBox.append(
       titleRow,
       this.warningRow,
-      spacerRow(1),
+      this.afterTitleSpacer,
       this.searchRow,
       this.searchTabSpacer,
       this.tabBar,
@@ -1211,8 +1222,7 @@ export class ModelPickerDialog implements Component, Focusable {
       },
     });
 
-    const footerBox = new Box();
-    Object.assign(footerBox.style, {
+    Object.assign(this.footerBox.style, {
       flexDirection: 'column',
       flexShrink: 0,
       borderStyle: 'rounded',
@@ -1235,9 +1245,9 @@ export class ModelPickerDialog implements Component, Focusable {
       this.commitSelected(sessionOnly && this.opts.onSessionOnlySelect !== undefined),
     );
 
-    footerBox.append(spacerRow(1), this.workbench, this.beforeFooterSpacer, this.footerBar);
+    this.footerBox.append(spacerRow(1), this.workbench, this.beforeFooterSpacer, this.footerBar);
 
-    this.dialog.append(headerBox, this.list, footerBox);
+    this.dialog.append(this.headerBox, this.list, this.footerBox);
     this.dialog.addEventListener('close', () => this.handleDialogClosed());
   }
 
@@ -1543,8 +1553,21 @@ export class ModelPickerDialog implements Component, Focusable {
     const rows = this.host.terminal.rows || DEFAULT_FALLBACK_ROWS;
     const dialogWidth = computeDialogWidth(cols);
     const dialogHeight = computeDialogHeight(rows);
+    const compactHeight = dialogHeight < COMPACT_HEIGHT_THRESHOLD;
+    const tightChrome = dialogHeight < TIGHT_CHROME_HEIGHT_THRESHOLD;
+    const singleLineWarning = dialogHeight <= SINGLE_LINE_WARNING_HEIGHT_THRESHOLD;
+    const showTabs = this.providerCount > 1;
+    const showThinking = this.opts.thinkingControl !== false;
     this.dialog.style.width = dialogWidth;
     this.dialog.style.height = dialogHeight;
+    this.headerBox.style.paddingTop = tightChrome ? 0 : 1;
+    this.footerBox.style.paddingBottom = tightChrome ? 0 : 1;
+    this.warningText.style.textWrap = singleLineWarning ? 'nowrap' : 'wrap';
+    this.warningText.style.textOverflow = singleLineWarning ? 'ellipsis' : undefined;
+    this.afterTitleSpacer.hidden = compactHeight;
+    this.searchTabSpacer.hidden = !showTabs || compactHeight;
+    this.list.style.minHeight = compactHeight ? 2 : 3;
+    this.beforeFooterSpacer.hidden = !showThinking || compactHeight;
 
     const scopeTotal = this.itemsForTab(this.activeTabKey).length;
     const choices = this.filteredChoices();
@@ -1600,11 +1623,12 @@ export class ModelPickerDialog implements Component, Focusable {
       });
     }
 
-    if (this.opts.thinkingControl !== false) {
+    if (showThinking) {
       this.workbench.update({
         item: selectedItem,
         activeEffort,
         dialogWidth,
+        compactHeight,
         effortDescriptions: this.opts.effortDescriptions,
       });
     }

@@ -1226,4 +1226,69 @@ describe('native span links and group rows on the DOM host', () => {
       screen.stop();
     }
   });
+
+  it('preserves filename suffixes and result chips on long-path Read and Edit headers across DOM layout widths', async () => {
+    const { state, vt, screen } = await mount(24, 60);
+    try {
+      state.transcriptContainer.setPresentationOptions({
+        fullscreen: true,
+        toolCallDensity: 'ungrouped',
+        thinking: 'ungrouped',
+      });
+      const longPath =
+        '/Users/someone/.kimi-code/sessions/session_5b2c/agents/main/tasks/deeply-nested-workspace/target-header-file.ts';
+      const readCall = new ToolCallComponent(
+        { id: 'hdr-read', name: 'Read', args: { path: longPath } },
+        { tool_call_id: 'hdr-read', output: 'a\nb\nc\nd', is_error: false },
+        undefined,
+        '/work',
+      );
+      const editCall = new ToolCallComponent(
+        {
+          id: 'hdr-edit',
+          name: 'Edit',
+          args: {
+            path: longPath,
+            old_string: 'const oldVal = 1;',
+            new_string: 'const newVal = 2;',
+          },
+        },
+        { tool_call_id: 'hdr-edit', output: 'Updated file', is_error: false },
+        undefined,
+        '/work',
+      );
+      expect(countAnsiLeaves(readCall[DOM_ELEMENT]())).toBe(0);
+      expect(countAnsiLeaves(editCall[DOM_ELEMENT]())).toBe(0);
+
+      state.transcriptContainer.addChild(readCall);
+      state.transcriptContainer.addChild(editCall);
+      screen.renderNow();
+      await vt.flush();
+
+      const rows60 = screenRows(vt);
+      const readRow60 = rows60[rowOf(vt, 'Used Read')]!;
+      const editRow60 = rows60[rowOf(vt, 'Used Edit')]!;
+      expect(readRow60).toContain('(…');
+      expect(readRow60).toContain('target-header-file.ts) · 4 lines');
+      expect(editRow60).toContain('(…');
+      expect(editRow60).toContain('target-header-file.ts) · +1 -1');
+
+      const copiedRead = await drag(vt, [0, rowOf(vt, 'Used Read')], [59, rowOf(vt, 'Used Read')]);
+      expect(copiedRead).toContain('Used Read (…');
+      expect(copiedRead).toContain('target-header-file.ts) · 4 lines');
+      expect(copiedRead).not.toContain('●');
+
+      vt.resize(150, 24);
+      await vt.waitForRender();
+      expect(screenRows(vt)[rowOf(vt, 'Used Read')]).toContain(`${longPath}) · 4 lines`);
+      expect(screenRows(vt)[rowOf(vt, 'Used Edit')]).toContain(`${longPath}) · +1 -1`);
+
+      vt.resize(56, 24);
+      await vt.waitForRender();
+      expect(screenRows(vt)[rowOf(vt, 'Used Read')]).toContain('target-header-file.ts) · 4 lines');
+      expect(screenRows(vt)[rowOf(vt, 'Used Edit')]).toContain('target-header-file.ts) · +1 -1');
+    } finally {
+      screen.stop();
+    }
+  });
 });

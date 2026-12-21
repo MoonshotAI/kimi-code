@@ -739,13 +739,13 @@ class NotifyUserHeader extends TruncatedHeaderLine {
     super.applyDomPointerLook();
   }
 
-  protected override syncDomElement(): void {
+  protected override syncDomElement(width?: number): void {
     const box = this[DOM_ELEMENT]();
     if (this.title === undefined || !this.expanded) {
       this.domExpandedPrefix = undefined;
       this.domExpandedTitle = undefined;
       box.style.flexDirection = 'column';
-      super.syncDomElement();
+      super.syncDomElement(width);
       return;
     }
     const { prefixBlock, titleBlock } = this.buildExpandedDomRow(this.getPointerBackground());
@@ -755,8 +755,8 @@ class NotifyUserHeader extends TruncatedHeaderLine {
     this.domExpandedTitle = titleBlock;
   }
 
-  override createDomElement(): Box {
-    if (this.title === undefined || !this.expanded) return super.createDomElement();
+  override createDomElement(width?: number): Box {
+    if (this.title === undefined || !this.expanded) return super.createDomElement(width);
     const box = new Box();
     box.style.flexDirection = 'row';
     const { prefixBlock, titleBlock } = this.buildExpandedDomRow(undefined);
@@ -1334,6 +1334,7 @@ export class ToolCallComponent extends Container implements DomComponent {
     const next = Math.max(1, width);
     if (next === this.cardLayoutWidth) return;
     this.cardLayoutWidth = next;
+    this.headerText.setLayoutWidth(next);
     for (let index = CARD_PREAMBLE_CHILDREN; index < this.children.length; index++) {
       const child = this.children[index];
       if (hasLayoutWidth(child)) child.setLayoutWidth(next);
@@ -1353,6 +1354,7 @@ export class ToolCallComponent extends Container implements DomComponent {
   }
 
   private syncChildrenLayoutWidths(): void {
+    this.headerText.setLayoutWidth(this.cardLayoutWidth);
     for (let index = CARD_PREAMBLE_CHILDREN; index < this.children.length; index++) {
       const child = this.children[index];
       if (hasLayoutWidth(child)) child.setLayoutWidth(this.cardLayoutWidth);

@@ -653,6 +653,78 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
     state.ui.stop();
   });
 
+  it('keeps header, at least 2 model rows, Thinking pills, Session only, and Apply visible on short 60x20 and 60x16 terminals with warning and 10 providers', async () => {
+    const { state, dom, vt } = await startDomHost({ width: 60, height: 20 });
+    const { models, providers } = buildTenProviderCatalog();
+    const onSelect = vi.fn();
+    const onSessionOnlySelect = vi.fn();
+
+    const dialog = new ModelPickerDialog(dom, state, {
+      models,
+      providers,
+      currentValue: 'managed:kimi-code/kimi-k2.5',
+      currentThinkingEffort: 'high',
+      warning: MODEL_SWITCH_CACHE_WARNING,
+      onSelect,
+      onSessionOnlySelect,
+      onCancel: vi.fn(),
+    });
+    dialog.open();
+
+    const screen20 = await settle(
+      vt,
+      (s) => s.some((r) => r.includes('Select a model')) && s.some((r) => r.includes('Apply ↵')),
+    );
+    const box20 = locateDialogBox(screen20);
+    expect(box20.height).toBeLessThanOrEqual(18);
+    const joined20 = screen20.join('\n');
+    expect(joined20).toContain('Select a model');
+    expect(joined20).toContain('Switching models invalidates');
+    expect(joined20).toContain(' All ');
+    expect(joined20).toContain('Thinking  ');
+    expect(joined20).toContain(' Off ');
+    expect(joined20).toContain(' Max ');
+    expect(joined20).toContain(' Session only ');
+    expect(joined20).toContain(' Apply ↵ ');
+    const visibleModels20 = screen20.filter(
+      (r) => r.includes('▪ kimi-k2.5') || r.includes('moonshot-k2-instruct') || r.includes('gpt-5.2-codex'),
+    );
+    expect(visibleModels20.length).toBeGreaterThanOrEqual(2);
+
+    vt.resize(60, 16);
+    const screen16 = await settle(
+      vt,
+      (s) => {
+        try {
+          return locateDialogBox(s).height <= 14 && s.some((r) => r.includes('Apply ↵'));
+        } catch {
+          return false;
+        }
+      },
+    );
+    const joined16 = screen16.join('\n');
+    expect(joined16).toContain('Select a model');
+    expect(joined16).toContain(' All ');
+    expect(joined16).toContain('Thinking  ');
+    expect(joined16).toContain(' Max ');
+    expect(joined16).toContain(' Session only ');
+    expect(joined16).toContain(' Apply ↵ ');
+    const visibleModels16 = screen16.filter(
+      (r) => r.includes('▪ kimi-k2.5') || r.includes('moonshot-k2-instruct'),
+    );
+    expect(visibleModels16.length).toBeGreaterThanOrEqual(2);
+
+    const sessionPos = findOnScreen(screen16, ' Session only ');
+    clickAt(vt, sessionPos.x + 2, sessionPos.y);
+    await settle(vt, (s) => !s.some((r) => r.includes('Apply ↵')));
+    expect(onSessionOnlySelect).toHaveBeenCalledExactlyOnceWith({
+      alias: 'managed:kimi-code/kimi-k2.5',
+      thinking: 'high',
+    });
+
+    state.ui.stop();
+  });
+
   it('synchronizes contrasting CTA/tab foregrounds across dark and light themes while keeping WCAG AA contrast', async () => {
     expect(contrastRatio('#E0E0E0', '#1E1E1E')).toBeGreaterThan(4.5);
     const mixHex = (fg: string, bg: string, alpha: number): string => {

@@ -34,6 +34,7 @@ export class ReadGroupComponent extends Container implements DomComponent {
   private readonly bodyContainer: Container;
   private domElement: Box | undefined;
   private domBodyBox: Box | undefined;
+  private layoutWidth = 76;
   private headerLook: PointerLook | undefined;
   private throttleTimer: ReturnType<typeof setTimeout> | null = null;
   private lastFlushPhases = new Map<string, ToolCallReadSnapshot['phase']>();
@@ -146,6 +147,13 @@ export class ReadGroupComponent extends Container implements DomComponent {
     this.syncDomBody(snapshots);
     this.invalidate();
     this.ui?.requestRender();
+  }
+
+  setLayoutWidth(width: number): void {
+    const next = Math.max(1, width);
+    if (next === this.layoutWidth) return;
+    this.layoutWidth = next;
+    this.headerText.setLayoutWidth(next);
   }
 
   [DOM_ELEMENT](): Box {

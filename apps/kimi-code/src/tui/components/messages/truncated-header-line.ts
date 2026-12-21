@@ -134,44 +134,142 @@ function fitFlex(flex: HeaderFlex, width: number): string {
   return flex.keep === 'tail' ? keepTail(flex.text, width) : keepHead(flex.text, width);
 }
 
-function layoutHeaderContent(
-  content: HeaderContent,
-  width: number,
-): { line: string; truncated: boolean } {
+interface LaidOutHeaderParts {
+  readonly marker: string;
+  readonly head: string;
+  readonly flex: string;
+  readonly tail: string;
+  readonly unselectableHead: boolean;
+  readonly unselectableTail: boolean;
+  readonly truncated: boolean;
+}
+
+function splitHeadAtBudget(
+  marker: string,
+  rawHead: string,
+  budget: number,
+): { readonly marker: string; readonly head: string } {
+  if (marker.length === 0) {
+    return { marker: '', head: truncateToWidth(rawHead, budget, TRUNCATION_ELLIPSIS) };
+  }
+  const markerWidth = visibleWidth(marker);
+  if (budget <= markerWidth) {
+    return {
+      marker: truncateToWidth(`${marker}${rawHead}`, budget, TRUNCATION_ELLIPSIS),
+      head: '',
+    };
+  }
+  return {
+    marker,
+    head: truncateToWidth(rawHead, budget - markerWidth, TRUNCATION_ELLIPSIS),
+  };
+}
+
+function layoutHeaderParts(content: HeaderContent, width: number): LaidOutHeaderParts {
   const safeWidth = Math.max(1, width);
   if (typeof content === 'string') {
     return {
-      line: truncateToWidth(content, safeWidth, TRUNCATION_ELLIPSIS),
+      marker: '',
+      head: truncateToWidth(content, safeWidth, TRUNCATION_ELLIPSIS),
+      flex: '',
+      tail: '',
+      unselectableHead: false,
+      unselectableTail: false,
       truncated: visibleWidth(content) > safeWidth,
     };
   }
-  const head = content.marker === undefined ? content.head : `${content.marker}${content.head}`;
+  const marker = content.marker ?? '';
+  const rawHead = content.head;
+  const head = `${marker}${rawHead}`;
   const { flex, tail } = content;
+  const unselectableHead = content.unselectableHead === true;
+  const unselectableTail = content.unselectableTail === true;
   const style = flex.style ?? ((text: string) => text);
-  const available = safeWidth - visibleWidth(head) - visibleWidth(tail);
+  const headWidth = visibleWidth(head);
+  const tailWidth = visibleWidth(tail);
+  const available = safeWidth - headWidth - tailWidth;
   if (available < 2) {
-    const headWidth = visibleWidth(head);
-    const tailWidth = visibleWidth(tail);
     if (headWidth + tailWidth <= safeWidth) {
-      const marker =
+      const ellipsis =
         flex.text.length > 0 && safeWidth - headWidth - tailWidth >= 1
           ? style(TRUNCATION_ELLIPSIS)
           : '';
-      return { line: `${head}${marker}${tail}`, truncated: flex.text.length > 0 };
+      return {
+        marker,
+        head: rawHead,
+        flex: ellipsis,
+        tail,
+        unselectableHead,
+        unselectableTail,
+        truncated: flex.text.length > 0,
+      };
     }
     if (safeWidth - tailWidth >= 2) {
+      const split = splitHeadAtBudget(marker, rawHead, safeWidth - tailWidth);
       return {
-        line: `${truncateToWidth(head, safeWidth - tailWidth, TRUNCATION_ELLIPSIS)}${tail}`,
+        marker: split.marker,
+        head: split.head,
+        flex: '',
+        tail,
+        unselectableHead,
+        unselectableTail,
+        truncated: true,
+      };
+    }
+    const markerWidth = visibleWidth(marker);
+    if (safeWidth <= markerWidth) {
+      return {
+        marker: truncateToWidth(`${head}${tail}`, safeWidth, TRUNCATION_ELLIPSIS),
+        head: '',
+        flex: '',
+        tail: '',
+        unselectableHead,
+        unselectableTail,
+        truncated: true,
+      };
+    }
+    if (safeWidth <= headWidth) {
+      return {
+        marker,
+        head: truncateToWidth(`${rawHead}${tail}`, safeWidth - markerWidth, TRUNCATION_ELLIPSIS),
+        flex: '',
+        tail: '',
+        unselectableHead,
+        unselectableTail,
         truncated: true,
       };
     }
     return {
-      line: truncateToWidth(`${head}${tail}`, safeWidth, TRUNCATION_ELLIPSIS),
+      marker,
+      head: rawHead,
+      flex: '',
+      tail: truncateToWidth(tail, safeWidth - headWidth, TRUNCATION_ELLIPSIS),
+      unselectableHead,
+      unselectableTail,
       truncated: true,
     };
   }
   const fitted = fitFlex(flex, available);
-  return { line: `${head}${style(fitted)}${tail}`, truncated: fitted !== flex.text };
+  return {
+    marker,
+    head: rawHead,
+    flex: style(fitted),
+    tail,
+    unselectableHead,
+    unselectableTail,
+    truncated: fitted !== flex.text,
+  };
+}
+
+function layoutHeaderContent(
+  content: HeaderContent,
+  width: number,
+): { line: string; truncated: boolean } {
+  const parts = layoutHeaderParts(content, width);
+  return {
+    line: `${parts.marker}${parts.head}${parts.flex}${parts.tail}`,
+    truncated: parts.truncated,
+  };
 }
 
 export function renderHeaderContent(content: HeaderContent, width: number): string {
@@ -207,30 +305,27 @@ export function unselectableAnsiNodes(ansi: string): Span[] {
   return nodes;
 }
 
-function buildHeaderDomNodes(content: HeaderContent): (Span | string)[] {
-  if (typeof content === 'string') {
-    return spansFromAnsi(content);
-  }
+function buildHeaderDomNodes(content: HeaderContent, width: number): (Span | string)[] {
+  const parts = layoutHeaderParts(content, width);
   const nodes: (Span | string)[] = [];
-  if (content.marker !== undefined && content.marker.length > 0) {
-    nodes.push(...unselectableAnsiNodes(content.marker));
+  if (parts.marker.length > 0) {
+    nodes.push(...unselectableAnsiNodes(parts.marker));
   }
-  if (content.head.length > 0) {
+  if (parts.head.length > 0) {
     nodes.push(
-      ...(content.unselectableHead === true
-        ? unselectableAnsiNodes(content.head)
-        : spansFromAnsi(content.head)),
+      ...(parts.unselectableHead
+        ? unselectableAnsiNodes(parts.head)
+        : spansFromAnsi(parts.head)),
     );
   }
-  if (content.flex.text.length > 0) {
-    const style = content.flex.style ?? ((text: string) => text);
-    nodes.push(...spansFromAnsi(style(content.flex.text)));
+  if (parts.flex.length > 0) {
+    nodes.push(...spansFromAnsi(parts.flex));
   }
-  if (content.tail.length > 0) {
+  if (parts.tail.length > 0) {
     nodes.push(
-      ...(content.unselectableTail === true
-        ? unselectableAnsiNodes(content.tail)
-        : spansFromAnsi(content.tail)),
+      ...(parts.unselectableTail
+        ? unselectableAnsiNodes(parts.tail)
+        : spansFromAnsi(parts.tail)),
     );
   }
   return nodes;
@@ -242,6 +337,10 @@ export class TruncatedHeaderLine implements Component, DomComponent {
     | undefined;
   private domBox: Box | undefined;
   private domBlock: TextBlock | undefined;
+  private layoutWidth = 76;
+  private renderedDomWidth = 0;
+  private detailWidth = 76;
+  private readonly detailTargets: { readonly box: Box; readonly block: TextBlock; width: number }[] = [];
   private pointerLook: PointerLook | undefined;
 
   constructor(private content: HeaderContent) {}
@@ -254,12 +353,38 @@ export class TruncatedHeaderLine implements Component, DomComponent {
     if (sameContent(this.content, content)) return;
     this.content = content;
     this.cache = undefined;
-    this.syncDomElement();
+    this.refreshAllDomTargets();
   }
 
   invalidate(): void {
     this.cache = undefined;
-    this.syncDomElement();
+    this.refreshAllDomTargets();
+  }
+
+  setLayoutWidth(width: number): void {
+    const next = Math.max(1, width);
+    if (next === this.layoutWidth && (this.domBox === undefined || this.renderedDomWidth === next)) {
+      return;
+    }
+    this.layoutWidth = next;
+    if (this.domBox !== undefined && this.renderedDomWidth !== next) {
+      this.syncDomElement(next);
+    }
+  }
+
+  setDetailLayoutWidth(width: number): void {
+    this.dropUnmountedDetails(false);
+    const next = Math.max(1, width);
+    if (next === this.detailWidth && this.detailTargets.every((item) => item.width === next)) {
+      return;
+    }
+    this.detailWidth = next;
+    for (const item of this.detailTargets) {
+      if (item.width !== next) {
+        item.width = next;
+        this.populateHeaderBlock(item.block, undefined, next);
+      }
+    }
   }
 
   wasTruncated(): boolean {
@@ -294,39 +419,68 @@ export class TruncatedHeaderLine implements Component, DomComponent {
       box.append(block);
       this.domBox = box;
       this.domBlock = block;
-      this.syncDomElement();
+      this.syncDomElement(this.layoutWidth);
     }
     return this.domBox;
   }
 
-  createDomElement(): Box {
+  createDomElement(width?: number): Box {
+    const targetWidth = Math.max(1, width ?? this.detailWidth);
     const box = new Box();
-    this.populateHeaderBox(box, undefined);
+    const block = new TextBlock();
+    Object.assign(block.style, { textWrap: 'nowrap', textOverflow: 'ellipsis' });
+    this.populateHeaderBlock(block, undefined, targetWidth);
+    box.append(block);
+    if (width === undefined) {
+      this.dropUnmountedDetails(true);
+      this.detailTargets.push({ box, block, width: targetWidth });
+    }
     return box;
   }
 
-  protected syncDomElement(): void {
+  protected syncDomElement(width?: number): void {
     if (this.domBox === undefined) return;
+    const targetWidth = Math.max(
+      1,
+      width ?? (this.domBox.getBoundingClientRect().width || this.layoutWidth),
+    );
+    this.renderedDomWidth = targetWidth;
     if (this.domBlock === undefined) {
       const block = new TextBlock();
       Object.assign(block.style, { textWrap: 'nowrap', textOverflow: 'ellipsis' });
       this.domBlock = block;
     }
-    this.populateHeaderBlock(this.domBlock, this.getPointerBackground());
+    this.populateHeaderBlock(this.domBlock, this.getPointerBackground(), targetWidth);
     if (this.domBox.children.length !== 1 || this.domBox.children[0] !== this.domBlock) {
       this.domBox.replaceChildren(this.domBlock);
     }
   }
 
-  private populateHeaderBox(box: Box, background: AlphaColor | undefined): void {
-    const block = new TextBlock();
-    Object.assign(block.style, { textWrap: 'nowrap', textOverflow: 'ellipsis' });
-    this.populateHeaderBlock(block, background);
-    box.replaceChildren(block);
+  private dropUnmountedDetails(force: boolean): void {
+    if (!force && !this.detailTargets.some((item) => item.box.parent !== null)) return;
+    for (let idx = this.detailTargets.length - 1; idx >= 0; idx -= 1) {
+      if (this.detailTargets[idx]!.box.parent === null) {
+        this.detailTargets.splice(idx, 1);
+      }
+    }
   }
 
-  private populateHeaderBlock(block: TextBlock, background: AlphaColor | undefined): void {
-    const nodes = buildHeaderDomNodes(this.content);
+  private refreshAllDomTargets(): void {
+    this.syncDomElement();
+    this.dropUnmountedDetails(false);
+    for (const item of this.detailTargets) {
+      const width = item.box.getBoundingClientRect().width || this.detailWidth;
+      item.width = width;
+      this.populateHeaderBlock(item.block, undefined, width);
+    }
+  }
+
+  private populateHeaderBlock(
+    block: TextBlock,
+    background: AlphaColor | undefined,
+    width: number,
+  ): void {
+    const nodes = buildHeaderDomNodes(this.content, width);
     block.style.backgroundColor = background;
     if (nodes.length === 0) {
       block.replaceChildren(' ');
