@@ -34,6 +34,8 @@ export default {
   searchEmptyScopedHint: '换个关键词试试',
   searchEmptySkillsTitle: '没有匹配的技能',
   searchEmptyMcpTitle: '没有匹配的 MCP',
+  showMoreCount: '展开更多（{count}）',
+  showLess: '收起',
   custom: '自定义',
   addPlugin: '添加插件',
   addMcp: '添加 MCP',

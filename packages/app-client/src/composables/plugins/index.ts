@@ -1,6 +1,7 @@
 export * from './usePlugins';
 export * from './usePluginsNavigation';
 export * from './useExtensionList';
+export * from './useSectionExpansion';
 export * from './useDeleteConfirm';
 export * from './usePluginCapabilityGuides';
 export * from './usePluginRowStates';

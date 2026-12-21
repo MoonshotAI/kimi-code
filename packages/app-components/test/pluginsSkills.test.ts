@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { computed, createApp, h, nextTick, type App } from 'vue';
+import { computed, createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
@@ -242,6 +242,90 @@ describe('PluginsView skills tab', () => {
     expect(rowByTitle('global-notes').querySelector('[role="switch"]')).not.toBeNull();
     expect(rowByTitle('acme-helper').querySelector('[role="switch"]')).toBeNull();
     expect(rowByTitle('write-goal').querySelector('[role="switch"]')).toBeNull();
+  });
+
+  it('collapses groups over five skills, keeps expansion across tabs and search, and resets after leaving the page', async () => {
+    const customSkills = Array.from({ length: 5 }, (_, index) =>
+      skill({ name: `custom-${index + 1}`, description: 'Custom', path: `/skills/custom-${index + 1}/SKILL.md` }),
+    );
+    const pluginSkills = Array.from({ length: 8 }, (_, index) =>
+      skill({
+        name: `plugin-skill-${index + 1}`,
+        description: 'From Acme',
+        source: 'plugin',
+        toggleable: false,
+        path: `/plugins/acme/skills/plugin-skill-${index + 1}/SKILL.md`,
+        plugin: { id: 'acme', name: 'Acme Tools' },
+      }),
+    );
+    apiMock.listSkillEntries.mockImplementation(async (query?: AppSkillEntriesQuery) =>
+      query?.sources?.includes('custom')
+        ? customSkills
+        : [...pluginSkills, skill({ name: 'write-goal', description: 'Builtin', source: 'builtin', toggleable: false })],
+    );
+
+    const active = ref(true);
+    app = createApp({ render: () => h(PluginsView, { active: active.value }) });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
+    app.mount(host);
+    await settle();
+    await openSkillsTab();
+
+    const titles = (key: string) =>
+      [...(group(key)?.querySelectorAll('.ext-item__name') ?? [])].map((el) => el.textContent?.trim());
+    const toggle = () => group('plugin')!.querySelector<HTMLButtonElement>('.ext-toggle-row');
+
+    expect(titles('custom')).toHaveLength(5);
+    expect(group('custom')!.querySelector('.ext-toggle-row')).toBeNull();
+    expect(titles('plugin')).toEqual(['plugin-skill-1', 'plugin-skill-2', 'plugin-skill-3', 'plugin-skill-4', 'plugin-skill-5']);
+    expect(toggle()?.textContent?.trim()).toBe('展开更多（3）');
+
+    toggle()!.click();
+    await settle();
+    expect(titles('plugin')).toHaveLength(8);
+    expect(toggle()?.textContent?.trim()).toBe('收起');
+
+    const clickKindTab = async (label: string) => {
+      [...host.querySelectorAll<HTMLButtonElement>('.ext-kind-tab')]
+        .find((tab) => tab.textContent?.includes(label))!
+        .click();
+      await settle();
+    };
+    await clickKindTab('MCP');
+    await clickKindTab('技能');
+    expect(titles('plugin')).toHaveLength(8);
+    expect(toggle()?.textContent?.trim()).toBe('收起');
+
+    const input = host.querySelector<HTMLInputElement>('.ext-search input')!;
+    input.value = 'plugin-skill';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await settle();
+    expect(titles('plugin')).toHaveLength(8);
+    expect(toggle()).toBeNull();
+
+    input.value = '';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await settle();
+    expect(titles('plugin')).toHaveLength(8);
+    expect(toggle()?.textContent?.trim()).toBe('收起');
+
+    toggle()!.click();
+    await settle();
+    expect(titles('plugin')).toHaveLength(5);
+    expect(toggle()?.textContent?.trim()).toBe('展开更多（3）');
+
+    toggle()!.click();
+    await settle();
+    expect(titles('plugin')).toHaveLength(8);
+    active.value = false;
+    await settle();
+    active.value = true;
+    await settle();
+    expect(titles('plugin')).toHaveLength(5);
+    expect(toggle()?.textContent?.trim()).toBe('展开更多（3）');
   });
 
   it('switches between global and one local project while keeping plugin and builtin groups', async () => {

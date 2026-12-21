@@ -343,6 +343,26 @@ describe('PluginsView MCP tab', () => {
     expect(managedRow.querySelector('.ext-row-menu')).toBeNull();
   });
 
+  it('collapses custom MCP groups over five entries and toggles them', async () => {
+    const servers = Array.from({ length: 7 }, (_, index) => entry({ name: `srv-${index + 1}` }));
+    apiMock.listMcpEntries.mockImplementation(async (query?: AppMcpEntriesQuery) =>
+      query?.sources?.includes('custom') ? servers : [],
+    );
+    await mountView();
+    await openMcpTab();
+
+    const names = () => [...group('custom')!.querySelectorAll('.ext-item__name')].map((el) => el.textContent?.trim());
+    const toggle = () => group('custom')!.querySelector<HTMLButtonElement>('.ext-toggle-row');
+
+    expect(names()).toEqual(['srv-1', 'srv-2', 'srv-3', 'srv-4', 'srv-5']);
+    expect(toggle()?.textContent?.trim()).toBe('展开更多（2）');
+
+    toggle()!.click();
+    await settle();
+    expect(names()).toHaveLength(7);
+    expect(toggle()?.textContent?.trim()).toBe('收起');
+  });
+
   it('switches scope to one project and shows only its custom servers', async () => {
     await mountView();
     await openMcpTab();

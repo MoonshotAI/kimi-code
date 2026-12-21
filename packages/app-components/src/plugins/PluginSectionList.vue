@@ -1,7 +1,14 @@
 <script setup lang="ts">
-import type { PluginViewModel, PluginRowAttention } from '@moonshot-ai/app-client/composables';
+import { computed } from 'vue';
+import type {
+  PluginViewModel,
+  PluginRowAttention,
+  SectionExpansion,
+  SectionExpansionView,
+} from '@moonshot-ai/app-client/composables';
 import GroupHeader from './GroupHeader.vue';
 import PluginRow from './PluginRow.vue';
+import SectionToggleRow from './SectionToggleRow.vue';
 
 export interface PluginListSection {
   key: string;
@@ -9,24 +16,38 @@ export interface PluginListSection {
   rows: readonly PluginViewModel[];
 }
 
-withDefaults(defineProps<{
+const props = withDefaults(defineProps<{
   sections: readonly PluginListSection[];
   installed?: boolean;
   layout?: 'card' | 'flat' | 'grid' | 'list';
   highlight?: string;
   showEmptyCustom?: boolean;
   attentionFor?: (row: PluginViewModel) => PluginRowAttention | undefined;
+  expansion?: SectionExpansion;
 }>(), {
   layout: 'card',
   highlight: '',
   showEmptyCustom: false,
   attentionFor: undefined,
+  expansion: undefined,
 });
 
 const emit = defineEmits<{
   details: [row: PluginViewModel];
   installed: [row: PluginViewModel];
 }>();
+
+const sectionViews = computed(() =>
+  props.sections.map((section) => ({
+    section,
+    view: props.expansion?.view(section.key, section.rows) ?? {
+      rows: section.rows,
+      hiddenCount: 0,
+      expanded: false,
+      collapsible: false,
+    } satisfies SectionExpansionView<PluginViewModel>,
+  })),
+);
 
 function onRowAction(attention?: PluginRowAttention): void {
   attention?.run?.();
@@ -35,7 +56,7 @@ function onRowAction(attention?: PluginRowAttention): void {
 
 <template>
   <section
-    v-for="section in sections"
+    v-for="{ section, view } in sectionViews"
     v-show="section.rows.length > 0 || (showEmptyCustom && section.key === 'custom')"
     :key="section.key"
     class="pp-section"
@@ -65,7 +86,7 @@ function onRowAction(attention?: PluginRowAttention): void {
       :class="{ 'pp-plain-list--grid': layout === 'grid' }"
     >
       <PluginRow
-        v-for="row in section.rows"
+        v-for="row in view.rows"
         :key="row.id"
         :row="row"
         flat
@@ -81,6 +102,12 @@ function onRowAction(attention?: PluginRowAttention): void {
         @installed="emit('installed', row)"
         @action="onRowAction(attentionFor?.(row))"
         @cancel-action="attentionFor?.(row)?.cancel?.()"
+      />
+      <SectionToggleRow
+        v-if="view.collapsible"
+        :expanded="view.expanded"
+        :hidden-count="view.hiddenCount"
+        @toggle="expansion?.toggle(section.key)"
       />
     </div>
     <slot v-else name="empty" />

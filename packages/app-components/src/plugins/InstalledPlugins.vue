@@ -7,6 +7,7 @@ import {
   type PluginViewModel,
   matchesPluginSearch,
   type PluginRowAttention,
+  type SectionExpansion,
 } from '@moonshot-ai/app-client/composables';
 import SearchEmpty from './SearchEmpty.vue';
 import PluginSectionList from './PluginSectionList.vue';
@@ -16,10 +17,12 @@ const props = withDefaults(defineProps<{
   search?: string;
   layout?: 'card' | 'flat';
   attentionFor?: (row: PluginViewModel) => PluginRowAttention | undefined;
+  expansion?: SectionExpansion;
 }>(), {
   search: '',
   layout: 'card',
   attentionFor: undefined,
+  expansion: undefined,
 });
 
 const emit = defineEmits<{
@@ -48,6 +51,7 @@ const searching = computed(() => props.search.trim() !== '');
       :layout="layout"
       :show-empty-custom="layout === 'flat' && !searching"
       :attention-for="attentionFor"
+      :expansion="searching ? undefined : expansion"
       @details="emit('details', $event)"
     >
       <template #empty>

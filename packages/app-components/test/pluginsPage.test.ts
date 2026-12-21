@@ -978,6 +978,31 @@ describe('PluginsView', () => {
     expect(document.body.querySelector('[role="dialog"][aria-label="安装自定义插件"]')).not.toBeNull();
   });
 
+  it('collapses installed plugin groups over five rows and toggles them', async () => {
+    for (let index = 1; index <= 7; index += 1) {
+      rowData.push(row(`plugin-${index}`, {
+        catalogEntry: entry(`plugin-${index}`, `Plugin ${index}`),
+        installedPlugin: installed(`plugin-${index}`, 'marketplace', { displayName: `Plugin ${index}` }),
+        displayName: `Plugin ${index}`,
+      }));
+    }
+    await mountPanel('zh');
+    clickButton('已安装');
+    await settle();
+
+    const section = () => host.querySelector<HTMLElement>('[data-origin="marketplace"]')!;
+    const names = () => [...section().querySelectorAll('.ext-item__name')].map((el) => el.textContent?.trim());
+    const toggle = () => section().querySelector<HTMLButtonElement>('.ext-toggle-row');
+
+    expect(names()).toHaveLength(5);
+    expect(toggle()?.textContent?.trim()).toBe('展开更多（2）');
+
+    toggle()!.click();
+    await settle();
+    expect(names()).toHaveLength(7);
+    expect(toggle()?.textContent?.trim()).toBe('收起');
+  });
+
   it('shows updates through the row action and displays current and target versions in details', async () => {
     rowData.push(row('cloudbase', {
       catalogEntry: entry('cloudbase', 'CloudBase', { version: '2.0.0' }),

@@ -5,6 +5,7 @@ import {
   isItemConfigError,
   skillEntryKey,
   useSkillsPanel,
+  type SectionExpansion,
   type SkillsPanelGroups,
 } from '@moonshot-ai/app-client/composables';
 import EnableSwitch from '../EnableSwitch.vue';
@@ -25,6 +26,7 @@ const props = withDefaults(defineProps<{
   customTitle?: string;
   projectNameOf?: (projectId: string | undefined) => string | undefined;
   canManagePlugin?: (entry: AppSkillEntry) => boolean;
+  expansion?: SectionExpansion;
 }>(), {
   search: '',
   loading: false,
@@ -33,6 +35,7 @@ const props = withDefaults(defineProps<{
   busy: undefined,
   projectNameOf: undefined,
   canManagePlugin: undefined,
+  expansion: undefined,
 });
 
 const emit = defineEmits<{
@@ -79,6 +82,7 @@ const {
       :search-title="t('plugins.searchEmptySkillsTitle')"
       :search-target="t('plugins.searchTargetSkills')"
       group-attr="data-skill-group"
+      :expansion="expansion"
     >
       <template #row="{ row: entry }">
         <ExtensionRow

@@ -1,8 +1,10 @@
 <script setup lang="ts" generic="T">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
+import type { SectionExpansion, SectionExpansionView } from '@moonshot-ai/app-client/composables';
 import GroupHeader from './GroupHeader.vue';
 import SearchEmpty from './SearchEmpty.vue';
+import SectionToggleRow from './SectionToggleRow.vue';
 import './pluginsRow.css';
 
 export interface Section<T> {
@@ -23,6 +25,7 @@ const props = withDefaults(defineProps<{
   searchTarget?: string;
   searchHint?: string;
   groupAttr?: string;
+  expansion?: SectionExpansion;
 }>(), {
   emptyCustomText: undefined,
   emptyCustomHint: undefined,
@@ -32,21 +35,31 @@ const props = withDefaults(defineProps<{
   searchTarget: '',
   searchHint: undefined,
   groupAttr: undefined,
+  expansion: undefined,
 });
 
 const { t } = useI18n();
-const visibleSections = computed(() =>
-  props.searching
+const visibleSections = computed(() => {
+  const sections = props.searching
     ? props.sections.filter((section) => section.rows.length > 0)
-    : props.sections.filter((section) => section.showEmpty || section.rows.length > 0),
-);
-const hasVisibleRows = computed(() => visibleSections.value.some((section) => section.rows.length > 0));
+    : props.sections.filter((section) => section.showEmpty || section.rows.length > 0);
+  return sections.map((section) => ({
+    section,
+    view: props.expansion?.view(section.key, section.rows, props.searching) ?? {
+      rows: section.rows,
+      hiddenCount: 0,
+      expanded: false,
+      collapsible: false,
+    } satisfies SectionExpansionView<T>,
+  }));
+});
+const hasVisibleRows = computed(() => visibleSections.value.some(({ section }) => section.rows.length > 0));
 </script>
 
 <template>
   <div class="ext-sections">
     <section
-      v-for="section in visibleSections"
+      v-for="{ section, view } in visibleSections"
       :key="section.key"
       class="ext-section"
       v-bind="groupAttr !== undefined ? { [groupAttr]: section.key } : {}"
@@ -57,9 +70,15 @@ const hasVisibleRows = computed(() => visibleSections.value.some((section) => se
         <p v-if="emptyCustomHint" class="ext-inline-empty__hint">{{ emptyCustomHint }}</p>
       </div>
       <div v-else class="ext-list">
-        <template v-for="row in section.rows" :key="rowKey(row)">
+        <template v-for="row in view.rows" :key="rowKey(row)">
           <slot name="row" :row="row" />
         </template>
+        <SectionToggleRow
+          v-if="view.collapsible"
+          :expanded="view.expanded"
+          :hidden-count="view.hiddenCount"
+          @toggle="expansion?.toggle(section.key)"
+        />
       </div>
     </section>
 

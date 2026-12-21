@@ -34,6 +34,8 @@ export default {
   searchEmptyScopedHint: 'Try a different keyword',
   searchEmptySkillsTitle: 'No matching skills',
   searchEmptyMcpTitle: 'No matching MCP servers',
+  showMoreCount: 'Show more ({count})',
+  showLess: 'Show less',
   custom: 'Custom',
   addPlugin: 'Add plugin',
   addMcp: 'Add MCP',

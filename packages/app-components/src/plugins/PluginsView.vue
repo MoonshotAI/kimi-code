@@ -27,6 +27,7 @@ import {
   useSkillActions,
   useMcpPanelActions,
   useMcpAuthorization,
+  useSectionExpansion,
 } from '@moonshot-ai/app-client/composables';
 import { connectEventsIfNeeded } from '@moonshot-ai/app-client/client';
 import { workspacesStore } from '@moonshot-ai/app-client/stores';
@@ -49,6 +50,10 @@ import SkillsPanel from './skills/SkillsPanel.vue';
 const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true });
 
 const { t, locale } = useI18n();
+const active = toRef(props, 'active');
+const pluginsExpansion = useSectionExpansion(active);
+const skillsExpansion = useSectionExpansion(active);
+const mcpExpansion = useSectionExpansion(active);
 const plugins = usePlugins({ locale });
 const { state, installedRows, marketplaceRows } = plugins;
 
@@ -109,7 +114,7 @@ const {
   onRefresh,
   refreshMcpList,
 } = usePluginsPageData({
-  active: toRef(props, 'active'),
+  active,
   plugins,
   skills,
   mcp,
@@ -465,6 +470,7 @@ function onPluginAdded(name: string): void {
               layout="flat"
               :search="pluginsSearch"
               :attention-for="attentionFor"
+              :expansion="pluginsExpansion"
               @details="openPluginDetails"
               @browse-marketplace="selectTopTab('marketplace')"
             />
@@ -481,6 +487,7 @@ function onPluginAdded(name: string): void {
             :custom-title="skillsProjectName"
             :project-name-of="(id) => (id !== undefined ? projectNameById.get(id) : undefined)"
             :can-manage-plugin="(entry) => entry.plugin !== undefined && skills.isPluginInstalled(entry.plugin.id) !== undefined"
+            :expansion="skillsExpansion"
             @open-details="openSkillDetails"
             @toggle="onSkillToggle"
             @delete="openSkillDelete"
@@ -497,6 +504,7 @@ function onPluginAdded(name: string): void {
             :error="mcp.error.value"
             :busy="mcp.busy"
             :project-name-of="(id) => (id !== undefined ? projectNameById.get(id) : undefined)"
+            :expansion="mcpExpansion"
             @edit="openEditMcp"
             @toggle="onMcpToggle"
             @delete="onMcpDelete"

@@ -7,6 +7,7 @@ import {
   useMcpAuthorization,
   useMcpPanel,
   type McpPanelGroups,
+  type SectionExpansion,
 } from '@moonshot-ai/app-client/composables';
 import ConfirmDialog from '../../dialogs/ConfirmDialog.vue';
 import EnableSwitch from '../EnableSwitch.vue';
@@ -28,6 +29,7 @@ const props = withDefaults(defineProps<{
   error?: string | null;
   busy?: Record<string, boolean>;
   projectNameOf?: (projectId: string | undefined) => string | undefined;
+  expansion?: SectionExpansion;
 }>(), {
   search: '',
   loading: false,
@@ -35,6 +37,7 @@ const props = withDefaults(defineProps<{
   error: null,
   busy: undefined,
   projectNameOf: undefined,
+  expansion: undefined,
 });
 
 const emit = defineEmits<{
@@ -98,6 +101,7 @@ const {
       :search-title="t('plugins.searchEmptyMcpTitle')"
       :search-target="t('plugins.searchTargetMcp')"
       group-attr="data-mcp-group"
+      :expansion="expansion"
     >
       <template #row="{ row: entry }">
         <ExtensionRow
