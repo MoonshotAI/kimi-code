@@ -89,6 +89,8 @@ export * from './useMainTurnLifecycle';
 export * from './useWorkspaceTrustState';
 export * from './useWorkspaceSkillsRefresh';
 export * from './useHostWorkspaceRefresh';
+export * from './useSessionCleanup';
+export * from './useSessionWorkReconcile';
 export * from './useWorktreeManageDialogs';
 export * from './useCliSessionImportNotice';
 export * from './useCliSessionImportActions';
