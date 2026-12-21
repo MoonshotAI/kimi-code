@@ -3,6 +3,53 @@ import { until, WaitTimeoutError } from '@moonshot-ai/testkit/fixtures';
 import type { SessionBadge } from '../support/verbs';
 import { ObservedMismatch } from './observation';
 
+export interface SessionRowReading {
+  readonly id: string;
+  readonly title: string;
+  readonly active?: boolean;
+}
+
+export interface SessionTarget extends SessionRowReading {
+  readonly current: string | undefined;
+}
+
+export async function waitForSessionTitles(
+  title: string,
+  read: () => Promise<readonly SessionRowReading[] | 'closed' | undefined>,
+  current: () => string | undefined,
+  timeoutMs: number,
+): Promise<{ rows: readonly SessionRowReading[]; current: string | undefined }> {
+  const initial = current();
+  const pending = new Set<string>();
+  let candidate: string | undefined;
+  let previous: string | undefined;
+  const result = await until(`the sidebar to identify sessions before checking the title ${JSON.stringify(title)}`, async () => {
+    const rows = await read();
+    if (rows === 'closed') return { error: 'The page closed while waiting for session titles.' };
+    if (initial !== current()) return { error: 'The open session changed while waiting for session titles.' };
+    const prior = previous;
+    previous = undefined;
+    if (!rows || rows.some(row => !row.id)) return undefined;
+    for (const id of pending) {
+      if (!rows.some(row => row.id === id)) return { error: `Session ${id} disappeared before its title was ready.` };
+    }
+    if (rows.some(row => row.active && row.id !== initial)) return undefined;
+    const matching = rows.filter(row => row.title === title);
+    if (candidate && !matching.some(row => row.id === candidate)) {
+      return { error: `Session identity changed while waiting for ${JSON.stringify(title)}.` };
+    }
+    if (matching.length === 1) candidate = matching[0]!.id;
+    for (const row of rows) if (!row.title) pending.add(row.id);
+    if (rows.some(row => !row.title)) return undefined;
+    if (matching.length) return { rows, current: initial };
+    if (initial && !rows.some(row => row.id === initial)) return undefined;
+    previous = JSON.stringify(rows);
+    return previous === prior ? { rows, current: initial } : undefined;
+  }, { timeoutMs });
+  if ('error' in result) throw new Error(result.error);
+  return result;
+}
+
 export function sessionMismatch(titles: readonly string[], actual: readonly string[]) {
   const wanted = titles.toSorted();
   const listed = actual.toSorted();

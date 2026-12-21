@@ -44,6 +44,7 @@
     {"id": "C42", "feature": "为 web 或 rc 自定义页面标题", "surfaces": ["cli"], "risk": "P2", "sources": ["cli:web --web-title", "cli:rc --web-title"], "tests": ["apps/kimi-code/test/cli/web/web.test.ts"]},
     {"id": "C43", "feature": "启动 web 或 rc 时不自动打开浏览器", "surfaces": ["cli"], "risk": "P2", "sources": ["cli:web --no-open", "cli:rc --no-open"], "tests": ["apps/kimi-code/test/cli/web/web.test.ts"]},
     {"id": "C44", "feature": "kimi web --json：使用临时令牌启动服务，不打开浏览器并输出就绪 JSON", "surfaces": ["cli"], "risk": "P2", "sources": ["cli:web --json"], "tests": ["apps/kimi-code/test/cli/web/web.test.ts"]},
-    {"id": "C45", "feature": "kimi web rotate-token：轮换本地服务令牌并要求客户端重新认证", "surfaces": ["cli"], "risk": "P1", "sources": ["cli:web rotate-token"], "tests": ["apps/kimi-code/test/cli/web/web.test.ts"]}
+    {"id": "C45", "feature": "kimi web rotate-token：轮换本地服务令牌并要求客户端重新认证", "surfaces": ["cli"], "risk": "P1", "sources": ["cli:web rotate-token"], "tests": ["apps/kimi-code/test/cli/web/web.test.ts"]},
+    {"id": "C46", "feature": "kimi doctor path 检查 npm 安装后的命令归属，--fix 备份挡在前面的 Python 启动器", "surfaces": ["cli"], "risk": "P2", "sources": ["cli:doctor path", "cli:doctor path --fix"], "tests": ["apps/kimi-code/test/cli/doctor-path.test.ts"]}
   ]
 }

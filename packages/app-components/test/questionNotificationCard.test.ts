@@ -125,7 +125,7 @@ describe('background question answer receipts', () => {
       'Run gh auth login device flow and wait for browser authorization',
     );
     expect(host.querySelector('.tl-faint')?.textContent).toBe('已完成');
-    expect(host.querySelector('.tl-chip')?.textContent).toBe('47s');
+    expect(host.querySelector('.tl-chip')?.textContent).toBe('47 秒');
     expect(host.querySelector('.ntn-sr-only')?.textContent).toBe('由后台发送（Bash）');
     expect(host.textContent).not.toContain('Wall time:');
     expect(host.textContent).not.toContain('原始 payload');

@@ -1,5 +1,7 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
+import { Chalk } from "chalk";
+import type { TerminalColorMode } from "../src/colors.ts";
 import { parseAnsiLine } from "../src/dom/ansi-line.ts";
 import { CellBuffer } from "../src/dom/cell-buffer.ts";
 import { FramePresenter } from "../src/dom/frame-presenter.ts";
@@ -160,6 +162,30 @@ describe("FramePresenter", () => {
 
 		const row = `see ${bel}docs\x1b]8;;\x07 or ${st}spec\x1b]8;;\x1b\\ ${plain}c\x1b]8;;\x07${st}b\x1b]8;;\x1b\\`;
 		assert.strictEqual(output, `${BEGIN}\x1b[2J\x1b[1;1H\x1b[2K${row}\x1b[?25l${END}`);
+	});
+
+	it("writes each color as the terminal's color depth shows it, as chalk would, and no color without any", async () => {
+		const line = (level: 1 | 2 | 3) => {
+			const c = new Chalk({ level });
+			return `${c.rgb(104, 168, 255).bgRgb(30, 30, 30)("a")}${c.bold.rgb(200, 30, 30)("b")}${c.bgRgb(230, 230, 230)("c")}`;
+		};
+		const present = (mode: TerminalColorMode, text: string) =>
+			new FramePresenter(mode).present(bufferWithLines(3, [text]), {
+				fullRedraw: true,
+				cursor: null,
+				showHardwareCursor: false,
+			});
+		const cells = async (output: string) => {
+			const terminal = new VirtualTerminal(3, 1);
+			terminal.write(output);
+			await terminal.flush();
+			return [0, 1, 2].map((x) => terminal.getCell(x, 0));
+		};
+		for (const [mode, level] of [["truecolor", 3], ["256color", 2], ["16color", 1]] as const) {
+			assert.deepStrictEqual(await cells(present(mode, line(3))), await cells(line(level)), mode);
+		}
+		assert.ok(present("16color", "\x1b[38;5;196mx").includes("\x1b[91mx"));
+		assert.strictEqual(present("none", line(3)), `${BEGIN}\x1b[2J\x1b[1;1H\x1b[2Ka\x1b[1mb\x1b[0mc\x1b[?25l${END}`);
 	});
 
 	it("requires a full redraw for the first frame and after a size change", () => {

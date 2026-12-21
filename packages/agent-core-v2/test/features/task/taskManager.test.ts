@@ -12,7 +12,6 @@ import { AgentTaskService } from '#/features/task/agent/taskService';
 import { userCancellationReason } from '#/_base/utils/abort';
 import type { IHostProcess } from '#/os/interface/hostProcess';
 import { ISessionSubagentService } from '#/features/subagent/session/subagent';
-import type { AgentRunHandle } from '#/features/subagent/session/subagent';
 import {
   configServices,
   execEnvServices,
@@ -189,7 +188,6 @@ async function agentContext(completion: Promise<{ readonly summary: string }>, p
   const ctx = await openTestAgent();
   vi.spyOn(ctx.get(ISessionSubagentService), 'run').mockImplementation(async (agent) => ({
     agentId: agent.agentId,
-    turn: {} as AgentRunHandle['turn'],
     completion,
     partialOutput: () => partialOutput,
   }));

@@ -9,6 +9,7 @@ import { parseAnsiLine } from "../src/dom/ansi-line.ts";
 import { AnsiComponentElement, DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-element.ts";
 import { renderElementToAnsiLines } from "../src/dom/document.ts";
 import { Box as ElementBox, CellCanvas, type PaintContext } from "../src/dom/element.ts";
+import { Dialog } from "../src/dom/dialog.ts";
 import { Image as ImageElement } from "../src/dom/image.ts";
 import { Popover } from "../src/dom/popover.ts";
 import { TextBlock } from "../src/dom/text.ts";
@@ -423,7 +424,10 @@ describe("TuiDomScreen images", () => {
 		assert.ok(pair.alt.terminal.getViewport().some((line) => line.includes("[Image:")));
 		await pair.step("scroll to the raw image", (side) => side.fixture.transcript.scrollToStart());
 		await pair.step("scroll the raw image away", (side) => side.fixture.transcript.scrollBy(1));
-		assert.ok(pair.alt.terminal.writes.at(-1)?.includes("\x1b[2J"));
+		const lastFrame = pair.alt.terminal.writes.findLast(
+			(write) => write.startsWith("\x1b[?2026h") && write.endsWith("\x1b[?2026l"),
+		);
+		assert.ok(lastFrame?.includes("\x1b[2J"));
 		await pair.step("scroll the raw image back", (side) => side.fixture.transcript.scrollBy(-1));
 		await pair.step("resize", (side) => side.terminal.resize(COLUMNS + 4, ROWS + 2));
 		await pair.stop();
@@ -487,6 +491,27 @@ describe("TuiDomScreen image elements", () => {
 		const screen = await tui.draw();
 		assert.deepStrictEqual(screen.slice(0, 5), ["╭────────╮", "│        │", "│        │", "│        │", "╰────────╯"]);
 		assert.match(tui.writes.at(-1)!, /\x1b\[2;2H\x1b_Ga=T,f=100,q=2,C=1,c=8,r=3,i=\d+;/);
+		tui.stop();
+	});
+
+	it("leaves out every image under a modal dialog, even outside its box, and places them again when it closes", async () => {
+		const mounted = new MountedBox();
+		const dialog = new Dialog();
+		dialog.append(new TextBlock("ok"));
+		mounted.box.append(pictureElement(), new TextBlock("text"), dialog);
+		const tui = new TestTui(20, 6);
+		await tui.start();
+		tui.host.setLayoutRoot(new VStack([{ component: mounted, basis: 6, shrink: 0 }]));
+		await tui.draw();
+		assert.match(tui.writes.at(-1)!, /\x1b\[1;1H\x1b_Ga=T,f=100,q=2,C=1,c=8,r=3,i=\d+;/);
+
+		dialog.showModal();
+		await tui.draw();
+		assert.deepStrictEqual(imageCommands(tui.writes.at(-1)!), ["row none, 6 rows erased after: \x1b_Ga=d,d=a,q=2\x1b\\"]);
+
+		dialog.close();
+		await tui.draw();
+		assert.match(tui.writes.at(-1)!, /\x1b\[1;1H\x1b_Ga=p,q=2,C=1,c=8,r=3,i=\d+\x1b\\/);
 		tui.stop();
 	});
 

@@ -255,9 +255,26 @@ const mergeTurnPatterns: readonly Pattern<NativeMessage>[] = [
   }),
 ];
 
+function usesThinkingLevel(normalizedModel: string): boolean {
+  return (
+    normalizedModel.includes('gemini-3') ||
+    normalizedModel.includes('gemini-4') ||
+    normalizedModel.includes('gemini-helium')
+  );
+}
+
+function supportsXHighThinkingLevel(normalizedModel: string): boolean {
+  return (
+    normalizedModel.includes('gemini-helium') ||
+    normalizedModel.includes('gemini-4-neon') ||
+    normalizedModel.includes('gemini-4-hydrogen')
+  );
+}
+
 function encodeThinking(model: string, effort: ThinkingEffort): Record<string, unknown> {
-  if (model.includes('gemini-3') || model.includes('gemini-4')) {
-    if (effort === 'off' && model.includes('gemini-4')) {
+  const normalizedModel = model.toLowerCase();
+  if (usesThinkingLevel(normalizedModel)) {
+    if (effort === 'off' && normalizedModel.includes('gemini-4')) {
       throw new ThinkingConfigError(
         'thinking-cannot-disable',
         `Model '${model}' always reasons and thinking cannot be turned off. Choose a concrete thinking effort (low, medium, high) instead of 'off'.`,
@@ -271,9 +288,13 @@ function encodeThinking(model: string, effort: ThinkingEffort): Record<string, u
       case 'medium':
         return { includeThoughts: true, thinkingLevel: 'MEDIUM' };
       case 'high':
+        return { includeThoughts: true, thinkingLevel: 'HIGH' };
       case 'xhigh':
       case 'max':
-        return { includeThoughts: true, thinkingLevel: 'HIGH' };
+        return {
+          includeThoughts: true,
+          thinkingLevel: supportsXHighThinkingLevel(normalizedModel) ? 'XHIGH' : 'HIGH',
+        };
       default:
         return { includeThoughts: true };
     }
