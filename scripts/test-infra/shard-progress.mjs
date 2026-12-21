@@ -47,8 +47,8 @@ export default class ShardProgress {
 }
 
 function jobMatches(name, header) {
-  const repeat = /^Repeat cases three times \(optional, (desktop|web|tui and acp)\)$/.exec(name);
-  if (repeat) return header.source === `e2e-results-repeat-${repeat[1].replace(' and ', '-')}`;
+  const repeat = /^Repeat cases three times \(optional, (desktop engine process|desktop|web|tui and acp)\)$/.exec(name);
+  if (repeat) return header.source === `e2e-results-repeat-${repeat[1].replace(' and ', '-').replaceAll(' ', '-')}`;
   const regular = /^(?:(Windows|macOS) )?(TUI(?: (?:kitty|regular|dom))?|ACP|Desktop|Web) \(optional(?:, (\d+)\/(\d+))?\)$/i.exec(name);
   if (!regular) return false;
   const [, os, project, current, total] = regular;
