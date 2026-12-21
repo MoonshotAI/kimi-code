@@ -229,6 +229,24 @@ describe('SurveyPanelComponent on the new host', () => {
     }
   });
 
+  it('rates on a release back inside the pressed option after a drag out', async () => {
+    const { calls, actions } = recorder();
+    const screen = await showSurvey({ phase: 'open' }, actions);
+    try {
+      const fine = find(screen, '2: Fine');
+      send(screen, 0, 'M', fine);
+      send(screen, 32, 'M', { x: fine.x + 9, y: fine.y });
+      await settle(screen);
+      expect(calls).toEqual([]);
+      send(screen, 32, 'M', fine);
+      send(screen, 0, 'm', fine);
+      await settle(screen);
+      expect(calls).toEqual(['choose 1']);
+    } finally {
+      screen.state.ui.stop();
+    }
+  });
+
   it('rates from a column of options on a narrow screen, lighting only the label', async () => {
     const { calls, actions } = recorder();
     const screen = await showSurvey({ phase: 'open' }, actions, 30);

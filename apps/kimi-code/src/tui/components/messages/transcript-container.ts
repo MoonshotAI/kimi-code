@@ -4,8 +4,9 @@ import type {
   TuiMouseDispatchResult,
   TuiMouseEvent,
   TuiMouseEventResult,
+  ViewportTUI,
 } from '@moonshot-ai/pi-tui';
-import { DOM_ELEMENT, type Box, type DomComponent } from '@moonshot-ai/pi-tui/dom';
+import { DOM_ELEMENT, type Box, type DomComponent, type TuiPointerEvent } from '@moonshot-ai/pi-tui/dom';
 
 import {
   GutterContainer,
@@ -44,6 +45,7 @@ import {
   type GroupProjection,
   type TranscriptProjection,
 } from '#/tui/utils/transcript-projection';
+import { PlainClicks } from '#/tui/utils/plain-click';
 import { isTurnBoundaryComponent } from '#/tui/utils/transcript-turns';
 import {
   expandCutoffIndex,
@@ -58,6 +60,9 @@ export interface TranscriptGroupingHost {
   track(event: string, properties: Record<string, string | number | boolean>): void;
   foldingChanged(): void;
 }
+
+export type TranscriptUi = Pick<TUI, 'requestRender' | 'requestAnimationFrame' | 'cancelAnimationFrame'> &
+  Partial<Pick<ViewportTUI, 'hasActiveSelection'>>;
 
 interface ProjectionCache {
   readonly sourceVersion: number;
@@ -87,14 +92,17 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
   private layoutWidth = 80;
   private timeline: TimelineReader = new TurnTimeline();
   private host: TranscriptGroupingHost | undefined;
+  private readonly clicks = new PlainClicks(() => this.ui.hasActiveSelection?.() === true);
+  private watchedBox: Box | undefined;
 
   constructor(
     leftPad: number,
     rightPad: number,
-    private readonly ui: Pick<TUI, 'requestRender' | 'requestAnimationFrame' | 'cancelAnimationFrame'>,
+    private readonly ui: TranscriptUi,
   ) {
     this.gutter = new GutterContainer(leftPad, rightPad);
-    this.gutter.setUnhandledClick((index) => this.toggleViewIndex(index));
+    this.gutter.setUnhandledClick((index, event) =>
+      event === undefined || this.plainClick(event) ? this.toggleViewIndex(index) : undefined);
   }
 
   get children(): readonly Component[] {
@@ -196,7 +204,12 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
   [DOM_ELEMENT](): Box {
     this.ensureProjection();
     this.syncExpandedGroups();
-    return this.gutter.element();
+    const box = this.gutter.element();
+    if (this.watchedBox !== box) {
+      this.watchedBox = box;
+      this.clicks.watch(box);
+    }
+    return box;
   }
 
   syncAfterLayout(): void {
@@ -262,6 +275,10 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
   viewportRows(): number | undefined {
     const rows = this.host?.viewportRows();
     return rows !== undefined && rows > 0 ? rows : undefined;
+  }
+
+  plainClick(event: TuiPointerEvent): boolean {
+    return this.clicks.accepts(event);
   }
 
   toggleToolOutputExpansion(): boolean {

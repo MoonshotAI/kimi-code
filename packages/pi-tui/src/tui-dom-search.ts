@@ -553,8 +553,8 @@ export class ElementSearchIndex implements SearchIndex {
 		const walk = new Walk(this.readings);
 		const { rect } = scroller[layoutSymbol];
 		if (rect === EMPTY_RECT) return walk;
-		// Rows and columns of the content: the scroll view's own offset cancels its scrollTop.
-		const content = { x: 0, y: scroller.scrollTop, width: rect.width, height: ALL_ROWS };
+		// Rows and columns of the content: the scroll view's own offset cancels its scrollLeft and scrollTop.
+		const content = { x: scroller.scrollLeft, y: scroller.scrollTop, width: rect.width, height: ALL_ROWS };
 		const clip = { x: 0, y: 0, width: rect.width, height: ALL_ROWS };
 		forEachVisibleChild(scroller, content, clip, clip, collect, walk);
 		return walk;

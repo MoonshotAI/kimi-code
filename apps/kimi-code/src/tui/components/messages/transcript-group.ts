@@ -12,13 +12,16 @@ import {
   type DomComponent,
   type Element,
   spansFromAnsi,
+  type TuiPointerEvent,
 } from '@moonshot-ai/pi-tui/dom';
 import chalk from 'chalk';
 
+import { paintHoverRow } from '#/tui/components/dialogs/hover-row';
 import { ThinkingComponent } from '#/tui/components/messages/thinking';
 import { currentTheme } from '#/tui/theme';
 import type { ColorPalette } from '#/tui/theme/colors';
 import { mixColors } from '#/tui/theme/color-mix';
+import type { PointerLook } from '#/tui/theme/theme';
 import { hasRowDetail, hasStatusMarker, isExpandedComponent } from '#/tui/utils/component-capabilities';
 import { setBoxChildren } from '#/tui/utils/message-lines';
 import {
@@ -54,6 +57,7 @@ export interface TranscriptGroupModel extends GroupViewInput {
 export interface TranscriptGroupInteraction {
   toggleGroup(anchor: Component, fromBottom?: { readonly removedLines: number }): void;
   toggleRow(item: LogicalTranscriptItem): boolean;
+  plainClick(event: TuiPointerEvent): boolean;
   viewportRows(): number | undefined;
   requestRender(): void;
   requestAnimationFrame(callback: (time: number) => void): number;
@@ -74,6 +78,11 @@ interface HitRegion {
   readonly start: number;
   readonly end: number;
   readonly action: HitAction;
+}
+
+interface RowLook {
+  readonly row: Element;
+  readonly look: PointerLook;
 }
 
 type Branch = 'middle' | 'last' | 'indent' | 'bare';
@@ -157,6 +166,7 @@ export class TranscriptGroupComponent implements DomComponent {
   private tailBox: Box | undefined;
   private memberSlots: MemberElementSlot[] = [];
   private guideBorder: { readonly hex: string; readonly color: Box['style']['borderLeftColor'] } | undefined;
+  private rowLook: RowLook | undefined;
 
   constructor(
     model: TranscriptGroupModel,
@@ -211,6 +221,7 @@ export class TranscriptGroupComponent implements DomComponent {
       box.style.paddingTop = 0;
       box.style.userSelect = 'none';
       setBoxChildren(box, [this.collapsedCanvas!]);
+      this.dropLeftLook();
       return;
     }
 
@@ -232,6 +243,7 @@ export class TranscriptGroupComponent implements DomComponent {
       this.showLessBox!,
       this.tailBox!,
     ]);
+    this.dropLeftLook();
   }
 
   private exceedsViewport(
@@ -352,9 +364,12 @@ export class TranscriptGroupComponent implements DomComponent {
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-    if (event.type !== 'click' || event.button !== 'left') return undefined;
-    const action = this.hitActionAt(event.y);
-    if (action === undefined) return undefined;
+    if (event.type !== 'click' || event.button !== 'left' || this.element?.isConnected === true) return undefined;
+    const action = this.regionAt(event.y)?.action;
+    return action === undefined ? undefined : this.run(action);
+  }
+
+  private run(action: HitAction): TuiMouseEventResult | undefined {
     switch (action.kind) {
       case 'toggleGroup':
         this.interaction.toggleGroup(this.model.anchor);
@@ -370,46 +385,80 @@ export class TranscriptGroupComponent implements DomComponent {
     }
   }
 
-  private hitActionAt(y: number): HitAction | undefined {
-    const root = this.element;
-    if (this.model.expanded && root?.isConnected === true) return this.laidOutActionAt(root, y);
-    return this.frame?.regions.find((candidate) => y >= candidate.start && y < candidate.end)?.action;
+  private regionAt(y: number): HitRegion | undefined {
+    return this.frame?.regions.find((candidate) => y >= candidate.start && y < candidate.end);
   }
 
-  private laidOutActionAt(root: Box, y: number): HitAction | undefined {
-    const top = root.getBoundingClientRect().y;
-    const child = root.children.find((candidate) => {
-      const rect = candidate.getBoundingClientRect();
-      return y >= rect.y - top && y < rect.y - top + rect.height;
+  private collapsedRegionAt(event: TuiPointerEvent): HitRegion | undefined {
+    return this.regionAt(event.y - this.collapsedCanvas!.getBoundingClientRect().y);
+  }
+
+  private onClick(element: Element, action: (event: TuiPointerEvent) => HitAction | undefined): void {
+    element.addEventListener('click', (event) => {
+      if (event.defaultPrevented || !this.interaction.plainClick(event)) return;
+      const hit = action(event);
+      if (hit !== undefined && this.run(hit) !== undefined) event.preventDefault();
     });
-    if (child === undefined) return undefined;
-    if (child === this.titleBox) return { kind: 'toggleGroup' };
-    if (child === this.showLessBox) {
-      const rect = child.getBoundingClientRect();
-      return { kind: 'showLess', removedLines: Math.max(0, rect.y - top + rect.height - 2) };
-    }
-    const slot = this.memberSlots.find((candidate) => candidate.box === child);
-    if (slot === undefined) return undefined;
-    const rows = bodyOf(this.model, deriveGroupView(this.model, monotonicNow())).kind === 'rows';
-    return rows ? { kind: 'toggleRow', item: slot.item } : { kind: 'toggleGroup' };
+  }
+
+  private lightUnderPointer(row: Element, lit: (event: TuiPointerEvent) => boolean = () => true): void {
+    const show = (event: TuiPointerEvent, look: PointerLook | undefined): void => {
+      const next = look !== undefined && lit(event) ? { row, look } : undefined;
+      if (next !== undefined || this.rowLook?.row === row) this.setLook(next);
+    };
+    row.addEventListener('pointerenter', (event) => show(event, 'hovered'));
+    row.addEventListener('pointermove', (event) => {
+      show(event, this.rowLook?.row === row ? this.rowLook.look : 'hovered');
+    });
+    row.addEventListener('pointerleave', (event) => show(event, undefined));
+    row.addEventListener('pointerdown', (event) => show(event, event.button === 'left' ? 'pressed' : 'hovered'));
+    row.addEventListener('pointerup', (event) => show(event, 'hovered'));
+  }
+
+  private setLook(look: RowLook | undefined): void {
+    if (look?.row === this.rowLook?.row && look?.look === this.rowLook?.look) return;
+    this.rowLook = look;
+    this.interaction.requestRender();
+  }
+
+  private dropLeftLook(): void {
+    if (this.rowLook !== undefined && !this.rowLook.row.isConnected) this.rowLook = undefined;
+  }
+
+  private withLook(
+    row: Element,
+    lines: string[],
+    width: number,
+    lit: (index: number) => boolean = () => true,
+  ): string[] {
+    const look = this.rowLook;
+    const background = look?.row === row ? currentTheme.pointerBackground(look.look) : undefined;
+    if (background === undefined) return lines;
+    return lines.map((line, index) => (lit(index) ? paintHoverRow(line, width, background) : line));
   }
 
   private ensureElementShell(): Box {
     if (this.element !== undefined) return this.element;
     const box = new Box();
-    this.collapsedCanvas = new AnsiComponentElement({
-      render: (width) => this.render(width),
+    const collapsedCanvas = new AnsiComponentElement({
+      render: (width) =>
+        this.withLook(collapsedCanvas, this.render(width), width, (index) => this.regionAt(index) !== undefined),
       invalidate: () => {},
     });
+    this.onClick(collapsedCanvas, (event) => this.collapsedRegionAt(event)?.action);
+    this.lightUnderPointer(collapsedCanvas, (event) => this.collapsedRegionAt(event) !== undefined);
+    this.collapsedCanvas = collapsedCanvas;
 
     const titleBox = new Box();
     titleBox.style.userSelect = 'none';
     titleBox.append(
       new AnsiComponentElement({
-        render: (width) => this.renderExpandedTitleAt(width),
+        render: (width) => this.withLook(titleBox, this.renderExpandedTitleAt(width), width),
         invalidate: () => {},
       }),
     );
+    this.onClick(titleBox, () => ({ kind: 'toggleGroup' }));
+    this.lightUnderPointer(titleBox);
     this.titleBox = titleBox;
 
     const gapBox = new Box();
@@ -421,12 +470,20 @@ export class TranscriptGroupComponent implements DomComponent {
     showLessBox.style.userSelect = 'none';
     showLessBox.append(
       new AnsiComponentElement({
-        render: () => [
-          `${chalk.hex(this.guideColor())('└ ')}${currentTheme.fg('textDim', 'Show less')}`,
-        ],
+        render: (width) => this.withLook(
+          showLessBox,
+          [`${chalk.hex(this.guideColor())('└ ')}${currentTheme.fg('textDim', 'Show less')}`],
+          width,
+        ),
         invalidate: () => {},
       }),
     );
+    this.onClick(showLessBox, () => {
+      const top = box.getBoundingClientRect().y;
+      const rect = showLessBox.getBoundingClientRect();
+      return { kind: 'showLess', removedLines: Math.max(0, rect.y - top + rect.height - 2) };
+    });
+    this.lightUnderPointer(showLessBox);
     this.showLessBox = showLessBox;
 
     const tailBox = new Box();
@@ -464,10 +521,15 @@ export class TranscriptGroupComponent implements DomComponent {
     };
     rowBox.append(
       new AnsiComponentElement({
-        render: (width) => this.renderSlotRow(slot, width),
+        render: (width) => this.withLook(rowBox, this.renderSlotRow(slot, width), width),
         invalidate: () => {},
       }),
     );
+    this.onClick(slotBox, () =>
+      bodyOf(this.model, deriveGroupView(this.model, monotonicNow())).kind === 'rows'
+        ? { kind: 'toggleRow', item: slot.item }
+        : { kind: 'toggleGroup' });
+    this.lightUnderPointer(rowBox);
     return slot;
   }
 

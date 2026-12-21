@@ -10,7 +10,7 @@ export {
 	Element,
 	type FlexItemStyle,
 	type Rect,
-	type ScrollBlock,
+	type ScrollLogicalPosition,
 	type ScrollStyle,
 	ScrollView,
 	type SpanStyle,

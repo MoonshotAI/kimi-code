@@ -1,14 +1,16 @@
 import type { TuiMouseEvent, TuiMouseEventResult } from '@moonshot-ai/pi-tui';
 import { themeColor, withAlpha, type AlphaColor, type Element } from '@moonshot-ai/pi-tui/dom';
 
-type ButtonLook = 'idle' | 'hovered' | 'pressed';
+import { POINTER_TEXT_ALPHA, type PointerLook } from '#/tui/theme/theme';
+
+type ButtonLook = 'idle' | PointerLook;
 
 export type ButtonAction = (event: TuiMouseEvent) => TuiMouseEventResult | void;
 
 const BACKGROUNDS: Readonly<Record<ButtonLook, AlphaColor | undefined>> = {
   idle: undefined,
-  hovered: withAlpha(themeColor('text'), 0.08),
-  pressed: withAlpha(themeColor('text'), 0.14),
+  hovered: withAlpha(themeColor('text'), POINTER_TEXT_ALPHA.hovered),
+  pressed: withAlpha(themeColor('text'), POINTER_TEXT_ALPHA.pressed),
 };
 
 export class ElementButton {

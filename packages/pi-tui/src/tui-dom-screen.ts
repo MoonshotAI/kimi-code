@@ -1,6 +1,7 @@
 import type { AltScreenSearchComponent } from "./alt-screen-search.ts";
 import { TextSelection } from "./alt-screen-selection.ts";
 import type { TerminalColorMode } from "./colors.ts";
+import type { ScrollView } from "./components/scroll-view.ts";
 import { applyEscapeCodes, type ParsedLine, type Pen, parseAnsiLine } from "./dom/ansi-line.ts";
 import { CellBuffer, CONTINUATION, SPACE } from "./dom/cell-buffer.ts";
 import { Dialog } from "./dom/dialog.ts";
@@ -35,9 +36,12 @@ import type { Terminal } from "./terminal.ts";
 import { type Component, CURSOR_MARKER, type ScreenPatch, type TuiMouseEvent, type TuiStopOptions } from "./tui.ts";
 import {
 	AltScreenTuiBase,
+	canScrollSidewaysSymbol,
+	clickCancelledSymbol,
 	createSearchIndexSymbol,
 	openedSearchSymbol,
 	type ScreenFrame,
+	scrollSidewaysSymbol,
 	type SearchBox,
 	type SearchBoxActions,
 	type SearchIndex,
@@ -99,6 +103,19 @@ interface ScrollbarGlyph {
 	readonly style: StyleCodes;
 }
 
+/** A scroll bar a frame drew, in the rows of the document, with the view it scrolls. */
+interface DrawnScrollbar extends ScrollbarPaint {
+	readonly view: ScrollView;
+}
+
+/** What a frame drew over the elements of the document that takes the pointer there in their place. */
+interface DrawnCovers {
+	/** The overlays and the jump-to-end label, in the rows of the screen. */
+	readonly overlays: readonly ScreenPatch[];
+	readonly indicator: ScreenPatch | undefined;
+	readonly scrollbars: readonly DrawnScrollbar[];
+}
+
 class FrameCache<T> {
 	private readonly create: (key: string) => T;
 	private current = new Map<string, T>();
@@ -136,8 +153,13 @@ class FrameCache<T> {
  * element of the top layer, above all else there. Each frame paints the rows of the components, then the document's
  * own elements over them and the search highlights on their text, then the scroll bars and selection, then the
  * jump-to-end label and overlays, then the document's top layer, with the selection in a dialog right over the
- * dialog, and the flash messages over all of them. Pointer events over the top layer go to the document; the others
- * go to the components as in TuiAltScreen.
+ * dialog, and the flash messages over all of them. Pointer events go to the element under the pointer: in the top
+ * layer first; then the root under an overlay, the scrolling element under the jump-to-end label, and a scroll view's
+ * element under its scroll bar, where TuiAltScreen gives the event to them; then the rest of the document. Those over
+ * the rest then go on as in TuiAltScreen, unless a listener cancelled them: a press selects text and goes to the
+ * components, a click opens a link, and the wheel scrolls up and down. In the top layer or not, a press on the scroll
+ * bar of a view of the document drags the bar instead, unless a listener cancelled its pointerdown, and over a view
+ * that scrolls sideways, the sideways wheel and the wheel with Shift held scroll it sideways.
  */
 export class TuiDomScreen extends AltScreenTuiBase {
 	readonly document: TuiDocument;
@@ -152,6 +174,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	private readonly scrollbarGlyphs = new FrameCache(parseScrollbarGlyph);
 	private images: readonly ImagePlacement[] = [];
 	private contentOffset = 0;
+	private covers: DrawnCovers = { overlays: [], indicator: undefined, scrollbars: [] };
 	/** Counts the layouts that read the content anew, rather than the output of the frame before. */
 	private contentLayouts = 0;
 	private searchBox: SearchBoxElement | undefined;
@@ -166,7 +189,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		this.onTerminalColorSchemeChange(() => this.queryDocumentColors());
 		this.selectionModel = new ElementSelectionModel(this.document, () => this.buffer);
 		this.textSelection = new TextSelection(this.selectionModel);
-		this.pointer = new DocumentPointer(this.document);
+		this.pointer = new DocumentPointer(this.document, (x, y) => this.coverAt(x, y));
 	}
 
 	/**
@@ -202,8 +225,44 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		);
 	}
 
+	/**
+	 * @internal Whether a pointer event at the cell goes to a view of the document that can scroll sideways, and still
+	 * has room in `direction` when given, rather than to what the host draws over the views there.
+	 */
+	override [canScrollSidewaysSymbol](x: number, y: number, direction?: -1 | 1): boolean {
+		return this.pointer.canScrollSidewaysAt(x, y + this.contentOffset, direction);
+	}
+
+	/** @internal Sends a turn of the wheel `deltaX` columns sideways to the document, which scrolls what is under it. */
+	override [scrollSidewaysSymbol](event: TuiMouseEvent, deltaX: number, hostBusy: boolean): PointerRoute {
+		const { screenX: x, screenY, button, shift, alt, ctrl } = event;
+		const y = screenY + this.contentOffset;
+		return this.pointer.handle({ type: "wheel", x, y, button, shift, alt, ctrl, wheelDeltaX: deltaX }, hostBusy);
+	}
+
 	protected override pointerLeftTerminal(): void {
 		this.pointer.leave();
+	}
+
+	/** @internal Whether a listener cancelled the click the document sent for the release being handled. */
+	override [clickCancelledSymbol](): boolean {
+		return this.pointer.clickCancelled;
+	}
+
+	/**
+	 * The element that takes the pointer at a cell of the document where the last frame drew over the elements: the
+	 * root under an overlay, the scrolling element under the jump-to-end label, and a scroll view's element under its
+	 * scroll bar, which TuiAltScreen leaves to the content while an overlay is shown.
+	 */
+	private coverAt(x: number, y: number): Element | undefined {
+		const { root, scrollingElement } = this.document;
+		const { overlays, indicator, scrollbars } = this.covers;
+		const row = y - this.contentOffset;
+		if (overlays.some((patch) => patchCovers(patch, x, row))) return root;
+		if (indicator && patchCovers(indicator, x, row)) return scrollingElement ?? root;
+		if (this.hasOverlay()) return undefined;
+		const bar = scrollbarAt(scrollbars, y, x);
+		return bar && (this.bridge.elementOf(bar.view) ?? root);
 	}
 
 	protected override afterTerminalStart(): void {
@@ -338,7 +397,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 			if (line.length === 0) continue;
 			const cells = this.contentRows.get(line);
 			buffer.writeLine(cells, 0, row, 0, width);
-			if (cells.chars[width] === CONTINUATION && !scrollbarCovers(scrollbars, row, width - 1)) {
+			if (cells.chars[width] === CONTINUATION && !scrollbarAt(scrollbars, row, width - 1)) {
 				unstyleCutGrapheme(buffer, cells, row);
 			}
 		}
@@ -403,6 +462,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		this.presentedHeight = height;
 		this.images = images;
 		this.contentOffset = contentOffset;
+		this.covers = { overlays: frame.overlays, indicator: frame.scrollToEndIndicator, scrollbars };
 		this.contentRows.endFrame();
 		this.patchLines.endFrame();
 		this.scrollbarGlyphs.endFrame();
@@ -546,15 +606,20 @@ function unstyleCutGrapheme(buffer: CellBuffer, cells: ParsedLine, row: number):
 	}
 }
 
-function collectScrollbars(box: LayoutBox, height: number, paints: ScrollbarPaint[]): ScrollbarPaint[] {
+function collectScrollbars(box: LayoutBox, height: number, paints: DrawnScrollbar[]): DrawnScrollbar[] {
 	for (const child of box.children) collectScrollbars(child, height, paints);
-	const paint = box.scrollView ? getScrollbarPaint(box, height) : undefined;
-	if (paint && paint.firstRow < paint.endRow) paints.push(paint);
+	const view = box.scrollView;
+	const paint = view ? getScrollbarPaint(box, height) : undefined;
+	if (view && paint && paint.firstRow < paint.endRow) paints.push({ ...paint, view });
 	return paints;
 }
 
-function scrollbarCovers(scrollbars: readonly ScrollbarPaint[], row: number, column: number): boolean {
-	return scrollbars.some((paint) => paint.column === column && row >= paint.firstRow && row < paint.endRow);
+function patchCovers(patch: ScreenPatch, x: number, row: number): boolean {
+	return row >= patch.row && row < patch.row + patch.lines.length && x >= patch.col && x < patch.col + patch.width;
+}
+
+function scrollbarAt<T extends ScrollbarPaint>(scrollbars: readonly T[], row: number, column: number): T | undefined {
+	return scrollbars.find((paint) => paint.column === column && row >= paint.firstRow && row < paint.endRow);
 }
 
 function withScrollbars(line: string, row: number, scrollbars: readonly ScrollbarPaint[], width: number): string {
