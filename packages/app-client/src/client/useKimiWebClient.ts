@@ -2788,7 +2788,10 @@ async function setThinking(level: ThinkingLevel): Promise<boolean> {
     activeSession !== undefined &&
     (activeSession.lastPrompt !== undefined || activeSession.messageCount > 0 || activeSession.usage.turnCount > 0);
   const sessionType = hasConversationHistory ? 'old' : 'new';
-  const rule = matchEffortSwitchRule(effortSwitchStore().peek(), fromEffort, level, sessionType);
+  const modelsConfig =
+    store.activeHostId === undefined ? configStore().config?.models : store.activeHostModelsConfig;
+  const upstreamModelId = upstreamModelIdFromConfigModels(modelsConfig, modelEntry.id) ?? modelEntry.model;
+  const rule = matchEffortSwitchRule(effortSwitchStore().peek(), fromEffort, level, sessionType, upstreamModelId);
   if (rule === undefined) {
     modelProvider.setThinking(level);
     return true;
