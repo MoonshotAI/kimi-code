@@ -616,6 +616,46 @@ export class TextBlock extends Element {
 		replaceChildren(this, nodes);
 	}
 
+	override getClientRects(start?: number, end?: number): readonly Rect[] {
+		if (start === undefined && end === undefined) return super.getClientRects();
+		const blockRect = this.getBoundingClientRect();
+		if (blockRect.width === 0 && blockRect.height === 0) return [];
+		const content = this[contentSymbol];
+		return withTemporaryText(() => {
+			const layout = layOut(content, Math.max(1, blockRect.width));
+			const length = layout.text.length;
+			const rawStart = Math.max(0, Math.min(length, start ?? 0));
+			const rawEnd = Math.max(0, Math.min(length, end ?? rawStart));
+			const from = Math.min(rawStart, rawEnd);
+			const to = Math.max(rawStart, rawEnd);
+			if (from === to) {
+				const pos = layout.positionAt(from);
+				return [{ x: blockRect.x + pos.column, y: blockRect.y + pos.line, width: 1, height: 1 }];
+			}
+			const rects: Rect[] = [];
+			const { lines } = layout;
+			for (let line = layout.lineIndexAt(from); line < lines.length && lines[line]!.start < to; line++) {
+				const { start: lineStart, end: lineEnd } = lines[line]!;
+				let x = 0;
+				let left = Number.POSITIVE_INFINITY;
+				let right = 0;
+				for (let index = layout.graphemeIndexAt(lineStart); layout.graphemeStart(index) < lineEnd; index++) {
+					const offset = layout.graphemeStart(index);
+					const width = layout.graphemeWidth(index);
+					if (offset >= from && offset < to && width > 0) {
+						left = Math.min(left, x);
+						right = Math.max(right, x + width);
+					}
+					x += width;
+				}
+				if (left < right) {
+					rects.push({ x: blockRect.x + left, y: blockRect.y + line, width: right - left, height: 1 });
+				}
+			}
+			return rects;
+		});
+	}
+
 	/** @internal */
 	override [styleChangedSymbol](key: PropertyKey): void {
 		changed(this[contentSymbol]);

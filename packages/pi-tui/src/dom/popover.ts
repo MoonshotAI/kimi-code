@@ -1,16 +1,22 @@
 import {
 	Box,
 	type BoxStyle,
+	captureFocusSnapshot,
 	dispatchEvent,
 	Element,
+	findInitialFocus,
 	hooksSymbol,
 	hostOf,
 	insetsOf,
 	invalidateLayout,
 	layoutSymbol,
+	nearestTopLayerOf,
 	type Rect,
 	rendered,
+	restoreFocusSnapshot,
+	retargetTopLayerFocus,
 	rootOf,
+	type SavedFocus,
 	ScrollView,
 	type TopLayerHooks,
 	topLayerOf,
@@ -55,7 +61,7 @@ export interface PopoverStyle extends BoxStyle {
 }
 
 export interface PopoverEventMap<TSelf = Popover> extends ElementEventMap<TSelf> {
-	/** Sent when a click outside is about to close the popover; preventDefault() keeps it open. Does not bubble. */
+	/** Sent when Escape or a click outside is about to close the popover; preventDefault() keeps it open. Does not bubble. */
 	cancel: TuiCancelEvent<TSelf>;
 	/** Sent after the popover closed, whatever closed it except leaving its document. Does not bubble. */
 	close: TuiEvent<TSelf, TSelf>;
@@ -83,13 +89,17 @@ export class Popover extends Box {
 	override readonly [hooksSymbol]: TopLayerHooks = {
 		placeInTopLayer: (columns, rows) => this.placeInTopLayer(columns, rows),
 		leaveTopLayer: () => this.leaveTopLayer(),
+		retargetSavedFocus: (closingLayer, fallback) => this.retargetSavedFocus(closingLayer, fallback),
 	};
 	/** Whether a click outside the popover and its anchor closes it, after a cancel event nobody cancelled. */
 	closeOnOutsideClick = false;
+	/** Whether pressing Escape dispatches cancel ("escape") and closes the popover when not prevented. */
+	closeOnEscape = false;
 	private currentAnchor: Element | VirtualAnchor | null = null;
 	private currentPlacement: Placement = "bottom-start";
 	private matchesAnchorWidth = false;
 	private shown = false;
+	private savedFocus: SavedFocus = { kind: "none" };
 
 	constructor() {
 		super();
@@ -137,18 +147,27 @@ export class Popover extends Box {
 		if (this.shown) return;
 		const root = rootOf(this);
 		if (!root[layoutSymbol].extras?.host) throw new Error("A Popover has to be in a document to be shown");
+		this.savedFocus = captureFocusSnapshot(root);
 		this.shown = true;
 		topLayerOf(root).push(this);
+		findInitialFocus(this, true)?.focus();
 		invalidateLayout(this)?.requestRender();
 	}
 
-	/** Closes the popover and sends close. Closing a closed popover does nothing. */
+	/** Closes the popover, restores prior focus when focus was inside it, and sends close. */
 	close(): void {
 		if (!this.shown) return;
-		const stack = topLayerOf(rootOf(this));
+		const root = rootOf(this);
+		const active = root[layoutSymbol].extras?.activeElement ?? null;
+		const hadFocus = active !== null && nearestTopLayerOf(active) === this;
+		const saved = this.savedFocus;
+		this.savedFocus = { kind: "none" };
+		retargetTopLayerFocus(root, this, saved);
+		const stack = topLayerOf(root);
 		stack.splice(stack.indexOf(this), 1);
 		hostOf(this)?.requestRender();
 		this.leaveTopLayer();
+		if (hadFocus) restoreFocusSnapshot(root, saved);
 		dispatchEvent(this, new TuiEvent("close"), false);
 	}
 
@@ -174,7 +193,14 @@ export class Popover extends Box {
 
 	private leaveTopLayer(): void {
 		this.shown = false;
+		this.savedFocus = { kind: "none" };
 		clearLayout(this);
+	}
+
+	private retargetSavedFocus(closingLayer: Element, fallback: SavedFocus): void {
+		if (this.savedFocus.kind === "element" && nearestTopLayerOf(this.savedFocus.element) === closingLayer) {
+			this.savedFocus = fallback;
+		}
 	}
 
 	private placeInTopLayer(columns: number, rows: number): Rect | undefined {

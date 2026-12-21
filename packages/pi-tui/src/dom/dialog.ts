@@ -1,16 +1,24 @@
 import {
 	Box,
 	type BoxStyle,
+	captureFocusSnapshot,
 	dispatchEvent,
+	type Element,
+	findInitialFocus,
 	hooksSymbol,
 	hostOf,
 	invalidateLayout,
 	layoutSymbol,
+	nearestTopLayerOf,
 	type Rect,
 	rendered,
+	restoreFocusSnapshot,
+	retargetTopLayerFocus,
 	rootOf,
+	type SavedFocus,
 	type TopLayerHooks,
 	topLayerOf,
+	topModalOf,
 } from "./element.ts";
 import { type ElementEventMap, type ListenerOptions, type TuiCancelEvent, TuiEvent } from "./events.ts";
 import { clearLayout, intrinsicWidth, limitSize, naturalHeight } from "./layout.ts";
@@ -19,7 +27,7 @@ import { clearLayout, intrinsicWidth, limitSize, naturalHeight } from "./layout.
 export type DialogStyle = Omit<BoxStyle, "position" | "top" | "right" | "bottom" | "left">;
 
 export interface DialogEventMap<TSelf = Dialog> extends ElementEventMap<TSelf> {
-	/** Sent when a click on the backdrop is about to close the dialog; preventDefault() keeps it open. Does not bubble. */
+	/** Sent when Escape or a click on the backdrop is about to close the dialog; preventDefault() keeps it open. Does not bubble. */
 	cancel: TuiCancelEvent<TSelf>;
 	/** Sent after the dialog closed, whatever closed it except leaving its document. Does not bubble. */
 	close: TuiEvent<TSelf, TSelf>;
@@ -43,8 +51,8 @@ const SCREEN_GAP_ROWS = 1;
  * the dialog toward it, and images under it do not show. Its own text can be selected as the page's: a press in it with
  * the main button that no pointerdown listener cancelled starts a selection, which stays in the dialog.
  *
- * The document has no keyboard events yet, so the dialog does not take the keyboard: whoever shows it handles the keys,
- * such as Escape to close it.
+ * showModal() focuses the first visible focusable descendant with autoFocus, or the first focusable descendant, or the
+ * dialog itself, and close() restores the focus that was active before showModal().
  */
 export class Dialog extends Box {
 	declare readonly style: DialogStyle;
@@ -53,17 +61,22 @@ export class Dialog extends Box {
 		modal: true,
 		placeInTopLayer: (columns, rows) => this.placeInTopLayer(columns, rows),
 		leaveTopLayer: () => this.leaveTopLayer(),
+		retargetSavedFocus: (closingLayer, fallback) => this.retargetSavedFocus(closingLayer, fallback),
 	};
 	/**
 	 * Whether a click on the backdrop closes the dialog, after a cancel event nobody cancelled: a press and a release
 	 * both outside it, as a browser's closedby="any" does. A drag from inside the dialog that ends outside it does not.
 	 */
 	closeOnOutsideClick = false;
+	/** Whether pressing Escape dispatches cancel ("escape") and closes the dialog when not prevented. */
+	closeOnEscape = true;
 	private shown = false;
+	private savedFocus: SavedFocus = { kind: "none" };
 
 	constructor() {
 		super();
 		this[layoutSymbol].topLayer = true;
+		this[layoutSymbol].focusable = true;
 	}
 
 	get open(): boolean {
@@ -78,18 +91,28 @@ export class Dialog extends Box {
 		if (this.shown) return;
 		const root = rootOf(this);
 		if (!root[layoutSymbol].extras?.host) throw new Error("A Dialog has to be in a document to be shown");
+		this.savedFocus = captureFocusSnapshot(root);
 		this.shown = true;
 		topLayerOf(root).push(this);
+		(findInitialFocus(this, false) ?? this).focus();
 		invalidateLayout(this)?.requestRender();
 	}
 
-	/** Closes the dialog and sends close. Closing a closed dialog does nothing. */
+	/** Closes the dialog, restores prior focus when focus was in it, and sends close. */
 	close(): void {
 		if (!this.shown) return;
-		const stack = topLayerOf(rootOf(this));
+		const root = rootOf(this);
+		const active = root[layoutSymbol].extras?.activeElement ?? null;
+		const wasTopModal = topModalOf(root) === this;
+		const hadFocus = (active !== null && nearestTopLayerOf(active) === this) || (active === null && wasTopModal);
+		const saved = this.savedFocus;
+		this.savedFocus = { kind: "none" };
+		retargetTopLayerFocus(root, this, saved);
+		const stack = topLayerOf(root);
 		stack.splice(stack.indexOf(this), 1);
 		hostOf(this)?.requestRender();
 		this.leaveTopLayer();
+		if (hadFocus) restoreFocusSnapshot(root, saved);
 		dispatchEvent(this, new TuiEvent("close"), false);
 	}
 
@@ -111,7 +134,14 @@ export class Dialog extends Box {
 
 	private leaveTopLayer(): void {
 		this.shown = false;
+		this.savedFocus = { kind: "none" };
 		clearLayout(this);
+	}
+
+	private retargetSavedFocus(closingLayer: Element, fallback: SavedFocus): void {
+		if (this.savedFocus.kind === "element" && nearestTopLayerOf(this.savedFocus.element) === closingLayer) {
+			this.savedFocus = fallback;
+		}
 	}
 
 	private placeInTopLayer(columns: number, rows: number): Rect | undefined {

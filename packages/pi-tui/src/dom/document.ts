@@ -49,6 +49,12 @@ import { inDocumentFrame, TextSweep, textSweepSymbol, withTemporaryText } from "
 export interface DocumentHost {
 	requestRender(): void;
 	readonly colorMode?: TerminalColorMode;
+	readonly showHardwareCursor?: () => boolean;
+	onDomFocusChange?(activeElement: Element | null): void;
+	captureLegacyFocus?(): (() => void) | undefined;
+	clearPageSelection?(): void;
+	copyToClipboard?(text: string): void;
+	readonly copyOnSelect?: () => boolean;
 }
 
 export interface CursorPosition {
@@ -94,6 +100,11 @@ export class TuiDocument {
 	constructor(host: DocumentHost) {
 		this.root = createDocumentRoot(host);
 		documents.set(this.root, this);
+	}
+
+	/** The element that currently holds keyboard focus in this document, or null when none does. */
+	get activeElement(): Element | null {
+		return this.root[layoutSymbol].extras?.activeElement ?? null;
 	}
 
 	/** The colors that elements name with themeColor(). Assigning another theme repaints the document. */
