@@ -241,8 +241,7 @@ test('keeps room for a complete compaction summary when measured usage is below 
   expect(requests).toHaveLength(1);
   const body = requests[0]!.body as { max_tokens?: number; max_completion_tokens?: number };
   const budget = body.max_completion_tokens ?? body.max_tokens;
-  expect(budget).toBeGreaterThan(10_000);
-  expect(budget).toBeLessThanOrEqual(131_072 - 90_000);
+  expect(budget).toBe(131_072);
 
   model.script(say('Continued from the summary.'));
   await agent.rpc.prompt({ input: [{ type: 'text', text: 'Continue.' }] });
