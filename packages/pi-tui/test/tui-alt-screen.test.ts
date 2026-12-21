@@ -1521,11 +1521,14 @@ describe("TuiAltScreen", () => {
 		tui.start();
 		try {
 			await terminal.waitForRender();
-			for (const data of ["\x1b[1;2R", "\x1b[?1;2c", "\x1b[", "\x1b[200~", "\x1b[97;1:3u", "\x80"]) {
+			for (const data of ["\x1b[1;2R", "\x1b[?1;2c", "\x1b[", "\x1b[1", "\x1b[3", "\x1b[200~", "\x1b[97;1:3u", "\x80"]) {
 				terminal.sendInput(data);
 				assert.deepStrictEqual(order.splice(0), ["listener"], JSON.stringify(data));
 			}
-			for (const data of ["\x1b", "\r", "中", "🙂", "\x1b[20013u", "\x1b[200~one\ntwo\x1b[201~"]) {
+			for (const data of [
+				"\x1b", "\r", "中", "🙂", "\x1b[20013u", "\x1b[200~one\ntwo\x1b[201~",
+				"\x1b[1~", "\x1b[4~", "\x1b[7~", "\x1b[8~", "\x1b[3$", "\x1b[3^",
+			]) {
 				terminal.sendInput(data);
 				assert.deepStrictEqual(order.splice(0), ["recover", "listener"], JSON.stringify(data));
 			}
