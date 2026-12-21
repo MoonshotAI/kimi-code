@@ -593,6 +593,30 @@ describe('PluginsView MCP tab', () => {
     expect(group('plugin')?.textContent).toContain('supabase');
   });
 
+  it('shows the recognized server count in place of the example hint while adding', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await mountView();
+    await openMcpTab();
+    await openAddMcpDialog();
+    await settle();
+
+    const exampleHint = '参考示例格式填写，支持远程（Streamable HTTP）与本地命令（stdio）配置';
+    const hintText = () => dialog()!.querySelector('.mcp-form__hint')?.textContent?.trim();
+    expect(hintText()).toBe(exampleHint);
+
+    await typeJson('bad-json');
+    expect(hintText()).toBe(exampleHint);
+
+    await typeJson('{"mcpServers":{"context7":{"url":"https://mcp.context7.com/mcp"},"local":{"command":"npx"}}}');
+    expect(hintText()).toBe('已识别 2 个 MCP 服务器');
+
+    await typeJson('{"mcpServers":{"context7":{"url":"https://mcp.context7.com/mcp"}}}');
+    expect(hintText()).toBe('已识别 1 个 MCP 服务器');
+
+    await typeJson('');
+    expect(hintText()).toBe(exampleHint);
+  });
+
   it('validates JSON on save, rejects type sse, and saves without probing the connection', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     await mountView();
@@ -822,10 +846,10 @@ describe('PluginsView MCP tab', () => {
     await openAddMcpDialog();
     await settle();
 
+    await typeJson('{"mcpServers":{"docs":{"command":"npx","args":["-y","docs"]}}}');
     apiMock.parseMcpEntries.mockImplementationOnce(() => new Promise((resolve) => {
       finishParse = resolve;
     }));
-    await typeJson('{"mcpServers":{"docs":{"command":"npx","args":["-y","docs"]}}}');
     expect(dialogButton('保存').disabled).toBe(false);
 
     dialogButton('保存').click();

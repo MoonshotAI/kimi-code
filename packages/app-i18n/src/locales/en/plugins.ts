@@ -165,6 +165,7 @@ export default {
     jsonLabel: 'JSON configuration',
     exampleTag: 'Example',
     hint: 'Follow the example format. Supports remote (Streamable HTTP) and local command (stdio) configurations',
+    recognized: '{count} MCP server recognized | {count} MCP servers recognized',
     save: 'Save',
     overwriteConfirmTitle: 'Overwrite MCP server with the same name',
     overwriteConfirmMessage: 'A global MCP server named "{names}" already exists. Overwriting replaces its configuration, and sessions using it pick up the new configuration from the next turn',

@@ -100,6 +100,7 @@ const {
   submitError,
   editStructureError,
   overwriteConflicts,
+  recognizedCount,
   canSave,
   cancel,
   submit,
@@ -229,7 +230,13 @@ async function copyError(): Promise<void> {
         </IconButton>
       </div>
 
-      <p v-if="!isEdit" class="mcp-form__hint">{{ t('plugins.mcp.hint') }}</p>
+      <p
+        v-if="!isEdit"
+        class="mcp-form__hint"
+        :class="{ 'mcp-form__hint--recognized': recognizedCount !== null }"
+      >
+        {{ recognizedCount === null ? t('plugins.mcp.hint') : t('plugins.mcp.recognized', { count: recognizedCount }) }}
+      </p>
 
       <div v-if="visibleError !== undefined" class="mcp-form__error" role="alert">
         <p class="mcp-form__error-text">{{ visibleError }}</p>
@@ -359,6 +366,10 @@ async function copyError(): Promise<void> {
   color: var(--color-text-faint);
   font-size: var(--text-xs);
   line-height: 18px;
+}
+
+.mcp-form__hint--recognized {
+  color: var(--color-text-muted);
 }
 
 .mcp-form__error {

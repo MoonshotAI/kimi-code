@@ -165,6 +165,7 @@ export default {
     jsonLabel: 'JSON 配置',
     exampleTag: '示例',
     hint: '参考示例格式填写，支持远程（Streamable HTTP）与本地命令（stdio）配置',
+    recognized: '已识别 {count} 个 MCP 服务器',
     save: '保存',
     overwriteConfirmTitle: '覆盖同名 MCP 服务器',
     overwriteConfirmMessage: '全局已有名为「{names}」的 MCP 服务器。覆盖后原来的配置会被替换，正在使用它的会话从下一轮开始使用新配置',

@@ -28,6 +28,8 @@ interface PendingSave {
   servers: { name: string; entry: AppMcpEntryConfig }[];
 }
 
+const RECOGNIZE_DEBOUNCE_MS = 300;
+
 export function useMcpEntryEditor(options: {
   open: MaybeRefOrGetter<boolean>;
   entry: MaybeRefOrGetter<AppMcpEntry | null>;
@@ -44,10 +46,13 @@ export function useMcpEntryEditor(options: {
   const submitting = ref(false);
   const submitError = ref<McpEditorSubmitError | null>(null);
   const overwriteConflicts = ref<readonly AppMcpServerConflict[]>([]);
+  const recognizedCount = ref<number | null>(null);
 
   let pendingSave: PendingSave | null = null;
   let pendingTransport: string | undefined;
   let loadGeneration = 0;
+  let recognizeGeneration = 0;
+  let recognizeTimer: ReturnType<typeof setTimeout> | undefined;
   let activeController: AbortController | undefined;
 
   const isEdit = computed(() => toValue(options.entry) !== null);
@@ -80,15 +85,50 @@ export function useMcpEntryEditor(options: {
     pendingSave = null;
   }
 
+  function cancelRecognize(): void {
+    recognizeGeneration += 1;
+    if (recognizeTimer !== undefined) {
+      clearTimeout(recognizeTimer);
+      recognizeTimer = undefined;
+    }
+  }
+
+  function scheduleRecognize(): void {
+    cancelRecognize();
+    const value = text.value;
+    if (isEdit.value || !toValue(options.open) || value.trim() === '') {
+      recognizedCount.value = null;
+      return;
+    }
+    const generation = recognizeGeneration;
+    recognizeTimer = setTimeout(() => {
+      recognizeTimer = undefined;
+      void getClientApi()
+        .parseMcpEntries(value)
+        .then((result) => {
+          if (generation !== recognizeGeneration) return;
+          recognizedCount.value =
+            result.errors.length === 0 && result.servers.length > 0 ? result.servers.length : null;
+        })
+        .catch(() => {
+          if (generation !== recognizeGeneration) return;
+          recognizedCount.value = null;
+        });
+    }, RECOGNIZE_DEBOUNCE_MS);
+  }
+
   watch(text, () => {
     if (loadingEntry.value) return;
     clearValidation();
+    scheduleRecognize();
   });
 
   watch(
     () => toValue(options.open),
     (isOpen) => {
       loadGeneration += 1;
+      cancelRecognize();
+      recognizedCount.value = null;
       activeController?.abort();
       activeController = undefined;
       if (!isOpen) return;
@@ -121,11 +161,14 @@ export function useMcpEntryEditor(options: {
   );
 
   onScopeDispose(() => {
+    cancelRecognize();
     activeController?.abort();
   });
 
   function cancel(): void {
     loadGeneration += 1;
+    cancelRecognize();
+    recognizedCount.value = null;
     activeController?.abort();
     activeController = undefined;
     submitting.value = false;
@@ -244,6 +287,7 @@ export function useMcpEntryEditor(options: {
     submitError,
     editStructureError,
     overwriteConflicts,
+    recognizedCount,
     canSave,
     cancel,
     submit,
