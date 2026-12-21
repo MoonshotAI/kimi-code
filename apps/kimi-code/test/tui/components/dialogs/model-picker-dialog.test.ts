@@ -150,6 +150,8 @@ function applySurfaceColors(screen: TuiDomScreen, light: boolean): void {
   screen.document.theme = documentTheme(palette);
 }
 
+const activeHosts: TuiDomScreen[] = [];
+
 async function startDomHost({ width = 120, height = 36, light = false } = {}) {
   const state = createTUIState({
     initialAppState: createInitialAppState(true),
@@ -159,6 +161,7 @@ async function startDomHost({ width = 120, height = 36, light = false } = {}) {
   const vt = new VirtualTerminal(width, height);
   (state.ui as { terminal: Terminal }).terminal = vt;
   const dom = state.ui as TuiDomScreen;
+  activeHosts.push(dom);
   applySurfaceColors(dom, light);
   mountFooter(state);
   state.editorContainer.addChild(state.editor);
@@ -181,6 +184,7 @@ async function settle(
   vt: VirtualTerminal,
   predicate: (screen: string[]) => boolean,
 ): Promise<string[]> {
+  await vt.flush();
   const current = rows(vt);
   if (predicate(current)) return current;
   for (let attempt = 0; attempt < 50; attempt++) {
@@ -242,6 +246,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  while (activeHosts.length > 0) {
+    activeHosts.pop()?.stop();
+  }
   vi.restoreAllMocks();
   chalk.level = savedChalkLevel;
   currentTheme.setPalette(darkColors);
@@ -313,7 +320,14 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
     expect(applyEnd).toBe(rightRail);
 
     vt.sendInput('gpt');
-    const searched = await settle(vt, (s) => s.some((r) => r.includes(' clear ')));
+    const searched = await settle(vt, (s) =>
+      s
+        .slice(box.top, box.bottom + 1)
+        .some((r) => {
+          const slice = r.slice(box.left, box.left + box.width);
+          return slice.includes('gpt') && slice.includes(' clear ');
+        }),
+    );
     const searchedRows = searched.slice(box.top, box.bottom + 1).map((r) => r.slice(box.left, box.left + box.width));
     const activeSearchRow = searchedRows.find((r) => r.includes(' clear '))!;
     expect(activeSearchRow.indexOf('gpt')).toBe(leftRail);

@@ -19,6 +19,7 @@ import {
   key,
   pastClickGuard,
   pointer,
+  settle,
   showOnDomHost,
   wheel,
   type Screen,
@@ -238,6 +239,40 @@ describe('WorktreePanelComponent on the new host', () => {
           `${ROOT}/fix-login\t1 / 4`,
         ].join('\n'),
       ]);
+    } finally {
+      screen.state.ui.stop();
+    }
+  });
+
+  it('updates the selected worktree under a stationary pointer on wheel scroll without hijacking keyboard navigation', async () => {
+    const picked: string[] = [];
+    const panel = new WorktreePanelComponent({
+      ...options({ rows: manyRows() }, (action) => picked.push(action)),
+      layout: { maxBodyRows: 5 },
+    });
+    const screen = await showOnDomHost(panel, WIDE);
+    try {
+      const initialRows = screen.vt.getViewport();
+      const targetY = initialRows.findIndex((row) => row.includes('wt-1'));
+      expect(targetY).toBeGreaterThan(0);
+      const targetX = initialRows[targetY]!.indexOf('wt-1') + 1;
+      const sgrRow = targetY + 1;
+
+      screen.vt.sendInput(`\u001B[<35;${String(targetX)};${String(sgrRow)}M`);
+      await settle(screen);
+      expect(screen.vt.getViewport()[targetY]).toContain('❯ wt-1');
+
+      screen.vt.sendInput(`\u001B[<65;${String(targetX)};${String(sgrRow)}M`);
+      await settle(screen);
+      expect(screen.vt.getViewport()[targetY]).toContain('❯ wt-2');
+
+      for (let step = 0; step < 6; step++) key(DOWN)(screen);
+      await settle(screen);
+      expect(screen.vt.getViewport().some((row) => row.includes('❯ wt-8'))).toBe(true);
+
+      key(ENTER)(screen);
+      await settle(screen);
+      expect(picked).toEqual(['open wt-8']);
     } finally {
       screen.state.ui.stop();
     }

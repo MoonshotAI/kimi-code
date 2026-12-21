@@ -102,6 +102,7 @@ export class UndoSelectorComponent extends DockSection implements Focusable {
   }
 
   handleInput(data: string): void {
+    this.press.clearWheelSync();
     if (this.submitted) return;
 
     if (matchesKey(data, Key.escape)) {

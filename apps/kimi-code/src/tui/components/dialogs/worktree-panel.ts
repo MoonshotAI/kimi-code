@@ -179,6 +179,7 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
   }
 
   handleInput(data: string): void {
+    this.press.clearWheelSync();
     this.applyInput(data);
     this.updateParts();
   }

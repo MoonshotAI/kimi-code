@@ -15,6 +15,7 @@ import { invalidateThemedContent } from '#/tui/tui-state';
 import {
   blurToEditor,
   click,
+  elementTexts,
   expectSameBothWays,
   key,
   pastClickGuard,
@@ -36,6 +37,7 @@ vi.mock('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
 }));
 
 const NOW = Date.parse('2026-05-11T12:00:00.000Z');
+const UP = '\u001B[A';
 const DOWN = '\u001B[B';
 const BACKSPACE = '\u007F';
 const CTRL_X = '\u0018';
@@ -376,6 +378,48 @@ describe('SessionPickerComponent head and foot on the new host', () => {
       click('Session 4')(screen);
       await settle(screen);
       expect(onSelect).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'ses_4' }));
+    } finally {
+      screen.state.ui.stop();
+    }
+  });
+
+  it('updates the selected session under a stationary pointer on wheel scroll, loads sessions past 50 on scroll, and preserves keyboard navigation', async () => {
+    const onSelect = vi.fn();
+    const picker = new SessionPickerComponent(
+      options({ sessions: sessions(60), layout: { maxBodyRows: 8 }, onSelect }),
+    );
+    const screen = await showOnDomHost(picker, { width: 100, height: 40 });
+    try {
+      expect(elementTexts(screen).some((text) => text.includes('Session 50'))).toBe(false);
+
+      const hover = find(screen, 'Session 1');
+      send(screen, 35, 'M', hover);
+      await settle(screen);
+      expect(screen.vt.getViewport()[hover.y]).toContain('❯ Session 1');
+
+      for (let turn = 0; turn < 3; turn++) send(screen, 65, 'M', hover);
+      await settle(screen);
+      expect(screen.vt.getViewport()[hover.y]).toContain('❯ Session 2');
+
+      for (
+        let batch = 0;
+        batch < 45 && !screen.vt.getViewport().some((row) => row.includes('Session 59'));
+        batch++
+      ) {
+        for (let turn = 0; turn < 5; turn++) send(screen, 65, 'M', hover);
+        await settle(screen);
+      }
+      expect(elementTexts(screen).some((text) => text.includes('Session 59'))).toBe(true);
+      expect(screen.vt.getViewport().join('\n')).toContain('Session 59');
+      expect(screen.vt.getViewport().some((row) => row.includes('❯ Session 58'))).toBe(true);
+
+      for (let step = 0; step < 6; step++) key(UP)(screen);
+      await settle(screen);
+      expect(screen.vt.getViewport().some((row) => row.includes('❯ Session 52'))).toBe(true);
+
+      key('\r')(screen);
+      await settle(screen);
+      expect(onSelect).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'ses_52' }));
     } finally {
       screen.state.ui.stop();
     }

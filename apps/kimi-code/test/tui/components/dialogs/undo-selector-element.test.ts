@@ -18,6 +18,7 @@ import {
   key,
   pastClickGuard,
   pointer,
+  settle,
   showOnDomHost,
   wheel,
   type Step,
@@ -150,6 +151,46 @@ describe('UndoSelectorComponent on the new host', () => {
       screen.vt.sendInput(`\u001B[<0;${String(barColumn)};${String(firstChoice + 1)}m`);
       await screen.vt.waitForRender();
       expect(screen.vt.getViewport().join('\n')).toContain('Message 1');
+    } finally {
+      screen.state.ui.stop();
+    }
+  });
+
+  it('updates the selected turn under a stationary pointer on wheel scroll without hijacking keyboard navigation', async () => {
+    const onSelect = vi.fn();
+    const selector = new UndoSelectorComponent({
+      choices: choices(12),
+      layout: { maxBodyRows: 5, follow: 'end' },
+      onSelect,
+      onCancel: vi.fn(),
+    });
+    const screen = await showOnDomHost(selector);
+    try {
+      const initialRows = screen.vt.getViewport();
+      const targetY = initialRows.findIndex((row) => row.includes('Message 10'));
+      expect(targetY).toBeGreaterThan(0);
+      const targetX = initialRows[targetY]!.indexOf('Message 10') + 1;
+      const sgrRow = targetY + 1;
+
+      screen.vt.sendInput(`\u001B[<35;${String(targetX)};${String(sgrRow)}M`);
+      await settle(screen);
+      expect(screen.vt.getViewport()[targetY]).toContain('❯ Message 10');
+
+      screen.vt.sendInput(`\u001B[<64;${String(targetX)};${String(sgrRow)}M`);
+      await settle(screen);
+      expect(screen.vt.getViewport()[targetY]).toContain('❯ Message 9');
+
+      screen.vt.sendInput(`\u001B[<65;${String(targetX)};${String(sgrRow)}M`);
+      await settle(screen);
+      expect(screen.vt.getViewport()[targetY]).toContain('❯ Message 10');
+
+      for (let step = 0; step < 8; step++) key(UP)(screen);
+      await settle(screen);
+      expect(screen.vt.getViewport().some((row) => row.includes('❯ Message 2'))).toBe(true);
+
+      key('\r')(screen);
+      await settle(screen);
+      expect(onSelect).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'turn-2' }));
     } finally {
       screen.state.ui.stop();
     }

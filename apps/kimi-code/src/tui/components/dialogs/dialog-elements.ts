@@ -2,6 +2,7 @@ import type { Focusable } from '@moonshot-ai/pi-tui';
 import {
   Box,
   DOM_ELEMENT,
+  ScrollView,
   Span,
   TextBlock,
   themeColor,
@@ -167,14 +168,28 @@ export interface SelectableItemBinding {
   readonly activate: (event: TuiPointerEvent) => void;
 }
 
+const WHEEL_HOVER_SYNC_MS = 250;
+
+function ancestorScrollView(element: Element): ScrollView | undefined {
+  for (let current: Element | null = element; current !== null; current = current.parent) {
+    if (current instanceof ScrollView) return current;
+  }
+  return undefined;
+}
+
 export class PointerPressTracker {
   private press: { readonly x: number; readonly y: number; moved: boolean } | undefined;
+  private wheelSyncUntil = Number.NEGATIVE_INFINITY;
+  private wheelScrollTop: number | undefined;
+  private wheelBatchStartTop: number | undefined;
+  private wheelTurn = 0;
 
   watch(root: Element): void {
     root.addEventListener(
       'pointerdown',
       ({ x, y, button }) => {
         this.press = button === 'left' ? { x, y, moved: false } : undefined;
+        this.clearWheelSync();
       },
       { capture: true },
     );
@@ -196,6 +211,38 @@ export class PointerPressTracker {
         this.press.moved = true;
       }
     });
+    root.addEventListener(
+      'wheel',
+      ({ deltaX, deltaY }) => {
+        if (deltaX === 0 && deltaY === 0) return;
+        const scroll = ancestorScrollView(root);
+        if (scroll === undefined) return;
+        if (this.wheelBatchStartTop === undefined) {
+          this.wheelBatchStartTop = scroll.scrollTop;
+        }
+        const turn = ++this.wheelTurn;
+        this.wheelSyncUntil = performance.now() + WHEEL_HOVER_SYNC_MS;
+        this.wheelScrollTop = undefined;
+        queueMicrotask(() => {
+          if (this.wheelTurn !== turn) return;
+          const startTop = this.wheelBatchStartTop;
+          this.wheelBatchStartTop = undefined;
+          if (this.wheelSyncUntil === Number.NEGATIVE_INFINITY) return;
+          if (scroll.scrollTop === startTop) {
+            this.clearWheelSync();
+            return;
+          }
+          this.wheelScrollTop = scroll.scrollTop;
+        });
+      },
+      { capture: true },
+    );
+  }
+
+  clearWheelSync(): void {
+    this.wheelSyncUntil = Number.NEGATIVE_INFINITY;
+    this.wheelScrollTop = undefined;
+    this.wheelBatchStartTop = undefined;
   }
 
   pressedX(): number | undefined {
@@ -216,8 +263,21 @@ export class PointerPressTracker {
   bind(element: Element, options: SelectableItemBinding): void {
     const canSelect = (): boolean =>
       (options.active?.() ?? true) && (options.selectOnHover?.() ?? true);
+    const canSelectOnWheelHover = (): boolean => {
+      if (performance.now() > this.wheelSyncUntil) return false;
+      const scroll = ancestorScrollView(element);
+      if (scroll === undefined) return false;
+      if (this.wheelScrollTop !== undefined && scroll.scrollTop !== this.wheelScrollTop) {
+        this.clearWheelSync();
+        return false;
+      }
+      return canSelect();
+    };
     element.addEventListener('pointermove', (event) => {
       if (event.buttons === 0 && canSelect()) options.select();
+    });
+    element.addEventListener('pointerenter', (event) => {
+      if (event.buttons === 0 && canSelectOnWheelHover()) options.select();
     });
     element.addEventListener('pointerdown', (event) => {
       if (event.button === 'left' && canSelect()) options.select();

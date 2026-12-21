@@ -277,6 +277,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
   }
 
   handleInput(data: string): void {
+    this.press.clearWheelSync();
     if (this.deleteState !== undefined) {
       this.handleDeleteInput(data);
       return;
@@ -790,6 +791,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
     const filteredCount = this.list.view().items.length;
     if (this.visibleCount < filteredCount) {
       this.visibleCount = Math.min(filteredCount, this.visibleCount + this.pageSize);
+      this.updateElements();
       this.invalidate();
       this.requestRender?.();
     }
