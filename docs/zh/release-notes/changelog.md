@@ -11,7 +11,6 @@ outline: 2
 ### 修复
 
 - 修复接近上下文窗口上限时回复被截断或反复重试空回复的问题。
-- Web：修复 MCP 服务器启动较慢时，新会话发送首条消息后闪回创建页的问题。
 - 修复了一些已知问题，并做了若干细节优化。更详细的变更记录见 [GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md)。
 
 ## 2.10.1（2026-12-15）
