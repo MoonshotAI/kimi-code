@@ -44,6 +44,7 @@ async function wireOf(home: string, sessionId: string): Promise<readonly WireRec
 }
 
 it('stops the engine before it kills child processes, so a command it kills is not reported to the model as a failure', async () => {
+  vi.stubEnv('KIMI_DESKTOP_ENGINE_PROCESS', 'inline');
   vi.stubEnv('KIMI_CODE_EXPERIMENTAL_SEARCH_WORKER', 'false');
   vi.stubEnv('KIMI_CODE_EXPERIMENTAL_PERSISTENCE_MINIDB_READMODEL', 'false');
   const root = await mkdtemp(join(tmpdir(), 'desktop-kill-children-'));

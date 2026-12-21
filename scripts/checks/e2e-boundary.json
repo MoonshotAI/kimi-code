@@ -83,7 +83,7 @@
       "files": [
         "tests/e2e/surfaces/desktop.ts"
       ],
-      "reason": "Chooses which of the two process layouts Desktop ships hosts the engine: inline keeps it in the Electron main process, as stable builds do, and utility runs it in its own Electron utility process, as the other channels do. The driver sets it only when E2E_DESKTOP_ENGINE_PROCESS is set, which the nightly repeat job does for one Desktop row. The renderer, the HTTP and WebSocket API the renderer talks to and every user operation are the same in both layouts; only the process the engine code runs in changes."
+      "reason": "Chooses which of the two process layouts Desktop ships hosts the engine: inline keeps it in the Electron main process, as stable builds do, and utility runs it in its own Electron utility process, as the other channels do. Unpackaged builds default to utility. The driver sets it only when E2E_DESKTOP_ENGINE_PROCESS is set, which the nightly repeat job does for one Desktop row to cover the stable layout. The renderer, the HTTP and WebSocket API the renderer talks to and every user operation are the same in both layouts; only the process the engine code runs in changes."
     },
     {
       "name": "KIMI_DESKTOP_NO_SHELL_ENV",
