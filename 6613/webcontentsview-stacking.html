@@ -1,0 +1,1296 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WebContentsView 图层堆叠现状与重构方案</title>
+  <style>
+    :root {
+      --background: #f6f8fb;
+      --foreground: #0f172a;
+      --card: #ffffff;
+      --card-border: #e2e8f0;
+      --content: #f1f5f9;
+      --border: #cbd5e1;
+      --muted-foreground: #475569;
+      --placeholder: #64748b;
+      --primary: #2563eb;
+      --primary-foreground: #ffffff;
+      --secondary: #e0e7ff;
+      --secondary-foreground: #1e40af;
+      --code-foreground: #0f172a;
+      --chart-1: #3b82f6;
+      --chart-2: #10b981;
+      --chart-3: #f59e0b;
+      --chart-4: #8b5cf6;
+      --error: #dc2626;
+      --warning: #d97706;
+      --success: #059669;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px 24px;
+      background: var(--background);
+      color: var(--foreground);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+      line-height: 1.45;
+    }
+    code, pre, .font-mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    button {
+      font: inherit;
+      cursor: pointer;
+    }
+    button:disabled {
+      opacity: 0.42;
+      cursor: not-allowed;
+    }
+
+    .container { max-width: 1240px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; }
+    .header-card { padding: 18px 20px; display: flex; flex-direction: column; gap: 10px; }
+    .row-between { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+    .row-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .pill { padding: 3px 9px; border-radius: 6px; font-size: 12px; font-weight: 600; }
+    .pill-sec { background: var(--secondary); color: var(--secondary-foreground); }
+    .pill-outline { border: 1px solid var(--border); color: var(--muted-foreground); background: var(--card); font-weight: 500; }
+    .stat-chip { padding: 5px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--content); font-size: 12px; }
+    h1 { margin: 4px 0 0; font-size: 20px; font-weight: 700; letter-spacing: -0.01em; }
+    h2 { margin: 0; font-size: 16px; font-weight: 700; line-height: 1.35; }
+    p { margin: 0; }
+    .muted { color: var(--muted-foreground); }
+    .text-xs { font-size: 12px; }
+    .text-sm { font-size: 13.5px; }
+
+    .tabs-nav { display: flex; align-items: center; gap: 8px; overflow-x: auto; padding-bottom: 2px; }
+    .tab-btn {
+      padding: 7px 13px;
+      border-radius: 9px;
+      font-size: 12.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--muted-foreground);
+      transition: all 0.15s ease;
+    }
+    .tab-btn.active {
+      background: var(--primary);
+      color: var(--primary-foreground);
+      border-color: var(--primary);
+      box-shadow: 0 2px 6px rgba(37, 99, 235, 0.22);
+    }
+
+    .main-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+      gap: 16px;
+      align-items: stretch;
+    }
+    @media (max-width: 980px) {
+      .main-grid { grid-template-columns: 1fr; }
+    }
+
+    .stage-card { display: flex; flex-direction: column; overflow: hidden; }
+    .stage-toolbar {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--card-border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+    }
+    .mode-btn {
+      padding: 5px 11px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--content);
+      color: var(--foreground);
+    }
+    .mode-btn.active {
+      background: var(--primary);
+      color: var(--primary-foreground);
+      border-color: var(--primary);
+    }
+    .ghost-btn {
+      padding: 5px 9px;
+      border-radius: 7px;
+      font-size: 12px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted-foreground);
+    }
+    .ghost-btn:hover { border-color: var(--border); color: var(--foreground); }
+
+    .stage-viewport {
+      perspective: 1200px;
+      user-select: none;
+      position: relative;
+      flex: 1;
+      min-height: 455px;
+      background: radial-gradient(circle at 50% 45%, #ffffff 0%, #eef3f9 100%);
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: grab;
+    }
+    .stage-viewport:active { cursor: grabbing; }
+
+    .stage-badge {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      z-index: 20;
+      padding: 6px 11px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 700;
+      border: 1.5px solid var(--border);
+      background: rgba(255, 255, 255, 0.96);
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+      max-width: 92%;
+    }
+    .stage-hint {
+      position: absolute;
+      bottom: 10px;
+      left: 12px;
+      z-index: 20;
+      font-size: 11.5px;
+      color: var(--muted-foreground);
+      pointer-events: none;
+    }
+
+    .scene-3d {
+      position: relative;
+      width: 530px;
+      height: 246px;
+      transform-style: preserve-3d;
+      transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .scene-3d.dragging, body.no-anim .scene-3d, body.no-anim .layer-plate {
+      transition: none !important;
+    }
+    .layer-plate {
+      position: absolute;
+      transform-style: preserve-3d;
+      transition:
+        transform 0.55s cubic-bezier(0.22, 1, 0.36, 1),
+        opacity 0.3s ease,
+        box-shadow 0.3s ease,
+        border-color 0.3s ease;
+      backface-visibility: visible;
+    }
+
+    .base-main {
+      left: 0; top: 0;
+      width: 328px; height: 226px;
+      border-radius: 12px;
+      border: 2px dashed #94a3b8;
+      background: rgba(241, 245, 249, 0.72);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 10px;
+      transform: translate3d(0px, 10px, 0px);
+    }
+    .base-nursery {
+      left: 350px; top: 40px;
+      width: 174px; height: 154px;
+      border-radius: 12px;
+      border: 2px dashed #94a3b8;
+      background: rgba(241, 245, 249, 0.58);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 10px;
+      transform: translate3d(0px, 0px, 0px);
+    }
+
+    .surface-host {
+      background: #eff6ff;
+      border: 2px solid #3b82f6;
+      box-shadow: 0 10px 24px rgba(15, 23, 42, 0.10);
+    }
+    .surface-host-hole {
+      background:
+        linear-gradient(90deg,
+          #eff6ff 0%,
+          #eff6ff 37%,
+          rgba(239, 246, 255, 0.05) 37%,
+          rgba(239, 246, 255, 0.05) 96%,
+          #eff6ff 96%),
+        linear-gradient(180deg,
+          #eff6ff 0%,
+          #eff6ff 28%,
+          rgba(239, 246, 255, 0.05) 28%,
+          rgba(239, 246, 255, 0.05) 93%,
+          #eff6ff 93%);
+      border: 2px solid #3b82f6;
+      box-shadow: 0 10px 24px rgba(15, 23, 42, 0.10);
+    }
+    .surface-page {
+      background: #ecfdf5;
+      border: 2px solid #10b981;
+      box-shadow: 0 10px 22px rgba(15, 23, 42, 0.11);
+    }
+    .surface-control {
+      background: #fffbeb;
+      border: 2px solid #f59e0b;
+      box-shadow: 0 10px 22px rgba(15, 23, 42, 0.12);
+    }
+    .surface-overlay {
+      background: #f5f3ff;
+      border: 2px solid #8b5cf6;
+      box-shadow: 0 12px 26px rgba(15, 23, 42, 0.15);
+    }
+    .surface-conflict {
+      border-color: var(--error) !important;
+      box-shadow: 0 0 0 2.5px var(--error), 0 14px 28px rgba(220, 38, 38, 0.28) !important;
+    }
+
+    .hole-grid {
+      background-color: rgba(255, 255, 255, 0.22);
+      background-image:
+        linear-gradient(45deg, rgba(148, 163, 184, 0.35) 25%, transparent 25%),
+        linear-gradient(-45deg, rgba(148, 163, 184, 0.35) 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, rgba(148, 163, 184, 0.35) 75%),
+        linear-gradient(-45deg, transparent 75%, rgba(148, 163, 184, 0.35) 75%);
+      background-size: 12px 12px;
+      background-position: 0 0, 0 6px, 6px -6px, -6px 0;
+    }
+
+    .idx-chip {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 5px;
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      color: var(--foreground);
+    }
+    .idx-chip-host {
+      background: var(--secondary);
+      color: var(--secondary-foreground);
+      border-color: #c7d2fe;
+    }
+
+    .legend-bar {
+      padding: 10px 14px;
+      border-top: 1px solid var(--card-border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 14px;
+      font-size: 12px;
+      color: var(--muted-foreground);
+    }
+    .dot { width: 10px; height: 10px; border-radius: 3px; display: inline-block; margin-right: 5px; vertical-align: middle; }
+
+    .right-col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+    .story-card { padding: 16px; display: flex; flex-direction: column; justify-content: space-between; gap: 12px; flex: 1; }
+    .step-btn {
+      width: 100%;
+      text-align: left;
+      border-radius: 9px;
+      padding: 9px 11px;
+      border: 1px solid var(--card-border);
+      background: var(--card);
+      transition: all 0.12s ease;
+    }
+    .step-btn.active {
+      border-color: var(--primary);
+      background: #eff6ff;
+    }
+    .nav-mini-btn {
+      padding: 3px 9px;
+      border-radius: 6px;
+      font-size: 12px;
+      border: 1px solid var(--border);
+      background: var(--card);
+    }
+    .nav-mini-btn.primary {
+      background: var(--primary);
+      color: var(--primary-foreground);
+      border-color: var(--primary);
+    }
+
+    .code-box {
+      border-radius: 9px;
+      border: 1px solid var(--card-border);
+      background: var(--content);
+      padding: 10px 12px;
+    }
+    .code-box pre {
+      margin: 6px 0 0;
+      font-size: 11.5px;
+      white-space: pre-wrap;
+      word-break: break-word;
+      color: var(--code-foreground);
+      line-height: 1.5;
+    }
+
+    .inspector-card { padding: 14px 16px; display: flex; flex-direction: column; gap: 9px; }
+    .stack-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 10px;
+      border-radius: 7px;
+      border: 1px solid var(--card-border);
+      background: var(--content);
+      font-size: 12px;
+    }
+    .stack-row.conflict {
+      border-color: var(--error);
+      background: #fef2f2;
+    }
+    .stack-row.nursery {
+      border-style: dashed;
+      color: var(--muted-foreground);
+    }
+    .flags-grid {
+      padding-top: 8px;
+      border-top: 1px solid var(--card-border);
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      font-size: 11.5px;
+    }
+    .flag-cell {
+      padding: 5px 8px;
+      border-radius: 6px;
+      background: var(--content);
+      border: 1px solid var(--card-border);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .compare-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+    @media (max-width: 820px) {
+      .compare-grid { grid-template-columns: 1fr; }
+    }
+    .compare-box {
+      border-radius: 10px;
+      border: 1px solid var(--card-border);
+      background: var(--content);
+      padding: 14px;
+    }
+    .compare-box ul {
+      margin: 8px 0 0;
+      padding-left: 18px;
+      font-size: 12.5px;
+      color: var(--muted-foreground);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .hidden { display: none !important; }
+
+    @keyframes detachThrash {
+      0% { transform: var(--base-transform); opacity: 1; }
+      28% { transform: var(--lift-transform); opacity: 0.25; border-color: var(--error); }
+      55% { transform: var(--lift-transform); opacity: 0.14; border-color: var(--error); }
+      100% { transform: var(--base-transform); opacity: 1; }
+    }
+    .thrashing { animation: detachThrash 0.75s cubic-bezier(0.36, 0, 0.2, 1); }
+
+    /* PR 配图精简卡片模式 (?embed=card) */
+    body.embed-card {
+      padding: 12px;
+      background: #f8fafc;
+    }
+    body.embed-card .header-card,
+    body.embed-card .tabs-nav,
+    body.embed-card .compare-section,
+    body.embed-card .stage-toolbar,
+    body.embed-card .stage-hint,
+    body.embed-card .step-controls-wrap,
+    body.embed-card .flags-grid {
+      display: none !important;
+    }
+    body.embed-card .legend-bar {
+      padding: 8px 12px;
+      gap: 10px;
+      font-size: 11.5px;
+    }
+    body.embed-card .container {
+      max-width: 1040px;
+      gap: 0;
+    }
+    body.embed-card .main-grid {
+      grid-template-columns: 580px 1fr;
+      gap: 12px;
+    }
+    body.embed-card .stage-viewport {
+      min-height: 390px;
+    }
+    body.embed-card .story-card {
+      padding: 13px 14px;
+      gap: 9px;
+      flex: 0 0 auto;
+    }
+    body.embed-card .inspector-card {
+      padding: 12px 14px;
+      flex: 1;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+
+    <header class="card header-card">
+      <div class="row-between">
+        <div>
+          <div class="row-wrap">
+            <span class="pill pill-sec">桌面端主进程 + 渲染层挖洞协同</span>
+            <span class="pill pill-outline">PR #6613 交互式图层说明</span>
+          </div>
+          <h1>WebContentsView 图层堆叠现状与 WindowViewStack 重构方案</h1>
+        </div>
+        <div class="row-wrap">
+          <span class="stat-chip">改造前：<strong style="color:var(--error)">4 个文件各自改 children + 前端菜单未抬升</strong></span>
+          <span class="stat-chip">改造后：<strong style="color:var(--success)">WindowViewStack 单一权威 + 离屏驻留解耦</strong></span>
+        </div>
+      </div>
+      <p class="text-sm muted">
+        主窗口里只有 <strong>4 类 <code class="font-mono">WebContentsView</code></strong>（主界面 <code class="font-mono">hostView</code>、内嵌网页 <code class="font-mono">pageView</code>、控屏蒙层 <code class="font-mono">controlView</code>、原生浮层 <code class="font-mono">overlayView</code>）。此前 4 个模块加上隐藏窗口 <code class="font-mono">backgroundWindow</code> 各自直接调用 <code class="font-mono">contentView.addChildView / removeChildView</code> 抢下标，且前端应用内菜单 / 二级子菜单未触发 <code class="font-mono">hostView</code> 抬升，导致两类真实遮挡故障。
+      </p>
+    </header>
+
+    <nav class="tabs-nav" id="scenario-tabs" aria-label="场景切换"></nav>
+
+    <section class="main-grid">
+      <div class="card stage-card">
+        <div class="stage-toolbar">
+          <div class="row-wrap">
+            <button id="btn-view-3d" type="button" class="mode-btn">3D 分层视角</button>
+            <button id="btn-view-2d" type="button" class="mode-btn">2D 用户实际看到的画面</button>
+            <button id="btn-reset-cam" type="button" class="ghost-btn">恢复默认角度</button>
+          </div>
+          <label class="row-wrap muted">
+            <span>层间距</span>
+            <input id="gap-slider" type="range" min="34" max="82" value="58" style="width:84px" />
+          </label>
+        </div>
+
+        <div id="stage-drag" class="stage-viewport">
+          <div id="stage-badge" class="stage-badge"></div>
+          <div class="stage-hint">按住画布拖动可旋转 3D 角度 · 切换「2D 用户实际看到的画面」可直观对比遮挡结果</div>
+
+          <div id="scene-root" class="scene-3d">
+            <!-- 底座 1：主窗口 -->
+            <div id="base-main" class="layer-plate base-main">
+              <div class="row-between text-xs muted">
+                <span class="font-mono">win.contentView</span>
+                <span>主窗口底座</span>
+              </div>
+              <div class="text-xs muted">children[0 → 顶层] 从下往上叠放</div>
+            </div>
+
+            <!-- 底座 2：后台隐藏窗口 -->
+            <div id="base-nursery" class="layer-plate base-nursery">
+              <div class="text-xs muted">
+                <div class="font-mono" style="font-weight:600;color:var(--foreground)">backgroundWindow</div>
+                <div style="color:var(--placeholder)">离屏保活 / 截图借调</div>
+              </div>
+              <div id="nursery-caption" class="text-xs muted">空闲（无视图）</div>
+            </div>
+
+            <!-- 图层 1：hostView -->
+            <div id="layer-host" class="layer-plate surface-host" style="left:0;top:0;width:328px;height:226px;border-radius:12px;overflow:hidden;">
+              <div class="row-between text-xs" style="padding:5px 10px;border-bottom:1px solid #bfdbfe;background:rgba(255,255,255,0.9);">
+                <span style="font-weight:700"><span class="font-mono">hostView</span> <span class="muted" style="font-weight:400">（前端主界面）</span></span>
+                <span id="idx-host" class="font-mono idx-chip idx-chip-host">children[0]</span>
+              </div>
+              <div style="position:relative;width:100%;height:196px;display:flex;">
+                <!-- 左侧消息流 -->
+                <div style="width:37%;height:100%;border-right:1px solid #cbd5e1;padding:8px;display:flex;flex-direction:column;justify-content:space-between;background:rgba(255,255,255,0.82);">
+                  <div style="display:flex;flex-direction:column;gap:5px;">
+                    <div class="text-xs" style="font-weight:700">左侧会话消息流</div>
+                    <div style="height:7px;border-radius:4px;background:#cbd5e1;width:85%"></div>
+                    <div style="border:1px solid #93c5fd;background:#eff6ff;border-radius:5px;padding:4px 5px;font-size:10.5px;color:#1e40af;font-weight:600;">
+                      Markdown 表格选区
+                    </div>
+                  </div>
+                  <div class="text-xs font-mono muted">main-window.ts</div>
+                </div>
+                <!-- 右侧浏览器容器 -->
+                <div style="width:63%;height:100%;padding:8px;display:flex;flex-direction:column;gap:6px;">
+                  <div class="row-between text-xs" style="height:24px;border-radius:5px;border:1px solid #cbd5e1;background:rgba(255,255,255,0.92);padding:0 8px;">
+                    <span class="font-mono muted" style="font-size:11px">https://example.com</span>
+                    <span class="font-mono" style="padding:0 4px;border:1px solid #cbd5e1;border-radius:4px;">⋮</span>
+                  </div>
+                  <div id="host-viewport-slot" style="flex:1;border-radius:6px;display:flex;align-items:center;justify-content:center;padding:8px;text-align:center;font-size:11.5px;">
+                    <span id="host-viewport-label" class="muted">前端面板底板</span>
+                  </div>
+                </div>
+
+                <!-- 跨分栏线的右键菜单 + 二级子菜单（画在 hostView body 上） -->
+                <div id="host-submenu" class="hidden" style="position:absolute;left:54px;top:54px;display:flex;align-items:flex-start;gap:4px;pointer-events:none;">
+                  <div style="width:94px;border-radius:7px;border:1.5px solid #2563eb;background:#ffffff;box-shadow:0 8px 18px rgba(15,23,42,0.18);padding:5px;font-size:10.5px;">
+                    <div style="padding:2px 5px;color:#475569;">复制内容</div>
+                    <div style="padding:3px 5px;border-radius:4px;background:#dbeafe;color:#1d4ed8;font-weight:700;display:flex;justify-content:space-between;">
+                      <span>复制为…</span><span>▸</span>
+                    </div>
+                  </div>
+                  <div id="host-submenu-child" style="width:118px;margin-top:18px;border-radius:7px;border:2px solid #2563eb;background:#ffffff;box-shadow:0 10px 22px rgba(15,23,42,0.22);padding:5px;font-size:10.5px;">
+                    <div style="font-weight:700;color:#1d4ed8;padding:2px 4px;border-bottom:1px solid #e2e8f0;margin-bottom:2px;">二级子菜单 (跨栏)</div>
+                    <div style="padding:2px 4px;">· TSV / Markdown</div>
+                    <div style="padding:2px 4px;">· CSV / JSON</div>
+                  </div>
+                </div>
+
+                <!-- 全局设置弹窗（画在 hostView 内） -->
+                <div id="host-modal" class="hidden" style="position:absolute;inset:0;background:rgba(15,23,42,0.22);display:flex;align-items:center;justify-content:center;padding:14px;">
+                  <div style="width:206px;border-radius:9px;border:2px solid #2563eb;background:#ffffff;box-shadow:0 12px 26px rgba(15,23,42,0.22);padding:9px 11px;">
+                    <div class="row-between text-xs" style="font-weight:700;margin-bottom:3px;">
+                      <span>应用内弹窗 / 二级菜单</span>
+                      <span style="color:#2563eb">hostView 绘制</span>
+                    </div>
+                    <div style="font-size:11px;color:#475569;line-height:1.35;">
+                      升至网页上方，四周 <code class="font-mono">#app</code> 透明洞继续透出底下网页画面
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 图层 2：网页层 -->
+            <div id="layer-page" class="layer-plate" style="left:0;top:0;width:328px;height:226px;border-radius:12px;border:1px dashed rgba(16,185,129,0.45);">
+              <div id="page-bounds-box" class="surface-page" style="position:absolute;left:127px;top:63px;width:191px;height:151px;border-radius:9px;display:flex;flex-direction:column;justify-content:space-between;padding:8px;overflow:hidden;">
+                <div class="row-between text-xs">
+                  <span style="font-weight:700;color:#065f46">内嵌网页视图</span>
+                  <span id="idx-page" class="font-mono idx-chip">children[1]</span>
+                </div>
+                <div style="border-radius:6px;background:rgba(255,255,255,0.88);border:1px solid #a7f3d0;padding:6px 8px;font-size:11.5px;">
+                  <div style="font-weight:700;color:#064e3b">右侧网页渲染区</div>
+                  <div id="page-status-text" class="muted" style="font-size:11px">当前可见 (visible: true)</div>
+                </div>
+                <div class="row-between muted" style="font-size:11px">
+                  <span class="font-mono">browser-view.ts</span>
+                  <span id="page-host-tag">在主窗口</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- 图层 3：控屏蒙层 -->
+            <div id="layer-control" class="layer-plate" style="left:0;top:0;width:328px;height:226px;border-radius:12px;border:1px dashed rgba(245,158,11,0.45);">
+              <div id="control-bounds-box" class="surface-control" style="position:absolute;left:127px;top:63px;width:191px;height:151px;border-radius:9px;display:flex;flex-direction:column;justify-content:space-between;padding:8px;">
+                <div class="row-between text-xs">
+                  <span style="font-weight:700;color:#92400e">自动控屏蒙层</span>
+                  <span id="idx-control" class="font-mono idx-chip">children[2]</span>
+                </div>
+                <div class="row-between" style="border-radius:6px;border:1px solid #fde68a;background:rgba(255,255,255,0.92);padding:5px 8px;font-size:11.5px;">
+                  <span style="font-weight:600;color:#78350f">Agent 正在操作网页</span>
+                  <span style="padding:1px 6px;border-radius:4px;background:#fef3c7;color:#92400e;font-size:10.5px;font-weight:700;">接管</span>
+                </div>
+                <div class="font-mono muted" style="font-size:11px">browser-control.ts</div>
+              </div>
+            </div>
+
+            <!-- 图层 4：原生浮层菜单 -->
+            <div id="layer-overlay" class="layer-plate" style="left:0;top:0;width:328px;height:226px;border-radius:12px;border:1px dashed rgba(139,92,246,0.45);">
+              <div id="overlay-bounds-box" class="surface-overlay" style="position:absolute;left:176px;top:34px;width:144px;height:130px;border-radius:9px;display:flex;flex-direction:column;justify-content:space-between;padding:8px;">
+                <div class="row-between text-xs">
+                  <span style="font-weight:700;color:#5b21b6">原生下拉菜单</span>
+                  <span id="idx-overlay" class="font-mono idx-chip">children[3]</span>
+                </div>
+                <div style="border-radius:6px;background:rgba(255,255,255,0.96);border:1px solid #ddd6fe;padding:5px 7px;font-size:11px;line-height:1.4;">
+                  <div style="font-weight:700;color:#4c1d95">浏览器工具栏浮层</div>
+                  <div class="muted">· 页面查找 / 缩放</div>
+                  <div class="muted">· 批注与设备模拟</div>
+                </div>
+                <div class="font-mono muted" style="font-size:11px">browser-overlay.ts</div>
+              </div>
+            </div>
+
+          </div>
+        </div>
+
+        <div class="legend-bar">
+          <span><i class="dot" style="background:var(--chart-1)"></i>主界面 (<code class="font-mono">hostView</code>)</span>
+          <span><i class="dot" style="background:var(--chart-2)"></i>内嵌网页 (<code class="font-mono">pageView</code>)</span>
+          <span><i class="dot" style="background:var(--chart-3)"></i>控屏蒙层 (<code class="font-mono">controlView</code>)</span>
+          <span><i class="dot" style="background:var(--chart-4)"></i>原生菜单 (<code class="font-mono">overlayView</code>)</span>
+        </div>
+      </div>
+
+      <div class="right-col">
+        <div class="card story-card">
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            <div class="row-between" style="align-items:flex-start">
+              <div>
+                <div id="story-kicker" class="text-xs muted" style="font-weight:600;margin-bottom:2px;"></div>
+                <h2 id="story-title"></h2>
+              </div>
+              <span id="story-severity" class="pill" style="flex-shrink:0"></span>
+            </div>
+
+            <p id="story-summary" class="text-xs muted" style="line-height:1.55"></p>
+
+            <div class="step-controls-wrap" style="display:flex;flex-direction:column;gap:6px;padding-top:4px;">
+              <div class="row-between text-xs">
+                <span style="font-weight:600">点击步骤查看图层变化：</span>
+                <div class="row-wrap" style="gap:6px">
+                  <button id="btn-prev-step" type="button" class="nav-mini-btn">上一步</button>
+                  <button id="btn-next-step" type="button" class="nav-mini-btn primary">下一步</button>
+                </div>
+              </div>
+              <div id="step-list" style="display:flex;flex-direction:column;gap:6px;"></div>
+            </div>
+          </div>
+
+          <div class="code-box">
+            <div class="row-between text-xs">
+              <span style="font-weight:700">关键代码逻辑</span>
+              <span id="code-location" class="font-mono muted" style="font-size:11px"></span>
+            </div>
+            <pre id="code-snippet"></pre>
+          </div>
+        </div>
+
+        <div class="card inspector-card">
+          <div class="row-between text-xs">
+            <span style="font-weight:700"><span class="font-mono">win.contentView.children</span> 实时顺序（顶 → 底）</span>
+            <span id="inspector-verdict" class="pill"></span>
+          </div>
+          <div id="stack-inspector" style="display:flex;flex-direction:column;gap:5px;"></div>
+          <div id="state-flags" class="flags-grid"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card compare-section" style="padding:18px 20px;display:flex;flex-direction:column;gap:14px;">
+      <div>
+        <h2>改造前后总览：从「4 个模块手算下标抢位置」收拢为「WindowViewStack 单一图层管家」</h2>
+        <p class="text-xs muted" style="margin-top:3px">纯 TypeScript 基于 Electron 跨平台 <code class="font-mono">View</code> 接口实现，macOS / Windows / Linux 行为完全一致，并由 1,848 组合的真实 Electron 乘积 E2E 守护。</p>
+      </div>
+      <div class="compare-grid">
+        <div class="compare-box">
+          <div class="row-between text-xs">
+            <span style="font-weight:700;color:var(--error)">改造前（分散手动插拔）</span>
+            <span class="muted">4 个模块直接改 children</span>
+          </div>
+          <ul>
+            <li><strong style="color:var(--foreground)">借调截图时下标算成 -1（Bug A）：</strong>网页临时借去 <code class="font-mono">backgroundWindow</code> 截图时，<code class="font-mono">browser-control</code> 找不到网页，直接把控屏蒙层追加到最顶层盖死原生菜单。</li>
+            <li><strong style="color:var(--foreground)">应用内二级子菜单被网页挡住（Bug B）：</strong>消息流表格右键「复制为…」等 DOM 菜单未触发 <code class="font-mono">hostView</code> 抬升，越过分栏线后被右侧网页视图吞掉。</li>
+            <li><strong style="color:var(--foreground)">每次弹菜单硬拆重装：</strong><code class="font-mono">browser-overlay.ts</code> 4 处 <code class="font-mono">removeChildView + addChildView</code> 抢顶层，易闪烁丢焦点。</li>
+          </ul>
+        </div>
+        <div class="compare-box">
+          <div class="row-between text-xs">
+            <span style="font-weight:700;color:var(--success)">改造后（WindowViewStack + 独立驻留）</span>
+            <span class="muted">固定槽位 + LIS 最小移动</span>
+          </div>
+          <ul>
+            <li><strong style="color:var(--foreground)">唯一顺序入口：</strong>业务模块只向 <code class="font-mono">WindowViewStack</code> 声明槽位（<code class="font-mono">host / pages / control / overlay</code>），静态守卫禁止外部直接改 <code class="font-mono">contentView</code>。</li>
+            <li><strong style="color:var(--foreground)">DOM 菜单与二级子菜单自动抬升：</strong><code class="font-mono">menuStack</code> 区分应用内 DOM 菜单（<code class="font-mono">inAppMenuOpen</code>）与原生浮层菜单，跨栏子菜单自动将 <code class="font-mono">hostView</code> 升至网页上方。</li>
+            <li><strong style="color:var(--foreground)">0 拆装 + 离屏驻留解耦：</strong><code class="font-mono">overlayView</code> 稳居顶层槽位不再拆装；<code class="font-mono">backgroundWindow</code> 独立为 <code class="font-mono">browser-page-residency.ts</code>。</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+  </div>
+
+  <script>
+    const SCENARIOS = [
+      {
+        id: 'bug-zorder',
+        tab: '1. 故障 A：算错下标盖死原生菜单',
+        kicker: 'Bug A · 主进程下标计算翻车',
+        title: '网页借去 backgroundWindow 截图时 findIndex 返回 -1，控屏蒙层直接爬到原生菜单头上',
+        severity: '真实遮挡故障',
+        severityTone: 'error',
+        summary: '旧版 browser-control.ts 靠「找到网页下标 + 1」插入控屏蒙层。当隐藏窗口后台截图把网页临时挪去 backgroundWindow 时，findIndex 返回 -1，控屏蒙层被直接追加到数组末尾压死 overlayView，且网页归还后也不会恢复。',
+        steps: [
+          {
+            label: '第 1 步：后台截图时，网页临时借调至 backgroundWindow',
+            detail: '为保证隐藏/最小化窗口仍能产出网页帧，网页视图被临时移入右侧 backgroundWindow，主窗口只剩 [hostView, overlayView]。',
+            badge: 'Bug A 第 1 步 · 网页临时借往 backgroundWindow 截图',
+            codeLoc: '旧 browser-view.ts:576-580',
+            code: `host.contentView.removeChildView(pageView);\nparkView(pageView); // 借调至隐藏的 backgroundWindow`,
+            mainStack: ['host', 'overlay'],
+            nursery: ['page'],
+            hole: true,
+            modal: false,
+            submenu: false,
+            conflict: [],
+            thrash: false,
+            flags: {
+              '主窗口找网页下标': '-1（已被借走）',
+              '网页当前位置': 'backgroundWindow',
+              '主窗口当前图层': 'host < overlay',
+              '层级状态': '准备触发控屏'
+            }
+          },
+          {
+            label: '第 2 步：刷新控屏蒙层 → findIndex 为 -1，被追加到最顶层',
+            detail: 'addChildView(controlView, undefined) 把控屏蒙层塞到了 overlayView 之上！',
+            badge: 'Bug A 第 2 步 · findIndex === -1 → controlView 爬到菜单之上！',
+            codeLoc: '旧 browser-control.ts:315-320',
+            code: `const index = host.contentView.children.findIndex(c => c.webContents === page);\n// index === -1 -> 传入 undefined，直接追加到最顶层压死 overlayView！\nhost.contentView.addChildView(controlView, index < 0 ? undefined : index + 1);`,
+            mainStack: ['host', 'overlay', 'control'],
+            nursery: ['page'],
+            hole: true,
+            modal: false,
+            submenu: false,
+            conflict: ['control', 'overlay'],
+            thrash: false,
+            flags: {
+              '查找网页结果': '-1 → 传 undefined',
+              '控屏蒙层位置': 'children[2]（越界到顶层）',
+              '原生菜单位置': 'children[1]（被压在底下）',
+              '后果': '原生菜单被蒙层挡死'
+            }
+          },
+          {
+            label: '第 3 步：截图结束网页归还，但错乱顺序永久残留',
+            detail: '网页插回 children[1]，但 changed 为 false 跳过重排，最终卡在 [hostView, pageView, overlayView, controlView]。',
+            badge: 'Bug A 故障现场 · 控屏蒙层永久压在原生下拉菜单上方',
+            codeLoc: '旧 browser-view.ts:587 & browser-control.ts:314',
+            code: `// 网页归还后变成 [hostView, pageView, overlayView, controlView]\n// changed === false 直接跳过重排，控屏蒙层一直压死原生下拉菜单！`,
+            mainStack: ['host', 'page', 'overlay', 'control'],
+            nursery: [],
+            hole: true,
+            modal: false,
+            submenu: false,
+            conflict: ['control', 'overlay'],
+            thrash: false,
+            flags: {
+              '实际错误顺序': 'host < page < 菜单 < 蒙层',
+              '期望正确顺序': 'host < page < 蒙层 < 菜单',
+              '是否自动恢复': '否（changed 为 false）',
+              '守护测试': 'window-view-stack.test.ts'
+            }
+          }
+        ]
+      },
+      {
+        id: 'bug-submenu',
+        tab: '2. 故障 B：跨栏二级子菜单被网页挡住',
+        kicker: 'Bug B · 渲染层 DOM 菜单未抬升 hostView',
+        title: '消息流表格右键「复制为…」二级子菜单画在底层 hostView，越过分栏线后被右侧网页盖死',
+        severity: '真实遮挡故障',
+        severityTone: 'error',
+        summary: 'TableSelectionContextMenu、FileContextMenuHost 等菜单与二级子菜单通过 <Teleport to="body"> 渲染在 hostView 内。旧版 browserOccluded 只监听了模态 Dialog，打开菜单时 hostView 仍留在最底层 children[0]，越过分栏线的二级子菜单直接被上方 pageView 遮挡吞点击。',
+        steps: [
+          {
+            label: '故障现场（旧）：展开「复制为…」二级子菜单，跨过分栏线被网页盖住',
+            detail: '看蓝色二级子菜单：它画在最底层的 hostView 上，向右展开越过分栏线后，被盖在上面的绿色内嵌网页视图严严实实挡住！',
+            badge: 'Bug B 故障现场 · hostView 留在 children[0]，跨栏二级子菜单被网页盖死',
+            codeLoc: '旧 App.vue:1655 & menuStack.ts',
+            code: `// 旧版只看模态弹窗，完全忽略了应用内 DOM 菜单与二级子菜单：\nconst browserOccluded = computed(() =>\n  interruptiveOverlayOpen.value || globalFeedbackTarget.value !== null\n); // 打开右键二级子菜单时仍为 false -> hostView 留在最底层 children[0]！`,
+            mainStack: ['host', 'page', 'control', 'overlay'],
+            nursery: [],
+            hole: true,
+            modal: false,
+            submenu: true,
+            submenuConflict: true,
+            conflict: ['host', 'page'],
+            thrash: false,
+            flags: {
+              '二级子菜单绘制层': 'hostView (children[0])',
+              '右侧网页所在层': 'pageView (children[1])',
+              'browserOccluded': 'false（未抬升！）',
+              '用户看到的后果': '二级子菜单被网页盖住且点不中'
+            }
+          },
+          {
+            label: '修复后：inAppMenuOpen 自动将 hostView 升至网页上方，透明洞继续露出网页',
+            stepKicker: '新架构 · 弹窗 / 应用内菜单 / 二级子菜单抬升模式',
+            stepTitle: 'inAppMenuOpen 自动抬升 hostView：跨栏二级子菜单浮在网页上方，透明洞继续露出底下网页',
+            stepSeverity: '清晰稳固',
+            stepSeverityTone: 'success',
+            detail: 'menuStack 独立统计应用内 DOM 菜单（排除原生 overlay 菜单）；任意菜单或二级子菜单打开时，WindowViewStack 仅移动 hostView 1 次升至 children[2]，而原生 overlayView 依然稳居最顶层。',
+            badge: '重构后（菜单/子菜单/弹窗激活）· pages → control → hostView → overlay',
+            codeLoc: 'menuStack.ts + browserHostOcclusion.ts',
+            code: `// 仅应用内 DOM 菜单（含多级子菜单）计入 inAppMenuOpen，原生 overlay 菜单不触发：\nexport function isBrowserHostOccluded(state): boolean {\n  return state.interruptiveOverlayOpen || state.inAppMenuOpen || state.hasGlobalFeedbackTarget;\n}`,
+            mainStack: ['page', 'control', 'host', 'overlay'],
+            nursery: [],
+            hole: true,
+            modal: false,
+            submenu: true,
+            submenuConflict: false,
+            conflict: [],
+            thrash: false,
+            flags: {
+              'inAppMenuOpen': 'true（父菜单+子菜单引用计数）',
+              'hostView 层级': 'children[2]（网页与蒙层之上）',
+              '#app 透明挖洞': '保留（背后网页正常可见）',
+              '原生 overlay 菜单': '不误触发 hostView 抬升'
+            }
+          }
+        ]
+      },
+      {
+        id: 'thrash-overlay',
+        tab: '3. 历史包袱：弹菜单反复拆装 + 5 变量猜驻留',
+        kicker: '架构腐化 · 互不信任的防御补丁',
+        title: '每次显示原生菜单都 remove + add 硬拆重装，2,835 行 browser-view 混杂离屏借调',
+        severity: '闪烁与维护噩梦',
+        severityTone: 'warning',
+        summary: '因为没有顶层槽位保证，browser-overlay.ts 在 4 个分支里反复 removeChildView 再 addChildView 抢顶层；同时 browser-view.ts 把主窗口排层和 backgroundWindow 离屏保活混在一起，靠 5 个分散状态猜测网页位置。',
+        steps: [
+          {
+            label: '痛点：overlayView 原本已在顶层，每次刷新仍硬拆重装',
+            detail: '反复拔插原生视图不仅容易引起闪烁和地址栏丢焦点，还逼出了全局 WeakSet (isBrowserOverlayView) 和一长串防抖条件。',
+            badge: '旧 browser-overlay.ts · 4 处 removeChildView + addChildView 硬拆重装',
+            codeLoc: '旧 browser-overlay.ts:507, 517, 553, 582',
+            code: `if (!wasVisible || (current.kind === 'menu' ? !current.preserveFocus : !current.annotation)) {\n  entry.host.contentView.removeChildView(entry.view); // 硬拆\n  entry.host.contentView.addChildView(entry.view);    // 重装抢顶层\n}`,
+            mainStack: ['host', 'page', 'overlay'],
+            nursery: [],
+            hole: true,
+            modal: false,
+            submenu: false,
+            conflict: [],
+            thrash: true,
+            flags: {
+              '重复强行置顶代码': '4 处',
+              '跨模块全局补丁': 'isBrowserOverlayView WeakSet',
+              '离屏驻留耦合': '混在 2,835 行 browser-view',
+              '重构后拆装次数': '0 次'
+            }
+          }
+        ]
+      },
+      {
+        id: 'solution',
+        tab: '4. 重构方案：WindowViewStack 单一图层管家',
+        kicker: '新架构 · 声明式四层槽位 + LIS 最小移动',
+        title: '收回所有直接操作权：WindowViewStack 统一排层 + browser-page-residency 独立管理后台窗口',
+        severity: '清晰稳固',
+        severityTone: 'success',
+        summary: '全仓库只有 WindowViewStack 能操作主窗口 win.contentView.children。四个固定槽位写死不变式，并用最长递增子序列（LIS）计算最小移动步数：顺序已匹配时 0 次原生调用，切换遮挡只挪动 hostView 1 个视图。',
+        steps: [
+          {
+            label: '模式一（平时浏览）：写死 host < pages < control < overlay',
+            detail: '不管网页何时从 backgroundWindow 归还、控屏蒙层何时创建，顺序永远唯一确定，control 绝无可能越过 overlay。',
+            badge: '重构后（平时状态）· 固定槽位：hostView → pages → control → overlay',
+            codeLoc: 'window-view-stack.ts',
+            code: `desiredOrder(): View[] {\n  return this.occluded\n    ? [...this.pages, ...control, ...host, ...overlay]\n    : [...host, ...this.pages, ...control, ...overlay];\n}`,
+            mainStack: ['host', 'page', 'control', 'overlay'],
+            nursery: [],
+            hole: true,
+            modal: false,
+            submenu: false,
+            conflict: [],
+            thrash: false,
+            flags: {
+              'contentView 写入口': '仅 WindowViewStack 1 处',
+              'overlay 拆装次数': '0 次（稳居顶层槽位）',
+              '离屏驻留状态机': 'browser-page-residency.ts',
+              '真实 Electron E2E': '1,848 组合 10.7s 全绿'
+            }
+          },
+          {
+            label: '模式二（弹窗 / 应用内菜单 / 二级子菜单激活）：写死 pages < control < host < overlay',
+            detail: '只需 stack.setOccluded(true)，LIS 算法仅移动 hostView 1 次，弹窗和跨分栏二级子菜单浮在网页上方，而原生 overlayView 依然稳坐最顶层！',
+            badge: '重构后（菜单/子菜单/弹窗激活）· pages → control → hostView → overlay',
+            codeLoc: 'window-view-stack.ts + browserHostOcclusion.ts',
+            code: `stack.setControlView(controlView, page.contents);\nstack.setOverlayView(overlayView); // 永远最顶层，0 拆装\nstack.setOccluded(occluded);       // LIS 仅移动 hostView 1 次`,
+            mainStack: ['page', 'control', 'host', 'overlay'],
+            nursery: [],
+            hole: true,
+            modal: true,
+            submenu: false,
+            conflict: [],
+            thrash: false,
+            flags: {
+              '全局 WeakSet 补丁': '已彻底删除',
+              '切换遮挡原生调用': '仅移动 hostView 1 次',
+              '覆盖菜单类型': '模态框 + 右键菜单 + 多级子菜单',
+              '架构越权守卫': '静态测试禁止外部改 children'
+            }
+          }
+        ]
+      }
+    ];
+
+    const LAYER_META = {
+      host: { name: 'hostView', role: '前端主界面 (含 DOM 菜单/弹窗)', file: 'main-window.ts', colorVar: 'var(--chart-1)' },
+      page: { name: 'pageView', role: '内嵌网页视图', file: 'browser-view.ts', colorVar: 'var(--chart-2)' },
+      control: { name: 'controlView', role: 'Agent 控屏蒙层', file: 'browser-control.ts', colorVar: 'var(--chart-3)' },
+      overlay: { name: 'overlayView', role: '原生下拉菜单 / 批注弹窗', file: 'browser-overlay.ts', colorVar: 'var(--chart-4)' }
+    };
+
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('embed') === 'card') {
+      document.body.classList.add('embed-card', 'no-anim');
+    }
+
+    let currentScenarioIdx = 0;
+    let currentStepIdx = 0;
+    let viewMode = params.get('mode') === '2d' ? '2d' : '3d';
+    let rotX = Number(params.get('rotX') || 52);
+    let rotZ = Number(params.get('rotZ') || -28);
+    let layerGap = Number(params.get('gap') || 58);
+    let stageScale = 1;
+
+    const initScenario = params.get('scenario');
+    if (initScenario) {
+      const found = SCENARIOS.findIndex(s => s.id === initScenario);
+      if (found >= 0) currentScenarioIdx = found;
+    }
+    if (params.get('step') !== null) {
+      const st = Number(params.get('step'));
+      if (!Number.isNaN(st)) {
+        currentStepIdx = Math.max(0, Math.min(SCENARIOS[currentScenarioIdx].steps.length - 1, st));
+      }
+    }
+
+    const elTabs = document.getElementById('scenario-tabs');
+    const elScene = document.getElementById('scene-root');
+    const elStageDrag = document.getElementById('stage-drag');
+    const elStageBadge = document.getElementById('stage-badge');
+    const elGapSlider = document.getElementById('gap-slider');
+    const elBtn3d = document.getElementById('btn-view-3d');
+    const elBtn2d = document.getElementById('btn-view-2d');
+    const elBtnReset = document.getElementById('btn-reset-cam');
+    elGapSlider.value = String(layerGap);
+
+    function computeStageScale() {
+      const w = elStageDrag.clientWidth || 580;
+      const isEmbed = document.body.classList.contains('embed-card');
+      stageScale = viewMode === '2d'
+        ? Math.min(1.18, Math.max(0.62, (w - 36) / 360))
+        : Math.min(isEmbed ? 0.94 : 1.0, Math.max(0.56, (w - 52) / 565));
+    }
+
+    function applyCamera() {
+      computeStageScale();
+      const baseNursery = document.getElementById('base-nursery');
+      const baseMain = document.getElementById('base-main');
+      ['page', 'control', 'overlay'].forEach((k) => {
+        const plate = document.getElementById(`layer-${k}`);
+        plate.style.borderColor = viewMode === '2d' ? 'transparent' : '';
+      });
+      if (viewMode === '2d') {
+        baseNursery.style.opacity = '0.18';
+        baseMain.style.opacity = '0.35';
+        elScene.style.transform = `scale(${stageScale}) translate3d(88px, 0px, 0px) rotateX(0deg) rotateZ(0deg)`;
+      } else {
+        baseNursery.style.opacity = '1';
+        baseMain.style.opacity = '1';
+        elScene.style.transform = `scale(${stageScale}) rotateX(${rotX}deg) rotateZ(${rotZ}deg) translate3d(18px, 16px, -40px)`;
+      }
+      elBtn3d.classList.toggle('active', viewMode === '3d');
+      elBtn2d.classList.toggle('active', viewMode === '2d');
+    }
+
+    function renderTabs() {
+      elTabs.innerHTML = '';
+      SCENARIOS.forEach((sc, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `tab-btn ${idx === currentScenarioIdx ? 'active' : ''}`;
+        btn.textContent = sc.tab;
+        btn.addEventListener('click', () => {
+          currentScenarioIdx = idx;
+          currentStepIdx = 0;
+          renderAll();
+        });
+        elTabs.appendChild(btn);
+      });
+    }
+
+    function update3DLayers(step) {
+      const gap = viewMode === '2d' ? 2 : layerGap;
+      const allKeys = ['host', 'page', 'control', 'overlay'];
+
+      const hostEl = document.getElementById('layer-host');
+      const hostSlot = document.getElementById('host-viewport-slot');
+      const hostLabel = document.getElementById('host-viewport-label');
+      const hostModal = document.getElementById('host-modal');
+      const hostSubmenu = document.getElementById('host-submenu');
+      const hostSubmenuChild = document.getElementById('host-submenu-child');
+
+      if (step.hole) {
+        hostEl.classList.add('surface-host-hole');
+        hostEl.classList.remove('surface-host');
+        hostSlot.className = 'hole-grid';
+        hostSlot.style.border = '1px dashed #3b82f6';
+        hostLabel.textContent = 'CSS 透明挖洞（透出底下网页）';
+      } else {
+        hostEl.classList.remove('surface-host-hole');
+        hostEl.classList.add('surface-host');
+        hostSlot.className = '';
+        hostSlot.style.border = '1px solid #cbd5e1';
+        hostSlot.style.background = 'rgba(255,255,255,0.9)';
+        hostLabel.textContent = '不透明前端底板';
+      }
+      hostModal.classList.toggle('hidden', !step.modal);
+      hostSubmenu.classList.toggle('hidden', !step.submenu);
+      if (step.submenuConflict) {
+        hostSubmenuChild.style.borderColor = 'var(--error)';
+        hostSubmenuChild.style.boxShadow = '0 0 0 2px var(--error), 0 8px 18px rgba(220,38,38,0.25)';
+      } else {
+        hostSubmenuChild.style.borderColor = '#2563eb';
+        hostSubmenuChild.style.boxShadow = '0 10px 22px rgba(15,23,42,0.22)';
+      }
+
+      const nurseryCap = document.getElementById('nursery-caption');
+      nurseryCap.textContent = step.nursery.length > 0
+        ? `当前存放：${step.nursery.map(k => LAYER_META[k].name).join('、')}`
+        : '空闲（无视图）';
+
+      allKeys.forEach((key) => {
+        const layerEl = document.getElementById(`layer-${key}`);
+        const idxBadge = document.getElementById(`idx-${key}`);
+        const boxEl = key === 'host' ? layerEl : document.getElementById(`${key}-bounds-box`);
+
+        const mainIdx = step.mainStack.indexOf(key);
+        const nurseryIdx = step.nursery.indexOf(key);
+
+        boxEl.classList.toggle('surface-conflict', step.conflict.includes(key));
+        layerEl.classList.remove('thrashing');
+
+        if (mainIdx >= 0) {
+          const z = (mainIdx + 1) * gap;
+          const baseT = `translate3d(0px, 10px, ${z}px)`;
+          layerEl.style.transform = baseT;
+          layerEl.style.zIndex = String(10 + mainIdx);
+          const dimmed = key === 'page' && step.pageHiddenInHost;
+          layerEl.style.opacity = dimmed ? '0.42' : '1';
+          idxBadge.textContent = `children[${mainIdx}]`;
+
+          if (key === 'page') {
+            document.getElementById('page-status-text').textContent = dimmed ? '已隐藏 (visible: false)' : '当前可见 (visible: true)';
+            document.getElementById('page-host-tag').textContent = '在主窗口';
+          }
+
+          if (key === 'overlay' && step.thrash) {
+            layerEl.style.setProperty('--base-transform', baseT);
+            layerEl.style.setProperty('--lift-transform', `translate3d(0px, -14px, ${z + 48}px)`);
+            void layerEl.offsetWidth;
+            layerEl.classList.add('thrashing');
+          }
+        } else if (nurseryIdx >= 0) {
+          const z = (nurseryIdx + 1) * Math.max(18, gap * 0.55);
+          layerEl.style.transform = `translate3d(216px, -24px, ${z}px) scale(0.86)`;
+          layerEl.style.zIndex = '8';
+          layerEl.style.opacity = '0.96';
+          idxBadge.textContent = 'backgroundWindow';
+          if (key === 'page') {
+            document.getElementById('page-status-text').textContent = '离屏继续渲染 (visible: true)';
+            document.getElementById('page-host-tag').textContent = '已临时借出';
+          }
+        } else {
+          layerEl.style.transform = 'translate3d(0px, 10px, -20px) scale(0.92)';
+          layerEl.style.opacity = '0';
+          layerEl.style.zIndex = '1';
+        }
+      });
+    }
+
+    function renderRightPanel(sc, step) {
+      const tone = step.stepSeverityTone || sc.severityTone;
+      document.getElementById('story-kicker').textContent = step.stepKicker || sc.kicker;
+      document.getElementById('story-title').textContent = step.stepTitle || sc.title;
+      document.getElementById('story-summary').textContent = step.detail;
+
+      const sev = document.getElementById('story-severity');
+      sev.textContent = step.stepSeverity || sc.severity;
+      if (tone === 'error') {
+        sev.style.background = '#fef2f2';
+        sev.style.color = 'var(--error)';
+        sev.style.border = '1px solid #fecaca';
+      } else if (tone === 'success') {
+        sev.style.background = '#ecfdf5';
+        sev.style.color = 'var(--success)';
+        sev.style.border = '1px solid #a7f3d0';
+      } else {
+        sev.style.background = '#fffbeb';
+        sev.style.color = 'var(--warning)';
+        sev.style.border = '1px solid #fde68a';
+      }
+
+      elStageBadge.textContent = step.badge;
+      if (step.conflict.length > 0 || step.thrash) {
+        elStageBadge.style.borderColor = 'var(--error)';
+        elStageBadge.style.color = 'var(--error)';
+      } else if (tone === 'success') {
+        elStageBadge.style.borderColor = 'var(--success)';
+        elStageBadge.style.color = 'var(--success)';
+      } else {
+        elStageBadge.style.borderColor = 'var(--border)';
+        elStageBadge.style.color = 'var(--foreground)';
+      }
+
+      const stepList = document.getElementById('step-list');
+      stepList.innerHTML = '';
+      sc.steps.forEach((st, idx) => {
+        const active = idx === currentStepIdx;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `step-btn ${active ? 'active' : ''}`;
+        btn.innerHTML = `
+          <div class="row-between text-xs" style="font-weight:700">
+            <span>${st.label}</span>
+            <span class="font-mono muted">${idx + 1}/${sc.steps.length}</span>
+          </div>
+        `;
+        btn.addEventListener('click', () => {
+          currentStepIdx = idx;
+          renderAll();
+        });
+        stepList.appendChild(btn);
+      });
+
+      document.getElementById('btn-prev-step').disabled = currentStepIdx === 0;
+      document.getElementById('btn-next-step').disabled = currentStepIdx >= sc.steps.length - 1;
+
+      document.getElementById('code-location').textContent = step.codeLoc;
+      document.getElementById('code-snippet').textContent = step.code;
+
+      const inspector = document.getElementById('stack-inspector');
+      inspector.innerHTML = '';
+      const verdict = document.getElementById('inspector-verdict');
+      if (step.conflict.length > 0) {
+        verdict.textContent = '层级遮挡故障';
+        verdict.style.background = '#fef2f2';
+        verdict.style.color = 'var(--error)';
+      } else if (step.thrash) {
+        verdict.textContent = '反复拆装抖动';
+        verdict.style.background = '#fffbeb';
+        verdict.style.color = 'var(--warning)';
+      } else {
+        verdict.textContent = '顺序严格守恒';
+        verdict.style.background = '#ecfdf5';
+        verdict.style.color = 'var(--success)';
+      }
+
+      [...step.mainStack].reverse().forEach((key, revIdx) => {
+        const realIdx = step.mainStack.length - 1 - revIdx;
+        const meta = LAYER_META[key];
+        const isConflict = step.conflict.includes(key);
+        const row = document.createElement('div');
+        row.className = `stack-row ${isConflict ? 'conflict' : ''}`;
+        row.innerHTML = `
+          <div style="display:flex;align-items:center;gap:7px;min-width:0;">
+            <span class="dot" style="margin:0;flex-shrink:0;background:${meta.colorVar}"></span>
+            <span style="font-weight:700"><span class="font-mono">[${realIdx}]</span> ${meta.name}</span>
+            <span class="muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${meta.role}</span>
+          </div>
+          <span class="font-mono muted" style="flex-shrink:0;font-size:11px;">${meta.file}</span>
+        `;
+        inspector.appendChild(row);
+      });
+
+      if (step.nursery.length > 0) {
+        step.nursery.forEach((key) => {
+          const meta = LAYER_META[key];
+          const row = document.createElement('div');
+          row.className = 'stack-row nursery';
+          row.innerHTML = `
+            <div style="display:flex;align-items:center;gap:7px;min-width:0;">
+              <span class="dot" style="margin:0;opacity:0.75;background:${meta.colorVar}"></span>
+              <span><span class="font-mono">[backgroundWindow]</span> ${meta.name}</span>
+            </div>
+            <span style="flex-shrink:0">离屏隐藏窗口</span>
+          `;
+          inspector.appendChild(row);
+        });
+      }
+
+      const flagsEl = document.getElementById('state-flags');
+      flagsEl.innerHTML = '';
+      Object.entries(step.flags).forEach(([k, v]) => {
+        const cell = document.createElement('div');
+        cell.className = 'flag-cell';
+        cell.innerHTML = `<span class="muted">${k}：</span><strong style="color:var(--foreground)">${v}</strong>`;
+        flagsEl.appendChild(cell);
+      });
+    }
+
+    function renderAll() {
+      const sc = SCENARIOS[currentScenarioIdx];
+      const step = sc.steps[currentStepIdx];
+      renderTabs();
+      applyCamera();
+      update3DLayers(step);
+      renderRightPanel(sc, step);
+    }
+
+    elBtn3d.addEventListener('click', () => { viewMode = '3d'; renderAll(); });
+    elBtn2d.addEventListener('click', () => { viewMode = '2d'; renderAll(); });
+    elBtnReset.addEventListener('click', () => {
+      viewMode = '3d';
+      rotX = 52;
+      rotZ = -28;
+      layerGap = 58;
+      elGapSlider.value = '58';
+      renderAll();
+    });
+    elGapSlider.addEventListener('input', (e) => {
+      layerGap = Number(e.target.value);
+      if (viewMode !== '3d') viewMode = '3d';
+      renderAll();
+    });
+
+    document.getElementById('btn-prev-step').addEventListener('click', () => {
+      if (currentStepIdx > 0) { currentStepIdx--; renderAll(); }
+    });
+    document.getElementById('btn-next-step').addEventListener('click', () => {
+      const sc = SCENARIOS[currentScenarioIdx];
+      if (currentStepIdx < sc.steps.length - 1) { currentStepIdx++; renderAll(); }
+    });
+
+    const dragArea = document.getElementById('stage-drag');
+    let dragging = false;
+    let startX = 0;
+    let startY = 0;
+    let baseRotX = rotX;
+    let baseRotZ = rotZ;
+
+    dragArea.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button, input')) return;
+      dragging = true;
+      startX = e.clientX;
+      startY = e.clientY;
+      baseRotX = rotX;
+      baseRotZ = rotZ;
+      if (viewMode === '2d') viewMode = '3d';
+      elScene.classList.add('dragging');
+      dragArea.setPointerCapture(e.pointerId);
+    });
+    dragArea.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      rotZ = Math.max(-75, Math.min(75, baseRotZ - dx * 0.35));
+      rotX = Math.max(12, Math.min(72, baseRotX - dy * 0.3));
+      applyCamera();
+    });
+    const endDrag = () => {
+      if (!dragging) return;
+      dragging = false;
+      elScene.classList.remove('dragging');
+    };
+    dragArea.addEventListener('pointerup', endDrag);
+    dragArea.addEventListener('pointercancel', endDrag);
+
+    if (typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(() => applyCamera()).observe(elStageDrag);
+    }
+
+    renderAll();
+  </script>
+</body>
+</html>
