@@ -295,6 +295,28 @@ describe('changesStore and useChanges', () => {
     expect(JSON.parse(localStorage.getItem('kimi.changes-panel.prefs.v1')!)).toMatchObject({ layout: 'split', wrap: true });
   });
 
+  it('defaults fresh profiles to the Auto diff layout and keeps saved layouts', async () => {
+    const storage = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => { storage.set(key, value); },
+      removeItem: (key: string) => { storage.delete(key); },
+    });
+    try {
+      vi.resetModules();
+      const fresh = await import('../src/stores/changes');
+      expect(fresh.changesStore().prefs.layout).toBe('auto');
+
+      storage.set('kimi.changes-panel.prefs.v1', JSON.stringify({ layout: 'unified', wrap: true }));
+      vi.resetModules();
+      const saved = await import('../src/stores/changes');
+      expect(saved.changesStore().prefs).toMatchObject({ layout: 'unified', wrap: true });
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
   it('selects the newest commit when entering commit scope before status has loaded', async () => {
     const commitSha = 'c'.repeat(40);
     apiMock.getGitStatus.mockImplementation(async (_sid, input) => {

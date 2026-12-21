@@ -5,3 +5,42 @@
   font-weight: var(--weight-section-label);
   user-select: none;
 }
+
+.cm-mark,
+.cm-box {
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.ui-menu-item .cm-mark svg {
+  color: var(--color-text);
+}
+
+.cm-box {
+  width: 14px;
+  height: 14px;
+  margin: 1px;
+  border: var(--p-hairline) solid var(--color-line-strong);
+  border-radius: var(--radius-xs);
+  background: var(--color-surface-raised);
+}
+
+.ui-menu-item .cm-box svg {
+  width: 12px;
+  height: 12px;
+  visibility: hidden;
+}
+
+.cm-box.is-on {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+}
+
+.ui-menu-item .cm-box.is-on svg {
+  visibility: visible;
+  color: var(--color-text-on-accent);
+}

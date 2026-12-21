@@ -271,7 +271,7 @@ describe('ChangesDiffLines and ChangesFileCard', () => {
     });
     await nextTick();
     expect(loadDiff).toHaveBeenCalledTimes(1);
-    expect(el.textContent).toContain('Partly staged');
+    expect(el.textContent).toContain('Partially staged');
     expect(el.textContent).toContain('+12');
     expect(el.querySelector('.cfc-dir')?.textContent).toBe('packages/app/');
     expect(el.querySelector('.cfc-link')).toBeNull();

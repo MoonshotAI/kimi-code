@@ -84,6 +84,64 @@ const files = computed(() =>
   props.sessionId ? orderChangeFiles(changeFilesOf(viewKey.value, props.cwd), prefs.value) : [],
 );
 const sections = computed(() => groupChangeFiles(files.value, prefs.value.groupByFolder, t('diff.rootFolder')));
+
+const TREE_ALLOWANCE = 240;
+const UNIFIED_MIN_WIDTH = 480;
+const SPLIT_MIN_WIDTH = 760;
+const COMPACT_TOOLBAR_WIDTH = 520;
+
+const panelWidth = ref<number | null>(null);
+const treeOverlayOpen = ref(false);
+const treeFrameRef = ref<InstanceType<typeof FileTreeSidebarFrame>>();
+let resizeObserver: ResizeObserver | null = null;
+
+function treeDockable(layout: 'unified' | 'split'): boolean {
+  const width = panelWidth.value ?? Number.POSITIVE_INFINITY;
+  return width >= (layout === 'split' ? SPLIT_MIN_WIDTH : UNIFIED_MIN_WIDTH) + TREE_ALLOWANCE;
+}
+
+const effectiveLayout = computed<'unified' | 'split'>(() => {
+  const layout = prefs.value.layout;
+  if (layout !== 'auto') return layout;
+  const width = panelWidth.value ?? Number.POSITIVE_INFINITY;
+  const diffArea = width - (prefs.value.showTree && treeDockable('unified') ? TREE_ALLOWANCE : 0);
+  return diffArea >= SPLIT_MIN_WIDTH ? 'split' : 'unified';
+});
+const treeDocked = computed(() => treeDockable(effectiveLayout.value));
+const compactToolbar = computed(() => panelWidth.value !== null && panelWidth.value < COMPACT_TOOLBAR_WIDTH);
+const treeVisible = computed(() => (treeDocked.value ? prefs.value.showTree : treeOverlayOpen.value));
+
+watch(treeDocked, () => {
+  treeOverlayOpen.value = false;
+});
+
+function toggleTree(): void {
+  if (treeDocked.value) {
+    store.updatePrefs({ showTree: !prefs.value.showTree });
+    return;
+  }
+  treeOverlayOpen.value = !treeOverlayOpen.value;
+}
+
+function onTreeSelect(path: string): void {
+  scrollToFile(path);
+  if (!treeDocked.value) treeOverlayOpen.value = false;
+}
+
+function onDocMousedownForTree(event: MouseEvent): void {
+  const target = event.target as Element | null;
+  if (!target) return;
+  if (treeFrameRef.value?.$el instanceof Element && treeFrameRef.value.$el.contains(target)) return;
+  if (target.closest?.('.ctb-tree, .ctb-display-menu')) return;
+  treeOverlayOpen.value = false;
+}
+
+watch(treeOverlayOpen, (open) => {
+  if (typeof document === 'undefined') return;
+  document.removeEventListener('mousedown', onDocMousedownForTree, true);
+  if (open) document.addEventListener('mousedown', onDocMousedownForTree, true);
+});
+
 const anyExpanded = computed(() => files.value.some((f) => !store.isFileCollapsed(viewKey.value, f.path)));
 
 const scopeCounts = computed(() => {
@@ -457,6 +515,12 @@ function onKeydown(event: KeyboardEvent): void {
       toolbarRef.value.closeOverlays();
       event.preventDefault();
       event.stopPropagation();
+      return;
+    }
+    if (treeOverlayOpen.value && !treeDocked.value) {
+      treeOverlayOpen.value = false;
+      event.preventDefault();
+      event.stopPropagation();
     }
     return;
   }
@@ -533,6 +597,13 @@ onMounted(() => {
   }
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibilityChange);
   startProbing();
+  if (typeof ResizeObserver !== 'undefined' && panelEl.value) {
+    resizeObserver = new ResizeObserver((entries) => {
+      const width = entries[entries.length - 1]?.contentRect.width;
+      if (width !== undefined && width > 0) panelWidth.value = width;
+    });
+    resizeObserver.observe(panelEl.value);
+  }
   const savedTop = props.sessionId ? store.scrollTopOf(viewKey.value) : 0;
   if (savedTop > 0) {
     void nextTick(() => {
@@ -553,6 +624,8 @@ onBeforeUnmount(() => {
   }
   if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibilityChange);
   stopProbing();
+  resizeObserver?.disconnect();
+  if (typeof document !== 'undefined') document.removeEventListener('mousedown', onDocMousedownForTree, true);
   if (toastTimer) clearTimeout(toastTimer);
   if (scrollRaf) cancelAnimationFrame(scrollRaf);
 });
@@ -590,10 +663,14 @@ onBeforeUnmount(() => {
       :prefs="prefs"
       :refreshing="view?.refreshing === true"
       :any-expanded="anyExpanded"
+      :compact="compactToolbar"
+      :effective-layout="effectiveLayout"
+      :tree-visible="treeVisible && files.length > 0"
       @jump-to="scrollToFile"
       @refresh="onRefresh"
       @update-prefs="updatePrefs"
       @toggle-collapse-all="toggleCollapseAll"
+      @toggle-tree="toggleTree"
     />
 
     <div v-if="view?.error && gitStatus" class="cp-banner is-error" role="alert">
@@ -631,7 +708,7 @@ onBeforeUnmount(() => {
                 :file="file"
                 :expanded="!store.isFileCollapsed(viewKey, file.path)"
                 :diff="diffFor(file.path)"
-                :layout="prefs.layout"
+                :layout="effectiveLayout"
                 :wrap="prefs.wrap"
                 :word-highlight="prefs.wordHighlight"
                 :hide-whitespace="prefs.hideWhitespace"
@@ -652,11 +729,17 @@ onBeforeUnmount(() => {
             </template>
           </template>
         </div>
-        <FileTreeSidebarFrame v-if="prefs.showTree && files.length > 0" class="cp-tree-frame" position="right">
+        <FileTreeSidebarFrame
+          v-if="treeVisible && files.length > 0"
+          ref="treeFrameRef"
+          class="cp-tree-frame"
+          :class="{ 'is-overlay': !treeDocked }"
+          position="right"
+        >
           <ChangesFileTree
             :files="files"
             :current-path="currentPath"
-            @select="scrollToFile"
+            @select="onTreeSelect"
           />
         </FileTreeSidebarFrame>
       </template>
@@ -812,17 +895,15 @@ onBeforeUnmount(() => {
 .cp-tree-frame > :deep(.fts-frame-resize) {
   left: 0;
 }
-@container (max-width: 639px) {
-  .cp-tree-frame {
-    position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    z-index: 12;
-    width: min(260px, 82%) !important;
-    max-width: none;
-    box-shadow: var(--shadow-menu);
-  }
+.cp-tree-frame.is-overlay {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 12;
+  width: min(260px, 82%) !important;
+  max-width: none;
+  box-shadow: var(--shadow-menu);
 }
 .cp-list {
   position: relative;

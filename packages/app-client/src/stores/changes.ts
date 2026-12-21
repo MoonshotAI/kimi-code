@@ -10,7 +10,7 @@ import type { DiffViewLine } from '@moonshot-ai/app-core/client/types';
 import { clientPinia } from './pinia';
 
 export type ChangesPanelScope = 'turn' | GitChangeScope;
-export type ChangesDiffLayout = 'unified' | 'split';
+export type ChangesDiffLayout = 'auto' | 'unified' | 'split';
 export type TurnDiffUnavailable = 'binary' | 'oversize' | 'missing' | 'timeout';
 
 export interface ChangesFileDiffState {
@@ -57,7 +57,7 @@ const PREFS_STORAGE_KEY = 'kimi.changes-panel.prefs.v1';
 
 function defaultPrefs(): ChangesDisplayPrefs {
   return {
-    layout: 'unified',
+    layout: 'auto',
     wrap: false,
     wordHighlight: true,
     hideWhitespace: false,
@@ -76,7 +76,7 @@ function loadPrefs(): ChangesDisplayPrefs {
     if (typeof parsed !== 'object' || parsed === null) return defaults;
     const record = parsed as Record<string, unknown>;
     return {
-      layout: record['layout'] === 'split' ? 'split' : 'unified',
+      layout: record['layout'] === 'split' || record['layout'] === 'auto' ? record['layout'] : record['layout'] === 'unified' ? 'unified' : defaults.layout,
       wrap: typeof record['wrap'] === 'boolean' ? record['wrap'] : defaults.wrap,
       wordHighlight: typeof record['wordHighlight'] === 'boolean' ? record['wordHighlight'] : defaults.wordHighlight,
       hideWhitespace: typeof record['hideWhitespace'] === 'boolean' ? record['hideWhitespace'] : defaults.hideWhitespace,

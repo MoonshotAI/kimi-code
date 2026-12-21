@@ -113,6 +113,26 @@ async function flush(): Promise<void> {
   }
 }
 
+function stubPanelWidth(width: number): void {
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private readonly callback: ResizeObserverCallback) {}
+    observe(): void {
+      this.callback([{ contentRect: { width } } as ResizeObserverEntry], this as unknown as ResizeObserver);
+    }
+    unobserve(): void {}
+    disconnect(): void {}
+  });
+}
+
+function menuLabels(): string[] {
+  return [...document.querySelectorAll<HTMLElement>('.ctb-display-menu .ui-menu-item, .ctb-display-menu .cp-mh')].map((el) => el.textContent!.trim());
+}
+
+async function openDisplayMenu(el: HTMLElement): Promise<void> {
+  el.querySelector<HTMLButtonElement>('.ctb-more')!.click();
+  await flush();
+}
+
 function mountPanel(turnNumber: number | null = 4) {
   host = document.createElement('div');
   document.body.append(host);
@@ -171,7 +191,7 @@ describe('ChangesPanel', () => {
     const cards = el.querySelectorAll<HTMLElement>('.cfc');
     expect(cards).toHaveLength(2);
     expect(cards[0]!.dataset.path).toBe('src/gitService.ts');
-    expect(cards[0]!.textContent).toContain('Partly staged');
+    expect(cards[0]!.textContent).toContain('Partially staged');
     expect(cards[0]!.querySelectorAll('.cdl-row').length).toBeGreaterThan(0);
 
     el.querySelector<HTMLButtonElement>('.chdr-scope')!.click();
@@ -398,6 +418,130 @@ describe('ChangesPanel', () => {
     expect(apiMock.getTurnFileChanges).toHaveBeenCalledWith('s1', 3, expect.anything());
     expect(el.querySelector('.chdr-scope')?.textContent).toContain('Last turn');
     expect(el.querySelector('.cfc')?.getAttribute('data-path')).toBe('src/turn-edit.ts');
+  });
+
+  it('keeps only options the wide toolbar does not show in the display menu, grouped with radios and checkboxes', async () => {
+    stubPanelWidth(1200);
+    const el = mountPanel();
+    await flush();
+    expect(el.querySelector('.ctb-seg')).not.toBeNull();
+    expect(el.querySelector('.ctb-actions button[aria-label="Word wrap"]')).not.toBeNull();
+    expect(el.querySelector('.cp-tree-frame:not(.is-overlay)')).not.toBeNull();
+
+    await openDisplayMenu(el);
+    expect(menuLabels()).toEqual([
+      'Layout',
+      'Auto (currently: Unified)',
+      'Display',
+      'Highlight changed words',
+      'Hide whitespace changes',
+      'Files',
+      'Group by folder',
+      'Put tests and generated files last',
+    ]);
+    const menu = document.querySelector<HTMLElement>('.ctb-display-menu')!;
+    expect(menu.querySelectorAll('[role="menuitemradio"] .cm-mark')).toHaveLength(1);
+    expect(menu.querySelectorAll('[role="menuitemcheckbox"] .cm-box')).toHaveLength(4);
+    expect(menu.querySelectorAll('.ui-menu-sep')).toHaveLength(2);
+    const highlight = [...menu.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find((item) => item.textContent?.includes('Highlight'))!;
+    expect(highlight.getAttribute('aria-checked')).toBe('true');
+    expect(highlight.firstElementChild?.classList.contains('cm-box')).toBe(true);
+  });
+
+  it('collapses layout, wrap and tree into the display menu and opens the tree as a dismissible overlay when narrow', async () => {
+    stubPanelWidth(420);
+    const el = mountPanel();
+    await flush();
+    expect(el.querySelector('.ctb-seg')).toBeNull();
+    expect(el.querySelector('.ctb-actions button[aria-label="Word wrap"]')).toBeNull();
+    expect(el.querySelector('.ctb-tree')).toBeNull();
+    expect(el.querySelector('.cp-tree-frame')).toBeNull();
+
+    await openDisplayMenu(el);
+    expect(menuLabels()).toEqual([
+      'Layout',
+      'Auto (currently: Unified)',
+      'Unified',
+      'Side by side',
+      'Display',
+      'Word wrap',
+      'Highlight changed words',
+      'Hide whitespace changes',
+      'Files',
+      'Show file tree',
+      'Group by folder',
+      'Put tests and generated files last',
+    ]);
+    const unified = [...document.querySelectorAll<HTMLElement>('.ctb-display-menu [role="menuitemradio"]')].find((item) => item.textContent?.trim() === 'Unified')!;
+    expect(unified.getAttribute('aria-checked')).toBe('true');
+    [...document.querySelectorAll<HTMLButtonElement>('.ctb-display-menu .ui-menu-item')].find((item) => item.textContent?.includes('Show file tree'))!.click();
+    await flush();
+    expect(el.querySelector('.ctb-more')!.getAttribute('aria-expanded')).toBe('false');
+    expect(el.querySelector('.cp-tree-frame.is-overlay .ctree')).not.toBeNull();
+
+    el.querySelector<HTMLButtonElement>('.ctree-row.is-file')!.click();
+    await flush();
+    expect(el.querySelector('.cp-tree-frame')).toBeNull();
+    expect(changesStore().prefs.showTree).toBe(true);
+  });
+
+  it('starts the narrow tree closed and dismisses its overlay on Esc and outside clicks', async () => {
+    stubPanelWidth(585);
+    const el = mountPanel();
+    await flush();
+    const treeButton = el.querySelector<HTMLButtonElement>('.ctb-tree')!;
+    expect(el.querySelector('.cp-tree-frame')).toBeNull();
+    expect(treeButton.getAttribute('aria-pressed')).toBe('false');
+
+    treeButton.click();
+    await flush();
+    expect(el.querySelector('.cp-tree-frame.is-overlay')).not.toBeNull();
+    expect(treeButton.getAttribute('aria-pressed')).toBe('true');
+    el.querySelector<HTMLElement>('.cp')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await flush();
+    expect(el.querySelector('.cp-tree-frame')).toBeNull();
+
+    treeButton.click();
+    await flush();
+    el.querySelector<HTMLElement>('.ctree')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    await flush();
+    expect(el.querySelector('.cp-tree-frame')).not.toBeNull();
+    el.querySelector<HTMLElement>('.cfc')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    await flush();
+    expect(el.querySelector('.cp-tree-frame')).toBeNull();
+
+  });
+
+  it('picks split or unified by width in Auto layout and switches to an explicit layout from the toolbar', async () => {
+    changesStore().updatePrefs({ layout: 'auto' });
+    stubPanelWidth(1200);
+    const el = mountPanel();
+    await flush();
+    expect(el.querySelector('.cdl-srow')).not.toBeNull();
+    const seg = el.querySelector<HTMLElement>('.ctb-seg')!;
+    expect(seg.classList.contains('is-auto')).toBe(true);
+    expect(seg.querySelectorAll('button')).toHaveLength(2);
+    expect(seg.querySelector('[aria-selected="true"]')?.textContent).toContain('Side by side');
+    expect(seg.getAttribute('aria-label')).toContain('Auto by width, currently Side by side');
+    await openDisplayMenu(el);
+    expect(menuLabels()).toContain('Auto (currently: Side by side)');
+    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    await flush();
+
+    [...seg.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Unified'))!.click();
+    await flush();
+    expect(changesStore().prefs.layout).toBe('unified');
+    expect(el.querySelector('.cdl-srow')).toBeNull();
+    expect(el.querySelector<HTMLElement>('.ctb-seg')!.classList.contains('is-auto')).toBe(false);
+
+    app!.unmount();
+    host!.remove();
+    changesStore().updatePrefs({ layout: 'auto' });
+    stubPanelWidth(900);
+    const narrow = mountPanel();
+    await flush();
+    expect(narrow.querySelector('.cdl-srow')).toBeNull();
+    expect(narrow.querySelector('.cp-tree-frame:not(.is-overlay)')).not.toBeNull();
   });
 
   it('keeps rendered diffs and restores scroll position when remounted across tab switches', async () => {
