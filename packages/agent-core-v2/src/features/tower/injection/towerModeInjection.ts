@@ -1,5 +1,6 @@
 import { Service } from '#/_base/di/service';
 import type { IAgentReminderService } from '#/features/reminder/reminderService';
+import type { ContextInjectionContext, ContextInjectionResult } from '#/features/reminder/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IFlagService } from '#/app/flag/flag';
@@ -19,6 +20,11 @@ const TOWER_MODE_EXIT_DISCLOSURE = 'exit';
 const TOWER_HANDOVER_EXIT_DISCLOSURE = 'handover-exit';
 const TOWER_HANDOVER_COLLECT_DISCLOSURE = 'handover-collect';
 const TOWER_HANDOVER_ACTIVE_DISCLOSURE = 'handover';
+type TowerModeDisclosure =
+  | typeof TOWER_MODE_EXIT_DISCLOSURE
+  | typeof TOWER_HANDOVER_EXIT_DISCLOSURE
+  | typeof TOWER_HANDOVER_COLLECT_DISCLOSURE
+  | typeof TOWER_HANDOVER_ACTIVE_DISCLOSURE;
 
 export class TowerModeInjection extends Service {
   constructor(
@@ -29,60 +35,65 @@ export class TowerModeInjection extends Service {
   ) {
     super();
     this._register(
-      injector.register<
-        | typeof TOWER_MODE_EXIT_DISCLOSURE
-        | typeof TOWER_HANDOVER_EXIT_DISCLOSURE
-        | typeof TOWER_HANDOVER_COLLECT_DISCLOSURE
-        | typeof TOWER_HANDOVER_ACTIVE_DISCLOSURE
-      >(TOWER_MODE_INJECTION_VARIANT, async ({ injectedPositions, lastInjectedAt: injectedAt, lastDisclosure }) => {
-          await this.tower.prepareHandoverTurn?.();
-          const handoverExitNotice = this.tower.takeHandoverExitNotice?.();
-          if (handoverExitNotice !== undefined) {
-            return { content: handoverExitNotice, disclosure: TOWER_HANDOVER_EXIT_DISCLOSURE };
+      injector.register<TowerModeDisclosure>(TOWER_MODE_INJECTION_VARIANT, (providerContext) => {
+          if (this.tower.needsHandoverReminderPrep?.()) {
+            return Promise.resolve(this.tower.prepareHandoverTurn?.()).then(() => this.renderReminder(providerContext));
           }
-          if (!this.tower.isActive) {
-            if (injectedPositions.length === 0 || lastDisclosure === TOWER_MODE_EXIT_DISCLOSURE) {
-              return undefined;
-            }
-            return { content: TOWER_MODE_EXIT_REMINDER, disclosure: TOWER_MODE_EXIT_DISCLOSURE };
-          }
-          if (!this.flags.enabled(TOWER_FLAG_ID)) return undefined;
-          const handover = this.tower.handoverState?.();
-          const handoverActive = handover !== undefined;
-          if (!handoverActive) {
-            const commandIndex = lastHandoverCommandIndex(this.context.history());
-            if (commandIndex !== -1 && commandIndex > (injectedAt ?? -1)) {
-              return {
-                content: `${HANDOVER_COLLECT_REMINDER}\n\n---\n\n${TOWER_MODE_FULL_REMINDER}`,
-                disclosure: TOWER_HANDOVER_COLLECT_DISCLOSURE,
-              };
-            }
-          }
-          if (handoverActive) {
-            const full = `${renderHandoverReminder(handover, Date.now())}\n\n---\n\n${TOWER_MODE_FULL_REMINDER}`;
-            if (injectedPositions.length === 0 || lastDisclosure !== TOWER_HANDOVER_ACTIVE_DISCLOSURE) {
-              return { content: full, disclosure: TOWER_HANDOVER_ACTIVE_DISCLOSURE };
-            }
-            const variant = towerModeReminderVariant(injectedAt, this.context.history());
-            if (variant === 'sparse') {
-              return {
-                content: renderHandoverSparseReminder(handover, Date.now()),
-                disclosure: TOWER_HANDOVER_ACTIVE_DISCLOSURE,
-              };
-            }
-            if (variant === 'full') return { content: full, disclosure: TOWER_HANDOVER_ACTIVE_DISCLOSURE };
-            return undefined;
-          }
-          if (injectedPositions.length === 0 || lastDisclosure === TOWER_MODE_EXIT_DISCLOSURE) {
-            return TOWER_MODE_FULL_REMINDER;
-          }
-          const variant = towerModeReminderVariant(injectedAt, this.context.history());
-          if (variant === 'full') return TOWER_MODE_FULL_REMINDER;
-          if (variant === 'sparse') return TOWER_MODE_SPARSE_REMINDER;
-          return undefined;
+          return this.renderReminder(providerContext);
         },
       ),
     );
+  }
+
+  private renderReminder({
+    injectedPositions,
+    lastInjectedAt: injectedAt,
+    lastDisclosure,
+  }: ContextInjectionContext<TowerModeDisclosure>): ContextInjectionResult<TowerModeDisclosure> | string | undefined {
+    const handoverExitNotice = this.tower.takeHandoverExitNotice?.();
+    if (handoverExitNotice !== undefined) {
+      return { content: handoverExitNotice, disclosure: TOWER_HANDOVER_EXIT_DISCLOSURE };
+    }
+    if (!this.tower.isActive) {
+      if (injectedPositions.length === 0 || lastDisclosure === TOWER_MODE_EXIT_DISCLOSURE) {
+        return undefined;
+      }
+      return { content: TOWER_MODE_EXIT_REMINDER, disclosure: TOWER_MODE_EXIT_DISCLOSURE };
+    }
+    if (!this.flags.enabled(TOWER_FLAG_ID)) return undefined;
+    const handover = this.tower.handoverState?.();
+    const handoverActive = handover !== undefined;
+    if (!handoverActive) {
+      const commandIndex = lastHandoverCommandIndex(this.context.history());
+      if (commandIndex !== -1 && commandIndex > (injectedAt ?? -1)) {
+        return {
+          content: `${HANDOVER_COLLECT_REMINDER}\n\n---\n\n${TOWER_MODE_FULL_REMINDER}`,
+          disclosure: TOWER_HANDOVER_COLLECT_DISCLOSURE,
+        };
+      }
+    }
+    if (handover !== undefined) {
+      const full = `${renderHandoverReminder(handover, Date.now())}\n\n---\n\n${TOWER_MODE_FULL_REMINDER}`;
+      if (injectedPositions.length === 0 || lastDisclosure !== TOWER_HANDOVER_ACTIVE_DISCLOSURE) {
+        return { content: full, disclosure: TOWER_HANDOVER_ACTIVE_DISCLOSURE };
+      }
+      const variant = towerModeReminderVariant(injectedAt, this.context.history());
+      if (variant === 'sparse') {
+        return {
+          content: renderHandoverSparseReminder(handover, Date.now()),
+          disclosure: TOWER_HANDOVER_ACTIVE_DISCLOSURE,
+        };
+      }
+      if (variant === 'full') return { content: full, disclosure: TOWER_HANDOVER_ACTIVE_DISCLOSURE };
+      return undefined;
+    }
+    if (injectedPositions.length === 0 || lastDisclosure === TOWER_MODE_EXIT_DISCLOSURE) {
+      return TOWER_MODE_FULL_REMINDER;
+    }
+    const variant = towerModeReminderVariant(injectedAt, this.context.history());
+    if (variant === 'full') return TOWER_MODE_FULL_REMINDER;
+    if (variant === 'sparse') return TOWER_MODE_SPARSE_REMINDER;
+    return undefined;
   }
 }
 
