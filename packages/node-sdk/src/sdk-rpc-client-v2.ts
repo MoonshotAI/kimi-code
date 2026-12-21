@@ -1535,7 +1535,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     let warning: string | undefined;
     // v1 resumes the main agent eagerly; materializing here cold-restores its
     // wire into the scope (create-or-get) and applies the default binding.
-    const main = await this.materializeMainAgent(handle, undefined, (message) => {
+    const main = await this.materializeMainAgent(handle, (message) => {
       warning = message;
     });
     try {
@@ -1817,29 +1817,21 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       additionalDirs: input.additionalDirs,
       environmentId: input.environmentId,
       environmentCwd: input.environmentCwd,
-      mainAgentBinding: input.environmentId === undefined || input.environmentId === 'local'
-        ? undefined
-        : {
-            profile: DEFAULT_AGENT_PROFILE_NAME,
-            model: input.model,
-            thinking: input.thinking,
-          },
+      mainAgentBinding:
+        (input.environmentId !== undefined && input.environmentId !== 'local') ||
+        input.model !== undefined ||
+        input.thinking !== undefined
+          ? {
+              profile: DEFAULT_AGENT_PROFILE_NAME,
+              model: input.model,
+              thinking: input.thinking,
+            }
+          : undefined,
     });
     this.wireSession(handle);
-    if (
-      input.model !== undefined ||
-      input.thinking !== undefined ||
-      input.permission !== undefined
-    ) {
-      const agent = await this.materializeMainAgent(
-        handle,
-        input.environmentId === undefined || input.environmentId === 'local'
-          ? { model: input.model, thinking: input.thinking }
-          : undefined,
-      );
-      if (input.permission !== undefined) {
-        agent.accessor.get(IAgentPermissionModeService).setMode(input.permission);
-      }
+    if (input.permission !== undefined) {
+      const agent = await this.materializeMainAgent(handle);
+      agent.accessor.get(IAgentPermissionModeService).setMode(input.permission);
     }
     if (input.metadata !== undefined) {
       await this.klient.session(handle.id).update({ custom: { ...input.metadata } });
@@ -2231,17 +2223,14 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   }
 
   /**
-   * The session's materialized main agent with v1's eager default binding
-   * applied: a freshly created agent whose profile is still unbound gets the
-   * default profile + configured default model (the same bind kap-server's
-   * prompt route performs on first use). A home with no configured model
-   * leaves the agent unbound instead of failing — v1's model-less session
-   * reads (`model: undefined`, `'off'` thinking, zero capabilities) map onto
-   * the unbound state exactly.
+   * The session's materialized main agent. AgentLifecycleService binds the
+   * default profile during creation when a model is configured; this retries
+   * the default bind only when the agent was created in a model-less home and
+   * is still unbound. v1's model-less session reads (`model: undefined`,
+   * `'off'` thinking, zero capabilities) map onto the unbound state exactly.
    */
   private async materializeMainAgent(
     session: ISessionScopeHandle,
-    binding?: { readonly model?: string; readonly thinking?: string },
     onWarning?: (message: string) => void,
   ): Promise<IAgentScopeHandle> {
     await this.modelReady;
@@ -2250,40 +2239,30 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     if (agent === undefined) {
       throw new KimiError(ErrorCodes.AGENT_NOT_FOUND, 'Main agent was not found');
     }
-    const profile = agent.accessor.get(IAgentLoopService);
     const loop = agent.accessor.get(IAgentLoopService);
-    const data = profile.data();
-    if (binding !== undefined || data.profileName === undefined) {
-      try {
-        await loop.bindProfile({
-          profile: DEFAULT_AGENT_PROFILE_NAME,
-          model: binding?.model,
-          thinking: binding?.thinking,
-        });
-      } catch (error) {
+    const data = loop.data();
+    if (data.profileName !== undefined) return agent;
+    try {
+      await loop.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME });
+    } catch (error) {
+      if (error instanceof ProfileError && error.code === ProfileErrors.codes.MODEL_NOT_CONFIGURED) {
+        return agent;
+      }
+      if (isError2(error)) {
+        const model = error.details?.['model'];
         if (
-          binding === undefined &&
-          error instanceof ProfileError &&
-          error.code === ProfileErrors.codes.MODEL_NOT_CONFIGURED
+          (error.code === ErrorCodes.CONFIG_INVALID || error.code === ProfileErrors.codes.MODEL_CONFIG_INVALID) &&
+          typeof model === 'string' &&
+          error.message === `Model "${model}" is not configured in config.toml.`
         ) {
+          onWarning?.(
+            `Default model "${model}" is not configured. The previous session model "${data.modelAlias}" was preserved. ` +
+            'Use /model or restart with -m to select an available model.',
+          );
           return agent;
         }
-        if (binding === undefined && isError2(error)) {
-          const model = error.details?.['model'];
-          if (
-            (error.code === ErrorCodes.CONFIG_INVALID || error.code === ProfileErrors.codes.MODEL_CONFIG_INVALID) &&
-            typeof model === 'string' &&
-            error.message === `Model "${model}" is not configured in config.toml.`
-          ) {
-            onWarning?.(
-              `Default model "${model}" is not configured. The previous session model "${data.modelAlias}" was preserved. ` +
-              'Use /model or restart with -m to select an available model.',
-            );
-            return agent;
-          }
-        }
-        throw error;
       }
+      throw error;
     }
     return agent;
   }
