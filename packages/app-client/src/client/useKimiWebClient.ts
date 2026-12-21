@@ -28,22 +28,9 @@ import {
   type SessionEnvironmentKind,
 } from '@moonshot-ai/app-core/lib';
 import { buildApprovalBlock } from '@moonshot-ai/app-core/client';
-import { thinkingLevelToConfig, thinkingLevelToPersist } from '@moonshot-ai/app-core/lib';
 import { permissionModeFromConfig } from '@moonshot-ai/app-core/lib';
 import { clearTurnFileHistorySession } from './turnFileHistory';
-import {
-  effectiveThinkingLevel,
-  matchEffortSwitchRule,
-  matchModelSwitchRule,
-  resolveModelSwitchHint,
-  resolveModelSwitchWarning,
-  upstreamModelIdFromConfigModels,
-  type ModelSwitchAction,
-  type ModelSwitchRule,
-} from '@moonshot-ai/app-core/lib';
-import { detect as detectKimiLocale } from '@moonshot-ai/app-i18n';
 import { modelSwitchConfirmStore } from '../stores/modelSwitchConfirm';
-import { effortSwitchStore } from '../stores/effortSwitch';
 import {
   composerSessionScope,
   draftSnapshotStorageKey,
@@ -83,6 +70,7 @@ import { useTaskViews } from '../composables/useTaskViews';
 import { usePromptPipeline } from '../composables/usePromptPipeline';
 import { useSessionActions } from '../composables/useSessionActions';
 import { useSessionWorktreeSync } from '../composables/useSessionWorktreeSync';
+import { useModelSwitching } from '../composables/useModelSwitching';
 import { useDebugContextOverlay } from '../composables/useDebugContextOverlay';
 import { createWorkspaceBoot } from './boot';
 import { sessionReadScope, workspaceReadScope } from './observationScope';
@@ -240,7 +228,6 @@ const {
 } = useMainConversation();
 const {
   promptIdOf,
-  unechoedOptimisticMessages,
   pruneEchoedPrompts: pruneEchoedOptimisticPrompts,
   pruneSettledOptimisticPrompts,
   keepQueuedOptimisticPrompts,
@@ -1421,233 +1408,6 @@ const switchingWorkspaceKey = computed<string | null>(() => authStore().switchin
 const businessMembershipRevokedOpen = computed<boolean>(() => authStore().businessMembershipRevokedOpen);
 const config = computed<AppConfig | null>(() => configStore().config);
 
-const MODEL_SWITCH_COMPACT_TIMEOUT_MS = 10 * 60 * 1000;
-
-let modelSelectSequence = 0;
-const modelSelectGenerationBySession = new Map<string | null | undefined, number>();
-
-function beginModelSelect(sessionId: string | null | undefined): number {
-  modelSelectSequence += 1;
-  modelSelectGenerationBySession.set(sessionId, modelSelectSequence);
-  return modelSelectSequence;
-}
-
-function saveModelSelection(modelId: string): Promise<boolean> {
-  if (chatHostId() !== undefined) return Promise.resolve(false);
-  const model = modelsStore().activeModels.find((m) => m.id === modelId);
-  const level = modeStore().thinking;
-  const thinking =
-    model === undefined || level === undefined
-      ? undefined
-      : thinkingLevelToConfig(thinkingLevelToPersist(model, level));
-  const current = configStore().config;
-  if (
-    current?.defaultModel === modelId &&
-    (thinking === undefined ||
-      (current.thinking?.enabled === thinking.enabled && current.thinking?.effort === thinking.effort))
-  ) {
-    return Promise.resolve(false);
-  }
-  return configStore().updateConfig(thinking === undefined ? { defaultModel: modelId } : { defaultModel: modelId, thinking });
-}
-
-function matchedModelSwitchRuleForActiveSession(
-  modelId: string,
-): { rule: ModelSwitchRule; fromDisplay: string; toDisplay: string; sessionType: 'old' | 'new' } | undefined {
-  const sid = sessionsStore().activeSessionId;
-  const session = sid === null || sid === undefined ? undefined : sessionsStore().sessions.find((s) => s.id === sid);
-  if (sid !== null && sid !== undefined && session === undefined) return undefined;
-  const store = modelsStore();
-  const fromModel = session === undefined ? store.resolveSendModel(undefined, { includeDraft: true }) : session.model;
-  if (fromModel === null || fromModel === modelId) return undefined;
-  const fromEntry = store.activeModels.find((m) => m.id === fromModel);
-  const toEntry = store.activeModels.find((m) => m.id === modelId);
-  if (fromEntry === undefined || toEntry === undefined) return undefined;
-  const configModels = configStore().config?.models;
-  const fromUpstream = upstreamModelIdFromConfigModels(configModels, fromModel);
-  const toUpstream = upstreamModelIdFromConfigModels(configModels, modelId);
-  if (fromUpstream === undefined || toUpstream === undefined) return undefined;
-  const hasConversationHistory =
-    session !== undefined &&
-    (session.lastPrompt !== undefined || session.messageCount > 0 || session.usage.turnCount > 0);
-  const sessionType = hasConversationHistory ? 'old' : 'new';
-  const rule = matchModelSwitchRule(modelSwitchConfirmStore().peek(), fromUpstream, toUpstream, sessionType);
-  if (rule === undefined) return undefined;
-  return {
-    rule,
-    fromDisplay: fromEntry.displayName ?? fromEntry.model,
-    toDisplay: toEntry.displayName ?? toEntry.model,
-    sessionType,
-  };
-}
-
-async function runModelSwitchAction(
-  action: ModelSwitchAction,
-  modelId: string,
-  triggerSid: string | null | undefined,
-  generation: number,
-): Promise<boolean> {
-  const isSuperseded = () =>
-    modelSelectGenerationBySession.get(triggerSid) !== generation || sessionsStore().activeSessionId !== triggerSid;
-  switch (action) {
-    case 'cancel':
-      return false;
-    case 'continue':
-      if (isSuperseded()) return false;
-      return modelProvider.setModel(modelId);
-    case 'compact': {
-      if (triggerSid === null || triggerSid === undefined) {
-        if (isSuperseded()) return false;
-        return modelProvider.setModel(modelId);
-      }
-      const sid = triggerSid;
-      if (isSuperseded()) return false;
-      if (
-        !modelSwitchConfirmStore().hasCompactionWait(sid) &&
-        (mainTurnRunning(sid) ||
-          promptStore().inFlightBySession[sid] === true ||
-          unechoedOptimisticMessages(sid).length > 0 ||
-          (promptStore().queueBySession[sid]?.length ?? 0) > 0 ||
-          promptStore().pendingCompactionBySession[sid] !== undefined ||
-          (promptStore().queuedBySession[sid]?.length ?? 0) > 0)
-      ) {
-        warningsStore().pushWarning({ severity: 'warning', title: t('commands.compactQueue.busy') });
-        return false;
-      }
-      const fromModel = sessionsStore().sessions.find((s) => s.id === sid)?.model;
-      const releaseQueueHold = modelSwitchConfirmStore().holdPromptQueue(sid);
-      try {
-        const request = sessionActions.compact(
-          undefined,
-          modelSwitchConfirmStore().hasCompactionWait(sid)
-            ? undefined
-            : {
-                onRequestRejected: () =>
-                  modelSwitchConfirmStore().noteCompactionSettled(sid, 'request-failed'),
-              },
-        );
-        if (request === undefined) {
-          pushOperationFailure('compact', new Error('compact request was not sent'), {
-            sessionId: sid,
-          });
-          return false;
-        }
-        const outcome = await modelSwitchConfirmStore().waitCompactionSettled(sid, MODEL_SWITCH_COMPACT_TIMEOUT_MS);
-        if (outcome === 'request-failed') return false;
-        if (modelSelectGenerationBySession.get(sid) !== generation) return false;
-        if (outcome === 'completed') {
-          const session = sessionsStore().sessions.find((s) => s.id === sid);
-          if (session === undefined || session.model !== fromModel) return false;
-          if (sessionsStore().activeSessionId === sid) return await modelProvider.setModel(modelId);
-          await modelProvider.setSessionModel(sid, modelId);
-          return false;
-        }
-        pushOperationFailure(
-          'modelSwitch',
-          new Error(`compaction ${outcome}`),
-          { sessionId: sid, message: t('model.switchCompactAborted') },
-        );
-        return false;
-      } finally {
-        releaseQueueHold();
-        promptPipeline.resumeQueueIfIdle(sid);
-      }
-    }
-  }
-}
-
-async function selectModel(modelId: string): Promise<boolean> {
-  const triggerSid = sessionsStore().activeSessionId;
-  const generation = beginModelSelect(triggerSid);
-  const readiness: Promise<unknown>[] = [];
-  if (modelSwitchConfirmStore().needsLoad()) readiness.push(modelSwitchConfirmStore().refresh());
-  if (configStore().config === null) readiness.push(configStore().loadConfig());
-  if (readiness.length > 0) {
-    await Promise.all(readiness);
-    if (modelSelectGenerationBySession.get(triggerSid) !== generation || sessionsStore().activeSessionId !== triggerSid) return false;
-  }
-  const matched = matchedModelSwitchRuleForActiveSession(modelId);
-  if (matched === undefined) return modelProvider.setModel(modelId);
-  const action = await modelSwitchConfirmStore().requestConfirm({
-    fromModel: matched.fromDisplay,
-    toModel: matched.toDisplay,
-    sessionType: matched.sessionType,
-    hint: resolveModelSwitchHint(matched.rule, detectKimiLocale()),
-    warning: resolveModelSwitchWarning(matched.rule, detectKimiLocale()),
-  });
-  return runModelSwitchAction(action, modelId, triggerSid, generation);
-}
-
-function effortModelIdForSession(sessionId: string | null | undefined): string | undefined {
-  const store = modelsStore();
-  const activeSession = sessionId
-    ? sessionsStore().sessions.find((session) => session.id === sessionId)
-    : undefined;
-  const rawModel =
-    activeSession === undefined
-      ? store.draftModel ?? store.activeDefaultModel
-      : activeSession.model || store.activeDefaultModel;
-  if (rawModel === null || rawModel === undefined || rawModel.length === 0) return undefined;
-  return (
-    store.activeModels.find((model) => model.id === rawModel)?.id ??
-    store.activeModels.find((model) => model.model === rawModel)?.id ??
-    rawModel
-  );
-}
-
-let effortSelectGeneration = 0;
-
-async function setThinking(level: ThinkingLevel): Promise<boolean> {
-  effortSelectGeneration += 1;
-  const generation = effortSelectGeneration;
-  const triggerSid = sessionsStore().activeSessionId;
-  const triggerModelId = effortModelIdForSession(triggerSid);
-  const fromThinking = modeStore().thinking;
-  const store = modelsStore();
-  const modelEntry = store.activeModels.find((model) => model.id === triggerModelId);
-  if (modelEntry?.provider !== MANAGED_KIMI_CODE_PROVIDER_ID) {
-    modelProvider.setThinking(level);
-    return true;
-  }
-  const fromEffort = effectiveThinkingLevel(modelEntry, fromThinking);
-  if (fromEffort === level) {
-    modelProvider.setThinking(level);
-    return true;
-  }
-  const isStale = () =>
-    generation !== effortSelectGeneration ||
-    sessionsStore().activeSessionId !== triggerSid ||
-    effortModelIdForSession(triggerSid) !== triggerModelId ||
-    modeStore().thinking !== fromThinking;
-  if (effortSwitchStore().needsLoad()) await effortSwitchStore().refresh();
-  if (isStale()) return false;
-  const activeSession = sessionsStore().sessions.find((session) => session.id === triggerSid);
-  const currentModel = store.activeModels.find((model) => model.id === triggerModelId);
-  if (currentModel?.provider !== MANAGED_KIMI_CODE_PROVIDER_ID) {
-    modelProvider.setThinking(level);
-    return true;
-  }
-  const hasConversationHistory =
-    activeSession !== undefined &&
-    (activeSession.lastPrompt !== undefined || activeSession.messageCount > 0 || activeSession.usage.turnCount > 0);
-  const sessionType = hasConversationHistory ? 'old' : 'new';
-  const rule = matchEffortSwitchRule(effortSwitchStore().peek(), fromEffort, level, sessionType);
-  if (rule === undefined) {
-    modelProvider.setThinking(level);
-    return true;
-  }
-  const action = await effortSwitchStore().requestConfirm({
-    fromEffort,
-    toEffort: level,
-    sessionType,
-    hint: resolveModelSwitchHint(rule, detectKimiLocale()),
-    warning: resolveModelSwitchWarning(rule, detectKimiLocale()),
-  });
-  if (action !== 'continue' || isStale()) return false;
-  modelProvider.setThinking(level);
-  return true;
-}
-
 const {
   sessionMentionsAvailable,
   sessionMentionCandidates,
@@ -1807,6 +1567,7 @@ const activeSessionEnvironment = computed<SessionEnvironmentKind>(() =>
 );
 
 const sessionActions = useSessionActions();
+const { selectModel, saveModelSelection, setSessionModel, setThinking } = useModelSwitching();
 
 const workspaceBoot = createWorkspaceBoot({
   connectEventsIfNeeded,
@@ -2519,10 +2280,7 @@ export function useKimiWebClient() {
     activateSkill: promptPipeline.activateSkill,
     selectModel,
     saveModelSelection,
-    setSessionModel: (sessionId: string, modelId: string, thinking?: ThinkingLevel) => {
-      beginModelSelect(sessionId);
-      return modelProvider.setSessionModel(sessionId, modelId, thinking);
-    },
+    setSessionModel,
     addProvider: modelProvider.addProvider,
     updateProvider: modelProvider.updateProvider,
     getProvider: modelProvider.getProvider,
