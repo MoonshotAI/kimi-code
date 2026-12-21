@@ -12,13 +12,6 @@ export interface SendFailureNotifierDeps {
   mapSendAuthFailure?: (err: unknown, sid?: string) => Promise<ChatGateVerdict | null>;
 }
 
-export class PromptFailedError extends Error {
-  constructor(readonly promptId: string) {
-    super(`prompt ${promptId} failed before its turn started`);
-    this.name = 'PromptFailedError';
-  }
-}
-
 function isDefaultModelMissing(err: unknown): boolean {
   if (!isDaemonApiError(err) || err.code !== AUTH_MODEL_NOT_RESOLVED_CODE) return false;
   const details: unknown = err.details;
@@ -35,9 +28,6 @@ function requestBodyLimitBytes(err: unknown): number | undefined {
 function failureCopy(err: unknown): { title?: string; message?: string } {
   if (isDefaultModelMissing(err)) {
     return { title: t('warnings.sendFailedTitle'), message: t('warnings.sendFailedNoDefaultModelMessage') };
-  }
-  if (err instanceof PromptFailedError) {
-    return { title: t('warnings.sendFailedTitle'), message: t('warnings.promptFailedMessage') };
   }
   const limitBytes = requestBodyLimitBytes(err);
   if (limitBytes !== undefined) {

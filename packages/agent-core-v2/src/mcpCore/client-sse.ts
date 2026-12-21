@@ -1,6 +1,6 @@
 import { ErrorCodes, Error2 } from '#/errors';
 import type { McpServerSseConfig } from './config-schema';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { McpSdkClient as Client } from './client-sdk';
 import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
 import { SSEClientTransport, SseError } from '@modelcontextprotocol/sdk/client/sse.js';
 

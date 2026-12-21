@@ -211,6 +211,7 @@ watch([menuRef, modelMenuRef, dialogRef], () => {
   if (card !== null) {
     sizeObserver = new ResizeObserver(reportSize);
     sizeObserver.observe(card);
+    if (modelMenuRef.value && stageRef.value) sizeObserver.observe(stageRef.value);
     void document.fonts?.ready.then(reportSize);
   }
 }, { flush: 'post' });

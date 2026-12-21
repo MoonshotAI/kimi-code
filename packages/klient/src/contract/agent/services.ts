@@ -22,7 +22,7 @@ import {
 } from './schemas.js';
 
 export const agentSkillContract = {
-  activate: { input: z.tuple([activateSkillPayloadSchema]), output: promptLaunchResultSchema },
+  activate: { input: z.tuple([activateSkillPayloadSchema]), output: promptWithSkillsResultSchema },
   promptWithSkills: {
     input: z.tuple([promptWithSkillsPayloadSchema]),
     output: promptWithSkillsResultSchema,
@@ -32,7 +32,7 @@ export const agentSkillContract = {
 export const agentLoopContract = {
   submit: {
     input: z.tuple([promptPayloadSchema]),
-    output: maybe(promptLaunchResultSchema),
+    output: promptLaunchResultSchema,
   },
   notifyClient: {
     input: z.tuple([steerEntrySchema]),

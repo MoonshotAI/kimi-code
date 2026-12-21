@@ -1,3 +1,5 @@
+import { formatDuration } from '@moonshot-ai/app-core/lib';
+
 export interface ChatTurnRetry {
   nextAttempt: number;
   maxAttempts: number;
@@ -9,10 +11,12 @@ export interface ChatTurnRetry {
 
 type Translate = (key: string, params?: Record<string, unknown>) => string;
 
-export function retryDelayLabel(retry: ChatTurnRetry, t: Translate): string | null {
+export function retryDelayLabel(retry: ChatTurnRetry, t: Translate, locale: string = 'en'): string | null {
   if (retry.delayMs === undefined) return null;
   if (retry.delayMs <= 0) return t('conversation.retrySending');
-  return t('conversation.retryDelaySeconds', { secs: Math.ceil(retry.delayMs / 1000) });
+  return t('conversation.retryDelaySeconds', {
+    duration: formatDuration(Math.ceil(retry.delayMs / 1000) * 1000, locale, { secondsDisplay: 'always' }),
+  });
 }
 
 function stripRetryPrefixes(text: string, statusCode?: number): string {
@@ -57,14 +61,18 @@ export function retryRawReason(retry: ChatTurnRetry): string {
   return detail || retry.errorName?.trim() || 'error';
 }
 
-export function retryTooltipText(retry: ChatTurnRetry, t: Translate): string {
+export function retryTooltipText(retry: ChatTurnRetry, t: Translate, locale: string = 'en'): string {
   const name = retry.errorName?.trim() || 'error';
   const header = retry.statusCode ? `${name} · HTTP ${retry.statusCode}` : name;
   const detail = cleanRetryErrorMessage(retry.errorMessage, retry.statusCode);
   const secs = Math.ceil(Math.max(0, retry.delayMs ?? 0) / 1000);
   const attempt =
     secs > 0
-      ? t('conversation.retryAttemptDetail', { n: retry.nextAttempt, max: retry.maxAttempts, secs })
+      ? t('conversation.retryAttemptDetail', {
+          n: retry.nextAttempt,
+          max: retry.maxAttempts,
+          duration: formatDuration(secs * 1000, locale, { secondsDisplay: 'always' }),
+        })
       : t('conversation.retrySending');
   return [header, detail, attempt].filter(Boolean).join('\n');
 }

@@ -290,6 +290,8 @@ class WireReplayFoldState {
     const turnId = readNumber(record, 'turnId');
     const reason = readTurnEndReason(record['reason']);
     if (turnId === undefined || reason === undefined) return;
+    const promptIds = record['promptIds'];
+    if (Array.isArray(promptIds) && promptIds.length === 0) return;
     const error = readErrorPayload(record['error']);
     const payload: TurnEndedReplayPayload =
       error === undefined

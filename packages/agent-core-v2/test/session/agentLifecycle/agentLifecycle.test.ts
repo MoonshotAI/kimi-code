@@ -470,9 +470,6 @@ describe('AgentLifecycleService', () => {
       addLoopHook: () => ({ dispose: () => {} }),
       addLoopImplementer: () => ({ dispose: () => {} }),
       stepTools: () => [],
-      hooks: {
-        onBeforeSubmitPrompt: { register: () => ({ dispose: () => {} }) },
-      },
       snapshot: () => ({
         state: loopActiveTurnId === undefined ? 'idle' : 'running',
         activeTurnId: loopActiveTurnId,
@@ -749,12 +746,12 @@ describe('AgentLifecycleService', () => {
     try {
       const removal = svc.remove(main);
       await entered;
-      bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.resumed', turnId: 1, step: 1 } }), main);
+      bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.resumed', trigger: 'continue', promptIds: [], turnId: 1, step: 1 } }), main);
       expect(seen).toEqual(['delivered']);
       releaseDrain();
       await removal;
       expect(() =>
-        bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.resumed', turnId: 2, step: 1 } }), main),
+        bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.resumed', trigger: 'continue', promptIds: [], turnId: 2, step: 1 } }), main),
       ).toThrow("Agent event 'core.loop.event' has no active lifecycle context");
       expect(unhandled).toEqual([]);
     } finally {
@@ -786,7 +783,7 @@ describe('AgentLifecycleService', () => {
 
   function publishDisposed(eventBus: ISessionEventBus, scope: IAgentScopeContext): void {
     eventBus.publish(
-      new CoreLoopEvent({ agentId: scope.agentId, event: { type: 'turn.resumed', turnId: 1, step: 1 } }),
+      new CoreLoopEvent({ agentId: scope.agentId, event: { type: 'turn.resumed', trigger: 'continue', promptIds: [], turnId: 1, step: 1 } }),
       scope.agentContext,
     );
   }

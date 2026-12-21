@@ -1032,7 +1032,7 @@ describe('BashTool', () => {
     expect(spill!.totalChars).toBe(fullOutput.length);
     expect(spill!.suffix).toContain(`task_id: ${taskId}`);
     expect(spill!.suffix).toContain('output_size_bytes:');
-    expect(spill!.suffix).toContain(`TaskOutput(task_id="${taskId}")`);
+    expect(spill!.suffix).not.toContain('TaskOutput');
   });
 
   it('leaves the result for generic pipeline spill when task-log persistence is unavailable', async () => {
@@ -1089,7 +1089,7 @@ describe('BashTool', () => {
     expect(result.spill?.suffix).toContain('Command failed with exit code: 1.');
   });
 
-  it('includes the TaskOutput hint in the spill suffix when output is persisted', async () => {
+  it('keeps foreground task metadata without advertising a released task', async () => {
     const fullOutput = 'short line\n'.repeat(6_000);
     const { runner } = createTestRunner(processWithOutput({ stdout: fullOutput }));
     const { service } = createTaskChannel();
@@ -1099,7 +1099,7 @@ describe('BashTool', () => {
 
     expect(result.spill?.outputPath).toContain('/tasks/');
     expect(result.spill?.suffix).toContain('task_id:');
-    expect(result.spill?.suffix).toContain('TaskOutput(task_id=');
+    expect(result.spill?.suffix).not.toContain('TaskOutput');
   });
 
   it('rejects empty-string commands at the schema layer', () => {

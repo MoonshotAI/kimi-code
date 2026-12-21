@@ -47,6 +47,7 @@ import {
 } from '@moonshot-ai/kimi-code-sdk/lite';
 
 import {
+  ERROR_STATUS_PREFIX,
   OAUTH_LOGIN_REQUIRED_CODE,
   OAUTH_LOGIN_REQUIRED_STARTUP_NOTICE,
   PROMPT_HOOK_BLOCKED_TURN_STOPPED_NOTICE,
@@ -153,6 +154,7 @@ export interface SessionEventHost {
   acknowledgePromptQueued?(promptId: string): void;
   acknowledgePromptSubmitted?(promptId: string): void;
   settlePromptBeforeTurn?(promptId: string): boolean;
+  withdrawBlockedPrompt?(promptId: string): void;
   notePromptTurnStarted?(promptId?: string): void;
   acknowledgeSteerDelivery?(input: unknown, promptIds?: readonly string[]): void;
   acknowledgeSteerTurnPrompt?(promptId: string | undefined, input: unknown, origin: unknown): void;
@@ -349,7 +351,7 @@ export class SessionEventHandler {
         this.handleTurnBegin(event);
         break;
       case 'turn.ended': this.handleTurnEnd(event, sendQueued); break;
-      case 'prompt.completed': this.handlePromptCompleted(event, sendQueued); break;
+      case 'prompt.completed': this.handlePromptCompleted(event); break;
       case 'turn.step.started': this.handleStepBegin(event); break;
       case 'turn.step.interrupted': this.handleStepInterrupted(event); break;
       case 'turn.step.completed': this.handleStepCompleted(event); break;
@@ -464,16 +466,24 @@ export class SessionEventHandler {
     this.host.streamingUI.settlePromptWithoutTurn(sendQueued);
   }
 
-  private handlePromptCompleted(
-    event: Extract<Event, { type: 'prompt.completed' }>,
-    sendQueued: (item: QueuedMessage) => void,
-  ): void {
+  private handlePromptCompleted(event: Extract<Event, { type: 'prompt.completed' }>): void {
     if (event.reason === 'blocked' || event.reason === 'failed') {
       this.host.releaseSteerDelivery?.(event.promptId);
     }
-    if (event.reason !== 'blocked') return;
-    this.host.programStatus?.failRequest('Turn blocked by a prompt hook');
-    this.host.streamingUI.finalizeTurn(sendQueued);
+  }
+
+  private settleUnrecordedPrompts(event: TurnEndedEvent): void {
+    const promptIds = event.promptIds;
+    for (const promptId of promptIds ?? []) this.host.withdrawBlockedPrompt?.(promptId);
+    if (event.reason === 'failed' && promptIds !== undefined && promptIds.length > 0) {
+      const message = event.error?.message ?? 'Prompt hook failed';
+      this.host.programStatus?.failRequest(message);
+      this.host.showStatus(`${ERROR_STATUS_PREFIX}${message}`, 'error');
+      return;
+    }
+    if (event.reason !== 'blocked' || promptIds?.length === 0) return;
+    this.host.programStatus?.failRequest(event.error?.message ?? 'Turn blocked by a prompt hook');
+    this.host.showStatus(PROMPT_HOOK_BLOCKED_TURN_STOPPED_NOTICE, 'error');
   }
 
   private handleTurnEnd(event: TurnEndedEvent, sendQueued: (item: QueuedMessage) => void): void {
@@ -488,9 +498,7 @@ export class SessionEventHandler {
     if (event.reason === 'failed' && event.error?.code === 'provider.filtered') {
       this.host.showStatus(PROVIDER_FILTERED_TURN_STOPPED_NOTICE, 'error');
     }
-    if (event.reason === 'blocked') {
-      this.host.showStatus(PROMPT_HOOK_BLOCKED_TURN_STOPPED_NOTICE, 'error');
-    }
+    this.settleUnrecordedPrompts(event);
     this.host.streamingUI.resetToolUi();
     this.host.streamingUI.finalizeTurn(sendQueued);
     this.host.handlePromptPredictionTurnEnded?.(event);

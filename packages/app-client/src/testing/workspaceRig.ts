@@ -5,7 +5,7 @@ import { createWorkspaceBoot } from '../client/boot';
 import { createSessionRoute } from '../client/sessionRoute';
 import { createSessionSelection } from '../client/sessionSelection';
 import { createSessionActions } from '../client/sessionActions';
-import { usePromptPipeline, type PromptPipelineDeps } from '../client/usePromptPipeline';
+import { createPromptPipeline, type PromptPipelineDeps } from '../client/usePromptPipeline';
 import { configureWorkspaceHooks } from '../lib/workspaceHooks';
 import { workspaceModeActions } from '../lib/workspaceModeActions';
 import { useGoalActions } from '../composables/useGoalActions';
@@ -47,7 +47,7 @@ export function createWorkspaceRig(deps: WorkspaceRigDeps) {
     beginNavigation: sessionSelection.beginNavigation,
     isCurrentNavigation: sessionSelection.isCurrentNavigation,
   });
-  const promptPipeline = usePromptPipeline({
+  const promptPipeline = createPromptPipeline({
     sideChat: deps.sideChat,
     modelProvider: deps.modelProvider,
     activity: deps.activity,

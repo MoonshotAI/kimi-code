@@ -12,7 +12,6 @@ import { Error2, ErrorCodes, toKimiErrorPayload, type KimiErrorPayload } from '#
 import {
   IAgentLoopService,
   isMaxStepsExceededError,
-  type Turn,
   type TurnResult,
 } from '#/agent/loop/loop';
 import { CoreLoopEvent, onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
@@ -58,38 +57,75 @@ export async function runAgentTurn(
   }
 
   const output = collectRunOutput(bus);
-  let launched: { readonly id: string; readonly turn: Turn };
+  let promptId: string | undefined;
+  let boundTurnId: number | undefined;
+  let sawOutputStep = false;
+  let endedWithoutOutput = false;
+  let readyNotified = false;
+  const bindTurn = (turnId: number): void => {
+    if (boundTurnId !== undefined) return;
+    boundTurnId = turnId;
+    output.bind(turnId);
+  };
+  const markReady = (): void => {
+    if (readyNotified) return;
+    readyNotified = true;
+    options.onReady?.();
+  };
+  const bindingSubscription = bus.subscribe(CoreLoopEvent, (envelope) => {
+    const event = envelope.event;
+    const id = promptId;
+    if (id === undefined) return;
+    if (event.type === 'turn.started') {
+      if (event.promptId === id || event.promptIds.includes(id)) bindTurn(event.turnId);
+      return;
+    }
+    if (event.type === 'message.appended' && (event.source === 'normal' || event.source === 'notify')) {
+      if (event.promptId === id) bindTurn(event.turnId);
+      return;
+    }
+    if (event.type === 'step.started' && boundTurnId !== undefined && event.turnId === boundTurnId) {
+      sawOutputStep = true;
+      markReady();
+      return;
+    }
+    if (event.type === 'turn.ended' && boundTurnId !== undefined && event.turnId === boundTurnId && !sawOutputStep) {
+      endedWithoutOutput = true;
+      return;
+    }
+    if (event.type === 'prompt.canceled' && event.canceled && event.promptId === id && !sawOutputStep) {
+      endedWithoutOutput = true;
+    }
+  });
   try {
-    const { id } = loop.submit({
+    promptId = loop.submit({
       role: 'user',
       content: [{ type: 'text', text: request.prompt }],
       attributes: { origin: AGENT_RUN_PROMPT_ORIGIN },
-    });
-    const turn = await loop.waitPrompt(id, 'launched');
-    if (turn === undefined) throw new Error2(ErrorCodes.INTERNAL, 'Agent turn could not be started');
-    launched = { id, turn };
+    }).id;
   } catch (error) {
+    bindingSubscription.dispose();
     output.dispose();
     throw error;
   }
-  const { id, turn } = launched;
-  output.bind(turn.id);
-
-  if (options.onReady !== undefined) {
-    void turn.ready.then(() => options.onReady?.()).catch(() => {});
-  }
+  const id = promptId;
 
   const completion = watchRunCompletion(target, options.signal, {
+    promptId: id,
     initialResult: () => loop.promptSnapshot(id)?.result,
+    endedWithoutOutput: () => endedWithoutOutput,
   }).finally(() => {
+    bindingSubscription.dispose();
     output.dispose();
   });
   void completion.catch(() => {});
-  return { agentId: target.id, turn, completion, partialOutput: () => output.text() };
+  return { agentId: target.id, completion, partialOutput: () => output.text() };
 }
 
 interface WatchRunCompletionOptions {
+  readonly promptId?: string;
   readonly initialResult?: () => TurnResult | undefined;
+  readonly endedWithoutOutput?: () => boolean;
   readonly retry?: () => Promise<TurnResult | undefined>;
 }
 
@@ -122,6 +158,19 @@ function watchRunCompletion(
       void evaluate();
     };
 
+    const rejectUnlaunchedPrompt = (): boolean => {
+      if (options.promptId === undefined) return false;
+      const snapshot = loop.promptSnapshot(options.promptId);
+      if (snapshot === undefined) return false;
+      const terminalWithoutLaunch =
+        snapshot.turnId === undefined &&
+        (snapshot.state === 'blocked' || snapshot.state === 'failed' || snapshot.state === 'cancelled');
+      if (snapshot.state !== 'blocked' && !terminalWithoutLaunch && options.endedWithoutOutput?.() !== true) return false;
+      dispose();
+      reject(new Error2(ErrorCodes.INTERNAL, 'Agent turn could not be started'));
+      return true;
+    };
+
     const evaluate = async (): Promise<void> => {
       if (disposed) return;
       try {
@@ -137,6 +186,7 @@ function watchRunCompletion(
           resolve(rejectedRun(reason));
           return;
         }
+        if (rejectUnlaunchedPrompt()) return;
         if (!retryFinished || hasPendingWork(loop, tasks)) return;
         const last = await loop.settled();
         if (disposed) return;
@@ -145,6 +195,7 @@ function watchRunCompletion(
           return;
         }
         if (hasPendingWork(loop, tasks)) return;
+        if (rejectUnlaunchedPrompt()) return;
         const first = options.initialResult?.() ?? retriedResult ?? last;
         const completion = summarizeRun(target, loop, first, last);
         dispose();
@@ -251,7 +302,8 @@ function classifyTurnResult(result: TurnResult): CompletedTurnResult {
         throw new Error2(ErrorCodes.AGENT_MAX_TOKENS_EXCEEDED, SUBAGENT_MAX_TOKENS_ERROR);
       }
       return result;
-    case 'failed': {
+    case 'failed':
+    case 'blocked': {
       const error = result.error;
       if (isProviderRateLimitError(error)) throw error;
       const payload = toKimiErrorPayload(error);

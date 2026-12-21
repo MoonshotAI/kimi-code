@@ -20,5 +20,5 @@ export type OpenAIResponsesRawChunk = Record<string, unknown>;
 export type OpenAIResponsesRawUsage = {
   input_tokens?: number;
   output_tokens?: number;
-  input_tokens_details?: { cached_tokens?: number } | null;
+  input_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number } | null;
 };

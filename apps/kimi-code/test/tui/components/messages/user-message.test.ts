@@ -18,6 +18,7 @@ import {
   userMessageLineHeights,
 } from '#/tui/components/messages/user-message';
 import { currentTheme, darkColors, lightColors } from '#/tui/theme';
+import { documentTheme } from '#/tui/theme/dom-color';
 import { formatPlaceholder, type ImageAttachment } from '#/tui/utils/image-attachment-store';
 
 import { kittyPlacements, pngHeader } from '../../../helpers/kitty-images';
@@ -314,6 +315,7 @@ describe('UserMessageComponent images', () => {
       },
     });
     screens.push(screen);
+    screen.document.theme = documentTheme(currentTheme.palette);
     screen.setLayoutRoot(root);
     screen.start();
     screen.renderNow();
@@ -350,6 +352,7 @@ describe('UserMessageComponent images', () => {
 
     currentTheme.setPalette(lightColors);
     message.invalidate();
+    screen.document.theme = documentTheme(currentTheme.palette);
     screen.renderNow();
     await terminal.flush();
     expect(screenTextStyle(terminal, '[image #1 (80×60)]').fg).toBe(lightColors.accent);

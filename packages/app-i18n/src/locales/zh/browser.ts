@@ -223,12 +223,6 @@ export default {
       timeLeft: '{progress}，还剩 {time}',
       paused: '已暂停 - {progress}',
     },
-    timeLeft: {
-      seconds: '{n} 秒',
-      minutes: '{n} 分钟',
-      hours: '{n} 小时',
-      days: '{n} 天',
-    },
     openDialog: {
       title: '打开文件',
       message: '要打开“{name}”吗？',

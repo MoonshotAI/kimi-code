@@ -52,9 +52,10 @@ import { HostProcessService } from '@moonshot-ai/agent-core-v2/os/backends/node-
 import { FakeEnvironment } from '@moonshot-ai/agent-core-v2/environment/fakeEnvironment';
 import { normalize, removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 
 import { type RunningServer, startServer } from '../src/start';
-import { projectPromptSnapshot, watchPromptSettlements } from '../src/routes/prompts';
+import { projectPromptSnapshot, waitForLegacyPromptStatus, watchPromptSettlements } from '../src/routes/prompts';
 import { ErrorCode } from '../src/protocol/error-codes';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 import { authHeaders } from './helpers/auth';
@@ -603,22 +604,19 @@ describe('server-v2 /api/v1 prompts', () => {
   });
 
   it.each([
-    ['blocked', async (ctx: { block: boolean }) => {
-      ctx.block = true;
-    }],
-    ['failed', async () => {
-      throw new Error('prompt hook crashed');
-    }],
-  ] as const)('reports an idle submission whose prompt gate ends it without a turn as %s', async (status, gate) => {
+    ['blocked', 'blocked'],
+    ['failed', 'prompt_hook_failed'],
+  ] as const)('reports an idle submission whose prompt gate ends it without a turn as %s', async (status, reason) => {
     const id = await createSession(home as string);
     await createMainAgent(id);
     const loop = getLiveSessionById(server!.core.accessor, id)!
       .accessor.get(IAgentLifecycleService)
       .handleOf('main')!
       .accessor.get(IAgentLoopService);
-    const hook = loop.hooks.onBeforeSubmitPrompt.register('prompts-test-gate', async (ctx, next) => {
-      await gate(ctx);
-      await next();
+    const hook = loop.addLoopHook({
+      id: 'prompts-test-gate',
+      point: 'turn.starting',
+      hook: () => ({ type: 'blocked' as const, cause: { by: 'prompt', reason } }),
     });
     try {
       const submitted = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
@@ -626,7 +624,112 @@ describe('server-v2 /api/v1 prompts', () => {
       });
       expect(submitted.body.code).toBe(0);
       expect(submitted.body.data.status).toBe(status);
+      expect('turn_id' in submitted.body.data).toBe(false);
+      expect('accepted_as' in submitted.body.data).toBe(false);
     } finally {
+      hook.dispose();
+    }
+  });
+
+  it('returns an immediate PUT receipt without turn_id or running/blocked status before prompt hooks finish', async () => {
+    const id = await createSession(home as string);
+    await createMainAgent(id);
+    const loop = getLiveSessionById(server!.core.accessor, id)!
+      .accessor.get(IAgentLifecycleService)
+      .handleOf('main')!
+      .accessor.get(IAgentLoopService);
+    let hookFinished = false;
+    let releaseHook!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseHook = resolve;
+    });
+    const hook = loop.addLoopHook({
+      id: 'prompts-test-put-immediate-ack',
+      point: 'turn.starting',
+      hook: async () => {
+        await gate;
+        hookFinished = true;
+      },
+    });
+    try {
+      const submitted = await call<{
+        prompt_id: string;
+        user_message_id: string;
+        status?: string;
+        accepted_as: string;
+        submitted: boolean;
+        turn_id?: string;
+      }>('PUT', `/api/v1/sessions/${id}/prompts/p_ut_immediate_ack`, {
+        content: [{ type: 'text', text: 'hello from put' }],
+      });
+      expect(submitted.body.code).toBe(0);
+      expect(submitted.body.data.prompt_id).toBe('p_ut_immediate_ack');
+      expect(submitted.body.data.user_message_id).toBe('p_ut_immediate_ack');
+      expect(submitted.body.data.accepted_as).toBe('turn');
+      expect(submitted.body.data.submitted).toBe(true);
+      expect(submitted.body.data.turn_id).toBeUndefined();
+      expect(submitted.body.data.status).not.toBe('running');
+      expect(submitted.body.data.status).not.toBe('blocked');
+      expect(hookFinished).toBe(false);
+    } finally {
+      releaseHook();
+      hook.dispose();
+    }
+  });
+
+  it.each([
+    { expectedStatus: 'running', blockReason: undefined },
+    { expectedStatus: 'blocked', blockReason: 'blocked' },
+    { expectedStatus: 'failed', blockReason: 'crashed' },
+  ] as const)('waits past 30s for a pre-launch hook before resolving legacy status $expectedStatus', async ({ expectedStatus, blockReason }) => {
+    const id = await createSession(home as string);
+    await createMainAgent(id);
+    const handle = getLiveSessionById(server!.core.accessor, id)!
+      .accessor.get(IAgentLifecycleService)
+      .handleOf('main')!;
+    const loop = handle.accessor.get(IAgentLoopService);
+    const events = handle.accessor.get(IEventBus);
+    let releaseHook!: () => void;
+    const gate = new Promise<void>((resolve) => { releaseHook = resolve; });
+    let hookStarted = false;
+    const hook = loop.addLoopHook({
+      id: 'prompts-test-legacy-slow-hook',
+      point: 'turn.starting',
+      hook: async () => {
+        hookStarted = true;
+        await gate;
+        if (blockReason === undefined) return undefined;
+        return { type: 'blocked' as const, cause: { by: 'prompt', reason: blockReason } };
+      },
+    });
+    const promptId = `p_legacy_slow_${expectedStatus}`;
+    try {
+      const submitted = loop.submit({
+        role: 'user',
+        content: [{ type: 'text', text: `slow hook ${expectedStatus}` }],
+        attributes: { promptId, origin: { kind: 'user' } },
+      });
+      expect(submitted).toBeDefined();
+
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const statusPromise = waitForLegacyPromptStatus(loop, events, promptId, 'turn');
+      let resolvedStatus: string | undefined;
+      void statusPromise.then((status) => { resolvedStatus = status; });
+
+      for (let attempt = 0; attempt < 50 && !hookStarted; attempt += 1) {
+        await vi.advanceTimersByTimeAsync(10);
+      }
+      expect(hookStarted).toBe(true);
+
+      await vi.advanceTimersByTimeAsync(35_000);
+      expect(resolvedStatus).toBeUndefined();
+      vi.useRealTimers();
+
+      releaseHook();
+      await expect(statusPromise).resolves.toBe(expectedStatus);
+    } finally {
+      vi.useRealTimers();
+      releaseHook();
       hook.dispose();
     }
   });
@@ -706,7 +809,7 @@ describe('server-v2 /api/v1 prompts', () => {
     expect(getLiveSessionById(server!.core.accessor, id)).not.toBe(handle);
   });
 
-  it.each([false, true])('answers an abort sent while the prompt is still being prepared at once and retracts the prompt (skills=%s)', async (withSkills) => {
+  it.each([false, true])('answers an abort sent while the prompt is still being prepared at once and never queues the prompt (skills=%s)', async (withSkills) => {
     const id = await createSession(home as string);
     await createMainAgent(id);
     const loop = getLiveSessionById(server!.core.accessor, id)!
@@ -736,8 +839,10 @@ describe('server-v2 /api/v1 prompts', () => {
       expect(aborted.body.data).toEqual({ aborted: true });
       releasePrepare();
 
-      expect((await submitted).body.code).toBe(0);
-      expect(loop.promptSnapshot('submission-early-stop')?.state).toBe('cancelled');
+      const settled = await submitted;
+      expect(settled.body.code).toBe(0);
+      expect(settled.body.data).toMatchObject({ prompt_id: 'submission-early-stop', status: 'queued' });
+      expect(loop.promptSnapshot('submission-early-stop')).toBeUndefined();
       expect(JSON.stringify(loop.history())).not.toContain('stopped while it is prepared');
     } finally {
       releasePrepare();
@@ -778,7 +883,7 @@ describe('server-v2 /api/v1 prompts', () => {
     }
   });
 
-  it('keeps a stop that arrives while a stale session reloads, and retracts the resubmitted prompt with a skill', async () => {
+  it('keeps a stop that arrives while a stale session reloads, and never queues the resubmitted prompt with a skill', async () => {
     const id = await createSession(home as string);
     await createMainAgent(id);
     const handle = getLiveSessionById(server!.core.accessor, id)!;
@@ -815,7 +920,7 @@ describe('server-v2 /api/v1 prompts', () => {
       const reloaded = getLiveSessionById(server!.core.accessor, id)!;
       expect(reloaded).not.toBe(handle);
       const loop = reloaded.accessor.get(IAgentLifecycleService).handleOf('main')!.accessor.get(IAgentLoopService);
-      expect(loop.promptSnapshot('submission-stale-stop')?.state).toBe('cancelled');
+      expect(loop.promptSnapshot('submission-stale-stop')).toBeUndefined();
       expect(JSON.stringify(loop.history())).not.toContain('stopped while the session reloads');
     } finally {
       releaseReload();
@@ -876,7 +981,7 @@ describe('server-v2 /api/v1 prompts', () => {
     });
     expect(submitted.body.code).toBe(0);
     const childLoop = lifecycle.handleOf(child.agentId)!.accessor.get(IAgentLoopService);
-    await childLoop.waitPrompt('side-question', 'settled');
+    await vi.waitFor(() => expect(['completed', 'failed']).toContain(childLoop.promptSnapshot('side-question')?.state));
     expect(childLoop.history().some((message) => JSON.stringify(message.content).includes('bundled side question'))).toBe(true);
 
     const meta = await session.accessor.get(ISessionMetadata).read();
@@ -965,7 +1070,9 @@ describe('server-v2 /api/v1 prompts', () => {
     const session = getLiveSessionById(server!.core.accessor, id)!;
     const agent = session.accessor.get(IAgentLifecycleService).handleOf('main')!;
     const loop = agent.accessor.get(IAgentLoopService);
-    await loop.waitPrompt('submission-2', 'launched');
+    await vi.waitFor(() => {
+      expect(typeof loop.promptSnapshot('submission-2')?.turnId).toBe('number');
+    });
     await agent.accessor.get(IEventDispatcher).flush();
     const turns = await call<{ turns: { items: { type: string }[] }[] }>('GET', `/api/v1/sessions/${id}/agents/main/turns`);
     expect(turns.body.data.turns.flatMap((turn) => turn.items).filter((item) => item.type === 'user_message')).toHaveLength(1);
@@ -1041,28 +1148,38 @@ describe('server-v2 /api/v1 prompts', () => {
   });
 
   it('cleans bundled staging through the settlement tracker', async () => {
-    const handlers: Array<(event: { type: string; promptId?: string; promptIds?: string[]; activePromptId?: string }) => void> = [];
+    const handlers: Array<(event: unknown) => void> = [];
     const events = {
-      subscribe(
-        handler: (event: { type: string; promptId?: string; promptIds?: string[]; activePromptId?: string }) => void,
-      ) {
+      subscribe(handler: (event: unknown) => void) {
         handlers.push(handler);
         return { dispose: vi.fn() };
       },
     };
+    const core = (event: LoopEmitted) => new CoreLoopEvent({ agentId: 'main', event });
+    const turnEnded = (turnId: number, promptIds: string[]): LoopEmitted => ({
+      type: 'turn.ended',
+      turnId,
+      promptIds,
+      outcome: { type: 'done' },
+    });
 
     const discard = vi.fn();
     const tracker = watchPromptSettlements(events as never);
     tracker.settle('msg_1', discard);
-    handlers[0]!({ type: 'prompt.completed', promptId: 'msg_other' });
-    handlers[0]!({ type: 'turn.started' });
+    handlers[0]!(core(turnEnded(0, ['msg_other'])));
+    handlers[0]!(core({ type: 'turn.started', turnId: 1, trigger: 'normal', promptId: 'msg_1', promptIds: ['msg_1'] }));
     expect(discard).not.toHaveBeenCalled();
-    handlers[0]!({ type: 'prompt.completed', promptId: 'msg_1' });
+    handlers[0]!(core(turnEnded(1, ['msg_1'])));
     expect(discard).toHaveBeenCalledTimes(1);
 
     const blockedDiscard = vi.fn();
     const blockedTracker = watchPromptSettlements(events as never);
-    handlers[1]!({ type: 'prompt.completed', promptId: 'msg_blocked' });
+    handlers[1]!(core({
+      type: 'turn.ended',
+      turnId: 2,
+      promptIds: ['msg_blocked'],
+      outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked' } },
+    }));
     blockedTracker.settle('msg_blocked', blockedDiscard);
     expect(blockedDiscard).toHaveBeenCalledTimes(1);
 
@@ -1071,22 +1188,42 @@ describe('server-v2 /api/v1 prompts', () => {
     steeredTracker.settle('msg_3', steered);
     handlers[2]!({ type: 'prompt.steered', promptIds: ['msg_3'], activePromptId: 'msg_parent' });
     expect(steered).not.toHaveBeenCalled();
-    handlers[2]!({ type: 'prompt.completed', promptId: 'msg_other' });
+    handlers[2]!(core(turnEnded(3, ['msg_other'])));
     expect(steered).not.toHaveBeenCalled();
-    handlers[2]!({ type: 'prompt.completed', promptId: 'msg_parent' });
+    handlers[2]!(core(turnEnded(4, ['msg_parent'])));
     expect(steered).toHaveBeenCalledTimes(1);
+
+    const injected = vi.fn();
+    const injectedTracker = watchPromptSettlements(events as never);
+    injectedTracker.settle('msg_6', injected);
+    handlers[3]!(core({
+      type: 'message.appended',
+      turnId: 5,
+      source: 'notify',
+      promptId: 'msg_6',
+      message: { role: 'user', content: [{ type: 'text', text: 'steer' }], attributes: { promptId: 'msg_6' } },
+    }));
+    expect(injected).not.toHaveBeenCalled();
+    handlers[3]!(core(turnEnded(5, ['msg_parent'])));
+    expect(injected).toHaveBeenCalledTimes(1);
 
     const aborted = vi.fn();
     const abortedTracker = watchPromptSettlements(events as never);
     abortedTracker.settle('msg_4', aborted);
-    handlers[3]!({ type: 'prompt.aborted', promptId: 'msg_4' });
+    handlers[4]!({ type: 'prompt.aborted', promptId: 'msg_4' });
     expect(aborted).toHaveBeenCalledTimes(1);
+
+    const canceled = vi.fn();
+    const canceledTracker = watchPromptSettlements(events as never);
+    canceledTracker.settle('msg_7', canceled);
+    handlers[5]!(core({ type: 'prompt.canceled', promptId: 'msg_7', canceled: true }));
+    expect(canceled).toHaveBeenCalledTimes(1);
 
     const rejected = vi.fn();
     const rejectedTracker = watchPromptSettlements(events as never);
     rejectedTracker.settle('msg_5', rejected);
     rejectedTracker.dispose();
-    handlers[4]!({ type: 'prompt.completed', promptId: 'msg_5' });
+    handlers[6]!(core(turnEnded(6, ['msg_5'])));
     expect(rejected).not.toHaveBeenCalled();
   });
 
@@ -2161,7 +2298,9 @@ describe('server-v2 /api/v1 prompts', () => {
       const session = getLiveSessionById(server!.core.accessor, id)!;
       const agent = session.accessor.get(IAgentLifecycleService).handleOf('main')!;
       const loop = agent.accessor.get(IAgentLoopService);
-      await loop.waitPrompt(promptId, 'settled');
+      await vi.waitFor(() => {
+        expect(['completed', 'failed', 'cancelled', 'blocked']).toContain(loop.promptSnapshot(promptId)?.state);
+      });
 
       const aborted = await call<{ aborted: boolean }>(
         'POST',

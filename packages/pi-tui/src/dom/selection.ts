@@ -16,9 +16,28 @@ import {
 } from "../utils.ts";
 import { AnsiComponentElement, renderedSymbol } from "./ansi-component-element.ts";
 import { CellAttr, type CellBuffer } from "./cell-buffer.ts";
-import { firstVisibleChild, forEachVisibleChild, MANY_CHILDREN, type TuiDocument } from "./document.ts";
-import { Box, type BoxStyle, type Element, EMPTY_RECT, layoutSymbol, type Rect, ScrollView } from "./element.ts";
-import { contentFrame, intersect, screenRect } from "./layout.ts";
+import { Dialog } from "./dialog.ts";
+import {
+	elementAt,
+	firstVisibleChild,
+	forEachVisibleChild,
+	MANY_CHILDREN,
+	placeChild,
+	type TuiDocument,
+	topLayerRects,
+} from "./document.ts";
+import {
+	Box,
+	type BoxStyle,
+	type Element,
+	EMPTY_RECT,
+	hasDisplacedChildren,
+	layoutSymbol,
+	overflows,
+	type Rect,
+	ScrollView,
+} from "./element.ts";
+import { childScreenRect, intersect } from "./layout.ts";
 import { scrollViewComponentOf } from "./legacy-bridge.ts";
 import { inDocumentFrame, type SelectableText, selectableText, TextBlock, textSweepSymbol } from "./text.ts";
 
@@ -51,6 +70,8 @@ export type ElementPoint = TextPoint | RowPoint | EdgePoint;
 interface Placed {
 	readonly rect: Rect;
 	readonly clip: Rect;
+	/** The part of the screen absolutely positioned descendants show in; see forEachVisibleChild. */
+	readonly bound: Rect;
 }
 
 interface RowSegment {
@@ -99,6 +120,11 @@ function rowsOf(rect: Rect, top: number, bottom: number): Rect {
 	return { x: rect.x, y, width: rect.width, height: Math.max(0, Math.min(rect.y + rect.height, bottom) - y) };
 }
 
+/** The placement, with what shows of it cut to the rows from `top` to `bottom`. */
+function rowsIn({ rect, clip, bound }: Placed, top: number, bottom: number): Placed {
+	return { rect, clip: rowsOf(clip, top, bottom), bound: rowsOf(bound, top, bottom) };
+}
+
 function selectableBy(value: BoxStyle["userSelect"], inherited: boolean): boolean {
 	return value === undefined ? inherited : value !== "none";
 }
@@ -115,10 +141,10 @@ function selectableWithin(element: Element | null): boolean {
 	return true;
 }
 
-/** Whether the element has a place in its parent's flow, which an element in the top layer does not. */
+/** Whether the parent placed the element, which it does not for a hidden one or one in the top layer. */
 function isPlaced(element: Element): boolean {
 	const node = element[layoutSymbol];
-	return node.rect !== EMPTY_RECT && node.inFlow;
+	return node.rect !== EMPTY_RECT && node.placedByParent;
 }
 
 function isContain(element: Element): element is Box {
@@ -139,30 +165,35 @@ function edgeToward(anchor: ElementPoint, box: Box): EdgePoint {
 	return edgeOf(anchor.scope, box, after);
 }
 
-function childRect(box: Box, rect: Rect, child: Rect): Rect {
+function childRect(box: Box, rect: Rect, child: Element): Rect {
 	const y = box instanceof ScrollView ? rect.y - box.scrollTop : rect.y;
-	return { x: rect.x + child.x, y: y + child.y, width: child.width, height: child.height };
+	return childScreenRect({ x: rect.x, y }, child[layoutSymbol]);
 }
 
+/**
+ * The box of the element and the part of it that shows, placed from the page, or from the element of the top layer it
+ * is in. Undefined when it is not laid out in the document whose root is `root`.
+ */
 function placementIn(root: Box, element: Element): Placed | undefined {
 	const chain: Element[] = [];
-	for (let at: Element | null = element; at !== root; at = at.parent) {
-		if (at === null) return undefined;
-		chain.push(at);
+	let base = element;
+	while (base !== root && !base[layoutSymbol].topLayer) {
+		if (base.parent === null) return undefined;
+		chain.push(base);
+		base = base.parent;
 	}
-	let rect = root[layoutSymbol].rect;
+	const rect = base[layoutSymbol].rect;
 	if (rect === EMPTY_RECT) return undefined;
-	let clip = rect;
-	let parent: Element = root;
+	const clip = base === root ? rect : intersect(rect, root[layoutSymbol].rect);
+	let placed: Placed = { rect, clip, bound: clip };
+	let parent: Element = base;
 	for (let index = chain.length - 1; index >= 0; index--) {
 		const child = chain[index]!;
 		if (!(parent instanceof Box) || !isPlaced(child)) return undefined;
-		const content = contentFrame(parent, rect, clip);
-		rect = screenRect(content, child[layoutSymbol].rect);
-		clip = intersect(content.clip, rect);
+		placed = placeChild(parent, placed.rect, placed.clip, placed.bound, child);
 		parent = child;
 	}
-	return { rect, clip };
+	return placed;
 }
 
 function pathTo(scope: Box, leaf: Element): number[] | undefined {
@@ -185,6 +216,20 @@ function treeOrder(a: Element, b: Element): number | undefined {
 		if (branch === undefined) continue;
 		const siblings = parent[layoutSymbol].children;
 		return siblings.indexOf(branch) - siblings.indexOf(child);
+	}
+	return undefined;
+}
+
+/**
+ * The dialog a press at the cell selects in. Null where a press selects nothing: over another element of the top layer,
+ * or on the backdrop of a modal dialog. Undefined for the page.
+ */
+function dialogAt(document: TuiDocument, x: number, y: number): Dialog | null | undefined {
+	const layers = topLayerRects(document);
+	for (let index = layers.length - 1; index >= 0; index--) {
+		const { element, rect, modal } = layers[index]!;
+		if (contains(rect, x, y)) return element instanceof Dialog ? element : null;
+		if (modal) return null;
 	}
 	return undefined;
 }
@@ -368,62 +413,47 @@ function leafEnd({ element, rect, clip, selectable }: VisibleLeaf, scope: Box): 
 
 function someVisibleLeaf(
 	box: Box,
-	rect: Rect,
-	clip: Rect,
+	{ rect, clip, bound }: Placed,
 	selectable: boolean,
 	visit: (leaf: VisibleLeaf) => boolean,
 ): boolean {
-	if (clip.height === 0) return false;
+	if (clip.height === 0 && (bound.height === 0 || !overflows(box))) return false;
 	const inner = childSelectable(box, selectable);
 	let found = false;
 	forEachVisibleChild(
 		box,
 		rect,
 		clip,
-		(element, childScreen, childClip) => {
-			if (found) return;
+		bound,
+		(element, childScreen, childClip, childBound) => {
+			if (found || !isPlaced(element)) return;
 			found =
 				element instanceof Box && !isContain(element)
-					? someVisibleLeaf(element, childScreen, childClip, inner, visit)
-					: visit({ element, rect: childScreen, clip: childClip, selectable: inner });
+					? someVisibleLeaf(element, { rect: childScreen, clip: childClip, bound: childBound }, inner, visit)
+					: !isEmpty(childClip) && visit({ element, rect: childScreen, clip: childClip, selectable: inner });
 		},
 		undefined,
 	);
 	return found;
 }
 
-function childAt(box: Box, rect: Rect, clip: Rect, x: number, y: number): (Placed & { element: Element }) | undefined {
-	const { children, style } = box[layoutSymbol];
-	const content = contentFrame(box, rect, clip);
-	if (!contains(content.clip, x, y)) return undefined;
-	const column = style.flexDirection !== "row";
-	const top = y - content.y;
-	const from = column && children.length >= MANY_CHILDREN ? firstVisibleChild(children, top) : 0;
-	for (let index = from; index < children.length; index++) {
-		const child = children[index]!;
-		if (!isPlaced(child)) continue;
-		const placed = child[layoutSymbol].rect;
-		if (column && placed.y > top) break;
-		const childScreen = screenRect(content, placed);
-		const childClip = intersect(content.clip, childScreen);
-		if (contains(childClip, x, y)) return { element: child, rect: childScreen, clip: childClip };
-	}
-	return undefined;
+function isEmpty(rect: Rect): boolean {
+	return rect.width === 0 || rect.height === 0;
 }
 
-function hitTest(scope: Box, rect: Rect, clip: Rect, x: number, y: number, selectable: boolean): Hit {
-	let element: Element = scope;
-	let placed: Placed = { rect, clip };
-	let inherited = selectable;
-	while (element instanceof Box) {
-		const child = childAt(element, placed.rect, placed.clip, x, y);
-		if (!child) break;
-		inherited = childSelectable(element, inherited);
-		element = child.element;
-		placed = child;
-		if (isContain(element)) break;
+/** The deepest element at the cell in the scope, without going into a box set to contain. */
+function hitTest(scope: Box, { rect, clip, bound }: Placed, x: number, y: number, selectable: boolean): Hit {
+	const hit = elementAt(scope, rect, clip, bound, x, y, isContain) ?? { element: scope, rect, clip, bound };
+	return { ...hit, selectable: selectableIn(scope, hit.element, selectable) };
+}
+
+/** Whether the parent of an element in the scope lets its children be selected, when the scope's parent does or not. */
+function selectableIn(scope: Box, element: Element, selectable: boolean): boolean {
+	for (let at = element === scope ? null : element.parent; at; at = at === scope ? null : at.parent) {
+		const value = at[layoutSymbol].style.userSelect;
+		if (value !== undefined) return value !== "none";
 	}
-	return { element, rect: placed.rect, clip: placed.clip, selectable: inherited };
+	return selectable;
 }
 
 function graphemeAt(text: SelectableText, rect: Rect, x: number, y: number): number | undefined {
@@ -468,18 +498,19 @@ function blankRows(box: Box, rect: Rect, top: number, bottom: number): number {
 
 function markShownRows(box: Box, rect: Rect, top: number, bottom: number, shown: Uint8Array): void {
 	const { children, style } = box[layoutSymbol];
-	const column = style.flexDirection !== "row";
+	// The children of a column go down in order, which the lookup and the early stop rely on, while none is displaced.
+	const column = style.flexDirection !== "row" && !hasDisplacedChildren(box);
 	const originY = box instanceof ScrollView ? rect.y - box.scrollTop : rect.y;
 	const from = column && children.length >= MANY_CHILDREN ? firstVisibleChild(children, top - originY) : 0;
 	for (let index = from; index < children.length; index++) {
 		const child = children[index]!;
 		if (!isPlaced(child)) continue;
-		const placed = childRect(box, rect, child[layoutSymbol].rect);
-		if (placed.y >= bottom) {
-			if (column) break;
+		const placed = childRect(box, rect, child);
+		if (placed.y >= bottom || placed.y + placed.height <= top) {
+			if (overflows(child)) markShownRows(child as Box, placed, top, bottom, shown);
+			else if (column && placed.y >= bottom) break;
 			continue;
 		}
-		if (placed.y + placed.height <= top) continue;
 		if (child instanceof Box) {
 			markShownRows(child, placed, top, bottom, shown);
 			continue;
@@ -594,7 +625,7 @@ class TextCollector {
 		for (let index = first; index <= last; index++) {
 			const child = children[index]!;
 			if (!isPlaced(child)) continue;
-			const screen = childRect(box, rect, child[layoutSymbol].rect);
+			const screen = childRect(box, rect, child);
 			const childOnStart = onStart && index === first && depth < startCutDepth;
 			const childOnEnd = onEnd && index === last && depth < endCutDepth;
 			if (child instanceof Box) this.visit(child, screen, depth + 1, childOnStart, childOnEnd, inner);
@@ -686,18 +717,25 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 		this.cells = cells;
 	}
 
+	/**
+	 * Where a press at the cell starts a selection. One in a dialog selects in the dialog, as in a box set to contain;
+	 * one on the backdrop of a modal dialog, over another element of the top layer or over an overlay starts none.
+	 */
 	pressAt(x: number, y: number, overOverlay: boolean): ElementPoint | undefined {
-		const { root } = this.document;
-		const rect = root[layoutSymbol].rect;
-		if (overOverlay || rect.width === 0 || rect.height === 0) return undefined;
-		const column = clamp(x, rect.x, rect.x + rect.width - 1);
-		const row = clamp(y, rect.y, rect.y + rect.height - 1);
+		const dialog = dialogAt(this.document, x, y);
+		if (dialog === null || (dialog === undefined && overOverlay)) return undefined;
+		const base = dialog ?? this.document.root;
+		const placed = placementIn(this.document.root, base);
+		if (!placed || placed.clip.width === 0 || placed.clip.height === 0) return undefined;
+		const { clip } = placed;
+		const column = clamp(x, clip.x, clip.x + clip.width - 1);
+		const row = clamp(y, clip.y, clip.y + clip.height - 1);
 		return this.inFrame(() => {
-			let scope = root;
-			let hit = hitTest(root, rect, rect, column, row, true);
+			let scope: Box = base;
+			let hit = hitTest(scope, placed, column, row, selectableWithin(scope.parent));
 			while (hit.element !== scope && isContain(hit.element)) {
 				scope = hit.element;
-				hit = hitTest(scope, hit.rect, hit.clip, column, row, hit.selectable);
+				hit = hitTest(scope, hit, column, row, hit.selectable);
 			}
 			if (!startsSelection(hit, column, row)) return undefined;
 			let point = this.pointIn(scope, column, row, undefined);
@@ -715,7 +753,14 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 	scrollViewOf(point: ElementPoint): ScrollViewComponent | undefined {
 		for (let at = elementOf(point).parent; at; at = at.parent) {
 			if (at instanceof ScrollView) return scrollViewComponentOf(at);
+			if (at[layoutSymbol].topLayer) return undefined;
 		}
+		return undefined;
+	}
+
+	/** The element of the top layer the selection is in, which paints over it; undefined for a selection on the page. */
+	layerOf({ start }: SelectionRange<ElementPoint>): Element | undefined {
+		for (let at: Element | null = start.scope; at; at = at.parent) if (at[layoutSymbol].topLayer) return at;
 		return undefined;
 	}
 
@@ -772,14 +817,17 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 
 	linkAt(x: number, y: number): string | undefined {
 		const cells = this.cells();
-		if (!cells) return undefined;
+		if (!cells || dialogAt(this.document, x, y) === null) return undefined;
 		const link = cells.links[clamp(y, 0, cells.height - 1) * cells.width + clamp(x, 0, cells.width - 1)];
 		return link ? parseOsc8Hyperlink(link)?.url : undefined;
 	}
 
 	isAttached(point: ElementPoint): boolean {
 		const element = elementOf(point);
-		return element.isConnected && pathTo(point.scope, element) !== undefined;
+		if (!element.isConnected || pathTo(point.scope, element) === undefined) return false;
+		// A selection in a dialog ends when the dialog closes, also when the dialog stays in the document to open again.
+		for (let at: Element | null = point.scope; at; at = at.parent) if (at instanceof Dialog && !at.open) return false;
+		return true;
 	}
 
 	beforeEffects(points: readonly ElementPoint[]): void {
@@ -815,6 +863,7 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 			box: Box,
 			rect: Rect,
 			clip: Rect,
+			bound: Rect,
 			depth: number,
 			onStart: boolean,
 			onEnd: boolean,
@@ -827,12 +876,13 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 				box,
 				rect,
 				clip,
-				(child, childScreen, childClip, _state, index) => {
-					if (index < first || index > last) return;
+				bound,
+				(child, childScreen, childClip, childBound, _state, index) => {
+					if (index < first || index > last || !isPlaced(child)) return;
 					const childOnStart = onStart && index === first && depth < startCutDepth;
 					const childOnEnd = onEnd && index === last && depth < endCutDepth;
 					if (child instanceof Box) {
-						visit(child, childScreen, childClip, depth + 1, childOnStart, childOnEnd, inner);
+						visit(child, childScreen, childClip, childBound, depth + 1, childOnStart, childOnEnd, inner);
 					} else if (child instanceof TextBlock) {
 						const text = selectableText(child, inner);
 						const from = childOnStart && start.kind === "text" ? start.offset : 0;
@@ -847,7 +897,9 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 				undefined,
 			);
 		};
-		this.inFrame(() => visit(scope, placed.rect, placed.clip, 0, true, true, selectableWithin(scope.parent)));
+		this.inFrame(() =>
+			visit(scope, placed.rect, placed.clip, placed.bound, 0, true, true, selectableWithin(scope.parent)),
+		);
 	}
 
 	private inFrame<T>(read: () => T): T {
@@ -857,11 +909,11 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 	private pointIn(scope: Box, x: number, y: number, anchor: ElementPoint | undefined): ElementPoint | undefined {
 		const placed = placementIn(this.document.root, scope);
 		if (!placed || placed.clip.width === 0 || placed.clip.height === 0) return undefined;
-		const { rect, clip } = placed;
+		const { clip } = placed;
 		const column = clamp(x, clip.x, clip.x + clip.width - 1);
 		const row = clamp(y, clip.y, clip.y + clip.height - 1);
 		const selectable = selectableWithin(scope.parent);
-		const hit = hitTest(scope, rect, clip, column, row, selectable);
+		const hit = hitTest(scope, placed, column, row, selectable);
 		const { element } = hit;
 		if (anchor && element !== scope && isContain(element)) return edgeToward(anchor, element);
 		if (element instanceof AnsiComponentElement && selectableBy(element[layoutSymbol].style.userSelect, hit.selectable)) {
@@ -877,9 +929,9 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 		return this.nearestOnRow(scope, placed, column, row) ?? this.nearestOffRow(scope, placed, row);
 	}
 
-	private nearestOnRow(scope: Box, { rect, clip }: Placed, column: number, row: number): ElementPoint | undefined {
+	private nearestOnRow(scope: Box, placed: Placed, column: number, row: number): ElementPoint | undefined {
 		const segments: RowSegment[] = [];
-		someVisibleLeaf(scope, rect, rowsOf(clip, row, row + 1), selectableWithin(scope.parent), (leaf) => {
+		someVisibleLeaf(scope, rowsIn(placed, row, row + 1), selectableWithin(scope.parent), (leaf) => {
 			const segment = segmentOf(leaf, row, scope);
 			if (segment) segments.push(segment);
 			return false;
@@ -889,15 +941,16 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 		return segments.find((segment) => segment.right > column)?.start ?? segments.at(-1)!.end;
 	}
 
-	private nearestOffRow(scope: Box, { rect, clip }: Placed, row: number): ElementPoint | undefined {
+	private nearestOffRow(scope: Box, placed: Placed, row: number): ElementPoint | undefined {
 		const selectable = selectableWithin(scope.parent);
+		const { clip } = placed;
 		let point: ElementPoint | undefined;
-		someVisibleLeaf(scope, rect, rowsOf(clip, row + 1, clip.y + clip.height), selectable, (leaf) => {
+		someVisibleLeaf(scope, rowsIn(placed, row + 1, clip.y + clip.height), selectable, (leaf) => {
 			point = leafStart(leaf, scope);
 			return point !== undefined;
 		});
 		if (point) return point;
-		someVisibleLeaf(scope, rect, rowsOf(clip, clip.y, row), selectable, (leaf) => {
+		someVisibleLeaf(scope, rowsIn(placed, clip.y, row), selectable, (leaf) => {
 			point = leafEnd(leaf, scope) ?? point;
 			return false;
 		});

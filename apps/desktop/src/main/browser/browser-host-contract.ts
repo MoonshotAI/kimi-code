@@ -41,6 +41,7 @@ export interface HostBrowserSubagent {
 export interface HostBrowserRunRequest {
   readonly sessionId: string;
   readonly args: unknown;
+  readonly mainTurnNumber?: number;
   readonly run?: HostBrowserRun;
   readonly signal: AbortSignal;
   readonly imageMaxEdgePx: number;

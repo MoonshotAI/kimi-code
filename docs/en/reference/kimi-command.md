@@ -305,6 +305,12 @@ kimi doctor config
 kimi doctor tui ./tui.toml
 ```
 
+For [global npm installs on macOS and Linux](../guides/getting-started.md#check-the-npm-command), `kimi doctor path` checks the executable files on `PATH` in order without writing. It returns `0` if the first `kimi` points to this installation and `1` otherwise.
+
+The recovery command in Getting Started passes the Bash or Zsh lookup results for `kimi` and `kimi-legacy` to `doctor path --fix`. It saves one standard user-wide Python launcher as `kimi-legacy` only if the shell and PATH agree, this global installation is next and the backup name is free. It checks both names again after switching. Conflicts leave existing files in place.
+
+On macOS and Linux, `kimi upgrade` and background npm updates check the destination before installing and verify the version and command afterward. Neither moves Python launchers.
+
 ### `kimi export`
 
 Package a session into a ZIP file for sharing, archiving, or submitting bug reports.

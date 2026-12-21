@@ -61,12 +61,15 @@ export class ToolResultTruncationService implements IAgentToolResultTruncationSe
         : sliceOnCodePointBoundary(rawText, DEFAULT_TOOL_RESULT_MAX_RETAINED_CHARS);
     const shaped = shapeOutput(result.output, TOOL_RESULT_MAX_LINE_CHARS);
     const totalChars = spill?.totalChars ?? rawText.length;
-    const suffix = spill?.suffix ?? '';
 
     const saved =
       spill?.outputPath !== undefined
         ? { outputPath: spill.outputPath, preservedChars: totalChars }
         : await this.saveToolResult(input.toolName, input.toolCallId, retainedText);
+    const keepInline = saved !== undefined && shaped.textChars <= DEFAULT_TOOL_RESULT_MAX_CHARS;
+    const suffix = spill?.suffix ?? '';
+    const remaining = keepInline ? dropInlineSuffixLines(suffix, persistableToolResultText(shaped.output)) : suffix;
+    const footer = [spill?.separateNotice, remaining].filter(Boolean).join('\n');
     if (saved === undefined) {
       const fallback = renderUnpersistedToolResult(
         input.toolName,
@@ -74,13 +77,12 @@ export class ToolResultTruncationService implements IAgentToolResultTruncationSe
         retainedText,
         totalChars,
         DEFAULT_TOOL_RESULT_MAX_CHARS,
-        suffix,
+        footer,
       );
       return { ...rest, output: mergeSpillPointer(shaped.output, fallback), truncated: true } as T;
     }
 
-    if (shaped.textChars <= DEFAULT_TOOL_RESULT_MAX_CHARS) {
-      const inlineSuffix = dropInlineSuffixLines(suffix, persistableToolResultText(shaped.output));
+    if (keepInline) {
       return {
         ...rest,
         output: appendToToolResultOutput(
@@ -89,7 +91,7 @@ export class ToolResultTruncationService implements IAgentToolResultTruncationSe
             saved.outputPath,
             saved.preservedChars,
             totalChars,
-            inlineSuffix,
+            footer,
             shaped.hasMedia,
           ),
         ),
@@ -104,7 +106,7 @@ export class ToolResultTruncationService implements IAgentToolResultTruncationSe
       saved.preservedChars,
       totalChars,
       DEFAULT_TOOL_RESULT_MAX_CHARS,
-      suffix,
+      footer,
       shaped.hasMedia,
     );
     return {
