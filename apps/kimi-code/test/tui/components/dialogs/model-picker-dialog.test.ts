@@ -295,10 +295,13 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
     const warningRow = dialogRows.find((r) => r.includes('Short cache warning'))!;
     expect(warningRow.indexOf('Short cache warning')).toBe(leftRail);
 
-    const searchRow = dialogRows.find((r) => r.includes('Search models'))!;
+    const searchRowOffset = dialogRows.findIndex((r) => r.includes('Search models'));
+    const searchRowY = box.top + searchRowOffset;
+    const searchRow = dialogRows[searchRowOffset]!;
     expect(searchRow.indexOf('Search models')).toBe(leftRail);
     const countMatch = /\d+ models/.exec(searchRow)!;
     expect(countMatch.index + countMatch[0].length - 1).toBe(rightRail);
+    expect(vt.getCursorPosition()).toEqual({ x: box.left + leftRail, y: searchRowY });
 
     const tabRow = dialogRows.find((r) => r.includes(' All ') && r.includes('Kimi Code'))!;
     expect(tabRow.indexOf(' All ')).toBe(leftRail);
@@ -332,10 +335,33 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
     const activeSearchRow = searchedRows.find((r) => r.includes(' clear '))!;
     expect(activeSearchRow.indexOf('gpt')).toBe(leftRail);
     expect(activeSearchRow.indexOf('clear') + 'clear'.length - 1).toBe(rightRail);
+    expect(vt.getCursorPosition()).toEqual({ x: box.left + leftRail + 3, y: searchRowY });
 
     vt.sendInput(ESC);
     const cleared = await settle(vt, (s) => s.some((r) => r.includes('Search models')));
     expect(cleared.some((r) => r.includes('Select a model'))).toBe(true);
+    expect(vt.getCursorPosition()).toEqual({ x: box.left + leftRail, y: searchRowY });
+
+    vt.sendInput('你好模型');
+    await settle(vt, (s) => s.some((r) => r.includes('你好模型')));
+    expect(vt.getCursorPosition()).toEqual({ x: box.left + leftRail + 8, y: searchRowY });
+
+    vt.sendInput(BACKSPACE);
+    await settle(vt, (s) => s.some((r) => r.includes('你好模') && !r.includes('你好模型')));
+    expect(vt.getCursorPosition()).toEqual({ x: box.left + leftRail + 6, y: searchRowY });
+
+    vt.sendInput('x'.repeat(80));
+    const longSearched = await settle(vt, (s) => s.some((r) => r.includes('xxxxx')));
+    const longRow = longSearched[searchRowY]!.slice(box.left, box.left + box.width);
+    const countIdx = longRow.indexOf('0 / ');
+    const overflowCursor = vt.getCursorPosition();
+    expect(overflowCursor.y).toBe(searchRowY);
+    expect(overflowCursor.x).toBeGreaterThan(box.left + leftRail);
+    expect(overflowCursor.x).toBeLessThan(box.left + countIdx);
+
+    vt.sendInput(ESC);
+    await settle(vt, (s) => s.some((r) => r.includes('Search models')));
+    expect(vt.getCursorPosition()).toEqual({ x: box.left + leftRail, y: searchRowY });
 
     vt.sendInput('\t');
     const singleTab = await settle(vt, (s) => {
@@ -349,6 +375,7 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
     dialog.close();
     await settle(vt, (s) => !s.some((r) => r.includes('Apply ↵')));
     expect(state.ui.getFocusedComponent()).toBe(state.editor);
+    expect(vt.getCursorPosition().y).toBeGreaterThan(box.bottom);
     expect(state.editor.getText()).toBe('keep editor draft');
     expect(state.activeDialog).toBeNull();
     state.ui.stop();

@@ -3,7 +3,7 @@ import type { TerminalColors } from "../terminal-colors.ts";
 import { isImageLine } from "../terminal-image.ts";
 import { SEGMENT_RESET } from "../tui.ts";
 import { sliceWithWidth, visibleWidth } from "../utils.ts";
-import { type ParsedLine, serializeCells, shownWidth } from "./ansi-line.ts";
+import { parseAnsiLine, type ParsedLine, serializeCells, shownWidth } from "./ansi-line.ts";
 import { AnsiComponentElement, renderedSymbol } from "./ansi-component-element.ts";
 import {
 	CellBuffer,
@@ -60,6 +60,7 @@ interface Frame {
 	readonly buffer: CellBuffer;
 	cursor: CursorPosition | null;
 	images: ImagePlacement[];
+	readonly topLayer?: boolean;
 }
 
 interface ComponentLine {
@@ -145,7 +146,7 @@ export function paintTopLayer(
 	layers: FrameLayer[],
 	paintOver?: (element: Element) => void,
 ): CursorPosition | null {
-	const frame: Frame = { buffer, cursor: null, images: [] };
+	const frame: Frame = { buffer, cursor: null, images: [], topLayer: true };
 	buffer.colors = document[cellColorsSymbol];
 	const viewport = { x: 0, y: 0, width: buffer.width, height: buffer.height };
 	inDocumentFrame(document[textSweepSymbol], () => {
@@ -301,6 +302,14 @@ function paintElement(element: Element, rect: Rect, clip: Rect, bound: Rect, fra
 			paintScrollbars(element, rect, clip, buffer, element[scrollMetricsSymbol].dragged);
 		}
 		if (covered) fadeOver(buffer, covered, Math.max(0, opacity));
+	} else if (shows && frame.topLayer && element instanceof AnsiComponentElement) {
+		const context = paintContext(rect, clip, frame);
+		const { lines, lineOffset } = element[renderedSymbol];
+		for (let y = 0; y < context.height && lineOffset + y < lines.length; y++) {
+			const cells = parseAnsiLine(lines[lineOffset + y]!, context.width);
+			if (cells.width > 0) context.writeLine(cells, 0, y);
+			if (cells.cursorColumn !== null) context.setHardwareCursor(cells.cursorColumn, y);
+		}
 	} else if (shows) {
 		canvasHooksOf(element)?.paint(paintContext(rect, clip, frame));
 	}

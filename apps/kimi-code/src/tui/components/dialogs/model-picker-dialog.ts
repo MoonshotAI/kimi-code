@@ -4,15 +4,18 @@ import {
 } from '@moonshot-ai/kimi-code-sdk/lite';
 import {
   colorToHex,
+  CURSOR_MARKER,
   fuzzyFilter,
   Key,
   matchesKey,
   parseColor,
+  visibleWidth,
   type Component,
   type Focusable,
   type TuiDomScreen,
 } from '@moonshot-ai/pi-tui';
 import {
+  AnsiComponentElement,
   Box,
   Dialog,
   ScrollView,
@@ -174,6 +177,21 @@ function spacerRow(height = 1): Box {
   const row = new Box();
   Object.assign(row.style, { height, flexShrink: 0, userSelect: 'none' });
   return row;
+}
+
+function tailFittingWidth(text: string, maxCols: number): string {
+  if (maxCols <= 0) return '';
+  if (visibleWidth(text) <= maxCols) return text;
+  const segments = Array.from(GRAPHEME_SEGMENTER.segment(text), (entry) => entry.segment);
+  let width = 0;
+  let start = segments.length;
+  while (start > 0) {
+    const segWidth = visibleWidth(segments[start - 1]!);
+    if (width + segWidth > maxCols) break;
+    width += segWidth;
+    start--;
+  }
+  return segments.slice(start).join('');
 }
 
 function primaryForeground(host: TuiDomScreen): StyleColor {
@@ -1034,7 +1052,9 @@ export class ModelPickerDialog implements Component, Focusable {
   private readonly warningText: TextBlock;
   private readonly afterTitleSpacer = spacerRow(1);
   private readonly searchRow = new Box();
+  private readonly searchInputWrap = new Box();
   private readonly searchInputLine: TextBlock;
+  private readonly searchCursorAnchor: AnsiComponentElement;
   private readonly searchCountText: TextBlock;
   private readonly clearBtn: TextBlock;
   private readonly searchTabSpacer = spacerRow(1);
@@ -1167,12 +1187,34 @@ export class ModelPickerDialog implements Component, Focusable {
       flexShrink: 0,
       userSelect: 'none',
     });
+    Object.assign(this.searchInputWrap.style, {
+      flexDirection: 'row',
+      flexGrow: 1,
+      flexShrink: 1,
+      minWidth: 0,
+      height: 1,
+      position: 'relative',
+      userSelect: 'none',
+    });
     this.searchInputLine = singleLine('', {
       flexGrow: 1,
       flexShrink: 1,
       minWidth: 0,
       userSelect: 'none',
     });
+    this.searchCursorAnchor = new AnsiComponentElement({
+      render: () => [this.focused ? CURSOR_MARKER : ''],
+      invalidate: () => {},
+    });
+    Object.assign(this.searchCursorAnchor.style, {
+      position: 'absolute',
+      top: 0,
+      left: 0,
+      width: 1,
+      height: 1,
+      userSelect: 'none',
+    });
+    this.searchInputWrap.append(this.searchInputLine, this.searchCursorAnchor);
     this.searchCountText = singleLine('', {
       color: TEXT_MUTED_UI,
       flexShrink: 0,
@@ -1196,7 +1238,7 @@ export class ModelPickerDialog implements Component, Focusable {
               : TEXT_SECONDARY;
       },
     });
-    this.searchRow.append(this.searchInputLine, this.searchCountText, this.clearBtn);
+    this.searchRow.append(this.searchInputWrap, this.searchCountText, this.clearBtn);
 
     this.tabBar = new ProviderTabBar(host, (tabKey) => this.switchTab(tabKey));
     const showTabs = this.providerCount > 1;
@@ -1583,20 +1625,38 @@ export class ModelPickerDialog implements Component, Focusable {
     const selectedItem = choices[this.selectedIndex];
     const activeEffort = selectedItem !== undefined ? this.effectiveEffort(selectedItem) : 'off';
 
+    const showHwCursor = this.host.getShowHardwareCursor();
     if (this.query.length > 0) {
       this.searchRow.style.paddingRight = 2;
-      this.searchInputLine.replaceChildren(
-        span(this.query, { color: themeColor('textStrong'), userSelect: 'none' }),
-        span(' ', { inverse: true, color: themeColor('text'), userSelect: 'none' }),
-      );
-      this.searchCountText.textContent = `${String(choices.length)} / ${String(scopeTotal)} `;
+      const countLabel = `${String(choices.length)} / ${String(scopeTotal)} `;
+      this.searchCountText.textContent = countLabel;
       this.clearBtn.hidden = false;
+      const inputBudget = Math.max(1, dialogWidth - 2 - 3 - 2 - visibleWidth(countLabel) - 7);
+      const shownQuery = tailFittingWidth(this.query, Math.max(0, inputBudget - 1));
+      this.searchCursorAnchor.style.left = visibleWidth(shownQuery);
+      if (showHwCursor) {
+        this.searchInputLine.replaceChildren(
+          span(shownQuery, { color: themeColor('textStrong'), userSelect: 'none' }),
+        );
+      } else {
+        this.searchInputLine.replaceChildren(
+          span(shownQuery, { color: themeColor('textStrong'), userSelect: 'none' }),
+          span(' ', { inverse: true, color: themeColor('text'), userSelect: 'none' }),
+        );
+      }
     } else {
       this.searchRow.style.paddingRight = 3;
-      this.searchInputLine.replaceChildren(
-        span('S', { inverse: true, color: themeColor('text'), userSelect: 'none' }),
-        span('earch models', { color: TEXT_MUTED_UI, userSelect: 'none' }),
-      );
+      this.searchCursorAnchor.style.left = 0;
+      if (showHwCursor) {
+        this.searchInputLine.replaceChildren(
+          span('Search models', { color: TEXT_MUTED_UI, userSelect: 'none' }),
+        );
+      } else {
+        this.searchInputLine.replaceChildren(
+          span('S', { inverse: true, color: themeColor('text'), userSelect: 'none' }),
+          span('earch models', { color: TEXT_MUTED_UI, userSelect: 'none' }),
+        );
+      }
       this.searchCountText.textContent = `${String(choices.length)} ${choices.length === 1 ? 'model' : 'models'}`;
       this.clearBtn.hidden = true;
     }
