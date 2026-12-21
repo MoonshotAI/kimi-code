@@ -514,6 +514,7 @@ function onPluginAdded(name: string): void {
             @delete="onMcpDelete"
             @manage-plugin="openPluginById"
             @authorized="onMcpAuthorized"
+            @browse-marketplace="selectTopTab('marketplace')"
             @retry="refreshMcpList(mcpProjectId)"
           />
         </div>

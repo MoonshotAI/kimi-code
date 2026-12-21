@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, EmptyState, Icon } from '@moonshot-ai/app-ui';
+import { EmptyState } from '@moonshot-ai/app-ui';
 import {
   usePlugins,
   type PluginViewModel,
@@ -10,6 +10,7 @@ import {
   type SectionExpansion,
 } from '@moonshot-ai/app-client/composables';
 import SearchEmpty from './SearchEmpty.vue';
+import PageEmptyState from './PageEmptyState.vue';
 import PluginSectionList from './PluginSectionList.vue';
 import './pluginsRow.css';
 
@@ -68,17 +69,14 @@ const searching = computed(() => props.search.trim() !== '');
       :target="t('plugins.searchTargetPlugins')"
       :hint="t('plugins.searchEmptyPluginsHint')"
     />
-    <div
+    <PageEmptyState
       v-else-if="installedRows.length === 0 && layout === 'flat'"
-      class="pp-empty-installed"
-    >
-      <Icon name="plugin" size="lg" class="pp-empty-installed__icon" />
-      <p class="pp-empty-installed__title">{{ t('plugins.emptyInstalledTitle') }}</p>
-      <p class="pp-empty-installed__hint">{{ t('plugins.emptyInstalledHint') }}</p>
-      <Button variant="secondary" @click="emit('browseMarketplace')">
-        {{ t('plugins.browseMarketplace') }}
-      </Button>
-    </div>
+      icon="plugin"
+      :title="t('plugins.emptyInstalledTitle')"
+      :hint="t('plugins.emptyInstalledHint')"
+      :action-label="t('plugins.browseMarketplace')"
+      @action="emit('browseMarketplace')"
+    />
     <EmptyState
       v-else-if="installedRows.length === 0"
       :title="t('settings.plugins.installedEmpty')"
@@ -92,34 +90,5 @@ const searching = computed(() => props.search.trim() !== '');
   flex-direction: column;
   gap: 28px;
   padding-top: 8px;
-}
-
-.pp-empty-installed {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 120px 16px 64px;
-  text-align: center;
-}
-
-.pp-empty-installed__icon {
-  width: 24px;
-  height: 24px;
-  margin-bottom: 16px;
-  color: var(--color-text-faint);
-}
-
-.pp-empty-installed__title {
-  margin: 0;
-  color: var(--color-text-muted);
-  font-size: var(--text-base);
-  line-height: 20px;
-}
-
-.pp-empty-installed__hint {
-  margin: 6px 0 20px;
-  color: var(--color-text-faint);
-  font-size: var(--text-xs);
-  line-height: 18px;
 }
 </style>

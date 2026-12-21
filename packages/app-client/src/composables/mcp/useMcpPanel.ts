@@ -55,6 +55,10 @@ export function useMcpPanel(options: {
   const emptyCustomText = computed(() =>
     options.projectId() === null ? t('plugins.mcp.emptyCustom') : t('plugins.mcp.emptyProject'),
   );
+  const isEmpty = computed(() => {
+    const groups = options.groups();
+    return groups.custom.length === 0 && groups.managed.length === 0 && groups.plugin.length === 0;
+  });
 
   const sections = computed<McpPanelSection[]>(() => {
     const query = normalizedQuery.value;
@@ -198,6 +202,7 @@ export function useMcpPanel(options: {
   return {
     sections,
     emptyCustomText,
+    isEmpty,
     searching,
     displayName,
     transportLabel,

@@ -499,7 +499,9 @@ describe('PluginsView MCP tab', () => {
   });
 
   it('shows scope-specific empty states for global and project custom servers', async () => {
-    apiMock.listMcpEntries.mockResolvedValue([]);
+    apiMock.listMcpEntries.mockImplementation(async (query?: AppMcpEntriesQuery) =>
+      query?.sources?.includes('custom') ? [] : fixedEntries(),
+    );
     await mountView();
     await openMcpTab();
 
@@ -516,6 +518,23 @@ describe('PluginsView MCP tab', () => {
     expect(emptyTitle()).toBe('没有项目服务器');
   });
 
+  it('shows a full-page empty state when no MCP servers exist and jumps to the marketplace', async () => {
+    apiMock.listMcpEntries.mockResolvedValue([]);
+    await mountView();
+    await openMcpTab();
+
+    const empty = host.querySelector<HTMLElement>('.ext-page-empty')!;
+    expect(empty.querySelector('.ext-page-empty__title')?.textContent).toBe('暂无 MCP 服务器');
+    expect(empty.querySelector('.ext-page-empty__hint')?.textContent).toBe('从市场安装插件，或点击右上角「＋添加 MCP」配置');
+
+    [...empty.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.trim() === '去市场看看')!
+      .click();
+    await settle();
+
+    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('市场');
+  });
+
   it('validates JSON on save, rejects type sse, and saves after a needs-auth test passes', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     apiMock.testMcpEntry.mockResolvedValue({ status: 'needs-auth', message: 'OAuth required' });
@@ -526,21 +545,22 @@ describe('PluginsView MCP tab', () => {
     await settle();
     expect(dialogButton('保存').disabled).toBe(true);
 
+    const invalidConfigMessage = 'JSON 格式有误或缺少必填字段，请检查后保存';
     await typeJson('bad-json');
-    expect(dialog()!.textContent).not.toContain('JSON 格式错误');
+    expect(dialog()!.textContent).not.toContain(invalidConfigMessage);
     expect(dialogButton('保存').disabled).toBe(false);
     dialogButton('保存').click();
     await settle();
-    expect(dialog()!.textContent).toContain('JSON 格式错误');
+    expect(dialog()!.textContent).toContain(invalidConfigMessage);
     expect(dialogButton('保存').disabled).toBe(true);
     expect(apiMock.testMcpEntry).not.toHaveBeenCalled();
 
     await typeJson('{"mcpServers":{"legacy":{"type":"sse","url":"https://example.com/sse"}}}');
-    expect(dialog()!.textContent).not.toContain('JSON 格式错误');
+    expect(dialog()!.textContent).not.toContain(invalidConfigMessage);
     expect(dialogButton('保存').disabled).toBe(false);
     dialogButton('保存').click();
     await settle();
-    expect(dialog()!.textContent).toContain('暂不支持 SSE（旧协议），请改用 HTTP 地址');
+    expect(dialog()!.textContent).toContain(invalidConfigMessage);
     expect(dialogButton('保存').disabled).toBe(true);
 
     const payload = JSON.stringify({ mcpServers: { docs: { command: 'npx', args: ['-y', '@example/docs'] } } });

@@ -18,6 +18,7 @@ import RowMenu from '../RowMenu.vue';
 import SectionList from '../SectionList.vue';
 import SourceTag from '../SourceTag.vue';
 import McpAuthStatusBadge from '../McpAuthStatusBadge.vue';
+import PageEmptyState from '../PageEmptyState.vue';
 import StatusBadge from '../StatusBadge.vue';
 import McpDeleteDialog from './McpDeleteDialog.vue';
 
@@ -48,6 +49,7 @@ const emit = defineEmits<{
   delete: [entry: AppMcpEntry];
   managePlugin: [pluginId: string];
   authorized: [entry: AppMcpEntry, result: 'success' | 'cancelled' | 'failed'];
+  browseMarketplace: [];
   retry: [];
 }>();
 
@@ -55,6 +57,7 @@ const { t } = useI18n();
 const {
   sections,
   emptyCustomText,
+  isEmpty,
   searching,
   displayName,
   transportLabel,
@@ -95,7 +98,16 @@ const {
     :error-mode="isItemConfigError(error) ? 'raw' : 'plain'"
     @retry="emit('retry')"
   >
+    <PageEmptyState
+      v-if="!searching && isEmpty"
+      icon="mcp"
+      :title="t('plugins.mcp.emptyAllTitle')"
+      :hint="t('plugins.mcp.emptyAllHint')"
+      :action-label="t('plugins.browseMarketplace')"
+      @action="emit('browseMarketplace')"
+    />
     <SectionList
+      v-else
       :sections="sections"
       :row-key="mcpEntryKey"
       :empty-custom-text="emptyCustomText"

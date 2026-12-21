@@ -17,7 +17,7 @@ import {
 } from '@moonshot-ai/app-client/composables';
 import ConfirmDialog from '../../dialogs/ConfirmDialog.vue';
 import McpDeleteDialog from './McpDeleteDialog.vue';
-import { describeMcpConflicts, describeMcpParseError } from './mcpErrorText';
+import { describeMcpConflicts } from './mcpErrorText';
 
 const props = withDefaults(defineProps<{
   open: boolean;
@@ -133,11 +133,9 @@ const structureMessage = computed(() => {
   return undefined;
 });
 
-const parseErrorMessage = computed(() => {
-  const first = parseErrors.value[0];
-  if (first === undefined) return structureMessage.value;
-  return describeMcpParseError(first, t);
-});
+const parseErrorMessage = computed(() =>
+  parseErrors.value.length > 0 ? t('plugins.mcp.errorInvalidConfig') : structureMessage.value,
+);
 
 const submitErrorMessage = computed(() => {
   const failure = submitError.value;

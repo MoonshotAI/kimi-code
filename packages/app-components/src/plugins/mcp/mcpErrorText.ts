@@ -1,30 +1,6 @@
-import type { AppMcpParseError, AppMcpServerConflict } from '@moonshot-ai/app-core/api';
+import type { AppMcpServerConflict } from '@moonshot-ai/app-core/api';
 
 type Translate = (key: string, params?: Record<string, unknown>) => string;
-
-export function describeMcpParseError(error: AppMcpParseError, t: Translate): string {
-  switch (error.code) {
-    case 'invalid-json':
-      return t('plugins.mcp.errorInvalidJson');
-    case 'empty':
-      return t('plugins.mcp.errorEmpty');
-    case 'missing-name':
-      return t('plugins.mcp.errorMissingName');
-    case 'unsupported-type':
-      return t('plugins.mcp.errorUnsupportedSse');
-    case 'unknown-type':
-      return t('plugins.mcp.errorUnknownType', { field: error.field ?? 'type' });
-    case 'missing-field':
-      return error.field === 'command'
-        ? t('plugins.mcp.errorMissingCommandOrUrl')
-        : t('plugins.mcp.errorMissingField', { field: error.field ?? '' });
-    case 'invalid-value':
-      if (error.field === 'type') return t('plugins.mcp.errorTypeMismatch');
-      return error.field !== undefined && error.field !== ''
-        ? t('plugins.mcp.errorInvalidValue', { field: error.field })
-        : t('plugins.mcp.errorInvalidValueGeneric');
-  }
-}
 
 export function describeMcpConflicts(conflicts: readonly AppMcpServerConflict[], t: Translate): string {
   return conflicts
