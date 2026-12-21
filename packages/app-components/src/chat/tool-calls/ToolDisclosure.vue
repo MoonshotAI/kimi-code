@@ -286,6 +286,7 @@ const {
 }
 
 .tl-tail {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--space-2);
