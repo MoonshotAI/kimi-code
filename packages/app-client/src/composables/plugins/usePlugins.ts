@@ -23,6 +23,8 @@ export const PLUGIN_INSTALL_CONFLICT_CODE = 40947;
 export interface PluginInstallConflict {
   pluginId: string;
   displayName: string;
+  incomingDisplayName?: string;
+  incomingVersion?: string;
 }
 
 export type PluginSourceInstallResult =
@@ -32,11 +34,18 @@ export type PluginSourceInstallResult =
 
 function pluginInstallConflict(error: unknown): PluginInstallConflict | undefined {
   if (!isDaemonApiError(error) || error.code !== PLUGIN_INSTALL_CONFLICT_CODE) return undefined;
-  const details = error.details as { plugin_id?: unknown; display_name?: unknown } | null | undefined;
+  const details = error.details as {
+    plugin_id?: unknown;
+    display_name?: unknown;
+    incoming_display_name?: unknown;
+    incoming_version?: unknown;
+  } | null | undefined;
   if (details === null || details === undefined || typeof details.plugin_id !== 'string') return undefined;
   return {
     pluginId: details.plugin_id,
     displayName: typeof details.display_name === 'string' ? details.display_name : details.plugin_id,
+    ...(typeof details.incoming_display_name === 'string' ? { incomingDisplayName: details.incoming_display_name } : {}),
+    ...(typeof details.incoming_version === 'string' ? { incomingVersion: details.incoming_version } : {}),
   };
 }
 

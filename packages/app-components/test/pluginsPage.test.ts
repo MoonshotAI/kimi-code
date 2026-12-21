@@ -1228,11 +1228,22 @@ describe('PluginsView', () => {
   });
 
   it('asks to overwrite when a custom install matches an installed plugin and keeps the input on cancel', async () => {
+    rowData.push(row('team-kit', {
+      catalogEntry: entry('team-kit', 'Team Kit', { version: '1.0.0' }),
+      installedPlugin: installed('team-kit', 'marketplace', { displayName: 'Team Kit', version: '1.0.0' }),
+      displayName: 'Team Kit',
+    }));
+    const conflict = {
+      pluginId: 'team-kit',
+      displayName: 'Team Kit',
+      incomingDisplayName: 'Team Kit',
+      incomingVersion: '2.0.0',
+    };
     await mountPanel();
     vi.mocked(plugins.installSource)
-      .mockResolvedValueOnce({ status: 'conflict', conflict: { pluginId: 'team-kit', displayName: 'team-kit' } })
-      .mockResolvedValueOnce({ status: 'conflict', conflict: { pluginId: 'team-kit', displayName: 'team-kit' } })
-      .mockResolvedValueOnce({ status: 'installed', displayName: 'team-kit' });
+      .mockResolvedValueOnce({ status: 'conflict', conflict })
+      .mockResolvedValueOnce({ status: 'conflict', conflict })
+      .mockResolvedValueOnce({ status: 'installed', displayName: 'Team Kit' });
     await openAddPluginDialog();
     await settle();
     const input = customDialog()!.querySelector<HTMLInputElement>('input')!;
@@ -1242,12 +1253,13 @@ describe('PluginsView', () => {
       new Event('submit', { bubbles: true, cancelable: true }),
     );
     const confirm = () => [...document.body.querySelectorAll<HTMLElement>('[role="dialog"]')]
-      .find((item) => item.textContent?.includes('Overwrite plugin with the same name'));
+      .find((item) => item.textContent?.includes('Install plugin with the same name'));
 
     submit();
     await settle();
     expect(customDialog()).toBeNull();
-    expect(confirm()?.textContent).toContain('team-kit');
+    expect(confirm()?.textContent).toContain('v2.0.0 | ZIP URL');
+    expect(confirm()?.textContent).toContain('v1.0.0 | From marketplace');
 
     [...confirm()!.querySelectorAll<HTMLButtonElement>('button')]
       .find((item) => item.textContent?.trim() === 'Cancel')!
@@ -1259,7 +1271,7 @@ describe('PluginsView', () => {
     submit();
     await settle();
     [...confirm()!.querySelectorAll<HTMLButtonElement>('button')]
-      .find((item) => item.textContent?.trim() === 'Overwrite')!
+      .find((item) => item.textContent?.trim() === 'Replace')!
       .click();
     await settle();
 

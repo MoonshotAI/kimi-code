@@ -1,4 +1,5 @@
-import type { PluginViewModel } from './usePlugins';
+import type { PluginInstallConflict, PluginViewModel } from './usePlugins';
+import { classifyPluginSourceType, pluginOriginOf, type PluginSourceType } from './pluginsTelemetry';
 
 export function matchesPluginSearch(row: PluginViewModel, search: string): boolean {
   const query = search.trim().toLocaleLowerCase();
@@ -27,4 +28,58 @@ export function pluginUnsupportedTooltip(row: PluginViewModel, t: Translate): st
     return t('plugins.unsupportedWindowsX64', { name: row.displayName });
   }
   return t('plugins.unsupportedGeneric', { name: row.displayName });
+}
+
+export type PluginOverwriteSource = PluginSourceType | 'marketplace' | 'custom';
+
+export interface PluginOverwriteSide {
+  name: string;
+  version?: string;
+  source: PluginOverwriteSource;
+  iconUrl?: string;
+}
+
+export interface PluginOverwriteComparison {
+  incoming: PluginOverwriteSide;
+  existing: PluginOverwriteSide;
+}
+
+export function buildPluginOverwriteComparison(
+  conflict: PluginInstallConflict,
+  source: string,
+  installedRows: readonly PluginViewModel[],
+): PluginOverwriteComparison {
+  const existingRow = installedRows.find((row) => row.installedPlugin?.id === conflict.pluginId);
+  return {
+    incoming: {
+      name: conflict.incomingDisplayName ?? conflict.displayName,
+      version: conflict.incomingVersion,
+      source: classifyPluginSourceType(source),
+    },
+    existing: {
+      name: existingRow?.displayName ?? conflict.displayName,
+      version: existingRow?.installedPlugin?.version,
+      source: existingRow === undefined ? 'custom' : pluginOriginOf(existingRow),
+      iconUrl: existingRow?.iconUrl,
+    },
+  };
+}
+
+export function formatPluginOverwriteMeta(side: PluginOverwriteSide, t: Translate): string {
+  const source = ((): string => {
+    switch (side.source) {
+      case 'marketplace':
+        return t('settings.plugins.marketplaceGroup');
+      case 'custom':
+        return t('settings.plugins.custom');
+      case 'github':
+        return t('plugins.addPluginSourceGithub');
+      case 'http_url':
+        return t('plugins.addPluginSourceZip');
+      case 'local_path':
+        return t('plugins.addPluginSourceLocal');
+    }
+  })();
+  if (side.version === undefined || side.version === '') return source;
+  return t('plugins.addPluginOverwriteVersionSource', { version: formatPluginVersion(side.version), source });
 }
