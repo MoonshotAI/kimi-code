@@ -126,7 +126,7 @@ export class ProviderDiscoveryService extends Disposable implements IProviderDis
       this._onDidRetireModel.fire({ from: retired.from, to: retired.to });
     }
     const response = mapRefreshResult(result);
-    if (response.changed.length > 0) {
+    if (response.changed.length > 0 || result.configChanged === true) {
       this.events.publish(new ModelCatalogChanged({ payload: response }));
     }
     return response;

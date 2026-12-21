@@ -628,6 +628,7 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
       base_url: 'https://acme.example/anthropic',
       registry: 'internal-example',
       api_key: 'tok-1',
+      display_name: 'Acme Claude',
     });
     expect(config['provider_registries']).toEqual({
       'internal-example': { url: REGISTRY_URL, api_key: 'tok-1' },
@@ -713,6 +714,7 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
       base_url: 'https://acme.example/v1',
       registry: 'internal-example',
       api_key: 'tok-2',
+      display_name: 'Acme GPT',
     });
     expect(after['provider_registries']).toEqual({
       'internal-example': { url: REGISTRY_URL, api_key: 'tok-2' },
@@ -767,6 +769,50 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
       'Bearer tok-1',
       'Bearer tok-2',
     ]);
+  });
+
+  it('keeps showing the provider id after resetting a registry provider name across refreshes', async () => {
+    const slimDoc = { 'acme-gpt': REGISTRY_DOC['acme-gpt'] };
+    const registry = serveRegistry(slimDoc);
+    await boot();
+    const imported = await postJson<{ providers: Array<Record<string, unknown>> }>(
+      '/api/v1/providers:import_registry',
+      { url: REGISTRY_URL, api_key: 'tok-1' },
+    );
+    expect(imported.status).toBe(201);
+    expect(imported.body.data.providers[0]?.['display_name']).toBe('Acme GPT');
+
+    const reset = await putJson<{ provider: Record<string, unknown> }>('/api/v1/providers/acme-gpt', {
+      type: 'openai',
+      base_url: 'https://acme.example/v1',
+      display_name: '',
+      models: [{ model: 'gpt-x', max_context_size: 128000 }],
+    });
+    expect(reset.body.code).toBe(0);
+    let onDisk = await readConfigToml();
+    expect(
+      (onDisk['providers'] as Record<string, Record<string, unknown>>)['acme-gpt']?.['display_name'],
+    ).toBe('acme-gpt');
+
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal('fetch', (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      const url = input instanceof Request ? input.url : String(input);
+      return url === REGISTRY_URL ? registry.fetch(input, init) : realFetch(input, init);
+    });
+    try {
+      const refreshed = await postJson<{ failed: unknown[] }>('/api/v1/providers:refresh');
+      expect(refreshed.body.code).toBe(0);
+      expect(refreshed.body.data.failed).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    onDisk = await readConfigToml();
+    expect(
+      (onDisk['providers'] as Record<string, Record<string, unknown>>)['acme-gpt']?.['display_name'],
+    ).toBe('acme-gpt');
+    const after = await getJson<{ display_name?: string }>('/api/v1/providers/acme-gpt');
+    expect(after.body.data.display_name).toBe('acme-gpt');
   });
 
   it('answers 40003 when a registry entry id is OAuth-managed', async () => {

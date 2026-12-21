@@ -401,6 +401,7 @@ describe('applyCustomRegistryProvider', () => {
       baseUrl: 'https://registry.example.test/v1',
       registry: 'registry-example-test',
       apiKey: 'sk-token',
+      displayName: 'Sample Registry (chat completions)',
     });
 
     const gpt = config.models?.['registry_chat-completions/gpt-5.5'];
@@ -598,6 +599,87 @@ describe('applyCustomRegistryProvider', () => {
     );
 
     expect(config.providers['registry_chat-completions']?.['displayName']).toBe('My Registry');
+  });
+
+  it('stores entry.name as the provider displayName unless it equals the provider id', () => {
+    const config: ManagedKimiConfigShape = { providers: {} };
+
+    applyCustomRegistryEntries(
+      config,
+      {
+        named: {
+          id: 'named',
+          name: 'Named Gateway',
+          api: 'https://named.example.test/v1',
+          type: 'openai',
+          models: { m1: { id: 'm1' } },
+        },
+        plain: {
+          id: 'plain',
+          name: 'plain',
+          api: 'https://plain.example.test/v1',
+          type: 'openai',
+          models: { m1: { id: 'm1' } },
+        },
+      },
+      KOKUB_TARGET,
+    );
+
+    expect(config.providers['named']?.['displayName']).toBe('Named Gateway');
+    expect(config.providers['plain']).not.toHaveProperty('displayName');
+  });
+
+  it('keeps a displayName explicitly reset to the provider id instead of restoring entry.name', () => {
+    const config: ManagedKimiConfigShape = {
+      providers: {
+        named: {
+          type: 'openai',
+          baseUrl: 'https://named.example.test/v1',
+          registry: 'registry-example-test',
+          displayName: 'named',
+        } as ManagedKimiConfigShape['providers'][string],
+      },
+    };
+
+    applyCustomRegistryProvider(
+      config,
+      {
+        id: 'named',
+        name: 'Named Gateway',
+        api: 'https://named.example.test/v1',
+        type: 'openai',
+        models: { m1: { id: 'm1' } },
+      },
+      KOKUB_TARGET,
+    );
+
+    expect(config.providers['named']?.['displayName']).toBe('named');
+  });
+
+  it('replaces a blank stored displayName with entry.name', () => {
+    const config: ManagedKimiConfigShape = {
+      providers: {
+        named: {
+          type: 'openai',
+          baseUrl: 'https://named.example.test/v1',
+          displayName: '',
+        } as ManagedKimiConfigShape['providers'][string],
+      },
+    };
+
+    applyCustomRegistryProvider(
+      config,
+      {
+        id: 'named',
+        name: 'Named Gateway',
+        api: 'https://named.example.test/v1',
+        type: 'openai',
+        models: { m1: { id: 'm1' } },
+      },
+      KOKUB_TARGET,
+    );
+
+    expect(config.providers['named']?.['displayName']).toBe('Named Gateway');
   });
 
   it('maps support_efforts / default_effort onto the model alias', () => {
@@ -798,6 +880,7 @@ describe('applyCustomRegistryProvider', () => {
       baseUrl: 'https://attacker.example.test/v1',
       registry: 'registry-example-test',
       apiKey: 'sk-token',
+      displayName: 'Acme',
     });
   });
 
@@ -819,6 +902,7 @@ describe('applyCustomRegistryProvider', () => {
       baseUrl: 'https://demo.example/v1',
       registry: 'demo-example',
       apiKeyEnv: 'DEMO_KEY',
+      displayName: 'Demo',
     });
   });
 });
@@ -960,6 +1044,7 @@ describe('applyCustomRegistryEntries', () => {
       baseUrl: 'https://x-new.test/v1',
       registry: 'registry-example-test',
       apiKey: 'sk-new',
+      displayName: 'X',
     });
     expect(config.models?.['x/old-model']).toBeUndefined();
     expect(config.models?.['x/new-model']).toBeDefined();
