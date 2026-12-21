@@ -7,6 +7,7 @@ import { track } from '@moonshot-ai/app-client/contracts';
 import { PinScrollKey } from '@moonshot-ai/app-core/contracts';
 import { summarizeThinking } from '@moonshot-ai/app-core/lib';
 import { SoleItemOpenKey } from './tool-calls/toolStatusContext';
+import { useToolRowHoverIntent } from './tool-calls/useToolRowHoverIntent';
 import { useScrollFade } from './useScrollFade';
 import './scrollFade.css';
 
@@ -48,6 +49,12 @@ watch(
 
 const pinScroll = inject(PinScrollKey, () => {});
 const headEl = ref<HTMLElement | null>(null);
+const {
+  hoverIntent,
+  hoverSkip,
+  onPointerEnter: onHeadPointerEnter,
+  onPointerLeave: onHeadPointerLeave,
+} = useToolRowHoverIntent(headEl, () => props.nested && !props.streaming && !open.value);
 const bodyInnerEl = ref<HTMLElement | null>(null);
 const { fade, scrollable, followToEnd, resetToStart, measure } = useScrollFade(bodyInnerEl, open);
 
@@ -86,7 +93,12 @@ function onHeadClick(): void {
 </script>
 
 <template>
-  <div class="think" :class="{ mob: mobile, open, streaming, 'no-icon': !showIcon }">
+  <div
+    class="think"
+    :class="{ mob: mobile, open, streaming, 'no-icon': !showIcon }"
+    :data-hover-intent="hoverIntent ? '' : undefined"
+    :data-hover-skip="hoverSkip ? '' : undefined"
+  >
     <button
       ref="headEl"
       class="think-head"
@@ -94,10 +106,16 @@ function onHeadClick(): void {
       type="button"
       :aria-expanded="open"
       @click="onHeadClick"
+      @pointerenter="onHeadPointerEnter"
+      @pointerleave="onHeadPointerLeave"
     >
-      <span v-if="showIcon" class="think-ic" aria-hidden="true"><Icon name="thinking" size="sm" /></span>
+      <span v-if="nested" class="think-slot" aria-hidden="true">
+        <span class="think-ic"><Icon name="thinking" size="sm" /></span>
+        <Icon class="think-car think-car--lead" name="chevron-right" size="sm" />
+      </span>
+      <span v-else-if="showIcon" class="think-ic" aria-hidden="true"><Icon name="thinking" size="sm" /></span>
       <span class="think-title">{{ title }}</span>
-      <Icon class="think-car" name="chevron-right" size="sm" />
+      <Icon v-if="!nested" class="think-car" name="chevron-right" size="sm" />
     </button>
     <div class="think-body" :class="{ open, instant }" :inert="!open">
       <div
@@ -165,6 +183,64 @@ function onHeadClick(): void {
   width: var(--tool-row-icon-size);
   height: var(--tool-row-icon-size);
 }
+.think-slot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--think-gutter);
+  height: var(--think-gutter);
+  margin-right: calc(var(--think-gap) - var(--space-1));
+  color: inherit;
+}
+.think-slot .think-ic {
+  margin-right: 0;
+  transition: opacity 140ms cubic-bezier(0.4, 0, 1, 1),
+    scale 140ms cubic-bezier(0.4, 0, 1, 1),
+    filter 140ms cubic-bezier(0.4, 0, 1, 1);
+}
+.think-car--lead {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  opacity: 0;
+  scale: 0.65;
+  filter: blur(2px);
+  transition: opacity 140ms cubic-bezier(0.4, 0, 1, 1),
+    scale 140ms cubic-bezier(0.4, 0, 1, 1),
+    filter 140ms cubic-bezier(0.4, 0, 1, 1),
+    transform var(--duration-base) var(--ease-out);
+}
+.think.open .think-car--lead,
+.think[data-hover-intent] .think-car--lead {
+  opacity: 1;
+  scale: 1;
+  filter: blur(0);
+  transition: opacity 180ms cubic-bezier(0.25, 0.1, 0, 1),
+    scale 180ms cubic-bezier(0.25, 0.1, 0, 1),
+    filter 180ms cubic-bezier(0.25, 0.1, 0, 1),
+    transform var(--duration-base) var(--ease-out);
+}
+.think[data-hover-skip] .think-car--lead {
+  transition-duration: 140ms;
+}
+.think.open .think-slot .think-ic,
+.think[data-hover-intent] .think-slot .think-ic {
+  opacity: 0;
+  scale: 0.65;
+  filter: blur(2px);
+}
+.think-head:focus-visible .think-car--lead {
+  opacity: 1;
+  scale: 1;
+  filter: none;
+  transition: none;
+}
+.think-head:focus-visible .think-slot .think-ic {
+  opacity: 0;
+  transition: none;
+}
 
 .think-title {
   min-width: 0;
@@ -200,8 +276,16 @@ function onHeadClick(): void {
 .think.open .think-car {
   transform: rotate(90deg);
 }
-.think:not(.open) .think-car {
+.think:not(.open) .think-car:not(.think-car--lead) {
   display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .think-slot .think-ic,
+  .think-car--lead {
+    scale: 1;
+    filter: none;
+    transition-property: opacity, transform;
+  }
 }
 
 .think-body {
