@@ -129,6 +129,8 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
       clientMetadata: input.clientMetadata,
     };
     await this.recordActivation(origin);
+    await this.loop.ready();
+    options.signal?.throwIfAborted();
     const running = this.loop.snapshot().state === 'running';
     const submission = {
       role: 'user' as const,
@@ -168,6 +170,8 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
 
   private async submitBundled(input: PromptWithSkillsInput, signal: AbortSignal | undefined) {
     await this.catalog.ready;
+    signal?.throwIfAborted();
+    await this.loop.ready();
     signal?.throwIfAborted();
     const prepared = input.skills.map((skill) => this.prepareBundled(skill));
     for (const activation of prepared) {

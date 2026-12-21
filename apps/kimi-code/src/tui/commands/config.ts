@@ -636,6 +636,7 @@ function matchedEffortSwitchRule(host: SlashCommandHost, thinking: ThinkingEffor
     previous,
     thinking,
     hasConversationHistory(host) ? 'old' : 'new',
+    model.model,
   );
 }
 

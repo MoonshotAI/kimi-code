@@ -2644,9 +2644,16 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 }
 
 .sending-placeholder {
+  box-sizing: border-box;
   align-self: flex-start;
-  padding: var(--space-4) 0 10px;
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  padding: 0;
   user-select: none;
+}
+.sending-placeholder .working-indicator {
+  align-self: center;
 }
 
 .sending-placeholder--retry {
@@ -2801,6 +2808,9 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 }
 .chat > .sending-placeholder + .compact-divider--live {
   margin-top: 4px;
+}
+.compact-divider--live.compact-divider--compacting {
+  min-height: 48px;
 }
 .compact-divider--live :deep(.cd-scheduled .cd-chip) {
   background: var(--color-fill-1);
