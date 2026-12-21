@@ -425,7 +425,10 @@ export class CustomEditor
       () => {
         super.setText(text, options);
       },
-      { resetPasteCounter: !options?.preservePasteRegistry },
+      {
+        preserveUndo: true,
+        resetPasteCounter: !options?.preservePasteRegistry,
+      },
     );
   }
 
