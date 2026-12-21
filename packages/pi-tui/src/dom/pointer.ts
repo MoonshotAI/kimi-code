@@ -14,6 +14,7 @@ import {
 	type Rect,
 	rootOf,
 	ScrollView,
+	scrollByRowsSymbol,
 	scrollMetricsSymbol,
 	scrollToSymbol,
 } from "./element.ts";
@@ -778,7 +779,8 @@ function scrollNativeVerticalInFlow(document: TuiDocument, target: Element, delt
 		if (element instanceof TextArea) {
 			if (element[wheelScrollSymbol](deltaY)) return true;
 			if (element.style.overscrollBehavior === "contain") return true;
-		} else if (element instanceof ScrollView && !scrollViewComponentOf(element)) {
+		} else if (element instanceof ScrollView) {
+			if (scrollViewComponentOf(element)) return false;
 			if (scrollOnce(element, 0, deltaY)) return true;
 			if (element === page || element.style.overscrollBehavior === "contain") return true;
 		} else if (element === page) {
@@ -794,6 +796,9 @@ function scrollOnce(view: ScrollView, deltaX: number, deltaY: number): boolean {
 	// A legacy scroll view scrolls only up and down, by its own state, as the host's wheel scrolls it.
 	const legacy = scrollViewComponentOf(view);
 	if (legacy) return deltaY !== 0 && legacy.scrollBy(deltaY) !== deltaY;
+	if (deltaX === 0) {
+		return deltaY !== 0 && view[scrollByRowsSymbol](deltaY) !== deltaY;
+	}
 	const metrics = view[scrollMetricsSymbol];
 	const { scrollLeft, scrollTop } = view;
 	const left = view.style.overflowX === "auto" ? scrollLeft + deltaX : scrollLeft;

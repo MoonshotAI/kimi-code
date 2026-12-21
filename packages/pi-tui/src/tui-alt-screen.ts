@@ -3,6 +3,7 @@ import {
 	DOUBLE_CLICK_INTERVAL_MS,
 	type SelectionModel,
 	type SelectionRange,
+	type SelectionScrollView,
 	selectionColumns,
 	TextSelection,
 	topPaddingDelta,
@@ -173,7 +174,24 @@ type SearchSelectionMode = "query" | "retain" | "next" | "previous";
 /** Finds a query in the content of the primary scroll view, in its content rows and columns. */
 export interface SearchIndex {
 	/** Undefined when the scroll view has no content to search. */
-	search(scrollBox: LayoutBox, query: string): AltScreenSearchResult | undefined;
+	search(scrollBox: LayoutBox | undefined, query: string): AltScreenSearchResult | undefined;
+}
+
+export interface PrimaryScroller {
+	readonly native: boolean;
+	readonly searchable: boolean;
+	readonly scrollTop: number;
+	readonly shownHeight: number;
+	readonly canScroll: boolean;
+	readonly followEnd: boolean;
+	readonly isFollowingEnd: boolean;
+	readonly needsLayout: boolean;
+	readonly clip: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | undefined;
+	readonly scrollbarColumn: number | undefined;
+	scrollBy(lines: number): number;
+	scrollTo(top: number, options?: { readonly disableFollow?: boolean }): void;
+	scrollToStart(): void;
+	scrollToEnd(): void;
 }
 
 /**
@@ -188,12 +206,15 @@ export const canScrollSidewaysSymbol = Symbol("pi-tui.canScrollSideways");
 export const scrollSidewaysSymbol = Symbol("pi-tui.scrollSideways");
 /** Key of the method through which TuiDomScreen tells that a listener cancelled the click of a release. */
 export const clickCancelledSymbol = Symbol("pi-tui.clickCancelled");
+export const primaryScrollerSymbol = Symbol("pi-tui.primaryScroller");
+export const selectionAutoScrollBoundsSymbol = Symbol("pi-tui.selectionAutoScrollBounds");
+export const selectionAutoScrollStepSymbol = Symbol("pi-tui.selectionAutoScrollStep");
 
 class ScrollContentSearchIndex implements SearchIndex {
 	private readonly lines = new AltScreenSearchIndex();
 
-	search(scrollBox: LayoutBox, query: string): AltScreenSearchResult | undefined {
-		const lines = scrollBox.scrollContentLines?.();
+	search(scrollBox: LayoutBox | undefined, query: string): AltScreenSearchResult | undefined {
+		const lines = scrollBox?.scrollContentLines?.();
 		return lines && this.lines.search(lines, query);
 	}
 }
@@ -567,11 +588,11 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	}
 
 	get viewportTop(): number {
-		return this.getPrimaryScrollView().scrollTop;
+		return this[primaryScrollerSymbol]().scrollTop;
 	}
 
 	get isFollowingOutput(): boolean {
-		return this.getPrimaryScrollView().isFollowingEnd;
+		return this[primaryScrollerSymbol]().isFollowingEnd;
 	}
 
 	setWheelScrollLines(lines: WheelScrollLines): void {
@@ -641,7 +662,52 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	}
 
 	private hasSearchableScrollView(): boolean {
-		return this.layoutRoot === undefined || this.currentLayout?.primaryScrollView !== undefined;
+		return this[primaryScrollerSymbol]().searchable;
+	}
+
+	/** @internal */
+	[primaryScrollerSymbol](layout?: LayoutFrame): PrimaryScroller {
+		const activeLayout = layout ?? this.currentLayout;
+		const scrollView = activeLayout?.primaryScrollView ?? this.implicitScrollView;
+		return {
+			native: false,
+			searchable: this.layoutRoot === undefined || activeLayout?.primaryScrollView !== undefined,
+			scrollTop: scrollView.scrollTop,
+			shownHeight: scrollView.viewportHeight,
+			canScroll: scrollView.canScroll,
+			followEnd: scrollView.followEnd,
+			isFollowingEnd: scrollView.isFollowingEnd,
+			needsLayout: false,
+			get clip() {
+				return activeLayout ? getScrollViewBox(activeLayout, scrollView)?.clip : undefined;
+			},
+			get scrollbarColumn() {
+				const box = activeLayout ? getScrollViewBox(activeLayout, scrollView) : undefined;
+				return box ? getScrollbarGeometry(box)?.column : undefined;
+			},
+			scrollBy: (lines) => scrollView.scrollBy(lines),
+			scrollTo: (top, options) => scrollView.scrollTo(top, options),
+			scrollToStart: () => scrollView.scrollToStart(),
+			scrollToEnd: () => scrollView.scrollToEnd(),
+		};
+	}
+
+	/** @internal */
+	[selectionAutoScrollBoundsSymbol](
+		scrollView: SelectionScrollView,
+	): { readonly top: number; readonly bottom: number } | undefined {
+		if (!(scrollView instanceof ScrollView) || !this.currentLayout) return undefined;
+		const box = getScrollViewBox(this.currentLayout, scrollView);
+		if (!box || box.rect.height <= 0 || box.clip.height <= 0) return undefined;
+		const top = Math.max(0, box.rect.y, box.clip.y);
+		const bottom = Math.min(this.terminal.rows - 1, box.rect.y + box.rect.height - 1, box.clip.y + box.clip.height - 1);
+		return bottom < top ? undefined : { top, bottom };
+	}
+
+	/** @internal */
+	[selectionAutoScrollStepSymbol](scrollView: SelectionScrollView, direction: -1 | 1): boolean {
+		if (!(scrollView instanceof ScrollView)) return false;
+		return scrollView.scrollBy(direction) !== direction;
 	}
 
 	protected override beforeTerminalStart(): void {
@@ -855,17 +921,17 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	}
 
 	scrollBy(lines: number): void {
-		this.getPrimaryScrollView().scrollBy(lines);
+		this[primaryScrollerSymbol]().scrollBy(lines);
 		this.requestViewRender();
 	}
 
 	scrollToTop(): void {
-		this.getPrimaryScrollView().scrollToStart();
+		this[primaryScrollerSymbol]().scrollToStart();
 		this.requestViewRender();
 	}
 
 	scrollToBottom(): void {
-		this.getPrimaryScrollView().scrollToEnd();
+		this[primaryScrollerSymbol]().scrollToEnd();
 		this.requestViewRender();
 	}
 
@@ -896,7 +962,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 					existing.query = sanitized;
 					existing.component.setResult(-1, 0);
 				}
-				existing.anchorRow = this.getPrimaryScrollView().scrollTop;
+				existing.anchorRow = this[primaryScrollerSymbol]().scrollTop;
 				existing.selectionMode = "query";
 			}
 			this.requestRender();
@@ -917,7 +983,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 			query: sanitized ?? "",
 			matches: [],
 			selectedIndex: -1,
-			anchorRow: this.getPrimaryScrollView().scrollTop,
+			anchorRow: this[primaryScrollerSymbol]().scrollTop,
 			selectionMode: "query",
 		};
 		this.activeSearch = search;
@@ -978,7 +1044,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		const search = this.activeSearch;
 		if (!search || query === search.query) return;
 		const selected = search.matches[search.selectedIndex];
-		search.anchorRow = selected?.segments[0]?.row ?? this.getPrimaryScrollView().scrollTop;
+		search.anchorRow = selected?.segments[0]?.row ?? this[primaryScrollerSymbol]().scrollTop;
 		search.query = query;
 		search.selectionMode = "query";
 		search.component.setResult(-1, 0);
@@ -1020,22 +1086,31 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	): boolean {
 		const search = this.activeSearch;
 		if (!search) return false;
-		const scrollView = layout.primaryScrollView ?? this.implicitScrollView;
-		const box = getScrollViewBox(layout, scrollView);
-		const result = box && search.query.trim() ? search.index.search(box, search.query) : undefined;
+		const scroller = this[primaryScrollerSymbol](layout);
+		const beforeSearchTop = scroller.scrollTop;
+		const box = scroller.native ? undefined : getScrollViewBox(layout, layout.primaryScrollView ?? this.implicitScrollView);
+		const result =
+			(scroller.native ? scroller.searchable : box !== undefined) && search.query.trim()
+				? search.index.search(box, search.query)
+				: undefined;
+		const afterSearchTop = scroller.scrollTop;
+		if (afterSearchTop !== beforeSearchTop && search.selectionMode === "query") {
+			search.anchorRow = Math.max(0, search.anchorRow + (afterSearchTop - beforeSearchTop));
+		}
+		const backfilled = scroller.needsLayout || afterSearchTop !== beforeSearchTop;
 		if (!result) {
 			search.matches = [];
 			search.selectedIndex = -1;
 			search.selectedKey = undefined;
 			search.selectionMode = "retain";
 			search.component.setResult(-1, 0);
-			return false;
+			return backfilled;
 		}
 
 		const shouldRevealSelection = options.revealSelection || search.selectionMode !== "retain";
 		const matches = result.matches;
 		search.matches = matches;
-		if (!result.changed && search.selectionMode === "retain" && !shouldRevealSelection) return false;
+		if (!result.changed && search.selectionMode === "retain" && !shouldRevealSelection) return backfilled;
 
 		// A layout effect can shift rows without changing the selected occurrence.
 		const exactIndex =
@@ -1071,20 +1146,20 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		search.selectedKey = selectedIndex >= 0 ? getAltScreenSearchMatchKey(matches[selectedIndex]!) : undefined;
 		search.selectionMode = "retain";
 		search.component.setResult(selectedIndex, matches.length);
-		if (!shouldRevealSelection) return false;
+		if (!shouldRevealSelection) return backfilled;
 
 		const selected = matches[selectedIndex];
 		const firstSegment = selected?.segments[0];
 		const lastSegment = selected?.segments[selected.segments.length - 1];
-		if (!box || !firstSegment || !lastSegment || scrollView.viewportHeight <= 0) return false;
-		const before = scrollView.scrollTop;
-		const visibleBottom = before + scrollView.viewportHeight - 1;
+		if ((!scroller.native && !box) || !firstSegment || !lastSegment || scroller.shownHeight <= 0) return backfilled;
+		const before = scroller.scrollTop;
+		const visibleBottom = before + scroller.shownHeight - 1;
 		let target = before;
 		if (firstSegment.row < before || lastSegment.row > visibleBottom) {
-			target = firstSegment.row - Math.floor(scrollView.viewportHeight / 3);
+			target = firstSegment.row - Math.floor(scroller.shownHeight / 3);
 		}
-		scrollView.scrollTo(target, { disableFollow: true });
-		return scrollView.scrollTop !== before;
+		scroller.scrollTo(target, { disableFollow: true });
+		return backfilled || scroller.scrollTop !== before || scroller.needsLayout;
 	}
 
 	/** Show a transient message in the alternate-screen flash stack. */
@@ -1175,7 +1250,8 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		// When the primary scroll view has nothing to scroll (short content, or a
 		// full-screen component mounted as the layout root), let navigation keys
 		// fall through to the focused component instead of consuming them.
-		const primaryScrollable = this.getPrimaryScrollView().canScroll;
+		const scroller = this[primaryScrollerSymbol]();
+		const primaryScrollable = scroller.canScroll;
 		if (
 			!this.isTranscriptInert() &&
 			keybindings.matches(keyData, "tui.altScreen.search") &&
@@ -1204,22 +1280,22 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		if (this.shouldDeferViewportInput()) return undefined;
 		if (primaryScrollable && keybindings.matches(keyData, "tui.altScreen.pageUp")) {
 			if (!isRelease) {
-				this.scrollBy(-Math.max(1, this.getPrimaryScrollView().viewportHeight - PAGE_SCROLL_OVERLAP));
+				this.scrollBy(-Math.max(1, scroller.shownHeight - PAGE_SCROLL_OVERLAP));
 			}
 			return { consume: true };
 		}
 		if (primaryScrollable && keybindings.matches(keyData, "tui.altScreen.pageDown")) {
 			if (!isRelease) {
-				this.scrollBy(Math.max(1, this.getPrimaryScrollView().viewportHeight - PAGE_SCROLL_OVERLAP));
+				this.scrollBy(Math.max(1, scroller.shownHeight - PAGE_SCROLL_OVERLAP));
 			}
 			return { consume: true };
 		}
 		if (primaryScrollable && keybindings.matches(keyData, "tui.altScreen.halfPageUp")) {
-			if (!isRelease) this.scrollBy(-Math.max(1, Math.floor(this.getPrimaryScrollView().viewportHeight / 2)));
+			if (!isRelease) this.scrollBy(-Math.max(1, Math.floor(scroller.shownHeight / 2)));
 			return { consume: true };
 		}
 		if (primaryScrollable && keybindings.matches(keyData, "tui.altScreen.halfPageDown")) {
-			if (!isRelease) this.scrollBy(Math.max(1, Math.floor(this.getPrimaryScrollView().viewportHeight / 2)));
+			if (!isRelease) this.scrollBy(Math.max(1, Math.floor(scroller.shownHeight / 2)));
 			return { consume: true };
 		}
 		if (primaryScrollable && keybindings.matches(keyData, "tui.altScreen.lineUp")) {
@@ -1230,11 +1306,11 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 			if (!isRelease) this.scrollBy(1);
 			return { consume: true };
 		}
-		if (primaryScrollable && keybindings.matches(keyData, "tui.altScreen.previousPrompt")) {
+		if (!scroller.native && primaryScrollable && keybindings.matches(keyData, "tui.altScreen.previousPrompt")) {
 			if (!isRelease) this.scrollToPrompt(-1);
 			return { consume: true };
 		}
-		if (primaryScrollable && keybindings.matches(keyData, "tui.altScreen.nextPrompt")) {
+		if (!scroller.native && primaryScrollable && keybindings.matches(keyData, "tui.altScreen.nextPrompt")) {
 			if (!isRelease) this.scrollToPrompt(1);
 			return { consume: true };
 		}
@@ -1497,8 +1573,13 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 				break;
 			}
 		}
-		const primary = this.getPrimaryScrollView();
-		if (remaining !== 0 && !seen.has(primary)) primary.scrollBy(remaining);
+		const scroller = this[primaryScrollerSymbol]();
+		if (scroller.native) {
+			if (remaining !== 0) scroller.scrollBy(remaining);
+		} else {
+			const primary = this.getPrimaryScrollView();
+			if (remaining !== 0 && !seen.has(primary)) primary.scrollBy(remaining);
+		}
 		this.updateScrollbarHover(event.x, event.y);
 		// Scrolling moves the viewport only. Reusing the previous component output keeps a wheel
 		// frame O(viewport); re-rendering a long transcript on every wheel event saturated a core.
@@ -1672,23 +1753,17 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 
 	private updateSelectionAutoScroll(event: SgrMouseEvent): void {
 		const scrollView = this.textSelection.scrollView;
-		if (!scrollView || !this.currentLayout) {
+		if (!scrollView) {
 			this.stopSelectionAutoScroll();
 			return;
 		}
-		const box = getScrollViewBox(this.currentLayout, scrollView);
-		if (!box || box.rect.height <= 0 || box.clip.height <= 0) {
+		const bounds = this[selectionAutoScrollBoundsSymbol](scrollView);
+		if (!bounds) {
 			this.stopSelectionAutoScroll();
 			return;
 		}
-		const visibleTop = Math.max(0, box.rect.y, box.clip.y);
-		const visibleBottom = Math.min(
-			this.terminal.rows - 1,
-			box.rect.y + box.rect.height - 1,
-			box.clip.y + box.clip.height - 1,
-		);
 		this.selectionDragPointer = { x: event.x, y: event.y };
-		this.selectionAutoScrollDirection = event.y <= visibleTop ? -1 : event.y >= visibleBottom ? 1 : 0;
+		this.selectionAutoScrollDirection = event.y <= bounds.top ? -1 : event.y >= bounds.bottom ? 1 : 0;
 		if (this.selectionAutoScrollDirection === 0) {
 			this.stopSelectionAutoScroll();
 			return;
@@ -1706,8 +1781,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 			this.stopSelectionAutoScroll();
 			return;
 		}
-		const remaining = scrollView.scrollBy(direction);
-		if (remaining === direction) {
+		if (!this[selectionAutoScrollStepSymbol](scrollView, direction)) {
 			this.stopSelectionAutoScroll();
 			return;
 		}
@@ -1944,14 +2018,14 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 
 	private layoutScrollToEndIndicator(content: readonly string[], layout: LayoutFrame): ScreenPatch | undefined {
 		this.scrollToEndIndicatorRect = undefined;
-		const scrollView = layout.primaryScrollView ?? this.implicitScrollView;
-		if (!this.scrollToEndIndicator || !scrollView.followEnd || scrollView.isFollowingEnd) return undefined;
-		const box = getScrollViewBox(layout, scrollView);
-		const clip = box?.clip;
+		const scroller = this[primaryScrollerSymbol](layout);
+		if (!this.scrollToEndIndicator || !scroller.followEnd || scroller.isFollowingEnd) return undefined;
+		if (scroller.native && !scroller.canScroll) return undefined;
+		const clip = scroller.clip;
 		if (!clip || clip.width <= 0 || clip.height <= 0) return undefined;
 		const row = clip.y + clip.height - 1;
 		if (row >= content.length || isImageLine(content[row] ?? "")) return undefined;
-		const scrollbarColumn = box ? getScrollbarGeometry(box)?.column : undefined;
+		const scrollbarColumn = scroller.scrollbarColumn;
 		const label = truncateToWidth(this.scrollToEndIndicator(), clip.width, "");
 		const labelWidth = visibleWidth(label);
 		const column = clip.x + Math.floor((clip.width - labelWidth) / 2);

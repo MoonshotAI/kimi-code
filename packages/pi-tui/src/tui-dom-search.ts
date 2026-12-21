@@ -36,9 +36,10 @@ import {
 import type { TuiPointerEvent } from "./dom/events.ts";
 import type { HighlightRange } from "./dom/highlight.ts";
 import { Image } from "./dom/image.ts";
-import { canvasHooksOf, clearLayout } from "./dom/layout.ts";
+import { canvasHooksOf, clearLayout, intersect } from "./dom/layout.ts";
 import { selectableText, TextBlock, textChangesOf, withTemporaryText } from "./dom/text.ts";
 import { Input } from "./dom/text-control.ts";
+import { type VirtualSearchAccess, virtualListSearchSymbol } from "./dom/virtual-list.ts";
 import type { LayoutBox } from "./layout.ts";
 import type { SearchIndex } from "./tui-alt-screen.ts";
 import { stripTerminalSequences } from "./utils.ts";
@@ -78,6 +79,8 @@ interface Reading {
 	readonly rows: readonly (RowFragments | undefined)[];
 	/** The fragments of each line a legacy component shows, which a reading of its next lines reuses. */
 	lines?: ReadonlyMap<string, RowFragments>;
+	virtualItem?: number;
+	mountedVirtualItem?: number;
 }
 
 /** Taller than any content, so that every child of the scroll view counts as visible. */
@@ -456,6 +459,71 @@ function rangeOf(source: SpanSource, span: SearchSourceSpan, start: number, end:
 	return { line: reading.line + row, start: fragment.col + from, end: endCol, attrs: 0 };
 }
 
+interface VirtualMatchSlice {
+	readonly match: number;
+	readonly localRow: number;
+	readonly startCol: number;
+	readonly endCol: number;
+}
+
+function virtualSearchOf(scroller: ScrollView): VirtualSearchAccess | undefined {
+	return virtualListSearchSymbol in scroller
+		? (scroller as ScrollView & { readonly [virtualListSearchSymbol]: VirtualSearchAccess })[virtualListSearchSymbol]
+		: undefined;
+}
+
+function flattenItemRows(
+	placed: readonly (Reading | number)[],
+	originX: number,
+	originY: number,
+): (RowFragments | undefined)[] {
+	const byRow: RowEntry[][] = [];
+	for (let index = 0; index < placed.length; index += 3) {
+		const reading = placed[index] as Reading;
+		const x = (placed[index + 1] as number) - originX;
+		const y = (placed[index + 2] as number) - originY;
+		reading.rows.forEach((fragments, row) => {
+			if (fragments && y + row >= 0) (byRow[y + row] ??= []).push({ x, fragments, reading, row });
+		});
+	}
+	const compact: (RowFragments | undefined)[] = [];
+	for (let row = 0; row < byRow.length; row++) {
+		let entries = byRow[row];
+		if (!entries) continue;
+		if (!inColumnOrder(entries)) {
+			entries = entries
+				.flatMap((entry) => entry.fragments.map((fragment) => ({ ...entry, fragments: [fragment] })))
+				.sort((a, b) => a.x + a.fragments[0]!.col - (b.x + b.fragments[0]!.col));
+		}
+		const flat: Fragment[] = [];
+		for (const { x, fragments } of entries) {
+			for (const fragment of fragments) {
+				flat.push({
+					kind: fragment.kind,
+					col: x + fragment.col,
+					endCol: x + fragment.endCol,
+					text: fragment.text,
+					linear: fragment.linear,
+					offset: -1,
+				});
+			}
+		}
+		if (flat.length > 0) compact[row] = flat;
+	}
+	return compact;
+}
+
+function appendMatchRange(taken: [Element, HighlightRange][], element: Element, range: HighlightRange): HighlightRange {
+	const last = taken.at(-1);
+	if (last?.[0] === element && last[1].line === range.line && last[1].end === range.start) {
+		const merged: HighlightRange = { ...last[1], end: range.end };
+		last[1] = merged;
+		return merged;
+	}
+	taken.push([element, range]);
+	return range;
+}
+
 /**
  * Searches the text of the elements in the content of the document's scroll view, in its content rows and columns:
  * the text of TextBlocks, the lines legacy components show, and the alt text of images that do not show. Borders and
@@ -467,13 +535,19 @@ export class ElementSearchIndex implements SearchIndex {
 	private readonly readings = new WeakMap<Element, Reading>();
 	private scroller: ScrollView | undefined;
 	private readAt = -1;
+	private virtualVersion = -1;
 	private placed: readonly (Reading | number)[] = [];
 	private scrollTops: ReadonlyMap<ScrollView, number> = new Map();
+	private virtualItemOffsets: number[] = [];
+	private virtualMountedAtRead = new Map<number, Element>();
 	private corpus: ElementCorpus | undefined;
 	private normalizedQuery: string | undefined;
 	private matches: AltScreenSearchMatch[] = [];
 	/** The text each match takes, by the element it is in. */
 	private matchRanges: [Element, HighlightRange][][] = [];
+	private virtualSlicesByItem = new Map<number, VirtualMatchSlice[]>();
+	private boundVirtualElements = new Map<number, Element>();
+	private boundVirtualLeaves = new Map<number, Set<Element>>();
 	private highlighted: readonly AltScreenSearchMatch[] | undefined;
 	private highlightedRanges = new Map<Element, HighlightRange[]>();
 	private current = -1;
@@ -488,17 +562,26 @@ export class ElementSearchIndex implements SearchIndex {
 		this.contentLayouts = contentLayouts;
 	}
 
-	search(_scrollBox: LayoutBox, query: string): AltScreenSearchResult | undefined {
+	search(_scrollBox: LayoutBox | undefined, query: string): AltScreenSearchResult | undefined {
 		const scroller = this.document.scrollingElement;
 		if (!scroller) return undefined;
 		let corpusChanged = false;
 		const layouts = this.contentLayouts();
-		if (!this.corpus || scroller !== this.scroller || layouts !== this.readAt || scrolledSince(this.scrollTops)) {
-			const { placed, scrollTops } = this.read(scroller);
+		const virtual = virtualSearchOf(scroller);
+		const vVersion = virtual?.version ?? -1;
+		if (
+			!this.corpus ||
+			scroller !== this.scroller ||
+			layouts !== this.readAt ||
+			vVersion !== this.virtualVersion ||
+			scrolledSince(this.scrollTops)
+		) {
+			const { placed, scrollTops } = virtual ? this.readVirtual(scroller, virtual) : this.read(scroller);
 			this.scroller = scroller;
 			this.readAt = layouts;
+			this.virtualVersion = virtual?.version ?? -1;
 			this.scrollTops = scrollTops;
-			if (!this.corpus || !samePlaced(placed, this.placed)) {
+			if (!this.corpus || virtual !== undefined || !samePlaced(placed, this.placed)) {
 				this.corpus = buildCorpus(placed);
 				corpusChanged = true;
 			}
@@ -510,19 +593,44 @@ export class ElementSearchIndex implements SearchIndex {
 			this.normalizedQuery = normalizedQuery;
 			const { spans, sources } = this.corpus;
 			const ranges: [Element, HighlightRange][][] = [];
+			this.virtualSlicesByItem = new Map();
+			this.boundVirtualElements = new Map();
+			this.boundVirtualLeaves = new Map();
+
 			this.matches = findSearchCorpusMatches(this.corpus, normalizedQuery, (match, span, start, end) => {
 				const source = sources[span]!;
-				const range = rangeOf(source, spans[span]!, start, end);
+				const corpusSpan = spans[span]!;
+				const vItem = source.reading.virtualItem ?? source.reading.mountedVirtualItem;
+				if (vItem !== undefined) {
+					const startCol = corpusSpan.linearColumns
+						? corpusSpan.startCol + start - corpusSpan.textStart
+						: corpusSpan.startCol;
+					const endCol = corpusSpan.linearColumns
+						? corpusSpan.startCol + end - corpusSpan.textStart
+						: corpusSpan.endCol;
+					const localRow = corpusSpan.row - (this.virtualItemOffsets[vItem] ?? 0);
+					let list = this.virtualSlicesByItem.get(vItem);
+					if (!list) this.virtualSlicesByItem.set(vItem, (list = []));
+					list.push({ match, localRow, startCol, endCol });
+				}
+				if (source.reading.virtualItem !== undefined) {
+					ranges[match] ??= [];
+					return;
+				}
+				const range = rangeOf(source, corpusSpan, start, end);
 				const element = source.reading.element;
 				const taken = (ranges[match] ??= []);
-				const last = taken.at(-1);
-				if (last?.[0] === element && last[1].line === range.line && last[1].end === range.start) {
-					last[1] = { ...last[1], end: range.end };
-				} else {
-					taken.push([element, range]);
+				appendMatchRange(taken, element, range);
+				if (vItem !== undefined) {
+					const mountedRoot = this.virtualMountedAtRead.get(vItem);
+					if (mountedRoot) this.boundVirtualElements.set(vItem, mountedRoot);
+					let leaves = this.boundVirtualLeaves.get(vItem);
+					if (!leaves) this.boundVirtualLeaves.set(vItem, (leaves = new Set()));
+					leaves.add(element);
 				}
 			});
 			this.matchRanges = ranges;
+			this.highlighted = undefined;
 		}
 		return { matches: this.matches, changed };
 	}
@@ -538,6 +646,7 @@ export class ElementSearchIndex implements SearchIndex {
 			this.highlightedRanges = new Map();
 			this.current = -1;
 			for (const taken of this.matchRanges) {
+				if (!taken) continue;
 				for (const [element, range] of taken) {
 					range.attrs = CellAttr.Underline;
 					let ranges = this.highlightedRanges.get(element);
@@ -545,6 +654,10 @@ export class ElementSearchIndex implements SearchIndex {
 					ranges.push(range);
 				}
 			}
+		}
+		const virtual = this.scroller ? virtualSearchOf(this.scroller) : undefined;
+		if (virtual && this.scroller) {
+			this.bindMountedVirtualHighlights(this.scroller, virtual, current);
 		}
 		if (current !== this.current) {
 			for (const [, range] of this.matchRanges[this.current] ?? []) range.attrs = CellAttr.Underline;
@@ -555,6 +668,8 @@ export class ElementSearchIndex implements SearchIndex {
 	}
 
 	private read(scroller: ScrollView): Walk {
+		this.virtualItemOffsets = [];
+		this.virtualMountedAtRead.clear();
 		const walk = new Walk(this.readings);
 		const { rect } = scroller[layoutSymbol];
 		if (rect === EMPTY_RECT) return walk;
@@ -563,6 +678,190 @@ export class ElementSearchIndex implements SearchIndex {
 		const clip = { x: 0, y: 0, width: rect.width, height: ALL_ROWS };
 		forEachVisibleChild(scroller, content, clip, clip, collect, walk);
 		return walk;
+	}
+
+	private readVirtual(
+		scroller: ScrollView,
+		virtual: VirtualSearchAccess,
+	): { readonly placed: readonly (Reading | number)[]; readonly scrollTops: ReadonlyMap<ScrollView, number> } {
+		const placed: (Reading | number)[] = [];
+		const scrollTops = new Map<ScrollView, number>();
+		const offsets: number[] = [];
+		const mountedAtRead = new Map<number, Element>();
+		this.virtualItemOffsets = offsets;
+		this.virtualMountedAtRead = mountedAtRead;
+		if (scroller[layoutSymbol].rect === EMPTY_RECT) return { placed, scrollTops };
+
+		virtual.readAll<RowFragments>({
+			onMounted: (index, offset, left, innerWidth, child) => {
+				offsets[index] = offset;
+				const childNode = child[layoutSymbol];
+				if (!childNode.inFlow || childNode.rect === EMPTY_RECT) return [];
+				mountedAtRead.set(index, child);
+				const childRect: Rect = {
+					x: left + childNode.shiftX,
+					y: offset + childNode.shiftY,
+					width: childNode.rect.width,
+					height: childNode.rect.height,
+				};
+				const visible: Rect = { x: left, y: 0, width: innerWidth, height: ALL_ROWS };
+				const childClip = intersect(visible, childRect);
+				const itemWalk = new Walk(this.readings);
+				collect(child, childRect, childClip, visible, itemWalk);
+				for (const [view, top] of itemWalk.scrollTops) scrollTops.set(view, top);
+				for (let i = 0; i < itemWalk.placed.length; i += 3) {
+					const reading = itemWalk.placed[i] as Reading;
+					const tagged: Reading = { ...reading, mountedVirtualItem: index };
+					placed.push(tagged, itemWalk.placed[i + 1] as number, itemWalk.placed[i + 2] as number);
+				}
+				return flattenItemRows(itemWalk.placed, left, offset);
+			},
+			onCached: (index, offset, left, rows) => {
+				offsets[index] = offset;
+				if (rows.length === 0) return;
+				const virtualReading: Reading = {
+					element: scroller,
+					line: -1,
+					source: null,
+					version: 0,
+					width: 0,
+					height: rows.length,
+					shown: EMPTY_RECT,
+					rows,
+					virtualItem: index,
+				};
+				placed.push(virtualReading, left, offset);
+			},
+			onStandalone: (index, offset, left, innerWidth, element, itemRect) => {
+				offsets[index] = offset;
+				const node = element[layoutSymbol];
+				const shiftedRect: Rect = {
+					x: node.shiftX,
+					y: node.shiftY,
+					width: itemRect.width,
+					height: itemRect.height,
+				};
+				const visible: Rect = { x: 0, y: 0, width: innerWidth, height: ALL_ROWS };
+				const clip = intersect(visible, shiftedRect);
+				const tempWalk = new Walk(new WeakMap());
+				collect(element, shiftedRect, clip, visible, tempWalk);
+				const rows = flattenItemRows(tempWalk.placed, 0, 0);
+				if (rows.length > 0) {
+					const virtualReading: Reading = {
+						element: scroller,
+						line: -1,
+						source: null,
+						version: 0,
+						width: innerWidth,
+						height: rows.length,
+						shown: EMPTY_RECT,
+						rows,
+						virtualItem: index,
+					};
+					placed.push(virtualReading, left, offset);
+				}
+				return rows;
+			},
+		});
+
+		return { placed, scrollTops };
+	}
+
+	private bindMountedVirtualHighlights(scroller: ScrollView, virtual: VirtualSearchAccess, current: number): void {
+		const left = virtual.leftInset;
+		const innerWidth = virtual.innerWidth;
+		if (innerWidth <= 0) return;
+		const activeCurrent = this.current >= 0 ? this.current : current;
+
+		for (const child of scroller[layoutSymbol].children) {
+			const childNode = child[layoutSymbol];
+			if (!childNode.inFlow || childNode.rect === EMPTY_RECT) continue;
+			const vItem = virtual.logicalIndexOf(child);
+			if (vItem === undefined) continue;
+			const slices = this.virtualSlicesByItem.get(vItem);
+			if (!slices || slices.length === 0) continue;
+			if (this.boundVirtualElements.get(vItem) === child) continue;
+
+			const prevLeaves = this.boundVirtualLeaves.get(vItem);
+			if (prevLeaves) {
+				for (const leaf of prevLeaves) this.highlightedRanges.delete(leaf);
+				const seenMatches = new Set<number>();
+				for (const slice of slices) {
+					if (seenMatches.has(slice.match)) continue;
+					seenMatches.add(slice.match);
+					const existing = this.matchRanges[slice.match];
+					if (existing) {
+						this.matchRanges[slice.match] = existing.filter(([el]) => !prevLeaves.has(el));
+					}
+				}
+			}
+
+			const localRect: Rect = {
+				x: left + childNode.shiftX,
+				y: childNode.shiftY,
+				width: childNode.rect.width,
+				height: childNode.rect.height,
+			};
+			const visible: Rect = { x: left, y: 0, width: innerWidth, height: ALL_ROWS };
+			const localClip = intersect(visible, localRect);
+			const itemWalk = new Walk(this.readings);
+			collect(child, localRect, localClip, visible, itemWalk);
+
+			const byRow: RowEntry[][] = [];
+			for (let i = 0; i < itemWalk.placed.length; i += 3) {
+				const reading = itemWalk.placed[i] as Reading;
+				const x = itemWalk.placed[i + 1] as number;
+				const y = itemWalk.placed[i + 2] as number;
+				reading.rows.forEach((fragments, r) => {
+					if (fragments && y + r >= 0) (byRow[y + r] ??= []).push({ x, fragments, reading, row: r });
+				});
+			}
+
+			const newLeaves = new Set<Element>();
+			for (const slice of slices) {
+				const entries = byRow[slice.localRow];
+				if (!entries) continue;
+				const attrs = slice.match === activeCurrent ? CellAttr.Bold | CellAttr.Inverse : CellAttr.Underline;
+				for (const { x, fragments, reading, row: elementRow } of entries) {
+					for (const fragment of fragments) {
+						if (fragment.kind !== TEXT) continue;
+						const fragStart = x + fragment.col;
+						const fragEnd = x + fragment.endCol;
+						if (slice.endCol <= fragStart || slice.startCol >= fragEnd) continue;
+						const overlapStart = Math.max(slice.startCol, fragStart);
+						const overlapEnd = Math.min(slice.endCol, fragEnd);
+						const from = fragment.linear ? overlapStart - fragStart : 0;
+						const to = fragment.linear ? overlapEnd - fragStart : fragment.text.length;
+						const range: HighlightRange =
+							reading.line < 0
+								? { line: -1, start: fragment.offset + from, end: fragment.offset + to, attrs }
+								: {
+										line: reading.line + elementRow,
+										start: fragment.col + from,
+										end: fragment.linear ? fragment.col + (overlapEnd - fragStart) : fragment.endCol,
+										attrs,
+									};
+						const taken = (this.matchRanges[slice.match] ??= []);
+						appendMatchRange(taken, reading.element, range);
+						newLeaves.add(reading.element);
+					}
+				}
+			}
+
+			for (const leaf of newLeaves) {
+				const leafRanges: HighlightRange[] = [];
+				for (const taken of this.matchRanges) {
+					if (!taken) continue;
+					for (const [el, r] of taken) {
+						if (el === leaf) leafRanges.push(r);
+					}
+				}
+				leafRanges.sort((a, b) => a.line - b.line || a.start - b.start);
+				this.highlightedRanges.set(leaf, leafRanges);
+			}
+			this.boundVirtualElements.set(vItem, child);
+			this.boundVirtualLeaves.set(vItem, newLeaves);
+		}
 	}
 }
 

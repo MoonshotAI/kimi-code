@@ -1,5 +1,5 @@
 import type { AltScreenSearchComponent } from "./alt-screen-search.ts";
-import { TextSelection } from "./alt-screen-selection.ts";
+import { type SelectionScrollView, TextSelection } from "./alt-screen-selection.ts";
 import type { TerminalColorMode } from "./colors.ts";
 import type { ScrollView } from "./components/scroll-view.ts";
 import { applyEscapeCodes, type ParsedLine, type Pen, parseAnsiLine } from "./dom/ansi-line.ts";
@@ -7,8 +7,10 @@ import { CellBuffer, CONTINUATION, SPACE } from "./dom/cell-buffer.ts";
 import { Dialog } from "./dom/dialog.ts";
 import {
 	endDocumentFrame,
+	paddingBox,
 	paintTopLayer,
 	paintTree,
+	selectionEndpointsSymbol,
 	setTerminalColors,
 	TuiDocument,
 	topLayerRects,
@@ -19,11 +21,18 @@ import {
 	type CursorStyle,
 	dispatchEvent,
 	type Element,
+	EMPTY_RECT,
 	findInitialFocus,
 	hooksSymbol,
+	insetsOf,
 	layoutSymbol,
 	nearestTopLayerOf,
 	type Rect,
+	ScrollView as DomScrollView,
+	scrollbarRows,
+	scrollByRowsSymbol,
+	scrollControlSymbol,
+	scrollMetricsSymbol,
 	type TopLayerHooks,
 	topLayerOf,
 	topModalOf,
@@ -32,10 +41,12 @@ import { TuiCancelEvent, TuiKeyboardEvent, TuiPasteEvent, type TuiPointerEvent }
 import { FramePresenter } from "./dom/frame-presenter.ts";
 import { paintHighlights, setHighlights } from "./dom/highlight.ts";
 import { type FrameLayer, type ImagePlacement, placeImageLine, uncoveredImages } from "./dom/image-placement.ts";
-import { LegacyComponentBridge } from "./dom/legacy-bridge.ts";
+import { contentFrame, intersect, layoutDocument } from "./dom/layout.ts";
+import { LegacyComponentBridge, scrollViewComponentOf } from "./dom/legacy-bridge.ts";
 import { DocumentPointer, type PointerRoute } from "./dom/pointer.ts";
 import { Popover } from "./dom/popover.ts";
-import { type ElementPoint, ElementSelectionModel } from "./dom/selection.ts";
+import { scrollbarGeometry } from "./dom/scrollbar.ts";
+import { type ElementPoint, ElementSelectionModel, elementOf, placementIn } from "./dom/selection.ts";
 import { collapseSelectionSymbol, handleKeySymbol, handlePasteSymbol, TextControl } from "./dom/text-control.ts";
 import { describeKeyEvent, isKeyRelease, matchesKey, normalizeCapsLockedCtrl } from "./keys.ts";
 import {
@@ -58,11 +69,15 @@ import {
 	clickCancelledSymbol,
 	createSearchIndexSymbol,
 	openedSearchSymbol,
+	type PrimaryScroller,
+	primaryScrollerSymbol,
 	type ScreenFrame,
 	scrollSidewaysSymbol,
 	type SearchBox,
 	type SearchBoxActions,
 	type SearchIndex,
+	selectionAutoScrollBoundsSymbol,
+	selectionAutoScrollStepSymbol,
 	showSearchBoxSymbol,
 	type TuiAltScreenOptions,
 } from "./tui-alt-screen.ts";
@@ -233,6 +248,10 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		this.onTerminalColorSchemeChange(() => this.queryDocumentColors());
 		this.selectionModel = new ElementSelectionModel(this.document, () => this.buffer);
 		this.textSelection = new TextSelection(this.selectionModel);
+		this.document[selectionEndpointsSymbol] = () => {
+			const endpoints = this.textSelection.endpoints();
+			return endpoints ? [elementOf(endpoints[0]), elementOf(endpoints[1])] : undefined;
+		};
 		this.pointer = new DocumentPointer(this.document, (x, y) => this.coverAt(x, y));
 	}
 
@@ -682,6 +701,95 @@ export class TuiDomScreen extends AltScreenTuiBase {
 			this.inLayoutPass = false;
 		}
 		return this.document.root[layoutSymbol].dirty;
+	}
+
+	/** @internal */
+	override [primaryScrollerSymbol](layout?: LayoutFrame): PrimaryScroller {
+		const el = this.document.scrollingElement;
+		if (
+			!el ||
+			scrollViewComponentOf(el) !== undefined ||
+			layout?.primaryScrollView !== undefined ||
+			(!el.isConnected && this.document.root[layoutSymbol].rect !== EMPTY_RECT)
+		) {
+			return super[primaryScrollerSymbol](layout);
+		}
+		const ctrl = el[scrollControlSymbol];
+		return {
+			native: true,
+			searchable: el.isConnected,
+			get scrollTop() {
+				return el.scrollTop;
+			},
+			get shownHeight() {
+				const insets = insetsOf(el[layoutSymbol].style);
+				return Math.max(0, el[scrollMetricsSymbol].viewportHeight - insets.top - insets.bottom);
+			},
+			get canScroll() {
+				return el.scrollHeight > el.clientHeight;
+			},
+			get followEnd() {
+				return el.stickToBottom;
+			},
+			get isFollowingEnd() {
+				return ctrl.isStick() && ctrl.isFollowingBottom();
+			},
+			get needsLayout() {
+				return el[layoutSymbol].dirty;
+			},
+			clip: (() => {
+				const placed = placementIn(this.document.root, el);
+				if (!placed) return undefined;
+				const pBox = paddingBox(el, placed.rect);
+				const inner = {
+					x: pBox.x,
+					y: pBox.y,
+					width: pBox.width,
+					height: Math.max(0, pBox.height - scrollbarRows(el)),
+				};
+				return intersect(placed.clip, inner);
+			})(),
+			scrollbarColumn: (() => {
+				const placed = placementIn(this.document.root, el);
+				return placed ? scrollbarGeometry(el, placed.rect, "y")?.line : undefined;
+			})(),
+			scrollBy: (lines) => el[scrollByRowsSymbol](lines),
+			scrollTo: (top, options) => ctrl.scrollTo(top, options?.disableFollow === true),
+			scrollToStart: () => ctrl.scrollTo(0, false),
+			scrollToEnd: () => el.scrollToBottom(),
+		};
+	}
+
+	/** @internal */
+	override [selectionAutoScrollBoundsSymbol](
+		scrollView: SelectionScrollView,
+	): { readonly top: number; readonly bottom: number } | undefined {
+		if (!(scrollView instanceof DomScrollView) || scrollViewComponentOf(scrollView) !== undefined) {
+			return super[selectionAutoScrollBoundsSymbol](scrollView);
+		}
+		const placed = placementIn(this.document.root, scrollView);
+		const frame = placed && contentFrame(scrollView, placed.rect, placed.clip);
+		if (!frame || frame.clip.width <= 0 || frame.clip.height <= 0) return undefined;
+		const top = Math.max(0, frame.clip.y - this.contentOffset);
+		const bottom = Math.min(this.terminal.rows - 1, frame.clip.y + frame.clip.height - 1 - this.contentOffset);
+		return bottom < top ? undefined : { top, bottom };
+	}
+
+	/** @internal */
+	override [selectionAutoScrollStepSymbol](scrollView: SelectionScrollView, direction: -1 | 1): boolean {
+		if (!(scrollView instanceof DomScrollView) || scrollViewComponentOf(scrollView) !== undefined) {
+			return super[selectionAutoScrollStepSymbol](scrollView, direction);
+		}
+		if (scrollView[scrollByRowsSymbol](direction) === direction) return false;
+		if (this.document.root[layoutSymbol].dirty) {
+			layoutDocument(
+				this.document,
+				Math.max(1, this.terminal.columns),
+				Math.max(1, this.terminal.rows),
+				false,
+			);
+		}
+		return true;
 	}
 
 	/** @internal Searches the text of the elements in the primary scroll view, rather than lines rendered for it. */

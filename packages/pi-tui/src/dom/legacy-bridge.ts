@@ -592,7 +592,21 @@ export class LegacyComponentBridge implements LegacyMeasures {
 		this.newlyMountedFocusable.clear();
 		for (const node of this.mounted) this.indexFocusable(node.component, previousFocusable);
 		layoutDocument(document, width, height, reusableOutput === undefined);
-		document.scrollingElement = this.primaryElement ?? null;
+		const currentScroller = document.scrollingElement;
+		const hasNativeScroller =
+			currentScroller !== null &&
+			!(currentScroller instanceof LegacyScrollElement) &&
+			rootOf(currentScroller) === document.root;
+		const foundElement = this.primaryElement as LegacyScrollElement | undefined;
+		const foundScrollView = this.primaryScrollView as LegacyScrollView | undefined;
+		const useLegacyPrimary =
+			foundElement !== undefined && (!hasNativeScroller || foundScrollView?.primary === true);
+		if (useLegacyPrimary) {
+			document.scrollingElement = foundElement;
+		} else if (!hasNativeScroller) {
+			document.scrollingElement = null;
+		}
+		const primaryScrollView = useLegacyPrimary ? foundScrollView : undefined;
 		const rootBox: LayoutBox = root
 			? rootBoxOf(document.root, root, this.projectedElements)
 			: { component: NO_COMPONENT, rect: EMPTY_RECT, clip: EMPTY_RECT, children: [], layer: 0 };
@@ -603,7 +617,7 @@ export class LegacyComponentBridge implements LegacyMeasures {
 			width,
 			height,
 			lines,
-			...(this.primaryScrollView === undefined ? {} : { primaryScrollView: this.primaryScrollView }),
+			...(primaryScrollView === undefined ? {} : { primaryScrollView }),
 			renderCache: this.context.renderCache,
 		};
 	}
@@ -653,7 +667,9 @@ export class LegacyComponentBridge implements LegacyMeasures {
 		this.focusableBoxes.clear();
 		this.focusableOwners.clear();
 		this.newlyMountedFocusable.clear();
-		document.scrollingElement = null;
+		if (document.scrollingElement instanceof LegacyScrollElement) {
+			document.scrollingElement = null;
+		}
 	}
 
 	/** The element that shows the component in the last frame, if it showed. */

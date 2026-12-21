@@ -1,11 +1,11 @@
 import {
 	type SelectionModel,
 	type SelectionRange,
+	type SelectionScrollView,
 	selectionColumns,
 	topPaddingDelta,
 	wordAround,
 } from "../alt-screen-selection.ts";
-import type { ScrollView as ScrollViewComponent } from "../components/scroll-view.ts";
 import { isImageLine } from "../terminal-image.ts";
 import {
 	getGraphemeCellRange,
@@ -41,6 +41,7 @@ import { childScreenRect, intersect } from "./layout.ts";
 import { scrollViewComponentOf } from "./legacy-bridge.ts";
 import { inDocumentFrame, type SelectableText, selectableText, TextBlock, textSweepSymbol } from "./text.ts";
 import { TextControl } from "./text-control.ts";
+import { type VirtualSelectionAccess, virtualListSelectionSymbol } from "./virtual-list.ts";
 
 export interface TextPoint {
 	readonly kind: "text";
@@ -152,7 +153,7 @@ function isContain(element: Element): element is Box {
 	return element instanceof Box && element[layoutSymbol].style.userSelect === "contain";
 }
 
-function elementOf(point: ElementPoint): Element {
+export function elementOf(point: ElementPoint): Element {
 	return point.kind === "edge" ? point.box : point.leaf;
 }
 
@@ -177,7 +178,7 @@ function childRect(box: Box, rect: Rect, child: Element): Rect {
  * The box of the element and the part of it that shows, placed from the page, or from the element of the top layer it
  * is in. Undefined when it is not laid out in the document whose root is `root`.
  */
-function placementIn(root: Box, element: Element): Placed | undefined {
+export function placementIn(root: Box, element: Element): Placed | undefined {
 	const chain: Element[] = [];
 	let base = element;
 	while (base !== root && !base[layoutSymbol].topLayer) {
@@ -595,6 +596,18 @@ interface CopyPrefix {
 	readonly box: Box;
 }
 
+interface VirtualBoundary {
+	targetItem: Element;
+	itemRect: Rect;
+	blankBefore: number;
+}
+
+function virtualSelectionOf(box: Box): VirtualSelectionAccess | undefined {
+	return virtualListSelectionSymbol in box
+		? (box as Box & { readonly [virtualListSelectionSymbol]: VirtualSelectionAccess })[virtualListSelectionSymbol]
+		: undefined;
+}
+
 class TextCollector {
 	text = "";
 	private readonly root: Box;
@@ -607,6 +620,7 @@ class TextCollector {
 	private pendingPrefixes: CopyPrefix[] = [];
 	/** Prefixes of the first text, outermost first. Each goes in only once text from outside its box follows. */
 	private heldPrefixes: CopyPrefix[] = [];
+	private virtualBoundary: VirtualBoundary | undefined;
 
 	constructor(root: Box, start: ElementPoint, end: ElementPoint, bounds: Bounds) {
 		this.root = root;
@@ -622,23 +636,111 @@ class TextCollector {
 		const first = onStart ? startPath[depth]! : 0;
 		const last = onEnd ? endPath[depth]! : children.length - 1;
 		const prefix = box[layoutSymbol].extras?.copyPrefix;
+		const virtual = virtualSelectionOf(box);
 		if (prefix !== undefined) this.pendingPrefixes.push({ text: prefix, box });
-		if (this.pendingPrefixes.length > 0 && first > 0 && hasSelectableBefore(children, first, inner)) {
+		if (
+			this.pendingPrefixes.length > 0 &&
+			((first > 0 && hasSelectableBefore(children, first, inner)) ||
+				(virtual !== undefined && children[first] !== undefined && (virtual.logicalIndexOf(children[first]!) ?? 0) > 0))
+		) {
 			this.pendingPrefixes = [];
 		}
 		for (let index = first; index <= last; index++) {
 			const child = children[index]!;
 			if (!isPlaced(child)) continue;
 			const screen = childRect(box, rect, child);
+			const lastBeforeChild = this.last;
 			const childOnStart = onStart && index === first && depth < startCutDepth;
 			const childOnEnd = onEnd && index === last && depth < endCutDepth;
-			if (child instanceof Box) this.visit(child, screen, depth + 1, childOnStart, childOnEnd, inner);
-			else if (child instanceof TextBlock) this.addText(child, screen, childOnStart, childOnEnd, inner);
-			else if (child instanceof AnsiComponentElement && selectableBy(child[layoutSymbol].style.userSelect, inner)) {
-				this.addRows(child, screen, childOnStart, childOnEnd);
+			this.visitChild(child, screen, depth, childOnStart, childOnEnd, inner);
+
+			if (virtual && this.virtualBoundary?.targetItem === child && this.last === lastBeforeChild) {
+				const nextMounted = index < last ? children[index + 1] : undefined;
+				if (nextMounted) {
+					this.virtualBoundary = {
+						targetItem: nextMounted,
+						itemRect: childRect(box, rect, nextMounted),
+						blankBefore: this.virtualBoundary.blankBefore + screen.height + virtual.gap,
+					};
+				} else {
+					this.virtualBoundary = undefined;
+				}
+			}
+
+			if (virtual && index < last) {
+				const prevLogical = virtual.logicalIndexOf(child);
+				const nextChild = children[index + 1]!;
+				const nextLogical = virtual.logicalIndexOf(nextChild);
+				if (prevLogical !== undefined && nextLogical !== undefined && nextLogical > prevLogical + 1) {
+					this.collectVirtualGap(virtual, box, rect, child, screen, nextChild, prevLogical, nextLogical, depth, inner);
+				}
 			}
 		}
 		if (this.pendingPrefixes.at(-1)?.box === box) this.pendingPrefixes.pop();
+	}
+
+	private visitChild(
+		child: Element,
+		screen: Rect,
+		depth: number,
+		childOnStart: boolean,
+		childOnEnd: boolean,
+		inner: boolean,
+	): void {
+		if (child instanceof Box) this.visit(child, screen, depth + 1, childOnStart, childOnEnd, inner);
+		else if (child instanceof TextBlock) this.addText(child, screen, childOnStart, childOnEnd, inner);
+		else if (child instanceof AnsiComponentElement && selectableBy(child[layoutSymbol].style.userSelect, inner)) {
+			this.addRows(child, screen, childOnStart, childOnEnd);
+		}
+	}
+
+	private collectVirtualGap(
+		virtual: VirtualSelectionAccess,
+		box: Box,
+		boxRect: Rect,
+		prevChild: Element,
+		prevScreen: Rect,
+		nextChild: Element,
+		prevLogical: number,
+		nextLogical: number,
+		depth: number,
+		inner: boolean,
+	): void {
+		let prevTrailingBlank =
+			this.virtualBoundary?.targetItem === prevChild
+				? this.virtualBoundary.blankBefore
+				: this.last && (this.last.leaf === prevChild || (prevChild instanceof Box && isInside(this.last.leaf, prevChild)))
+					? prevChild instanceof Box
+						? blankRows(prevChild, prevScreen, this.last.bottom, prevScreen.y + prevScreen.height)
+						: 0
+					: 0;
+		this.virtualBoundary = undefined;
+
+		const trailingAfterGap = virtual.visitGapItems(prevLogical, nextLogical, (gapElement, gapRect, gapBefore) => {
+			const beforeVisit = this.last;
+			this.virtualBoundary = {
+				targetItem: gapElement,
+				itemRect: gapRect,
+				blankBefore: prevTrailingBlank + gapBefore,
+			};
+			this.visitChild(gapElement, gapRect, depth, false, false, inner);
+			if (this.last !== beforeVisit) {
+				prevTrailingBlank =
+					gapElement instanceof Box
+						? blankRows(gapElement, gapRect, this.last!.bottom, gapRect.y + gapRect.height)
+						: 0;
+				this.virtualBoundary = undefined;
+				return true;
+			}
+			this.virtualBoundary = undefined;
+			return false;
+		});
+
+		this.virtualBoundary = {
+			targetItem: nextChild,
+			itemRect: childRect(box, boxRect, nextChild),
+			blankBefore: prevTrailingBlank + trailingAfterGap,
+		};
 	}
 
 	private addText(block: TextBlock, rect: Rect, onStart: boolean, onEnd: boolean, selectable: boolean): void {
@@ -703,6 +805,15 @@ class TextCollector {
 	}
 
 	private separator(previous: Element, bottom: number, next: Element, top: number): string {
+		const boundary = this.virtualBoundary;
+		if (boundary) {
+			const { targetItem, itemRect, blankBefore } = boundary;
+			if (next === targetItem || (targetItem instanceof Box && isInside(next, targetItem))) {
+				this.virtualBoundary = undefined;
+				const leadingBlank = targetItem instanceof Box ? blankRows(targetItem, itemRect, itemRect.y, top) : 0;
+				return blankBefore + leadingBlank > 0 ? "\n\n" : "\n";
+			}
+		}
 		const ancestor = commonAncestor(previous, next);
 		if (!ancestor) return "\n";
 		if (ancestor[layoutSymbol].style.flexDirection === "row") return "\t";
@@ -754,9 +865,9 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 		return this.inFrame(() => this.pointIn(anchor.scope, x, y, anchor));
 	}
 
-	scrollViewOf(point: ElementPoint): ScrollViewComponent | undefined {
+	scrollViewOf(point: ElementPoint): SelectionScrollView | undefined {
 		for (let at = elementOf(point).parent; at; at = at.parent) {
-			if (at instanceof ScrollView) return scrollViewComponentOf(at);
+			if (at instanceof ScrollView) return scrollViewComponentOf(at) ?? at;
 			if (at[layoutSymbol].topLayer) return undefined;
 		}
 		return undefined;

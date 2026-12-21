@@ -1,6 +1,9 @@
 import type { ScrollView } from "./components/scroll-view.ts";
+import type { ScrollView as DomScrollView } from "./dom/element.ts";
 import type { LayoutFrame } from "./layout.ts";
 import { getWordSegmenter } from "./utils.ts";
+
+export type SelectionScrollView = ScrollView | DomScrollView;
 
 export const DOUBLE_CLICK_INTERVAL_MS = 500;
 // Regular mode delegates double-click selection to the terminal emulator. Fullscreen owns mouse selection,
@@ -23,7 +26,7 @@ export interface CellPoint {
 export interface SelectionModel<P> {
 	pressAt(x: number, y: number, overOverlay: boolean): P | undefined;
 	pointAt(x: number, y: number, anchor: P): P | undefined;
-	scrollViewOf(point: P): ScrollView | undefined;
+	scrollViewOf(point: P): SelectionScrollView | undefined;
 	compare(a: P, b: P): number | undefined;
 	wordAt(point: P): SelectionRange<P> | undefined;
 	lineAt(point: P): SelectionRange<P>;
@@ -127,8 +130,12 @@ export class TextSelection<P> {
 		return this.press !== undefined;
 	}
 
-	get scrollView(): ScrollView | undefined {
+	get scrollView(): SelectionScrollView | undefined {
 		return this.startedSelection && this.anchor ? this.model.scrollViewOf(this.anchor) : undefined;
+	}
+
+	endpoints(): readonly [P, P] | undefined {
+		return this.anchor !== undefined && this.focus !== undefined ? [this.anchor, this.focus] : undefined;
 	}
 
 	range(): SelectionRange<P> | undefined {
@@ -173,7 +180,7 @@ export class TextSelection<P> {
 		if (point) this.extendTo(point);
 	}
 
-	extendAfterScroll(x: number, y: number, scrollView: ScrollView): void {
+	extendAfterScroll(x: number, y: number, scrollView: SelectionScrollView): void {
 		const point = this.anchor && this.model.pointAt(x, y, this.anchor);
 		if (point && this.model.scrollViewOf(point) === scrollView) this.extendTo(point);
 	}
