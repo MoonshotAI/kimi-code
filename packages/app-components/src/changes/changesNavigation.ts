@@ -24,12 +24,12 @@ export function baseOfPath(path: string): string {
 
 export function orderChangeFiles(files: readonly ChangeFileSummary[], opts: FileKindOrder): ChangeFileSummary[] {
   return files.toSorted((a, b) => {
-    if (opts.testsLast) {
-      const diff = changeFileKindRank(a) - changeFileKindRank(b);
-      if (diff !== 0) return diff;
-    }
     if (opts.groupByFolder) {
       const diff = dirOfPath(a.path).localeCompare(dirOfPath(b.path));
+      if (diff !== 0) return diff;
+    }
+    if (opts.testsLast) {
+      const diff = changeFileKindRank(a) - changeFileKindRank(b);
       if (diff !== 0) return diff;
     }
     return a.path.localeCompare(b.path);
@@ -82,6 +82,8 @@ export interface ChangeTreeRow {
   kind: 'dir' | 'file';
   depth: number;
   label: string;
+  path: string;
+  expanded?: boolean;
   file?: ChangeFileSummary;
 }
 
@@ -90,7 +92,11 @@ interface TreeDir {
   files: ChangeFileSummary[];
 }
 
-export function buildChangeTreeRows(files: readonly ChangeFileSummary[], filter: string): ChangeTreeRow[] {
+export function buildChangeTreeRows(
+  files: readonly ChangeFileSummary[],
+  filter: string,
+  collapsedDirs: ReadonlySet<string> = new Set(),
+): ChangeTreeRow[] {
   const q = filter.trim().toLowerCase();
   const visible = q ? files.filter((f) => f.path.toLowerCase().includes(q)) : files;
   const root: TreeDir = { dirs: new Map(), files: [] };
@@ -121,8 +127,9 @@ export function buildChangeTreeRows(files: readonly ChangeFileSummary[], filter:
         key += `/${nextName}`;
         cur = nextChild;
       }
-      rows.push({ key: `dir:${key}`, kind: 'dir', depth, label });
-      walk(cur, depth + 1, `${key}/`);
+      const expanded = q !== '' || !collapsedDirs.has(key);
+      rows.push({ key: `dir:${key}`, kind: 'dir', depth, label, path: key, expanded });
+      if (expanded) walk(cur, depth + 1, `${key}/`);
     }
     for (const file of node.files) {
       rows.push({
@@ -130,6 +137,7 @@ export function buildChangeTreeRows(files: readonly ChangeFileSummary[], filter:
         kind: 'file',
         depth,
         label: baseOfPath(file.path),
+        path: file.path,
         file,
       });
     }

@@ -3,22 +3,47 @@ import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { ChangeFileSummary } from '@moonshot-ai/app-client/composables';
 import { Icon, Input } from '@moonshot-ai/app-ui';
-import { buildChangeTreeRows } from './changesNavigation';
+import { buildChangeTreeRows, type ChangeTreeRow } from './changesNavigation';
 
 const props = defineProps<{
   files: ChangeFileSummary[];
   currentPath: string | null;
+  collapsedDirs: ReadonlySet<string>;
 }>();
 
 const emit = defineEmits<{
   select: [path: string];
+  toggleDir: [path: string, collapsed: boolean];
 }>();
 
 const { t } = useI18n();
 const filter = ref('');
 const filterRef = ref<InstanceType<typeof Input>>();
 defineExpose({ focusFilter: () => filterRef.value?.focus() });
-const rows = computed(() => buildChangeTreeRows(props.files, filter.value));
+const rows = computed(() => buildChangeTreeRows(props.files, filter.value, props.collapsedDirs));
+const listRef = ref<HTMLElement>();
+
+function toggleDir(row: ChangeTreeRow): void {
+  if (filter.value.trim() === '') emit('toggleDir', row.path, row.expanded === true);
+}
+
+function onTreeKeydown(event: KeyboardEvent): void {
+  if (event.altKey || event.ctrlKey || event.metaKey) return;
+  const items = [...(listRef.value?.querySelectorAll<HTMLElement>('.ctree-row') ?? [])];
+  const index = items.indexOf(event.target as HTMLElement);
+  const row = rows.value[index];
+  if (!row) return;
+  if (event.key === 'ArrowDown') items[index + 1]?.focus();
+  else if (event.key === 'ArrowUp') items[index - 1]?.focus();
+  else if (event.key === 'ArrowRight' && row.kind === 'dir') {
+    if (row.expanded) items[index + 1]?.focus();
+    else toggleDir(row);
+  } else if (event.key === 'ArrowLeft') {
+    if (row.kind === 'dir' && row.expanded && filter.value.trim() === '') toggleDir(row);
+    else items[rows.value.findLastIndex((item, i) => i < index && item.depth < row.depth)]?.focus();
+  } else return;
+  event.preventDefault();
+}
 
 const STATUS_DOT: Record<ChangeFileSummary['status'], string> = {
   modified: 'M',
@@ -42,17 +67,20 @@ const STATUS_DOT: Record<ChangeFileSummary['status'], string> = {
         autocomplete="off"
       />
     </div>
-    <div class="ctree-list">
+    <div ref="listRef" class="ctree-list" @keydown="onTreeKeydown">
       <template v-for="row in rows" :key="row.key">
-        <div
+        <button
           v-if="row.kind === 'dir'"
+          type="button"
           class="ctree-row is-dir"
           :style="{ paddingLeft: `${10 + row.depth * 12}px` }"
-          :title="row.label"
+          :title="row.path"
+          :aria-expanded="row.expanded"
+          @click="toggleDir(row)"
         >
           <Icon name="chevron-down" size="sm" />
           <span class="ctree-name">{{ row.label }}</span>
-        </div>
+        </button>
         <button
           v-else
           type="button"
@@ -120,6 +148,17 @@ button.ctree-row.is-current {
 .ctree-row.is-dir {
   color: var(--color-text-muted);
 }
+.ctree-row.is-dir :deep(svg) {
+  flex: none;
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+.ctree-row.is-dir[aria-expanded='false'] :deep(svg) {
+  transform: rotate(-90deg);
+}
+button.ctree-row:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--color-accent);
+}
 .ctree-name {
   flex: 1;
   min-width: 0;
@@ -139,6 +178,7 @@ button.ctree-row.is-current {
 .ctree-dot.is-C { background: var(--color-danger); }
 .ctree-dot.is-R { background: var(--color-accent); }
 .ctree-cnt {
+  flex: none;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;

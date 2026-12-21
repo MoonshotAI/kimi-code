@@ -95,6 +95,7 @@ const COMPACT_TOOLBAR_WIDTH = 520;
 const panelWidth = ref<number | null>(null);
 const treeWidth = ref(TREE_ALLOWANCE);
 const treeOverlayOpen = ref(false);
+const collapsedDirs = ref<ReadonlySet<string>>(new Set());
 const treeFrameRef = ref<InstanceType<typeof FileTreeSidebarFrame>>();
 const treeRef = ref<InstanceType<typeof ChangesFileTree>>();
 let resizeObserver: ResizeObserver | null = null;
@@ -125,6 +126,13 @@ function toggleTree(): void {
     return;
   }
   treeOverlayOpen.value = !treeOverlayOpen.value;
+}
+
+function onToggleDir(path: string, collapsed: boolean): void {
+  const next = new Set(collapsedDirs.value);
+  if (collapsed) next.add(path);
+  else next.delete(path);
+  collapsedDirs.value = next;
 }
 
 function onTreeSelect(path: string): void {
@@ -708,7 +716,7 @@ onBeforeUnmount(() => {
           <EmptyState v-if="files.length === 0" class="cp-empty" :title="emptyCopy[0]" :hint="emptyCopy[1]" />
           <template v-else>
             <template v-for="section in sections" :key="section.key">
-              <div v-if="section.label" class="cp-group">{{ section.label }}</div>
+              <div v-if="section.label" class="cp-group" :title="section.label"><span class="cp-group-name">{{ section.label }}</span></div>
               <ChangesFileCard
                 v-for="file in section.files"
                 :key="file.path"
@@ -748,7 +756,9 @@ onBeforeUnmount(() => {
             ref="treeRef"
             :files="files"
             :current-path="currentPath"
+            :collapsed-dirs="collapsedDirs"
             @select="onTreeSelect"
+            @toggle-dir="onToggleDir"
           />
         </FileTreeSidebarFrame>
       </template>
@@ -924,6 +934,12 @@ onBeforeUnmount(() => {
   color: var(--color-text-muted);
   font-size: var(--text-xs);
   font-weight: var(--weight-medium);
+}
+.cp-group-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .cp-empty {
   flex: 1;

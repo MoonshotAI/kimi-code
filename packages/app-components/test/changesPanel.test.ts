@@ -9,7 +9,7 @@ import { createFakeKimiWebApi } from '../../app-client/src/testing/fakeKimiWebAp
 import { onToast, type ToastEvent } from '../../app-client/src/client/toast';
 import { changesStore } from '../../app-client/src/stores/changes';
 import { useChanges } from '../../app-client/src/composables/useChanges';
-import { orderChangeFiles, fuzzyFilterFiles, buildChangeTreeRows } from '../src/changes/changesNavigation';
+import { orderChangeFiles, fuzzyFilterFiles, buildChangeTreeRows, groupChangeFiles } from '../src/changes/changesNavigation';
 import ChangesPanel from '../src/changes/ChangesPanel.vue';
 import TurnFilesSummary from '../src/chat/TurnFilesSummary.vue';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
@@ -160,6 +160,17 @@ describe('changesNavigation', () => {
     expect(fuzzyFilterFiles(files, 'gitserv')[0]?.file.path).toBe('src/gitService.ts');
     const tree = buildChangeTreeRows(files, '');
     expect(tree.filter((r) => r.kind === 'file').map((r) => r.label)).toEqual(['gitService.test.ts', 'gitService.ts', 'pnpm-lock.yaml']);
+  });
+
+  it('keeps each folder in one group with its tests and generated files last', () => {
+    const files = ['b/one.test.ts', 'b/two.ts', 'a/z.ts', 'a/a.test.ts', 'a/gen.snap'].map((path) => ({
+      path, status: 'modified' as const, stagedState: 'none' as const, additions: 1, deletions: 0, generated: path.endsWith('.snap'),
+    }));
+    const ordered = orderChangeFiles(files, { testsLast: true, groupByFolder: true });
+    expect(groupChangeFiles(ordered, true, 'root').map((section) => [section.label, section.files.map((file) => file.path)])).toEqual([
+      ['a/', ['a/z.ts', 'a/a.test.ts', 'a/gen.snap']],
+      ['b/', ['b/two.ts', 'b/one.test.ts']],
+    ]);
   });
 });
 
@@ -343,6 +354,46 @@ describe('ChangesPanel', () => {
     await flush();
     expect(el.querySelector('.ccm-copy')).not.toBeNull();
     expect(el.querySelector('.cp-tree-frame')).toBeNull();
+  });
+
+  it('collapses and expands tree folders by mouse and keyboard and expands them while filtering', async () => {
+    stubPanelWidth(1200);
+    const el = mountPanel();
+    await flush();
+    const dir = (): HTMLButtonElement => el.querySelector<HTMLButtonElement>('.ctree-row.is-dir')!;
+    const fileRows = (): number => el.querySelectorAll('.ctree-row.is-file').length;
+    const press = async (key: string): Promise<void> => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+      await flush();
+    };
+    expect(dir().getAttribute('aria-expanded')).toBe('true');
+    expect(fileRows()).toBe(2);
+
+    dir().click();
+    await flush();
+    expect(dir().getAttribute('aria-expanded')).toBe('false');
+    expect(fileRows()).toBe(0);
+
+    const filter = el.querySelector<HTMLInputElement>('.ctree-filter input')!;
+    filter.value = 'service';
+    filter.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+    expect(dir().getAttribute('aria-expanded')).toBe('true');
+    expect(fileRows()).toBe(2);
+    filter.value = '';
+    filter.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+    expect(fileRows()).toBe(0);
+
+    dir().focus();
+    await press('ArrowRight');
+    expect(fileRows()).toBe(2);
+    await press('ArrowDown');
+    expect(document.activeElement?.classList.contains('is-file')).toBe(true);
+    await press('ArrowLeft');
+    expect(document.activeElement).toBe(dir());
+    await press('ArrowLeft');
+    expect(fileRows()).toBe(0);
   });
 
   it('counts staged files in the footer only in the Uncommitted scope', async () => {

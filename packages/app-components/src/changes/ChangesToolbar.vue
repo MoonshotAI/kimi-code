@@ -188,6 +188,7 @@ function pathParts(path: string): { base: string; dir: string } {
             v-else
             :key="match.file.path"
             class="ctb-qi"
+            :title="match.file.path"
             role="option"
             :active="i === selectedIndex"
             :aria-selected="i === selectedIndex"
@@ -401,8 +402,11 @@ function pathParts(path: string): { base: string; dir: string } {
 
 .ctb-qn {
   font-weight: var(--weight-medium);
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
-  flex: none;
+  min-width: 0;
+  flex: 0 1 auto;
 }
 .ctb-qd {
   color: var(--color-text-faint);
@@ -411,7 +415,7 @@ function pathParts(path: string): { base: string; dir: string } {
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
-  flex: 1;
+  flex: 1 1000 0;
 }
 .ctb-qi b {
   color: var(--color-link);
