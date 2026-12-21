@@ -231,7 +231,7 @@ async function copyError(): Promise<void> {
         </IconButton>
       </div>
 
-      <p class="mcp-form__hint">{{ t('plugins.mcp.hint') }}</p>
+      <p v-if="!isEdit" class="mcp-form__hint">{{ t('plugins.mcp.hint') }}</p>
 
       <div v-if="visibleError !== undefined" class="mcp-form__error" role="alert">
         <p class="mcp-form__error-text">{{ visibleError }}</p>
