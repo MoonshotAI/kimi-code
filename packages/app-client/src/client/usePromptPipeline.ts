@@ -637,6 +637,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
     },
   ): Promise<SendOutcome> {
     if (opts?.throughWorktreeHold === true ? worktreeBlocksSend(sid) : queueHeld(sid)) return 'rejected';
+    const busyBeforeSubmit = activity.value !== 'idle';
     const { sessionGenAtEntry, endFlight } = beginSubmitFlight(sid);
     const { text, skills } = prompt;
     let delivery = opts?.delivery ?? 'queue';
@@ -663,7 +664,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
       const expectQueued =
         opts?.throughWorktreeHold !== true &&
         delivery !== 'steer' &&
-        (activity.value !== 'idle' ||
+        (busyBeforeSubmit ||
           (submitsInFlightBySession.get(sid) ?? 0) > 1 ||
           promptStore().isContinueTurnStarting(sid) ||
           isMainTurnRunning?.(sid) === true ||
