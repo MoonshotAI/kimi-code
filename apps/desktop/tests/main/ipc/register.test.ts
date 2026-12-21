@@ -386,11 +386,21 @@ const prPreviewMocks = vi.hoisted(() => ({
     hostVersion: '0.0.0-canary',
     active: null,
     lastRollback: null,
+    update: null,
+  })),
+  checkPrPreviewUpdate: vi.fn(async () => ({
+    available: true,
+    hostVersion: '0.0.0-canary',
+    active: null,
+    lastRollback: null,
+    update: null,
   })),
   startPrPreview: vi.fn(async () => ({ status: 'cancelled' as const })),
   cancelPrPreviewDownload: vi.fn(),
   exitPrPreview: vi.fn(async () => ({ status: 'relaunching' as const })),
   dismissPrPreviewRollbackNotice: vi.fn(),
+  startPrPreviewUpdateMonitor: vi.fn(() => () => {}),
+  stopPrPreviewUpdateMonitor: vi.fn(),
 }));
 vi.mock('../../../src/main/release/pr-preview', () => prPreviewMocks);
 
@@ -1492,6 +1502,10 @@ describe('prPreview and runtimeEnvironment IPC sender guards', () => {
     mocks.getMainWindow.mockReturnValue({ isDestroyed: () => false, webContents: mainWebContents });
 
     expect(await handler(IPC.prPreviewGetState)({ sender: {} })).toMatchObject({ available: false, active: null });
+    expect(await handler(IPC.prPreviewCheckUpdate)({ sender: {} })).toMatchObject({ available: false, active: null });
+    expect(prPreviewMocks.checkPrPreviewUpdate).not.toHaveBeenCalled();
+    await handler(IPC.prPreviewCheckUpdate)({ sender: mainWebContents });
+    expect(prPreviewMocks.checkPrPreviewUpdate).toHaveBeenCalledOnce();
     expect(await handler(IPC.prPreviewStart)({ sender: {} }, '5970')).toEqual({ status: 'unavailable' });
     expect(prPreviewMocks.startPrPreview).not.toHaveBeenCalled();
 
@@ -1547,7 +1561,9 @@ describe('prPreview and runtimeEnvironment IPC sender guards', () => {
       },
     });
     try {
+      prPreviewMocks.startPrPreviewUpdateMonitor.mockClear();
       registerIpcHandlers();
+      expect(prPreviewMocks.startPrPreviewUpdateMonitor).toHaveBeenCalledOnce();
       const requestExit = getPrPreviewRuntimeContext()?.requestExit;
       expect(requestExit).toBeTypeOf('function');
       await requestExit!();

@@ -5,6 +5,8 @@ import {
   asPrPreviewActiveInfo,
   asPrPreviewManifest,
   asPrPreviewRollbackNotice,
+  asPrPreviewUpdateInfo,
+  normalizeActivePrPreviewUpdate,
   PR_PREVIEW_REPO_FULL_NAME,
   type HostCompatFingerprint,
   type PrPreviewActiveInfo,
@@ -12,6 +14,7 @@ import {
   type PrPreviewRollbackNotice,
   type PrPreviewRollbackReason,
   type PrPreviewStartFailureCode,
+  type PrPreviewUpdateInfo,
 } from '../../shared/pr-preview';
 
 export const MAX_BOOT_FAILURES_BEFORE_ROLLBACK = 2;
@@ -23,6 +26,7 @@ export interface PersistedPrPreviewState {
   bootFailures: number;
   lastBootError?: string;
   lastRollback: PrPreviewRollbackNotice | null;
+  update?: PrPreviewUpdateInfo | null;
 }
 
 export type ManifestCompatibilityResult =
@@ -84,6 +88,11 @@ export function readPersistedPrPreviewState(userDataDir: string): PersistedPrPre
     const active = candidate['active'] === null ? null : asPrPreviewActiveInfo(candidate['active']);
     const lastRollback =
       candidate['lastRollback'] === null ? null : asPrPreviewRollbackNotice(candidate['lastRollback']);
+    const parsedUpdate =
+      candidate['update'] === null || candidate['update'] === undefined
+        ? null
+        : asPrPreviewUpdateInfo(candidate['update']);
+    const update = normalizeActivePrPreviewUpdate(active, parsedUpdate);
     const bootFailures =
       typeof candidate['bootFailures'] === 'number' &&
       Number.isInteger(candidate['bootFailures']) &&
@@ -96,6 +105,7 @@ export function readPersistedPrPreviewState(userDataDir: string): PersistedPrPre
       bootFailures,
       ...(typeof candidate['lastBootError'] === 'string' ? { lastBootError: candidate['lastBootError'] } : {}),
       lastRollback,
+      ...(update !== null ? { update } : {}),
     };
   } catch {
     return emptyPersistedPrPreviewState();
@@ -256,6 +266,32 @@ export function inspectCachedBundlesSync(userDataDir: string): Array<{ sha: stri
     } catch {}
   }
   return list.toSorted((a, b) => b.mtimeMs - a.mtimeMs);
+}
+
+export function findLatestCompatibleCachedBundleForPrSync(
+  userDataDir: string,
+  pr: number,
+  hostCompat: HostCompatFingerprint,
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch,
+): { bundleDir: string; manifest: PrPreviewManifest } | null {
+  const candidates: Array<{ bundleDir: string; manifest: PrPreviewManifest; builtAtMs: number; mtimeMs: number }> = [];
+  for (const item of inspectCachedBundlesSync(userDataDir)) {
+    const manifest = readBundleManifestSync(item.path);
+    if (manifest === null || manifest.pr !== pr) continue;
+    const compat = checkBundleCompatibility(item.path, manifest, hostCompat, platform, arch);
+    if (!compat.ok) continue;
+    const parsedBuiltAt = Date.parse(manifest.builtAt);
+    candidates.push({
+      bundleDir: item.path,
+      manifest,
+      builtAtMs: Number.isFinite(parsedBuiltAt) ? parsedBuiltAt : 0,
+      mtimeMs: item.mtimeMs,
+    });
+  }
+  candidates.sort((a, b) => (b.builtAtMs !== a.builtAtMs ? b.builtAtMs - a.builtAtMs : b.mtimeMs - a.mtimeMs));
+  const best = candidates[0];
+  return best === undefined ? null : { bundleDir: best.bundleDir, manifest: best.manifest };
 }
 
 export function pruneCachedBundlesSync(

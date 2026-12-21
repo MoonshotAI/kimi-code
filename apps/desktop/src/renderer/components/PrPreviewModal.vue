@@ -23,25 +23,40 @@ const prInput = ref('');
 const errorMessage = ref<string | null>(null);
 const exiting = ref(false);
 
+const activeUpdate = computed(() => {
+  const activePr = prPreview.active.value;
+  const upd = prPreview.update.value;
+  if (activePr === null || upd === null) return null;
+  if (upd.pr !== activePr.pr || upd.currentCommitSha !== activePr.commitSha) return null;
+  return upd;
+});
+
 watch(
   () => props.open,
   (isOpen) => {
     if (!isOpen) return;
     errorMessage.value = null;
-    void prPreview.refreshState();
+    void prPreview.refreshState().then(() => prPreview.checkUpdate());
   },
   { immediate: true },
 );
 
 watch(
-  [() => props.open, () => prPreview.requestedPrInput.value],
-  ([isOpen, requested]) => {
+  [() => props.open, () => prPreview.requestedPrInput.value, () => prPreview.autoStartRequested.value],
+  ([isOpen, requested, shouldAutoStart]) => {
     if (!isOpen || requested === null) return;
     if (!prPreview.busy.value) {
       prInput.value = requested;
       errorMessage.value = null;
+      prPreview.clearRequestedPrInput();
+      if (shouldAutoStart) {
+        prPreview.clearAutoStartRequested();
+        void submitPreview();
+      }
+      return;
     }
     prPreview.clearRequestedPrInput();
+    prPreview.clearAutoStartRequested();
   },
   { immediate: true },
 );
@@ -129,6 +144,13 @@ async function submitPreview(): Promise<void> {
   }
 }
 
+async function onUpdateCurrentPr(): Promise<void> {
+  const active = prPreview.active.value;
+  if (active === null || prPreview.busy.value) return;
+  prInput.value = String(active.pr);
+  await submitPreview();
+}
+
 async function onExitPreview(): Promise<void> {
   if (exiting.value || prPreview.busy.value) return;
   exiting.value = true;
@@ -170,6 +192,31 @@ function openPullInBrowser(prNumber: number): void {
           PR #{{ prPreview.active.value.pr }} · {{ prPreview.active.value.shortSha }}
         </button>
         <span class="prp-current-branch">{{ prPreview.active.value.branch }}</span>
+      </div>
+
+      <div
+        v-if="activeUpdate !== null && !prPreview.busy.value"
+        class="prp-update"
+        :class="activeUpdate.phase === 'ready' ? 'prp-update--ready' : 'prp-update--pending'"
+        role="status"
+      >
+        <span class="prp-update-text">
+          {{
+            activeUpdate.phase === 'ready'
+              ? t('settings.prPreviewModalUpdateReadyHint', { sha: activeUpdate.latestShortSha })
+              : t('settings.prPreviewModalOutdatedHint', { sha: activeUpdate.latestShortSha })
+          }}
+        </span>
+        <Button
+          v-if="activeUpdate.phase === 'ready'"
+          class="prp-update-btn"
+          size="sm"
+          variant="primary"
+          type="button"
+          @click="onUpdateCurrentPr"
+        >
+          {{ t('settings.prPreviewModalUpdateBtn') }}
+        </Button>
       </div>
 
       <Input
@@ -268,6 +315,38 @@ function openPullInBrowser(prNumber: number): void {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.prp-update {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+}
+
+.prp-update--pending {
+  background: var(--color-warning-soft);
+  border: var(--p-hairline) solid var(--color-warning-bd);
+  color: var(--color-warning);
+}
+
+.prp-update--ready {
+  background: var(--color-success-soft);
+  border: var(--p-hairline) solid var(--color-success-bd);
+  color: var(--color-success);
+}
+
+.prp-update-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.prp-update-btn {
+  flex: none;
 }
 
 .prp-progress {
