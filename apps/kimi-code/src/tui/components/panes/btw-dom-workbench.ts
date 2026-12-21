@@ -1,5 +1,6 @@
 import {
   isKeyRelease,
+  isKeyRepeat,
   Key,
   matchesKey,
   VStack,
@@ -297,9 +298,16 @@ export class BtwDomWorkbench {
     private readonly ui: TuiDomScreen,
     private readonly isMainStreaming: () => boolean,
     private readonly focusMainComponent: () => void,
+    private readonly isMainActionPending: () => boolean = () => false,
   ) {
     this.disposeInputListener = this.ui.addInputListener((data) => {
-      if (this.disposed || this.panel === undefined || !this.root.isConnected || isKeyRelease(data)) {
+      if (
+        this.disposed ||
+        this.panel === undefined ||
+        !this.root.isConnected ||
+        isKeyRelease(data) ||
+        isKeyRepeat(data)
+      ) {
         return undefined;
       }
       const active = this.ui.document.activeElement;
@@ -352,6 +360,7 @@ export class BtwDomWorkbench {
       () => this.setFocusTarget('main'),
       (look) => {
         const active = this.currentFocusTarget === 'main';
+        const actionPending = !active && this.isMainActionPending();
         if (active) {
           tabMainEl.style.backgroundColor = PRIMARY_CHIP_BG;
           tabMainEl.style.color = themeColor('primary');
@@ -359,9 +368,12 @@ export class BtwDomWorkbench {
         } else {
           tabMainEl.style.backgroundColor =
             look === 'pressed' ? PRESS_BG : look === 'hovered' ? HOVER_BG : undefined;
-          tabMainEl.style.color =
-            look === 'hovered' ? themeColor('textStrong') : TEXT_SECONDARY;
-          tabMainEl.style.bold = false;
+          tabMainEl.style.color = actionPending
+            ? themeColor('warning')
+            : look === 'hovered'
+              ? themeColor('textStrong')
+              : TEXT_SECONDARY;
+          tabMainEl.style.bold = actionPending;
         }
       },
     );
@@ -758,15 +770,18 @@ export class BtwDomWorkbench {
   ): void {
     const count = panel.getTurns().length;
     const spinnerFrame = this.spinner.current;
-    const key = `${String(columns)}:${String(count)}:${mainRunning ? spinnerFrame : 'idle'}:${btwRunning ? spinnerFrame : 'idle'}:${String(this.unreadReady)}:${this.currentFocusTarget}`;
+    const actionPending = this.currentFocusTarget !== 'main' && this.isMainActionPending();
+    const key = `${String(columns)}:${String(count)}:${String(actionPending)}:${mainRunning ? spinnerFrame : 'idle'}:${btwRunning ? spinnerFrame : 'idle'}:${String(this.unreadReady)}:${this.currentFocusTarget}`;
     if (key === this.narrowStatusKey) return;
     this.narrowStatusKey = key;
 
-    this.tabMainPill.element.textContent = mainRunning
-      ? ` ● Main · ${spinnerFrame} `
-      : columns >= 68
-        ? ' ● Main Session '
-        : ' ● Main ';
+    this.tabMainPill.element.textContent = actionPending
+      ? ' ● Main · ! Action '
+      : mainRunning
+        ? ` ● Main · ${spinnerFrame} `
+        : columns >= 68
+          ? ' ● Main Session '
+          : ' ● Main ';
 
     let btwSuffix = `(${String(count)})`;
     if (btwRunning) {
@@ -1088,7 +1103,7 @@ export class BtwDomWorkbench {
       (event) => {
         if (this.panel === undefined) return;
         const seq = event.sequence;
-        if (isKeyRelease(seq)) return;
+        if (isKeyRelease(seq) || event.repeat || isKeyRepeat(seq)) return;
         const normalized = normalizeCapsLockedCtrl(seq);
 
         if (isBtwFocusToggleKey(normalized)) {

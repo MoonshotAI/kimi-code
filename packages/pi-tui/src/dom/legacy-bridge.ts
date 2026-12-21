@@ -487,12 +487,26 @@ function syncSlotFlexStyle(slot: AnsiComponentElement, target: Element, parent: 
 		return;
 	}
 	const row = parent[layoutSymbol].style.flexDirection === "row";
+	const basis = src.flexBasis ?? (row ? src.width : src.height);
+	const minSize = row ? src.minWidth : src.minHeight;
+	const maxSize = row ? src.maxWidth : src.maxHeight;
+	if (
+		basis === undefined &&
+		src.flexGrow === undefined &&
+		src.flexShrink === undefined &&
+		minSize === undefined &&
+		maxSize === undefined
+	) {
+		if (target[layoutSymbol].extras) target[layoutSymbol].extras.sizing = undefined;
+		return;
+	}
+	const own = target[layoutSymbol].style;
 	ensureExtras(target[layoutSymbol]).sizing = {
-		basis: src.flexBasis ?? (row ? src.width : src.height),
-		grow: src.flexGrow,
-		shrink: src.flexShrink,
-		minSize: row ? src.minWidth : src.minHeight,
-		maxSize: row ? src.maxWidth : src.maxHeight,
+		basis: basis ?? own.flexBasis,
+		grow: src.flexGrow ?? own.flexGrow,
+		shrink: src.flexShrink ?? own.flexShrink,
+		minSize: minSize ?? (row ? own.minWidth : own.minHeight),
+		maxSize: maxSize ?? (row ? own.maxWidth : own.maxHeight),
 	};
 }
 

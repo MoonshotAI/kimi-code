@@ -245,7 +245,7 @@ export class BtwPanelController {
       this.host.showError(LLM_NOT_SET_MESSAGE);
       return false;
     }
-    if (active.panel.isRunning()) {
+    if (active.panel.isRunning() || this.cancelledAgentIds.has(active.agentId)) {
       active.panel.addTransientNotice(BTW_BUSY_NOTICE);
       this.syncDomAndRender();
       return false;
@@ -401,8 +401,12 @@ export class BtwPanelController {
 
   private async cancelAgent(agentId: string): Promise<void> {
     const session = this.host.session;
-    if (session === undefined) return;
+    if (session === undefined) {
+      this.cancelledAgentIds.delete(agentId);
+      return;
+    }
     await this.withInteractiveAgent(agentId, () => session.cancel()).catch((error: unknown) => {
+      this.cancelledAgentIds.delete(agentId);
       this.host.showError(`Failed to cancel /btw: ${formatErrorMessage(error)}`);
     });
   }

@@ -336,4 +336,31 @@ describe("LegacyComponentBridge AnsiComponentElement container slot projection",
 			screen.stop();
 		}
 	});
+
+	it("preserves a slotted DomComponent's own flex sizing when the AnsiComponentElement slot has no flex longhands", async () => {
+		const term = new RecordingTerminal(40, 8);
+		const screen = new TuiDomScreen(term);
+		const fillBox = new Box();
+		Object.assign(fillBox.style, { flexGrow: 1, flexBasis: 0 });
+		fillBox.append(new TextBlock("TOP_ROW"));
+		const domChild: DomComponent = {
+			[DOM_ELEMENT]: () => fillBox,
+			render: () => [],
+			invalidate: () => {},
+		};
+		const outer = new Box();
+		const bareSlot = new AnsiComponentElement(domChild);
+		const footer = new TextBlock("BOTTOM_ROW");
+		outer.append(bareSlot, footer);
+
+		screen.setLayoutRoot(mountedShell(outer));
+		screen.start();
+		await term.waitForRender();
+		try {
+			assert.strictEqual(fillBox.getBoundingClientRect().height, 7);
+			assert.strictEqual(footer.getBoundingClientRect().y, 7);
+		} finally {
+			screen.stop();
+		}
+	});
 });

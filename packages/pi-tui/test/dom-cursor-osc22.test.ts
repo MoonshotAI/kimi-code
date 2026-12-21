@@ -34,13 +34,18 @@ async function withTerminalEnv<T>(
 	overrides: Readonly<Record<string, string | undefined>>,
 	run: () => Promise<T> | T,
 ): Promise<T> {
-	const keys = ["TERM", "TERM_PROGRAM", "LC_TERMINAL", "TMUX", "STY", ...Object.keys(overrides)];
+	const merged: Record<string, string | undefined> = {
+		LC_TERMINAL: undefined,
+		ITERM_SESSION_ID: undefined,
+		...overrides,
+	};
+	const keys = ["TERM", "TERM_PROGRAM", "LC_TERMINAL", "ITERM_SESSION_ID", "TMUX", "STY", ...Object.keys(merged)];
 	const saved = new Map<string, string | undefined>();
 	for (const key of keys) {
 		saved.set(key, process.env[key]);
 	}
 	try {
-		for (const [key, value] of Object.entries(overrides)) {
+		for (const [key, value] of Object.entries(merged)) {
 			if (value === undefined) delete process.env[key];
 			else process.env[key] = value;
 		}
@@ -66,6 +71,7 @@ describe("style.cursor resolution and OSC 22 terminal pointer protocol", () => {
 		assert.strictEqual(supportsPointerCursorShape({ TERM: "xterm-256color", TERM_PROGRAM: "Apple_Terminal" }), false);
 		assert.strictEqual(supportsPointerCursorShape({ TERM: "xterm-256color", TERM_PROGRAM: "iTerm.app" }), false);
 		assert.strictEqual(supportsPointerCursorShape({ TERM: "xterm-256color", LC_TERMINAL: "iTerm2" }), false);
+		assert.strictEqual(supportsPointerCursorShape({ TERM: "xterm-256color", ITERM_SESSION_ID: "w0t0p0:1234" }), false);
 		assert.strictEqual(
 			supportsPointerCursorShape({ TERM: "xterm-256color", TERM_PROGRAM: "ghostty", TMUX: "/tmp/tmux-501/default,1,0" }),
 			false,
@@ -81,6 +87,7 @@ describe("style.cursor resolution and OSC 22 terminal pointer protocol", () => {
 			{ TERM: "xterm-256color", TERM_PROGRAM: "Apple_Terminal", LC_TERMINAL: undefined, TMUX: undefined, STY: undefined },
 			{ TERM: "xterm-256color", TERM_PROGRAM: "iTerm.app", LC_TERMINAL: undefined, TMUX: undefined, STY: undefined },
 			{ TERM: "xterm-256color", TERM_PROGRAM: undefined, LC_TERMINAL: "iTerm2", TMUX: undefined, STY: undefined },
+			{ TERM: "xterm-256color", TERM_PROGRAM: undefined, ITERM_SESSION_ID: "w0t0p0:1234", TMUX: undefined, STY: undefined },
 			{
 				TERM: "xterm-256color",
 				TERM_PROGRAM: "ghostty",

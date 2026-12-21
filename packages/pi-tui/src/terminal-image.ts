@@ -170,7 +170,7 @@ export function supportsPointerCursorShape(env: NodeJS.ProcessEnv = process.env)
 	}
 	const termProgram = env["TERM_PROGRAM"]?.toLowerCase();
 	if (termProgram === "apple_terminal" || termProgram === "iterm.app") return false;
-	if (env["LC_TERMINAL"]?.toLowerCase() === "iterm2") return false;
+	if (env["LC_TERMINAL"]?.toLowerCase() === "iterm2" || Boolean(env["ITERM_SESSION_ID"])) return false;
 	if (Boolean(env["TMUX"]) || Boolean(env["STY"])) return false;
 	return true;
 }

@@ -66,11 +66,16 @@ async function withTerminalEnv<T>(
 	overrides: Readonly<Record<string, string | undefined>>,
 	run: () => Promise<T> | T,
 ): Promise<T> {
-	const keys = ["TERM", "TERM_PROGRAM", "TMUX", "STY", ...Object.keys(overrides)];
+	const merged: Record<string, string | undefined> = {
+		LC_TERMINAL: undefined,
+		ITERM_SESSION_ID: undefined,
+		...overrides,
+	};
+	const keys = ["TERM", "TERM_PROGRAM", "LC_TERMINAL", "ITERM_SESSION_ID", "TMUX", "STY", ...Object.keys(merged)];
 	const saved = new Map<string, string | undefined>();
 	for (const key of keys) saved.set(key, process.env[key]);
 	try {
-		for (const [key, value] of Object.entries(overrides)) {
+		for (const [key, value] of Object.entries(merged)) {
 			if (value === undefined) delete process.env[key];
 			else process.env[key] = value;
 		}

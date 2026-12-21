@@ -226,6 +226,7 @@ export function enableOsc22CursorCapture(vt: VirtualTerminal): () => string[] {
   vi.stubEnv('TERM', 'xterm-256color');
   vi.stubEnv('TERM_PROGRAM', 'ghostty');
   vi.stubEnv('LC_TERMINAL', undefined);
+  vi.stubEnv('ITERM_SESSION_ID', undefined);
   vi.stubEnv('TMUX', undefined);
   vi.stubEnv('STY', undefined);
   const writes: string[] = [];

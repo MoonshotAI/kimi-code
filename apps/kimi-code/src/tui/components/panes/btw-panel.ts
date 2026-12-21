@@ -262,7 +262,7 @@ export class BtwPanelComponent extends VStack {
 
   markFailed(error: string): void {
     const turn = this.currentTurn();
-    if (turn?.phase === 'interrupted' && error === 'Interrupted by user') {
+    if (turn?.phase === 'interrupted') {
       return;
     }
     if (turn === undefined || turn.phase !== 'running') {

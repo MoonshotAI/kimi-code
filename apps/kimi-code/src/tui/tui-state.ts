@@ -141,6 +141,7 @@ export class TuiLayoutShell {
             const target = editorSlotComponent(state) ?? state.editor;
             ui.setFocus(target);
           },
+          () => isBlockingPromptPending(state) || state.editorReplacementMounted,
         );
         state.btwWorkbench = workbench;
         root = new DomWorkspaceRoot(fullscreenView, dockContainer, workbench);

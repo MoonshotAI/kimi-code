@@ -255,7 +255,7 @@ async function mountBtwDomHarness(options: {
 
   const emitBtwEnd = (
     agentId: string,
-    reason: 'completed' | 'cancelled' = 'completed',
+    reason: 'completed' | 'cancelled' | 'failed' = 'completed',
   ): void => {
     internal.sessionEventHandler.handleEvent(
       {
@@ -264,6 +264,9 @@ async function mountBtwDomHarness(options: {
         sessionId: session.id,
         turnId: 1,
         reason,
+        ...(reason === 'failed'
+          ? { error: { code: 'provider.aborted', message: 'Stream aborted' } }
+          : {}),
       } as Event,
       () => {},
     );
@@ -522,7 +525,7 @@ describe('BtwDomWorkbench on TuiDomScreen', () => {
   });
 
   it('enforces two-stage Esc while streaming (interrupts and keeps partial answer first, closes second), undoable Ctrl+C draft clear, and main-stream Esc priority', async () => {
-    const { tui, state, vt, session, emitBtwDelta } = await mountBtwDomHarness({
+    const { tui, state, vt, session, emitBtwDelta, emitBtwEnd } = await mountBtwDomHarness({
       columns: 120,
       rows: 28,
     });
@@ -563,9 +566,12 @@ describe('BtwDomWorkbench on TuiDomScreen', () => {
       await vt.waitForRender();
       expect(session.cancelCalls).toEqual(['agent-btw-1']);
       expect(workbench.isOpen()).toBe(true);
+      emitBtwEnd('agent-btw-1', 'failed');
+      await vt.waitForRender();
       const afterFirstEsc = viewportLines(vt).join('\n');
       expect(afterFirstEsc).toContain('Partial preserved markdown answer');
       expect(afterFirstEsc).toContain('Interrupted');
+      expect(afterFirstEsc).not.toContain('Stream aborted');
 
       state.editor.setText('keep main draft');
       vt.sendInput('\u001C');
@@ -703,6 +709,11 @@ describe('BtwDomWorkbench on TuiDomScreen', () => {
       await vt.waitForRender();
       expect(workbench.focusTarget).toBe('btw');
       expect(workbench.textArea.isFocused).toBe(true);
+      expect(viewportLines(vt)[0]).toContain('● Main · ! Action');
+
+      vt.sendInput('\u001B[92;5:2u');
+      await vt.waitForRender();
+      expect(workbench.focusTarget).toBe('btw');
 
       vt.sendInput('\u001B\\');
       await vt.waitForRender();
