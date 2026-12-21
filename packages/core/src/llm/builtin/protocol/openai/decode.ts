@@ -259,13 +259,21 @@ export function parseUsage(usage: RawUsage | null | undefined): Partial<TokenUsa
   const reasoning = finiteTokens(usage.completion_tokens_details?.reasoning_tokens) ?? 0;
   const read = cacheRead ?? 0;
   const detailedWrite = detailedCacheWrite ?? 0;
-  const reported = { output: completion ?? 0, raw: usage as Record<string, unknown> };
+  const output = completion ?? 0;
+  const raw = usage as Record<string, unknown>;
+  const split = (inputOther: number, inputCacheCreation: number): Partial<TokenUsage> => ({
+    inputOther,
+    output,
+    inputCacheRead: cacheRead,
+    inputCacheCreation,
+    raw,
+  });
 
   if (prompt === undefined) {
-    if (total === undefined || completion === undefined) return reported;
+    if (total === undefined || completion === undefined) return { output, raw };
     const uncached = total - completion - read - detailedWrite;
-    if (uncached < 0) return reported;
-    return { inputOther: uncached, inputCacheRead: cacheRead, inputCacheCreation: detailedWrite, ...reported };
+    if (uncached < 0) return { output, raw };
+    return split(uncached, detailedWrite);
   }
 
   const exclusiveWrite = detailedCacheWrite ?? topLevelCacheWrite ?? 0;
@@ -276,7 +284,7 @@ export function parseUsage(usage: RawUsage | null | undefined): Partial<TokenUsa
     tokensOnlyInTotal === read + exclusiveWrite &&
     !(reasoning > 0 && tokensOnlyInTotal === reasoning);
   if (read + detailedWrite > prompt || totalCountsCacheBesidePrompt) {
-    return { inputOther: prompt, inputCacheRead: cacheRead, inputCacheCreation: exclusiveWrite, ...reported };
+    return split(prompt, exclusiveWrite);
   }
 
   const writeOnlyInTotal =
@@ -286,12 +294,7 @@ export function parseUsage(usage: RawUsage | null | undefined): Partial<TokenUsa
     tokensOnlyInTotal === topLevelCacheWrite
       ? topLevelCacheWrite
       : 0;
-  return {
-    inputOther: prompt - read - detailedWrite,
-    inputCacheRead: cacheRead,
-    inputCacheCreation: detailedWrite + writeOnlyInTotal,
-    ...reported,
-  };
+  return split(prompt - read - detailedWrite, detailedWrite + writeOnlyInTotal);
 }
 
 export function replay(response: RawResponse): RawChunk[] {
