@@ -20,6 +20,8 @@ import { darkColors, lightColors } from '#/tui/theme/colors';
 import { mountFooter } from '#/tui/tui-state';
 import type { AppState } from '#/tui/types';
 
+import { enableOsc22CursorCapture } from '../../../helpers/element-parity';
+
 const WIDTH = 60;
 const HEIGHT = 20;
 
@@ -444,6 +446,19 @@ describe('completion menu on the DOM host', () => {
     await settle(vt, shows('→ readme.md'));
     expect(vt.getCursorPosition()).toEqual({ x: emptyCursor.x + 10, y: emptyCursor.y });
     expect(state.ui.getFocusedComponent()).toBe(state.editor);
+    state.ui.stop();
+  });
+
+  it('emits pointer OSC 22 cursor over completion menu rows', async () => {
+    const { state, vt } = await start(true);
+    const osc22 = enableOsc22CursorCapture(vt);
+    vt.sendInput('/');
+    const screen = await settle(vt, shows('/command-00'));
+    const row = screen.findIndex((line) => line.includes('/command-01'));
+    const col = screen[row]!.indexOf('/command-01') + 1;
+    move(vt, col, row);
+    await vt.waitForRender();
+    expect(osc22().at(-1)).toBe('pointer');
     state.ui.stop();
   });
 });

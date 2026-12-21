@@ -15,6 +15,8 @@ import { darkColors, lightColors } from '#/tui/theme/colors';
 import { mountFooter, type TUIState } from '#/tui/tui-state';
 import type { AppState } from '#/tui/types';
 
+import { enableOsc22CursorCapture } from '../../../helpers/element-parity';
+
 const WIDTH = 70;
 const HEIGHT = 20;
 
@@ -823,5 +825,44 @@ describe('/mcp', () => {
     await showMcpServers(host(state));
     expect(state.transcriptContainer.children.at(-1)).toBeInstanceOf(UsagePanelComponent);
     (state.ui as TUI).stop();
+  });
+
+  it('emits pointer OSC 22 cursor over Esc, tabs, CopyText, and footer action button', async () => {
+    const { state, vt } = await start();
+    const osc22 = enableOsc22CursorCapture(vt);
+
+    const dialog = new ReportDialog(state.ui as never, state, ['Status', 'Usage']);
+    dialog.show([[new CopyText('sess-copyable', 'text'), new TextBlock('plain line')], [new TextBlock('usage page')]]);
+    dialog.setAction({ label: 'reconnect', run: () => {} });
+    dialog.open();
+    const screen = await settle(vt, shows('reconnect'));
+
+    const escPos = find(screen, 'Esc');
+    pointer(vt, 35, escPos.x + 1, escPos.y, 'M');
+    expect(osc22().at(-1)).toBe('pointer');
+
+    const plainPos = find(screen, 'plain line');
+    pointer(vt, 35, plainPos.x + 1, plainPos.y, 'M');
+    expect(osc22().at(-1)).toBe('');
+
+    const tabPos = find(screen, 'Usage');
+    pointer(vt, 35, tabPos.x + 1, tabPos.y, 'M');
+    expect(osc22().at(-1)).toBe('pointer');
+
+    pointer(vt, 35, plainPos.x + 1, plainPos.y, 'M');
+    expect(osc22().at(-1)).toBe('');
+
+    const copyPos = find(screen, 'sess-copyable');
+    pointer(vt, 35, copyPos.x + 1, copyPos.y, 'M');
+    expect(osc22().at(-1)).toBe('pointer');
+
+    pointer(vt, 35, plainPos.x + 1, plainPos.y, 'M');
+    expect(osc22().at(-1)).toBe('');
+
+    const actionPos = find(screen, 'reconnect');
+    pointer(vt, 35, actionPos.x + 1, actionPos.y, 'M');
+    expect(osc22().at(-1)).toBe('pointer');
+
+    state.ui.stop();
   });
 });

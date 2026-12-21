@@ -23,6 +23,7 @@ import { documentTheme } from '#/tui/theme/dom-color';
 import { beginScreenTakeover } from '#/tui/utils/screen-takeover';
 
 import {
+  enableOsc22CursorCapture,
   pastClickGuard,
   settle,
   showOnDomHost,
@@ -229,5 +230,26 @@ describe('ApprovalPreviewViewer on TuiDomScreen', () => {
       await settle(screen);
       expect(onClose).toHaveBeenCalledTimes(prev + 1);
     }
+  });
+
+  it('emits pointer OSC 22 cursor over footer cancel action and resets over diff body', async () => {
+    const { screen } = await mountPreview({
+      type: 'file_content',
+      path: 'src/cursor.ts',
+      content: 'const alpha = 1;\nconst beta = 2;',
+    });
+    const osc22 = enableOsc22CursorCapture(screen.vt);
+
+    const footerRow = screen.vt.rows - 1;
+    const footerText = screen.vt.getViewport().at(-1) ?? '';
+    const cancelCol = footerText.indexOf('cancel') + 2;
+
+    screen.vt.sendInput(`\u001B[<35;${String(cancelCol)};${String(footerRow + 1)}M`);
+    await settle(screen);
+    expect(osc22().at(-1)).toBe('pointer');
+
+    screen.vt.sendInput('\u001B[<35;10;4M');
+    await settle(screen);
+    expect(osc22().at(-1)).toBe('');
   });
 });

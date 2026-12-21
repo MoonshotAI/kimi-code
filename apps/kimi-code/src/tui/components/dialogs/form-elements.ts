@@ -240,12 +240,25 @@ export abstract class DockInputSection<
 
   set focused(focused: boolean) {
     this.focusState = focused;
+    this.syncDomFocusCursor();
     this.onFocusStateChanged(focused);
     this.syncDom(false);
   }
 
   protected get isFocused(): boolean {
     return this.focusState;
+  }
+
+  protected syncDockSurface(focusedBorderToken: ColorToken, termFocused: boolean): void {
+    const dom = this.dom;
+    if (dom === undefined) return;
+    const active = this.focusState && termFocused;
+    const borderColor = tokenThemeColor(this.focusState ? focusedBorderToken : 'border');
+    dom.head.style.borderColor = borderColor;
+    dom.foot.style.borderColor = borderColor;
+    fadeUnlessFocused(dom.head, active);
+    fadeUnlessFocused(dom.body, active);
+    fadeUnlessFocused(dom.foot, active);
   }
 
   protected onFocusStateChanged(_focused: boolean): void {}
@@ -488,12 +501,15 @@ export interface DomTabStripOptions {
 export class DomTabStrip {
   readonly box = new Box();
   private readonly buttons: ElementButtons;
+  private readonly isActive: () => boolean;
   private readonly separator: string;
   private readonly shownAt: number;
   private readonly onSelect: (index: number) => void;
+  private activeBlock: TextBlock | undefined;
   private renderedKey = '';
 
   constructor(options: DomTabStripOptions) {
+    this.isActive = options.active;
     this.separator = options.separator ?? ' ';
     this.shownAt = options.shownAt;
     this.onSelect = options.onSelect;
@@ -529,9 +545,16 @@ export class DomTabStrip {
       ...items.map((item) => `${item.text}:${item.tone ?? 'textDim'}`),
       ...strip.hitRanges.map((r) => `${String(r.index)}@${String(r.start)}-${String(r.end)}`),
     ].join('|');
-    if (key === this.renderedKey) return;
+    if (key === this.renderedKey) {
+      this.buttons.refresh();
+      if (this.activeBlock !== undefined) {
+        this.activeBlock.style.cursor = this.isActive() ? 'pointer' : undefined;
+      }
+      return;
+    }
     this.renderedKey = key;
     this.buttons.clear();
+    this.activeBlock = undefined;
 
     const children: TextBlock[] = [];
     if (!hasLeft) {
@@ -559,6 +582,8 @@ export class DomTabStrip {
         const budget = Math.max(1, range.end - range.start);
         const shownText = truncateToWidth(item?.text ?? '', budget, '…');
         if (range.index === activeIndex) {
+          block.style.cursor = this.isActive() ? 'pointer' : undefined;
+          this.activeBlock = block;
           block.append(
             span(shownText, {
               backgroundColor: tokenThemeColor('primary'),

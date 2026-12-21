@@ -221,3 +221,21 @@ export const blurToEditor: Step = (screen) => {
   screen.state.ui.setFocus(screen.state.editor);
   screen.state.ui.requestRender();
 };
+
+export function enableOsc22CursorCapture(vt: VirtualTerminal): () => string[] {
+  vi.stubEnv('TERM', 'xterm-256color');
+  vi.stubEnv('TERM_PROGRAM', 'ghostty');
+  vi.stubEnv('LC_TERMINAL', undefined);
+  vi.stubEnv('TMUX', undefined);
+  vi.stubEnv('STY', undefined);
+  const writes: string[] = [];
+  const origWrite = vt.write.bind(vt);
+  vi.spyOn(vt, 'write').mockImplementation((data: string) => {
+    writes.push(data);
+    origWrite(data);
+  });
+  return () =>
+    writes.flatMap((chunk) =>
+      [...chunk.matchAll(/\u001B\]22;([^\u0007]*)\u0007/g)].map((m) => m[1]!),
+    );
+}

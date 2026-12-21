@@ -225,21 +225,17 @@ describe('ApprovalPreviewViewer', () => {
       const footerLine = screen.at(-1)!;
       const cancelCol = footerLine.indexOf('cancel') + 2;
       const idleCancelBg = vt.getCell(cancelCol - 1, 11).bg;
+      const isCancelHovered = (): boolean =>
+        ui instanceof TuiDomScreen
+          ? vt.getCell(cancelCol - 1, 11).bg !== idleCancelBg
+          : (viewer.render(90).at(-1) ?? '').includes('\u001B[4m');
       vt.sendInput(`\u001B[<35;${String(cancelCol)};12M`);
       await vt.waitForRender();
-      if (ui instanceof TuiDomScreen) {
-        expect(vt.getCell(cancelCol - 1, 11).bg).not.toBe(idleCancelBg);
-      } else {
-        expect(viewer.render(90).at(-1)).toContain('\u001B[4m');
-      }
+      expect(isCancelHovered()).toBe(true);
 
       vt.sendInput('\u001B[<35;10;5M');
       await vt.waitForRender();
-      if (ui instanceof TuiDomScreen) {
-        expect(vt.getCell(cancelCol - 1, 11).bg).toBe(idleCancelBg);
-      } else {
-        expect(viewer.render(90).at(-1)).not.toContain('\u001B[4m');
-      }
+      expect(isCancelHovered()).toBe(false);
 
       vt.sendInput(`\u001B[<0;${String(cancelCol)};12M`);
       vt.sendInput(`\u001B[<0;${String(cancelCol)};12m`);

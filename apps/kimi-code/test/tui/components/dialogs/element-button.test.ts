@@ -6,7 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ElementButtons } from '#/tui/components/dialogs/element-button';
 import { ReportDialog } from '#/tui/components/dialogs/report-dialog';
 
-import { settle, showOnDomHost, type Screen } from '../../../helpers/element-parity';
+import {
+  enableOsc22CursorCapture,
+  settle,
+  showOnDomHost,
+  type Screen,
+} from '../../../helpers/element-parity';
 
 class ButtonRow implements Component, Focusable {
   focused = false;
@@ -194,6 +199,7 @@ describe('ElementButtons', () => {
   it('shows nothing and takes no press on a disabled button, and leaves other buttons to the host', async () => {
     const row = new ButtonRow(['Apply']);
     const screen = await showOnDomHost(row, { width: 80 });
+    const osc22 = enableOsc22CursorCapture(screen.vt);
     try {
       await knowBackground(screen);
       row.buttons.get('Apply')!.disabled = true;
@@ -201,6 +207,7 @@ describe('ElementButtons', () => {
       const on = { x: button.x + 1, y: button.y };
       send(screen, MOVE, 'M', on);
       await settle(screen);
+      expect(osc22().at(-1)).toBe('not-allowed');
       expect(background(screen, on)).toBe(DEFAULT_BACKGROUND);
       send(screen, PRESS, 'M', on);
       send(screen, PRESS, 'm', on);
@@ -208,6 +215,7 @@ describe('ElementButtons', () => {
       expect(row.acted).toEqual([]);
       row.buttons.get('Apply')!.disabled = false;
       await settle(screen);
+      expect(osc22().at(-1)).toBe('pointer');
       expect(background(screen, on)).not.toBe(DEFAULT_BACKGROUND);
       const event = { x: 0, y: 0, screenX: on.x, screenY: on.y, width: 1, height: 1, shift: false, alt: false, ctrl: false };
       expect(row.handleMouse({ ...event, type: 'press', button: 'right' })).toBeUndefined();

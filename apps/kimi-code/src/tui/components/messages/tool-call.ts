@@ -1127,6 +1127,7 @@ export class ToolCallComponent extends Container implements DomComponent {
   private headerText: TruncatedHeaderLine;
   private callPreviewEndIndex = 0;
   private domElement: Box | undefined;
+  private domHeaderRow: Box | undefined;
   private domBodyBox: Box | undefined;
   private domRowDetail: Box | undefined;
   private cardLayoutWidth = 80;
@@ -1311,6 +1312,7 @@ export class ToolCallComponent extends Container implements DomComponent {
   [DOM_ELEMENT](): Box {
     if (this.domElement === undefined) {
       const { root, headerRow, bodyBox } = createToolCardFrame(this.headerText[DOM_ELEMENT]());
+      this.domHeaderRow = headerRow;
       bindPointerLook(headerRow, (look) => {
         this.headerLook = look;
         this.syncHeaderPointerLook();
@@ -1371,6 +1373,7 @@ export class ToolCallComponent extends Container implements DomComponent {
     if (this.domBodyBox === undefined) return;
     const bodyChildren = this.children.slice(CARD_PREAMBLE_CHILDREN).map(domElementForCard);
     this.domBodyBox.replaceChildren(...bodyChildren);
+    this.syncHeaderPointerLook();
   }
 
   private syncDomRowDetail(): void {
@@ -1385,6 +1388,9 @@ export class ToolCallComponent extends Container implements DomComponent {
   private syncHeaderPointerLook(): void {
     const active = this.expanded || this.hasHiddenContent();
     this.headerText.setPointerLook(active ? this.headerLook : undefined);
+    if (this.domHeaderRow !== undefined) {
+      this.domHeaderRow.style.cursor = active ? 'pointer' : undefined;
+    }
   }
 
   private computeTruncatedAtWidth(width: number): boolean {

@@ -412,16 +412,19 @@ export class TranscriptGroupComponent implements DomComponent {
     const tailBlankBox = this.tailBlankBox!;
     if (tail === undefined) {
       this.tailLitWithTitle = false;
+      tailBox.style.cursor = undefined;
       tailBox.hidden = true;
       return;
     }
     tailBox.hidden = false;
     if (tail.length === 0) {
       this.tailLitWithTitle = false;
+      tailBox.style.cursor = undefined;
       setBoxChildren(tailBox, [tailBlankBox]);
       return;
     }
     this.tailLitWithTitle = !this.model.expanded;
+    tailBox.style.cursor = this.tailLitWithTitle ? 'pointer' : undefined;
     tailBlock.textContent = `${TAIL_HEAD}${tail}`;
     setBoxChildren(tailBox, [tailBlock]);
   }
@@ -460,9 +463,12 @@ export class TranscriptGroupComponent implements DomComponent {
 
       const slotChildren: Element[] = [];
       if (spec.form !== 'none') {
+        slot.rowBox.style.cursor =
+          body.kind !== 'rows' || isExpandable(spec.item.display) ? 'pointer' : undefined;
         this.syncSlotRowElement(slot, borderColor, now);
         slotChildren.push(slot.rowBox);
       } else {
+        slot.rowBox.style.cursor = undefined;
         slot.look = undefined;
       }
       if (spec.open) {
@@ -741,7 +747,7 @@ export class TranscriptGroupComponent implements DomComponent {
     box.style.paddingTop = 1;
 
     const titleBox = new Box();
-    Object.assign(titleBox.style, { flexDirection: 'row', userSelect: 'none' });
+    Object.assign(titleBox.style, { flexDirection: 'row', userSelect: 'none', cursor: 'pointer' });
     const titleHeadBlock = nowrapBlock();
     Object.assign(titleHeadBlock.style, { width: TITLE_INDENT.length, flexShrink: 0 });
     const titleFlexBlock = singleLineBlock();
@@ -768,7 +774,7 @@ export class TranscriptGroupComponent implements DomComponent {
     this.gapBox = gapBox;
 
     const showLessBox = new Box();
-    showLessBox.style.userSelect = 'none';
+    Object.assign(showLessBox.style, { userSelect: 'none', cursor: 'pointer' });
     const showLessBlock = singleLineBlock();
     showLessBox.append(showLessBlock);
     this.onClick(showLessBox, () => {
@@ -1233,7 +1239,11 @@ export class TranscriptRowComponent implements DomComponent {
   }
 
   private applyRowLook(now: Instant): void {
-    const active = this.rowLook !== undefined && this.canToggleAt(now);
+    const canToggle = this.canToggleAt(now);
+    if (this.rowBox !== undefined) {
+      this.rowBox.style.cursor = canToggle ? 'pointer' : undefined;
+    }
+    const active = this.rowLook !== undefined && canToggle;
     const background = active ? POINTER_BACKGROUNDS[this.rowLook!] : undefined;
     if (this.markerBlock !== undefined) this.markerBlock.style.backgroundColor = background;
     if (this.textBlock !== undefined) this.textBlock.style.backgroundColor = background;

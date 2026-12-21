@@ -35,7 +35,6 @@ import { layoutStyledTabStrip } from '#/tui/utils/tab-strip';
 
 import {
   blankRow,
-  fadeUnlessFocused,
   indented,
   PointerPressTracker,
   showText,
@@ -424,13 +423,8 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
 
     const termFocused = this.isTerminalFocused();
     dom.lastTerminalFocused = termFocused;
-    const active = this.isFocused && termFocused;
-    const borderToken = this.isFocused ? 'primary' : 'border';
-    dom.head.style.borderColor = tokenThemeColor(borderToken);
-    dom.foot.style.borderColor = tokenThemeColor(borderToken);
-    fadeUnlessFocused(dom.head, active);
-    fadeUnlessFocused(dom.body, active);
-    fadeUnlessFocused(dom.foot, active);
+    this.syncDockSurface('primary', termFocused);
+    this.press.refreshCursors();
 
     const headMeasured =
       dom.laidOutHeadWidth > 0 ? dom.laidOutHeadWidth : dom.head.getBoundingClientRect().width;

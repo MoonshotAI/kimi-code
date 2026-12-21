@@ -36,7 +36,6 @@ import { isSettlingClick } from '#/tui/utils/terminal-focus';
 
 import {
   blankRow,
-  fadeUnlessFocused,
   indented,
   PointerPressTracker,
   showText,
@@ -802,13 +801,8 @@ export class ApprovalPanelComponent extends DockInputSection<ApprovalDomElements
 
     const termFocused = this.isTerminalFocused();
     dom.lastTerminalFocused = termFocused;
-    const active = this.isFocused && termFocused;
-    const borderToken = this.isFocused ? 'borderFocus' : 'border';
-    dom.head.style.borderColor = tokenThemeColor(borderToken);
-    dom.foot.style.borderColor = tokenThemeColor(borderToken);
-    fadeUnlessFocused(dom.head, active);
-    fadeUnlessFocused(dom.body, active);
-    fadeUnlessFocused(dom.foot, active);
+    this.syncDockSurface('borderFocus', termFocused);
+    this.press.refreshCursors();
 
     const docked = this.layout !== undefined;
     const hovered = this.isFocused && !this.feedbackMode ? this.domHoverIndex : undefined;

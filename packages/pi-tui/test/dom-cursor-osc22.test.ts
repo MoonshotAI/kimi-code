@@ -304,4 +304,43 @@ describe("style.cursor resolution and OSC 22 terminal pointer protocol", () => {
 			},
 		);
 	});
+
+	it("emits 'pointer' over SearchBoxElement navigation buttons and 'text' over its query input", async () => {
+		await withTerminalEnv(
+			{ TERM: "xterm-256color", TERM_PROGRAM: "ghostty", LC_TERMINAL: undefined, TMUX: undefined, STY: undefined },
+			async () => {
+				const tui = new TestTui(80, 10);
+				const root = new Box();
+				root.append(new TextBlock("needle one\nneedle two\nneedle three"));
+				tui.host.setLayoutRoot(new LegacyScrollView(mounted(root), { primary: true, scrollbar: "hidden" }));
+
+				try {
+					await tui.start();
+					tui.host.openSearch("needle");
+					await tui.draw();
+
+					const rows = tui.screen();
+					const prevCol = rows[3]!.indexOf("↑");
+					const sepCol = rows[3]!.indexOf("·");
+					const nextCol = rows[3]!.indexOf("↓");
+					const inputCol = rows[2]!.lastIndexOf("needle");
+					assert.ok(prevCol >= 0 && sepCol > prevCol && nextCol > sepCol && inputCol >= 0);
+
+					tui.terminal.sendInput(sgrMove(prevCol, 3));
+					assert.deepStrictEqual(osc22Writes(tui.writes), ["pointer"]);
+
+					tui.terminal.sendInput(sgrMove(sepCol, 3));
+					assert.deepStrictEqual(osc22Writes(tui.writes), ["pointer", ""]);
+
+					tui.terminal.sendInput(sgrMove(nextCol, 3));
+					assert.deepStrictEqual(osc22Writes(tui.writes), ["pointer", "", "pointer"]);
+
+					tui.terminal.sendInput(sgrMove(inputCol, 2));
+					assert.deepStrictEqual(osc22Writes(tui.writes), ["pointer", "", "pointer", "text"]);
+				} finally {
+					tui.stop();
+				}
+			},
+		);
+	});
 });

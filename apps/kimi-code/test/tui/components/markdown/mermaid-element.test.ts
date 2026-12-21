@@ -35,7 +35,7 @@ import {
 } from '#/tui/utils/markdown-options';
 import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
 
-import { parityAppState } from '../../../helpers/element-parity';
+import { enableOsc22CursorCapture, parityAppState } from '../../../helpers/element-parity';
 
 vi.mock('#/utils/clipboard/clipboard-text', () => ({
   copyTextToClipboard: vi.fn(async () => 'native' as const),
@@ -801,6 +801,29 @@ describe('MermaidBlock on TuiDomScreen', () => {
       expect(scrolling.scrollTop - scrollTopBeforeEdgeSwitch).toBeGreaterThanOrEqual(6);
     } finally {
       perfSpy.mockRestore();
+      screen.stop();
+    }
+  });
+
+  it('emits pointer OSC 22 cursor when hovering Mermaid Copy Source button', async () => {
+    const { state, vt, screen } = await mountDom(80, 20);
+    const osc22 = enableOsc22CursorCapture(vt);
+
+    try {
+      const assistant = new AssistantMessageComponent();
+      assistant.updateContent(fence(TITLED_FLOWCHART));
+      state.transcriptContainer.addChild(assistant);
+      screen.requestRender();
+      await vt.waitForRender();
+
+      const copyCell = cellOf(vt, '[Copy Source]');
+      await emitPointer(vt, screen, 35, 'M', [copyCell[0] + 2, copyCell[1]]);
+      expect(osc22().at(-1)).toBe('pointer');
+
+      const artCell = cellOf(vt, 'Start');
+      await emitPointer(vt, screen, 35, 'M', [artCell[0], artCell[1]]);
+      expect(osc22().at(-1)).toBe('');
+    } finally {
       screen.stop();
     }
   });

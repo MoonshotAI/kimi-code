@@ -103,7 +103,7 @@ export class ThinkingComponent implements DomComponent {
     this.bodyRow.style.flexDirection = 'row';
     this.bodyRow.append(this.markerBlock, content);
 
-    this.foldedBox.style.userSelect = 'none';
+    Object.assign(this.foldedBox.style, { userSelect: 'none', cursor: 'pointer' });
     this.foldedBox.append(
       new AnsiComponentElement({
         render: (width) => this.renderFoldedLines(width),
@@ -284,6 +284,10 @@ export class ThinkingComponent implements DomComponent {
   private ensureFullBoxSynced(): Box {
     const showBullet =
       this.mode === 'finalized' && this.finishedForm.kind === 'standalone' && this.showMarker;
+    const canToggle =
+      this.finishedForm.kind === 'opened' || this.expanded || this.hidesLinesAt(this.shownWidth);
+    this.headerBox.style.cursor = canToggle ? 'pointer' : undefined;
+    this.markerBlock.style.cursor = showBullet && canToggle ? 'pointer' : undefined;
     if (this.bodyRestyle || this.markerBulletShown !== showBullet) {
       this.markerBulletShown = showBullet;
       this.markerBlock.replaceChildren(

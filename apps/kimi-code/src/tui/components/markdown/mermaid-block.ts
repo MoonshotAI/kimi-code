@@ -308,6 +308,7 @@ export class MermaidBlock implements DomComponent {
       userSelect: 'none',
       textWrap: 'nowrap',
       textOverflow: 'ellipsis',
+      cursor: 'pointer',
     });
     button.addEventListener('pointerenter', () => {
       this.hovered = true;

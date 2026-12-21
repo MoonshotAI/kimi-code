@@ -60,6 +60,7 @@ export class CopyText extends TextBlock {
     this.copy = copy;
     this.tone = tone;
     this.style.color = themeColor(tone);
+    this.style.cursor = 'pointer';
     this.addEventListener('pointerenter', () => this.hover(true));
     this.addEventListener('pointerleave', () => this.hover(false));
   }
@@ -136,7 +137,13 @@ export class ReportDialog {
     if (typeof title === 'string') this.setTitle(title);
     let left = TITLE_LEFT;
     for (const tab of this.tabs) {
-      Object.assign(tab.style, { position: 'absolute', top: 0, left, userSelect: 'none' });
+      Object.assign(tab.style, {
+        position: 'absolute',
+        top: 0,
+        left,
+        userSelect: 'none',
+        cursor: 'pointer',
+      });
       left += visibleWidth(tab.textContent) + TAB_GAP;
     }
     this.styleTabs();
@@ -145,6 +152,7 @@ export class ReportDialog {
       top: 0,
       right: 2,
       userSelect: 'none',
+      cursor: 'pointer',
       ...CONTROL,
     });
     Object.assign(this.footer.style, {
@@ -163,6 +171,7 @@ export class ReportDialog {
       bottom: 0,
       right: 2,
       userSelect: 'none',
+      cursor: 'pointer',
     });
     this.actionButton.hidden = true;
     const titles = this.tabs.length > 0 ? this.tabs : [this.heading];

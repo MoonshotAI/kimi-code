@@ -203,10 +203,14 @@ export abstract class DockSection extends VStack {
       return new AnsiComponentElement(this.partViews[part]!);
     };
     const root = new Box();
+    const syncCursor = (): void => this.syncDomFocusCursor();
+    root.addEventListener('pointerenter', syncCursor, { capture: true });
+    root.addEventListener('pointermove', syncCursor, { capture: true });
     const layout = this.currentLayout;
     if (layout === undefined) {
       root.append(partNode('head'), partNode('body'), partNode('foot'));
       this.domRoot = root;
+      this.syncDomFocusCursor();
       return root;
     }
     const head = gutterBox(partNode('head'));
@@ -234,13 +238,33 @@ export abstract class DockSection extends VStack {
     });
     this.domScroll = scroll;
     this.domRoot = root;
+    this.syncDomFocusCursor();
     return root;
+  }
+
+  protected focusesOnUnfocusedClick(): boolean {
+    return (
+      isFocusable(this) &&
+      this.handleDomFocusMouse === DockSection.prototype.handleDomFocusMouse
+    );
+  }
+
+  protected syncDomFocusCursor(): void {
+    if (this.domRoot === undefined) return;
+    this.domRoot.style.cursor =
+      this.focusesOnUnfocusedClick() && isFocusable(this) && !this.focused
+        ? 'pointer'
+        : undefined;
   }
 
   private handleDomHostMouse(event: TuiMouseEvent): TuiMouseDispatchResult | undefined {
     const result = this.handleDomFocusMouse(event);
+    this.syncDomFocusCursor();
     if (result === undefined || (!result.handled && !result.capture && !result.focus)) {
       return undefined;
+    }
+    if (result.focus === true) {
+      queueMicrotask(() => this.syncDomFocusCursor());
     }
     return {
       ...result,
@@ -359,6 +383,7 @@ export abstract class DockSection extends VStack {
   }
 
   consumeOverflowChange(): boolean {
+    this.syncDomFocusCursor();
     const dom = this.domScroll;
     if (dom?.isConnected === true) {
       let changed = false;

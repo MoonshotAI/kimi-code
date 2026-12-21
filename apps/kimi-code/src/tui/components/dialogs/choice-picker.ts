@@ -438,10 +438,14 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
       elements.rows.replaceChildren(...elements.options.map((row) => row.element));
     }
     elements.options.forEach((row, offset) => showSelected(row, page.start + offset === selectedIndex));
+    this.pressTracker.refreshCursors();
     elements.firstRow = page.start;
     elements.page.hidden = page.pageCount <= 1;
     elements.page.textContent = `Page ${String(page.page + 1)}/${String(page.pageCount)}`;
-    if (elements.root !== undefined) fadeUnlessFocused(elements.root, this.isFocused);
+    if (elements.root !== undefined) {
+      fadeUnlessFocused(elements.root, this.isFocused);
+      elements.root.style.cursor = this.isFocused ? undefined : 'pointer';
+    }
   }
 
   private hintElements(hint: string): Box[] {
@@ -588,6 +592,7 @@ export class PreviewChoicePickerComponent extends DockSection implements Focusab
 
   set focused(focused: boolean) {
     this.picker.focused = focused;
+    this.syncDomFocusCursor();
     this.fadeParts();
   }
 

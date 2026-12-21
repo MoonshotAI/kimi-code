@@ -645,6 +645,8 @@ export class SearchBoxElement extends Box {
 		Object.assign(frame.style, { borderStyle: "solid", flexDirection: "row", flexGrow: 1 });
 		frame.append(this.input, this.result);
 		Object.assign(this.navigation.style, { position: "absolute", right: 2, bottom: 0, flexDirection: "row" });
+		this.previous.style.cursor = "pointer";
+		this.next.style.cursor = "pointer";
 		this.navigation.append(new TextBlock(" "), this.previous, this.separator, this.next, new TextBlock(" "));
 		this.append(frame, this.navigation);
 		this.addEventListener("pointerdown", (event) => {

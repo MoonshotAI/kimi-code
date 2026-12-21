@@ -157,7 +157,12 @@ export class CompletionMenu {
 
   private row(item: SelectItem, label: string, nameWidth: number, index: number): MenuRow {
     const box = new Box();
-    Object.assign(box.style, { flexDirection: 'row', paddingLeft: 1, paddingRight: 1 });
+    Object.assign(box.style, {
+      flexDirection: 'row',
+      paddingLeft: 1,
+      paddingRight: 1,
+      cursor: 'pointer',
+    });
     const marker = new TextBlock('  ');
     Object.assign(marker.style, { width: 2, flexShrink: 0 });
     const name = new TextBlock(label);

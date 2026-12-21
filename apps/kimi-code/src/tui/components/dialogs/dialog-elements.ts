@@ -205,6 +205,7 @@ function ancestorScrollView(element: Element): ScrollView | undefined {
 }
 
 export class PointerPressTracker {
+  private readonly boundItems = new Map<Element, SelectableItemBinding>();
   private press: { readonly x: number; readonly y: number; moved: boolean } | undefined;
   private pressedItem:
     | { readonly element: Element; readonly options: SelectableItemBinding }
@@ -296,7 +297,25 @@ export class PointerPressTracker {
     );
   }
 
+  refreshCursors(): void {
+    for (const [element, options] of this.boundItems) {
+      if (!element.isConnected && element.parent === null) {
+        this.boundItems.delete(element);
+        continue;
+      }
+      this.syncItemCursor(element, options);
+    }
+  }
+
+  private syncItemCursor(element: Element, options: SelectableItemBinding): void {
+    const canClick =
+      options.clickActive !== undefined ? options.clickActive() : (options.active?.() ?? true);
+    element.style.cursor = canClick ? 'pointer' : undefined;
+  }
+
   bind(element: Element, options: SelectableItemBinding): void {
+    this.boundItems.set(element, options);
+    this.syncItemCursor(element, options);
     const canSelect = (): boolean =>
       (options.active?.() ?? true) && (options.selectOnHover?.() ?? true);
     const canSelectOnWheelHover = (): boolean => {
@@ -310,9 +329,11 @@ export class PointerPressTracker {
       return canSelect();
     };
     element.addEventListener('pointermove', (event) => {
+      this.syncItemCursor(element, options);
       if (event.buttons === 0 && canSelect()) options.select();
     });
     element.addEventListener('pointerenter', (event) => {
+      this.syncItemCursor(element, options);
       if (event.buttons === 0 && canSelectOnWheelHover()) options.select();
     });
     element.addEventListener('pointerdown', (event) => {

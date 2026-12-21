@@ -252,7 +252,7 @@ export class ShellRunComponent extends Container implements DomComponent {
 function buildTimingRow(text: string, interactive: boolean): Box {
   if (!interactive) return indentedDimLine(text, false);
   const row = new Box();
-  Object.assign(row.style, { flexDirection: 'row', userSelect: 'none' });
+  Object.assign(row.style, { flexDirection: 'row', userSelect: 'none', cursor: 'pointer' });
   const indent = new TextBlock('  ');
   Object.assign(indent.style, { width: 2, flexShrink: 0, textWrap: 'nowrap' });
   const label = new TextBlock(text);

@@ -27,7 +27,7 @@ import { printableChar } from '#/tui/utils/printable-key';
 import { isSettlingClick } from '#/tui/utils/terminal-focus';
 
 import { showText, singleLine, span, splitAnsiPrefixUnselectable } from './dialog-elements';
-import { ElementButton } from './element-button';
+import { ElementButtons } from './element-button';
 import { unfocusedContainerMouse } from './form-elements';
 import {
   fitViewerLine,
@@ -63,6 +63,7 @@ interface PreviewDomElements {
   readonly scrollView: PreviewScrollView;
   readonly bodyBlock: TextBlock;
   readonly positionBlock: TextBlock;
+  readonly buttons: ElementButtons;
 }
 
 export class ApprovalPreviewViewer extends FramedScrollViewer implements DomComponent {
@@ -245,6 +246,7 @@ export class ApprovalPreviewViewer extends FramedScrollViewer implements DomComp
     leftRow.append(singleLine(' ', { flexShrink: 0, userSelect: 'none' }));
 
     let leftWidth = 1;
+    const buttons = new ElementButtons({ active: () => this.focused });
     const items = this.getFooterItems();
     items.forEach((item, index) => {
       if (index > 0) {
@@ -267,20 +269,15 @@ export class ApprovalPreviewViewer extends FramedScrollViewer implements DomComp
       const clickable = singleLine('', {
         flexShrink: 0,
         userSelect: 'none',
-        cursor: 'pointer',
       });
       clickable.append(
         span(item.keys, { color: themeColor('primary'), bold: true, userSelect: 'none' }),
         ' ',
         span(item.label, { color: themeColor('text'), userSelect: 'none' }),
       );
-      new ElementButton(
-        clickable,
-        () => {
-          if (!isSettlingClick(this.domShownAt)) action();
-        },
-        { active: () => this.focused },
-      );
+      buttons.set(`footer:${String(index)}`, clickable, () => {
+        if (!isSettlingClick(this.domShownAt)) action();
+      });
       leftRow.append(clickable);
     });
     this.domLeftFooterWidth = leftWidth;
@@ -309,7 +306,7 @@ export class ApprovalPreviewViewer extends FramedScrollViewer implements DomComp
     });
 
     root.append(headerBlock, frame, footerRow);
-    return { root, headerBlock, scrollView, bodyBlock, positionBlock };
+    return { root, headerBlock, scrollView, bodyBlock, positionBlock, buttons };
   }
 
   private syncDomContent(): void {
@@ -373,6 +370,7 @@ export class ApprovalPreviewViewer extends FramedScrollViewer implements DomComp
   private syncDomFooter(): void {
     const dom = this.dom;
     if (dom === undefined) return;
+    dom.buttons.refresh();
     const viewRows = Math.max(
       1,
       dom.scrollView.clientHeight > 0

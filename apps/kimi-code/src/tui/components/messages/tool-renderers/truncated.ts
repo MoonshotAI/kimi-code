@@ -52,6 +52,7 @@ export function buildExpandHintRow(indent: number, hintText: string, interactive
   hintBox.append(hintBlock);
   blocks.push(hintBlock);
   if (interactive) {
+    hintBox.style.cursor = 'pointer';
     bindPointerLook(hintBox, (look) => {
       const background = look === undefined ? undefined : POINTER_BACKGROUNDS[look];
       for (const block of blocks) block.style.backgroundColor = background;

@@ -124,6 +124,7 @@ function bindButton(element: Element, options: BindButtonOptions): ButtonControl
   const paint = (): void => {
     const disabled = isDisabled();
     const look: ButtonLook = disabled ? 'idle' : pressed ? 'pressed' : hovered ? 'hovered' : 'idle';
+    element.style.cursor = disabled ? 'default' : 'pointer';
     options.onPaint(look, disabled);
   };
 
@@ -550,6 +551,7 @@ class ModelListView extends ScrollView {
       height: 1,
       flexShrink: 0,
       userSelect: 'none',
+      cursor: 'pointer',
     });
 
     const markerSpan = span('   ', { userSelect: 'none' });
@@ -935,6 +937,7 @@ class DialogFooterBar extends Box {
       isDisabled: () => !this.hasModel,
       onClick: () => onCommitSelected(true),
       onPaint: (look, disabled) => {
+        this.sessionBtn.style.cursor = disabled ? 'not-allowed' : 'pointer';
         this.sessionBtn.style.backgroundColor = disabled
           ? undefined
           : look === 'pressed'
@@ -960,6 +963,7 @@ class DialogFooterBar extends Box {
       isDisabled: () => !this.hasModel,
       onClick: (event) => onCommitSelected(event.altKey),
       onPaint: (look, disabled) => {
+        this.applyBtn.style.cursor = disabled ? 'not-allowed' : 'pointer';
         if (disabled) {
           this.applyBtn.style.backgroundColor = SUBTLE_BTN_BG;
           this.applyBtn.style.color = TEXT_SUBTLE_UI;

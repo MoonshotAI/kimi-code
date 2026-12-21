@@ -46,6 +46,8 @@ import { TurnTimeline } from '#/tui/utils/turn-timeline';
 import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
 import { openUrl } from '#/utils/open-url';
 
+import { enableOsc22CursorCapture } from '../../../helpers/element-parity';
+
 vi.mock('#/utils/clipboard/clipboard-text', () => ({
   copyTextToClipboard: vi.fn(async () => 'osc52'),
 }));
@@ -1287,6 +1289,78 @@ describe('native span links and group rows on the DOM host', () => {
       await vt.waitForRender();
       expect(screenRows(vt)[rowOf(vt, 'Used Read')]).toContain('target-header-file.ts) · 4 lines');
       expect(screenRows(vt)[rowOf(vt, 'Used Edit')]).toContain('target-header-file.ts) · +1 -1');
+    } finally {
+      screen.stop();
+    }
+  });
+
+  it('emits pointer OSC 22 cursor over expandable ToolCall, Thinking, and TranscriptGroup headers', async () => {
+    const { state, vt, screen } = await mount();
+    const osc22 = enableOsc22CursorCapture(vt);
+    try {
+      state.transcriptContainer.setPresentationOptions({
+        fullscreen: true,
+        toolCallDensity: 'compact',
+        thinking: 'grouped',
+      });
+      addUser(state, 'u-cursor', 'inspect two files');
+      const groupedCall1 = new ToolCallComponent(
+        { id: 'grp-1', name: 'Read', args: { path: '/work/src/a.ts' } },
+        { tool_call_id: 'grp-1', output: 'a1\na2\na3', is_error: false },
+        undefined,
+        '/work',
+      );
+      const groupedCall2 = new ToolCallComponent(
+        { id: 'grp-2', name: 'Read', args: { path: '/work/src/b.ts' } },
+        { tool_call_id: 'grp-2', output: 'b1\nb2\nb3', is_error: false },
+        undefined,
+        '/work',
+      );
+      state.transcriptContainer.addChild(groupedCall1);
+      state.transcriptContainer.addChild(groupedCall2);
+      screen.renderNow();
+      await vt.flush();
+
+      const groupRow = rowOf(vt, 'Read 2 files');
+      expect(groupRow).toBeGreaterThanOrEqual(0);
+      vt.sendInput(`\u001B[<35;6;${String(groupRow + 1)}M`);
+      expect(osc22().at(-1)).toBe('pointer');
+
+      state.transcriptContainer.clear();
+      state.transcriptContainer.setPresentationOptions({
+        fullscreen: true,
+        toolCallDensity: 'ungrouped',
+        thinking: 'ungrouped',
+      });
+      const foldedThinking = new ThinkingComponent(
+        Array.from({ length: 12 }, (_, idx) => `thought line ${String(idx + 1)}`).join('\n'),
+        true,
+        'finalized',
+      );
+      const expandableBash = new ToolCallComponent(
+        { id: 'bash-long', name: 'Bash', args: { command: 'seq 1 20' } },
+        {
+          tool_call_id: 'bash-long',
+          output: Array.from({ length: 20 }, (_, idx) => `out-${String(idx + 1)}`).join('\n'),
+          is_error: false,
+        },
+        undefined,
+        '/work',
+      );
+      state.transcriptContainer.addChild(foldedThinking);
+      state.transcriptContainer.addChild(expandableBash);
+      screen.renderNow();
+      await vt.flush();
+
+      vt.sendInput('\u001B[<35;1;1M');
+      const thinkRow = rowOf(vt, 'more lines, ctrl+o to expand');
+      vt.sendInput(`\u001B[<35;6;${String(thinkRow + 1)}M`);
+      expect(osc22().at(-1)).toBe('pointer');
+
+      vt.sendInput('\u001B[<35;1;1M');
+      const bashHeaderRow = rowOf(vt, 'Ran');
+      vt.sendInput(`\u001B[<35;6;${String(bashHeaderRow + 1)}M`);
+      expect(osc22().at(-1)).toBe('pointer');
     } finally {
       screen.stop();
     }

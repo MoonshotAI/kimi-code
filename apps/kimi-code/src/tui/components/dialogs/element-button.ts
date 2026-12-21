@@ -36,6 +36,10 @@ export class ElementButton {
     private readonly options: ElementButtonsOptions = {},
   ) {
     element.addEventListener('pointerenter', () => this.show('hovered'));
+    element.addEventListener('pointermove', () => {
+      if (this.look === 'idle') this.show('hovered');
+      else this.paint();
+    });
     element.addEventListener('pointerleave', () => this.show('idle'));
     element.addEventListener('pointerdown', (event) => {
       if (this.off || !this.canAct() || event.button !== 'left') {
@@ -57,6 +61,7 @@ export class ElementButton {
       this.options.onAct?.();
       if (result?.focus !== true || this.cancelsPress()) event.preventDefault();
     });
+    this.paint();
   }
 
   get disabled(): boolean {
@@ -78,6 +83,10 @@ export class ElementButton {
     this.paint();
   }
 
+  refresh(): void {
+    this.paint();
+  }
+
   private canAct(): boolean {
     return this.options.active?.() ?? true;
   }
@@ -88,6 +97,11 @@ export class ElementButton {
 
   private paint(): void {
     this.element.style.backgroundColor = this.off ? undefined : BACKGROUNDS[this.look];
+    this.element.style.cursor = this.off
+      ? 'not-allowed'
+      : this.canAct()
+        ? 'pointer'
+        : undefined;
   }
 }
 
@@ -104,6 +118,10 @@ export class ElementButtons {
 
   get(key: string): ElementButton | undefined {
     return this.buttons.get(key);
+  }
+
+  refresh(): void {
+    for (const button of this.buttons.values()) button.refresh();
   }
 
   clear(): void {

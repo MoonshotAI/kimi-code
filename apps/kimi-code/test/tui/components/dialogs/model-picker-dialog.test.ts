@@ -21,6 +21,8 @@ import { editorSlotComponent, mountFooter } from '#/tui/tui-state';
 import type { AppState } from '#/tui/types';
 import { MODEL_SWITCH_CACHE_WARNING } from '#/tui/utils/model-switch';
 
+import { enableOsc22CursorCapture } from '../../../helpers/element-parity';
+
 vi.mock('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
   ...(await importOriginal<typeof import('#/utils/clipboard/clipboard-text')>()),
   copyTextToClipboard: async () => 'native' as const,
@@ -1091,5 +1093,62 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
       expect(mountEditorReplacement).toHaveBeenCalledOnce();
       expect(mountEditorReplacement.mock.calls[0]![0]).toBeInstanceOf(ModelSelectorComponent);
     }
+  });
+
+  it('emits pointer cursor over provider tabs, model rows, esc, effort pills, text over search input, and not-allowed over disabled footer buttons', async () => {
+    const { state, dom, vt } = await startDomHost({ width: 100, height: 30 });
+    const osc22 = enableOsc22CursorCapture(vt);
+
+    const catalog = buildTenProviderCatalog();
+    const dialog = new ModelPickerDialog(dom, state, {
+      models: catalog.models,
+      providers: catalog.providers,
+      currentValue: 'managed:kimi-code/kimi-k2.5',
+      currentThinkingEffort: 'high',
+      onSelect: () => {},
+      onSessionOnlySelect: () => {},
+      onCancel: () => {},
+    });
+    dialog.open();
+    let screen = await settle(vt, (s) => s.some((r) => r.includes('Apply ↵')));
+
+    const tabPos = findOnScreen(screen, 'OpenAI');
+    pointer(vt, 35, tabPos.x + 1, tabPos.y, 'M');
+    expect(osc22().at(-1)).toBe('pointer');
+
+    const searchPos = findOnScreen(screen, 'Search models');
+    pointer(vt, 35, searchPos.x + 2, searchPos.y, 'M');
+    expect(osc22().at(-1)).toBe('text');
+
+    const rowPos = findOnScreen(screen, 'kimi-k2.5');
+    pointer(vt, 35, rowPos.x + 1, rowPos.y, 'M');
+    expect(osc22().at(-1)).toBe('pointer');
+
+    pointer(vt, 35, 0, 0, 'M');
+    expect(osc22().at(-1)).toBe('');
+
+    const escPos = findOnScreen(screen, ' esc');
+    pointer(vt, 35, escPos.x + 2, escPos.y, 'M');
+    expect(osc22().at(-1)).toBe('pointer');
+
+    pointer(vt, 35, 0, 0, 'M');
+    expect(osc22().at(-1)).toBe('');
+
+    const applyPos = findOnScreen(screen, 'Apply ↵');
+    pointer(vt, 35, applyPos.x + 1, applyPos.y, 'M');
+    expect(osc22().at(-1)).toBe('pointer');
+
+    vt.sendInput('zzzz-no-such-model');
+    screen = await settle(vt, (s) => s.some((r) => r.includes('No matching models')));
+
+    const disabledApplyPos = findOnScreen(screen, 'Apply ↵');
+    pointer(vt, 35, 0, 0, 'M');
+    pointer(vt, 35, disabledApplyPos.x + 1, disabledApplyPos.y, 'M');
+    expect(osc22().at(-1)).toBe('not-allowed');
+
+    const disabledSessionPos = findOnScreen(screen, 'Session only');
+    pointer(vt, 35, 0, 0, 'M');
+    pointer(vt, 35, disabledSessionPos.x + 1, disabledSessionPos.y, 'M');
+    expect(osc22().at(-1)).toBe('not-allowed');
   });
 });

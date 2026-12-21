@@ -33,6 +33,7 @@ export class ReadGroupComponent extends Container implements DomComponent {
   private readonly headerText: TruncatedHeaderLine;
   private readonly bodyContainer: Container;
   private domElement: Box | undefined;
+  private domHeaderRow: Box | undefined;
   private domBodyBox: Box | undefined;
   private layoutWidth = 76;
   private headerLook: PointerLook | undefined;
@@ -126,7 +127,11 @@ export class ReadGroupComponent extends Container implements DomComponent {
       else totalLines += snap.lines;
     }
     this.headerText.setText(this.buildHeader(snapshots.length, pending, failed, totalLines));
-    this.headerText.setPointerLook(this.hasHiddenContent() ? this.headerLook : undefined);
+    const expandable = this.hasHiddenContent();
+    this.headerText.setPointerLook(expandable ? this.headerLook : undefined);
+    if (this.domHeaderRow !== undefined) {
+      this.domHeaderRow.style.cursor = expandable ? 'pointer' : undefined;
+    }
 
     this.bodyContainer.clear();
     if (this.expanded) {
@@ -159,6 +164,8 @@ export class ReadGroupComponent extends Container implements DomComponent {
   [DOM_ELEMENT](): Box {
     if (this.domElement === undefined) {
       const { root, headerRow, bodyBox } = createToolCardFrame(this.headerText[DOM_ELEMENT]());
+      this.domHeaderRow = headerRow;
+      headerRow.style.cursor = this.hasHiddenContent() ? 'pointer' : undefined;
       bindPointerLook(headerRow, (look) => {
         this.headerLook = look;
         this.headerText.setPointerLook(this.hasHiddenContent() ? look : undefined);
