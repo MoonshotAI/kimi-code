@@ -80,3 +80,37 @@ export class WheelScrollAccelerator {
 		this.carry = 0;
 	}
 }
+
+const AXIS_DECAY = 0.75;
+// A terminal row is roughly twice as tall as a column is wide.
+const ROW_WEIGHT = 2;
+const VERTICAL_BIAS = 1.4;
+
+/**
+ * Rails wheel events to the dominant axis via bounded per-event geometric decay, because terminals emit single-axis
+ * steps with no gesture boundaries. Both axes accumulate before comparison so stray cross-axis jitter is suppressed
+ * while a deliberate mid-gesture axis switch overtakes the decayed history without waiting for a pause.
+ */
+export class WheelAxisLock {
+	private vx = 0;
+	private vy = 0;
+	private lastTime = Number.NEGATIVE_INFINITY;
+
+	/** Whether to take an event at time `now` (milliseconds) that goes sideways, or up and down. */
+	accepts(sideways: boolean, now: number): boolean {
+		if (now - this.lastTime > GESTURE_GAP_MS) {
+			this.vx = 0;
+			this.vy = 0;
+		} else {
+			this.vx *= AXIS_DECAY;
+			this.vy *= AXIS_DECAY;
+		}
+		this.lastTime = now;
+		if (sideways) {
+			this.vx += 1;
+			return this.vx >= this.vy;
+		}
+		this.vy += ROW_WEIGHT;
+		return this.vy * VERTICAL_BIAS >= this.vx;
+	}
+}

@@ -72,6 +72,10 @@ class RecordingTerminal extends VirtualTerminal {
 	}
 }
 
+function countNonMouseWrites(terminal: RecordingTerminal): number {
+	return terminal.events.filter((event) => event.type === "write" && !event.data.startsWith("\x1b[?1000h")).length;
+}
+
 describe("TuiAltScreen", () => {
 	it("does not leak cursor markers while selecting after the caret", async () => {
 		const terminal = new RecordingTerminal(20, 4);
@@ -205,7 +209,7 @@ describe("TuiAltScreen", () => {
 		tui.requestRender();
 		await terminal.waitForRender();
 		assert.strictEqual(tui.fullRedraws, redraws + 1);
-		assert.strictEqual(terminal.events.filter((event) => event.type === "write").length, 1);
+		assert.strictEqual(countNonMouseWrites(terminal), 1);
 		tui.stop();
 	});
 
@@ -2477,7 +2481,7 @@ describe("TuiAltScreen", () => {
 		tui.start();
 		await terminal.waitForRender();
 
-		const writeCount = () => terminal.events.filter((event) => event.type === "write").length;
+		const writeCount = () => countNonMouseWrites(terminal);
 		const clipboardWriteCount = () =>
 			terminal.events.filter((event) => event.type === "write" && event.data.includes("\x1b]52;c;")).length;
 
@@ -2554,11 +2558,11 @@ describe("TuiAltScreen", () => {
 		terminal.sendInput("\x1b[<32;4;2M");
 		terminal.sendInput("\x1b[<0;4;2m");
 		await terminal.waitForRender();
-		const completedWriteCount = terminal.events.filter((event) => event.type === "write").length;
+		const completedWriteCount = countNonMouseWrites(terminal);
 		terminal.sendInput("\x1b[O");
 		terminal.sendInput("\x1b[I");
 		await terminal.waitForRender();
-		assert.strictEqual(terminal.events.filter((event) => event.type === "write").length, completedWriteCount);
+		assert.strictEqual(countNonMouseWrites(terminal), completedWriteCount);
 
 		const redrawEventCount = terminal.events.length;
 		tui.renderNow(true);
@@ -2674,6 +2678,28 @@ describe("TuiAltScreen", () => {
 		assert.deepStrictEqual(
 			terminal.getViewport().map((line) => line.trimEnd()),
 			["line 5", "line 6", "line 7", "line 8"],
+		);
+
+		tui.stop();
+	});
+
+	it("scrolls up and down with Shift held as without it, and ignores sideways wheel events with Shift", async () => {
+		const terminal = new VirtualTerminal(20, 4);
+		const tui = new TuiAltScreen(terminal);
+		tui.addChild(new Text(Array.from({ length: 8 }, (_, index) => `line ${index + 1}`).join("\n"), 0, 0));
+		tui.start();
+		await terminal.waitForRender();
+
+		// Shift adds 4 to the button code: 68 and 69 turn the wheel up and down, 70 and 71 sideways; Alt adds 8.
+		for (const button of [68, 68, 70, 71, 79]) terminal.sendInput(`\x1b[<${button};1;1M`);
+		await terminal.waitForRender();
+		assert.strictEqual(tui.viewportTop, 2);
+		terminal.sendInput("\x1b[<69;1;1M");
+		await terminal.waitForRender();
+		assert.strictEqual(tui.viewportTop, 3);
+		assert.deepStrictEqual(
+			terminal.getViewport().map((line) => line.trimEnd()),
+			["line 4", "line 5", "line 6", "line 7"],
 		);
 
 		tui.stop();
@@ -2796,12 +2822,12 @@ describe("TuiAltScreen", () => {
 		tui.start();
 		await terminal.waitForRender();
 		const renderedBeforeMotion = renderCount;
-		const writesBeforeMotion = terminal.events.filter((event) => event.type === "write").length;
+		const writesBeforeMotion = countNonMouseWrites(terminal);
 
 		terminal.sendInput("\x1b[<35;1;1M");
 		await terminal.waitForRender();
 		assert.strictEqual(renderCount, renderedBeforeMotion);
-		assert.strictEqual(terminal.events.filter((event) => event.type === "write").length, writesBeforeMotion);
+		assert.strictEqual(countNonMouseWrites(terminal), writesBeforeMotion);
 		tui.stop();
 	});
 

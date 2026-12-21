@@ -5,6 +5,8 @@ import { basename, delimiter, isAbsolute, join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, onTestFinished, vi } from 'vitest';
 
+import { deferred } from '@moonshot-ai/testkit/fixtures';
+
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, type TestInstantiationService } from '#/_base/di/test';
 import { IGitService } from '#/app/git/git';
@@ -50,6 +52,10 @@ function git(cwd: string, ...args: string[]): string {
   })
     .toString()
     .trim();
+}
+
+function commandLines(calls: ReadonlyArray<Parameters<HostProcessService['spawn']>>): string[] {
+  return calls.map(([command, args = []]) => [basename(command).replace(/\.(?:exe|cmd)$/i, ''), ...args].join(' '));
 }
 
 describe('GitService', () => {
@@ -121,6 +127,24 @@ describe('GitService', () => {
       expect(result.branch).not.toBe('');
       expect(result.pullRequest).toBeNull();
       expect(spawn.mock.calls.some(([command]) => basename(command) === 'gh')).toBe(false);
+    });
+
+    it('reads the repository root the same way whether or not the read is scoped to it', async () => {
+      writeFileSync(join(repo, 'a.txt'), 'one\n');
+      commitAll('init');
+      writeFileSync(join(repo, 'a.txt'), 'one\ntwo\n');
+      writeFileSync(join(repo, 'new.txt'), 'fresh\n');
+      const unscoped = await service.status(repo, { includePullRequest: false, includeUntracked: true });
+      const spawn = vi.spyOn(HostProcessService.prototype, 'spawn');
+
+      const scoped = await service.status(repo, { scopeToCwd: true, includePullRequest: false, includeUntracked: true });
+
+      expect(scoped).toEqual(unscoped);
+      expect(commandLines(spawn.mock.calls)).toEqual([
+        'git status --porcelain=v2 --branch -z',
+        'git diff-index -M --numstat HEAD --',
+        'git ls-files --others --exclude-standard -z -- :/',
+      ]);
     });
 
     it('reports a modified file with numstat', async () => {
@@ -234,15 +258,20 @@ describe('GitService', () => {
       expect(spawn).not.toHaveBeenCalled();
     });
 
-    it('throws FS_GIT_UNAVAILABLE when not a repo', async () => {
-      const notRepo = mkdtempSync(join(tmpdir(), 'not-repo-'));
-      try {
-        await expect(service.status(notRepo)).rejects.toMatchObject({
-          code: ErrorCodes.FS_GIT_UNAVAILABLE,
-        });
-      } finally {
-        rmSync(notRepo, { recursive: true, force: true });
-      }
+    it.each([
+      {
+        where: 'a directory outside any repository',
+        cwd: (): string => {
+          const notRepo = mkdtempSync(join(tmpdir(), 'not-repo-'));
+          onTestFinished(() => rmSync(notRepo, { recursive: true, force: true }));
+          return notRepo;
+        },
+      },
+      { where: 'the .git directory of a repository', cwd: (): string => join(repo, '.git') },
+    ])('throws FS_GIT_UNAVAILABLE for $where', async ({ cwd }) => {
+      await expect(service.status(cwd())).rejects.toMatchObject({
+        code: ErrorCodes.FS_GIT_UNAVAILABLE,
+      });
     });
 
     it('reports the head commit, the upstream and a detached HEAD', async () => {
@@ -254,7 +283,7 @@ describe('GitService', () => {
       writeFileSync(join(repo, 'a.txt'), 'hello\n');
       commitAll('init');
       const branch = git(repo, 'rev-parse', '--abbrev-ref', 'HEAD');
-      const head = git(repo, 'rev-parse', '--short', 'HEAD');
+      const head = git(repo, 'rev-parse', 'HEAD').slice(0, 7);
       await expect(service.status(repo, { includePullRequest: false })).resolves.toMatchObject({
         branch,
         head,
@@ -275,7 +304,7 @@ describe('GitService', () => {
 
       git(repo, 'checkout', '-q', '--detach');
       const detached = await service.status(repo, { includePullRequest: false });
-      expect(detached).toMatchObject({ branch: '', detached: true, head: git(repo, 'rev-parse', '--short', 'HEAD') });
+      expect(detached).toMatchObject({ branch: '', detached: true, head: git(repo, 'rev-parse', 'HEAD').slice(0, 7) });
       expect(detached.upstream).toBeUndefined();
     });
 
@@ -377,6 +406,33 @@ describe('GitService', () => {
       });
     }
 
+    it('runs each command once when the file panel and the session info read the repository root together', async () => {
+      writeFileSync(join(repo, 'a.txt'), 'one\n');
+      commitAll('init');
+      writeFileSync(join(repo, 'a.txt'), 'one\ntwo\n');
+      writeFileSync(join(repo, 'new.txt'), 'fresh\n');
+      installGh('{"number":7,"url":"https://github.com/acme/repo/pull/7","state":"OPEN","isDraft":false}');
+      const spawn = vi.spyOn(HostProcessService.prototype, 'spawn');
+
+      const [panel, info] = await Promise.all([
+        service.status(repo),
+        service
+          .status(repo, { scopeToCwd: true, includePullRequest: false, includeUntracked: true })
+          .then(async (status) => ({ status, lookup: await service.pullRequestLookup(repo) })),
+      ]);
+
+      expect(commandLines(spawn.mock.calls).toSorted()).toEqual([
+        'gh pr view --json number,url,state,isDraft',
+        'git diff-index -M --numstat HEAD --',
+        'git ls-files --others --exclude-standard -z -- :/',
+        'git status --porcelain=v2 --branch -z',
+      ]);
+      expect(info.status.entries).toEqual(panel.entries);
+      expect(info.status.additions).toBe(panel.additions + 1);
+      expect(panel.pullRequest).toMatchObject({ number: 7 });
+      expect(info.lookup).toMatchObject({ status: 'found', pullRequest: { number: 7 } });
+    }, 15000);
+
     it('re-reads the pull request after a branch switch and skips gh on a detached HEAD', async () => {
       writeFileSync(join(repo, 'a.txt'), 'hello\n');
       commitAll('init');
@@ -396,6 +452,57 @@ describe('GitService', () => {
       await expect(service.pullRequest(repo)).resolves.toBeNull();
       await expect(service.status(repo)).resolves.toMatchObject({ branch: '', pullRequest: null });
       expect(ghCalls()).toBe(2);
+    }, 15000);
+
+    it('shows the pull request of the new branch when the branch changes while an earlier lookup still runs', async () => {
+      writeFileSync(join(repo, 'a.txt'), 'hello\n');
+      commitAll('init');
+      installGh('');
+      const firstBranch = git(repo, 'symbolic-ref', '--short', 'HEAD');
+      const numbers: Record<string, number> = { [firstBranch]: 1, feature: 2 };
+      const lookedUp: string[] = [];
+      const release = deferred();
+      const realSpawn = HostProcessService.prototype.spawn;
+      vi.spyOn(HostProcessService.prototype, 'spawn').mockImplementation(async function (
+        this: HostProcessService,
+        command,
+        args,
+        options,
+      ) {
+        if (basename(command, '.cmd') !== 'gh') return realSpawn.call(this, command, args, options);
+        const branch = git(repo, 'symbolic-ref', '--short', 'HEAD');
+        lookedUp.push(branch);
+        const number = numbers[branch];
+        await release.promise;
+        const pullRequest = JSON.stringify({
+          number,
+          url: `https://github.com/acme/repo/pull/${number}`,
+          state: 'OPEN',
+          isDraft: false,
+        });
+        return realSpawn.call(
+          this,
+          process.execPath,
+          ['-e', `process.stdout.write(${JSON.stringify(pullRequest)})`],
+          options,
+        );
+      });
+
+      const before = service.pullRequestLookup(repo);
+      await vi.waitFor(() => expect(lookedUp).toEqual([firstBranch]));
+      git(repo, 'checkout', '-q', '-b', 'feature');
+      const after = service.pullRequestLookup(repo);
+      try {
+        await vi.waitFor(() => expect(lookedUp).toEqual([firstBranch, 'feature']));
+      } finally {
+        release.resolve();
+      }
+
+      await expect(before).resolves.toMatchObject({ pullRequest: { number: 1 } });
+      await expect(after).resolves.toMatchObject({ pullRequest: { number: 2 } });
+      await expect(service.pullRequestLookup(repo)).resolves.toMatchObject({
+        pullRequest: { number: 2 },
+      });
     }, 15000);
 
     it.each([
@@ -501,6 +608,100 @@ describe('GitService', () => {
     });
   });
 
+  describe('currentBranch', () => {
+    function commitInit(): void {
+      writeFileSync(join(repo, 'a.txt'), 'hello\n');
+      commitAll('init');
+    }
+
+    function linkInto(parent: string, target: string): string {
+      const link = join(parent, 'alias');
+      symlinkSync(target, link, 'junction');
+      return link;
+    }
+
+    it.each([
+      {
+        where: 'a branch whose name holds a slash',
+        setup: (): [string, string] => {
+          commitInit();
+          git(repo, 'checkout', '-q', '-b', 'feature/x');
+          return [repo, 'feature/x'];
+        },
+      },
+      {
+        where: 'a subdirectory',
+        setup: (): [string, string] => {
+          commitInit();
+          mkdirSync(join(repo, 'sub'));
+          return [join(repo, 'sub'), git(repo, 'symbolic-ref', '--short', 'HEAD')];
+        },
+      },
+      {
+        where: 'a repository without commits',
+        setup: (): [string, string] => [repo, git(repo, 'symbolic-ref', '--short', 'HEAD')],
+      },
+      {
+        where: 'a detached HEAD',
+        setup: (): [string, string] => {
+          commitInit();
+          git(repo, 'checkout', '-q', '--detach');
+          return [repo, ''];
+        },
+      },
+      {
+        where: 'a linked worktree',
+        setup: (): [string, string] => {
+          commitInit();
+          const parent = mkdtempSync(join(tmpdir(), 'git-service-worktree-'));
+          onTestFinished(() => rmSync(parent, { recursive: true, force: true }));
+          const worktree = join(parent, 'wt');
+          git(repo, 'worktree', 'add', '-q', '-b', 'wt-branch', worktree);
+          return [worktree, 'wt-branch'];
+        },
+      },
+      {
+        where: 'a symlink to a subdirectory',
+        setup: (): [string, string] => {
+          commitInit();
+          mkdirSync(join(repo, 'sub'));
+          const parent = mkdtempSync(join(tmpdir(), 'git-service-link-'));
+          onTestFinished(() => rmSync(parent, { recursive: true, force: true }));
+          return [linkInto(parent, join(repo, 'sub')), git(repo, 'symbolic-ref', '--short', 'HEAD')];
+        },
+      },
+      {
+        where: 'a symlink placed inside another repository',
+        setup: (): [string, string] => {
+          commitInit();
+          mkdirSync(join(repo, 'sub'));
+          const outer = mkdtempSync(join(tmpdir(), 'git-service-outer-'));
+          onTestFinished(() => rmSync(outer, { recursive: true, force: true }));
+          git(outer, 'init', '-q', '-b', 'outer-branch');
+          return [linkInto(outer, join(repo, 'sub')), git(repo, 'symbolic-ref', '--short', 'HEAD')];
+        },
+      },
+    ])('reads the branch of $where from HEAD the way git status reports it', async ({ setup }) => {
+      const [cwd, expected] = setup();
+
+      await expect(service.currentBranch(cwd)).resolves.toBe(expected);
+    });
+
+    it.each([
+      {
+        where: 'a directory outside any repository',
+        cwd: (): string => {
+          const outside = mkdtempSync(join(tmpdir(), 'git-service-outside-'));
+          onTestFinished(() => rmSync(outside, { recursive: true, force: true }));
+          return outside;
+        },
+      },
+      { where: 'a missing directory inside the repository', cwd: (): string => join(repo, 'gone') },
+    ])('reports no branch for $where', async ({ cwd }) => {
+      await expect(service.currentBranch(cwd())).resolves.toBeNull();
+    });
+  });
+
   describe('commands that cannot start in a remote environment', () => {
     function remoteGitService(missing: ReadonlySet<string>): { readonly service: GitService; activeLeases(): number } {
       const host = new HostProcessService();
@@ -540,10 +741,17 @@ describe('GitService', () => {
       expect(remote.activeLeases()).toBe(0);
     });
 
-    it.each(['status', 'pullRequest'] as const)('releases the lease when git is missing and %s reports git unavailable', async (method) => {
+    it('releases the lease when git is missing and status reports git unavailable', async () => {
       const remote = remoteGitService(new Set(['git', 'gh']));
 
-      await expect(remote.service[method](repo)).rejects.toMatchObject({ code: ErrorCodes.FS_GIT_UNAVAILABLE });
+      await expect(remote.service.status(repo)).rejects.toMatchObject({ code: ErrorCodes.FS_GIT_UNAVAILABLE });
+      expect(remote.activeLeases()).toBe(0);
+    });
+
+    it('reads the branch from HEAD without git and releases the lease when gh is missing', async () => {
+      const remote = remoteGitService(new Set(['git', 'gh']));
+
+      await expect(remote.service.pullRequestLookup(repo)).resolves.toEqual({ pullRequest: null, status: 'unavailable' });
       expect(remote.activeLeases()).toBe(0);
     });
   });

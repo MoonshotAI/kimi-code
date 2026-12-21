@@ -156,6 +156,7 @@ type CleanupRecord = Omit<DesktopCleanup, 'samples'> & { readonly samples: reado
 export interface RunRecord {
   readonly schema: typeof RECORD_SCHEMA;
   readonly diagnosis?: FailureEvidence;
+  readonly tuiApproval?: { readonly step: number; readonly firstFrame: number; readonly inLastFrame: boolean };
   readonly calls?: RecordData['calls'];
   readonly checks?: RecordData['checks'];
   readonly cleanupError?: 'home' | 'services';

@@ -42,10 +42,12 @@ import { sliceOnCodePointBoundary } from '#/_base/text/code-points';
 import { isAbortError, userCancellationReason } from '#/_base/utils/abort';
 import bashDescriptionTemplate from './bash.md?raw';
 import {
+  BASH_INTERRUPTED_BY_USER,
   type BashInput,
   BashInputSchema,
   DEFAULT_TIMEOUT_S,
   IBashTool,
+  isBashUserCancellation,
   MAX_BACKGROUND_TIMEOUT_S,
   MAX_TIMEOUT_S,
 } from './bash';
@@ -383,6 +385,25 @@ export class BashTool implements IBashTool {
       };
     });
     const stop = ({ reason, abandon }: BashStopContext): void => {
+      if (!detached && isBashUserCancellation(reason)) {
+        prepared.interruptionResult = (abort) => {
+          if (builder.nChars === 0) return undefined;
+          if (builder.nChars <= DEFAULT_TOOL_RESULT_MAX_CHARS) {
+            return abort.type === 'abandoned' ? builder.error(abort.reason) : undefined;
+          }
+          const log = ctx.output(0);
+          const saved = log.error === undefined && ctx.snapshot().outputError === undefined && log.totalBytes > 0;
+          const notice = abort.type === 'stopped' ? BASH_INTERRUPTED_BY_USER : abort.reason;
+          return {
+            ...builder.error(''),
+            spill: {
+              totalChars: builder.totalChars,
+              outputPath: saved ? log.path : undefined,
+              separateNotice: ctx.context.origin === 'shellCommand' ? undefined : notice,
+            },
+          };
+        };
+      }
       if (typeof reason === 'string') stopReason = reason;
       else if (isAbortError(reason)) stopReason = userCancellationReason().message;
       else if (reason instanceof Error) stopReason = reason.message;
@@ -469,6 +490,7 @@ export class BashTool implements IBashTool {
   ): Promise<ToolReturn> {
     const exitCode = current.exitCode;
     const result = this.buildCompletionReturn(ctx, builder, foregroundTimeoutMs, current, exitCode);
+    if (ctx.prepared.interruptionResult !== undefined) return result;
     return this.addOutputReference(ctx, taskId, result, totalChars);
   }
 
@@ -492,7 +514,7 @@ export class BashTool implements IBashTool {
       current.status === 'killed' &&
       current.stopReason === userCancellationReason().message
     ) {
-      return builder.toErrorToolReturn(ctx, 'Interrupted by user', { brief: 'Interrupted by user' });
+      return builder.toErrorToolReturn(ctx, BASH_INTERRUPTED_BY_USER, { brief: BASH_INTERRUPTED_BY_USER });
     }
     if (
       (current.status === 'failed' || current.status === 'killed') &&
@@ -521,8 +543,8 @@ export class BashTool implements IBashTool {
 
     const taskInfo =
       `task_id: ${taskId}\n` +
-      `output_size_bytes: ${String(output.outputSizeBytes)}\n` +
-      `next_step: Use TaskOutput(task_id="${taskId}") to query the task output.`;
+      `output_size_bytes: ${String(output.outputSizeBytes)}` +
+      (ctx.snapshot().detached ? `\nnext_step: Use TaskOutput(task_id="${taskId}") to query the task output.` : '');
     const existingSuffix = ctx.fields().spill?.suffix;
     ctx.set({
       spill: {

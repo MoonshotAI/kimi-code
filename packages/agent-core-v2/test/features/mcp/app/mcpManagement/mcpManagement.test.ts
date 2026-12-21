@@ -2,8 +2,7 @@ import { stubManagedPolicyService } from '../../../../app/managedPolicy/stubs';
 import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { mkdtempSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
-import type { AddressInfo as HttpAddress } from 'node:net';
+import { startFakeMcpHttpServer, startMcpIssuer } from '@moonshot-ai/testkit/fixtures';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
 
@@ -201,81 +200,21 @@ describe('McpManagementService', () => {
     url: string;
     requestCount: () => number;
   }> {
-    let requests = 0;
-    const httpServer: HttpServer = createHttpServer((_req, res) => {
-      requests += 1;
-      res.writeHead(404).end();
-    });
-    await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
-    httpServers.push({
-      close: () =>
-        new Promise<void>((resolve, reject) => {
-          httpServer.close((err) => (err === undefined || err === null ? resolve() : reject(err)));
-        }),
-    });
-    const port = (httpServer.address() as HttpAddress).port;
-    return {
-      url: `http://127.0.0.1:${port}/mcp`,
-      requestCount: () => requests,
-    };
+    const server = await startFakeMcpHttpServer({ tools: [], intercept: () => ({ status: 404 }) });
+    httpServers.push(server);
+    return { url: server.url, requestCount: () => server.requests.length };
   }
 
   async function startGatedServer(): Promise<{ origin: string; url: string }> {
-    const httpServer: HttpServer = createHttpServer((req, res) => {
-      if (req.method === 'POST' && req.url === '/token') {
-        res.writeHead(400, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ error: 'invalid_grant' }));
-        return;
-      }
-      res.writeHead(401, {
-        'content-type': 'application/json',
-        'www-authenticate': 'Bearer realm="mcp"',
-      });
-      res.end(JSON.stringify({ error: 'unauthorized' }));
-    });
-    await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
-    httpServers.push({
-      close: () =>
-        new Promise<void>((resolve, reject) => {
-          httpServer.close((err) => (err === undefined || err === null ? resolve() : reject(err)));
-        }),
-    });
-    const port = (httpServer.address() as HttpAddress).port;
-    return { origin: `http://127.0.0.1:${port}`, url: `http://127.0.0.1:${port}/mcp` };
+    const server = await startMcpIssuer({ registration: false, refresh: 'invalid_grant', challenge: true });
+    httpServers.push(server);
+    return { origin: server.url, url: `${server.url}/mcp` };
   }
 
   async function startInteractiveAuthServer(): Promise<{ origin: string }> {
-    const httpServer: HttpServer = createHttpServer((req, res) => {
-      if (req.method !== 'POST' || (req.url !== '/register' && req.url !== '/token')) {
-        res.writeHead(404).end();
-        return;
-      }
-      let body = '';
-      req.on('data', (chunk: Buffer) => {
-        body += chunk.toString('utf-8');
-      });
-      req.on('end', () => {
-        if (req.url === '/register') {
-          const metadata = JSON.parse(body) as Record<string, unknown>;
-          res.writeHead(201, { 'content-type': 'application/json' });
-          res.end(JSON.stringify({ ...metadata, client_id: 'test-client' }));
-          return;
-        }
-        res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(
-          JSON.stringify({ access_token: 'fresh-token', token_type: 'Bearer', expires_in: 3600 }),
-        );
-      });
-    });
-    await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
-    httpServers.push({
-      close: () =>
-        new Promise<void>((resolve, reject) => {
-          httpServer.close((err) => (err === undefined || err === null ? resolve() : reject(err)));
-        }),
-    });
-    const port = (httpServer.address() as HttpAddress).port;
-    return { origin: `http://127.0.0.1:${port}` };
+    const server = await startMcpIssuer({ clientId: 'test-client' });
+    httpServers.push(server);
+    return { origin: server.url };
   }
 
   async function seedDiscovery(name: string, url: string, authServerOrigin: string): Promise<void> {

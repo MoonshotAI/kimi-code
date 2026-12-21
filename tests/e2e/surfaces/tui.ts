@@ -67,7 +67,7 @@ import {
 import { mismatch, observe, ObservedMismatch, sameRows } from './observation';
 import { CastRecorder, recordMode, REPLAY_TYPES, SECOND_TERMINAL_CAST, type Recording } from '../support/replay';
 import { productEnv } from './environment';
-import { hasTaskAbove, lastEntryStopsTheTurn, mayRead, pinnedProvesSent, rowsSince, squash, taskDetails, TURN_STOPPED, WORKTREE_FORM_HINT, WORKTREE_FORM_TITLE, worktreeForm, worktreeLayer, worktreePanel, type WorktreeRow } from './tui-evidence';
+import { hasTaskAbove, lastEntryStopsTheTurn, mayRead, pinnedProvesSent, promptBlockedSince, rowsSince, squash, taskDetails, TURN_STOPPED, WORKTREE_FORM_HINT, WORKTREE_FORM_TITLE, worktreeForm, worktreeLayer, worktreePanel, type WorktreeRow } from './tui-evidence';
 import { offlineStubs } from './offline';
 import { windowsLauncher } from './windows-console';
 import type { WindowsStartup } from './tui-startup';
@@ -1090,6 +1090,33 @@ function panelCommandReadings(panel: ApprovalPanel): string[] {
     lines.push(row.trim());
   }
   return lines.map((_, last) => lines.slice(0, last + 1).join(' '));
+}
+
+export function approvalScreenReader(columns: number, rows: number) {
+  if (!Object.values(TERMINAL_SIZES).some(size => size.columns === columns && size.rows === rows)) return undefined;
+  const terminal = new VirtualTerminal(columns, rows);
+  return async (output: string) => {
+    terminal.write(output);
+    await terminal.flush();
+    const view = terminal.getViewport().map(row => withoutScrollbar(row, columns));
+    const screen = screenOf(view, view);
+    const concealed = view.some((row, y) => {
+      if (!row.trim()) return false;
+      for (let x = 0; x < columns; x++) {
+        const cell = terminal.getCell(x, y);
+        if (cell.invisible && cell.chars.trim()) return true;
+      }
+      return false;
+    });
+    if (concealed) return undefined;
+    const panel = screen.input === 'approval' ? approvalPanel(screen) : undefined;
+    const commands = panel?.tool === 'Bash' ? panelCommandReadings(panel) : [];
+    const unique = panel?.rows.filter(row => row.trimStart().startsWith(COMMAND_PROMPT)).length === 1
+      && !panel.rows.some(row => row.trimStart().startsWith('· '));
+    const command = unique && commands.length === 1 && commands[0]?.trim() ? commands[0] : undefined;
+    const notices = screen.transcript.map(line => line.trim()).filter(line => /^(?:Approved(?: for session)?|Rejected|Cancelled): /.test(line));
+    return { command, notices, approval: screen.input === 'approval' };
+  };
 }
 
 function panelShows(panel: ApprovalPanel, { name, target }: ApprovalExpectation, workspace: string): boolean {
@@ -2677,7 +2704,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     this.recalled = undefined;
     this.write(KEYS.enter);
     await this.wait(`the user message ${JSON.stringify(text)} to appear in the transcript`, (current) =>
-      this.sentMessage(screen, current, text) ? true : undefined,
+      this.sentMessage(screen, current, text) || promptBlockedSince(screen.transcript, current.transcript) ? true : undefined,
     );
   }
 
@@ -3949,6 +3976,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
       screen.status.some((line) => line.startsWith(TURN_COMPLETED)) ||
       this.appeared(since, screen, (shown) => statusLines(shown, TURN_STOPPED)) ||
       this.appeared(since, screen, (shown) => statusLines(shown, TURN_FAILED)) ||
+      promptBlockedSince(since.transcript, screen.transcript) ||
       GOAL_TURN_CANCELLED.some((line) => this.appeared(since, screen, (shown) => statusLines(shown, line)))
     );
   }

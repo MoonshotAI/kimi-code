@@ -12,4 +12,5 @@ node --import tsx scripts/release-smoke/install-path.mjs \
   --npm "$RUNNER_TEMP/cli-npm12/node_modules/npm/bin/npm-cli.js" \
   --entry "${TESTKIT_CLI_ENTRY:-$work/local/node_modules/@moonshot-ai/kimi-code/dist/main.mjs}" \
   --tarball "${archives[0]}" \
+  --check-repair \
   --results "$RUNNER_TEMP/cli-command.json"

@@ -38,8 +38,9 @@ name: E2E
 # signature and the card in a minute.
 # The engine-random job runs only every night and on manual runs, never on
 # pushes or pull requests. It needs no E2E build: it runs the engine's random
-# operation sequences on each protocol for twenty minutes, from seeds the run
-# number picks, shrinks the first failure it finds and replays it three times.
+# operation sequences for twenty minutes per protocol. The UTC day selects
+# the weekly rotation, then the run number starts fresh exploration. It
+# shrinks the first failure it finds and replays it three times.
 # Its failures reach the same Feishu card as the surface jobs.
 # The perf job runs every night and on manual runs, never on pushes or pull
 # requests. On one runner it starts the build and the last release on npm in
@@ -938,6 +939,7 @@ jobs:
           packages/agent-core-v2/test/integration/conversation/randomSequences/google.test.ts
         env:
           RANDOM_SEQUENCES_RUN: ${{ github.run_number }}
+          RANDOM_SEQUENCES_DAY: ${{ needs.gate.outputs.day }}
           RANDOM_SEQUENCES_MINUTES: '20'
           RANDOM_SEQUENCES_RESULTS: ${{ runner.temp }}/e2e-results
       - uses: actions/upload-artifact@v7
@@ -945,7 +947,7 @@ jobs:
         with:
           name: e2e-results-engine-random
           path: ${{ runner.temp }}/e2e-results/
-          retention-days: 7
+          retention-days: 14
 
   perf:
     name: Performance (optional)

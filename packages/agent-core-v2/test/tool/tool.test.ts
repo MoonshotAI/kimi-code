@@ -3,6 +3,7 @@ import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable, type Writable } from 'node:stream';
+import { createKimiServices } from '@moonshot-ai/testkit/services';
 import { nodeShellCommand, slashPathOf, TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import { createControlledPromise } from '@antfu/utils';
 import { LifecycleScope } from '#/app/scopes';
@@ -721,12 +722,10 @@ describe('Agent tool description', () => {
   });
 
   it('activates and executes WebSearch when the active model provider declares searchUrl', async () => {
-    const fetchMock = vi.fn().mockResolvedValue({
-      status: 200,
-      json: async () => ({
-        search_results: [{ title: 'Doc', url: 'https://example.test/doc', snippet: 'Body' }],
-      }),
+    const services = createKimiServices({
+      searchResults: [{ title: 'Doc', url: 'https://example.test/doc', snippet: 'Body' }],
     });
+    const fetchMock = vi.fn(services.fetch);
     vi.stubGlobal('fetch', fetchMock);
     ctx = await openTestAgent({
       initialConfig: {
@@ -767,6 +766,8 @@ describe('Agent tool description', () => {
     expect(result.outcome).toEqual({ type: 'success' });
     expect(toolResultText(result)).toContain('https://example.test/doc');
     expect(fetchMock.mock.calls[0]?.[0]).toBe('https://registry.example.test/v1/search');
+    expect(services.requests('search')).toHaveLength(1);
+    services.verify();
   });
 
   it('keeps an unavailable contribution registered but omits it from descriptions', async () => {
@@ -5275,7 +5276,6 @@ describe('Agent tools', () => {
         { model: model() },
         sessionService(IAgentLifecycleService, lifecycle),
         );
-      ctx.skipResumeCheck('the agent lifecycle stub is bound to the live session, so a resumed agent cannot share it');
       wireRealSubagentService(ctx, lifecycle);
     });
 

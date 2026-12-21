@@ -411,6 +411,105 @@ describe('worktree first-prompt hold', () => {
     expect(sentTexts(api.submitPrompt)).toEqual(['later']);
   });
 
+  it('sends the next question when the checkout is restored before the start reply arrives', async () => {
+    const { api, ws } = await createRig({ worktree: false });
+    const checkout = { path: '/wt/a', branch: 'kimi/a' };
+    const run = { purpose: 'recreate' as const, startedAt: '2026-11-18T00:01:00.000Z' };
+    openExisting(worktree('ready', { ...checkout, missing: true }));
+    const reply = Promise.withResolvers<AppSession>();
+    api.sessionWorktreeAction.mockReturnValueOnce(reply.promise);
+    const action = ws.runSessionWorktreeAction(SID, 'recreate');
+    await moveTo(ws, worktree('running', checkout, run));
+    await moveTo(ws, worktree('ready', checkout, { ...run, commandsRan: 2 }));
+    reply.resolve(session({ cwd: checkout.path, worktree: worktree('running', { ...checkout, missing: true }, run) }));
+    expect(await action).toBe(true);
+
+    expect(await send(ws, 'Read the restored file')).toBe('ok');
+    expect(sentTexts(api.submitPrompt)).toEqual(['Read the restored file']);
+    expect(sessionsStore().sessions[0]?.worktree?.missing).not.toBe(true);
+  });
+
+  it('releases a queued question once when the action reply finishes a running checkout', async () => {
+    const { api, ws } = await createRig({ worktree: false });
+    const checkout = { path: '/wt/a', branch: 'kimi/a' };
+    const run = { purpose: 'recreate' as const, startedAt: '2026-11-18T00:01:00.000Z' };
+    openExisting(worktree('ready', { ...checkout, missing: true }));
+    const reply = Promise.withResolvers<AppSession>();
+    api.sessionWorktreeAction.mockReturnValueOnce(reply.promise);
+    const action = ws.runSessionWorktreeAction(SID, 'recreate');
+    await moveTo(ws, worktree('running', checkout, run));
+    expect(await send(ws, 'Check the restored file')).toBe('queued');
+    expect(api.submitPrompt).not.toHaveBeenCalled();
+
+    const ready = worktree('ready', checkout, run);
+    reply.resolve(session({ cwd: checkout.path, worktree: ready }));
+    await action;
+    await flush();
+    expect(sentTexts(api.submitPrompt)).toEqual(['Check the restored file']);
+    await moveTo(ws, ready);
+    expect(api.submitPrompt).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['failed', 'stopped', 'local'] as const)('keeps a %s outcome when a retry acknowledges its start late', async status => {
+    const { api, ws } = await createRig({ worktree: false });
+    openExisting(worktree('stopped', { path: '/wt/a', missing: true }, { purpose: 'recreate' }));
+    const run = { purpose: 'recreate' as const, startedAt: '2026-11-18T00:01:00.000Z' };
+    const reply = Promise.withResolvers<AppSession>();
+    api.sessionWorktreeAction.mockReturnValueOnce(reply.promise);
+    const action = ws.runSessionWorktreeAction(SID, 'retry');
+    const latest = worktree(status, status === 'local' ? {} : { path: '/wt/a', missing: true }, run);
+    await moveTo(ws, latest);
+    reply.resolve(session({ cwd: '/wt/a', worktree: worktree('running', { path: '/wt/a' }, run) }));
+    await action;
+
+    expect(sessionsStore().sessions[0]?.worktree).toEqual(latest);
+    expect(sessionsStore().sessions[0]?.cwd).toBe(latest.path ?? '/workspace');
+  });
+
+  it('accepts a new recreation but ignores the previous start reply after a retry', async () => {
+    const { api, ws } = await createRig({ worktree: false });
+    const checkout = { path: '/wt/a', missing: true };
+    const first = { purpose: 'recreate' as const, startedAt: '2026-11-18T00:01:00.000Z' };
+    const next = { ...first, startedAt: '2026-11-18T00:02:00.000Z' };
+    openExisting(worktree('ready', checkout, { purpose: 'recreate' }));
+    const reply = Promise.withResolvers<AppSession>();
+    api.sessionWorktreeAction.mockReturnValueOnce(reply.promise);
+    const action = ws.runSessionWorktreeAction(SID, 'recreate');
+    await moveTo(ws, worktree('failed', checkout, first));
+    const retry = worktree('running', checkout, next);
+    api.sessionWorktreeAction.mockResolvedValueOnce(session({ cwd: '/wt/a', worktree: retry }));
+    await ws.runSessionWorktreeAction(SID, 'retry');
+    expect(sessionsStore().sessions[0]?.worktree).toEqual(retry);
+    reply.resolve(session({ cwd: '/wt/a', worktree: worktree('running', checkout, first) }));
+    await action;
+    expect(sessionsStore().sessions[0]?.worktree).toEqual(retry);
+  });
+
+  it('accepts the next recovery after a sidebar refresh and can finish it from the action reply', async () => {
+    const { api, ws } = await createRig({ worktree: false });
+    const checkout = { path: '/wt/a', branch: 'kimi/a' };
+    const run = { purpose: 'recreate' as const, startedAt: '2026-11-18T00:03:00.000Z' };
+    const removed = worktree('ready', { ...checkout, missing: true }, { purpose: 'recreate' });
+    openExisting(removed);
+    const start = Promise.withResolvers<AppSession>();
+    api.sessionWorktreeAction.mockReturnValueOnce(start.promise);
+    const action = ws.runSessionWorktreeAction(SID, 'recreate');
+    openExisting(structuredClone(removed));
+    const running = worktree('running', checkout, run);
+    start.resolve(session({ cwd: checkout.path, worktree: running }));
+    await action;
+    expect(await send(ws, 'After checkout')).toBe('queued');
+
+    const stop = Promise.withResolvers<AppSession>();
+    api.sessionWorktreeAction.mockReturnValueOnce(stop.promise);
+    const cancel = ws.runSessionWorktreeAction(SID, 'cancel');
+    await moveTo(ws, worktree('running', checkout, { ...run, commandsRan: 1 }));
+    stop.resolve(session({ cwd: checkout.path, worktree: worktree('stopped', checkout, run) }));
+    await cancel;
+    expect(sessionsStore().sessions[0]?.worktree?.setup.status).toBe('stopped');
+    expect(api.submitPrompt).not.toHaveBeenCalled();
+  });
+
   it('applies a worktree action result and releases the hold when it settles', async () => {
     const { api, ws } = await createRig();
     await start(ws);

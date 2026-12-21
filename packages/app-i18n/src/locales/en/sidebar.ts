@@ -125,7 +125,7 @@ export default {
   forcedUpgradeTitle: 'Upgrade required',
   forcedUpgradeProgressTitle: 'Upgrading Kimi Code',
   forcedUpgradeBody: 'Kimi Code v{version} or newer is required to continue.',
-  forcedUpgradeSkipIn: 'Skip for this run ({seconds}s)',
+  forcedUpgradeSkipIn: 'Skip for this run ({duration})',
   forcedUpgradeChecking: 'Checking for the required update…',
   forcedUpgradeDownloading: 'Downloading Kimi Code v{version}…',
   forcedUpgradeReady: 'Kimi Code v{version} is ready to install.',

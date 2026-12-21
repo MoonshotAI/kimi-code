@@ -1,3 +1,4 @@
+import { createKimiServices } from '@moonshot-ai/testkit/services';
 import type { ChildProcess, SpawnOptions } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
@@ -1375,29 +1376,19 @@ async function withManagedHostPair(
 describe('host account', () => {
   it.skipIf(process.platform === 'win32')('lets a managed host sign in and renew with its own Kimi login', async () => {
     const now = Math.floor(Date.now() / 1000);
-    const refreshRequests: string[] = [];
+    const account = createKimiServices({
+      accessToken: 'remote-access',
+      refreshToken: 'remote-refresh',
+      nextTokens: { access: 'remote-access-2', refresh: 'remote-refresh-next', scope: '' },
+      deviceCode: { userCode: 'ABCD-1234', interval: 600 },
+      managedModels: [{ id: 'test-model', limit: { context: 100_000 } }],
+    });
     await withManagedHostPair(
-      async (input, init) => {
-        const url = String(input);
-        if (url.endsWith('/api/oauth/device_authorization')) {
-          return Response.json({
-            user_code: 'ABCD-1234',
-            device_code: 'device-code',
-            verification_uri: 'https://auth.example.test/device',
-            verification_uri_complete: 'https://auth.example.test/device?user_code=ABCD-1234',
-            expires_in: 600,
-            interval: 600,
-          });
+      (input, init) => {
+        if (String(input).endsWith('/api/oauth/token') && typeof init?.body !== 'string') {
+          throw new TypeError('expected form body');
         }
-        if (url.endsWith('/api/oauth/token')) {
-          if (typeof init?.body !== 'string') throw new TypeError('expected form body');
-          const form = new URLSearchParams(init.body);
-          if (form.get('grant_type') !== 'refresh_token') return Response.json({ error: 'authorization_pending' }, { status: 400 });
-          refreshRequests.push(form.get('refresh_token') ?? '');
-          return Response.json({ access_token: 'remote-access-2', refresh_token: 'remote-refresh-next', expires_in: 3600, token_type: 'Bearer', scope: '' });
-        }
-        if (url.endsWith('/models')) return Response.json({ data: [{ id: 'test-model', limit: { context: 100_000 } }] });
-        throw new Error(`unexpected request ${url}`);
+        return account.fetch(String(input), init);
       },
       async ({ local, remote, localHome, remoteHome, session, paths }) => {
         const localStorage = new FileTokenStorage(join(localHome, 'credentials'));
@@ -1426,6 +1417,7 @@ describe('host account', () => {
         await expect(
           remote.core.accessor.get(IOAuthService).resolveTokenProvider(KIMI_CODE_PROVIDER_NAME)!.getAccessToken({ force: true }),
         ).resolves.toBe('remote-access-2');
+        const refreshRequests = account.requests('refresh').map((request) => new URLSearchParams(request.body).get('refresh_token'));
         expect(refreshRequests).toEqual(['remote-refresh']);
         await expect(remoteStorage.load('kimi-code')).resolves.toMatchObject({ refreshToken: 'remote-refresh-next' });
         await expect(localStorage.load('kimi-code')).resolves.toMatchObject({ accessToken: 'local-access', refreshToken: 'local-refresh' });
@@ -1438,6 +1430,8 @@ describe('host account', () => {
         expect(started).toMatchObject({ status: 200, body: { code: 0 } });
         expect(JSON.stringify(started.body.data)).toContain('ABCD-1234');
         await expect(remoteJson('DELETE', '/api/v1/oauth/login')).resolves.toMatchObject({ status: 200 });
+        expect(account.requests().filter(({ endpoint }) => !['refresh', 'models', 'device-authorization', 'token'].includes(endpoint))).toEqual([]);
+        account.verify();
       },
     );
   }, 30_000);

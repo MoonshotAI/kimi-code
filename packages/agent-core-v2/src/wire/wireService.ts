@@ -120,6 +120,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     | { readonly revision: number; readonly records: readonly WireRecord[] }
     | undefined;
   private opened = false;
+  private observing = false;
   private openPromise: Promise<void> | undefined;
   private appendsDuringScan: PreparedAppend[] | undefined;
   private readonly reportedDiagnostics = new Set<string>();
@@ -140,9 +141,22 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     this._register(this.log.acquire(this.wireScope, AGENT_WIRE_RECORD_KEY));
     this._register(
       this.log.bindWriteGuard(this.wireScope, AGENT_WIRE_RECORD_KEY, () =>
-        this.sessionLocks.tryHold(this.sessionContext.sessionId),
+        !this.observing && this.sessionLocks.tryHold(this.sessionContext.sessionId),
       ),
     );
+  }
+
+  get readOnly(): boolean {
+    return this.observing;
+  }
+
+  openReadOnly(): Promise<void> {
+    this.observing = true;
+    return this.open();
+  }
+
+  beginClose(): void {
+    this.observing ||= !this.sessionLocks.tryHold(this.sessionContext.sessionId) || this.externallyModified();
   }
 
   async seal(): Promise<void> {
@@ -168,36 +182,36 @@ export class WireService extends Service implements IWireService, IAgentJournal 
 
   private async scanIntoReplica(): Promise<void> {
     await this.waitForWrites();
-    const refreshStaleRewrite = this.writeBuffer[0]?.kind === 'rewrite' && this.externallyModified();
-    if (!refreshStaleRewrite) {
+    const rescan = this.writeBuffer.length > 0 && this.externallyModified();
+    if (!rescan) {
       await this.drainWriteBuffer();
     }
-    const deferred = refreshStaleRewrite
-      ? this.writeBuffer.splice(1).flatMap((task) => (task.kind === 'append' ? [task.item] : []))
-      : [];
+    const deferred: PreparedAppend[] = [];
     const concurrent: PreparedAppend[] = [];
     this.appendsDuringScan = concurrent;
     let scan: JournalScan;
     try {
+      if (rescan) {
+        for (const task of this.writeBuffer) {
+          if (task.kind !== 'append') continue;
+          if (task.item.blobs.length > 0) await this.blobService.writeBlobs(task.item.blobs);
+          deferred.push({ ...task.item, blobs: [] });
+        }
+      }
       scan = await this.readStableEntries();
     } catch (error) {
-      if (refreshStaleRewrite) {
-        this.writeBuffer.push(...deferred.map((item): WriteTask => ({ kind: 'append', item })));
-      }
       for (const item of concurrent) this.appendOpened(item);
       throw error;
     } finally {
       this.appendsDuringScan = undefined;
     }
-    if (refreshStaleRewrite) {
-      this.writeBuffer.shift();
-    }
+    if (rescan) this.writeBuffer.length = 0;
     this.replica.reset(scan.entries);
     this.replicaRevision += 1;
     this.lines = scan.lines;
     this.lastClearLine = scan.lastClearLine;
     this.updateTreeSnapshot(scan.entries.map(runtimeLineOf), this.lines);
-    if (scan.rewriteRecords !== undefined) {
+    if (scan.rewriteRecords !== undefined && !this.observing) {
       this.enqueueWrite({
         kind: 'rewrite',
         records: scan.rewriteRecords,
@@ -255,6 +269,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     this.replica.append(toReplicaEntry(item.persistent, this.lines, item.runtime));
     this.replicaRevision += 1;
     if (item.persistent.type === 'context.clear') this.lastClearLine = this.lines;
+    if (this.observing) return;
     if (item.blobs.length === 0 && this.writeBuffer.length === 0) {
       this.log.append(this.wireScope, AGENT_WIRE_RECORD_KEY, item.persistent, {
         onError: onUnexpectedError,
@@ -275,7 +290,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
       try {
         while (this.writeBuffer.length > 0) {
           const head = this.writeBuffer[0]!;
-          await this.runWriteTask(head);
+          if (!await this.runWriteTask(head)) break;
           if (this.writeBuffer[0] === head) this.writeBuffer.shift();
         }
       } catch (error) {
@@ -290,19 +305,20 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     })();
   }
 
-  private async runWriteTask(task: WriteTask): Promise<void> {
+  private async runWriteTask(task: WriteTask): Promise<boolean> {
     if (task.kind === 'append') {
+      if (this.externallyModified()) return false;
       if (task.item.blobs.length > 0) await this.blobService.writeBlobs(task.item.blobs);
+      if (this.externallyModified()) return false;
       this.log.append(this.wireScope, AGENT_WIRE_RECORD_KEY, task.item.persistent, {
         onError: onUnexpectedError,
       });
-      return;
-    }
-    if (task.truncation !== undefined) {
+    } else if (task.truncation !== undefined) {
       await this.repairJournal(task.records, task.truncation);
-      return;
+    } else {
+      await this.rewriteJournal(task.records);
     }
-    await this.rewriteJournal(task.records);
+    return true;
   }
 
   private async drainWriteBuffer(): Promise<void> {
@@ -535,6 +551,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
   private async readStableEntries(): Promise<JournalScan> {
     let truncation: AppendLogTruncation | undefined;
     const source = this.log.read<WireRecord>(this.wireScope, AGENT_WIRE_RECORD_KEY, {
+      adoptRevision: true,
       onTruncate: (info) => {
         truncation = info;
       },

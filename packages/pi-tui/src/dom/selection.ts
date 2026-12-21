@@ -166,8 +166,10 @@ function edgeToward(anchor: ElementPoint, box: Box): EdgePoint {
 }
 
 function childRect(box: Box, rect: Rect, child: Element): Rect {
-	const y = box instanceof ScrollView ? rect.y - box.scrollTop : rect.y;
-	return childScreenRect({ x: rect.x, y }, child[layoutSymbol]);
+	const scrolls = box instanceof ScrollView;
+	const x = scrolls ? rect.x - box.scrollLeft : rect.x;
+	const y = scrolls ? rect.y - box.scrollTop : rect.y;
+	return childScreenRect({ x, y }, child[layoutSymbol]);
 }
 
 /**

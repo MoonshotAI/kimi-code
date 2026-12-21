@@ -4,10 +4,14 @@ import { SGR_FAINT, SGR_NORMAL_INTENSITY, SGR_SEQUENCE } from '#/tui/constant/te
 
 import type { ColorPalette } from './colors';
 import { darkColors } from './colors';
-import { colorDistance } from './color-mix';
+import { colorDistance, mixColors } from './color-mix';
 import { deriveHoverBackground } from './hover-color';
 
 export type ColorToken = keyof ColorPalette;
+
+export type PointerLook = 'hovered' | 'pressed';
+
+export const POINTER_TEXT_ALPHA: Readonly<Record<PointerLook, number>> = { hovered: 0.08, pressed: 0.14 };
 
 export class Theme {
   private _palette: ColorPalette;
@@ -46,6 +50,12 @@ export class Theme {
     return this._terminalBackground === undefined
       ? undefined
       : deriveHoverBackground(this._terminalBackground, this.color('textStrong'));
+  }
+
+  pointerBackground(look: PointerLook): string | undefined {
+    return this._terminalBackground === undefined
+      ? undefined
+      : mixColors(this._terminalBackground, this.color('text'), POINTER_TEXT_ALPHA[look]);
   }
 
   fg(token: ColorToken, text: string): string {

@@ -5,6 +5,7 @@ import path from 'node:path';
 
 import { KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-account';
 import { zipDirectory } from '@moonshot-ai/testkit/fixtures';
+import { createGitHubSource, createKimiServices } from '@moonshot-ai/testkit/services';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -326,12 +327,14 @@ describe('PluginService (plugin boundary)', () => {
       'utf8',
     );
     const buffer = Buffer.from(await zipDirectory(sourceRoot));
-    const artifactFetch = vi.fn(async () => new Response(buffer)) as unknown as typeof fetch;
+    const services = createKimiServices();
+    const archive = services.pluginArchive('resolved-demo.zip', buffer);
+    const artifactFetch = vi.fn(services.fetch);
     const catalogFetch = vi.fn();
     vi.stubGlobal('fetch', catalogFetch);
     const marketplaceSource = 'https://marketplace.example.test/catalog?token=secret&signature=xyz';
     const resolved: MarketplacePluginInstall = {
-      source: 'https://marketplace.example.test/resolved-demo.zip',
+      source: archive.url,
       version: '2.0.0',
       sha256sum: createHash('sha256').update(buffer).digest('hex'),
       catalogId: 'resolved-demo',
@@ -359,6 +362,7 @@ describe('PluginService (plugin boundary)', () => {
         origin: 'marketplace',
       });
       expect(artifactFetch).toHaveBeenCalledTimes(1);
+      services.verify();
       expect(catalogFetch).not.toHaveBeenCalled();
       expect(reloads).toEqual([{ added: [], removed: [], errors: [] }]);
       const installed = JSON.parse(
@@ -809,22 +813,17 @@ describe('PluginService (plugin boundary)', () => {
   it('waits for a pending install before reading managed plugin files', async () => {
     const home = await makeHome();
     await writeValidInstalledFile(home);
-    const downloadStarted = deferred<void>();
-    const downloadResponse = deferred<Response>();
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(() => {
-        downloadStarted.resolve(undefined);
-        return downloadResponse.promise;
-      }) as typeof fetch,
-    );
+    const services = createKimiServices();
+    const archive = services.pluginArchive('plugin.zip', Buffer.from('not a zip archive'));
+    const gate = services.holdNext('plugin-archive');
+    vi.stubGlobal('fetch', services.fetch);
     const host = makeHost(home);
     try {
       const svc = host.app.accessor.get(IPluginService);
       await expect(svc.listPlugins()).resolves.toEqual([]);
 
-      const install = svc.installPlugin({ source: 'https://downloads.example.test/plugin.zip' });
-      await downloadStarted.promise;
+      const install = svc.installPlugin({ source: archive.url });
+      await gate.reached();
 
       const roots = svc.pluginSkillRoots();
       let rootsSettled = false;
@@ -834,10 +833,12 @@ describe('PluginService (plugin boundary)', () => {
       await Promise.resolve();
       expect(rootsSettled).toBe(false);
 
-      downloadResponse.resolve(new Response('not a zip archive', { status: 200 }));
+      gate.release();
       await expect(install).rejects.toThrow();
       await expect(roots).resolves.toEqual([]);
+      services.verify();
     } finally {
+      await services.close();
       host.dispose();
     }
   });
@@ -875,15 +876,14 @@ describe('PluginService (plugin boundary)', () => {
     createdDirs.push(pluginRoot);
     await mkdir(path.join(pluginRoot, 'skills'));
     await writeInstalledFile(home, JSON.stringify(githubInstalledFile('github-demo', pluginRoot)));
+    const github = createGitHubSource({ repository: 'example/github-demo', releaseTag: 'v2.0.0', commits: [] });
     const lookupStarted = deferred<void>();
-    const lookupResponse = deferred<Response>();
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(() => {
-        lookupStarted.resolve(undefined);
-        return lookupResponse.promise;
-      }) as typeof fetch,
-    );
+    const release = deferred<void>();
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
+      lookupStarted.resolve(undefined);
+      await release.promise;
+      return github.fetch(input, init);
+    }));
     const host = makeHost(home);
     try {
       const svc = host.app.accessor.get(IPluginService);
@@ -898,17 +898,12 @@ describe('PluginService (plugin boundary)', () => {
         expect.objectContaining({ plugin: expect.objectContaining({ id: 'github-demo' }) }),
       ]);
 
-      lookupResponse.resolve(
-        new Response(null, {
-          status: 302,
-          headers: {
-            location: 'https://github.com/example/github-demo/releases/tag/v2.0.0',
-          },
-        }),
-      );
+      release.resolve(undefined);
       await expect(updates).resolves.toEqual([
         expect.objectContaining({ id: 'github-demo', updateAvailable: true }),
       ]);
+      expect(github.releaseLookups).toBe(1);
+      github.verify();
     } finally {
       host.dispose();
     }

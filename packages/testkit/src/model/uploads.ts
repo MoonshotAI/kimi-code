@@ -2,7 +2,16 @@ import { Busboy } from '@fastify/busboy';
 
 import type { IncomingRequest } from '#/model/transport';
 
-export type UploadState = 'stored' | 'held' | 'aborted';
+export type FileReply =
+  | { readonly status: number; readonly body: unknown }
+  | { readonly disconnect: true };
+
+export interface FileHandlers {
+  upload?(upload: UploadFacts): FileReply;
+  read?(id: string): FileReply;
+}
+
+export type UploadState = 'stored' | 'held' | 'aborted' | 'rejected';
 
 export interface FileUpload extends UploadFacts {
   readonly index: number;

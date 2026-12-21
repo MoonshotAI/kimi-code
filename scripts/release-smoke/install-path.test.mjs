@@ -6,8 +6,9 @@ import { delimiter, dirname, join } from 'node:path';
 import { test } from 'node:test';
 
 import { parse } from 'yaml';
+import { NPM_PATH_REPAIR } from '../../apps/kimi-code/scripts/postinstall/takeover.mjs';
 import { globalInstallProblem, installedBin, installedPackageDir, POSTINSTALL_WARNING } from './cli.mjs';
-import { installEnvironment, legacyBackup, observationExitCode, resolveCommand } from './install-path.mjs';
+import { installEnvironment, legacyBackup, legacyCommand, observationExitCode, resolveCommand, verificationExitCode } from './install-path.mjs';
 
 await test('a warning naming the hook is not an execution record', () => {
   const warning = 'npm warn install-scripts   @moonshot-ai/kimi-code@2.10.1 (postinstall: node scripts/postinstall.mjs)';
@@ -29,7 +30,7 @@ await test('a working absolute bin does not guarantee a migration on PATH', { sk
   assert.equal(f.env.SHELL, undefined);
   assert.equal(resolveCommand(f), 'missing');
   const old = join(f.legacy, 'kimi');
-  writeFileSync(old, '#!/bin/sh\n# kimi_cli migration fixture\necho legacy-fixture\n', { mode: 0o755 });
+  writeFileSync(old, legacyCommand, { mode: 0o755 });
   const bin = installedBin(f.prefix, 'global');
   const entry = join(installedPackageDir(f.prefix, 'global'), 'dist', 'main.mjs');
   mkdirSync(dirname(bin), { recursive: true });
@@ -53,7 +54,7 @@ await test('the preserved command must still run by name', { skip: process.platf
   const f = installEnvironment({ root, home: root, workspace: root, dataDir: root }, process.execPath);
   const backup = join(f.legacy, 'kimi-legacy');
   assert.equal(legacyBackup(f), false);
-  writeFileSync(backup, '#!/bin/sh\n# kimi_cli migration fixture\necho legacy-fixture\n', { mode: 0o644 });
+  writeFileSync(backup, legacyCommand, { mode: 0o644 });
   assert.throws(() => legacyBackup(f));
   chmodSync(backup, 0o755);
   assert.equal(legacyBackup(f), true);
@@ -74,6 +75,56 @@ await test('the known npm 12 observation cannot hide a broken clean install or a
   assert.equal(observationExitCode({ rows: [] }), 1);
 });
 
+await test('npm stays a single command and only the recovery guide runs the verified repair', () => {
+  const snippets = path => {
+    const text = readFileSync(new URL('../../' + path, import.meta.url), 'utf8');
+    return [...text.matchAll(/^```sh(?: .*?)?\n([^`]+)```/gm)]
+      .map(match => match[1].trim().replaceAll(/\\\n\s*/g, ''))
+      .filter(command => /npm install -g |doctor path --fix/.test(command));
+  };
+  const install = 'npm install -g @moonshot-ai/kimi-code';
+  assert.deepEqual(snippets('apps/kimi-code/README.md'), [install]);
+  for (const locale of ['en', 'zh']) {
+    assert.deepEqual(snippets(`docs/${locale}/guides/getting-started.md`), [install, install + '@latest', NPM_PATH_REPAIR]);
+    assert.deepEqual(snippets(`docs/${locale}/guides/migration.md`), []);
+  }
+});
+
+await test('a failed repair never runs an unknown kimi or installs anything', { skip: process.platform === 'win32' }, t => {
+  const root = mkdtempSync(join(tmpdir(), 'npm recovery 测-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const env = { PATH: root, HOME: root };
+  const tool = (name, script) => writeFileSync(join(root, name), '#!/bin/sh\n' + script + '\n', { mode: 0o755 });
+  tool('npm', '[ "$*" = "root -g" ] && echo "$HOME" || exit 2');
+  tool('kimi', 'echo unexpected; exit 3');
+  tool('node', 'printf "%s\\n" "$@"; exit 4');
+  assert.throws(() => execFileSync('/bin/bash', ['-c', 'kimi() { echo unexpected; }; kimi-legacy() { :; }; ' + NPM_PATH_REPAIR], {
+    env, cwd: root, stdio: 'pipe', encoding: 'utf8',
+  }), error => {
+    assert.equal(error.status, 4);
+    assert.deepEqual(error.stdout.trim().split('\n'), [
+      join(root, '@moonshot-ai/kimi-code/dist/main.mjs'), 'doctor', 'path', '--fix', 'kimi', 'kimi-legacy',
+    ]);
+    return true;
+  });
+});
+
+await test('a failed documented recovery cannot be hidden by the raw npm 12 observation', () => {
+  const report = {
+    npm: '12.2.3', policy: 'default',
+    rows: [{ migration: false, status: 'passed' }, { migration: true, status: 'legacy-first' }],
+  };
+  const rawExitCode = observationExitCode(report);
+  assert.equal(rawExitCode, 2);
+  const documented = { status: 'passed', stage: 'print', before: 'legacy', after: 'installed', backup: true };
+  assert.equal(verificationExitCode({ rawExitCode, documented }), 0);
+  assert.equal(verificationExitCode({ rawExitCode: 1, documented }), 1);
+  assert.equal(verificationExitCode({ rawExitCode }), 1);
+  for (const missing of [{ status: 'incomplete' }, { stage: 'install' }, { after: 'legacy' }, { backup: false }]) {
+    assert.equal(verificationExitCode({ rawExitCode, documented: { ...documented, ...missing } }), 1);
+  }
+});
+
 await test('the observation reuses the Linux nightly artifact and stays out of the scorecard', () => {
   const workflow = parse(readFileSync(new URL('../../.github/workflows/release-artifacts.yml', import.meta.url), 'utf8'));
   const steps = workflow.jobs.checks.steps;
@@ -84,11 +135,13 @@ await test('the observation reuses the Linux nightly artifact and stays out of t
   assert.equal(probe.run, 'bash scripts/release-smoke/observe-npm.sh');
   const pr = ci.jobs.build.steps.find(step => step.run?.includes(probe.run));
   assert.equal(pr.if, "github.event_name == 'pull_request'");
-  assert.equal(pr['continue-on-error'], true);
+  assert.equal(pr['continue-on-error'], undefined);
+  assert.match(pr.run, /doctor/);
   assert.match(pr.run, /git diff .*HEAD\^ HEAD/);
   const observer = readFileSync(new URL('./observe-npm.sh', import.meta.url), 'utf8');
   assert.match(observer, /TESTKIT_CLI_ENTRY/);
   assert.match(observer, /--tarball/);
+  assert.match(observer, /--check-repair/);
   assert.doesNotMatch(observer, /dangerously-allow|--policy|e2e-results/);
   assert.equal(steps.some(step => step.with?.path?.endsWith('/cli-command.json')), true);
 });

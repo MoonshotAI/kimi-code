@@ -2,19 +2,28 @@ import {
   Key,
   matchesKey,
   visibleWidth,
-  wrapTextWithAnsi,
-  type Component,
-  type Focusable,
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
+import { Box, Span, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
 
 import type { ThinkingEffort } from '@moonshot-ai/kimi-code-sdk';
 
-import { finishDialogLines } from '#/tui/components/chrome/dock-section';
+import { finishDialogLines, warningLines } from '#/tui/components/chrome/dock-section';
 import { currentTheme } from '#/tui/theme';
 import { handleSegmentedMouse, type MouseColRegion } from '#/tui/utils/mouse-hit-test';
 
+import {
+  blankRow,
+  ElementDialog,
+  fadeUnlessFocused,
+  indented,
+  ruledFrame,
+  showText,
+  singleLine,
+  span,
+  wrappedText,
+} from './dialog-elements';
 import { effortLabel } from './model-selector';
 
 export interface EffortSelectorOptions {
@@ -28,8 +37,20 @@ export interface EffortSelectorOptions {
   readonly descriptions?: Readonly<Record<string, string>>;
 }
 
-export class EffortSelectorComponent implements Component, Focusable {
-  focused = false;
+interface Segment {
+  readonly whole: Span;
+  readonly open: Span;
+  readonly close: Span;
+}
+
+interface EffortElements {
+  readonly root: Box;
+  readonly row: TextBlock;
+  readonly segments: readonly Segment[];
+  readonly description: TextBlock | undefined;
+}
+
+export class EffortSelectorComponent extends ElementDialog<EffortElements> {
   private readonly opts: EffortSelectorOptions;
   private activeIndex: number;
   private readonly shownAt = Date.now();
@@ -37,14 +58,13 @@ export class EffortSelectorComponent implements Component, Focusable {
   private segmentRegions: readonly MouseColRegion[] = [];
 
   constructor(opts: EffortSelectorOptions) {
+    super();
     this.opts = opts;
     const idx = opts.efforts.indexOf(opts.currentValue);
     this.activeIndex = Math.max(idx, 0);
   }
 
-  invalidate(): void {}
-
-  handleInput(data: string): void {
+  protected applyInput(data: string): void {
     if (matchesKey(data, Key.escape)) {
       this.opts.onCancel();
       return;
@@ -68,12 +88,13 @@ export class EffortSelectorComponent implements Component, Focusable {
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-    return handleSegmentedMouse({
+    const elements = this.elements?.root.isConnected === true ? this.elements : undefined;
+    const result = handleSegmentedMouse({
       event,
       focused: this.focused,
       shownAt: this.shownAt,
-      row: this.segmentRow,
-      regions: this.segmentRegions,
+      row: elements === undefined ? this.segmentRow : laidOutRow(elements),
+      regions: elements === undefined ? this.segmentRegions : laidOutRegions(elements),
       selectOnHover: true,
       select: (index) => {
         const changed = this.activeIndex !== index;
@@ -90,24 +111,18 @@ export class EffortSelectorComponent implements Component, Focusable {
         this.opts.onSelect(effort);
       },
     });
+    this.updateElements();
+    return result;
   }
 
   render(width: number): string[] {
-    const hintParts = ['←→ switch', 'Enter select'];
-    if (this.opts.onSessionOnlySelect !== undefined) hintParts.push('Alt+S session-only');
-    hintParts.push('Esc cancel');
-
     const lines: string[] = [
       currentTheme.fg('primary', '─'.repeat(width)),
-      currentTheme.boldFg('primary', ` ${this.opts.title ?? 'Select thinking effort'}`),
-      currentTheme.fg('textMuted', ` ${hintParts.join(' · ')}`),
+      currentTheme.boldFg('primary', ` ${this.title()}`),
+      currentTheme.fg('textMuted', ` ${this.hint()}`),
+      ...warningLines(this.opts.warning, width),
+      '',
     ];
-    if (this.opts.warning !== undefined) {
-      for (const line of wrapTextWithAnsi(this.opts.warning, Math.max(1, width - 1))) {
-        lines.push(currentTheme.fg('warning', ` ${line}`));
-      }
-    }
-    lines.push('');
 
     const regions: MouseColRegion[] = [];
     let col = 2;
@@ -124,17 +139,84 @@ export class EffortSelectorComponent implements Component, Focusable {
     this.segmentRow = lines.length;
     this.segmentRegions = regions;
     lines.push(`  ${segments.join('  ')}`);
-    if (this.opts.descriptions !== undefined && Object.keys(this.opts.descriptions).length > 0) {
-      const description = this.opts.descriptions[this.opts.efforts[this.activeIndex]!];
-      lines.push(
-        description !== undefined && description.length > 0
-          ? currentTheme.fg('textMuted', ` ${description}`)
-          : '',
-      );
+    if (this.hasDescriptions()) {
+      const description = this.description();
+      lines.push(description.length > 0 ? currentTheme.fg('textMuted', ` ${description}`) : '');
     }
 
     lines.push('');
     lines.push(currentTheme.fg('primary', '─'.repeat(width)));
     return finishDialogLines(lines, width, this.focused);
   }
+
+  private title(): string {
+    return this.opts.title ?? 'Select thinking effort';
+  }
+
+  private hint(): string {
+    const hintParts = ['←→ switch', 'Enter select'];
+    if (this.opts.onSessionOnlySelect !== undefined) hintParts.push('Alt+S session-only');
+    hintParts.push('Esc cancel');
+    return hintParts.join(' · ');
+  }
+
+  private hasDescriptions(): boolean {
+    return this.opts.descriptions !== undefined && Object.keys(this.opts.descriptions).length > 0;
+  }
+
+  private description(): string {
+    return this.opts.descriptions?.[this.opts.efforts[this.activeIndex]!] ?? '';
+  }
+
+  protected createElements(): EffortElements {
+    const segments = this.opts.efforts.map((effort) => {
+      const open = span('', { userSelect: 'none' });
+      const close = span('', { userSelect: 'none' });
+      const whole = new Span();
+      whole.append(open, effortLabel(effort), close);
+      return { whole, open, close };
+    });
+    const row = singleLine('');
+    segments.forEach((segment, index) => {
+      if (index > 0) row.append('  ');
+      row.append(segment.whole);
+    });
+    const description = this.hasDescriptions()
+      ? singleLine('', { color: themeColor('textMuted'), height: 1 })
+      : undefined;
+    const root = ruledFrame();
+    root.append(
+      indented(1, singleLine(this.title(), { color: themeColor('primary'), bold: true })),
+      indented(1, singleLine(this.hint(), { color: themeColor('textMuted') })),
+      ...wrappedText(1, this.opts.warning ?? '', 'warning'),
+      blankRow(),
+      indented(2, row),
+      ...(description === undefined ? [] : [indented(1, description)]),
+      blankRow(),
+    );
+    return { root, row, segments, description };
+  }
+
+  protected syncElements(elements: EffortElements): void {
+    elements.segments.forEach((segment, index) => {
+      const active = index === this.activeIndex;
+      showText(segment.open, active ? '[ ' : '  ');
+      showText(segment.close, active ? ' ]' : '  ');
+      Object.assign(segment.whole.style, { color: themeColor(active ? 'primary' : 'text'), bold: active });
+    });
+    if (elements.description !== undefined) showText(elements.description, this.description());
+    fadeUnlessFocused(elements.root, this.focused);
+  }
+}
+
+function laidOutRow({ root, row }: EffortElements): number {
+  return row.getBoundingClientRect().y - root.getBoundingClientRect().y;
+}
+
+function laidOutRegions({ root, segments }: EffortElements): MouseColRegion[] {
+  const left = root.getBoundingClientRect().x;
+  return segments.map(({ whole }, index) => {
+    const rect = whole.getBoundingClientRect();
+    return { start: rect.x - left, end: rect.x + rect.width - left, index };
+  });
 }
