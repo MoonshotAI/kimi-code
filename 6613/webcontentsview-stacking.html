@@ -469,7 +469,7 @@
         </div>
       </div>
       <p class="text-sm muted">
-        主窗口里只有 <strong>4 类 <code class="font-mono">WebContentsView</code></strong>（主界面 <code class="font-mono">hostView</code>、内嵌网页 <code class="font-mono">pageView</code>、控屏蒙层 <code class="font-mono">controlView</code>、原生浮层 <code class="font-mono">overlayView</code>）。此前 4 个模块加上隐藏窗口 <code class="font-mono">backgroundWindow</code> 各自直接调用 <code class="font-mono">contentView.addChildView / removeChildView</code> 抢下标，且前端应用内菜单、二级子菜单、Tooltip 与悬停卡片未触发 <code class="font-mono">hostView</code> 抬升，导致三类真实遮挡故障。
+        主窗口里只有 <strong>4 类 <code class="font-mono">WebContentsView</code></strong>（主界面 <code class="font-mono">hostView</code>、内嵌网页 <code class="font-mono">pageView</code>、控屏蒙层 <code class="font-mono">controlView</code>、原生浮层 <code class="font-mono">overlayView</code>）。此前 4 个模块加上隐藏窗口 <code class="font-mono">backgroundWindow</code> 各自直接调用 <code class="font-mono">contentView.addChildView / removeChildView</code> 抢下标，且前端应用内菜单、二级子菜单、Tooltip、悬停卡片与右上角 Toast 通知均未触发 <code class="font-mono">hostView</code> 抬升，导致四类真实遮挡故障。
       </p>
     </header>
 
@@ -572,6 +572,15 @@
                   <div style="border-radius:4px;background:#ffffff;color:#0f172a;padding:5px 6px;text-align:center;font-weight:700;font-size:10.5px;">
                     <span style="color:#2563eb">G</span><span style="color:#dc2626">o</span><span style="color:#d97706">o</span><span style="color:#2563eb">g</span><span style="color:#059669">l</span><span style="color:#dc2626">e</span> 截图预览 (跨栏)
                   </div>
+                </div>
+
+                <!-- 右上角跨入网页区的全局 Toast 通知（画在 hostView body 上） -->
+                <div id="host-toast" class="hidden" style="position:absolute;right:8px;top:17px;width:182px;border-radius:8px;border:2px solid #d97706;background:#ffffff;color:#0f172a;box-shadow:0 12px 24px rgba(15,23,42,0.24);padding:6px 8px;font-size:9.5px;pointer-events:none;">
+                  <div class="row-between" style="font-weight:700;margin-bottom:2px;">
+                    <span style="display:flex;align-items:center;gap:4px;"><span style="color:#d97706">⚠</span><span>Configuration warning</span></span>
+                    <span class="muted">×</span>
+                  </div>
+                  <div style="color:#475569;font-size:9px;line-height:1.35;">loopControl 告警下半截跨入网页区</div>
                 </div>
 
                 <!-- 全局设置弹窗（画在 hostView 内） -->
@@ -697,7 +706,7 @@
     <section class="card compare-section" style="padding:18px 20px;display:flex;flex-direction:column;gap:14px;">
       <div>
         <h2>改造前后总览：从「4 个模块手算下标抢位置」收拢为「WindowViewStack 单一图层管家」</h2>
-        <p class="text-xs muted" style="margin-top:3px">纯 TypeScript 基于 Electron 跨平台 <code class="font-mono">View</code> 接口实现，macOS / Windows / Linux 行为完全一致，并由 2,376 组合的真实 Electron 乘积 E2E 守护。</p>
+        <p class="text-xs muted" style="margin-top:3px">纯 TypeScript 基于 Electron 跨平台 <code class="font-mono">View</code> 接口实现，macOS / Windows / Linux 行为完全一致，并由 2,640 组合的真实 Electron 乘积 E2E 守护。</p>
       </div>
       <div class="compare-grid">
         <div class="compare-box">
@@ -709,6 +718,7 @@
             <li><strong style="color:var(--foreground)">借调截图时下标算成 -1（Bug A）：</strong>网页临时借去 <code class="font-mono">backgroundWindow</code> 截图时，<code class="font-mono">browser-control</code> 找不到网页，直接把控屏蒙层追加到最顶层盖死原生菜单。</li>
             <li><strong style="color:var(--foreground)">应用内二级子菜单被网页挡住（Bug B）：</strong>消息流表格右键「复制为…」等 DOM 菜单未触发 <code class="font-mono">hostView</code> 抬升，越过分栏线后被右侧网页视图吞掉。</li>
             <li><strong style="color:var(--foreground)">跨分栏 Tooltip / 悬停卡片被网页截断（Bug C）：</strong>输入框 <code class="font-mono">Image: Google</code> 预览卡与各类 <code class="font-mono">TooltipBubble</code> 留在底层 <code class="font-mono">hostView</code>，右半截被网页垂直切掉。</li>
+            <li><strong style="color:var(--foreground)">右上角 Toast 通知被网页切掉下半截（Bug D）：</strong><code class="font-mono">AppToasts</code> / <code class="font-mono">Toast</code> 跨过浏览器地址栏下沿后，下半截被网页水平截断且点不中按钮。</li>
             <li><strong style="color:var(--foreground)">每次弹菜单硬拆重装：</strong><code class="font-mono">browser-overlay.ts</code> 4 处 <code class="font-mono">removeChildView + addChildView</code> 抢顶层，易闪烁丢焦点。</li>
           </ul>
         </div>
@@ -720,7 +730,7 @@
           <ul>
             <li><strong style="color:var(--foreground)">唯一顺序入口：</strong>业务模块只向 <code class="font-mono">WindowViewStack</code> 声明槽位（<code class="font-mono">host / pages / control / overlay</code>），静态守卫禁止外部直接改 <code class="font-mono">contentView</code>。</li>
             <li><strong style="color:var(--foreground)">DOM 菜单与二级子菜单自动抬升：</strong><code class="font-mono">menuStack</code> 区分应用内 DOM 菜单（<code class="font-mono">inAppMenuOpen</code>）与原生浮层菜单，跨栏子菜单自动将 <code class="font-mono">hostView</code> 升至网页上方。</li>
-            <li><strong style="color:var(--foreground)">Tooltip / 悬停卡片保焦点抬升：</strong>独立 <code class="font-mono">tooltipStack</code>（不触发 <code class="font-mono">anyMenuOpen</code> 自抑制）以 <code class="font-mono">preserveFocus: true</code> 抬升 <code class="font-mono">hostView</code>，不抢网页输入焦点。</li>
+            <li><strong style="color:var(--foreground)">Tooltip / 悬停卡片 / Toast 保焦点抬升：</strong>独立 <code class="font-mono">inAppTooltipOpen</code> 与 <code class="font-mono">inAppToastOpen</code>（均不触发 <code class="font-mono">anyMenuOpen</code> 自抑制）以 <code class="font-mono">preserveFocus: true</code> 抬升 <code class="font-mono">hostView</code>，不抢网页输入焦点。</li>
             <li><strong style="color:var(--foreground)">0 拆装 + 离屏驻留解耦：</strong><code class="font-mono">overlayView</code> 稳居顶层槽位不再拆装；<code class="font-mono">backgroundWindow</code> 独立为 <code class="font-mono">browser-page-residency.ts</code>。</li>
           </ul>
         </div>
@@ -919,8 +929,73 @@
         ]
       },
       {
+        id: 'bug-toast',
+        tab: '4. 故障 D：右上角 Toast 被网页切掉下半截',
+        kicker: 'Bug D · 全局 Toast 通知未纳入层级协调',
+        title: '右上角「Configuration warning」Toast 画在底层 hostView，跨过地址栏下沿后下半截被网页水平切掉',
+        severity: '真实遮挡故障',
+        severityTone: 'error',
+        summary: 'AppToasts (data-kimi-toast-host) 虽直接挂在 document.body 避开了 #app 挖洞遮罩，但 Toast 组件未接入浮层遮挡栈。当右上角告警 Toast 向下伸入浏览器视口时，hostView 仍在 children[0]，下半截直接被 children[1] 的网页盖住且无法点击操作按钮。',
+        steps: [
+          {
+            label: '故障现场（旧）：右上角弹出 Configuration warning，越过工具栏下沿被网页水平截断',
+            detail: '看右上角白色告警 Toast：上半截在浏览器地址栏（hostView 绘制）上还能看见，一旦越过工具栏下沿进入网页视口，下半截立刻被绿色 pageView 严严实实盖死！',
+            badge: 'Bug D 故障现场 · Toast 未触发抬升，跨入网页区的下半截被水平切掉',
+            codeLoc: '旧 AppToasts.vue & Toast.vue',
+            code: `// createKimiToast 挂在 document.body，但 Toast 挂载时未注册浮层状态：\ndocument.body.appendChild(container); // hostView 仍留在 children[0]！\n// 顶部 48px+工具栏区域可见，跨入 pageView 视口的下半截被原生网页直接遮挡`,
+            mainStack: ['host', 'page', 'control', 'overlay'],
+            nursery: [],
+            hole: true,
+            modal: false,
+            submenu: false,
+            tooltip: false,
+            toast: true,
+            toastConflict: true,
+            controlIdle: true,
+            overlayIdle: true,
+            conflict: ['host', 'page'],
+            thrash: false,
+            flags: {
+              'Toast 挂载位置': 'document.body (hostView [0])',
+              '右侧网页所在层': 'pageView (children[1])',
+              '能否混用 anyMenuOpen': '否（会压死关闭按钮 Tooltip）',
+              '用户看到的后果': 'Toast 下半截被网页水平切掉'
+            }
+          },
+          {
+            label: '修复后：Toast 自动注册 inAppToastOpen + preserveFocus 抬升 hostView，不压 Tooltip、不抢焦点',
+            stepKicker: '新架构 · 独立 inAppToastOpen + preserveFocus 保焦点抬升',
+            stepTitle: 'inAppToastOpen 保焦点抬升 hostView：右上角 Toast 完整浮在网页之上，且不打断网页输入',
+            stepSeverity: 'Bug D 已解决',
+            stepSeverityTone: 'success',
+            detail: 'Toast.vue 在挂载期自动注册独立 inAppToastOpen，通过 floatingOccluded (preserveFocus: true) 将 hostView 升至 children[2]：异步弹出或自动消失均不抢网页输入焦点，且悬停 Toast 关闭按钮仍可正常显示 Tooltip。',
+            badge: 'Bug D 修复后 · inAppToastOpen 保焦点抬升 hostView 至网页上方',
+            codeLoc: 'Toast.vue + tooltipStack.ts + browserHostOcclusion.ts',
+            code: `onMounted(() => { releaseToastSurface = registerToastSurface(); });\nonBeforeUnmount(() => { releaseToastSurface?.(); });\n// inAppToastOpen -> floatingOccluded (preserveFocus: true)，不翻转 anyMenuOpen`,
+            mainStack: ['page', 'control', 'host', 'overlay'],
+            nursery: [],
+            hole: true,
+            modal: false,
+            submenu: false,
+            tooltip: false,
+            toast: true,
+            toastConflict: false,
+            controlIdle: true,
+            overlayIdle: true,
+            conflict: [],
+            thrash: false,
+            flags: {
+              'inAppToastOpen': 'true（anyMenuOpen 保持 false）',
+              'hostView 层级': 'children[2]（完整浮在网页上方）',
+              '异步弹出/消失焦点': '零抢夺（preserveFocus: true）',
+              'Toast 内部按钮 Tooltip': '正常弹出不被抑制'
+            }
+          }
+        ]
+      },
+      {
         id: 'thrash-overlay',
-        tab: '4. 历史包袱：弹菜单反复拆装 + 5 变量猜驻留',
+        tab: '5. 历史包袱：弹菜单反复拆装 + 5 变量猜驻留',
         kicker: '架构腐化 · 互不信任的防御补丁',
         title: '每次显示原生菜单都 remove + add 硬拆重装，2,835 行 browser-view 混杂离屏借调',
         severity: '闪烁与维护噩梦',
@@ -951,7 +1026,7 @@
       },
       {
         id: 'solution',
-        tab: '5. 重构方案：WindowViewStack 单一图层管家',
+        tab: '6. 重构方案：WindowViewStack 单一图层管家',
         kicker: '新架构 · 声明式四层槽位 + LIS 最小移动',
         title: '收回所有直接操作权：WindowViewStack 统一排层 + browser-page-residency 独立管理后台窗口',
         severity: '清晰稳固',
@@ -976,7 +1051,7 @@
               'contentView 写入口': '仅 WindowViewStack 1 处',
               'overlay 拆装次数': '0 次（稳居顶层槽位）',
               '离屏驻留状态机': 'browser-page-residency.ts',
-              '真实 Electron E2E': '2,376 组合 15.5s 全绿'
+              '真实 Electron E2E': '2,640 组合全绿守护'
             }
           },
           {
@@ -1030,13 +1105,42 @@
               '右侧网页输入焦点': '零打断（preserveFocus: true）',
               '窗口切出再切回': '仍保留网页焦点'
             }
+          },
+          {
+            label: '模式四（右上角 Toast 通知保焦点抬升 · Bug D 解决后）：异步弹出/消失不打断网页输入',
+            stepKicker: '新架构 · 独立 inAppToastOpen + preserveFocus 保焦点抬升（Bug D 解决后）',
+            stepTitle: 'inAppToastOpen 保焦点抬升 hostView：右上角「Configuration warning」Toast 完整浮在网页之上',
+            stepSeverity: 'Bug D 已解决',
+            stepSeverityTone: 'success',
+            detail: '看右上角告警 Toast 卡片：Toast.vue 挂载期自动注册 inAppToastOpen，使 hostView 升至 children[2]，跨越地址栏下沿的下半截完整浮在绿色网页上方可正常点击；异步弹出或定时消失均不抢网页输入焦点，且不抑制按钮 Tooltip。',
+            badge: '重构后（右上角 Toast 激活 · Bug D 解决后）· 完整浮于网页上方且保留网页焦点',
+            codeLoc: 'Toast.vue + tooltipStack.ts + browserHostOcclusion.ts',
+            code: `// 1. Toast.vue 挂载自动注册 inAppToastOpen（不触发 anyMenuOpen 自抑制）\nonMounted(() => { releaseToastSurface = registerToastSurface(); });\n// 2. isBrowserHostFloatingOccluded 走 preserveFocus: true 保焦点抬升 hostView\nreturn input.inAppMenuOpen || Boolean(input.inAppTooltipOpen) || Boolean(input.inAppToastOpen);`,
+            mainStack: ['page', 'control', 'host', 'overlay'],
+            nursery: [],
+            hole: true,
+            modal: false,
+            submenu: false,
+            tooltip: false,
+            toast: true,
+            toastConflict: false,
+            controlIdle: true,
+            overlayIdle: true,
+            conflict: [],
+            thrash: false,
+            flags: {
+              '右上角 Toast 画面': '完整浮在网页上方（无水平截断）',
+              '按钮悬停 Tooltip': '正常显示（anyMenuOpen 为 false）',
+              '异步弹出/消失焦点': '零抢夺（preserveFocus: true）',
+              '全量覆盖浮层': '弹窗 + 多级菜单 + Tooltip + Toast'
+            }
           }
         ]
       }
     ];
 
     const LAYER_META = {
-      host: { name: 'hostView', role: '前端主界面 (含菜单/Tooltip/弹窗)', file: 'main-window.ts', colorVar: 'var(--chart-1)' },
+      host: { name: 'hostView', role: '主界面 (菜单/提示/Toast/弹窗)', file: 'main-window.ts', colorVar: 'var(--chart-1)' },
       page: { name: 'pageView', role: '内嵌网页视图', file: 'browser-view.ts', colorVar: 'var(--chart-2)' },
       control: { name: 'controlView', role: 'Agent 控屏蒙层', file: 'browser-control.ts', colorVar: 'var(--chart-3)' },
       overlay: { name: 'overlayView', role: '原生下拉菜单 / 批注弹窗', file: 'browser-overlay.ts', colorVar: 'var(--chart-4)' }
@@ -1133,6 +1237,7 @@
       const hostSubmenu = document.getElementById('host-submenu');
       const hostSubmenuChild = document.getElementById('host-submenu-child');
       const hostTooltip = document.getElementById('host-tooltip');
+      const hostToast = document.getElementById('host-toast');
 
       if (step.hole) {
         hostEl.classList.add('surface-host-hole');
@@ -1151,6 +1256,14 @@
       hostModal.classList.toggle('hidden', !step.modal);
       hostSubmenu.classList.toggle('hidden', !step.submenu);
       hostTooltip.classList.toggle('hidden', !step.tooltip);
+      hostToast.classList.toggle('hidden', !step.toast);
+      if (step.toastConflict) {
+        hostToast.style.borderColor = 'var(--error)';
+        hostToast.style.boxShadow = '0 0 0 2px var(--error), 0 10px 22px rgba(220,38,38,0.28)';
+      } else {
+        hostToast.style.borderColor = 'var(--success)';
+        hostToast.style.boxShadow = '0 0 0 2px var(--success), 0 12px 26px rgba(5,150,105,0.26)';
+      }
       if (step.submenuConflict) {
         hostSubmenuChild.style.borderColor = 'var(--error)';
         hostSubmenuChild.style.boxShadow = '0 0 0 2px var(--error), 0 8px 18px rgba(220,38,38,0.25)';
@@ -1187,8 +1300,11 @@
           const baseT = `translate3d(0px, 10px, ${z}px)`;
           layerEl.style.transform = baseT;
           layerEl.style.zIndex = String(10 + mainIdx);
-          const dimmed = key === 'page' && step.pageHiddenInHost;
-          layerEl.style.opacity = dimmed ? '0.42' : '1';
+          const dimmed =
+            (key === 'page' && step.pageHiddenInHost) ||
+            (key === 'control' && step.controlIdle) ||
+            (key === 'overlay' && step.overlayIdle);
+          layerEl.style.opacity = dimmed ? '0.22' : '1';
           idxBadge.textContent = `children[${mainIdx}]`;
 
           if (key === 'page') {
