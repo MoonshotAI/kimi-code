@@ -410,7 +410,7 @@ describe('PluginsView MCP tab', () => {
     };
     expect(failureToast).toMatchObject({
       variant: 'danger',
-      title: '停用失败，请稍后重试。',
+      title: '停用失败，请稍后重试',
       actions: [expect.objectContaining({ label: '重试' })],
     });
 

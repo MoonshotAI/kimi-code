@@ -948,7 +948,7 @@ describe('PluginsView', () => {
     plugins.state.catalogLoaded = false;
     plugins.state.catalogError = 'catalog offline';
     await settle();
-    expect(host.querySelector('.ext-load-error__title')?.textContent).toBe('加载失败，请检查网络后重试。');
+    expect(host.querySelector('.ext-load-error__title')?.textContent).toBe('加载失败，请检查网络后重试');
     const errorButtons = [...host.querySelectorAll<HTMLButtonElement>('.ext-load-error button')];
     expect(errorButtons.map((button) => button.textContent?.trim())).toEqual(['重试', '复制错误详情']);
     expect(host.textContent).not.toContain('catalog offline');
@@ -1247,7 +1247,7 @@ describe('PluginsView', () => {
     await settle();
 
     expect(customDialog()).not.toBeNull();
-    expect(dialog.querySelector('[role="alert"]')?.textContent).toBe('Installation failed. Please try again later.');
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toBe('Installation failed. Please try again later');
     expect(dialog.querySelector('.pp-custom-hint')).toBeNull();
     expect(dialog.textContent).not.toContain('bad zip');
   });
@@ -1757,7 +1757,7 @@ describe('PluginsView', () => {
       dialog.querySelector<HTMLImageElement>('.ui-dialog__head .plugin-icon__image')?.getAttribute('src'),
     ).toBe('https://cdn.example.test/kimi-datasource.png');
     expect(dialog.querySelector('.confirm-dialog__message')?.textContent?.trim()).toBe(
-      '使用该插件时，Kimi 会调用相应工具或服务，并按实际用量消耗会员额度。',
+      '使用该插件时，Kimi 会调用相应工具或服务，并按实际用量消耗会员额度',
     );
     expect(dialog.textContent).not.toContain('升级');
 
@@ -1799,7 +1799,7 @@ describe('PluginsView', () => {
       'Kimi Datasource',
     );
     expect(dialog.querySelector('.confirm-dialog__message')?.textContent?.trim()).toBe(
-      '使用该插件时，Kimi 会调用相应工具或服务，并按实际用量消耗会员额度，请登录会员后使用。',
+      '使用该插件时，Kimi 会调用相应工具或服务，并按实际用量消耗会员额度，请登录会员后使用',
     );
 
     const confirm = dialog.querySelector<HTMLButtonElement>('.confirm-dialog__confirm')!;
@@ -1830,7 +1830,7 @@ describe('PluginsView', () => {
       'Kimi Datasource',
     );
     expect(dialog.querySelector('.confirm-dialog__message')?.textContent?.trim()).toBe(
-      '使用该插件时，Kimi 会调用相应工具或服务，并按实际用量消耗会员额度，请升级会员后使用。',
+      '使用该插件时，Kimi 会调用相应工具或服务，并按实际用量消耗会员额度，请升级会员后使用',
     );
 
     expect(fakes.refreshMembership).toHaveBeenCalledTimes(1);
@@ -1882,7 +1882,7 @@ describe('PluginsView', () => {
     expect(plugins.installRow).not.toHaveBeenCalled();
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(dialog.querySelector('.confirm-dialog__message')?.textContent?.trim()).toBe(
-      '使用该插件时，Kimi 会调用相应工具或服务，并按实际用量消耗会员额度，请升级会员后使用。',
+      '使用该插件时，Kimi 会调用相应工具或服务，并按实际用量消耗会员额度，请升级会员后使用',
     );
     dialog.querySelector<HTMLButtonElement>('.confirm-dialog__confirm')!.click();
     await settle();
@@ -1908,7 +1908,7 @@ describe('PluginsView', () => {
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(dialog).not.toBeNull();
     expect(dialog.querySelector('.confirm-dialog__message')?.textContent?.trim()).toBe(
-      '使用该插件时，Kimi 会调用相应工具或服务，并按实际用量消耗会员额度。',
+      '使用该插件时，Kimi 会调用相应工具或服务，并按实际用量消耗会员额度',
     );
     const confirm = dialog.querySelector<HTMLButtonElement>('.confirm-dialog__confirm')!;
     expect(confirm.textContent?.trim()).toBe('安装');
@@ -1960,7 +1960,7 @@ describe('PluginsView', () => {
 
     const badge = host.querySelector<HTMLElement>('.ext-item .plugin-membership-badge')!;
     expect(badge.textContent?.trim()).toBe('Member');
-    expect(badge.getAttribute('title')).toBe('Available to members only.');
+    expect(badge.getAttribute('title')).toBe('Available to members only');
 
     const updateButton = host.querySelector<HTMLButtonElement>('.plugin-actions .ui-button')!;
     expect(updateButton.textContent?.trim()).toBe('Update');
@@ -3480,7 +3480,7 @@ describe('PluginsView', () => {
       seed: () => rowData.push(customKit(false)),
       fail: failToggle,
       act: clickRowSwitch,
-      title: '启用失败，请稍后重试。',
+      title: '启用失败，请稍后重试',
       expectRetried: () => expect(vi.mocked(plugins.setEnabled).mock.calls).toEqual([['team-kit', true], ['team-kit', true]]),
     },
     {
@@ -3488,7 +3488,7 @@ describe('PluginsView', () => {
       seed: () => rowData.push(customKit(true)),
       fail: failToggle,
       act: clickRowSwitch,
-      title: '停用失败，请稍后重试。',
+      title: '停用失败，请稍后重试',
       expectRetried: () => expect(vi.mocked(plugins.setEnabled).mock.calls).toEqual([['team-kit', false], ['team-kit', false]]),
     },
     {
@@ -3504,11 +3504,11 @@ describe('PluginsView', () => {
         expect(menuItems.map((item) => item.textContent?.trim())).toEqual(['查看详情', '卸载插件']);
         menuItems.at(-1)!.click();
         await settle();
-        expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('卸载 team-kit 将删除其本地文件及自带的技能与 MCP。');
+        expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('卸载 team-kit 将删除其本地文件及自带的技能与 MCP');
         document.body.querySelector<HTMLButtonElement>('.confirm-dialog__confirm')!.click();
         await settle();
       },
-      title: '卸载失败，文件可能被占用，请关闭后重试。',
+      title: '卸载失败，文件可能被占用，请关闭后重试',
       expectRetried: () => expect(vi.mocked(plugins.remove).mock.calls).toEqual([['team-kit'], ['team-kit']]),
     },
     {
@@ -3527,7 +3527,7 @@ describe('PluginsView', () => {
         host.querySelector<HTMLButtonElement>('.ext-item .plugin-actions > .ui-button')!.click();
         await settle();
       },
-      title: '更新失败，已保留旧版本，请检查网络后重试。',
+      title: '更新失败，已保留旧版本，请检查网络后重试',
       expectRetried: () => {
         expect(host.querySelector<HTMLButtonElement>('.ext-item .plugin-actions > .ui-button')?.textContent?.trim()).toBe('更新');
         expect(plugins.installRow).toHaveBeenCalledTimes(2);
@@ -3557,7 +3557,7 @@ describe('PluginsView', () => {
     clickButton('已安装');
     await settle();
 
-    expect(host.querySelector('.ext-load-error__title')?.textContent).toBe('加载失败，请稍后重试。');
+    expect(host.querySelector('.ext-load-error__title')?.textContent).toBe('加载失败，请稍后重试');
     expect([...host.querySelectorAll<HTMLButtonElement>('.ext-load-error button')].map((button) => button.textContent?.trim()))
       .toEqual(['重试']);
 

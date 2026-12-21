@@ -417,7 +417,7 @@ describe('PluginsView skills tab', () => {
 
     expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({
       variant: 'danger',
-      title: '停用失败，请稍后重试。',
+      title: '停用失败，请稍后重试',
       actions: [expect.objectContaining({ label: '重试' })],
     }));
   });
@@ -666,7 +666,7 @@ describe('PluginsView skills tab', () => {
     expect(group('custom')?.textContent).toContain('global-notes');
     expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({
       variant: 'danger',
-      title: '删除失败，文件可能被占用，请关闭后重试。',
+      title: '删除失败，文件可能被占用，请关闭后重试',
       actions: [expect.objectContaining({ label: '重试' })],
     }));
   });
