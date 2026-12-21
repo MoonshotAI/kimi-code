@@ -32,6 +32,8 @@ import {
   type TestAgentInput,
 } from '../../harness';
 
+const CLOUD = 'CLOUD INSTRUCTIONS';
+
 const PROVIDER: ProviderConfig & { readonly type: string } = {
   type: 'openai',
   apiKey: 'test-key',
@@ -41,18 +43,12 @@ const PROVIDER: ProviderConfig & { readonly type: string } = {
 const MODELS = {
   'first-model': { provider: 'test', model: 'first-wire', maxContextSize: 128_000 },
   'second-model': { provider: 'test', model: 'second-wire', maxContextSize: 128_000 },
-  'third-model': { provider: 'test', model: 'third-wire', maxContextSize: 128_000 },
 };
 
-function cloudService(
-  prompts: Readonly<Record<string, string>>,
-  failing: readonly string[] = [],
-): IModelSystemPromptService {
+function cloudService(prompts: Readonly<Record<string, string>>): IModelSystemPromptService {
   return {
     _serviceBrand: undefined,
-    enabled: true,
     resolveForModel: async (model) => {
-      if (failing.includes(model.spec.name)) throw new Error(`resolve failed for ${model.spec.name}`);
       const systemPrompt = prompts[model.spec.name];
       return systemPrompt === undefined
         ? undefined
@@ -90,7 +86,7 @@ describe('model system prompt', () => {
   });
 
   async function open(
-    prompts: Readonly<Record<string, string>> | IModelSystemPromptService,
+    prompts: Readonly<Record<string, string>>,
     ...overrides: TestAgentInput[]
   ): Promise<IAgentLoopService> {
     ctx = await openTestAgent(
@@ -99,14 +95,36 @@ describe('model system prompt', () => {
         providers: { test: PROVIDER },
         models: MODELS,
       })),
-      appService(
-        IModelSystemPromptService,
-        'resolveForModel' in prompts ? (prompts as IModelSystemPromptService) : cloudService(prompts),
-      ),
+      appService(IModelSystemPromptService, cloudService(prompts)),
       hostEnvironmentServices(homeDir),
       ...overrides,
     );
     return ctx.get(IAgentLoopService);
+  }
+
+  function overrideMainAgent(template: string): void {
+    const builtin = ctx!.get(IBuiltinAgentProfileLoader).getDefault();
+    ctx!.get(IAgentProfileRegistry).register({
+      sourceId: 'user',
+      priority: 20,
+      contribution: {
+        profiles: [
+          normalizeAgentProfile({
+            name: DEFAULT_AGENT_PROFILE_NAME,
+            override: true,
+            tools: builtin.tools,
+            renderSystemPrompt: (context) =>
+              renderPromptTemplateResult(template, context, { skillActive: true }, (base) =>
+                builtin.renderSystemPrompt(base),
+              ),
+          }),
+        ],
+      },
+    });
+  }
+
+  function appliedEvents(events: readonly { event: string; properties: unknown }[]) {
+    return events.filter((entry) => entry.event === 'model_system_prompt_applied');
   }
 
   it('uses the cloud built-in instructions verbatim ahead of the local runtime context', async () => {
@@ -148,32 +166,26 @@ describe('model system prompt', () => {
     expect(loop.getSystemPrompt()).toMatch(/^You are Acme Dev, an interactive general AI agent/);
   });
 
-  it('keeps a SYSTEM.md-style override, including its ${base_prompt}, on the local default', async () => {
-    const loop = await open({ 'first-wire': 'cloud' });
-    const builtin = ctx!.get(IBuiltinAgentProfileLoader).getDefault();
-    ctx!.get(IAgentProfileRegistry).register({
-      sourceId: 'user',
-      priority: 20,
-      contribution: {
-        profiles: [
-          normalizeAgentProfile({
-            name: DEFAULT_AGENT_PROFILE_NAME,
-            override: true,
-            tools: builtin.tools,
-            renderSystemPrompt: (context) =>
-              renderPromptTemplateResult('Custom main agent.\n\n${base_prompt}', context, { skillActive: true }, (base) =>
-                builtin.renderSystemPrompt(base),
-              ),
-          }),
-        ],
-      },
-    });
+  it('keeps a SYSTEM.md-style override that replaces the whole prompt on its own text', async () => {
+    const events: { event: string; properties: unknown }[] = [];
+    const loop = await open({ 'first-wire': CLOUD }, telemetryServices(recordingTelemetry(events)));
+    overrideMainAgent('Custom main agent.');
 
     await loop.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: 'first-model' });
 
-    expect(loop.getSystemPrompt()).toMatch(
-      /^Custom main agent\.\n\nYou are Kimi Code CLI, an interactive general AI agent/,
-    );
+    expect(loop.getSystemPrompt()).toBe('Custom main agent.');
+    expect(appliedEvents(events)).toEqual([]);
+  });
+
+  it('expands ${base_prompt} in an override to the cloud built-in instructions', async () => {
+    const events: { event: string; properties: unknown }[] = [];
+    const loop = await open({ 'first-wire': CLOUD }, telemetryServices(recordingTelemetry(events)));
+    overrideMainAgent('Custom main agent.\n\n${base_prompt}');
+
+    await loop.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: 'first-model' });
+
+    expect(loop.getSystemPrompt()).toMatch(/^Custom main agent\.\n\nCLOUD INSTRUCTIONS\n\n# Environment\n/);
+    expect(appliedEvents(events)).toHaveLength(1);
   });
 
   it('keeps subagents on their local system prompt', async () => {
@@ -190,88 +202,15 @@ describe('model system prompt', () => {
     expect(childPrompt).toMatch(/^You are Kimi Code CLI, an interactive general AI agent/);
   });
 
-  it('re-resolves the built-in instructions on a model switch', async () => {
-    const events: { event: string; properties: unknown }[] = [];
-    const loop = await open(
-      { 'first-wire': 'first cloud', 'second-wire': 'first cloud', 'third-wire': 'third cloud' },
-      telemetryServices(recordingTelemetry(events)),
-    );
+  it('keeps the bound system prompt on a model switch', async () => {
+    const loop = await open({ 'first-wire': 'first cloud', 'second-wire': 'second cloud' });
     await loop.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: 'first-model' });
     const bound = loop.getSystemPrompt();
 
-    await loop.setModel('second-model');
+    const switched = loop.setModel('second-model');
     expect(loop.getModel()).toBe('second-model');
-    expect(loop.getSystemPrompt()).toBe(bound);
+    await switched;
 
-    await loop.setModel('third-model');
-    expect(loop.getModel()).toBe('third-model');
-    expect(loop.getSystemPrompt()).toBe(`third cloud\n\n${runtimeContextOf(bound)}`);
-    expect(events.filter((entry) => entry.event === 'model_system_prompt_applied')).toEqual([
-      expect.objectContaining({ properties: expect.objectContaining({ model: 'first-model' }) }),
-      expect.objectContaining({ properties: expect.objectContaining({ model: 'third-model' }) }),
-    ]);
-  });
-
-  it('switches back to the local built-in instructions for a model without a rule', async () => {
-    const loop = await open({ 'first-wire': 'first cloud' });
-    await loop.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: 'first-model' });
-
-    await loop.setModel('second-model');
-
-    expect(loop.getModel()).toBe('second-model');
-    expect(loop.getSystemPrompt()).toMatch(/^You are Kimi Code CLI, an interactive general AI agent/);
-  });
-
-  it('applies cloud instructions that became available after the bind, even when both models share them', async () => {
-    const prompts: Record<string, string> = {};
-    const loop = await open(prompts);
-    await loop.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: 'first-model' });
-    expect(loop.getSystemPrompt()).toMatch(/^You are Kimi Code CLI, an interactive general AI agent/);
-
-    prompts['first-wire'] = 'shared cloud';
-    prompts['second-wire'] = 'shared cloud';
-    await loop.setModel('second-model');
-
-    expect(loop.getSystemPrompt()).toMatch(/^shared cloud\n\n# Environment\n/);
-  });
-
-  it('drops bound cloud instructions when the cloud config is gone and the next model has no rule', async () => {
-    const prompts: Record<string, string> = { 'first-wire': 'first cloud' };
-    const loop = await open(prompts);
-    await loop.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: 'first-model' });
-    expect(loop.getSystemPrompt()).toMatch(/^first cloud\n\n/);
-
-    delete prompts['first-wire'];
-    await loop.setModel('second-model');
-
-    expect(loop.getSystemPrompt()).toMatch(/^You are Kimi Code CLI, an interactive general AI agent/);
-  });
-
-  it('commits the model and its instructions together when switches overlap', async () => {
-    const loop = await open({
-      'first-wire': 'first cloud',
-      'second-wire': 'second cloud',
-      'third-wire': 'second cloud',
-    });
-    await loop.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: 'first-model' });
-
-    const toSecond = loop.setModel('second-model');
-    const toThird = loop.setModel('third-model');
-    expect(loop.getModel()).toBe('first-model');
-    await Promise.all([toSecond, toThird]);
-
-    expect(loop.getModel()).toBe('third-model');
-    expect(loop.getSystemPrompt()).toMatch(/^second cloud\n\n# Environment\n/);
-  });
-
-  it('still switches the model and keeps the bound prompt when re-rendering fails', async () => {
-    const loop = await open(cloudService({ 'first-wire': 'first cloud' }, ['second-wire']));
-    await loop.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: 'first-model' });
-    const bound = loop.getSystemPrompt();
-
-    await expect(loop.setModel('second-model')).resolves.toMatchObject({ model: 'second-model' });
-
-    expect(loop.getModel()).toBe('second-model');
     expect(loop.getSystemPrompt()).toBe(bound);
   });
 });

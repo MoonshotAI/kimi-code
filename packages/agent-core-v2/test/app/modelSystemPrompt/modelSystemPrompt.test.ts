@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Emitter } from '#/_base/event';
 import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import type { IConfigService } from '#/app/config/config';
+import { CLOUD_INSTRUCTIONS_SECTION } from '#/app/modelSystemPrompt/configSection';
 import {
   matchModelSystemPromptRule,
   MODEL_SYSTEM_PROMPT_CONFIG_NAME,
@@ -107,12 +109,19 @@ describe('ModelSystemPromptService', () => {
     await services.close();
   });
 
-  function create(platform = CLI.platform): ModelSystemPromptService {
+  function create(
+    platform = CLI.platform,
+    settings: Readonly<Record<string, unknown>> = {},
+  ): ModelSystemPromptService {
     const bootstrap = {
       clientIdentity: { productName: 'Kimi Code CLI', version: CLI.version, platform },
       args: { requestHeaders: { 'x-host': 'test' } },
       getEnv: () => undefined,
     } as unknown as IBootstrapService;
+    const config = {
+      ready: Promise.resolve(),
+      get: (key: string) => settings[key],
+    } as unknown as IConfigService;
     const oauth = {
       onDidChangeIdentity: identity.event,
       getRegion: () => 'global',
@@ -134,7 +143,7 @@ describe('ModelSystemPromptService', () => {
       ...noopTelemetryService,
       track2: (event: string, properties?: unknown) => telemetry.push({ event, properties }),
     } as ITelemetryService;
-    const service = new ModelSystemPromptService(bootstrap, oauth, providers, recorder);
+    const service = new ModelSystemPromptService(bootstrap, config, oauth, providers, recorder);
     services_.push(service);
     return service;
   }
@@ -203,6 +212,14 @@ describe('ModelSystemPromptService', () => {
     ).resolves.toBeUndefined();
     await expect(sdk.resolveForModel(managedModel)).resolves.toBeUndefined();
     await expect(cli.resolveForModel(managedModel)).resolves.toMatchObject({ systemPrompt: 'cloud' });
+  });
+
+  it('neither fetches nor serves cloud instructions when cloud_instructions is false', async () => {
+    services.clientConfig(MODEL_SYSTEM_PROMPT_CONFIG_NAME, { rules: [rule()] });
+    const service = create(CLI.platform, { [CLOUD_INSTRUCTIONS_SECTION]: false });
+
+    await expect(service.resolveForModel(managedModel)).resolves.toBeUndefined();
+    expect(services.requests('client-configs')).toHaveLength(0);
   });
 
   it('drops the config on Kimi Code logout and fetches it again after login', async () => {

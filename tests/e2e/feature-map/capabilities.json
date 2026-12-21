@@ -101,7 +101,7 @@
     {"id": "agents-md", "name": "全局 AGENTS.md", "stage": "extend", "features": ["10"]},
     {"id": "lab", "name": "实验功能开关", "stage": "extend", "features": ["11", "T22", "G08"]},
     {"id": "appearance", "name": "外观和布局", "stage": "extend", "features": ["12", "T36", "88"]},
-    {"id": "advanced-config", "name": "其他配置项", "stage": "extend", "features": ["G04", "G13", "G30", "G32", "G35"]},
+    {"id": "advanced-config", "name": "其他配置项", "stage": "extend", "features": ["G04", "G13", "G30", "G32", "G35", "G36"]},
     {"id": "background", "name": "后台命令", "stage": "parallel", "features": ["46", "T18", "A24", "L07", "L08", "L09", "G01", "G27"]},
     {"id": "subagents", "name": "子 agent 并行", "stage": "parallel", "features": ["47", "L18"]},
     {"id": "report-back", "name": "后台完成后回报", "stage": "parallel", "features": ["125", "T67", "A27"]},

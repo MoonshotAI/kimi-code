@@ -3,12 +3,14 @@ import { KIMI_CODE_PROVIDER_NAME, OAuthUnauthorizedError } from '@moonshot-ai/ki
 import { Disposable } from '#/_base/di/lifecycle';
 import { abortable } from '#/_base/utils/abort';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { IConfigService } from '#/app/config/config';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IOAuthService } from '#/features/auth/auth';
 import { resolveManagedKimiCodeAuth } from '#/features/auth/managedKimiCodeAuth';
 import type { Model } from '#/features/providerCatalog/catalog/model/catalog';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
+import { cloudInstructionsEnabled } from './configSection';
 import {
   fetchModelSystemPromptConfig,
   IModelSystemPromptService,
@@ -28,7 +30,7 @@ interface InFlightRefresh {
 export class ModelSystemPromptService extends Disposable implements IModelSystemPromptService {
   declare readonly _serviceBrand: undefined;
 
-  readonly enabled: boolean;
+  private readonly enabled: boolean;
   private readonly startupReady: Promise<void>;
   private committed:
     | { readonly config: ModelSystemPromptConfig; readonly identityKey: string }
@@ -38,6 +40,7 @@ export class ModelSystemPromptService extends Disposable implements IModelSystem
 
   constructor(
     @IBootstrapService private readonly bootstrap: IBootstrapService,
+    @IConfigService private readonly config: IConfigService,
     @IOAuthService private readonly oauth: IOAuthService,
     @IProviderCatalogService private readonly providers: IProviderCatalogService,
     @ITelemetryService private readonly telemetry: ITelemetryService,
@@ -56,7 +59,13 @@ export class ModelSystemPromptService extends Disposable implements IModelSystem
   }
 
   async resolveForModel(model: Model): Promise<ModelSystemPrompt | undefined> {
-    if (!this.enabled || model.providerName !== KIMI_CODE_PROVIDER_NAME) return undefined;
+    if (
+      !this.enabled ||
+      !cloudInstructionsEnabled(this.config) ||
+      model.providerName !== KIMI_CODE_PROVIDER_NAME
+    ) {
+      return undefined;
+    }
     await this.startupReady;
     const auth = resolveManagedKimiCodeAuth(this.providers, this.oauth, this.bootstrap);
     const committed =
@@ -99,7 +108,8 @@ export class ModelSystemPromptService extends Disposable implements IModelSystem
   }
 
   private async performRefresh(signal: AbortSignal, generation: number): Promise<void> {
-    await this.providers.ready;
+    await Promise.all([this.config.ready, this.providers.ready]);
+    if (!cloudInstructionsEnabled(this.config)) return;
     const auth = resolveManagedKimiCodeAuth(this.providers, this.oauth, this.bootstrap);
     if (auth === undefined) return;
     const tokenProvider = this.oauth.resolveTokenProvider(KIMI_CODE_PROVIDER_NAME, auth.oauthRef);

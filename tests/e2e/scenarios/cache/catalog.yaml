@@ -1263,6 +1263,11 @@ sources:
     entries: [C4]
 
   - kind: config
+    name: cloudInstructions
+    affects: request
+    gap: The setting is read only when the main agent binds, so changing it in the middle of a session leaves that session's system prompt as it was bound; the next new session starts with the bundled or the cloud built-in instructions accordingly. No scenario toggles it yet.
+
+  - kind: config
     name: cron
     affects: nothing
     reason: Debug and scheduling switches of the cron service; a job that fires sends a new message at the end of the history.

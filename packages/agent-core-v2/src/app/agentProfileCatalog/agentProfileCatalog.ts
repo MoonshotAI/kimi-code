@@ -34,7 +34,6 @@ export interface EnvironmentDisclosureSnapshot {
 export interface SystemPromptRenderResult {
   readonly text: string;
   readonly environment: EnvironmentDisclosureSnapshot;
-  readonly builtinInstructions?: string;
 }
 
 export interface AgentProfile {

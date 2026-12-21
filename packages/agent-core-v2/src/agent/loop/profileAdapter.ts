@@ -34,7 +34,6 @@ import type { LoopJournalSnapshot } from './journal';
 export class AgentLoopProfileAdapter implements EffectiveProfileReader {
   private state: { readonly profile?: ProfileBindingSnapshot; readonly bound: boolean } = { bound: false };
   private activeToolNamesOverlay: readonly string[] | undefined;
-  private modelSwitch: Promise<unknown> = Promise.resolve();
 
   constructor(
     private readonly profile: IAgentProfileService,
@@ -188,21 +187,13 @@ export class AgentLoopProfileAdapter implements EffectiveProfileReader {
     }
   }
 
-  setModel(alias: string): Promise<ProfileSetModelResult> {
-    const switched = this.modelSwitch.then(() => this.switchModel(alias));
-    this.modelSwitch = switched.catch(() => {});
-    return switched;
-  }
-
-  private async switchModel(alias: string): Promise<ProfileSetModelResult> {
+  async setModel(alias: string): Promise<ProfileSetModelResult> {
     const result = this.profile.resolveModel(alias);
-    const current = this.state.profile;
-    if (current?.profileName === undefined) {
+    if (this.state.profile?.profileName === undefined) {
       await this.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: alias });
       this.telemetry.track2('model_switch', { model: alias });
-    } else if (current.modelAlias !== alias) {
-      const prompt = await this.profile.resolveModelSwitchPrompt(alias, current);
-      this.update({ ...prompt, modelAlias: alias });
+    } else if (this.state.profile.modelAlias !== alias) {
+      this.update({ modelAlias: alias });
       this.telemetry.track2('model_switch', { model: alias });
     }
     return result;

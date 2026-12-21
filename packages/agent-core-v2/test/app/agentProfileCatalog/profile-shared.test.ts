@@ -632,23 +632,24 @@ describe('built-in instructions and runtime context', () => {
     });
 
     expect(rendered.text).toBe(`You are \${product_name} at \${cwd}.\n\n${runtimeContext}`);
-    expect(rendered.builtinInstructions).toBe('You are ${product_name} at ${cwd}.');
   });
 
   it('keeps the host reply rendering in the runtime context and the writing style in the built-in instructions', () => {
-    const rendered = renderSystemPromptResult(
+    const { text } = renderSystemPromptResult(
       '',
       { ...context, replyRendering: 'GUI_RENDERING' },
       { skillActive: false },
     );
-    const runtimeContext = rendered.text.slice(rendered.builtinInstructions!.length);
+    const split = text.indexOf('# Environment\n');
+    const builtinInstructions = text.slice(0, split);
+    const runtimeContext = text.slice(split);
 
     expect(runtimeContext).toContain(
       'executes commands using **',
     );
     expect(runtimeContext).toContain('GUI_RENDERING\n\nThe current date');
-    expect(rendered.builtinInstructions).not.toContain('GUI_RENDERING');
-    expect(rendered.builtinInstructions).toContain(
+    expect(builtinInstructions).not.toContain('GUI_RENDERING');
+    expect(builtinInstructions).toContain(
       'Do not use emoji unless the user does first or asks for it.',
     );
 

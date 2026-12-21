@@ -237,7 +237,6 @@ export function renderSystemPromptResult(
   return {
     text: `${builtinInstructions}\n\n${renderPrompt(RUNTIME_CONTEXT_TEMPLATE, vars)}`,
     environment: environmentForTemplate(context),
-    builtinInstructions,
   };
 }
 

@@ -11,7 +11,6 @@ const test = base.extend<TestkitAgentFixtures>(
   testkitAgentFixtures(
     appService(IModelSystemPromptService, {
       _serviceBrand: undefined,
-      enabled: true,
       resolveForModel: async () => ({ systemPrompt: CLOUD_INSTRUCTIONS, configVersion: 1 }),
     }),
   ),

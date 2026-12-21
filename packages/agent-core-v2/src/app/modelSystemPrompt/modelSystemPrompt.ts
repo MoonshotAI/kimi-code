@@ -52,7 +52,6 @@ export interface ModelSystemPrompt {
 
 export interface IModelSystemPromptService {
   readonly _serviceBrand: undefined;
-  readonly enabled: boolean;
 
   resolveForModel(model: Model): Promise<ModelSystemPrompt | undefined>;
 }
