@@ -3,22 +3,27 @@ import {
   matchesKey,
   Key,
   decodeKittyPrintable,
-  type Focusable,
   type TuiMouseEvent,
   type TuiMouseEventResult,
   truncateToWidth,
   visibleWidth,
   wrapTextWithAnsi,
 } from '@moonshot-ai/pi-tui';
+import {
+  Box,
+  Input as DomInput,
+  TextBlock,
+  themeColor,
+} from '@moonshot-ai/pi-tui/dom';
 
-import { DockSection, type DockLayout, type DockPart } from '#/tui/components/chrome/dock-section';
+import type { DockLayout, DockPart } from '#/tui/components/chrome/dock-section';
 import { normalizeCapsLockedCtrl } from '#/tui/components/editor/custom-editor';
 import type {
   PendingQuestion,
   QuestionPanelResponse,
   QuestionSubmissionMethod,
 } from '#/tui/reverse-rpc/types';
-import { currentTheme } from '#/tui/theme';
+import { currentTheme, type ColorToken } from '#/tui/theme';
 import {
   focusOnUnfocusedMouse,
   handleSegmentedMouse,
@@ -27,6 +32,24 @@ import {
   type MouseRowRegion,
 } from '#/tui/utils/mouse-hit-test';
 import { layoutStyledTabStrip } from '#/tui/utils/tab-strip';
+
+import {
+  blankRow,
+  fadeUnlessFocused,
+  indented,
+  PointerPressTracker,
+  showText,
+  singleLine,
+} from './dialog-elements';
+import {
+  bindHoverBackground,
+  DockInputSection,
+  DomTabStrip,
+  handleDockCommonKeyDown,
+  syncControlFocus,
+  tokenThemeColor,
+  type TabStripItem,
+} from './form-elements';
 
 const NUMBER_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
 const MAX_BODY_LINES = 12;
@@ -71,14 +94,83 @@ function appendWrapped(
   }
 }
 
-export class QuestionDialogComponent extends DockSection implements Focusable {
-  focused = false;
+function prefixedWrappedRow(
+  prefixText: string,
+  prefixStyle: { readonly color: ColorToken; readonly bold?: boolean },
+  bodyText: string,
+  bodyStyle: { readonly color: ColorToken; readonly bold?: boolean },
+): Box {
+  const row = new Box();
+  row.style.flexDirection = 'row';
+  const prefix = singleLine(prefixText, {
+    color: themeColor(prefixStyle.color),
+    bold: prefixStyle.bold,
+    flexShrink: 0,
+    userSelect: 'none',
+  });
+  const text = new TextBlock(bodyText);
+  Object.assign(text.style, {
+    flexGrow: 1,
+    flexBasis: 0,
+    color: themeColor(bodyStyle.color),
+    bold: bodyStyle.bold,
+  });
+  row.append(prefix, text);
+  return row;
+}
 
+interface QuestionOptionDom {
+  readonly index: number;
+  readonly container: Box;
+  readonly normalBox: Box;
+  readonly prefix: TextBlock;
+  readonly label: TextBlock;
+  readonly descBox: Box | undefined;
+  readonly editRow: Box | undefined;
+  readonly editPrefix: TextBlock | undefined;
+  readonly paintHover: () => void;
+}
+
+interface SubmitActionDom {
+  readonly index: number;
+  readonly row: Box;
+  readonly line: TextBlock;
+  readonly paintHover: () => void;
+}
+
+interface SubmitAnswerDom {
+  readonly answerPrefix: TextBlock;
+  readonly answerText: TextBlock;
+}
+
+interface QuestionDomElements {
+  readonly head: Box;
+  readonly tabs: DomTabStrip;
+  readonly body: Box;
+  readonly foot: Box;
+  readonly hint: TextBlock;
+  readonly otherInput: DomInput;
+  bodyStructureKey: string;
+  otherGuideRow: Box | undefined;
+  optionDoms: QuestionOptionDom[];
+  showingRangeRow: Box | undefined;
+  showingRangeText: TextBlock | undefined;
+  submitWarningRow: Box | undefined;
+  submitWarningText: TextBlock | undefined;
+  submitAnswerDoms: SubmitAnswerDom[];
+  submitActionDoms: SubmitActionDom[];
+  laidOutHeadWidth: number;
+  laidOutBodyWidth: number;
+  lastTerminalFocused: boolean;
+}
+
+export class QuestionDialogComponent extends DockInputSection<QuestionDomElements> {
   private readonly request: PendingQuestion;
   private readonly onAnswer: (response: QuestionPanelResponse) => void;
   private readonly maxVisibleOptions: number;
   private readonly otherInput = new Input({ prompt: '' });
   private readonly shownAt = Date.now();
+  private readonly press = new PointerPressTracker();
 
   private currentTab = 0;
   private submitActionIdx = 0;
@@ -133,6 +225,630 @@ export class QuestionDialogComponent extends DockSection implements Focusable {
     this.answers = Array.from({ length: total }, (): string | undefined => undefined);
   }
 
+  override consumeOverflowChange(): boolean {
+    let changed = super.consumeOverflowChange();
+    const dom = this.dom;
+    if (dom?.head.isConnected === true) {
+      const headWidth = dom.head.getBoundingClientRect().width;
+      const bodyWidth = dom.body.getBoundingClientRect().width;
+      const termFocused = this.isTerminalFocused();
+      if (
+        (headWidth > 0 && headWidth !== dom.laidOutHeadWidth) ||
+        (bodyWidth > 0 && bodyWidth !== dom.laidOutBodyWidth) ||
+        termFocused !== dom.lastTerminalFocused ||
+        changed
+      ) {
+        if (headWidth > 0) dom.laidOutHeadWidth = headWidth;
+        if (bodyWidth > 0) dom.laidOutBodyWidth = bodyWidth;
+        dom.lastTerminalFocused = termFocused;
+        changed = true;
+        this.syncDom(false);
+      }
+    }
+    return changed;
+  }
+
+  protected override createDom(): QuestionDomElements {
+
+    const head = new Box();
+    Object.assign(head.style, { borderTopStyle: 'solid' });
+    const tabs = new DomTabStrip({
+      separator: '  ',
+      shownAt: this.shownAt,
+      active: () => this.isFocused,
+      onSelect: (targetTab) => {
+        const questionIdx = this.currentQuestionIndex();
+        if (this.isEditingOther() && questionIdx !== undefined) {
+          this.syncOtherDraft(questionIdx);
+        }
+        this.gotoTab(targetTab);
+        this.syncDom(true);
+      },
+      onWheelStep: (delta) => {
+        const questionIdx = this.currentQuestionIndex();
+        if (this.isEditingOther() && questionIdx !== undefined) {
+          this.syncOtherDraft(questionIdx);
+        }
+        this.gotoTab(this.currentTab + delta);
+        this.syncDom(true);
+      },
+    });
+    head.append(
+      indented(1, singleLine('question', { color: themeColor('primary'), bold: true })),
+      blankRow(),
+      tabs.box,
+      blankRow(),
+    );
+
+    const body = new Box();
+    this.press.watch(body);
+
+    const otherInput = new DomInput();
+    Object.assign(otherInput.style, {
+      flexGrow: 1,
+      flexBasis: 0,
+      minWidth: 2,
+      color: themeColor('text'),
+    });
+    otherInput.addEventListener('input', () => {
+      const questionIdx = this.currentQuestionIndex();
+      if (questionIdx === undefined) return;
+      this.otherInput.setValue(otherInput.value);
+      this.otherDrafts[questionIdx] = otherInput.value;
+      this.reviewMessage = undefined;
+    });
+
+    body.addEventListener('keydown', (event) => {
+      if (
+        handleDockCommonKeyDown(event, {
+          onFocusUpdates: this.onFocusUpdates,
+          onCancel: () => this.onAnswer({ answers: [] }),
+          onToggleToolOutput: this.onToggleToolOutput,
+          allowScroll: this.layout !== undefined,
+          onScroll: (lines) => this.scrollBody(lines),
+        })
+      ) {
+        return;
+      }
+      if (!this.isEditingOther()) return;
+      const questionIdx = this.currentQuestionIndex();
+      if (questionIdx === undefined) return;
+      if (matchesKey(event.sequence, Key.tab)) {
+        event.preventDefault();
+        this.syncOtherDraft(questionIdx);
+        this.editingOther = false;
+        this.gotoTab(this.currentTab + 1);
+        this.syncDom(true);
+        return;
+      }
+      if (matchesKey(event.sequence, Key.up)) {
+        event.preventDefault();
+        this.syncOtherDraft(questionIdx);
+        this.editingOther = false;
+        this.moveQuestionCursor(-1);
+        this.syncDom(true);
+        return;
+      }
+      if (matchesKey(event.sequence, Key.down)) {
+        event.preventDefault();
+        this.syncOtherDraft(questionIdx);
+        this.editingOther = false;
+        this.moveQuestionCursor(1);
+        this.syncDom(true);
+        return;
+      }
+      if (matchesKey(event.sequence, Key.enter)) {
+        event.preventDefault();
+        this.commitOtherInput(otherInput.value, 'enter');
+        this.syncDom(true);
+      }
+    });
+
+    const foot = new Box();
+    Object.assign(foot.style, { borderBottomStyle: 'solid' });
+    const hint = singleLine('', { color: themeColor('textDim'), userSelect: 'none' });
+    foot.append(blankRow(), indented(2, hint));
+
+    return {
+      head,
+      tabs,
+      body,
+      foot,
+      hint,
+      otherInput,
+      bodyStructureKey: '',
+      otherGuideRow: undefined,
+      optionDoms: [],
+      showingRangeRow: undefined,
+      showingRangeText: undefined,
+      submitWarningRow: undefined,
+      submitWarningText: undefined,
+      submitAnswerDoms: [],
+      submitActionDoms: [],
+      laidOutHeadWidth: 0,
+      laidOutBodyWidth: 0,
+      lastTerminalFocused: this.isTerminalFocused(),
+    };
+  }
+
+  private questionTabLabel(index: number): string | undefined {
+    const question = this.request.data.questions[index];
+    if (question === undefined) return undefined;
+    return question.header !== undefined && question.header.length > 0
+      ? question.header
+      : `Q${String(index + 1)}`;
+  }
+
+  private visibleQuestionBodySlice(questionIdx: number): {
+    readonly visible: readonly string[];
+    readonly hiddenCount: number;
+  } {
+    const body = this.request.data.questions[questionIdx]?.body;
+    if (body === undefined || body.trim().length === 0) {
+      return { visible: [], hiddenCount: 0 };
+    }
+    const all = body.trim().split('\n');
+    const visible = this.layout === undefined ? all.slice(0, MAX_BODY_LINES) : all;
+    return { visible, hiddenCount: Math.max(0, all.length - visible.length) };
+  }
+
+  private visibleOptionRange(optionsLength: number, cursor: number): {
+    readonly start: number;
+    readonly end: number;
+  } {
+    if (this.layout !== undefined) return { start: 0, end: optionsLength };
+    const start = this.computeVisibleStart(cursor, optionsLength);
+    return { start, end: Math.min(optionsLength, start + this.maxVisibleOptions) };
+  }
+
+  private buildDomTabItems(): TabStripItem[] {
+    const items: TabStripItem[] = [];
+    for (let i = 0; i < this.request.data.questions.length; i++) {
+      const label = this.questionTabLabel(i);
+      if (label === undefined) continue;
+      if (i === this.currentTab) {
+        items.push({ text: ` ${label} `, tone: 'primary' });
+      } else if (this.isAnswered(i)) {
+        items.push({ text: `(✓) ${label}`, tone: 'success' });
+      } else {
+        items.push({ text: `(○) ${label}`, tone: 'textDim' });
+      }
+    }
+    items.push({ text: ' Submit ', tone: 'textDim' });
+    return items;
+  }
+
+  protected override syncDom(moveFocus: boolean): void {
+    const dom = this.dom;
+    if (dom === undefined) return;
+
+    const termFocused = this.isTerminalFocused();
+    dom.lastTerminalFocused = termFocused;
+    const active = this.isFocused && termFocused;
+    const borderToken = this.isFocused ? 'primary' : 'border';
+    dom.head.style.borderColor = tokenThemeColor(borderToken);
+    dom.foot.style.borderColor = tokenThemeColor(borderToken);
+    fadeUnlessFocused(dom.head, active);
+    fadeUnlessFocused(dom.body, active);
+    fadeUnlessFocused(dom.foot, active);
+
+    const headMeasured =
+      dom.laidOutHeadWidth > 0 ? dom.laidOutHeadWidth : dom.head.getBoundingClientRect().width;
+    dom.tabs.sync(this.buildDomTabItems(), this.currentTab, headMeasured);
+
+    const bodyMeasured =
+      dom.laidOutBodyWidth > 0 ? dom.laidOutBodyWidth : dom.body.getBoundingClientRect().width;
+    if (this.layout !== undefined) {
+      dom.body.style.minHeight = this.measureStableBodyRows(bodyMeasured > 0 ? bodyMeasured : 80);
+    } else {
+      dom.body.style.minHeight = undefined;
+    }
+
+    const questionIdx = this.currentQuestionIndex();
+    if (questionIdx === undefined) {
+      this.syncSubmitBodyDom(dom);
+    } else {
+      this.syncQuestionBodyDom(dom, questionIdx);
+    }
+
+    const plainDim = (text: string): string => text;
+    const rawHint = this.isFocused
+      ? questionIdx === undefined
+        ? this.buildSubmitHint(plainDim)
+        : this.buildQuestionHint(plainDim, questionIdx)
+      : '  esc back to question';
+    showText(dom.hint, rawHint.trimStart());
+
+    const editingActive = this.isEditingOther();
+    syncControlFocus(
+      [{ element: dom.otherInput, active: editingActive }],
+      moveFocus && this.isFocused,
+    );
+
+    if (this.pendingEnsureCursor && questionIdx !== undefined) {
+      const target = dom.optionDoms.find((entry) => entry.index === this.currentCursor())?.container;
+      if (target !== undefined && dom.body.isConnected) {
+        this.pendingEnsureCursor = false;
+        this.ensureBodyElementVisible(target);
+      }
+    }
+    if (this.pendingEnsureSubmit && questionIdx === undefined) {
+      const target = dom.submitActionDoms[this.submitActionIdx]?.row;
+      if (target !== undefined && dom.body.isConnected) {
+        this.pendingEnsureSubmit = false;
+        this.ensureBodyElementVisible(target);
+      }
+    }
+  }
+
+  private syncQuestionBodyDom(dom: QuestionDomElements, questionIdx: number): void {
+    const question = this.request.data.questions[questionIdx];
+    if (question === undefined) {
+      dom.bodyStructureKey = 'empty';
+      dom.otherGuideRow = undefined;
+      dom.optionDoms = [];
+      dom.showingRangeRow = undefined;
+      dom.showingRangeText = undefined;
+      dom.submitWarningRow = undefined;
+      dom.submitWarningText = undefined;
+      dom.submitAnswerDoms = [];
+      dom.submitActionDoms = [];
+      dom.body.replaceChildren();
+      return;
+    }
+
+    const options = this.displayOptions(questionIdx);
+    const cursor = this.currentCursor();
+    const { start: visibleStart, end: visibleEnd } = this.visibleOptionRange(
+      options.length,
+      cursor,
+    );
+
+    const structureKey = `q:${String(questionIdx)}:${String(options.length)}`;
+    if (dom.bodyStructureKey !== structureKey) {
+      dom.bodyStructureKey = structureKey;
+      dom.optionDoms = [];
+      dom.showingRangeRow = undefined;
+      dom.showingRangeText = undefined;
+      dom.submitWarningRow = undefined;
+      dom.submitWarningText = undefined;
+      dom.submitAnswerDoms = [];
+      dom.submitActionDoms = [];
+
+      const otherGuideRow = indented(
+        3,
+        singleLine('Type your answer, then press Enter to save.', {
+          color: themeColor('textDim'),
+        }),
+      );
+      dom.otherGuideRow = otherGuideRow;
+
+      const children: Box[] = [
+        prefixedWrappedRow(' ? ', { color: 'primary' }, question.question, { color: 'primary' }),
+        otherGuideRow,
+      ];
+
+      const bodySlice = this.visibleQuestionBodySlice(questionIdx);
+      if (bodySlice.visible.length > 0) {
+        children.push(blankRow());
+        for (const line of bodySlice.visible) {
+          const block = new TextBlock(line);
+          block.style.color = themeColor('textDim');
+          children.push(indented(3, block));
+        }
+        if (bodySlice.hiddenCount > 0) {
+          children.push(
+            indented(
+              3,
+              singleLine(`… ${String(bodySlice.hiddenCount)} more lines`, {
+                color: themeColor('textDim'),
+              }),
+            ),
+          );
+        }
+      }
+
+      children.push(blankRow());
+
+      for (let i = 0; i < options.length; i++) {
+        const option = options[i];
+        if (option === undefined) continue;
+        const isOther = option.kind === 'other';
+
+        const prefix = singleLine('', { flexShrink: 0, userSelect: 'none' });
+        const label = new TextBlock('');
+        Object.assign(label.style, { flexGrow: 1, flexBasis: 0 });
+        const labelRow = new Box();
+        labelRow.style.flexDirection = 'row';
+        labelRow.append(prefix, label);
+
+        let descBox: Box | undefined;
+        if (option.description !== undefined && option.description.length > 0) {
+          const desc = new TextBlock(option.description);
+          desc.style.color = themeColor('textDim');
+          descBox = indented(8, desc);
+        }
+
+        const normalBox = new Box();
+        normalBox.append(labelRow, ...(descBox === undefined ? [] : [descBox]));
+
+        let editRow: Box | undefined;
+        let editPrefix: TextBlock | undefined;
+        if (isOther) {
+          editRow = new Box();
+          editRow.style.flexDirection = 'row';
+          editRow.hidden = true;
+          editPrefix = singleLine('', { flexShrink: 0, userSelect: 'none' });
+          editRow.append(editPrefix);
+          editRow.addEventListener('pointerdown', (event) => {
+            if (event.button !== 'left') return;
+            if (event.target !== dom.otherInput && dom.otherInput.isConnected) {
+              dom.otherInput.focus();
+            }
+          });
+        }
+
+        const container = new Box();
+        container.append(normalBox, ...(editRow === undefined ? [] : [editRow]));
+
+        const paintHover = bindHoverBackground(
+          normalBox,
+          () => this.isFocused && !this.isEditingOther(),
+        );
+
+        this.press.bind(normalBox, {
+          active: () => this.isFocused,
+          selectOnHover: () => !this.isEditingOther(),
+          shownAt: this.shownAt,
+          select: () => {
+            const qIdx = this.currentQuestionIndex();
+            if (qIdx === undefined || this.cursors[qIdx] === i) return;
+            this.cursors[qIdx] = i;
+            this.syncDom(false);
+          },
+          activate: () => {
+            const qIdx = this.currentQuestionIndex();
+            if (qIdx === undefined) return;
+            if (this.isEditingOther()) {
+              this.syncOtherDraft(qIdx);
+              this.editingOther = false;
+              this.cursors[qIdx] = i;
+              this.reviewMessage = undefined;
+              this.pendingEnsureCursor = true;
+              this.syncDom(true);
+              return;
+            }
+            this.activateQuestionOption(i, undefined);
+            this.syncDom(true);
+          },
+        });
+
+        dom.optionDoms.push({
+          index: i,
+          container,
+          normalBox,
+          prefix,
+          label,
+          descBox,
+          editRow,
+          editPrefix,
+          paintHover,
+        });
+        children.push(container);
+      }
+
+      const showingRangeText = singleLine('', { color: themeColor('textDim') });
+      const showingRangeRow = indented(3, showingRangeText);
+      showingRangeRow.hidden = true;
+      dom.showingRangeRow = showingRangeRow;
+      dom.showingRangeText = showingRangeText;
+      children.push(showingRangeRow);
+
+      dom.body.replaceChildren(...children);
+    }
+
+    if (dom.showingRangeRow !== undefined && dom.showingRangeText !== undefined) {
+      const showRange =
+        this.layout === undefined && (visibleEnd < options.length || visibleStart > 0);
+      dom.showingRangeRow.hidden = !showRange;
+      if (showRange) {
+        showText(
+          dom.showingRangeText,
+          `showing ${String(visibleStart + 1)}-${String(visibleEnd)} of ${String(options.length)}`,
+        );
+      }
+    }
+
+    const editing = this.isEditingOther();
+    if (dom.otherGuideRow !== undefined) {
+      dom.otherGuideRow.hidden = !editing;
+    }
+
+    const multiSet = this.multiSelections[questionIdx] ?? new Set<number>();
+    const singleSelection = this.singleSelections[questionIdx];
+
+    for (const optDom of dom.optionDoms) {
+      const i = optDom.index;
+      const inWindow = i >= visibleStart && i < visibleEnd;
+      optDom.container.hidden = !inWindow;
+      if (!inWindow) continue;
+      const option = options[i];
+      if (option === undefined) continue;
+      const num = i + 1;
+      const isCursor = i === cursor;
+      const isOther = option.kind === 'other';
+      const isSelected = question.multi_select ? multiSet.has(i) : singleSelection === i;
+      const showInlineEditor = editing && isCursor && isOther && optDom.editRow !== undefined;
+
+      optDom.normalBox.hidden = showInlineEditor;
+      if (optDom.editRow !== undefined && optDom.editPrefix !== undefined) {
+        optDom.editRow.hidden = !showInlineEditor;
+        if (showInlineEditor) {
+          let prefixText: string;
+          let prefixColor: ColorToken;
+          let prefixBold = false;
+          if (question.multi_select) {
+            const checked = isSelected ? '✓' : ' ';
+            prefixText = `  [${checked}] ${option.label}: `;
+            prefixColor = isSelected ? 'success' : 'primary';
+            prefixBold = isSelected;
+          } else {
+            prefixText = `  → [${String(num)}] ${option.label}: `;
+            const answered = isSelected && this.isAnswered(questionIdx);
+            prefixColor = answered ? 'success' : 'primary';
+            prefixBold = answered;
+          }
+          showText(optDom.editPrefix, prefixText);
+          Object.assign(optDom.editPrefix.style, {
+            color: tokenThemeColor(prefixColor),
+            bold: prefixBold,
+          });
+          if (dom.otherInput.parent !== optDom.editRow) {
+            optDom.editRow.append(dom.otherInput);
+          }
+        }
+      }
+
+      if (!showInlineEditor) {
+        const labelText = this.renderOptionLabel(questionIdx, option, isCursor);
+        let prefixText: string;
+        let color: ColorToken;
+        let bold = false;
+        if (question.multi_select) {
+          const checked = isSelected ? '✓' : ' ';
+          prefixText = `  [${checked}] `;
+          if (isSelected && isCursor) {
+            color = 'success';
+            bold = true;
+          } else if (isSelected) {
+            color = 'success';
+          } else if (isCursor) {
+            color = 'primary';
+          } else {
+            color = 'textDim';
+          }
+        } else if (isSelected && this.isAnswered(questionIdx)) {
+          prefixText = isCursor ? `  → [${String(num)}] ` : `    [${String(num)}] `;
+          color = 'success';
+          bold = isCursor;
+        } else if (isCursor) {
+          prefixText = `  → [${String(num)}] `;
+          color = 'primary';
+        } else {
+          prefixText = `    [${String(num)}] `;
+          color = 'textDim';
+        }
+        showText(optDom.prefix, prefixText);
+        Object.assign(optDom.prefix.style, { color: tokenThemeColor(color), bold });
+        showText(optDom.label, labelText);
+        Object.assign(optDom.label.style, { color: tokenThemeColor(color), bold });
+        optDom.paintHover();
+      }
+    }
+  }
+
+  private syncSubmitBodyDom(dom: QuestionDomElements): void {
+    if (dom.bodyStructureKey !== 'submit') {
+      dom.bodyStructureKey = 'submit';
+      dom.otherGuideRow = undefined;
+      dom.optionDoms = [];
+      dom.showingRangeRow = undefined;
+      dom.showingRangeText = undefined;
+      dom.submitAnswerDoms = [];
+      dom.submitActionDoms = [];
+
+      const warningText = singleLine('', { color: themeColor('warning') });
+      const warningRow = indented(2, warningText);
+      dom.submitWarningRow = warningRow;
+      dom.submitWarningText = warningText;
+
+      const children: Box[] = [
+        indented(1, singleLine(REVIEW_TITLE, { color: themeColor('text'), bold: true })),
+        warningRow,
+        blankRow(),
+      ];
+
+      for (let i = 0; i < this.request.data.questions.length; i++) {
+        const question = this.request.data.questions[i];
+        if (question === undefined) continue;
+        children.push(
+          prefixedWrappedRow('  Q  ', { color: 'textDim' }, question.question, { color: 'text' }),
+        );
+        const answerPrefix = singleLine('  →  ', { flexShrink: 0, userSelect: 'none' });
+        const answerText = new TextBlock('');
+        Object.assign(answerText.style, { flexGrow: 1, flexBasis: 0 });
+        const answerRow = new Box();
+        answerRow.style.flexDirection = 'row';
+        answerRow.append(answerPrefix, answerText);
+        dom.submitAnswerDoms.push({ answerPrefix, answerText });
+        children.push(answerRow);
+      }
+
+      children.push(
+        blankRow(),
+        indented(1, singleLine(SUBMIT_PROMPT, { color: themeColor('text') })),
+        blankRow(),
+      );
+
+      SUBMIT_ACTIONS.forEach((_label, idx) => {
+        const row = new Box();
+        const line = singleLine('');
+        row.append(line);
+        const paintHover = bindHoverBackground(row, () => this.isFocused);
+        this.press.bind(row, {
+          active: () => this.isFocused,
+          shownAt: this.shownAt,
+          select: () => {
+            if (this.submitActionIdx !== idx) {
+              this.submitActionIdx = idx;
+              this.syncDom(false);
+            }
+          },
+          activate: () => {
+            this.submitActionIdx = idx;
+            this.executeSubmitAction(idx, undefined);
+          },
+        });
+        dom.submitActionDoms.push({ index: idx, row, line, paintHover });
+        children.push(row);
+      });
+
+      dom.body.replaceChildren(...children);
+    }
+
+    const reviewWarning =
+      this.reviewMessage ?? (this.hasUnansweredQuestions() ? UNANSWERED_WARNING : undefined);
+    if (dom.submitWarningRow !== undefined && dom.submitWarningText !== undefined) {
+      dom.submitWarningRow.hidden = reviewWarning === undefined;
+      showText(dom.submitWarningText, reviewWarning ?? '');
+    }
+
+    let answerDomIdx = 0;
+    for (let i = 0; i < this.request.data.questions.length; i++) {
+      if (this.request.data.questions[i] === undefined) continue;
+      const entry = dom.submitAnswerDoms[answerDomIdx++];
+      if (entry === undefined) continue;
+      const answer = this.answers[i];
+      const answered = answer !== undefined && answer.length > 0;
+      entry.answerPrefix.style.color = tokenThemeColor(answered ? 'primary' : 'textDim');
+      showText(entry.answerText, answered ? answer : NOT_ANSWERED_LABEL);
+      entry.answerText.style.color = tokenThemeColor(answered ? 'text' : 'textDim');
+    }
+
+    for (const actionDom of dom.submitActionDoms) {
+      const idx = actionDom.index;
+      const label = SUBMIT_ACTIONS[idx] ?? '';
+      const isCursor = idx === this.submitActionIdx;
+      const num = idx + 1;
+      showText(
+        actionDom.line,
+        isCursor ? `  → [${String(num)}] ${label}` : `    [${String(num)}] ${label}`,
+      );
+      actionDom.line.style.color = tokenThemeColor(isCursor ? 'primary' : 'textDim');
+      actionDom.paintHover();
+    }
+  }
+
   handleInput(data: string): void {
     if (matchesKey(normalizeCapsLockedCtrl(data), Key.ctrl('n')) && this.onFocusUpdates?.() === true) {
       return;
@@ -160,11 +876,13 @@ export class QuestionDialogComponent extends DockSection implements Focusable {
 
     if (this.isEditingOther()) {
       this.handleOtherInput(data);
+      this.syncDom(true);
       return;
     }
 
     if (this.isSubmitTab()) {
       this.handleSubmitInput(data);
+      this.syncDom(false);
       return;
     }
 
@@ -178,17 +896,23 @@ export class QuestionDialogComponent extends DockSection implements Focusable {
 
     if (matchesKey(data, Key.up)) {
       this.moveQuestionCursor(-1);
+      this.syncDom(false);
       return;
     }
     if (matchesKey(data, Key.down)) {
       this.moveQuestionCursor(1);
+      this.syncDom(false);
       return;
     }
 
-    if (this.handleTabSwitchKey(data)) return;
+    if (this.handleTabSwitchKey(data)) {
+      this.syncDom(true);
+      return;
+    }
 
     if (matchesKey(data, Key.enter)) {
       this.activateQuestionOption(this.currentCursor(), 'enter');
+      this.syncDom(true);
       return;
     }
 
@@ -197,11 +921,13 @@ export class QuestionDialogComponent extends DockSection implements Focusable {
     if (numIdx >= 0 && numIdx < optionCount) {
       this.cursors[questionIdx] = numIdx;
       this.activateQuestionOption(numIdx, 'number_key');
+      this.syncDom(true);
       return;
     }
 
     if ((printable === ' ' || matchesKey(data, Key.space)) && question.multi_select) {
       this.activateQuestionOption(this.currentCursor(), 'space');
+      this.syncDom(true);
     }
   }
 
@@ -209,7 +935,8 @@ export class QuestionDialogComponent extends DockSection implements Focusable {
     part: DockPart,
     event: TuiMouseEvent,
   ): TuiMouseEventResult | undefined {
-    if (!this.focused) return focusOnUnfocusedMouse(event);
+    if (!this.isFocused) return focusOnUnfocusedMouse(event);
+    if (this.dom?.head.isConnected === true) return undefined;
 
     if (part === 'head') {
       if (event.type === 'wheel' && event.y === this.tabRow && event.wheelDelta !== undefined) {
@@ -222,7 +949,7 @@ export class QuestionDialogComponent extends DockSection implements Focusable {
       }
       return handleSegmentedMouse({
         event,
-        focused: this.focused,
+        focused: this.isFocused,
         shownAt: this.shownAt,
         row: this.tabRow,
         regions: this.tabRegions,
@@ -243,7 +970,7 @@ export class QuestionDialogComponent extends DockSection implements Focusable {
     if (this.isSubmitTab()) {
       return handleSelectableListMouse({
         event,
-        focused: this.focused,
+        focused: this.isFocused,
         shownAt: this.shownAt,
         regions: this.submitActionRegions,
         select: (index) => {
@@ -275,7 +1002,7 @@ export class QuestionDialogComponent extends DockSection implements Focusable {
       }
       return handleSelectableListMouse({
         event,
-        focused: this.focused,
+        focused: this.isFocused,
         shownAt: this.shownAt,
         regions: this.optionRegions,
         selectOnHover: false,
@@ -298,7 +1025,7 @@ export class QuestionDialogComponent extends DockSection implements Focusable {
 
     return handleSelectableListMouse({
       event,
-      focused: this.focused,
+      focused: this.isFocused,
       shownAt: this.shownAt,
       regions: this.optionRegions,
       select: (index) => {
@@ -338,6 +1065,9 @@ export class QuestionDialogComponent extends DockSection implements Focusable {
     }
 
     this.otherInput.handleInput(data);
+    if (this.dom !== undefined && this.dom.otherInput.value !== this.otherInput.getValue()) {
+      this.dom.otherInput.value = this.otherInput.getValue();
+    }
     this.syncOtherDraft(questionIdx);
     this.reviewMessage = undefined;
   }
@@ -424,6 +1154,14 @@ export class QuestionDialogComponent extends DockSection implements Focusable {
   }
 
   private ensureOptionVisible(optionIdx: number): void {
+    if (this.dom?.body.isConnected === true) {
+      const target = this.dom.optionDoms.find((entry) => entry.index === optionIdx)?.container;
+      if (target !== undefined) {
+        this.pendingEnsureCursor = false;
+        this.ensureBodyElementVisible(target);
+      }
+      return;
+    }
     const region = this.optionRegions.find((item) => item.index === optionIdx);
     if (region !== undefined) {
       this.ensureBodyVisible(region.start, region.end);
@@ -431,6 +1169,14 @@ export class QuestionDialogComponent extends DockSection implements Focusable {
   }
 
   private ensureSubmitActionVisible(actionIdx: number): void {
+    if (this.dom?.body.isConnected === true) {
+      const target = this.dom.submitActionDoms[actionIdx]?.row;
+      if (target !== undefined) {
+        this.pendingEnsureSubmit = false;
+        this.ensureBodyElementVisible(target);
+      }
+      return;
+    }
     const region = this.submitActionRegions.find((item) => item.index === actionIdx);
     if (region !== undefined) {
       this.ensureBodyVisible(region.start, region.end);
@@ -490,6 +1236,9 @@ export class QuestionDialogComponent extends DockSection implements Focusable {
     const draft = this.otherDraftValue(questionIdx);
     this.otherInput.setValue(draft);
     this.otherInput.setCursor(draft.length);
+    if (this.dom !== undefined) {
+      this.dom.otherInput.value = draft;
+    }
     this.reviewMessage = undefined;
     this.pendingEnsureCursor = true;
     this.ensureOptionVisible(otherIdx);
@@ -502,10 +1251,15 @@ export class QuestionDialogComponent extends DockSection implements Focusable {
     const question = this.request.data.questions[questionIdx];
     if (question === undefined) return;
 
-    const value = (rawValue ?? this.otherInput.getValue()).trim();
+    const fallback =
+      this.dom?.body.isConnected === true ? this.dom.otherInput.value : this.otherInput.getValue();
+    const value = (rawValue ?? fallback).trim();
     if (value.length === 0) return;
 
     this.otherInput.setValue(value);
+    if (this.dom !== undefined) {
+      this.dom.otherInput.value = value;
+    }
     this.otherDrafts[questionIdx] = value;
     this.committedOtherValues[questionIdx] = value;
 
@@ -607,7 +1361,7 @@ export class QuestionDialogComponent extends DockSection implements Focusable {
   }
 
   protected renderPart(part: DockPart, width: number): string[] {
-    this.otherInput.focused = this.focused && this.isEditingOther();
+    this.otherInput.focused = this.isFocused && this.isEditingOther();
     const lines =
       part === 'head'
         ? this.renderHead(width)
@@ -617,7 +1371,7 @@ export class QuestionDialogComponent extends DockSection implements Focusable {
               width,
             )
           : this.renderFoot(width);
-    return this.focused && this.isTerminalFocused() ? lines : lines.map((line) => currentTheme.fade(line));
+    return this.isFocused && this.isTerminalFocused() ? lines : lines.map((line) => currentTheme.fade(line));
   }
 
   private padFullscreenBody(lines: string[], width: number): string[] {
@@ -677,7 +1431,7 @@ export class QuestionDialogComponent extends DockSection implements Focusable {
   }
 
   private rule(width: number): string {
-    return currentTheme.fg(this.focused ? 'primary' : 'border', '─'.repeat(width));
+    return currentTheme.fg(this.isFocused ? 'primary' : 'border', '─'.repeat(width));
   }
 
   private renderHead(width: number): string[] {
@@ -714,16 +1468,14 @@ export class QuestionDialogComponent extends DockSection implements Focusable {
       lines.push(dim('   Type your answer, then press Enter to save.'));
     }
 
-    if (question.body !== undefined && question.body.trim().length > 0) {
+    const bodySlice = this.visibleQuestionBodySlice(questionIdx);
+    if (bodySlice.visible.length > 0) {
       lines.push('');
-      const bodyLines = question.body.trim().split('\n');
-      const visibleBodyLines =
-        this.layout === undefined ? bodyLines.slice(0, MAX_BODY_LINES) : bodyLines;
-      for (const bodyLine of visibleBodyLines) {
+      for (const bodyLine of bodySlice.visible) {
         appendWrapped(lines, '   ', '   ', bodyLine, renderWidth, dim);
       }
-      if (bodyLines.length > visibleBodyLines.length) {
-        lines.push(dim(`   … ${String(bodyLines.length - visibleBodyLines.length)} more lines`));
+      if (bodySlice.hiddenCount > 0) {
+        lines.push(dim(`   … ${String(bodySlice.hiddenCount)} more lines`));
       }
     }
 
@@ -731,12 +1483,10 @@ export class QuestionDialogComponent extends DockSection implements Focusable {
 
     const options = this.displayOptions(questionIdx);
     const cursor = this.currentCursor();
-    const visibleStart =
-      this.layout === undefined ? this.computeVisibleStart(cursor, options.length) : 0;
-    const visibleEnd =
-      this.layout === undefined
-        ? Math.min(options.length, visibleStart + this.maxVisibleOptions)
-        : options.length;
+    const { start: visibleStart, end: visibleEnd } = this.visibleOptionRange(
+      options.length,
+      cursor,
+    );
     const multiSet = this.multiSelections[questionIdx] ?? new Set<number>();
     const singleSelection = this.singleSelections[questionIdx];
     const regions: MouseRowRegion[] = [];
@@ -867,7 +1617,7 @@ export class QuestionDialogComponent extends DockSection implements Focusable {
     const dim = (text: string) => currentTheme.fg('textDim', text);
     const renderWidth = Math.max(1, width);
     const questionIdx = this.currentQuestionIndex();
-    const hint = this.focused
+    const hint = this.isFocused
       ? questionIdx === undefined
         ? this.buildSubmitHint(dim)
         : this.buildQuestionHint(dim, questionIdx)
@@ -882,12 +1632,8 @@ export class QuestionDialogComponent extends DockSection implements Focusable {
 
     const tabs: string[] = [];
     for (let i = 0; i < this.request.data.questions.length; i++) {
-      const question = this.request.data.questions[i];
-      if (question === undefined) continue;
-      const label =
-        question.header !== undefined && question.header.length > 0
-          ? question.header
-          : `Q${String(i + 1)}`;
+      const label = this.questionTabLabel(i);
+      if (label === undefined) continue;
       if (i === this.currentTab) tabs.push(active(` ${label} `));
       else if (this.isAnswered(i)) tabs.push(currentTheme.fg('success', `(✓) ${label}`));
       else tabs.push(dim(`(○) ${label}`));
@@ -1047,7 +1793,12 @@ export class QuestionDialogComponent extends DockSection implements Focusable {
   }
 
   private syncOtherDraft(questionIdx: number): void {
-    this.otherDrafts[questionIdx] = this.otherInput.getValue();
+    const value =
+      this.dom?.body.isConnected === true
+        ? this.dom.otherInput.value
+        : this.otherInput.getValue();
+    this.otherInput.setValue(value);
+    this.otherDrafts[questionIdx] = value;
   }
 
   private isAnswered(questionIdx: number): boolean {
@@ -1065,5 +1816,6 @@ export class QuestionDialogComponent extends DockSection implements Focusable {
   override invalidate(): void {
     super.invalidate();
     this.otherInput.invalidate();
+    this.syncDom(false);
   }
 }

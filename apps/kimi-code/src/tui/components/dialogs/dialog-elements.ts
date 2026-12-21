@@ -179,6 +179,9 @@ function ancestorScrollView(element: Element): ScrollView | undefined {
 
 export class PointerPressTracker {
   private press: { readonly x: number; readonly y: number; moved: boolean } | undefined;
+  private pressedItem:
+    | { readonly element: Element; readonly options: SelectableItemBinding }
+    | undefined;
   private wheelSyncUntil = Number.NEGATIVE_INFINITY;
   private wheelScrollTop: number | undefined;
   private wheelBatchStartTop: number | undefined;
@@ -188,11 +191,17 @@ export class PointerPressTracker {
     root.addEventListener(
       'pointerdown',
       ({ x, y, button }) => {
+        this.pressedItem = undefined;
         this.press = button === 'left' ? { x, y, moved: false } : undefined;
         this.clearWheelSync();
       },
       { capture: true },
     );
+    root.addEventListener('click', (event) => {
+      const item = this.pressedItem;
+      if (item === undefined || event.defaultPrevented) return;
+      this.activateClick(item.element, item.options, event);
+    });
     root.addEventListener(
       'pointermove',
       ({ x, y, buttons }) => {
@@ -280,18 +289,29 @@ export class PointerPressTracker {
       if (event.buttons === 0 && canSelectOnWheelHover()) options.select();
     });
     element.addEventListener('pointerdown', (event) => {
-      if (event.button === 'left' && canSelect()) options.select();
+      if (event.button !== 'left') return;
+      this.pressedItem = { element, options };
+      if (canSelect()) options.select();
     });
     element.addEventListener('click', (event) => {
-      if (!this.isPlainClick(event)) return;
-      const canClick =
-        options.clickActive !== undefined ? options.clickActive() : (options.active?.() ?? true);
-      if (!canClick) return;
-      event.preventDefault();
-      if (isSettlingClick(options.shownAt)) return;
-      options.select();
-      options.activate(event);
+      this.activateClick(element, options, event);
     });
+  }
+
+  private activateClick(
+    element: Element,
+    options: SelectableItemBinding,
+    event: TuiPointerEvent,
+  ): void {
+    this.pressedItem = undefined;
+    if (!element.isConnected || element.hidden || !this.isPlainClick(event)) return;
+    const canClick =
+      options.clickActive !== undefined ? options.clickActive() : (options.active?.() ?? true);
+    if (!canClick) return;
+    event.preventDefault();
+    if (isSettlingClick(options.shownAt)) return;
+    options.select();
+    options.activate(event);
   }
 
   bindListItem<TItem>(
