@@ -42,6 +42,7 @@ const {
   localPath,
   cuPermissionMissing,
   needsConfig,
+  showPendingConfig,
   onConfigure,
   capabilities,
   capabilitiesLoading,
@@ -97,7 +98,7 @@ const {
           >
             {{ t('settings.plugins.managed') }}
           </Badge>
-          <StatusBadge v-if="needsConfig" tone="warning" :text="t('plugins.pendingConfig')" />
+          <StatusBadge v-if="showPendingConfig" tone="warning" :text="t('plugins.pendingConfig')" />
         </div>
         <p v-if="hasTagline" class="plugin-details__tagline">{{ row.shortDescription }}</p>
         <p v-else-if="localPath" class="plugin-details__tagline plugin-details__path">{{ localPath }}</p>

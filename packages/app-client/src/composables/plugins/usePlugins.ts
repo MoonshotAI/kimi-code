@@ -485,10 +485,12 @@ function applyRemoveLocally(id: string): void {
 
 export function pluginRowShowsInstall(row: PluginViewModel): boolean {
   if (row.cloudOnly || row.catalogEntry === undefined) return false;
+  if (canReinstallBrokenPlugin(row)) return true;
   if (row.capabilityRequired) {
     const capability = row.capability;
     if (capability === undefined || !capability.supported) return false;
     if (capability.install.running) return true;
+    if (isCapabilityRepairNeeded(row)) return true;
     return row.installedPlugin === undefined ||
       (row.updateAvailable && (capability.id === 'kimi-webbridge' || capability.state === 'ready'));
   }
@@ -598,6 +600,31 @@ export function isKimiCuPermissionMissing(row: PluginViewModel): boolean {
   if (rowInstallInProgress(row)) return false;
   if (!capabilityStepOk(row, 'app') || !capabilityStepOk(row, 'service')) return false;
   return !readKimiCuPermissions(row).granted;
+}
+
+export function canReinstallBrokenPlugin(row: PluginViewModel): boolean {
+  const plugin = row.installedPlugin;
+  if (plugin === undefined || plugin.state !== 'error' || plugin.managed) return false;
+  if (row.catalogEntry === undefined || row.cloudOnly) return false;
+  if (!row.capabilityRequired) return true;
+  return row.capability !== undefined && row.capability.supported;
+}
+
+export function isCapabilityRepairNeeded(row: PluginViewModel): boolean {
+  const plugin = row.installedPlugin;
+  const capability = row.capability;
+  if (plugin === undefined || plugin.state === 'error' || !plugin.enabled || plugin.managed) return false;
+  if (!row.capabilityRequired || capability === undefined || !capability.supported) return false;
+  if (capability.state !== 'partial' || rowInstallInProgress(row)) return false;
+  if (isWebBridgeExtensionDisconnected(row) || isKimiCuPermissionMissing(row)) return false;
+  return capability.steps.some(
+    (step) =>
+      step.optional !== true &&
+      step.state !== 'ok' &&
+      step.id !== 'plugin' &&
+      step.id !== 'permissions' &&
+      !step.id.startsWith('permissions.'),
+  );
 }
 
 function nonEmptyString(value: unknown): string | undefined {

@@ -2803,7 +2803,7 @@ describe('PluginsView', () => {
     });
   });
 
-  it('hides the WebBridge badge while uninstalled, installing, or when the daemon is not running', async () => {
+  it('offers repair in WebBridge details when the daemon is not running and hides the badge while installing', async () => {
     rowData.push(row('kimi-browser-extension', {
       installId: 'kimi-webbridge',
       catalogEntry: entry('kimi-browser-extension', 'Kimi Browser Extension', {
@@ -2831,7 +2831,11 @@ describe('PluginsView', () => {
     await mountPanel();
     clickButton('Kimi Browser Extension');
     await settle();
-    expect(host.querySelector('.plugin-details .ext-status-badge')).toBeNull();
+    expect(host.querySelector('.plugin-details .ext-status-badge')?.textContent?.trim()).toBe('Pending setup');
+    expect(
+      [...host.querySelectorAll<HTMLButtonElement>('.plugin-details .plugin-actions .ui-button')]
+        .map((button) => button.textContent?.trim()),
+    ).toEqual(['Repair']);
 
     rowData[0]!.capability!.steps[0] = { id: 'daemon', state: 'ok' };
     rowData[0]!.capability!.install = { running: true, step: 'daemon' };
@@ -3361,6 +3365,107 @@ describe('PluginsView', () => {
     expect(actionButtons('github')).toEqual([{ label: '授权', afterSwitch: true }]);
     expect(actionButtons('kimi-browser-extension')).toEqual([{ label: '配置', afterSwitch: true }]);
     expect(actionButtons('cloudbase')).toEqual([{ label: '更新', afterSwitch: true }]);
+  });
+
+  it('reinstalls a broken marketplace plugin directly from the row ahead of authorize and update', async () => {
+    rowData.push(row('demo', {
+      catalogEntry: entry('demo', 'Demo', { version: '2.0.0' }),
+      installedPlugin: installed('demo', 'marketplace', {
+        displayName: 'Demo',
+        version: '1.0.0',
+        state: 'error',
+        hasErrors: true,
+        mcpServerCount: 1,
+        enabledMcpServerCount: 1,
+        diagnostics: [{ severity: 'error', message: 'No manifest at kimi.plugin.json' }],
+      }),
+      displayName: 'Demo',
+      updateAvailable: true,
+    }));
+    await mountPanel('zh');
+    authorization.states['plugin-demo:demo'] = { status: 'oauth-required', phase: 'idle' };
+    vi.mocked(plugins.installRow).mockImplementationOnce(async () => {
+      rowData[0]!.installedPlugin = installed('demo', 'marketplace', { displayName: 'Demo', version: '2.0.0' });
+      rowData[0]!.updateAvailable = false;
+      return 'installed';
+    });
+    clickButton('已安装');
+    await settle();
+
+    const item = host.querySelector('[data-plugin-row="demo"]')!.closest('.ext-item')!;
+    const actionLabels = [...item.querySelectorAll<HTMLButtonElement>('.ext-item__actions .ui-button')]
+      .map((button) => button.textContent?.trim());
+    expect(actionLabels).toEqual(['重新安装']);
+
+    item.querySelector<HTMLButtonElement>('.ext-item__actions .ui-button')!.click();
+    await settle();
+
+    expect(plugins.installRow).toHaveBeenCalledWith(expect.objectContaining({ id: 'demo' }), expect.anything());
+    expect(authorization.authorizePlugin).not.toHaveBeenCalled();
+    expect(fakes.toast).toHaveBeenCalledWith(
+      expect.objectContaining({ variant: 'success', title: '已重新安装 Demo' }),
+      undefined,
+    );
+    expect(item.querySelector('.plugin-actions__broken-icon')).toBeNull();
+  });
+
+  it('offers repair for a capability plugin whose local app is missing, ahead of update', async () => {
+    fakes.isMacosDesktop = true;
+    rowData.push(row('kimi-cu', {
+      installId: 'kimi-cu',
+      catalogEntry: entry('kimi-cu', 'Kimi Computer Use', { capabilityId: 'kimi-cu', version: '0.8.0' }),
+      installedPlugin: installed('kimi-cu', 'marketplace', {
+        version: '0.7.10',
+        mcpServerCount: 1,
+        enabledMcpServerCount: 1,
+      }),
+      capability: {
+        id: 'kimi-cu',
+        pluginId: 'kimi-cu',
+        displayName: 'Kimi Computer Use',
+        description: 'Computer control',
+        supported: true,
+        state: 'partial',
+        steps: [
+          { id: 'plugin', state: 'ok', detail: '0.7.10' },
+          { id: 'app', state: 'missing' },
+          { id: 'service', state: 'missing' },
+          { id: 'permissions', state: 'missing' },
+          { id: 'permissions.accessibility', state: 'missing' },
+          { id: 'permissions.screenRecording', state: 'missing' },
+        ],
+        install: { running: false },
+      },
+      capabilityRequired: true,
+      displayName: 'Kimi Computer Use',
+      updateAvailable: true,
+    }));
+    await mountPanel('zh');
+    clickButton('已安装');
+    await settle();
+
+    const item = host.querySelector('[data-plugin-row="kimi-cu"]')!.closest('.ext-item')!;
+    expect(item.querySelector('.ext-status-badge--warning')?.textContent?.trim()).toBe('待配置');
+    expect(
+      [...item.querySelectorAll<HTMLButtonElement>('.ext-item__actions .ui-button')].map((button) => button.textContent?.trim()),
+    ).toEqual(['修复']);
+
+    host.querySelector<HTMLElement>('[data-plugin-row="kimi-cu"]')!.click();
+    await settle();
+    const details = host.querySelector('.plugin-details')!;
+    expect(details.querySelector('.ext-status-badge--warning')?.textContent?.trim()).toBe('待配置');
+    expect(details.textContent).not.toContain('可更新至');
+    expect(
+      [...details.querySelectorAll<HTMLButtonElement>('.plugin-actions .ui-button')].map((button) => button.textContent?.trim()),
+    ).toEqual(['修复']);
+
+    details.querySelector<HTMLButtonElement>('.plugin-actions .ui-button')!.click();
+    await settle();
+    expect(plugins.installRow).toHaveBeenCalledWith(expect.objectContaining({ id: 'kimi-cu' }), expect.anything());
+    expect(fakes.toast).toHaveBeenCalledWith(
+      expect.objectContaining({ variant: 'success', title: '已修复 Kimi Computer Use' }),
+      undefined,
+    );
   });
 
   it('shows pending authorization on a marketplace card and restores the installed mark after authorizing', async () => {

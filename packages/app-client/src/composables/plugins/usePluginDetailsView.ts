@@ -2,6 +2,7 @@ import { computed, ref, watch, type Ref } from 'vue';
 import { useKimiI18n } from '@moonshot-ai/app-i18n';
 import type { AppPluginCapabilities } from '@moonshot-ai/app-core/api';
 import {
+  isCapabilityRepairNeeded,
   isKimiCuPermissionMissing,
   isMembershipCreditPlugin,
   isWebBridgeExtensionDisconnected,
@@ -42,8 +43,12 @@ export function usePluginDetailsView(options: {
   const membershipPlugin = computed(() => isMembershipCreditPlugin(row.value));
   const installedVersion = computed(() => row.value.installedPlugin?.version);
   const catalogVersion = computed(() => row.value.catalogEntry?.version ?? row.value.capability?.version);
+  const broken = computed(() => row.value.installedPlugin?.state === 'error');
+  const repairNeeded = computed(() => isCapabilityRepairNeeded(row.value));
   const updateVersionLabel = computed(() => {
     if (
+      !broken.value &&
+      !repairNeeded.value &&
       row.value.updateAvailable &&
       installedVersion.value &&
       catalogVersion.value &&
@@ -66,6 +71,7 @@ export function usePluginDetailsView(options: {
   const webBridgeDisconnected = computed(() => isWebBridgeExtensionDisconnected(row.value));
   const cuPermissionMissing = computed(() => isKimiCuPermissionMissing(row.value));
   const needsConfig = computed(() => webBridgeDisconnected.value || cuPermissionMissing.value);
+  const showPendingConfig = computed(() => needsConfig.value || repairNeeded.value);
 
   function onConfigure(): void {
     if (webBridgeDisconnected.value) {
@@ -157,6 +163,7 @@ export function usePluginDetailsView(options: {
     localPath,
     cuPermissionMissing,
     needsConfig,
+    showPendingConfig,
     onConfigure,
     capabilities,
     capabilitiesLoading,

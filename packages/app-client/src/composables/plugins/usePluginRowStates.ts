@@ -1,6 +1,7 @@
 import { computed, ref, watch, type ComputedRef } from 'vue';
 import { useKimiI18n } from '@moonshot-ai/app-i18n';
 import {
+  isCapabilityRepairNeeded,
   isKimiCuPermissionMissing,
   isWebBridgeExtensionDisconnected,
   type PluginViewModel,
@@ -146,6 +147,11 @@ export function usePluginRowStates(
         actionLabel: t('plugins.configure'),
         busy: guides.cuPermissionWaiting.value,
         run: () => void guides.requestCuPermissionsFromList(),
+      };
+    }
+    if (isCapabilityRepairNeeded(row)) {
+      return {
+        badge: { text: t('plugins.pendingConfig'), tone: 'warning' },
       };
     }
     return undefined;

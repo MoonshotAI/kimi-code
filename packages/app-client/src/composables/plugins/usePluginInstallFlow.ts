@@ -1,6 +1,8 @@
 import { computed, onBeforeUnmount, ref, type ComputedRef, type Ref } from 'vue';
 import { useKimiI18n } from '@moonshot-ai/app-i18n';
 import {
+  canReinstallBrokenPlugin,
+  isCapabilityRepairNeeded,
   isMembershipCreditPlugin,
   type PluginViewModel,
   type useCodeMembership,
@@ -158,6 +160,9 @@ export function usePluginInstallFlow(options: {
 
   async function install(): Promise<void> {
     const firstInstall = row.value.installedPlugin === undefined;
+    const reinstalling = canReinstallBrokenPlugin(row.value);
+    const repairing = !reinstalling && isCapabilityRepairNeeded(row.value);
+    const isCu = row.value.capability?.id === 'kimi-cu' || row.value.catalogEntry?.capabilityId === 'kimi-cu';
     const result = await installRow(row.value, { confirmStopProcesses });
     const errorKey = row.value.catalogEntry?.capabilityId ?? row.value.catalogEntry?.id ?? row.value.installId;
     const clearInlineError = (): void => {
@@ -173,7 +178,6 @@ export function usePluginInstallFlow(options: {
     }
     if (firstInstall && result === 'failed') {
       clearInlineError();
-      const isCu = row.value.capability?.id === 'kimi-cu' || row.value.catalogEntry?.capabilityId === 'kimi-cu';
       showRetryToast(
         t(isCu ? 'plugins.cuInstallFailed' : 'plugins.installFailed'),
         t('plugins.retry'),
@@ -184,11 +188,22 @@ export function usePluginInstallFlow(options: {
     if (!firstInstall && result !== 'installed') {
       if (result === 'failed') trackPluginUpdateFinished(row.value, 'error', lastErrorFor(errorKey));
       clearInlineError();
-      showRetryToast(t('plugins.updateFailed'), t('plugins.retry'), install);
+      const failureTitle = reinstalling || repairing
+        ? t(isCu ? 'plugins.cuInstallFailed' : 'plugins.installFailed')
+        : t('plugins.updateFailed');
+      showRetryToast(failureTitle, t('plugins.retry'), install);
       return;
     }
     if (!firstInstall) {
       trackPluginUpdateFinished(row.value, 'ok');
+      if (reinstalling) {
+        showSuccessToast(t('plugins.reinstallSucceeded', { name: row.value.displayName }));
+        return;
+      }
+      if (repairing) {
+        showSuccessToast(t('plugins.repairSucceeded', { name: row.value.displayName }));
+        return;
+      }
       const version = row.value.installedPlugin?.version ?? row.value.catalogEntry?.version;
       showSuccessToast(version === undefined
         ? t('plugins.installSucceeded', { name: row.value.displayName })

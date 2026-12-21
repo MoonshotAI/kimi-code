@@ -11,6 +11,8 @@ import {
   Tooltip,
 } from '@moonshot-ai/app-ui';
 import {
+  canReinstallBrokenPlugin,
+  isCapabilityRepairNeeded,
   pluginRowShowsInstall,
   usePlugins,
   useMcpAuthorization,
@@ -59,13 +61,14 @@ const toggleBusy = computed(() =>
 const running = computed(() => props.row.capability?.install.running === true);
 const managed = computed(() => props.row.installedPlugin?.managed === true);
 const broken = computed(() => props.row.installedPlugin?.state === 'error');
+const reinstallable = computed(() => canReinstallBrokenPlugin(props.row));
+const repairNeeded = computed(() => isCapabilityRepairNeeded(props.row));
 const rowBusy = computed(() =>
   installBusy.value || removeBusy.value || toggleBusy.value || running.value,
 );
 const showInstall = computed(() =>
   !managed.value &&
-  !broken.value &&
-  (props.surface === 'detail' || !props.hasAction) &&
+  (reinstallable.value || (!broken.value && (props.surface === 'detail' || !props.hasAction))) &&
   pluginRowShowsInstall(props.row),
 );
 const installing = computed(() => showInstall.value && (installBusy.value || running.value));
@@ -79,7 +82,6 @@ const showInstalledMark = computed(() =>
 );
 const installDisabled = computed(() =>
   managed.value ||
-  broken.value ||
   rowBusy.value ||
   props.row.capabilityUnavailable ||
   props.row.cloudOnly ||
@@ -98,6 +100,8 @@ const showUnsupportedInstall = computed(() =>
 );
 const installLabel = computed(() => {
   if (running.value || installBusy.value) return t('settings.plugins.installing');
+  if (reinstallable.value) return t('plugins.reinstall');
+  if (repairNeeded.value) return t('plugins.repair');
   if (props.row.updateAvailable) return t('settings.plugins.update');
   return t('settings.plugins.install');
 });

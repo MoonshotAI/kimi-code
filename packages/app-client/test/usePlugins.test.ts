@@ -25,12 +25,15 @@ import {
   DaemonApiError,
   DaemonNetworkError,
   type AppCapabilityStatus,
+  type AppPluginSummary,
   type ManagedUserInfo,
 } from '@moonshot-ai/app-core/api';
 import {
   usePlugins,
   __resetPluginsForTests,
   __setSettleTimersForTests,
+  canReinstallBrokenPlugin,
+  isCapabilityRepairNeeded,
   isMembershipCreditPlugin,
   pluginRowShowsInstall,
   useCodeMembership,
@@ -2069,25 +2072,25 @@ describe('usePlugins', () => {
 
 
 describe('pluginRowShowsInstall', () => {
-  const installedWiring = {
+  const installedWiring: AppPluginSummary = {
     id: 'kimi-webbridge',
     displayName: 'Kimi WebBridge',
     enabled: true,
-    state: 'ok' as const,
+    state: 'ok',
     skillCount: 1,
     mcpServerCount: 0,
     enabledMcpServerCount: 0,
     hookCount: 0,
     commandCount: 0,
     hasErrors: false,
-    source: 'github' as const,
-    origin: 'marketplace' as const,
+    source: 'github',
+    origin: 'marketplace',
     installedAt: '2026-01-01T00:00:00Z',
   };
 
   function rowOf(
     status: AppCapabilityStatus,
-    opts: { plugin?: typeof installedWiring; updateAvailable?: boolean } = {},
+    opts: { plugin?: AppPluginSummary; updateAvailable?: boolean } = {},
   ): PluginViewModel {
     const catalogEntry = {
       id: status.pluginId ?? status.id,
@@ -2134,11 +2137,73 @@ describe('pluginRowShowsInstall', () => {
     ).toBe(true);
   });
 
-  it('does not offer an update for other partial capabilities', () => {
+  it('offers repair instead of an update when a partial capability is missing a runtime step', () => {
     const partial = { ...capabilityCu, state: 'partial' as const };
-    expect(
-      pluginRowShowsInstall(rowOf(partial, { plugin: installedWiring, updateAvailable: true })),
-    ).toBe(false);
+    const row = rowOf(partial, { plugin: { ...installedWiring, id: 'kimi-cu' }, updateAvailable: true });
+    expect(isCapabilityRepairNeeded(row)).toBe(true);
+    expect(pluginRowShowsInstall(row)).toBe(true);
+  });
+
+  it('does not ask for repair when only the plugin step is missing or the WebBridge extension is disconnected', () => {
+    const pluginStepOnly = {
+      ...capabilityCu,
+      state: 'partial' as const,
+      steps: [
+        { id: 'plugin', state: 'missing' as const, detail: 'mcp 0/1 enabled' },
+        { id: 'app', state: 'ok' as const },
+        { id: 'service', state: 'ok' as const },
+        { id: 'permissions', state: 'ok' as const },
+      ],
+    };
+    expect(isCapabilityRepairNeeded(rowOf(pluginStepOnly, { plugin: { ...installedWiring, id: 'kimi-cu' } }))).toBe(false);
+
+    const extensionDisconnected = {
+      ...capabilityWebbridge,
+      state: 'ready' as const,
+      steps: [
+        { id: 'daemon', state: 'ok' as const },
+        { id: 'skill', state: 'ok' as const },
+        { id: 'extension', state: 'missing' as const, optional: true },
+      ],
+    };
+    expect(isCapabilityRepairNeeded(rowOf(extensionDisconnected, { plugin: installedWiring }))).toBe(false);
+
+    const permissionsOnly = {
+      ...capabilityCu,
+      pluginId: 'kimi-cu-win',
+      state: 'partial' as const,
+      steps: [
+        { id: 'plugin', state: 'ok' as const },
+        { id: 'app', state: 'ok' as const },
+        { id: 'service', state: 'ok' as const },
+        { id: 'permissions', state: 'missing' as const },
+        { id: 'permissions.accessibility', state: 'missing' as const },
+      ],
+    };
+    expect(isCapabilityRepairNeeded(rowOf(permissionsOnly, { plugin: { ...installedWiring, id: 'kimi-cu-win' } }))).toBe(false);
+  });
+
+  it('offers reinstall only for broken marketplace plugins', () => {
+    const brokenMarketplace = rowOf(capabilityWebbridge, {
+      plugin: { ...installedWiring, state: 'error', hasErrors: true },
+      updateAvailable: true,
+    });
+    expect(canReinstallBrokenPlugin(brokenMarketplace)).toBe(true);
+    expect(pluginRowShowsInstall(brokenMarketplace)).toBe(true);
+
+    const brokenCustom: PluginViewModel = {
+      ...brokenMarketplace,
+      catalogEntry: undefined,
+      capability: undefined,
+      capabilityRequired: false,
+    };
+    expect(canReinstallBrokenPlugin(brokenCustom)).toBe(false);
+    expect(pluginRowShowsInstall(brokenCustom)).toBe(false);
+
+    const brokenManaged = rowOf(capabilityWebbridge, {
+      plugin: { ...installedWiring, state: 'error', managed: true },
+    });
+    expect(canReinstallBrokenPlugin(brokenManaged)).toBe(false);
   });
 
   it('offers an idempotent install on a ready row whose wiring record is missing', () => {
