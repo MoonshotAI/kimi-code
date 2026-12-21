@@ -2,8 +2,6 @@ import {
   Key,
   matchesKey,
   visibleWidth,
-  type Component,
-  type Focusable,
   type TuiDomScreen,
 } from '@moonshot-ai/pi-tui';
 import {
@@ -23,7 +21,6 @@ import type { ColorToken } from '#/tui/theme';
 import { POINTER_TEXT_ALPHA } from '#/tui/theme/theme';
 import type { TUIState } from '#/tui/tui-state';
 import { copySelection } from '#/tui/utils/copy-selection';
-import { printableChar } from '#/tui/utils/printable-key';
 import { SpinnerTicker } from '#/tui/utils/spinner-ticker';
 
 const TITLE_LEFT = 2;
@@ -83,9 +80,7 @@ export class CopyText extends TextBlock {
 
 const shownReports = new WeakMap<TuiDomScreen, ReportDialog>();
 
-export class ReportDialog implements Component, Focusable {
-  focused = false;
-  readonly capturesViewportInput = true;
+export class ReportDialog {
   private readonly host: TuiDomScreen;
   private readonly state: Pick<TUIState, 'activeDialog'>;
   private readonly dialog = new Dialog();
@@ -102,7 +97,6 @@ export class ReportDialog implements Component, Focusable {
   private readonly ticker = new SpinnerTicker(() => this.tick());
   private glyphs: readonly SpinnerGlyph[] = [];
   private action: ReportAction | undefined;
-  private previousFocus: Component | null = null;
   private disposeEffect: (() => void) | undefined;
   private closed = false;
 
@@ -224,50 +218,13 @@ export class ReportDialog implements Component, Focusable {
     shownReports.set(host, this);
     host.resetTextSelection();
     if (state.activeDialog === null) state.activeDialog = 'report';
-    this.previousFocus = host.getFocusedComponent();
     host.document.root.append(this.dialog);
     this.dialog.showModal();
-    host.setFocus(this);
     this.disposeEffect = host.addLayoutEffect(() => this.afterLayout());
   }
 
   close(): void {
     this.dialog.close();
-  }
-
-  render(): string[] {
-    return [];
-  }
-
-  invalidate(): void {}
-
-  handleInput(data: string): void {
-    if (matchesKey(data, Key.escape) && this.host.hasActiveSelection()) {
-      this.host.resetTextSelection();
-      this.host.requestRender();
-      return;
-    }
-    if (matchesKey(data, Key.escape) || matchesKey(data, Key.ctrl('c'))) {
-      this.dialog.close();
-      return;
-    }
-    if (this.action !== undefined && printableChar(data).toLowerCase() === 'r') {
-      this.action.run();
-      return;
-    }
-    const step = tabStep(data);
-    if (step !== 0 && this.tabs.length > 1) {
-      this.selectTab((this.selected + step + this.tabs.length) % this.tabs.length);
-      return;
-    }
-    const { view } = this;
-    const page = Math.max(1, view.clientHeight - 2 * PADDING_Y - 1);
-    if (matchesKey(data, Key.up)) view.scrollTop -= 1;
-    else if (matchesKey(data, Key.down)) view.scrollTop += 1;
-    else if (matchesKey(data, Key.pageUp)) view.scrollTop -= page;
-    else if (matchesKey(data, Key.pageDown)) view.scrollTop += page;
-    else if (matchesKey(data, Key.home)) view.scrollTop = 0;
-    else if (matchesKey(data, Key.end)) view.scrollTop = view.scrollHeight;
   }
 
   private listen(): void {
@@ -312,6 +269,58 @@ export class ReportDialog implements Component, Focusable {
     this.view.addEventListener('click', ({ target }) => {
       if (target instanceof CopyText && !this.host.hasActiveSelection()) void this.copy(target.copy);
     });
+    this.dialog.addEventListener('keydown', (event) => {
+      const { sequence } = event;
+      if (matchesKey(sequence, Key.ctrl('c'))) {
+        event.preventDefault();
+        if (this.host.hasActiveSelection()) {
+          void this.host.copyActiveSelectionToClipboard();
+          this.host.resetTextSelection();
+          this.host.requestRender();
+          return;
+        }
+        this.dialog.close();
+        return;
+      }
+      if (
+        this.action !== undefined &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.metaKey &&
+        event.key.toLowerCase() === 'r'
+      ) {
+        event.preventDefault();
+        this.action.run();
+        return;
+      }
+      const step = tabStep(sequence);
+      if (step !== 0 && this.tabs.length > 1) {
+        event.preventDefault();
+        this.selectTab((this.selected + step + this.tabs.length) % this.tabs.length);
+        return;
+      }
+      const { view } = this;
+      const page = Math.max(1, view.clientHeight - 2 * PADDING_Y - 1);
+      if (matchesKey(sequence, Key.up)) {
+        event.preventDefault();
+        view.scrollTop -= 1;
+      } else if (matchesKey(sequence, Key.down)) {
+        event.preventDefault();
+        view.scrollTop += 1;
+      } else if (matchesKey(sequence, Key.pageUp)) {
+        event.preventDefault();
+        view.scrollTop -= page;
+      } else if (matchesKey(sequence, Key.pageDown)) {
+        event.preventDefault();
+        view.scrollTop += page;
+      } else if (matchesKey(sequence, Key.home)) {
+        event.preventDefault();
+        view.scrollTop = 0;
+      } else if (matchesKey(sequence, Key.end)) {
+        event.preventDefault();
+        view.scrollTop = view.scrollHeight;
+      }
+    });
     this.dialog.addEventListener('close', () => this.dispose());
   }
 
@@ -345,10 +354,6 @@ export class ReportDialog implements Component, Focusable {
   }
 
   private afterLayout(): void {
-    if (this.host.getFocusedComponent() !== this) {
-      this.dialog.close();
-      return;
-    }
     const { view } = this;
     const hidden = Math.max(0, view.scrollHeight - view.clientHeight - view.scrollTop);
     let footer = '';
@@ -365,10 +370,9 @@ export class ReportDialog implements Component, Focusable {
     this.ticker.dispose();
     this.disposeEffect?.();
     this.disposeEffect = undefined;
-    shownReports.delete(this.host);
+    if (shownReports.get(this.host) === this) shownReports.delete(this.host);
     if (this.state.activeDialog === 'report') this.state.activeDialog = null;
     this.dialog.remove();
-    if (this.host.getFocusedComponent() === this) this.host.setFocus(this.previousFocus);
     this.host.requestRender();
   }
 }
