@@ -12,7 +12,7 @@ import {
   startFakeMcpHttpServer,
   startHttpFixture,
 } from '@moonshot-ai/testkit/fixtures';
-import { agent as subagent, call, createFakeModel, createGoal, held, reply, say, thinkSigned, withUsage } from '@moonshot-ai/testkit/model';
+import { agent as subagent, call, createFakeModel, createGoal, held, rawResponse, reply, say, thinkSigned, withUsage } from '@moonshot-ai/testkit/model';
 import { verifyModelOnce } from '@moonshot-ai/testkit/vitest';
 import { expect, test as base, vi } from 'vitest';
 
@@ -786,6 +786,45 @@ base.for(REPLAY_CASES)('sends back the $returned the $type model returned with a
     expect(model.requests('main')[1]!.view.messages.filter(({ role }) => role === 'tool').map(({ callId }) => callId)).toEqual(['call_replayed']);
     verifyModelOnce(model);
     expect(JSON.stringify(model.requests('main')[1]!.body)).toContain(marker);
+  } finally {
+    await agent.dispose();
+    await model.close();
+  }
+});
+
+function anthropicSse(...events: readonly Record<string, unknown>[]): string[] {
+  return events.map((payload) => `event: ${String(payload['type'])}\ndata: ${JSON.stringify(payload)}\n\n`);
+}
+
+base('sends back the redacted thinking the anthropic model returned with a tool call as redacted_thinking', async () => {
+  const model = createFakeModel();
+  const agent = createTestAgent({ model }, providerServices('anthropic', PROVIDERS[2].baseUrl), permissionModeServices('yolo'));
+  try {
+    model.script(
+      rawResponse({
+        chunks: anthropicSse(
+          {
+            type: 'message_start',
+            message: { id: 'msg_1', type: 'message', role: 'assistant', model: 'mock-model', content: [], stop_reason: null, usage: { input_tokens: 1, output_tokens: 0 } },
+          },
+          { type: 'content_block_start', index: 0, content_block: { type: 'redacted_thinking', data: 'redacted-1' } },
+          { type: 'content_block_stop', index: 0 },
+          { type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 'toolu_1', name: 'LookupTool', input: {} } },
+          { type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: '{}' } },
+          { type: 'content_block_stop', index: 1 },
+          { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 1 } },
+          { type: 'message_stop' },
+        ),
+      }),
+      say('done'),
+    );
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Look it up.' }] });
+    expect(await agent.untilTurnEnd()).toContainEqual(completed);
+    const body = model.requests('main')[1]!.body as { messages: { role: string; content: unknown[] }[] };
+    expect(body.messages.find(({ role }) => role === 'assistant')!.content).toEqual([
+      { type: 'redacted_thinking', data: 'redacted-1' },
+      expect.objectContaining({ type: 'tool_use', id: 'toolu_1', name: 'LookupTool' }),
+    ]);
   } finally {
     await agent.dispose();
     await model.close();
