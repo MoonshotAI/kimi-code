@@ -139,7 +139,10 @@ describe('ClipboardImageHintController', () => {
     controller.stop();
   });
 
-  it.each([16, 1060])('shows one image hint when FocusIn arrives %d ms after keyboard recovery', async (delay) => {
+  it.each([
+    { delay: 16, checks: 1 },
+    { delay: 1060, checks: 2 },
+  ])('shows one image hint when FocusIn arrives $delay ms after keyboard recovery', async ({ delay, checks }) => {
     const footer = createFakeFooter();
     const showHint = vi.spyOn(footer, 'setTransientHint');
     const ui = createFakeTUI();
@@ -160,7 +163,7 @@ describe('ClipboardImageHintController', () => {
     await vi.advanceTimersByTimeAsync(1000);
 
     expect(showHint).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Image in clipboard'));
-    if (delay < 1000) expect(clipboardHasImage).toHaveBeenCalledOnce();
+    expect(clipboardHasImage).toHaveBeenCalledTimes(checks);
     controller.stop();
   });
 
