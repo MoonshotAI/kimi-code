@@ -203,8 +203,6 @@ const gitState = {
   methods: [] as string[],
   responses: new Map<string, { branch: string; pullRequest: FsPullRequest | null }>(),
   hold: undefined as Promise<void> | undefined,
-  active: 0,
-  maxActive: 0,
 };
 
 const gitStub: IGitService = {
@@ -230,14 +228,8 @@ const gitStub: IGitService = {
   currentBranch: async (cwd: string) => {
     gitState.calls.push(cwd);
     gitState.methods.push('currentBranch');
-    gitState.active += 1;
-    gitState.maxActive = Math.max(gitState.maxActive, gitState.active);
-    try {
-      await gitState.hold;
-      return gitState.responses.get(cwd)?.branch ?? null;
-    } finally {
-      gitState.active -= 1;
-    }
+    await gitState.hold;
+    return gitState.responses.get(cwd)?.branch ?? null;
   },
   pullRequestLookup: async (cwd: string) => {
     gitState.methods.push('pullRequestLookup');
@@ -275,8 +267,6 @@ describe('server /api/v1/sessions list', () => {
     gitState.methods = [];
     gitState.responses = new Map();
     gitState.hold = undefined;
-    gitState.active = 0;
-    gitState.maxActive = 0;
   });
 
   async function bootSeeded(summaries: SessionSummary[] = SUMMARIES): Promise<void> {
@@ -724,9 +714,9 @@ describe('server /api/v1/sessions list', () => {
     expect(gitState.calls.toSorted()).toEqual(['/repo/a', '/repo/b']);
   });
 
-  it('reads the git domain of at most four local working directories at a time', async () => {
-    const extra: SessionSummary[] = Array.from({ length: 6 }, (_, index) => {
-      const cwd = `/repo/many-${index}`;
+  it('starts the git lookups of every local working directory together so a slow one does not hold back the rest', async () => {
+    const extraCwds = Array.from({ length: 6 }, (_, index) => `/repo/many-${index}`);
+    const extra: SessionSummary[] = extraCwds.map((cwd, index) => {
       gitState.responses.set(cwd, { branch: 'main', pullRequest: null });
       return {
         id: `many-${index}`,
@@ -748,7 +738,9 @@ describe('server /api/v1/sessions list', () => {
 
     const pending = getData('?include=git');
     try {
-      await vi.waitFor(() => expect(gitState.calls).toHaveLength(4));
+      await vi.waitFor(() =>
+        expect(gitState.calls.toSorted()).toEqual(['/repo/a', '/repo/b', ...extraCwds].toSorted()),
+      );
     } finally {
       release();
     }
@@ -756,7 +748,6 @@ describe('server /api/v1/sessions list', () => {
 
     const byId = new Map(page.items.map((item) => [item.id, item as Session]));
     expect(extra.map((summary) => byId.get(summary.id)?.git?.branch)).toEqual(extra.map(() => 'main'));
-    expect(gitState.maxActive).toBe(4);
   });
 
   it('routes session git by environment even when local and remote cwds collide', async () => {

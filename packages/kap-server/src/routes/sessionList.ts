@@ -58,7 +58,6 @@ const DEFAULT_PAGE_SIZE = 50;
 const DEFAULT_GROUP_PAGE_SIZE = 5;
 const GIT_DOMAIN_TTL_MS = 60_000;
 const REMOTE_GIT_DOMAIN_TIMEOUT_MS = 3_000;
-const LOCAL_GIT_DOMAIN_CONCURRENCY = 4;
 const GIT_DOMAIN_UNAVAILABLE: SessionGit = {};
 const PAGE_TOKEN_VERSION = 1;
 
@@ -199,8 +198,6 @@ function gitTarget(summary: SessionSummary, workspaceCwd: string): GitTarget | u
 class GitDomainResolver {
   private readonly cache = new Map<string, { value: SessionGit; fetchedAt: number }>();
   private readonly inflight = new Map<string, Promise<SessionGit | undefined>>();
-  private activeLocalReads = 0;
-  private readonly queuedLocalReads: Array<() => void> = [];
 
   constructor(private readonly core: Scope) {}
 
@@ -256,8 +253,7 @@ class GitDomainResolver {
   private async fetch(target: GitTarget): Promise<SessionGit | undefined> {
     try {
       if (target.environmentId === LOCAL_ENVIRONMENT_ID) {
-        const git = this.core.accessor.get(IGitService);
-        return await this.withLocalSlot(() => readSessionGit(git, target.cwd));
+        return await readSessionGit(this.core.accessor.get(IGitService), target.cwd);
       }
       const environments = this.core.accessor.get(IEnvironmentService);
       const lease = environments.acquire({ environmentId: target.environmentId }, ['fs']);
@@ -271,18 +267,6 @@ class GitDomainResolver {
       }
     } catch (error) {
       return error instanceof EnvironmentError ? undefined : GIT_DOMAIN_UNAVAILABLE;
-    }
-  }
-
-  private async withLocalSlot<T>(read: () => Promise<T>): Promise<T> {
-    if (this.activeLocalReads < LOCAL_GIT_DOMAIN_CONCURRENCY) this.activeLocalReads += 1;
-    else await new Promise<void>((resolve) => this.queuedLocalReads.push(resolve));
-    try {
-      return await read();
-    } finally {
-      const next = this.queuedLocalReads.shift();
-      if (next === undefined) this.activeLocalReads -= 1;
-      else next();
     }
   }
 }
