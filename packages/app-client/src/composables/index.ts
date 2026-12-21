@@ -91,6 +91,8 @@ export * from './useWorkspaceSkillsRefresh';
 export * from './useHostWorkspaceRefresh';
 export * from './useSessionCleanup';
 export * from './useSessionWorkReconcile';
+export * from './useKimiEvents';
+export * from './useKimiConnection';
 export * from './useWorktreeManageDialogs';
 export * from './useCliSessionImportNotice';
 export * from './useCliSessionImportActions';
