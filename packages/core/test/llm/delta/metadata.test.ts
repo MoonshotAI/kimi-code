@@ -2,7 +2,9 @@
 import { describe, expect, it } from 'vitest';
 
 import { openAIProtocol } from '#/llm/builtin/protocol/openai/index';
+import { createUserMessage } from '#/llm/message';
 import { llmErrorName, llmErrorRequestId } from '#/llm/response';
+import { inputTotal } from '#/llm/usage';
 
 import {
   aimockEndpoint,
@@ -67,6 +69,28 @@ describe('LLM response metadata', () => {
       usage: { inputOther: 8, output: 2 },
       message: { attributes: { messageId: 'msg-1', finish } },
     });
+  });
+
+  it('as an API consumer, I want input estimated when the provider reports cache reads without prompt tokens', async () => {
+    server().llm.on({ predicate: () => true }, rawMockResponse('openai-chat', {
+      sse: {
+        events: [
+          openAIChunk({ content: 'hello' }),
+          openAIChunk({}, { finishReason: 'stop', usage: { cached_tokens: 5, completion_tokens: 2 } }),
+        ],
+      },
+    }));
+    const result = await runGenerate(openAIProtocol, {
+      module: testModule({
+        messages: [createUserMessage('Summarize the release notes for every package in this repository.'.repeat(4))],
+      }),
+      endpoint: aimockEndpoint(server().url),
+    });
+    const { usage } = doneOutcome(result.outcome);
+
+    expect(usage.source).toBe('partial');
+    expect(usage.output).toBe(2);
+    expect(inputTotal(usage)).toBeGreaterThan(5);
   });
 
   it('as an SDK consumer, I want stable error names for display and telemetry', () => {
