@@ -710,6 +710,100 @@ describe('MermaidBlock on TuiDomScreen', () => {
       screen.stop();
     }
   });
+
+  it('switches from horizontal trackpad scroll to mixed vertical scroll within 130ms and after hitting the right edge without moving the pointer off Mermaid', async () => {
+    let now = 1_000;
+    const perfSpy = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const { state, vt, screen } = await mountDom(80, 20);
+    try {
+      const ultraWideFlowchart = [
+        'flowchart LR',
+        '  N1["Stage 01 Ingress Gateway"] --> N2["Stage 02 Auth Validator"] --> N3["Stage 03 Rate Limiter"] --> N4["Stage 04 Shard Router"] --> N5["Stage 05 Queue Broker"] --> N6["Stage 06 Worker Pool"] --> N7["Stage 07 Audit Store"] --> N8["Stage 08 Metric Sink"]',
+        '  M1["Replica 01 Ingress"] --> M2["Replica 02 Auth"] --> M3["Replica 03 Limiter"] --> M4["Replica 04 Router"] --> M5["Replica 05 Broker"] --> M6["Replica 06 Worker"] --> M7["Replica 07 Store"] --> M8["Replica 08 Sink"]',
+      ].join('\n');
+
+      const above = new Text(
+        Array.from({ length: 14 }, (_, index) => `conversation lead ${String(index)}`).join('\n'),
+        0,
+        0,
+      );
+      const assistant = new AssistantMessageComponent();
+      assistant.updateContent(`${fence(ultraWideFlowchart)}\n`);
+      const below = new Text(
+        Array.from({ length: 45 }, (_, index) => `conversation follow ${String(index)}`).join('\n'),
+        0,
+        0,
+      );
+      state.transcriptContainer.addChild(above);
+      state.transcriptContainer.addChild(assistant);
+      state.transcriptContainer.addChild(below);
+      screen.renderNow();
+      await vt.flush();
+
+      const view = findScrollView(assistant[DOM_ELEMENT]());
+      const scrolling = screen.document.scrollingElement!;
+      const maxScrollLeft = view.scrollWidth - view.clientWidth;
+      expect(maxScrollLeft).toBeGreaterThan(120);
+
+      scrolling.scrollTop = 10;
+      screen.renderNow();
+      await vt.flush();
+
+      const rectA = view.getBoundingClientRect();
+      const centerA: Cell = [
+        rectA.x + Math.floor(rectA.width / 2),
+        rectA.y + Math.floor(rectA.height / 2),
+      ];
+      expect(centerA[1]).toBeGreaterThanOrEqual(2);
+      expect(centerA[1]).toBeLessThan(16);
+
+      for (let i = 0; i < 30; i++) {
+        now += 35;
+        await emitPointer(vt, screen, 67, 'M', centerA);
+      }
+      expect(view.scrollLeft).toBeGreaterThan(0);
+      expect(view.scrollLeft).toBeLessThan(maxScrollLeft);
+
+      const scrollTopBeforeMidSwitch = scrolling.scrollTop;
+      now += 130;
+      for (const button of [65, 66, 65, 65, 65, 66, 65, 65, 65, 65]) {
+        now += 20;
+        await emitPointer(vt, screen, button, 'M', centerA);
+      }
+      expect(scrolling.scrollTop - scrollTopBeforeMidSwitch).toBeGreaterThanOrEqual(6);
+
+      now += 300;
+      scrolling.scrollTop = 10;
+      screen.renderNow();
+      await vt.flush();
+
+      const rectB = view.getBoundingClientRect();
+      const centerB: Cell = [
+        rectB.x + Math.floor(rectB.width / 2),
+        rectB.y + Math.floor(rectB.height / 2),
+      ];
+
+      while (view.scrollLeft < maxScrollLeft) {
+        now += 16;
+        await emitPointer(vt, screen, 67, 'M', centerB);
+      }
+      expect(view.scrollLeft).toBe(maxScrollLeft);
+      for (let momentum = 0; momentum < 15; momentum++) {
+        now += 16;
+        await emitPointer(vt, screen, 67, 'M', centerB);
+      }
+
+      const scrollTopBeforeEdgeSwitch = scrolling.scrollTop;
+      for (const button of [65, 66, 65, 65, 65, 66, 65, 65, 65, 65]) {
+        now += 16;
+        await emitPointer(vt, screen, button, 'M', centerB);
+      }
+      expect(scrolling.scrollTop - scrollTopBeforeEdgeSwitch).toBeGreaterThanOrEqual(6);
+    } finally {
+      perfSpy.mockRestore();
+      screen.stop();
+    }
+  });
 });
 
 describe('MermaidBlock legacy hosts regression', () => {

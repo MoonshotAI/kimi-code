@@ -131,6 +131,12 @@ interface Frame {
   readonly regions: readonly HitRegion[];
 }
 
+interface PreparedGroupView {
+  readonly now: Instant;
+  readonly view: GroupView;
+  readonly key: FrameKey;
+}
+
 type ExpandedGroupBody = Exclude<GroupBody, { readonly kind: 'none' }>;
 
 interface MemberSpec {
@@ -236,9 +242,10 @@ export class TranscriptGroupComponent implements DomComponent {
 
   setModel(model: TranscriptGroupModel): void {
     this.model = model;
-    this.syncFrames();
     if (this.element !== undefined) {
       this.syncElement(this.lastWidth);
+    } else {
+      this.syncFrames();
     }
   }
 
@@ -273,11 +280,17 @@ export class TranscriptGroupComponent implements DomComponent {
   }
 
   syncElement(width: number = this.lastWidth): void {
+    if (this.element === undefined) return;
+    const { prepared } = this.evaluateViewAt(width, monotonicNow(), true);
+    this.scheduleFrames(prepared.view, prepared.now);
+    this.applyElementView(prepared);
+  }
+
+  private applyElementView({ now, view, key }: PreparedGroupView): boolean {
     const box = this.element;
-    if (box === undefined) return;
-    const { now, view, key } = this.prepareViewAt(width);
+    if (box === undefined) return false;
     if (this.lastElementKey !== undefined && sameFrameKey(this.lastElementKey, key)) {
-      return;
+      return false;
     }
     this.lastElementKey = key;
 
@@ -289,11 +302,11 @@ export class TranscriptGroupComponent implements DomComponent {
       box.style.userSelect = 'none';
       setBoxChildren(box, [this.titleBox!, this.tailBox!]);
       this.applyTitleLook();
-      return;
+      return true;
     }
 
     const body = bodyOf(this.model, view);
-    if (body.kind === 'none') return;
+    if (body.kind === 'none') return true;
 
     const specs = planGroupMembers(this.model.members, body, this.lastWidth);
     const showLess = this.exceedsViewport(view, specs, this.interaction.viewportRows(), now);
@@ -310,6 +323,7 @@ export class TranscriptGroupComponent implements DomComponent {
       this.tailBox!,
     ]);
     this.applyTitleLook();
+    return true;
   }
 
   private exceedsViewport(
@@ -588,7 +602,9 @@ export class TranscriptGroupComponent implements DomComponent {
   }
 
   render(width: number): string[] {
-    const { now, view, key } = this.prepareViewAt(width);
+    const { prepared } = this.evaluateViewAt(width, monotonicNow(), true);
+    const { now, view, key } = prepared;
+    this.scheduleFrames(view, now);
     const previous = this.frame;
     const sameKey = previous !== undefined && sameFrameKey(previous.key, key);
     const title = sameKey ? previous.title : this.renderTitle(view, width, now);
@@ -837,17 +853,24 @@ export class TranscriptGroupComponent implements DomComponent {
     return slot;
   }
 
-  private prepareViewAt(width: number): {
-    readonly now: ReturnType<typeof monotonicNow>;
-    readonly view: GroupView;
-    readonly key: FrameKey;
-  } {
+  private evaluateViewAt(
+    width: number,
+    now: Instant,
+    commitThinking: boolean,
+    advanceSweep = false,
+  ): { readonly prepared: PreparedGroupView; readonly thinking: ShownThinking | undefined } {
     this.lastWidth = Math.max(1, width);
-    const now = monotonicNow();
     const { view, thinking } = this.paceTail(deriveGroupView(this.model, now), now);
-    this.shownThinking = thinking;
-    if (view.live && this.frameRequest === undefined) this.syncFrames();
-    return { now, view, key: this.frameKey(view, width, now) };
+    if (commitThinking) {
+      this.shownThinking = thinking;
+    }
+    if (advanceSweep) {
+      this.sweep.advance(now, TITLE_INDENT.length + visibleWidth(titleText(view.title)), view.working);
+    }
+    return {
+      prepared: { now, view, key: this.frameKey(view, width, now) },
+      thinking,
+    };
   }
 
   private frameKey(view: GroupView, width: number, now: Instant): FrameKey {
@@ -955,31 +978,40 @@ export class TranscriptGroupComponent implements DomComponent {
 
   private syncFrames(): void {
     const now = monotonicNow();
-    const view = deriveGroupView(this.model, now);
+    this.scheduleFrames(deriveGroupView(this.model, now), now);
+  }
+
+  private scheduleFrames(view: GroupView, now: Instant, continuing = false): void {
     if (this.disposed || (!view.live && this.sweep.intensity === 0)) {
       this.stopFrames();
       return;
     }
     if (this.frameRequest !== undefined) return;
-    this.sweep.start(now, view.working);
+    if (!continuing) {
+      this.sweep.start(now, view.working);
+    }
     this.frameRequest = this.interaction.requestAnimationFrame(this.onFrame);
   }
 
   private readonly onFrame = (time: number): void => {
     this.frameRequest = undefined;
-    const now = instant(time);
-    const { view } = this.paceTail(deriveGroupView(this.model, now), now);
-    this.sweep.advance(now, TITLE_INDENT.length + visibleWidth(titleText(view.title)), view.working);
+    if (this.disposed) return;
     const domConnected = this.element?.isConnected === true;
     const lastKey = domConnected ? this.lastElementKey : this.frame?.key;
     const checkWidth = domConnected
       ? Math.max(1, this.element!.getBoundingClientRect().width || this.lastWidth)
       : (lastKey?.width ?? this.lastWidth);
-    if (lastKey === undefined || !sameFrameKey(lastKey, this.frameKey(view, checkWidth, now))) {
-      if (domConnected) this.syncElement(checkWidth);
+    const { prepared, thinking } = this.evaluateViewAt(checkWidth, instant(time), false, true);
+    if (domConnected) {
+      if (lastKey === undefined || !sameFrameKey(lastKey, prepared.key)) {
+        this.shownThinking = thinking;
+        this.applyElementView(prepared);
+        this.interaction.requestRender();
+      }
+    } else if (lastKey === undefined || !sameFrameKey(lastKey, prepared.key)) {
       this.interaction.requestRender();
     }
-    if (view.live || this.sweep.intensity > 0) this.frameRequest = this.interaction.requestAnimationFrame(this.onFrame);
+    this.scheduleFrames(prepared.view, prepared.now, true);
   };
 
   private stopFrames(): void {
@@ -1069,10 +1101,9 @@ export class TranscriptRowComponent implements DomComponent {
     return box;
   }
 
-  syncElement(): void {
+  syncElement(now: Instant = monotonicNow()): void {
     const box = this.element;
     if (box === undefined) return;
-    const now = monotonicNow();
     const status = rowStatusOf(this.item, this.timeline, now);
     this.lastElementStatus = statusKey(status, now);
 
@@ -1214,7 +1245,11 @@ export class TranscriptRowComponent implements DomComponent {
   }
 
   private syncFrames(): void {
-    if (!this.live(monotonicNow())) {
+    this.scheduleFrames(monotonicNow());
+  }
+
+  private scheduleFrames(now: Instant): void {
+    if (!this.live(now)) {
       this.stopFrames();
       return;
     }
@@ -1223,15 +1258,16 @@ export class TranscriptRowComponent implements DomComponent {
 
   private readonly onFrame = (time: number): void => {
     this.frameRequest = undefined;
+    if (this.disposed) return;
     const now = instant(time);
     const nextStatus = statusKey(rowStatusOf(this.item, this.timeline, now), now);
     const domConnected = this.element?.isConnected === true;
     const previousStatus = domConnected ? this.lastElementStatus : this.frame?.status;
     if (previousStatus !== undefined && previousStatus !== nextStatus) {
-      if (domConnected) this.syncElement();
+      if (domConnected) this.syncElement(now);
       this.interaction.requestRender();
     }
-    if (this.live(now)) this.frameRequest = this.interaction.requestAnimationFrame(this.onFrame);
+    this.scheduleFrames(now);
   };
 
   private stopFrames(): void {
