@@ -392,6 +392,99 @@ describe("TuiDomScreen mounted element trees", () => {
 		assert.deepStrictEqual(tui.cell(7, 0), { ...tui.cell(7, 0), chars: "n", fgMode: 1, fg: 1 });
 		tui.stop();
 	});
+
+	it("gives a legacy stack the rows of the element tree in it, when the tree takes more rows than its component renders", async () => {
+		const mounted = new Mounted("rendered");
+		mounted.box.append(new TextCanvas("first", "second", "last"));
+		const tui = new TestTui(10, 5);
+		await tui.start();
+		tui.host.setLayoutRoot(new VStack([{ component: new Text("top", 0, 0), basis: 0, grow: 1 }, new VStack([mounted])]));
+		assert.deepStrictEqual(await tui.draw(), ["top", "", "first", "second", "last"]);
+		tui.stop();
+	});
+
+	it("gives a legacy box or row the rows of the element tree in it, when they are more than its component renders", async () => {
+		const tree = () => {
+			const mounted = new Mounted("rendered");
+			mounted.box.append(new TextCanvas("first", "second", "last"));
+			return mounted;
+		};
+		const box = new LegacyBox({ padding: { left: 1 } });
+		box.addChild(tree());
+		const row = new HStack([
+			{ component: new Text("|", 0, 0), basis: 1, shrink: 0 },
+			{ component: tree(), basis: 0, grow: 1 },
+		]);
+		const tui = new TestTui(10, 5);
+		await tui.start();
+		const screens: string[][] = [];
+		for (const container of [box, row]) {
+			tui.host.setLayoutRoot(new VStack([{ component: new Text("top", 0, 0), basis: 0, grow: 1 }, container]));
+			screens.push(await tui.draw());
+		}
+		assert.deepStrictEqual(screens, [
+			["top", "", " first", " second", " last"],
+			["top", "", "|first", " second", " last"],
+		]);
+		tui.stop();
+	});
+
+	it("scrolls a capped legacy scroll view through all the rows of the element tree in a stack in it", async () => {
+		const mounted = new Mounted("rendered");
+		mounted.box.append(new TextCanvas("first", "second", "last"));
+		const view = new ScrollView(new VStack([mounted]), { scrollbar: "hidden" });
+		const tui = new TestTui(10, 3);
+		await tui.start();
+		tui.host.setLayoutRoot(
+			new VStack([{ component: new Text("top", 0, 0), basis: 0, grow: 1 }, { component: view, maxSize: 2 }]),
+		);
+		assert.deepStrictEqual(await tui.draw(), ["top", "first", "second"]);
+		view.scrollBy(1);
+		assert.deepStrictEqual(await tui.draw(), ["top", "second", "last"]);
+		tui.stop();
+	});
+
+	it("keeps a capped body whole under an element tree that takes more rows than its component renders", async () => {
+		const head = new Mounted("head");
+		head.box.append(new TextCanvas("head 1", "head 2"));
+		const panel = new VStack([
+			{ component: head, shrink: 0 },
+			{
+				component: new ScrollView(new Lines("body 1", "body 2", "body 3"), { scrollbar: "hidden" }),
+				shrink: 1,
+				minSize: 0,
+				maxSize: 2,
+			},
+			{ component: new Text("foot", 0, 0), shrink: 0 },
+		]);
+		const tui = new TestTui(10, 7);
+		await tui.start();
+		tui.host.setLayoutRoot(new VStack([{ component: new Text("top", 0, 0), basis: 0, grow: 1 }, panel]));
+		assert.deepStrictEqual(await tui.draw(), ["top", "", "head 1", "head 2", "body 1", "body 2", "foot"]);
+		tui.stop();
+	});
+
+	it("measures a legacy stack with no element tree in it by its lines, its capped body included, beside a tree", async () => {
+		const footer = new Mounted("footer");
+		footer.box.append(new TextCanvas("footer"));
+		const panel = new VStack([
+			{ component: new Text("head", 0, 0), shrink: 0 },
+			{
+				component: new ScrollView(new Lines("body 1", "body 2", "body 3"), { scrollbar: "hidden" }),
+				shrink: 1,
+				minSize: 0,
+				maxSize: 2,
+			},
+			{ component: new Text("foot", 0, 0), shrink: 0 },
+		]);
+		const tui = new TestTui(10, 7);
+		await tui.start();
+		tui.host.setLayoutRoot(
+			new VStack([{ component: new Text("top", 0, 0), basis: 0, grow: 1 }, new VStack([panel, footer])]),
+		);
+		assert.deepStrictEqual(await tui.draw(), ["top", "", "head", "body 1", "body 2", "foot", "footer"]);
+		tui.stop();
+	});
 });
 
 describe("TuiDomScreen scroll content lines", () => {

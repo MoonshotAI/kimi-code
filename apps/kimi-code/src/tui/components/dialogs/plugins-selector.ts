@@ -186,7 +186,6 @@ export class PluginRemoveConfirmComponent extends ChoicePickerComponent {
     super({
       title: `Remove ${opts.displayName} (${opts.id})?`,
       hint: '↑↓ navigate · Enter/Space select · ←/Esc cancel',
-      formatHint: mutedHintLine,
       options: [
         {
           value: REMOVE_CONFIRM_CANCEL,
@@ -247,7 +246,6 @@ export class PluginInstallTrustConfirmComponent extends ChoicePickerComponent {
         ? `Install plugin ${opts.label}?`
         : `Install third-party plugin ${opts.label}?`,
       hint: '↑↓ navigate · Enter/Space select · ←/Esc cancel',
-      formatHint: mutedHintLine,
       notice,
       noticeTone: 'warning',
       options: [
@@ -280,7 +278,6 @@ export class PluginStopProcessesConfirmComponent extends ChoicePickerComponent {
     super({
       title: `Stop running processes for ${opts.label}?`,
       hint: '↑↓ navigate · Enter select · Esc cancel',
-      formatHint: mutedHintLine,
       notice:
         'Continuing will stop the running plugin processes and interrupt any computer operations in progress.',
       noticeTone: 'warning',
