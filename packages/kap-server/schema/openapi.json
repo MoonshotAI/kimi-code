@@ -13519,7 +13519,7 @@
         ]
       },
       "post": {
-        "description": "Install a custom plugin or a marketplace entry at an expected version. Custom `source` installs fail with `40947` (details name the installed plugin) when a plugin with the same ID is already installed, unless `overwrite` is true.",
+        "description": "Install a custom plugin or a marketplace entry at an expected version. Installs fail with `40947` (details name the installed and incoming plugins) when they would replace an existing plugin — any same-ID plugin for custom `source` installs, or a same-ID custom plugin for marketplace installs — unless `overwrite` is true. Updating or reinstalling a marketplace plugin from the marketplace never conflicts.",
         "operationId": "installPlugin",
         "requestBody": {
           "content": {
@@ -13556,6 +13556,9 @@
                       "marketplace_id": {
                         "minLength": 1,
                         "type": "string"
+                      },
+                      "overwrite": {
+                        "type": "boolean"
                       }
                     },
                     "required": [

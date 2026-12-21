@@ -208,6 +208,7 @@ export class PluginService extends Service implements IPluginService {
                 migrateFrom: input.migrateFrom,
                 requiredSkill: resolvedInstall?.requiredSkill,
                 fetchImpl: resolved.fetchImpl,
+                ...(input.rejectIfInstalled === true ? { onConflict: 'reject-custom' as const } : {}),
               });
             })();
       const info = this.manager.info(record.id);

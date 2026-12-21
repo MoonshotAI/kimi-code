@@ -65,7 +65,7 @@ export interface PluginInstallOptions {
   readonly migrateFrom?: string;
   readonly requiredSkill?: string;
   readonly fetchImpl?: typeof fetch;
-  readonly onConflict?: 'replace' | 'reject';
+  readonly onConflict?: 'replace' | 'reject' | 'reject-custom';
 }
 
 export interface PluginInspectionOptions {
@@ -344,7 +344,13 @@ export class PluginManager {
       }
       this.assertMutablePlugin(id);
       const existing = this.userRecords.get(id);
-      if (existing !== undefined && options.onConflict === 'reject') {
+      const rejectConflict =
+        options.onConflict === 'reject' ||
+        (options.onConflict === 'reject-custom' &&
+          existing !== undefined &&
+          (existing.origin === 'custom' ||
+            (existing.origin === 'unknown' && existing.source === 'local-path')));
+      if (existing !== undefined && rejectConflict) {
         throw new Error2(
           PluginErrors.codes.PLUGIN_ALREADY_INSTALLED,
           `Plugin "${id}" is already installed`,

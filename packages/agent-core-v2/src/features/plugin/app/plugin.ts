@@ -28,6 +28,7 @@ export type InstallPluginInput =
       readonly expectedSha256?: string;
       readonly marketplaceSource?: string;
       readonly migrateFrom?: string;
+      readonly rejectIfInstalled?: boolean;
     };
 
 export interface SetPluginEnabledInput {

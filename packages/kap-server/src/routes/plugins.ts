@@ -414,7 +414,7 @@ export function registerPluginsRoutes(
         [ErrorCode.PLUGIN_ALREADY_INSTALLED]: { detailsSchema: pluginAlreadyInstalledDetailsSchema },
       },
       description:
-        'Install a custom plugin or a marketplace entry at an expected version. Custom `source` installs fail with `40947` (details name the installed plugin) when a plugin with the same ID is already installed, unless `overwrite` is true.',
+        'Install a custom plugin or a marketplace entry at an expected version. Installs fail with `40947` (details name the installed and incoming plugins) when they would replace an existing plugin — any same-ID plugin for custom `source` installs, or a same-ID custom plugin for marketplace installs — unless `overwrite` is true. Updating or reinstalling a marketplace plugin from the marketplace never conflicts.',
       tags: ['plugins'],
       operationId: 'installPlugin',
     },
@@ -427,6 +427,7 @@ export function registerPluginsRoutes(
                 marketplaceId: req.body.marketplace_id,
                 expectedVersion: req.body.expected_version,
                 expectedSha256: req.body.expected_sha256,
+                rejectIfInstalled: req.body.overwrite !== true,
               };
         const plugin = await core.accessor.get(IPluginService).installPlugin(input);
         reply.send(okEnvelope(toPluginSummaryWire(plugin), req.id));

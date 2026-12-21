@@ -109,6 +109,7 @@ export const installPluginRequestSchema = z.union([
       marketplace_id: z.string().min(1),
       expected_version: z.string().min(1).optional(),
       expected_sha256: pluginArchiveSha256Schema,
+      overwrite: z.boolean().optional(),
     })
     .strict(),
 ]);
