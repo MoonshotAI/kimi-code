@@ -51,6 +51,23 @@ function createHost(mode: TuiMode, tuiDom: boolean): ActiveTuiRenderer {
 }
 
 describe('createInteractiveTui', () => {
+  it.each([false, true])('recovers focus only for a delivered right-click paste (DOM: %s)', async (tuiDom) => {
+    const host = createHost('fullscreen', tuiDom);
+    const paste = hostOptions.get(host)?.onRightClickPaste;
+    const editor = { render: () => [], invalidate: () => {}, handleInput: vi.fn() };
+    host.setFocus(editor);
+    const recover = vi.fn();
+    host.recoverTerminalFocus = recover;
+    paste?.();
+    host.setFocus(null);
+    await Promise.resolve();
+    expect(recover).not.toHaveBeenCalled();
+    host.setFocus(editor);
+    paste?.();
+    await vi.waitFor(() => expect(editor.handleInput).toHaveBeenCalledExactlyOnceWith('\u001B[200~pasted\u001B[201~'));
+    expect(recover).toHaveBeenCalledOnce();
+  });
+
   it.each([false, true])('creates the main screen for regular mode when tuiDom is %s', (tuiDom) => {
     expect(createHost('regular', tuiDom)).toBeInstanceOf(TuiMainScreen);
   });

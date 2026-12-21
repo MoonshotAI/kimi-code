@@ -258,52 +258,6 @@ describe('TuiRendererSession', () => {
     expect(events).toEqual([]);
   });
 
-  it('migrates input observers across mode switches and removes them cleanly', async () => {
-    const vt = new VirtualTerminal(80, 24);
-    const session = new TuiRendererSession({
-      terminal: vt,
-      initialMode: 'regular',
-      copyOnSelect: true,
-    });
-    onTestFinished(() => {
-      session.ui.stop();
-    });
-
-    const events: string[] = [];
-    const dispose = session.ui.addInputObserver((data) => {
-      events.push(data);
-    });
-    session.ui.start();
-    await vt.waitForRender();
-    vt.sendInput('a');
-    expect(events).toEqual(['a']);
-
-    expect(
-      session.switchMode('fullscreen', {
-        copyOnSelect: true,
-        onBeforeStart: () => {},
-      }),
-    ).toEqual({ status: 'switched', from: 'regular', to: 'fullscreen' });
-    await vt.waitForRender();
-    vt.sendInput('b');
-    expect(events).toEqual(['a', 'b']);
-
-    events.length = 0;
-    dispose();
-    vt.sendInput('c');
-    expect(events).toEqual([]);
-
-    const second = (data: string) => {
-      events.push(data);
-    };
-    session.ui.addInputObserver(second);
-    vt.sendInput('d');
-    expect(events).toEqual(['d']);
-    session.ui.removeInputObserver(second);
-    vt.sendInput('e');
-    expect(events).toEqual(['d']);
-  });
-
   it('migrates nonCapturing overlays without blocking and blocks on capturing or search overlays', async () => {
     const vt = new VirtualTerminal(80, 24);
     const session = new TuiRendererSession({

@@ -362,31 +362,21 @@ describe('KimiTUI signal handlers', () => {
         inputListeners.push(listener);
         return () => {};
       });
-      const disposeFocusTracking = vi.fn();
-      (tui as unknown as {
-        terminalFocusTracking?: { dispose(): void; reassert(): void };
-      }).terminalFocusTracking = { dispose: disposeFocusTracking, reassert: vi.fn() };
-      let finishRefresh: () => void = () => {};
-      (tui as unknown as { backgroundRefreshPromise?: Promise<void> }).backgroundRefreshPromise =
-        new Promise<void>((resolve) => {
-          finishRefresh = resolve;
-        });
       let countsAtExit: ReturnType<typeof listenerCounts> | undefined;
       tui.onExit = vi.fn(async () => {
         countsAtExit = listenerCounts();
       });
       const stopping = tui.stop();
+      await vi.waitFor(() => {
+        expect(closeHarness).toHaveBeenCalledOnce();
+      });
 
       inputListeners.at(-1)?.('\u0003');
 
       expect(tui.onExit).toHaveBeenCalledWith(130);
       expect(countsAtExit).toEqual(before);
-      expect(disposeFocusTracking).toHaveBeenCalledOnce();
-      expect(closeHarness).not.toHaveBeenCalled();
-      finishRefresh();
       finishClose();
       await stopping;
-      expect(disposeFocusTracking).toHaveBeenCalledOnce();
     });
 
     it('drops its handlers once stop() finishes', async () => {
@@ -396,7 +386,6 @@ describe('KimiTUI signal handlers', () => {
 
       expect(listenerCounts()).toEqual(before);
     });
-
   });
 
   it('SIGTERM stops without asking about the Kimi worktree it runs in', async () => {
@@ -427,19 +416,12 @@ describe('KimiTUI signal handlers', () => {
     driver.unregisterSignalHandlers();
   });
 
-  it('emergencyTerminalExit accepts a custom exit code and restores focus reporting', () => {
-    const writeSpy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
-    try {
-      const { driver } = makeDriver();
-      (driver as unknown as { emergencyTerminalExit(code?: number): never }).emergencyTerminalExit(
-        143,
-      );
-      expect(exitSpy).toHaveBeenCalledWith(143);
-      const output = writeSpy.mock.calls.map(([chunk]) => String(chunk)).join('');
-      expect(output).toContain('\u001B[?1004l');
-    } finally {
-      writeSpy.mockRestore();
-    }
+  it('emergencyTerminalExit accepts a custom exit code', () => {
+    const { driver } = makeDriver();
+    (driver as unknown as { emergencyTerminalExit(code?: number): never }).emergencyTerminalExit(
+      143,
+    );
+    expect(exitSpy).toHaveBeenCalledWith(143);
   });
 
   it('stdout EIO error triggers emergency exit; ENOENT does not', () => {
@@ -593,55 +575,6 @@ describe('KimiTUI signal handlers', () => {
     captured.restore();
     driver.unregisterSignalHandlers();
   });
-
-  it('reasserts terminal focus reporting on SIGCONT only while tracking is active and resumable', () => {
-    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
-    const { driver, tui } = makeDriver();
-    const captured = captureHandlers(driver);
-    const sigcont = captured.signalHandlers.get('SIGCONT');
-    expect(sigcont).toBeDefined();
-    expect(() => sigcont?.()).not.toThrow();
-
-    const reassert = vi.fn();
-    (tui as unknown as {
-      terminalFocusTracking?: { dispose(): void; reassert(): void };
-    }).terminalFocusTracking = { dispose: vi.fn(), reassert };
-
-    sigcont?.();
-    expect(reassert).toHaveBeenCalledTimes(1);
-    tui.setExternalEditorRunning(true);
-    sigcont?.();
-    expect(reassert).toHaveBeenCalledTimes(1);
-    tui.setExternalEditorRunning(false);
-    expect(reassert).toHaveBeenCalledTimes(2);
-    sigcont?.();
-    expect(reassert).toHaveBeenCalledTimes(3);
-
-    captured.restore();
-    driver.unregisterSignalHandlers();
-  });
-
-  it.each([['regular', 1], ['fullscreen', 0]] as const)(
-    'reasserts focus reporting after the external editor returns only in %s mode',
-    (mode, expected) => {
-      const input = makeStartupInput();
-      const tui = new KimiTUI(makeHarness() as never, {
-        ...input,
-        tuiConfig: { ...input.tuiConfig, tuiMode: mode },
-      });
-      const reassert = vi.fn();
-      const dispose = vi.fn();
-      (tui as unknown as {
-        terminalFocusTracking?: { dispose(): void; reassert(): void };
-      }).terminalFocusTracking = { dispose, reassert };
-
-      tui.setExternalEditorRunning(false);
-      expect(reassert).not.toHaveBeenCalled();
-      tui.setExternalEditorRunning(true);
-      tui.setExternalEditorRunning(false);
-      expect(reassert).toHaveBeenCalledTimes(expected);
-    },
-  );
 
   it('clears OSC 7577 on normal stop(), preserves it on SIGTERM and SIGHUP, and force-clears on second Ctrl+C', async () => {
     Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });

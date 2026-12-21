@@ -1557,105 +1557,13 @@ describe('fullscreen layout', () => {
     expect(panel.filter((row) => /^─{20,}$/.test(row))).toHaveLength(2);
   });
 
-  it('restores the editor and processes input once when FocusIn is lost', async () => {
-    const { state, vt } = await mountFullscreen();
-    const onFocusIn = vi.fn();
-    const tracking = installTerminalFocusTracking(state, onFocusIn);
-    onTestFinished(() => {
-      tracking.dispose();
-      state.ui.stop();
-    });
-    const submit = vi.fn();
-    state.editor.onSubmit = submit;
-    state.editor.setText('draft');
-    await vt.waitForRender();
-    const cursorCell = (text: string) => {
-      const rows = vt.getViewport();
-      const y = rows.findIndex((line) => line.includes(text));
-      expect(y).toBeGreaterThanOrEqual(0);
-      return { x: rows[y]!.indexOf(text) + text.length, y };
-    };
-
-    vt.sendInput(TERMINAL_FOCUS_OUT);
-    await vt.waitForRender();
-    expect(state.terminalState.focused).toBe(false);
-    expect(state.editor.terminalFocused).toBe(false);
-    const unfocusedCell = cursorCell('draft');
-    expect(vt.getCell(unfocusedCell.x, unfocusedCell.y).inverse).toBe(false);
-
-    vt.sendInput('x');
-    await vt.waitForRender();
-    expect(state.editor.getText()).toBe('draftx');
-    expect(state.terminalState.focused).toBe(true);
-    expect(state.editor.terminalFocused).toBe(true);
-    expect(onFocusIn).toHaveBeenCalledOnce();
-    const focusedCell = cursorCell('draftx');
-    expect(vt.getCell(focusedCell.x, focusedCell.y).inverse).toBe(true);
-
-    vt.sendInput('y');
-    await vt.waitForRender();
-    expect(state.editor.getText()).toBe('draftxy');
-    expect(onFocusIn).toHaveBeenCalledOnce();
-
-    vt.sendInput(TERMINAL_FOCUS_OUT);
-    vt.sendInput('\u001B[200~past\u001B[201~');
-    await vt.waitForRender();
-    expect(state.editor.getText()).toBe('draftxypast');
-    expect(state.terminalState.focused).toBe(true);
-
-    vt.sendInput(TERMINAL_FOCUS_OUT);
-    vt.sendInput('\r');
-    await vt.waitForRender();
-    expect(submit).toHaveBeenCalledExactlyOnceWith('draftxypast');
-    expect(state.terminalState.focused).toBe(true);
-    expect(onFocusIn).toHaveBeenCalledTimes(3);
-  });
-
-  it('heals before viewport keys are consumed and ignores non-keyboard input', async () => {
-    const { state, vt } = await mountFullscreen();
-    const onFocusIn = vi.fn();
-    const tracking = installTerminalFocusTracking(state, onFocusIn);
-    onTestFinished(() => {
-      tracking.dispose();
-      state.ui.stop();
-    });
-    state.transcriptContainer.addChild(
-      new Text(Array.from({ length: 80 }, (_, index) => `line ${index + 1}`).join('\n'), 0, 0),
-    );
-    state.ui.requestRender();
-    await vt.waitForRender();
-    const viewport = state.ui as unknown as { viewportTop: number };
-    const before = viewport.viewportTop;
-
-    vt.sendInput(TERMINAL_FOCUS_OUT);
-    vt.sendInput('\u001B[5~');
-    await vt.waitForRender();
-    expect(state.terminalState.focused).toBe(true);
-    expect(state.editor.terminalFocused).toBe(true);
-    expect(viewport.viewportTop).toBeLessThan(before);
-
-    vt.sendInput(TERMINAL_FOCUS_OUT);
-    for (const input of ['\u001B[<0;5;3M', '\u001B]11;rgb:0/0/0\u0007', '\u001B[', '\u001B[97;1:3u']) {
-      vt.sendInput(input);
-    }
-    await vt.waitForRender();
-    expect(state.terminalState.focused).toBe(false);
-    expect(state.editor.terminalFocused).toBe(false);
-    expect(onFocusIn).toHaveBeenCalledOnce();
-
-    vt.sendInput(TERMINAL_FOCUS_IN);
-    await vt.waitForRender();
-    expect(state.terminalState.focused).toBe(true);
-    expect(onFocusIn).toHaveBeenCalledTimes(2);
-  });
-
   it('does not let a terminal-refocus click change or submit a ChoicePicker', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(10_000);
     const { state, vt } = await mountFullscreen(24);
-    const focusTracking = installTerminalFocusTracking(state);
+    const disposeFocusTracking = installTerminalFocusTracking(state);
     onTestFinished(() => {
-      focusTracking.dispose();
+      disposeFocusTracking();
       state.ui.stop();
       vi.useRealTimers();
     });
@@ -2137,23 +2045,104 @@ describe('runtime TUI mode switching', () => {
     expect((tui.state.ui as TuiAltScreen).hasActiveSelection()).toBe(false);
   });
 
+  it.each(['regular', 'fullscreen'] as const)('recovers a missed FocusIn on the first key in %s mode', async (mode) => {
+    const { tui, vt } = mountKimiTui(mode);
+    const { state } = tui;
+    const onFocusIn = vi.fn();
+    const dispose = installTerminalFocusTracking(state, onFocusIn);
+    onTestFinished(dispose);
+    const writes = vi.spyOn(vt, 'write');
+    onTestFinished(() => writes.mockRestore());
+    const enables = () => writes.mock.calls.filter(([data]) => data === ENABLE_TERMINAL_FOCUS_REPORTING);
+    state.editor.setText('draft');
+    vt.sendInput(TERMINAL_FOCUS_OUT);
+    await vt.waitForRender();
+    const cursorVisible = (text: string) => {
+      const rows = vt.getViewport();
+      const y = rows.findIndex((line) => line.includes(text));
+      expect(y).toBeGreaterThanOrEqual(0);
+      return vt.getCell(rows[y]!.indexOf(text) + text.length, y).inverse;
+    };
+    expect(cursorVisible('draft')).toBe(false);
+    vt.sendInput('x');
+    await vt.waitForRender();
+    expect(state.editor.getText()).toBe('draftx');
+    expect(cursorVisible('draftx')).toBe(true);
+    expect(state.terminalState.focused).toBe(true);
+    expect(state.editor.terminalFocused).toBe(true);
+    vt.sendInput('y');
+    vt.sendInput(TERMINAL_FOCUS_IN);
+    expect(state.editor.getText()).toBe('draftxy');
+    expect(onFocusIn).toHaveBeenCalledOnce();
+    expect(enables()).toHaveLength(1);
+    vt.sendInput(TERMINAL_FOCUS_OUT);
+    vt.sendInput('\u001B[200~paste\u001B[201~');
+    expect(state.editor.getText()).toBe('draftxypaste');
+    expect(enables()).toHaveLength(2);
+    vt.sendInput(TERMINAL_FOCUS_OUT);
+    const submit = vi.fn();
+    state.editor.onSubmit = submit;
+    vt.sendInput('\r');
+    expect(submit).toHaveBeenCalledExactlyOnceWith('draftxypaste');
+    expect(onFocusIn).toHaveBeenCalledTimes(3);
+    expect(enables()).toHaveLength(3);
+  });
+
+  it('recovers before Page Up scrolls a newly switched viewport', async () => {
+    const { tui, vt } = mountKimiTui('regular');
+    const onFocusIn = vi.fn();
+    const dispose = installTerminalFocusTracking(tui.state, onFocusIn);
+    onTestFinished(dispose);
+    tui.state.transcriptContainer.addChild(new Text('line\n'.repeat(80), 0, 0));
+    vt.sendInput(TERMINAL_FOCUS_OUT);
+    expect(tui.switchTuiMode('fullscreen').status).toBe('switched');
+    await vt.waitForRender();
+    const viewport = tui.state.ui as TuiAltScreen;
+    const before = viewport.viewportTop;
+    vt.sendInput('\u001B[5~');
+    await vt.waitForRender();
+    expect(viewport.viewportTop).toBeLessThan(before);
+    expect(tui.state.terminalState.focused).toBe(true);
+    expect(onFocusIn).toHaveBeenCalledOnce();
+  });
+
+  it('keeps terminal replies and key releases from restoring focus but accepts a standalone Esc', () => {
+    const { tui, vt } = mountKimiTui('regular');
+    const onFocusIn = vi.fn();
+    const dispose = installTerminalFocusTracking(tui.state, onFocusIn);
+    const escape = vi.fn();
+    tui.state.editor.onEscape = escape;
+    vt.sendInput(TERMINAL_FOCUS_OUT);
+    for (const data of ['\u001B[1;2R', '\u001B[?1;2c', '\u001B[<0;5;3M', '\u001B]11;rgb:0/0/0\u0007', '\u001B[', '\u001B[97;1:3u']) {
+      vt.sendInput(data);
+      expect(tui.state.terminalState.focused, JSON.stringify(data)).toBe(false);
+    }
+    vt.sendInput('\u001B');
+    expect(escape).toHaveBeenCalledOnce();
+    expect(onFocusIn).toHaveBeenCalledOnce();
+    vt.sendInput(TERMINAL_FOCUS_OUT);
+    dispose();
+    vt.sendInput('x');
+    expect(onFocusIn).toHaveBeenCalledOnce();
+  });
+
   it('re-enables DECSET 1004 after fullscreen -> regular while preserving listener order (ClipboardImageHint before TerminalFocus)', async () => {
     const { tui, vt } = mountKimiTui('fullscreen');
     const internal = tui as unknown as {
-      terminalFocusTracking: { dispose(): void; reassert(): void } | undefined;
+      terminalFocusTrackingDispose: (() => void) | undefined;
     };
     const focusOrder: string[] = [];
     const disposeHintProbe = tui.state.ui.addInputListener((data) => {
       if (data === TERMINAL_FOCUS_IN) focusOrder.push('clipboard-hint');
       return undefined;
     });
-    const focusTracking = installTerminalFocusTracking(tui.state, () => {
+    const disposeFocus = installTerminalFocusTracking(tui.state, () => {
       focusOrder.push('terminal-focus');
     });
-    internal.terminalFocusTracking = focusTracking;
+    internal.terminalFocusTrackingDispose = disposeFocus;
     onTestFinished(() => {
       disposeHintProbe();
-      focusTracking.dispose();
+      disposeFocus();
     });
     await vt.waitForRender();
 
@@ -2181,64 +2170,6 @@ describe('runtime TUI mode switching', () => {
     vt.sendInput(TERMINAL_FOCUS_IN);
     expect(tui.state.terminalState.focused).toBe(true);
     expect(focusOrder).toEqual(['clipboard-hint', 'terminal-focus']);
-  });
-
-  it('recovers focus and processes keyboard input once in regular mode', async () => {
-    const { tui, vt } = mountKimiTui('regular');
-    const writes: string[] = [];
-    const originalWrite = vt.write.bind(vt);
-    const writeSpy = vi.spyOn(vt, 'write').mockImplementation((data: string) => {
-      writes.push(data);
-      originalWrite(data);
-    });
-    const onFocusIn = vi.fn();
-    const tracking = installTerminalFocusTracking(tui.state, onFocusIn);
-    onTestFinished(() => {
-      tracking.dispose();
-      writeSpy.mockRestore();
-    });
-    const submit = vi.fn();
-    tui.state.editor.onSubmit = submit;
-    tui.state.editor.setText('draft');
-    await vt.waitForRender();
-    const cursorCell = (text: string) => {
-      const rows = vt.getViewport();
-      const y = rows.findIndex((line) => line.includes(text));
-      expect(y).toBeGreaterThanOrEqual(0);
-      return { x: rows[y]!.indexOf(text) + text.length, y };
-    };
-    const focusWrites = () =>
-      writes.filter((chunk) => chunk === ENABLE_TERMINAL_FOCUS_REPORTING).length;
-
-    vt.sendInput(TERMINAL_FOCUS_OUT);
-    await vt.waitForRender();
-    const unfocusedCell = cursorCell('draft');
-    expect(vt.getCell(unfocusedCell.x, unfocusedCell.y).inverse).toBe(false);
-
-    vt.sendInput('x');
-    await vt.waitForRender();
-    expect(tui.state.editor.getText()).toBe('draftx');
-    expect(tui.state.terminalState.focused).toBe(true);
-    expect(tui.state.editor.terminalFocused).toBe(true);
-    expect(onFocusIn).toHaveBeenCalledOnce();
-    expect(focusWrites()).toBe(2);
-    const focusedCell = cursorCell('draftx');
-    expect(vt.getCell(focusedCell.x, focusedCell.y).inverse).toBe(true);
-
-    vt.sendInput(TERMINAL_FOCUS_OUT);
-    vt.sendInput('\u001B[200~past\u001B[201~');
-    await vt.waitForRender();
-    expect(tui.state.editor.getText()).toBe('draftxpast');
-    expect(tui.state.terminalState.focused).toBe(true);
-    expect(focusWrites()).toBe(3);
-
-    vt.sendInput(TERMINAL_FOCUS_OUT);
-    vt.sendInput('\r');
-    await vt.waitForRender();
-    expect(submit).toHaveBeenCalledExactlyOnceWith('draftxpast');
-    expect(tui.state.terminalState.focused).toBe(true);
-    expect(onFocusIn).toHaveBeenCalledTimes(3);
-    expect(focusWrites()).toBe(4);
   });
 
   it('restores active OSC 9;4 terminal progress after switching mode while busy', async () => {

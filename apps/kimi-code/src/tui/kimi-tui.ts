@@ -158,7 +158,7 @@ import {
   DOCK_QUESTION_ROWS,
   DOCK_SESSION_PICKER_ROWS,
 } from './constant/rendering';
-import { MAX_TERMINAL_TITLE_LENGTH } from './constant/terminal';
+import { ENABLE_TERMINAL_FOCUS_REPORTING, MAX_TERMINAL_TITLE_LENGTH } from './constant/terminal';
 import { AuthFlowController } from './controllers/auth-flow';
 import { BtwPanelController } from './controllers/btw-panel';
 import { ClipboardImageHintController } from './controllers/clipboard-image-hint';
@@ -263,7 +263,7 @@ import { formatStepRetryDetail, formatStepRetryLabel } from './utils/step-retry'
 import { formatBashOutputForDisplay } from './utils/shell-output';
 import { hasUnavailableSessionModel, lazyModelSelection } from './utils/model-switch';
 import { combineStartupNotice, isOAuthLoginRequiredError } from './utils/startup';
-import { installTerminalFocusTracking, type TerminalFocusTracking } from './utils/terminal-focus';
+import { installTerminalFocusTracking } from './utils/terminal-focus';
 import { notifyTerminalOnce } from './utils/terminal-notification';
 import { installTerminalThemeTracking } from './utils/terminal-theme';
 import { detectTmuxKeyboardWarning } from './utils/tmux-keyboard';
@@ -467,7 +467,7 @@ export class KimiTUI {
   lastCompactionTrigger: CompactionStartedEvent['trigger'] | undefined;
   autoCompactionSerial = 0;
   completedCompactionSerial = 0;
-  private terminalFocusTracking: TerminalFocusTracking | undefined;
+  private terminalFocusTrackingDispose: (() => void) | undefined;
   private terminalThemeTrackingDispose: (() => void) | undefined;
   private clipboardImageHintController: ClipboardImageHintController | undefined;
   private uninstallRainbowDance: () => void;
@@ -1061,9 +1061,9 @@ export class KimiTUI {
     this.state.ui.start();
     this.programStatus.refresh();
     this.startClipboardImageHintController();
-    this.terminalFocusTracking = installTerminalFocusTracking(this.state, () => {
+    this.terminalFocusTrackingDispose = installTerminalFocusTracking(this.state, () => {
       this.programStatus.acknowledgeResults();
-      this.clipboardImageHintController?.onTerminalFocusIn();
+      this.clipboardImageHintController?.recoverTerminalFocus();
     });
     this.refreshTerminalThemeTracking();
   }
@@ -1523,7 +1523,6 @@ export class KimiTUI {
   private forceExitDuringShutdown(): void {
     this.state.footer.setTransientHint(null);
     this.programResume.clearForExit({ force: true });
-    this.disposeTerminalTracking();
     try {
       this.stopUiForExit();
     } catch {
@@ -1577,7 +1576,6 @@ export class KimiTUI {
       const sigcontHandler = (): void => {
         if (!this.state.externalEditorRunning && !this.isShuttingDown) {
           this.programResume.republish();
-          this.terminalFocusTracking?.reassert();
         }
       };
       process.prependListener('SIGCONT', sigcontHandler);
@@ -1618,8 +1616,8 @@ export class KimiTUI {
     this.stopTerminalThemeTracking();
     this.clipboardImageHintController?.stop();
     this.clipboardImageHintController = undefined;
-    this.terminalFocusTracking?.dispose();
-    this.terminalFocusTracking = undefined;
+    this.terminalFocusTrackingDispose?.();
+    this.terminalFocusTrackingDispose = undefined;
   }
 
   switchTuiMode(mode: TuiMode): TuiModeSwitchResult {
@@ -1650,7 +1648,9 @@ export class KimiTUI {
       },
     });
     if (result.status === 'switched') {
-      if (result.from === 'fullscreen') this.terminalFocusTracking?.reassert();
+      if (result.from === 'fullscreen' && this.terminalFocusTrackingDispose !== undefined) {
+        this.state.ui.terminal.write(ENABLE_TERMINAL_FOCUS_REPORTING);
+      }
       this.setupAutocomplete();
       this.state.terminalState.progressActive = false;
       this.updateActivityPane();
@@ -3251,10 +3251,7 @@ export class KimiTUI {
   setExternalEditorRunning(running: boolean): void {
     const wasRunning = this.state.externalEditorRunning;
     this.state.externalEditorRunning = running;
-    if (wasRunning && !running) {
-      this.programResume.republish();
-      if (this.state.ui.mode === 'regular') this.terminalFocusTracking?.reassert();
-    }
+    if (wasRunning && !running) this.programResume.republish();
     if (!running) {
       this.modelMigration.retry();
       this.tuiModePrompt.retry();

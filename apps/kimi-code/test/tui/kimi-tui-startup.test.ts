@@ -119,7 +119,7 @@ interface MigrateExitDriver extends StartupDriver {
   onExit?: (code?: number) => Promise<void>;
   runMigrationScreen(plan: unknown): Promise<unknown>;
   initMainTui(): Promise<boolean>;
-  terminalFocusTracking?: { dispose(): void; reassert(): void };
+  terminalFocusTrackingDispose?: () => void;
 }
 
 const MIGRATION_PLAN: MigrationPlan = {
@@ -473,7 +473,7 @@ describe('KimiTUI startup', () => {
     ).mockResolvedValue(true);
     const stop = vi.spyOn(driver.state.ui, 'stop').mockImplementation(() => {});
     const dispose = vi.fn();
-    driver.terminalFocusTracking = { dispose, reassert: vi.fn() };
+    driver.terminalFocusTrackingDispose = dispose;
 
     await expect(driver.start()).rejects.toThrow('invalid workspace directories');
 
@@ -4419,7 +4419,7 @@ describe('KimiTUI startup', () => {
 
     await driver.start();
 
-    expect(driver.terminalFocusTracking).toBeUndefined();
+    expect(driver.terminalFocusTrackingDispose).toBeUndefined();
     expect(onExit).toHaveBeenCalledWith(0);
   });
 
@@ -4463,7 +4463,7 @@ describe('KimiTUI startup', () => {
 
     await expect(driver.start()).rejects.toThrow('resume boom');
 
-    expect(driver.terminalFocusTracking).toBeUndefined();
+    expect(driver.terminalFocusTrackingDispose).toBeUndefined();
   });
 
   it('checks workspace trust before entering the migration screen', async () => {

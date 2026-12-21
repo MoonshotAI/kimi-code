@@ -1,5 +1,3 @@
-import { isKeyboardInputSequence } from '@moonshot-ai/pi-tui';
-
 import {
   CLICK_GUARD_MS,
   DISABLE_TERMINAL_FOCUS_REPORTING,
@@ -21,66 +19,33 @@ export function isSettlingClick(since: number, now = Date.now()): boolean {
   return now - since < CLICK_GUARD_MS;
 }
 
-export interface TerminalFocusTracking {
-  reassert(): void;
-  dispose(): void;
-}
-
-const installedTracking = new WeakMap<TUIState, TerminalFocusTracking>();
-
 export function installTerminalFocusTracking(
   state: TUIState,
   onFocusIn?: () => void,
-): TerminalFocusTracking {
-  installedTracking.get(state)?.dispose();
+): () => void {
   state.terminalState.focused = true;
   state.editor.terminalFocused = true;
-  let active = true;
+  function updateFocus(data: string): { consume: true } | undefined {
+    const result = handleTerminalFocusInput(state.terminalState, data, onFocusIn);
+    if (result === undefined) return;
+    state.editor.terminalFocused = state.terminalState.focused;
+    state.ui.recoverTerminalFocus = state.terminalState.focused ? undefined : () => {
+      updateFocus(TERMINAL_FOCUS_IN);
+      state.ui.terminal.write(ENABLE_TERMINAL_FOCUS_REPORTING);
+    };
+    state.ui.requestRender();
+    return result;
+  }
+  const disposeInputListener = state.ui.addInputListener(updateFocus);
+  state.terminal.write(ENABLE_TERMINAL_FOCUS_REPORTING);
 
-  const write = (data: string): void => {
-    state.ui.terminal.write(data);
-  };
-
-  const reassert = (): void => {
-    if (active) write(ENABLE_TERMINAL_FOCUS_REPORTING);
-  };
-
-  const disposeInputObserver = state.ui.addInputObserver((data) => {
-    if (!active || state.terminalState.focused || !isKeyboardInputSequence(data)) return;
+  return () => {
+    disposeInputListener();
+    state.ui.recoverTerminalFocus = undefined;
+    state.terminal.write(DISABLE_TERMINAL_FOCUS_REPORTING);
     state.terminalState.focused = true;
     state.editor.terminalFocused = true;
-    onFocusIn?.();
-    state.ui.requestRender();
-    reassert();
-  });
-
-  const disposeInputListener = state.ui.addInputListener((data) => {
-    const wasFocused = state.terminalState.focused;
-    const result = handleTerminalFocusInput(state.terminalState, data, onFocusIn);
-    if (state.terminalState.focused !== wasFocused) {
-      state.editor.terminalFocused = state.terminalState.focused;
-      state.ui.requestRender();
-    }
-    return result;
-  });
-
-  write(ENABLE_TERMINAL_FOCUS_REPORTING);
-
-  const tracking: TerminalFocusTracking = {
-    reassert,
-    dispose: () => {
-      if (!active) return;
-      active = false;
-      disposeInputObserver();
-      disposeInputListener();
-      write(DISABLE_TERMINAL_FOCUS_REPORTING);
-      state.terminalState.focused = true;
-      state.editor.terminalFocused = true;
-      if (installedTracking.get(state) === tracking) installedTracking.delete(state);
-    },
   };
-  installedTracking.set(state, tracking);
-  return tracking;
 }
 
 export function handleTerminalFocusInput(

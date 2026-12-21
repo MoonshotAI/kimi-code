@@ -1508,33 +1508,34 @@ describe("TuiAltScreen", () => {
 		tui.stop();
 	});
 
-	it("notifies input observers before listeners or the viewport consume input", async () => {
-		const terminal = new VirtualTerminal(20, 10);
+	it("recovers terminal focus on keys and pastes before the viewport consumes them", async () => {
+		const terminal = new VirtualTerminal(32, 8);
 		const tui = new TuiAltScreen(terminal);
-		tui.addChild(new Text(Array.from({ length: 30 }, (_, index) => `line ${index + 1}`).join("\n"), 0, 0));
-		const observed: string[] = [];
-		const listenerEvents: string[] = [];
-		const disposeObserver = tui.addInputObserver((data) => observed.push(data));
-		tui.addInputListener((data) => {
-			listenerEvents.push(data);
+		tui.setLayoutRoot(new ScrollView(new Text("line\n".repeat(30), 0, 0), { follow: "end" }));
+		const order: string[] = [];
+		tui.recoverTerminalFocus = () => order.push("recover");
+		tui.addInputListener(() => {
+			order.push("listener");
 			return { consume: true };
 		});
 		tui.start();
-		await terminal.waitForRender();
-
-		terminal.sendInput("x");
-		terminal.sendInput("\x1b[5~");
-		await terminal.waitForRender();
-		assert.deepStrictEqual(observed, ["x", "\x1b[5~"]);
-		assert.deepStrictEqual(listenerEvents, ["x"]);
-
-		observed.length = 0;
-		disposeObserver();
-		terminal.sendInput("y");
-		await terminal.waitForRender();
-		assert.deepStrictEqual(observed, []);
-		assert.deepStrictEqual(listenerEvents, ["x", "y"]);
-		tui.stop();
+		try {
+			await terminal.waitForRender();
+			for (const data of ["\x1b[1;2R", "\x1b[?1;2c", "\x1b[", "\x1b[200~", "\x1b[97;1:3u", "\x80"]) {
+				terminal.sendInput(data);
+				assert.deepStrictEqual(order.splice(0), ["listener"], JSON.stringify(data));
+			}
+			for (const data of ["\x1b", "\r", "中", "🙂", "\x1b[20013u", "\x1b[200~one\ntwo\x1b[201~"]) {
+				terminal.sendInput(data);
+				assert.deepStrictEqual(order.splice(0), ["recover", "listener"], JSON.stringify(data));
+			}
+			const before = tui.viewportTop;
+			terminal.sendInput("\x1b[5~");
+			assert.deepStrictEqual(order, ["recover"]);
+			assert.ok(tui.viewportTop < before);
+		} finally {
+			tui.stop();
+		}
 	});
 
 	it("ignores the mouse gesture that refocuses the terminal and accepts the next deliberate click", async (context) => {
