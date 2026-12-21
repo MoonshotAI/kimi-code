@@ -15,6 +15,7 @@ interface ModelSwitchRule {
   from: string | string[];
   to: string | string[];
   session_type: 'old' | 'new' | 'all';
+  model_id?: string | string[];
   hint?: { en?: string; zh?: string };
   warning?: { en?: string; zh?: string };
 }
@@ -30,6 +31,7 @@ const modelSwitchRuleSchema = z.object({
   from: modelIdListSchema,
   to: modelIdListSchema,
   session_type: z.enum(['old', 'new', 'all']),
+  model_id: modelIdListSchema.optional(),
   hint: z
     .object({
       en: z.string().optional(),
