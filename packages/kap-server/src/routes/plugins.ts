@@ -517,11 +517,26 @@ const PLUGIN_ERROR_MAP: Readonly<Record<string, ErrorCode>> = {
   [DomainErrorCodes.FS_PATH_NOT_FOUND]: ErrorCode.FS_PATH_NOT_FOUND,
 };
 
-function alreadyInstalledDetails(details: unknown): { plugin_id: string; display_name: string } | undefined {
+function alreadyInstalledDetails(details: unknown): {
+  plugin_id: string;
+  display_name: string;
+  incoming_display_name?: string;
+  incoming_version?: string;
+} | undefined {
   if (typeof details !== 'object' || details === null) return undefined;
-  const { pluginId, displayName } = details as { pluginId?: unknown; displayName?: unknown };
+  const { pluginId, displayName, incomingDisplayName, incomingVersion } = details as {
+    pluginId?: unknown;
+    displayName?: unknown;
+    incomingDisplayName?: unknown;
+    incomingVersion?: unknown;
+  };
   if (typeof pluginId !== 'string') return undefined;
-  return { plugin_id: pluginId, display_name: typeof displayName === 'string' ? displayName : pluginId };
+  return {
+    plugin_id: pluginId,
+    display_name: typeof displayName === 'string' ? displayName : pluginId,
+    ...(typeof incomingDisplayName === 'string' ? { incoming_display_name: incomingDisplayName } : {}),
+    ...(typeof incomingVersion === 'string' ? { incoming_version: incomingVersion } : {}),
+  };
 }
 
 function mapPluginError(error: unknown, requestId: string) {

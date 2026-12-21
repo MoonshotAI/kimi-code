@@ -352,6 +352,8 @@ export class PluginManager {
             details: {
               pluginId: id,
               displayName: existing.manifest?.interface?.displayName ?? existing.id,
+              incomingDisplayName: parsed.manifest.interface?.displayName ?? id,
+              incomingVersion: parsed.manifest.version,
             },
           },
         );

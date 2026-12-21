@@ -117,6 +117,8 @@ export type InstallPluginRequest = z.infer<typeof installPluginRequestSchema>;
 export const pluginAlreadyInstalledDetailsSchema = z.object({
   plugin_id: z.string(),
   display_name: z.string(),
+  incoming_display_name: z.string().optional(),
+  incoming_version: z.string().optional(),
 });
 
 export const pluginMarketplaceLocalizedTextSchema = z.object({
