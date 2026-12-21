@@ -32,7 +32,10 @@ export const clientBannerDefinition: ResourceConfigDefinition<ClientBanner> = {
   name: 'client_banner',
   client: 'cli',
   select: 'random',
-  items: (config) => (isRecord(config) && Array.isArray(config['banner_tips']) ? config['banner_tips'] : []),
+  items(config) {
+    const tips: unknown = isRecord(config) ? config['banner_tips'] : undefined;
+    return Array.isArray(tips) ? (tips as unknown[]) : [];
+  },
   parse(raw) {
     if (!isRecord(raw) || raw['banner_enabled'] !== true) return null;
     const key = trimmedText(raw['banner_id']);
