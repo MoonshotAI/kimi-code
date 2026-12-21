@@ -25,7 +25,7 @@ export function select(changed) {
   const shared = matches(/^scripts\/vitest-ci-evidence\.mjs$|^scripts\/test-infra\/|^\.github\/workflows\/test-infra\./);
   const drivers = shared || matches(/^tests\/e2e\/|^packages\/testkit\/src\/(?:model|fixtures)\/|^scripts\/(?:checks\/)?e2e-|^\.github\/workflows\/e2e\.|(?:^|\/)playwright\./);
   const probes = shared || matches(/^tests\/e2e\/(?:probes\/|support\/|surfaces\/|playwright\.|self-test\/(?:expect-(?:sessions|tool|reply|transcript)|wait-idle)\.)|^packages\/testkit\/src\/fixtures\/(?:wait|timeouts)\./);
-  const fixtures = shared || matches(/^apps\/kimi-code\/test\/(?:cli\/(?:run-shell|login)\.test|helpers\/process\.)/) || matches(/^packages\/testkit\/|^packages\/agent-core-v2\/test\/(?:session|wire|harness)\/|^apps\/kimi-code\/test\/tui\/(?:kimi-tui-startup|signal-handlers|helpers)/);
+  const fixtures = shared || matches(/^apps\/kimi-code\/test\/(?:cli\/(?:run-shell|login)\.test|helpers\/process\.)/) || matches(/^packages\/testkit\/|^packages\/agent-core-v2\/test\/(?:session|wire|harness)\/|^apps\/kimi-code\/test\/tui\/(?:kimi-tui-startup|signal-handlers|helpers|components\/editor\/image-preview\.test\.ts$)/);
   const model = shared || matches(/^packages\/testkit\/|^packages\/agent-core-v2\/test\/integration\/conversation\/randomSequences\//);
   const native = fixtures || matches(/^tests\/e2e\/surfaces\/|^\.github\/workflows\/unit-tests\./);
   return { drivers, fixtures, model, native, probes, matched: paths.length };

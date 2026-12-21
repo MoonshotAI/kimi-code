@@ -2402,6 +2402,45 @@ describe('FileSessionIndex (read model)', () => {
     expect(republished.items.map((s) => s.id)).toEqual(['d', 'c', 'b', 'a']);
   });
 
+  it('serves a session journaled as dirty from its state file while startup reconciliation is still running', async () => {
+    await seedSession('a', { title: 'a', createdAt: 1, updatedAt: 2 });
+    await seedSession('b', { title: 'b', createdAt: 2, updatedAt: 3 });
+    const first = build();
+    await first.prepare();
+    await disposeHost?.();
+    disposeHost = undefined;
+    await drainSessionIndexMirror();
+    await drainQueryStoreDisposals();
+
+    await seedSession('a', { title: 'a written before the crash', createdAt: 1, updatedAt: 4 });
+    await markSessionDirty(new FileStorageService(homeDir), 'sessions', 'a');
+
+    const second = build();
+    const projector = (second as unknown as {
+      projector: { reconcile(generation: number, trigger: string): Promise<unknown> };
+    }).projector;
+    const reconcile = projector.reconcile.bind(projector);
+    const entered = deferred();
+    const release = deferred();
+    projector.reconcile = async (generation, trigger) => {
+      entered.resolve();
+      await release.promise;
+      return reconcile(generation, trigger);
+    };
+    const preparing = second.prepare();
+    try {
+      await entered.promise;
+      expect(second.status()).toMatchObject({ state: 'ready', generation: 1 });
+      expect((await second.get('a'))?.title).toBe('a written before the crash');
+      expect((await second.get('b'))?.title).toBe('b');
+    } finally {
+      release.resolve();
+    }
+    await preparing;
+    expect((await second.get('a'))?.title).toBe('a written before the crash');
+    expect(await fsp.readdir(join(sessionsDir, '.index-dirty'))).toEqual([]);
+  });
+
   let workspaceMtimeBump = 0;
 
   async function bumpWorkspaceMtime(): Promise<void> {

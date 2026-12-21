@@ -6,7 +6,7 @@ import {
   type ContextCompactionShapeInput,
 } from './compactionHandoff';
 import type { ContextApplyCompactionPayload } from './contextEvents';
-import { resetFold } from './loopEventFold';
+import { foldBeforeCompaction, resetFold } from './loopEventFold';
 import type { ContextMessage } from './types';
 
 interface UnknownRecord {
@@ -19,7 +19,8 @@ export function applyContextCompactionRecord(
   state: readonly ContextMessage[],
   record: ContextCompactionRecord,
 ): ContextMessage[] {
-  const result = buildContextCompactionShape(state, readContextCompactionShapeInput(record));
+  const input = readContextCompactionShapeInput(record);
+  const result = buildContextCompactionShape(foldBeforeCompaction(state), input);
   return resetFold([...result.messages]) as ContextMessage[];
 }
 

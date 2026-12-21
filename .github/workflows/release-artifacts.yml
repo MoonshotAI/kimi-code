@@ -89,6 +89,22 @@ jobs:
       - name: Pack the CLI, install it outside the repository and globally over the latest release, and smoke test the installed copies
         shell: bash
         run: node scripts/release-smoke/cli.mjs --work "$RUNNER_TEMP/kimi-cli" --global --previous "@moonshot-ai/kimi-code@latest" --export-entry --results "$RUNNER_TEMP/e2e-results/cli.json"
+      - name: Observe the default npm 12 command in clean and legacy installations
+        id: npm-command
+        if: inputs.id == 'linux' && runner.os == 'Linux' && env.TESTKIT_CLI_ENTRY != ''
+        continue-on-error: true
+        timeout-minutes: 4
+        shell: bash
+        run: bash scripts/release-smoke/observe-npm.sh
+      - name: Save npm command observations separately from the artifact scorecard
+        if: ${{ !cancelled() && inputs.id == 'linux' && steps.npm-command.outcome != 'skipped' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: cli-command-${{ inputs.id }}
+          path: ${{ runner.temp }}/cli-command.json
+          if-no-files-found: warn
+          retention-days: 7
       - name: Install the browser the Web scenarios run in
         if: ${{ !cancelled() && env.TESTKIT_CLI_ENTRY != '' }}
         run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium

@@ -47,7 +47,7 @@ import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryServi
 import { registerLogServices } from '../../_base/log/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
 import { stubBootstrap } from '../../app/bootstrap/stubs';
-import { stubLoopHookRegistry, stubLoopWithHooks, type StubLoop } from '../loop/stubs';
+import { type StubLoop, stubLoopHookRegistry, stubLoopWithHooks, waitForPrompt } from '../loop/stubs';
 import { stubToolExecutorEvents } from '../toolExecutor/stubs';
 import { executeAgentTool, type ExecutedAgentToolResult } from '../toolExecutor/execute';
 import { registerToolResultTruncationServices } from '../toolResultTruncation/stubs';
@@ -661,7 +661,7 @@ describe('AgentToolDedupeService', () => {
       telemetryEvents.length = 0;
 
       h.bus.publish(
-        new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: 7, outcome: { type: 'done' } } }),
+        new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', promptIds: [], turnId: 7, outcome: { type: 'done' } } }),
         h.agent,
       );
       await runStep(h, 7, 4, [toolCall('c4', 'Read', { path: '/b' })]);
@@ -682,14 +682,14 @@ describe('AgentToolDedupeService', () => {
       telemetryEvents.length = 0;
 
       h.bus.publish(
-        new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId: 8, trigger: 'normal' } }),
+        new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', promptIds: [], turnId: 8, trigger: 'normal' } }),
         h.agent,
       );
       h.bus.publish(
         new CoreLoopEvent({
           agentId: 'main',
           event: {
-            type: 'turn.ended',
+            type: 'turn.ended', promptIds: [],
             turnId: 8,
             outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'gate', reason: 'blocked' } },
           },
@@ -697,7 +697,7 @@ describe('AgentToolDedupeService', () => {
         h.agent,
       );
       h.bus.publish(
-        new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: 9, outcome: { type: 'aborted' } } }),
+        new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', promptIds: [], turnId: 9, outcome: { type: 'aborted' } } }),
         h.agent,
       );
       await runStep(h, 7, 3, [toolCall('c3', 'Read', { path: '/a' })]);
@@ -955,7 +955,7 @@ describe('AgentToolDedupeService', () => {
       model().script(say('Handoff: the bash call keeps failing validation.'));
 
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Repeat the bad call' }], promptId: 'repeat-breaker' });
-      const turn = await ctx.get(IAgentLoopService).waitPrompt('repeat-breaker', 'launched');
+      const turn = await waitForPrompt(ctx.get(IAgentLoopService), 'repeat-breaker', 'launched');
       await ctx.untilTurnEnd();
 
       expect(exec).not.toHaveBeenCalled();
@@ -982,7 +982,7 @@ describe('AgentToolDedupeService', () => {
       }
 
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Repeat the bad call' }], promptId: 'repeat-breaker' });
-      const turn = await ctx.get(IAgentLoopService).waitPrompt('repeat-breaker', 'launched');
+      const turn = await waitForPrompt(ctx.get(IAgentLoopService), 'repeat-breaker', 'launched');
       await ctx.untilTurnEnd();
 
       expect(exec).not.toHaveBeenCalled();
@@ -1002,7 +1002,7 @@ describe('AgentToolDedupeService', () => {
       }
 
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Repeat the bad call' }], promptId: 'repeat-breaker' });
-      const turn = await ctx.get(IAgentLoopService).waitPrompt('repeat-breaker', 'launched');
+      const turn = await waitForPrompt(ctx.get(IAgentLoopService), 'repeat-breaker', 'launched');
       await ctx.untilTurnEnd();
 
       expect(exec).not.toHaveBeenCalled();

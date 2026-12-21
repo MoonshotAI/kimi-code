@@ -55,7 +55,7 @@ const emit = defineEmits<{
 
 const panelApi = inject(panelApiKey, undefined);
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const { debugModeEnabled, showDebugContext } = useDebugContextOverlay();
 
 const streaming = computed(() => props.live);
@@ -137,7 +137,7 @@ function toggle(): void {
 }
 
 const label = computed(() => {
-  const duration = spanMs.value === undefined ? '' : formatDuration(spanMs.value);
+  const duration = spanMs.value === undefined ? '' : formatDuration(spanMs.value, locale.value);
   return duration ? t('conversation.fold.worked', { duration }) : t('conversation.fold.workedUnknown');
 });
 

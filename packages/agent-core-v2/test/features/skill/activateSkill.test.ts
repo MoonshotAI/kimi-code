@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { deferred } from '@moonshot-ai/testkit/fixtures';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -8,6 +8,7 @@ import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { PromptCompleted, PromptStarted, PromptSubmitted } from '#/agent/prompt/promptEvents';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
+import { IAgentSkillService } from '#/features/skill/skillService';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 
 import { call, reply, say } from '@moonshot-ai/testkit/model';
@@ -21,6 +22,7 @@ import {
   type TestAgentContext,
   type TestkitAgentFixtures,
 } from '../../harness';
+import { waitForPrompt } from '../../agent/loop/stubs';
 
 const testWithSkills = it.extend<TestkitAgentFixtures>(
   testkitAgentFixtures(
@@ -57,7 +59,7 @@ describe('activateSkill', () => {
     model().script(say('committed'));
 
     const launched = await ctx.rpc.activateSkill({ name: 'commit', args: '-m fix' });
-    expect(launched?.turn_id).toBe(0);
+    expect(launched.prompt_id).toBeTruthy();
 
     await ctx.untilTurnEnd();
     const llmInput = JSON.stringify(model().requests().map((request) => request.view));
@@ -141,7 +143,7 @@ describe('promptWithSkills', () => {
       input: [{ type: 'text', text: 'Review this change.' }],
       skills: [{ name: 'review' }, { name: 'security' }],
     });
-    expect(launched.turn_id).toBe(0);
+    expect(launched).not.toHaveProperty('turn_id');
     expect(launched.prompt_id).toBeTruthy();
     expect(launched.state).toBe('running');
     await ctx.untilTurnEnd();
@@ -228,14 +230,19 @@ describe('promptWithSkills', () => {
       skills: [{ name: 'review', args: 'src/app.ts' }],
       steerIfActive: true,
     });
+    await vi.waitFor(() => {
+      expect(loop.loop.state.inbox.notify.some((entry) =>
+        entry.content.some((part) => part.type === 'text' && part.text.includes('/review src/app.ts')),
+      )).toBe(true);
+    });
     hold.release();
     const steered = await steeredPromise;
-    expect(steered.turn_id).toBe(1);
+    expect(steered).not.toHaveProperty('turn_id');
     expect(steered.state).toBe('running');
     expect(steered.steered).toBe(true);
     expect(steered.prompt_id).toBeTruthy();
 
-    await expect(loop.waitPrompt(active.id, 'settled')).resolves.toMatchObject({ state: 'completed' });
+    await expect(waitForPrompt(loop, active.id, 'settled')).resolves.toMatchObject({ state: 'completed' });
     await loop.settled();
 
     expect(model().requests()).toHaveLength(1);
@@ -334,7 +341,7 @@ describe('promptWithSkills', () => {
       });
       expect(queued.state).toBe('queued');
       expect(queued.steered).toBe(false);
-      expect(queued.turn_id).toBeUndefined();
+      expect(queued).not.toHaveProperty('turn_id');
 
       hold.release();
       await promptPromise;
@@ -403,7 +410,7 @@ describe('promptWithSkills', () => {
       skills: [{ name: 'review', args: 'src/app.ts' }],
       steerIfActive: true,
     });
-    expect(launched.turn_id).toBe(0);
+    expect(launched).not.toHaveProperty('turn_id');
     expect(launched.state).toBe('running');
     await ctx.untilTurnEnd();
 
@@ -495,7 +502,7 @@ describe('promptWithSkills', () => {
       input: [{ type: 'text', text: 'again' }],
       promptId: launched.prompt_id,
     });
-    expect(reused).toEqual({ turn_id: 1 });
+    expect(reused).toEqual({ id: launched.prompt_id, acceptedAs: 'turn' });
     await ctx.untilTurnEnd();
   });
 });
@@ -543,49 +550,46 @@ describe('skill session title metadata', () => {
   });
 });
 
-describe('promptWithSkills admission cancellation', () => {
-  for (const directed of [false, true]) {
-    testWithSkills(`cancels an admitted skill prompt while the skill catalog is loading (directed=${directed})`, async ({ agent, model }) => {
-      await agent.restorePersisted();
-      const loop = agent.get(IAgentLoopService);
-      const catalog = agent.get(ISessionSkillCatalog);
-      await catalog.ready;
-      const loaded = catalog.ready;
-      const entered = deferred();
-      const release = deferred();
-      const promptId = directed ? 'skill-directed' : 'skill-admitting';
-      Object.defineProperty(catalog, 'ready', {
-        get: () => {
-          entered.resolve();
-          return release.promise;
-        },
-        configurable: true,
-      });
-      try {
-        const launching = agent.rpc.promptWithSkills({
-          input: [{ type: 'text', text: 'Review this.' }],
-          skills: [{ name: 'review' }],
-          promptId,
-        });
-        await entered.promise;
-
-        expect(directed ? loop.cancel({ promptId }) : loop.cancel()).toBe(true);
-        release.resolve();
-        const admitted = await launching;
-        expect(admitted.turn_id).toBeUndefined();
-        expect(admitted).toMatchObject({ prompt_id: promptId, state: 'queued' });
-        await expect(loop.waitPrompt(promptId, 'settled')).resolves.toMatchObject({ state: 'cancelled' });
-
-        model.script(say('kept'));
-        const next = await loop.submit({ input: [{ type: 'text', text: 'Keep this.' }], promptId: 'next-prompt' });
-        expect(next).toMatchObject({ turn_id: 0 });
-        await expect(loop.waitPrompt('next-prompt', 'settled')).resolves.toMatchObject({ state: 'completed' });
-        expect(model.requests('main').map((request) => request.firstUserText)).toEqual(['Keep this.']);
-        await agent.expectResumeMatches();
-      } finally {
-        release.resolve();
-        Object.defineProperty(catalog, 'ready', { value: loaded, configurable: true, writable: true });
-      }
+describe('promptWithSkills caller cancellation', () => {
+  testWithSkills('never queues a bundled skill prompt whose caller stops it while the skill catalog is loading', async ({ agent, model }) => {
+    await agent.restorePersisted();
+    const loop = agent.get(IAgentLoopService);
+    const catalog = agent.get(ISessionSkillCatalog);
+    await catalog.ready;
+    const loaded = catalog.ready;
+    const entered = deferred();
+    const release = deferred();
+    Object.defineProperty(catalog, 'ready', {
+      get: () => {
+        entered.resolve();
+        return release.promise;
+      },
+      configurable: true,
     });
-  }
+    try {
+      const caller = new AbortController();
+      const launching = agent.get(IAgentSkillService).promptWithSkills({
+        input: [{ type: 'text', text: 'Review this.' }],
+        skills: [{ name: 'review' }],
+        promptId: 'skill-stopped',
+      }, { signal: caller.signal });
+      await entered.promise;
+      expect(loop.promptSnapshot('skill-stopped')).toBeUndefined();
+
+      caller.abort();
+      release.resolve();
+      await expect(launching).rejects.toThrow();
+      expect(loop.promptSnapshot('skill-stopped')).toBeUndefined();
+
+      model.script(say('kept'));
+      const next = loop.submit({ role: 'user', content: [{ type: 'text', text: 'Keep this.' }], attributes: { promptId: 'next-prompt', origin: { kind: 'user' } } });
+      expect(next).toMatchObject({ id: 'next-prompt', acceptedAs: 'turn' });
+      await expect(waitForPrompt(loop, 'next-prompt', 'settled')).resolves.toMatchObject({ state: 'completed' });
+      expect(model.requests('main').map((request) => request.firstUserText)).toEqual(['Keep this.']);
+      await agent.expectResumeMatches();
+    } finally {
+      release.resolve();
+      Object.defineProperty(catalog, 'ready', { value: loaded, configurable: true, writable: true });
+    }
+  });
 });

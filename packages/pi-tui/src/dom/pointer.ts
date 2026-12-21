@@ -1,6 +1,6 @@
-import { firstVisibleChild, MANY_CHILDREN, type TuiDocument, topLayerRects } from "./document.ts";
+import { elementAt, type TuiDocument, topLayerRects } from "./document.ts";
 import {
-	Box,
+	bordersOf,
 	dispatchEvent,
 	type Element,
 	EMPTY_RECT,
@@ -10,7 +10,7 @@ import {
 	scrollMetricsSymbol,
 } from "./element.ts";
 import { type PointerButton, type PointerEventInit, TuiCancelEvent, TuiPointerEvent, TuiWheelEvent } from "./events.ts";
-import { contentFrame, intersect, screenRect } from "./layout.ts";
+import { Dialog } from "./dialog.ts";
 import { Popover } from "./popover.ts";
 import { scrollbarGeometry, scrollTopForThumb } from "./scrollbar.ts";
 
@@ -27,6 +27,14 @@ export interface PointerInput {
 	readonly wheelDelta?: number;
 }
 
+/**
+ * Where a pointer event goes once the document saw it: to the host, which handles what the document did not take; to
+ * nobody else, as the document took it; or to the host's text selection as well, as the document took it and it is
+ * part of a press with the main button in a dialog or on its backdrop: in the dialog the press selects the dialog's text,
+ * and on the backdrop it ends the selection there is, as a press anywhere does.
+ */
+export type PointerRoute = "host" | "document" | "selection";
+
 export interface Hit {
 	readonly element: Element;
 	/** The element of the top layer the hit is in, or undefined for the rest of the document. */
@@ -38,37 +46,44 @@ const BUTTON_BITS: Readonly<Record<PointerButton, number>> = { left: 1, right: 2
 
 /**
  * The deepest element at a cell, looking in the top layer first, the element shown last first, and then in the rest of
- * the document. Undefined when the cell is outside the document.
+ * the document. A cell under the thumb a thin scroll bar draws over a view's content hits the view. Outside a modal
+ * dialog, the cell is on its backdrop, which is the dialog's, and nothing under it is hit. Undefined when the cell is
+ * outside the document.
  */
 export function hitTest(document: TuiDocument, x: number, y: number): Hit | undefined {
 	const layers = topLayerRects(document);
 	for (let index = layers.length - 1; index >= 0; index--) {
-		const { element, rect } = layers[index]!;
-		if (contains(rect, x, y)) return { element: hitWithin(element, rect, rect, x, y), layer: element };
+		const { element, rect, modal } = layers[index]!;
+		if (contains(rect, x, y)) return { element: hitWithin(element, rect, x, y), layer: element };
+		if (modal) return { element, layer: element };
 	}
 	const { root } = document;
 	const { rect } = root[layoutSymbol];
 	if (rect === EMPTY_RECT || !contains(rect, x, y)) return undefined;
-	return { element: hitWithin(root, rect, rect, x, y), layer: undefined };
+	return { element: hitWithin(root, rect, x, y), layer: undefined };
 }
 
-function hitWithin(element: Element, rect: Rect, clip: Rect, x: number, y: number): Element {
-	if (!(element instanceof Box)) return element;
-	const { children, style } = element[layoutSymbol];
-	if (children.length === 0) return element;
-	const content = contentFrame(element, rect, clip);
-	if (!contains(content.clip, x, y)) return element;
-	const column = style.flexDirection !== "row";
-	let index = column && children.length >= MANY_CHILDREN ? firstVisibleChild(children, y - content.y) : 0;
-	for (; index < children.length; index++) {
-		const child = children[index]!;
-		const node = child[layoutSymbol];
-		if (node.rect === EMPTY_RECT || !node.inFlow) continue;
-		const childRect = screenRect(content, node.rect);
-		if (column && childRect.y > y) break;
-		if (contains(childRect, x, y)) return hitWithin(child, childRect, intersect(content.clip, childRect), x, y);
+/** The deepest element at a cell inside the element placed at `rect`, or the element itself. */
+function hitWithin(element: Element, rect: Rect, x: number, y: number): Element {
+	const hit = elementAt(element, rect, rect, rect, x, y)?.element ?? element;
+	let over = hit;
+	// A view draws its bar after all that is inside it, so the outermost thumb on the cell is on top.
+	for (let at: Element | null = hit; at; at = at === element ? null : at.parent) {
+		if (at instanceof ScrollView && thumbOverContent(at) && thumbCovers(at, x, y)) over = at;
 	}
-	return element;
+	return over;
+}
+
+/** Whether the view's thin bar draws its thumb, and no track, over its last column, as it has no right border. */
+function thumbOverContent(view: ScrollView): boolean {
+	const { style } = view[layoutSymbol];
+	return style.scrollbarWidth === "thin" && bordersOf(style).right === 0;
+}
+
+function thumbCovers(view: ScrollView, x: number, y: number): boolean {
+	const geometry = scrollbarGeometry(view, view.getBoundingClientRect());
+	if (!geometry || x !== geometry.column) return false;
+	return y >= geometry.thumbTop && y < geometry.thumbTop + geometry.thumbHeight;
 }
 
 function contains(rect: Rect, x: number, y: number): boolean {
@@ -81,13 +96,25 @@ function contains(rect: Rect, x: number, y: number): boolean {
  * bars drag.
  *
  * Until the rest of the screen is made of elements, pointer events other than pointerenter and pointerleave reach
- * only elements in the top layer; the host gives the others to its legacy components.
+ * only elements in the top layer; the host gives the others to its legacy components. As in a browser, a press with the
+ * main button in a dialog that no pointerdown listener cancelled selects the dialog's text, and one on its backdrop ends
+ * the selection there is; the host does both.
  */
 export class DocumentPointer {
 	private readonly document: TuiDocument;
 	private position: { readonly x: number; readonly y: number } | undefined;
 	private hovered: readonly Element[] = [];
-	private pressed: { readonly target: Element; readonly layer: Element; readonly button: PointerButton } | undefined;
+	private pressed:
+		| {
+				readonly target: Element;
+				readonly layer: Element;
+				readonly button: PointerButton;
+				/** Whether the press was on the backdrop of the dialog it hit. */
+				readonly onBackdrop: boolean;
+				/** Whether the press goes to the host's text selection: in a dialog it selects, on its backdrop it deselects. */
+				readonly selects: boolean;
+		  }
+		| undefined;
 	private dragged: { readonly view: ScrollView; readonly grabOffset: number } | undefined;
 	private lastClick:
 		| {
@@ -104,23 +131,25 @@ export class DocumentPointer {
 	}
 
 	/**
-	 * Takes a pointer event and returns whether it is the document's, which the host then leaves alone: one over the
-	 * top layer, or one other than the wheel that goes on with a press that started there. `hostBusy` tells that the
-	 * host is in the middle of a gesture of its own, which the document leaves alone in turn.
+	 * Takes a pointer event and returns where it goes. The document takes one over the top layer, and one other than the
+	 * wheel that goes on with a press that started there. `hostBusy` tells that the host is in the middle of a gesture
+	 * of its own, which the document leaves alone in turn.
 	 */
-	handle(input: PointerInput, hostBusy: boolean): boolean {
+	handle(input: PointerInput, hostBusy: boolean): PointerRoute {
 		this.position = { x: input.x, y: input.y };
 		if (input.type === "wheel") {
 			// As in Chrome, the wheel scrolls what is under the pointer while a button is held, and ends a scroll bar drag.
 			if (this.dragged) this.endGesture();
 		} else if (this.dragged || this.pressed) {
+			const selects = this.pressed?.selects === true;
 			this.continueGesture(input);
 			this.updateHover();
-			return true;
+			return selects ? "selection" : "document";
 		}
-		if (hostBusy) {
+		// While a press the document took selects text, the host is busy with that selection, and the wheel stays here.
+		if (hostBusy && !this.pressed) {
 			this.updateHover();
-			return false;
+			return "host";
 		}
 		const hit = hitTest(this.document, input.x, input.y);
 		if (input.type === "press") this.closeOutside(hit, input.x, input.y);
@@ -128,14 +157,18 @@ export class DocumentPointer {
 		const target = hit?.element;
 		if (!layer || !target?.isConnected) {
 			this.updateHover();
-			return false;
+			return "host";
 		}
 		const init = this.init(input);
+		let route: PointerRoute = "document";
 		switch (input.type) {
 			case "press": {
 				const allowed = dispatchEvent(target, new TuiPointerEvent("pointerdown", init, { cancelable: true }), true);
 				if (!(allowed && this.startScrollbarDrag(target, input))) {
-					this.pressed = { target, layer, button: input.button };
+					const outside = onBackdrop(layer, input);
+					const selects = allowed && input.button === "left" && layer instanceof Dialog;
+					this.pressed = { target, layer, button: input.button, onBackdrop: outside, selects };
+					if (selects) route = "selection";
 				}
 				break;
 			}
@@ -154,7 +187,7 @@ export class DocumentPointer {
 			}
 		}
 		this.updateHover();
-		return true;
+		return route;
 	}
 
 	/** Checks the element under the pointer again, once a frame moved things under it. */
@@ -176,20 +209,29 @@ export class DocumentPointer {
 			return;
 		}
 		const pressed = this.pressed!;
+		// As in a browser, pressing and releasing another button while this one is held only moves the pointer on.
+		const ends = input.type === "release" && (input.button === pressed.button || input.button === "none");
 		if (!pressed.target.isConnected || !this.inTopLayer(pressed.layer)) {
-			if (input.type === "release") this.endGesture();
+			if (ends) this.endGesture();
 			return;
 		}
 		const hit = hitTest(this.document, input.x, input.y);
 		const inside = hit !== undefined && hit.layer === pressed.layer;
 		const over = inside ? hit.element : pressed.layer;
 		const init = this.init(input);
-		if (input.type !== "release") {
+		if (!ends) {
 			dispatchEvent(over, new TuiPointerEvent("pointermove", init, { cancelable: true }), true);
 			return;
 		}
 		dispatchEvent(over, new TuiPointerEvent("pointerup", init, { cancelable: true }), true);
 		this.endGesture();
+		// As in a browser, a dialog that closes on a click outside it closes when the press and the release were both on
+		// its backdrop, and not after a drag from inside it.
+		const { layer } = pressed;
+		const clickedOutside = pressed.onBackdrop && inside && onBackdrop(layer, input);
+		if (clickedOutside && layer instanceof Dialog && layer.closeOnOutsideClick) {
+			if (dispatchEvent(layer, new TuiCancelEvent("outside"), false)) layer.close();
+		}
 		// As in a browser, only the main button clicks, and a release outside the layer sends no click into it.
 		const target = inside && pressed.button === "left" ? commonAncestor(pressed.target, over) : undefined;
 		if (target) {
@@ -208,6 +250,7 @@ export class DocumentPointer {
 		if (!geometry || input.x !== geometry.column) return false;
 		if (input.y < geometry.trackTop || input.y >= geometry.trackTop + geometry.trackHeight) return false;
 		const onThumb = input.y >= geometry.thumbTop && input.y < geometry.thumbTop + geometry.thumbHeight;
+		if (!onThumb && thumbOverContent(target)) return false;
 		const grabOffset = onThumb ? input.y - geometry.thumbTop : Math.floor(geometry.thumbHeight / 2);
 		this.dragged = { view: target, grabOffset };
 		target[scrollMetricsSymbol].dragged = true;
@@ -236,6 +279,7 @@ export class DocumentPointer {
 		const stack = this.document.root[layoutSymbol].extras?.topLayer;
 		if (!stack) return;
 		for (const element of stack.slice().reverse()) {
+			if (element instanceof Dialog) return;
 			if (!(element instanceof Popover) || !element.open) continue;
 			if (hit?.layer === element || insideAnchor(element.anchor, x, y)) return;
 			if (!element.closeOnOutsideClick) continue;
@@ -320,6 +364,14 @@ function scrollBy(document: TuiDocument, target: Element, layer: Element, delta:
 		}
 		if (element === layer) break;
 	}
+	// While a modal dialog is open, the wheel scrolls nothing under it, so the faded content under the backdrop stays
+	// still, even from a popover shown over the dialog.
+	if (topLayerRects(document).some((rect) => rect.modal)) return;
 	const page = document.scrollingElement;
 	if (page) page.scrollTop += delta;
+}
+
+/** Whether the pointer is outside `layer`, on its backdrop, when the layer is a dialog. */
+function onBackdrop(layer: Element, input: PointerInput): boolean {
+	return layer instanceof Dialog && !contains(layer[layoutSymbol].rect, input.x, input.y);
 }

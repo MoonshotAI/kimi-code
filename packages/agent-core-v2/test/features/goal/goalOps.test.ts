@@ -54,7 +54,6 @@ function createLoopStub(): IAgentLoopService {
     addLoopHook: () => noopDisposable(),
     addLoopImplementer: () => noopDisposable(),
     stepTools: () => [],
-    hooks: { onBeforeSubmitPrompt: hookSlot() },
   } as unknown as IAgentLoopService;
 }
 

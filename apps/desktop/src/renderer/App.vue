@@ -78,7 +78,7 @@ import type { AppConfig, AppConfigPatch, OAuthRegion } from './api/types';
 import { isPurePreviewFile, modelDisplayName, subagentEffortSuffix } from '@moonshot-ai/app-core/lib';
 import { stripSkillPrefix, skillCommandArgs } from '@moonshot-ai/app-core/lib';
 import { TOWER_STATUS_PROMPT, TOWER_TEARDOWN_PROMPT } from '@moonshot-ai/app-core/lib';
-import { useContextInspector, useSessionMentions } from '@moonshot-ai/app-core/composables';
+import { useSessionMentions } from '@moonshot-ai/app-core/composables';
 import { sessionDisplayStatus, type SessionDisplayStatus } from '@moonshot-ai/app-core/lib';
 import { Icon, IconButton, StatusDot } from '@moonshot-ai/app-ui';
 import { hasCustomTitleBar, hasDesktopBridge, isMacosDesktop, isWindowsDesktop } from '@moonshot-ai/app-core/lib';
@@ -1283,10 +1283,6 @@ provide(panelApiKey, {
     closeDockWorkPanel();
     panel.openAgentPanel(id);
   },
-  openContext: () => {
-    closeDockWorkPanel();
-    panel.openTab('context', {});
-  },
   openTurnDiff: (payload) => {
     closeDockWorkPanel();
     panel.openTurnDiff(payload);
@@ -1452,14 +1448,6 @@ const layoutMotion = useLayoutMotion({
 function openSessionInfoTab(type: PanelLauncherType): void {
   void panelTabsRef.value?.openLauncherTab(type);
 }
-
-const { contextInspectorEnabled } = useContextInspector();
-const disabledContextTabIds = computed(() =>
-  contextInspectorEnabled.value
-    ? []
-    : panel.panelTabs.value.filter((tab) => tab.type === 'context').map((tab) => tab.id),
-);
-watch(disabledContextTabIds, reapPanelTabs, { immediate: true });
 
 function armSideChatFocus(): { acted: () => boolean; focusWhenReady: () => void } {
   let userActed = false;
@@ -2156,7 +2144,7 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
       if (payload.delivery === 'steer') {
         const generation = ++sendGeneration;
         const outcome = await client.steerPrompt(prompt, payload.editText, originSid ?? undefined);
-        if (outcome === 'rejected') restoreDraftAfterFailedSend(generation, originSid ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
+        if (outcome === 'rejected' || outcome === 'stopped') restoreDraftAfterUnsentPrompt(generation, originSid ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
         return;
       }
       const forceQueue = payload.delivery === 'queue';
@@ -2170,7 +2158,7 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
         payload.editText,
         forceQueue ? { recoverConflicts: true, forceQueue: true } : undefined,
       );
-      if (outcome === 'rejected') restoreDraftAfterFailedSend(generation, sid ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
+      if (outcome === 'rejected' || outcome === 'stopped') restoreDraftAfterUnsentPrompt(generation, sid ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
     }
     else void client.toggleSwarmMode();
     return;
@@ -2212,8 +2200,8 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
           ? { delivery: payload.delivery, editText: payload.editText }
           : undefined,
       );
-      if (started.promptRejected || started.sessionId === null) {
-        restoreDraftAfterFailedSend(generation, started.sessionId ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
+      if (started.promptRejected || started.promptStopped === true || started.sessionId === null) {
+        restoreDraftAfterUnsentPrompt(generation, started.sessionId ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
       }
     }
     else client.toggleGoalMode();
@@ -2237,7 +2225,7 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
       const generation = ++sendGeneration;
       try {
         const result = await panel.openSideChatTab(commandPromptContent(cmd, attachments, snapshot));
-        if (!result.sent) restoreDraftAfterFailedSend(generation, result.sessionId ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
+        if (!result.sent) restoreDraftAfterUnsentPrompt(generation, result.sessionId ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
       } finally { sideChatFocus.focusWhenReady(); }
     }
     return;
@@ -2282,13 +2270,13 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
           payload.skillPath,
         );
         if (!activated && (createdId !== null || activeWorkspaceId.value === workspaceId)) {
-          restoreDraftAfterFailedSend(generation, createdId ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
+          restoreDraftAfterUnsentPrompt(generation, createdId ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
         }
       } else {
         const sid = client.activeSessionId.value;
         void client.activateSkill(name, args, attachments, undefined, { snapshot, skillPath: payload.skillPath }).then((ok) => {
           if (ok) return;
-          restoreDraftAfterFailedSend(generation, sid ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
+          restoreDraftAfterUnsentPrompt(generation, sid ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
         });
       }
       break;
@@ -2335,7 +2323,7 @@ async function handleSteerDispatch(payload: { text: string; attachments: PromptA
   releasePromptDispatch(owner);
   conversationPaneRef.value?.clearComposerAfterDispatch(payload.snapshot);
   const outcome = await client.steerPrompt(prompt, payload.editText ?? payload.restoreText);
-  if (outcome === 'rejected') restoreDraftAfterFailedSend(generation, gateSid ?? undefined, payload.text, payload.attachments, payload.restoreText, payload.restoreEntries, payload.snapshot);
+  if (outcome === 'rejected' || outcome === 'stopped') restoreDraftAfterUnsentPrompt(generation, gateSid ?? undefined, payload.text, payload.attachments, payload.restoreText, payload.restoreEntries, payload.snapshot);
 }
 
 async function handleSteerQueued(promptId: string): Promise<void> {
@@ -2364,7 +2352,7 @@ function restoreDraftAtOrigin(originSid: string | undefined, text: string, attac
   });
 }
 
-function restoreDraftAfterFailedSend(generation: number, originSid: string | undefined, text: string, attachments: PromptAttachment[], restoreText?: string, restoreEntries?: AttachmentEntry[], snapshot?: ComposerDocumentSnapshot): void {
+function restoreDraftAfterUnsentPrompt(generation: number, originSid: string | undefined, text: string, attachments: PromptAttachment[], restoreText?: string, restoreEntries?: AttachmentEntry[], snapshot?: ComposerDocumentSnapshot): void {
   if (generation !== sendGeneration) return;
   restoreDraftAtOrigin(originSid, text, attachments, restoreText, restoreEntries, snapshot);
 }
@@ -2402,8 +2390,8 @@ async function handleSubmitDispatch(payload: SubmitPayload, owner: number): Prom
     releasePromptDispatch(owner);
     conversationPaneRef.value?.clearComposerAfterDispatch(payload.snapshot);
     const started = await client.startSessionAndSendPrompt(wsId, prompt);
-    if (started.promptRejected || (started.sessionId === null && started.concurrent !== true)) {
-      restoreDraftAfterFailedSend(generation, started.sessionId ?? undefined, payload.text, payload.attachments, payload.restoreText, payload.restoreEntries, payload.snapshot);
+    if (started.promptRejected || started.promptStopped === true || (started.sessionId === null && started.concurrent !== true)) {
+      restoreDraftAfterUnsentPrompt(generation, started.sessionId ?? undefined, payload.text, payload.attachments, payload.restoreText, payload.restoreEntries, payload.snapshot);
     }
     return;
   }
@@ -2435,7 +2423,7 @@ async function handleSubmitDispatch(payload: SubmitPayload, owner: number): Prom
     payload.editText ?? payload.restoreText,
     { recoverConflicts: true, forceQueue: payload.forceQueue },
   );
-  if (outcome === 'rejected') restoreDraftAfterFailedSend(generation, sid ?? undefined, payload.text, payload.attachments, payload.restoreText, payload.restoreEntries, payload.snapshot);
+  if (outcome === 'rejected' || outcome === 'stopped') restoreDraftAfterUnsentPrompt(generation, sid ?? undefined, payload.text, payload.attachments, payload.restoreText, payload.restoreEntries, payload.snapshot);
 }
 
 type WorkspaceDialogState =

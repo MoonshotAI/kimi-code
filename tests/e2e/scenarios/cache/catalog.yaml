@@ -64,8 +64,11 @@ entries:
     promise: breaks
     break:
       at: history
-      reason: the compaction request was too long, so the product retries it without the oldest messages
+      reason: the provider rejected the compaction as too long, and the retry leaves out the oldest message
     coverage:
+      - kind: engine
+        test: packages/agent-core-v2/test/features/compaction/fullCompaction.test.ts
+        case: shrinks and compacts a single-turn history after the provider rejects the first summary attempt
       - kind: engine
         test: packages/agent-core-v2/test/features/compaction/fullCompaction.test.ts
         case: auto-compacts over-window context by shrinking after the provider rejects the full history
@@ -217,7 +220,9 @@ entries:
       - kind: engine
         test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
         case: keeps the tool list when the subagent model pool changes between turns, and announces the new pool without resending the Agent description
-    gap: Only the main agent is covered. A subagent resumed after the switch keeps the model it was bound to, so its own requests should keep their prefix; the engine tests can show that once each subagent writes its own wire log in the test harness, because there a subagent's requests still carry the main agent's history.
+      - kind: engine
+        test: packages/agent-core-v2/test/harness/subagent-resume.test.ts
+        case: resumes a child with its own history and original model after the default changes
 
   - id: B11
     operation: Change the Read limits, or disable or enable a tool, in the configuration in the middle of a session
@@ -231,16 +236,23 @@ entries:
         case: keeps the tool list when a tool is disabled and enabled again in the configuration
 
   - id: B12
-    operation: The model catalog refreshes and changes what the session's model supports, then the conversation goes on
+    operation: A catalog refresh changes thinking support or the context window without changing the tool list
     promise: keeps
     coverage:
       - kind: engine
         test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
         case: keeps the prefix when a model catalog refresh changes the thinking support or the context window of the session model
+
+  - id: B13
+    operation: A catalog refresh adds ReadMediaFile or select_tools to the session model's tool list
+    promise: breaks
+    break:
+      at: header
+      reason: a model catalog refresh added a tool to the request
+    coverage:
       - kind: engine
         test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
-        case: 'issue 125: a model catalog refresh that gives the session model'
-    gap: Known bug (issue 125). When a refresh gives the session model image or video input, or on-demand tool loading, ReadMediaFile or select_tools joins the tool list one request later and breaks the prefix without telling the model. The two issue 125 tests declare the break until the product announces the tool in a reminder instead.
+        case: breaks the prefix once when a catalog refresh adds
 
   - id: C1
     operation: An MCP server adds a tool in the middle of a session
@@ -294,7 +306,7 @@ entries:
       - kind: kap
         test: tests/scenarios/prompt-cache.test.ts
         case: enabling a plugin
-    gap: An E2E scenario needs a way to install a plugin into the scenario's home and a plugins action.
+    gap: The plugin skill scenario enables a plugin and then starts a new session. Only the KAP test checks the next request in the same session.
 
   - id: C8
     operation: Send an image or a video with a prompt, or let the model read a media file, then continue the conversation
@@ -303,7 +315,11 @@ entries:
       - kind: engine
         test: packages/agent-core-v2/test/integration/conversation/randomSequences/grammar.ts
         case: prompt with an image
-    gap: No scenario sends media yet; it needs an attachment action. The engine's random sequences send images with prompts, across restarts too, but no test sends a video, lets the model read a media file, retries a failed upload or switches to a model without image input and back.
+      - kind: implicit
+        test: tests/e2e/scenarios/files/attached-image-reaches-the-model.spec.ts
+      - kind: implicit
+        test: tests/e2e/scenarios/files/pasted-image-reaches-the-model.spec.ts
+    gap: The attachment and paste scenarios keep an image across restart. They do not cover video, ReadMediaFile, upload retries or switching to a text-only model and back.
 
   - id: C9
     operation: A program that embeds the engine registers or removes its own tool in the middle of a session
@@ -426,10 +442,11 @@ entries:
     operation: Write or change AGENTS.md in the middle of a session
     promise: keeps
     coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/agents-md-written-mid-session-keeps-the-prefix.spec.ts
       - kind: kap
         test: tests/scenarios/prompt-cache.test.ts
         case: writing AGENTS.md into the workspace
-    gap: The product notices the new file only once its file watch fires, which can come after the next request or be lost across a restart, so no scenario can show yet that the product took the file in before comparing prefixes. Add the E2E scenario once the product checks for changed instruction files before each request.
 
   - id: E2
     operation: Change and add workspace files outside the product between two turns
@@ -476,7 +493,7 @@ entries:
         test: packages/agent-core-v2/test/features/worktree/agent/workdirMove.test.ts
       - kind: engine
         test: packages/node-sdk/test/worktree-session-move.test.ts
-    gap: Needs a workspace.git setup and a worktree action on TUI.
+    gap: The worktree scenario creates a new session. Moving the current session between turns is covered only below the UI.
 
   - id: E8
     operation: The organization's managed instructions change, then the session resumes
@@ -534,7 +551,7 @@ sources:
   - kind: resolver
     name: agent-media-tools
     affects: request
-    entries: [B3, C8]
+    entries: [B3, B13, C8]
 
   - kind: resolver
     name: agent-request-metadata
@@ -554,7 +571,7 @@ sources:
   - kind: resolver
     name: tool-select
     affects: request
-    entries: [C3]
+    entries: [B13, C3]
 
   - kind: recovery
     name: createStructureRecovery
@@ -1284,12 +1301,12 @@ sources:
   - kind: config
     name: modelCatalog
     affects: request
-    entries: [B3, B12]
+    entries: [B3, B12, B13]
 
   - kind: config
     name: models
     affects: request
-    entries: [B3, B4, B12]
+    entries: [B3, B4, B12, B13]
 
   - kind: config
     name: permission

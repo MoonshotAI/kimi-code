@@ -26,6 +26,18 @@ const success = {
   ...failure, attempt: 2, results: { passed: [id], failed: [], reason: 'passed' },
 };
 
+await test('diagnosis keeps job errors separate from missing, duplicate and incomplete case annotations', () => {
+  const diagnose = (results, rows = [first]) => classify(rows, [{ ...failure, results }]).jobs[0];
+  assert.match(diagnose(undefined).evidence, /缺少用例结果/);
+  const crash = diagnose({ ...success.results, unhandled: 2, exitCode: 1, counts: { failed: 0 } });
+  assert.equal(crash.diagnostics, 'conflict');
+  assert.match(crash.evidence, /未记录失败用例 · 未处理异常 2 个 · 进程退出 1/);
+  assert.match(diagnose(success.results).evidence, /请查作业日志/);
+  const partial = diagnose({ ...failure.results, failed: [id, caseId('other')], counts: { failed: 3 } }, [first, first]);
+  assert.match(partial.evidence, /用例失败 3 项，其中 1 项无独立标识 · 1 个失败用例 ID 没有匹配注解/);
+  assert.doesNotMatch(partial.evidence, /fixture|example|other/);
+});
+
 await test('a workflow or PR head going green cannot stand in for a rerun of the same case', () => {
   for (const other of [
     { ...success, sha: first.sha }, { ...success, shard: 2 }, { ...success, runId: 12 },

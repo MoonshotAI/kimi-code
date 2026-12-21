@@ -180,6 +180,7 @@ export interface ActivateSkillRpcInput extends SessionIdRpcInput {
   readonly name: string;
   readonly path?: string;
   readonly args?: string | undefined;
+  readonly promptId?: string;
 }
 
 export interface ActivatePluginCommandRpcInput extends SessionIdRpcInput {
@@ -617,7 +618,7 @@ export abstract class SDKRpcClientBase {
 
   abstract getPluginInfo(id: string): Promise<PluginInfo>;
 
-  abstract activateSkill(input: ActivateSkillRpcInput): Promise<void>;
+  abstract activateSkill(input: ActivateSkillRpcInput): Promise<PromptSubmissionResult>;
 
   abstract activatePluginCommand(input: ActivatePluginCommandRpcInput): Promise<void>;
 

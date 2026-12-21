@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { annotations } from './ci-annotations.mjs';
-import { caseId, intervalMs } from '../vitest-ci-evidence.mjs';
+import { caseId, failureEvidence, intervalMs } from '../vitest-ci-evidence.mjs';
 
 const shaPattern = /^[0-9a-f]{40}$/;
 const idPattern = /^[0-9a-f]{32}$/;
@@ -93,10 +93,12 @@ function classifyJob(rows, groups, evidence) {
   const retries = [...evidence.values()].filter(next => next.runId === runId && next.shard === shard &&
     next.attempt > attempt && next.attempt <= latestAttempt);
   const comparable = retries.filter(next => first && first.sha === next.sha && first.shards === next.shards);
+  const matched = new Set();
   const failures = rows.map(row => {
     const group = groups.get(signature(row));
     const id = caseId(row.title ?? '');
     const observed = Boolean(row.title) && first?.statuses.get(id) === 'failed';
+    if (observed) matched.add(id);
     const compared = observed ? comparable.filter(r => r.statuses.has(id)) : [];
     const comparedOn = compared.map(r => r.attempt);
     const passedOn = compared.filter(r => r.statuses.get(id) === 'passed').map(r => r.attempt);
@@ -120,6 +122,7 @@ function classifyJob(rows, groups, evidence) {
     url: `https://github.com/MoonshotAI/kimi-code/actions/runs/${runId}/job/${jobId}`,
     checkout: first?.sha ?? null, mergeBase: first?.mergeBase ?? null,
     diagnostics: failedJobDiagnostics(first),
+    evidence: failureEvidence(result, matched.size),
     reportedReason: result?.vitestReason ?? result?.reason ?? null,
     exitCode: result?.exitCode ?? null, unhandled: result?.unhandled ?? null, counts: result?.counts ?? null,
     laterRunAttempt: latestAttempt > attempt, rerunReports: retries.length,

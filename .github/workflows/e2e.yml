@@ -38,8 +38,9 @@ name: E2E
 # signature and the card in a minute.
 # The engine-random job runs only every night and on manual runs, never on
 # pushes or pull requests. It needs no E2E build: it runs the engine's random
-# operation sequences on each protocol for twenty minutes, from seeds the run
-# number picks, shrinks the first failure it finds and replays it three times.
+# operation sequences for twenty minutes per protocol. The UTC day selects
+# the weekly rotation, then the run number starts fresh exploration. It
+# shrinks the first failure it finds and replays it three times.
 # Its failures reach the same Feishu card as the surface jobs.
 # The perf job runs every night and on manual runs, never on pushes or pull
 # requests. On one runner it starts the build and the last release on npm in
@@ -173,6 +174,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       pull-requests: read
+      contents: read
     outputs:
       run: ${{ steps.decide.outputs.run }}
       macos: ${{ steps.decide.outputs.macos }}
@@ -224,6 +226,34 @@ jobs:
             echo "### PR E2E · 仅选测，实际执行 0 项" >> "$GITHUB_STEP_SUMMARY"
             echo "run=false" >> "$GITHUB_OUTPUT"
             echo "E2E skipped: this pull request does not change the E2E suite or the parts of testkit it loads. Add the \`e2e\` label to run it, or \`e2e-macos\` to run it on macOS as well." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # Observe the exact merge tree independently of the live PR files API.
+      # Neither step supplies outputs to the gate, build or test jobs.
+      - name: Read the PR merge for the targeted E2E preview
+        if: github.event_name == 'pull_request'
+        id: preview_checkout
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/e2e-targets.mjs
+            /scripts/test-infra/select.mjs
+      - name: Preview targeted E2E cases without running them
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          SUITE_SELECTED: ${{ steps.decide.outputs.run }}
+          CHECKOUT: ${{ steps.preview_checkout.outcome }}
+        run: |
+          if [[ "$CHECKOUT" != success ]] || ! node scripts/e2e-targets.mjs; then
+            echo '### PR 定向 E2E 预览 · 证据不足，无法读取本次合并差异。' >> "$GITHUB_STEP_SUMMARY"
           fi
 
   build:
@@ -909,6 +939,7 @@ jobs:
           packages/agent-core-v2/test/integration/conversation/randomSequences/google.test.ts
         env:
           RANDOM_SEQUENCES_RUN: ${{ github.run_number }}
+          RANDOM_SEQUENCES_DAY: ${{ needs.gate.outputs.day }}
           RANDOM_SEQUENCES_MINUTES: '20'
           RANDOM_SEQUENCES_RESULTS: ${{ runner.temp }}/e2e-results
       - uses: actions/upload-artifact@v7
@@ -916,7 +947,7 @@ jobs:
         with:
           name: e2e-results-engine-random
           path: ${{ runner.temp }}/e2e-results/
-          retention-days: 7
+          retention-days: 14
 
   perf:
     name: Performance (optional)
@@ -965,6 +996,14 @@ jobs:
           name: e2e-results-perf
           path: ${{ runner.temp }}/e2e-results/
           retention-days: 7
+
+  interaction:
+    name: Performance (interaction)
+    needs: [gate, build]
+    if: ${{ needs.gate.outputs.run == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    uses: ./.github/workflows/interaction-performance.yml
+    with:
+      day: ${{ needs.gate.outputs.day }}
 
   windows-unit:
     name: Windows unit tests
@@ -1250,7 +1289,7 @@ jobs:
 
   notify:
     name: Notify Feishu about nightly failures
-    needs: [gate, build, tui, acp, desktop, web, windows, macos, engine-random, perf, windows-unit, macos-unit, node-unit, unit-coverage, code-coverage, code-coverage-report, repeat, artifacts, macos-artifacts]
+    needs: [gate, build, tui, acp, desktop, web, windows, macos, engine-random, perf, interaction, windows-unit, macos-unit, node-unit, unit-coverage, code-coverage, code-coverage-report, repeat, artifacts, macos-artifacts]
     if: ${{ always() && (github.event_name == 'schedule' || inputs.notify || inputs.notify_run_id != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10

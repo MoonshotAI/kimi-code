@@ -1282,7 +1282,6 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       });
 
       const promptWithSkills = vi.spyOn(main.accessor.get(IAgentSkillService), 'promptWithSkills').mockResolvedValue({
-        turn_id: 3,
         prompt_id: 'prompt-skill',
         created_at: '2026-01-01T00:00:00.000Z',
         state: 'running',
@@ -1295,7 +1294,6 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
         steerIfActive: true,
         promptId: 'prompt-client-skill',
       })).resolves.toEqual({
-        turnId: 3,
         promptId: 'prompt-skill',
         createdAt: '2026-01-01T00:00:00.000Z',
         state: 'running',
@@ -1306,7 +1304,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       }));
       expect(promptWithSkills).toHaveBeenCalledWith(expect.objectContaining({
         promptId: 'prompt-client-skill',
-      }));
+      }), expect.objectContaining({ signal: expect.any(AbortSignal) }));
     } finally {
       await client.close();
     }
@@ -1351,7 +1349,9 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       }> = [
         {
           name: 'prompt',
-          rejectWith: (error) => submitSpy.mockRejectedValueOnce(error),
+          rejectWith: (error) => submitSpy.mockImplementationOnce(() => {
+            throw error;
+          }),
           call: () =>
             client.prompt({ sessionId: 'ses_lock', input: [{ type: 'text', text: 'hi' }] }),
         },

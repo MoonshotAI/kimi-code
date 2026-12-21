@@ -2,7 +2,7 @@ import type { TextAttributes } from "../colors.ts";
 import { getCapabilities, MAX_HYPERLINK_URL_LENGTH } from "../terminal-image.ts";
 import { graphemesOf, graphemeWidth, normalizeTerminalOutput, THAI_LAO_AM_REGEX } from "../utils.ts";
 import type { ParsedLine } from "./ansi-line.ts";
-import { CellAttr, CONTINUATION, cellColor, SPACE } from "./cell-buffer.ts";
+import { backgroundOver, CellAttr, CONTINUATION, cellColor, SPACE } from "./cell-buffer.ts";
 import {
 	type BoxStyle,
 	type CanvasHooks,
@@ -117,7 +117,8 @@ function resolveStyle(
 		if (value !== undefined) attrs = value ? attrs | attr : attrs & ~attr;
 	}
 	const fg = style.color === undefined ? outer.fg : cellColor(style.color);
-	const bg = style.backgroundColor === undefined ? outer.bg : cellColor(style.backgroundColor);
+	const bg =
+		style.backgroundColor === undefined ? outer.bg : backgroundOver(cellColor(style.backgroundColor), outer.bg);
 	const link = href ? linkOpening(href) : outer.link;
 	const userSelect = style.userSelect ?? outer.userSelect;
 	if (
