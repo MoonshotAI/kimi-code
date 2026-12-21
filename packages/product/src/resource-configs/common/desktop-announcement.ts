@@ -60,7 +60,10 @@ export const desktopAnnouncementDefinition: ResourceConfigDefinition<DesktopAnno
   name: 'desktop_announcement',
   client: 'desktop',
   select: 'first',
-  items: (config) => (isRecord(config) && Array.isArray(config['popups']) ? config['popups'] : []),
+  items(config) {
+    const popups: unknown = isRecord(config) ? config['popups'] : undefined;
+    return Array.isArray(popups) ? (popups as unknown[]) : [];
+  },
   parse(raw) {
     if (!isRecord(raw)) return null;
     const parsed = desktopAnnouncementSchema.safeParse(raw);
