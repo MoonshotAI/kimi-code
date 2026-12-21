@@ -426,6 +426,43 @@ describe('HostProcessService on Windows', () => {
     expect(spawnedCommands).toEqual(['fake-tool']);
   });
 
+  it.each([
+    { kind: 'a resolved .exe path', command: nativeJoin(tmpdir(), 'git.exe') },
+    { kind: 'a resolved .EXE path', command: nativeJoin(tmpdir(), 'GIT.EXE') },
+    { kind: 'a resolved .com path', command: nativeJoin(tmpdir(), 'tool.com') },
+  ])('starts $kind with native spawn', async ({ command }) => {
+    const { HostProcessService: WindowsHostProcessService } = await import(
+      '#/os/backends/node-local/hostProcessService'
+    );
+    const proc = await new WindowsHostProcessService().spawn(command, ['status']);
+    try {
+      expect(crossSpawnCalls).toEqual([]);
+      expect(spawnedCommands).toEqual([`${command} status`]);
+      expect(nativeSpawnOptions).toEqual([expect.objectContaining({ windowsHide: true })]);
+    } finally {
+      await proc.dispose();
+    }
+  });
+
+  it.each([
+    { kind: 'a resolved .cmd path', command: nativeJoin(tmpdir(), 'npx.cmd') },
+    { kind: 'a resolved .bat path', command: nativeJoin(tmpdir(), 'build.bat') },
+    { kind: 'a bare program name', command: 'git' },
+    { kind: 'a bare .exe name', command: 'git.exe' },
+    { kind: 'a relative .exe path', command: nativeJoin('bin', 'git.exe') },
+  ])('keeps cross-spawn for $kind', async ({ command }) => {
+    const { HostProcessService: WindowsHostProcessService } = await import(
+      '#/os/backends/node-local/hostProcessService'
+    );
+    const proc = await new WindowsHostProcessService().spawn(command, ['status']);
+    try {
+      expect(crossSpawnCalls.map((call) => [call.command, ...call.args])).toEqual([[command, 'status']]);
+      expect(spawnedCommands).toEqual([]);
+    } finally {
+      await proc.dispose();
+    }
+  });
+
   it('hides the console window by default for shell and cross-spawn launches', async () => {
     const { HostProcessService: WindowsHostProcessService } = await import(
       '#/os/backends/node-local/hostProcessService'

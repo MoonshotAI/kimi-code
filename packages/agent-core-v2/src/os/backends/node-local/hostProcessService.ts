@@ -1,6 +1,6 @@
 import { spawn as nodeSpawn, spawnSync, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import { mkdir, open, stat } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { dirname, isAbsolute } from 'node:path';
 import { Readable, type Writable } from 'node:stream';
 
 import spawn from 'cross-spawn';
@@ -17,6 +17,12 @@ import {
 
 const isWindows: boolean = process.platform === 'win32';
 const TASKKILL_TIMEOUT_MS = 5_000;
+const WINDOWS_BINARY_EXTENSION = /\.(?:com|exe)$/i;
+
+function usesCrossSpawn(command: string, options: HostProcessOptions): boolean {
+  if (!isWindows || options.shell !== undefined) return false;
+  return !(isAbsolute(command) && WINDOWS_BINARY_EXTENSION.test(command));
+}
 
 function buildSpawnOptions(options: HostProcessOptions, outputFd?: number): SpawnOptions {
   const detached = options.detached ?? !isWindows;
@@ -281,7 +287,7 @@ export class HostProcessService implements IHostProcessService {
         );
       }
     }
-    const spawnImpl = isWindows && options.shell === undefined ? spawn : nodeSpawn;
+    const spawnImpl = usesCrossSpawn(command, options) ? spawn : nodeSpawn;
     let child: ChildProcess;
     try {
       if (options.outputFile === undefined) {
