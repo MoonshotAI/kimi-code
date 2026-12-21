@@ -15,6 +15,7 @@ import {
   type ISessionScopeHandle,
 } from '@moonshot-ai/agent-core-v2';
 import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
+import { WarningIssued } from '@moonshot-ai/agent-core-v2/agent/profile/profileOps';
 
 import { readStatusModelContext, SessionEventWiring, type SessionEventSink } from '#/v2/session-wiring';
 
@@ -116,6 +117,49 @@ function bindStatusServices(agent: FakeAgentHandle, model: string): void {
   });
   agent.set(ISessionUsageService, { status: () => USAGE });
 }
+
+describe('SessionEventWiring handover warning forwarding', () => {
+  it('forwards WarningIssued handover events to the session sink as warning events', () => {
+    const agent = new FakeAgentHandle('main');
+    bindStatusServices(agent, 'k2');
+    const { sink, events } = collectingSink();
+    const wiring = new SessionEventWiring(makeSession([agent]), sink);
+    try {
+      agent.bus.emit(
+        new WarningIssued({
+          agentId: 'main',
+          code: 'tower.handover_started',
+          message: 'handover active detail',
+        }) as unknown as FakeBusEvent,
+      );
+      agent.bus.emit(
+        new WarningIssued({
+          agentId: 'main',
+          code: 'tower.handover_report',
+          message: '<!-- handover-report -->report body',
+        }) as unknown as FakeBusEvent,
+      );
+
+      expect(events).toHaveLength(2);
+      expect(events[0]).toMatchObject({
+        type: 'warning',
+        code: 'tower.handover_started',
+        message: 'handover active detail',
+        sessionId: 's1',
+        agentId: 'main',
+      });
+      expect(events[1]).toMatchObject({
+        type: 'warning',
+        code: 'tower.handover_report',
+        message: '<!-- handover-report -->report body',
+        sessionId: 's1',
+        agentId: 'main',
+      });
+    } finally {
+      wiring.dispose();
+    }
+  });
+});
 
 describe('SessionEventWiring status snapshot fold', () => {
   it('folds a consistent usage + context + model snapshot into every status event', () => {

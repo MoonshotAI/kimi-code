@@ -9,6 +9,7 @@ import type {
 } from '@moonshot-ai/core/tool/types';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
+import { WarningIssued } from '#/agent/profile/profileOps';
 import type { AgentCoreTool, AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
 import { failedToolReturn, textToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import {
@@ -19,7 +20,7 @@ import {
   type TowerMission,
   type TowerRosterEntry,
 } from '#/features/tower/protocol/index';
-import { emitHandoverReport } from '#/features/tower/handoverReport';
+import { emitHandoverReport, HANDOVER_STARTED_WARNING_CODE } from '#/features/tower/handoverReport';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { IAgentTowerService } from '#/features/tower/tower';
 import {
@@ -50,6 +51,7 @@ export class TowerHandoverStartOp implements AgentCoreTool<TowerHandoverStartInp
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @IAgentTowerService private readonly tower: IAgentTowerService,
     @IAgentPermissionModeService private readonly permissionMode: IAgentPermissionModeService,
+    @IEventDispatcher private readonly dispatcher: IEventDispatcher,
   ) {}
 
   prepare(context: ToolPrepareContext<TowerHandoverStartInput>): ToolPreparation<AgentToolPrepared> {
@@ -134,6 +136,19 @@ export class TowerHandoverStartOp implements AgentCoreTool<TowerHandoverStartInp
       } catch (error) {
         journalNote = `Warning: could not write initial ${journalRel} (${error instanceof Error ? error.message : String(error)}); create it yourself`;
       }
+      await this.dispatcher
+        .dispatch(
+          new WarningIssued({
+            agentId: this.scopeContext.agentId,
+            code: HANDOVER_STARTED_WARNING_CODE,
+            message: [
+              `截止 ${stored.deadlineAt}（约 ${String(Math.round(hours * 10) / 10)} 小时），主控权限已切到 Never Ask。`,
+              '后续你发来的任何一条消息（任何交互）都会立即退出交接、恢复原权限并给出交接班报告。',
+              '输入 /status 可在 Handover 一行查看运行状态；用 /tower off 会连同普通 Tower 一起退出。',
+            ].join('\n'),
+          }),
+        )
+        .catch(() => undefined);
       return textToolReturn(
         [
           `Handover mode started on top of the running tower (${String(openMissions.length)} open mission(s) inherited). Main permission mode is now Never Ask (auto); it will be restored to "${beforeMode}" on stop.`,

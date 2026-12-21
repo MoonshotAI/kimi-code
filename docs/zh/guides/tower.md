@@ -103,7 +103,7 @@ worker 会在预留的 scope 内提交所有交付物，并将 `reports/q3/summa
 1. **发起交接（面向已有现场交班，支持零输入全默认）。** 在终端输入 `/tower handover`（可附一句初始想法或方向）。普通 Tower 未开时仍走正常开启逻辑先开启 Tower（`.tower` 里已有的任务和分支记录会保留），并提示交接后任何交互都会立即退出交接、在跑 worker 不会被杀。界面上作为用户消息出现的只有这一行短命令本身；收集契约的详细引导由 Tower 通过隐藏的系统注入（`injection`）发给模型，不会刷在输入框或消息时间线里。主控先只读盘点当前现场（`tower.status()`、`tower.missions()`、未读 inbox、板上分支与 mission scope、本会话里你已经在推进的目标，以及 `package.json` scripts 等标准验证脚本），再基于真实现场用 `AskUserQuestion` 一次问下表 3 个问题（备注里已说清的项不会重复问）。
 2. **确认契约。** 主控展示完整契约、接班时接管的在跑现场摘要（未完结 mission、在跑 worker/reviewer、未读卡点及与 `forbiddenScopes` 冲突的在跑任务）、建议的基线验证命令 `verifyCommands`、权限变化和安全底线（明确提示后续你发来的任何消息都会立即退出交接并恢复原权限），再弹一次确认问题。确认开始、修改或按 Esc 取消（取消不进入交接模式，权限不变）。
 3. **接管在跑现场并迭代闭环。** 确认后代码持久化冻结契约（含 `verifyCommands` 和交接前已存在的 `inheritedMissionIds`），把主控切到 Never Ask（工具自动执行、`AskUserQuestion` 禁用），并创建含冻结 charter 与接班时 `Inherited Live Board` 快照的 `.tower/HANDOVER.md`。主控先接管在跑现场（不取消也不重启正在跑的 worker，优先回复卡点/升级、派审与合入就绪分支），再按下方的第一性原理循环推进。
-4. **代码硬兜底与代码生成报告。** 交接期间由代码强制执行下方的「硬兜底规则」；每次退出都会由代码直接生成并 print 结构化交接班报告（不靠 LLM 撰写总结，同时写入 `.tower/HANDOVER-REPORT.md` 并以 Markdown 卡片或通知展示）。
+4. **代码硬兜底与代码生成报告。** 交接期间由代码强制执行下方的「硬兜底规则」；每次退出都会由代码直接生成并 print 结构化交接班报告（不靠 LLM 撰写总结，同时写入 `.tower/HANDOVER-REPORT.md` 并以 Markdown 卡片或通知展示）。在 TUI 中，`tower.handover.start` 真正启动成功后还会在消息时间线里追加一张持久保留的「交接模式进行中」提示卡（取消收集不会生成），退出时的代码报告卡片也持久保留；运行期间可用 `/status` 的 `Handover` 一行查看当前是 `off`、运行中（含剩余分钟和截止时间）还是 `closing`，重启后不跨进程恢复提示卡。
 5. **恢复现场。** 所有退出路径都会恢复你原来的主控权限模式并保留普通 Tower，在跑的 worker 不会被杀，后续普通 Tower 信箱唤醒仍可协调剩余在途任务。
 
 契约三问与候选（每题第一个候选为默认值，均可用 `Other` 自定义）：

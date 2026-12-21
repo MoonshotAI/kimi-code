@@ -105,6 +105,63 @@ describe('status panel report lines', () => {
     expect(lines.join('\n')).toContain('Tower mode   on');
   });
 
+  it('renders Handover row off by default and with phase and deadline when active', () => {
+    const base = {
+      version: '1.2.3',
+      model: 'k2',
+      workDir: '/tmp/project',
+      sessionId: 'ses-1',
+      sessionTitle: null,
+      thinkingEffort: 'off' as const,
+      permissionMode: 'manual' as const,
+      planMode: false,
+      towerMode: true,
+      towerAvailable: true,
+      contextUsage: 0,
+      contextTokens: 0,
+      maxContextTokens: 10000,
+      availableModels: {},
+    };
+    const off = buildStatusReportLines(base).map(strip).join('\n');
+    expect(off).toContain('Handover     off');
+
+    const running = buildStatusReportLines({
+      ...base,
+      status: {
+        thinkingEffort: 'off',
+        permission: 'auto',
+        planMode: false,
+        contextTokens: 0,
+        maxContextTokens: 10000,
+        contextUsage: 0,
+        towerMode: true,
+        towerHandover: { deadlineAt: '2031-01-01T08:00:00.000Z', phase: 'running', remainingMinutes: 75 },
+      },
+    }).map(strip).join('\n');
+    expect(running).toContain(
+      'Handover     on (running, ~75m left, deadline 2031-01-01T08:00:00.000Z; any message exits)',
+    );
+
+    const closing = buildStatusReportLines({
+      ...base,
+      status: {
+        thinkingEffort: 'off',
+        permission: 'auto',
+        planMode: false,
+        contextTokens: 0,
+        maxContextTokens: 10000,
+        contextUsage: 0,
+        towerHandover: { deadlineAt: '2031-01-01T08:00:00.000Z', phase: 'closing', remainingMinutes: 0 },
+      },
+    }).map(strip).join('\n');
+    expect(closing).toContain(
+      'Handover     closing (winding down, deadline 2031-01-01T08:00:00.000Z; any message exits)',
+    );
+
+    const unavailable = buildStatusReportLines({ ...base, towerAvailable: false }).map(strip).join('\n');
+    expect(unavailable).not.toContain('Handover');
+  });
+
   it('omits the tower mode row when the experiment is unavailable', () => {
     const lines = statusReportParts({
       version: '1.2.3',
