@@ -178,7 +178,7 @@ describe('subagent task reminders and btw request parity', () => {
       binding: { profile, model: 'mock-model' },
     });
     const child = lifecycle.handleOf(childContext.agentId)!;
-    await child.accessor.get(IAgentLoopService).ready();
+    await child.accessor.get(IAgentLoopService).open();
     return child;
   }
 
@@ -186,6 +186,7 @@ describe('subagent task reminders and btw request parity', () => {
     const lane = agent.id === 'main' ? model() : model().lane('subagent');
     lane.script(say(CHILD_FINAL_TEXT));
     const loop = agent.accessor.get(IAgentLoopService);
+    await loop.open();
     const { id } = loop.submit({
       role: 'user',
       content: [{ type: 'text', text }],
@@ -522,6 +523,7 @@ describe('subagent task reminders and btw request parity', () => {
       held('child-draft', reply(say(STOPPED_CHILD_DRAFT), say(' unfinished')), 1),
     );
 
+    await ctx.restorePersisted();
     const loop = ctx.get(IAgentLoopService);
     const { id } = loop.submit({
       role: 'user',
@@ -562,6 +564,7 @@ describe('subagent task reminders and btw request parity', () => {
     model().script(call('Agent', { description: 'trace parser loop', prompt: STOPPED_CHILD_PROMPT }, { id: 'call_agent' }));
     model().lane('subagent').script(held('child-finding', reply(say(STOPPED_CHILD_FINDING), say(' unfinished')), 1));
 
+    await ctx.restorePersisted();
     const loop = ctx.get(IAgentLoopService);
     const { id } = loop.submit({
       role: 'user',

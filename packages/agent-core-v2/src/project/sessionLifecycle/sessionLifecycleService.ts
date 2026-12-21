@@ -89,7 +89,7 @@ import {
     IAgentLifecycleService,
     MAIN_AGENT_ID,
 } from '#/session/agentLifecycle/agentLifecycle';
-import { ensureMainAgent } from '#/session/agentLifecycle/mainAgent';
+import { ensureMainAgentCreated } from '#/session/agentLifecycle/mainAgent';
 import { labelsFromAgentMeta } from '#/session/agentLifecycle/subagentMetadata';
 import {
     ISessionEphemeralMcpServers,
@@ -310,7 +310,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       const defaultPlanMode = this.config.get<boolean>(DEFAULT_PLAN_MODE_SECTION) === true;
       const defaultSwarmMode = parseBooleanEnv(this.bootstrap.getEnv(SWARM_MODE_ENV)) === true;
       if (defaultPlanMode || defaultSwarmMode) {
-        const mainAgent = main ?? (await ensureMainAgent(handle));
+        const mainAgent = main ?? (await ensureMainAgentCreated(handle));
         const mainHandle = agents.handleOf(mainAgent.agentId);
         if (mainHandle === undefined) {
           throw new Error2(ErrorCodes.AGENT_NOT_FOUND, 'Main agent was not found');
@@ -1277,6 +1277,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
             );
           }
           const loop = agentHandle.accessor.get(IAgentLoopService);
+          if (!loop.opened) continue;
           const snapshot = loop.snapshot();
           const activeTurnId = snapshot.activeTurnId ?? snapshot.turn?.turnId;
           const requiresHistorySnapshot = activeTurnId !== undefined || snapshot.hasPendingRequests;

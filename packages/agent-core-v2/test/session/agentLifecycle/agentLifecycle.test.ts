@@ -222,7 +222,7 @@ describe('AgentLifecycleService', () => {
   let loopPendingPromptIds: string[];
   let loopCancel: ReturnType<typeof vi.fn<IAgentLoopService['cancel']>>;
   let loopSettled: ReturnType<typeof vi.fn<IAgentLoopService['settled']>>;
-  let loopReady: ReturnType<typeof vi.fn<IAgentLoopService['ready']>>;
+  let loopOpen: ReturnType<typeof vi.fn<IAgentLoopService['open']>>;
   let loopClose: ReturnType<typeof vi.fn<IAgentLoopService['close']>>;
   let loopSetProfile: ReturnType<typeof vi.fn<IAgentLoopService['setProfile']>>;
   let loopProfileSequence: ProfileBindingSnapshot[];
@@ -426,8 +426,9 @@ describe('AgentLifecycleService', () => {
     loopProfileSequence = [];
     const loopStub = {
       _serviceBrand: undefined,
-      ready: vi.fn(async () => {}),
-      beforeStart: () => toDisposable(() => {}),
+      opened: false,
+      open: vi.fn(async () => {}),
+      beforeOpen: () => toDisposable(() => {}),
       get hasPersistedState() { return loopHasPersistedState; },
       baselineTools: () => [],
       data: () => ({
@@ -502,7 +503,7 @@ describe('AgentLifecycleService', () => {
         }
       })()),
     };
-    loopReady = loopStub.ready;
+    loopOpen = loopStub.open;
     loopClose = loopStub.close;
     loopSetProfile = loopStub.setProfile;
     ix.stub(IAgentLoopService, loopStub as unknown as IAgentLoopService);
@@ -675,8 +676,10 @@ describe('AgentLifecycleService', () => {
     expect(main.agentId).toBe('main');
     expect(svc.get('main')).toBe(main);
     expect(svc.handleOf('main')).toBeDefined();
-    expect(loopReady).toHaveBeenCalledTimes(1);
+    expect(loopOpen).not.toHaveBeenCalled();
     expect(svc.list()).toEqual([main]);
+    await svc.ensureOpened('main');
+    expect(loopOpen).toHaveBeenCalledTimes(1);
     await svc.remove(main);
     expect(svc.get('main')).toBeUndefined();
     expect(svc.handleOf('main')).toBeUndefined();
@@ -695,7 +698,7 @@ describe('AgentLifecycleService', () => {
       await vi.waitFor(() => {
         expect(svc.handleOf('main')?.accessor.get(IEventDispatcher).restorePhase).toBe('new');
       });
-      expect(loopReady).not.toHaveBeenCalled();
+      expect(loopOpen).not.toHaveBeenCalled();
 
       release();
       const main = await creating;
@@ -812,10 +815,10 @@ describe('AgentLifecycleService', () => {
     }
   });
 
-  it('create and close failures after scope creation keep the context active through async teardown', async () => {
+  it('open and close failures after scope creation keep the context active through async teardown', async () => {
     const failure = new Error('boom');
     loopHasPersistedState = true;
-    loopReady.mockRejectedValueOnce(failure);
+    loopOpen.mockRejectedValueOnce(failure);
     loopClose.mockRejectedValueOnce(failure);
     const svc = ix.get(IAgentLifecycleService);
     const bus = ix.get(ISessionEventBus);
@@ -852,7 +855,7 @@ describe('AgentLifecycleService', () => {
     };
     process.on('unhandledRejection', onUnhandled);
     try {
-      await expect(svc.create({ agentId: 'main' })).rejects.toBe(failure);
+      await expect(svc.ensureOpened('main')).rejects.toBe(failure);
       expect(seen).toEqual(['delivered']);
       expect(unhandled).toEqual([]);
     } finally {
@@ -1164,14 +1167,16 @@ describe('AgentLifecycleService', () => {
     });
     expect(log.appended.filter((record) => record.type === 'profile.bind')).toHaveLength(1);
     expect(loopSetProfile).toHaveBeenCalledOnce();
-    expect(loopReady).toHaveBeenCalledOnce();
+    expect(loopOpen).not.toHaveBeenCalled();
+    await svc.ensureOpened('main');
+    expect(loopOpen).toHaveBeenCalledOnce();
     expect(loopSetProfile.mock.invocationCallOrder[0]).toBeLessThan(
-      loopReady.mock.invocationCallOrder[0]!,
+      loopOpen.mock.invocationCallOrder[0]!,
     );
-    loopReady.mockClear();
+    loopOpen.mockClear();
     loopHasPersistedState = true;
-    await svc.create({ agentId: 'restored' });
-    expect(loopReady).toHaveBeenCalledOnce();
+    await svc.ensureOpened('restored');
+    expect(loopOpen).toHaveBeenCalledOnce();
   });
 
   it('does not re-seal a wire log that already has records', async () => {
@@ -1192,7 +1197,7 @@ describe('AgentLifecycleService', () => {
     expect(log.appended.some((record) => record.type === 'metadata')).toBe(false);
     expect(log.appended.some((record) => record.type === 'profile.bind')).toBe(false);
     expect(loopSetProfile).not.toHaveBeenCalled();
-    expect(loopReady).toHaveBeenCalledTimes(1);
+    expect(loopOpen).not.toHaveBeenCalled();
   });
 
   it('leaves permission mode at the default when permissionMode is omitted', async () => {
@@ -1527,25 +1532,42 @@ describe('AgentLifecycleService', () => {
     ]);
   });
 
-  it('returns an agent without waiting for the MCP handle readiness', async () => {
+  it('returns a created agent without waiting for MCP and shares one open promise across concurrent openers', async () => {
     let releaseReady!: () => void;
     const ready = new Promise<void>((resolve) => {
       releaseReady = resolve;
     });
+    let markMcpAwaited!: () => void;
+    const mcpAwaited = new Promise<void>((resolve) => { markMcpAwaited = resolve; });
     ix.stub(ISessionMcpHandle, {
       _serviceBrand: undefined,
-      ready,
+      get ready() {
+        markMcpAwaited();
+        return ready;
+      },
       connectionManager: new McpConnectionManager({ log: noopLog }),
     } satisfies ISessionMcpHandle);
 
     const svc = ix.get(IAgentLifecycleService);
     const handle = await svc.create({ agentId: 'main' });
     expect(handle.agentId).toBe('main');
+    expect(loopOpen).not.toHaveBeenCalled();
+
+    const first = svc.ensureOpened('main');
+    const second = svc.ensureOpened('main');
+    expect(second).toBe(first);
+    let opened = false;
+    void first.then(() => { opened = true; });
+    await mcpAwaited;
+    expect(opened).toBe(false);
+    expect(loopOpen).not.toHaveBeenCalled();
 
     releaseReady();
+    await expect(first).resolves.toBe(handle);
+    expect(loopOpen).toHaveBeenCalledTimes(1);
   });
 
-  it('binds the default main profile during creation before warming up loop readiness', async () => {
+  it('binds the default main profile during creation before opening the loop', async () => {
     let releaseReady!: () => void;
     const ready = new Promise<void>((resolve) => {
       releaseReady = resolve;
@@ -1587,9 +1609,12 @@ describe('AgentLifecycleService', () => {
       modelAlias: 'kimi-test',
       systemPrompt: 'test system prompt',
     }));
-    expect(loopReady).toHaveBeenCalledTimes(1);
-    expect(loopSetProfile.mock.invocationCallOrder[0]).toBeLessThan(loopReady.mock.invocationCallOrder[0]!);
+    expect(loopOpen).not.toHaveBeenCalled();
+    const opening = svc.ensureOpened('main');
     releaseReady();
+    await opening;
+    expect(loopOpen).toHaveBeenCalledTimes(1);
+    expect(loopSetProfile.mock.invocationCallOrder[0]).toBeLessThan(loopOpen.mock.invocationCallOrder[0]!);
   });
 
   it('leaves a fresh main agent unbound when no default model is configured and skips default binding for subagents', async () => {
@@ -1598,7 +1623,7 @@ describe('AgentLifecycleService', () => {
     await svc.create({ agentId: 'agent-1' });
 
     expect(loopSetProfile).not.toHaveBeenCalled();
-    expect(loopReady).toHaveBeenCalledTimes(2);
+    expect(loopOpen).not.toHaveBeenCalled();
   });
 
   it('exposes the in-flight handle and joins it after bootstrap', async () => {
@@ -2019,11 +2044,14 @@ describe('AgentLifecycleService', () => {
     expect(closed).toEqual([a.agentId]);
   });
 
-  it('registers agent metadata before firing onDidCreate', async () => {
+  it('registers agent metadata and restores state before firing onDidCreate', async () => {
     const svc = ix.get(IAgentLifecycleService);
     const order: string[] = [];
     registerAgent.mockImplementation(async () => { order.push('register'); });
-    disposables.add(svc.onDidCreate(() => { order.push('create'); }));
+    disposables.add(svc.onDidCreate((agent) => {
+      expect(svc.handleOf(agent.agentId)?.accessor.get(IEventDispatcher).restorePhase).toBe('ready');
+      order.push('create');
+    }));
     disposables.add(svc.onDidCreateScope(() => { order.push('createScope'); }));
 
     await svc.create({ agentId: 'main' });

@@ -341,6 +341,7 @@ describe('WorkspaceMcpService', () => {
       .mockResolvedValue(true);
 
     const created = createService();
+    void activeSession?.start();
     try {
       await connectStarted;
       await fireChange({ upsert: { beta: stdioServer() }, remove: ['alpha'] });

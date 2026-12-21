@@ -1411,6 +1411,7 @@ describe('Agent loop', () => {
       const cancellingModel = newModel();
       const cancelling = await openTestAgent({ model: cancellingModel }, { initialConfig: { providers: {}, loopControl: { maxAttemptsPerStep: 2 } } });
       try {
+        await cancelling.restorePersisted();
         let markRetrying!: () => void;
         const retrying = new Promise<void>((resolve) => {
           markRetrying = resolve;
@@ -1627,8 +1628,10 @@ describe('Agent loop', () => {
     }
   });
 
-  testWithProvider('cancels a prompt held by the startup gate when cancelled without a target', async ({ agent, model }) => {
+  testWithProvider('cancels a prompt held by a startup hold when cancelled without a target', async ({ agent, model }) => {
+    await agent.restorePersisted();
     const agentLoop = agent.get(IAgentLoopService);
+    const gate = agentLoop.acquireGate();
     const firstPrompt = 'Cancel this prompt.';
     const nextPrompt = 'Keep this prompt.';
     model.script(say('Here is the reply.'));
@@ -1642,7 +1645,7 @@ describe('Agent loop', () => {
     expect(agentLoop.cancel()).toBe(true);
     await expect(waitForPrompt(agentLoop, id, 'launched')).resolves.toBeUndefined();
     await expect(waitForPrompt(agentLoop, id, 'settled')).resolves.toMatchObject({ state: 'cancelled' });
-    await agentLoop.ready();
+    gate?.dispose();
 
     const next = agentLoop.submit({ role: 'user', content: [{ type: 'text', text: nextPrompt }], attributes: { promptId: 'after-startup', origin: { kind: 'user' } } });
     expect(next).toMatchObject({ id: 'after-startup', acceptedAs: 'turn' });
@@ -2127,6 +2130,7 @@ describe('Agent loop', () => {
       localModel.script(reply(say('working'), call('Hang', {}, { id: 'call-hang-1' })));
 
       const loop = local.get(IAgentLoopService);
+      await local.restorePersisted();
       const { turn } = submitTurn(loop, 'hang until cancelled');
       await started.promise;
 
@@ -2178,6 +2182,7 @@ describe('Agent loop', () => {
       localModel.script(reply(say('working'), call('Stream', {}, { id: 'call-stream-1' }), call('Hang', {}, { id: 'call-hang-1' })));
 
       const loop = local.get(IAgentLoopService);
+      await local.restorePersisted();
       const { turn } = submitTurn(loop, 'stream until cancelled');
       await started.promise;
       expect(loop.cancel()).toBe(true);
@@ -2657,6 +2662,8 @@ describe('Agent loop', () => {
     const parked = await openTestAgent({ model: parkedModel }, sessionService(IAgentLifecycleService, parkedLifecycleStub()));
     try {
       const parkedLoop = parked.get(IAgentLoopService);
+      await parked.restorePersisted();
+      const hold = parkedLoop.tryAcquireHold('quiescence');
       const early = submitTurn(parkedLoop, 'early').turn;
       expect(parkedLoop.snapshot()).toMatchObject({ state: 'idle', hasPendingRequests: true });
       expect(parkedModel.requests()).toHaveLength(0);
@@ -2664,6 +2671,7 @@ describe('Agent loop', () => {
       const earlyQueueId = parkedLoop.snapshot().queue[0]!.attributes!.promptId!;
       expect(parkedLoop.cancel({ promptId: earlyQueueId }, new Error('not wanted'))).toBe(true);
       await expect(early.result).resolves.toMatchObject({ type: 'cancelled' });
+      hold?.dispose();
 
       const real = submitTurn(parkedLoop, 'real').turn;
       let nudgeConsumed = 0;
@@ -3456,6 +3464,7 @@ describe('turn telemetry', () => {
           },
         });
 
+        await local.restorePersisted();
         const turn = submitTurn(localLoop, 'hang').turn;
         await started;
         localLoop.cancel({ turnId: turn.id }, makeReason());
@@ -3969,6 +3978,7 @@ describe('step timing split propagation', () => {
     const ctx = await openTestAgent({ model: model() });
     try {
       const loop = ctx.get(IAgentLoopService);
+      await ctx.restorePersisted();
       const first = submitTurn(loop, 'old').turn;
       await firstStarted.promise;
       const second = submitTurn(loop, 'new').turn;
@@ -4063,6 +4073,7 @@ describe('aborted step tool execution', () => {
     try {
       const slowToolStarted = registerAbortableWorkTool(ctx);
       const loopService = ctx.get(IAgentLoopService);
+      await ctx.restorePersisted();
       const { turn } = submitTurn(loopService, 'work');
       await slowToolStarted.promise;
       turn.cancel(new Error('Tool execution timed out'));
@@ -4160,6 +4171,7 @@ function parkedLifecycleStub(): IAgentLifecycleService {
     onWillClose: Event.None as Event<AgentContext>,
     onDidClose: Event.None as Event<AgentContext>,
     create: () => Promise.reject(new Error('parked lifecycle stub')),
+    ensureOpened: () => Promise.reject(new Error('parked lifecycle stub')),
     fork: () => Promise.reject(new Error('parked lifecycle stub')),
     get: () => undefined,
     list: () => [],

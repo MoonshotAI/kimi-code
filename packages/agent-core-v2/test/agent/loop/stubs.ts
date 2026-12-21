@@ -1,4 +1,5 @@
 import { toDisposable } from '#/_base/di/lifecycle';
+import { Event } from '#/_base/event';
 import type {
   IAgentLoopService,
   LoopNotify,
@@ -165,7 +166,7 @@ export function submitPromptTurn(
   loop: IAgentLoopService,
   input: UserMessage,
 ): { readonly turn: TestTurnHandle } {
-  void loop.ready();
+  void loop.open();
   const { id } = loop.submit(input);
   const launched = waitForPrompt(loop, id, 'launched');
   const completed = waitForPrompt(loop, id, 'completed');
@@ -328,8 +329,10 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
       });
     },
     stepTools: () => [],
-    ready: async () => {},
-    beforeStart: () => toDisposable(() => {}),
+    onDidChangeQueue: Event.None as Event<void>,
+    opened: true,
+    open: async () => {},
+    beforeOpen: () => toDisposable(() => {}),
     canDispatchImmediately: () => !hasPending() && active === undefined,
     moveQueued: () => false,
     registerSuspensionBarrier: () => toDisposable(() => {}),

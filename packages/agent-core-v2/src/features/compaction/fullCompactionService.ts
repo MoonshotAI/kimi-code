@@ -590,6 +590,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     promptId?: string,
   ): FullCompactionTask | undefined {
     if (this._compacting) return undefined;
+    if (!this.loopService.opened) this.loopService.tryAcquireHold('quiescence');
     const data: CompactionBeginData = { source: input.source, instruction: input.instruction };
     if (data.source === 'manual') {
       this.runGate.begin();

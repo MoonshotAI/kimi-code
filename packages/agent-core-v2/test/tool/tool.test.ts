@@ -419,6 +419,10 @@ function createAgentLifecycleStub(options: AgentLifecycleStubOptions = {}): Agen
       handles.set(agentId, handle(agentId));
       return contextFor(agentId);
     }),
+    ensureOpened: vi.fn(async (agentId: string) => {
+      if (!handles.has(agentId)) throw new Error(`Agent "${agentId}" does not exist`);
+      return contextFor(agentId);
+    }),
     notifyAgentTaskStopped: vi.fn(),
     planSpawn: vi.fn(async () => {
       throw new Error('unexpected planSpawn');
@@ -5311,6 +5315,7 @@ describe('Agent tools', () => {
     it('fails an agent run when the final summary is truncated', async () => {
       await ctx.dispose();
       ctx = await openTestAgent({ model: model() });
+      await ctx.restorePersisted();
       model().script(finishWith('truncated', say('partial summary')));
 
       const run = await runAgentTurn(

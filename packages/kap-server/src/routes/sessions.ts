@@ -30,6 +30,8 @@ import {
   followSessionLifecycles,
   getLiveSessionById,
   getOrRestoreAgent,
+  getOrRestoreAgentCreated,
+  openMainAgentForReload,
   programForSession,
   reloadOnStale,
   reloadProgramForSession,
@@ -107,7 +109,7 @@ import { requestLog } from '../lib/requestLog';
 import { requestClientKind } from '../lib/requestClientKind';
 import { defineRoute, type GetRouteHost, type PostRouteHost } from '../middleware/defineRoute';
 import { readAgentState } from '../transport/ws/v1/agentState';
-import { ensureMainAgent, MAIN_AGENT_ID } from '../transport/mainAgent';
+import { ensureMainAgent, ensureMainAgentCreatedHandle, MAIN_AGENT_ID } from '../transport/mainAgent';
 import { type ActionTable, dispatchAction } from './action-dispatch';
 import { sendEnvironmentError } from '../lib/environmentError';
 import {
@@ -600,7 +602,7 @@ export function registerSessionsRoutes(
         return;
       }
       try {
-        const agent = await ensureMainAgent(session);
+        const agent = await ensureMainAgentCreatedHandle(session);
         const loop = agent.accessor.get(IAgentLoopService);
         const agentsMdWarning = loop.getAgentsMdWarning();
         const warnings = [
@@ -901,7 +903,20 @@ async function undoSessionAction(
   const removed = await reloadOnStale(
     core.accessor,
     id,
-    async () => (await conversations.feed(id, body.agent_id ?? MAIN_AGENT_ID)).undo(body.turn_id),
+    async () => {
+      const session = await resumeSessionById(core.accessor, id);
+      if (session === undefined) {
+        throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} does not exist`);
+      }
+      const agentId = body.agent_id ?? MAIN_AGENT_ID;
+      const agent = agentId === MAIN_AGENT_ID
+        ? await ensureMainAgent(session)
+        : await getOrRestoreAgent(session, agentId);
+      if (agent === undefined) {
+        throw new Error2(ErrorCodes.AGENT_NOT_FOUND, `agent ${agentId} does not exist`);
+      }
+      return (await conversations.feed(id, agentId)).undo(body.turn_id);
+    },
     { retry: false },
   );
   requestLog(req)?.info({ session_id: id, action: 'undo' }, 'session action completed');
@@ -1008,7 +1023,6 @@ async function continueSessionAction(ctx: SessionActionCtx): Promise<void> {
     }
     const agent = await ensureMainAgent(session);
     const loop = agent.accessor.get(IAgentLoopService);
-    await loop.ready();
 
     const assertIdle = (): void => {
       const snap = loop.snapshot();
@@ -1260,14 +1274,9 @@ async function reloadSessionAction(ctx: SessionActionCtx): Promise<void> {
   if (handle === undefined) {
     throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} does not exist`);
   }
-  const main = handle.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
-  await main?.accessor.get(IAgentPluginService).refreshSessionStart();
-  if (main !== undefined) {
-    await main
-      .accessor.get(IAgentChangeNotifierService)
-      .notifyAllChanges({ previousSubagentNames: reloadGuard?.previousSubagentNames });
-    main.accessor.get(IAgentLoopService).flushReminders();
-  }
+  await handle.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)?.accessor.get(IAgentPluginService).refreshSessionStart();
+  const main = await openMainAgentForReload(handle, { previousSubagentNames: reloadGuard?.previousSubagentNames });
+  main?.accessor.get(IAgentLoopService).flushReminders();
   const session = await toLiveWireSession(core, handle);
   requestLog(req)?.info({ session_id: id, action: 'reload' }, 'session action completed');
   reply.send(okEnvelope(session, req.id));
@@ -1403,7 +1412,7 @@ async function resolveExistingMainAgent(
   if (session === undefined) {
     throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${sessionId} does not exist`);
   }
-  return getOrRestoreAgent(session, MAIN_AGENT_ID);
+  return getOrRestoreAgentCreated(session, MAIN_AGENT_ID);
 }
 
 function normalizeOptional(value: string | undefined): string | undefined {

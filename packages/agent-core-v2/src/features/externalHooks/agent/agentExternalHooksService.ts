@@ -537,7 +537,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
       this.fireAndForget('Interrupt', { turnId, reason: 'cancelled' });
     }
     if (result.reason !== 'completed' || facts === undefined) return;
-    if (this.loop.loop?.state?.hasPendingWork) {
+    if (this.loop.opened && this.loop.loop.state.hasPendingWork) {
       this.deferredStop = undefined;
       return;
     }
@@ -556,7 +556,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     const deferred = this.deferredStop;
     if (deferred === undefined) return;
     const fullCompaction = this.instantiation.invokeFunction((accessor) => accessor.get(IAgentFullCompactionService));
-    if (this.loop.loop?.state?.hasPendingWork || fullCompaction.busy) return;
+    if ((this.loop.opened && this.loop.loop.state.hasPendingWork) || fullCompaction.busy) return;
     this.deferredStop = undefined;
     this.enqueueStop(deferred.facts, deferred.stopHookContinuation, deferred.responseText);
   }

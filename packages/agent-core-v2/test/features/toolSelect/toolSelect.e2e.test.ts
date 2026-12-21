@@ -39,7 +39,6 @@ import {
 } from '../../harness';
 import { createMemoryMcpOAuthStore, startEchoHttpMcpServer } from '../../mcpCore/stubs';
 import type { Message } from '@moonshot-ai/core/llm/message';
-import { waitForPrompt } from '../../agent/loop/stubs';
 
 function toolsOf(message: Message | undefined) {
   return message?.role === 'system' ? message.tools : undefined;
@@ -302,26 +301,33 @@ describe('progressive tool disclosure end-to-end', () => {
   it('exposes deferred MCP tools discovered during startup in the first request tools (dynamic: false)', (context) =>
     expectStartupToolExposed(context, 'deferred', false));
 
-  it('cancels a prompt queued while startup MCP discovery is pending without sending a request', async (context) => {
+  it('rejects direct loop submission while startup MCP discovery is pending and admits after opening', async (context) => {
     const ready = createControlledPromise<void>();
     const waiting = createControlledPromise<void>();
     await withTestkitMcpAgent(context, { ready, onWait: waiting.resolve }, async (agent, model) => {
       agent.configure({ modelCapabilities: DISCLOSURE_CAPABILITIES });
 
       const loop = agent.get(IAgentLoopService);
-      const { id } = loop.submit({
+      expect(() => loop.submit({
         role: 'user',
-        content: [{ type: 'text', text: 'use the server tool' }],
-      });
-      await waiting;
-      expect(model.requests('main')).toHaveLength(0);
-      loop.cancel({ promptId: id });
-      ready.resolve();
-      await agent.restorePersisted();
-      await waitForPrompt(loop, id, 'settled');
+        content: [{ type: 'text', text: 'too early' }],
+      })).toThrow(/not opened/);
 
-      expect(loop.promptSnapshot(id)?.state).toBe('cancelled');
+      model.script(say('done'));
+      let submitted = false;
+      const prompting = agent.rpc.prompt({
+        promptId: 'startup-prompt',
+        input: [{ type: 'text', text: 'use the server tool' }],
+      }).then(() => { submitted = true; });
+      await waiting;
+      expect(submitted).toBe(false);
       expect(model.requests('main')).toHaveLength(0);
+      ready.resolve();
+      await prompting;
+      await agent.untilTurnEnd();
+
+      expect(loop.promptSnapshot('startup-prompt')?.state).toBe('completed');
+      expect(model.requests('main')).toHaveLength(1);
     });
   });
 

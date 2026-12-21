@@ -8,6 +8,7 @@ import type { ContentPart, Message, ToolCall } from '@moonshot-ai/core/llm/messa
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { emptyUsage } from '@moonshot-ai/core/llm/usage';
 import type { LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
+import { ContextAppendMessage } from '#/agent/contextMemory/contextEvents';
 import { IAgentLoopService, isMaxStepsExceededError } from '#/agent/loop/loop';
 import { ErrorCodes, isError2 } from '#/errors';
 import { LOOP_CONTROL_SECTION } from '#/agent/loop/configSection';
@@ -1228,7 +1229,7 @@ testkitTest(
     agent.get(IAgentToolRegistryService).register(beta);
     await agent.restorePersisted();
     const loop = agent.get(IAgentLoopService);
-    await loop.ready();
+    await loop.open();
     const parentBaseline = structuredClone(loop.baselineTools());
 
     const childContext = await agent.get(IAgentLifecycleService).fork(agent.agentContext, { agentId: 'child-baseline' });
@@ -1289,7 +1290,7 @@ testkitTest(
     agent.get(IAgentToolRegistryService).register(lookupV1);
     await agent.restorePersisted();
     const loop = agent.get(IAgentLoopService);
-    await loop.ready();
+    await loop.open();
     const baseline = structuredClone(loop.baselineTools());
 
     const beforeAnyTurn = await agent.persistedWireRecords();
@@ -1373,7 +1374,7 @@ testkitTest(
     agent.get(IAgentToolRegistryService).register(echo, { source: 'mcp' });
     await agent.restorePersisted();
     const loop = agent.get(IAgentLoopService);
-    await loop.ready();
+    await loop.open();
     const baseline = structuredClone(loop.baselineTools());
 
     model.script(say('seed'));
@@ -2025,11 +2026,12 @@ testkitTest(
 );
 
 testkitTest(
-  'settles prompts and notifications cancelled or dropped before the loop starts',
+  'settles prompts and notifications cancelled or dropped while gated before the first turn',
   async ({ agent, model }) => {
+    await agent.restorePersisted();
     const loop = agent.get(IAgentLoopService);
-    expect(loop.loop.state.gated).toBe(true);
     const preStartGate = loop.loop.acquireGate();
+    expect(loop.loop.state.gated).toBe(true);
     const aborted: string[] = [];
     agent.get(IEventBus).subscribe(PromptAborted, (event) => aborted.push(event.promptId));
 
@@ -2456,18 +2458,20 @@ testkitTest(
   },
 );
 testkitTest(
-  'keeps parked reminders passive on an unstarted held loop until the first prompt',
+  'keeps parked reminders passive on a newly opened held loop until the first prompt',
   async ({ agent, model }) => {
     const loop = agent.get(IAgentLoopService);
     loop.remind({ role: 'user', content: [{ type: 'text', text: '<system-reminder>unstarted-note</system-reminder>' }] });
     expect(loop.snapshot().state).toBe('idle');
     expect(loop.snapshot().hasPendingRequests).toBe(false);
-    const hold = loop.loop.tryAcquireHold('quiescence');
-    expect(hold).toBeDefined();
-    hold!.dispose();
     expect(loop.rawHistory()).toHaveLength(0);
 
     await agent.restorePersisted();
+    const hold = loop.loop.tryAcquireHold('quiescence');
+    expect(hold).toBeDefined();
+    hold!.dispose();
+    expect(model.requests('main')).toHaveLength(0);
+
     model.script(say('first answer'));
     loop.submit({
       role: 'user',
@@ -2561,7 +2565,7 @@ testkitTest(
   async ({ agent, model }) => {
     await agent.restorePersisted();
     const loop = agent.get(IAgentLoopService);
-    await loop.ready();
+    await loop.open();
     model.script(say('queued reply'), say('after gated notify'), say('after parked notify'));
 
     const hold = loop.loop.tryAcquireHold('quiescence');
@@ -2849,10 +2853,10 @@ testkitTest(
 );
 
 
-describe('AgentLoopService beforeStart barrier and single construction', () => {
+describe('AgentLoopService open barrier and single construction', () => {
   const model = useTestkitModel();
 
-  it('runs beforeStart tasks concurrently without ordering guarantees and releases the gate after all settle', async () => {
+  it('runs beforeOpen tasks concurrently without ordering guarantees and constructs the core loop after all settle', async () => {
     const ctx = createTestAgent({ model: model(), autoStart: false });
     await ctx.open();
     try {
@@ -2860,35 +2864,42 @@ describe('AgentLoopService beforeStart barrier and single construction', () => {
       const first = createControlledPromise<void>();
       const second = createControlledPromise<void>();
       const order: string[] = [];
-      loop.beforeStart('slow-first', async () => {
+      loop.beforeOpen('slow-first', async () => {
         order.push('first:enter');
         await first;
         order.push('first:exit');
       });
-      loop.beforeStart('fast-second', async () => {
+      loop.beforeOpen('fast-second', async () => {
         order.push('second:enter');
         await second;
         order.push('second:exit');
       });
 
       model().script(say('ok'));
+      expect(loop.opened).toBe(false);
+      expect(loop.snapshot()).toMatchObject({ state: 'idle', queue: [], hasPendingRequests: false });
+      expect(() => loop.submit({
+        role: 'user',
+        content: [{ type: 'text', text: 'early' }],
+        attributes: { promptId: 'p_early', origin: { kind: 'user' } },
+      })).toThrow('Agent loop is not opened');
+
+      const starting = loop.open();
+      await vi.waitFor(() => expect(order).toEqual(['first:enter', 'second:enter']));
+      second.resolve();
+      await vi.waitFor(() => expect(order).toEqual(['first:enter', 'second:enter', 'second:exit']));
+      expect(loop.opened).toBe(false);
+      expect(model().requests()).toHaveLength(0);
+
+      first.resolve();
+      await starting;
+      expect(loop.opened).toBe(true);
       loop.submit({
         role: 'user',
         content: [{ type: 'text', text: 'hi' }],
         attributes: { promptId: 'p1', origin: { kind: 'user' } },
       });
       const launched = waitForPrompt(loop, 'p1', 'launched');
-      expect(loop.loop.state.gated).toBe(true);
-
-      const starting = loop.ready();
-      await vi.waitFor(() => expect(order).toEqual(['first:enter', 'second:enter']));
-      second.resolve();
-      await vi.waitFor(() => expect(order).toEqual(['first:enter', 'second:enter', 'second:exit']));
-      expect(loop.loop.state.gated).toBe(true);
-      expect(model().requests()).toHaveLength(0);
-
-      first.resolve();
-      await starting;
       await expect(launched).resolves.toMatchObject({ id: 0 });
       await loop.settled();
       expect(order).toEqual(['first:enter', 'second:enter', 'second:exit', 'first:exit']);
@@ -2899,29 +2910,33 @@ describe('AgentLoopService beforeStart barrier and single construction', () => {
     }
   });
 
-  it('admits a synchronous submit before ready as queue and dispatches it once ready resolves', async () => {
+  it('rejects submit and sendNow before open without queuing them', async () => {
     const ctx = createTestAgent({ model: model(), autoStart: false });
     await ctx.open();
     const gate = createControlledPromise<void>();
     try {
       const loop = ctx.get(IAgentLoopService);
-      loop.beforeStart('hold', () => gate);
+      loop.beforeOpen('hold', () => gate);
       model().script(say('ok'));
 
+      expect(loop.opened).toBe(false);
       expect(loop.canDispatchImmediately()).toBe(false);
-      const submitted = loop.submit({
-        role: 'user',
-        content: [{ type: 'text', text: 'early' }],
-        attributes: { promptId: 'p_early', origin: { kind: 'user' } },
-      });
-      expect(submitted.acceptedAs).toBe('queue');
-      expect(loop.loop.state.inbox.normal.map((entry) => entry.attributes?.promptId)).toEqual(['p_early']);
+      const message = {
+        role: 'user' as const,
+        content: [{ type: 'text' as const, text: 'early' }],
+        attributes: { promptId: 'p_early', origin: { kind: 'user' as const } },
+      };
+      expect(() => loop.submit(message)).toThrow('Agent loop is not opened');
+      expect(() => loop.sendNow(message)).toThrow('Agent loop is not opened');
+      expect(loop.promptSnapshot('p_early')).toBeUndefined();
+      expect(loop.snapshot().queue).toEqual([]);
 
-      const starting = loop.ready();
+      const starting = loop.open();
       expect(loop.canDispatchImmediately()).toBe(false);
       expect(model().requests()).toHaveLength(0);
       gate.resolve();
       await starting;
+      expect(loop.submit(message).acceptedAs).toBe('turn');
       await loop.settled();
       expect(model().requests('main').map((request) => request.firstUserText)).toEqual(['early']);
       await ctx.expectResumeMatches();
@@ -2931,16 +2946,16 @@ describe('AgentLoopService beforeStart barrier and single construction', () => {
     }
   });
 
-  it('starts the first prompt as a turn without parking it in inbox.normal once ready resolves', async () => {
+  it('starts the first prompt as a turn without parking it in inbox.normal once opened', async () => {
     const ctx = createTestAgent({ model: model(), autoStart: false });
     await ctx.open();
     const gate = createControlledPromise<void>();
     try {
       const loop = ctx.get(IAgentLoopService);
-      loop.beforeStart('hold', () => gate);
+      loop.beforeOpen('hold', () => gate);
       model().script(held('first-turn', say('first')), say('second'));
 
-      const starting = loop.ready();
+      const starting = loop.open();
       expect(loop.canDispatchImmediately()).toBe(false);
       gate.resolve();
       await starting;
@@ -2974,20 +2989,49 @@ describe('AgentLoopService beforeStart barrier and single construction', () => {
     }
   });
 
-  it('rejects duplicate ids and registrations after start enters the barrier', async () => {
+  it('preserves restored unanswered tool calls in history and preview before the loop opens', async () => {
+    const ctx = createTestAgent({ model: model(), autoStart: false });
+    await ctx.open();
+    try {
+      await ctx.dispatcher.dispatch(new ContextAppendMessage({
+        agentId: 'main',
+        message: {
+          role: 'assistant',
+          content: [],
+          toolCalls: [{ type: 'function', id: 'call_select', name: 'select_tools', arguments: '{"names":["Read"]}' }],
+        },
+      }));
+      await ctx.dispatcher.restore();
+      const loop = ctx.get(IAgentLoopService);
+      const toolNames = (messages: readonly { role: string; toolCalls?: readonly { name: string }[] }[]): string[] =>
+        messages.flatMap((message) => message.role === 'assistant' ? (message.toolCalls ?? []).map((call) => call.name) : []);
+      expect(loop.opened).toBe(false);
+      expect(toolNames(loop.history())).toEqual(['select_tools']);
+      expect(toolNames(loop.previewRequestContent().messages)).toEqual(['select_tools']);
+
+      await loop.open();
+      expect(loop.opened).toBe(true);
+      expect(toolNames(loop.history())).toEqual(['select_tools']);
+      expect(toolNames(loop.previewRequestContent().messages)).toEqual(['select_tools']);
+    } finally {
+      await ctx.dispose();
+    }
+  });
+
+  it('rejects duplicate ids and registrations after open enters the barrier', async () => {
     const ctx = createTestAgent({ model: model(), autoStart: false });
     await ctx.open();
     const gate = createControlledPromise<void>();
     try {
       const loop = ctx.get(IAgentLoopService);
-      loop.beforeStart('dup', () => {});
-      expect(() => loop.beforeStart('dup', () => {})).toThrow('duplicate beforeStart registration "dup"');
-      loop.beforeStart('hold', () => gate);
-      const starting = loop.ready();
-      expect(() => loop.beforeStart('late', () => {})).toThrow('beforeStart("late") must be registered before loop start');
+      loop.beforeOpen('dup', () => {});
+      expect(() => loop.beforeOpen('dup', () => {})).toThrow('duplicate beforeOpen registration "dup"');
+      loop.beforeOpen('hold', () => gate);
+      const starting = loop.open();
+      expect(() => loop.beforeOpen('late', () => {})).toThrow('beforeOpen("late") must be registered before loop open');
       gate.resolve();
       await starting;
-      expect(() => loop.beforeStart('after', () => {})).toThrow('beforeStart("after") must be registered before loop start');
+      expect(() => loop.beforeOpen('after', () => {})).toThrow('beforeOpen("after") must be registered before loop open');
       await ctx.expectResumeMatches();
     } finally {
       gate.resolve();
@@ -2995,14 +3039,14 @@ describe('AgentLoopService beforeStart barrier and single construction', () => {
     }
   });
 
-  it('disposes a registered beforeStart task before start', async () => {
+  it('disposes a registered beforeOpen task before open', async () => {
     const ctx = createTestAgent({ model: model(), autoStart: false });
     await ctx.open();
     try {
       const loop = ctx.get(IAgentLoopService);
       const task = vi.fn();
-      loop.beforeStart('disposed', task).dispose();
-      await loop.ready();
+      loop.beforeOpen('disposed', task).dispose();
+      await loop.open();
       expect(task).not.toHaveBeenCalled();
       await ctx.expectResumeMatches();
     } finally {
@@ -3010,21 +3054,22 @@ describe('AgentLoopService beforeStart barrier and single construction', () => {
     }
   });
 
-  it('fails start without releasing the startup gate when a beforeStart task rejects', async () => {
+  it('fails open without constructing the core loop when a beforeOpen task rejects', async () => {
     const ctx = createTestAgent({ model: model(), autoStart: false });
     await ctx.open();
     try {
       const loop = ctx.get(IAgentLoopService);
-      loop.beforeStart('bad', async () => {
+      loop.beforeOpen('bad', async () => {
         throw new Error('barrier boom');
       });
-      loop.submit({
+      await expect(loop.open()).rejects.toThrow('barrier boom');
+      expect(loop.opened).toBe(false);
+      expect(() => loop.loop).toThrow('Agent loop is not opened');
+      expect(() => loop.submit({
         role: 'user',
         content: [{ type: 'text', text: 'parked' }],
         attributes: { promptId: 'p_parked', origin: { kind: 'user' } },
-      });
-      await expect(loop.ready()).rejects.toThrow('barrier boom');
-      expect(loop.loop.state.gated).toBe(true);
+      })).toThrow('Agent loop is not opened');
       expect(loop.settledTools()).toBeUndefined();
       expect(model().requests()).toHaveLength(0);
     } finally {
@@ -3032,7 +3077,7 @@ describe('AgentLoopService beforeStart barrier and single construction', () => {
     }
   });
 
-  it('waits for every barrier task to settle on failure and latches the failure across ready and admit', async () => {
+  it('waits for every barrier task to settle on failure and latches the failure across open calls', async () => {
     const ctx = createTestAgent({ model: model(), autoStart: false });
     await ctx.open();
     const slow = createControlledPromise<void>();
@@ -3048,43 +3093,38 @@ describe('AgentLoopService beforeStart barrier and single construction', () => {
     });
     try {
       const loop = ctx.get(IAgentLoopService);
-      loop.beforeStart('slow', slowTask);
-      loop.beforeStart('bad', badTask);
+      loop.beforeOpen('slow', slowTask);
+      loop.beforeOpen('bad', badTask);
       await ctx.dispatcher.restore();
-      loop.submit({
-        role: 'user',
-        content: [{ type: 'text', text: 'parked' }],
-        attributes: { promptId: 'p_parked', origin: { kind: 'user' } },
-      });
 
-      const first = loop.ready().catch((error: unknown) => {
-        order.push('ready:rejected');
+      const first = loop.open().catch((error: unknown) => {
+        order.push('open:rejected');
         throw error;
       });
       await vi.waitFor(() => expect(order).toEqual(['slow:enter', 'bad:enter']));
-      expect(loop.loop.state.gated).toBe(true);
+      expect(loop.opened).toBe(false);
 
       slow.resolve();
       await expect(first).rejects.toThrow('barrier boom');
-      expect(order).toEqual(['slow:enter', 'bad:enter', 'slow:exit', 'ready:rejected']);
-      expect(loop.loop.state.gated).toBe(true);
+      expect(order).toEqual(['slow:enter', 'bad:enter', 'slow:exit', 'open:rejected']);
+      expect(loop.opened).toBe(false);
       expect(loop.settledTools()).toBeUndefined();
       expect(model().requests()).toHaveLength(0);
 
-      await expect(loop.ready()).rejects.toThrow('barrier boom');
+      await expect(loop.open()).rejects.toThrow('barrier boom');
       expect(slowTask).toHaveBeenCalledTimes(1);
       expect(badTask).toHaveBeenCalledTimes(1);
 
+      await loop.close();
       expect(() => loop.submit({
         role: 'user',
         content: [{ type: 'text', text: 'after failure' }],
         attributes: { promptId: 'p_after_failure', origin: { kind: 'user' } },
       })).toThrow(/disposed/i);
       expect(() => loop.tryAcquireHold('quiescence')).toThrow(/disposed/i);
-      await loop.close();
       expect(slowTask).toHaveBeenCalledTimes(1);
       expect(badTask).toHaveBeenCalledTimes(1);
-      expect(loop.loop.state.gated).toBe(true);
+      expect(loop.opened).toBe(false);
       expect(model().requests()).toHaveLength(0);
     } finally {
       slow.resolve();
@@ -3092,23 +3132,19 @@ describe('AgentLoopService beforeStart barrier and single construction', () => {
     }
   });
 
-  it('abandons gate release when the loop closes while the beforeStart barrier is pending', async () => {
+  it('abandons loop construction when the loop closes while the beforeOpen barrier is pending', async () => {
     const ctx = createTestAgent({ model: model(), autoStart: false });
     await ctx.open();
     const gate = createControlledPromise<void>();
     try {
       const loop = ctx.get(IAgentLoopService);
-      loop.beforeStart('pending', () => gate);
-      loop.submit({
-        role: 'user',
-        content: [{ type: 'text', text: 'parked' }],
-        attributes: { promptId: 'p_close', origin: { kind: 'user' } },
-      });
-      const starting = loop.ready();
+      loop.beforeOpen('pending', () => gate);
+      const starting = loop.open();
       const closing = loop.close();
       gate.resolve();
-      await starting;
+      await expect(starting).rejects.toThrow(/disposed/i);
       await closing;
+      expect(loop.opened).toBe(false);
       expect(model().requests()).toHaveLength(0);
     } finally {
       gate.resolve();
@@ -3116,23 +3152,24 @@ describe('AgentLoopService beforeStart barrier and single construction', () => {
     }
   });
 
-  it('seeds pre-start prompt changes silently and records live prompt changes after release', async () => {
+  it('applies pre-open prompt changes at construction and records live prompt changes after open', async () => {
     const ctx = createTestAgent({ model: model(), autoStart: false });
     await ctx.open();
     try {
       const loop = ctx.get(IAgentLoopService);
-      const coreEvents: LoopEmitted[] = [];
-      loop.loop.subscribe((event) => coreEvents.push(event));
-      loop.update({ systemPrompt: 'updated before start' });
-      expect(loop.loop.state.profile.systemPrompt).toBe('updated before start');
-      expect(loop.rawHistory()).toBe(loop.loop.state.messages);
+      loop.update({ systemPrompt: 'updated before open' });
 
       await ctx.restorePersisted();
+      expect(loop.opened).toBe(true);
+      expect(loop.loop.state.profile.systemPrompt).toBe('updated before open');
+      expect(loop.rawHistory()).toBe(loop.loop.state.messages);
+      const coreEvents: LoopEmitted[] = [];
+      loop.loop.subscribe((event) => coreEvents.push(event));
       expect(loop.settledTools()).toBe(loop.loop.state.profile.tools);
       model().script(say('first'));
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'hello' }] });
       await ctx.untilTurnEnd();
-      expect(model().request(0).view.system).toBe('updated before start');
+      expect(model().request(0).view.system).toBe('updated before open');
       expect(coreEvents.some((event) => event.type === 'system_prompt.settled')).toBe(false);
 
       loop.update({ systemPrompt: 'changed live' });

@@ -115,12 +115,10 @@ export class AgentTaskHistoryService extends Service implements IAgentTaskHistor
     @IFlagService flags: IFlagService,
     @IAgentToolRegistryService tools: IAgentToolRegistryService,
     @IAgentToolPolicyService policy: IAgentToolPolicyService,
-    @IAgentLoopService loop: IAgentLoopService,
   ) {
     super();
     this.restored = new AgentTaskService(scopeContext.agentId);
     this.states.contributeState(taskKey);
-    this._register(loop.beforeStart('taskHistory', () => this.reconcile()));
     this._register(dispatcher.afterRestore('task.history', () => this.reconcile()));
     if (scopeContext.agentId !== MAIN_AGENT_ID) {
       this._register(

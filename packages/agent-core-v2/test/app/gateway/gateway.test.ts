@@ -75,6 +75,7 @@ describe('RestGateway', () => {
       onWillClose: () => ({ dispose: () => {} }),
       onDidClose: () => ({ dispose: () => {} }),
       create: () => Promise.resolve(agentContext),
+      ensureOpened: () => Promise.resolve(agentContext),
       fork: () => Promise.resolve(agentContext),
       get: (agentId: string) => (agentId === 'main' ? agentContext : undefined),
       list: () => [agentContext],

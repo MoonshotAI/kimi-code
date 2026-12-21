@@ -162,7 +162,10 @@ import {
   drainSessionIndexMirror,
   ensureKimiHome,
   ensureMainAgent,
+  ensureMainAgentCreated,
   getOrRestoreAgent,
+  getOrRestoreAgentCreated,
+  openMainAgentForReload,
   reloadOnStale,
   agentContextOf,
   IAgentChangeNotifierService,
@@ -1542,7 +1545,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     // wire into the scope (create-or-get) and applies the default binding.
     const main = await this.materializeMainAgent(handle, (message) => {
       warning = message;
-    });
+    }, 'inspect');
     try {
       const missingModel = missingConfiguredModelAlias(main);
       if (warning === undefined && missingModel !== undefined) {
@@ -1835,7 +1838,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     });
     this.wireSession(handle);
     if (input.permission !== undefined) {
-      const agent = await this.materializeMainAgent(handle);
+      const agent = await this.materializeMainAgent(handle, undefined, 'inspect');
       agent.accessor.get(IAgentPermissionModeService).setMode(input.permission);
     }
     if (input.metadata !== undefined) {
@@ -2082,11 +2085,8 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       }
       const handle = await resumeSessionById(this.engineAccessor, sessionId);
       if (handle === undefined) throw SDKRpcClientV2.sessionNotFound(sessionId);
-      const main = handle.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
-      await main?.accessor.get(IAgentPluginService).refreshSessionStart();
-      await main
-        ?.accessor.get(IAgentChangeNotifierService)
-        .notifyAllChanges({ previousSubagentNames: reloadGuard?.previousSubagentNames });
+      await handle.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)?.accessor.get(IAgentPluginService).refreshSessionStart();
+      await openMainAgentForReload(handle, { previousSubagentNames: reloadGuard?.previousSubagentNames });
       this.wireSession(handle);
       return this.resumedSessionSummary(handle);
     });
@@ -2237,10 +2237,14 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   private async materializeMainAgent(
     session: ISessionScopeHandle,
     onWarning?: (message: string) => void,
+    access?: 'inspect',
   ): Promise<IAgentScopeHandle> {
     await this.modelReady;
-    const context = await ensureMainAgent(session);
-    const agent = session.accessor.get(IAgentLifecycleService).handleOf(context.agentId);
+    const lifecycle = session.accessor.get(IAgentLifecycleService);
+    const context = access === 'inspect'
+      ? await ensureMainAgentCreated(session)
+      : await ensureMainAgent(session);
+    const agent = lifecycle.handleOf(context.agentId);
     if (agent === undefined) {
       throw new KimiError(ErrorCodes.AGENT_NOT_FOUND, 'Main agent was not found');
     }
@@ -2279,7 +2283,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     if (agentId === MAIN_AGENT_ID) {
       const initializing = access === 'inspect' &&
         session.accessor.get(IAgentLifecycleService).handleOf(agentId) === undefined;
-      const agent = await this.materializeMainAgent(session);
+      const agent = await this.materializeMainAgent(session, undefined, access);
       if (initializing) {
         const locks = this.engineAccessor.get(ISessionLockService);
         const activity = session.accessor.get(ISessionActivityView);
@@ -2290,7 +2294,9 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       }
       return agent;
     }
-    const agent = await getOrRestoreAgent(session, agentId);
+    const agent = access === 'inspect'
+      ? await getOrRestoreAgentCreated(session, agentId)
+      : await getOrRestoreAgent(session, agentId);
     if (agent === undefined) {
       throw new KimiError(ErrorCodes.AGENT_NOT_FOUND, `Agent "${agentId}" was not found`);
     }
@@ -2647,7 +2653,6 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       capability.max_input_tokens ?? capability.max_context_tokens,
     );
     const loop = agent.accessor.get(IAgentLoopService);
-    await loop.ready();
     loop.remind(historyEntryFromContext(message));
     loop.flushReminders();
     await agent.accessor.get(IEventDispatcher).dispatch(
@@ -2919,7 +2924,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
 
   /** Reads the shared tower status summary; the main agent's tower service is authoritative. */
   override async getTowerStatus(input: SessionIdRpcInput): Promise<string> {
-    const agent = await this.materializeMainAgent(this.requireLiveSession(input.sessionId));
+    const agent = await this.materializeMainAgent(this.requireLiveSession(input.sessionId), undefined, 'inspect');
     return readTowerStatusSummary({
       active: agent.accessor.get(IAgentTowerService).isActive,
       cwd: agent.accessor.get(ISessionContext).cwd,

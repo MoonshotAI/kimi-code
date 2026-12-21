@@ -225,7 +225,8 @@ describe('AgentTaskService Wire history', () => {
   it('restores an undelivered terminal notification through Core once', async () => {
     const completed = processInfo({ status: 'completed', endedAt: 200, exitCode: 0 });
     const loop = ctx.get(IAgentLoopService);
-    const quiescence = loop.loop.tryAcquireHold('quiescence');
+    await ctx.restorePersisted();
+    const quiescence = loop.tryAcquireHold('quiescence');
     expect(quiescence).toBeDefined();
 
     await restoreTaskHistory(ctx, [completed]);
@@ -317,9 +318,10 @@ describe('AgentTaskService Wire history', () => {
         keys: [`${waitCompleted.taskId}\0completed\0task:${waitCompleted.taskId}:completed`],
       },
     ];
-    const fullRead = vi.spyOn(ctx.get(IWireService), 'readRestoreChains');
     const loop = ctx.get(IAgentLoopService);
-    const quiescence = loop.loop.tryAcquireHold('quiescence');
+    await ctx.restorePersisted();
+    const fullRead = vi.spyOn(ctx.get(IWireService), 'readRestoreChains');
+    const quiescence = loop.tryAcquireHold('quiescence');
 
     await ctx.restore(records);
     quiescence?.dispose();

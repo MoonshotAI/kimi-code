@@ -2203,7 +2203,7 @@ describe('AgentTowerService', () => {
       ix2.stub(IAgentLoopService, {
         get: () => [],
         getActiveToolNames: () => undefined,
-        beforeStart: () => ({ dispose: () => {} }),
+        beforeOpen: () => ({ dispose: () => {} }),
       } as unknown as IAgentLoopService);
       Object.assign(ix2.get(IAgentLoopService), {
         data: () => ({ profileName: undefined }),
@@ -2312,7 +2312,7 @@ describe('AgentTowerService', () => {
       ix2.stub(IAgentLoopService, {
         get: () => [],
         getActiveToolNames: () => undefined,
-        beforeStart: () => ({ dispose: () => {} }),
+        beforeOpen: () => ({ dispose: () => {} }),
       } as unknown as IAgentLoopService);
       Object.assign(ix2.get(IAgentLoopService), {
         data: () => ({ profileName: undefined }),
@@ -2401,7 +2401,7 @@ describe('AgentTowerService', () => {
       ix2.stub(IAgentLoopService, {
         get: () => [],
         getActiveToolNames: () => undefined,
-        beforeStart: () => ({ dispose: () => {} }),
+        beforeOpen: () => ({ dispose: () => {} }),
       } as unknown as IAgentLoopService);
       Object.assign(ix2.get(IAgentLoopService), {
         data: () => ({ profileName: undefined }),
@@ -2492,7 +2492,7 @@ describe('AgentTowerService', () => {
       ix2.stub(IAgentLoopService, {
         get: () => [],
         getActiveToolNames: () => undefined,
-        beforeStart: () => ({ dispose: () => {} }),
+        beforeOpen: () => ({ dispose: () => {} }),
       } as unknown as IAgentLoopService);
       Object.assign(ix2.get(IAgentLoopService), {
         data: () => ({ profileName: undefined }),

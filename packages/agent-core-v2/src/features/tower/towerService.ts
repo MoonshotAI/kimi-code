@@ -180,7 +180,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
         permissionModeCoordinator.pin((member) => hasPinnedPermissionMode(member.profileName)),
       );
     }
-    this._register(this.loop.beforeStart('tower.restore-tools', () => this.reconcileRestoredTools()));
+    this._register(this.loop.beforeOpen('tower.restore-tools', () => this.reconcileRestoredTools()));
     this._register(
       this.dispatcher.afterRestore('tower', async () => {
         this.migrateRestoredActiveTools();
@@ -1272,7 +1272,6 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     const execDescription = toTowerToolDescription(info);
     const reconciled = reconcileTowerBaselineTools(this.loop.settledTools(), execDescription);
     if (reconciled !== undefined) {
-      this.loop.loop.seedProfile({ ...this.loop.loop.state.profile, tools: [...reconciled] });
       await this.dispatcher.dispatch(new ToolsSettled({ agentId: this.agentCtx.agentId, tools: reconciled }));
     }
     const selectState = this.agentState.get(toolSelectKey);

@@ -428,7 +428,6 @@ async function resumeGoal(context: GoalOperationContext, input: ResumeGoalInput 
     context.effects.resumeAfterShell = state.goalId;
   } else if (canLaunchContinuation(context)) {
     try {
-      await context.runtime.get(IAgentLoopService).ready();
       launchContinuationTurn(context, state.goalId);
     } catch (error) {
       await settleGoalAfterContinuationFailure(context, error, state.goalId);
@@ -456,7 +455,6 @@ async function continueAfterShell(context: GoalOperationContext): Promise<void> 
   context.effects.resumeAfterShell = undefined;
   if (blockIfBudgetReached(context, requireState(context)) !== null) return;
   try {
-    await context.runtime.get(IAgentLoopService).ready();
     launchContinuationTurn(context, goalId);
   } catch (error) {
     await settleGoalAfterContinuationFailure(context, error, goalId);
@@ -835,7 +833,9 @@ function launchContinuationTurn(context: GoalOperationContext, goalId: string, s
 
 function canLaunchContinuation(context: GoalOperationContext): boolean {
   if (context.effects.liveTurnId !== undefined || context.effects.pendingContinuation !== undefined) return false;
-  const status = context.runtime.get(IAgentLoopService).snapshot();
+  const loop = context.runtime.get(IAgentLoopService);
+  if (!loop.opened) return false;
+  const status = loop.snapshot();
   return status.state === 'idle' && !status.hasPendingRequests;
 }
 

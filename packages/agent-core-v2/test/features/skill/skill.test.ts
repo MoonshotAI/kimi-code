@@ -79,6 +79,7 @@ describe('AgentSkillService', () => {
 
   it('activate prompts with the rendered skill for a known skill', async () => {
     ctx = await openTestAgent(skillServices(catalogWithCommit()), { model: model() });
+    await ctx.restorePersisted();
     model().script(say('done'));
 
     const launched = await ctx.get(IAgentSkillService).activate({ name: 'commit' });
@@ -133,6 +134,7 @@ describe('AgentSkillService', () => {
       }),
       { model: model() },
     );
+    await ctx.restorePersisted();
     model().script(say('done'));
 
     let finished = false;

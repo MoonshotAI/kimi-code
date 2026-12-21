@@ -133,8 +133,7 @@ describe('managed policy delivery (instructions, hooks, mcp)', () => {
         expect(model.requests('compaction')[0]!.view.system).toContain(MANAGED_INSTRUCTIONS_HEADER);
 
         const lifecycle = agent.get(IAgentLifecycleService);
-        const child = await lifecycle.create({
-          agentId: 'agent-child',
+        const child = await lifecycle.ensureOpened('agent-child', {
           binding: { profile: 'coder', model: loop.getModel() },
         });
         const childLoop = lifecycle.handleOf(child.agentId)!.accessor.get(IAgentLoopService);

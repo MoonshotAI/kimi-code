@@ -48,6 +48,7 @@ export interface SessionMcpSourceInfo {
 }
 
 export interface ISessionMcpService extends ISessionMcpHandle {
+  start(): Promise<void>;
   registerSource(source: McpSource): IDisposable;
   setSourceEnabled(sourceId: string, enabled: boolean): void;
   isSourceEnabled(sourceId: string): boolean;
@@ -61,7 +62,9 @@ export class SessionMcpService extends Disposable implements ISessionMcpService 
   declare readonly _serviceBrand: undefined;
 
   readonly connectionManager: McpConnectionView;
-  readonly ready: Promise<void>;
+
+  private readonly configReady: Promise<void>;
+  private readyPromise: Promise<void> | undefined;
 
   private readonly view = new MergedMcpConnectionView();
   private readonly sources = new Map<string, McpSource>();
@@ -118,19 +121,27 @@ export class SessionMcpService extends Disposable implements ISessionMcpService 
       );
     }
     this.projectEffectiveEntries();
-    const configReady = Promise.all([
+    this.configReady = Promise.all([
       this.config.ready,
       this.identity.resolved(),
       ...initialSources.map((source) => source.ready),
       ...(this.managedPolicy === undefined ? [] : [this.managedPolicy.ready]),
     ]).then(() => undefined);
-    this.ready = configReady.then(async () => {
+  }
+
+  get ready(): Promise<void> {
+    return this.start();
+  }
+
+  start(): Promise<void> {
+    this.readyPromise ??= this.configReady.then(async () => {
       if (this.shutdown !== undefined) return;
       this.configSettled = true;
       this.projectEffectiveEntries();
       await this.scheduleAcquire();
       await this.reconcileTail;
     });
+    return this.readyPromise;
   }
 
   registerSource(source: McpSource): IDisposable {
@@ -206,6 +217,7 @@ export class SessionMcpService extends Disposable implements ISessionMcpService 
       this.runtimeEmitter.fire();
     }
     this.projectEffectiveEntries();
+    await this.start();
     await this.scheduleAcquire();
     await this.reconcileTail;
   }

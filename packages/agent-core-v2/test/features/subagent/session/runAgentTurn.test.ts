@@ -984,7 +984,7 @@ describe('runAgentTurn engine lifecycle', () => {
     const child = lifecycle.handleOf(created.agentId)!;
     child.accessor.get(IAgentPermissionModeService).setMode('yolo');
     child.accessor.get(IAgentLoopService).update({ activeToolNames: ['Bash', 'TaskList', 'TaskOutput', 'TaskStop'] });
-    await child.accessor.get(IAgentLoopService).ready();
+    await child.accessor.get(IAgentLoopService).open();
     return child;
   }
 

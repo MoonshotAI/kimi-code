@@ -94,6 +94,7 @@ describe('SessionPromptPredictionService', () => {
     });
     const requester = wrap(createRequester() as FullLoopLlmRequester);
     const loop = {
+      opened: true,
       requester,
       resolveMaxOutputTokens: (maxOutputSize?: number) => {
         requests.push({ maxOutputSize });

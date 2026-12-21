@@ -9,9 +9,11 @@ import type {
   SkillActivationOrigin,
 } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { TurnCancel } from '#/agent/loop/turnOps';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IEventService } from '#/app/event/event';
+import { IEventBus } from '#/app/event/eventBus';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ErrorCodes, Error2 } from '#/errors';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
@@ -68,22 +70,20 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @IBootstrapService private readonly bootstrap: IBootstrapService,
+    @IEventBus eventBus: IEventBus,
   ) {
     super();
-    if (typeof this.loop.loop?.subscribe === 'function') {
-      const unsubscribeLoop = this.loop.loop.subscribe((event) => {
-        if (event.type === 'turn.started') {
-          this.rememberOriginParent(
-            (event.origin ?? event.message?.attributes?.origin) as PromptOrigin | undefined,
-            event.turnId,
-          );
-          return;
-        }
-        if (event.type !== 'message.appended' || event.source !== 'notify' || event.message?.role !== 'user') return;
-        this.rememberOriginParent(event.message.attributes?.origin as PromptOrigin | undefined, event.turnId);
-      });
-      this._register({ dispose: unsubscribeLoop });
-    }
+    this._register(eventBus.subscribe(CoreLoopEvent, ({ event }) => {
+      if (event.type === 'turn.started') {
+        this.rememberOriginParent(
+          (event.origin ?? event.message?.attributes?.origin) as PromptOrigin | undefined,
+          event.turnId,
+        );
+        return;
+      }
+      if (event.type !== 'message.appended' || event.source !== 'notify' || event.message?.role !== 'user') return;
+      this.rememberOriginParent(event.message.attributes?.origin as PromptOrigin | undefined, event.turnId);
+    }));
     this._register(this.dispatcher.onDidDispatch(TurnCancel, (event) => {
       if (event.target !== 'active' || event.reason !== 'user_cancelled') return;
       for (const entry of this.loop.snapshot().queue) {
@@ -129,7 +129,6 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
       clientMetadata: input.clientMetadata,
     };
     await this.recordActivation(origin);
-    await this.loop.ready();
     options.signal?.throwIfAborted();
     const running = this.loop.snapshot().state === 'running';
     const submission = {
@@ -170,8 +169,6 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
 
   private async submitBundled(input: PromptWithSkillsInput, signal: AbortSignal | undefined) {
     await this.catalog.ready;
-    signal?.throwIfAborted();
-    await this.loop.ready();
     signal?.throwIfAborted();
     const prepared = input.skills.map((skill) => this.prepareBundled(skill));
     for (const activation of prepared) {

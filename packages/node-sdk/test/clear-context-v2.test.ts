@@ -27,7 +27,6 @@ async function openSession(id: string): Promise<{ client: SDKRpcClientV2; loop: 
     agentScope(sessionId: string): Promise<IAgentScopeHandle>;
   }).agentScope(id);
   const loop = handle.accessor.get(IAgentLoopService);
-  await loop.ready();
   return { client, loop };
 }
 

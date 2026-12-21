@@ -8,7 +8,7 @@ import {
     type Scope,
 } from '#/_base/di/scope';
 import { createScopedTestHost, stubPair, type ScopedTestHost, type ScopedTestServices } from '#/_base/di/test';
-import { Emitter } from '#/_base/event';
+import { Emitter, Event } from '#/_base/event';
 import { abortError, userCancellationReason } from '#/_base/utils/abort';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
@@ -95,6 +95,8 @@ class FakeAgentHandle {
         }
         if (token === IAgentLoopService) {
           return {
+            opened: true,
+            onDidChangeQueue: Event.None,
             snapshot: () => ({
               state: this.loopState,
               turn: this.loopTurn === undefined ? undefined : { turnId: this.loopTurn.id, ending: this.loopTurn.ending === true },
@@ -227,6 +229,9 @@ class FakeAgentLifecycle implements IAgentLifecycleService {
   }
 
   create(): Promise<AgentContext> {
+    throw new Error('not implemented');
+  }
+  ensureOpened(): Promise<AgentContext> {
     throw new Error('not implemented');
   }
   fork(): Promise<AgentContext> {

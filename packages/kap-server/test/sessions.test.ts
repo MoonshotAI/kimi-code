@@ -3131,7 +3131,7 @@ describe('server-v2 /api/v1/sessions', () => {
     const parentId = parent.body.data.id;
     const session = getLiveSessionById((server as RunningServer).core.accessor, parentId);
     expect(session).toBeDefined();
-    await session!.accessor.get(IAgentLifecycleService).create({ agentId: MAIN_AGENT_ID });
+    await session!.accessor.get(IAgentLifecycleService).ensureOpened(MAIN_AGENT_ID);
     const main = session!.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
     const loop = main.accessor.get(IAgentLoopService);
     await loop.initializeHistory(historyEntries([
@@ -3331,7 +3331,7 @@ describe('server-v2 /api/v1/sessions', () => {
     const parentId = parent.body.data.id;
     const session = getLiveSessionById((server as RunningServer).core.accessor, parentId);
     expect(session).toBeDefined();
-    await session!.accessor.get(IAgentLifecycleService).create({ agentId: MAIN_AGENT_ID });
+    await session!.accessor.get(IAgentLifecycleService).ensureOpened(MAIN_AGENT_ID);
     const agent = session!.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
     const context = agent.accessor.get(IAgentLoopService);
     const user = (text: string): ContextMessage => ({
@@ -5168,7 +5168,6 @@ kapTest(':wait keeps waiting for received prompts that have not started, wakes o
   const session = await kap.createSession();
   const agent = await ensureMainAgent((await resumeSessionById(kap.server.core.accessor, session.id))!);
   const loop = agent.accessor.get(IAgentLoopService);
-  await loop.ready();
   const entries: Array<() => void> = [];
   const hook = loop.addLoopHook({
     id: 'test-hold-turn-start',
@@ -5279,7 +5278,6 @@ kapTest('continues a failed turn woken by an injection prompt', { timeout: 30_00
   await socket.subscribe(session.id);
   const agent = await ensureMainAgent((await resumeSessionById(kap.server.core.accessor, session.id))!);
   const loop = agent.accessor.get(IAgentLoopService);
-  await loop.ready();
   const wakeMark = socket.mark();
   loop.notify({
     message: {

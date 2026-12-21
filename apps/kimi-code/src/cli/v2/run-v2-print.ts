@@ -671,7 +671,6 @@ async function runNativeTurn(
     }
   });
   try {
-    await loop.ready();
     ({ id: promptId } = loop.submit({
       role: 'user',
       content: [{ type: 'text', text: prompt }],

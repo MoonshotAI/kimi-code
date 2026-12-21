@@ -45,6 +45,8 @@ export interface IAgentLifecycleService {
 
   create(opts?: CreateAgentOptions): Promise<AgentContext>;
 
+  ensureOpened(agentId: string, opts?: Omit<CreateAgentOptions, 'agentId'>): Promise<AgentContext>;
+
   fork(source: AgentContext, opts?: ForkAgentOptions): Promise<AgentContext>;
 
   get(agentId: string): AgentContext | undefined;

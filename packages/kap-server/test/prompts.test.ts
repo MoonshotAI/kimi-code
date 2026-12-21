@@ -353,10 +353,12 @@ describe('server-v2 /api/v1 prompts', () => {
       await vi.waitFor(() => {
         expect(frames.some((frame) => frame['request_id'] === 'sub-startup' || (frame['type'] === 'queue' && frame['session_id'] === id))).toBe(true);
       });
-      await initSeen;
+      const initialQueue = frames.find((frame) => frame['type'] === 'queue' && frame['session_id'] === id);
+      expect(initialQueue?.['inputs']).toEqual([]);
 
       const loop = getLiveSessionById(server!.core.accessor, id)!
         .accessor.get(IAgentLifecycleService).handleOf('main')!.accessor.get(IAgentLoopService);
+      expect(loop.opened).toBe(false);
       let markModelPrepared!: () => void;
       const modelPrepared = new Promise<void>((resolve) => { markModelPrepared = resolve; });
       const originalSetModel = loop.setModel.bind(loop);
@@ -373,6 +375,8 @@ describe('server-v2 /api/v1 prompts', () => {
       });
       try {
         await modelPrepared;
+        await initSeen;
+        expect(loop.opened).toBe(false);
         const duringStartup = await call<{ active: unknown; queued: unknown[] }>('GET', `/api/v1/sessions/${id}/prompts`);
         expect(duringStartup.body.data).toEqual({ active: null, queued: [] });
         expect(submitSpy).not.toHaveBeenCalled();
@@ -466,19 +470,19 @@ describe('server-v2 /api/v1 prompts', () => {
       await vi.waitFor(() => {
         expect(frames.some((frame) => frame['request_id'] === 'sub-double' || (frame['type'] === 'queue' && frame['session_id'] === id))).toBe(true);
       });
-      await initSeen;
 
-      const loop = getLiveSessionById(server!.core.accessor, id)!
-        .accessor.get(IAgentLifecycleService).handleOf('main')!.accessor.get(IAgentLoopService);
-      let prepared = 0;
-      let markBothPrepared!: () => void;
-      const bothPrepared = new Promise<void>((resolve) => { markBothPrepared = resolve; });
-      const originalSetModel = loop.setModel.bind(loop);
-      const setModelSpy = vi.spyOn(loop, 'setModel').mockImplementation(async (alias) => {
-        const result = await originalSetModel(alias);
-        prepared += 1;
-        if (prepared === 2) markBothPrepared();
-        return result;
+      const lifecycle = getLiveSessionById(server!.core.accessor, id)!
+        .accessor.get(IAgentLifecycleService);
+      const loop = lifecycle.handleOf('main')!.accessor.get(IAgentLoopService);
+      expect(loop.opened).toBe(false);
+      let openWaiters = 0;
+      let markBothWaiting!: () => void;
+      const bothWaiting = new Promise<void>((resolve) => { markBothWaiting = resolve; });
+      const originalEnsureOpened = lifecycle.ensureOpened.bind(lifecycle);
+      const ensureOpenedSpy = vi.spyOn(lifecycle, 'ensureOpened').mockImplementation((agentId, opts) => {
+        openWaiters += 1;
+        if (openWaiters === 2) markBothWaiting();
+        return originalEnsureOpened(agentId, opts);
       });
       const submitSpy = vi.spyOn(loop, 'submit');
 
@@ -491,7 +495,9 @@ describe('server-v2 /api/v1 prompts', () => {
         model: loop.getModel(),
       });
       try {
-        await bothPrepared;
+        await bothWaiting;
+        await initSeen;
+        expect(loop.opened).toBe(false);
         const duringStartup = await call<{ active: unknown; queued: unknown[] }>('GET', `/api/v1/sessions/${id}/prompts`);
         expect(duringStartup.body.data).toEqual({ active: null, queued: [] });
         expect(submitSpy).not.toHaveBeenCalled();
@@ -500,7 +506,7 @@ describe('server-v2 /api/v1 prompts', () => {
       }
 
       const [firstAck, secondAck] = await Promise.all([firstPut, secondPut]);
-      setModelSpy.mockRestore();
+      ensureOpenedSpy.mockRestore();
       submitSpy.mockRestore();
       expect(firstAck.body.data).toMatchObject({ prompt_id: 'p_first', accepted_as: 'turn' });
       expect(secondAck.body.data).toMatchObject({ prompt_id: 'p_second', accepted_as: 'queue' });
@@ -518,6 +524,59 @@ describe('server-v2 /api/v1 prompts', () => {
       ws.close();
       await closeSessionById(server!.core.accessor, id);
       await mcp.close();
+      await model.close();
+    }
+  });
+
+  it('includes WebSearch in the first-turn baseline when the first prompt switches to a provider with search_url', async () => {
+    const model = await startFakeModel();
+    await model.listen();
+    model.script(say('search ready'));
+    const baseConfig = fakeModelConfig(model, { alias: 'plain', providerAlias: 'plain', capabilities: ['tool_use'] });
+    await writeKimiConfig(home as string, {
+      ...baseConfig,
+      defaultPermissionMode: 'yolo',
+      providers: {
+        ...baseConfig.providers,
+        searchable: {
+          type: 'openai',
+          baseUrl: model.baseUrl,
+          apiKey: 'sk-testkit',
+          extra: { search_url: 'https://example.com/search' },
+        },
+      },
+      models: {
+        ...baseConfig.models,
+        searchable: {
+          provider: 'searchable',
+          model: 'searchable-model',
+          maxContextSize: 262_144,
+          capabilities: ['tool_use'],
+        },
+      },
+    });
+    await (server as RunningServer).core.accessor.get(IConfigService).reload();
+
+    const id = await createSession(home as string);
+    try {
+      const live = getLiveSessionById(server!.core.accessor, id)!;
+      const loop = live.accessor.get(IAgentLifecycleService).handleOf('main')!.accessor.get(IAgentLoopService);
+      expect(loop.getModel()).toBe('plain');
+      expect(loop.opened).toBe(false);
+
+      const ack = await call<{ prompt_id: string; accepted_as: string }>('PUT', `/api/v1/sessions/${id}/prompts/p_search`, {
+        content: [{ type: 'text', text: 'find the latest docs' }],
+        model: 'searchable',
+      });
+      expect(ack.body.data).toMatchObject({ prompt_id: 'p_search', accepted_as: 'turn' });
+      await loop.settled();
+
+      const firstBody = model.requests('main')[0]?.body as { model?: string; tools?: { function?: { name?: string } }[] } | undefined;
+      expect(firstBody?.model).toBe('searchable-model');
+      expect((firstBody?.tools ?? []).map((tool) => tool.function?.name)).toContain('WebSearch');
+      model.verify();
+    } finally {
+      await closeSessionById(server!.core.accessor, id);
       await model.close();
     }
   });
@@ -917,6 +976,7 @@ describe('server-v2 /api/v1 prompts', () => {
     });
     const promptId = `p_legacy_slow_${expectedStatus}`;
     try {
+      await loop.open();
       const submitted = loop.submit({
         role: 'user',
         content: [{ type: 'text', text: `slow hook ${expectedStatus}` }],

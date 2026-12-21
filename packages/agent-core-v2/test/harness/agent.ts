@@ -187,6 +187,7 @@ import {
 import { ProjectStateService } from '#/project/state/projectStateService';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
+import { ensureSessionOpened } from '#/project/sessionLifecycle/sessionOpening';
 import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
 import { ISessionAgentProfileCatalogSeed } from '#/session/sessionAgentProfileCatalog/agentProfileCatalogSeed';
 import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
@@ -1607,9 +1608,9 @@ export class AgentTestContext {
     this.agentContainer?.cascade.resumeActivation();
     this.adoptAgent?.();
     const loop = this.agent.accessor.get(IAgentLoopService);
-    const ready = loop.ready.bind(loop);
-    loop.ready = async () => {
-      await ready();
+    const openLoop = loop.open.bind(loop);
+    loop.open = async () => {
+      await openLoop();
       this.runtimeStarted = true;
     };
     if (this.options.autoStart !== false) {
@@ -1777,7 +1778,8 @@ export class AgentTestContext {
       await this.dispatcher.restore();
     })();
     await this.persistedRestored;
-    await this.context.ready();
+    await ensureSessionOpened(this.session.accessor);
+    await this.context.open();
     if (this.context.snapshot().state === 'idle') this.context.flushReminders();
     this.runtimeStarted = true;
   }
@@ -1795,7 +1797,9 @@ export class AgentTestContext {
       if (configured.modelAlias !== undefined && loop.data().modelAlias === undefined) {
         await loop.applyBindingSnapshot(configured);
       }
-      await loop.resetLoop();
+      if (loop.opened) await loop.resetLoop();
+      else await loop.open();
+      if (loop.snapshot().state === 'idle') loop.flushReminders();
     });
     await this.persistedRestored;
     this.runtimeStarted = true;

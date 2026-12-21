@@ -35,8 +35,6 @@ import { ErrorCodes } from '#/errors';
 import { APIRequestTooLargeError, APIStatusError } from '#/features/providerCatalog/catalog/errors';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
-import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
-import { McpConnectionManager } from '#/mcpCore/connection-manager';
 import { ToolsUpdateStore } from '#/features/todo/todoOps';
 import type { TodoItem } from '#/features/todo/todoItem';
 import { IAgentTodoService } from '#/features/todo/todoService';
@@ -51,7 +49,6 @@ import {
   createTestAgent,
   execEnvServices,
   openTestAgent,
-  sessionService,
   telemetryServices,
   useTestkitModel,
   type TestAgentContext,
@@ -1311,23 +1308,15 @@ describe('AgentLoopService disposing hold guard', () => {
     const mcpWaitStarted = deferred();
     const ctx = await openTestAgent(
       { autoStart: false },
-      sessionService(ISessionMcpHandle, {
-        _serviceBrand: undefined,
-        get ready() {
-          mcpWaitStarted.resolve();
-          return mcpReady.promise;
-        },
-        connectionManager: new McpConnectionManager(),
-      }),
       { model: model() },
     );
     const loop = ctx.get(IAgentLoopService);
     await ctx.dispatcher.restore();
-    loop.replaceHistory([
-      { role: 'user', content: [{ type: 'text', text: 'kept' }] },
-      { role: 'assistant', content: [{ type: 'text', text: 'answer' }], toolCalls: [] },
-    ], 'fork');
-    const starting = loop.ready();
+    loop.beforeOpen('hold', () => {
+      mcpWaitStarted.resolve();
+      return mcpReady.promise;
+    });
+    const starting = loop.open();
     await mcpWaitStarted.promise;
     const closing = loop.close();
     try {
@@ -1337,7 +1326,7 @@ describe('AgentLoopService disposing hold guard', () => {
       expect(model().requests()).toHaveLength(0);
     } finally {
       mcpReady.resolve();
-      await starting;
+      await expect(starting).rejects.toThrow(/disposed/i);
       await closing;
       await ctx.dispose();
     }

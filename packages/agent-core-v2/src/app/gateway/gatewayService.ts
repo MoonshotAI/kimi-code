@@ -2,6 +2,7 @@ import {
   type IAgentScopeHandle
 } from '#/_base/di/scope';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import { getOrRestoreAgent } from '#/session/agentLifecycle/getOrRestoreAgent';
 import { Error2, ErrorCodes } from '#/errors';
 import { ILogService } from '#/_base/log/log';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
@@ -43,8 +44,19 @@ export class RestGateway implements IRestGateway {
     agentId: string,
     input: string,
   ): Promise<PromptSubmissionAck> {
-    const loop = this.agent(sessionId, agentId).accessor.get(IAgentLoopService);
-    await loop.ready();
+    const session = this.liveSession(sessionId);
+    if (session === undefined) {
+      throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `unknown session '${sessionId}'`, {
+        details: { sessionId },
+      });
+    }
+    const agent = await getOrRestoreAgent(session, agentId);
+    if (agent === undefined) {
+      throw new Error2(ErrorCodes.AGENT_NOT_FOUND, `unknown agent '${agentId}'`, {
+        details: { agentId, sessionId },
+      });
+    }
+    const loop = agent.accessor.get(IAgentLoopService);
     const { id, acceptedAs } = loop.submit({
       role: 'user',
       content: [{ type: 'text', text: input }],

@@ -79,7 +79,7 @@ import type {
 } from '../../../services/conversation/conversationService';
 import { workspaceRootOf } from '../../../services/workspaceVisibility';
 import { mapError } from '../../errors';
-import { ensureMainAgent, MAIN_AGENT_ID } from '../../mainAgent';
+import { ensureMainAgentCreatedHandle, MAIN_AGENT_ID } from '../../mainAgent';
 import { SessionAgentFeed } from './sessionAgentFeed';
 import { SessionTaskFeed } from './sessionTaskFeed';
 import { toTaskMessage } from './taskState';
@@ -253,7 +253,7 @@ export class SessionEventBroadcaster {
     let session: ISessionScopeHandle | undefined;
     try {
       session = await resumeSessionById(this.opts.core.accessor, sessionId);
-      if (session !== undefined) await ensureMainAgent(session);
+      if (session !== undefined) await ensureMainAgentCreatedHandle(session);
     } catch (error) {
       this.opts.logger?.warn(
         { sessionId, err: error instanceof Error ? error.message : String(error) },

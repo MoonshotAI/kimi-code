@@ -425,7 +425,7 @@ describe('AgentProfileService.bind', () => {
     svc.remind({ role: 'system', content: [{ type: 'text', text: 'before loop start' }] });
     svc.flushReminders();
     expect(svc.history()).toHaveLength(0);
-    await svc.ready();
+    await svc.open();
     svc.flushReminders();
     expect(svc.history()).toContainEqual(expect.objectContaining({
       role: 'system',

@@ -78,6 +78,7 @@ describe('AgentPluginCommandService', () => {
 
   it('publishes the activation event, enqueues the expanded body, and updates metadata', async () => {
     ctx = await agentWithDeployCommand();
+    await ctx.restorePersisted();
     model().script(say('deployed'));
 
     const events: PluginCommandActivated[] = [];

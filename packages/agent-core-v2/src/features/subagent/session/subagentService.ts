@@ -80,6 +80,18 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
   }
 
   run(agent: AgentContext, request: AgentRunRequest, opts: RunAgentOptions): Promise<AgentRunHandle> {
+    if (this.agentLifecycle.handleOf(agent.agentId) === undefined) {
+      throw new Error2(ErrorCodes.AGENT_NOT_FOUND, `Agent "${agent.agentId}" does not exist`, {
+        details: { agentId: agent.agentId },
+      });
+    }
+    return this.runOpened(agent, request, opts);
+  }
+
+  private async runOpened(agent: AgentContext, request: AgentRunRequest, opts: RunAgentOptions): Promise<AgentRunHandle> {
+    opts.signal.throwIfAborted();
+    await this.agentLifecycle.ensureOpened(agent.agentId);
+    opts.signal.throwIfAborted();
     const handle = this.agentLifecycle.handleOf(agent.agentId);
     if (handle === undefined) {
       throw new Error2(ErrorCodes.AGENT_NOT_FOUND, `Agent "${agent.agentId}" does not exist`, {

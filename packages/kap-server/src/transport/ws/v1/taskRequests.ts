@@ -1,5 +1,5 @@
 import {
-  getOrRestoreAgent,
+  getOrRestoreAgentCreated,
   IAgentTaskHistoryService,
   IAgentTaskOutputService,
   IAgentToolExecutorService,
@@ -24,7 +24,7 @@ import {
   type TaskState,
   type TaskWatchMessage,
 } from '../../../protocol/ws-task';
-import { ensureMainAgent, MAIN_AGENT_ID } from '../../mainAgent';
+import { ensureMainAgentCreatedHandle, MAIN_AGENT_ID } from '../../mainAgent';
 import { toTaskState } from './taskState';
 
 interface TaskChannel {
@@ -50,8 +50,8 @@ export function createTaskSource(core: Scope): TaskSource {
     if (session === undefined) return { kind: 'session_not_found' };
     const agent =
       agentId === MAIN_AGENT_ID
-        ? await ensureMainAgent(session)
-        : await getOrRestoreAgent(session, agentId);
+        ? await ensureMainAgentCreatedHandle(session)
+        : await getOrRestoreAgentCreated(session, agentId);
     if (agent === undefined) return { kind: 'task_not_found' };
     const channel = {
       executor: agent.accessor.get(IAgentToolExecutorService),

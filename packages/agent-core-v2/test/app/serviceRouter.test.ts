@@ -110,8 +110,8 @@ describe('resolveRouteScope against a live engine', () => {
     await lifecycle.create({ agentId: 'persisted-sub' });
     await drainSessionMetadataWrites();
 
-    const live = lifecycle.handleOf('persisted-sub');
-    await live?.dispose();
+    const persisted = lifecycle.get('persisted-sub');
+    if (persisted !== undefined) await lifecycle.remove(persisted);
     await drainSessionMetadataWrites();
 
     const restored = await resolveRouteScope(root, {

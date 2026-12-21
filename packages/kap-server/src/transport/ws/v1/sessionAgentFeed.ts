@@ -163,7 +163,8 @@ class AgentWatch implements IDisposable {
             this.schedule();
           }
           if (event.startingTurnId === undefined) return;
-          const loop = optionalService(this.handle, IAgentLoopService)?.loop;
+          const svc = optionalService(this.handle, IAgentLoopService);
+          const loop = svc?.opened === true ? svc.loop : undefined;
           if (loop === undefined) return;
           void loop.waitForIdle().then(
             () => this.schedule(),
@@ -187,13 +188,11 @@ class AgentWatch implements IDisposable {
         }),
       );
     }
-    const loop = optionalService(handle, IAgentLoopService)?.loop;
-    if (loop !== undefined && typeof loop.onDidChangeQueue === 'function') {
-      this.subscriptions.push({
-        dispose: loop.onDidChangeQueue(() => {
-          this.schedule();
-        }),
-      });
+    const loopService = optionalService(handle, IAgentLoopService);
+    if (loopService !== undefined) {
+      this.subscriptions.push(loopService.onDidChangeQueue(() => {
+        this.schedule();
+      }));
     }
     if (announce) this.schedule();
     else this.prime();

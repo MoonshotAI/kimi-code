@@ -254,7 +254,7 @@ export function defineKlientConformance(
         const parentHandle = getLiveSessionById(target.app.accessor, parent.id)!;
         const main = await parentHandle.accessor
           .get(IAgentLifecycleService)
-          .create({ agentId: 'main' });
+          .ensureOpened('main');
         const mainHandle = parentHandle.accessor.get(IAgentLifecycleService).handleOf(main.agentId)!;
         const loop = mainHandle.accessor.get(IAgentLoopService);
         loop.submit({

@@ -246,6 +246,7 @@ class FakeAgentHandle {
     this.services.set(IAgentLoopService, {
       getModel: () => 'k2',
       getEffectiveThinkingLevel: () => 'off',
+      onDidChangeQueue: () => ({ dispose: () => {} }),
       snapshot: () => ({
         state: this.activity.turn === undefined ? 'idle' : 'running',
         turn: this.activity.turn,

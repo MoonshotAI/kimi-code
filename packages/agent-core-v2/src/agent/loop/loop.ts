@@ -1,5 +1,6 @@
 import { createDecorator } from '#/_base/di/instantiation';
 import type { IDisposable } from '#/_base/di/lifecycle';
+import type { Event } from '#/_base/event';
 import { Error2, isError2, type Error2Options } from '#/_base/errors/errors';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import type { AgentTaskInfo } from '#/features/task/agent/types';
@@ -235,11 +236,15 @@ export interface IAgentLoopService extends EffectiveProfileReader {
 
   readonly loop: Loop;
 
+  readonly onDidChangeQueue: Event<void>;
+
   resolveMaxOutputTokens(maxOutputSize?: number): LlmRequestModel['maxOutputTokens'];
 
-  ready(): Promise<void>;
+  readonly opened: boolean;
 
-  beforeStart(id: string, task: () => Promise<void> | void): IDisposable;
+  beforeOpen(id: string, task: () => Promise<void> | void): IDisposable;
+
+  open(): Promise<void>;
 
   readonly hasPersistedState: boolean;
 

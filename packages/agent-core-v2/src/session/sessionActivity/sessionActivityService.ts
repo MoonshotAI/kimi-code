@@ -134,11 +134,9 @@ export class SessionActivityView extends Disposable implements ISessionActivityV
     const bus = tryGet(handle, IEventBus);
     if (bus === undefined) return;
     const subscriptions = new DisposableStore();
-    const coreLoop = tryGet(handle, IAgentLoopService)?.loop;
-    if (coreLoop !== undefined && typeof coreLoop.onDidChangeQueue === 'function') {
-      subscriptions.add({
-        dispose: coreLoop.onDidChangeQueue(() => this.syncLoopWork(handle.id)),
-      });
+    const loopService = tryGet(handle, IAgentLoopService);
+    if (loopService !== undefined) {
+      subscriptions.add(loopService.onDidChangeQueue(() => this.syncLoopWork(handle.id)));
     }
     const compaction = tryGet(handle, IAgentFullCompactionService);
     if (compaction !== undefined && typeof compaction.onDidChangePendingManual === 'function') {
@@ -160,7 +158,8 @@ export class SessionActivityView extends Disposable implements ISessionActivityV
             ...this.readLoopWork(handle.id, retracted ? false : fold.turnActive),
           }));
           if (retracted) {
-            const loop = tryGet(handle, IAgentLoopService)?.loop;
+            const svc = tryGet(handle, IAgentLoopService);
+            const loop = svc?.opened === true ? svc.loop : undefined;
             void loop?.waitForIdle().then(
               () => this.syncLoopWork(handle.id),
               () => this.syncLoopWork(handle.id),
@@ -184,7 +183,8 @@ export class SessionActivityView extends Disposable implements ISessionActivityV
         if (event.type !== 'turn.ended') return;
         const hadActiveStep = this.activeStepTurns.get(handle.id) === event.turnId;
         if (hadActiveStep) this.activeStepTurns.delete(handle.id);
-        const stillRunning = tryGet(handle, IAgentLoopService)?.loop?.state.status === 'running';
+        const svc = tryGet(handle, IAgentLoopService);
+        const stillRunning = (svc?.opened === true ? svc.loop : undefined)?.state.status === 'running';
         this.patchFold(handle.id, (fold) => ({
           ...fold,
           ...this.readLoopWork(handle.id, stillRunning),
@@ -219,7 +219,7 @@ export class SessionActivityView extends Disposable implements ISessionActivityV
     subscriptions.add(bus.subscribe(CompactionCancelled, syncCompacting));
     subscriptions.add(bus.subscribe(CompactionScheduleChanged, syncCompacting));
     const dispatcher = tryGet(handle, IEventDispatcher);
-    if (dispatcher !== undefined) {
+    if (dispatcher !== undefined && dispatcher.restorePhase !== 'ready') {
       subscriptions.add(
         dispatcher.afterRestore('sessionActivity', () => {
           this.folds.set(handle.id, seedFold(handle));
@@ -253,7 +253,8 @@ export class SessionActivityView extends Disposable implements ISessionActivityV
   private readLoopWork(agentId: string, eventTurnActive: boolean): { turnActive: boolean; queueBusy: boolean } {
     const handle = this.agents.handleOf(agentId);
     if (handle === undefined) return { turnActive: eventTurnActive, queueBusy: false };
-    const state = tryGet(handle, IAgentLoopService)?.loop?.state;
+    const svc = tryGet(handle, IAgentLoopService);
+    const state = (svc?.opened === true ? svc.loop : undefined)?.state;
     if (state === undefined) return { turnActive: eventTurnActive, queueBusy: false };
     const unannouncedTurn = state.turn !== undefined && !eventTurnActive;
     return {
@@ -344,7 +345,7 @@ function seedFold(handle: IAgentScopeHandle): AgentWorkFold {
     handle.id === MAIN_AGENT_ID && states?.has(turnKey) === true
       ? states.get(turnKey).lastEnded
       : undefined;
-  const loopState = loop?.loop?.state;
+  const loopState = (loop?.opened === true ? loop.loop : undefined)?.state;
   return {
     turnActive: loop?.snapshot().state === 'running',
     queueBusy: loopState !== undefined && (loopState.inbox.normal.length > 0 || loopState.status === 'running'),

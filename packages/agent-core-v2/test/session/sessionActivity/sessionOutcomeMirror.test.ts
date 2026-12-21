@@ -121,6 +121,9 @@ class FakeAgentLifecycle implements IAgentLifecycleService {
   create(): Promise<AgentContext> {
     throw new Error('not implemented');
   }
+  ensureOpened(): Promise<AgentContext> {
+    throw new Error('not implemented');
+  }
   fork(): Promise<AgentContext> {
     throw new Error('not implemented');
   }

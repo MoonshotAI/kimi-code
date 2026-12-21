@@ -50,7 +50,9 @@ import { IAgentEnvironmentBindingSeed, IAgentEnvironmentBindingService } from '#
 import { EnvironmentSetBinding } from '#/agent/environmentBinding/environmentBindingOps';
 import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
+import { IAgentMcpService } from '#/features/mcp/agent/mcp';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
+import { ensureSessionOpened } from '#/project/sessionLifecycle/sessionOpening';
 import { IWireService } from '#/wire/wire';
 import { WireService } from '#/wire/wireService';
 import { IAgentBlobService } from '#/agent/blob/agentBlobService';
@@ -101,6 +103,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
   declare readonly _serviceBrand: undefined;
   private readonly roster = new Map<string, ManagedAgent>();
   private readonly creating = new Map<string, Promise<AgentContext>>();
+  private readonly opening = new Map<string, Promise<AgentContext>>();
   private readonly removing = new Map<ManagedAgent, Promise<void>>();
   private readonly cancelledAgentIds = new Set<string>();
   private nextLifecycleGeneration = 0;
@@ -182,6 +185,48 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
     }
     if (this.creating.size === 0) return Promise.resolve();
     return Promise.allSettled(this.creating.values()).then(() => undefined);
+  }
+
+  ensureOpened(agentId: string, opts: Omit<CreateAgentOptions, 'agentId'> = {}): Promise<AgentContext> {
+    const inflight = this.opening.get(agentId);
+    if (inflight !== undefined) return inflight;
+    const promise = this.doOpen(agentId, opts);
+    this.opening.set(agentId, promise);
+    void promise.catch(() => {
+      if (this.opening.get(agentId) === promise) this.opening.delete(agentId);
+    });
+    return promise;
+  }
+
+  private async doOpen(agentId: string, opts: Omit<CreateAgentOptions, 'agentId'>): Promise<AgentContext> {
+    const context = await this.create({ ...opts, agentId });
+    const managed = this.managedFor(context);
+    if (managed === undefined || this.cancelledAgentIds.has(agentId)) {
+      throw abortError(`Agent "${agentId}" was closed while opening`);
+    }
+    const handle = managed.handle;
+    const loop = handle.accessor.get(IAgentLoopService);
+    if (loop.opened) return context;
+    try {
+      handle.accessor.get(IAgentMcpService);
+      await this.instantiation.invokeFunction((accessor) => ensureSessionOpened(accessor));
+      if (managed.closing || this.cancelledAgentIds.has(agentId)) {
+        throw abortError(`Agent "${agentId}" was closed while opening`);
+      }
+      await loop.open();
+      if (managed.closing || this.roster.get(agentId) !== managed) {
+        throw abortError(`Agent "${agentId}" was closed while opening`);
+      }
+      return context;
+    } catch (error) {
+      this.telemetry.track2('agent_create_failed', {
+        agent_id: agentId,
+        stage: 'open',
+        error_type: error instanceof Error ? error.name : 'Unknown',
+      });
+      await this.remove(context).catch(() => undefined);
+      throw error;
+    }
   }
 
   private async nextAvailableAgentId(): Promise<string> {
@@ -343,9 +388,6 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
         await this.sessionMetadata.unregisterAgent(agentId).catch(() => {});
         throw abortError(`Agent "${agentId}" was closed while starting`);
       }
-      this.onDidCreateEmitter.fire(agent);
-      didCreate = true;
-      this.onDidCreateScopeEmitter.fire({ context: agent, handle, meta });
       stage = 'binding';
       if (opts.environmentId !== undefined && opts.environmentId !== LOCAL_ENVIRONMENT_ID) {
         await handle.accessor.get(IEventDispatcher).dispatch(
@@ -365,18 +407,14 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       }
       attachInteractionAgent(agentId, this.ctx.sessionId, handle.accessor.get(IEventDispatcher));
       stage = 'bootstrap';
-      const shouldStartImmediately =
-        loop.hasPersistedState || opts.initialProfile !== undefined || opts.initialTools !== undefined;
       const initialProfile = await this.bindBootstrap(handle, opts);
       if (initialProfile !== undefined) await loop.setProfile(initialProfile);
       stage = 'toolActivation';
       await handle.accessor.get(IAgentToolActivationService).activate();
-      stage = 'start';
-      if (shouldStartImmediately) {
-        await loop.ready();
-      } else {
-        void loop.ready().catch(() => loop.close().catch(() => undefined));
-      }
+      stage = 'created';
+      this.onDidCreateEmitter.fire(agent);
+      didCreate = true;
+      this.onDidCreateScopeEmitter.fire({ context: agent, handle, meta });
       return agent;
     } catch (error) {
       this.telemetry.track2('agent_create_failed', {
@@ -440,8 +478,8 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       });
     }
     const source = sourceManaged.handle;
+    await this.ensureOpened(sourceContext.agentId);
     const sourceLoop = source.accessor.get(IAgentLoopService);
-    await sourceLoop.ready();
     const sourceData = sourceLoop.data();
     const override = opts?.binding;
     const sourceBinding = source.accessor.get(IAgentEnvironmentBindingService).current;
@@ -459,6 +497,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       forkedFrom: source.id,
       labels: withSubagentProfile(opts?.labels, override?.profile ?? sourceData.profileName),
     });
+    await this.ensureOpened(childContext.agentId);
     const child = this.requireManaged(childContext).handle;
 
     const childLoop = child.accessor.get(IAgentLoopService);
@@ -567,6 +606,14 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
           if (!isAbortError(error)) throw error;
         }
       }
+      const opening = this.opening.get(agentId);
+      if (opening !== undefined) {
+        try {
+          await opening;
+        } catch (error) {
+          if (!isAbortError(error)) throw error;
+        }
+      }
       const managed = this.roster.get(agentId);
       if (managed !== undefined) {
         await this.ensureRemoved(managed);
@@ -618,6 +665,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       stopError ??= error instanceof Error ? error : new Error(String(error));
     }
     if (this.roster.get(agent.agentId) === managed) this.roster.delete(agent.agentId);
+    this.opening.delete(agent.agentId);
     detachInteractionAgent(agent.agentId, this.ctx.sessionId);
     this.onDidCloseEmitter.fire(agent);
     if (stopError !== undefined) throw stopError;

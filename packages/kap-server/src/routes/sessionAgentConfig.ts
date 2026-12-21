@@ -18,7 +18,7 @@ import {
 import type { SessionAgentConfigPartial } from '@moonshot-ai/agent-core-v2/app/sessionLegacy/sessionProtocol';
 
 import { ErrorCode } from '../protocol/error-codes';
-import { ensureMainAgent } from '../transport/mainAgent';
+import { ensureMainAgent, ensureMainAgentCreatedHandle } from '../transport/mainAgent';
 import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
 export const agentConfigErrors = {
@@ -88,6 +88,7 @@ export async function applySessionAgentConfig(
   if (session === undefined) {
     throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${sessionId} does not exist`);
   }
+  await ensureMainAgent(session);
   await applyAgentConfigToSession(session, agentConfig);
 }
 
@@ -95,7 +96,7 @@ export async function applyAgentConfigToSession(
   session: ISessionScopeHandle,
   agentConfig: SessionAgentConfigPartial,
 ): Promise<void> {
-  const agent = await ensureMainAgent(session);
+  const agent = await ensureMainAgentCreatedHandle(session);
 
   const loop = agent.accessor.get(IAgentLoopService);
   if (agentConfig.model !== undefined && agentConfig.model !== '') {

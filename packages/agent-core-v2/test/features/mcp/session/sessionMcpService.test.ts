@@ -720,6 +720,25 @@ describe('SessionMcpService pre-connect arbitration', () => {
     expect(shared.view.get('shared')).toBeUndefined();
   }, 20000);
 
+  it('does not connect any MCP server before start is requested', async () => {
+    const base = leasedSource('workspace', MCP_SOURCE_PRIORITY.workspace, { lazy: stdioServer() });
+    const acquire = vi.fn(base.acquire!);
+    const workspace: McpSource = { ...base, acquire };
+    const spawn = vi.spyOn(HostProcessService.prototype, 'spawn');
+    const session = openSession([workspace], { eph: stdioServer() });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(acquire).not.toHaveBeenCalled();
+    expect(spawn).not.toHaveBeenCalled();
+    expect(session.listSources().map((source) => source.id)).toContain('workspace');
+
+    await session.start();
+    expect(acquire).toHaveBeenCalled();
+    expect(spawn).toHaveBeenCalledTimes(2);
+    expect(session.connectionManager.get('lazy')?.status).toBe('connected');
+    expect(session.connectionManager.get('eph')?.status).toBe('connected');
+  }, 20000);
+
   it('closes ephemeral caller processes immediately when the caller source is disabled', async () => {
     const shared = leasedSource('workspace', MCP_SOURCE_PRIORITY.workspace, {});
     const spawn = vi.spyOn(HostProcessService.prototype, 'spawn');

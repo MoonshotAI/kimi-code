@@ -106,7 +106,8 @@ export function readTodoItems(handle: IAgentScopeHandle): TodoItemState[] {
 }
 
 export function readQueueItems(handle: IAgentScopeHandle): QueuedInput[] {
-  const loop = optionalService(handle, IAgentLoopService)?.loop;
+  const svc = optionalService(handle, IAgentLoopService);
+  const loop = svc?.opened === true ? svc.loop : undefined;
   if (loop === undefined) return [];
   return loop.state.inbox.normal.flatMap((message): QueuedInput[] => {
     const promptId = text(message.attributes?.promptId);

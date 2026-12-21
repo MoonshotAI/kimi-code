@@ -5,6 +5,7 @@ import {
   IBootstrapService,
   visibilityClientKind,
   getOrRestoreAgent,
+  getOrRestoreAgentCreated,
   IAgentLoopService,
   IAgentPermissionModeService,
   IAgentEnvironmentBindingService,
@@ -34,6 +35,7 @@ import {
   Error2,
   ErrorCodes,
   isError2,
+  type IAgentScopeHandle,
   type ISessionScopeHandle,
   type ClientKind,
   type Scope,
@@ -82,7 +84,7 @@ import {
 import { callerClientKind } from '../lib/requestClientKind';
 import { requestLog } from '../lib/requestLog';
 import { defineRoute, type GetRouteHost, type PostRouteHost, type PutRouteHost } from '../middleware/defineRoute';
-import { ensureMainAgent, MAIN_AGENT_ID } from '../transport/mainAgent';
+import { ensureMainAgent, ensureMainAgentCreatedHandle, MAIN_AGENT_ID } from '../transport/mainAgent';
 import { type ActionTable, resolveActionTarget, runAction } from './action-dispatch';
 import { sendEnvironmentError } from '../lib/environmentError';
 import { withdrawHeldPrompt } from '../services/worktrees/heldPrompts';
@@ -114,18 +116,30 @@ async function resolveSession(core: Scope, sessionId: string): Promise<ISessionS
   return session;
 }
 
-async function resolvePrompt(core: Scope, sessionId: string, agentId?: string) {
-  return resolvePromptFromSession(await resolveSession(core, sessionId), agentId);
+async function resolvePrompt(core: Scope, sessionId: string, agentId?: string, access: 'read' | 'write' = 'write') {
+  return resolvePromptFromSession(await resolveSession(core, sessionId), agentId, access);
 }
 
-async function resolvePromptFromSession(session: ISessionScopeHandle, agentId?: string) {
+async function resolvePromptFromSession(
+  session: ISessionScopeHandle,
+  agentId?: string,
+  access: 'read' | 'write' = 'write',
+) {
   const agent =
     agentId === undefined || agentId === MAIN_AGENT_ID
-      ? await ensureMainAgent(session)
-      : await getOrRestoreAgent(session, agentId);
+      ? access === 'read'
+        ? await ensureMainAgentCreatedHandle(session)
+        : await ensureMainAgent(session)
+      : access === 'read'
+        ? await getOrRestoreAgentCreated(session, agentId)
+        : await getOrRestoreAgent(session, agentId);
   if (agent === undefined) {
     throw new Error2('agent.not_found', `agent ${agentId} does not exist`);
   }
+  return projectResolvedPrompt(agent);
+}
+
+function projectResolvedPrompt(agent: IAgentScopeHandle) {
   return {
     agentId: agent.id,
     prompt: agent.accessor.get(IAgentLoopService),
@@ -183,7 +197,7 @@ export function registerPromptsRoutes(app: PromptRouteHost, core: Scope, _conver
     async (req, reply) => {
       try {
         const { session_id } = req.params;
-        const result = projectPromptList((await resolvePrompt(core, session_id)).prompt);
+        const result = projectPromptList((await resolvePrompt(core, session_id, undefined, 'read')).prompt);
         reply.send(okEnvelope(result, req.id));
       } catch (error) {
         sendMappedError(reply, req, error);
@@ -421,6 +435,11 @@ export function registerPromptsRoutes(app: PromptRouteHost, core: Scope, _conver
         });
         if ('message' in target) {
           reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, target.message, req.id));
+          return;
+        }
+        if (target.action === 'abort' && promptIntake.stopPrompt(session_id, target.id)) {
+          requestLog(req)?.info({ session_id, prompt_id: target.id }, 'prompt aborted');
+          reply.send(okEnvelope({ aborted: true }, req.id));
           return;
         }
         const resolved = await resolvePrompt(core, session_id);
@@ -752,7 +771,7 @@ async function performPromptSubmission(
     const session = await resolveSession(core, session_id);
     let resolved: Awaited<ReturnType<typeof resolvePromptFromSession>> | undefined;
     if (contentHasPathRefs(body.content)) {
-      resolved = await resolvePromptFromSession(session, body.agent_id);
+      resolved = await resolvePromptFromSession(session, body.agent_id, 'read');
       if (resolved.binding.current.environmentId !== 'local') {
         throw new Error2(
           ErrorCodes.REQUEST_INVALID,
@@ -773,7 +792,7 @@ async function performPromptSubmission(
       session.accessor.get(ISessionMediaStore),
       core.accessor.get(IFileService),
     );
-    resolved ??= await resolvePromptFromSession(session, body.agent_id);
+    resolved ??= await resolvePromptFromSession(session, body.agent_id, 'read');
     let preparedMedia: PromptMediaPreparation | undefined;
     let enqueued = false;
     try {
@@ -823,7 +842,7 @@ async function performPromptSubmission(
       checkpoint();
       await preparedMedia.materializeToSession(session.accessor.get(ISessionMediaStore));
       checkpoint();
-      await resolved.prompt.ready();
+      resolved = await resolvePromptFromSession(session, body.agent_id, 'write');
       checkpoint();
       const parts = contentToCoreParts(preparedMedia.content);
       const promptAttachments = preparedMedia.attachments.length > 0 ? preparedMedia.attachments : undefined;

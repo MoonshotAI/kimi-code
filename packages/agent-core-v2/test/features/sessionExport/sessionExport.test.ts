@@ -1484,6 +1484,7 @@ function stubAgentLifecycle(agents: readonly IAgentScopeHandle[]): IAgentLifecyc
     onWillClose: noopEvent,
     onDidClose: noopEvent,
     create: async () => stubAgentContext(agents[0]!.id, 1),
+    ensureOpened: async (agentId: string) => stubAgentContext(agentId, 1),
     fork: async () => stubAgentContext(agents[0]!.id, 1),
     get: (agentId: string) =>
       agents.some((agent) => agent.id === agentId) ? stubAgentContext(agentId, 1) : undefined,

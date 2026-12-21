@@ -2618,6 +2618,10 @@ function lifecycleStub(
       handles.set(id, handle);
       return stubAgentContext(id, 1);
     }),
+    ensureOpened: vi.fn(async (agentId: string, opts: Omit<CreateAgentOptions, 'agentId'> = {}) => {
+      if (!handles.has(agentId)) await lifecycle.create({ ...opts, agentId });
+      return stubAgentContext(agentId, 1);
+    }),
     fork: vi.fn(),
     get: (agentId: string) => (handles.has(agentId) ? stubAgentContext(agentId, 1) : undefined),
     handleOf: (agentId: string) => handles.get(agentId),

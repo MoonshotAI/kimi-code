@@ -593,7 +593,7 @@ describe('AgentTaskService — notification delivery', () => {
     await ctx.wire.open();
     const loop = ctx.get(IAgentLoopService);
     const createCompletion = vi.spyOn(ctx.get(IAgentTaskOutputService), 'createCompletion');
-    await loop.ready();
+    await loop.open();
     expect(createCompletion).not.toHaveBeenCalled();
     expect(modelOf(ctx).requests()).toEqual([]);
     expect(taskNotifications(ctx, info.taskId)).toEqual([]);
@@ -626,7 +626,7 @@ describe('AgentTaskService — notification delivery', () => {
     await ctx.wire.open();
     const loop = ctx.get(IAgentLoopService);
     const createCompletion = vi.spyOn(ctx.get(IAgentTaskOutputService), 'createCompletion');
-    await loop.ready();
+    await loop.open();
     await loop.settled();
     expect(createCompletion).not.toHaveBeenCalled();
     expect(modelOf(ctx).requests()).toEqual([]);
@@ -713,7 +713,7 @@ describe('AgentTaskService — notification delivery', () => {
     await reloadedCtx.restorePersisted();
 
     await reloadedLoop.settled();
-    await reloadedLoop.ready();
+    await reloadedLoop.open();
     await reloadedLoop.settled();
 
     expect(createCompletion).toHaveBeenCalledTimes(1);

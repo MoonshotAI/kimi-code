@@ -1,5 +1,5 @@
 import type { ServiceIdentifier, ServicesAccessor } from '#/_base/di/instantiation';
-import type { IScopeHandle, Scope } from '#/_base/di/scope';
+import type { IScopeHandle, ISessionScopeHandle, Scope } from '#/_base/di/scope';
 import { IAgentCommandService } from '#/agent/command/agentCommand';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
@@ -29,9 +29,9 @@ import { ISessionTitleService } from '#/features/sessionTitle/sessionTitle';
 import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import { IProjectInstanceManager } from '#/project/projectInstance/projectInstanceManager';
-import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
-import { getOrRestoreAgent } from '#/session/agentLifecycle/getOrRestoreAgent';
-import { ensureMainAgentHandle } from '#/session/agentLifecycle/mainAgent';
+import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
+import { getOrRestoreAgent, getOrRestoreAgentCreated } from '#/session/agentLifecycle/getOrRestoreAgent';
+import { ensureMainAgentCreated, ensureMainAgentHandle } from '#/session/agentLifecycle/mainAgent';
 import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 
@@ -122,6 +122,7 @@ export function isServiceAvailableInScope(
 export async function resolveRouteScope(
   root: { readonly accessor: ServicesAccessor },
   ref: RouteScopeRef,
+  options: { readonly opened?: boolean } = {},
 ): Promise<ResolvedRouteScope | undefined> {
   if (ref.workspaceId !== undefined) {
     const lease = await root.accessor
@@ -141,10 +142,20 @@ export async function resolveRouteScope(
   const session = getLiveSessionById(root.accessor, sessionId);
   if (session === undefined) return undefined;
   if (ref.agentId === undefined) return { kind: 'session', handle: session, sessionId };
-  const agent =
-    ref.agentId === MAIN_AGENT_ID
-      ? await ensureMainAgentHandle(session)
-      : await getOrRestoreAgent(session, ref.agentId);
+  const agent = await resolveAgentScope(session, ref.agentId, options.opened !== false);
   if (agent === undefined) return undefined;
   return { kind: 'agent', handle: agent, sessionId };
+}
+
+async function resolveAgentScope(
+  session: ISessionScopeHandle,
+  agentId: string,
+  opened: boolean,
+) {
+  if (agentId === MAIN_AGENT_ID) {
+    if (opened) return ensureMainAgentHandle(session);
+    const context = await ensureMainAgentCreated(session);
+    return session.accessor.get(IAgentLifecycleService).handleOf(context.agentId);
+  }
+  return opened ? getOrRestoreAgent(session, agentId) : getOrRestoreAgentCreated(session, agentId);
 }

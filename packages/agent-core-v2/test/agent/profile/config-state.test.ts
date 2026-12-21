@@ -362,7 +362,7 @@ describe('ConfigState model capabilities', () => {
       thinkingLevel: 'off',
     });
     const signal = new AbortController().signal;
-    await requester.ready();
+    await requester.open();
     const operation = requester.requester;
     profile.update({
       modelAlias: 'deepseek/deepseek-v4-mini',
@@ -680,7 +680,7 @@ describe('ConfigState.provider applies global KIMI_MODEL_* request config', () =
     const signal = new AbortController().signal;
 
     await generateOperation(requester, signal);
-    await requester.ready();
+    await requester.open();
     const overridden = await requester.requester
       .with({ protocol: { stream: true } })
       .generate(
@@ -770,7 +770,7 @@ describe('ConfigState.provider applies global KIMI_MODEL_* request config', () =
 });
 
 async function generateOperation(requester: IAgentLoopService, signal: AbortSignal): Promise<void> {
-  await requester.ready();
+  await requester.open();
   const outcome = await requester.requester.generate(
     { content: {}, profile: {}, policy: { retry: { maxAttemptsPerStep: 1 } } },
     { signal },

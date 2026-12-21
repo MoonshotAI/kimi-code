@@ -7,7 +7,7 @@ import {
   ISessionStateService,
   MAIN_AGENT_ID,
   agentContextOf,
-  getOrRestoreAgent,
+  getOrRestoreAgentCreated,
   resumeSessionById,
   sessionMetadataDataKey,
   type AgentContext,
@@ -18,7 +18,7 @@ import {
 } from '@moonshot-ai/agent-core-v2';
 
 import type { ConversationTurn } from '../../protocol/conversation';
-import { ensureMainAgent } from '../../transport/mainAgent';
+import { ensureMainAgentCreatedHandle } from '../../transport/mainAgent';
 import { ConversationFeed } from './conversationFeed';
 import type { ConversationFork } from './conversationFold';
 
@@ -59,8 +59,8 @@ export class ConversationService implements IDisposable {
       throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session not found: ${sessionId}`);
     }
     const handle = agentId === MAIN_AGENT_ID
-      ? await ensureMainAgent(session)
-      : await getOrRestoreAgent(session, agentId);
+      ? await ensureMainAgentCreatedHandle(session)
+      : await getOrRestoreAgentCreated(session, agentId);
     if (handle === undefined) {
       throw new Error2(ErrorCodes.AGENT_NOT_FOUND, `agent not found: ${agentId}`);
     }
@@ -70,7 +70,7 @@ export class ConversationService implements IDisposable {
   async mainTurns(sessionId: string): Promise<readonly ConversationTurn[] | undefined> {
     const session = await resumeSessionById(this.core.accessor, sessionId);
     if (session === undefined) return undefined;
-    const handle = await getOrRestoreAgent(session, MAIN_AGENT_ID);
+    const handle = await getOrRestoreAgentCreated(session, MAIN_AGENT_ID);
     if (handle === undefined) return undefined;
     return (await this.attach(sessionId, this.watch(sessionId, session), handle).ready).turns();
   }

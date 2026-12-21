@@ -271,8 +271,7 @@ describe('LLMRequester service migration coverage', () => {
       await ctx.untilTurnEnd();
 
       const lifecycle = ctx.get(IAgentLifecycleService);
-      const childContext = await lifecycle.create({
-        agentId: 'agent-child',
+      const childContext = await lifecycle.ensureOpened('agent-child', {
         binding: { profile: 'coder', model: 'mock-model' },
       });
       const childLoop = lifecycle
@@ -829,7 +828,7 @@ async function requestCore(
   signal = new AbortController().signal,
 ) {
   const source: AgentLLMRequestSource = overrides.source ?? { type: 'operation' };
-  await loop.ready();
+  await loop.open();
   const maxOutputTokens = overrides.maxOutputSize === undefined
     ? undefined
     : loop.resolveMaxOutputTokens(overrides.maxOutputSize);

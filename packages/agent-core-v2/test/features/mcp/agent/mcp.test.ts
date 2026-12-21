@@ -18,6 +18,7 @@ import type { McpConnectionManager, McpServerEntry } from '#/mcpCore/connection-
 import type { McpServerConfig } from '#/mcpCore/config-schema';
 import { IAgentMcpService } from '#/features/mcp/agent/mcp';
 import { renderToolResultForModel } from '#/agent/contextMemory/toolResultRender';
+import { ensureSessionOpened } from '#/project/sessionLifecycle/sessionOpening';
 import { AgentMcpService } from '#/features/mcp/agent/mcpService';
 import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
 import { ISessionContext, makeSessionContext } from '#/session/sessionContext/sessionContext';
@@ -326,23 +327,14 @@ describe('AgentMcpService', () => {
     return ix.get(IAgentMcpService);
   }
 
-  it('waits for initial MCP discovery in beforeStart up to startupWaitMs', async () => {
-    const tasks = new Map<string, () => Promise<void> | void>();
-    ix.stub(IAgentLoopService, {
-      ...stubLoopWithHooks(),
-      beforeStart: (id: string, task: () => Promise<void> | void) => {
-        tasks.set(id, task);
-        return toDisposable(() => { tasks.delete(id); });
-      },
-    });
+  it('waits for initial MCP discovery in session opening up to startupWaitMs', async () => {
     ix.stub(IConfigService, stubConfigService({ mcp: { startupWaitMs: 20 } }));
     let releaseReady!: () => void;
     const ready = new Promise<void>((resolve) => { releaseReady = resolve; });
     createService(new FakeMcpManager(), ready);
-    expect([...tasks.keys()]).toEqual(['mcp']);
 
     let settled = false;
-    const waiting = Promise.resolve(tasks.get('mcp')!()).then(() => { settled = true; });
+    const waiting = ensureSessionOpened({ get: (id) => ix.get(id) }).then(() => { settled = true; });
     await Promise.resolve();
     expect(settled).toBe(false);
     releaseReady();
@@ -350,37 +342,19 @@ describe('AgentMcpService', () => {
     expect(settled).toBe(true);
   });
 
-  it('releases the beforeStart MCP wait at the startupWaitMs deadline when discovery is still pending', async () => {
-    const tasks = new Map<string, () => Promise<void> | void>();
-    ix.stub(IAgentLoopService, {
-      ...stubLoopWithHooks(),
-      beforeStart: (id: string, task: () => Promise<void> | void) => {
-        tasks.set(id, task);
-        return toDisposable(() => { tasks.delete(id); });
-      },
-    });
+  it('releases the session opening MCP wait at the startupWaitMs deadline when discovery is still pending', async () => {
     ix.stub(IConfigService, stubConfigService({ mcp: { startupWaitMs: 20 } }));
     createService(new FakeMcpManager(), new Promise<void>(() => {}));
-    expect([...tasks.keys()]).toEqual(['mcp']);
     let completed = false;
-    await Promise.resolve(tasks.get('mcp')!()).then(() => { completed = true; });
+    await ensureSessionOpened({ get: (id) => ix.get(id) }).then(() => { completed = true; });
     expect(completed).toBe(true);
   });
 
-  it('skips the beforeStart MCP wait when startupWaitMs is zero', async () => {
-    const tasks = new Map<string, () => Promise<void> | void>();
-    ix.stub(IAgentLoopService, {
-      ...stubLoopWithHooks(),
-      beforeStart: (id: string, task: () => Promise<void> | void) => {
-        tasks.set(id, task);
-        return toDisposable(() => { tasks.delete(id); });
-      },
-    });
+  it('skips the session opening MCP wait when startupWaitMs is zero', async () => {
     ix.stub(IConfigService, stubConfigService({ mcp: { startupWaitMs: 0 } }));
     createService(new FakeMcpManager(), new Promise<void>(() => {}));
-    expect([...tasks.keys()]).toEqual(['mcp']);
     let completed = false;
-    await Promise.resolve(tasks.get('mcp')!()).then(() => { completed = true; });
+    await ensureSessionOpened({ get: (id) => ix.get(id) }).then(() => { completed = true; });
     expect(completed).toBe(true);
   });
 

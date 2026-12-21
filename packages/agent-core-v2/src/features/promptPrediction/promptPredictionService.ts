@@ -108,7 +108,7 @@ export class SessionPromptPredictionService extends Disposable implements ISessi
   async predict(input: PromptPredictionInput): Promise<string | null> {
     if (!this.flags.enabled(PROMPT_PREDICTION_FLAG_ID) || this.active !== undefined) return null;
     const scope = this.resolveScope();
-    if (scope === undefined || !this.sourceTurnMatches(scope, input.expectedTurnId)) return null;
+    if (scope === undefined || !scope.loop.opened || !this.sourceTurnMatches(scope, input.expectedTurnId)) return null;
     if (this.attemptedTurnIds.has(input.expectedTurnId)) return null;
     if (!this.idle(scope.loop.snapshot(), this.activity.state())) return null;
 

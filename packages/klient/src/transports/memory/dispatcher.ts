@@ -265,7 +265,6 @@ function agentLoopServiceView(agent: IAgentScopeHandle): Record<string, unknown>
   const loop = agent.accessor.get(IAgentLoopService);
   return {
     submit: async (input: LegacyPromptPayload) => {
-      await loop.ready();
       if (input.rejectIfBusy === true && !loop.canDispatchImmediately()) {
         throw new Error2(ErrorCodes.TURN_AGENT_BUSY, 'another turn is already in progress');
       }
@@ -369,9 +368,16 @@ type FileServiceWireTarget = {
   get(fileId: string): Promise<GetResult>;
 };
 
+const AGENT_WRITE_METHODS: Readonly<Record<string, ReadonlySet<string>>> = {
+  agentLoopService: new Set(['submit', 'notifyClient']),
+  agentContextMemoryService: new Set(['submit', 'notifyClient']),
+  agentSkillService: new Set(['activate', 'promptWithSkills']),
+  agentFullCompactionService: new Set(['submitManual', 'begin']),
+};
+
 export function createMemoryDispatcher(root: ScopeLike): MemoryDispatcher {
-  async function resolveScope(scope: ScopeRef): Promise<ResolvedRouteScope> {
-    const resolved = await resolveRouteScope(root, scope);
+  async function resolveScope(scope: ScopeRef, opened = true): Promise<ResolvedRouteScope> {
+    const resolved = await resolveRouteScope(root, scope, { opened });
     if (resolved !== undefined) return resolved;
     if (scope.sessionId !== undefined && getLiveSessionById(root.accessor, scope.sessionId) === undefined) {
       throw new RPCError(NOT_FOUND, `session not found: ${scope.sessionId}`);
@@ -521,7 +527,8 @@ export function createMemoryDispatcher(root: ScopeLike): MemoryDispatcher {
 
   return {
     async call(scope, service, method, args) {
-      const resolved = await resolveScope(scope);
+      const opened = scope.agentId === undefined || AGENT_WRITE_METHODS[service]?.has(method) === true;
+      const resolved = await resolveScope(scope, opened);
       const instance = resolveService(resolved, service);
       const routes = providerCatalogRoutes[service];
       const routedMethod = routes === undefined ? method : routes[method];
@@ -648,7 +655,7 @@ export function createMemoryDispatcher(root: ScopeLike): MemoryDispatcher {
 
           const ensureStarted = (): Promise<void> => {
             started ??= (async () => {
-              const resolved = await resolveScope(scope);
+              const resolved = await resolveScope(scope, false);
               const instance = resolveService(resolved, service);
               const member = instance[method];
               if (member === undefined) {
@@ -686,7 +693,7 @@ export function createMemoryDispatcher(root: ScopeLike): MemoryDispatcher {
     listen(scope, source, handler, onError) {
       let inner: IDisposable | undefined;
       let disposed = false;
-      void resolveScope(scope).then(
+      void resolveScope(scope, false).then(
         (resolved) => {
           if (disposed) return;
           try {

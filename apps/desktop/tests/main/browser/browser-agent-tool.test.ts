@@ -136,7 +136,7 @@ interface StepStartingHooksView {
 
 async function runReminderStep(agent: Agent): Promise<void> {
   const loop = agent.accessor.get(IAgentLoopService);
-  await loop.ready();
+  await loop.open();
   const registry = Reflect.get(loop, 'loopHooks') as StepStartingHooksView;
   const injector = registry.list().find((entry) => entry.id === 'context-injector');
   if (injector === undefined) throw new Error('expected context-injector hook');
@@ -334,7 +334,7 @@ it('keeps the built-in browser for chats that already used it when agent control
   const harness = await startBrowserTestServer('desktop-browser-tool-keep-', control);
   const useTool = async (agent: Agent, toolName: string, args: string) => {
     const loop = agent.accessor.get(IAgentLoopService);
-    await loop.ready();
+    await loop.open();
     loop.remind(historyEntryFromContext(
       { role: 'assistant', content: [], toolCalls: [{ type: 'function', id: `call-${toolName}`, name: toolName, arguments: args }] },
     ));
@@ -354,7 +354,7 @@ it('keeps the built-in browser for chats that already used it when agent control
     await useTool(used!, NAME, '{}');
     await useTool(past!, 'select_tools', JSON.stringify({ names: [NAME] }));
     const schemaLoop = schema!.accessor.get(IAgentLoopService);
-    await schemaLoop.ready();
+    await schemaLoop.open();
     schemaLoop.remind(historyEntryFromContext({
       role: 'system',
       content: [],
@@ -408,7 +408,7 @@ it('does not keep the built-in browser for chats whose only browser attempts wer
   const harness = await startBrowserTestServer('desktop-browser-tool-refused-', control);
   const settle = async (agent: Agent, toolName: string, args: string, output: string) => {
     const loop = agent.accessor.get(IAgentLoopService);
-    await loop.ready();
+    await loop.open();
     const id = `call-${toolName}`;
     loop.remind(
       historyEntryFromContext({ role: 'assistant', content: [], toolCalls: [{ type: 'function', id, name: toolName, arguments: args }] }),

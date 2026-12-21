@@ -12,7 +12,7 @@ import {
 
 import { okEnvelope } from '../envelope';
 import { defineRoute, type GetRouteHost } from '../middleware/defineRoute';
-import { ensureMainAgent } from '../transport/mainAgent';
+import { ensureMainAgentCreatedHandle } from '../transport/mainAgent';
 import {
   listToolsQuerySchema,
   listToolsResponseSchema,
@@ -62,7 +62,7 @@ async function resolveEffectiveAgent(core: Scope, sessionId: string | undefined)
     session = recent === undefined ? undefined : getLiveSessionById(core.accessor, recent);
   }
   if (session === undefined) return undefined;
-  return ensureMainAgent(session);
+  return ensureMainAgentCreatedHandle(session);
 }
 
 async function mostRecentSessionId(core: Scope): Promise<string | undefined> {

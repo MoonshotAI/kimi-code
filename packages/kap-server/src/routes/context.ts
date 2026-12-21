@@ -2,7 +2,7 @@ import {
   agentContextOf,
   Error2,
   ErrorCodes,
-  getOrRestoreAgent,
+  getOrRestoreAgentCreated,
   IAgentLoopService,
   IAgentProfileService,
   ISessionTokenCountingService,
@@ -34,7 +34,7 @@ import {
 } from '../protocol/rest-context';
 import { userMessageOriginOf } from '../services/conversation/conversationItems';
 import { readLegacyStatus } from '../services/legacyStatus/legacyStatus';
-import { ensureMainAgent, MAIN_AGENT_ID } from '../transport/mainAgent';
+import { ensureMainAgentCreatedHandle, MAIN_AGENT_ID } from '../transport/mainAgent';
 import { sendMappedError, sessionConflictErrors } from './sessionErrors';
 import { selectContextItems } from './contextItems';
 
@@ -310,12 +310,12 @@ async function resolveAgent(
   if (session === undefined) {
     throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `Session not found: ${sessionId}`);
   }
-  const mainHandle = await ensureMainAgent(session);
+  const mainHandle = await ensureMainAgentCreatedHandle(session);
   const resolvedAgentId = agentId ?? MAIN_AGENT_ID;
   if (resolvedAgentId === MAIN_AGENT_ID) {
     return { agent: mainHandle, resolvedAgentId };
   }
-  const agent = await getOrRestoreAgent(session, resolvedAgentId);
+  const agent = await getOrRestoreAgentCreated(session, resolvedAgentId);
   if (agent === undefined) {
     throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `Agent not found: ${resolvedAgentId}`);
   }

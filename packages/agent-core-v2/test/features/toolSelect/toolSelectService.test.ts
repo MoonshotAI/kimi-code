@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { produce } from 'immer';
 
 import { DisposableStore, toDisposable, type IDisposable } from '#/_base/di/lifecycle';
+import { Event } from '#/_base/event';
 import { createServices, type ServiceRegistration, type TestInstantiationService } from '#/_base/di/test';
 import { createLoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
 import { runStepStarting } from '@moonshot-ai/core/hook/loop/run';
@@ -250,14 +251,17 @@ class FakeLoopService extends StubEffectiveProfileReader implements IAgentLoopSe
   readonly _serviceBrand = undefined;
   readonly requester = {} as IAgentLoopService['requester'];
   readonly hasPersistedState = false;
+  readonly onDidChangeQueue = Event.None as Event<void>;
 
   resolveMaxOutputTokens(): undefined {
     return undefined;
   }
 
-  async ready(): Promise<void> {}
+  readonly opened = true;
 
-  beforeStart(): IDisposable {
+  async open(): Promise<void> {}
+
+  beforeOpen(): IDisposable {
     return toDisposable(() => {});
   }
 

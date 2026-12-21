@@ -1067,22 +1067,6 @@ class LoopActor implements Loop {
     });
   }
 
-  seedProfile(profile: LoopProfile): void {
-    const invalid = inputError({ profile });
-    if (invalid !== undefined) throw new TypeError(invalid);
-    if (!this.open()) return;
-    this.actor.act((ctrl) => {
-      if (!this.open()) return;
-      if (ctrl.state.status !== 'idle') {
-        throw new Error('Loop seedProfile requires an idle open loop');
-      }
-      this.durable = {
-        ...this.durable,
-        profile: cloneProfile(profile),
-      };
-    });
-  }
-
   subscribe(listener: (event: LoopEmitted) => void): () => void {
     return this.actor.subscribe(listener);
   }
