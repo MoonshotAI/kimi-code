@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button } from '@moonshot-ai/app-ui';
+import { Button, Skeleton } from '@moonshot-ai/app-ui';
 import type { AppPluginCapabilities } from '@moonshot-ai/app-core/api';
 import {
   isMcpAuthAuthorized,
@@ -112,7 +112,25 @@ function confirmReset(): void {
         {{ t('plugins.retryAuthorizationStatus') }}
       </Button>
     </div>
-    <p v-if="loading" class="plugin-capabilities__loading">{{ t('common.loading') }}</p>
+    <div
+      v-if="loading"
+      class="plugin-capabilities__group plugin-capabilities__skeleton"
+      role="status"
+      :aria-label="t('common.loading')"
+    >
+      <div class="plugin-capabilities__skeleton-title">
+        <Skeleton width="48px" height="12px" />
+      </div>
+      <div class="plugin-capabilities__list">
+        <div v-for="row in 3" :key="row" class="plugin-capabilities__skeleton-row">
+          <Skeleton width="32px" height="32px" class="plugin-capabilities__skeleton-icon" />
+          <div class="plugin-capabilities__skeleton-text">
+            <Skeleton width="250px" height="12px" class="plugin-capabilities__skeleton-bar" />
+            <Skeleton width="500px" height="10px" class="plugin-capabilities__skeleton-bar" />
+          </div>
+        </div>
+      </div>
+    </div>
     <div v-else-if="error" class="plugin-capabilities__error" role="alert">
       <span>{{ error }}</span>
       <Button size="xs" variant="secondary" @click="emit('retryCapabilities')">
@@ -214,7 +232,6 @@ function confirmReset(): void {
 }
 
 .plugin-capabilities__group-title,
-.plugin-capabilities__loading,
 .plugin-capabilities__error {
   margin: 0;
 }
@@ -238,13 +255,39 @@ function confirmReset(): void {
   border-top: var(--p-hairline) solid var(--color-line);
 }
 
-.plugin-capabilities__loading,
 .plugin-capabilities__error {
-  color: var(--color-text-muted);
+  color: var(--color-danger);
   font-size: var(--text-base);
 }
 
-.plugin-capabilities__error {
-  color: var(--color-danger);
+.plugin-capabilities__skeleton-title {
+  display: flex;
+  align-items: center;
+  height: 20px;
+}
+
+.plugin-capabilities__skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 64px;
+  box-sizing: border-box;
+}
+
+.plugin-capabilities__skeleton-icon {
+  flex: none;
+  border-radius: var(--radius-md);
+}
+
+.plugin-capabilities__skeleton-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.plugin-capabilities__skeleton-bar {
+  max-width: 100%;
 }
 </style>
