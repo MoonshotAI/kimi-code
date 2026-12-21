@@ -1,8 +1,14 @@
-import { DOM_ELEMENT } from '@moonshot-ai/pi-tui/dom';
+import { TuiDomScreen } from '@moonshot-ai/pi-tui';
+import { DOM_ELEMENT, TextArea } from '@moonshot-ai/pi-tui/dom';
 import chalk from 'chalk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { GoalQueueManagerComponent, type GoalQueueManagerAction } from '#/tui/components/dialogs/goal-queue-manager';
+import {
+  GoalQueueEditDialogComponent,
+  GoalQueueManagerComponent,
+  type GoalQueueEditResult,
+  type GoalQueueManagerAction,
+} from '#/tui/components/dialogs/goal-queue-manager';
 import type { GoalQueueSnapshot, UpcomingGoal } from '#/tui/goal-queue-store';
 import { currentTheme } from '#/tui/theme';
 import { darkColors, lightColors } from '#/tui/theme/colors';
@@ -17,6 +23,7 @@ import {
   key,
   pastClickGuard,
   pointer,
+  settle,
   showOnDomHost,
   type Step,
 } from '../../../helpers/element-parity';
@@ -198,6 +205,101 @@ describe('GoalQueueManagerComponent on the new host', () => {
           'Write the migration guide for the new configuration format and link it from the README',
         ].join('\n'),
       );
+    } finally {
+      screen.state.ui.stop();
+    }
+  });
+});
+
+describe('GoalQueueEditDialogComponent on TuiDomScreen', () => {
+  it('mounts a native TextArea with IME cursor progression across empty, ASCII, and CJK, multiline editing, undo/redo, and clean submit', async () => {
+    const results: GoalQueueEditResult[] = [];
+    const dialog = new GoalQueueEditDialogComponent({
+      goal: goal('g-edit', ''),
+      onDone: (res) => results.push(res),
+    });
+    expect(DOM_ELEMENT in dialog).toBe(true);
+
+    const screen = await showOnDomHost(dialog, { width: 72, height: 26 });
+    try {
+      screen.state.ui.setShowHardwareCursor(true);
+      screen.state.ui.requestRender(true);
+      await settle(screen);
+      const dom = screen.state.ui as TuiDomScreen;
+      const area = dom.document.activeElement as TextArea;
+      expect(area).toBeInstanceOf(TextArea);
+
+      const startCursor = screen.vt.getCursorPosition()!;
+      expect(startCursor.x).toBeGreaterThan(0);
+
+      screen.vt.sendInput('\r');
+      await settle(screen);
+      expect(results).toEqual([]);
+      expect(screen.vt.getViewport().join('\n')).toContain('Goal objective cannot be empty.');
+
+      screen.vt.sendInput('fix ');
+      await settle(screen);
+      expect(screen.vt.getCursorPosition()).toEqual({
+        x: startCursor.x + 4,
+        y: startCursor.y,
+      });
+
+      screen.vt.sendInput('你好');
+      await settle(screen);
+      expect(screen.vt.getCursorPosition()).toEqual({
+        x: startCursor.x + 8,
+        y: startCursor.y,
+      });
+
+      for (let col = 0; col < screen.vt.columns; col++) {
+        expect(screen.vt.getCell(col, startCursor.y).inverse).toBe(false);
+      }
+
+      screen.vt.sendInput('\u001B[106;5u');
+      screen.vt.sendInput('line2');
+      await settle(screen);
+      const secondLineY = screen.vt.getViewport().findIndex((r) => r.includes('line2'));
+      expect(secondLineY).toBeGreaterThan(0);
+      expect(screen.vt.getCursorPosition()).toEqual({
+        x: startCursor.x + 5,
+        y: secondLineY,
+      });
+
+      screen.vt.sendInput('\u001Bz');
+      await settle(screen);
+      expect(area.value).toBe('fix 你好\n');
+      screen.vt.sendInput('\u001BZ');
+      await settle(screen);
+      expect(area.value).toBe('fix 你好\nline2');
+
+      screen.vt.sendInput('\u001B[97;9u');
+      await settle(screen);
+      screen.vt.sendInput('\u0003');
+      await settle(screen);
+      expect(copies).toEqual(['fix 你好\nline2']);
+      expect(results).toEqual([]);
+
+      screen.vt.sendInput('\u001B');
+      await settle(screen);
+      expect(results).toEqual([]);
+
+      const titleY = screen.vt
+        .getViewport()
+        .findIndex((r) => r.includes('Edit upcoming goal'));
+      const titleX = screen.vt.getViewport()[titleY]!.indexOf('Edit');
+      const focusedCell = screen.vt.getCell(titleX, titleY);
+      blurToEditor(screen);
+      await settle(screen);
+      const fadedCell = screen.vt.getCell(titleX, titleY);
+      expect(fadedCell.dim || fadedCell.fg !== focusedCell.fg).toBe(true);
+
+      screen.state.ui.setFocus(dialog);
+      await settle(screen);
+      screen.vt.sendInput('\r');
+      await settle(screen);
+      expect(results).toEqual([
+        { kind: 'save', goalId: 'g-edit', objective: 'fix 你好\nline2' },
+      ]);
     } finally {
       screen.state.ui.stop();
     }

@@ -1,14 +1,20 @@
 import {
-  Container,
   Input,
   Key,
   matchesKey,
   truncateToWidth,
-  visibleWidth,
-  type Focusable,
 } from '@moonshot-ai/pi-tui';
+import { Input as DomInput } from '@moonshot-ai/pi-tui/dom';
 
-import { currentTheme } from '#/tui/theme';
+import { currentTheme, type ColorToken } from '#/tui/theme';
+
+import {
+  isCancelKeyEvent,
+  renderFramedCard,
+  SingleFieldCardDialog,
+  type FormCardShell,
+  type LegacyValueInput,
+} from './form-elements';
 
 export type ApiKeyInputResult =
   | { readonly kind: 'ok'; readonly value: string }
@@ -41,16 +47,13 @@ function maskInputLine(raw: string, fakeCursorIndex: number): string {
   return prefix + maskedContent;
 }
 
-export class ApiKeyInputDialogComponent extends Container implements Focusable {
-  focused = false;
-
+export class ApiKeyInputDialogComponent extends SingleFieldCardDialog<DomInput> {
   private readonly input = new Input();
   private readonly onDone: (result: ApiKeyInputResult) => void;
   private readonly title: string;
   private readonly subtitleLines: readonly string[];
   private readonly mask: boolean;
   private readonly emptyHint: string;
-  private done = false;
   private emptyHinted = false;
 
   constructor(
@@ -70,80 +73,78 @@ export class ApiKeyInputDialogComponent extends Container implements Focusable {
     };
   }
 
-  handleInput(data: string): void {
-    if (this.done) return;
-    if (
-      matchesKey(data, Key.escape) ||
-      matchesKey(data, Key.ctrl('c')) ||
-      matchesKey(data, Key.ctrl('d'))
-    ) {
-      this.cancel();
-      return;
-    }
-    if (this.emptyHinted) {
-      this.emptyHinted = false;
-    }
-    this.input.handleInput(data);
+  protected override legacyInput(): LegacyValueInput {
+    return this.input;
   }
 
-  override invalidate(): void {
-    super.invalidate();
-    this.input.invalidate();
+  protected override cardTitle(): string {
+    return this.title;
+  }
+
+  protected override cardFooter(): string {
+    return FOOTER;
+  }
+
+  protected override cardSubtitleState(): { readonly lines: readonly string[]; readonly tone: ColorToken } {
+    return {
+      lines: this.emptyHinted ? [this.emptyHint] : this.subtitleLines,
+      tone: this.emptyHinted ? 'warning' : 'textDim',
+    };
+  }
+
+  protected override clearHintState(): void {
+    this.emptyHinted = false;
+  }
+
+  protected override cancelDialog(): void {
+    this.cancel();
+  }
+
+  protected override buildControl(): DomInput {
+    const domInput = new DomInput();
+    domInput.type = this.mask ? 'password' : 'text';
+    return domInput;
+  }
+
+  protected override bindDomEvents(domInput: DomInput, shell: FormCardShell): void {
+    shell.root.addEventListener('keydown', (event) => {
+      if (this.done) return;
+      if (isCancelKeyEvent(event)) {
+        event.preventDefault();
+        this.cancel();
+        this.syncDom(false);
+        return;
+      }
+      if (matchesKey(event.sequence, Key.enter)) {
+        event.preventDefault();
+        this.submit(domInput.value);
+        this.syncDom(false);
+      }
+    });
   }
 
   override render(width: number): string[] {
-    this.input.focused = this.focused && !this.done;
-
-    const safeWidth = Math.max(0, width);
-    if (safeWidth <= 0) return [''];
-    const innerWidth = Math.max(1, safeWidth - 4);
-    const pad = '  ';
-
-    const border = (s: string): string => currentTheme.fg('primary', s);
-    const titleStyled = currentTheme.boldFg('textStrong', this.title);
-    const subtitleSource = this.emptyHinted ? [this.emptyHint] : this.subtitleLines;
-    const subtitleLines = subtitleSource.map((line) =>
-      truncateToWidth(currentTheme.fg('textDim', line), innerWidth, '…'),
-    );
-    const footerStyled = currentTheme.fg('textDim', FOOTER);
-
-    const titleLine = truncateToWidth(titleStyled, innerWidth, '…');
-    const footerLine = truncateToWidth(footerStyled, innerWidth, '…');
-    const rawInputLine = this.input.render(innerWidth)[0] ?? '> ';
-    const inputLine =
-      this.mask && this.input.getValue() !== '' ? maskInputLine(rawInputLine, this.input.getValue().length) : rawInputLine;
-
-    const contentLines: string[] = [
-      titleLine,
-      '',
-      ...subtitleLines,
-      '',
-      inputLine,
-      '',
-      footerLine,
-    ];
-
-    if (safeWidth < 4) {
-      return ['', ...contentLines.map((line) => truncateToWidth(line, safeWidth, '…'))];
-    }
-
-    const lines: string[] = [
-      '',
-      border('╭' + '─'.repeat(safeWidth - 2) + '╮'),
-      border('│') + ' '.repeat(safeWidth - 2) + border('│'),
-    ];
-
-    for (const content of contentLines) {
-      const vis = visibleWidth(content);
-      const rightPad = Math.max(0, innerWidth - vis);
-      lines.push(border('│') + pad + content + ' '.repeat(rightPad) + border('│'));
-    }
-
-    lines.push(border('│') + ' '.repeat(safeWidth - 2) + border('│'));
-    lines.push(border('╰' + '─'.repeat(safeWidth - 2) + '╯'));
-    lines.push('');
-
-    return lines.map((line) => truncateToWidth(line, safeWidth, '…'));
+    this.input.focused = this.isFocused && !this.done;
+    return renderFramedCard(width, (innerWidth) => {
+      const subtitleSource = this.emptyHinted ? [this.emptyHint] : this.subtitleLines;
+      const subtitleLines = subtitleSource.map((line) =>
+        truncateToWidth(currentTheme.fg('textDim', line), innerWidth, '…'),
+      );
+      const rawInputLine = this.input.render(innerWidth)[0] ?? '> ';
+      const inputLine =
+        this.mask && this.input.getValue() !== ''
+          ? maskInputLine(rawInputLine, this.input.getValue().length)
+          : rawInputLine;
+      return [
+        truncateToWidth(currentTheme.boldFg('textStrong', this.title), innerWidth, '…'),
+        '',
+        ...subtitleLines,
+        '',
+        inputLine,
+        '',
+        truncateToWidth(currentTheme.fg('textDim', FOOTER), innerWidth, '…'),
+      ];
+    });
   }
 
   private submit(value: string): void {

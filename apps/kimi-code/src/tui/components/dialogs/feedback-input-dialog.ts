@@ -15,10 +15,30 @@ import {
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
+import {
+  Box,
+  DOM_ELEMENT,
+  Input as DomInput,
+  TextArea,
+  TextBlock,
+  themeColor,
+  type DomComponent,
+} from '@moonshot-ai/pi-tui/dom';
+
 import { normalizeCapsLockedCtrl } from '#/tui/components/editor/custom-editor';
 import { currentTheme } from '#/tui/theme';
 import { createEditorTheme } from '#/tui/theme/pi-tui-theme';
 import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
+
+import { blankRow, fadeUnlessFocused, indented, ruledFrame, showText, singleLine } from './dialog-elements';
+import {
+  bindHoverBackground,
+  isCancelKeyEvent,
+  isLegacyShiftEnter,
+  isMultilineNewlineKey,
+  syncControlFocus,
+  tokenThemeColor,
+} from './form-elements';
 
 export type FeedbackInputDialogResult =
   | { readonly kind: 'ok'; readonly value: string; readonly contact?: string }
@@ -58,6 +78,9 @@ const FOOTER_CONTENT_PRIMARY = 'Enter next · Tab/↑↓ switch field';
 const FOOTER_CONTACT_PRIMARY = 'Enter submit · Tab/↑↓ switch field';
 const FOOTER_SECONDARY = 'Shift-Enter/Ctrl-J newline · Esc cancel';
 const MIN_FIELD_LINES = 3;
+const MAX_FIELD_LINES = 8;
+const PASTE_COLLAPSE_LINES = 10;
+const PASTE_COLLAPSE_CHARS = 1000;
 const BLOCK_CURSOR = /\u001B\[7m(.*?)\u001B\[0m/u;
 
 interface FeedbackEditorInternals {
@@ -96,9 +119,23 @@ class FeedbackField extends Editor {
   }
 }
 
-export class FeedbackInputDialogComponent implements Component, Focusable {
-  focused = false;
+interface FeedbackDomElements {
+  readonly root: Box;
+  readonly hint: TextBlock;
+  readonly subtitle: TextBlock;
+  readonly syncSubtitleHover: () => void;
+  readonly contentBox: Box;
+  readonly contentArea: TextArea;
+  readonly contactHeader: TextBlock;
+  readonly syncContactHover: () => void;
+  readonly contactBox: Box;
+  readonly contactInput: DomInput;
+  readonly contactErrorRow: Box;
+  readonly contactError: TextBlock;
+}
 
+export class FeedbackInputDialogComponent implements Component, DomComponent, Focusable {
+  private isFocused = false;
   private readonly input: FeedbackField;
   private readonly contactInput: Input;
   private readonly onDone: (result: FeedbackInputDialogResult) => void;
@@ -108,6 +145,8 @@ export class FeedbackInputDialogComponent implements Component, Focusable {
   private contactError: string | undefined;
   private mouseLayout: DialogMouseLayout | undefined;
   private handledFieldPress: HandledFieldPress | undefined;
+  private dom: FeedbackDomElements | undefined;
+  private pasteSeq = 0;
 
   constructor(tui: TUI, onDone: (result: FeedbackInputDialogResult) => void) {
     this.onDone = onDone;
@@ -131,6 +170,15 @@ export class FeedbackInputDialogComponent implements Component, Focusable {
     };
   }
 
+  get focused(): boolean {
+    return this.isFocused;
+  }
+
+  set focused(focused: boolean) {
+    this.isFocused = focused;
+    this.syncDom(false);
+  }
+
   handleInput(data: string): void {
     const key = normalizeCapsLockedCtrl(data);
     if (this.done || isKeyRelease(key)) return;
@@ -140,15 +188,18 @@ export class FeedbackInputDialogComponent implements Component, Focusable {
       matchesKey(key, Key.ctrl('d'))
     ) {
       this.cancel();
+      this.syncDom(false);
       return;
     }
     if (matchesKey(key, Key.tab) || matchesKey(key, Key.shift('tab'))) {
       this.activeField = this.activeField === 'content' ? 'contact' : 'content';
+      this.syncDom(true);
       return;
     }
     if (this.activeField === 'contact') {
       if (matchesKey(key, Key.up)) {
         this.activeField = 'content';
+        this.syncDom(true);
         return;
       }
       const before = this.contactInput.getValue();
@@ -156,17 +207,28 @@ export class FeedbackInputDialogComponent implements Component, Focusable {
       if (this.contactInput.getValue() !== before) {
         this.contactError = undefined;
       }
+      if (this.dom !== undefined && this.dom.contactInput.value !== this.contactInput.getValue()) {
+        this.dom.contactInput.value = this.contactInput.getValue();
+      }
+      this.syncDom(false);
       return;
     }
     this.input.handleInput(key);
+    if (this.dom !== undefined && this.dom.contentArea.getExpandedValue() !== this.input.getExpandedText()) {
+      this.dom.contentArea.value = this.input.getExpandedText();
+    }
+    this.syncDom(true);
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
     if (this.done) return undefined;
+    if (this.dom?.root.isConnected === true) {
+      return this.isFocused ? undefined : focusOnUnfocusedMouse(event);
+    }
     if (event.type === 'wheel' || event.type === 'move') return undefined;
 
     const layout = this.ensureMouseLayout(event.width);
-    if (layout === undefined) return this.focused ? undefined : focusOnUnfocusedMouse(event);
+    if (layout === undefined) return this.isFocused ? undefined : focusOnUnfocusedMouse(event);
 
     if (event.y >= layout.contactStartRow && event.y < layout.contactEndRow) {
       return this.handleFieldMouse('contact', event, layout);
@@ -178,17 +240,293 @@ export class FeedbackInputDialogComponent implements Component, Focusable {
     if (event.type === 'press' || event.type === 'release' || event.type === 'drag') {
       this.handledFieldPress = undefined;
     }
-    return this.focused ? undefined : focusOnUnfocusedMouse(event);
+    return this.isFocused ? undefined : focusOnUnfocusedMouse(event);
   }
 
   invalidate(): void {
     this.input.invalidate();
     this.contactInput.invalidate();
+    this.syncDom(false);
+  }
+
+  [DOM_ELEMENT](): Box {
+    if (this.dom === undefined) {
+      const root = ruledFrame();
+      const title = indented(1, singleLine(TITLE, { color: themeColor('primary'), bold: true }));
+      const hint = new TextBlock('');
+      Object.assign(hint.style, { color: themeColor('textDim'), userSelect: 'none' });
+
+      const subtitle = singleLine('', { userSelect: 'none' });
+      const subtitleRow = indented(1, subtitle);
+      const syncSubtitleHover = bindHoverBackground(
+        subtitle,
+        () => this.isFocused && !this.done && this.activeField !== 'content',
+      );
+      subtitleRow.addEventListener('pointerdown', (event) => {
+        if (event.button !== 'left' || this.done) return;
+        this.activeField = 'content';
+        this.syncDom(true);
+      });
+
+      const contentArea = new TextArea();
+      const initialContent = this.input.getExpandedText();
+      if (initialContent.length > 0) contentArea.value = initialContent;
+      Object.assign(contentArea.style, {
+        minHeight: MIN_FIELD_LINES,
+        maxHeight: MAX_FIELD_LINES,
+        scrollbarWidth: 'thin',
+        overscrollBehavior: 'contain',
+        color: themeColor('text'),
+      });
+      const contentBox = new Box();
+      Object.assign(contentBox.style, {
+        borderStyle: 'rounded',
+        paddingLeft: 1,
+        paddingRight: 1,
+      });
+      contentBox.append(contentArea);
+      contentBox.addEventListener('pointerdown', (event) => {
+        if (event.button !== 'left' || this.done) return;
+        this.activeField = 'content';
+        if (event.target !== contentArea && contentArea.isConnected) {
+          contentArea.focus();
+        }
+        this.syncDom(false);
+      });
+      const contentWrap = new Box();
+      Object.assign(contentWrap.style, { paddingLeft: 1, paddingRight: 1 });
+      contentWrap.append(contentBox);
+
+      const contactHeader = singleLine(CONTACT_LABEL, { userSelect: 'none' });
+      const contactHeaderRow = indented(1, contactHeader);
+      const syncContactHover = bindHoverBackground(
+        contactHeader,
+        () => this.isFocused && !this.done && this.activeField !== 'contact',
+      );
+      contactHeaderRow.addEventListener('pointerdown', (event) => {
+        if (event.button !== 'left' || this.done) return;
+        this.activeField = 'contact';
+        this.syncDom(true);
+      });
+
+      const contactInput = new DomInput();
+      contactInput.placeholder = CONTACT_PLACEHOLDER;
+      if (this.contactInput.getValue().length > 0) {
+        contactInput.value = this.contactInput.getValue();
+      }
+      Object.assign(contactInput.style, {
+        color: themeColor('text'),
+        placeholderColor: themeColor('textDim'),
+      });
+      const contactBox = new Box();
+      Object.assign(contactBox.style, {
+        borderStyle: 'rounded',
+        paddingLeft: 1,
+        paddingRight: 1,
+      });
+      contactBox.append(contactInput);
+      contactBox.addEventListener('pointerdown', (event) => {
+        if (event.button !== 'left' || this.done) return;
+        this.activeField = 'contact';
+        if (event.target !== contactInput && contactInput.isConnected) {
+          contactInput.focus();
+        }
+        this.syncDom(false);
+      });
+      const contactWrap = new Box();
+      Object.assign(contactWrap.style, { paddingLeft: 1, paddingRight: 1 });
+      contactWrap.append(contactBox);
+
+      const contactError = singleLine('', { color: themeColor('error') });
+      const contactErrorRow = indented(1, contactError);
+      contactErrorRow.addEventListener('pointerdown', (event) => {
+        if (event.button !== 'left' || this.done) return;
+        this.activeField = 'contact';
+        this.syncDom(true);
+      });
+
+      contentArea.addEventListener('focus', () => {
+        if (this.done) return;
+        this.activeField = 'content';
+        this.syncDom(false);
+      });
+      contentArea.addEventListener('input', () => {
+        this.emptyHinted = false;
+        this.input.setText(contentArea.getExpandedValue());
+        this.syncDom(false);
+      });
+      contentArea.addEventListener('paste', (event) => {
+        if (this.done) {
+          event.preventDefault();
+          return;
+        }
+        const lines = event.text.split('\n');
+        if (lines.length > PASTE_COLLAPSE_LINES || event.text.length > PASTE_COLLAPSE_CHARS) {
+          event.preventDefault();
+          this.emptyHinted = false;
+          this.pasteSeq += 1;
+          const token =
+            lines.length > PASTE_COLLAPSE_LINES
+              ? `[paste #${String(this.pasteSeq)} +${String(lines.length)} lines]`
+              : `[paste #${String(this.pasteSeq)} ${String(event.text.length)} chars]`;
+          const start = contentArea.selectionStart;
+          contentArea.setRangeText(token, undefined, undefined, 'end');
+          contentArea.addMark({
+            start,
+            end: start + token.length,
+            atomic: true,
+            expandedText: event.text,
+          });
+          this.input.setText(contentArea.getExpandedValue());
+          this.syncDom(false);
+        }
+      });
+
+      contactInput.addEventListener('focus', () => {
+        if (this.done) return;
+        this.activeField = 'contact';
+        this.syncDom(false);
+      });
+      contactInput.addEventListener('input', () => {
+        this.contactError = undefined;
+        this.contactInput.setValue(contactInput.value);
+        this.syncDom(false);
+      });
+
+      root.addEventListener('keydown', (event) => {
+        if (this.done) return;
+        if (isCancelKeyEvent(event)) {
+          event.preventDefault();
+          this.cancel();
+          this.syncDom(false);
+          return;
+        }
+        if (matchesKey(event.sequence, Key.tab) || matchesKey(event.sequence, Key.shift('tab'))) {
+          event.preventDefault();
+          this.activeField = this.activeField === 'content' ? 'contact' : 'content';
+          this.syncDom(true);
+          return;
+        }
+        if (this.activeField === 'content') {
+          if (isLegacyShiftEnter(event.sequence)) {
+            event.preventDefault();
+            this.emptyHinted = false;
+            contentArea.setRangeText('\n', undefined, undefined, 'end');
+            this.input.setText(contentArea.getExpandedValue());
+            this.syncDom(false);
+            return;
+          }
+          if (!isMultilineNewlineKey(event.sequence) && matchesKey(event.sequence, Key.enter)) {
+            event.preventDefault();
+            this.advanceToContact(contentArea.getExpandedValue());
+            this.syncDom(true);
+            return;
+          }
+          if (
+            matchesKey(event.sequence, Key.down) &&
+            contentArea.selectionStart === contentArea.selectionEnd
+          ) {
+            const caret = contentArea.getCaretPosition();
+            if (caret.line >= caret.lineCount - 1) {
+              event.preventDefault();
+              this.activeField = 'contact';
+              this.syncDom(true);
+            }
+          }
+          return;
+        }
+        if (matchesKey(event.sequence, Key.up)) {
+          event.preventDefault();
+          this.activeField = 'content';
+          this.syncDom(true);
+          return;
+        }
+        if (matchesKey(event.sequence, Key.enter)) {
+          event.preventDefault();
+          this.submit(contentArea.getExpandedValue());
+          this.syncDom(true);
+        }
+      });
+
+      root.append(
+        title,
+        indented(1, hint),
+        blankRow(),
+        subtitleRow,
+        contentWrap,
+        blankRow(),
+        contactHeaderRow,
+        contactWrap,
+        contactErrorRow,
+        blankRow(),
+      );
+
+      this.dom = {
+        root,
+        hint,
+        subtitle,
+        syncSubtitleHover,
+        contentBox,
+        contentArea,
+        contactHeader,
+        syncContactHover,
+        contactBox,
+        contactInput,
+        contactErrorRow,
+        contactError,
+      };
+      this.syncDom(false);
+    }
+    return this.dom.root;
+  }
+
+  private syncDom(moveFocus: boolean): void {
+    const dom = this.dom;
+    if (dom === undefined) return;
+    const active = this.isFocused && !this.done;
+    fadeUnlessFocused(dom.root, active);
+
+    const footerPrimary =
+      this.activeField === 'contact' ? FOOTER_CONTACT_PRIMARY : FOOTER_CONTENT_PRIMARY;
+    showText(dom.hint, `${footerPrimary} · ${FOOTER_SECONDARY}`);
+
+    showText(dom.subtitle, this.emptyHinted ? SUBTITLE_EMPTY : SUBTITLE_DEFAULT);
+    dom.subtitle.style.color = tokenThemeColor(this.emptyHinted ? 'error' : 'textDim');
+    dom.syncSubtitleHover();
+
+    dom.contentBox.style.borderColor = tokenThemeColor(
+      this.activeField === 'content' ? 'primary' : 'textDim',
+    );
+
+    Object.assign(dom.contactHeader.style, {
+      color: tokenThemeColor(this.activeField === 'contact' ? 'primary' : 'textDim'),
+      bold: this.activeField === 'contact',
+    });
+    dom.syncContactHover();
+
+    dom.contactBox.style.borderColor = tokenThemeColor(
+      this.contactError !== undefined
+        ? 'error'
+        : this.activeField === 'contact'
+          ? 'primary'
+          : 'textDim',
+    );
+
+    dom.contactErrorRow.hidden = this.contactError === undefined;
+    showText(dom.contactError, this.contactError ?? '');
+
+    syncControlFocus(
+      [
+        { element: dom.contentArea, active: !this.done && this.activeField === 'content' },
+        { element: dom.contactInput, active: !this.done && this.activeField === 'contact' },
+      ],
+      moveFocus && active,
+    );
   }
 
   render(width: number): string[] {
-    const contentFocused = this.focused && !this.done && this.activeField === 'content';
-    const contactFocused = this.focused && !this.done && this.activeField === 'contact';
+    const contentFocused = this.isFocused && !this.done && this.activeField === 'content';
+    const contactFocused = this.isFocused && !this.done && this.activeField === 'contact';
     this.input.focused = contentFocused;
     this.contactInput.focused = contactFocused;
 
@@ -291,7 +629,7 @@ export class FeedbackInputDialogComponent implements Component, Focusable {
     }
     if (event.type === 'release') return undefined;
     if (event.type === 'press') {
-      if (field === 'content' && this.focused && this.activeField === 'content') {
+      if (field === 'content' && this.isFocused && this.activeField === 'content') {
         this.handledFieldPress = undefined;
         return undefined;
       }
@@ -299,16 +637,16 @@ export class FeedbackInputDialogComponent implements Component, Focusable {
       this.activeField = field;
       this.handledFieldPress = { field, x: event.x, y: event.y };
       const positioned = this.positionFieldCursor(field, event, layout, switched);
-      return { handled: true, focus: true, render: switched || !this.focused || positioned };
+      return { handled: true, focus: true, render: switched || !this.isFocused || positioned };
     }
     if (event.type === 'click') {
       if (this.consumeHandledPress(field, event)) {
-        return { handled: true, focus: true, render: !this.focused };
+        return { handled: true, focus: true, render: !this.isFocused };
       }
       const switched = this.activeField !== field;
       this.activeField = field;
       const positioned = this.positionFieldCursor(field, event, layout, switched);
-      return { handled: true, focus: true, render: switched || !this.focused || positioned };
+      return { handled: true, focus: true, render: switched || !this.isFocused || positioned };
     }
     return undefined;
   }
@@ -435,6 +773,12 @@ export class FeedbackInputDialogComponent implements Component, Focusable {
       : currentTheme.fg('text', truncateToWidth(value, width, '…'));
   }
 
+  private contactRawValue(): string {
+    return this.dom?.root.isConnected === true
+      ? this.dom.contactInput.value
+      : this.contactInput.getValue();
+  }
+
   private advanceToContact(value: string): void {
     if (this.done) return;
     this.input.setText(value);
@@ -443,7 +787,7 @@ export class FeedbackInputDialogComponent implements Component, Focusable {
       this.activeField = 'content';
       return;
     }
-    const parsedContact = parseFeedbackContact(this.contactInput.getValue());
+    const parsedContact = parseFeedbackContact(this.contactRawValue());
     this.contactError = parsedContact.ok ? undefined : CONTACT_INVALID;
     this.activeField = 'contact';
   }
@@ -456,7 +800,7 @@ export class FeedbackInputDialogComponent implements Component, Focusable {
       this.activeField = 'content';
       return;
     }
-    const parsedContact = parseFeedbackContact(this.contactInput.getValue());
+    const parsedContact = parseFeedbackContact(this.contactRawValue());
     if (!parsedContact.ok) {
       this.contactError = CONTACT_INVALID;
       this.activeField = 'contact';

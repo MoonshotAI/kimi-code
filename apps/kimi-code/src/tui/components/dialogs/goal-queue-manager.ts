@@ -1,15 +1,19 @@
 import {
-  Container,
   Key,
   matchesKey,
   CURSOR_MARKER,
   truncateToWidth,
   visibleWidth,
-  type Focusable,
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
-import { Box, Span, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
+import {
+  Box,
+  Span,
+  TextArea,
+  TextBlock,
+  themeColor,
+} from '@moonshot-ai/pi-tui/dom';
 import chalk from 'chalk';
 
 import { SELECT_POINTER } from '#/tui/constant/symbols';
@@ -18,7 +22,7 @@ import type {
   GoalQueueSnapshot,
   UpcomingGoal,
 } from '#/tui/goal-queue-store';
-import { currentTheme } from '#/tui/theme';
+import { currentTheme, type ColorToken } from '#/tui/theme';
 import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
 import { printableChar } from '#/tui/utils/printable-key';
 import { SearchableList } from '#/tui/utils/searchable-list';
@@ -35,6 +39,15 @@ import {
   singleLine,
   span,
 } from './dialog-elements';
+import {
+  isCancelKeyEvent,
+  isLegacyShiftEnter,
+  isMultilineNewlineKey,
+  renderFramedCard,
+  SingleFieldCardDialog,
+  type FormCardShell,
+  type LegacyValueInput,
+} from './form-elements';
 
 const MAX_GOAL_OBJECTIVE_LENGTH = 4000;
 const MAX_EDIT_INPUT_LINES = 8;
@@ -339,12 +352,13 @@ function goalRow(goal: UpcomingGoal, index: number): GoalRow {
   return { goal, element, pointer, text, state };
 }
 
-export class GoalQueueEditDialogComponent extends Container implements Focusable {
-  focused = false;
+const EDIT_GOAL_TITLE = 'Edit upcoming goal';
+const EDIT_GOAL_SUBTITLE = 'Update the queued objective.';
+const EDIT_GOAL_FOOTER = 'Enter submit · Shift-Enter/Ctrl-J newline · Esc cancel';
 
+export class GoalQueueEditDialogComponent extends SingleFieldCardDialog<TextArea> {
   private readonly input = new MultilineGoalInput();
   private readonly opts: GoalQueueEditDialogOptions;
-  private done = false;
   private error: string | undefined;
 
   constructor(opts: GoalQueueEditDialogOptions) {
@@ -356,74 +370,105 @@ export class GoalQueueEditDialogComponent extends Container implements Focusable
     };
   }
 
-  handleInput(data: string): void {
-    if (this.done) return;
-    if (
-      matchesKey(data, Key.escape) ||
-      matchesKey(data, Key.ctrl('c')) ||
-      matchesKey(data, Key.ctrl('d'))
-    ) {
-      this.done = true;
-      this.opts.onDone({ kind: 'cancel', goalId: this.opts.goal.id });
-      return;
-    }
-    this.error = undefined;
-    this.input.handleInput(data);
+  protected override legacyInput(): LegacyValueInput {
+    return this.input;
   }
 
-  override invalidate(): void {
-    super.invalidate();
-    this.input.invalidate();
+  protected override cardTitle(): string {
+    return EDIT_GOAL_TITLE;
+  }
+
+  protected override cardFooter(): string {
+    return EDIT_GOAL_FOOTER;
+  }
+
+  protected override cardSubtitleState(): { readonly lines: readonly string[]; readonly tone: ColorToken } {
+    return {
+      lines: [this.error ?? EDIT_GOAL_SUBTITLE],
+      tone: this.error === undefined ? 'textDim' : 'warning',
+    };
+  }
+
+  protected override clearHintState(): void {
+    this.error = undefined;
+  }
+
+  protected override cancelDialog(): void {
+    this.done = true;
+    this.opts.onDone({ kind: 'cancel', goalId: this.opts.goal.id });
+  }
+
+  protected override buildControl(): TextArea {
+    const textArea = new TextArea();
+    Object.assign(textArea.style, {
+      maxHeight: MAX_EDIT_INPUT_LINES,
+      scrollbarWidth: 'thin',
+      overscrollBehavior: 'contain',
+    });
+    return textArea;
+  }
+
+  protected override bindDomEvents(textArea: TextArea, shell: FormCardShell): void {
+    textArea.addEventListener('paste', (event) => {
+      if (this.done) {
+        event.preventDefault();
+        return;
+      }
+      const cleaned = sanitizePastedText(event.text);
+      if (cleaned !== event.text) {
+        event.preventDefault();
+        this.error = undefined;
+        textArea.setRangeText(cleaned, undefined, undefined, 'end');
+        this.input.setValue(textArea.value);
+        this.syncDom(false);
+      }
+    });
+
+    shell.root.addEventListener('keydown', (event) => {
+      if (this.done) return;
+      if (isCancelKeyEvent(event)) {
+        event.preventDefault();
+        this.cancelDialog();
+        this.syncDom(false);
+        return;
+      }
+      if (isLegacyShiftEnter(event.sequence)) {
+        event.preventDefault();
+        this.error = undefined;
+        textArea.setRangeText('\n', undefined, undefined, 'end');
+        this.input.setValue(textArea.value);
+        this.syncDom(false);
+        return;
+      }
+      if (
+        !isMultilineNewlineKey(event.sequence) &&
+        (matchesKey(event.sequence, Key.enter) || matchesKey(event.sequence, Key.return))
+      ) {
+        event.preventDefault();
+        this.submit(textArea.value);
+        this.syncDom(false);
+      }
+    });
   }
 
   override render(width: number): string[] {
-    this.input.focused = this.focused && !this.done;
-
-    const safeWidth = Math.max(0, width);
-    if (safeWidth <= 0) return [''];
-    const innerWidth = Math.max(1, safeWidth - 4);
-    const pad = '  ';
-    const border = (s: string): string => currentTheme.fg('primary', s);
-    const title = truncateToWidth(
-      currentTheme.boldFg('textStrong', 'Edit upcoming goal'),
-      innerWidth,
-      ELLIPSIS,
-    );
-    const subtitle = truncateToWidth(
-      currentTheme.fg(
-        this.error === undefined ? 'textDim' : 'warning',
-        this.error ?? 'Update the queued objective.',
-      ),
-      innerWidth,
-      ELLIPSIS,
-    );
-    const inputLines = this.input.render(innerWidth);
-    const footer = truncateToWidth(
-      currentTheme.fg('textDim', 'Enter submit · Shift-Enter/Ctrl-J newline · Esc cancel'),
-      innerWidth,
-      ELLIPSIS,
-    );
-    const contentLines = [title, '', subtitle, '', ...inputLines, '', footer];
-    if (safeWidth < 4) {
-      return ['', ...contentLines.map((line) => truncateToWidth(line, safeWidth, ELLIPSIS))];
-    }
-
-    const lines = [
+    this.input.focused = this.isFocused && !this.done;
+    return renderFramedCard(width, (innerWidth) => [
+      truncateToWidth(currentTheme.boldFg('textStrong', EDIT_GOAL_TITLE), innerWidth, ELLIPSIS),
       '',
-      border('╭' + '─'.repeat(safeWidth - 2) + '╮'),
-      border('│') + ' '.repeat(safeWidth - 2) + border('│'),
-    ];
-
-    for (const content of contentLines) {
-      const rightPad = Math.max(0, innerWidth - visibleWidth(content));
-      lines.push(border('│') + pad + content + ' '.repeat(rightPad) + border('│'));
-    }
-
-    lines.push(border('│') + ' '.repeat(safeWidth - 2) + border('│'));
-    lines.push(border('╰' + '─'.repeat(safeWidth - 2) + '╯'));
-    lines.push('');
-
-    return lines.map((line) => truncateToWidth(line, safeWidth, ELLIPSIS));
+      truncateToWidth(
+        currentTheme.fg(
+          this.error === undefined ? 'textDim' : 'warning',
+          this.error ?? EDIT_GOAL_SUBTITLE,
+        ),
+        innerWidth,
+        ELLIPSIS,
+      ),
+      '',
+      ...this.input.render(innerWidth),
+      '',
+      truncateToWidth(currentTheme.fg('textDim', EDIT_GOAL_FOOTER), innerWidth, ELLIPSIS),
+    ]);
   }
 
   private submit(value: string): void {

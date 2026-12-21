@@ -1,15 +1,19 @@
 import {
-  Container,
   Input,
   Key,
   matchesKey,
   truncateToWidth,
   visibleWidth,
-  type Focusable,
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
-import { Box, Span, themeColor } from '@moonshot-ai/pi-tui/dom';
+import {
+  Box,
+  Input as DomInput,
+  Span,
+  TextBlock,
+  themeColor,
+} from '@moonshot-ai/pi-tui/dom';
 import {
   marketplaceEntryVisibleOnHost,
   type CapabilityStatus,
@@ -38,14 +42,23 @@ import {
   blankRow,
   choiceLine,
   ElementDialog,
+  fadeUnlessFocused,
   indented,
   PointerPressTracker,
   ruledFrame,
   showChoice,
+  showText,
   singleLine,
   span,
   wrappedText,
 } from './dialog-elements';
+import {
+  bindHoverBackground,
+  DomTabStrip,
+  FormDialogContainer,
+  isCancelKeyEvent,
+  syncControlFocus,
+} from './form-elements';
 
 const MCP_SERVER_PREFIX = 'mcp:';
 
@@ -183,10 +196,7 @@ export class PluginMcpSelectorComponent extends ElementDialog<McpSelectorElement
   private renderItem(item: PluginsOverviewItem, index: number, width: number): string[] {
     const colors = currentTheme.palette;
     const selected = index === this.selectedIndex;
-    const pointer = selected ? SELECT_POINTER : ' ';
-    const labelStyle = selected ? chalk.hex(colors.primary).bold : chalk.hex(colors.text);
-    const prefix = chalk.hex(selected ? colors.primary : colors.textDim)(`  ${pointer} `);
-    let line = prefix + labelStyle(item.label);
+    let line = formatPointerLabel(item.label, selected, colors);
     if (item.status !== undefined) {
       line += '  ' + statusStyle(item, colors)(item.status);
     }
@@ -500,11 +510,38 @@ const PLUGINS_PANEL_MAX_PANEL_LINES = 28;
 const PLUGINS_PANEL_EXTERNAL_LINES = 2;
 const PLUGINS_PANEL_DEFAULT_TERMINAL_ROWS = 30;
 
-export class PluginsPanelComponent extends Container implements Focusable {
-  focused = false;
+interface PluginsPanelDom {
+  readonly root: Box;
+  readonly installingBox: Box;
+  readonly installingText: TextBlock;
+  readonly mainBox: Box;
+  readonly hint: TextBlock;
+  readonly tabs: DomTabStrip;
+  readonly listView: Box;
+  readonly partnerBox: Box;
+  readonly noticeBox: Box;
+  readonly rowsBox: Box;
+  readonly summaryText: TextBlock;
+  readonly sourceBox: Box;
+  readonly sourceText: TextBlock;
+  readonly customView: Box;
+  readonly customInput: DomInput;
+  readonly spacer: Box;
+  listKey: string;
+  rowBindings: {
+    readonly pointer: Span;
+    readonly label: Span;
+    readonly syncHover: () => void;
+    readonly index: number;
+  }[];
+  laidOut: { readonly width: number; readonly terminalRows: number } | undefined;
+}
 
+export class PluginsPanelComponent extends FormDialogContainer<PluginsPanelDom> {
   private readonly opts: PluginsPanelOptions;
   private readonly customInput = new Input();
+  private readonly shownAt = Date.now();
+  private readonly press = new PointerPressTracker();
   private activeTabIndex: number;
   private selectedIndex = 0;
   private listStart = 0;
@@ -532,6 +569,23 @@ export class PluginsPanelComponent extends Container implements Focusable {
     };
   }
 
+  consumeLayoutChange(): boolean {
+    const dom = this.dom;
+    if (dom?.root.isConnected !== true) return false;
+    const width = dom.root.getBoundingClientRect().width;
+    const terminalRows = this.opts.terminalRows?.() ?? PLUGINS_PANEL_DEFAULT_TERMINAL_ROWS;
+    if (
+      dom.laidOut !== undefined &&
+      dom.laidOut.width === width &&
+      dom.laidOut.terminalRows === terminalRows
+    ) {
+      return false;
+    }
+    dom.laidOut = { width, terminalRows };
+    this.syncDom(false);
+    return true;
+  }
+
   marketplaceStatus(): MarketState['status'] {
     return this.market.status;
   }
@@ -542,20 +596,24 @@ export class PluginsPanelComponent extends Container implements Focusable {
 
   setMarketplaceLoading(): void {
     this.market = { status: 'loading' };
+    this.syncDom(false);
   }
 
   setInstalled(plugins: readonly PluginSummary[]): void {
     this.opts.installed = plugins;
     this.selectedIndex = Math.min(this.selectedIndex, Math.max(0, plugins.length - 1));
     this.listStart = Math.min(this.listStart, Math.max(0, plugins.length - 1));
+    this.syncDom(false);
   }
 
   setMarketplace(entries: readonly PluginMarketplaceEntry[], source: string): void {
     this.market = { status: 'loaded', entries, source };
+    this.syncDom(false);
   }
 
   setMarketplaceCatalogVersions(entries: readonly PluginMarketplaceEntry[]): void {
     this.catalogVersions = new Map(entries.map((entry) => [entry.id, entry.version]));
+    this.syncDom(false);
   }
 
   expectedMarketplaceVersion(entry: PluginMarketplaceEntry): string | undefined {
@@ -565,6 +623,7 @@ export class PluginsPanelComponent extends Container implements Focusable {
 
   setMarketplaceError(message: string): void {
     this.market = { status: 'error', message };
+    this.syncDom(false);
   }
 
   setInstalling(label: string): void {
@@ -641,36 +700,46 @@ export class PluginsPanelComponent extends Container implements Focusable {
     }
   }
 
+  private selectTabIndex(nextIndex: number, moveFocus: boolean): void {
+    const count = PLUGINS_PANEL_TABS.length;
+    const wrapped = ((nextIndex % count) + count) % count;
+    if (wrapped === this.activeTabIndex) return;
+    this.activeTabIndex = wrapped;
+    this.selectedIndex = 0;
+    this.listStart = 0;
+    this.requestMarketplaceIfNeeded();
+    this.syncDom(moveFocus);
+  }
+
   handleInput(data: string): void {
     if (matchesKey(data, Key.escape)) {
       this.opts.onCancel();
       return;
     }
     if (matchesKey(data, Key.tab)) {
-      this.activeTabIndex = (this.activeTabIndex + 1) % PLUGINS_PANEL_TABS.length;
-      this.selectedIndex = 0;
-      this.listStart = 0;
-      this.requestMarketplaceIfNeeded();
+      this.selectTabIndex(this.activeTabIndex + 1, true);
       return;
     }
     if (matchesKey(data, Key.shift('tab'))) {
-      this.activeTabIndex =
-        (this.activeTabIndex - 1 + PLUGINS_PANEL_TABS.length) % PLUGINS_PANEL_TABS.length;
-      this.selectedIndex = 0;
-      this.listStart = 0;
-      this.requestMarketplaceIfNeeded();
+      this.selectTabIndex(this.activeTabIndex - 1, true);
       return;
     }
     switch (this.activeTab.id) {
       case 'installed':
         this.handleInstalledInput(data);
+        this.syncDom(false);
         return;
       case 'official':
       case 'third-party':
         this.handleMarketplaceInput(data);
+        this.syncDom(false);
         return;
       case 'custom':
         this.customInput.handleInput(data);
+        if (this.dom !== undefined && this.dom.customInput.value !== this.customInput.getValue()) {
+          this.dom.customInput.value = this.customInput.getValue();
+        }
+        this.syncDom(true);
         return;
     }
   }
@@ -785,6 +854,450 @@ export class PluginsPanelComponent extends Container implements Focusable {
   override invalidate(): void {
     super.invalidate();
     this.customInput.invalidate();
+    this.syncDom(false);
+  }
+
+  protected override createDom(): PluginsPanelDom {
+    const root = ruledFrame();
+    this.press.watch(root);
+
+    const installingText = singleLine('', { color: themeColor('textDim') });
+    const installingBox = new Box();
+    installingBox.append(
+      indented(1, singleLine('Plugins', { color: themeColor('primary'), bold: true })),
+      blankRow(),
+      indented(2, installingText),
+      blankRow(),
+    );
+
+    const hint = singleLine('', { color: themeColor('textDim'), userSelect: 'none' });
+    const tabs = new DomTabStrip({
+      shownAt: this.shownAt,
+      active: () => this.isFocused && this.installing === undefined,
+      onSelect: (index) => this.selectTabIndex(index, true),
+      onWheelStep: (delta) => this.selectTabIndex(this.activeTabIndex + delta, true),
+    });
+
+    const partnerBox = new Box();
+    partnerBox.append(
+      indented(1, singleLine('Third-party plugins from our partners.', { color: themeColor('textDim') })),
+      blankRow(),
+    );
+    const noticeBox = new Box();
+    const rowsBox = new Box();
+    const summaryText = singleLine('', { color: themeColor('textDim') });
+    const sourceText = singleLine('', { color: themeColor('textDim') });
+    const sourceBox = indented(1, sourceText);
+    const listView = new Box();
+    listView.append(partnerBox, noticeBox, rowsBox, blankRow(), indented(1, summaryText), sourceBox);
+
+    const customInput = new DomInput();
+    if (this.customInput.getValue().length > 0) {
+      customInput.value = this.customInput.getValue();
+    }
+    Object.assign(customInput.style, {
+      color: themeColor('text'),
+      placeholderColor: themeColor('textDim'),
+    });
+    customInput.addEventListener('input', () => {
+      this.customInput.setValue(customInput.value);
+    });
+    const urlCard = new Box();
+    Object.assign(urlCard.style, {
+      borderStyle: 'rounded',
+      borderColor: themeColor('primary'),
+      paddingLeft: 2,
+      paddingRight: 2,
+    });
+    urlCard.append(customInput);
+    urlCard.addEventListener('pointerdown', (event) => {
+      if (event.button !== 'left') return;
+      if (event.target !== customInput && customInput.isConnected) {
+        customInput.focus();
+      }
+    });
+    const urlWrap = new Box();
+    Object.assign(urlWrap.style, { paddingLeft: 1, paddingRight: 1 });
+    urlWrap.append(urlCard);
+
+    const customView = new Box();
+    customView.append(
+      indented(
+        1,
+        singleLine('Install from a GitHub URL (or zip URL / local path):', {
+          color: themeColor('textDim'),
+        }),
+      ),
+      blankRow(),
+      urlWrap,
+    );
+
+    const spacer = new Box();
+    const mainBox = new Box();
+    mainBox.append(
+      indented(1, singleLine('Plugins', { color: themeColor('primary'), bold: true })),
+      indented(1, hint),
+      blankRow(),
+      tabs.box,
+      blankRow(),
+      listView,
+      customView,
+      spacer,
+    );
+
+    root.append(installingBox, mainBox);
+
+    root.addEventListener('keydown', (event) => {
+      if (this.installing !== undefined) return;
+      if (isCancelKeyEvent(event)) {
+        event.preventDefault();
+        this.opts.onCancel();
+        return;
+      }
+      if (matchesKey(event.sequence, Key.tab)) {
+        event.preventDefault();
+        this.selectTabIndex(this.activeTabIndex + 1, true);
+        return;
+      }
+      if (matchesKey(event.sequence, Key.shift('tab'))) {
+        event.preventDefault();
+        this.selectTabIndex(this.activeTabIndex - 1, true);
+        return;
+      }
+      if (this.activeTab.id === 'custom' && matchesKey(event.sequence, Key.enter)) {
+        event.preventDefault();
+        const source = customInput.value.trim();
+        if (source.length > 0) {
+          this.opts.onSelect({ kind: 'install-source', source });
+        }
+      }
+    });
+
+    return {
+      root,
+      installingBox,
+      installingText,
+      mainBox,
+      hint,
+      tabs,
+      listView,
+      partnerBox,
+      noticeBox,
+      rowsBox,
+      summaryText,
+      sourceBox,
+      sourceText,
+      customView,
+      customInput,
+      spacer,
+      listKey: '',
+      rowBindings: [],
+      laidOut: undefined,
+    };
+  }
+
+  protected override syncDom(moveFocus: boolean): void {
+    const dom = this.dom;
+    if (dom === undefined) return;
+    fadeUnlessFocused(dom.root, this.isFocused);
+
+    const isInstalling = this.installing !== undefined;
+    dom.installingBox.hidden = !isInstalling;
+    dom.mainBox.hidden = isInstalling;
+    if (isInstalling) {
+      showText(dom.installingText, `Installing ${this.installing}…`);
+      syncControlFocus([{ element: dom.customInput, active: false }], moveFocus);
+      return;
+    }
+
+    const tab = this.activeTab.id;
+    const rawHint =
+      tab === 'installed'
+        ? this.installedHint()
+        : tab === 'custom'
+          ? ' Tab switch · Enter install · Esc cancel'
+          : this.marketplaceHint();
+    showText(dom.hint, rawHint.trimStart());
+
+    const measuredWidth = dom.root.getBoundingClientRect().width;
+    const width = measuredWidth > 0 ? measuredWidth : 80;
+    dom.tabs.sync(
+      PLUGINS_PANEL_TABS.map((entry) => ({ text: ` ${entry.label} `, tone: 'textDim' })),
+      this.activeTabIndex,
+      width,
+    );
+
+    const isCustom = tab === 'custom';
+    dom.listView.hidden = isCustom;
+    dom.customView.hidden = !isCustom;
+
+    let usedBodyRows = 5;
+    if (!isCustom) {
+      usedBodyRows = this.syncListDom(dom, tab, width);
+    }
+
+    const terminalRows = this.opts.terminalRows?.() ?? PLUGINS_PANEL_DEFAULT_TERMINAL_ROWS;
+    const targetLines = Math.min(
+      PLUGINS_PANEL_MAX_PANEL_LINES,
+      Math.max(0, terminalRows - PLUGINS_PANEL_EXTERNAL_LINES),
+    );
+    const chromeRows = 8;
+    dom.spacer.style.height = Math.max(0, targetLines - chromeRows - usedBodyRows);
+
+    syncControlFocus(
+      [{ element: dom.customInput, active: isCustom }],
+      moveFocus && this.isFocused,
+    );
+  }
+
+  private syncListDom(
+    dom: PluginsPanelDom,
+    tab: Exclude<PluginsPanelTabId, 'custom'>,
+    width: number,
+  ): number {
+    const showPartners = tab === 'third-party' && this.catalogIsDefault;
+    dom.partnerBox.hidden = !showPartners;
+
+    let headerRows = 6 + (showPartners ? 2 : 0);
+    let usedRows = showPartners ? 2 : 0;
+
+    if (tab === 'installed') {
+      const { installed } = this.opts;
+      const descWidth = Math.max(1, width - 4);
+      const rowCounts = installed.map(
+        (plugin) => 1 + wrapOverviewDescription(overviewPluginDescription(plugin), descWidth).length,
+      );
+      const view = this.visibleListRange(
+        rowCounts,
+        headerRows + 3 + PLUGINS_PANEL_EXTERNAL_LINES,
+      );
+
+      dom.noticeBox.replaceChildren();
+      dom.sourceBox.hidden = true;
+      const summary =
+        view.start > 0 || view.end < installed.length
+          ? `${String(this.selectedIndex + 1)} / ${String(installed.length)} installed`
+          : `${String(installed.length)} installed`;
+      showText(dom.summaryText, summary);
+
+      const slice = installed.slice(view.start, view.end);
+      const key = `installed:${String(view.start)}-${String(view.end)}:` +
+        slice
+          .map(
+            (p) =>
+              `${p.id}:${String(p.enabled)}:${p.state}:${p.version ?? ''}:${this.opts.pluginHint?.id === p.id ? this.opts.pluginHint.text : ''}:${this.installedUpdateStatus(p)?.latest ?? ''}`,
+          )
+          .join('|');
+      if (dom.listKey !== key) {
+        dom.listKey = key;
+        dom.rowBindings = [];
+        if (installed.length === 0) {
+          dom.rowsBox.replaceChildren(
+            indented(2, singleLine('No plugins installed.', { color: themeColor('textDim') })),
+          );
+        } else {
+          const elements = slice.map((plugin, offset) =>
+            this.buildInstalledRowDom(dom, plugin, view.start + offset),
+          );
+          dom.rowsBox.replaceChildren(...elements);
+        }
+      }
+      this.paintDomSelection(dom);
+      if (installed.length === 0) usedRows += 1;
+      else {
+        for (let i = view.start; i < view.end; i++) usedRows += rowCounts[i]!;
+      }
+      return usedRows + 2;
+    }
+
+    const entries = tab === 'official' ? this.officialEntries : this.thirdPartyEntries;
+    const notices: Box[] = [];
+    if (this.market.status === 'loading' || this.market.status === 'idle') {
+      notices.push(indented(2, singleLine('Loading marketplace…', { color: themeColor('textDim') })));
+    } else if (this.market.status === 'error') {
+      notices.push(
+        indented(
+          2,
+          singleLine(`Marketplace unavailable: ${this.market.message}`, {
+            color: themeColor('warning'),
+          }),
+        ),
+        indented(
+          2,
+          singleLine('Use the Custom tab to install from a URL.', { color: themeColor('textDim') }),
+        ),
+      );
+    }
+    dom.noticeBox.replaceChildren(...notices);
+    headerRows += notices.length;
+    usedRows += notices.length;
+
+    if (
+      (this.market.status === 'loading' ||
+        this.market.status === 'idle' ||
+        this.market.status === 'error') &&
+      entries.length === 0
+    ) {
+      dom.listKey = `market-empty:${this.market.status}`;
+      dom.rowBindings = [];
+      dom.rowsBox.replaceChildren();
+      showText(dom.summaryText, '');
+      dom.sourceBox.hidden = true;
+      return usedRows;
+    }
+
+    const descWidth = Math.max(1, width - 4);
+    const isOfficial = tab === 'official';
+    const rowDescriptions = entries.map((entry) => {
+      const desc = isOfficial
+        ? officialMarketplaceEntryDescription(entry)
+        : marketplaceEntryDescription(entry);
+      const lines = wrapOverviewDescription(desc, descWidth);
+      const visible = lines.slice(0, 3);
+      if (lines.length > 3) {
+        visible[2] = truncateToWidth(`${visible[2]}…`, descWidth, ELLIPSIS);
+      }
+      return visible;
+    });
+    const rowCounts = rowDescriptions.map((lines) => 1 + lines.length);
+    const view = this.visibleListRange(
+      rowCounts,
+      headerRows + 3 + (this.market.status === 'loaded' ? 1 : 0) + PLUGINS_PANEL_EXTERNAL_LINES,
+    );
+
+    const installedCount = entries.filter((entry) => this.isMarketplaceEntryInstalled(entry)).length;
+    const position = entries.length > 0 ? `${String(this.selectedIndex + 1)} / ${String(entries.length)} · ` : '';
+    showText(dom.summaryText, `${position}${String(installedCount)} installed`);
+    if (this.market.status === 'loaded') {
+      dom.sourceBox.hidden = false;
+      showText(dom.sourceText, `Source: ${this.market.source}`);
+    } else {
+      dom.sourceBox.hidden = true;
+    }
+
+    const slice = entries.slice(view.start, view.end);
+    const key = `${tab}:${String(width)}:${String(view.start)}-${String(view.end)}:` +
+      slice
+        .map((entry) => `${entry.id}:${this.marketplaceDomStatus(entry)}`)
+        .join('|');
+    if (dom.listKey !== key) {
+      dom.listKey = key;
+      dom.rowBindings = [];
+      if (entries.length === 0) {
+        dom.rowsBox.replaceChildren(
+          indented(2, singleLine('No plugins found.', { color: themeColor('textDim') })),
+        );
+      } else {
+        const elements = slice.map((entry, offset) =>
+          this.buildMarketplaceRowDom(
+            dom,
+            entry,
+            view.start + offset,
+            rowDescriptions[view.start + offset] ?? [],
+          ),
+        );
+        dom.rowsBox.replaceChildren(...elements);
+      }
+    }
+    this.paintDomSelection(dom);
+    if (entries.length === 0) usedRows += 1;
+    else {
+      for (let i = view.start; i < view.end; i++) usedRows += rowCounts[i]!;
+    }
+    return usedRows + 2 + (this.market.status === 'loaded' ? 1 : 0);
+  }
+
+  private bindPluginRowDom(
+    dom: PluginsPanelDom,
+    element: Box,
+    pointer: Span,
+    label: Span,
+    index: number,
+    onActivate: () => void,
+  ): Box {
+    const syncHover = bindHoverBackground(element, () => this.isFocused);
+    this.press.bind(element, {
+      active: () => this.isFocused,
+      shownAt: this.shownAt,
+      select: () => {
+        if (this.selectedIndex !== index) {
+          this.selectedIndex = index;
+          this.syncDom(false);
+        }
+      },
+      activate: () => {
+        this.selectedIndex = index;
+        onActivate();
+      },
+    });
+    dom.rowBindings.push({ pointer, label, syncHover, index });
+    return element;
+  }
+
+  private buildInstalledRowDom(dom: PluginsPanelDom, plugin: PluginSummary, index: number): Box {
+    const { line: head, pointer, label } = choiceLine(plugin.displayName);
+    const status = pluginStatus(plugin);
+    if (status !== undefined) {
+      head.append(span(`  ${status}`, { color: themeColor(installedStatusTone(status)) }));
+    }
+    const update = this.installedUpdateStatus(plugin);
+    if (update !== undefined) {
+      head.append(
+        span(`  update ${update.local} → ${update.latest}`, { color: themeColor('warning') }),
+      );
+    }
+    if (this.opts.pluginHint?.id === plugin.id) {
+      head.append(span(`  ${this.opts.pluginHint.text}`, { color: themeColor('warning') }));
+    }
+    const element = new Box();
+    element.append(head, ...wrappedText(4, overviewPluginDescription(plugin), 'textDim'));
+    return this.bindPluginRowDom(dom, element, pointer, label, index, () => {
+      const chosen = this.opts.installed[index];
+      if (chosen === undefined) return;
+      const chosenUpdate = this.installedUpdateStatus(chosen);
+      if (chosenUpdate !== undefined) {
+        this.opts.onSelect({ kind: 'install', entry: chosenUpdate.entry });
+      } else {
+        this.opts.onSelect({ kind: 'details', id: chosen.id });
+      }
+    });
+  }
+
+  private marketplaceDomStatus(entry: PluginMarketplaceEntry): string {
+    const capability = this.capabilityForEntry(entry);
+    return marketplaceEntryIsCloudOnly(entry)
+      ? 'cloud only'
+      : capability?.install.running === true
+        ? 'installing…'
+        : marketplaceEntryStatus(entry, this.installedPluginForEntry(entry));
+  }
+
+  private buildMarketplaceRowDom(
+    dom: PluginsPanelDom,
+    entry: PluginMarketplaceEntry,
+    index: number,
+    descLines: readonly string[],
+  ): Box {
+    const { line: head, pointer, label } = choiceLine(entry.displayName);
+    const status = this.marketplaceDomStatus(entry);
+    head.append(span(`  ${status}`, { color: themeColor(marketplaceStatusTone(status)) }));
+    const element = new Box();
+    element.append(
+      head,
+      ...descLines.map((line) => indented(4, singleLine(line, { color: themeColor('textDim') }))),
+    );
+    return this.bindPluginRowDom(dom, element, pointer, label, index, () => {
+      if (!marketplaceEntryIsCloudOnly(entry)) {
+        this.opts.onSelect({ kind: 'install', entry });
+      }
+    });
+  }
+
+  private paintDomSelection(dom: PluginsPanelDom): void {
+    for (const binding of dom.rowBindings) {
+      showChoice(binding.pointer, binding.label, binding.index === this.selectedIndex);
+      binding.syncHover();
+    }
   }
 
   override render(width: number): string[] {
@@ -958,9 +1471,6 @@ export class PluginsPanelComponent extends Container implements Focusable {
   private renderMarketplaceRow(entry: PluginMarketplaceEntry, index: number, width: number): string[] {
     const colors = currentTheme.palette;
     const selected = index === this.selectedIndex;
-    const pointer = selected ? SELECT_POINTER : ' ';
-    const labelStyle = selected ? chalk.hex(colors.primary).bold : chalk.hex(colors.text);
-    const prefix = chalk.hex(selected ? colors.primary : colors.textDim)(`  ${pointer} `);
     const capability = this.capabilityForEntry(entry);
     const status = marketplaceEntryIsCloudOnly(entry)
       ? 'cloud only'
@@ -968,7 +1478,9 @@ export class PluginsPanelComponent extends Container implements Focusable {
         ? 'installing…'
         : marketplaceEntryStatus(entry, this.installedPluginForEntry(entry));
     const line =
-      prefix + labelStyle(entry.displayName) + '  ' + marketplaceStatusStyle(status, colors)(status);
+      formatPointerLabel(entry.displayName, selected, colors) +
+      '  ' +
+      marketplaceStatusStyle(status, colors)(status);
     const descWidth = Math.max(1, width - 4);
     const out = [line];
     const isOfficial = this.activeTab.id === 'official';
@@ -1084,6 +1596,26 @@ function marketplaceEntryStatus(
     case 'not-installed':
       return installStatus(entry);
   }
+}
+
+function installedStatusTone(status: string): ColorToken {
+  if (status === 'enabled' || status === 'installed') return 'success';
+  if (status === 'managed' || status.startsWith('install')) return 'primary';
+  if (status === 'disabled' || /^\d/.test(status)) return 'textDim';
+  return 'warning';
+}
+
+function marketplaceStatusTone(status: string): ColorToken {
+  if (status.startsWith('update')) return 'warning';
+  if (status.startsWith('installed') || status === 'cloud only') return 'textDim';
+  return 'primary';
+}
+
+function formatPointerLabel(label: string, selected: boolean, colors: ColorPalette): string {
+  const pointer = selected ? SELECT_POINTER : ' ';
+  const labelStyle = selected ? chalk.hex(colors.primary).bold : chalk.hex(colors.text);
+  const prefix = chalk.hex(selected ? colors.primary : colors.textDim)(`  ${pointer} `);
+  return prefix + labelStyle(label);
 }
 
 function sectionLabel(label: string, colors: ColorPalette): string {
