@@ -283,7 +283,7 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body">
-    <Transition name="ui-tip">
+    <Transition name="ui-tip" :css="Boolean(text)">
     <div
       v-if="open"
       ref="bubble"
