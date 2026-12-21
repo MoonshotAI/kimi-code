@@ -56,6 +56,7 @@ import { Readable } from 'node:stream';
 import type { EventSourceRef, IDisposable, ScopeRef } from '../../core/channel.js';
 import { RPCError } from '../../core/errors.js';
 import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
+import { ensureSessionOpened } from '@moonshot-ai/agent-core-v2/project/sessionLifecycle/sessionOpening';
 
 const providerCatalogRoutes: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   modelService: {
@@ -529,6 +530,10 @@ export function createMemoryDispatcher(root: ScopeLike): MemoryDispatcher {
     async call(scope, service, method, args) {
       const opened = scope.agentId === undefined || AGENT_WRITE_METHODS[service]?.has(method) === true;
       const resolved = await resolveScope(scope, opened);
+      if (service === 'agentMcpService' && method === 'list' && resolved.sessionId !== undefined) {
+        const session = getLiveSessionById(root.accessor, resolved.sessionId);
+        if (session !== undefined) await ensureSessionOpened(session.accessor);
+      }
       const instance = resolveService(resolved, service);
       const routes = providerCatalogRoutes[service];
       const routedMethod = routes === undefined ? method : routes[method];

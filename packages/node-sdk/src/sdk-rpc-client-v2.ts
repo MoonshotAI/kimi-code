@@ -1545,7 +1545,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     // wire into the scope (create-or-get) and applies the default binding.
     const main = await this.materializeMainAgent(handle, (message) => {
       warning = message;
-    }, 'inspect');
+    });
     try {
       const missingModel = missingConfiguredModelAlias(main);
       if (warning === undefined && missingModel !== undefined) {
@@ -2283,7 +2283,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     if (agentId === MAIN_AGENT_ID) {
       const initializing = access === 'inspect' &&
         session.accessor.get(IAgentLifecycleService).handleOf(agentId) === undefined;
-      const agent = await this.materializeMainAgent(session, undefined, access);
+      const agent = await this.materializeMainAgent(session);
       if (initializing) {
         const locks = this.engineAccessor.get(ISessionLockService);
         const activity = session.accessor.get(ISessionActivityView);

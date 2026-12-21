@@ -179,7 +179,7 @@ describe('context routes on restored sessions and dynamic tools', () => {
 
   async function seedMainAgent(sid: string): Promise<IAgentScopeHandle> {
     const lifecycle = getLiveSessionById(server!.core.accessor, sid)!.accessor.get(IAgentLifecycleService);
-    await lifecycle.create({ agentId: 'main' });
+    await lifecycle.ensureOpened('main');
     const main = lifecycle.handleOf('main')!;
     const loop = main.accessor.get(IAgentLoopService);
     await loop.setProfile({
@@ -219,7 +219,7 @@ describe('context routes on restored sessions and dynamic tools', () => {
     const sid = await createSession();
 
     const live = getLiveSessionById(server!.core.accessor, sid)!;
-    await live.accessor.get(IAgentLifecycleService).create({ agentId: 'main' });
+    await live.accessor.get(IAgentLifecycleService).ensureOpened('main');
     const main = live.accessor.get(IAgentLifecycleService).handleOf('main')!;
     const loop = main.accessor.get(IAgentLoopService);
 
@@ -314,13 +314,17 @@ describe('context routes on restored sessions and dynamic tools', () => {
         },
       },
     ]);
+    const restored = getLiveSessionById(server!.core.accessor, sid)!
+      .accessor.get(IAgentLifecycleService)
+      .handleOf('main')!;
+    expect(restored.accessor.get(IAgentLoopService).opened).toBe(false);
   });
 
   it('redacts media payloads without touching long plain text', async () => {
     const sid = await createSession();
     const live = getLiveSessionById(server!.core.accessor, sid)!;
     const lifecycle = live.accessor.get(IAgentLifecycleService);
-    await lifecycle.create({ agentId: 'main' });
+    await lifecycle.ensureOpened('main');
     const main = lifecycle.handleOf('main')!;
     const minified = JSON.stringify(
       Object.fromEntries(Array.from({ length: 80 }, (_, index) => [`key${index}`, index])),
@@ -350,8 +354,8 @@ describe('context routes on restored sessions and dynamic tools', () => {
 
     const live = getLiveSessionById(server!.core.accessor, sid)!;
     const lifecycle = live.accessor.get(IAgentLifecycleService);
-    await lifecycle.create({ agentId: 'main' });
-    await lifecycle.create({ agentId: 'agent-7' });
+    await lifecycle.ensureOpened('main');
+    await lifecycle.ensureOpened('agent-7');
     const sub = lifecycle.handleOf('agent-7')!;
     const loop = sub.accessor.get(IAgentLoopService);
     await loop.setProfile({
@@ -374,13 +378,17 @@ describe('context routes on restored sessions and dynamic tools', () => {
       `/api/v1/sessions/${sid}/context/items?agent_id=agent-7`,
     );
     expect(page.items.some((entry) => entry.preview.includes('inspect me'))).toBe(true);
+    const restored = getLiveSessionById(server!.core.accessor, sid)!
+      .accessor.get(IAgentLifecycleService)
+      .handleOf('agent-7')!;
+    expect(restored.accessor.get(IAgentLoopService).opened).toBe(false);
   });
 
   it('shows messages as stored in the session context', async () => {
     const sid = await createSession();
 
     const live = getLiveSessionById(server!.core.accessor, sid)!;
-    await live.accessor.get(IAgentLifecycleService).create({ agentId: 'main' });
+    await live.accessor.get(IAgentLifecycleService).ensureOpened('main');
     const main = live.accessor.get(IAgentLifecycleService).handleOf('main')!;
     const loop = main.accessor.get(IAgentLoopService);
     await loop.setProfile({

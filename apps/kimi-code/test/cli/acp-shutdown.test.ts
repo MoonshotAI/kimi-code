@@ -66,6 +66,14 @@ async function startAcpWithStubbornMcpServer(home: TestHome, spawned: Spawned) {
   });
   const created = JSON.parse(await responseTo(2)) as { result?: { sessionId?: string }; error?: unknown };
   expect(created.error, acp.describe()).toBeUndefined();
+  expect(created.result?.sessionId).toBeDefined();
+  send(3, 'session/prompt', {
+    sessionId: created.result!.sessionId,
+    prompt: [{ type: 'text', text: '/mcp' }],
+  });
+  const listed = JSON.parse(await responseTo(3)) as { result?: { stopReason?: string }; error?: unknown };
+  expect(listed.error, acp.describe()).toBeUndefined();
+  expect(listed.result?.stopReason).toBe('end_turn');
   const [start] = await until('the MCP server to start', async () => {
     const starts = await readMcpStarts(startLog);
     return starts.length > 0 ? starts : undefined;

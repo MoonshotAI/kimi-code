@@ -1253,6 +1253,28 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
     }
   });
 
+  it('keeps main unopened on session creation and opens it through the outer boundary on resume', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-'));
+    const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-work-'));
+    tempDirs.push(homeDir, workDir);
+    const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+    const mainHandle = () =>
+      getLiveSessionById(client.engineAccessor, 'ses_outer_open')
+        ?.accessor.get(IAgentLifecycleService)
+        .handleOf('main');
+    try {
+      await client.createSession({ id: 'ses_outer_open', workDir });
+      expect(mainHandle()).toBeUndefined();
+      await client.getTowerStatus({ sessionId: 'ses_outer_open' });
+      expect(mainHandle()?.accessor.get(IAgentLoopService).opened).toBe(false);
+      await client.closeSession({ sessionId: 'ses_outer_open' });
+      await client.resumeSession({ id: 'ses_outer_open' });
+      expect(mainHandle()?.accessor.get(IAgentLoopService).opened).toBe(true);
+    } finally {
+      await client.close();
+    }
+  });
+
   it('returns prompt identities and delivery state from the v2 steer APIs', async () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-'));
     const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-work-'));

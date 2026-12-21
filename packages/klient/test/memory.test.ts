@@ -3,6 +3,7 @@ import {
   ensureMainAgent,
   getLiveSessionById,
   IAgentLifecycleService,
+  IAgentLoopService,
   IEventBus,
   IProjectService,
 } from '@moonshot-ai/agent-core-v2';
@@ -34,6 +35,30 @@ defineKlientConformance('memory', async () => {
 });
 
 describe('memory dispatcher specifics', () => {
+  it('starts session MCP when listing servers without opening the agent loop', async () => {
+    const { homeDir, app } = await makeEngine();
+    const klient = createKlient({ scope: app, validate: false });
+    try {
+      const created = await klient.global.sessions.create({
+        workDir: process.cwd(),
+        mcpServers: { unreachable: { transport: 'http', url: 'http://127.0.0.1:1/mcp' } },
+      });
+      const session = getLiveSessionById(app.accessor, created.id);
+      if (session === undefined) throw new Error('expected live session');
+      const servers = await klient.session(created.id).agent('main').getMcpServers();
+      expect(servers).toEqual([
+        expect.objectContaining({ name: 'unreachable', transport: 'http' }),
+      ]);
+      const main = session.accessor.get(IAgentLifecycleService).handleOf('main');
+      if (main === undefined) throw new Error('expected main agent');
+      expect(main.accessor.get(IAgentLoopService).opened).toBe(false);
+    } finally {
+      await klient.close();
+      app.dispose();
+      await removeDirectory(homeDir);
+    }
+  });
+
   it('rejects unknown services and methods with RPCError(40001)', async () => {
     const { homeDir, app } = await makeEngine();
     const dispatcher = createMemoryDispatcher(app);
