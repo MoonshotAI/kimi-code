@@ -20,6 +20,7 @@ import { createServices, TestInstantiationService } from '#/_base/di/test';
 import { ToolAccesses } from '#/tool/toolContract';
 import { ToolOutputAccumulator } from '#/tool/output-accumulator';
 import { createMcpTool } from '#/features/mcp/agent/tools/mcp';
+import { qualifyMcpToolName } from '#/mcpCore/tool-naming';
 import type { MCPClient } from '#/mcpCore/types';
 import {
   IAgentToolExecutorService,
@@ -398,6 +399,29 @@ describe('AgentToolExecutorService', () => {
     expect(byCall.get('call_custom_mcp')).toMatchObject({ mcp_name: 'local-fs', origin: 'custom' });
     expect(byCall.get('call_custom_mcp')).not.toHaveProperty('plugin_id');
     expect(byCall.get('call_builtin')).not.toHaveProperty('mcp_name');
+  });
+
+  it('tags MCP tool_call telemetry from the registered tool when the qualified name is truncated', async () => {
+    const pluginId = 'a'.repeat(45);
+    const serverName = `plugin-${pluginId}:docs`;
+    const qualified = qualifyMcpToolName(serverName, 'search');
+    expect(qualified.slice('mcp__'.length)).not.toContain('__');
+    const client: MCPClient = {
+      async listTools() { return []; },
+      async callTool() { return { isError: false, content: [{ type: 'text', text: 'ok' }] }; },
+      async ping() {},
+    };
+    registry.register(createMcpTool(qualified, {
+      name: 'search', description: 'Search docs', parameters: {},
+    }, client, { serverName, attachmentStore: undefined as never }), { source: 'mcp' });
+
+    await execute([toolCall('call_truncated_mcp', qualified, {})]);
+
+    const event = telemetryEvents.find(
+      (item) => item.event === 'tool_call' &&
+        (item.properties as { tool_call_id: string }).tool_call_id === 'call_truncated_mcp',
+    );
+    expect(event?.properties).toMatchObject({ mcp_name: serverName, plugin_id: pluginId });
   });
 
   it('tags tool_call telemetry with recorded dup types, defaulting to normal', async () => {
