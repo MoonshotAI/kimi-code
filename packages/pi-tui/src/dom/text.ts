@@ -725,7 +725,7 @@ export class TextBlock extends Element {
 
 	/** @internal */
 	override [styleChangedSymbol](key: PropertyKey): void {
-		changed(this[contentSymbol]);
+		if (key !== "cursor") changed(this[contentSymbol]);
 		super[styleChangedSymbol](key);
 	}
 }
@@ -790,7 +790,11 @@ export class Span extends Element {
 	}
 
 	/** @internal */
-	override [styleChangedSymbol](): void {
+	override [styleChangedSymbol](key: PropertyKey): void {
+		if (key === "cursor") {
+			hostOf(this)?.requestRender();
+			return;
+		}
 		repaintText(this);
 	}
 

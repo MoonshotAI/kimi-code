@@ -16,6 +16,7 @@ import {
 import {
 	canFocusElement,
 	clearActiveElement,
+	type CursorStyle,
 	dispatchEvent,
 	type Element,
 	findInitialFocus,
@@ -48,7 +49,7 @@ import {
 } from "./layout.ts";
 import { splitInputSequences } from "./stdin-buffer.ts";
 import type { TerminalColors } from "./terminal-colors.ts";
-import { getTerminalColorMode, isImageLine } from "./terminal-image.ts";
+import { getTerminalColorMode, isImageLine, supportsPointerCursorShape } from "./terminal-image.ts";
 import type { Terminal } from "./terminal.ts";
 import { type Component, CURSOR_MARKER, type ScreenPatch, type TuiMouseEvent, type TuiStopOptions } from "./tui.ts";
 import {
@@ -87,6 +88,7 @@ export interface TuiDomScreenOptions
 const TERMINAL_COLORS_TIMEOUT_MS = 1000;
 const BRACKETED_PASTE_START = "\x1b[200~";
 const BRACKETED_PASTE_END = "\x1b[201~";
+const RESET_POINTER_CURSOR = "\x1b]22;\x07";
 const TMUX_PASTED_NEWLINE_RE = /\x1b\[(?:13(?:;1)?(?::1)?u|27;1;13~)/g;
 
 class StyleCodes {
@@ -205,6 +207,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	private syncingFocusDepth = 0;
 	private inDomPaste = false;
 	private domPasteBuffer = "";
+	private sentCursorShape: CursorStyle = "default";
 	private readonly selectionModel: ElementSelectionModel;
 	private readonly pointer: DocumentPointer;
 	protected override readonly textSelection: TextSelection<ElementPoint>;
@@ -373,6 +376,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		}
 		const normalized = normalizeCapsLockedCtrl(raw);
 		if (matchesKey(normalized, "escape") && !isKeyRelease(normalized) && this.pointer.cancelCapture()) {
+			this.syncPointerCursor();
 			this.requestImmediateRender();
 			return true;
 		}
@@ -442,6 +446,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 			const token = normalizeCapsLockedCtrl(rawToken);
 			if (isKeyRelease(token)) continue;
 			if (matchesKey(token, "escape") && this.pointer.cancelCapture()) {
+				this.syncPointerCursor();
 				handledAny = true;
 				continue;
 			}
@@ -551,6 +556,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		) {
 			this.pasteOnRightClick();
 		}
+		this.syncPointerCursor();
 		return route;
 	}
 
@@ -566,11 +572,14 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	override [scrollSidewaysSymbol](event: TuiMouseEvent, deltaX: number, hostBusy: boolean): PointerRoute {
 		const { screenX: x, screenY, button, shift, alt, ctrl } = event;
 		const y = screenY + this.contentOffset;
-		return this.pointer.handle({ type: "wheel", x, y, button, shift, alt, ctrl, wheelDeltaX: deltaX }, hostBusy);
+		const route = this.pointer.handle({ type: "wheel", x, y, button, shift, alt, ctrl, wheelDeltaX: deltaX }, hostBusy);
+		this.syncPointerCursor();
+		return route;
 	}
 
 	protected override pointerLeftTerminal(): void {
 		this.pointer.leave();
+		this.resetPointerCursor();
 	}
 
 	/** @internal Whether a listener cancelled the click the document sent for the release being handled. */
@@ -610,8 +619,28 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		this.inDomPaste = false;
 		this.domPasteBuffer = "";
 		this.pointer.leave();
+		this.resetPointerCursor();
 		super.beforeTerminalStop(options);
 		this.bridge.detach(this.document);
+	}
+
+	protected override getExitRestorePrefix(): string {
+		const cursorReset = this.sentCursorShape === "default" ? "" : RESET_POINTER_CURSOR;
+		this.sentCursorShape = "default";
+		return `${cursorReset}${super.getExitRestorePrefix()}`;
+	}
+
+	private syncPointerCursor(): void {
+		const next = this.pointer.cursorStyle();
+		if (next === this.sentCursorShape || !supportsPointerCursorShape()) return;
+		this.sentCursorShape = next;
+		this.terminal.write(next === "default" ? RESET_POINTER_CURSOR : `\x1b]22;${next}\x07`);
+	}
+
+	private resetPointerCursor(): void {
+		if (this.sentCursorShape === "default") return;
+		this.sentCursorShape = "default";
+		this.terminal.write(RESET_POINTER_CURSOR);
 	}
 
 	protected override resetRenderState(): void {
@@ -841,6 +870,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		this.patchLines.endFrame();
 		this.scrollbarGlyphs.endFrame();
 		this.pointer.afterFrame();
+		this.syncPointerCursor();
 	}
 
 	private imagesNeedRedraw(images: readonly ImagePlacement[], buffer: CellBuffer): boolean {

@@ -144,7 +144,19 @@ export interface BoxStyle extends FlexItemStyle {
 	 * A drag that leaves the box keeps its end on the part of the box that shows.
 	 */
 	userSelect?: UserSelect;
+	/** The terminal mouse pointer shape shown via OSC 22 while the pointer is over the element or its descendants. */
+	cursor?: CursorStyle;
 }
+
+export type CursorStyle =
+	| "default"
+	| "pointer"
+	| "text"
+	| "ew-resize"
+	| "ns-resize"
+	| "grab"
+	| "grabbing"
+	| "not-allowed";
 
 /**
  * Whether text can be selected, or whether a box bounds a selection. An element without a value takes the closest one
@@ -196,6 +208,7 @@ export interface CharStyle extends TextAttributes {
 
 export interface TextBlockStyle extends FlexItemStyle, CharStyle {
 	userSelect?: "text" | "none";
+	cursor?: CursorStyle;
 	/** "nowrap" keeps each line of the text on one row, cut at the right edge, as CSS text-wrap: nowrap does. */
 	textWrap?: "wrap" | "nowrap";
 	/** "ellipsis" ends a row cut at the right edge with …, as CSS text-overflow: ellipsis does. */
@@ -204,6 +217,7 @@ export interface TextBlockStyle extends FlexItemStyle, CharStyle {
 
 export interface SpanStyle extends CharStyle {
 	userSelect?: "text" | "none";
+	cursor?: CursorStyle;
 }
 
 export interface PaintContext {
@@ -754,6 +768,7 @@ const REPAINT_ONLY_STYLES: ReadonlySet<PropertyKey> = new Set([
 	"selectionColor",
 	"selectionBackgroundColor",
 	"userSelect",
+	"cursor",
 	"textOverflow",
 ]);
 
@@ -921,7 +936,7 @@ export abstract class Element {
 	declare readonly [hooksSymbol]?: LayoutHooks;
 	/** @internal */
 	readonly [layoutSymbol] = new LayoutNode();
-	readonly style: FlexItemStyle & CharStyle & Pick<BoxStyle, "userSelect"> = notifyingStyle(
+	readonly style: FlexItemStyle & CharStyle & Pick<BoxStyle, "userSelect" | "cursor"> = notifyingStyle(
 		this,
 		this[layoutSymbol].style,
 	);

@@ -2,6 +2,7 @@ import { elementAt, type TuiDocument, topLayerRects } from "./document.ts";
 import {
 	bordersOf,
 	canFocusElement,
+	type CursorStyle,
 	dispatchEvent,
 	type Element,
 	EMPTY_RECT,
@@ -33,7 +34,7 @@ import {
 	scrollbarGeometry,
 	scrollForThumb,
 } from "./scrollbar.ts";
-import { spanAtCell, TextBlock } from "./text.ts";
+import { Span, spanAtCell, TextBlock } from "./text.ts";
 import {
 	pointerDragSymbol,
 	pointerPressSymbol,
@@ -479,6 +480,24 @@ export class DocumentPointer implements PointerCaptureController {
 		this.updateHover();
 	}
 
+	/**
+	 * Resolves the pointer cursor shape from the active capture element, or from the deepest hit element when the
+	 * pointer is over document content rather than scrollbars, host covers, or a modal backdrop.
+	 */
+	cursorStyle(): CursorStyle {
+		if (this.captured && this.captured.isConnected) {
+			return resolveCursorChain(this.captured);
+		}
+		if (this.dragged || !this.position) return "default";
+		const { x, y } = this.position;
+		const hit = hitTest(this.document, x, y);
+		if (!hit || !hit.element.isConnected) return "default";
+		if (!hit.layer && this.cover && this.cover(x, y) !== undefined) return "default";
+		if (hit.layer instanceof Dialog && !contains(hit.layer[layoutSymbol].rect, x, y)) return "default";
+		if (this.hitScrollbar(hit.element, x, y)) return "default";
+		return resolveCursorChain(hit.element);
+	}
+
 	/** The element at a cell: in the top layer first, then in what the host draws over the rest, then in the rest. */
 	private hitAt(x: number, y: number): Hit | undefined {
 		const hit = hitTest(this.document, x, y);
@@ -567,25 +586,36 @@ export class DocumentPointer implements PointerCaptureController {
 		return this.document.root[layoutSymbol].extras?.topLayer?.includes(element) === true;
 	}
 
-	private startScrollbarDrag(target: Element, input: PointerInput): boolean {
-		if (input.button !== "left" || !(target instanceof ScrollView || target instanceof TextArea) || !isScrollableElement(target)) {
-			return false;
+	private hitScrollbar(
+		target: Element,
+		x: number,
+		y: number,
+	): { readonly view: ScrollableElement; readonly axis: ScrollAxis; readonly geometry: ScrollbarGeometry; readonly on: "thumb" | "track" } | undefined {
+		if (!(target instanceof ScrollView || target instanceof TextArea) || !isScrollableElement(target)) {
+			return undefined;
 		}
 		const rect = target.getBoundingClientRect();
 		for (const axis of SCROLL_AXES) {
 			const geometry = scrollbarGeometry(target, rect, axis);
-			const on = geometry && onTrack(geometry, input.x, input.y);
-			if (!on) continue;
-			if (on === "track" && thumbOverContent(target, axis)) continue;
-			const pressed = axis === "x" ? input.x : input.y;
-			const grabOffset = on === "thumb" ? pressed - geometry.thumbStart : Math.floor(geometry.thumbLength / 2);
-			this.dragged = { view: target, axis, grabOffset };
-			target[scrollMetricsSymbol].dragged = axis;
-			if (on === "track") this.dragTo(input.x, input.y);
-			this.document.root[layoutSymbol].extras?.host?.requestRender();
-			return true;
+			const on = geometry && onTrack(geometry, x, y);
+			if (!on || (on === "track" && thumbOverContent(target, axis))) continue;
+			return { view: target, axis, geometry, on };
 		}
-		return false;
+		return undefined;
+	}
+
+	private startScrollbarDrag(target: Element, input: PointerInput): boolean {
+		if (input.button !== "left") return false;
+		const hit = this.hitScrollbar(target, input.x, input.y);
+		if (!hit) return false;
+		const { view, axis, geometry, on } = hit;
+		const pressed = axis === "x" ? input.x : input.y;
+		const grabOffset = on === "thumb" ? pressed - geometry.thumbStart : Math.floor(geometry.thumbLength / 2);
+		this.dragged = { view, axis, grabOffset };
+		view[scrollMetricsSymbol].dragged = axis;
+		if (on === "track") this.dragTo(input.x, input.y);
+		this.document.root[layoutSymbol].extras?.host?.requestRender();
+		return true;
 	}
 
 	private dragTo(x: number, y: number): void {
@@ -782,8 +812,7 @@ function onBackdrop(layer: Element, input: PointerInput): boolean {
 	return layer instanceof Dialog && !contains(layer[layoutSymbol].rect, input.x, input.y);
 }
 
-/**
- * Focuses the nearest focusable ancestor on a left press. Unlike a browser, pressing non-focusable display content
+/** Focuses the nearest focusable ancestor on a left press. Unlike a browser, pressing non-focusable display content
  * keeps the current activeElement so terminal users can continue typing after scrolling or selecting output.
  */
 function focusOnPress(document: TuiDocument, target: Element, layer: Element | undefined): void {
@@ -795,4 +824,14 @@ function focusOnPress(document: TuiDocument, target: Element, layer: Element | u
 		element.focus();
 		return;
 	}
+}
+
+function resolveCursorChain(leaf: Element): CursorStyle {
+	for (let element: Element | null = leaf; element; element = element.parent) {
+		const explicit = element.style.cursor;
+		if (explicit !== undefined) return explicit;
+		if (element instanceof Span && Boolean(element.href)) return "pointer";
+		if (element instanceof TextControl) return "text";
+	}
+	return "default";
 }
