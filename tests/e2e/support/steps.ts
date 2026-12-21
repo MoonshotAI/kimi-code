@@ -1,4 +1,4 @@
-import { changedLinesOf, PERMISSION_MODE_NAMES, waitOutcome, wantedChanges, wantedOutput, type Actions, type ApprovalExpectation, type FileChange, type GitFileStatus, type GoalAction, type GoalState, type SessionBadge, type SwarmMemberStatus, type WaitOutcome, type TaskStatus, type TodoStatus, type ToolExpectation, type ToolStatus, type Verb } from './verbs';
+import { changedLinesOf, PERMISSION_MODE_NAMES, waitOutcome, wantedChanges, wantedOutput, type Actions, type ApprovalExpectation, type ChangesScope, type FileChange, type GitFileStatus, type GoalAction, type GoalState, type SessionBadge, type SwarmMemberStatus, type WaitOutcome, type TaskStatus, type TodoStatus, type ToolExpectation, type ToolStatus, type Verb } from './verbs';
 
 const LONGEST_QUOTE = 60;
 
@@ -28,6 +28,7 @@ const SWARM_MEMBER_WORDS: { readonly [S in SwarmMemberStatus]: string } = { runn
 
 const TODO_STATUS_WORDS: { readonly [S in TodoStatus]: string } = { pending: '待办', in_progress: '进行中', done: '已完成' };
 
+const CHANGES_SCOPE_WORDS: { readonly [S in ChangesScope]: string } = { uncommitted: '「未提交」', staged: '「已暂存」', unstaged: '「未暂存」', branch: '「分支」' };
 const GIT_STATUS_WORDS: { readonly [S in GitFileStatus]: string } = { added: '新增', modified: '修改', deleted: '删除' };
 
 function fileChangeWords(path: string, change: FileChange): string {
@@ -88,6 +89,12 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
     Object.keys(files).length === 0
       ? '用户看 Changes 视图（没开着就按 Ctrl+Shift+G 打开），检查工作区没有改动'
       : `用户看 Changes 视图（没开着就按 Ctrl+Shift+G 打开），检查列出${Object.entries(files).map(([path, change]) => `${GIT_STATUS_WORDS[change.status]}${fileChangeWords(path, change)}`).join('、')}，逐个点开核对改动的行`,
+  selectChangesScope: (scope) => `用户在 Changes 视图的范围菜单里选${CHANGES_SCOPE_WORDS[scope]}`,
+  expandUnchangedLines: (path, lines) => `用户在 Changes 视图里点开${quote(path)}收起的 ${lines.length} 行未改动内容，检查这些行一次全部出现`,
+  expectChangesLayout: (width) =>
+    width === 'wide'
+      ? '用户把右侧面板展开到最宽，检查 Changes 视图自动并排显示改动，文件树停靠在旁边，显示选项菜单里没有工具栏上已有的选项，再收回面板'
+      : '用户把右侧面板拖到最窄，检查 Changes 视图自动用统一视图、文件树默认收起；从显示选项菜单打开文件树后，菜单仍在文件树上层，按 Esc 或选中文件都会收起文件树',
   stopTask: (description) => `用户在任务列表里停掉${quote(description)}`,
   approve: (options) => (options?.for === 'session' ? '用户批准，本会话内同样的操作不再询问' : '用户批准'),
   reject: () => '用户拒绝',

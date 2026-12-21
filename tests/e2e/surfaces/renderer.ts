@@ -50,6 +50,8 @@ import {
   type CustomProvider,
   type FeedbackOptions,
   type FileChange,
+  type ChangesScope,
+  type ChangesWidth,
   type GitChanges,
   type GitFileStatus,
   type ReplyFeedback,
@@ -188,6 +190,22 @@ const CHANGES_EXPAND = 'Expand';
 const CHANGES_ADDED = '.cdl-row.is-add .cdl-code, .cdl-code.is-add';
 const CHANGES_REMOVED = '.cdl-row.is-del .cdl-code, .cdl-code.is-del';
 const CHANGES_CLEAN = 'Working tree clean';
+const CHANGES_TOTALS = '.chdr-tot';
+const CHANGES_SCOPE_BUTTON = '.chdr-scope';
+const CHANGES_SCOPES: { readonly [S in ChangesScope]: string } = { uncommitted: 'Uncommitted', staged: 'Staged', unstaged: 'Unstaged', branch: 'Branch' };
+const CHANGES_CONTEXT = '.cdl-row.is-context .cdl-code, .cdl-code.is-context.cdl-left';
+const CHANGES_SPLIT_ROW = '.cdl-srow';
+const CHANGES_UNIFIED_ROW = '.cdl-row';
+const CHANGES_TREE = 'File tree';
+const CHANGES_TREE_OVERLAY = '.cp-tree-frame.is-overlay';
+const CHANGES_OPTIONS = 'Display options';
+const CHANGES_OPTIONS_MENU = '.ctb-display-menu';
+const CHANGES_LAYOUTS = /^Auto by width/;
+const SHOW_FILE_TREE = 'Show file tree';
+const WORD_WRAP = 'Word wrap';
+const DETAIL_PANEL_DIVIDER = 'Resize preview panel width';
+const EXPAND_DETAIL_PANEL = 'Expand panel';
+const COLLAPSE_DETAIL_PANEL = 'Restore panel';
 const DIFF_SIGNS = '.hl-row .hl-sign';
 const DIFF_TEXTS = '.hl-row .hl-text';
 const GIT_BADGES: { readonly [S in GitFileStatus]: string } = { added: 'A', modified: 'M', deleted: 'D' };
@@ -943,18 +961,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
 
   async expectGitChanges(files: GitChanges): Promise<void> {
     const verb = 'expectGitChanges()';
-    const panel = this.page.getByRole('complementary', { name: DETAIL_PANEL });
-    const tab = panel.getByRole('tab', { name: CHANGES_TAB, exact: true });
-    const selected = panel.getByRole('tab', { name: CHANGES_TAB, exact: true, selected: true });
-    if ((await selected.count()) === 0) {
-      if ((await tab.count()) > 0) {
-        await this.press(verb, CHANGES_TAB, tab.first());
-      } else {
-        await this.focusComposer(verb);
-        await this.page.keyboard.press(CHANGES_SHORTCUT);
-      }
-      await this.wait('the Changes tab to open', async () => ((await selected.count()) > 0 ? true : undefined));
-    }
+    const panel = await this.openChanges(verb);
     const wanted = wantedGitList(files);
     let shown: GitListReading | undefined;
     try {
@@ -978,6 +985,138 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       if ((await expand.count()) > 0) await this.press(verb, CHANGES_EXPAND, expand);
       await this.expectDiff(verb, `the Changes diff of ${JSON.stringify(path)}`, card, path, change, cardChangesShown);
     }
+    if (!wanted.clean) {
+      const lines = Object.values(files).map(changedLinesOf);
+      const total = (side: keyof ChangedLines): number => lines.reduce((sum, change) => sum + change[side].length, 0);
+      const totals = `+${total('added')} −${total('removed')}`;
+      await this.wait(`the Changes view to count ${totals} in all`, async () =>
+        squashed((await panel.locator(CHANGES_TOTALS).locator('span').allTextContents()).join(' ')) === squashed(totals) ? true : undefined);
+    }
+  }
+
+  async selectChangesScope(scope: ChangesScope): Promise<void> {
+    const verb = 'selectChangesScope()';
+    const panel = await this.openChanges(verb);
+    const name = CHANGES_SCOPES[scope];
+    const button = panel.locator(CHANGES_SCOPE_BUTTON);
+    await this.press(verb, 'the scope button', button);
+    await this.press(verb, name, this.page.getByRole('menuitemradio', { name: startingWith(name) }));
+    await this.wait(`the Changes view to switch to ${name}`, async () => (squashed((await button.textContent()) ?? '').startsWith(name) ? true : undefined));
+  }
+
+  async expandUnchangedLines(path: string, lines: readonly string[]): Promise<void> {
+    const verb = 'expandUnchangedLines()';
+    const panel = await this.openChanges(verb);
+    const card = panel.locator(`${CHANGES_FILE}[data-path=${JSON.stringify(path)}]`);
+    const label = lines.length === 1 ? '1 unchanged line' : `${lines.length} unchanged lines`;
+    const context = async (): Promise<string[]> => card.locator(CHANGES_CONTEXT).allTextContents();
+    const button = card.getByRole('button', { name: label, exact: true });
+    await this.press(verb, JSON.stringify(label), button);
+    let shown: string[] = [];
+    try {
+      await until(
+        `the diff of ${JSON.stringify(path)} to show its ${label}`,
+        async () => {
+          shown = await context();
+          return (await button.count()) === 0 && lines.every((line) => shown.includes(line)) ? true : undefined;
+        },
+        { timeoutMs: TIMEOUTS.wait },
+      );
+    } catch (cause) {
+      if (!(cause instanceof WaitTimeoutError)) throw cause;
+      const missing = lines.filter((line) => !shown.includes(line));
+      throw new Error(`${verb} pressed ${JSON.stringify(label)} in ${JSON.stringify(path)}, but it still hides ${JSON.stringify(missing)}.\n${await this.describe()}`, { cause });
+    }
+  }
+
+  async expectChangesLayout(width: ChangesWidth): Promise<void> {
+    const verb = 'expectChangesLayout()';
+    const panel = await this.openChanges(verb);
+    if ((await panel.locator(CHANGES_FILE).count()) === 0) {
+      throw new Error(`${verb} needs a changed file with an open diff in the Changes view.\n${await this.describe()}`);
+    }
+    if (width === 'wide') await this.expectWideChanges(verb, panel);
+    else await this.expectNarrowChanges(verb, panel);
+  }
+
+  private async expectWideChanges(verb: string, panel: Locator): Promise<void> {
+    await this.press(verb, EXPAND_DETAIL_PANEL, panel.getByRole('button', { name: EXPAND_DETAIL_PANEL, exact: true }));
+    const tree = panel.getByRole('complementary', { name: CHANGES_TREE, exact: true });
+    await this.wait('the wide Changes view to show both sides of the diff beside the file tree', async () =>
+      (await panel.locator(CHANGES_SPLIT_ROW).count()) > 0 && (await tree.isVisible()) && (await panel.locator(CHANGES_TREE_OVERLAY).count()) === 0 ? true : undefined);
+    await this.wait('the wide Changes toolbar to show the layout and word wrap controls', async () =>
+      (await panel.getByRole('tablist', { name: CHANGES_LAYOUTS }).isVisible()) && (await panel.getByRole('button', { name: WORD_WRAP, exact: true }).isVisible()) ? true : undefined);
+    const menu = await this.openChangesOptions(verb, panel);
+    const repeated = await menu.getByRole('menuitemcheckbox', { name: new RegExp(`^(?:${WORD_WRAP}|${SHOW_FILE_TREE})$`) }).allTextContents();
+    if (repeated.length > 0) throw new Error(`${verb} found options in the display menu that the wide toolbar already shows: ${JSON.stringify(repeated.map(squashed))}.\n${await this.describe()}`);
+    await this.closeChangesOptions(panel);
+    await this.press(verb, COLLAPSE_DETAIL_PANEL, panel.getByRole('button', { name: COLLAPSE_DETAIL_PANEL, exact: true }));
+  }
+
+  private async expectNarrowChanges(verb: string, panel: Locator): Promise<void> {
+    const divider = panel.getByRole('separator', { name: DETAIL_PANEL_DIVIDER, exact: true });
+    await divider.focus({ timeout: TIMEOUTS.wait });
+    await this.wait('the right panel to shrink to its narrowest width', async () => {
+      if ((await divider.getAttribute('aria-valuenow')) === (await divider.getAttribute('aria-valuemin'))) return true;
+      await this.page.keyboard.press('Shift+ArrowRight');
+      return undefined;
+    });
+    const tree = panel.locator(CHANGES_TREE_OVERLAY);
+    await this.wait('the narrow Changes view to show a unified diff without the file tree', async () =>
+      (await panel.locator(CHANGES_UNIFIED_ROW).count()) > 0 && (await panel.locator(CHANGES_SPLIT_ROW).count()) === 0 && (await panel.getByRole('complementary', { name: CHANGES_TREE, exact: true }).count()) === 0 ? true : undefined);
+
+    const openTree = async (): Promise<void> => {
+      const menu = await this.openChangesOptions(verb, panel);
+      await this.press(verb, SHOW_FILE_TREE, menu.getByRole('menuitemcheckbox', { name: SHOW_FILE_TREE, exact: true }));
+      await this.wait('the file tree to open over the diff', async () => ((await tree.isVisible()) ? true : undefined));
+    };
+    const treeGone = (how: string): Promise<true> => this.wait(`the file tree to close after ${how}`, async () => ((await tree.count()) === 0 ? true : undefined));
+
+    await openTree();
+    const menu = await this.openChangesOptions(verb, panel);
+    const covered = await menu.getByRole('menuitemcheckbox').evaluateAll((items) =>
+      items
+        .filter((item) => {
+          const box = item.getBoundingClientRect();
+          return !item.contains(item.ownerDocument.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+        })
+        .map((item) => item.textContent?.trim() ?? ''));
+    if (covered.length > 0) throw new Error(`${verb} found display options covered by the file tree: ${JSON.stringify(covered)}.\n${await this.describe()}`);
+    await this.closeChangesOptions(panel);
+    if ((await tree.count()) === 0) await openTree();
+    await tree.getByRole('textbox').press('Escape', { timeout: TIMEOUTS.wait });
+    await treeGone('Esc');
+    await openTree();
+    await this.press(verb, 'the first file of the tree', tree.locator('button:not([aria-expanded])').first());
+    await treeGone('picking a file');
+  }
+
+  private async openChangesOptions(verb: string, panel: Locator): Promise<Locator> {
+    await this.press(verb, CHANGES_OPTIONS, panel.getByRole('button', { name: CHANGES_OPTIONS, exact: true }));
+    const menu = this.page.locator(CHANGES_OPTIONS_MENU);
+    await this.wait('the display options to open', async () => ((await menu.isVisible()) ? true : undefined));
+    return menu;
+  }
+
+  private async closeChangesOptions(panel: Locator): Promise<void> {
+    await panel.getByRole('button', { name: CHANGES_OPTIONS, exact: true }).click({ timeout: TIMEOUTS.wait });
+    await this.wait('the display options to close', async () => ((await this.page.locator(CHANGES_OPTIONS_MENU).count()) === 0 ? true : undefined));
+  }
+
+  private async openChanges(verb: string): Promise<Locator> {
+    const panel = this.page.getByRole('complementary', { name: DETAIL_PANEL });
+    const tab = panel.getByRole('tab', { name: CHANGES_TAB, exact: true });
+    const selected = panel.getByRole('tab', { name: CHANGES_TAB, exact: true, selected: true });
+    if ((await selected.count()) === 0) {
+      if ((await tab.count()) > 0) {
+        await this.press(verb, CHANGES_TAB, tab.first());
+      } else {
+        await this.focusComposer(verb);
+        await this.page.keyboard.press(CHANGES_SHORTCUT);
+      }
+      await this.wait('the Changes tab to open', async () => ((await selected.count()) > 0 ? true : undefined));
+    }
+    return panel;
   }
 
   private async turnCardReading(): Promise<TurnCardReading | null> {

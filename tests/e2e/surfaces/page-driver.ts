@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import type { BrowserContext, Page } from '@playwright/test';
 
-import type { ApprovalExpectation, ApproveOptions, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges } from '../support/verbs';
+import type { ApprovalExpectation, ApproveOptions, ChangesScope, ChangesWidth, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges } from '../support/verbs';
 import { REPLAY_TYPES, TRACE, type Recording } from '../support/replay';
 import { RendererSurface, WELCOME_DIALOG, type MenuPage } from './renderer';
 
@@ -382,6 +382,18 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   expectGitChanges(files: GitChanges): Promise<void> {
     return this.window().expectGitChanges(files);
+  }
+
+  selectChangesScope(scope: ChangesScope): Promise<void> {
+    return this.window().selectChangesScope(scope);
+  }
+
+  expandUnchangedLines(path: string, lines: readonly string[]): Promise<void> {
+    return this.window().expandUnchangedLines(path, lines);
+  }
+
+  expectChangesLayout(width: ChangesWidth): Promise<void> {
+    return this.window().expectChangesLayout(width);
   }
 
   compact(): Promise<void> {

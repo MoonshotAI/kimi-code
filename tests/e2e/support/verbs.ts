@@ -204,6 +204,9 @@ export const VERBS = {
   expectComposerLayout: { on: ['desktop', 'web'], absentBecause: ONLY_THE_DOCK_HAS_WORK_PILLS, checksInterface: true },
   expectTurnChanges: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_TURN_CHANGES, checksInterface: true },
   expectGitChanges: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: true },
+  selectChangesScope: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: false },
+  expandUnchangedLines: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: true },
+  expectChangesLayout: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: true },
   stopTask: { on: ['tui', 'desktop', 'web'], absentBecause: NO_TASK_STOP_OVER_ACP, checksInterface: false },
   approve: { on: SURFACES, checksInterface: false },
   reject: { on: SURFACES, checksInterface: false },
@@ -494,6 +497,10 @@ export interface GitFileChange extends FileChange {
 
 export type GitChanges = Readonly<Record<string, GitFileChange>>;
 
+export type ChangesScope = 'uncommitted' | 'staged' | 'unstaged' | 'branch';
+
+export type ChangesWidth = 'narrow' | 'wide';
+
 export function changedLinesOf({ added, removed }: FileChange): ChangedLines {
   return { added: added ?? [], removed: removed ?? [] };
 }
@@ -617,6 +624,9 @@ interface VerbSignatures {
   expectComposerLayout(): Promise<void>;
   expectTurnChanges(files: TurnChanges): Promise<void>;
   expectGitChanges(files: GitChanges): Promise<void>;
+  selectChangesScope(scope: ChangesScope): Promise<void>;
+  expandUnchangedLines(path: string, lines: readonly string[]): Promise<void>;
+  expectChangesLayout(width: ChangesWidth): Promise<void>;
   stopTask(description: string): Promise<void>;
   approve(options?: ApproveOptions): Promise<void>;
   reject(): Promise<void>;
