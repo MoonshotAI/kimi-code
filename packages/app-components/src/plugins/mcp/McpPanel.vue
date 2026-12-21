@@ -49,7 +49,7 @@ const emit = defineEmits<{
   toggle: [entry: AppMcpEntry, enabled: boolean];
   delete: [entry: AppMcpEntry];
   managePlugin: [pluginId: string];
-  authorized: [entry: AppMcpEntry, result: 'success' | 'cancelled' | 'failed'];
+  authorized: [entry: AppMcpEntry, result: 'success' | 'cancelled' | 'failed', error: string | undefined];
   browseMarketplace: [];
   retry: [];
 }>();
@@ -86,7 +86,7 @@ const {
   onEdit: (entry) => emit('edit', entry),
   onDelete: (entry) => emit('delete', entry),
   onManagePlugin: (pluginId) => emit('managePlugin', pluginId),
-  onAuthorized: (entry, result) => emit('authorized', entry, result),
+  onAuthorized: (entry, result, error) => emit('authorized', entry, result, error),
 });
 </script>
 <template>

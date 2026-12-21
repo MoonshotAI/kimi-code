@@ -20,18 +20,23 @@ export function classifyMcpAuthOutcome(
 
 type Translate = (key: string, params?: Record<string, unknown>) => string;
 
-export function notifyMcpAuthOutcome(t: Translate, outcome: McpAuthOutcome, name: string): void {
+export function notifyMcpAuthOutcome(
+  t: Translate,
+  outcome: McpAuthOutcome,
+  name: string,
+  error?: string,
+): void {
   if (outcome === 'ok') {
     showSuccessToast(t('plugins.authorizedToast', { name }));
     return;
   }
-  showMcpAuthFailedToast(t);
+  if (outcome === 'error') showMcpAuthFailedToast(t, error);
 }
 
 export function useMcpAuthFlow(options: {
   authorization: Pick<ReturnType<typeof useMcpAuthorization>, 'states' | 'authorize' | 'cancel' | 'reset'>;
   requireIdle?: boolean;
-  onSettled: (result: { target: McpAuthorizationTarget; outcome: McpAuthOutcome }) => void;
+  onSettled: (result: { target: McpAuthorizationTarget; outcome: McpAuthOutcome; error: string | undefined }) => void;
 }) {
   const { states, authorize, cancel, reset } = options.authorization;
   const requireIdle = options.requireIdle ?? true;
@@ -41,10 +46,11 @@ export function useMcpAuthFlow(options: {
   function settle(): void {
     const target = pending.value;
     if (target === undefined) return;
-    const outcome = classifyMcpAuthOutcome(states[target.runtimeName], requireIdle);
+    const state = states[target.runtimeName];
+    const outcome = classifyMcpAuthOutcome(state, requireIdle);
     if (outcome === undefined) return;
     pending.value = undefined;
-    options.onSettled({ target, outcome });
+    options.onSettled({ target, outcome, error: state?.error });
   }
 
   watch(

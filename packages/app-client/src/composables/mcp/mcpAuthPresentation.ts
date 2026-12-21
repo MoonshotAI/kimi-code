@@ -25,13 +25,13 @@ export function isMcpAuthCancellable(state: McpAuthorizationViewState | undefine
   return state?.phase === 'waiting' || state?.phase === 'starting';
 }
 
-export function showMcpAuthFailedToast(t: Translate): void {
+export function showMcpAuthFailedToast(t: Translate, detail?: string): void {
   toast({
-    layout: 'bar',
     mode: 'replace',
     variant: 'danger',
     title: t('plugins.authFailedRetry'),
-    duration: 4_000,
+    message: detail,
+    duration: 8_000,
   });
 }
 

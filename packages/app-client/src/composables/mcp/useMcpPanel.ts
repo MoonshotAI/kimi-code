@@ -45,7 +45,7 @@ export function useMcpPanel(options: {
   onEdit: (entry: AppMcpEntry) => void;
   onDelete: (entry: AppMcpEntry) => void;
   onManagePlugin: (pluginId: string) => void;
-  onAuthorized: (entry: AppMcpEntry, result: 'success' | 'cancelled' | 'failed') => void;
+  onAuthorized: (entry: AppMcpEntry, result: 'success' | 'cancelled' | 'failed', error: string | undefined) => void;
 }) {
   const { t } = useKimiI18n();
   const { states } = options.authorization;
@@ -160,11 +160,11 @@ export function useMcpPanel(options: {
   const authFlow = useMcpAuthFlow({
     authorization: options.authorization,
     requireIdle: false,
-    onSettled: ({ outcome }) => {
+    onSettled: ({ outcome, error }) => {
       const entry = pendingAuthEntry.value;
       if (entry === null) return;
       pendingAuthEntry.value = null;
-      options.onAuthorized(entry, OUTCOME_RESULT[outcome]);
+      options.onAuthorized(entry, OUTCOME_RESULT[outcome], error);
     },
   });
 

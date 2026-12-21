@@ -952,7 +952,7 @@ describe('PluginsView MCP tab', () => {
     await settle();
 
     expect(rowByTitle('tools').querySelector('.ext-status-badge--warning')?.textContent).toContain('待授权');
-    expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'danger', title: '授权失败，请稍后重试' }));
+    expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'danger', title: '授权失败，请稍后重试', message: 'oauth down' }));
   });
 
   it('emits the authorization result telemetry after the OAuth flow finishes in the browser', async () => {
@@ -986,6 +986,38 @@ describe('PluginsView MCP tab', () => {
       origin: 'custom',
       outcome: 'ok',
     });
+  });
+
+  it('cancels a pending authorization from the row menu without showing an error toast', async () => {
+    authByName = { linear: 'oauth-required' };
+    await mountView();
+    await openMcpTab();
+    await vi.waitFor(() =>
+      expect([...rowByTitle('linear').querySelectorAll('button')].some((item) => item.textContent?.trim() === '授权')).toBe(true),
+    );
+
+    [...rowByTitle('linear').querySelectorAll<HTMLButtonElement>('button')]
+      .find((item) => item.textContent?.trim() === '授权')!
+      .click();
+    await settle();
+    fakes.toast.mockClear();
+
+    rowByTitle('linear').querySelector<HTMLButtonElement>('[aria-label="更多操作"]')!.click();
+    await settle();
+    [...document.body.querySelectorAll<HTMLButtonElement>('.ext-row-menu__menu [role="menuitem"]')]
+      .find((item) => item.textContent?.trim() === '取消授权')!
+      .click();
+    await settle();
+
+    expect(apiMock.cancelMcpAuth).toHaveBeenCalledWith('flow-1');
+    expect(fakes.track).toHaveBeenCalledWith('plugin_manage_oauth_finished', {
+      object_type: 'mcp',
+      entry: 'status_badge',
+      target_id: 'linear',
+      origin: 'custom',
+      outcome: 'cancelled',
+    });
+    expect(fakes.toast).not.toHaveBeenCalled();
   });
 
   it('deletes a custom MCP server after confirmation and offers no delete for plugin or managed servers', async () => {

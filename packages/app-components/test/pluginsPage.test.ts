@@ -2540,7 +2540,7 @@ describe('PluginsView', () => {
     await settle();
 
     expect(fakes.toast).toHaveBeenCalledWith(
-      expect.objectContaining({ variant: 'danger', title: '授权失败，请稍后重试', duration: 4_000 }),
+      expect.objectContaining({ variant: 'danger', title: '授权失败，请稍后重试', message: 'oauth down' }),
       undefined,
     );
     expect(host.querySelector('.ext-item__title .ext-status-badge--warning')?.textContent?.trim()).toBe('待授权');

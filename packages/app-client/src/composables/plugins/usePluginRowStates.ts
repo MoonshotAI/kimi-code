@@ -90,7 +90,7 @@ export function usePluginRowStates(
       outcome,
     });
     pendingAuthRow.value = null;
-    notifyMcpAuthOutcome(t, outcome, row.displayName);
+    notifyMcpAuthOutcome(t, outcome, row.displayName, current.find((item) => item.error !== undefined)?.error);
   }
 
   const pendingAuthSnapshot = computed(() => {

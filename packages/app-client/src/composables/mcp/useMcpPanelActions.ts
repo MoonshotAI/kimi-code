@@ -54,7 +54,7 @@ export function useMcpPanelActions(options: {
     showRetryToast(t('plugins.deleteFailedBusy'), t('plugins.retry'), () => onDelete(entry));
   }
 
-  function onAuthorized(entry: AppMcpEntry, result: 'success' | 'cancelled' | 'failed'): void {
+  function onAuthorized(entry: AppMcpEntry, result: 'success' | 'cancelled' | 'failed', error?: string): void {
     const prefix = entry.plugin === undefined ? undefined : `plugin-${entry.plugin.id}:`;
     const name = prefix !== undefined && entry.name.startsWith(prefix) ? entry.name.slice(prefix.length) : entry.name;
     const outcome = result === 'success' ? 'ok' : result === 'cancelled' ? 'cancelled' : 'error';
@@ -65,7 +65,7 @@ export function useMcpPanelActions(options: {
       origin: entry.source === 'plugin' ? 'marketplace' : 'custom',
       outcome,
     });
-    notifyMcpAuthOutcome(t, outcome, name);
+    notifyMcpAuthOutcome(t, outcome, name, error);
   }
 
   async function onSaved(mode: 'create' | 'update'): Promise<void> {
