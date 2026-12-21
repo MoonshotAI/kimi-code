@@ -10,6 +10,7 @@ import {
 } from '@moonshot-ai/pi-tui';
 import { describe, expect, it, vi } from 'vitest';
 
+import { ChoicePickerComponent } from '#/tui/components/dialogs/choice-picker';
 import { KimiTUI, type KimiTUIStartupInput } from '#/tui/kimi-tui';
 import { mountFooter, setEditorSlot } from '#/tui/tui-state';
 import { currentTheme } from '#/tui/theme';
@@ -658,6 +659,59 @@ describe('BtwDomWorkbench on TuiDomScreen', () => {
       const domRendered = viewportLines(vt).join('\n');
       expect(domRendered).toContain('Persist across modes?');
       expect(domRendered).toContain('Yes, turns survive mode switches.');
+    } finally {
+      state.ui.stop();
+    }
+  });
+
+  it('toggles focus cleanly between a docked prompt in editorSlot and /btw across Ctrl+\\ and Alt+\\ in narrow and wide viewports', async () => {
+    const { tui, state, vt, session, emitBtwEnd } = await mountBtwDomHarness({
+      columns: 84,
+      rows: 26,
+    });
+    try {
+      const workbench = state.btwWorkbench!;
+      tui.handleUserInput('/btw check before approving');
+      await vi.waitFor(() => expect(session.startBtw).toHaveBeenCalledTimes(1));
+      emitBtwEnd('agent-btw-1', 'completed');
+      await vt.waitForRender();
+      expect(workbench.focusTarget).toBe('btw');
+
+      let selectedChoice = '';
+      const picker = new ChoicePickerComponent({
+        title: 'Approve command?',
+        options: [
+          { value: 'allow', label: 'Allow once' },
+          { value: 'deny', label: 'Deny' },
+        ],
+        onSelect: (value) => {
+          selectedChoice = value;
+        },
+        onCancel: () => {},
+      });
+      state.editorReplacementMounted = true;
+      setEditorSlot(state, picker);
+      state.ui.setFocus(picker);
+      state.ui.requestRender();
+      await vt.waitForRender();
+
+      expect(workbench.focusTarget).toBe('main');
+      expect(workbench.splitPane.leading.hidden).toBe(false);
+      expect(viewportLines(vt).join('\n')).toContain('Approve command?');
+
+      vt.sendInput('\u001C');
+      await vt.waitForRender();
+      expect(workbench.focusTarget).toBe('btw');
+      expect(workbench.textArea.isFocused).toBe(true);
+
+      vt.sendInput('\u001B\\');
+      await vt.waitForRender();
+      expect(workbench.focusTarget).toBe('main');
+      expect(picker.focused).toBe(true);
+
+      vt.sendInput('\r');
+      await vt.waitForRender();
+      expect(selectedChoice).toBe('allow');
     } finally {
       state.ui.stop();
     }

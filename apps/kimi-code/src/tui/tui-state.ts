@@ -137,7 +137,6 @@ export class TuiLayoutShell {
         const workbench = new BtwDomWorkbench(
           ui,
           () => state.appState.streamingPhase !== 'idle' || state.appState.isCompacting,
-          () => !state.editorReplacementMounted && !isBlockingPromptPending(state),
           () => {
             const target = editorSlotComponent(state) ?? state.editor;
             ui.setFocus(target);

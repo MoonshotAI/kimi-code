@@ -23,6 +23,7 @@ import {
 } from '@moonshot-ai/pi-tui/dom';
 
 import { THINKING_PREVIEW_LINES } from '#/tui/constant/rendering';
+import { normalizeCapsLockedCtrl } from '#/tui/components/editor/custom-editor';
 import type { KimiMarkdownTheme } from '#/tui/theme/pi-tui-theme';
 import { POINTER_TEXT_ALPHA } from '#/tui/theme/theme';
 import { createMarkdownOptions } from '#/tui/utils/markdown-options';
@@ -275,6 +276,7 @@ export class BtwDomWorkbench {
   private readonly hintLine1: TextBlock;
   private readonly hintLine2: TextBlock;
   private readonly spinner: SpinnerTicker;
+  private readonly disposeInputListener: () => void;
   private readonly turnEntries: TurnDomEntry[] = [];
 
   private callbacks: BtwDomWorkbenchCallbacks | undefined;
@@ -294,9 +296,30 @@ export class BtwDomWorkbench {
   constructor(
     private readonly ui: TuiDomScreen,
     private readonly isMainStreaming: () => boolean,
-    private readonly canFocusMain: () => boolean,
     private readonly focusMainComponent: () => void,
   ) {
+    this.disposeInputListener = this.ui.addInputListener((data) => {
+      if (this.disposed || this.panel === undefined || !this.root.isConnected || isKeyRelease(data)) {
+        return undefined;
+      }
+      const active = this.ui.document.activeElement;
+      if (active !== null && !this.root.contains(active)) {
+        return undefined;
+      }
+      const focused = this.ui.getFocusedComponent();
+      if (
+        active === null &&
+        focused !== null &&
+        !this.root.contains(this.ui.elementOf(focused) ?? null)
+      ) {
+        return undefined;
+      }
+      if (isBtwFocusToggleKey(normalizeCapsLockedCtrl(data))) {
+        this.toggleFocus();
+        return { consume: true };
+      }
+      return undefined;
+    });
     this.spinner = new SpinnerTicker(() => {
       if (this.disposed) return;
       this.sync();
@@ -608,7 +631,6 @@ export class BtwDomWorkbench {
 
   setFocusTarget(target: BtwFocusTarget): void {
     if (this.panel === undefined) return;
-    if (target === 'main' && !this.canFocusMain()) return;
     this.currentFocusTarget = target;
     if (target === 'btw') {
       this.unreadReady = false;
@@ -642,6 +664,22 @@ export class BtwDomWorkbench {
       if (this.splitPane.leading.hidden) this.splitPane.leading.hidden = false;
       if (!this.splitPane.trailing.hidden) this.splitPane.trailing.hidden = true;
       return;
+    }
+
+    if (this.root.isConnected && this.pendingFocusTarget === undefined) {
+      const active = this.ui.document.activeElement;
+      const focused = this.ui.getFocusedComponent();
+      if (active !== null && this.splitPane.trailing.contains(active)) {
+        this.currentFocusTarget = 'btw';
+        this.unreadReady = false;
+      } else if (
+        (active !== null && this.splitPane.leading.contains(active)) ||
+        (active === null &&
+          focused !== null &&
+          this.splitPane.leading.contains(this.ui.elementOf(focused) ?? null))
+      ) {
+        this.currentFocusTarget = 'main';
+      }
     }
 
     const btwRunning = panel.isRunning();
@@ -696,6 +734,7 @@ export class BtwDomWorkbench {
 
   dispose(): void {
     this.disposed = true;
+    this.disposeInputListener();
     this.spinner.stop();
   }
 
@@ -1037,8 +1076,7 @@ export class BtwDomWorkbench {
         this.panel === undefined ||
         event.defaultPrevented ||
         this.ui.hasActiveSelection() ||
-        this.currentFocusTarget === 'main' ||
-        !this.canFocusMain()
+        this.currentFocusTarget === 'main'
       ) {
         return;
       }
@@ -1051,8 +1089,9 @@ export class BtwDomWorkbench {
         if (this.panel === undefined) return;
         const seq = event.sequence;
         if (isKeyRelease(seq)) return;
+        const normalized = normalizeCapsLockedCtrl(seq);
 
-        if (isBtwFocusToggleKey(seq)) {
+        if (isBtwFocusToggleKey(normalized)) {
           event.preventDefault();
           this.toggleFocus();
           return;
@@ -1062,7 +1101,7 @@ export class BtwDomWorkbench {
           return;
         }
 
-        if (matchesKey(seq, Key.ctrl('c'))) {
+        if (matchesKey(normalized, Key.ctrl('c'))) {
           if (this.textArea.selectionStart < this.textArea.selectionEnd) {
             return;
           }
@@ -1075,7 +1114,7 @@ export class BtwDomWorkbench {
           return;
         }
 
-        if (matchesKey(seq, Key.escape)) {
+        if (matchesKey(normalized, Key.escape)) {
           if (this.textArea.selectionStart < this.textArea.selectionEnd) {
             return;
           }

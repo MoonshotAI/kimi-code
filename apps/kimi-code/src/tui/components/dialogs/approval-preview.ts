@@ -130,12 +130,17 @@ export class ApprovalPreviewViewer extends FramedScrollViewer implements DomComp
       matchesKey(data, Key.pageUp) ||
       printable === ' ' ||
       matchesKey(data, Key.space) ||
-      data === '\u0002'
+      data === '\u0002' ||
+      matchesKey(normalized, Key.ctrl('b'))
     ) {
       scroll.scrollTop = Math.max(0, scroll.scrollTop - pageStep);
       return;
     }
-    if (matchesKey(data, Key.pageDown) || data === '\u0006') {
+    if (
+      matchesKey(data, Key.pageDown) ||
+      data === '\u0006' ||
+      matchesKey(normalized, Key.ctrl('f'))
+    ) {
       scroll.scrollTop = Math.min(max, scroll.scrollTop + pageStep);
       return;
     }

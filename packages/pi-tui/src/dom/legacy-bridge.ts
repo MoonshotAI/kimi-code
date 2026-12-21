@@ -793,8 +793,10 @@ export class LegacyComponentBridge implements LegacyMeasures {
 		const siblings = ensureChildArray(parent);
 		const slotIndex = siblings.indexOf(slot);
 		if (siblings[slotIndex + 1] !== subNode.element) {
-			detach(subNode.element);
+			const oldRoot = subNode.element.parent ? rootOf(subNode.element) : undefined;
+			detach(subNode.element, false);
 			insertChild(parent, subNode.element, siblings.indexOf(slot) + 1);
+			if (oldRoot) leaveTopLayerIfRemoved(oldRoot);
 		}
 		markContainsPolled(parent, subNode.element);
 		if (ownedByBridge(subNode.element) && this.context.reusableOutput === undefined) {
