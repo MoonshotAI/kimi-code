@@ -13638,6 +13638,12 @@
                             "display_name": {
                               "type": "string"
                             },
+                            "incoming_display_name": {
+                              "type": "string"
+                            },
+                            "incoming_version": {
+                              "type": "string"
+                            },
                             "plugin_id": {
                               "type": "string"
                             }

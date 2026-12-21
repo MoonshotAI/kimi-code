@@ -1122,6 +1122,8 @@ describe('server-v2 /api/v1 plugins', () => {
     expect((conflict.body as { details?: unknown }).details).toEqual({
       plugin_id: 'dup-plugin',
       display_name: 'dup-plugin',
+      incoming_display_name: 'dup-plugin',
+      incoming_version: '2.0.0',
     });
 
     const overwritten = await call<{ id: string; version?: string }>('POST', '/api/v1/plugins', {
