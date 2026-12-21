@@ -5,13 +5,15 @@ import {
   reconcileRecencyFloor,
   reconcileWorkspaceOrder,
 } from '@moonshot-ai/app-core/lib';
+import { hostsStore } from '../stores/hosts';
+import { sessionShellStore } from '../stores/sessionShell';
 import { sessionsStore } from '../stores/sessions';
 import { workspacesStore } from '../stores/workspaces';
 import { useWorkspaceViews } from './useWorkspaceViews';
 
 export function useWorkspaceRecency() {
   const store = workspacesStore();
-  const { workspaceRecencyKeys } = useWorkspaceViews();
+  const { mergedWorkspaces, workspaceRecencyKeys } = useWorkspaceViews();
 
   function reconcileOrder(currentIds: string[]): void {
     const next = reconcileWorkspaceOrder(currentIds, store.workspaceOrder, workspaceRecencyKeys.value);
@@ -31,5 +33,21 @@ export function useWorkspaceRecency() {
     );
   }
 
-  return { reconcileOrder, observeWorkspaceRecency };
+  function observeWorkspaceOrder(): () => void {
+    return watch(
+      () =>
+        [
+          mergedWorkspaces.value.map((w) => w.id).join('\0'),
+          sessionShellStore().loading,
+          hostsStore().loaded && hostsStore().hosts.every((host) => host.status === 'ready'),
+        ] as const,
+      ([idsKey, loading, everyHostListed]) => {
+        if (loading || !everyHostListed) return;
+        const current = idsKey ? idsKey.split('\0') : [];
+        reconcileOrder(current);
+      },
+    );
+  }
+
+  return { reconcileOrder, observeWorkspaceRecency, observeWorkspaceOrder };
 }
