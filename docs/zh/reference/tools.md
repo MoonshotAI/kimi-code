@@ -165,7 +165,7 @@ swarm mode 开启期间，`AgentSwarm` 会自动放行。权限规则只能按�
 
 **`TaskOutput`** 根据 `task_id` 返回任务状态与输出。内联预览最多包含最近 32 KB 的内容；完整日志保存在磁盘上，工具会一并返回 `output_path` 并提示通过 `Read` 分页读取。该调用始终是非阻塞的——立即返回当前快照，任务完成会通过自动通知送达。
 
-**`TaskStop`** 接受 `task_id` 和可选的 `reason`（默认 `Stopped by TaskStop`）。对已处于终止状态的任务也能安全调用。停止的是 subagent 任务时，结果还会附上它停止前已写出的文字（标注为未完成）和它的 agent ID，可通过 `Agent` 继续这项工作。
+**`TaskStop`** 接受 `task_id` 和可选的 `reason`（默认 `Stopped by TaskStop`），返回任务状态。对已结束的任务也能安全调用。停止后台子代理后，用同一个 `task_id` 调用 `TaskOutput`，可查看子代理已经写出的文字。此时的文字会标注为未完成。如果用户要求继续这项工作，把 `Agent` 启动时返回的 `agent_id` 传给 `Agent` 的 `resume` 参数。
 
 **`WaitFor`**（实验性功能，默认关闭；可在终端 `/lab` 中开启 **WaitFor tool**、在桌面端与 Web UI「设置 > 实验室」中开启 **等待后台任务**、在 `config.toml` 的 `[experimental.cli]` 或 `[experimental.desktop]` 下写入 `wait_for = true`，或设置 `KIMI_CODE_EXPERIMENTAL_WAIT_FOR=1` 启用）把当前轮次挂起，直到后台任务结束、超时或有新输入注入当前轮次。参数：`timeout`（必填，单位秒，上限 90）和可选的 `task_id`。不传 `task_id` 时，调用时刻运行中的任意一个后台任务结束即返回；当前没有运行中的后台任务时立即返回。超时不是错误——结果会列出仍在运行的任务，Agent 可以再次等待，也可以先处理其他工作。新消息会提前结束本次等待。
 

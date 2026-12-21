@@ -37,7 +37,6 @@ import {
   isMissingConfiguredModelError,
   ISessionTokenCountingService,
   ISessionUsageService,
-  lastUserMessage,
   MAIN_AGENT_ID,
   subscribeLegacyTurnEvents,
   toDisposable,
@@ -168,7 +167,6 @@ export class SessionEventWiring {
     this.agentSubscriptions.set(agentId, [
       subscribeLegacyTurnEvents(bus, {
         agentId,
-        fallbackMessage: () => (loop === undefined ? undefined : lastUserMessage(loop.rawHistory())),
         isTurnEnding: () => loop?.snapshot().turn?.ending === true,
         snapshot: () => loop?.snapshot(),
         onEvent: (event) => {

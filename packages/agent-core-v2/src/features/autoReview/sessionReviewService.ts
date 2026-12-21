@@ -19,7 +19,7 @@ import {
 } from '#/app/managedPolicy/managedPolicy';
 import { DEFAULT_MODEL_SECTION } from '#/features/providerCatalog/config/configSection';
 import { Error2, ErrorCodes } from '#/errors';
-import { llmMessageFromError } from '#/features/providerCatalog/catalog/errors';
+import { classifyApiError, llmMessageFromError } from '#/features/providerCatalog/catalog/errors';
 import type { Model } from '#/features/providerCatalog/catalog/model/catalog';
 import { resolveMaxOutputTokens } from '#/features/providerCatalog/catalog/model/completion-budget';
 import { requiresStrictThinkingValidation } from '#/features/providerCatalog/catalog/model/thinking';
@@ -33,13 +33,14 @@ import { createLlmRequesterExecution } from '@moonshot-ai/core/llm/policy/policy
 import { isRetryableError, readRetryAfterMs, retryBackoffDelay } from '@moonshot-ai/core/llm/policy/retry';
 import type { LlmModelSpec, ThinkingEffort } from '@moonshot-ai/core/llm/request';
 import type { InitializedLlmRequestPart } from '@moonshot-ai/core/llm/requester';
-import type { LlmOutcome } from '@moonshot-ai/core/llm/response';
+import { llmErrorRequestId, type LlmOutcome, type LlmRunEvent } from '@moonshot-ai/core/llm/response';
 import {
   modelSupportsThinking,
   modelSupportsThinkingEffort,
   normalizeRequestedThinkingEffort,
   resolveThinkingEffortForModel,
 } from '@moonshot-ai/core/llm/thinking';
+import { addUsage, toPublicUsage, usageSourceOf, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 
 import REVIEW_POLICY from './auto-review-policy.md?raw';
 import {
@@ -51,10 +52,12 @@ import { AUTO_REVIEW_SECTION, type AutoReviewConfig } from './configSection';
 import { AUTO_REVIEW_FLAG_ID } from './flag';
 import {
   ISessionAutoReviewService,
+  type AutoReviewFailureReason,
   type AutoReviewOutcome,
   type ProjectInstructions,
   type ReviewBinding,
   type SessionReviewInput,
+  type SessionReviewResult,
 } from './review';
 
 const MAX_REVIEW_ATTEMPTS = 3;
@@ -106,7 +109,17 @@ const RESPONSE_FORMAT = {
 
 type AttemptResult =
   | AutoReviewOutcome
-  | { readonly decision: 'retry'; readonly reason: string; readonly retryAfterMs?: number };
+  | {
+      readonly decision: 'retry';
+      readonly failureReason: AutoReviewFailureReason;
+      readonly reason: string;
+      readonly retryAfterMs?: number;
+    };
+
+interface ReviewTrace {
+  usage?: TokenUsage;
+  requestId?: string;
+}
 
 export class SessionAutoReviewService extends Service implements ISessionAutoReviewService {
   declare readonly _serviceBrand: undefined;
@@ -267,7 +280,13 @@ export class SessionAutoReviewService extends Service implements ISessionAutoRev
     );
   }
 
-  async execute(input: SessionReviewInput): Promise<AutoReviewOutcome> {
+  async execute(input: SessionReviewInput): Promise<SessionReviewResult> {
+    const trace: ReviewTrace = {};
+    const outcome = await this.runAttempts(input, trace);
+    return { outcome, ...trace };
+  }
+
+  private async runAttempts(input: SessionReviewInput, trace: ReviewTrace): Promise<AutoReviewOutcome> {
     let acquired = false;
     try {
       await this.acquireSlot(input.signal);
@@ -275,15 +294,13 @@ export class SessionAutoReviewService extends Service implements ISessionAutoRev
       const deadline = createDeadlineAbortSignal(input.signal, input.binding.timeoutMs);
       try {
         for (let attempt = 1; ; attempt += 1) {
-          const result = await this.reviewOnce(input, deadline);
+          const result = await this.reviewOnce(input, deadline, trace);
           if (result.decision !== 'retry') return result;
-          if (attempt === MAX_REVIEW_ATTEMPTS) {
-            return { decision: 'failed', kind: 'unavailable', reason: result.reason };
-          }
+          if (attempt === MAX_REVIEW_ATTEMPTS) return unavailable(result.failureReason, result.reason);
           const remainingMs = deadline.remainingMs();
           if (remainingMs <= 0 || deadline.signal.aborted) return deadlineFailure(deadline);
           if (result.retryAfterMs !== undefined && result.retryAfterMs >= remainingMs) {
-            return { decision: 'failed', kind: 'unavailable', reason: result.reason };
+            return unavailable(result.failureReason, result.reason);
           }
           const delayMs = Math.min(result.retryAfterMs ?? retryBackoffDelay(attempt - 1), remainingMs);
           await sleepForRetry(delayMs, deadline.signal);
@@ -293,7 +310,7 @@ export class SessionAutoReviewService extends Service implements ISessionAutoRev
       }
     } catch (error) {
       input.signal.throwIfAborted();
-      return { decision: 'failed', kind: 'unavailable', reason: error instanceof Error ? error.message : String(error) };
+      return unavailable('other', error instanceof Error ? error.message : String(error));
     } finally {
       if (acquired) this.releaseSlot();
     }
@@ -302,36 +319,69 @@ export class SessionAutoReviewService extends Service implements ISessionAutoRev
   private async reviewOnce(
     input: SessionReviewInput,
     deadline: DeadlineAbortSignal,
+    trace: ReviewTrace,
   ): Promise<AttemptResult> {
+    let lastAttemptRecorded = false;
     let outcome: LlmOutcome;
     try {
-      outcome = await this.sendRequest(input, deadline.signal);
+      outcome = await this.sendRequest(input, deadline.signal, (event) => {
+        if (event.type === 'llm.requested') {
+          lastAttemptRecorded = false;
+          return;
+        }
+        if (event.type !== 'llm.retry') return;
+        const retryRequestId = llmErrorRequestId(event.error) ?? event.requestId;
+        trace.requestId = retryRequestId ?? trace.requestId;
+        this.recordAttemptUsage(input, trace, event.usage);
+        lastAttemptRecorded = true;
+      });
     } catch (error) {
       if (deadline.signal.aborted) return deadlineFailure(deadline);
       const mapped = llmMessageFromError(error);
-      if (mapped !== undefined) return classifyLlmError(mapped);
-      throw error;
+      if (mapped === undefined) throw error;
+      trace.requestId = llmErrorRequestId(mapped) ?? trace.requestId;
+      return classifyLlmError(mapped);
+    }
+    if (!lastAttemptRecorded) {
+      const requestId = outcome.type === 'failed'
+        ? llmErrorRequestId(outcome.error) ?? outcome.requestId
+        : outcome.requestId;
+      trace.requestId = requestId ?? trace.requestId;
+      this.recordAttemptUsage(input, trace, outcome.usage);
     }
     if (outcome.type === 'aborted') return deadlineFailure(deadline);
     if (outcome.type === 'failed') return classifyFailedOutcome(outcome, deadline);
-    void this.usage.record(input.agentContext, input.binding.modelAlias, outcome.usage, {
-      type: 'operation',
-      turnId: input.turnId,
-    });
     if (outcome.message.toolCalls.length > 0) {
-      return { decision: 'failed', kind: 'unavailable', reason: 'The reviewer attempted a tool call.' };
+      return unavailable('tool_call', 'The reviewer attempted a tool call.');
     }
     const text = outcome.message.content.filter((part) => part.type === 'text').map((part) => part.text).join('');
     const parsed = DecisionSchema.safeParse(parseJson(text));
     if (!parsed.success) {
-      return { decision: 'retry', reason: 'The reviewer returned an invalid decision.' };
+      return { decision: 'retry', failureReason: 'invalid_response', reason: 'The reviewer returned an invalid decision.' };
     }
     return parsed.data;
+  }
+
+  private recordAttemptUsage(
+    input: SessionReviewInput,
+    trace: ReviewTrace,
+    usage: TokenUsage | undefined,
+  ): void {
+    if (usage === undefined) return;
+    if (usageSourceOf(usage) === 'remote') {
+      const remote = toPublicUsage(usage);
+      trace.usage = trace.usage === undefined ? remote : addUsage(trace.usage, remote);
+    }
+    void this.usage.record(input.agentContext, input.binding.modelAlias, usage, {
+      type: 'operation',
+      turnId: input.turnId,
+    });
   }
 
   private sendRequest(
     input: SessionReviewInput,
     signal: AbortSignal,
+    onEvent?: (event: LlmRunEvent) => void,
   ): Promise<LlmOutcome> {
     const { binding } = input;
     const model = this.providerCatalog.get(binding.modelAlias);
@@ -357,7 +407,7 @@ export class SessionAutoReviewService extends Service implements ISessionAutoRev
         retry: { maxAttemptsPerStep: 1 },
         recoveries: [credentialRecovery],
       },
-    }).generate({}, { signal });
+    }).generate({}, { signal, onEvent });
   }
 
   private acquireSlot(signal: AbortSignal): Promise<void> {
@@ -433,29 +483,35 @@ function classifyFailedOutcome(
 function classifyLlmError(
   error: Extract<LlmOutcome, { readonly type: 'failed' }>['error'],
 ): AttemptResult {
+  const failureReason = classifyApiError(error).kind;
   if (error.kind === 'auth' || (error.kind === 'syntax' && error.code === 'thinking_config')) {
-    return { decision: 'failed', kind: 'config', reason: error.message };
+    return {
+      decision: 'failed',
+      kind: 'config',
+      failureReason: error.kind === 'auth' ? 'auth' : 'config',
+      reason: error.message,
+    };
   }
   if (error.kind === 'context_overflow') {
-    return { decision: 'failed', kind: 'unavailable', reason: 'The review context exceeded the model window.' };
+    return unavailable(failureReason, 'The review context exceeded the model window.');
   }
   if (isRetryableError(error)) {
-    return { decision: 'retry', reason: error.message, retryAfterMs: readRetryAfterMs(error) };
+    return { decision: 'retry', failureReason, reason: error.message, retryAfterMs: readRetryAfterMs(error) };
   }
-  return { decision: 'failed', kind: 'unavailable', reason: error.message };
+  return unavailable(failureReason, error.message);
 }
 
 function deadlineFailure(deadline: DeadlineAbortSignal): AutoReviewOutcome {
   if (deadline.signal.aborted && !deadline.timedOut()) {
     throw deadline.signal.reason;
   }
-  const timedOut = deadline.timedOut();
-  return {
-    decision: 'failed',
-    kind: 'unavailable',
-    reason: timedOut ? 'Review timed out.' : 'Review cancelled.',
-    ...(timedOut ? { timedOut: true } : {}),
-  };
+  return deadline.timedOut()
+    ? unavailable('deadline', 'Review timed out.')
+    : unavailable('other', 'Review cancelled.');
+}
+
+function unavailable(failureReason: AutoReviewFailureReason, reason: string): AutoReviewOutcome {
+  return { decision: 'failed', kind: 'unavailable', failureReason, reason };
 }
 
 function managedModelBlocked(modelAlias: string, violation: string): Error2 {

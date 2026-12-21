@@ -64,6 +64,7 @@ import {
   type TestkitAgentFixtures,
 } from '../../harness';
 import { hostPathClass } from '../../mcpCore/stubs';
+import { waitForPrompt } from '../../agent/loop/stubs';
 
 const SCOPE = 'wire';
 const KEY = 'file-history-test';
@@ -234,7 +235,7 @@ describe('AgentFileHistoryService', () => {
     eventBus.publish(
       new CoreLoopEvent({
         agentId: 'main',
-        event: { type: 'turn.ended', turnId, outcome: { type: 'done' } },
+        event: { type: 'turn.ended', promptIds: [], turnId, outcome: { type: 'done' } },
       }),
       scopeCtx.agentContext,
     );
@@ -851,18 +852,18 @@ describe('AgentFileHistoryService turn lifecycle (testkit engine)', () => {
           { path: slashPathOf(notes), status: 'modified', additions: 1, deletions: 1 },
         ]);
 
-        const gate = loop.hooks.onBeforeSubmitPrompt.register('test-block-file-history', async (ctx, next) => {
-          ctx.block = true;
-          await next();
+        const gate = loop.addLoopHook({
+          id: 'test-block-file-history',
+          point: 'turn.starting',
+          hook: () => ({ type: 'blocked' as const, cause: { by: 'prompt', reason: 'blocked' } }),
         });
         try {
-          await expect(
-            loop.submit({ input: [{ type: 'text', text: 'blocked' }], promptId: 'blocked-fh' }),
-          ).resolves.toBeUndefined();
-          await expect(loop.waitPrompt('blocked-fh', 'settled')).resolves.toMatchObject({ state: 'blocked' });
+          loop.submit({ role: 'user', content: [{ type: 'text', text: 'blocked' }], attributes: { promptId: 'blocked-fh', origin: { kind: 'user' } } });
+          await expect(waitForPrompt(loop, 'blocked-fh', 'settled')).resolves.toMatchObject({ state: 'blocked' });
         } finally {
           gate.dispose();
         }
+        await agent.untilTurnEnd();
         await service.settled();
         expect(service.history().checkpoints.some((c) => c.turnId === 1)).toBe(false);
 

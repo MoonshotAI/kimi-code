@@ -4,7 +4,10 @@ import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Text } from "../src/components/text.ts";
 import { parseAnsiLine } from "../src/dom/ansi-line.ts";
+import { rgbColor } from "../src/colors.ts";
+import { withAlpha } from "../src/dom/color.ts";
 import { CellCanvas, type PaintContext, ScrollView } from "../src/dom/element.ts";
+import { TextBlock } from "../src/dom/text.ts";
 import type { Terminal } from "../src/terminal.ts";
 import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
 import type { TuiBase } from "../src/tui.ts";
@@ -15,6 +18,8 @@ import { TestTui } from "./test-tui.ts";
 import { VirtualTerminal } from "./virtual-terminal.ts";
 
 const BEGIN_FRAME = "\x1b[?2026h";
+/** The query for the default colors and the 16 palette colors, ended by a device attributes request. */
+const COLOR_QUERY = /\x1b\]10;\?\x07\x1b\]11;\?\x07(?:\x1b\]4;\d+;\?\x07){16}\x1b\[c/g;
 const END_FRAME = "\x1b[?2026l";
 const CLEAR_SCREEN = "\x1b[2J";
 
@@ -127,7 +132,14 @@ describe("TuiDomScreen lifecycle", () => {
 				lifecycleOutput((terminal) => new TuiAltScreen(terminal)),
 				lifecycleOutput((terminal) => new TuiDomScreen(terminal)),
 			]);
-			assert.deepStrictEqual(dom, alt);
+			assert.deepStrictEqual(
+				dom.map((step) => step.filter((write) => !write.match(COLOR_QUERY))),
+				alt,
+			);
+			assert.deepStrictEqual(
+				dom.map((step) => step.filter((write) => write.match(COLOR_QUERY)).length),
+				[1, 0, 1, 0],
+			);
 			const [start, stop] = dom;
 			assert.ok(start?.[0]?.startsWith("\x1b[?1049h\x1b[?7l"));
 			assert.strictEqual(start?.[0]?.includes("\x1b[?1003h"), environment.TMUX === undefined);
@@ -138,9 +150,51 @@ describe("TuiDomScreen lifecycle", () => {
 	it("restores the terminal like TuiAltScreen when the process exits without stop()", () => {
 		for (const mode of ["exit", "stop"] as const) {
 			const output = exitOutput(mode, "dom");
-			assert.strictEqual(output, exitOutput(mode, "alt"), mode);
+			assert.strictEqual(output.match(COLOR_QUERY)?.length, 1, mode);
+			assert.strictEqual(output.replace(COLOR_QUERY, ""), exitOutput(mode, "alt"), mode);
 			assert.ok(output.includes("\x1b[?1049h"), mode);
 		}
+	});
+});
+
+describe("TuiDomScreen colors", () => {
+	const background = (tui: TestTui) => {
+		const { bgMode, bg } = tui.cell(0, 0);
+		return bgMode === 0 ? "default" : `#${bg.toString(16).padStart(6, "0")}`;
+	};
+	const colorQueries = (tui: TestTui) => tui.writes.join("").match(COLOR_QUERY)?.length ?? 0;
+
+	it("mixes colors with an opacity with the background the terminal reports, asked again when it turns light or dark", async () => {
+		const tui = new TestTui(4, 1, { colorMode: "truecolor" });
+		const block = new TextBlock("ab");
+		block.style.backgroundColor = withAlpha(rgbColor(200, 0, 0), 0.25);
+		tui.document.root.append(block);
+		await tui.start();
+		assert.strictEqual(colorQueries(tui), 1);
+		assert.strictEqual(background(tui), "default");
+
+		tui.terminal.sendInput("\x1b]11;rgb:0000/0000/2828\x07");
+		tui.terminal.sendInput("\x1b[?1;2c");
+		await tui.flush();
+		assert.strictEqual(background(tui), "#32001e");
+
+		tui.terminal.sendInput("\x1b[?997;2n");
+		assert.strictEqual(colorQueries(tui), 2);
+		tui.terminal.sendInput("\x1b]11;rgb:ffff/ffff/ffff\x07");
+		tui.terminal.sendInput("\x1b[?1;2c");
+		await tui.flush();
+		assert.strictEqual(background(tui), "#f1bfbf");
+		tui.stop();
+	});
+
+	it("writes colors down to the color mode it is given", async () => {
+		const tui = new TestTui(4, 1, { colorMode: "256color" });
+		const block = new TextBlock("ab");
+		block.style.color = rgbColor(104, 168, 255);
+		tui.document.root.append(block);
+		await tui.start();
+		assert.ok(tui.writes.at(-1)?.includes(`\x1b[38;5;${111}mab`));
+		tui.stop();
 	});
 });
 

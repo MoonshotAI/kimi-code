@@ -820,6 +820,28 @@ describe('useIsolatedTestProcess', () => {
     }
   });
 
+  it.each([
+    { failures: 'none', code: 0 },
+    { failures: 'temp', code: 1 },
+    { failures: 'home', code: 1 },
+    { failures: 'both', code: 1 },
+  ])('settles both independent directories and reports $failures cleanup failures', async ({ failures, code }) => {
+    const systemTemp = await mkdtemp(join(tmpdir(), 'cleanup-probe-'));
+    try {
+      const result = await runFixtureFile('cleanup.test.ts', [], {
+        ...process.env, TMPDIR: systemTemp, TMP: systemTemp, TEMP: systemTemp, TEST_CLEANUP_FAILURES: failures,
+      });
+      expect(result.code, result.stderr).toBe(code);
+      const [suite] = result.report.testResults;
+      expect(suite?.assertionResults).toMatchObject([{ status: 'passed' }]);
+      expect(suite?.message?.includes('temp removal failed') ?? false).toBe(failures === 'temp' || failures === 'both');
+      expect(suite?.message?.includes('home removal failed') ?? false).toBe(failures === 'home' || failures === 'both');
+      expect(await readdir(systemTemp)).toEqual([]);
+    } finally {
+      await rm(systemTemp, { recursive: true, force: true });
+    }
+  });
+
   it('reports undeclared failures, including those emitted during teardown', async () => {
     const { code, report, stderr } = await runFixtureFile('reported-failures.test.ts');
     expect(code, stderr).toBe(1);
@@ -1998,7 +2020,7 @@ function closed(client: Client): Promise<void> {
 
 interface FixtureRun {
   readonly code: number | null;
-  readonly report: { testResults: { assertionResults: { status: string; failureMessages: string[] }[] }[] };
+  readonly report: { testResults: { message?: string; assertionResults: { status: string; failureMessages: string[] }[] }[] };
   readonly stderr: string;
 }
 

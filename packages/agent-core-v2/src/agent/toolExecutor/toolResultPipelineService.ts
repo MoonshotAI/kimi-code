@@ -64,7 +64,10 @@ export class AgentToolResultPipelineService extends Service implements IAgentToo
     const snapshot = this.toolExecutor.handler(context.taskId)?.snapshot();
     const hasResult = hasSettledToolResult(current);
     const working: AgentToolAfterContext = { ...context, result: current };
-    let data: AgentToolResultData = toolResultDataOf(working, hasResult);
+    const partial = current.outcome.type === 'aborted'
+      ? context.prepared?.interruptionResult?.(current.outcome.error)
+      : undefined;
+    let data: AgentToolResultData = partial ?? toolResultDataOf(working, hasResult);
     data = await this.toolDedupe.settleResult?.(
       context.call.id,
       context.call.name,
@@ -78,7 +81,7 @@ export class AgentToolResultPipelineService extends Service implements IAgentToo
     );
     if (replacedOutput !== undefined) data = { ...data, output: replacedOutput };
 
-    if (hasResult || replacedOutput !== undefined) {
+    if (hasResult || partial !== undefined || replacedOutput !== undefined) {
       data = await this.truncation.truncateForModel({
         toolName: context.call.name,
         toolCallId: context.call.id,
