@@ -6,6 +6,8 @@ import { createEngineServerLogger } from '../../engine/server-log';
 import { log } from '../diagnostics/log';
 import { createRendererLogWriter } from '../diagnostics/renderer-log';
 import { desktopServerSecret } from './server-auth';
+import { resolveEngineProcessMode } from './engine-mode';
+import { startUtilityEngine } from './engine-process';
 import { wireDesktopTelemetry } from '../diagnostics/telemetry';
 import { createDesktopBrowserHost } from '../browser/browser-host';
 import { startBrowserTestEndpoint, type BrowserTestEndpoint } from '../browser/browser-test-endpoint';
@@ -45,19 +47,31 @@ export async function startDesktopServer(
   const browserHost = createDesktopBrowserHost(browserAgentControl, browserSubagentControl, { collect: collectBrowserDialogReminder });
   const browserTestToken = info.packaged ? undefined : process.env['KIMI_BROWSER_TEST_TOKEN'];
   let browserTestEndpoint: BrowserTestEndpoint | undefined;
+  const mode = resolveEngineProcessMode();
+  const corsOrigins = ['app://renderer', ...(opts.extraCorsOrigins ?? [])];
+  const resolveProxy = (url: string): Promise<string> => session.defaultSession.resolveProxy(url);
+  const serverLog = createRendererLogWriter(undefined, undefined, 'server');
   let engine: EngineHost;
   try {
-    engine = await createEngineHost({
-      info,
-      log,
-      authSecret: desktopServerSecret(),
-      logger: opts.logger ?? createEngineServerLogger(info.packaged, createRendererLogWriter(undefined, undefined, 'server')),
-      webAssetsDir: opts.webAssetsDir,
-      corsOrigins: ['app://renderer', ...(opts.extraCorsOrigins ?? [])],
-      browser: browserHost,
-      resolveProxy: (url) => session.defaultSession.resolveProxy(url),
-      onSessionDeleted: forgetSessionBrowserDialogs,
-    });
+    engine = mode === 'utility'
+      ? await startUtilityEngine({
+        info,
+        authSecret: desktopServerSecret(),
+        webAssetsDir: opts.webAssetsDir,
+        corsOrigins,
+        deps: { browser: browserHost, log, resolveProxy, onSessionDeleted: forgetSessionBrowserDialogs, serverLog },
+      })
+      : await createEngineHost({
+        info,
+        log,
+        authSecret: desktopServerSecret(),
+        logger: opts.logger ?? createEngineServerLogger(info.packaged, serverLog),
+        webAssetsDir: opts.webAssetsDir,
+        corsOrigins,
+        browser: browserHost,
+        resolveProxy,
+        onSessionDeleted: forgetSessionBrowserDialogs,
+      });
   } catch (error) {
     browserHost.dispose();
     throw error;
@@ -81,7 +95,7 @@ export async function startDesktopServer(
       log.info(`[kimi-desktop] Browser test endpoint listening on ${browserTestEndpoint.url}`);
     }
     telemetry = await wireDesktopTelemetry(engine, { deviceId: engine.deviceId });
-    log.info(`[kimi-desktop] embedded server listening on http://${engine.host}:${engine.port}`);
+    log.info(`[kimi-desktop] embedded server listening on http://${engine.host}:${engine.port} (engine ${mode})`);
     return {
       origin: `http://${engine.host}:${engine.port}`,
       port: engine.port,

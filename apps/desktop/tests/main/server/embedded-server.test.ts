@@ -24,6 +24,7 @@ const {
   browserHost,
   forgetSessionBrowserDialogsMock,
   collectBrowserDialogReminderMock,
+  startUtilityEngineMock,
 } = vi.hoisted(() => ({
   startServerMock: vi.fn(),
   installProxyMock: vi.fn(),
@@ -41,6 +42,7 @@ const {
   browserHost: { dispose: vi.fn() },
   forgetSessionBrowserDialogsMock: vi.fn(),
   collectBrowserDialogReminderMock: vi.fn(),
+  startUtilityEngineMock: vi.fn(),
 }));
 
 vi.mock('electron', () => ({
@@ -80,6 +82,9 @@ vi.mock('../../../src/main/diagnostics/telemetry', () => ({
 vi.mock('../../../src/main/browser/browser-agent-control', () => ({
   browserAgentControl: { enabled: () => true, onDidChange: () => () => undefined },
   browserSubagentControl: { enabled: () => false, onDidChange: () => () => undefined },
+}));
+vi.mock('../../../src/main/server/engine-process', () => ({
+  startUtilityEngine: startUtilityEngineMock,
 }));
 vi.mock('../../../src/engine/windows-bash-runtime', () => ({
   logWindowsBashSelection: vi.fn(),
@@ -413,6 +418,38 @@ describe('startDesktopServer', () => {
     await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
 
     expect(killTrackedProcessesSync).not.toHaveBeenCalled();
+  });
+
+  it('starts the engine in a utility process when KIMI_DESKTOP_ENGINE_PROCESS=utility', async () => {
+    vi.stubEnv('KIMI_DESKTOP_ENGINE_PROCESS', 'utility');
+    const engineClose = vi.fn().mockResolvedValue(undefined);
+    startUtilityEngineMock.mockResolvedValue({
+      host: '127.0.0.1',
+      port: 61234,
+      deviceId: 'device-utility',
+      recoverHosts: vi.fn(),
+      imageMaxEdgePx: vi.fn(),
+      sessionCount: vi.fn(),
+      wireTelemetry: vi.fn(),
+      trackedProcessIds: () => [],
+      onDidChangeTrackedProcesses: () => ({ dispose: () => {} }),
+      killTrackedProcessesSync: vi.fn(),
+      close: engineClose,
+    });
+
+    const handle = await startDesktopServer({ webAssetsDir: '/app/web-dist', extraCorsOrigins: ['http://localhost:5173'] });
+
+    expect(handle.origin).toBe('http://127.0.0.1:61234');
+    expect(startUtilityEngineMock).toHaveBeenCalledWith({
+      info: { packaged: true, version: '1.2.3', appPath: '/app', resourcesPath: process.resourcesPath, userDataPath: '/user-data', singleInstance: true },
+      authSecret: desktopServerSecret(),
+      webAssetsDir: '/app/web-dist',
+      corsOrigins: ['app://renderer', 'http://localhost:5173'],
+      deps: expect.objectContaining({ browser: browserHost, onSessionDeleted: forgetSessionBrowserDialogsMock }),
+    });
+    expect(wireDesktopTelemetryMock).toHaveBeenCalledWith(expect.anything(), { deviceId: 'device-utility' });
+    await handle.close();
+    expect(engineClose).toHaveBeenCalledOnce();
   });
 
   it('forwards recoverHosts to the embedded server hostBridges', async () => {

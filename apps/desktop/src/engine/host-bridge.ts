@@ -11,7 +11,7 @@ import type {
 } from './browser/browser-host-contract';
 import { DESKTOP_BROWSER_MESSAGES, DESKTOP_BROWSER_TOOL } from './browser/browser-tool-definition';
 import type { EngineHost } from './engine-host';
-import type { EngineLog } from './host';
+import type { EngineHostInfo, EngineLog } from './host';
 import { createRpcEndpoint, type RpcEndpoint, type RpcPort, type RpcSide } from './rpc';
 import type { ServerLogPayload } from './server-log';
 import type { EngineTelemetry } from './telemetry';
@@ -50,8 +50,24 @@ export interface EngineTelemetryRequest {
   readonly firstLaunch: boolean;
 }
 
+export interface EngineStartRequest {
+  readonly info: EngineHostInfo;
+  readonly authSecret: string;
+  readonly webAssetsDir?: string;
+  readonly corsOrigins: readonly string[];
+  readonly browserControlEnabled: boolean;
+  readonly parentPid: number;
+}
+
+export interface EngineAddress {
+  readonly host: string;
+  readonly port: number;
+  readonly deviceId: string;
+}
+
 export interface EngineApi extends RpcSide {
   readonly requests: {
+    start(request: EngineStartRequest): Promise<EngineAddress>;
     sessionCount(): Promise<number>;
     imageMaxEdgePx(): Promise<number>;
     wireTelemetry(request: EngineTelemetryRequest): Promise<boolean>;
@@ -161,11 +177,13 @@ export function bridgeEngineLog(main: RpcEndpoint<MainHostApi>): EngineLog {
 export interface EngineBridge {
   readonly main: RpcEndpoint<MainHostApi>;
   readonly browser: RemoteHostBrowser;
-  attach(engine: EngineHost): IDisposable;
 }
 
-export function serveEngineBridge(port: RpcPort, controlEnabled: boolean): EngineBridge {
+export type EngineStarter = (request: EngineStartRequest, bridge: EngineBridge) => Promise<EngineHost>;
+
+export function serveEngineBridge(port: RpcPort, start: EngineStarter): EngineBridge {
   let engine: EngineHost | undefined;
+  let starting: Promise<EngineAddress> | undefined;
   let telemetry: EngineTelemetry | null = null;
   let track: ((event: string, properties: TelemetryProperties | undefined) => void) | undefined;
   const ready = (): EngineHost => {
@@ -174,6 +192,14 @@ export function serveEngineBridge(port: RpcPort, controlEnabled: boolean): Engin
   };
   const main = createRpcEndpoint<EngineApi, MainHostApi>(port, {
     requests: {
+      start: (_signal, request) => (starting ??= (async () => {
+        browser.setControlEnabled(request.browserControlEnabled);
+        const started = await start(request, bridge);
+        engine = started;
+        main.notify('trackedProcesses', started.trackedProcessIds());
+        started.onDidChangeTrackedProcesses(() => main.notify('trackedProcesses', started.trackedProcessIds()));
+        return { host: started.host, port: started.port, deviceId: started.deviceId };
+      })()),
       sessionCount: () => ready().sessionCount(),
       imageMaxEdgePx: () => ready().imageMaxEdgePx(),
       wireTelemetry: async (_signal, request) => {
@@ -203,14 +229,7 @@ export function serveEngineBridge(port: RpcPort, controlEnabled: boolean): Engin
       recoverHosts: () => engine?.recoverHosts(),
     },
   });
-  const browser = createRemoteHostBrowser(main, controlEnabled);
-  return {
-    main,
-    browser,
-    attach: (attached) => {
-      engine = attached;
-      main.notify('trackedProcesses', attached.trackedProcessIds());
-      return attached.onDidChangeTrackedProcesses(() => main.notify('trackedProcesses', attached.trackedProcessIds()));
-    },
-  };
+  const browser = createRemoteHostBrowser(main, false);
+  const bridge: EngineBridge = { main, browser };
+  return bridge;
 }

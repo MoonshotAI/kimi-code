@@ -7,7 +7,7 @@ import { Emitter, type Event } from '@moonshot-ai/agent-core-v2/_base/event';
 import type { HostBrowserRunRequest, HostBrowserSubagentState } from '../../engine/browser/browser-host-contract';
 import type { EngineHost } from '../../engine/engine-host';
 import type { EngineLog } from '../../engine/host';
-import type { BridgeBrowserRunRequest, EngineApi, MainHostApi } from '../../engine/host-bridge';
+import type { BridgeBrowserRunRequest, EngineAddress, EngineApi, MainHostApi } from '../../engine/host-bridge';
 import { createRpcEndpoint, type RpcEndpoint, type RpcPort } from '../../engine/rpc';
 import type { ServerLogPayload } from '../../engine/server-log';
 import type { DesktopBrowserHost } from '../browser/browser-host';
@@ -132,12 +132,6 @@ export function serveMainBridge(port: RpcPort, deps: MainBridgeDeps, processes =
       engine.close();
     },
   };
-}
-
-export interface EngineAddress {
-  readonly host: string;
-  readonly port: number;
-  readonly deviceId: string;
 }
 
 export function createRemoteEngineHost(bridge: MainBridge, address: EngineAddress): EngineHost {

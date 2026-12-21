@@ -79,7 +79,9 @@ afterEach(() => {
   vi.mocked(runBrowserAutomation).mockClear();
 });
 
-function connect(engine: EngineHost = fakeEngine()) {
+const HOST_INFO = { packaged: false, version: '1.2.3', appPath: '/app', resourcesPath: '/app/resources', userDataPath: '/user-data', singleInstance: true };
+
+async function connect(engine: EngineHost = fakeEngine(), start = vi.fn(async () => engine)) {
   const channel = new MessageChannel();
   channels.push(channel);
   const control = createControl();
@@ -95,10 +97,10 @@ function connect(engine: EngineHost = fakeEngine()) {
     serverLog: vi.fn(),
   };
   const main = serveMainBridge(nodeMessagePort(channel.port1), deps, new TrackedProcessMirror((pid) => killed.push(pid)));
-  const engineSide = serveEngineBridge(nodeMessagePort(channel.port2), control.enabled());
-  engineSide.attach(engine);
-  const remote = createRemoteEngineHost(main, { host: engine.host, port: engine.port, deviceId: engine.deviceId });
-  return { control, browser, deps, main, engineSide, remote, killed };
+  const engineSide = serveEngineBridge(nodeMessagePort(channel.port2), start);
+  const address = await main.engine.request('start', [{ info: HOST_INFO, authSecret: 'launch-secret', corsOrigins: ['app://renderer'], browserControlEnabled: control.enabled(), parentPid: 1 }]);
+  const remote = createRemoteEngineHost(main, address);
+  return { control, browser, deps, main, engineSide, remote, killed, start, address };
 }
 
 function subagent(initial: HostBrowserSubagentState) {
@@ -124,8 +126,34 @@ function runRequest(turnId: number, signal = new AbortController().signal) {
 }
 
 describe('engine host bridge', () => {
+  it('starts the engine once with the settings the main process sends and answers with its address', async () => {
+    const { main, start, address } = await connect();
+
+    const again = await main.engine.request('start', [{ info: HOST_INFO, authSecret: 'launch-secret', corsOrigins: [], browserControlEnabled: true, parentPid: 1 }]);
+
+    expect(address).toEqual({ host: '127.0.0.1', port: 50123, deviceId: 'device-1' });
+    expect(again).toEqual(address);
+    expect(start).toHaveBeenCalledOnce();
+    expect(start).toHaveBeenCalledWith(
+      { info: HOST_INFO, authSecret: 'launch-secret', corsOrigins: ['app://renderer'], browserControlEnabled: true, parentPid: 1 },
+      expect.objectContaining({ main: expect.anything(), browser: expect.anything() }),
+    );
+  });
+
+  it('applies the agent control switch from the start request to the engine browser', async () => {
+    const control = createControl(false);
+    const channel = new MessageChannel();
+    channels.push(channel);
+    const browser = createDesktopBrowserHost(control, createControl());
+    const main = serveMainBridge(nodeMessagePort(channel.port1), { browser, log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() }, resolveProxy: vi.fn(), onSessionDeleted: vi.fn(), serverLog: vi.fn() });
+    const engineSide = serveEngineBridge(nodeMessagePort(channel.port2), async () => fakeEngine());
+
+    await main.engine.request('start', [{ info: HOST_INFO, authSecret: 'launch-secret', corsOrigins: [], browserControlEnabled: control.enabled(), parentPid: 1 }]);
+
+    expect(engineSide.browser.allows('session-1')).toBe(false);
+  });
   it('lets a subagent use the browser in the turn it has just started', async () => {
-    const { engineSide } = connect();
+    const { engineSide } = await connect();
     const worker = subagent({ running: false, eligible: true, profile: 'coder' });
     engineSide.browser.attachSubagent('session-1', worker.agent);
     worker.set({ running: true, turnId: 7, eligible: true, profile: 'coder' });
@@ -141,7 +169,7 @@ describe('engine host bridge', () => {
   });
 
   it('sends the subagent state with each browser call, so the main process sees the live turn', async () => {
-    const { engineSide } = connect();
+    const { engineSide } = await connect();
     const worker = subagent({ running: false, eligible: true });
     engineSide.browser.attachSubagent('session-1', worker.agent);
     worker.set({ running: true, turnId: 9, eligible: true }, false);
@@ -153,7 +181,7 @@ describe('engine host bridge', () => {
   });
 
   it('refuses a subagent browser call from a turn that has already ended', async () => {
-    const { engineSide } = connect();
+    const { engineSide } = await connect();
     const worker = subagent({ running: true, turnId: 4, eligible: true });
     engineSide.browser.attachSubagent('session-1', worker.agent);
     worker.set({ running: false, eligible: true });
@@ -166,7 +194,7 @@ describe('engine host bridge', () => {
   });
 
   it('stops a running subagent browser operation once the subagent turn ends in the engine', async () => {
-    const { engineSide } = connect();
+    const { engineSide } = await connect();
     const worker = subagent({ running: true, turnId: 5, eligible: true });
     engineSide.browser.attachSubagent('session-1', worker.agent);
     let controller: { assertActive(): void } | undefined;
@@ -190,7 +218,7 @@ describe('engine host bridge', () => {
   });
 
   it('aborts the main-process browser operation when the engine cancels the call', async () => {
-    const { engineSide } = connect();
+    const { engineSide } = await connect();
     let mainSignal: AbortSignal | undefined;
     vi.mocked(runBrowserAutomation).mockImplementationOnce((_request, signal) => {
       mainSignal = signal;
@@ -207,7 +235,7 @@ describe('engine host bridge', () => {
   });
 
   it('follows the main-process agent control switch in the engine and keeps sessions that already used the browser', async () => {
-    const { control, browser, engineSide } = connect();
+    const { control, browser, engineSide } = await connect();
     const availability = vi.fn();
     engineSide.browser.onDidChangeAvailability(availability);
 
@@ -229,7 +257,7 @@ describe('engine host bridge', () => {
   it('hands main-process telemetry events to the engine appender once telemetry is on', async () => {
     const track = vi.fn();
     const shutdown = vi.fn(async () => {});
-    const { remote } = connect(fakeEngine({
+    const { remote } = await connect(fakeEngine({
       wireTelemetry: async ({ onTrackReady }) => {
         onTrackReady(track);
         return { shutdown };
@@ -248,7 +276,7 @@ describe('engine host bridge', () => {
   });
 
   it('reports telemetry as off when the engine leaves it off', async () => {
-    const { remote } = connect(fakeEngine({ wireTelemetry: async () => null }));
+    const { remote } = await connect(fakeEngine({ wireTelemetry: async () => null }));
     const onTrackReady = vi.fn();
 
     await expect(remote.wireTelemetry({ deviceId: 'device-1', firstLaunch: true, onTrackReady })).resolves.toBeNull();
@@ -258,7 +286,7 @@ describe('engine host bridge', () => {
   it('mirrors the processes the engine tracks and kills them from the main process', async () => {
     const engine = fakeEngine();
     engine.pids = [4101];
-    const { remote, killed } = connect(engine);
+    const { remote, killed } = await connect(engine);
     await expect.poll(() => remote.trackedProcessIds()).toEqual([4101]);
 
     engine.changePids([4101, 4102]);
@@ -271,7 +299,7 @@ describe('engine host bridge', () => {
 
   it('closes the engine and then kills its processes when the main process closes it', async () => {
     const engine = fakeEngine();
-    const { remote } = connect(engine);
+    const { remote } = await connect(engine);
 
     await remote.close();
 
@@ -279,7 +307,7 @@ describe('engine host bridge', () => {
   });
 
   it('routes engine logs, server logs, proxy lookups and session deletions to the main process', async () => {
-    const { deps, engineSide } = connect();
+    const { deps, engineSide } = await connect();
     const log = bridgeEngineLog(engineSide.main);
 
     log.warn('Windows Bash selection failed');
@@ -295,7 +323,7 @@ describe('engine host bridge', () => {
 
   it('answers session counts, the image size limit and host recovery from the engine', async () => {
     const engine = fakeEngine();
-    const { remote } = connect(engine);
+    const { remote } = await connect(engine);
 
     await expect(Promise.all([remote.sessionCount(), remote.imageMaxEdgePx()])).resolves.toEqual([3, 1568]);
     remote.recoverHosts();

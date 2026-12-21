@@ -19,6 +19,9 @@ name: E2E
 # at once, while any other run starts at most three and leaves two for them.
 # The macOS Desktop suite exceeded the 60-minute PR limit in two shards.
 # Run it in three shards and keep Web in two.
+# Nightly and manual runs also run the Linux Desktop suite with the engine in
+# its own utility process (E2E_DESKTOP_ENGINE_PROCESS=utility), the mode the
+# Canary build is moving to; other runs keep the engine in the main process.
 # Every night at 04:07 Beijing time the whole suite runs on main. The few
 # minutes past the hour keep it off the top of the hour, when GitHub delays
 # and sometimes drops scheduled runs. If any job does not pass, the notify
@@ -460,16 +463,18 @@ jobs:
           retention-days: 7
 
   desktop:
-    name: Desktop (optional, ${{ matrix.shard }}/5)
+    name: Desktop (optional${{ matrix.engine == 'utility' && ', engine process' || '' }}, ${{ matrix.shard }}/5)
     needs: build
     runs-on: ubuntu-latest
     env:
       E2E_DESKTOP_SOFTWARE_RENDERING: '1'
+      E2E_DESKTOP_ENGINE_PROCESS: ${{ matrix.engine }}
     timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings')) && 40 || 30 }}
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4, 5]
+        engine: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["inline","utility"]' || '["inline"]') }}
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
@@ -500,18 +505,18 @@ jobs:
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
-          E2E_PROGRESS_SOURCE: e2e-results-desktop-${{ matrix.shard }}
+          E2E_PROGRESS_SOURCE: e2e-results-desktop${{ matrix.engine == 'utility' && '-utility' || '' }}-${{ matrix.shard }}
           E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: e2e-desktop-report-${{ matrix.shard }}
+          name: e2e-desktop-report${{ matrix.engine == 'utility' && '-utility' || '' }}-${{ matrix.shard }}
           path: tests/e2e/playwright-report/
           retention-days: 7
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
-          name: e2e-desktop-failure-${{ matrix.shard }}
+          name: e2e-desktop-failure${{ matrix.engine == 'utility' && '-utility' || '' }}-${{ matrix.shard }}
           path: tests/e2e/test-results/
           retention-days: 7
       - name: Rerun each failed case five times on this commit to see whether it fails every time
@@ -523,21 +528,21 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: e2e-records-desktop-${{ matrix.shard }}
+          name: e2e-records-desktop${{ matrix.engine == 'utility' && '-utility' || '' }}-${{ matrix.shard }}
           path: ${{ runner.temp }}/e2e-records/records/
           if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: e2e-frames-desktop-${{ matrix.shard }}
+          name: e2e-frames-desktop${{ matrix.engine == 'utility' && '-utility' || '' }}-${{ matrix.shard }}
           path: ${{ runner.temp }}/e2e-records/frames/
           if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: e2e-recordings-desktop-${{ matrix.shard }}
+          name: e2e-recordings-desktop${{ matrix.engine == 'utility' && '-utility' || '' }}-${{ matrix.shard }}
           path: ${{ runner.temp }}/e2e-records/recordings/
           if-no-files-found: ignore
           retention-days: 7
@@ -545,7 +550,7 @@ jobs:
         if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'schedule' || inputs.notify) }}
         continue-on-error: ${{ github.event_name == 'pull_request' }}
         with:
-          name: e2e-results-desktop-${{ matrix.shard }}
+          name: e2e-results-desktop${{ matrix.engine == 'utility' && '-utility' || '' }}-${{ matrix.shard }}
           path: ${{ runner.temp }}/e2e-results.json
           retention-days: 7
 
