@@ -264,9 +264,9 @@ describe('PluginsView skills tab', () => {
     expect(apiMock.listSkillEntries).toHaveBeenCalledWith({ sources: ['custom'], scopes: ['project'], projectId: 'p-1' });
     expect(group('custom')?.textContent).toContain('project-notes');
     expect(group('custom')?.textContent).not.toContain('global-notes');
-    expect(rowByTitle('project-notes').querySelector('.ext-tag')?.textContent?.trim()).toBe('kimi-code');
-    expect(rowByTitle('docs-notes').querySelector('.ext-tag')?.textContent?.trim()).toBe('docs-site');
-    expect(rowByTitle('docs-notes').querySelector('.ext-tag')?.getAttribute('title')).toBe('/work/docs-site');
+    expect(rowByTitle('project-notes').querySelector('.ext-source')?.textContent?.trim()).toBe('kimi-code');
+    expect(rowByTitle('docs-notes').querySelector('.ext-source')?.textContent?.trim()).toBe('docs-site');
+    expect(rowByTitle('docs-notes').querySelector('.ext-source')?.getAttribute('title')).toBe('/work/docs-site');
 
     rowByTitle('docs-notes').querySelector<HTMLButtonElement>('.ext-item__main')!.click();
     await settle();

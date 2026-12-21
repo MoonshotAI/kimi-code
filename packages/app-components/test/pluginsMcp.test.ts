@@ -359,7 +359,7 @@ describe('PluginsView MCP tab', () => {
     expect(group('custom')?.querySelector('.ext-group-title')?.textContent?.trim()).toBe('自定义服务器');
     expect(group('custom')?.textContent).toContain('proj-pg');
     expect(group('custom')?.textContent).not.toContain('linear');
-    expect(rowByTitle('proj-pg').querySelector('.ext-tag')?.textContent?.trim()).toBe('kimi-code');
+    expect(rowByTitle('proj-pg').querySelector('.ext-source')?.textContent?.trim()).toBe('kimi-code');
     expect(group('plugin')?.textContent).toContain('tools');
     expect(group('managed')?.textContent).toContain('org-policy');
   });
